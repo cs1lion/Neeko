@@ -1,10 +1,58 @@
-import type { z } from 'zod';
-import type {
-  DeferredApproval,
-  InboxEvent,
-  OutboxChannel,
-  OutboxMessage,
+import { z } from 'zod';
+import {
+  OutboxChannelSchema,
+  OutboxPrioritySchema,
+  type DeferredApproval,
+  type InboxEvent,
+  type OutboxChannel,
+  type OutboxMessage,
+  type ToolFact,
 } from './always-on.js';
+import { AvatarCommandSchema } from './avatar.js';
+import { EmotionMomentTypeSchema, type EmotionState } from './emotion.js';
+
+// =============================================================================
+// 0. Clock — Deterministic injectable time abstraction
+// =============================================================================
+
+export interface Clock {
+  now(): Date;
+  nowMs(): number;
+  nowIso(): string;
+}
+
+export const systemClock: Clock = {
+  now: () => new Date(),
+  nowMs: () => Date.now(),
+  nowIso: () => new Date().toISOString(),
+};
+
+export interface FixedClock extends Clock {
+  setNow(isoOrMs: string | number): void;
+  advanceMs(deltaMs: number): void;
+}
+
+export function createFixedClock(initialIso: string): FixedClock {
+  let currentMs = Date.parse(initialIso);
+  if (Number.isNaN(currentMs)) {
+    throw new Error(`Invalid ISO timestamp for FixedClock: ${initialIso}`);
+  }
+  return {
+    now: () => new Date(currentMs),
+    nowMs: () => currentMs,
+    nowIso: () => new Date(currentMs).toISOString(),
+    setNow(isoOrMs: string | number) {
+      const next = typeof isoOrMs === 'number' ? isoOrMs : Date.parse(isoOrMs);
+      if (Number.isNaN(next)) {
+        throw new Error(`Invalid timestamp for FixedClock: ${String(isoOrMs)}`);
+      }
+      currentMs = next;
+    },
+    advanceMs(deltaMs: number) {
+      currentMs += deltaMs;
+    },
+  };
+}
 
 // =============================================================================
 // 1. ReasoningModelProvider — Background structured reasoning & tool execution
@@ -183,4 +231,44 @@ export interface ActionPlugin {
   readonly description: string;
   readonly actions: readonly ActionDescriptor[];
   execute(invocation: ActionInvocation): Promise<ActionExecutionResult>;
+}
+
+// =============================================================================
+// 5. PersonaExpressionProvider — ADR-005 foreground persona expression
+// =============================================================================
+
+export const PersonaExpressionOutputSchema = z.object({
+  utterance: z.string().min(1).max(600),
+  avatarCommand: AvatarCommandSchema.optional(),
+  channel: OutboxChannelSchema,
+  priority: OutboxPrioritySchema,
+  suggestedMoment: EmotionMomentTypeSchema.nullable().optional(),
+});
+export type PersonaExpressionOutput = z.infer<typeof PersonaExpressionOutputSchema>;
+
+export interface PersonaExpressionInput {
+  readonly facts: readonly ToolFact[];
+  readonly soulExcerpt: string;
+  readonly emotionState: EmotionState;
+  readonly recentMessages: readonly string[];
+  readonly pendingApproval?: DeferredApproval | null;
+  readonly nowIso: string;
+}
+
+/**
+ * Provider-agnostic foreground persona layer (ADR-005).
+ * Translates calm, structured ToolFacts into Neeko's voice and 3D avatar cues.
+ */
+export interface PersonaExpressionProvider {
+  readonly providerId: string;
+  express(input: PersonaExpressionInput): Promise<PersonaExpressionOutput>;
+}
+
+// =============================================================================
+// 6. BrainWakeController — Edge-to-InstaBox wake hook
+// =============================================================================
+
+export interface BrainWakeController {
+  readonly controllerId: string;
+  ensureAwake(): Promise<void>;
 }

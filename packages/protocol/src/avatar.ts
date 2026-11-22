@@ -87,3 +87,38 @@ export const AvatarCommandSchema = z.object({
   transitionMs: z.number().int().min(0).max(5000).default(300),
 });
 export type AvatarCommand = z.infer<typeof AvatarCommandSchema>;
+
+export const RoomMonitorModeSchema = z.enum([
+  'idle',
+  'ci_alert',
+  'email_urgent',
+  'approval_pending',
+  'dreaming',
+]);
+export type RoomMonitorMode = z.infer<typeof RoomMonitorModeSchema>;
+
+export const RoomMonitorPulseSchema = z.enum(['steady', 'breathe', 'alert_blink']);
+export type RoomMonitorPulse = z.infer<typeof RoomMonitorPulseSchema>;
+
+/**
+ * Independent ambient storytelling state for the cozy room's retro monitor prop,
+ * decoupled from AvatarCommand.roomLighting so background alerts never overwrite mood lighting.
+ */
+export const RoomAmbientStateSchema = z.object({
+  monitorMode: RoomMonitorModeSchema,
+  accentHex: HexColor,
+  pulse: RoomMonitorPulseSchema,
+  label: z.string().min(1),
+  updatedAt: z.string().datetime(),
+});
+export type RoomAmbientState = z.infer<typeof RoomAmbientStateSchema>;
+
+export function createIdleAmbientState(nowIso: string): RoomAmbientState {
+  return {
+    monitorMode: 'idle',
+    accentHex: '#7cc6fe',
+    pulse: 'steady',
+    label: '待机巡检中',
+    updatedAt: nowIso,
+  };
+}
