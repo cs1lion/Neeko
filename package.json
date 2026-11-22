@@ -8,6 +8,9 @@
     "node": ">=22.0.0"
   },
   "scripts": {
+    "dev:brain": "pnpm --filter @neeko/brain dev",
+    "dev:gateway": "pnpm --filter @neeko/gateway dev",
+    "dev:live": "tsx scripts/dev-live.ts",
     "typecheck": "pnpm -r typecheck && tsc -p tsconfig.scripts.json --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",

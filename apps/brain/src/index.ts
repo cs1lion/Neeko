@@ -9,3 +9,6 @@ export * from './security.js';
 export * from './actions.js';
 export * from './outbox.js';
 export * from './governed-brain.js';
+export * from './http-utils.js';
+export * from './reverse-pusher.js';
+export * from './http-server.js';
