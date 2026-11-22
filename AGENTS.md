@@ -42,3 +42,12 @@ Canonical default triage vocabulary (`needs-triage`, `needs-info`, `ready-for-ag
 ### Domain docs
 
 Single-context layout (`GLOSSARY.md` at repo root, specs & ADRs under `docs/` / `docs/adr/`, devlogs under `devlog/`). Verification gates: `pnpm typecheck` and `pnpm test`. See `docs/agents/domain.md`.
+
+## Knowledge Base & Progressive Retrieval
+
+- Before designing or implementing any feature, first scan `docs/KNOWLEDGE_INDEX.md` (auto-generated lightweight index).
+- Only read specific `docs/ADR/*.md`, `devlog/*.md`, or `docs/IDEAS_BACKLOG.md` files when the current task matches their topics.
+- Precedence on conflicts: active `docs/ADR/` > latest numbered `devlog/` > older `devlog/` entries.
+- Never manually edit `docs/KNOWLEDGE_INDEX.md`; regenerate it via `pnpm knowledge:index`.
+- When the user invokes `/neeko-journal` or finishes a milestone, archive full discussion details into `devlog/` (with YAML frontmatter), extract decisions into `docs/ADR/`, capture future ideas into `docs/IDEAS_BACKLOG.md`, and run `pnpm knowledge:index`.
+

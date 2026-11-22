@@ -1,0 +1,641 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import notionSdk from '@notionhq/client';
+import type {
+  BlockObjectRequest,
+  CreatePageParameters,
+  RichTextItemRequest,
+} from '@notionhq/client/build/src/api-endpoints.js';
+import { parseFrontmatter, type FrontmatterValue } from './build-knowledge-index.js';
+
+const { Client } = notionSdk;
+
+const MAX_RICH_TEXT_LENGTH = 2000;
+const MAX_BLOCKS_PER_REQUEST = 100;
+const DEVLOG_FILENAME_REGEX = /^(\d{3})-.*\.md$/i;
+
+export interface DevlogDocument {
+  readonly id: string;
+  readonly title: string;
+  readonly date: string;
+  readonly phase: string;
+  readonly status: string;
+  readonly topics: readonly string[];
+  readonly fileName: string;
+  readonly relativePath: string;
+  readonly body: string;
+}
+
+export interface SyncItemResult {
+  readonly id: string;
+  readonly title: string;
+  readonly action: 'create' | 'update' | 'dry-run';
+  readonly pageId?: string;
+  readonly blockCount: number;
+}
+
+export interface NotionSyncSummary {
+  readonly dryRun: boolean;
+  readonly scanned: number;
+  readonly results: readonly SyncItemResult[];
+}
+
+export interface NotionSyncClient {
+  databases: {
+    retrieve(args: { database_id: string }): Promise<{
+      data_sources?: Array<{ id: string }>;
+      properties?: Record<string, { type?: string }>;
+    }>;
+  };
+  dataSources: {
+    retrieve(args: { data_source_id: string }): Promise<{
+      properties?: Record<string, { type?: string }>;
+    }>;
+    query(args: {
+      data_source_id: string;
+      filter?: {
+        property: string;
+        rich_text: { equals: string };
+      };
+      page_size?: number;
+    }): Promise<{
+      results: Array<{ id: string }>;
+    }>;
+  };
+  pages: {
+    create(args: {
+      parent: { database_id: string };
+      properties: NonNullable<CreatePageParameters['properties']>;
+      children?: BlockObjectRequest[];
+    }): Promise<{ id: string }>;
+    update(args: {
+      page_id: string;
+      properties: NonNullable<CreatePageParameters['properties']>;
+    }): Promise<{ id: string }>;
+  };
+  blocks: {
+    delete(args: { block_id: string }): Promise<unknown>;
+    children: {
+      list(args: { block_id: string; start_cursor?: string }): Promise<{
+        results: Array<{ id: string }>;
+        has_more: boolean;
+        next_cursor: string | null;
+      }>;
+      append(args: {
+        block_id: string;
+        children: BlockObjectRequest[];
+      }): Promise<unknown>;
+    };
+  };
+}
+
+function asString(value: FrontmatterValue | undefined, fallback = ''): string {
+  return typeof value === 'string' ? value : fallback;
+}
+
+function asStringArray(value: FrontmatterValue | undefined): string[] {
+  if (Array.isArray(value)) return value;
+  if (typeof value === 'string' && value.length > 0) return [value];
+  return [];
+}
+
+/**
+ * Scans `devlog/[0-9][0-9][0-9]-*.md` (explicitly ignoring TEMPLATE.md).
+ */
+export function scanDevlogFiles(rootDir: string): DevlogDocument[] {
+  const devlogDir = path.join(rootDir, 'devlog');
+  if (!fs.existsSync(devlogDir)) {
+    return [];
+  }
+
+  const files = fs
+    .readdirSync(devlogDir, { withFileTypes: true })
+    .filter(
+      (entry) =>
+        entry.isFile() &&
+        entry.name.toUpperCase() !== 'TEMPLATE.MD' &&
+        DEVLOG_FILENAME_REGEX.test(entry.name),
+    )
+    .map((entry) => entry.name)
+    .sort((a, b) => a.localeCompare(b));
+
+  return files.map((fileName) => {
+    const fullPath = path.join(devlogDir, fileName);
+    const raw = fs.readFileSync(fullPath, 'utf8');
+    const { frontmatter, body } = parseFrontmatter(raw);
+    const numMatch = fileName.match(DEVLOG_FILENAME_REGEX);
+    const id = asString(frontmatter.id, numMatch?.[1] ?? '000');
+
+    return {
+      id,
+      title: asString(frontmatter.title, fileName.replace(/\.md$/i, '')),
+      date: asString(frontmatter.date, ''),
+      phase: asString(frontmatter.phase, ''),
+      status: asString(frontmatter.status, ''),
+      topics: asStringArray(frontmatter.topics ?? frontmatter.tags),
+      fileName,
+      relativePath: `devlog/${fileName}`,
+      body,
+    };
+  });
+}
+
+function chunkString(text: string, maxLen = MAX_RICH_TEXT_LENGTH): string[] {
+  if (text.length <= maxLen) return [text];
+  const chunks: string[] = [];
+  for (let i = 0; i < text.length; i += maxLen) {
+    chunks.push(text.slice(i, i + maxLen));
+  }
+  return chunks;
+}
+
+function pushTextSegments(
+  target: RichTextItemRequest[],
+  content: string,
+  options?: { bold?: boolean; code?: boolean; url?: string },
+): void {
+  if (!content) return;
+  for (const part of chunkString(content)) {
+    target.push({
+      type: 'text',
+      text: {
+        content: part,
+        ...(options?.url ? { link: { url: options.url } } : {}),
+      },
+      ...(options?.bold || options?.code
+        ? {
+            annotations: {
+              ...(options.bold ? { bold: true } : {}),
+              ...(options.code ? { code: true } : {}),
+            },
+          }
+        : {}),
+    });
+  }
+}
+
+/**
+ * Parses inline markdown (`**bold**`, `` `code` ``, `[label](https://...)`)
+ * into Notion RichTextItemRequest[] while respecting the 2000-char limit.
+ */
+export function parseInlineRichText(text: string): RichTextItemRequest[] {
+  const result: RichTextItemRequest[] = [];
+  const tokenRegex = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\(https?:\/\/[^)\s]+\))/g;
+  let lastIndex = 0;
+
+  for (const match of text.matchAll(tokenRegex)) {
+    const idx = match.index ?? 0;
+    if (idx > lastIndex) {
+      pushTextSegments(result, text.slice(lastIndex, idx));
+    }
+
+    const token = match[0];
+    if (token.startsWith('**') && token.endsWith('**')) {
+      pushTextSegments(result, token.slice(2, -2), { bold: true });
+    } else if (token.startsWith('`') && token.endsWith('`')) {
+      pushTextSegments(result, token.slice(1, -1), { code: true });
+    } else {
+      const linkMatch = token.match(/^\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)$/);
+      if (linkMatch) {
+        pushTextSegments(result, linkMatch[1]!, { url: linkMatch[2]! });
+      } else {
+        pushTextSegments(result, token);
+      }
+    }
+
+    lastIndex = idx + token.length;
+  }
+
+  if (lastIndex < text.length) {
+    pushTextSegments(result, text.slice(lastIndex));
+  }
+
+  return result.length > 0 ? result : [{ type: 'text', text: { content: '' } }];
+}
+
+type NotionCodeLanguage = Extract<
+  BlockObjectRequest,
+  { type?: 'code' }
+>['code']['language'];
+
+const SUPPORTED_CODE_LANGUAGES = new Set<string>([
+  'abap', 'abc', 'agda', 'arduino', 'ascii art', 'assembly', 'bash', 'basic', 'bnf',
+  'c', 'c#', 'c++', 'clojure', 'coffeescript', 'coq', 'css', 'dart', 'dhall', 'diff',
+  'docker', 'ebnf', 'elixir', 'elm', 'erlang', 'f#', 'flow', 'fortran', 'gherkin',
+  'glsl', 'go', 'graphql', 'groovy', 'haskell', 'hcl', 'html', 'idris', 'java',
+  'javascript', 'json', 'julia', 'kotlin', 'latex', 'less', 'lisp', 'livescript',
+  'llvm ir', 'lua', 'makefile', 'markdown', 'markup', 'matlab', 'mathematica',
+  'mermaid', 'nix', 'notion formula', 'objective-c', 'ocaml', 'pascal', 'perl',
+  'php', 'plain text', 'powershell', 'prolog', 'protobuf', 'purescript', 'python',
+  'r', 'racket', 'reason', 'ruby', 'rust', 'sass', 'scala', 'scheme', 'scss',
+  'shell', 'smalltalk', 'solidity', 'sql', 'swift', 'toml', 'typescript', 'vb.net',
+  'verilog', 'vhdl', 'visual basic', 'webassembly', 'xml', 'yaml', 'java/c/c++/c#',
+]);
+
+function mapCodeLanguage(langRaw: string): NotionCodeLanguage {
+  const normalized = langRaw.trim().toLowerCase();
+  const aliases: Record<string, string> = {
+    ts: 'typescript',
+    tsx: 'typescript',
+    js: 'javascript',
+    jsx: 'javascript',
+    sh: 'bash',
+    zsh: 'bash',
+    pwsh: 'powershell',
+    yml: 'yaml',
+    md: 'markdown',
+    txt: 'plain text',
+    text: 'plain text',
+  };
+  const mapped = aliases[normalized] ?? normalized;
+  return (SUPPORTED_CODE_LANGUAGES.has(mapped) ? mapped : 'plain text') as NotionCodeLanguage;
+}
+
+type ToggleChildBlock = NonNullable<
+  Extract<BlockObjectRequest, { type?: 'toggle' }>['toggle']['children']
+>[number];
+
+function convertMarkdownLines(lines: string[], allowToggle: boolean): BlockObjectRequest[] {
+  const blocks: BlockObjectRequest[] = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i]!;
+    const trimmed = line.trim();
+
+    if (!trimmed) {
+      i++;
+      continue;
+    }
+
+    // <details> ... <summary>...</summary> ... </details> -> Notion Toggle block
+    if (allowToggle && /^<details>/i.test(trimmed)) {
+      const innerLines: string[] = [];
+      let summaryText = 'Details';
+      i++;
+      while (i < lines.length && !/^<\/details>/i.test(lines[i]!.trim())) {
+        const innerLine = lines[i]!;
+        const summaryMatch = innerLine.match(/<summary>([\s\S]*?)<\/summary>/i);
+        if (summaryMatch) {
+          summaryText = summaryMatch[1]!.trim() || 'Details';
+        } else {
+          innerLines.push(innerLine);
+        }
+        i++;
+      }
+      if (i < lines.length && /^<\/details>/i.test(lines[i]!.trim())) {
+        i++;
+      }
+
+      const childBlocks = convertMarkdownLines(innerLines, false) as ToggleChildBlock[];
+      blocks.push({
+        object: 'block',
+        type: 'toggle',
+        toggle: {
+          rich_text: parseInlineRichText(summaryText),
+          ...(childBlocks.length > 0 ? { children: childBlocks } : {}),
+        },
+      });
+      continue;
+    }
+
+    // Fenced code block ```lang
+    if (trimmed.startsWith('```')) {
+      const lang = mapCodeLanguage(trimmed.slice(3));
+      const codeLines: string[] = [];
+      i++;
+      while (i < lines.length && !lines[i]!.trim().startsWith('```')) {
+        codeLines.push(lines[i]!);
+        i++;
+      }
+      if (i < lines.length && lines[i]!.trim().startsWith('```')) {
+        i++;
+      }
+      const codeContent = codeLines.join('\n');
+      blocks.push({
+        object: 'block',
+        type: 'code',
+        code: {
+          language: lang,
+          rich_text: chunkString(codeContent).map((part) => ({
+            type: 'text',
+            text: { content: part },
+          })),
+        },
+      });
+      continue;
+    }
+
+    // Horizontal rule
+    if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+      blocks.push({ object: 'block', type: 'divider', divider: {} });
+      i++;
+      continue;
+    }
+
+    // Headings
+    const headingMatch = line.match(/^(#{1,6})\s+(.+)$/);
+    if (headingMatch) {
+      const level = headingMatch[1]!.length;
+      const text = headingMatch[2]!.trim();
+      const richText = parseInlineRichText(text);
+      if (level === 1) {
+        blocks.push({ object: 'block', type: 'heading_1', heading_1: { rich_text: richText } });
+      } else if (level === 2) {
+        blocks.push({ object: 'block', type: 'heading_2', heading_2: { rich_text: richText } });
+      } else {
+        blocks.push({ object: 'block', type: 'heading_3', heading_3: { rich_text: richText } });
+      }
+      i++;
+      continue;
+    }
+
+    // Blockquote
+    if (trimmed.startsWith('>')) {
+      const quoteLines: string[] = [];
+      while (i < lines.length && lines[i]!.trim().startsWith('>')) {
+        quoteLines.push(lines[i]!.trim().replace(/^>\s?/, ''));
+        i++;
+      }
+      blocks.push({
+        object: 'block',
+        type: 'quote',
+        quote: { rich_text: parseInlineRichText(quoteLines.join('\n')) },
+      });
+      continue;
+    }
+
+    // Bulleted list item
+    const bulletMatch = line.match(/^\s*[-*+]\s+(.+)$/);
+    if (bulletMatch) {
+      blocks.push({
+        object: 'block',
+        type: 'bulleted_list_item',
+        bulleted_list_item: { rich_text: parseInlineRichText(bulletMatch[1]!.trim()) },
+      });
+      i++;
+      continue;
+    }
+
+    // Numbered list item
+    const numberedMatch = line.match(/^\s*\d+\.\s+(.+)$/);
+    if (numberedMatch) {
+      blocks.push({
+        object: 'block',
+        type: 'numbered_list_item',
+        numbered_list_item: { rich_text: parseInlineRichText(numberedMatch[1]!.trim()) },
+      });
+      i++;
+      continue;
+    }
+
+    // Paragraph (collect consecutive plain lines)
+    const paraLines: string[] = [trimmed];
+    i++;
+    while (i < lines.length) {
+      const next = lines[i]!;
+      const nextTrimmed = next.trim();
+      if (
+        !nextTrimmed ||
+        nextTrimmed.startsWith('```') ||
+        nextTrimmed.startsWith('>') ||
+        /^#{1,6}\s+/.test(next) ||
+        /^\s*[-*+]\s+/.test(next) ||
+        /^\s*\d+\.\s+/.test(next) ||
+        /^(-{3,}|\*{3,}|_{3,})$/.test(nextTrimmed) ||
+        (allowToggle && /^<details>/i.test(nextTrimmed))
+      ) {
+        break;
+      }
+      paraLines.push(nextTrimmed);
+      i++;
+    }
+
+    blocks.push({
+      object: 'block',
+      type: 'paragraph',
+      paragraph: { rich_text: parseInlineRichText(paraLines.join(' ')) },
+    });
+  }
+
+  return blocks;
+}
+
+/**
+ * Converts Markdown content (including `<details><summary>...</summary>...</details>`)
+ * into Notion API BlockObjectRequest[].
+ */
+export function markdownToNotionBlocks(markdown: string): BlockObjectRequest[] {
+  return convertMarkdownLines(markdown.split(/\r?\n/), true);
+}
+
+/**
+ * Builds Notion database page properties from a parsed DevlogDocument.
+ */
+export function buildNotionProperties(
+  doc: DevlogDocument,
+  titlePropertyName = 'Title',
+): NonNullable<CreatePageParameters['properties']> {
+  const properties: NonNullable<CreatePageParameters['properties']> = {
+    [titlePropertyName]: {
+      title: [{ type: 'text', text: { content: doc.title } }],
+    },
+    期数: {
+      rich_text: [{ type: 'text', text: { content: doc.id } }],
+    },
+    Topics: {
+      multi_select: doc.topics.map((name) => ({ name })),
+    },
+  };
+
+  if (doc.date) {
+    properties['日期'] = { date: { start: doc.date } };
+  }
+  if (doc.phase) {
+    properties['Phase'] = { select: { name: doc.phase } };
+  }
+  if (doc.status) {
+    properties['Status'] = { select: { name: doc.status } };
+  }
+
+  return properties;
+}
+
+async function resolveDatabaseTarget(
+  notion: NotionSyncClient,
+  databaseId: string,
+): Promise<{ dataSourceId: string; titlePropertyName: string }> {
+  const db = await notion.databases.retrieve({ database_id: databaseId });
+  const dataSourceId = db.data_sources?.[0]?.id ?? databaseId;
+
+  let properties = db.properties;
+  if (!properties && db.data_sources?.[0]?.id) {
+    const ds = await notion.dataSources.retrieve({ data_source_id: dataSourceId });
+    properties = ds.properties;
+  }
+
+  let titlePropertyName = 'Title';
+  if (properties) {
+    const entry = Object.entries(properties).find(([, prop]) => prop?.type === 'title');
+    if (entry) {
+      titlePropertyName = entry[0];
+    }
+  }
+
+  return { dataSourceId, titlePropertyName };
+}
+
+async function replacePageBlocks(
+  notion: NotionSyncClient,
+  pageId: string,
+  blocks: BlockObjectRequest[],
+): Promise<void> {
+  let cursor: string | undefined;
+  const existingIds: string[] = [];
+
+  do {
+    const res = await notion.blocks.children.list({
+      block_id: pageId,
+      ...(cursor ? { start_cursor: cursor } : {}),
+    });
+    for (const block of res.results) {
+      existingIds.push(block.id);
+    }
+    cursor = res.has_more && res.next_cursor ? res.next_cursor : undefined;
+  } while (cursor);
+
+  for (const blockId of existingIds) {
+    await notion.blocks.delete({ block_id: blockId });
+  }
+
+  for (let i = 0; i < blocks.length; i += MAX_BLOCKS_PER_REQUEST) {
+    await notion.blocks.children.append({
+      block_id: pageId,
+      children: blocks.slice(i, i + MAX_BLOCKS_PER_REQUEST),
+    });
+  }
+}
+
+export interface SyncOptions {
+  readonly rootDir?: string;
+  readonly dryRun?: boolean;
+  readonly env?: NodeJS.ProcessEnv;
+  readonly notionClient?: NotionSyncClient;
+}
+
+/**
+ * Synchronizes all numbered `devlog/00N-*.md` entries into the configured Notion Database.
+ */
+export async function syncDevsToNotion(options: SyncOptions = {}): Promise<NotionSyncSummary> {
+  const rootDir = options.rootDir ?? process.cwd();
+  const dryRun = options.dryRun ?? false;
+  const env = options.env ?? process.env;
+
+  const docs = scanDevlogFiles(rootDir);
+
+  if (dryRun) {
+    const results: SyncItemResult[] = docs.map((doc) => {
+      const blocks = markdownToNotionBlocks(doc.body);
+      buildNotionProperties(doc);
+      return {
+        id: doc.id,
+        title: doc.title,
+        action: 'dry-run',
+        blockCount: blocks.length,
+      };
+    });
+    return { dryRun: true, scanned: docs.length, results };
+  }
+
+  const token = env.NOTION_TOKEN?.trim();
+  const databaseId = env.NOTION_DATABASE_ID?.trim();
+  const missing: string[] = [];
+  if (!token) missing.push('NOTION_TOKEN');
+  if (!databaseId) missing.push('NOTION_DATABASE_ID');
+
+  if (missing.length > 0) {
+    throw new Error(
+      `Missing required environment variable(s): ${missing.join(', ')}. ` +
+        'Set them in your environment (or GitHub Secrets), or pass --dry-run to preview locally.',
+    );
+  }
+
+  const notion: NotionSyncClient =
+    options.notionClient ?? (new Client({ auth: token }) as unknown as NotionSyncClient);
+
+  const { dataSourceId, titlePropertyName } = await resolveDatabaseTarget(notion, databaseId!);
+  const results: SyncItemResult[] = [];
+
+  for (const doc of docs) {
+    const properties = buildNotionProperties(doc, titlePropertyName);
+    const blocks = markdownToNotionBlocks(doc.body);
+
+    const existing = await notion.dataSources.query({
+      data_source_id: dataSourceId,
+      filter: {
+        property: '期数',
+        rich_text: { equals: doc.id },
+      },
+      page_size: 1,
+    });
+
+    const existingPage = existing.results[0];
+    if (existingPage) {
+      await notion.pages.update({ page_id: existingPage.id, properties });
+      await replacePageBlocks(notion, existingPage.id, blocks);
+      results.push({
+        id: doc.id,
+        title: doc.title,
+        action: 'update',
+        pageId: existingPage.id,
+        blockCount: blocks.length,
+      });
+    } else {
+      const initialChunk = blocks.slice(0, MAX_BLOCKS_PER_REQUEST);
+      const created = await notion.pages.create({
+        parent: { database_id: databaseId! },
+        properties,
+        children: initialChunk,
+      });
+      for (let i = MAX_BLOCKS_PER_REQUEST; i < blocks.length; i += MAX_BLOCKS_PER_REQUEST) {
+        await notion.blocks.children.append({
+          block_id: created.id,
+          children: blocks.slice(i, i + MAX_BLOCKS_PER_REQUEST),
+        });
+      }
+      results.push({
+        id: doc.id,
+        title: doc.title,
+        action: 'create',
+        pageId: created.id,
+        blockCount: blocks.length,
+      });
+    }
+  }
+
+  return { dryRun: false, scanned: docs.length, results };
+}
+
+const isMainModule =
+  process.argv[1] !== undefined &&
+  path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+
+if (isMainModule) {
+  const dryRun = process.argv.slice(2).includes('--dry-run');
+  try {
+    const summary = await syncDevsToNotion({ dryRun });
+    const modeLabel = summary.dryRun ? '[DRY-RUN]' : '[LIVE]';
+    console.log(`${modeLabel} Scanned ${summary.scanned} devlog file(s):`);
+    for (const item of summary.results) {
+      console.log(
+        `  - #${item.id} (${item.action}, ${item.blockCount} blocks): ${item.title}` +
+          (item.pageId ? ` -> ${item.pageId}` : ''),
+      );
+    }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error(`[sync-notion] Error: ${message}`);
+    process.exitCode = 1;
+  }
+}

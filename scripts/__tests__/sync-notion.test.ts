@@ -1,0 +1,209 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  buildNotionProperties,
+  markdownToNotionBlocks,
+  parseInlineRichText,
+  scanDevlogFiles,
+  syncDevsToNotion,
+  type NotionSyncClient,
+} from '../sync-notion.js';
+
+const tempDirs: string[] = [];
+
+function createTempRepo(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'neeko-notion-test-'));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()!;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe('scanDevlogFiles', () => {
+  it('scans numbered devlog files and ignores TEMPLATE.md and non-numbered files', () => {
+    const repo = createTempRepo();
+    fs.mkdirSync(path.join(repo, 'devlog'), { recursive: true });
+    fs.writeFileSync(path.join(repo, 'devlog', 'TEMPLATE.md'), '# Template');
+    fs.writeFileSync(path.join(repo, 'devlog', 'README.md'), '# Readme');
+    fs.writeFileSync(
+      path.join(repo, 'devlog', '001-genesis.md'),
+      [
+        '---',
+        'id: "001"',
+        'title: "001 - Genesis"',
+        'date: "2026-11-22"',
+        'phase: "Phase 1"',
+        'status: "Done"',
+        'topics: ["protocol", "adr"]',
+        '---',
+        '',
+        '# Genesis',
+      ].join('\n'),
+    );
+
+    const docs = scanDevlogFiles(repo);
+    expect(docs).toHaveLength(1);
+    expect(docs[0]?.id).toBe('001');
+    expect(docs[0]?.topics).toEqual(['protocol', 'adr']);
+  });
+});
+
+describe('markdownToNotionBlocks', () => {
+  it('converts headings, lists, code blocks, quotes, and <details> into Toggle blocks', () => {
+    const md = [
+      '# Main Heading',
+      '## Sub Heading',
+      '',
+      'A paragraph with **bold**, `inlineCode`, and [link](https://example.com).',
+      '',
+      '- Bullet one',
+      '1. Numbered one',
+      '',
+      '> Quoted insight',
+      '',
+      '```ts',
+      'const neeko = true;',
+      '```',
+      '',
+      '<details>',
+      '<summary>沟通细节与技术备忘</summary>',
+      '',
+      '### 内部小节',
+      '- 细节 A',
+      '',
+      '</details>',
+    ].join('\n');
+
+    const blocks = markdownToNotionBlocks(md);
+    const types = blocks.map((b) => b.type);
+
+    expect(types).toEqual([
+      'heading_1',
+      'heading_2',
+      'paragraph',
+      'bulleted_list_item',
+      'numbered_list_item',
+      'quote',
+      'code',
+      'toggle',
+    ]);
+
+    const codeBlock = blocks[6] as Extract<(typeof blocks)[number], { type?: 'code' }>;
+    expect(codeBlock.code.language).toBe('typescript');
+
+    const toggleBlock = blocks[7] as Extract<(typeof blocks)[number], { type?: 'toggle' }>;
+    expect(toggleBlock.toggle.rich_text[0]?.type).toBe('text');
+    expect(toggleBlock.toggle.children).toHaveLength(2);
+    expect(toggleBlock.toggle.children?.[0]?.type).toBe('heading_3');
+    expect(toggleBlock.toggle.children?.[1]?.type).toBe('bulleted_list_item');
+  });
+
+  it('chunks rich_text segments exceeding 2000 characters', () => {
+    const longText = 'a'.repeat(4500);
+    const segments = parseInlineRichText(longText);
+    expect(segments).toHaveLength(3);
+    expect((segments[0] as { text: { content: string } }).text.content).toHaveLength(2000);
+    expect((segments[2] as { text: { content: string } }).text.content).toHaveLength(500);
+  });
+});
+
+describe('syncDevsToNotion', () => {
+  it('runs dry-run without Notion credentials', async () => {
+    const repo = createTempRepo();
+    fs.mkdirSync(path.join(repo, 'devlog'), { recursive: true });
+    fs.writeFileSync(
+      path.join(repo, 'devlog', '001-test.md'),
+      '---\nid: "001"\ntitle: "Test Entry"\ndate: "2026-11-22"\nphase: "Phase 1"\nstatus: "Done"\ntopics: ["test"]\n---\nHello world',
+    );
+
+    const summary = await syncDevsToNotion({ rootDir: repo, dryRun: true, env: {} });
+    expect(summary.dryRun).toBe(true);
+    expect(summary.scanned).toBe(1);
+    expect(summary.results[0]).toEqual({
+      id: '001',
+      title: 'Test Entry',
+      action: 'dry-run',
+      blockCount: 1,
+    });
+  });
+
+  it('throws a clear error when NOTION_TOKEN or NOTION_DATABASE_ID is missing in live mode', async () => {
+    const repo = createTempRepo();
+    await expect(
+      syncDevsToNotion({ rootDir: repo, dryRun: false, env: {} }),
+    ).rejects.toThrow(/NOTION_TOKEN, NOTION_DATABASE_ID/);
+  });
+
+  it('creates new pages and updates existing pages idempotently by 期数', async () => {
+    const repo = createTempRepo();
+    fs.mkdirSync(path.join(repo, 'devlog'), { recursive: true });
+    fs.writeFileSync(
+      path.join(repo, 'devlog', '001-first.md'),
+      '---\nid: "001"\ntitle: "First"\ndate: "2026-11-22"\nphase: "Phase 1"\nstatus: "Done"\ntopics: ["a"]\n---\nBody 1',
+    );
+    fs.writeFileSync(
+      path.join(repo, 'devlog', '002-second.md'),
+      '---\nid: "002"\ntitle: "Second"\ndate: "2026-11-22"\nphase: "Phase 1"\nstatus: "Done"\ntopics: ["b"]\n---\nBody 2',
+    );
+
+    const mockClient: NotionSyncClient = {
+      databases: {
+        retrieve: vi.fn(async () => ({
+          data_sources: [{ id: 'ds_123' }],
+          properties: { Name: { type: 'title' } },
+        })),
+      },
+      dataSources: {
+        retrieve: vi.fn(async () => ({ properties: { Name: { type: 'title' } } })),
+        query: vi.fn(async ({ filter }) => {
+          if (filter?.rich_text.equals === '001') {
+            return { results: [{ id: 'page_existing_001' }] };
+          }
+          return { results: [] };
+        }),
+      },
+      pages: {
+        create: vi.fn(async () => ({ id: 'page_created_002' })),
+        update: vi.fn(async () => ({ id: 'page_existing_001' })),
+      },
+      blocks: {
+        delete: vi.fn(async () => ({})),
+        children: {
+          list: vi.fn(async () => ({
+            results: [{ id: 'old_block_1' }],
+            has_more: false,
+            next_cursor: null,
+          })),
+          append: vi.fn(async () => ({})),
+        },
+      },
+    };
+
+    const summary = await syncDevsToNotion({
+      rootDir: repo,
+      dryRun: false,
+      env: { NOTION_TOKEN: 'secret_test', NOTION_DATABASE_ID: 'db_test' },
+      notionClient: mockClient,
+    });
+
+    expect(summary.scanned).toBe(2);
+    expect(summary.results).toEqual([
+      { id: '001', title: 'First', action: 'update', pageId: 'page_existing_001', blockCount: 1 },
+      { id: '002', title: 'Second', action: 'create', pageId: 'page_created_002', blockCount: 1 },
+    ]);
+    expect(mockClient.pages.update).toHaveBeenCalledTimes(1);
+    expect(mockClient.blocks.delete).toHaveBeenCalledWith({ block_id: 'old_block_1' });
+    expect(mockClient.pages.create).toHaveBeenCalledTimes(1);
+
+    const props = buildNotionProperties(scanDevlogFiles(repo)[0]!, 'Name');
+    expect(props['Name']).toBeDefined();
+    expect(props['期数']).toBeDefined();
+  });
+});
