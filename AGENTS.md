@@ -28,3 +28,17 @@ This is a TypeScript `pnpm` monorepo (`Node 22+`). Keep layers cleanly decoupled
 - **iOS 3D Performance Budget**: Prefer VRM 1.0 + MToon cel-shaded materials (swappable skin architecture). Target 60fps active / 30fps idle, pause render loop on background tab, keep draw calls and texture memory lean so iPhone stays cool.
 - **Devlog Discipline**: After completing any milestone task, draft/update a Notion-ready Markdown entry under `devlog/` with Goal, Key Decisions, Verification Results, Pitfalls, and a placeholder section for Neeko's future commentary.
 - **Green Gates**: Before reporting completion on any task, `pnpm typecheck` and `pnpm test` MUST pass with zero errors.
+
+## Agent skills
+
+### Issue tracker
+
+GitHub Issues on `cs1lion/Neeko` via `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Canonical default triage vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context layout (`GLOSSARY.md` at repo root, specs & ADRs under `docs/` / `docs/adr/`, devlogs under `devlog/`). Verification gates: `pnpm typecheck` and `pnpm test`. See `docs/agents/domain.md`.
