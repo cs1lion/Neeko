@@ -32,6 +32,9 @@ importers:
       '@neeko/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
+      zod:
+        specifier: ^3.24.2
+        version: 3.25.76
 
   apps/client:
     dependencies:
@@ -90,6 +93,9 @@ importers:
       '@neeko/protocol':
         specifier: workspace:*
         version: link:../protocol
+      zod:
+        specifier: ^3.24.2
+        version: 3.25.76
 
   packages/protocol:
     dependencies:

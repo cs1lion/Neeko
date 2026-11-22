@@ -1,0 +1,549 @@
+import crypto from 'node:crypto';
+import {
+  FileMemoryStore,
+  runNightlyDreaming,
+  StubReasoningProvider,
+  type DreamingEventInput,
+} from '@neeko/memory';
+import {
+  createIdleAmbientState,
+  createInitialEmotionState,
+  decayMood,
+  emotionToAvatarHint,
+  evaluateEmotionMoment,
+  systemClock,
+  type AvatarCommand,
+  type BrainDeltaEvent,
+  type Clock,
+  type DeferredApproval,
+  type EmotionMomentType,
+  type EmotionState,
+  type InboxEvent,
+  type OutboxMessage,
+  type PersonaExpressionProvider,
+  type ReasoningModelProvider,
+  type RoomAmbientState,
+  type SessionSnapshot,
+  type ToolFact,
+} from '@neeko/protocol';
+import type { BrainStore, StoredInboxEvent } from './brain-store.js';
+import { expressWithGuardrails, StubPersonaProvider } from './persona.js';
+
+export const DEFAULT_NIGHTLY_DREAMING_TIMER_ID = 'tmr_nightly_dreaming' as const;
+
+export interface AlwaysOnBrainOptions {
+  readonly brainStore: BrainStore;
+  readonly memoryStore: FileMemoryStore;
+  readonly clock?: Clock;
+  readonly personaProvider?: PersonaExpressionProvider;
+  readonly reasoningProvider?: ReasoningModelProvider;
+  readonly workerId?: string;
+  readonly leaseTtlMs?: number;
+  readonly coalesceWindowMs?: number;
+  readonly maxBatchSize?: number;
+  readonly maxAttempts?: number;
+}
+
+export type BrainDeltaListener = (events: readonly BrainDeltaEvent[]) => void | Promise<void>;
+
+export interface ScheduleFollowUpInput {
+  readonly id?: string;
+  readonly label: string;
+  readonly fireAt: string;
+  readonly payload?: Record<string, unknown>;
+}
+
+function isBypassEvent(event: InboxEvent): boolean {
+  if (event.source === 'approval_decision' || event.source === 'call_response') {
+    return true;
+  }
+  return event.payload.urgent === true;
+}
+
+/**
+ * Always-On Brain core orchestrator:
+ * - Single-active worker lease + fencing checks
+ * - 350ms coalescing batch with urgent/approval/call bypass
+ * - Per-event poison-pill isolation (3 retries -> dead_letter)
+ * - Crash-safe dual-write order (FileMemoryStore first -> SQLite fenced commit second)
+ * - Deterministic `tick()` and `flush()` test hooks
+ */
+export class AlwaysOnBrain {
+  protected readonly brainStore: BrainStore;
+  protected readonly memoryStore: FileMemoryStore;
+  protected readonly clock: Clock;
+  protected readonly personaProvider: PersonaExpressionProvider;
+  protected readonly reasoningProvider: ReasoningModelProvider;
+  protected readonly workerId: string;
+  protected readonly leaseTtlMs: number;
+  protected readonly coalesceWindowMs: number;
+  protected readonly maxBatchSize: number;
+  protected readonly maxAttempts: number;
+
+  protected leaseId: string | null = null;
+  private started = false;
+  private flushTimer: ReturnType<typeof setTimeout> | null = null;
+  private flushChain: Promise<void> = Promise.resolve();
+  private readonly deltaListeners = new Set<BrainDeltaListener>();
+  private signalHandlers: Array<{ signal: NodeJS.Signals; handler: () => void }> = [];
+
+  constructor(options: AlwaysOnBrainOptions) {
+    this.brainStore = options.brainStore;
+    this.memoryStore = options.memoryStore;
+    this.clock = options.clock ?? systemClock;
+    this.personaProvider = options.personaProvider ?? new StubPersonaProvider();
+    this.reasoningProvider = options.reasoningProvider ?? new StubReasoningProvider();
+    this.workerId = options.workerId ?? `pid-${process.pid}`;
+    this.leaseTtlMs = options.leaseTtlMs ?? 30_000;
+    this.coalesceWindowMs = options.coalesceWindowMs ?? 350;
+    this.maxBatchSize = options.maxBatchSize ?? 20;
+    this.maxAttempts = options.maxAttempts ?? 3;
+  }
+
+  public onDelta(listener: BrainDeltaListener): () => void {
+    this.deltaListeners.add(listener);
+    return () => {
+      this.deltaListeners.delete(listener);
+    };
+  }
+
+  protected async emitDeltas(events: readonly BrainDeltaEvent[]): Promise<void> {
+    if (events.length === 0) return;
+    for (const listener of this.deltaListeners) {
+      await listener(events);
+    }
+  }
+
+  public async start(options: { registerSignalHandlers?: boolean } = {}): Promise<void> {
+    if (this.started) return;
+
+    this.brainStore.init();
+    await this.memoryStore.init();
+
+    const leaseId = this.brainStore.acquireLease(this.workerId, this.leaseTtlMs);
+    if (!leaseId) {
+      throw new Error('Another active Brain worker currently holds the lease');
+    }
+    this.leaseId = leaseId;
+    this.brainStore.reclaimExpiredProcessingEvents();
+
+    // Seed default nightly Dreaming schedule if missing
+    if (!this.brainStore.getTimer(DEFAULT_NIGHTLY_DREAMING_TIMER_ID)) {
+      this.brainStore.upsertTimer({
+        id: DEFAULT_NIGHTLY_DREAMING_TIMER_ID,
+        kind: 'schedule',
+        label: 'Nightly Dreaming Digest',
+        status: 'pending',
+        cron: '0 4 * * *',
+        timezone: 'Asia/Shanghai',
+        createdAt: this.clock.nowIso(),
+        payload: { kind: 'nightly_dreaming' },
+      });
+    }
+
+    // Seed idle ambient state if missing
+    if (!this.brainStore.getAmbientState()) {
+      this.brainStore.setAmbientState(createIdleAmbientState(this.clock.nowIso()));
+    }
+
+    await this.onStartupRecovery();
+
+    if (options.registerSignalHandlers) {
+      this.attachSignalHandlers();
+    }
+
+    this.started = true;
+  }
+
+  protected async onStartupRecovery(): Promise<void> {
+    // Extended in T4 for executing -> failed crash recovery
+  }
+
+  private attachSignalHandlers(): void {
+    const signals: NodeJS.Signals[] = ['SIGINT', 'SIGTERM'];
+    for (const signal of signals) {
+      const handler = () => {
+        void this.stop();
+      };
+      process.once(signal, handler);
+      this.signalHandlers.push({ signal, handler });
+    }
+  }
+
+  public async stop(): Promise<void> {
+    if (this.flushTimer !== null) {
+      clearTimeout(this.flushTimer);
+      this.flushTimer = null;
+    }
+
+    for (const { signal, handler } of this.signalHandlers) {
+      process.removeListener(signal, handler);
+    }
+    this.signalHandlers = [];
+
+    await this.flushChain;
+
+    if (this.leaseId) {
+      this.brainStore.releaseLease(this.leaseId);
+      this.leaseId = null;
+    }
+
+    this.brainStore.close();
+    this.started = false;
+  }
+
+  public async enqueueEvent(
+    rawEvent: InboxEvent,
+    options: { scheduleFlush?: boolean } = {},
+  ): Promise<{ inserted: boolean }> {
+    const normalized = this.normalizeInboundEvent(rawEvent);
+    const res = this.brainStore.enqueueEvent(normalized);
+    if (res.inserted && options.scheduleFlush) {
+      if (isBypassEvent(normalized)) {
+        if (this.flushTimer !== null) {
+          clearTimeout(this.flushTimer);
+          this.flushTimer = null;
+        }
+        void this.flush();
+      } else if (this.flushTimer === null) {
+        this.flushTimer = setTimeout(() => {
+          this.flushTimer = null;
+          void this.flush();
+        }, this.coalesceWindowMs);
+      }
+    }
+    return res;
+  }
+
+  protected normalizeInboundEvent(event: InboxEvent): InboxEvent {
+    return event;
+  }
+
+  public scheduleFollowUp(input: ScheduleFollowUpInput): string {
+    const id = input.id ?? `tmr_${crypto.randomUUID()}`;
+    this.brainStore.upsertTimer({
+      id,
+      kind: 'follow_up',
+      label: input.label,
+      status: 'pending',
+      fireAt: input.fireAt,
+      createdAt: this.clock.nowIso(),
+      payload: input.payload ?? {},
+    });
+    return id;
+  }
+
+  /**
+   * Deterministic step entrypoint for timer scanning and timeout sweeps (zero real timers).
+   */
+  public async tick(): Promise<void> {
+    if (!this.leaseId) return;
+    this.brainStore.renewLease(this.leaseId, this.leaseTtlMs);
+    this.brainStore.fireDueTimers();
+    await this.onTickSweep();
+  }
+
+  protected async onTickSweep(): Promise<void> {
+    // Extended in T4 for approval expiry and persistent call_invite timeout
+  }
+
+  /**
+   * Deterministic step entrypoint to claim and process pending inbox events serially.
+   */
+  public async flush(): Promise<number> {
+    let processedCount = 0;
+    this.flushChain = this.flushChain.then(async () => {
+      if (!this.leaseId) return;
+      this.brainStore.renewLease(this.leaseId, this.leaseTtlMs);
+      const batch = this.brainStore.claimPendingEvents(this.leaseId, this.maxBatchSize);
+      for (const item of batch) {
+        await this.processSingleEventSafely(item);
+        processedCount += 1;
+      }
+    });
+    await this.flushChain;
+    return processedCount;
+  }
+
+  private async processSingleEventSafely(event: StoredInboxEvent): Promise<void> {
+    if (!this.leaseId) return;
+    try {
+      const deltas = await this.handleEvent(event);
+      // Commit fenced completion AFTER idempotent memory writes succeeded
+      this.brainStore.completeEvent(event.id, this.leaseId);
+      await this.emitDeltas(deltas);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      const result = this.brainStore.retryOrDeadLetterEvent(
+        event.id,
+        this.leaseId,
+        message,
+        this.maxAttempts,
+        1_000,
+      );
+      if (result.deadLettered) {
+        const alert: OutboxMessage = {
+          id: `out_dlq_${crypto.randomUUID()}`,
+          channel: 'silent_log',
+          priority: 'high',
+          content: `Dead-lettered inbox event ${event.id} (${event.source}): ${message}`,
+          createdAt: this.clock.nowIso(),
+        };
+        this.brainStore.enqueueOutbox(alert, `dlq:${event.id}`, 'dispatched');
+      }
+    }
+  }
+
+  protected async handleEvent(event: StoredInboxEvent): Promise<BrainDeltaEvent[]> {
+    if (event.payload.__forceThrow === true) {
+      throw new Error('Simulated poison-pill failure');
+    }
+
+    const deltas: BrainDeltaEvent[] = [];
+    const nowIso = this.clock.nowIso();
+    const moodFile = await this.memoryStore.loadMoodState();
+    let nextMood = moodFile.state;
+
+    const kind = typeof event.payload.kind === 'string' ? event.payload.kind : '';
+    const facts: ToolFact[] = [];
+
+    if (kind === 'late_night_commit') {
+      const localHour =
+        typeof event.payload.localHour === 'number' ? event.payload.localHour : 2;
+      const codingDurationMinutes =
+        typeof event.payload.codingDurationMinutes === 'number'
+          ? event.payload.codingDurationMinutes
+          : 90;
+
+      nextMood = evaluateEmotionMoment(nextMood, {
+        kind: 'late_night_coding',
+        localHour,
+        codingDurationMinutes,
+        nowIso,
+      });
+
+      facts.push({
+        factId: `fact_${event.id}`,
+        source: event.source,
+        category: 'late_night_commit',
+        summary: `检测到凌晨 ${localHour}:00 提交代码（连续编程 ${codingDurationMinutes} 分钟）`,
+        severity: 'warning',
+        details: { localHour, codingDurationMinutes },
+        untrusted: event.trustLevel === 'untrusted',
+        injectionSuspected: false,
+        timestamp: nowIso,
+      });
+    } else if (kind === 'nightly_dreaming') {
+      const dreamEvents: DreamingEventInput[] = [
+        {
+          id: event.id,
+          source: event.source,
+          summary: '夜间例行 Dreaming 回顾当日记录并整理记忆。',
+          timestamp: nowIso,
+          tags: ['dreaming'],
+        },
+      ];
+      const result = await runNightlyDreaming({
+        memoryStore: this.memoryStore,
+        reasoningProvider: this.reasoningProvider,
+        events: dreamEvents,
+        clock: this.clock,
+      });
+      const reloadedMood = await this.memoryStore.loadMoodState();
+      nextMood = reloadedMood.state;
+
+      facts.push({
+        factId: `fact_${event.id}`,
+        source: event.source,
+        category: 'dreaming_completed',
+        summary: result.skipped
+          ? `今日（${result.diaryDate}）已完成 Dreaming 整理，跳过重复写入。`
+          : `已完成 ${result.diaryDate} 夜间观察日记与长期记忆整理。`,
+        severity: 'info',
+        details: { ...result },
+        untrusted: false,
+        injectionSuspected: false,
+        timestamp: nowIso,
+      });
+
+      const ambient: RoomAmbientState = {
+        monitorMode: 'dreaming',
+        accentHex: '#60a5fa',
+        pulse: 'breathe',
+        label: '夜间 Dreaming 整理完成',
+        updatedAt: nowIso,
+      };
+      this.brainStore.setAmbientState(ambient);
+      deltas.push({ kind: 'ambient.updated', ambientState: ambient, timestamp: nowIso });
+    } else if (kind === 'follow_up_check') {
+      const note = typeof event.payload.note === 'string' ? event.payload.note : '例行跟进提醒';
+      facts.push({
+        factId: `fact_${event.id}`,
+        source: event.source,
+        category: 'follow_up',
+        summary: note,
+        severity: 'info',
+        details: event.payload,
+        untrusted: false,
+        injectionSuspected: false,
+        timestamp: nowIso,
+      });
+    } else {
+      facts.push({
+        factId: `fact_${event.id}`,
+        source: event.source,
+        category: kind || event.source,
+        summary:
+          typeof event.payload.summary === 'string'
+            ? event.payload.summary
+            : `收到来自 ${event.source} 的事件`,
+        severity: 'info',
+        details: event.payload,
+        untrusted: event.trustLevel === 'untrusted',
+        injectionSuspected: false,
+        timestamp: nowIso,
+      });
+    }
+
+    // Step 1 of Dual-Write: idempotent memory file writes first
+    if (kind !== 'nightly_dreaming') {
+      await this.memoryStore.saveMoodState(nextMood, event.id);
+    }
+
+    const soulExcerpt = await this.memoryStore.readUserRules();
+    const recentMsgs = (await this.memoryStore.listPastMessages())
+      .slice(-5)
+      .map((m) => m.snippet);
+
+    const personaOut = await expressWithGuardrails(this.personaProvider, {
+      facts,
+      soulExcerpt,
+      emotionState: nextMood,
+      recentMessages: recentMsgs,
+      nowIso,
+    });
+
+    const outMsg = await this.dispatchPersonaOutbox(event, personaOut, facts);
+    if (outMsg) {
+      await this.memoryStore.recordPastMessage({
+        id: outMsg.id,
+        channel: outMsg.channel,
+        topicKey: facts[0]?.category ?? event.source,
+        content: outMsg.content,
+      });
+      deltas.push({ kind: 'outbox.message', message: outMsg, timestamp: nowIso });
+    }
+
+    const avatarCmd = personaOut.avatarCommand ?? emotionToAvatarHint(nextMood);
+    deltas.push({ kind: 'emotion.updated', emotionState: nextMood, timestamp: nowIso });
+    deltas.push({ kind: 'avatar.command', avatarCommand: avatarCmd, timestamp: nowIso });
+    deltas.push({
+      kind: 'memory.updated',
+      memorySummary: await this.memoryStore.getMemorySummary(
+        this.brainStore.listPendingApprovals().length,
+      ),
+      timestamp: nowIso,
+    });
+
+    return deltas;
+  }
+
+  protected async dispatchPersonaOutbox(
+    event: InboxEvent,
+    personaOut: Awaited<ReturnType<typeof expressWithGuardrails>>,
+    _facts: readonly ToolFact[],
+  ): Promise<OutboxMessage | null> {
+    const outMsg: OutboxMessage = {
+      id: `out_${crypto.randomUUID()}`,
+      channel: personaOut.channel,
+      priority: personaOut.priority,
+      content: personaOut.utterance,
+      suggestedMoment: personaOut.suggestedMoment ?? null,
+      createdAt: this.clock.nowIso(),
+    };
+    this.brainStore.enqueueOutbox(outMsg, `${event.source}:${event.idempotencyKey}`, 'dispatched');
+    return outMsg;
+  }
+
+  public async applyEmotionDebug(action: {
+    readonly action: 'trigger_moment' | 'fast_forward_decay' | 'reset';
+    readonly momentType?: EmotionMomentType;
+  }): Promise<{ emotionState: EmotionState; avatarCommand: AvatarCommand }> {
+    const nowIso = this.clock.nowIso();
+    const current = (await this.memoryStore.loadMoodState()).state;
+    let next: EmotionState;
+
+    if (action.action === 'reset') {
+      next = createInitialEmotionState(nowIso);
+    } else if (action.action === 'fast_forward_decay') {
+      next = decayMood(current, 15);
+    } else {
+      const mType = action.momentType ?? 'milestone_celebration';
+      switch (mType) {
+        case 'late_night_coding':
+          next = evaluateEmotionMoment(current, {
+            kind: 'late_night_coding',
+            localHour: 2,
+            codingDurationMinutes: 95,
+            nowIso,
+          });
+          break;
+        case 'long_time_no_see':
+          next = evaluateEmotionMoment(current, {
+            kind: 'long_time_no_see',
+            hoursSinceLastContact: 64,
+            nowIso,
+          });
+          break;
+        case 'milestone_celebration':
+          next = evaluateEmotionMoment(current, {
+            kind: 'milestone_celebration',
+            milestoneTitle: '完成阶段里程碑',
+            significance: 0.9,
+            nowIso,
+          });
+          break;
+        case 'caught_bluffing':
+          next = evaluateEmotionMoment(current, {
+            kind: 'caught_bluffing',
+            severity: 0.85,
+            context: '被主人抓包嘴硬',
+            nowIso,
+          });
+          break;
+      }
+    }
+
+    await this.memoryStore.saveMoodState(next);
+    const avatarCommand = emotionToAvatarHint(next);
+    await this.emitDeltas([
+      { kind: 'emotion.updated', emotionState: next, timestamp: nowIso },
+      { kind: 'avatar.command', avatarCommand, timestamp: nowIso },
+    ]);
+    return { emotionState: next, avatarCommand };
+  }
+
+  public async getSnapshot(): Promise<SessionSnapshot> {
+    const moodState = (await this.memoryStore.loadMoodState()).state;
+    const pendingRaw = this.brainStore.listPendingApprovals();
+    const pendingApprovals: DeferredApproval[] = pendingRaw.map(
+      ({ actionInvocation: _a, taskProgressId: _t, sourceEventId: _s, ...pub }) => pub,
+    );
+
+    const ambientState =
+      this.brainStore.getAmbientState() ?? createIdleAmbientState(this.clock.nowIso());
+    const activeCallInvite = this.brainStore.getActiveCallInvite();
+    const recentOutbox = this.brainStore.listRecentOutbox(20);
+    const memorySummary = await this.memoryStore.getMemorySummary(pendingApprovals.length);
+
+    return {
+      emotionState: moodState,
+      avatarCommand: emotionToAvatarHint(moodState),
+      ambientState,
+      pendingApprovals,
+      activeCallInvite,
+      recentOutbox,
+      memorySummary,
+    };
+  }
+}
