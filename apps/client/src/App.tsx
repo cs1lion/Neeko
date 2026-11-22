@@ -1,0 +1,408 @@
+import {
+  createInitialEmotionState,
+  decayMood,
+  emotionToAvatarHint,
+  evaluateEmotionMoment,
+  type EmotionMomentType,
+  type EmotionState,
+} from '@neeko/protocol';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { CreatorDrawer } from './components/CreatorDrawer.js';
+import { MomentCaptionPill } from './components/MomentCaptionPill.js';
+import { StatusToast, type ToastMessage } from './components/StatusToast.js';
+import { TelemetryPill } from './components/TelemetryPill.js';
+import { getMomentPresetMeta, type MomentPresetMeta } from './engine/moment-presets.js';
+import {
+  DEFAULT_LOOK_TUNING,
+  DEFAULT_PLACEHOLDER_METRICS,
+  type CameraPreset,
+  type CreatorTab,
+  type LookTuning,
+  type VowelViseme,
+} from './engine/types.js';
+import { NeekoCanvas } from './scene/NeekoCanvas.js';
+import { createSceneBridge, type TelemetrySnapshot } from './scene/scene-bridge.js';
+import {
+  disposeLoadedVrm,
+  loadVrmFromFile,
+  tryLoadDefaultVrm,
+  type LoadedVrmAsset,
+} from './scene/vrm-loader.js';
+import { loadClientPreferences, saveClientPreferences } from './storage/preferences.js';
+
+const INITIAL_TELEMETRY: TelemetrySnapshot = {
+  fps: 60,
+  targetFps: 60,
+  mode: 'active_60',
+  drawCalls: 0,
+  triangles: 0,
+};
+
+export function App() {
+  const initialPrefs = useMemo(() => loadClientPreferences(), []);
+
+  const [emotionState, setEmotionState] = useState<EmotionState>(() =>
+    createInitialEmotionState(new Date().toISOString()),
+  );
+  const avatarCommand = useMemo(() => emotionToAvatarHint(emotionState), [emotionState]);
+
+  const [lookTuning, setLookTuning] = useState<LookTuning>(initialPrefs.lookTuning);
+  const [cameraPreset, setCameraPreset] = useState<CameraPreset>(initialPrefs.cameraPreset);
+  const [showTelemetry, setShowTelemetry] = useState<boolean>(initialPrefs.showTelemetry);
+
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<CreatorTab>('emotion');
+  const [freeOrbit, setFreeOrbit] = useState(false);
+  const [force30fps, setForce30fps] = useState(false);
+
+  const [simulatedSpeech, setSimulatedSpeech] = useState(false);
+  const [micActive, setMicActive] = useState(false);
+  const [manualViseme, setManualViseme] = useState<VowelViseme | null>(null);
+
+  const [vrmAsset, setVrmAsset] = useState<LoadedVrmAsset | null>(null);
+  const [vrmLoading, setVrmLoading] = useState(false);
+  const [activeCaption, setActiveCaption] = useState<MomentPresetMeta | null>(null);
+  const [toast, setToast] = useState<ToastMessage | null>(null);
+  const [telemetry, setTelemetry] = useState<TelemetrySnapshot>(INITIAL_TELEMETRY);
+  const [contextLost, setContextLost] = useState(false);
+  const [dragHoverVrm, setDragHoverVrm] = useState(false);
+
+  const toastTimerRef = useRef<number | null>(null);
+  const captionTimerRef = useRef<number | null>(null);
+  const toastIdRef = useRef(0);
+  const vrmAssetRef = useRef<LoadedVrmAsset | null>(null);
+
+  const bridgeRef = useRef(
+    createSceneBridge(
+      avatarCommand,
+      emotionState.current.arousal,
+      initialPrefs.lookTuning,
+      initialPrefs.cameraPreset,
+      initialPrefs.showTelemetry,
+    ),
+  );
+
+  const showToast = useCallback((text: string, kind: ToastMessage['kind'] = 'info', ms = 3600) => {
+    toastIdRef.current += 1;
+    setToast({ id: toastIdRef.current, kind, text });
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, ms);
+  }, []);
+
+  // Sync discrete UI state into the pre-allocated mutable SceneBridge (never triggers 60fps React renders)
+  useEffect(() => {
+    const bridge = bridgeRef.current;
+    bridge.inputs.command = avatarCommand;
+    bridge.inputs.arousal = emotionState.current.arousal;
+    bridge.inputs.lookTuning = lookTuning;
+    bridge.inputs.manualViseme = manualViseme;
+    bridge.inputs.simulatedSpeechActive = simulatedSpeech;
+    bridge.cameraPreset = cameraPreset;
+    bridge.drawerOpen = drawerOpen;
+    bridge.freeOrbit = freeOrbit;
+    bridge.showTelemetry = showTelemetry;
+    bridge.scheduler.setForceIdleFps(force30fps);
+    bridge.scheduler.markActivity(performance.now());
+  }, [
+    avatarCommand,
+    emotionState.current.arousal,
+    lookTuning,
+    manualViseme,
+    simulatedSpeech,
+    cameraPreset,
+    drawerOpen,
+    freeOrbit,
+    showTelemetry,
+    force30fps,
+  ]);
+
+  // Wire throttled (~3Hz) telemetry callback & poke feedback
+  useEffect(() => {
+    const bridge = bridgeRef.current;
+    bridge.onTelemetryPush = (snapshot) => {
+      setTelemetry(snapshot);
+    };
+    bridge.onPokeVisualCallback = null;
+    return () => {
+      bridge.onTelemetryPush = null;
+    };
+  }, []);
+
+  // Persist visual preferences safely in localStorage
+  useEffect(() => {
+    saveClientPreferences({
+      lookTuning,
+      cameraPreset,
+      showTelemetry,
+    });
+  }, [lookTuning, cameraPreset, showTelemetry]);
+
+  // Attempt loading optional default `/models/neeko.vrm` on boot
+  useEffect(() => {
+    let cancelled = false;
+    void tryLoadDefaultVrm('/models/neeko.vrm').then((loaded) => {
+      if (cancelled) {
+        disposeLoadedVrm(loaded);
+        return;
+      }
+      if (loaded) {
+        const previous = vrmAssetRef.current;
+        vrmAssetRef.current = loaded;
+        bridgeRef.current.modelMetrics = loaded.metrics;
+        bridgeRef.current.scheduler.markActivity(performance.now());
+        setVrmAsset(loaded);
+        disposeLoadedVrm(previous);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Cleanup on unmount
+  useEffect(() => {
+    const bridge = bridgeRef.current;
+    return () => {
+      bridge.micAnalyzer.stop();
+      disposeLoadedVrm(vrmAssetRef.current);
+      vrmAssetRef.current = null;
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+      if (captionTimerRef.current !== null) window.clearTimeout(captionTimerRef.current);
+    };
+  }, []);
+
+  const handleTriggerMoment = useCallback((type: EmotionMomentType) => {
+    const nowIso = new Date().toISOString();
+    const preset = getMomentPresetMeta(type);
+    setEmotionState((prev) => evaluateEmotionMoment(prev, preset.buildSignal(nowIso)));
+
+    bridgeRef.current.runtime.triggerMomentLipSyncBurst(preset.lipSyncBurstSec);
+    bridgeRef.current.scheduler.markActivity(performance.now());
+
+    setActiveCaption(preset);
+    if (captionTimerRef.current !== null) {
+      window.clearTimeout(captionTimerRef.current);
+    }
+    captionTimerRef.current = window.setTimeout(() => {
+      setActiveCaption(null);
+      captionTimerRef.current = null;
+    }, 4800);
+  }, []);
+
+  const handleFastForwardDecay = useCallback(() => {
+    setEmotionState((prev) => {
+      const next = decayMood(prev, 15);
+      if (!next.activeMoment) {
+        setActiveCaption(null);
+      }
+      return next;
+    });
+    bridgeRef.current.scheduler.markActivity(performance.now());
+  }, []);
+
+  const handleResetEmotion = useCallback(() => {
+    setEmotionState(createInitialEmotionState(new Date().toISOString()));
+    bridgeRef.current.runtime.clearMomentLipSyncBurst();
+    bridgeRef.current.scheduler.markActivity(performance.now());
+    setActiveCaption(null);
+  }, []);
+
+  const handleToggleMic = useCallback(async () => {
+    const bridge = bridgeRef.current;
+    if (bridge.micAnalyzer.isActive()) {
+      bridge.micAnalyzer.stop();
+      setMicActive(false);
+      showToast('已关闭麦克风实时口型', 'info', 2200);
+      return;
+    }
+
+    const res = await bridge.micAnalyzer.start();
+    if (!res.ok) {
+      setMicActive(false);
+      showToast(res.message, 'error', 5200);
+      return;
+    }
+
+    setMicActive(true);
+    bridge.scheduler.markActivity(performance.now());
+    showToast('麦克风口型已开启，对着手机说话试试吧', 'success', 2800);
+  }, [showToast]);
+
+  // Atomic VRM hot-swap: only commits and disposes old model AFTER new VRM passes full load & validation
+  const handlePickVrmFile = useCallback(
+    async (file: File) => {
+      setVrmLoading(true);
+      try {
+        const nextAsset = await loadVrmFromFile(file);
+        const previous = vrmAssetRef.current;
+        vrmAssetRef.current = nextAsset;
+        bridgeRef.current.modelMetrics = nextAsset.metrics;
+        bridgeRef.current.scheduler.markActivity(performance.now());
+        setVrmAsset(nextAsset);
+        disposeLoadedVrm(previous);
+        showToast(
+          `已试穿 ${nextAsset.name}（VRM ${nextAsset.metaVersion}.x · ${nextAsset.metrics.height.toFixed(2)}m）`,
+          'success',
+          3200,
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'VRM 模型加载失败，已保留当前形象。';
+        showToast(msg, 'error', 4500);
+      } finally {
+        setVrmLoading(false);
+      }
+    },
+    [showToast],
+  );
+
+  const handleResetToPlaceholder = useCallback(() => {
+    const previous = vrmAssetRef.current;
+    vrmAssetRef.current = null;
+    bridgeRef.current.modelMetrics = { ...DEFAULT_PLACEHOLDER_METRICS };
+    bridgeRef.current.scheduler.markActivity(performance.now());
+    setVrmAsset(null);
+    disposeLoadedVrm(previous);
+    showToast('已切回内置三渲二风格化占位体', 'info', 2400);
+  }, [showToast]);
+
+  const handleContextLost = useCallback(() => {
+    setContextLost(true);
+  }, []);
+
+  const handleContextRestored = useCallback(() => {
+    setContextLost(false);
+    showToast('3D 渲染上下文已自动恢复', 'success', 2600);
+  }, [showToast]);
+
+  const handleDragOver = useCallback((e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    if (!dragHoverVrm) setDragHoverVrm(true);
+  }, [dragHoverVrm]);
+
+  const handleDragLeave = useCallback((e: React.DragEvent<HTMLDivElement>) => {
+    if (e.currentTarget === e.target) {
+      setDragHoverVrm(false);
+    }
+  }, []);
+
+  const handleDrop = useCallback(
+    (e: React.DragEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      setDragHoverVrm(false);
+      const file = e.dataTransfer.files?.[0];
+      if (file) {
+        void handlePickVrmFile(file);
+      }
+    },
+    [handlePickVrmFile],
+  );
+
+  return (
+    <main
+      className="relative h-[100dvh] w-full overflow-hidden bg-[#111524]"
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+    >
+      {/* Fullscreen 3D Canvas */}
+      <NeekoCanvas
+        bridge={bridgeRef.current}
+        vrmAsset={vrmAsset}
+        freeOrbit={freeOrbit}
+        onContextLost={handleContextLost}
+        onContextRestored={handleContextRestored}
+      />
+
+      {/* Top-left throttled Telemetry Pill (mounted only when toggled on) */}
+      <TelemetryPill visible={showTelemetry} snapshot={telemetry} />
+
+      {/* Top safe-area Moment Caption Pill */}
+      <MomentCaptionPill preset={activeCaption} />
+
+      {/* Transient status/error Toast */}
+      <StatusToast toast={toast} drawerOpen={drawerOpen} />
+
+      {/* WebGL Context Lost recovery banner */}
+      {contextLost && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 px-6 text-center">
+          <div className="max-w-xs space-y-2 rounded-3xl border border-white/15 bg-slate-900/90 p-5">
+            <div className="text-sm font-semibold text-white">3D 画面暂停恢复中</div>
+            <p className="text-xs leading-relaxed text-slate-300">
+              系统临时回收了 WebGL 渲染上下文，稍等片刻即可自动恢复，或轻点下方刷新页面。
+            </p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="mt-2 rounded-xl bg-indigo-500 px-4 py-1.5 text-xs font-medium text-white"
+            >
+              重新加载房间
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Desktop drag-and-drop overlay */}
+      {dragHoverVrm && (
+        <div className="pointer-events-none fixed inset-0 z-40 flex items-center justify-center bg-indigo-950/60">
+          <div className="rounded-3xl border-2 border-dashed border-indigo-300/70 bg-slate-950/75 px-6 py-4 text-sm font-medium text-indigo-100">
+            松开手即可为 Neeko 热替换试穿本地 `.vrm` 模型
+          </div>
+        </div>
+      )}
+
+      {/* Bottom-right minimal floating Creator Drawer trigger (only when closed) */}
+      {!drawerOpen && (
+        <div className="pointer-events-none fixed bottom-0 right-4 z-20 neeko-safe-bottom">
+          <button
+            type="button"
+            onClick={() => setDrawerOpen(true)}
+            className="neeko-pill-glass pointer-events-auto flex items-center gap-2 rounded-full border border-white/15 bg-slate-950/60 px-3.5 py-2 text-xs font-medium text-slate-100 shadow-lg transition-transform active:scale-95"
+          >
+            <span className="inline-block h-2 w-2 rounded-full bg-indigo-400" />
+            <span>造物主调试</span>
+          </button>
+        </div>
+      )}
+
+      {/* Half-height Bottom Sheet Creator Drawer (unmounted when closed) */}
+      <CreatorDrawer
+        open={drawerOpen}
+        activeTab={activeTab}
+        onTabChange={setActiveTab}
+        onClose={() => setDrawerOpen(false)}
+        emotionState={emotionState}
+        avatarCommand={avatarCommand}
+        onTriggerMoment={handleTriggerMoment}
+        onFastForwardDecay={handleFastForwardDecay}
+        onResetEmotion={handleResetEmotion}
+        cameraPreset={cameraPreset}
+        onCameraPresetChange={setCameraPreset}
+        freeOrbit={freeOrbit}
+        onFreeOrbitChange={setFreeOrbit}
+        lookTuning={lookTuning}
+        onLookTuningChange={setLookTuning}
+        onResetLookTuning={() => setLookTuning({ ...DEFAULT_LOOK_TUNING })}
+        simulatedSpeech={simulatedSpeech}
+        onSimulatedSpeechChange={setSimulatedSpeech}
+        micActive={micActive}
+        onToggleMic={() => void handleToggleMic()}
+        activeManualViseme={manualViseme}
+        onManualVisemeChange={setManualViseme}
+        vrmAsset={vrmAsset}
+        vrmLoading={vrmLoading}
+        onPickVrmFile={(file) => void handlePickVrmFile(file)}
+        onResetToPlaceholder={handleResetToPlaceholder}
+        showTelemetry={showTelemetry}
+        onShowTelemetryChange={setShowTelemetry}
+        force30fps={force30fps}
+        onForce30fpsChange={setForce30fps}
+      />
+    </main>
+  );
+}

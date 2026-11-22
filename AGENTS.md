@@ -11,7 +11,7 @@ For the full multi-phase vision & roadmap, always consult `docs/VISION_AND_ROADM
 This is a TypeScript `pnpm` monorepo (`Node 22+`). Keep layers cleanly decoupled:
 1. `packages/protocol` — Single source of truth for all Zod schemas, TS types, deterministic core engines (Mood / Emotion Moments), and **provider-agnostic interfaces** (`ReasoningModelProvider`, `RealtimeSessionProvider`, `ActionPlugin`, `ChannelAdapter`). ZERO network I/O, ZERO AI vendor SDK imports.
 2. `packages/memory` — Durable file-backed memory & Dreaming engine (Markdown + YAML frontmatter + structured JSON mood/task state). Must be 100% unit-testable offline without LLMs.
-3. `apps/client` — Mobile-first (iOS Safari/PWA) 3D VRM Web App (React + Vite + Tailwind + Three.js / `@pixiv/three-vrm`). NEVER import any AI vendor SDK or store secrets here.
+3. `apps/client` — Mobile-first (iOS Safari/PWA) 3D VRM Web App (React + Vite + Tailwind + Three.js / `@pixiv/three-vrm`). NEVER import any AI vendor SDK or store secrets here. For 3D/iOS client-specific engineering lessons, read `apps/client/AGENTS.md`.
 4. `apps/gateway` — Always-online lightweight edge server. Hosts realtime audio/video bridge, Credential/Policy Proxy, IM webhook, Push/Call invite trigger, and InstaBox auto-wake controller.
 5. `apps/brain` — Always-on agent core deployed inside `instabox.sh`. Implements Event Inbox (single-active worker + event batching), Timers (follow-ups & schedules), Memory + nightly Dreaming, and Outbox dispatcher. NEVER stores raw long-lived third-party tokens directly on disk (rely on InstaBox Org Secrets / Gateway Proxy).
 6. `soul/` — Neeko's evolving persona & boundary files (`SOUL.md`, user rules).

@@ -1,0 +1,185 @@
+import { Canvas } from '@react-three/fiber';
+import { useCallback, useRef } from 'react';
+import * as THREE from 'three';
+import { CameraRig } from './CameraRig.js';
+import { CozyRoom } from './CozyRoom.js';
+import { FallbackNeeko } from './FallbackNeeko.js';
+import { RenderController } from './RenderController.js';
+import type { SceneBridge } from './scene-bridge.js';
+import { VrmAvatar } from './VrmAvatar.js';
+import type { LoadedVrmAsset } from './vrm-loader.js';
+
+interface NeekoCanvasProps {
+  bridge: SceneBridge;
+  vrmAsset: LoadedVrmAsset | null;
+  freeOrbit: boolean;
+  onContextLost: () => void;
+  onContextRestored: () => void;
+}
+
+/**
+ * Fullscreen iOS-safe 3D Canvas container (`touch-action: none`) that handles:
+ * - Zero-setState drag-to-look gaze tracking
+ * - Crisp tap/drag separation (`<= 8px & <= 260ms`)
+ * - Fast proxy-collider-only raycasting for head/body pokes (NEVER raycasts VRM SkinnedMesh)
+ */
+export function NeekoCanvas({
+  bridge,
+  vrmAsset,
+  freeOrbit,
+  onContextLost,
+  onContextRestored,
+}: NeekoCanvasProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const raycasterRef = useRef(new THREE.Raycaster());
+  const ndcScratchRef = useRef(new THREE.Vector2());
+  const proxyListScratchRef = useRef<THREE.Object3D[]>([]);
+
+  const performProxyTapRaycast = useCallback(
+    (clientX: number, clientY: number) => {
+      const container = containerRef.current;
+      const camera = bridge.activeCamera;
+      if (!container || !camera) return;
+
+      const rect = container.getBoundingClientRect();
+      if (rect.width <= 1 || rect.height <= 1) return;
+
+      const ndc = ndcScratchRef.current;
+      ndc.set(
+        ((clientX - rect.left) / rect.width) * 2 - 1,
+        -(((clientY - rect.top) / rect.height) * 2 - 1),
+      );
+
+      const list = proxyListScratchRef.current;
+      list.length = 0;
+      if (bridge.proxyColliders.head) list.push(bridge.proxyColliders.head);
+      if (bridge.proxyColliders.chest) list.push(bridge.proxyColliders.chest);
+      if (list.length === 0) return;
+
+      const raycaster = raycasterRef.current;
+      raycaster.setFromCamera(ndc, camera);
+      const hits = raycaster.intersectObjects(list, false);
+
+      if (hits.length > 0) {
+        const hitObj = hits[0]!.object;
+        const zone = hitObj === bridge.proxyColliders.head ? 'head' : 'body';
+        bridge.runtime.triggerPoke(zone);
+        bridge.scheduler.markActivity(performance.now());
+        bridge.onPokeVisualCallback?.(zone);
+      }
+    },
+    [bridge],
+  );
+
+  const handlePointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      bridge.scheduler.markActivity(performance.now());
+      if (bridge.freeOrbit) return;
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+
+      e.currentTarget.setPointerCapture(e.pointerId);
+      bridge.touchTracker.onPointerDown({
+        pointerId: e.pointerId,
+        clientX: e.clientX,
+        clientY: e.clientY,
+        timeMs: performance.now(),
+      });
+    },
+    [bridge],
+  );
+
+  const handlePointerMove = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (bridge.freeOrbit || !bridge.touchTracker.hasActivePointer()) return;
+      const container = containerRef.current;
+      if (!container) return;
+
+      const isDrag = bridge.touchTracker.onPointerMove(
+        {
+          pointerId: e.pointerId,
+          clientX: e.clientX,
+          clientY: e.clientY,
+          timeMs: performance.now(),
+        },
+        container.getBoundingClientRect(),
+      );
+
+      if (isDrag) {
+        bridge.inputs.touchDragActive = true;
+        bridge.inputs.touchX = bridge.touchTracker.gazeX;
+        bridge.inputs.touchY = bridge.touchTracker.gazeY;
+        bridge.scheduler.markActivity(performance.now());
+      }
+    },
+    [bridge],
+  );
+
+  const handlePointerUp = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (bridge.freeOrbit) return;
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+
+      const outcome = bridge.touchTracker.onPointerUp({
+        pointerId: e.pointerId,
+        clientX: e.clientX,
+        clientY: e.clientY,
+        timeMs: performance.now(),
+      });
+
+      bridge.inputs.touchDragActive = false;
+
+      if (outcome.kind === 'tap') {
+        performProxyTapRaycast(outcome.clientX, outcome.clientY);
+      }
+    },
+    [bridge, performProxyTapRaycast],
+  );
+
+  const handlePointerCancel = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      bridge.touchTracker.onPointerCancel(e.pointerId);
+      bridge.inputs.touchDragActive = false;
+    },
+    [bridge],
+  );
+
+  return (
+    <div
+      ref={containerRef}
+      className="relative h-full w-full touch-none select-none overflow-hidden"
+      style={{ touchAction: 'none' }}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerCancel}
+    >
+      <Canvas
+        frameloop="demand"
+        dpr={[1, 2]}
+        camera={{ fov: 34, near: 0.08, far: 30, position: [0.04, 1.18, 1.52] }}
+        gl={{
+          antialias: true,
+          powerPreference: 'high-performance',
+          alpha: false,
+          toneMapping: THREE.ACESFilmicToneMapping,
+          toneMappingExposure: 1.04,
+        }}
+      >
+        <RenderController
+          bridge={bridge}
+          onContextLost={onContextLost}
+          onContextRestored={onContextRestored}
+        />
+        <CozyRoom bridge={bridge} />
+        {vrmAsset ? (
+          <VrmAvatar asset={vrmAsset} bridge={bridge} />
+        ) : (
+          <FallbackNeeko bridge={bridge} />
+        )}
+        <CameraRig bridge={bridge} freeOrbit={freeOrbit} />
+      </Canvas>
+    </div>
+  );
+}

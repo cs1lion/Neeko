@@ -1,0 +1,238 @@
+import { BlinkEngine } from './blink-engine.js';
+import { BreathingEngine } from './breathing-engine.js';
+import {
+  createZeroExpressionStateMap,
+  writeProtocolExpressionTargets,
+} from './expression-mapper.js';
+import { GazeEngine } from './gaze-engine.js';
+import { createZeroBonePoseMap, GestureEngine, writeRelaxedIdlePose } from './gesture-engine.js';
+import { createInitialComputedLighting, LightingComposer } from './lighting-composer.js';
+import { LipSyncEngine, type LipSyncStepInput, type LipSyncStepResult } from './lipsync-engine.js';
+import { clamp, clampDt, createSeededRng, damp, SpringScalar } from './math.js';
+import {
+  EXPRESSION_CHANNELS,
+  type AvatarFrameOutput,
+  type AvatarRuntimeInputs,
+  type ExpressionChannel,
+  type ExpressionStateMap,
+  type PokeZone,
+  type Rng,
+} from './types.js';
+
+export interface AvatarRuntimeOptions {
+  /** Deterministic PRNG for blink/saccade/speech cadence. Defaults to seeded Mulberry32. */
+  rng?: Rng;
+}
+
+/**
+ * Pure TypeScript, zero-GC headless life engine for Neeko's 3D body & cozy room.
+ * Owns all procedural subsystems and mutates a single pre-allocated `AvatarFrameOutput`
+ * per frame with hard `dt <= 50ms` clamping.
+ */
+export class AvatarRuntime {
+  private readonly blinkEngine: BlinkEngine;
+  private readonly breathingEngine: BreathingEngine;
+  private readonly gazeEngine: GazeEngine;
+  private readonly gestureEngine: GestureEngine;
+  private readonly lipSyncEngine: LipSyncEngine;
+  private readonly lightingComposer: LightingComposer;
+
+  private readonly expressionSprings: Record<ExpressionChannel, SpringScalar>;
+  private readonly expressionTargets: ExpressionStateMap;
+
+  private readonly lipSyncInputScratch: LipSyncStepInput = {
+    manualViseme: null,
+    micActive: false,
+    micAmplitude: 0,
+    micViseme: 'aa',
+    simulatedSpeechActive: false,
+  };
+
+  private readonly lipSyncResultScratch: LipSyncStepResult = {
+    activeSource: 'idle',
+    amplitude: 0,
+  };
+
+  private pokeBlushPulse = 0;
+  private modelLacksNativeBlush = false;
+
+  /** Pre-allocated frame output updated in place on every `step()` call. */
+  public readonly frame: AvatarFrameOutput;
+
+  constructor(options: AvatarRuntimeOptions = {}) {
+    const rng = options.rng ?? createSeededRng(0x4e45454b); // 'NEEK'
+    this.blinkEngine = new BlinkEngine(rng);
+    this.breathingEngine = new BreathingEngine();
+    this.gazeEngine = new GazeEngine(rng);
+    this.gestureEngine = new GestureEngine();
+    this.lipSyncEngine = new LipSyncEngine(rng);
+    this.lightingComposer = new LightingComposer();
+
+    this.expressionTargets = createZeroExpressionStateMap();
+    const springs = {} as Record<ExpressionChannel, SpringScalar>;
+    for (let i = 0; i < EXPRESSION_CHANNELS.length; i++) {
+      const ch = EXPRESSION_CHANNELS[i]!;
+      springs[ch] = new SpringScalar(ch === 'neutral' ? 0.5 : 0);
+    }
+    this.expressionSprings = springs;
+
+    const initialBones = createZeroBonePoseMap();
+    writeRelaxedIdlePose(initialBones);
+
+    this.frame = {
+      elapsedSec: 0,
+      expressions: createZeroExpressionStateMap(),
+      visemes: { aa: 0, ih: 0, ou: 0, ee: 0, oh: 0 },
+      activeLipSyncSource: 'idle',
+      lipSyncAmplitude: 0,
+      gaze: {
+        eyeYaw: 0,
+        eyePitch: 0,
+        headYaw: 0,
+        headPitch: 0,
+        parallaxX: 0,
+        parallaxY: 0,
+      },
+      breathing: {
+        phase: 0,
+        chestLift: 0,
+        shoulderLift: 0,
+      },
+      bones: initialBones,
+      hipsOffsetY: 0,
+      pokeBlushPulse: 0,
+      lighting: createInitialComputedLighting(),
+      wantsHighFps: false,
+    };
+  }
+
+  public setModelLacksNativeBlush(lacks: boolean): void {
+    this.modelLacksNativeBlush = lacks;
+  }
+
+  public triggerPoke(zone: PokeZone): void {
+    this.gestureEngine.triggerPoke(zone);
+    if (zone === 'head') {
+      this.blinkEngine.triggerBlink();
+      this.pokeBlushPulse = 1;
+      this.gazeEngine.triggerPokeGlance(0, 0.25, 0.9);
+    } else {
+      this.gazeEngine.triggerPokeGlance(0, 0.05, 0.75);
+    }
+  }
+
+  public triggerMomentLipSyncBurst(durationSec = 2.5): void {
+    this.lipSyncEngine.triggerMomentBurst(durationSec);
+  }
+
+  public clearMomentLipSyncBurst(): void {
+    this.lipSyncEngine.clearMomentBurst();
+  }
+
+  public triggerBlink(): void {
+    this.blinkEngine.triggerBlink();
+  }
+
+  /**
+   * Advances all procedural systems by `rawDtSeconds` (clamped to `<= 0.05s`)
+   * and returns the pre-allocated mutable `AvatarFrameOutput`.
+   */
+  public step(rawDtSeconds: number, inputs: AvatarRuntimeInputs): AvatarFrameOutput {
+    const dt = clampDt(rawDtSeconds);
+    this.frame.elapsedSec += dt;
+
+    // Decay tap-to-poke blush micro-pulse smoothly
+    this.pokeBlushPulse = damp(this.pokeBlushPulse, 0, 2.2, dt);
+    if (this.pokeBlushPulse < 0.004) {
+      this.pokeBlushPulse = 0;
+    }
+    this.frame.pokeBlushPulse = this.pokeBlushPulse;
+
+    // 1. Expressions via second-order spring-damper
+    writeProtocolExpressionTargets(
+      inputs.command.expressions,
+      this.pokeBlushPulse,
+      this.expressionTargets,
+    );
+
+    // Map transitionMs to natural spring frequency: snappier for 200ms, softer for 600ms
+    const transitionSec = clamp(inputs.command.transitionMs / 1000, 0.12, 1.2);
+    const exprOmega = clamp(4.2 / transitionSec, 7.5, 20);
+    const exprZeta = 0.86;
+
+    let anyExpressionMoving = false;
+    for (let i = 0; i < EXPRESSION_CHANNELS.length; i++) {
+      const ch = EXPRESSION_CHANNELS[i]!;
+      if (ch === 'blink') continue; // Blink channel is driven by Poisson blink + protocol max
+      const target = this.expressionTargets[ch];
+      const spring = this.expressionSprings[ch];
+      const nextVal = clamp(spring.step(target, dt, exprOmega, exprZeta), 0, 1);
+      this.frame.expressions[ch] = nextVal < 0.002 ? 0 : nextVal;
+      if (!spring.isSettled(target, 0.01)) {
+        anyExpressionMoving = true;
+      }
+    }
+
+    // 2. Poisson blinking composed non-destructively over protocol blink
+    const proceduralBlink = this.blinkEngine.step(dt, this.frame.expressions.happy);
+    this.frame.expressions.blink = clamp(
+      Math.max(this.expressionTargets.blink, proceduralBlink),
+      0,
+      1,
+    );
+
+    // 3. Breathing oscillator
+    this.breathingEngine.step(dt, inputs.arousal, this.frame.breathing);
+
+    // 4. Gaze & Head LookAt + Saccades + Touch / Avoid arbitration
+    this.gazeEngine.step(
+      dt,
+      inputs.command.gazeTarget,
+      inputs.touchDragActive,
+      inputs.touchX,
+      inputs.touchY,
+      this.frame.gaze,
+    );
+
+    // 5. Lip-Sync priority arbiter (manual > mic > moment > simulated > idle)
+    this.lipSyncInputScratch.manualViseme = inputs.manualViseme;
+    this.lipSyncInputScratch.micActive = inputs.micActive;
+    this.lipSyncInputScratch.micAmplitude = inputs.micAmplitude;
+    this.lipSyncInputScratch.micViseme = inputs.micViseme;
+    this.lipSyncInputScratch.simulatedSpeechActive = inputs.simulatedSpeechActive;
+
+    this.lipSyncEngine.step(
+      dt,
+      this.lipSyncInputScratch,
+      this.frame.visemes,
+      this.lipSyncResultScratch,
+    );
+    this.frame.activeLipSyncSource = this.lipSyncResultScratch.activeSource;
+    this.frame.lipSyncAmplitude = this.lipSyncResultScratch.amplitude;
+
+    // 6. Procedural Humanoid Normalized Bone pose & gesture engine
+    const shyBodyBoost = this.modelLacksNativeBlush ? this.frame.expressions.blush : 0;
+    this.frame.hipsOffsetY = this.gestureEngine.step(
+      dt,
+      inputs.command.gesture,
+      this.frame.breathing,
+      this.frame.gaze,
+      shyBodyBoost,
+      this.frame.bones,
+    );
+
+    // 7. Room lighting composition (Moment base + user non-destructive LookTuning)
+    this.lightingComposer.step(dt, inputs.command.roomLighting, inputs.lookTuning, this.frame.lighting);
+
+    // 8. Signal whether current activity deserves 60fps
+    this.frame.wantsHighFps =
+      inputs.touchDragActive ||
+      this.frame.activeLipSyncSource !== 'idle' ||
+      this.frame.lipSyncAmplitude > 0.02 ||
+      this.pokeBlushPulse > 0.02 ||
+      anyExpressionMoving ||
+      this.gestureEngine.isGestureTransitioning();
+
+    return this.frame;
+  }
+}

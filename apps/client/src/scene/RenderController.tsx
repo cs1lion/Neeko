@@ -1,0 +1,172 @@
+import { useFrame, useThree } from '@react-three/fiber';
+import { useEffect, useRef } from 'react';
+import type { SceneBridge } from './scene-bridge.js';
+
+interface RenderControllerProps {
+  bridge: SceneBridge;
+  onContextLost: () => void;
+  onContextRestored: () => void;
+}
+
+/**
+ * Owns the single `requestAnimationFrame` loop driving R3F `frameloop="demand"`:
+ * - Active 60fps -> Idle 30fps via accumulator frame skipping (never `setInterval`)
+ * - Background 0fps by cancelling rAF on `visibilitychange` / `pagehide`
+ * - `webglcontextlost` / `webglcontextrestored` recovery listeners
+ * - Headless `AvatarRuntime.step()` invocation at frame priority -1 (zero React setState)
+ * - Throttled (~3Hz) telemetry readout only when monitoring pill is enabled
+ */
+export function RenderController({
+  bridge,
+  onContextLost,
+  onContextRestored,
+}: RenderControllerProps) {
+  const { gl, invalidate } = useThree();
+
+  const rafIdRef = useRef<number | null>(null);
+  const contextLostRef = useRef(false);
+
+  // Rolling FPS measurement state (mutable refs, zero React state)
+  const frameCountWindowRef = useRef(0);
+  const lastTelemetryPushMsRef = useRef(0);
+  const latestModeRef = useRef<'paused' | 'idle_30' | 'active_60'>('active_60');
+  const latestTargetFpsRef = useRef(60);
+
+  // Run headless runtime step FIRST on every rendered frame (no React setState!)
+  useFrame(() => {
+    if (bridge.micAnalyzer.isActive()) {
+      bridge.micAnalyzer.sampleInto(bridge.micSampleScratch);
+      bridge.inputs.micActive = true;
+      bridge.inputs.micAmplitude = bridge.micSampleScratch.amplitude;
+      bridge.inputs.micViseme = bridge.micSampleScratch.viseme;
+    } else {
+      bridge.inputs.micActive = false;
+      bridge.inputs.micAmplitude = 0;
+    }
+
+    bridge.runtime.step(bridge.lastFrameDeltaSec, bridge.inputs);
+
+    // Throttled telemetry push (~3Hz max, only when user enabled TelemetryPill)
+    if (bridge.showTelemetry && bridge.onTelemetryPush) {
+      frameCountWindowRef.current += 1;
+      const nowMs = performance.now();
+      const elapsedMs = nowMs - lastTelemetryPushMsRef.current;
+      if (elapsedMs >= 330) {
+        const fps =
+          lastTelemetryPushMsRef.current === 0
+            ? latestTargetFpsRef.current
+            : Math.round((frameCountWindowRef.current * 1000) / elapsedMs);
+        frameCountWindowRef.current = 0;
+        lastTelemetryPushMsRef.current = nowMs;
+        bridge.onTelemetryPush({
+          fps: Math.min(120, Math.max(0, fps)),
+          targetFps: latestTargetFpsRef.current,
+          mode: latestModeRef.current,
+          drawCalls: gl.info.render.calls,
+          triangles: gl.info.render.triangles,
+        });
+      }
+    }
+  }, -1);
+
+  useEffect(() => {
+    let disposed = false;
+
+    const stopLoop = () => {
+      if (rafIdRef.current !== null) {
+        cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = null;
+      }
+    };
+
+    const tick = (nowMs: number) => {
+      if (disposed || contextLostRef.current || document.hidden) {
+        rafIdRef.current = null;
+        return;
+      }
+
+      const continuousActivity = bridge.runtime.frame.wantsHighFps;
+      const decision = bridge.scheduler.tick(nowMs, continuousActivity);
+      latestModeRef.current = decision.mode;
+      latestTargetFpsRef.current = decision.targetFps;
+
+      if (decision.shouldRender) {
+        bridge.lastFrameDeltaSec = decision.deltaSec;
+        invalidate();
+      }
+
+      rafIdRef.current = requestAnimationFrame(tick);
+    };
+
+    const startLoop = () => {
+      if (disposed || contextLostRef.current || document.hidden) return;
+      if (rafIdRef.current === null) {
+        rafIdRef.current = requestAnimationFrame(tick);
+      }
+    };
+
+    const handleVisibility = () => {
+      const nowMs = performance.now();
+      if (document.hidden) {
+        bridge.scheduler.setHidden(true, nowMs);
+        stopLoop();
+      } else {
+        bridge.scheduler.setHidden(false, nowMs);
+        lastTelemetryPushMsRef.current = nowMs;
+        frameCountWindowRef.current = 0;
+        startLoop();
+      }
+    };
+
+    const handlePageHide = () => {
+      bridge.scheduler.setHidden(true, performance.now());
+      stopLoop();
+    };
+
+    const handlePageShow = () => {
+      if (!document.hidden) {
+        bridge.scheduler.setHidden(false, performance.now());
+        startLoop();
+      }
+    };
+
+    const canvas = gl.domElement;
+    const handleContextLost = (event: Event) => {
+      event.preventDefault();
+      contextLostRef.current = true;
+      stopLoop();
+      onContextLost();
+    };
+
+    const handleContextRestored = () => {
+      contextLostRef.current = false;
+      bridge.scheduler.setHidden(false, performance.now());
+      bridge.scheduler.markActivity(performance.now());
+      onContextRestored();
+      startLoop();
+      invalidate();
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('pageshow', handlePageShow);
+    canvas.addEventListener('webglcontextlost', handleContextLost, false);
+    canvas.addEventListener('webglcontextrestored', handleContextRestored, false);
+
+    // Kick off initial render loop
+    bridge.scheduler.setHidden(document.hidden, performance.now());
+    startLoop();
+
+    return () => {
+      disposed = true;
+      stopLoop();
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('pageshow', handlePageShow);
+      canvas.removeEventListener('webglcontextlost', handleContextLost);
+      canvas.removeEventListener('webglcontextrestored', handleContextRestored);
+    };
+  }, [bridge, gl, invalidate, onContextLost, onContextRestored]);
+
+  return null;
+}

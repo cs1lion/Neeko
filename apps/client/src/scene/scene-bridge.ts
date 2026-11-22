@@ -1,0 +1,91 @@
+import type * as THREE from 'three';
+import type { AvatarCommand } from '@neeko/protocol';
+import { MicLipSyncAnalyzer, type MicSampleMutable } from '../audio/mic-lipsync.js';
+import { AvatarRuntime } from '../engine/avatar-runtime.js';
+import { FrameScheduler, type FrameRateMode } from '../engine/frame-scheduler.js';
+import { TouchGestureTracker } from '../engine/touch-gesture.js';
+import {
+  DEFAULT_LOOK_TUNING,
+  DEFAULT_PLACEHOLDER_METRICS,
+  type AvatarRuntimeInputs,
+  type CameraPreset,
+  type LookTuning,
+  type ModelMetrics,
+  type PokeZone,
+} from '../engine/types.js';
+
+export interface TelemetrySnapshot {
+  fps: number;
+  targetFps: number;
+  mode: FrameRateMode;
+  drawCalls: number;
+  triangles: number;
+}
+
+export interface SceneBridge {
+  readonly runtime: AvatarRuntime;
+  readonly scheduler: FrameScheduler;
+  readonly touchTracker: TouchGestureTracker;
+  readonly micAnalyzer: MicLipSyncAnalyzer;
+  readonly micSampleScratch: MicSampleMutable;
+  readonly inputs: AvatarRuntimeInputs;
+
+  cameraPreset: CameraPreset;
+  drawerOpen: boolean;
+  freeOrbit: boolean;
+  modelMetrics: ModelMetrics;
+  showTelemetry: boolean;
+  lastFrameDeltaSec: number;
+
+  /** Only these 2 lightweight invisible proxy meshes are ever raycasted on tap. */
+  proxyColliders: {
+    head: THREE.Object3D | null;
+    chest: THREE.Object3D | null;
+  };
+  activeCamera: THREE.Camera | null;
+
+  onPokeVisualCallback: ((zone: PokeZone) => void) | null;
+  onTelemetryPush: ((snapshot: TelemetrySnapshot) => void) | null;
+}
+
+export function createSceneBridge(
+  initialCommand: AvatarCommand,
+  initialArousal: number,
+  initialLookTuning: LookTuning = DEFAULT_LOOK_TUNING,
+  initialPreset: CameraPreset = 'bust',
+  initialShowTelemetry = false,
+): SceneBridge {
+  return {
+    runtime: new AvatarRuntime(),
+    scheduler: new FrameScheduler(typeof performance !== 'undefined' ? performance.now() : 0),
+    touchTracker: new TouchGestureTracker(),
+    micAnalyzer: new MicLipSyncAnalyzer(),
+    micSampleScratch: { amplitude: 0, viseme: 'aa' },
+    inputs: {
+      command: initialCommand,
+      arousal: initialArousal,
+      lookTuning: { ...initialLookTuning },
+      touchDragActive: false,
+      touchX: 0,
+      touchY: 0,
+      manualViseme: null,
+      micActive: false,
+      micAmplitude: 0,
+      micViseme: 'aa',
+      simulatedSpeechActive: false,
+    },
+    cameraPreset: initialPreset,
+    drawerOpen: false,
+    freeOrbit: false,
+    modelMetrics: { ...DEFAULT_PLACEHOLDER_METRICS },
+    showTelemetry: initialShowTelemetry,
+    lastFrameDeltaSec: 1 / 60,
+    proxyColliders: {
+      head: null,
+      chest: null,
+    },
+    activeCamera: null,
+    onPokeVisualCallback: null,
+    onTelemetryPush: null,
+  };
+}

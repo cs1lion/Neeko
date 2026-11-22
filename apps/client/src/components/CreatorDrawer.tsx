@@ -1,0 +1,615 @@
+import type { AvatarCommand, EmotionMomentType, EmotionState } from '@neeko/protocol';
+import { useEffect, useRef } from 'react';
+import { MOMENT_PRESETS } from '../engine/moment-presets.js';
+import {
+  VOWEL_VISEMES,
+  type CameraPreset,
+  type CreatorTab,
+  type LookTuning,
+  type VowelViseme,
+} from '../engine/types.js';
+import type { LoadedVrmAsset } from '../scene/vrm-loader.js';
+
+interface CreatorDrawerProps {
+  open: boolean;
+  activeTab: CreatorTab;
+  onTabChange: (tab: CreatorTab) => void;
+  onClose: () => void;
+
+  emotionState: EmotionState;
+  avatarCommand: AvatarCommand;
+  onTriggerMoment: (type: EmotionMomentType) => void;
+  onFastForwardDecay: () => void;
+  onResetEmotion: () => void;
+
+  cameraPreset: CameraPreset;
+  onCameraPresetChange: (preset: CameraPreset) => void;
+  freeOrbit: boolean;
+  onFreeOrbitChange: (enabled: boolean) => void;
+  lookTuning: LookTuning;
+  onLookTuningChange: (next: LookTuning) => void;
+  onResetLookTuning: () => void;
+
+  simulatedSpeech: boolean;
+  onSimulatedSpeechChange: (enabled: boolean) => void;
+  micActive: boolean;
+  onToggleMic: () => void;
+  activeManualViseme: VowelViseme | null;
+  onManualVisemeChange: (viseme: VowelViseme | null) => void;
+
+  vrmAsset: LoadedVrmAsset | null;
+  vrmLoading: boolean;
+  onPickVrmFile: (file: File) => void;
+  onResetToPlaceholder: () => void;
+
+  showTelemetry: boolean;
+  onShowTelemetryChange: (visible: boolean) => void;
+  force30fps: boolean;
+  onForce30fpsChange: (forced: boolean) => void;
+}
+
+const TABS: readonly { id: CreatorTab; label: string }[] = [
+  { id: 'emotion', label: '情绪' },
+  { id: 'look', label: '外观' },
+  { id: 'voice', label: '口型与模型' },
+  { id: 'perf', label: '性能' },
+];
+
+const CAMERA_PRESET_ITEMS: readonly { id: CameraPreset; label: string }[] = [
+  { id: 'bust', label: '半身聊天' },
+  { id: 'closeup', label: '面部特写' },
+  { id: 'room', label: '全身房间' },
+];
+
+function MoodBar({
+  label,
+  value,
+  min,
+  max,
+  colorClass,
+}: {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  colorClass: string;
+}) {
+  const pct = Math.max(0, Math.min(100, ((value - min) / (max - min)) * 100));
+  return (
+    <div className="space-y-1">
+      <div className="flex items-center justify-between text-[11px]">
+        <span className="text-slate-300">{label}</span>
+        <span className="font-mono text-slate-200">{value.toFixed(2)}</span>
+      </div>
+      <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+        <div
+          className={`h-full rounded-full transition-all duration-300 ${colorClass}`}
+          style={{ width: `${pct}%` }}
+        />
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Half-height frosted Bottom Sheet Creator Drawer (~44dvh).
+ * - Unmounts completely when closed so `backdrop-filter` costs 0 GPU on iOS idle.
+ * - Blocks pointer propagation to the 3D canvas and uses `overscroll-behavior: contain`.
+ * - Guarantees 5-vowel test buttons always release on pointerup/cancel/leave/blur/tab-switch/close.
+ */
+export function CreatorDrawer({
+  open,
+  activeTab,
+  onTabChange,
+  onClose,
+  emotionState,
+  avatarCommand,
+  onTriggerMoment,
+  onFastForwardDecay,
+  onResetEmotion,
+  cameraPreset,
+  onCameraPresetChange,
+  freeOrbit,
+  onFreeOrbitChange,
+  lookTuning,
+  onLookTuningChange,
+  onResetLookTuning,
+  simulatedSpeech,
+  onSimulatedSpeechChange,
+  micActive,
+  onToggleMic,
+  activeManualViseme,
+  onManualVisemeChange,
+  vrmAsset,
+  vrmLoading,
+  onPickVrmFile,
+  onResetToPlaceholder,
+  showTelemetry,
+  onShowTelemetryChange,
+  force30fps,
+  onForce30fpsChange,
+}: CreatorDrawerProps) {
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Release any held manual viseme if drawer closes, tab changes, or browser loses focus
+  useEffect(() => {
+    if (!open || activeTab !== 'voice') {
+      onManualVisemeChange(null);
+    }
+  }, [open, activeTab, onManualVisemeChange]);
+
+  useEffect(() => {
+    if (!open) return;
+    const clearHeld = () => onManualVisemeChange(null);
+    window.addEventListener('blur', clearHeld);
+    return () => {
+      window.removeEventListener('blur', clearHeld);
+      onManualVisemeChange(null);
+    };
+  }, [open, onManualVisemeChange]);
+
+  if (!open) {
+    return null;
+  }
+
+  const stopCanvasPointer = (e: React.PointerEvent) => {
+    e.stopPropagation();
+  };
+
+  return (
+    <section
+      aria-label="造物主调试抽屉"
+      className="neeko-drawer-sheet fixed inset-x-0 bottom-0 z-30 flex h-[44dvh] max-h-[430px] min-h-[300px] flex-col rounded-t-3xl border-t border-white/15 bg-slate-950/76 shadow-2xl neeko-safe-bottom"
+      onPointerDown={stopCanvasPointer}
+      onPointerMove={stopCanvasPointer}
+      onPointerUp={stopCanvasPointer}
+      onPointerCancel={stopCanvasPointer}
+    >
+      {/* Header & Tabs */}
+      <div className="shrink-0 px-4 pt-2.5 pb-2">
+        <div className="mx-auto mb-2 h-1 w-9 rounded-full bg-white/25" />
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1 rounded-2xl bg-white/8 p-1">
+            {TABS.map((tab) => {
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => onTabChange(tab.id)}
+                  className={`rounded-xl px-2.5 py-1 text-xs font-medium transition-colors ${
+                    active
+                      ? 'bg-indigo-500 text-white shadow-sm'
+                      : 'text-slate-300 active:bg-white/10'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-xl border border-white/12 bg-white/8 px-2.5 py-1 text-xs font-medium text-slate-200 active:bg-white/15"
+          >
+            收起
+          </button>
+        </div>
+      </div>
+
+      {/* Scrollable Tab Content */}
+      <div
+        className="neeko-drawer-scroll flex-1 overflow-y-auto px-4 pb-3 pt-1"
+        style={{ overscrollBehavior: 'contain' }}
+      >
+        {activeTab === 'emotion' && (
+          <div className="space-y-3">
+            <div className="grid grid-cols-2 gap-2">
+              {MOMENT_PRESETS.map((preset) => {
+                const isActive = emotionState.activeMoment?.type === preset.type;
+                return (
+                  <button
+                    key={preset.type}
+                    type="button"
+                    onClick={() => onTriggerMoment(preset.type)}
+                    className={`flex flex-col items-start rounded-2xl border px-3 py-2 text-left transition-all active:scale-[0.98] ${
+                      isActive
+                        ? 'border-indigo-300/70 bg-indigo-500/25 text-white shadow-md'
+                        : 'border-white/10 bg-white/6 text-slate-200 hover:bg-white/10'
+                    }`}
+                  >
+                    <div className="flex w-full items-center justify-between">
+                      <span className="text-xs font-semibold">{preset.label}</span>
+                      <span
+                        className="h-2 w-2 rounded-full"
+                        style={{ backgroundColor: preset.accentHex }}
+                      />
+                    </div>
+                    <span className="mt-0.5 text-[10px] text-slate-300/85">
+                      {preset.shortTag}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="rounded-2xl border border-white/10 bg-white/5 p-3 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
+                <span className="font-medium text-slate-200">
+                  当前状态：{emotionState.activeMoment ? emotionState.activeMoment.type : '基线待机'}
+                </span>
+                <span className="font-mono text-[10px] text-indigo-200/90">
+                  {avatarCommand.gesture} · {avatarCommand.roomLighting.preset}
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-2.5 pt-0.5">
+                <MoodBar
+                  label="愉悦 Valence"
+                  value={emotionState.current.valence}
+                  min={-1}
+                  max={1}
+                  colorClass="bg-pink-400"
+                />
+                <MoodBar
+                  label="唤醒 Arousal"
+                  value={emotionState.current.arousal}
+                  min={0}
+                  max={1}
+                  colorClass="bg-amber-400"
+                />
+                <MoodBar
+                  label="亲近 Affection"
+                  value={emotionState.current.affection}
+                  min={0}
+                  max={1}
+                  colorClass="bg-sky-400"
+                />
+              </div>
+            </div>
+
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={onFastForwardDecay}
+                className="flex-1 rounded-xl border border-white/12 bg-white/8 py-2 text-xs font-medium text-slate-100 active:bg-white/15"
+              >
+                时间快进衰减 +15m
+              </button>
+              <button
+                type="button"
+                onClick={onResetEmotion}
+                className="rounded-xl border border-white/12 bg-white/8 px-3.5 py-2 text-xs font-medium text-slate-300 active:bg-white/15"
+              >
+                重置基线
+              </button>
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'look' && (
+          <div className="space-y-3">
+            {/* Camera Presets & Free Orbit */}
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-1 gap-1.5">
+                {CAMERA_PRESET_ITEMS.map((item) => {
+                  const selected = cameraPreset === item.id && !freeOrbit;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        if (freeOrbit) onFreeOrbitChange(false);
+                        onCameraPresetChange(item.id);
+                      }}
+                      className={`flex-1 rounded-xl border py-1.5 text-xs font-medium transition-colors ${
+                        selected
+                          ? 'border-indigo-300/60 bg-indigo-500/30 text-white'
+                          : 'border-white/10 bg-white/6 text-slate-300'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <button
+                type="button"
+                onClick={() => onFreeOrbitChange(!freeOrbit)}
+                className={`rounded-xl border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                  freeOrbit
+                    ? 'border-emerald-300/60 bg-emerald-500/25 text-emerald-100'
+                    : 'border-white/10 bg-white/6 text-slate-300'
+                }`}
+              >
+                自由镜头
+              </button>
+            </div>
+
+            {/* Sliders */}
+            <div className="space-y-2.5 rounded-2xl border border-white/10 bg-white/5 p-3">
+              <label className="block space-y-1">
+                <div className="flex justify-between text-[11px] text-slate-300">
+                  <span>灯光色温偏移（冷 ↔ 暖）</span>
+                  <span className="font-mono text-slate-200">
+                    {lookTuning.warmthOffset >= 0 ? '+' : ''}
+                    {lookTuning.warmthOffset.toFixed(2)}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={-1}
+                  max={1}
+                  step={0.05}
+                  value={lookTuning.warmthOffset}
+                  onChange={(e) =>
+                    onLookTuningChange({ ...lookTuning, warmthOffset: Number(e.target.value) })
+                  }
+                  className="neeko-slider"
+                />
+              </label>
+
+              <label className="block space-y-1">
+                <div className="flex justify-between text-[11px] text-slate-300">
+                  <span>边缘光 Rim Light 强度</span>
+                  <span className="font-mono text-slate-200">
+                    {lookTuning.rimLightIntensity.toFixed(2)}x
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={2}
+                  step={0.05}
+                  value={lookTuning.rimLightIntensity}
+                  onChange={(e) =>
+                    onLookTuningChange({
+                      ...lookTuning,
+                      rimLightIntensity: Number(e.target.value),
+                    })
+                  }
+                  className="neeko-slider"
+                />
+              </label>
+
+              <label className="block space-y-1">
+                <div className="flex justify-between text-[11px] text-slate-300">
+                  <span>环境亮度倍率</span>
+                  <span className="font-mono text-slate-200">
+                    {lookTuning.brightnessMultiplier.toFixed(2)}x
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0.5}
+                  max={1.5}
+                  step={0.05}
+                  value={lookTuning.brightnessMultiplier}
+                  onChange={(e) =>
+                    onLookTuningChange({
+                      ...lookTuning,
+                      brightnessMultiplier: Number(e.target.value),
+                    })
+                  }
+                  className="neeko-slider"
+                />
+              </label>
+
+              <label className="block space-y-1">
+                <div className="flex justify-between text-[11px] text-slate-300">
+                  <span>MToon 阴影软硬度（硬 ↔ 柔）</span>
+                  <span className="font-mono text-slate-200">
+                    {lookTuning.shadeSoftnessOffset >= 0 ? '+' : ''}
+                    {lookTuning.shadeSoftnessOffset.toFixed(2)}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={-0.5}
+                  max={0.5}
+                  step={0.05}
+                  value={lookTuning.shadeSoftnessOffset}
+                  onChange={(e) =>
+                    onLookTuningChange({
+                      ...lookTuning,
+                      shadeSoftnessOffset: Number(e.target.value),
+                    })
+                  }
+                  className="neeko-slider"
+                />
+              </label>
+            </div>
+
+            <button
+              type="button"
+              onClick={onResetLookTuning}
+              className="w-full rounded-xl border border-white/12 bg-white/8 py-2 text-xs font-medium text-slate-200 active:bg-white/15"
+            >
+              恢复默认质感参数
+            </button>
+          </div>
+        )}
+
+        {activeTab === 'voice' && (
+          <div className="space-y-3">
+            {/* Lip-Sync Sources */}
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => onSimulatedSpeechChange(!simulatedSpeech)}
+                className={`rounded-2xl border px-3 py-2.5 text-left transition-colors ${
+                  simulatedSpeech
+                    ? 'border-indigo-300/70 bg-indigo-500/30 text-white'
+                    : 'border-white/10 bg-white/6 text-slate-200'
+                }`}
+              >
+                <div className="text-xs font-semibold">模拟说话口型</div>
+                <div className="mt-0.5 text-[10px] text-slate-300">
+                  {simulatedSpeech ? '运行中（纯静音语流）' : '纯离线 · HTTP 可用'}
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={onToggleMic}
+                className={`rounded-2xl border px-3 py-2.5 text-left transition-colors ${
+                  micActive
+                    ? 'border-emerald-300/70 bg-emerald-500/25 text-emerald-100'
+                    : 'border-white/10 bg-white/6 text-slate-200'
+                }`}
+              >
+                <div className="text-xs font-semibold">麦克风实时口型</div>
+                <div className="mt-0.5 text-[10px] text-slate-300">
+                  {micActive ? '采集中（点击关闭）' : '需 HTTPS / localhost'}
+                </div>
+              </button>
+            </div>
+
+            {/* 5-Vowel Hold-to-Test Strip (Guaranteed Release on Interrupt) */}
+            <div className="rounded-2xl border border-white/10 bg-white/5 p-2.5">
+              <div className="mb-2 flex items-center justify-between text-[11px] text-slate-300">
+                <span>单音素按住验收（松手自动闭合）</span>
+                <span className="font-mono text-[10px] text-indigo-200">
+                  {activeManualViseme ?? 'sil'}
+                </span>
+              </div>
+              <div className="grid grid-cols-5 gap-1.5">
+                {VOWEL_VISEMES.map((vowel) => {
+                  const pressed = activeManualViseme === vowel;
+                  return (
+                    <button
+                      key={vowel}
+                      type="button"
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        e.currentTarget.setPointerCapture(e.pointerId);
+                        onManualVisemeChange(vowel);
+                      }}
+                      onPointerUp={(e) => {
+                        e.stopPropagation();
+                        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                          e.currentTarget.releasePointerCapture(e.pointerId);
+                        }
+                        onManualVisemeChange(null);
+                      }}
+                      onPointerCancel={() => onManualVisemeChange(null)}
+                      onPointerLeave={() => onManualVisemeChange(null)}
+                      onLostPointerCapture={() => onManualVisemeChange(null)}
+                      className={`rounded-xl border py-2 font-mono text-xs font-semibold uppercase transition-colors ${
+                        pressed
+                          ? 'border-pink-300 bg-pink-500/40 text-white'
+                          : 'border-white/12 bg-white/8 text-slate-200'
+                      }`}
+                    >
+                      {vowel}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Local VRM Hot-Swap */}
+            <div className="rounded-2xl border border-white/10 bg-white/5 p-3 space-y-2">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-slate-300">当前躯体</span>
+                <span className="max-w-[65%] truncate font-medium text-slate-100">
+                  {vrmAsset
+                    ? `VRM ${vrmAsset.metaVersion}.x · ${vrmAsset.name}`
+                    : '内置三渲二风格化占位体'}
+                </span>
+              </div>
+              {vrmAsset && (
+                <div className="text-[10px] text-slate-400">
+                  身高 {vrmAsset.metrics.height.toFixed(2)}m · MToon 材质 {vrmAsset.mtoonSnapshots.length} 个
+                  {vrmAsset.expressionBindings.hasNativeBlush
+                    ? ` · 脸红表情已匹配 (${vrmAsset.expressionBindings.channels.blush})`
+                    : ' · 脸红/撇嘴已启用标准微表情合成降级'}
+                </div>
+              )}
+
+              <input
+                ref={fileInputRef}
+                type="file"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (file) {
+                    onPickVrmFile(file);
+                  }
+                }}
+              />
+
+              <div className="flex gap-2 pt-0.5">
+                <button
+                  type="button"
+                  disabled={vrmLoading}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="flex-1 rounded-xl border border-indigo-300/40 bg-indigo-500/25 py-2 text-xs font-medium text-indigo-100 active:bg-indigo-500/35 disabled:opacity-50"
+                >
+                  {vrmLoading ? '解析模型中…' : '选择本地 .vrm 试穿'}
+                </button>
+                {vrmAsset && (
+                  <button
+                    type="button"
+                    onClick={onResetToPlaceholder}
+                    className="rounded-xl border border-white/12 bg-white/8 px-3 py-2 text-xs font-medium text-slate-300 active:bg-white/15"
+                  >
+                    还原占位体
+                  </button>
+                )}
+              </div>
+              <p className="text-[10px] text-slate-400">
+                支持 VRM 1.0 / 0.x 原子热替换；桌面端也可直接拖入 .vrm 文件，或放置至 public/models/neeko.vrm。
+              </p>
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'perf' && (
+          <div className="space-y-3">
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => onShowTelemetryChange(!showTelemetry)}
+                className={`rounded-2xl border px-3 py-2.5 text-left transition-colors ${
+                  showTelemetry
+                    ? 'border-indigo-300/70 bg-indigo-500/30 text-white'
+                    : 'border-white/10 bg-white/6 text-slate-200'
+                }`}
+              >
+                <div className="text-xs font-semibold">性能悬浮监视条</div>
+                <div className="mt-0.5 text-[10px] text-slate-300">
+                  {showTelemetry ? '已开启（~3Hz 节流）' : 'FPS / Draw Calls'}
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onForce30fpsChange(!force30fps)}
+                className={`rounded-2xl border px-3 py-2.5 text-left transition-colors ${
+                  force30fps
+                    ? 'border-amber-300/70 bg-amber-500/25 text-amber-100'
+                    : 'border-white/10 bg-white/6 text-slate-200'
+                }`}
+              >
+                <div className="text-xs font-semibold">强制 30fps 省电</div>
+                <div className="mt-0.5 text-[10px] text-slate-300">
+                  {force30fps ? '已锁定 30Hz 档位' : '自动 60Hz ↔ 30Hz'}
+                </div>
+              </button>
+            </div>
+
+            <div className="rounded-2xl border border-white/10 bg-white/5 p-3 text-[11px] leading-relaxed text-slate-300 space-y-1">
+              <div className="font-medium text-slate-100">iOS 性能红线已启用（ADR-004）</div>
+              <div>• 按需帧循环：交互 60fps / 静置 6s 自动 30fps / 切后台 0fps 停帧</div>
+              <div>• 零热路径 GC + 严禁 useFrame 触发 React setState</div>
+              <div>• 分辨率上限 dpr ≤ 2、无重型后处理与实时 ShadowMap</div>
+              <div>• webglcontextlost 自动暂停并优雅恢复，dt ≤ 50ms 防弹簧爆炸</div>
+            </div>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}

@@ -1,0 +1,367 @@
+import type { AvatarGesture } from '@neeko/protocol';
+import { clamp, damp, SpringScalar } from './math.js';
+import {
+  NORMALIZED_BONE_NAMES,
+  type BonePoseMap,
+  type BreathingFrameOutput,
+  type EulerMutable,
+  type GazeFrameOutput,
+  type NormalizedBoneName,
+  type PokeZone,
+} from './types.js';
+
+export interface BoneAxisLimits {
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minY: number;
+  readonly maxY: number;
+  readonly minZ: number;
+  readonly maxZ: number;
+}
+
+/**
+ * Safety joint limits (radians) in VRM Normalized Bone space (+Z forward, +Y up, +X model left).
+ * Guarantees shoulder/arm rotations never clip through the torso or hyper-extend.
+ */
+export const BONE_LIMITS: Readonly<Record<NormalizedBoneName, BoneAxisLimits>> = {
+  hips: { minX: -0.18, maxX: 0.18, minY: -0.25, maxY: 0.25, minZ: -0.14, maxZ: 0.14 },
+  spine: { minX: -0.22, maxX: 0.24, minY: -0.25, maxY: 0.25, minZ: -0.18, maxZ: 0.18 },
+  chest: { minX: -0.22, maxX: 0.22, minY: -0.22, maxY: 0.22, minZ: -0.16, maxZ: 0.16 },
+  upperChest: { minX: -0.18, maxX: 0.18, minY: -0.18, maxY: 0.18, minZ: -0.14, maxZ: 0.14 },
+  neck: { minX: -0.25, maxX: 0.25, minY: -0.35, maxY: 0.35, minZ: -0.22, maxZ: 0.22 },
+  head: { minX: -0.35, maxX: 0.35, minY: -0.52, maxY: 0.52, minZ: -0.32, maxZ: 0.32 },
+  leftShoulder: { minX: -0.2, maxX: 0.2, minY: -0.22, maxY: 0.25, minZ: -0.15, maxZ: 0.32 },
+  rightShoulder: { minX: -0.2, maxX: 0.2, minY: -0.25, maxY: 0.22, minZ: -0.32, maxZ: 0.15 },
+  // Left arm extends along +X in T-pose: negative Z lowers arm toward body (-1.26 max down to avoid torso clip), positive Z raises it.
+  leftUpperArm: { minX: -0.65, maxX: 0.85, minY: -0.65, maxY: 0.85, minZ: -1.26, maxZ: 1.15 },
+  // Right arm extends along -X in T-pose: positive Z lowers arm toward body (+1.26 max down to avoid torso clip), negative Z raises it.
+  rightUpperArm: { minX: -0.65, maxX: 0.85, minY: -0.85, maxY: 0.65, minZ: -1.15, maxZ: 1.26 },
+  // Forearm natural elbow hinge: left bends forward with negative Y; right bends forward with positive Y.
+  leftLowerArm: { minX: -0.35, maxX: 0.35, minY: -1.75, maxY: 0.08, minZ: -0.35, maxZ: 0.35 },
+  rightLowerArm: { minX: -0.35, maxX: 0.35, minY: -0.08, maxY: 1.75, minZ: -0.35, maxZ: 0.35 },
+};
+
+export function createZeroBonePoseMap(): BonePoseMap {
+  return {
+    hips: { x: 0, y: 0, z: 0 },
+    spine: { x: 0, y: 0, z: 0 },
+    chest: { x: 0, y: 0, z: 0 },
+    upperChest: { x: 0, y: 0, z: 0 },
+    neck: { x: 0, y: 0, z: 0 },
+    head: { x: 0, y: 0, z: 0 },
+    leftShoulder: { x: 0, y: 0, z: 0 },
+    rightShoulder: { x: 0, y: 0, z: 0 },
+    leftUpperArm: { x: 0, y: 0, z: 0 },
+    rightUpperArm: { x: 0, y: 0, z: 0 },
+    leftLowerArm: { x: 0, y: 0, z: 0 },
+    rightLowerArm: { x: 0, y: 0, z: 0 },
+  };
+}
+
+/**
+ * Populates a relaxed natural standing pose (non-T-pose) in place.
+ * Called both at runtime baseline and on VRM load before SpringBone.reset().
+ */
+export function writeRelaxedIdlePose(out: BonePoseMap): void {
+  for (let i = 0; i < NORMALIZED_BONE_NAMES.length; i++) {
+    const bone = NORMALIZED_BONE_NAMES[i]!;
+    out[bone].x = 0;
+    out[bone].y = 0;
+    out[bone].z = 0;
+  }
+
+  out.spine.x = 0.02;
+  out.chest.x = -0.015;
+  out.leftShoulder.z = -0.04;
+  out.rightShoulder.z = 0.04;
+
+  // Natural arms relaxed slightly off hips (no torso intersection)
+  out.leftUpperArm.x = 0.06;
+  out.leftUpperArm.y = 0.05;
+  out.leftUpperArm.z = -1.14;
+
+  out.rightUpperArm.x = 0.06;
+  out.rightUpperArm.y = -0.05;
+  out.rightUpperArm.z = 1.14;
+
+  // Slight natural elbow bend forward
+  out.leftLowerArm.y = -0.22;
+  out.leftLowerArm.z = -0.05;
+
+  out.rightLowerArm.y = 0.22;
+  out.rightLowerArm.z = 0.05;
+}
+
+function clampBoneEuler(name: NormalizedBoneName, euler: EulerMutable): void {
+  const lim = BONE_LIMITS[name];
+  euler.x = clamp(euler.x, lim.minX, lim.maxX);
+  euler.y = clamp(euler.y, lim.minY, lim.maxY);
+  euler.z = clamp(euler.z, lim.minZ, lim.maxZ);
+}
+
+interface BoneSpringTriple {
+  readonly x: SpringScalar;
+  readonly y: SpringScalar;
+  readonly z: SpringScalar;
+}
+
+/**
+ * Pure procedural Humanoid Normalized Bone pose & gesture engine.
+ * Pre-allocates all target buffers and springs for zero hot-path allocations.
+ */
+export class GestureEngine {
+  private readonly springs: Record<NormalizedBoneName, BoneSpringTriple>;
+  private readonly targets: BonePoseMap;
+
+  private activeGesture: AvatarGesture = 'idle';
+  private gestureClockSec = 0;
+  private idleSwayClockSec = 0;
+
+  private pokeZone: PokeZone | null = null;
+  private pokeTimerSec = 0;
+
+  private hipsOffsetY = 0;
+  public hipsOffsetYOut = 0;
+
+  constructor() {
+    this.targets = createZeroBonePoseMap();
+    writeRelaxedIdlePose(this.targets);
+
+    const springRecord = {} as Record<NormalizedBoneName, BoneSpringTriple>;
+    for (let i = 0; i < NORMALIZED_BONE_NAMES.length; i++) {
+      const name = NORMALIZED_BONE_NAMES[i]!;
+      const init = this.targets[name];
+      springRecord[name] = {
+        x: new SpringScalar(init.x),
+        y: new SpringScalar(init.y),
+        z: new SpringScalar(init.z),
+      };
+    }
+    this.springs = springRecord;
+  }
+
+  public setGesture(gesture: AvatarGesture): void {
+    if (this.activeGesture !== gesture) {
+      this.activeGesture = gesture;
+      this.gestureClockSec = 0;
+    }
+  }
+
+  public triggerPoke(zone: PokeZone): void {
+    this.pokeZone = zone;
+    this.pokeTimerSec = zone === 'head' ? 0.95 : 0.75;
+  }
+
+  public isGestureTransitioning(): boolean {
+    if (this.pokeTimerSec > 0) return true;
+    return this.activeGesture !== 'idle' && this.gestureClockSec < 2.2;
+  }
+
+  public step(
+    dt: number,
+    gesture: AvatarGesture,
+    breathing: BreathingFrameOutput,
+    gaze: GazeFrameOutput,
+    shyBodyBoost: number,
+    outBones: BonePoseMap,
+  ): number {
+    this.setGesture(gesture);
+
+    if (dt > 0) {
+      this.gestureClockSec += dt;
+      this.idleSwayClockSec += dt;
+      if (this.pokeTimerSec > 0) {
+        this.pokeTimerSec = Math.max(0, this.pokeTimerSec - dt);
+        if (this.pokeTimerSec === 0) {
+          this.pokeZone = null;
+        }
+      }
+    }
+
+    // 1. Start from relaxed idle baseline (zero allocation)
+    writeRelaxedIdlePose(this.targets);
+    let targetHipsOffsetY = 0;
+
+    // 2. Gentle alive idle weight shift & breathing micro-motion
+    const swaySlow = Math.sin(this.idleSwayClockSec * 0.72);
+    const swayCross = Math.sin(this.idleSwayClockSec * 0.43 + 1.1);
+    this.targets.hips.z += swaySlow * 0.018;
+    this.targets.hips.y += swayCross * 0.025;
+    this.targets.spine.z -= swaySlow * 0.015;
+    this.targets.spine.x += breathing.chestLift * 0.014;
+    this.targets.chest.x -= breathing.chestLift * 0.028;
+    this.targets.upperChest.x -= breathing.chestLift * 0.015;
+    this.targets.leftShoulder.z += breathing.shoulderLift * 0.032;
+    this.targets.rightShoulder.z -= breathing.shoulderLift * 0.032;
+    this.targets.leftUpperArm.z += breathing.chestLift * 0.02;
+    this.targets.rightUpperArm.z -= breathing.chestLift * 0.02;
+
+    // 3. Apply procedural gesture choreography
+    const t = this.gestureClockSec;
+    switch (this.activeGesture) {
+      case 'idle':
+        break;
+
+      case 'nod': {
+        // Gentle attentive nod (used by late_night_coding)
+        const pulse = Math.sin(t * 3.1) * Math.exp(-t * 0.45);
+        const gentleBob = Math.sin(t * 1.4) * 0.025;
+        this.targets.head.x += 0.05 + pulse * 0.14 + gentleBob;
+        this.targets.neck.x += 0.03 + pulse * 0.06;
+        this.targets.head.z += -0.05;
+        this.targets.spine.x += 0.04;
+        // Relaxed comforting arm poise slightly forward
+        this.targets.leftUpperArm.x += 0.14;
+        this.targets.leftLowerArm.y -= 0.25;
+        this.targets.rightUpperArm.x += 0.14;
+        this.targets.rightLowerArm.y += 0.25;
+        break;
+      }
+
+      case 'shrug': {
+        // Pouting shoulder lift + slight guarded side-turn (used by long_time_no_see)
+        const envelope = 0.55 + 0.45 * Math.exp(-t * 0.5);
+        this.targets.hips.y -= 0.12 * envelope;
+        this.targets.spine.y -= 0.08 * envelope;
+        this.targets.head.z += 0.12 * envelope;
+        this.targets.head.x += 0.04;
+        this.targets.leftShoulder.z += 0.18 * envelope;
+        this.targets.rightShoulder.z -= 0.18 * envelope;
+        this.targets.leftUpperArm.z = -0.82;
+        this.targets.leftUpperArm.x = 0.24;
+        this.targets.leftLowerArm.y = -0.78;
+        this.targets.rightUpperArm.z = 0.82;
+        this.targets.rightUpperArm.x = 0.24;
+        this.targets.rightLowerArm.y = 0.78;
+        break;
+      }
+
+      case 'cheer': {
+        // Energetic raised arms & joyful bounce (used by milestone_celebration)
+        const wave = Math.sin(t * 7.2);
+        const bounce = Math.abs(Math.sin(t * 5.2)) * Math.exp(-Math.max(0, t - 2.0) * 0.4);
+        targetHipsOffsetY += bounce * 0.038;
+        this.targets.spine.x -= 0.06;
+        this.targets.chest.x -= 0.05;
+        this.targets.head.x -= 0.08;
+        this.targets.head.z += wave * 0.08;
+        this.targets.leftShoulder.z += 0.16;
+        this.targets.rightShoulder.z -= 0.16;
+        this.targets.leftUpperArm.z = 0.62 + wave * 0.16;
+        this.targets.leftUpperArm.x = 0.18;
+        this.targets.leftLowerArm.y = -0.58 + wave * 0.15;
+        this.targets.rightUpperArm.z = -0.62 + wave * 0.16;
+        this.targets.rightUpperArm.x = 0.18;
+        this.targets.rightLowerArm.y = 0.58 + wave * 0.15;
+        break;
+      }
+
+      case 'flustered': {
+        // Rapid embarrassed hand-wave + hunched shoulders (used by caught_bluffing)
+        const frantic = Math.sin(t * 11.5) * Math.exp(-Math.max(0, t - 1.6) * 0.45);
+        const fidget = Math.sin(t * 4.2);
+        this.targets.spine.x += 0.06;
+        this.targets.hips.y += fidget * 0.06;
+        this.targets.head.z += -0.1 + fidget * 0.06;
+        this.targets.leftShoulder.z += 0.15;
+        this.targets.rightShoulder.z -= 0.15;
+        // Both hands up in front waving defensively
+        this.targets.leftUpperArm.z = -0.35;
+        this.targets.leftUpperArm.x = 0.55;
+        this.targets.leftUpperArm.y = 0.25;
+        this.targets.leftLowerArm.y = -1.25 + frantic * 0.28;
+        this.targets.rightUpperArm.z = 0.35;
+        this.targets.rightUpperArm.x = 0.55;
+        this.targets.rightUpperArm.y = -0.25;
+        this.targets.rightLowerArm.y = 1.25 + frantic * 0.28;
+        break;
+      }
+
+      case 'wave': {
+        const wave = Math.sin(t * 6.5);
+        this.targets.head.z -= 0.08;
+        this.targets.rightShoulder.z -= 0.12;
+        this.targets.rightUpperArm.z = -0.45;
+        this.targets.rightUpperArm.x = 0.28;
+        this.targets.rightLowerArm.y = 1.15 + wave * 0.3;
+        this.targets.rightLowerArm.z = wave * 0.18;
+        break;
+      }
+
+      case 'shake_head': {
+        const shake = Math.sin(t * 7.8) * Math.exp(-t * 0.65);
+        this.targets.head.y += shake * 0.28;
+        this.targets.neck.y += shake * 0.1;
+        break;
+      }
+
+      case 'think': {
+        this.targets.head.z += 0.11;
+        this.targets.head.x -= 0.05;
+        this.targets.rightUpperArm.z = 0.55;
+        this.targets.rightUpperArm.x = 0.52;
+        this.targets.rightLowerArm.y = 1.42;
+        break;
+      }
+
+      case 'peek': {
+        this.targets.spine.x += 0.12;
+        this.targets.spine.z += 0.08;
+        this.targets.head.z -= 0.12;
+        this.targets.head.x -= 0.08;
+        break;
+      }
+    }
+
+    // 4. Subtle shy posture boost (especially helpful when VRM lacks native blush blendshape)
+    if (shyBodyBoost > 0.01) {
+      const shy = clamp(shyBodyBoost, 0, 1);
+      this.targets.leftShoulder.z += shy * 0.06;
+      this.targets.rightShoulder.z -= shy * 0.06;
+      this.targets.head.z -= shy * 0.07;
+    }
+
+    // 5. Compose Gaze head/neck rotation on top (35% neck, 65% head)
+    this.targets.neck.y += gaze.headYaw * 0.35;
+    this.targets.neck.x += gaze.headPitch * 0.35;
+    this.targets.head.y += gaze.headYaw * 0.65;
+    this.targets.head.x += gaze.headPitch * 0.65;
+
+    // 6. Apply Tap-to-Poke micro-reactions
+    if (this.pokeTimerSec > 0 && this.pokeZone !== null) {
+      if (this.pokeZone === 'head') {
+        const pulse = Math.sin((this.pokeTimerSec / 0.95) * Math.PI);
+        this.targets.head.z += 0.19 * pulse;
+        this.targets.head.x += 0.06 * pulse;
+        this.targets.leftShoulder.z += 0.08 * pulse;
+        this.targets.rightShoulder.z -= 0.08 * pulse;
+      } else {
+        const pulse = Math.sin((this.pokeTimerSec / 0.75) * Math.PI);
+        targetHipsOffsetY += 0.022 * pulse;
+        this.targets.spine.z -= 0.06 * pulse;
+        this.targets.head.z -= 0.08 * pulse;
+      }
+    }
+
+    // 7. Clamp every bone target and step second-order springs into pre-allocated outBones
+    const boneOmega = this.activeGesture === 'flustered' || this.activeGesture === 'cheer' ? 14 : 9.5;
+    const boneZeta = 0.86;
+
+    for (let i = 0; i < NORMALIZED_BONE_NAMES.length; i++) {
+      const name = NORMALIZED_BONE_NAMES[i]!;
+      const target = this.targets[name];
+      clampBoneEuler(name, target);
+
+      const spring = this.springs[name];
+      const dest = outBones[name];
+      dest.x = spring.x.step(target.x, dt, boneOmega, boneZeta);
+      dest.y = spring.y.step(target.y, dt, boneOmega, boneZeta);
+      dest.z = spring.z.step(target.z, dt, boneOmega, boneZeta);
+      clampBoneEuler(name, dest);
+    }
+
+    this.hipsOffsetY = damp(this.hipsOffsetY, targetHipsOffsetY, 10, dt);
+    this.hipsOffsetYOut = this.hipsOffsetY;
+    return this.hipsOffsetYOut;
+  }
+}
