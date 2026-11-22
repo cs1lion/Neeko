@@ -5,3 +5,7 @@ export * from './cron.js';
 export * from './brain-store.js';
 export * from './persona.js';
 export * from './brain-core.js';
+export * from './security.js';
+export * from './actions.js';
+export * from './outbox.js';
+export * from './governed-brain.js';

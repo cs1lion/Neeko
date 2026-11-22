@@ -426,7 +426,7 @@ export class SqliteBrainStore implements BrainStore {
                   status, lease_id, attempts, last_error, available_at
            FROM inbox_events
            WHERE status = 'pending' AND available_at <= ?
-           ORDER BY created_at ASC, id ASC
+           ORDER BY created_at ASC, rowid ASC
            LIMIT ?`,
         )
         .all(nowIso, limit) as Array<{
@@ -823,7 +823,7 @@ export class SqliteBrainStore implements BrainStore {
       .prepare(
         `SELECT * FROM deferred_approvals
          WHERE status IN ('pending', 'executing')
-         ORDER BY requested_at ASC`,
+         ORDER BY requested_at ASC, rowid ASC`,
       )
       .all() as Array<Parameters<SqliteBrainStore['mapApprovalRow']>[0]>;
     return rows.map((row) => this.mapApprovalRow(row));
@@ -944,7 +944,7 @@ export class SqliteBrainStore implements BrainStore {
         `SELECT id, channel, priority, content, suggested_moment, metadata_json, created_at
          FROM outbox_messages
          WHERE status = 'dispatched'
-         ORDER BY created_at DESC
+         ORDER BY created_at DESC, rowid DESC
          LIMIT ?`,
       )
       .all(limit) as Array<{
