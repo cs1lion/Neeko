@@ -7,10 +7,21 @@ import {
   markdownToNotionBlocks,
   normalizeNotionDatabaseId,
   parseInlineRichText,
+  resolvePropertyMapping,
   scanDevlogFiles,
   syncDevsToNotion,
   type NotionSyncClient,
 } from '../sync-notion.js';
+
+/** A data source that has every devlog column, using the Chinese names. */
+const FULL_SCHEMA = {
+  标题: { type: 'title' },
+  期数: { type: 'rich_text' },
+  阶段: { type: 'select' },
+  状态: { type: 'select' },
+  日期: { type: 'date' },
+  标签: { type: 'multi_select' },
+};
 
 const tempDirs: string[] = [];
 
@@ -144,6 +155,44 @@ describe('markdownToNotionBlocks', () => {
   });
 });
 
+describe('resolvePropertyMapping', () => {
+  it('maps English columns and drops the ones the data source lacks', () => {
+    const mapping = resolvePropertyMapping({
+      Title: { type: 'title' },
+      期数: { type: 'rich_text' },
+      日期: { type: 'date' },
+    });
+
+    expect(mapping).toEqual({ title: 'Title', issue: '期数', date: '日期' });
+    expect(mapping.phase).toBeUndefined();
+    expect(mapping.status).toBeUndefined();
+    expect(mapping.tags).toBeUndefined();
+  });
+
+  it('ignores a column whose name matches but whose type does not', () => {
+    const mapping = resolvePropertyMapping({
+      Name: { type: 'title' },
+      期数: { type: 'rich_text' },
+      Topics: { type: 'rich_text' },
+    });
+
+    expect(mapping.title).toBe('Name');
+    expect(mapping.tags).toBeUndefined();
+  });
+
+  it('falls back to the single title column and to defaults without a schema', () => {
+    expect(resolvePropertyMapping({ 任意标题列: { type: 'title' } }).title).toBe('任意标题列');
+    expect(resolvePropertyMapping(undefined)).toEqual({
+      title: '标题',
+      issue: '期数',
+      phase: '阶段',
+      status: '状态',
+      date: '日期',
+      tags: '标签',
+    });
+  });
+});
+
 describe('syncDevsToNotion', () => {
   it('runs dry-run without Notion credentials', async () => {
     const repo = createTempRepo();
@@ -187,11 +236,11 @@ describe('syncDevsToNotion', () => {
       databases: {
         retrieve: vi.fn(async () => ({
           data_sources: [{ id: 'ds_123' }],
-          properties: { Name: { type: 'title' } },
+          properties: FULL_SCHEMA,
         })),
       },
       dataSources: {
-        retrieve: vi.fn(async () => ({ properties: { Name: { type: 'title' } } })),
+        retrieve: vi.fn(async () => ({ properties: FULL_SCHEMA })),
         query: vi.fn(async ({ filter }) => {
           if (filter?.rich_text.equals === '001') {
             return { results: [{ id: 'page_existing_001' }] };
@@ -245,9 +294,26 @@ describe('syncDevsToNotion', () => {
       }),
     );
 
-    const props = buildNotionProperties(scanDevlogFiles(repo)[0]!, 'Name');
-    expect(props['Name']).toBeDefined();
-    expect(props['期数']).toBeDefined();
+    const props = buildNotionProperties(scanDevlogFiles(repo)[0]!);
+    expect(Object.keys(props).sort()).toEqual(
+      ['标题', '期数', '阶段', '状态', '日期', '标签'].sort(),
+    );
+    expect(props['标题']).toEqual({ title: [{ type: 'text', text: { content: 'First' } }] });
+    expect(props['期数']).toEqual({ rich_text: [{ type: 'text', text: { content: '001' } }] });
+    expect(props['阶段']).toEqual({ select: { name: 'Phase 1' } });
+    expect(props['状态']).toEqual({ select: { name: 'Done' } });
+    expect(props['日期']).toEqual({ date: { start: '2026-11-22' } });
+    expect(props['标签']).toEqual({ multi_select: [{ name: 'a' }] });
+
+    // Idempotency lookup filters on the exact 期数 column.
+    expect(mockClient.dataSources.query).toHaveBeenCalledWith(
+      expect.objectContaining({ filter: { property: '期数', rich_text: { equals: '001' } } }),
+    );
+    expect(mockClient.pages.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        properties: expect.objectContaining({ 标题: expect.anything(), 期数: expect.anything() }),
+      }),
+    );
   });
 
   it('normalizes a pasted Notion URL, then queries and creates through the data source id', async () => {
@@ -263,7 +329,7 @@ describe('syncDevsToNotion', () => {
         retrieve: vi.fn(async () => ({ data_sources: [{ id: 'ds_from_url' }] })),
       },
       dataSources: {
-        retrieve: vi.fn(async () => ({ properties: { Name: { type: 'title' } } })),
+        retrieve: vi.fn(async () => ({ properties: FULL_SCHEMA })),
         query: vi.fn(async () => ({ results: [] })),
       },
       pages: {
@@ -339,5 +405,104 @@ describe('syncDevsToNotion', () => {
         notionClient: mockClient,
       }),
     ).rejects.toThrow(/exposes no data source/);
+  });
+
+  it('does not send Topics/Phase/Status when the data source has no such columns', async () => {
+    const repo = createTempRepo();
+    fs.mkdirSync(path.join(repo, 'devlog'), { recursive: true });
+    fs.writeFileSync(
+      path.join(repo, 'devlog', '005-minimal.md'),
+      '---\nid: "005"\ntitle: "Minimal"\ndate: "2026-11-22"\nphase: "Phase 1"\nstatus: "Done"\ntopics: ["a"]\n---\nBody 5',
+    );
+
+    const mockClient: NotionSyncClient = {
+      databases: {
+        retrieve: vi.fn(async () => ({
+          data_sources: [{ id: 'ds_minimal' }],
+          properties: {
+            Title: { type: 'title' },
+            期数: { type: 'rich_text' },
+            日期: { type: 'date' },
+          },
+        })),
+      },
+      dataSources: {
+        retrieve: vi.fn(async () => ({})),
+        query: vi.fn(async () => ({ results: [] })),
+      },
+      pages: {
+        create: vi.fn(async () => ({ id: 'page_created_005' })),
+        update: vi.fn(async () => ({ id: 'page_unused' })),
+      },
+      blocks: {
+        delete: vi.fn(async () => ({})),
+        children: {
+          list: vi.fn(async () => ({ results: [], has_more: false, next_cursor: null })),
+          append: vi.fn(async () => ({})),
+        },
+      },
+    };
+
+    const summary = await syncDevsToNotion({
+      rootDir: repo,
+      dryRun: false,
+      env: { NOTION_TOKEN: 'secret_test', NOTION_DATABASE_ID: '1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d' },
+      notionClient: mockClient,
+    });
+
+    expect(summary.results[0]?.action).toBe('create');
+    // Exact match: no Topics / Phase / Status keys may leak into the request.
+    expect(mockClient.pages.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        properties: {
+          Title: { title: [{ type: 'text', text: { content: 'Minimal' } }] },
+          期数: { rich_text: [{ type: 'text', text: { content: '005' } }] },
+          日期: { date: { start: '2026-11-22' } },
+        },
+      }),
+    );
+  });
+
+  it('fails clearly when the idempotency column is missing', async () => {
+    const repo = createTempRepo();
+    fs.mkdirSync(path.join(repo, 'devlog'), { recursive: true });
+    fs.writeFileSync(
+      path.join(repo, 'devlog', '006-no-issue.md'),
+      '---\nid: "006"\ntitle: "No Issue Column"\ndate: "2026-11-22"\n---\nBody 6',
+    );
+
+    const mockClient: NotionSyncClient = {
+      databases: {
+        retrieve: vi.fn(async () => ({
+          data_sources: [{ id: 'ds_no_issue' }],
+          properties: { Title: { type: 'title' } },
+        })),
+      },
+      dataSources: {
+        retrieve: vi.fn(async () => ({})),
+        query: vi.fn(async () => ({ results: [] })),
+      },
+      pages: {
+        create: vi.fn(async () => ({ id: 'page' })),
+        update: vi.fn(async () => ({ id: 'page' })),
+      },
+      blocks: {
+        delete: vi.fn(async () => ({})),
+        children: {
+          list: vi.fn(async () => ({ results: [], has_more: false, next_cursor: null })),
+          append: vi.fn(async () => ({})),
+        },
+      },
+    };
+
+    await expect(
+      syncDevsToNotion({
+        rootDir: repo,
+        dryRun: false,
+        env: { NOTION_TOKEN: 'secret_test', NOTION_DATABASE_ID: '1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d' },
+        notionClient: mockClient,
+      }),
+    ).rejects.toThrow(/no rich_text column for the devlog id/);
+    expect(mockClient.pages.create).not.toHaveBeenCalled();
   });
 });

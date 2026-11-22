@@ -433,32 +433,127 @@ export function markdownToNotionBlocks(markdown: string): BlockObjectRequest[] {
 }
 
 /**
- * Builds Notion database page properties from a parsed DevlogDocument.
+ * Exact (Chinese) column names of the Notion devlog database.
+ * Notion matches property names literally, so these MUST equal the database columns.
+ */
+export const NOTION_PROPERTY_NAMES = {
+  /** title */
+  title: '标题',
+  /** rich_text — also the idempotency key used by `dataSources.query` */
+  issue: '期数',
+  /** select */
+  phase: '阶段',
+  /** select */
+  status: '状态',
+  /** date */
+  date: '日期',
+  /** multi_select */
+  tags: '标签',
+} as const;
+
+/** Shape of the property schema returned by `databases.retrieve` / `dataSources.retrieve`. */
+export type NotionPropertySchema = Record<string, { type?: string }>;
+
+/** Maps a logical devlog field onto the column that actually exists in the data source. */
+export interface NotionPropertyMapping {
+  readonly title: string;
+  readonly issue?: string;
+  readonly phase?: string;
+  readonly status?: string;
+  readonly date?: string;
+  readonly tags?: string;
+}
+
+type PropertyFieldKey = keyof NotionPropertyMapping;
+
+const DEFAULT_PROPERTY_MAPPING: NotionPropertyMapping = {
+  title: NOTION_PROPERTY_NAMES.title,
+  issue: NOTION_PROPERTY_NAMES.issue,
+  phase: NOTION_PROPERTY_NAMES.phase,
+  status: NOTION_PROPERTY_NAMES.status,
+  date: NOTION_PROPERTY_NAMES.date,
+  tags: NOTION_PROPERTY_NAMES.tags,
+};
+
+/** Accepted column names per field, so both Chinese and English databases work. */
+const FIELD_ALIASES: Record<PropertyFieldKey, readonly string[]> = {
+  title: [NOTION_PROPERTY_NAMES.title, 'Title', 'Name', '名称'],
+  issue: [NOTION_PROPERTY_NAMES.issue, 'Issue'],
+  phase: [NOTION_PROPERTY_NAMES.phase, 'Phase'],
+  status: [NOTION_PROPERTY_NAMES.status, 'Status'],
+  date: [NOTION_PROPERTY_NAMES.date, 'Date'],
+  tags: [NOTION_PROPERTY_NAMES.tags, 'Topics', 'Tags'],
+};
+
+const FIELD_TYPES: Record<PropertyFieldKey, string> = {
+  title: 'title',
+  issue: 'rich_text',
+  phase: 'select',
+  status: 'select',
+  date: 'date',
+  tags: 'multi_select',
+};
+
+/** Fields that are simply skipped (with a warning) when the column is absent. */
+const OPTIONAL_FIELDS = ['phase', 'status', 'date', 'tags'] as const;
+
+/**
+ * Resolves devlog fields against the real data source schema. A column that is
+ * missing — or exists with a different type — is left unmapped instead of being
+ * sent to Notion, which would reject the whole request with `validation_error`.
+ */
+export function resolvePropertyMapping(
+  schema: NotionPropertySchema | undefined,
+): NotionPropertyMapping {
+  if (!schema || Object.keys(schema).length === 0) {
+    return DEFAULT_PROPERTY_MAPPING;
+  }
+
+  const resolved: Partial<Record<PropertyFieldKey, string>> = {};
+
+  for (const key of Object.keys(FIELD_ALIASES) as PropertyFieldKey[]) {
+    const expectedType = FIELD_TYPES[key];
+    resolved[key] = FIELD_ALIASES[key].find((name) => schema[name]?.type === expectedType);
+  }
+
+  // A Notion data source always has exactly one title column; fall back to it.
+  resolved.title ??= Object.entries(schema).find(([, prop]) => prop?.type === 'title')?.[0];
+
+  return { ...resolved, title: resolved.title ?? NOTION_PROPERTY_NAMES.title };
+}
+
+/**
+ * Builds Notion database page properties from a parsed DevlogDocument,
+ * writing only the columns resolved by `resolvePropertyMapping`.
  */
 export function buildNotionProperties(
   doc: DevlogDocument,
-  titlePropertyName = 'Title',
+  mapping: NotionPropertyMapping = DEFAULT_PROPERTY_MAPPING,
 ): NonNullable<CreatePageParameters['properties']> {
   const properties: NonNullable<CreatePageParameters['properties']> = {
-    [titlePropertyName]: {
+    [mapping.title]: {
       title: [{ type: 'text', text: { content: doc.title } }],
-    },
-    期数: {
-      rich_text: [{ type: 'text', text: { content: doc.id } }],
-    },
-    Topics: {
-      multi_select: doc.topics.map((name) => ({ name })),
     },
   };
 
-  if (doc.date) {
-    properties['日期'] = { date: { start: doc.date } };
+  if (mapping.issue) {
+    properties[mapping.issue] = {
+      rich_text: [{ type: 'text', text: { content: doc.id } }],
+    };
   }
-  if (doc.phase) {
-    properties['Phase'] = { select: { name: doc.phase } };
+  if (mapping.tags) {
+    properties[mapping.tags] = {
+      multi_select: doc.topics.map((name) => ({ name })),
+    };
   }
-  if (doc.status) {
-    properties['Status'] = { select: { name: doc.status } };
+  if (doc.date && mapping.date) {
+    properties[mapping.date] = { date: { start: doc.date } };
+  }
+  if (doc.phase && mapping.phase) {
+    properties[mapping.phase] = { select: { name: doc.phase } };
+  }
+  if (doc.status && mapping.status) {
+    properties[mapping.status] = { select: { name: doc.status } };
   }
 
   return properties;
@@ -499,7 +594,7 @@ export function normalizeNotionDatabaseId(raw: string): string {
 async function resolveDatabaseTarget(
   notion: NotionSyncClient,
   databaseId: string,
-): Promise<{ dataSourceId: string; titlePropertyName: string }> {
+): Promise<{ dataSourceId: string; schema: NotionPropertySchema | undefined }> {
   // A browser URL / database id is NOT a data source id. Resolve it first:
   // `dataSources.query` and `pages.create` both need the data source id.
   const db = await notion.databases.retrieve({ database_id: databaseId });
@@ -512,21 +607,14 @@ async function resolveDatabaseTarget(
     );
   }
 
-  let properties = db.properties;
-  if (!properties) {
+  // Since API version 2025-09-03 the column definitions live on the data source.
+  let schema = db.properties;
+  if (!schema) {
     const ds = await notion.dataSources.retrieve({ data_source_id: dataSourceId });
-    properties = ds.properties;
+    schema = ds.properties;
   }
 
-  let titlePropertyName = 'Title';
-  if (properties) {
-    const entry = Object.entries(properties).find(([, prop]) => prop?.type === 'title');
-    if (entry) {
-      titlePropertyName = entry[0];
-    }
-  }
-
-  return { dataSourceId, titlePropertyName };
+  return { dataSourceId, schema };
 }
 
 async function replacePageBlocks(
@@ -609,17 +697,38 @@ export async function syncDevsToNotion(options: SyncOptions = {}): Promise<Notio
   const notion: NotionSyncClient =
     options.notionClient ?? (new Client({ auth: token }) as unknown as NotionSyncClient);
 
-  const { dataSourceId, titlePropertyName } = await resolveDatabaseTarget(notion, databaseId);
+  const { dataSourceId, schema } = await resolveDatabaseTarget(notion, databaseId);
+  const mapping = resolvePropertyMapping(schema);
+  const issueProperty = mapping.issue;
+
+  if (!issueProperty) {
+    throw new Error(
+      'The Notion data source has no rich_text column for the devlog id ' +
+        `(expected one of: ${FIELD_ALIASES.issue.join(', ')}). ` +
+        'Add it so repeated runs update the same page instead of creating duplicates.',
+    );
+  }
+
+  for (const field of OPTIONAL_FIELDS) {
+    if (!mapping[field]) {
+      console.warn(
+        `[sync-notion] Skipping "${field}": no ${FIELD_TYPES[field]} column named ` +
+          `${FIELD_ALIASES[field].join(' / ')} in the data source. ` +
+          'Add that column in Notion to sync this field.',
+      );
+    }
+  }
+
   const results: SyncItemResult[] = [];
 
   for (const doc of docs) {
-    const properties = buildNotionProperties(doc, titlePropertyName);
+    const properties = buildNotionProperties(doc, mapping);
     const blocks = markdownToNotionBlocks(doc.body);
 
     const existing = await notion.dataSources.query({
       data_source_id: dataSourceId,
       filter: {
-        property: '期数',
+        property: issueProperty,
         rich_text: { equals: doc.id },
       },
       page_size: 1,
