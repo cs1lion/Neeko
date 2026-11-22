@@ -1,0 +1,13 @@
+{
+  "name": "@neeko/brain",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@neeko/protocol": "workspace:*",
+    "@neeko/memory": "workspace:*"
+  }
+}
