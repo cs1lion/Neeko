@@ -65,7 +65,9 @@ export interface NotionSyncClient {
   };
   pages: {
     create(args: {
-      parent: { database_id: string };
+      parent:
+        | { type?: 'data_source_id'; data_source_id: string }
+        | { type?: 'database_id'; database_id: string };
       properties: NonNullable<CreatePageParameters['properties']>;
       children?: BlockObjectRequest[];
     }): Promise<{ id: string }>;
@@ -462,15 +464,56 @@ export function buildNotionProperties(
   return properties;
 }
 
+/**
+ * Accepts a bare 32-hex id, a dashed UUID, or the URL copied from a Notion
+ * browser tab (`https://www.notion.so/<workspace>/<name>-<32hex>?v=<viewId>`)
+ * and returns the canonical dashed database id.
+ */
+export function normalizeNotionDatabaseId(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    throw new Error('NOTION_DATABASE_ID is empty.');
+  }
+
+  const dashed = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.exec(trimmed);
+  if (dashed) {
+    return dashed[0].toLowerCase();
+  }
+
+  // A pasted browser URL carries a `?v=<viewId>` suffix; only the path holds the database id.
+  const pathOnly = trimmed.split(/[?#]/, 1)[0] ?? trimmed;
+  const hexRuns = pathOnly.match(/[0-9a-f]{32}/gi);
+  const bare = hexRuns?.[hexRuns.length - 1];
+
+  if (!bare) {
+    throw new Error(
+      `NOTION_DATABASE_ID does not contain a valid Notion id: "${raw}". ` +
+        'Expected a 32-character hex id or a Notion database URL.',
+    );
+  }
+
+  const hex = bare.toLowerCase();
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
 async function resolveDatabaseTarget(
   notion: NotionSyncClient,
   databaseId: string,
 ): Promise<{ dataSourceId: string; titlePropertyName: string }> {
+  // A browser URL / database id is NOT a data source id. Resolve it first:
+  // `dataSources.query` and `pages.create` both need the data source id.
   const db = await notion.databases.retrieve({ database_id: databaseId });
-  const dataSourceId = db.data_sources?.[0]?.id ?? databaseId;
+  const dataSourceId = db.data_sources?.[0]?.id;
+
+  if (!dataSourceId) {
+    throw new Error(
+      `Notion database ${databaseId} exposes no data source. ` +
+        'Make sure NOTION_DATABASE_ID points at a database (not a page) and that the integration has access to it.',
+    );
+  }
 
   let properties = db.properties;
-  if (!properties && db.data_sources?.[0]?.id) {
+  if (!properties) {
     const ds = await notion.dataSources.retrieve({ data_source_id: dataSourceId });
     properties = ds.properties;
   }
@@ -549,10 +592,10 @@ export async function syncDevsToNotion(options: SyncOptions = {}): Promise<Notio
   }
 
   const token = env.NOTION_TOKEN?.trim();
-  const databaseId = env.NOTION_DATABASE_ID?.trim();
+  const rawDatabaseId = env.NOTION_DATABASE_ID?.trim();
   const missing: string[] = [];
   if (!token) missing.push('NOTION_TOKEN');
-  if (!databaseId) missing.push('NOTION_DATABASE_ID');
+  if (!rawDatabaseId) missing.push('NOTION_DATABASE_ID');
 
   if (missing.length > 0) {
     throw new Error(
@@ -561,10 +604,12 @@ export async function syncDevsToNotion(options: SyncOptions = {}): Promise<Notio
     );
   }
 
+  const databaseId = normalizeNotionDatabaseId(rawDatabaseId!);
+
   const notion: NotionSyncClient =
     options.notionClient ?? (new Client({ auth: token }) as unknown as NotionSyncClient);
 
-  const { dataSourceId, titlePropertyName } = await resolveDatabaseTarget(notion, databaseId!);
+  const { dataSourceId, titlePropertyName } = await resolveDatabaseTarget(notion, databaseId);
   const results: SyncItemResult[] = [];
 
   for (const doc of docs) {
@@ -594,7 +639,7 @@ export async function syncDevsToNotion(options: SyncOptions = {}): Promise<Notio
     } else {
       const initialChunk = blocks.slice(0, MAX_BLOCKS_PER_REQUEST);
       const created = await notion.pages.create({
-        parent: { database_id: databaseId! },
+        parent: { type: 'data_source_id', data_source_id: dataSourceId },
         properties,
         children: initialChunk,
       });

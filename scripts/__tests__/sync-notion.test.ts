@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   buildNotionProperties,
   markdownToNotionBlocks,
+  normalizeNotionDatabaseId,
   parseInlineRichText,
   scanDevlogFiles,
   syncDevsToNotion,
@@ -24,6 +25,35 @@ afterEach(() => {
     const dir = tempDirs.pop()!;
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+describe('normalizeNotionDatabaseId', () => {
+  it('accepts a bare 32-hex id, a dashed UUID, and a pasted browser URL', () => {
+    expect(normalizeNotionDatabaseId('1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d')).toBe(
+      '1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d',
+    );
+    expect(normalizeNotionDatabaseId('1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d')).toBe(
+      '1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d',
+    );
+    expect(
+      normalizeNotionDatabaseId(
+        '  https://www.notion.so/neeko/Devlog-1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d?v=9f8e7d6c5b4a39281706f5e4d3c2b1a0  ',
+      ),
+    ).toBe('1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d');
+  });
+
+  it('ignores the ?v= view id so the database id wins', () => {
+    // The view id is dropped, so even a hex-only id in the query cannot be picked.
+    expect(
+      normalizeNotionDatabaseId('https://www.notion.so/1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d?v=9f8e7d6c5b4a39281706f5e4d3c2b1a0'),
+    ).toBe('1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d');
+  });
+
+  it('rejects values without a Notion id', () => {
+    expect(() => normalizeNotionDatabaseId('not-a-database')).toThrow(
+      /NOTION_DATABASE_ID does not contain a valid Notion id/,
+    );
+  });
 });
 
 describe('scanDevlogFiles', () => {
@@ -189,7 +219,7 @@ describe('syncDevsToNotion', () => {
     const summary = await syncDevsToNotion({
       rootDir: repo,
       dryRun: false,
-      env: { NOTION_TOKEN: 'secret_test', NOTION_DATABASE_ID: 'db_test' },
+      env: { NOTION_TOKEN: 'secret_test', NOTION_DATABASE_ID: '1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d' },
       notionClient: mockClient,
     });
 
@@ -202,8 +232,112 @@ describe('syncDevsToNotion', () => {
     expect(mockClient.blocks.delete).toHaveBeenCalledWith({ block_id: 'old_block_1' });
     expect(mockClient.pages.create).toHaveBeenCalledTimes(1);
 
+    // The database id is resolved to a data source before querying/creating.
+    expect(mockClient.databases.retrieve).toHaveBeenCalledWith({
+      database_id: '1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d',
+    });
+    expect(mockClient.dataSources.query).toHaveBeenCalledWith(
+      expect.objectContaining({ data_source_id: 'ds_123' }),
+    );
+    expect(mockClient.pages.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        parent: { type: 'data_source_id', data_source_id: 'ds_123' },
+      }),
+    );
+
     const props = buildNotionProperties(scanDevlogFiles(repo)[0]!, 'Name');
     expect(props['Name']).toBeDefined();
     expect(props['期数']).toBeDefined();
+  });
+
+  it('normalizes a pasted Notion URL, then queries and creates through the data source id', async () => {
+    const repo = createTempRepo();
+    fs.mkdirSync(path.join(repo, 'devlog'), { recursive: true });
+    fs.writeFileSync(
+      path.join(repo, 'devlog', '003-from-url.md'),
+      '---\nid: "003"\ntitle: "From URL"\ndate: "2026-11-22"\nphase: "Phase 1"\nstatus: "Done"\ntopics: ["c"]\n---\nBody 3',
+    );
+
+    const mockClient: NotionSyncClient = {
+      databases: {
+        retrieve: vi.fn(async () => ({ data_sources: [{ id: 'ds_from_url' }] })),
+      },
+      dataSources: {
+        retrieve: vi.fn(async () => ({ properties: { Name: { type: 'title' } } })),
+        query: vi.fn(async () => ({ results: [] })),
+      },
+      pages: {
+        create: vi.fn(async () => ({ id: 'page_created_003' })),
+        update: vi.fn(async () => ({ id: 'page_unused' })),
+      },
+      blocks: {
+        delete: vi.fn(async () => ({})),
+        children: {
+          list: vi.fn(async () => ({ results: [], has_more: false, next_cursor: null })),
+          append: vi.fn(async () => ({})),
+        },
+      },
+    };
+
+    const summary = await syncDevsToNotion({
+      rootDir: repo,
+      dryRun: false,
+      env: {
+        NOTION_TOKEN: 'secret_test',
+        NOTION_DATABASE_ID:
+          'https://www.notion.so/neeko/Devlog-1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d?v=9f8e7d6c5b4a39281706f5e4d3c2b1a0',
+      },
+      notionClient: mockClient,
+    });
+
+    expect(summary.results[0]?.action).toBe('create');
+    expect(mockClient.databases.retrieve).toHaveBeenCalledWith({
+      database_id: '1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d',
+    });
+    expect(mockClient.dataSources.query).toHaveBeenCalledWith(
+      expect.objectContaining({ data_source_id: 'ds_from_url' }),
+    );
+    expect(mockClient.pages.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        parent: { type: 'data_source_id', data_source_id: 'ds_from_url' },
+      }),
+    );
+  });
+
+  it('fails loudly when the database exposes no data source', async () => {
+    const repo = createTempRepo();
+    fs.mkdirSync(path.join(repo, 'devlog'), { recursive: true });
+    fs.writeFileSync(
+      path.join(repo, 'devlog', '004-no-ds.md'),
+      '---\nid: "004"\ntitle: "No Data Source"\ndate: "2026-11-22"\n---\nBody 4',
+    );
+
+    const mockClient = {
+      databases: { retrieve: vi.fn(async () => ({})) },
+      dataSources: {
+        retrieve: vi.fn(async () => ({})),
+        query: vi.fn(async () => ({ results: [] })),
+      },
+      pages: {
+        create: vi.fn(async () => ({ id: 'page' })),
+        update: vi.fn(async () => ({ id: 'page' })),
+      },
+      blocks: {
+        delete: vi.fn(async () => ({})),
+        children: {
+          list: vi.fn(async () => ({ results: [], has_more: false, next_cursor: null })),
+          append: vi.fn(async () => ({})),
+        },
+      },
+    } as unknown as NotionSyncClient;
+
+    await expect(
+      syncDevsToNotion({
+        rootDir: repo,
+        dryRun: false,
+        env: { NOTION_TOKEN: 'secret_test', NOTION_DATABASE_ID: '00112233445566778899aabbccddeeff' },
+        notionClient: mockClient,
+      }),
+    ).rejects.toThrow(/exposes no data source/);
   });
 });
