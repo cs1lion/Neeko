@@ -10,3 +10,5 @@ export * from './wake-controller.js';
 export * from './patrol-scheduler.js';
 export * from './brain-transport.js';
 export * from './gateway-server.js';
+export * from './channels/slash-commands.js';
+export * from './channels/feishu-adapter.js';

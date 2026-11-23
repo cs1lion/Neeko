@@ -8,6 +8,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@larksuiteoapi/node-sdk": "^1.76.0",
     "@neeko/protocol": "workspace:*",
     "imapflow": "^2.12.2",
     "nodemailer": "^10.6.1",
