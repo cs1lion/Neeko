@@ -9,10 +9,14 @@
   },
   "dependencies": {
     "@neeko/protocol": "workspace:*",
+    "imapflow": "^2.12.2",
+    "nodemailer": "^10.6.1",
+    "undici": "^8.13.1",
     "ws": "^8.23.0",
     "zod": "^3.25.76"
   },
   "devDependencies": {
+    "@types/nodemailer": "^8.0.2",
     "@types/ws": "^8.18.2"
   }
 }

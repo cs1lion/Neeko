@@ -41,10 +41,10 @@ export class InvalidJsonBodyError extends Error {
   }
 }
 
-export async function readJsonBody(
+export async function readRawAndJsonBody(
   req: http.IncomingMessage,
   maxBytes = MAX_HTTP_BODY_BYTES,
-): Promise<unknown> {
+): Promise<{ rawBuffer: Buffer; json: unknown }> {
   const chunks: Buffer[] = [];
   let totalBytes = 0;
 
@@ -57,20 +57,25 @@ export async function readJsonBody(
     chunks.push(buf);
   }
 
-  if (chunks.length === 0) {
-    return {};
-  }
-
-  const raw = Buffer.concat(chunks).toString('utf8').trim();
+  const rawBuffer = Buffer.concat(chunks);
+  const raw = rawBuffer.toString('utf8').trim();
   if (!raw) {
-    return {};
+    return { rawBuffer, json: {} };
   }
 
   try {
-    return JSON.parse(raw) as unknown;
+    return { rawBuffer, json: JSON.parse(raw) as unknown };
   } catch {
     throw new InvalidJsonBodyError();
   }
+}
+
+export async function readJsonBody(
+  req: http.IncomingMessage,
+  maxBytes = MAX_HTTP_BODY_BYTES,
+): Promise<unknown> {
+  const { json } = await readRawAndJsonBody(req, maxBytes);
+  return json;
 }
 
 export function sendJson(res: http.ServerResponse, status: number, body: unknown): void {

@@ -1,0 +1,89 @@
+import fs from 'node:fs/promises';
+import type http from 'node:http';
+import path from 'node:path';
+
+const MIME_TYPES: Readonly<Record<string, string>> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.vrm': 'model/gltf-binary',
+  '.glb': 'model/gltf-binary',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.wasm': 'application/wasm',
+  '.ico': 'image/x-icon',
+};
+
+function isInsideRoot(rootDir: string, candidate: string): boolean {
+  const rel = path.relative(rootDir, candidate);
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+export async function tryServeStaticAsset(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  distDir: string,
+  pathname: string,
+): Promise<boolean> {
+  const method = req.method ?? 'GET';
+  if (method !== 'GET' && method !== 'HEAD') return false;
+  if (
+    pathname.startsWith('/api/') ||
+    pathname.startsWith('/internal/') ||
+    pathname === '/ws'
+  ) {
+    return false;
+  }
+
+  const rootResolved = path.resolve(distDir);
+  const decodedRel = decodeURIComponent(pathname).replace(/^\/+/, '');
+  const requestedRel = decodedRel === '' ? 'index.html' : decodedRel;
+  let candidate = path.resolve(rootResolved, requestedRel);
+
+  if (!isInsideRoot(rootResolved, candidate)) {
+    res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' });
+    res.end('Forbidden');
+    return true;
+  }
+
+  let stat = await fs.stat(candidate).catch(() => null);
+  if (!stat || !stat.isFile()) {
+    // SPA fallback for extensionless client routes
+    if (!path.extname(requestedRel)) {
+      const indexCandidate = path.resolve(rootResolved, 'index.html');
+      const indexStat = await fs.stat(indexCandidate).catch(() => null);
+      if (indexStat?.isFile()) {
+        candidate = indexCandidate;
+        stat = indexStat;
+      }
+    }
+  }
+
+  if (!stat || !stat.isFile()) {
+    return false;
+  }
+
+  const ext = path.extname(candidate).toLowerCase();
+  const contentType = MIME_TYPES[ext] ?? 'application/octet-stream';
+  const body = await fs.readFile(candidate);
+  const cacheControl =
+    ext === '.html' ? 'no-cache' : 'public, max-age=3600';
+
+  res.writeHead(200, {
+    'content-type': contentType,
+    'content-length': body.byteLength,
+    'cache-control': cacheControl,
+  });
+  if (method === 'HEAD') {
+    res.end();
+  } else {
+    res.end(body);
+  }
+  return true;
+}

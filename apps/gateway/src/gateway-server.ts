@@ -2,10 +2,12 @@ import crypto from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
+  BrainCooldownError,
   BrainEventPushBatchSchema,
   ClientToServerMessageSchema,
   EmotionMomentTypeSchema,
   InboxEventSourceSchema,
+  OwnerLoginRequestSchema,
   PROTOCOL_VERSION,
   SimulateEventRequestSchema,
   type BrainDeltaEvent,
@@ -16,13 +18,18 @@ import {
 import { WebSocketServer, type WebSocket } from 'ws';
 import { z } from 'zod';
 import type { BrainTransport } from './brain-transport.js';
+import { EmailProxyService, EmailRateLimitError } from './email-proxy.js';
 import {
   InvalidJsonBodyError,
   PayloadTooLargeError,
   readJsonBody,
+  readRawAndJsonBody,
   sendJson,
   verifyInternalToken,
 } from './http-utils.js';
+import { OwnerAuthManager } from './owner-auth.js';
+import { tryServeStaticAsset } from './static-assets.js';
+import { verifyEmailWebhookSecret, verifyGitHubSignature256 } from './webhook-verify.js';
 
 export interface GatewayServerOptions {
   readonly brainTransport: BrainTransport;
@@ -30,6 +37,17 @@ export interface GatewayServerOptions {
   readonly host?: string;
   readonly port?: number;
   readonly heartbeatIntervalMs?: number;
+  readonly ownerAuth?: OwnerAuthManager;
+  readonly clientDistDir?: string;
+  readonly emailProxy?: EmailProxyService;
+  readonly githubWebhookSecret?: string;
+  readonly emailWebhookSecret?: string;
+  readonly onBrainDeltaEvents?: (events: readonly BrainDeltaEvent[]) => void | Promise<void>;
+  readonly onExtraRoute?: (
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    url: URL,
+  ) => Promise<boolean>;
 }
 
 const ALLOWED_WEBHOOK_SOURCES: ReadonlySet<InboxEventSource> = new Set([
@@ -55,6 +73,19 @@ export class GatewayServer {
   private readonly host: string;
   private readonly port: number;
   private readonly heartbeatIntervalMs: number;
+  private readonly ownerAuth: OwnerAuthManager;
+  private readonly clientDistDir?: string;
+  private readonly emailProxy?: EmailProxyService;
+  private readonly githubWebhookSecret?: string;
+  private readonly emailWebhookSecret?: string;
+  private readonly onBrainDeltaEvents?: (
+    events: readonly BrainDeltaEvent[],
+  ) => void | Promise<void>;
+  private readonly onExtraRoute?: (
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    url: URL,
+  ) => Promise<boolean>;
 
   private seq = 0;
   private httpServer: http.Server | null = null;
@@ -69,6 +100,13 @@ export class GatewayServer {
     this.host = options.host ?? '127.0.0.1';
     this.port = options.port ?? 4100;
     this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? 25_000;
+    this.ownerAuth = options.ownerAuth ?? new OwnerAuthManager({ nodeEnv: 'development' });
+    this.clientDistDir = options.clientDistDir;
+    this.emailProxy = options.emailProxy;
+    this.githubWebhookSecret = options.githubWebhookSecret;
+    this.emailWebhookSecret = options.emailWebhookSecret;
+    this.onBrainDeltaEvents = options.onBrainDeltaEvents;
+    this.onExtraRoute = options.onExtraRoute;
   }
 
   private nextSeq(): number {
@@ -98,6 +136,11 @@ export class GatewayServer {
     server.on('upgrade', (request, socket, head) => {
       const url = new URL(request.url ?? '/', 'http://127.0.0.1');
       if (url.pathname !== '/ws') {
+        socket.destroy();
+        return;
+      }
+      if (!this.ownerAuth.isRequestAuthenticated(request)) {
+        socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
         socket.destroy();
         return;
       }
@@ -339,11 +382,98 @@ export class GatewayServer {
         const body = await readJsonBody(req);
         const batch = BrainEventPushBatchSchema.parse(body);
         this.broadcastDeltaEvents(batch.events);
+        if (this.onBrainDeltaEvents) {
+          try {
+            await this.onBrainDeltaEvents(batch.events);
+          } catch {
+            // Listener failures should not break brain event ingestion
+          }
+        }
         sendJson(res, 200, { ok: true, count: batch.events.length });
         return;
       }
 
+      if (method === 'POST' && url.pathname.startsWith('/internal/proxy/email/')) {
+        if (!verifyInternalToken(req.headers['x-neeko-internal-token'], this.internalToken)) {
+          sendJson(res, 401, { error: 'Unauthorized internal request' });
+          return;
+        }
+        if (!this.emailProxy) {
+          sendJson(res, 503, { error: 'Email proxy is not configured' });
+          return;
+        }
+        const body = await readJsonBody(req);
+        const op = url.pathname.slice('/internal/proxy/email/'.length);
+        if (op === 'list') {
+          const result = await this.emailProxy.list(body);
+          sendJson(res, 200, result);
+          return;
+        }
+        if (op === 'read') {
+          const result = await this.emailProxy.read(body);
+          sendJson(res, 200, result);
+          return;
+        }
+        if (op === 'send') {
+          const result = await this.emailProxy.send(body);
+          sendJson(res, 200, result);
+          return;
+        }
+        sendJson(res, 404, { error: 'Unknown email proxy operation' });
+        return;
+      }
+
+      if (method === 'GET' && url.pathname === '/api/auth/me') {
+        sendJson(res, 200, this.ownerAuth.getAuthStatus(req));
+        return;
+      }
+
+      if (method === 'POST' && url.pathname === '/api/auth/login') {
+        const body = await readJsonBody(req);
+        const parsed = OwnerLoginRequestSchema.parse(body);
+        const forwarded = req.headers['x-forwarded-for'];
+        const clientIp =
+          (typeof forwarded === 'string' ? forwarded.split(',')[0]?.trim() : undefined) ||
+          req.socket.remoteAddress ||
+          'unknown';
+        const verification = this.ownerAuth.verifyLoginToken(clientIp, parsed.token);
+        if (verification.rateLimited) {
+          sendJson(res, 429, { error: 'Too many login attempts; please retry later' });
+          return;
+        }
+        if (!verification.ok) {
+          sendJson(res, 401, { error: 'Invalid owner access token' });
+          return;
+        }
+        res.setHeader('set-cookie', this.ownerAuth.issueSessionCookie(req));
+        sendJson(res, 200, {
+          ok: true,
+          authenticated: true,
+          authRequired: this.ownerAuth.authRequired,
+          debugRoutesEnabled: this.ownerAuth.debugRoutesEnabled,
+        });
+        return;
+      }
+
+      if (method === 'POST' && url.pathname === '/api/auth/logout') {
+        if (!this.ownerAuth.isRequestAuthenticated(req)) {
+          sendJson(res, 401, { error: 'Authentication required' });
+          return;
+        }
+        if (!this.ownerAuth.verifyCsrfForCookieWrite(req)) {
+          sendJson(res, 403, { error: 'CSRF validation failed' });
+          return;
+        }
+        res.setHeader('set-cookie', this.ownerAuth.clearSessionCookie(req));
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
       if (method === 'GET' && url.pathname === '/api/health') {
+        if (!this.ownerAuth.isRequestAuthenticated(req)) {
+          sendJson(res, 200, { ok: true });
+          return;
+        }
         const brainOk = await this.brainTransport.healthCheck();
         sendJson(res, 200, {
           ok: true,
@@ -354,20 +484,6 @@ export class GatewayServer {
         return;
       }
 
-      if (method === 'GET' && url.pathname === '/api/snapshot') {
-        const snapshot = await this.brainTransport.getSnapshot();
-        sendJson(res, 200, snapshot);
-        return;
-      }
-
-      if (method === 'POST' && url.pathname === '/api/events/simulate') {
-        const body = await readJsonBody(req);
-        const simReq = SimulateEventRequestSchema.parse(body);
-        const result = await this.brainTransport.simulate(simReq);
-        sendJson(res, 202, { accepted: true, ...result });
-        return;
-      }
-
       if (method === 'POST' && url.pathname.startsWith('/api/webhooks/')) {
         const rawSource = url.pathname.slice('/api/webhooks/'.length);
         const source = InboxEventSourceSchema.parse(rawSource);
@@ -375,7 +491,23 @@ export class GatewayServer {
           sendJson(res, 403, { error: `Webhook source "${source}" is not allowed` });
           return;
         }
-        const rawBody = await readJsonBody(req);
+        const { rawBuffer, json: rawBody } = await readRawAndJsonBody(req);
+        if (
+          source === 'github' &&
+          this.githubWebhookSecret &&
+          !verifyGitHubSignature256(rawBuffer, req.headers['x-hub-signature-256'], this.githubWebhookSecret)
+        ) {
+          sendJson(res, 401, { error: 'Invalid GitHub webhook signature' });
+          return;
+        }
+        if (
+          source === 'email' &&
+          this.emailWebhookSecret &&
+          !verifyEmailWebhookSecret(req.headers, this.emailWebhookSecret)
+        ) {
+          sendJson(res, 401, { error: 'Invalid email webhook secret' });
+          return;
+        }
         if (typeof rawBody !== 'object' || rawBody === null || Array.isArray(rawBody)) {
           sendJson(res, 400, { error: 'Webhook payload must be a JSON object' });
           return;
@@ -398,7 +530,50 @@ export class GatewayServer {
         return;
       }
 
+      if (this.onExtraRoute && (await this.onExtraRoute(req, res, url))) {
+        return;
+      }
+
+      if (url.pathname.startsWith('/api/')) {
+        if (!this.ownerAuth.isRequestAuthenticated(req)) {
+          sendJson(res, 401, { error: 'Authentication required' });
+          return;
+        }
+        if (
+          (method === 'POST' ||
+            method === 'PUT' ||
+            method === 'PATCH' ||
+            method === 'DELETE') &&
+          !this.ownerAuth.verifyCsrfForCookieWrite(req)
+        ) {
+          sendJson(res, 403, { error: 'CSRF validation failed' });
+          return;
+        }
+      }
+
+      if (method === 'GET' && url.pathname === '/api/snapshot') {
+        const snapshot = await this.brainTransport.getSnapshot();
+        sendJson(res, 200, snapshot);
+        return;
+      }
+
+      if (method === 'POST' && url.pathname === '/api/events/simulate') {
+        if (!this.ownerAuth.debugRoutesEnabled) {
+          sendJson(res, 403, { error: 'Debug/simulate routes are disabled in production' });
+          return;
+        }
+        const body = await readJsonBody(req);
+        const simReq = SimulateEventRequestSchema.parse(body);
+        const result = await this.brainTransport.simulate(simReq);
+        sendJson(res, 202, { accepted: true, ...result });
+        return;
+      }
+
       if (method === 'POST' && url.pathname === '/api/debug/emotion') {
+        if (!this.ownerAuth.debugRoutesEnabled) {
+          sendJson(res, 403, { error: 'Debug routes are disabled in production' });
+          return;
+        }
         const body = await readJsonBody(req);
         const parsed = DebugEmotionSchema.parse(body);
         const result = await this.brainTransport.debugEmotion(parsed);
@@ -407,14 +582,35 @@ export class GatewayServer {
       }
 
       if (method === 'POST' && url.pathname === '/api/debug/dreaming') {
+        if (!this.ownerAuth.debugRoutesEnabled) {
+          sendJson(res, 403, { error: 'Debug routes are disabled in production' });
+          return;
+        }
         await readJsonBody(req);
         const result = await this.brainTransport.debugDreaming();
         sendJson(res, 202, result);
         return;
       }
 
+      if (this.clientDistDir) {
+        const served = await tryServeStaticAsset(req, res, this.clientDistDir, url.pathname);
+        if (served) return;
+      }
+
       sendJson(res, 404, { error: 'Not Found' });
     } catch (err) {
+      if (err instanceof EmailRateLimitError) {
+        sendJson(res, 429, { error: err.message });
+        return;
+      }
+      if (err instanceof BrainCooldownError) {
+        sendJson(res, 503, {
+          error: err.message,
+          cooldownUntil: err.cooldownUntil,
+          retryAfterSeconds: err.retryAfterSeconds,
+        });
+        return;
+      }
       if (err instanceof PayloadTooLargeError) {
         sendJson(res, 413, { error: err.message });
         return;

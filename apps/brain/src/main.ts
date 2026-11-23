@@ -118,20 +118,38 @@ async function main(): Promise<void> {
 
   let shuttingDown = false;
   let httpServer: BrainHttpServer | null = null;
+  const cloudSleepMode = process.env.NEEKO_CLOUD_SLEEP_MODE === 'true';
+  let callSweepTimer: ReturnType<typeof setTimeout> | null = null;
 
-  const tickInterval = setInterval(() => {
-    void brain
-      .tick()
-      .then(() => brain.flush())
-      .catch(() => {});
-  }, 2_000);
-  tickInterval.unref?.();
+  if (cloudSleepMode) {
+    brain.onDelta((events) => {
+      if (events.some((e) => e.kind === 'call.invited')) {
+        if (callSweepTimer) clearTimeout(callSweepTimer);
+        callSweepTimer = setTimeout(() => {
+          callSweepTimer = null;
+          void brain.tick().catch(() => {});
+        }, 31_000);
+        callSweepTimer.unref?.();
+      }
+    });
+  }
+
+  const tickInterval = cloudSleepMode
+    ? null
+    : setInterval(() => {
+        void brain
+          .tick()
+          .then(() => brain.flush())
+          .catch(() => {});
+      }, 2_000);
+  tickInterval?.unref?.();
 
   const shutdown = async (signal: string) => {
     if (shuttingDown) return;
     shuttingDown = true;
     console.log(`[brain] Received ${signal}, releasing worker lease...`);
-    clearInterval(tickInterval);
+    if (tickInterval) clearInterval(tickInterval);
+    if (callSweepTimer) clearTimeout(callSweepTimer);
     await httpServer?.stop();
     await brain.stop();
     await pusher.drain();

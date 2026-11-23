@@ -1,6 +1,12 @@
 export const GATEWAY_APP_VERSION = '0.1.0' as const;
 
 export * from './http-utils.js';
+export * from './proxy-fetch.js';
+export * from './owner-auth.js';
+export * from './static-assets.js';
+export * from './email-proxy.js';
+export * from './webhook-verify.js';
 export * from './wake-controller.js';
+export * from './patrol-scheduler.js';
 export * from './brain-transport.js';
 export * from './gateway-server.js';
