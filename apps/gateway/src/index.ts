@@ -12,3 +12,6 @@ export * from './brain-transport.js';
 export * from './gateway-server.js';
 export * from './channels/slash-commands.js';
 export * from './channels/feishu-adapter.js';
+export * from './channels/telegram-adapter.js';
+export * from './channels/bark-adapter.js';
+export * from './channels/channel-hub.js';
