@@ -73,6 +73,8 @@ export class BrainHttpServer {
     if (!this.server) return;
     const srv = this.server;
     this.server = null;
+    srv.closeIdleConnections?.();
+    srv.closeAllConnections?.();
     await new Promise<void>((resolve) => {
       srv.close(() => resolve());
     });

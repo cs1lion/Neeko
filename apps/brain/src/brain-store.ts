@@ -361,7 +361,7 @@ export class SqliteBrainStore implements BrainStore {
     const validated = InboxEventSchema.parse(event);
     const db = this.getDb();
     const nowIso = this.clock.nowIso();
-    const availableAt = availableAtIso ?? validated.timestamp;
+    const availableAt = availableAtIso ?? nowIso;
 
     const res = db
       .prepare(

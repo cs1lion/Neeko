@@ -48,6 +48,7 @@ async function main(): Promise<void> {
   const tickInterval = setInterval(() => {
     void brain.tick().then(() => brain.flush());
   }, 2_000);
+  tickInterval.unref?.();
 
   let shuttingDown = false;
   const shutdown = async (signal: string) => {

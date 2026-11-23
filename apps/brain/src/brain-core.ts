@@ -210,6 +210,7 @@ export class AlwaysOnBrain {
           this.flushTimer = null;
           void this.flush();
         }, this.coalesceWindowMs);
+        this.flushTimer.unref?.();
       }
     }
     return res;

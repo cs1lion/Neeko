@@ -20,19 +20,26 @@ import { GatewayServer, HttpBrainTransport, LocalWakeController } from '../index
 
 function createWsCollector(url: string) {
   const messages: ServerToClientMessage[] = [];
-  const waiters: Array<() => void> = [];
+  const waiters = new Set<() => void>();
   const ws = new WebSocket(url);
 
   const openPromise = new Promise<void>((resolve, reject) => {
-    ws.once('open', () => resolve());
-    ws.once('error', (err) => reject(err));
+    const timer = setTimeout(() => reject(new Error('WS open timed out after 3000ms')), 3_000);
+    ws.once('open', () => {
+      clearTimeout(timer);
+      resolve();
+    });
+    ws.once('error', (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
   });
 
   ws.on('message', (data) => {
     const parsed = ServerToClientMessageSchema.parse(JSON.parse(data.toString()));
     messages.push(parsed);
-    while (waiters.length > 0) {
-      waiters.shift()?.();
+    for (const fn of [...waiters]) {
+      fn();
     }
   });
 
@@ -44,20 +51,28 @@ function createWsCollector(url: string) {
     if (existing) return existing;
 
     return new Promise<ServerToClientMessage>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        reject(new Error('Timed out waiting for WS message'));
-      }, timeoutMs);
-
       const check = () => {
         const hit = messages.find(predicate);
         if (hit) {
           clearTimeout(timer);
+          waiters.delete(check);
           resolve(hit);
-          return;
         }
-        waiters.push(check);
       };
-      waiters.push(check);
+
+      const timer = setTimeout(() => {
+        waiters.delete(check);
+        const seen = messages.map((m) =>
+          m.type === 'approval.updated'
+            ? `${m.type}:${m.approval.status}`
+            : m.type === 'call.resolved'
+              ? `${m.type}:${m.outcome}`
+              : m.type,
+        );
+        reject(new Error(`Timed out waiting for WS message (seen: [${seen.join(', ')}])`));
+      }, timeoutMs);
+
+      waiters.add(check);
     });
   }
 
@@ -203,8 +218,8 @@ describe('@neeko/gateway <-> @neeko/brain HTTP & WS bridge', () => {
     const c2 = createWsCollector(`${gwAddr.wsUrl}/ws`);
     await Promise.all([c1.openPromise, c2.openPromise]);
     cleanupFns.push(async () => {
-      c1.ws.close();
-      c2.ws.close();
+      c1.ws.terminate();
+      c2.ws.terminate();
     });
 
     const snap1 = await c1.waitFor((m) => m.type === 'session.snapshot');
@@ -216,6 +231,7 @@ describe('@neeko/gateway <-> @neeko/brain HTTP & WS bridge', () => {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ scenario: 'github_ci_failed' }),
+      signal: AbortSignal.timeout(3_000),
     });
     expect(simRes.status).toBe(202);
     await brain.flush();
@@ -248,6 +264,7 @@ describe('@neeko/gateway <-> @neeko/brain HTTP & WS bridge', () => {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ scenario: 'proactive_call', bypassCooldown: true }),
+      signal: AbortSignal.timeout(3_000),
     });
     await brain.flush();
     await pusher.drain();
@@ -274,6 +291,7 @@ describe('@neeko/gateway <-> @neeko/brain HTTP & WS bridge', () => {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ scenario: 'late_night_commit' }),
+      signal: AbortSignal.timeout(3_000),
     });
     await brain.flush();
     await pusher.drain();
@@ -297,7 +315,9 @@ describe('@neeko/gateway <-> @neeko/brain HTTP & WS bridge', () => {
     });
     brainAddr = await brainHttp.start();
 
-    const httpSnap = await fetch(`${gwAddr.url}/api/snapshot`);
+    const httpSnap = await fetch(`${gwAddr.url}/api/snapshot`, {
+      signal: AbortSignal.timeout(3_000),
+    });
     expect(httpSnap.status).toBe(200);
     const snapBody = (await httpSnap.json()) as { emotionState: { activeMoment: { type: string } | null } };
     expect(snapBody.emotionState.activeMoment?.type).toBe('late_night_coding');

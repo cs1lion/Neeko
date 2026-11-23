@@ -142,13 +142,16 @@ export class GatewayServer {
     }
 
     for (const client of this.clients) {
-      client.ws.close();
+      client.ws.terminate();
     }
     this.clients.clear();
 
     if (this.wss) {
       const w = this.wss;
       this.wss = null;
+      for (const client of w.clients) {
+        client.terminate();
+      }
       await new Promise<void>((resolve) => {
         w.close(() => resolve());
       });
@@ -157,6 +160,8 @@ export class GatewayServer {
     if (this.httpServer) {
       const srv = this.httpServer;
       this.httpServer = null;
+      srv.closeIdleConnections?.();
+      srv.closeAllConnections?.();
       await new Promise<void>((resolve) => {
         srv.close(() => resolve());
       });
