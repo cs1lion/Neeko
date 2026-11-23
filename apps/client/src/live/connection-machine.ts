@@ -370,8 +370,11 @@ export class LiveConnectionMachine {
   }
 
   private applySnapshot(serverEpoch: string, seq: number, snapshot: SessionSnapshot): void {
+    const enteringOnline = this.state.mode !== 'online';
     this.hasEverBeenOnline = true;
-    this.onBeforeOnlineTakeover?.();
+    if (enteringOnline) {
+      this.onBeforeOnlineTakeover?.();
+    }
 
     this.setState({
       mode: 'online',

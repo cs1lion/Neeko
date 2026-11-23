@@ -223,4 +223,56 @@ describe('@neeko/brain core loop', () => {
 
     await brain.stop();
   });
+
+  it('aborts tick() cleanly on lost lease and never poisons flushChain when an onDelta listener throws', async () => {
+    const clock = createFixedClock('2026-11-22T15:00:00.000Z');
+    const dbPath = path.join(tmpDir, 'resilience.sqlite');
+    const memoryStore = new FileMemoryStore({ rootDir: path.join(tmpDir, 'mem-res'), clock });
+    const brainStore = new SqliteBrainStore({ dbPath, clock });
+
+    const brain = new AlwaysOnBrain({
+      brainStore,
+      memoryStore,
+      clock,
+      workerId: 'worker-res',
+      leaseTtlMs: 30_000,
+    });
+    await brain.start();
+
+    // Throwing delta listener must not poison subsequent flushes or stop()
+    brain.onDelta(() => {
+      throw new Error('Transient listener crash');
+    });
+
+    await brain.enqueueEvent({
+      id: 'evt_ok_1',
+      source: 'system',
+      idempotencyKey: 'ok:1',
+      timestamp: clock.nowIso(),
+      trustLevel: 'trusted',
+      payload: { summary: 'First event' },
+    });
+    await expect(brain.flush()).resolves.toBe(1);
+    expect(brainStore.getEventStatus('evt_ok_1')).toBe('completed');
+
+    // Enqueue a follow_up timer due now, then let another worker steal the expired lease
+    brain.scheduleFollowUp({
+      id: 'tmr_stolen',
+      label: 'Should not fire without lease',
+      fireAt: '2026-11-22T15:00:00.000Z',
+    });
+    clock.advanceMs(35_000);
+    const rivalStore = new SqliteBrainStore({ dbPath, clock });
+    rivalStore.init();
+    const rivalLease = rivalStore.acquireLease('rival-worker', 30_000);
+    expect(rivalLease).not.toBeNull();
+
+    // Stale-lease tick() must abort before firing timers
+    await brain.tick();
+    expect(brainStore.getTimer('tmr_stolen')?.status).toBe('pending');
+
+    rivalStore.releaseLease(rivalLease!);
+    rivalStore.close();
+    await brain.stop();
+  });
 });

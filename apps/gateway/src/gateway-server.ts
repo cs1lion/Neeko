@@ -10,6 +10,7 @@ import {
   SimulateEventRequestSchema,
   type BrainDeltaEvent,
   type InboxEvent,
+  type InboxEventSource,
   type ServerToClientMessage,
 } from '@neeko/protocol';
 import { WebSocketServer, type WebSocket } from 'ws';
@@ -30,6 +31,12 @@ export interface GatewayServerOptions {
   readonly port?: number;
   readonly heartbeatIntervalMs?: number;
 }
+
+const ALLOWED_WEBHOOK_SOURCES: ReadonlySet<InboxEventSource> = new Set([
+  'github',
+  'email',
+  'website',
+]);
 
 const DebugEmotionSchema = z.object({
   action: z.enum(['trigger_moment', 'fast_forward_decay', 'reset']),
@@ -103,6 +110,14 @@ export class GatewayServer {
       this.handleWsConnection(ws);
     });
 
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(this.port, this.host, () => {
+        server.removeListener('error', reject);
+        resolve();
+      });
+    });
+
     this.heartbeatTimer = setInterval(() => {
       for (const client of this.clients) {
         if (client.missedPongs >= 2) {
@@ -117,14 +132,6 @@ export class GatewayServer {
       }
     }, this.heartbeatIntervalMs);
     this.heartbeatTimer.unref?.();
-
-    await new Promise<void>((resolve, reject) => {
-      server.once('error', reject);
-      server.listen(this.port, this.host, () => {
-        server.removeListener('error', reject);
-        resolve();
-      });
-    });
 
     const addr = server.address() as AddressInfo;
     return {
@@ -201,7 +208,7 @@ export class GatewayServer {
         type: 'session.snapshot',
         protocolVersion: PROTOCOL_VERSION,
         serverEpoch: this.serverEpoch,
-        seq: this.nextSeq(),
+        seq: this.seq,
         timestamp: new Date().toISOString(),
         snapshot,
       };
@@ -225,7 +232,7 @@ export class GatewayServer {
             type: 'pong',
             protocolVersion: PROTOCOL_VERSION,
             serverEpoch: this.serverEpoch,
-            seq: this.nextSeq(),
+            seq: this.seq,
             timestamp: nowIso,
             clientTimeMs: parsed.clientTimeMs,
           };
@@ -364,7 +371,16 @@ export class GatewayServer {
       if (method === 'POST' && url.pathname.startsWith('/api/webhooks/')) {
         const rawSource = url.pathname.slice('/api/webhooks/'.length);
         const source = InboxEventSourceSchema.parse(rawSource);
-        const body = (await readJsonBody(req)) as Record<string, unknown>;
+        if (!ALLOWED_WEBHOOK_SOURCES.has(source)) {
+          sendJson(res, 403, { error: `Webhook source "${source}" is not allowed` });
+          return;
+        }
+        const rawBody = await readJsonBody(req);
+        if (typeof rawBody !== 'object' || rawBody === null || Array.isArray(rawBody)) {
+          sendJson(res, 400, { error: 'Webhook payload must be a JSON object' });
+          return;
+        }
+        const body = rawBody as Record<string, unknown>;
         const nowIso = new Date().toISOString();
         const event: InboxEvent = {
           id: `evt_wh_${crypto.randomUUID()}`,
@@ -374,7 +390,7 @@ export class GatewayServer {
               ? body.idempotencyKey
               : `wh:${source}:${crypto.randomUUID()}`,
           timestamp: nowIso,
-          trustLevel: source === 'github' || source === 'email' || source === 'website' ? 'untrusted' : 'trusted',
+          trustLevel: 'untrusted',
           payload: body,
         };
         const result = await this.brainTransport.enqueueEvent(event);

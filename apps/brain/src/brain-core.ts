@@ -83,7 +83,7 @@ export class AlwaysOnBrain {
   protected leaseId: string | null = null;
   private started = false;
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
-  private flushChain: Promise<void> = Promise.resolve();
+  private operationChain: Promise<void> = Promise.resolve();
   private readonly deltaListeners = new Set<BrainDeltaListener>();
   private signalHandlers: Array<{ signal: NodeJS.Signals; handler: () => void }> = [];
 
@@ -181,7 +181,7 @@ export class AlwaysOnBrain {
     }
     this.signalHandlers = [];
 
-    await this.flushChain;
+    await this.operationChain;
 
     if (this.leaseId) {
       this.brainStore.releaseLease(this.leaseId);
@@ -190,6 +190,15 @@ export class AlwaysOnBrain {
 
     this.brainStore.close();
     this.started = false;
+  }
+
+  protected runSerialized<T>(fn: () => Promise<T>): Promise<T> {
+    const next = this.operationChain.then(fn);
+    this.operationChain = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
   }
 
   public async enqueueEvent(
@@ -204,11 +213,11 @@ export class AlwaysOnBrain {
           clearTimeout(this.flushTimer);
           this.flushTimer = null;
         }
-        void this.flush();
+        void this.flush().catch(() => {});
       } else if (this.flushTimer === null) {
         this.flushTimer = setTimeout(() => {
           this.flushTimer = null;
-          void this.flush();
+          void this.flush().catch(() => {});
         }, this.coalesceWindowMs);
         this.flushTimer.unref?.();
       }
@@ -238,10 +247,15 @@ export class AlwaysOnBrain {
    * Deterministic step entrypoint for timer scanning and timeout sweeps (zero real timers).
    */
   public async tick(): Promise<void> {
-    if (!this.leaseId) return;
-    this.brainStore.renewLease(this.leaseId, this.leaseTtlMs);
-    this.brainStore.fireDueTimers();
-    await this.onTickSweep();
+    await this.runSerialized(async () => {
+      if (!this.leaseId) return;
+      if (!this.brainStore.renewLease(this.leaseId, this.leaseTtlMs)) {
+        this.leaseId = null;
+        return;
+      }
+      this.brainStore.fireDueTimers();
+      await this.onTickSweep();
+    });
   }
 
   protected async onTickSweep(): Promise<void> {
@@ -252,27 +266,29 @@ export class AlwaysOnBrain {
    * Deterministic step entrypoint to claim and process pending inbox events serially.
    */
   public async flush(): Promise<number> {
-    let processedCount = 0;
-    this.flushChain = this.flushChain.then(async () => {
-      if (!this.leaseId) return;
-      this.brainStore.renewLease(this.leaseId, this.leaseTtlMs);
+    return this.runSerialized(async () => {
+      if (!this.leaseId) return 0;
+      if (!this.brainStore.renewLease(this.leaseId, this.leaseTtlMs)) {
+        this.leaseId = null;
+        return 0;
+      }
+      let processedCount = 0;
       const batch = this.brainStore.claimPendingEvents(this.leaseId, this.maxBatchSize);
       for (const item of batch) {
         await this.processSingleEventSafely(item);
         processedCount += 1;
       }
+      return processedCount;
     });
-    await this.flushChain;
-    return processedCount;
   }
 
   private async processSingleEventSafely(event: StoredInboxEvent): Promise<void> {
     if (!this.leaseId) return;
+    let deltas: BrainDeltaEvent[] = [];
     try {
-      const deltas = await this.handleEvent(event);
+      deltas = await this.handleEvent(event);
       // Commit fenced completion AFTER idempotent memory writes succeeded
       this.brainStore.completeEvent(event.id, this.leaseId);
-      await this.emitDeltas(deltas);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       const result = this.brainStore.retryOrDeadLetterEvent(
@@ -292,6 +308,13 @@ export class AlwaysOnBrain {
         };
         this.brainStore.enqueueOutbox(alert, `dlq:${event.id}`, 'dispatched');
       }
+      return;
+    }
+
+    try {
+      await this.emitDeltas(deltas);
+    } catch {
+      // Listener errors after event completion must not poison the queue or retry the event
     }
   }
 
@@ -335,15 +358,23 @@ export class AlwaysOnBrain {
         timestamp: nowIso,
       });
     } else if (kind === 'nightly_dreaming') {
-      const dreamEvents: DreamingEventInput[] = [
-        {
-          id: event.id,
-          source: event.source,
-          summary: '夜间例行 Dreaming 回顾当日记录并整理记忆。',
-          timestamp: nowIso,
-          tags: ['dreaming'],
-        },
-      ];
+      const completedEvents = this.brainStore.listCompletedNonDreamingEvents(200);
+      const dreamEvents: DreamingEventInput[] = completedEvents.map((ce) => ({
+        id: ce.id,
+        source: ce.source,
+        summary:
+          typeof ce.payload.summary === 'string'
+            ? ce.payload.summary
+            : typeof ce.payload.subject === 'string'
+              ? ce.payload.subject
+              : typeof ce.payload.scenario === 'string'
+                ? ce.payload.scenario
+                : typeof ce.payload.kind === 'string'
+                  ? ce.payload.kind
+                  : `来自 ${ce.source} 的事件`,
+        timestamp: ce.timestamp,
+        tags: [ce.source],
+      }));
       const result = await runNightlyDreaming({
         memoryStore: this.memoryStore,
         reasoningProvider: this.reasoningProvider,
@@ -470,58 +501,64 @@ export class AlwaysOnBrain {
     readonly action: 'trigger_moment' | 'fast_forward_decay' | 'reset';
     readonly momentType?: EmotionMomentType;
   }): Promise<{ emotionState: EmotionState; avatarCommand: AvatarCommand }> {
-    const nowIso = this.clock.nowIso();
-    const current = (await this.memoryStore.loadMoodState()).state;
-    let next: EmotionState;
+    return this.runSerialized(async () => {
+      const nowIso = this.clock.nowIso();
+      const current = (await this.memoryStore.loadMoodState()).state;
+      let next: EmotionState;
 
-    if (action.action === 'reset') {
-      next = createInitialEmotionState(nowIso);
-    } else if (action.action === 'fast_forward_decay') {
-      next = decayMood(current, 15);
-    } else {
-      const mType = action.momentType ?? 'milestone_celebration';
-      switch (mType) {
-        case 'late_night_coding':
-          next = evaluateEmotionMoment(current, {
-            kind: 'late_night_coding',
-            localHour: 2,
-            codingDurationMinutes: 95,
-            nowIso,
-          });
-          break;
-        case 'long_time_no_see':
-          next = evaluateEmotionMoment(current, {
-            kind: 'long_time_no_see',
-            hoursSinceLastContact: 64,
-            nowIso,
-          });
-          break;
-        case 'milestone_celebration':
-          next = evaluateEmotionMoment(current, {
-            kind: 'milestone_celebration',
-            milestoneTitle: '完成阶段里程碑',
-            significance: 0.9,
-            nowIso,
-          });
-          break;
-        case 'caught_bluffing':
-          next = evaluateEmotionMoment(current, {
-            kind: 'caught_bluffing',
-            severity: 0.85,
-            context: '被主人抓包嘴硬',
-            nowIso,
-          });
-          break;
+      if (action.action === 'reset') {
+        next = createInitialEmotionState(nowIso);
+      } else if (action.action === 'fast_forward_decay') {
+        next = decayMood(current, 15);
+      } else {
+        const mType = action.momentType ?? 'milestone_celebration';
+        switch (mType) {
+          case 'late_night_coding':
+            next = evaluateEmotionMoment(current, {
+              kind: 'late_night_coding',
+              localHour: 2,
+              codingDurationMinutes: 95,
+              nowIso,
+            });
+            break;
+          case 'long_time_no_see':
+            next = evaluateEmotionMoment(current, {
+              kind: 'long_time_no_see',
+              hoursSinceLastContact: 64,
+              nowIso,
+            });
+            break;
+          case 'milestone_celebration':
+            next = evaluateEmotionMoment(current, {
+              kind: 'milestone_celebration',
+              milestoneTitle: '完成阶段里程碑',
+              significance: 0.9,
+              nowIso,
+            });
+            break;
+          case 'caught_bluffing':
+            next = evaluateEmotionMoment(current, {
+              kind: 'caught_bluffing',
+              severity: 0.85,
+              context: '被主人抓包嘴硬',
+              nowIso,
+            });
+            break;
+        }
       }
-    }
 
-    await this.memoryStore.saveMoodState(next);
-    const avatarCommand = emotionToAvatarHint(next);
-    await this.emitDeltas([
-      { kind: 'emotion.updated', emotionState: next, timestamp: nowIso },
-      { kind: 'avatar.command', avatarCommand, timestamp: nowIso },
-    ]);
-    return { emotionState: next, avatarCommand };
+      await this.memoryStore.saveMoodState(next);
+      const avatarCommand = emotionToAvatarHint(next);
+      try {
+        await this.emitDeltas([
+          { kind: 'emotion.updated', emotionState: next, timestamp: nowIso },
+          { kind: 'avatar.command', avatarCommand, timestamp: nowIso },
+        ]);
+      } catch {
+        // Ignore listener error after mood persistence
+      }
+      return { emotionState: next, avatarCommand };
+    });
   }
 
   public async getSnapshot(): Promise<SessionSnapshot> {

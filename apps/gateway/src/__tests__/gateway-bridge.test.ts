@@ -322,4 +322,93 @@ describe('@neeko/gateway <-> @neeko/brain HTTP & WS bridge', () => {
     const snapBody = (await httpSnap.json()) as { emotionState: { activeMoment: { type: string } | null } };
     expect(snapBody.emotionState.activeMoment?.type).toBe('late_night_coding');
   });
+
+  it('blocks non-allowlisted webhook sources with 403 and keeps broadcast seq monotonic across unicast snapshots/pongs', async () => {
+    const clock = createFixedClock('2026-11-22T06:00:00.000Z');
+    const token = 'webhook-seq-token';
+    const brain = new GovernedBrain({
+      brainStore: new SqliteBrainStore({ dbPath: ':memory:', clock }),
+      memoryStore: new FileMemoryStore({ rootDir: path.join(tmpDir, 'mem-sec'), clock }),
+      clock,
+      workerId: 'gw-sec-1',
+    });
+
+    let gatewayUrl = '';
+    const pusher = new SerialReversePusher({
+      gatewayEventsUrl: () => `${gatewayUrl}/internal/brain-events`,
+      internalToken: token,
+    });
+    brain.onDelta((events) => pusher.push(events));
+    await brain.start();
+
+    const brainHttp = new BrainHttpServer({ brain, internalToken: token, port: 0, host: '127.0.0.1' });
+    const brainAddr = await brainHttp.start();
+    const gateway = new GatewayServer({
+      brainTransport: new HttpBrainTransport({
+        brainBaseUrl: brainAddr.url,
+        internalToken: token,
+        wakeController: new LocalWakeController(),
+      }),
+      internalToken: token,
+      port: 0,
+      host: '127.0.0.1',
+    });
+    const gwAddr = await gateway.start();
+    gatewayUrl = gwAddr.url;
+
+    cleanupFns.push(async () => {
+      await gateway.stop();
+      await brainHttp.stop();
+      await brain.stop();
+    });
+
+    // Reject privileged internal sources on public webhook endpoint
+    for (const forbidden of ['approval_decision', 'system', 'call_response']) {
+      const res = await fetch(`${gwAddr.url}/api/webhooks/${forbidden}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ approvalId: 'appr_1', decision: 'approved' }),
+        signal: AbortSignal.timeout(3_000),
+      });
+      expect(res.status).toBe(403);
+    }
+
+    // Reject non-object webhook body
+    const arrayRes = await fetch(`${gwAddr.url}/api/webhooks/github`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify([1, 2, 3]),
+      signal: AbortSignal.timeout(3_000),
+    });
+    expect(arrayRes.status).toBe(400);
+
+    // Connect c1, then connect c2 + send ping -> broadcast seq must remain continuous (seq === 1)
+    const c1 = createWsCollector(`${gwAddr.wsUrl}/ws`);
+    await c1.openPromise;
+    cleanupFns.push(async () => c1.ws.terminate());
+    const snap1 = await c1.waitFor((m) => m.type === 'session.snapshot');
+    expect(snap1.seq).toBe(0);
+
+    const c2 = createWsCollector(`${gwAddr.wsUrl}/ws`);
+    await c2.openPromise;
+    cleanupFns.push(async () => c2.ws.terminate());
+    const snap2 = await c2.waitFor((m) => m.type === 'session.snapshot');
+    expect(snap2.seq).toBe(0);
+    c2.ws.send(JSON.stringify({ protocolVersion: PROTOCOL_VERSION, type: 'ping', clientTimeMs: 123 }));
+    const pong2 = await c2.waitFor((m) => m.type === 'pong');
+    expect(pong2.seq).toBe(0);
+
+    const okWebhook = await fetch(`${gwAddr.url}/api/webhooks/github`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ summary: 'External PR comment', trustLevel: 'trusted' }),
+      signal: AbortSignal.timeout(3_000),
+    });
+    expect(okWebhook.status).toBe(202);
+    await brain.flush();
+    await pusher.drain();
+
+    const firstBroadcast = await c1.waitFor((m) => m.type === 'outbox.message');
+    expect(firstBroadcast.seq).toBe(1);
+  });
 });

@@ -290,4 +290,73 @@ describe('@neeko/brain governance, approvals, and clocked outbox', () => {
 
     await brain2.stop();
   });
+
+  it('keeps same-day Brain Dreaming idempotent, prevents late_night_coding from hijacking CI replies, and finalizes thrown actions as failed', async () => {
+    const clock = createFixedClock('2026-11-22T06:00:00.000Z');
+    const memoryStore = new FileMemoryStore({ rootDir: path.join(tmpDir, 'mem-gov-3'), clock });
+    const brainStore = new SqliteBrainStore({ dbPath: ':memory:', clock });
+
+    class ThrowingWriteRegistry extends BuiltinActionRegistry {
+      override async execute(invocation: Parameters<BuiltinActionRegistry['execute']>[0]) {
+        if (invocation.actionName === 'github.merge_pr') {
+          throw new Error('simulated_network_boom');
+        }
+        return super.execute(invocation);
+      }
+    }
+
+    const brain = new GovernedBrain({
+      brainStore,
+      memoryStore,
+      clock,
+      actionRegistry: new ThrowingWriteRegistry({ memoryStore }),
+      workerId: 'gov-3',
+    });
+    await brain.start();
+
+    // 1. Trigger late_night_commit, then github_ci_failed -> CI reply must NOT be hijacked by late_night_coding
+    await brain.simulateScenario({ scenario: 'late_night_commit' });
+    await brain.flush();
+
+    clock.advanceMs(5_000);
+    await brain.simulateScenario({ scenario: 'github_ci_failed' });
+    await brain.flush();
+
+    const recent = brainStore.listRecentOutbox(5);
+    expect(recent.at(-1)?.content).toContain('GitHub CI');
+
+    // 2. Approving a write action whose execute() throws must finalize as failed (never stuck in executing)
+    const pendingCi = brainStore.listPendingApprovals()[0]!;
+    await brain.enqueueEvent({
+      id: 'evt_throw_appr',
+      source: 'approval_decision',
+      idempotencyKey: 'appr:throw:1',
+      timestamp: clock.nowIso(),
+      trustLevel: 'trusted',
+      payload: { approvalId: pendingCi.id, decision: 'approved' },
+    });
+    await brain.flush();
+    const afterThrow = brainStore.getApproval(pendingCi.id);
+    expect(afterThrow?.status).toBe('failed');
+    expect(afterThrow?.executionError).toBe('simulated_network_boom');
+
+    // 3. Same-day repeated nightly_dreaming via Brain is strictly idempotent
+    clock.advanceMs(60_000);
+    await brain.simulateScenario({ scenario: 'nightly_dreaming' });
+    await brain.flush();
+    const diaryDate = clock.nowIso().slice(0, 10);
+    const diaryAfterFirst = await memoryStore.readDiary(diaryDate);
+    const moodAfterFirst = (await memoryStore.loadMoodState()).state.current.valence;
+
+    clock.advanceMs(60_000);
+    await brain.simulateScenario({ scenario: 'nightly_dreaming' });
+    await brain.flush();
+    const diaryAfterSecond = await memoryStore.readDiary(diaryDate);
+    const moodAfterSecond = (await memoryStore.loadMoodState()).state.current.valence;
+
+    expect(diaryAfterSecond).toBe(diaryAfterFirst);
+    expect(moodAfterSecond).toBe(moodAfterFirst);
+
+    await brain.stop();
+  });
 });

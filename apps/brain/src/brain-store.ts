@@ -81,6 +81,7 @@ export interface BrainStore {
   ): { deadLettered: boolean; attempts: number };
   reclaimExpiredProcessingEvents(): number;
   getEventStatus(eventId: string): StoredInboxStatus | null;
+  listCompletedNonDreamingEvents(limit?: number): StoredInboxEvent[];
   upsertTimer(timer: Timer): void;
   getTimer(timerId: string): Timer | null;
   listTimers(): Timer[];
@@ -90,6 +91,7 @@ export interface BrainStore {
   listPendingApprovals(): StoredApprovalRecord[];
   listExecutingApprovals(): StoredApprovalRecord[];
   claimApprovalForExecution(approvalId: string, nowIso: string): boolean;
+  rejectApprovalIfPending(approvalId: string, nowIso: string): boolean;
   finalizeApproval(
     approvalId: string,
     status: Exclude<ApprovalStatus, 'pending' | 'executing'>,
@@ -549,6 +551,54 @@ export class SqliteBrainStore implements BrainStore {
     return row?.status ?? null;
   }
 
+  public listCompletedNonDreamingEvents(limit = 200): StoredInboxEvent[] {
+    const db = this.getDb();
+    const rows = db
+      .prepare(
+        `SELECT id, source, idempotency_key, timestamp, trust_level, payload_json,
+                status, lease_id, attempts, last_error, available_at
+         FROM inbox_events
+         WHERE status = 'completed'
+         ORDER BY created_at DESC, rowid DESC
+         LIMIT ?`,
+      )
+      .all(limit) as Array<{
+      id: string;
+      source: string;
+      idempotency_key: string;
+      timestamp: string;
+      trust_level: string;
+      payload_json: string;
+      status: StoredInboxStatus;
+      lease_id: string | null;
+      attempts: number;
+      last_error: string | null;
+      available_at: string;
+    }>;
+
+    const filtered: StoredInboxEvent[] = [];
+    for (const row of rows.reverse()) {
+      const payload = JSON.parse(row.payload_json) as Record<string, unknown>;
+      if (payload.kind === 'nightly_dreaming' || payload.scenario === 'nightly_dreaming') {
+        continue;
+      }
+      filtered.push({
+        id: row.id,
+        source: row.source as InboxEvent['source'],
+        idempotencyKey: row.idempotency_key,
+        timestamp: row.timestamp,
+        trustLevel: row.trust_level as InboxEvent['trustLevel'],
+        payload,
+        status: row.status,
+        leaseId: row.lease_id,
+        attempts: row.attempts,
+        lastError: row.last_error,
+        availableAt: row.available_at,
+      });
+    }
+    return filtered;
+  }
+
   // ---------------------------------------------------------------------------
   // Timers
   // ---------------------------------------------------------------------------
@@ -843,6 +893,18 @@ export class SqliteBrainStore implements BrainStore {
       .prepare(
         `UPDATE deferred_approvals
          SET status = 'executing', resolved_at = ?
+         WHERE id = ? AND status = 'pending' AND (expires_at IS NULL OR expires_at > ?)`,
+      )
+      .run(nowIso, approvalId, nowIso);
+    return Number(res.changes) === 1;
+  }
+
+  public rejectApprovalIfPending(approvalId: string, nowIso: string): boolean {
+    const db = this.getDb();
+    const res = db
+      .prepare(
+        `UPDATE deferred_approvals
+         SET status = 'rejected', resolved_at = ?
          WHERE id = ? AND status = 'pending' AND (expires_at IS NULL OR expires_at > ?)`,
       )
       .run(nowIso, approvalId, nowIso);

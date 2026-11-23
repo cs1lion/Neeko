@@ -21,6 +21,7 @@ export interface BrainHttpServerOptions {
   readonly internalToken: string;
   readonly host?: string;
   readonly port?: number;
+  readonly onShutdown?: () => Promise<void> | void;
 }
 
 const DebugEmotionBodySchema = z.object({
@@ -33,6 +34,7 @@ export class BrainHttpServer {
   private readonly internalToken: string;
   private readonly host: string;
   private readonly port: number;
+  private readonly onShutdown?: () => Promise<void> | void;
   private server: http.Server | null = null;
 
   constructor(options: BrainHttpServerOptions) {
@@ -40,6 +42,7 @@ export class BrainHttpServer {
     this.internalToken = options.internalToken;
     this.host = options.host ?? '127.0.0.1';
     this.port = options.port ?? 4101;
+    this.onShutdown = options.onShutdown;
   }
 
   public async start(): Promise<{ host: string; port: number; url: string }> {
@@ -139,6 +142,16 @@ export class BrainHttpServer {
         await this.brain.tick();
         await this.brain.flush();
         sendJson(res, 200, { ok: true, id: crypto.randomUUID() });
+        return;
+      }
+
+      if (method === 'POST' && url.pathname === '/internal/shutdown') {
+        sendJson(res, 202, { ok: true, shuttingDown: true });
+        if (this.onShutdown) {
+          queueMicrotask(() => {
+            void this.onShutdown?.();
+          });
+        }
         return;
       }
 

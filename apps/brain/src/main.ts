@@ -36,31 +36,37 @@ async function main(): Promise<void> {
 
   await brain.start();
 
-  const httpServer = new BrainHttpServer({
-    brain,
-    internalToken,
-    host,
-    port,
-  });
-  const addr = await httpServer.start();
-  console.log(`[brain] Listening on ${addr.url} (data=${dataRoot})`);
+  let shuttingDown = false;
+  let httpServer: BrainHttpServer | null = null;
 
   const tickInterval = setInterval(() => {
-    void brain.tick().then(() => brain.flush());
+    void brain
+      .tick()
+      .then(() => brain.flush())
+      .catch(() => {});
   }, 2_000);
   tickInterval.unref?.();
 
-  let shuttingDown = false;
   const shutdown = async (signal: string) => {
     if (shuttingDown) return;
     shuttingDown = true;
     console.log(`[brain] Received ${signal}, releasing worker lease...`);
     clearInterval(tickInterval);
-    await httpServer.stop();
+    await httpServer?.stop();
     await brain.stop();
     await pusher.drain();
     process.exit(0);
   };
+
+  httpServer = new BrainHttpServer({
+    brain,
+    internalToken,
+    host,
+    port,
+    onShutdown: () => shutdown('HTTP_SHUTDOWN'),
+  });
+  const addr = await httpServer.start();
+  console.log(`[brain] Listening on ${addr.url} (data=${dataRoot})`);
 
   process.on('SIGINT', () => void shutdown('SIGINT'));
   process.on('SIGTERM', () => void shutdown('SIGTERM'));

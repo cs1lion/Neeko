@@ -616,17 +616,22 @@ export class GovernedBrain extends AlwaysOnBrain {
     const moodState = (await this.memoryStore.loadMoodState()).state;
 
     if (decision === 'rejected') {
-      if (existing.status !== 'pending') {
-        // CAS mismatch: push real current status so client clears submitting spinner
-        deltas.push({
-          kind: 'approval.updated',
-          approval: toPublicApproval(existing),
-          timestamp: nowIso,
-        });
+      const rejectedOk = this.brainStore.rejectApprovalIfPending(approvalId, nowIso);
+      if (!rejectedOk) {
+        // Expire overdue if needed and push true current approval state so client clears submitting spinner
+        this.brainStore.expireOverdueApprovals(nowIso);
+        const current = this.brainStore.getApproval(approvalId);
+        if (current) {
+          deltas.push({
+            kind: 'approval.updated',
+            approval: toPublicApproval(current),
+            timestamp: nowIso,
+          });
+        }
         return deltas;
       }
 
-      const rejected = this.brainStore.finalizeApproval(approvalId, 'rejected', nowIso);
+      const rejected = this.brainStore.getApproval(approvalId);
       if (rejected?.taskProgressId) {
         const task = await this.memoryStore.getTaskProgress(rejected.taskProgressId);
         if (task) {
@@ -713,11 +718,19 @@ export class GovernedBrain extends AlwaysOnBrain {
 
       // Execute strictly using frozen DB parameters outside DB lock
       const frozen = existing.actionInvocation;
-      const execResult = await this.actionRegistry.execute({
-        actionName: frozen.actionName,
-        arguments: frozen.arguments,
-        approvalId,
-      });
+      let execResult: Awaited<ReturnType<BuiltinActionRegistry['execute']>>;
+      try {
+        execResult = await this.actionRegistry.execute({
+          actionName: frozen.actionName,
+          arguments: frozen.arguments,
+          approvalId,
+        });
+      } catch (err) {
+        execResult = {
+          success: false,
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
 
       const finishedIso = this.clock.nowIso();
       if (execResult.success) {
@@ -783,6 +796,17 @@ export class GovernedBrain extends AlwaysOnBrain {
           timestamp: finishedIso,
         });
       } else {
+        if (existing.taskProgressId) {
+          const task = await this.memoryStore.getTaskProgress(existing.taskProgressId);
+          if (task) {
+            await this.memoryStore.saveTaskProgress({
+              ...task,
+              status: 'failed',
+              steps: [...task.steps, execResult.error ?? 'action_execution_failed'],
+              updatedAt: finishedIso,
+            });
+          }
+        }
         const finalized = this.brainStore.finalizeApproval(
           approvalId,
           'failed',

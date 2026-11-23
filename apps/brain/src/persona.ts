@@ -78,7 +78,7 @@ export class StubPersonaProvider implements PersonaExpressionProvider {
       };
     }
 
-    if (input.emotionState.activeMoment?.type === 'late_night_coding') {
+    if (primary.category === 'late_night_commit') {
       return {
         utterance:
           '都凌晨两点了还在 commit……我把房间台灯调暖了一点。代码可以先保存，记得喝口水去睡，明天我帮你盯着。',

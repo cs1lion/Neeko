@@ -10,6 +10,8 @@ interface ManagedChild {
 const repoRoot = process.cwd();
 const tsxCli = path.join(repoRoot, 'node_modules', 'tsx', 'dist', 'cli.mjs');
 const viteCli = path.join(repoRoot, 'apps', 'client', 'node_modules', 'vite', 'bin', 'vite.js');
+const internalToken = process.env.NEEKO_INTERNAL_TOKEN ?? 'neeko-local-dev-internal-token';
+const brainPort = Number(process.env.NEEKO_BRAIN_PORT ?? 4101);
 
 const children: ManagedChild[] = [];
 let shuttingDown = false;
@@ -24,8 +26,7 @@ function spawnNodeService(
     env: {
       ...process.env,
       NEEKO_DATA_DIR: process.env.NEEKO_DATA_DIR ?? path.join(repoRoot, 'data'),
-      NEEKO_INTERNAL_TOKEN:
-        process.env.NEEKO_INTERNAL_TOKEN ?? 'neeko-local-dev-internal-token',
+      NEEKO_INTERNAL_TOKEN: internalToken,
     },
     stdio: 'inherit',
   });
@@ -42,15 +43,27 @@ function spawnNodeService(
   return entry;
 }
 
+function forceKillProcessTree(proc: ChildProcess): void {
+  if (proc.exitCode !== null || proc.signalCode !== null || proc.pid === undefined) return;
+  if (process.platform === 'win32') {
+    const killer = spawn('taskkill', ['/PID', String(proc.pid), '/T', '/F'], {
+      stdio: 'ignore',
+    });
+    killer.unref();
+    return;
+  }
+  try {
+    proc.kill('SIGKILL');
+  } catch {
+    // Ignore if already exited
+  }
+}
+
 async function waitForExit(proc: ChildProcess, timeoutMs: number): Promise<void> {
   if (proc.exitCode !== null || proc.signalCode !== null) return;
   await new Promise<void>((resolve) => {
     const timer = setTimeout(() => {
-      try {
-        proc.kill('SIGKILL');
-      } catch {
-        // Ignore if already exited
-      }
+      forceKillProcessTree(proc);
       resolve();
     }, timeoutMs);
 
@@ -61,10 +74,24 @@ async function waitForExit(proc: ChildProcess, timeoutMs: number): Promise<void>
   });
 }
 
+async function requestGracefulBrainShutdown(): Promise<void> {
+  try {
+    await fetch(`http://127.0.0.1:${brainPort}/internal/shutdown`, {
+      method: 'POST',
+      headers: { 'x-neeko-internal-token': internalToken },
+      signal: AbortSignal.timeout(1_500),
+    });
+  } catch {
+    // Brain may already be stopped or not listening yet
+  }
+}
+
 async function shutdown(exitCode = 0): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
   console.log('\n[dev:live] Shutting down Brain, Gateway, and Client...');
+
+  await requestGracefulBrainShutdown();
 
   for (const child of children) {
     if (child.proc.exitCode === null && child.proc.signalCode === null) {
@@ -76,7 +103,7 @@ async function shutdown(exitCode = 0): Promise<void> {
     }
   }
 
-  await Promise.all(children.map((c) => waitForExit(c.proc, 3_500)));
+  await Promise.all(children.map((c) => waitForExit(c.proc, 2_000)));
   process.exit(exitCode);
 }
 
