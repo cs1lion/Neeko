@@ -123,7 +123,7 @@ decisions: ["ADR-002", "ADR-003", "ADR-005", "ADR-007", "ADR-008"]
 
 ### 7.6 复盘（Retro / Environment Improvements）
 
-- **缺失的自动门禁**：仓库只有 `sync-notion.yml`，没有运行 `pnpm typecheck && pnpm test` 的 CI。这是最值得补的护栏：本次回归完全靠本地门禁拦截，建议新增 GitHub Actions 在 PR/main 上跑同一命令。
+- **缺失的自动门禁已补**：此前仓库只有 `sync-notion.yml`，没有任何 CI 跑代码门禁。本次新增 `.github/workflows/ci.yml`：任何 `push` / `pull_request` 自动执行 `pnpm typecheck`、`pnpm test`、`pnpm --filter @neeko/client build`（Node 22 + pnpm 11，`--frozen-lockfile`，PR 同 ref 并发自动取消旧运行）。
 - **导航指针已补**：`apps/brain/AGENTS.md` 新增“Lease Heartbeat Must Outlive the Serialized Queue”，把租约心跳、fencing 补偿、队列优先级、Dreaming 超时与投递日志写成可复用规则，避免下次再踩。
 - **测试接缝可复用**：`feishu-roundtrip.test.ts` 用端口 0 的真实 Gateway/Brain HTTP + 假飞书 transport，后续任何 IM 回推改动都应先跑它。
 - **信息获取改进**：长驻 `dev:live` 默认 tee 到临时日志文件，排障时直接 `Select-String`，不再依赖交互终端。
