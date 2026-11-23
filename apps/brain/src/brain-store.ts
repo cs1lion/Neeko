@@ -88,6 +88,7 @@ export interface BrainStore {
   enqueueEvent(event: InboxEvent, availableAtIso?: string): { inserted: boolean };
   claimPendingEvents(leaseId: string, limit: number): StoredInboxEvent[];
   completeEvent(eventId: string, leaseId: string): void;
+  requeueEventAfterLeaseLoss(eventId: string, leaseId: string, errorMessage: string): boolean;
   retryOrDeadLetterEvent(
     eventId: string,
     leaseId: string,
@@ -468,7 +469,15 @@ export class SqliteBrainStore implements BrainStore {
                   status, lease_id, attempts, last_error, available_at
            FROM inbox_events
            WHERE status = 'pending' AND available_at <= ?
-           ORDER BY created_at ASC, rowid ASC
+           ORDER BY
+             CASE
+               WHEN source IN ('user_im', 'approval_decision', 'call_response') THEN 0
+               WHEN payload_json LIKE '%"kind":"nightly_dreaming"%' THEN 3
+               WHEN source = 'timer' THEN 2
+               ELSE 1
+             END ASC,
+             created_at ASC,
+             rowid ASC
            LIMIT ?`,
         )
         .all(nowIso, limit) as Array<{
@@ -531,6 +540,29 @@ export class SqliteBrainStore implements BrainStore {
         throw new LeaseLostError(`Fencing check failed when completing event ${eventId}`);
       }
     });
+  }
+
+  /**
+   * Release an event that this worker claimed but can no longer commit because its
+   * lease expired mid-flight. Uses no fencing check on purpose: the event is still
+   * `processing` under the given lease, so returning it to `pending` is safe and
+   * prevents it from being stuck forever (which would silently drop its outbox).
+   */
+  public requeueEventAfterLeaseLoss(
+    eventId: string,
+    leaseId: string,
+    errorMessage: string,
+  ): boolean {
+    const db = this.getDb();
+    const nowIso = this.clock.nowIso();
+    const res = db
+      .prepare(
+        `UPDATE inbox_events
+         SET status = 'pending', lease_id = NULL, last_error = ?, available_at = ?
+         WHERE id = ? AND status = 'processing' AND lease_id = ?`,
+      )
+      .run(errorMessage.slice(0, 500), nowIso, eventId, leaseId);
+    return Number(res.changes) === 1;
   }
 
   public retryOrDeadLetterEvent(

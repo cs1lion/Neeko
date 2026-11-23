@@ -87,6 +87,15 @@ function extractFeishuTextContent(rawContent: string): string {
   return rawContent;
 }
 
+function assertFeishuResponse(operation: string, res: unknown): void {
+  if (typeof res !== 'object' || res === null) return;
+  const rec = res as { code?: unknown; msg?: unknown };
+  if (typeof rec.code === 'number' && rec.code !== 0) {
+    const msg = typeof rec.msg === 'string' ? rec.msg : 'unknown error';
+    throw new Error(`feishu ${operation} failed code=${rec.code} msg=${msg}`);
+  }
+}
+
 export class LarkSdkFeishuTransport implements FeishuTransport {
   private readonly client: lark.Client;
   private readonly appId: string;
@@ -118,6 +127,7 @@ export class LarkSdkFeishuTransport implements FeishuTransport {
         content: JSON.stringify({ text }),
       },
     });
+    assertFeishuResponse('sendText', res);
     return { messageId: res.data?.message_id ?? `om_${crypto.randomUUID()}` };
   }
 
@@ -133,6 +143,7 @@ export class LarkSdkFeishuTransport implements FeishuTransport {
         content: JSON.stringify(card),
       },
     });
+    assertFeishuResponse('sendInteractiveCard', res);
     return { messageId: res.data?.message_id ?? `om_${crypto.randomUUID()}` };
   }
 
@@ -140,12 +151,13 @@ export class LarkSdkFeishuTransport implements FeishuTransport {
     messageId: string,
     card: Record<string, unknown>,
   ): Promise<void> {
-    await this.client.im.v1.message.patch({
+    const res = await this.client.im.v1.message.patch({
       path: { message_id: messageId },
       data: {
         content: JSON.stringify(card),
       },
     });
+    assertFeishuResponse('patchInteractiveCard', res);
   }
 
   public async start(handlers: {
@@ -379,15 +391,29 @@ export class FeishuChannelAdapter implements ChannelAdapter {
       return { delivered: false, error: `Unsupported outbox channel: ${message.channel}` };
     }
 
-    const res = await this.transport.sendText(this.allowedOpenId, message.content);
-    return { delivered: true, externalMessageId: res.messageId };
+    try {
+      const res = await this.transport.sendText(this.allowedOpenId, message.content);
+      this.log(`outbox ${message.id} text sent (messageId=${res.messageId})`);
+      return { delivered: true, externalMessageId: res.messageId };
+    } catch (err) {
+      const error = err instanceof Error ? err.message : String(err);
+      this.log(`outbox ${message.id} text send FAILED: ${error}`);
+      return { delivered: false, error };
+    }
   }
 
   public async sendApprovalCard(approval: DeferredApproval): Promise<ChannelDeliveryResult> {
     const card = this.buildPendingApprovalCard(approval);
-    const res = await this.transport.sendInteractiveCard(this.allowedOpenId, card);
-    this.approvalMessageIds.set(approval.id, res.messageId);
-    return { delivered: true, externalMessageId: res.messageId };
+    try {
+      const res = await this.transport.sendInteractiveCard(this.allowedOpenId, card);
+      this.approvalMessageIds.set(approval.id, res.messageId);
+      this.log(`approval ${approval.id} card sent (messageId=${res.messageId})`);
+      return { delivered: true, externalMessageId: res.messageId };
+    } catch (err) {
+      const error = err instanceof Error ? err.message : String(err);
+      this.log(`approval ${approval.id} card send FAILED: ${error}`);
+      return { delivered: false, error };
+    }
   }
 
   public async updateApprovalCard(approval: DeferredApproval): Promise<ChannelDeliveryResult> {
@@ -396,8 +422,15 @@ export class FeishuChannelAdapter implements ChannelAdapter {
       return { delivered: false, error: 'No Feishu approval card recorded for this ID' };
     }
     const card = this.buildTerminalApprovalCard(approval);
-    await this.transport.patchInteractiveCard(messageId, card);
-    return { delivered: true, externalMessageId: messageId };
+    try {
+      await this.transport.patchInteractiveCard(messageId, card);
+      this.log(`approval ${approval.id} card updated (messageId=${messageId})`);
+      return { delivered: true, externalMessageId: messageId };
+    } catch (err) {
+      const error = err instanceof Error ? err.message : String(err);
+      this.log(`approval ${approval.id} card update FAILED: ${error}`);
+      return { delivered: false, error };
+    }
   }
 
   private buildPendingApprovalCard(approval: DeferredApproval): Record<string, unknown> {

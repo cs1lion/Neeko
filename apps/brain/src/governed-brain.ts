@@ -955,6 +955,10 @@ export class GovernedBrain extends AlwaysOnBrain {
         ? event.payload.channelId.trim()
         : 'im';
 
+    console.log(
+      `[brain] user_im accepted event=${event.id} channel=${channelId} chars=${userText.length}`,
+    );
+
     this.brainStore.appendConversationTurn({
       id: `turn_u_${event.id}`,
       role: 'user',
@@ -1176,6 +1180,10 @@ export class GovernedBrain extends AlwaysOnBrain {
             this.brainStore.createApproval(approvalRecord);
             const pubApproval = toPublicApproval(approvalRecord);
             latestPendingApproval = pubApproval;
+            console.log(
+              `[brain] approval proposed id=${pubApproval.id} action=${tc.name} target=${target} ` +
+                `(source event ${event.id})`,
+            );
             deltas.push({ kind: 'approval.updated', approval: pubApproval, timestamp: nowIso });
 
             ambientUpdated = {
@@ -1346,6 +1354,10 @@ export class GovernedBrain extends AlwaysOnBrain {
       allowQuietHoursBypass: true,
     });
     if (outMsg) {
+      console.log(
+        `[brain] user_im outbox id=${outMsg.id} channel=${outMsg.channel} ` +
+          `priority=${outMsg.priority} chars=${outMsg.content.length}`,
+      );
       await this.memoryStore.recordPastMessage({
         id: outMsg.id,
         channel: outMsg.channel,
@@ -1353,6 +1365,10 @@ export class GovernedBrain extends AlwaysOnBrain {
         content: outMsg.content,
       });
       deltas.push({ kind: 'outbox.message', message: outMsg, timestamp: nowIso });
+    } else {
+      console.log(
+        `[brain] user_im outbox suppressed (dedup/quiet-hours) event=${event.id}`,
+      );
     }
 
     await this.memoryStore.saveMoodState(moodState, event.id);

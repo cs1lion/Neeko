@@ -5,6 +5,8 @@ export interface SerialReversePusherOptions {
   readonly internalToken: string;
   readonly maxRetries?: number;
   readonly baseDelayMs?: number;
+  /** Optional human-readable log sink (never receives the internal token or payloads). */
+  readonly onLog?: (line: string) => void;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -20,6 +22,7 @@ export class SerialReversePusher {
   private readonly internalToken: string;
   private readonly maxRetries: number;
   private readonly baseDelayMs: number;
+  private readonly onLog?: (line: string) => void;
   private chain: Promise<void> = Promise.resolve();
 
   constructor(options: SerialReversePusherOptions) {
@@ -27,6 +30,7 @@ export class SerialReversePusher {
     this.internalToken = options.internalToken;
     this.maxRetries = options.maxRetries ?? 3;
     this.baseDelayMs = options.baseDelayMs ?? 120;
+    this.onLog = options.onLog;
   }
 
   public push(events: readonly BrainDeltaEvent[]): Promise<void> {
@@ -62,14 +66,26 @@ export class SerialReversePusher {
           body: JSON.stringify(batch),
         });
         if (res.ok) return;
-        if (res.status >= 400 && res.status < 500) return;
-      } catch {
-        // Retry on transient connection failure
+        if (res.status >= 400 && res.status < 500) {
+          this.onLog?.(
+            `delta push rejected by gateway (status=${res.status}, events=${batch.events.length}); not retrying`,
+          );
+          return;
+        }
+        this.onLog?.(
+          `delta push failed (status=${res.status}, events=${batch.events.length}, attempt=${attempt + 1}/${this.maxRetries})`,
+        );
+      } catch (err) {
+        this.onLog?.(
+          `delta push error: ${err instanceof Error ? err.message : String(err)} ` +
+            `(attempt=${attempt + 1}/${this.maxRetries})`,
+        );
       }
 
       if (attempt < this.maxRetries - 1) {
         await sleep(this.baseDelayMs * Math.pow(2, attempt));
       }
     }
+    this.onLog?.(`delta push dropped after ${this.maxRetries} attempts (events=${batch.events.length})`);
   }
 }

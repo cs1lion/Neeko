@@ -17,12 +17,15 @@ export interface ChannelHubOptions {
   readonly adapters: readonly LifecycleChannelAdapter[];
   readonly brainTransport: BrainTransport;
   readonly publicOrigin?: string;
+  /** Human-readable delivery log sink (no message bodies or secrets). */
+  readonly onLog?: (line: string) => void;
 }
 
 export class ChannelHub {
   private readonly adapters: readonly LifecycleChannelAdapter[];
   private readonly brainTransport: BrainTransport;
   private readonly publicOrigin?: string;
+  private readonly onLog?: (line: string) => void;
 
   private readonly unsubscribers: Array<() => void> = [];
   private readonly sentPendingApprovalIds = new Set<string>();
@@ -33,6 +36,11 @@ export class ChannelHub {
     this.adapters = options.adapters;
     this.brainTransport = options.brainTransport;
     this.publicOrigin = options.publicOrigin;
+    this.onLog = options.onLog;
+  }
+
+  private log(line: string): void {
+    this.onLog?.(line);
   }
 
   public async start(): Promise<void> {
@@ -95,11 +103,49 @@ export class ChannelHub {
   }
 
   private async deliverOutboxMessage(message: OutboxMessage): Promise<void> {
-    if (message.channel === 'silent_log') return;
+    if (message.channel === 'silent_log') {
+      this.log(`outbox ${message.id} channel=silent_log skipped (not deliverable to IM)`);
+      return;
+    }
     const targets = this.adapters.filter((a) =>
       a.supportedChannels.includes(message.channel),
     );
-    await Promise.allSettled(targets.map((adapter) => adapter.send(message)));
+    if (targets.length === 0) {
+      this.log(
+        `outbox ${message.id} channel=${message.channel} has no enabled adapter (dropped)`,
+      );
+      return;
+    }
+
+    const delivered = await Promise.all(
+      targets.map(async (adapter) => {
+        try {
+          const result = await adapter.send(message);
+          if (result.delivered) {
+            this.log(
+              `outbox ${message.id} delivered via ${adapter.channelId}` +
+                (result.externalMessageId ? ` (messageId=${result.externalMessageId})` : ''),
+            );
+            return true;
+          }
+          this.log(
+            `outbox ${message.id} NOT delivered via ${adapter.channelId}: ` +
+              `${result.error ?? 'unknown error'}`,
+          );
+          return false;
+        } catch (err) {
+          this.log(
+            `outbox ${message.id} delivery threw in ${adapter.channelId}: ` +
+              `${err instanceof Error ? err.message : String(err)}`,
+          );
+          return false;
+        }
+      }),
+    );
+
+    if (!delivered.some(Boolean)) {
+      this.log(`outbox ${message.id} dropped: no channel delivered it`);
+    }
   }
 
   private async syncApprovalAcrossChannels(approval: DeferredApproval): Promise<void> {
@@ -114,14 +160,47 @@ export class ChannelHub {
         const oldest = this.sentPendingApprovalIds.values().next().value;
         if (oldest) this.sentPendingApprovalIds.delete(oldest);
       }
-      await Promise.allSettled(
-        this.adapters.map((adapter) => adapter.sendApprovalCard?.(approval) ?? Promise.resolve()),
-      );
+      for (const adapter of this.adapters) {
+        if (!adapter.sendApprovalCard) continue;
+        try {
+          const result = await adapter.sendApprovalCard(approval);
+          if (result.delivered) {
+            this.log(
+              `approval ${approval.id} card sent via ${adapter.channelId}` +
+                (result.externalMessageId ? ` (messageId=${result.externalMessageId})` : ''),
+            );
+          } else {
+            this.log(
+              `approval ${approval.id} card NOT sent via ${adapter.channelId}: ` +
+                `${result.error ?? 'unknown error'}`,
+            );
+          }
+        } catch (err) {
+          this.log(
+            `approval ${approval.id} card threw in ${adapter.channelId}: ` +
+              `${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
       return;
     }
 
-    await Promise.allSettled(
-      this.adapters.map((adapter) => adapter.updateApprovalCard?.(approval) ?? Promise.resolve()),
-    );
+    for (const adapter of this.adapters) {
+      if (!adapter.updateApprovalCard) continue;
+      try {
+        const result = await adapter.updateApprovalCard(approval);
+        if (!result.delivered) {
+          this.log(
+            `approval ${approval.id} card update NOT applied via ${adapter.channelId}: ` +
+              `${result.error ?? 'unknown error'}`,
+          );
+        }
+      } catch (err) {
+        this.log(
+          `approval ${approval.id} card update threw in ${adapter.channelId}: ` +
+            `${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
   }
 }

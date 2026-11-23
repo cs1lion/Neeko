@@ -186,6 +186,7 @@ async function main(): Promise<void> {
     adapters,
     brainTransport: transport,
     publicOrigin,
+    onLog: (line) => console.log(`[gateway][channels] ${line}`),
   });
 
   const emailProxy = createEmailProxyFromEnv();

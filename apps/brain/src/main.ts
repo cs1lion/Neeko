@@ -49,6 +49,7 @@ async function main(): Promise<void> {
   const pusher = new SerialReversePusher({
     gatewayEventsUrl: `${gatewayUrl}/internal/brain-events`,
     internalToken,
+    onLog: (line) => console.warn(`[brain][push] ${line}`),
   });
 
   const plugins: ActionPlugin[] = [];
@@ -109,6 +110,7 @@ async function main(): Promise<void> {
     personaProvider: providers.personaProvider,
     timezone,
     dailyTokenBudget,
+    dreamingTimeoutMs: Number(process.env.NEEKO_DREAMING_TIMEOUT_MS ?? 25_000),
     maxToolTurns,
     dataDir: dataRoot,
     envReadyOverrides: {
@@ -145,7 +147,11 @@ async function main(): Promise<void> {
         void brain
           .tick()
           .then(() => brain.flush())
-          .catch(() => {});
+          .catch((err: unknown) => {
+            console.warn(
+              `[brain] tick/flush failed: ${err instanceof Error ? err.message : String(err)}`,
+            );
+          });
       }, 2_000);
   tickInterval?.unref?.();
 

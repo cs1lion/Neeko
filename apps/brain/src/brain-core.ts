@@ -31,6 +31,7 @@ import {
   type ToolFact,
 } from '@neeko/protocol';
 import type { BrainStore, StoredInboxEvent } from './brain-store.js';
+import { LeaseLostError } from './brain-store.js';
 import { getLocalDateParts } from './cron.js';
 import { expressWithGuardrails, StubPersonaProvider } from './persona.js';
 import { combineSoulAndRules, loadSoulDocument, type SoulLoadResult } from './soul-loader.js';
@@ -51,6 +52,8 @@ export interface AlwaysOnBrainOptions {
   readonly maxAttempts?: number;
   readonly timezone?: string;
   readonly dailyTokenBudget?: number;
+  /** Upper bound for a single nightly Dreaming LLM call; keeps background timers from blocking chat. */
+  readonly dreamingTimeoutMs?: number;
   readonly soulPath?: string;
   readonly soulLoader?: () => Promise<SoulLoadResult>;
   readonly dataDir?: string;
@@ -94,6 +97,7 @@ export class AlwaysOnBrain {
   protected readonly maxAttempts: number;
   protected readonly timezone: string;
   protected readonly dailyTokenBudget: number;
+  private readonly dreamingTimeoutMs: number;
   private readonly soulLoaderFn: () => Promise<SoulLoadResult>;
   private readonly dataDir?: string;
   private readonly envReadyOverrides: Partial<
@@ -109,6 +113,7 @@ export class AlwaysOnBrain {
   protected leaseId: string | null = null;
   private started = false;
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
+  private leaseGuardTimer: ReturnType<typeof setInterval> | null = null;
   private operationChain: Promise<void> = Promise.resolve();
   private readonly deltaListeners = new Set<BrainDeltaListener>();
   private signalHandlers: Array<{ signal: NodeJS.Signals; handler: () => void }> = [];
@@ -126,6 +131,7 @@ export class AlwaysOnBrain {
     this.maxAttempts = options.maxAttempts ?? 3;
     this.timezone = options.timezone ?? 'Asia/Shanghai';
     this.dailyTokenBudget = Math.max(1, options.dailyTokenBudget ?? DEFAULT_DAILY_TOKEN_BUDGET);
+    this.dreamingTimeoutMs = Math.max(1_000, options.dreamingTimeoutMs ?? 25_000);
     this.soulLoaderFn = options.soulLoader ?? (() => loadSoulDocument(options.soulPath));
     this.dataDir = options.dataDir;
     this.envReadyOverrides = options.envReadyOverrides ?? {};
@@ -261,6 +267,7 @@ export class AlwaysOnBrain {
   }
 
   public async stop(): Promise<void> {
+    this.stopLeaseGuard();
     if (this.flushTimer !== null) {
       clearTimeout(this.flushTimer);
       this.flushTimer = null;
@@ -289,6 +296,25 @@ export class AlwaysOnBrain {
       () => undefined,
     );
     return next;
+  }
+
+  private async withTimeout<T>(
+    promise: Promise<T>,
+    timeoutMs: number,
+    timeoutMessage: string,
+  ): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      return await Promise.race([
+        promise,
+        new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(() => reject(new Error(timeoutMessage)), timeoutMs);
+          timer.unref?.();
+        }),
+      ]);
+    } finally {
+      if (timer !== null) clearTimeout(timer);
+    }
   }
 
   public async enqueueEvent(
@@ -362,49 +388,111 @@ export class AlwaysOnBrain {
         this.leaseId = null;
         return 0;
       }
+      // A slow LLM/tool call can easily outlive the lease TTL. The tick interval is
+      // serialized behind this flush, so it cannot renew the lease; without an
+      // independent heartbeat the commit below fails with LeaseLostError and the
+      // event stays `processing` forever (its outbox never reaches the Gateway).
+      this.startLeaseGuard();
       let processedCount = 0;
-      const batch = this.brainStore.claimPendingEvents(this.leaseId, this.maxBatchSize);
-      for (const item of batch) {
-        await this.processSingleEventSafely(item);
-        processedCount += 1;
+      try {
+        const batch = this.brainStore.claimPendingEvents(this.leaseId, this.maxBatchSize);
+        for (const item of batch) {
+          if (!this.leaseId) break;
+          await this.processSingleEventSafely(item);
+          processedCount += 1;
+        }
+      } finally {
+        this.stopLeaseGuard();
       }
       return processedCount;
     });
   }
 
+  private startLeaseGuard(): void {
+    if (this.leaseGuardTimer !== null) return;
+    const intervalMs = Math.max(250, Math.floor(this.leaseTtlMs / 3));
+    this.leaseGuardTimer = setInterval(() => {
+      if (!this.leaseId) return;
+      try {
+        this.brainStore.renewLease(this.leaseId, this.leaseTtlMs);
+      } catch {
+        // Renewal failure is surfaced by the fenced commit; keep the timer quiet.
+      }
+    }, intervalMs);
+    this.leaseGuardTimer.unref?.();
+  }
+
+  private stopLeaseGuard(): void {
+    if (this.leaseGuardTimer === null) return;
+    clearInterval(this.leaseGuardTimer);
+    this.leaseGuardTimer = null;
+  }
+
   private async processSingleEventSafely(event: StoredInboxEvent): Promise<void> {
-    if (!this.leaseId) return;
+    const leaseId = this.leaseId;
+    if (!leaseId) return;
     let deltas: BrainDeltaEvent[] = [];
     try {
       deltas = await this.handleEvent(event);
+      if (!this.brainStore.renewLease(leaseId, this.leaseTtlMs)) {
+        throw new LeaseLostError(`Lease expired before committing event ${event.id}`);
+      }
       // Commit fenced completion AFTER idempotent memory writes succeeded
-      this.brainStore.completeEvent(event.id, this.leaseId);
+      this.brainStore.completeEvent(event.id, leaseId);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      const result = this.brainStore.retryOrDeadLetterEvent(
-        event.id,
-        this.leaseId,
-        message,
-        this.maxAttempts,
-        1_000,
-      );
-      if (result.deadLettered) {
-        const alert: OutboxMessage = {
-          id: `out_dlq_${crypto.randomUUID()}`,
-          channel: 'silent_log',
-          priority: 'high',
-          content: `Dead-lettered inbox event ${event.id} (${event.source}): ${message}`,
-          createdAt: this.clock.nowIso(),
-        };
-        this.brainStore.enqueueOutbox(alert, `dlq:${event.id}`, 'dispatched');
+      try {
+        const result = this.brainStore.retryOrDeadLetterEvent(
+          event.id,
+          leaseId,
+          message,
+          this.maxAttempts,
+          1_000,
+        );
+        console.warn(
+          `[brain] event ${event.id} (${event.source}) failed: ${message} ` +
+            `(attempts=${result.attempts}, deadLettered=${result.deadLettered})`,
+        );
+        if (result.deadLettered) {
+          const alert: OutboxMessage = {
+            id: `out_dlq_${crypto.randomUUID()}`,
+            channel: 'silent_log',
+            priority: 'high',
+            content: `Dead-lettered inbox event ${event.id} (${event.source}): ${message}`,
+            createdAt: this.clock.nowIso(),
+          };
+          this.brainStore.enqueueOutbox(alert, `dlq:${event.id}`, 'dispatched');
+        }
+        return;
+      } catch (retryErr) {
+        // Fencing failed while retrying (typically the lease expired during a slow
+        // LLM call). Put the event back to pending so it is retried instead of being
+        // stuck in `processing` with its outbox silently never pushed.
+        const requeued = this.brainStore.requeueEventAfterLeaseLoss(
+          event.id,
+          leaseId,
+          message,
+        );
+        const retryMessage = retryErr instanceof Error ? retryErr.message : String(retryErr);
+        console.warn(
+          `[brain] event ${event.id} (${event.source}) lease fencing failed: ${message} ` +
+            `(retry error: ${retryMessage}; requeued=${requeued})`,
+        );
+        if (!requeued) {
+          this.leaseId = null;
+        }
+        return;
       }
-      return;
     }
 
     try {
       await this.emitDeltas(deltas);
-    } catch {
-      // Listener errors after event completion must not poison the queue or retry the event
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.warn(
+        `[brain] delta push failed after event ${event.id}: ${message} ` +
+          `(kinds=${deltas.map((d) => d.kind).join(',') || 'none'})`,
+      );
     }
   }
 
@@ -466,44 +554,79 @@ export class AlwaysOnBrain {
         tags: [ce.source],
       }));
       const existingNotes = await this.memoryStore.listUserNoteIndex();
-      const result = await runNightlyDreaming({
-        memoryStore: this.memoryStore,
-        reasoningProvider: this.reasoningProvider,
-        events: dreamEvents,
-        clock: this.clock,
-        soulExcerpt: this.soulState.content,
-        existingNoteSummaries: existingNotes.map((n) => ({
-          slug: n.slug,
-          title: n.title,
-          tags: n.tags,
-        })),
-      });
-      const reloadedMood = await this.memoryStore.loadMoodState();
-      nextMood = reloadedMood.state;
+      let dreamResult: Awaited<ReturnType<typeof runNightlyDreaming>> | null = null;
+      try {
+        dreamResult = await this.withTimeout(
+          runNightlyDreaming({
+            memoryStore: this.memoryStore,
+            reasoningProvider: this.reasoningProvider,
+            events: dreamEvents,
+            clock: this.clock,
+            soulExcerpt: this.soulState.content,
+            existingNoteSummaries: existingNotes.map((n) => ({
+              slug: n.slug,
+              title: n.title,
+              tags: n.tags,
+            })),
+          }),
+          this.dreamingTimeoutMs,
+          `nightly_dreaming timed out after ${this.dreamingTimeoutMs}ms`,
+        );
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        console.warn(
+          `[brain] nightly_dreaming failed: ${message} (single attempt; will not retry or block user_im)`,
+        );
+        facts.push({
+          factId: `fact_${event.id}`,
+          source: event.source,
+          category: 'dreaming_failed',
+          summary: `夜间 Dreaming 未完成：${message}`,
+          severity: 'warning',
+          details: { timeoutMs: this.dreamingTimeoutMs },
+          untrusted: false,
+          injectionSuspected: false,
+          timestamp: nowIso,
+        });
+        const ambient: RoomAmbientState = {
+          monitorMode: 'dreaming',
+          accentHex: '#f59e0b',
+          pulse: 'breathe',
+          label: '夜间 Dreaming 未完成（已跳过，不阻塞聊天）',
+          updatedAt: nowIso,
+        };
+        this.brainStore.setAmbientState(ambient);
+        deltas.push({ kind: 'ambient.updated', ambientState: ambient, timestamp: nowIso });
+      }
 
-      facts.push({
-        factId: `fact_${event.id}`,
-        source: event.source,
-        category: 'dreaming_completed',
-        summary: result.skipped
-          ? `今日（${result.diaryDate}）已完成 Dreaming 整理，跳过重复写入。`
-          : `已完成 ${result.diaryDate} 夜间观察日记与长期记忆整理。`,
-        severity: 'info',
-        details: { ...result },
-        untrusted: false,
-        injectionSuspected: false,
-        timestamp: nowIso,
-      });
+      if (dreamResult) {
+        const reloadedMood = await this.memoryStore.loadMoodState();
+        nextMood = reloadedMood.state;
 
-      const ambient: RoomAmbientState = {
-        monitorMode: 'dreaming',
-        accentHex: '#60a5fa',
-        pulse: 'breathe',
-        label: '夜间 Dreaming 整理完成',
-        updatedAt: nowIso,
-      };
-      this.brainStore.setAmbientState(ambient);
-      deltas.push({ kind: 'ambient.updated', ambientState: ambient, timestamp: nowIso });
+        facts.push({
+          factId: `fact_${event.id}`,
+          source: event.source,
+          category: 'dreaming_completed',
+          summary: dreamResult.skipped
+            ? `今日（${dreamResult.diaryDate}）已完成 Dreaming 整理，跳过重复写入。`
+            : `已完成 ${dreamResult.diaryDate} 夜间观察日记与长期记忆整理。`,
+          severity: 'info',
+          details: { ...dreamResult },
+          untrusted: false,
+          injectionSuspected: false,
+          timestamp: nowIso,
+        });
+
+        const ambient: RoomAmbientState = {
+          monitorMode: 'dreaming',
+          accentHex: '#60a5fa',
+          pulse: 'breathe',
+          label: '夜间 Dreaming 整理完成',
+          updatedAt: nowIso,
+        };
+        this.brainStore.setAmbientState(ambient);
+        deltas.push({ kind: 'ambient.updated', ambientState: ambient, timestamp: nowIso });
+      }
     } else if (kind === 'follow_up_check') {
       const note = typeof event.payload.note === 'string' ? event.payload.note : '例行跟进提醒';
       facts.push({

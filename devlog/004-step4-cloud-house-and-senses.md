@@ -73,3 +73,62 @@ decisions: ["ADR-002", "ADR-003", "ADR-005", "ADR-007", "ADR-008"]
 4. **测试接缝**：新增用例全部使用端口 `0` 的真实回环 HTTP/WS + 内存 `GovernedBrain` + stub transport，避免为安全断言引入 mock 服务器。
 
 </details>
+
+---
+
+## 7. 收口续篇：飞书真机联调与租约心跳（2026-11-23）
+
+### 7.1 目标（Goal）
+
+- 让 `pnpm dev:live` 在真机上完整跑通“飞书私聊 → Brain → 工具/审批 → 飞书回执与审批卡”，而不是只有 `/status` 能用。
+- 在提交前补两处极小高收益改动：主人消息优先于后台定时任务；`nightly_dreaming` 单独限时，避免拖慢聊天。
+
+### 7.2 三层根因（Root Causes）
+
+1. **启动链路**：`dev:live` 和两个 `main.ts` 都不加载仓库根 `.env`，飞书适配器因缺 `FEISHU_APP_ID` 静默未启用，WS 长连接从未建立（已由 `aa48fe1` 修复并加通道摘要日志）。
+2. **平台权限**：旧应用四个 IM scope 被租户数据安全策略拦截（`21001 invalid_scope`），换账号重建应用后 `tenant_access_token`、发送接口与 `/status` 闭环恢复。
+3. **真正的“有 outbox 无回执”元凶——租约**：worker lease 仅 30s，而一次 Spark 调用要 60–70s；`tick()` 的续租与 `flush()` 共用 `operationChain`，长调用期间根本跑不到续租。处理完准备提交时 `completeEvent` 的 fencing 检查抛 `LeaseLostError`，失败分支里的 `retryOrDeadLetterEvent` 又要校验租约、**再次抛出**，异常冲出 worker 后被 `flush().catch(() => {})` 吞掉。结果：事件永远停在 `processing`，已生成的 `outbox.message` / `approval.updated` 从未推给 Gateway；而 `/status` 走适配器直连快照，所以显得“能收不能回”。
+
+数据库证据与复现完全一致：修复前 5 条事件卡在 `processing`（同一 lease、`attempts=0`、`processed_at=null`），outbox 行是 `channel=im, status=dispatched` 但没有任何送达日志。重启后旧事件被重新 claim，真实 LLM 调用耗时 74s 仍然一次跑完并送达，证明是租约而非模型/网络。
+
+### 7.3 修复（Fixes）
+
+- **租约心跳独立于队列**：`flush()` 处理批次期间启动独立 `setInterval` 续租（TTL/3），提交前再主动 `renewLease()` 一次；失败时用非 fencing 的 `requeueEventAfterLeaseLoss()` 把事件放回 `pending`，并把错误打出来，杜绝永久 `processing`。
+- **队列优先级**（`claimPendingEvents`）：`user_im` / `approval_decision` / `call_response` 最前，普通事件其次，`timer` 再次，`nightly_dreaming` 最后（`ORDER BY CASE ...`，保留 `created_at, rowid` 稳定次序）。
+- **Dreaming 单独限时**：`NEEKO_DREAMING_TIMEOUT_MS`（默认 25s）只包住 `runNightlyDreaming` 的 LLM 调用；超时或失败只记一条 warning fact 并完成事件，**不做事件级重试**，避免后台定时任务用 3×60s 占住队列。
+- **Gateway 不再静默投递**：`ChannelHub` 对 `silent_log`、无适配器、发送失败、审批卡发送/更新失败逐条打日志；`deliverOutboxMessage` 不再只看 `Promise.allSettled` 不看结果。
+- **飞书 API 错误可见**：发送文本/卡片/PATCH 都校验 `code !== 0` 并抛出 `code`+`msg`，适配器捕获后打印失败日志并返回 `delivered:false`。
+- **Brain → Gateway 推送可见**：`SerialReversePusher` 对 4xx、非 2xx、重试耗尽分别打日志（只带状态码与事件数量，不带载荷）。
+- **处理日志**：Brain 打印 `user_im accepted`、`approval proposed`、`user_im outbox channel=...` 以及被 dedup/静默抑制的原因。
+
+### 7.4 验证（Verification）
+
+- `pnpm typecheck`：5 个 workspace + `tsconfig.scripts.json` 全绿。
+- `pnpm test`：**34 个测试文件 / 140 条用例**全绿；新增 5 条：
+  - 慢 handler 超过租约 TTL 仍能续租并完成；
+  - 租约丢失时事件安全回到 `pending`；
+  - `user_im` / `approval_decision` 优先于 `timer` / `nightly_dreaming`；
+  - Dreaming 挂死时由独立超时收口、事件仍 `completed`；
+  - 飞书入站 → Brain 双脑 → `ReversePusher` → `/internal/brain-events` → `ChannelHub` → 回执 + 审批卡完整集成。
+- `pnpm --filter @neeko/client build`：Vite 生产构建通过。
+- **真机验证**：重启后 4 条历史卡住消息全部 `completed` 并补发；`github.create_issue` 审批卡与随附文本均收到；注入的“自检”消息也收到回复。日志链路：`user_im outbox channel=im` → `feishu text sent` → `channels delivered via feishu`。
+
+### 7.5 踩坑（Pitfalls）
+
+1. **catch 里的 catch 才是静默凶手**：fencing 失败后重试路径再次 `assertLeaseActive`，异常直接跳过日志与状态更新；任何“补偿路径”必须先假设自己已经失去租约。
+2. **`Promise.allSettled` 不读结果 = 静默丢消息**：出站适配器失败必须有逐通道日志和 `delivered:false` 语义，否则排障只能靠猜。
+3. **优先级不能抢占已 claim 的慢事件**：`ORDER BY` 只影响尚未 claim 的批次；要让聊天不被后台任务挡住，必须再给后台任务加超时上限。
+4. **日志必须落盘**：`dev:live` 的输出重定向到 `%TEMP%` 文件后，才不用向用户索要终端截图就能复盘真实时序。
+5. **JSON 字段排序仅作提示**：优先级匹配 `payload_json LIKE '%"kind":"nightly_dreaming"%'` 依赖当前 `JSON.stringify` 紧凑输出；若未来 payload 结构变化，应改为 `json_extract`。
+
+### 7.6 复盘（Retro / Environment Improvements）
+
+- **缺失的自动门禁**：仓库只有 `sync-notion.yml`，没有运行 `pnpm typecheck && pnpm test` 的 CI。这是最值得补的护栏：本次回归完全靠本地门禁拦截，建议新增 GitHub Actions 在 PR/main 上跑同一命令。
+- **导航指针已补**：`apps/brain/AGENTS.md` 新增“Lease Heartbeat Must Outlive the Serialized Queue”，把租约心跳、fencing 补偿、队列优先级、Dreaming 超时与投递日志写成可复用规则，避免下次再踩。
+- **测试接缝可复用**：`feishu-roundtrip.test.ts` 用端口 0 的真实 Gateway/Brain HTTP + 假飞书 transport，后续任何 IM 回推改动都应先跑它。
+- **信息获取改进**：长驻 `dev:live` 默认 tee 到临时日志文件，排障时直接 `Select-String`，不再依赖交互终端。
+
+### 7.7 Neeko 观察旁白（预留）
+
+> *[预留：等她第一次在飞书里看到自己的审批卡、并被主人夸“这次定位太漂亮了”之后补写。]*
+
