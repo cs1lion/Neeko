@@ -148,16 +148,23 @@ export class TelegramChannelAdapter implements ChannelAdapter {
     req: http.IncomingMessage,
     res: http.ServerResponse,
   ): Promise<void> {
-    if (this.webhookSecret) {
-      const header = req.headers['x-telegram-bot-api-secret-token'];
-      const candidate = typeof header === 'string' ? header : '';
-      if (
-        !candidate ||
-        !crypto.timingSafeEqual(sha256(candidate), sha256(this.webhookSecret))
-      ) {
-        sendJson(res, 403, { error: 'Forbidden: invalid Telegram webhook secret' });
-        return;
-      }
+    if (!this.webhookSecret) {
+      // Fail closed: without the secret, any caller could forge owner messages and
+      // approval callback queries (Telegram `from.id` is attacker-controlled JSON).
+      sendJson(res, 503, {
+        error: 'Telegram webhook mode requires TELEGRAM_WEBHOOK_SECRET',
+      });
+      return;
+    }
+
+    const header = req.headers['x-telegram-bot-api-secret-token'];
+    const candidate = typeof header === 'string' ? header : '';
+    if (
+      !candidate ||
+      !crypto.timingSafeEqual(sha256(candidate), sha256(this.webhookSecret))
+    ) {
+      sendJson(res, 403, { error: 'Forbidden: invalid Telegram webhook secret' });
+      return;
     }
 
     try {

@@ -140,6 +140,11 @@ async function main(): Promise<void> {
           : tgWebhookSecret
             ? 'webhook'
             : 'polling';
+    if (tgMode === 'webhook' && !tgWebhookSecret) {
+      throw new Error(
+        'TELEGRAM_WEBHOOK_SECRET is required when TELEGRAM_MODE=webhook (or leave TELEGRAM_MODE unset to auto-select polling)',
+      );
+    }
     telegramAdapter = new TelegramChannelAdapter({
       botToken: tgBotToken,
       allowedUserId: tgAllowedUserId,

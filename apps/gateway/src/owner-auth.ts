@@ -6,6 +6,7 @@ export const OWNER_COOKIE_NAME = 'neeko_session' as const;
 const SESSION_TTL_MS = 30 * 24 * 60 * 60_000;
 const LOGIN_WINDOW_MS = 15 * 60_000;
 const MAX_LOGIN_FAILURES = 10;
+const MAX_TRACKED_CLIENT_KEYS = 1024;
 
 export interface OwnerAuthManagerOptions {
   readonly nodeEnv?: string;
@@ -69,6 +70,52 @@ export class OwnerAuthManager {
       .digest();
   }
 
+  /**
+   * Rate-limit key for login attempts. Uses the rightmost X-Forwarded-For hop
+   * (the value appended by the nearest trusted proxy) so that a caller cannot
+   * rotate the leftmost, client-supplied hops to dodge the per-client limit.
+   */
+  public resolveClientKey(req: http.IncomingMessage): string {
+    const forwarded = req.headers['x-forwarded-for'];
+    if (typeof forwarded === 'string') {
+      const hops = forwarded
+        .split(',')
+        .map((hop) => hop.trim())
+        .filter((hop) => hop.length > 0);
+      const nearestHop = hops[hops.length - 1];
+      if (nearestHop) return nearestHop;
+    }
+    return req.socket.remoteAddress ?? 'unknown';
+  }
+
+  /**
+   * Same-origin check shared by CSRF validation and the WebSocket upgrade.
+   * Returns true when no Origin header is present (non-browser clients); callers
+   * that must reject origin-less requests check that separately.
+   */
+  public isOriginAllowed(req: http.IncomingMessage): boolean {
+    const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+    if (!originHeader) return true;
+    if (this.publicOrigin) return originHeader === this.publicOrigin;
+    const host = req.headers.host;
+    if (!host) return false;
+    return originHeader === `https://${host}` || originHeader === `http://${host}`;
+  }
+
+  private pruneLoginFailures(cutoffMs: number): void {
+    for (const [key, timestamps] of this.loginFailures) {
+      const last = timestamps[timestamps.length - 1];
+      if (last === undefined || last < cutoffMs) {
+        this.loginFailures.delete(key);
+      }
+    }
+    while (this.loginFailures.size > MAX_TRACKED_CLIENT_KEYS) {
+      const oldest = this.loginFailures.keys().next().value;
+      if (oldest === undefined) break;
+      this.loginFailures.delete(oldest);
+    }
+  }
+
   public verifyLoginToken(clientIp: string, candidateToken: string): {
     readonly ok: boolean;
     readonly rateLimited: boolean;
@@ -79,6 +126,7 @@ export class OwnerAuthManager {
 
     const now = this.clock.nowMs();
     const cutoff = now - LOGIN_WINDOW_MS;
+    this.pruneLoginFailures(cutoff);
     const recentFails = (this.loginFailures.get(clientIp) ?? []).filter((ts) => ts >= cutoff);
     if (recentFails.length >= MAX_LOGIN_FAILURES) {
       this.loginFailures.set(clientIp, recentFails);
@@ -186,23 +234,11 @@ export class OwnerAuthManager {
     const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
     const hasClientHeader = req.headers['x-neeko-client'] === '1';
 
-    let originMatched = false;
     if (originHeader) {
-      if (this.publicOrigin) {
-        originMatched = originHeader === this.publicOrigin;
-      } else {
-        const host = req.headers.host;
-        if (host) {
-          originMatched =
-            originHeader === `https://${host}` || originHeader === `http://${host}`;
-        }
-      }
-      if (!originMatched) {
-        return false;
-      }
+      return this.isOriginAllowed(req);
     }
 
-    return originMatched || hasClientHeader;
+    return hasClientHeader;
   }
 
   public getAuthStatus(req: http.IncomingMessage): AuthStatus {

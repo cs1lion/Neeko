@@ -50,6 +50,8 @@
    - `NEEKO_OWNER_ACCESS_TOKEN=<24+位随机口令>`
    - `NEEKO_WAKE_MODE=instabox`
    - `NEEKO_PATROL_ENABLED=true`、`NEEKO_PATROL_INTERVAL_MINUTES=60`（≥45 分钟，且 `00:00–07:00` 仅保留 04:00 1 次 Dreaming，保障 InstaBox 自然满 30 分钟 Pause，零冷却撞限）
+   - 若启用 Telegram Webhook，必须同时设置 `TELEGRAM_WEBHOOK_SECRET`（缺失时 Gateway 直接启动失败）
+   - 若启用 GitHub / 邮箱 Webhook，生产环境必须设置 `NEEKO_GITHUB_WEBHOOK_SECRET` / `NEEKO_EMAIL_WEBHOOK_SECRET`，否则对应端点返回 `503`（fail-closed）；`/api/webhooks/website` 已不再对外暴露
 
 ---
 

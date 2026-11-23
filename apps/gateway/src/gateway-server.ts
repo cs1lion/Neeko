@@ -53,7 +53,6 @@ export interface GatewayServerOptions {
 const ALLOWED_WEBHOOK_SOURCES: ReadonlySet<InboxEventSource> = new Set([
   'github',
   'email',
-  'website',
 ]);
 
 const DebugEmotionSchema = z.object({
@@ -141,6 +140,15 @@ export class GatewayServer {
       }
       if (!this.ownerAuth.isRequestAuthenticated(request)) {
         socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+      // Block cross-site WebSocket hijacking: browsers attach the owner cookie to
+      // cross-origin upgrade requests, so a present-but-mismatched Origin is fatal.
+      const originHeader =
+        typeof request.headers.origin === 'string' ? request.headers.origin : '';
+      if (originHeader && !this.ownerAuth.isOriginAllowed(request)) {
+        socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
         socket.destroy();
         return;
       }
@@ -431,11 +439,7 @@ export class GatewayServer {
       if (method === 'POST' && url.pathname === '/api/auth/login') {
         const body = await readJsonBody(req);
         const parsed = OwnerLoginRequestSchema.parse(body);
-        const forwarded = req.headers['x-forwarded-for'];
-        const clientIp =
-          (typeof forwarded === 'string' ? forwarded.split(',')[0]?.trim() : undefined) ||
-          req.socket.remoteAddress ||
-          'unknown';
+        const clientIp = this.ownerAuth.resolveClientKey(req);
         const verification = this.ownerAuth.verifyLoginToken(clientIp, parsed.token);
         if (verification.rateLimited) {
           sendJson(res, 429, { error: 'Too many login attempts; please retry later' });
@@ -489,6 +493,14 @@ export class GatewayServer {
         const source = InboxEventSourceSchema.parse(rawSource);
         if (!ALLOWED_WEBHOOK_SOURCES.has(source)) {
           sendJson(res, 403, { error: `Webhook source "${source}" is not allowed` });
+          return;
+        }
+        const webhookSecretConfigured =
+          source === 'github' ? Boolean(this.githubWebhookSecret) : Boolean(this.emailWebhookSecret);
+        if (!webhookSecretConfigured && this.ownerAuth.isProduction) {
+          sendJson(res, 503, {
+            error: `Webhook source "${source}" is disabled: signing secret is not configured`,
+          });
           return;
         }
         const { rawBuffer, json: rawBody } = await readRawAndJsonBody(req);
