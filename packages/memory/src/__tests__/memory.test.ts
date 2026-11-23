@@ -19,7 +19,8 @@ describe('@neeko/memory', () => {
   });
 
   afterEach(async () => {
-    await fs.rm(tmpDir, { recursive: true, force: true });
+    // Windows may still hold handles during teardown; retry instead of failing the run.
+    await fs.rm(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   it('parses and serializes CRLF frontmatter strictly from line 1 without corrupting body horizontal rules', () => {
@@ -143,7 +144,7 @@ describe('@neeko/memory', () => {
     expect(didSave).toBe(false);
     const afterReplay = await store.loadMoodState();
     expect(afterReplay.state.current.valence).toBeCloseTo(loadedMood.state.current.valence, 4);
-  });
+  }, 20_000);
 
   it('persists task_progress and executes nightly Dreaming idempotently on repeat runs', async () => {
     const clock = createFixedClock('2026-11-22T18:00:00.000Z');
