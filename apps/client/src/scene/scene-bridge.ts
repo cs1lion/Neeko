@@ -1,5 +1,5 @@
 import type * as THREE from 'three';
-import type { AvatarCommand } from '@neeko/protocol';
+import { createIdleAmbientState, type AvatarCommand } from '@neeko/protocol';
 import { MicLipSyncAnalyzer, type MicSampleMutable } from '../audio/mic-lipsync.js';
 import { AvatarRuntime } from '../engine/avatar-runtime.js';
 import { FrameScheduler, type FrameRateMode } from '../engine/frame-scheduler.js';
@@ -65,6 +65,7 @@ export function createSceneBridge(
       command: initialCommand,
       arousal: initialArousal,
       lookTuning: { ...initialLookTuning },
+      ambientState: createIdleAmbientState(new Date().toISOString()),
       touchDragActive: false,
       touchX: 0,
       touchY: 0,

@@ -1,4 +1,4 @@
-import type { RoomLighting } from '@neeko/protocol';
+import type { RoomAmbientState, RoomLighting } from '@neeko/protocol';
 import { applyWarmthToRgbInPlace, clamp, damp, dampRgbInPlace, parseHexIntoRgb } from './math.js';
 import type { ComputedLighting, LookTuning } from './types.js';
 
@@ -121,6 +121,7 @@ export class LightingComposer {
   private readonly targetRim: [number, number, number] = [1, 1, 1];
   private readonly targetWindow: [number, number, number] = [1, 1, 1];
   private readonly targetLamp: [number, number, number] = [1, 1, 1];
+  private readonly targetMonitor: [number, number, number] = [0.5, 0.8, 1];
 
   private initialized = false;
 
@@ -129,6 +130,8 @@ export class LightingComposer {
     roomLighting: RoomLighting,
     tuning: LookTuning,
     out: ComputedLighting,
+    ambientState?: RoomAmbientState,
+    elapsedSec = 0,
   ): void {
     const palette = ROOM_PRESET_PALETTES[roomLighting.preset];
     const brightness = clamp(tuning.brightnessMultiplier, 0.5, 1.5);
@@ -142,6 +145,23 @@ export class LightingComposer {
     parseHexIntoRgb(palette.monitorHex, this.rawMonitor);
     parseHexIntoRgb(palette.bgTopHex, this.rawBgTop);
     parseHexIntoRgb(palette.bgBottomHex, this.rawBgBottom);
+
+    if (ambientState && ambientState.monitorMode !== 'idle') {
+      parseHexIntoRgb(ambientState.accentHex, this.rawMonitor);
+      let pulseScale = 1;
+      if (ambientState.pulse === 'alert_blink') {
+        pulseScale = 0.42 + 0.58 * (0.5 + 0.5 * Math.sin(elapsedSec * 7.5));
+      } else if (ambientState.pulse === 'breathe') {
+        pulseScale = 0.55 + 0.45 * (0.5 + 0.5 * Math.sin(elapsedSec * 2.6));
+      }
+      this.targetMonitor[0] = clamp(this.rawMonitor[0] * pulseScale, 0, 1);
+      this.targetMonitor[1] = clamp(this.rawMonitor[1] * pulseScale, 0, 1);
+      this.targetMonitor[2] = clamp(this.rawMonitor[2] * pulseScale, 0, 1);
+    } else {
+      this.targetMonitor[0] = this.rawMonitor[0];
+      this.targetMonitor[1] = this.rawMonitor[1];
+      this.targetMonitor[2] = this.rawMonitor[2];
+    }
 
     applyWarmthToRgbInPlace(this.rawKey, tuning.warmthOffset, this.targetKey);
     applyWarmthToRgbInPlace(this.rawAmbient, tuning.warmthOffset * 0.65, this.targetAmbient);
@@ -182,9 +202,9 @@ export class LightingComposer {
       out.lampColorRgb[2] = this.targetLamp[2];
       out.lampIntensity = targetLampIntensity;
 
-      out.monitorColorRgb[0] = this.rawMonitor[0];
-      out.monitorColorRgb[1] = this.rawMonitor[1];
-      out.monitorColorRgb[2] = this.rawMonitor[2];
+      out.monitorColorRgb[0] = this.targetMonitor[0];
+      out.monitorColorRgb[1] = this.targetMonitor[1];
+      out.monitorColorRgb[2] = this.targetMonitor[2];
 
       out.bgTopRgb[0] = this.rawBgTop[0];
       out.bgTopRgb[1] = this.rawBgTop[1];
@@ -212,7 +232,7 @@ export class LightingComposer {
     dampRgbInPlace(out.lampColorRgb, this.targetLamp, lambda, dt);
     out.lampIntensity = damp(out.lampIntensity, targetLampIntensity, lambda, dt);
 
-    dampRgbInPlace(out.monitorColorRgb, this.rawMonitor, lambda, dt);
+    dampRgbInPlace(out.monitorColorRgb, this.targetMonitor, lambda, dt);
     dampRgbInPlace(out.bgTopRgb, this.rawBgTop, lambda, dt);
     dampRgbInPlace(out.bgBottomRgb, this.rawBgBottom, lambda, dt);
   }

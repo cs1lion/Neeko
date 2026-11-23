@@ -1,4 +1,4 @@
-import type { AvatarCommand, AvatarGesture, RoomLighting, Viseme } from '@neeko/protocol';
+import type { AvatarCommand, AvatarGesture, RoomAmbientState, RoomLighting, Viseme } from '@neeko/protocol';
 
 export type CameraPreset = 'bust' | 'closeup' | 'room';
 
@@ -151,6 +151,7 @@ export interface AvatarRuntimeInputs {
   command: AvatarCommand;
   arousal: number;
   lookTuning: LookTuning;
+  ambientState?: RoomAmbientState;
   touchDragActive: boolean;
   touchX: number;
   touchY: number;

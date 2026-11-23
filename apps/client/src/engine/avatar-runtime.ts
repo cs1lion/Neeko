@@ -221,8 +221,15 @@ export class AvatarRuntime {
       this.frame.bones,
     );
 
-    // 7. Room lighting composition (Moment base + user non-destructive LookTuning)
-    this.lightingComposer.step(dt, inputs.command.roomLighting, inputs.lookTuning, this.frame.lighting);
+    // 7. Room lighting composition (Moment base + user non-destructive LookTuning + retro monitor ambient)
+    this.lightingComposer.step(
+      dt,
+      inputs.command.roomLighting,
+      inputs.lookTuning,
+      this.frame.lighting,
+      inputs.ambientState,
+      this.frame.elapsedSec,
+    );
 
     // 8. Signal whether current activity deserves 60fps
     this.frame.wantsHighFps =

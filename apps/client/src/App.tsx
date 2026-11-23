@@ -1,4 +1,5 @@
 import {
+  createIdleAmbientState,
   createInitialEmotionState,
   decayMood,
   emotionToAvatarHint,
@@ -20,6 +21,8 @@ import {
   type LookTuning,
   type VowelViseme,
 } from './engine/types.js';
+import { LiveConnectionMachine, type LiveConnectionState } from './live/connection-machine.js';
+import { buildRelativeWsUrl, createBrowserSocket } from './live/gateway-client.js';
 import { NeekoCanvas } from './scene/NeekoCanvas.js';
 import { createSceneBridge, type TelemetrySnapshot } from './scene/scene-bridge.js';
 import {
@@ -44,7 +47,21 @@ export function App() {
   const [emotionState, setEmotionState] = useState<EmotionState>(() =>
     createInitialEmotionState(new Date().toISOString()),
   );
-  const avatarCommand = useMemo(() => emotionToAvatarHint(emotionState), [emotionState]);
+  const idleAmbientRef = useRef(createIdleAmbientState(new Date().toISOString()));
+  const [liveState, setLiveState] = useState<LiveConnectionState | null>(null);
+  const machineRef = useRef<LiveConnectionMachine | null>(null);
+
+  const isOnline = liveState?.mode === 'online';
+  const effectiveEmotionState = isOnline && liveState?.emotionState ? liveState.emotionState : emotionState;
+  const avatarCommand = useMemo(
+    () =>
+      isOnline && liveState?.avatarCommand
+        ? liveState.avatarCommand
+        : emotionToAvatarHint(effectiveEmotionState),
+    [isOnline, liveState?.avatarCommand, effectiveEmotionState],
+  );
+  const effectiveAmbientState =
+    isOnline && liveState?.ambientState ? liveState.ambientState : idleAmbientRef.current;
 
   const [lookTuning, setLookTuning] = useState<LookTuning>(initialPrefs.lookTuning);
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>(initialPrefs.cameraPreset);
@@ -75,7 +92,7 @@ export function App() {
   const bridgeRef = useRef(
     createSceneBridge(
       avatarCommand,
-      emotionState.current.arousal,
+      effectiveEmotionState.current.arousal,
       initialPrefs.lookTuning,
       initialPrefs.cameraPreset,
       initialPrefs.showTelemetry,
@@ -94,12 +111,47 @@ export function App() {
     }, ms);
   }, []);
 
+  // Start headless dual-mode Gateway connection (silently degrades to Step 2 offline if unreachable)
+  useEffect(() => {
+    const machine = new LiveConnectionMachine({
+      wsUrl: buildRelativeWsUrl('/ws'),
+      createSocket: createBrowserSocket,
+      onBeforeOnlineTakeover: () => {
+        if (captionTimerRef.current !== null) {
+          window.clearTimeout(captionTimerRef.current);
+          captionTimerRef.current = null;
+        }
+        setActiveCaption(null);
+        setSimulatedSpeech(false);
+        setManualViseme(null);
+        bridgeRef.current.runtime.clearMomentLipSyncBurst();
+      },
+    });
+    machineRef.current = machine;
+    setLiveState(machine.getState());
+    const unsubscribe = machine.subscribe((next) => setLiveState(next));
+    machine.start();
+
+    const onVisibility = () => {
+      machine.setHidden(document.hidden);
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      unsubscribe();
+      machine.stop();
+      machineRef.current = null;
+    };
+  }, []);
+
   // Sync discrete UI state into the pre-allocated mutable SceneBridge (never triggers 60fps React renders)
   useEffect(() => {
     const bridge = bridgeRef.current;
     bridge.inputs.command = avatarCommand;
-    bridge.inputs.arousal = emotionState.current.arousal;
+    bridge.inputs.arousal = effectiveEmotionState.current.arousal;
     bridge.inputs.lookTuning = lookTuning;
+    bridge.inputs.ambientState = effectiveAmbientState;
     bridge.inputs.manualViseme = manualViseme;
     bridge.inputs.simulatedSpeechActive = simulatedSpeech;
     bridge.cameraPreset = cameraPreset;
@@ -110,8 +162,9 @@ export function App() {
     bridge.scheduler.markActivity(performance.now());
   }, [
     avatarCommand,
-    emotionState.current.arousal,
+    effectiveEmotionState.current.arousal,
     lookTuning,
+    effectiveAmbientState,
     manualViseme,
     simulatedSpeech,
     cameraPreset,
@@ -376,7 +429,7 @@ export function App() {
         activeTab={activeTab}
         onTabChange={setActiveTab}
         onClose={() => setDrawerOpen(false)}
-        emotionState={emotionState}
+        emotionState={effectiveEmotionState}
         avatarCommand={avatarCommand}
         onTriggerMoment={handleTriggerMoment}
         onFastForwardDecay={handleFastForwardDecay}
