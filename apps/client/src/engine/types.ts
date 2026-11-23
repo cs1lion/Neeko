@@ -2,7 +2,7 @@ import type { AvatarCommand, AvatarGesture, RoomAmbientState, RoomLighting, Vise
 
 export type CameraPreset = 'bust' | 'closeup' | 'room';
 
-export type CreatorTab = 'emotion' | 'look' | 'voice' | 'perf';
+export type CreatorTab = 'emotion' | 'simulate' | 'look' | 'voice' | 'perf';
 
 export type ModelSourceKind = 'placeholder' | 'default_vrm' | 'local_vrm';
 
