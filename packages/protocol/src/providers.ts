@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   OutboxChannelSchema,
   OutboxPrioritySchema,
+  type BrainWakeStatus,
   type DeferredApproval,
   type InboxEvent,
   type OutboxChannel,
@@ -194,6 +195,7 @@ export interface ChannelAdapter {
   readonly supportedChannels: readonly OutboxChannel[];
   send(message: OutboxMessage): Promise<ChannelDeliveryResult>;
   sendApprovalCard?(approval: DeferredApproval): Promise<ChannelDeliveryResult>;
+  updateApprovalCard?(approval: DeferredApproval): Promise<ChannelDeliveryResult>;
   onInbound?(handler: (event: InboxEvent) => Promise<void> | void): () => void;
 }
 
@@ -268,7 +270,24 @@ export interface PersonaExpressionProvider {
 // 6. BrainWakeController — Edge-to-InstaBox wake hook
 // =============================================================================
 
+export class BrainCooldownError extends Error {
+  public readonly status = 409 as const;
+  public readonly cooldownUntil?: string;
+  public readonly retryAfterSeconds?: number;
+
+  constructor(
+    message: string,
+    options: { readonly cooldownUntil?: string; readonly retryAfterSeconds?: number } = {},
+  ) {
+    super(message);
+    this.name = 'BrainCooldownError';
+    this.cooldownUntil = options.cooldownUntil;
+    this.retryAfterSeconds = options.retryAfterSeconds;
+  }
+}
+
 export interface BrainWakeController {
   readonly controllerId: string;
   ensureAwake(): Promise<void>;
+  getStatus?(): Promise<BrainWakeStatus>;
 }

@@ -145,6 +145,8 @@ export const MemorySummarySchema = z.object({
   pendingApprovalCount: z.number().int().nonnegative(),
   lastDreamingDate: z.string().nullable(),
   lastDigestedAt: z.string().datetime().nullable(),
+  dailyTokenUsage: z.number().int().nonnegative().optional(),
+  dailyTokenBudget: z.number().int().positive().optional(),
 });
 export type MemorySummary = z.infer<typeof MemorySummarySchema>;
 
@@ -164,3 +166,132 @@ export const SimulateEventRequestSchema = z.object({
   payload: z.record(z.string(), z.unknown()).optional(),
 });
 export type SimulateEventRequest = z.infer<typeof SimulateEventRequestSchema>;
+
+// =============================================================================
+// Step 4 Contracts — Cloud Wake, Health Probe, Email Proxy, Auth & Patrol
+// =============================================================================
+
+export const BrainWakeStateSchema = z.enum([
+  'awake',
+  'waking',
+  'paused',
+  'cooldown',
+  'unreachable',
+]);
+export type BrainWakeState = z.infer<typeof BrainWakeStateSchema>;
+
+export const BrainWakeStatusSchema = z.object({
+  state: BrainWakeStateSchema,
+  cooldownUntil: z.string().datetime().optional(),
+  retryAfterSeconds: z.number().int().nonnegative().optional(),
+  message: z.string().optional(),
+});
+export type BrainWakeStatus = z.infer<typeof BrainWakeStatusSchema>;
+
+export const BrainEnvReadySchema = z
+  .object({
+    llmKeyPresent: z.boolean(),
+    githubTokenPresent: z.boolean(),
+    soulLoaded: z.boolean(),
+  })
+  .strict();
+export type BrainEnvReady = z.infer<typeof BrainEnvReadySchema>;
+
+export const BrainHealthStatusSchema = z.object({
+  ok: z.boolean(),
+  service: z.literal('neeko-brain'),
+  dataDirWritable: z.boolean(),
+  providerId: z.string().min(1),
+  dailyTokenUsage: z.number().int().nonnegative(),
+  dailyTokenBudget: z.number().int().positive(),
+  budgetExhausted: z.boolean(),
+  envReady: BrainEnvReadySchema,
+});
+export type BrainHealthStatus = z.infer<typeof BrainHealthStatusSchema>;
+
+export const EmailMessageSummarySchema = z.object({
+  uid: z.number().int().nonnegative(),
+  messageId: z.string().min(1),
+  from: z.string().min(1),
+  to: z.array(z.string().min(1)).default([]),
+  subject: z.string(),
+  date: z.string().datetime(),
+  snippet: z.string().max(500),
+  unread: z.boolean(),
+  isVip: z.boolean(),
+});
+export type EmailMessageSummary = z.infer<typeof EmailMessageSummarySchema>;
+
+export const EmailMessageDetailSchema = EmailMessageSummarySchema.extend({
+  textBody: z.string().max(8192),
+});
+export type EmailMessageDetail = z.infer<typeof EmailMessageDetailSchema>;
+
+export const EmailProxyListRequestSchema = z.object({
+  limit: z.number().int().min(1).max(30).default(10),
+  unreadOnly: z.boolean().default(false),
+  query: z.string().max(200).optional(),
+});
+export type EmailProxyListRequest = z.infer<typeof EmailProxyListRequestSchema>;
+
+export const EmailProxyListResponseSchema = z.object({
+  messages: z.array(EmailMessageSummarySchema),
+});
+export type EmailProxyListResponse = z.infer<typeof EmailProxyListResponseSchema>;
+
+export const EmailProxyReadRequestSchema = z.object({
+  uid: z.number().int().nonnegative(),
+});
+export type EmailProxyReadRequest = z.infer<typeof EmailProxyReadRequestSchema>;
+
+export const EmailProxyReadResponseSchema = z.object({
+  message: EmailMessageDetailSchema,
+});
+export type EmailProxyReadResponse = z.infer<typeof EmailProxyReadResponseSchema>;
+
+export const EmailProxySendRequestSchema = z
+  .object({
+    approvalId: z.string().min(1),
+    to: z.array(z.string().email()).min(1).max(3),
+    subject: z.string().min(1).max(300),
+    body: z.string().min(1).max(16_384),
+    inReplyTo: z.string().min(1).optional(),
+  })
+  .strict();
+export type EmailProxySendRequest = z.infer<typeof EmailProxySendRequestSchema>;
+
+export const EmailProxySendResponseSchema = z.object({
+  sent: z.boolean(),
+  messageId: z.string().min(1),
+});
+export type EmailProxySendResponse = z.infer<typeof EmailProxySendResponseSchema>;
+
+export const OwnerLoginRequestSchema = z.object({
+  token: z.string().min(1),
+});
+export type OwnerLoginRequest = z.infer<typeof OwnerLoginRequestSchema>;
+
+export const AuthStatusSchema = z.object({
+  authenticated: z.boolean(),
+  authRequired: z.boolean(),
+  debugRoutesEnabled: z.boolean(),
+});
+export type AuthStatus = z.infer<typeof AuthStatusSchema>;
+
+export const UserImPayloadSchema = z.object({
+  channelId: z.string().min(1),
+  externalUserId: z.string().min(1),
+  externalMessageId: z.string().min(1),
+  text: z.string().min(1),
+  command: z.string().min(1).optional(),
+});
+export type UserImPayload = z.infer<typeof UserImPayloadSchema>;
+
+export const GatewayPatrolScopeSchema = z.enum(['github', 'email', 'website']);
+export type GatewayPatrolScope = z.infer<typeof GatewayPatrolScopeSchema>;
+
+export const GatewayPatrolPayloadSchema = z.object({
+  kind: z.literal('gateway_patrol'),
+  scopes: z.array(GatewayPatrolScopeSchema).min(1),
+});
+export type GatewayPatrolPayload = z.infer<typeof GatewayPatrolPayloadSchema>;
