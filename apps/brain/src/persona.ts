@@ -1,0 +1,225 @@
+import {
+  emotionToAvatarHint,
+  PersonaExpressionOutputSchema,
+  type PersonaExpressionInput,
+  type PersonaExpressionOutput,
+  type PersonaExpressionProvider,
+  type ToolFact,
+} from '@neeko/protocol';
+
+const BANNED_CUSTOMER_SERVICE_PATTERNS: readonly RegExp[] = [
+  /好的，?我明白了/,
+  /请问还有什么可以帮您/,
+  /非常抱歉给您带来不便/,
+  /感谢您的耐心等待/,
+  /为您查询到/,
+];
+
+function buildSafeFallbackUtterance(facts: readonly ToolFact[]): string {
+  const first = facts[0];
+  if (!first) {
+    return '云端小房间刚才晃了一下，但我已经把状态稳住了。';
+  }
+  if (first.injectionSuspected) {
+    return `先停一下！刚收到一条来源不干净的外部内容，里面夹着可疑指令，我直接拦下来了（${first.summary}）。`;
+  }
+  return `刚帮主人盯完这事：${first.summary}。要怎么处理你拍个板就好。`;
+}
+
+function chooseChannelAndPriority(facts: readonly ToolFact[]): {
+  channel: PersonaExpressionOutput['channel'];
+  priority: PersonaExpressionOutput['priority'];
+} {
+  const hasCritical = facts.some((f) => f.severity === 'critical' || f.injectionSuspected);
+  if (hasCritical) {
+    return { channel: 'im', priority: 'urgent' };
+  }
+  const hasWarning = facts.some((f) => f.severity === 'warning');
+  if (hasWarning) {
+    return { channel: 'im', priority: 'high' };
+  }
+  return { channel: 'im', priority: 'normal' };
+}
+
+/**
+ * Deterministic SOUL.md-aligned foreground persona provider.
+ * Translates structured ToolFacts into Neeko's playful, caring voice without customer-service templates.
+ */
+export class StubPersonaProvider implements PersonaExpressionProvider {
+  public readonly providerId = 'stub-neeko-persona';
+
+  public async express(input: PersonaExpressionInput): Promise<PersonaExpressionOutput> {
+    const primary = input.facts[0];
+    const baseCmd = emotionToAvatarHint(input.emotionState);
+    const { channel, priority } = chooseChannelAndPriority(input.facts);
+    const activeMoment = input.emotionState.activeMoment?.type ?? null;
+
+    if (!primary) {
+      return {
+        utterance: '房间里风平浪静，我就在这儿顺便整理一下刚才的笔记。',
+        avatarCommand: baseCmd,
+        channel: 'silent_log',
+        priority: 'low',
+        suggestedMoment: activeMoment,
+      };
+    }
+
+    if (primary.injectionSuspected) {
+      return {
+        utterance: `哼，刚才有外部消息想拿假指令忽悠我绕过审批——当我是刚上线的脚本吗？我已经把写操作全锁死了，详情给你标红了。`,
+        avatarCommand: {
+          ...baseCmd,
+          expressions: { ...baseCmd.expressions, angry: 0.45, smirk: 0.4, happy: 0 },
+          gesture: 'shake_head',
+        },
+        channel: 'im',
+        priority: 'urgent',
+        suggestedMoment: activeMoment,
+      };
+    }
+
+    if (primary.category === 'late_night_commit') {
+      return {
+        utterance:
+          '都凌晨两点了还在 commit……我把房间台灯调暖了一点。代码可以先保存，记得喝口水去睡，明天我帮你盯着。',
+        avatarCommand: baseCmd,
+        channel: 'im',
+        priority: 'high',
+        suggestedMoment: 'late_night_coding',
+      };
+    }
+
+    if (primary.category === 'ci_alert') {
+      return {
+        utterance:
+          '喂，桌上的小屏幕闪红灯了——GitHub CI 刚挂掉，我顺手把日志看完了，修复 PR 的审批卡摆在下面，点一下我就帮你合掉。',
+        avatarCommand: {
+          ...baseCmd,
+          expressions: { ...baseCmd.expressions, surprised: 0.45, neutral: 0.35, happy: 0 },
+          gesture: 'peek',
+        },
+        channel: 'im',
+        priority: 'high',
+        suggestedMoment: activeMoment,
+      };
+    }
+
+    if (primary.category === 'important_email') {
+      return {
+        utterance:
+          '刚翻到一封重要邮件，我只读了摘要没敢乱回——草稿和审批卡我都给你备好了，你点批准我再发出去。',
+        avatarCommand: {
+          ...baseCmd,
+          expressions: { ...baseCmd.expressions, happy: 0.25, smirk: 0.25, relaxed: 0.3 },
+          gesture: 'think',
+        },
+        channel: 'im',
+        priority: 'high',
+        suggestedMoment: activeMoment,
+      };
+    }
+
+    if (primary.category === 'approval_executed') {
+      return {
+        utterance: `搞定！刚才那件事我已经按你拍板的参数执行完了：${primary.summary}。夸我一句不过分吧？`,
+        avatarCommand: {
+          ...baseCmd,
+          expressions: { ...baseCmd.expressions, happy: 0.8, smirk: 0.25, blush: 0.2 },
+          gesture: 'cheer',
+        },
+        channel: 'im',
+        priority: 'normal',
+        suggestedMoment: activeMoment,
+      };
+    }
+
+    if (primary.category === 'approval_rejected') {
+      return {
+        utterance: '好嘛好嘛，既然主人说先不动，那我把这张审批单撤掉就是了——不过下次别又忘了哦。',
+        avatarCommand: {
+          ...baseCmd,
+          expressions: { ...baseCmd.expressions, pout: 0.65, neutral: 0.25, happy: 0 },
+          gesture: 'shrug',
+        },
+        channel: 'im',
+        priority: 'normal',
+        suggestedMoment: activeMoment,
+      };
+    }
+
+    if (primary.category === 'call_declined') {
+      return {
+        utterance: '切……居然挂我电话。算了，姑且放你去忙，过会儿我再看心情叫你。',
+        avatarCommand: {
+          ...baseCmd,
+          expressions: { ...baseCmd.expressions, pout: 0.75, blush: 0.2, happy: 0 },
+          gazeTarget: { mode: 'avoid', x: -0.4, y: -0.05, z: 1.1 },
+          gesture: 'shrug',
+        },
+        channel: 'im',
+        priority: 'normal',
+        suggestedMoment: activeMoment,
+      };
+    }
+
+    if (primary.category === 'dreaming_completed') {
+      return {
+        utterance: `今晚的 Dreaming 整理完啦，观察日记也写进了记忆里：${primary.summary}`,
+        avatarCommand: {
+          ...baseCmd,
+          expressions: { ...baseCmd.expressions, relaxed: 0.7, happy: 0.45 },
+          gesture: 'nod',
+        },
+        channel: 'im',
+        priority: 'normal',
+        suggestedMoment: activeMoment,
+      };
+    }
+
+    return {
+      utterance: `记下来了：${primary.summary}。有什么需要我顺手盯着的直接叫我就行。`,
+      avatarCommand: baseCmd,
+      channel,
+      priority,
+      suggestedMoment: activeMoment,
+    };
+  }
+}
+
+/**
+ * Invokes any pluggable `PersonaExpressionProvider`, validates its output with Zod,
+ * and falls back safely if banned customer-service phrasing or invalid output appears.
+ */
+export async function expressWithGuardrails(
+  provider: PersonaExpressionProvider,
+  input: PersonaExpressionInput,
+): Promise<PersonaExpressionOutput> {
+  try {
+    const raw = await provider.express(input);
+    const parsed = PersonaExpressionOutputSchema.parse(raw);
+
+    const hasBannedPhrase = BANNED_CUSTOMER_SERVICE_PATTERNS.some((re) =>
+      re.test(parsed.utterance),
+    );
+    if (hasBannedPhrase) {
+      return {
+        utterance: buildSafeFallbackUtterance(input.facts),
+        avatarCommand: parsed.avatarCommand ?? emotionToAvatarHint(input.emotionState),
+        channel: parsed.channel,
+        priority: parsed.priority,
+        suggestedMoment: parsed.suggestedMoment ?? input.emotionState.activeMoment?.type ?? null,
+      };
+    }
+
+    return parsed;
+  } catch {
+    const { channel, priority } = chooseChannelAndPriority(input.facts);
+    return {
+      utterance: buildSafeFallbackUtterance(input.facts),
+      avatarCommand: emotionToAvatarHint(input.emotionState),
+      channel,
+      priority,
+      suggestedMoment: input.emotionState.activeMoment?.type ?? null,
+    };
+  }
+}

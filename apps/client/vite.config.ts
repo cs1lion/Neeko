@@ -11,12 +11,25 @@ export default defineConfig(({ mode }) => {
     plugins.push(basicSsl());
   }
 
+  const gatewayTarget = process.env.VITE_GATEWAY_PROXY_TARGET ?? 'http://127.0.0.1:4100';
+
   return {
     plugins,
     server: {
       host: true,
       port: 5173,
       strictPort: false,
+      proxy: {
+        '/api': {
+          target: gatewayTarget,
+          changeOrigin: true,
+        },
+        '/ws': {
+          target: gatewayTarget,
+          ws: true,
+          changeOrigin: true,
+        },
+      },
     },
     preview: {
       host: true,

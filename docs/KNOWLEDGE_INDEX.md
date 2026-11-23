@@ -24,6 +24,7 @@ _No superseded ADRs._
 
 | ID | Title | Date | Phase | Status | Topics | Decisions | File |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 003 | 003 - Step 3：Neeko 持久记忆内核、Always-On 大脑与 3D 房间实时联机闭环 | 2026-11-23 | Phase 3/4 | Done | `memory`, `dreaming`, `always-on`, `sqlite`, `brain`, `gateway`, `ws`, `security`, `ios` | `ADR-002`, `ADR-003`, `ADR-005` | [View](../devlog/003-step3-always-on-brain-and-live-bridge.md) |
 | 002 | 002 - Step 2：Neeko 第一具 3D 躯体、无头生命引擎与 iOS 优先互动小房间 | 2026-11-22 | Phase 2 | Done | `3d`, `vrm`, `mtoon`, `ios`, `pwa`, `animation`, `r3f`, `emotion-engine`, `performance` | `ADR-001`, `ADR-004`, `ADR-005` | [View](../devlog/002-step2-3d-body-and-ios-room.md) |
 | 001 | 001 - Neeko Genesis：仓库地基、总蓝图、灵魂档案与核心协议引擎 | 2026-11-22 | Phase 1 | Done | `genesis`, `protocol`, `emotion-engine`, `architecture`, `knowledge-base`, `soul` | `ADR-001`, `ADR-002`, `ADR-003`, `ADR-004`, `ADR-005`, `ADR-006` | [View](../devlog/001-neeko-genesis.md) |
 

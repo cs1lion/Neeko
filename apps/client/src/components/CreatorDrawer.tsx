@@ -1,4 +1,10 @@
-import type { AvatarCommand, EmotionMomentType, EmotionState } from '@neeko/protocol';
+import type {
+  AvatarCommand,
+  EmotionMomentType,
+  EmotionState,
+  MemorySummary,
+  SimulationScenario,
+} from '@neeko/protocol';
 import { useEffect, useRef } from 'react';
 import { MOMENT_PRESETS } from '../engine/moment-presets.js';
 import {
@@ -8,6 +14,7 @@ import {
   type LookTuning,
   type VowelViseme,
 } from '../engine/types.js';
+import type { ConnectionMode } from '../live/connection-machine.js';
 import type { LoadedVrmAsset } from '../scene/vrm-loader.js';
 
 interface CreatorDrawerProps {
@@ -15,6 +22,11 @@ interface CreatorDrawerProps {
   activeTab: CreatorTab;
   onTabChange: (tab: CreatorTab) => void;
   onClose: () => void;
+
+  connectionMode: ConnectionMode;
+  memorySummary: MemorySummary | null;
+  simulatingScenario: SimulationScenario | null;
+  onSimulateScenario: (scenario: SimulationScenario) => void;
 
   emotionState: EmotionState;
   avatarCommand: AvatarCommand;
@@ -50,9 +62,54 @@ interface CreatorDrawerProps {
 
 const TABS: readonly { id: CreatorTab; label: string }[] = [
   { id: 'emotion', label: '情绪' },
+  { id: 'simulate', label: '模拟' },
   { id: 'look', label: '外观' },
-  { id: 'voice', label: '口型与模型' },
+  { id: 'voice', label: '口型' },
   { id: 'perf', label: '性能' },
+];
+
+const SIMULATION_SCENARIOS: ReadonlyArray<{
+  readonly id: SimulationScenario;
+  readonly label: string;
+  readonly hint: string;
+  readonly accentClass: string;
+}> = [
+  {
+    id: 'important_email',
+    label: '重要邮件 + 审批',
+    hint: '琥珀呼吸灯 · 生成发信审批卡',
+    accentClass: 'bg-amber-400',
+  },
+  {
+    id: 'github_ci_failed',
+    label: 'GitHub CI 告警',
+    hint: '显示器红闪 · 生成合 PR 审批卡',
+    accentClass: 'bg-rose-400',
+  },
+  {
+    id: 'late_night_commit',
+    label: '凌晨 2 点 Commit',
+    hint: '深夜书桌暖灯 · 持久情绪落盘',
+    accentClass: 'bg-indigo-400',
+  },
+  {
+    id: 'nightly_dreaming',
+    label: '夜间 Dreaming',
+    hint: '柔蓝待机 · 写观察日记与索引',
+    accentClass: 'bg-sky-400',
+  },
+  {
+    id: 'proactive_call',
+    label: 'Neeko 主动来电',
+    hint: '跳过冷却 · 弹出磨砂来电条',
+    accentClass: 'bg-emerald-400',
+  },
+  {
+    id: 'prompt_injection',
+    label: '提示词注入拦截',
+    hint: 'Untrusted 扫描 · 硬阻断写操作',
+    accentClass: 'bg-red-500',
+  },
 ];
 
 const CAMERA_PRESET_ITEMS: readonly { id: CameraPreset; label: string }[] = [
@@ -102,6 +159,10 @@ export function CreatorDrawer({
   activeTab,
   onTabChange,
   onClose,
+  connectionMode,
+  memorySummary,
+  simulatingScenario,
+  onSimulateScenario,
   emotionState,
   avatarCommand,
   onTriggerMoment,
@@ -169,7 +230,7 @@ export function CreatorDrawer({
       <div className="shrink-0 px-4 pt-2.5 pb-2">
         <div className="mx-auto mb-2 h-1 w-9 rounded-full bg-white/25" />
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1 rounded-2xl bg-white/8 p-1">
+          <div className="neeko-drawer-scroll flex min-w-0 flex-1 items-center gap-1 overflow-x-auto whitespace-nowrap rounded-2xl bg-white/8 p-1">
             {TABS.map((tab) => {
               const active = activeTab === tab.id;
               return (
@@ -177,7 +238,7 @@ export function CreatorDrawer({
                   key={tab.id}
                   type="button"
                   onClick={() => onTabChange(tab.id)}
-                  className={`rounded-xl px-2.5 py-1 text-xs font-medium transition-colors ${
+                  className={`shrink-0 rounded-xl px-2.5 py-1 text-xs font-medium transition-colors ${
                     active
                       ? 'bg-indigo-500 text-white shadow-sm'
                       : 'text-slate-300 active:bg-white/10'
@@ -191,7 +252,7 @@ export function CreatorDrawer({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-xl border border-white/12 bg-white/8 px-2.5 py-1 text-xs font-medium text-slate-200 active:bg-white/15"
+            className="shrink-0 rounded-xl border border-white/12 bg-white/8 px-2.5 py-1 text-xs font-medium text-slate-200 active:bg-white/15"
           >
             收起
           </button>
@@ -283,6 +344,78 @@ export function CreatorDrawer({
               >
                 重置基线
               </button>
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'simulate' && (
+          <div className="space-y-3">
+            {connectionMode !== 'online' && (
+              <div className="rounded-2xl border border-amber-300/30 bg-amber-500/15 px-3 py-2 text-[11px] leading-relaxed text-amber-100">
+                当前处于离线预览模式。在仓库根目录运行{' '}
+                <code className="rounded bg-black/30 px-1 py-0.5 font-mono text-[10px]">
+                  pnpm dev:live
+                </code>{' '}
+                即可跑通 Gateway → Inbox → Brain → Memory → Outbox 全链路闭环。
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-2">
+              {SIMULATION_SCENARIOS.map((item) => {
+                const busy = simulatingScenario === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    disabled={simulatingScenario !== null}
+                    onClick={() => onSimulateScenario(item.id)}
+                    className="flex flex-col items-start rounded-2xl border border-white/10 bg-white/6 px-3 py-2 text-left text-slate-200 transition-all active:scale-[0.98] hover:bg-white/10 disabled:opacity-50"
+                  >
+                    <div className="flex w-full items-center justify-between gap-1">
+                      <span className="text-xs font-semibold">
+                        {busy ? '投递中…' : item.label}
+                      </span>
+                      <span className={`h-2 w-2 shrink-0 rounded-full ${item.accentClass}`} />
+                    </div>
+                    <span className="mt-0.5 text-[10px] text-slate-300/85">{item.hint}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="rounded-2xl border border-white/10 bg-white/5 p-3 text-[11px] text-slate-300">
+              <div className="mb-1.5 flex items-center justify-between font-medium text-slate-100">
+                <span>Brain 持久记忆摘要</span>
+                <span className="font-mono text-[10px] text-slate-400">
+                  {connectionMode === 'online' ? '已联机同步' : '离线未同步'}
+                </span>
+              </div>
+              {memorySummary ? (
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  <div className="rounded-xl bg-white/5 py-1.5">
+                    <div className="font-mono text-xs font-semibold text-white">
+                      {memorySummary.diaryCount}
+                    </div>
+                    <div className="text-[10px] text-slate-400">观察日记</div>
+                  </div>
+                  <div className="rounded-xl bg-white/5 py-1.5">
+                    <div className="font-mono text-xs font-semibold text-white">
+                      {memorySummary.noteCount}
+                    </div>
+                    <div className="text-[10px] text-slate-400">主题笔记</div>
+                  </div>
+                  <div className="rounded-xl bg-white/5 py-1.5">
+                    <div className="font-mono text-xs font-semibold text-white">
+                      {memorySummary.pendingApprovalCount}
+                    </div>
+                    <div className="text-[10px] text-slate-400">待审批单</div>
+                  </div>
+                </div>
+              ) : (
+                <p className="text-[10px] text-slate-400">
+                  连上 Gateway 后将在此实时展示日记、主题笔记与挂起审批数量。
+                </p>
+              )}
             </div>
           </div>
         )}

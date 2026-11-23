@@ -1,0 +1,1085 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  ActiveCallInviteSchema,
+  ApprovalStatusSchema,
+  DeferredApprovalSchema,
+  InboxEventSchema,
+  OutboxMessageSchema,
+  RoomAmbientStateSchema,
+  TimerSchema,
+  systemClock,
+  type ActiveCallInvite,
+  type ApprovalStatus,
+  type Clock,
+  type DeferredApproval,
+  type InboxEvent,
+  type OutboxChannel,
+  type OutboxMessage,
+  type OutboxPriority,
+  type RoomAmbientState,
+  type Timer,
+} from '@neeko/protocol';
+import { computeNextCronFireAt } from './cron.js';
+import { openDatabaseSync, type NodeSqlite } from './sqlite-compat.js';
+
+export class LeaseLostError extends Error {
+  constructor(message = 'Worker lease lost or superseded') {
+    super(message);
+    this.name = 'LeaseLostError';
+  }
+}
+
+export type StoredInboxStatus = 'pending' | 'processing' | 'completed' | 'dead_letter';
+
+export interface StoredInboxEvent extends InboxEvent {
+  readonly status: StoredInboxStatus;
+  readonly leaseId: string | null;
+  readonly attempts: number;
+  readonly lastError: string | null;
+  readonly availableAt: string;
+}
+
+export interface StoredApprovalRecord extends DeferredApproval {
+  readonly actionInvocation: {
+    readonly actionName: string;
+    readonly arguments: Record<string, unknown>;
+  };
+  readonly taskProgressId: string | null;
+  readonly sourceEventId: string | null;
+}
+
+export interface FiredTimerResult {
+  readonly timer: Timer;
+  readonly inboxEvent: InboxEvent;
+}
+
+export interface SqlitePragmaInfo {
+  readonly journalMode: string;
+  readonly foreignKeys: number;
+  readonly busyTimeout: number;
+  readonly synchronous: number;
+  readonly userVersion: number;
+}
+
+export interface BrainStore {
+  init(): void;
+  close(): void;
+  acquireLease(ownerPid: string, ttlMs: number): string | null;
+  renewLease(leaseId: string, ttlMs: number): boolean;
+  releaseLease(leaseId: string): void;
+  enqueueEvent(event: InboxEvent, availableAtIso?: string): { inserted: boolean };
+  claimPendingEvents(leaseId: string, limit: number): StoredInboxEvent[];
+  completeEvent(eventId: string, leaseId: string): void;
+  retryOrDeadLetterEvent(
+    eventId: string,
+    leaseId: string,
+    errorMessage: string,
+    maxAttempts: number,
+    backoffMs: number,
+  ): { deadLettered: boolean; attempts: number };
+  reclaimExpiredProcessingEvents(): number;
+  getEventStatus(eventId: string): StoredInboxStatus | null;
+  listCompletedNonDreamingEvents(limit?: number): StoredInboxEvent[];
+  upsertTimer(timer: Timer): void;
+  getTimer(timerId: string): Timer | null;
+  listTimers(): Timer[];
+  fireDueTimers(): FiredTimerResult[];
+  createApproval(record: StoredApprovalRecord): void;
+  getApproval(approvalId: string): StoredApprovalRecord | null;
+  listPendingApprovals(): StoredApprovalRecord[];
+  listExecutingApprovals(): StoredApprovalRecord[];
+  claimApprovalForExecution(approvalId: string, nowIso: string): boolean;
+  rejectApprovalIfPending(approvalId: string, nowIso: string): boolean;
+  finalizeApproval(
+    approvalId: string,
+    status: Exclude<ApprovalStatus, 'pending' | 'executing'>,
+    resolvedAt: string,
+    executionSummary?: string,
+    executionError?: string,
+  ): StoredApprovalRecord | null;
+  expireOverdueApprovals(nowIso: string): StoredApprovalRecord[];
+  enqueueOutbox(
+    message: OutboxMessage,
+    dedupKey: string | null,
+    status: 'dispatched' | 'throttled',
+  ): void;
+  hasRecentOutboxDedup(dedupKey: string, sinceIso: string): boolean;
+  listRecentOutbox(limit: number): OutboxMessage[];
+  getSystemState<T>(key: string): T | null;
+  setSystemState(key: string, value: unknown): void;
+  deleteSystemState(key: string): void;
+  getAmbientState(): RoomAmbientState | null;
+  setAmbientState(state: RoomAmbientState): void;
+  getActiveCallInvite(): ActiveCallInvite | null;
+  setActiveCallInvite(invite: ActiveCallInvite | null): void;
+}
+
+export interface SqliteBrainStoreOptions {
+  readonly dbPath: string;
+  readonly clock?: Clock;
+}
+
+export class SqliteBrainStore implements BrainStore {
+  private readonly dbPath: string;
+  private readonly clock: Clock;
+  private db: NodeSqlite.DatabaseSync | null = null;
+
+  constructor(options: SqliteBrainStoreOptions) {
+    this.dbPath = options.dbPath;
+    this.clock = options.clock ?? systemClock;
+  }
+
+  private getDb(): NodeSqlite.DatabaseSync {
+    if (!this.db) {
+      throw new Error('SqliteBrainStore has not been initialized');
+    }
+    return this.db;
+  }
+
+  public init(): void {
+    if (this.db) return;
+
+    if (this.dbPath !== ':memory:') {
+      fs.mkdirSync(path.dirname(path.resolve(this.dbPath)), { recursive: true });
+    }
+
+    const db = openDatabaseSync(this.dbPath);
+    this.db = db;
+
+    db.exec('PRAGMA journal_mode = WAL;');
+    db.exec('PRAGMA busy_timeout = 5000;');
+    db.exec('PRAGMA foreign_keys = ON;');
+    db.exec('PRAGMA synchronous = NORMAL;');
+
+    this.migrate(db);
+  }
+
+  private migrate(db: NodeSqlite.DatabaseSync): void {
+    const versionRow = db.prepare('PRAGMA user_version;').get() as { user_version: number } | undefined;
+    const currentVersion = versionRow?.user_version ?? 0;
+
+    if (currentVersion < 1) {
+      db.exec(`
+        BEGIN;
+
+        CREATE TABLE IF NOT EXISTS worker_lease (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          lease_id TEXT NOT NULL,
+          owner_pid TEXT NOT NULL,
+          acquired_at TEXT NOT NULL,
+          heartbeat_at TEXT NOT NULL,
+          expires_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS inbox_events (
+          id TEXT PRIMARY KEY,
+          source TEXT NOT NULL,
+          idempotency_key TEXT NOT NULL UNIQUE,
+          timestamp TEXT NOT NULL,
+          trust_level TEXT NOT NULL,
+          payload_json TEXT NOT NULL,
+          status TEXT NOT NULL,
+          lease_id TEXT,
+          attempts INTEGER NOT NULL DEFAULT 0,
+          last_error TEXT,
+          available_at TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          processed_at TEXT
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_inbox_status_available
+          ON inbox_events(status, available_at);
+
+        CREATE TABLE IF NOT EXISTS timers (
+          id TEXT PRIMARY KEY,
+          kind TEXT NOT NULL,
+          label TEXT NOT NULL,
+          status TEXT NOT NULL,
+          fire_at TEXT,
+          cron TEXT,
+          timezone TEXT NOT NULL DEFAULT 'UTC',
+          next_fire_at TEXT,
+          payload_json TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_timers_status_next_fire
+          ON timers(status, next_fire_at);
+
+        CREATE TABLE IF NOT EXISTS deferred_approvals (
+          id TEXT PRIMARY KEY,
+          action_type TEXT NOT NULL,
+          target TEXT NOT NULL,
+          summary TEXT NOT NULL,
+          risk_level TEXT NOT NULL,
+          status TEXT NOT NULL,
+          action_invocation_json TEXT NOT NULL,
+          task_progress_id TEXT,
+          source_event_id TEXT,
+          requested_at TEXT NOT NULL,
+          expires_at TEXT,
+          resolved_at TEXT,
+          execution_summary TEXT,
+          execution_error TEXT,
+          payload_json TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS outbox_messages (
+          id TEXT PRIMARY KEY,
+          channel TEXT NOT NULL,
+          priority TEXT NOT NULL,
+          content TEXT NOT NULL,
+          suggested_moment TEXT,
+          metadata_json TEXT,
+          status TEXT NOT NULL,
+          dedup_key TEXT,
+          created_at TEXT NOT NULL,
+          dispatched_at TEXT
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_outbox_dedup_created
+          ON outbox_messages(dedup_key, created_at);
+
+        CREATE TABLE IF NOT EXISTS system_state (
+          key TEXT PRIMARY KEY,
+          value_json TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+
+        PRAGMA user_version = 1;
+        COMMIT;
+      `);
+    }
+  }
+
+  public inspectPragmas(): SqlitePragmaInfo {
+    const db = this.getDb();
+    const journal = db.prepare('PRAGMA journal_mode;').get() as { journal_mode: string };
+    const fk = db.prepare('PRAGMA foreign_keys;').get() as { foreign_keys: number };
+    const busy = db.prepare('PRAGMA busy_timeout;').get() as { timeout?: number; busy_timeout?: number };
+    const sync = db.prepare('PRAGMA synchronous;').get() as { synchronous: number };
+    const ver = db.prepare('PRAGMA user_version;').get() as { user_version: number };
+
+    return {
+      journalMode: journal.journal_mode,
+      foreignKeys: fk.foreign_keys,
+      busyTimeout: busy.timeout ?? busy.busy_timeout ?? 0,
+      synchronous: sync.synchronous,
+      userVersion: ver.user_version,
+    };
+  }
+
+  public close(): void {
+    if (this.db) {
+      this.db.close();
+      this.db = null;
+    }
+  }
+
+  private runInTransaction<T>(fn: (db: NodeSqlite.DatabaseSync) => T): T {
+    const db = this.getDb();
+    db.exec('BEGIN IMMEDIATE;');
+    try {
+      const result = fn(db);
+      db.exec('COMMIT;');
+      return result;
+    } catch (err) {
+      try {
+        db.exec('ROLLBACK;');
+      } catch {
+        // Ignore rollback failure if already rolled back
+      }
+      throw err;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Worker Lease (Single-Active + Fencing)
+  // ---------------------------------------------------------------------------
+
+  public acquireLease(ownerPid: string, ttlMs: number): string | null {
+    const nowIso = this.clock.nowIso();
+    const expiresAt = new Date(this.clock.nowMs() + ttlMs).toISOString();
+    const leaseId = `lease_${crypto.randomUUID()}`;
+
+    return this.runInTransaction((db) => {
+      const existing = db
+        .prepare('SELECT lease_id, expires_at FROM worker_lease WHERE id = 1')
+        .get() as { lease_id: string; expires_at: string } | undefined;
+
+      if (!existing) {
+        db.prepare(
+          `INSERT INTO worker_lease (id, lease_id, owner_pid, acquired_at, heartbeat_at, expires_at)
+           VALUES (1, ?, ?, ?, ?, ?)`,
+        ).run(leaseId, ownerPid, nowIso, nowIso, expiresAt);
+        return leaseId;
+      }
+
+      if (Date.parse(existing.expires_at) > this.clock.nowMs()) {
+        return null;
+      }
+
+      db.prepare(
+        `UPDATE worker_lease
+         SET lease_id = ?, owner_pid = ?, acquired_at = ?, heartbeat_at = ?, expires_at = ?
+         WHERE id = 1`,
+      ).run(leaseId, ownerPid, nowIso, nowIso, expiresAt);
+      return leaseId;
+    });
+  }
+
+  public renewLease(leaseId: string, ttlMs: number): boolean {
+    const db = this.getDb();
+    const nowIso = this.clock.nowIso();
+    const expiresAt = new Date(this.clock.nowMs() + ttlMs).toISOString();
+    const res = db
+      .prepare('UPDATE worker_lease SET heartbeat_at = ?, expires_at = ? WHERE id = 1 AND lease_id = ?')
+      .run(nowIso, expiresAt, leaseId);
+    return Number(res.changes) === 1;
+  }
+
+  public releaseLease(leaseId: string): void {
+    const db = this.getDb();
+    db.prepare('DELETE FROM worker_lease WHERE id = 1 AND lease_id = ?').run(leaseId);
+  }
+
+  private assertLeaseActive(db: NodeSqlite.DatabaseSync, leaseId: string): void {
+    const row = db
+      .prepare('SELECT lease_id, expires_at FROM worker_lease WHERE id = 1')
+      .get() as { lease_id: string; expires_at: string } | undefined;
+    if (!row || row.lease_id !== leaseId || Date.parse(row.expires_at) <= this.clock.nowMs()) {
+      throw new LeaseLostError();
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Event Inbox
+  // ---------------------------------------------------------------------------
+
+  public enqueueEvent(event: InboxEvent, availableAtIso?: string): { inserted: boolean } {
+    const validated = InboxEventSchema.parse(event);
+    const db = this.getDb();
+    const nowIso = this.clock.nowIso();
+    const availableAt = availableAtIso ?? nowIso;
+
+    const res = db
+      .prepare(
+        `INSERT INTO inbox_events (
+          id, source, idempotency_key, timestamp, trust_level, payload_json,
+          status, lease_id, attempts, last_error, available_at, created_at, processed_at
+        ) VALUES (?, ?, ?, ?, ?, ?, 'pending', NULL, 0, NULL, ?, ?, NULL)
+        ON CONFLICT(idempotency_key) DO NOTHING`,
+      )
+      .run(
+        validated.id,
+        validated.source,
+        validated.idempotencyKey,
+        validated.timestamp,
+        validated.trustLevel,
+        JSON.stringify(validated.payload),
+        availableAt,
+        nowIso,
+      );
+
+    return { inserted: Number(res.changes) === 1 };
+  }
+
+  public reclaimExpiredProcessingEvents(): number {
+    const db = this.getDb();
+    const activeLease = db
+      .prepare('SELECT lease_id, expires_at FROM worker_lease WHERE id = 1')
+      .get() as { lease_id: string; expires_at: string } | undefined;
+
+    const nowMs = this.clock.nowMs();
+    const validLeaseId =
+      activeLease && Date.parse(activeLease.expires_at) > nowMs ? activeLease.lease_id : null;
+
+    const res = validLeaseId
+      ? db
+          .prepare(
+            `UPDATE inbox_events
+             SET status = 'pending', lease_id = NULL
+             WHERE status = 'processing' AND (lease_id IS NULL OR lease_id != ?)`,
+          )
+          .run(validLeaseId)
+      : db
+          .prepare(
+            `UPDATE inbox_events
+             SET status = 'pending', lease_id = NULL
+             WHERE status = 'processing'`,
+          )
+          .run();
+
+    return Number(res.changes);
+  }
+
+  public claimPendingEvents(leaseId: string, limit: number): StoredInboxEvent[] {
+    const nowIso = this.clock.nowIso();
+
+    return this.runInTransaction((db) => {
+      this.assertLeaseActive(db, leaseId);
+
+      const rows = db
+        .prepare(
+          `SELECT id, source, idempotency_key, timestamp, trust_level, payload_json,
+                  status, lease_id, attempts, last_error, available_at
+           FROM inbox_events
+           WHERE status = 'pending' AND available_at <= ?
+           ORDER BY created_at ASC, rowid ASC
+           LIMIT ?`,
+        )
+        .all(nowIso, limit) as Array<{
+        id: string;
+        source: string;
+        idempotency_key: string;
+        timestamp: string;
+        trust_level: string;
+        payload_json: string;
+        status: StoredInboxStatus;
+        lease_id: string | null;
+        attempts: number;
+        last_error: string | null;
+        available_at: string;
+      }>;
+
+      const claimStmt = db.prepare(
+        `UPDATE inbox_events
+         SET status = 'processing', lease_id = ?
+         WHERE id = ? AND status = 'pending'`,
+      );
+
+      const claimed: StoredInboxEvent[] = [];
+      for (const row of rows) {
+        const res = claimStmt.run(leaseId, row.id);
+        if (Number(res.changes) === 1) {
+          claimed.push({
+            id: row.id,
+            source: row.source as InboxEvent['source'],
+            idempotencyKey: row.idempotency_key,
+            timestamp: row.timestamp,
+            trustLevel: row.trust_level as InboxEvent['trustLevel'],
+            payload: JSON.parse(row.payload_json) as Record<string, unknown>,
+            status: 'processing',
+            leaseId,
+            attempts: row.attempts,
+            lastError: row.last_error,
+            availableAt: row.available_at,
+          });
+        }
+      }
+
+      return claimed;
+    });
+  }
+
+  public completeEvent(eventId: string, leaseId: string): void {
+    const nowIso = this.clock.nowIso();
+    this.runInTransaction((db) => {
+      this.assertLeaseActive(db, leaseId);
+      const res = db
+        .prepare(
+          `UPDATE inbox_events
+           SET status = 'completed', processed_at = ?
+           WHERE id = ? AND status = 'processing' AND lease_id = ?`,
+        )
+        .run(nowIso, eventId, leaseId);
+
+      if (Number(res.changes) !== 1) {
+        throw new LeaseLostError(`Fencing check failed when completing event ${eventId}`);
+      }
+    });
+  }
+
+  public retryOrDeadLetterEvent(
+    eventId: string,
+    leaseId: string,
+    errorMessage: string,
+    maxAttempts: number,
+    backoffMs: number,
+  ): { deadLettered: boolean; attempts: number } {
+    const nowMs = this.clock.nowMs();
+    const nowIso = new Date(nowMs).toISOString();
+
+    return this.runInTransaction((db) => {
+      this.assertLeaseActive(db, leaseId);
+      const row = db
+        .prepare('SELECT attempts FROM inbox_events WHERE id = ? AND status = ? AND lease_id = ?')
+        .get(eventId, 'processing', leaseId) as { attempts: number } | undefined;
+
+      if (!row) {
+        throw new LeaseLostError(`Fencing check failed when retrying event ${eventId}`);
+      }
+
+      const nextAttempts = row.attempts + 1;
+      const deadLettered = nextAttempts >= maxAttempts;
+      const nextStatus: StoredInboxStatus = deadLettered ? 'dead_letter' : 'pending';
+      const nextAvailable = deadLettered ? nowIso : new Date(nowMs + backoffMs).toISOString();
+
+      const res = db
+        .prepare(
+          `UPDATE inbox_events
+           SET status = ?, lease_id = NULL, attempts = ?, last_error = ?,
+               available_at = ?, processed_at = ?
+           WHERE id = ? AND status = 'processing' AND lease_id = ?`,
+        )
+        .run(
+          nextStatus,
+          nextAttempts,
+          errorMessage.slice(0, 500),
+          nextAvailable,
+          deadLettered ? nowIso : null,
+          eventId,
+          leaseId,
+        );
+
+      if (Number(res.changes) !== 1) {
+        throw new LeaseLostError(`Fencing check failed updating event ${eventId}`);
+      }
+
+      return { deadLettered, attempts: nextAttempts };
+    });
+  }
+
+  public getEventStatus(eventId: string): StoredInboxStatus | null {
+    const db = this.getDb();
+    const row = db
+      .prepare('SELECT status FROM inbox_events WHERE id = ?')
+      .get(eventId) as { status: StoredInboxStatus } | undefined;
+    return row?.status ?? null;
+  }
+
+  public listCompletedNonDreamingEvents(limit = 200): StoredInboxEvent[] {
+    const db = this.getDb();
+    const rows = db
+      .prepare(
+        `SELECT id, source, idempotency_key, timestamp, trust_level, payload_json,
+                status, lease_id, attempts, last_error, available_at
+         FROM inbox_events
+         WHERE status = 'completed'
+         ORDER BY created_at DESC, rowid DESC
+         LIMIT ?`,
+      )
+      .all(limit) as Array<{
+      id: string;
+      source: string;
+      idempotency_key: string;
+      timestamp: string;
+      trust_level: string;
+      payload_json: string;
+      status: StoredInboxStatus;
+      lease_id: string | null;
+      attempts: number;
+      last_error: string | null;
+      available_at: string;
+    }>;
+
+    const filtered: StoredInboxEvent[] = [];
+    for (const row of rows.reverse()) {
+      const payload = JSON.parse(row.payload_json) as Record<string, unknown>;
+      if (payload.kind === 'nightly_dreaming' || payload.scenario === 'nightly_dreaming') {
+        continue;
+      }
+      filtered.push({
+        id: row.id,
+        source: row.source as InboxEvent['source'],
+        idempotencyKey: row.idempotency_key,
+        timestamp: row.timestamp,
+        trustLevel: row.trust_level as InboxEvent['trustLevel'],
+        payload,
+        status: row.status,
+        leaseId: row.lease_id,
+        attempts: row.attempts,
+        lastError: row.last_error,
+        availableAt: row.available_at,
+      });
+    }
+    return filtered;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Timers
+  // ---------------------------------------------------------------------------
+
+  public upsertTimer(timer: Timer): void {
+    const validated = TimerSchema.parse(timer);
+    const db = this.getDb();
+    const nowIso = this.clock.nowIso();
+
+    const nextFireAt =
+      validated.kind === 'follow_up'
+        ? validated.fireAt
+        : validated.nextFireAt ??
+          computeNextCronFireAt(validated.cron, validated.timezone, this.clock.now())?.toISOString() ??
+          null;
+
+    db.prepare(
+      `INSERT INTO timers (
+        id, kind, label, status, fire_at, cron, timezone, next_fire_at, payload_json, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        kind = excluded.kind,
+        label = excluded.label,
+        status = excluded.status,
+        fire_at = excluded.fire_at,
+        cron = excluded.cron,
+        timezone = excluded.timezone,
+        next_fire_at = excluded.next_fire_at,
+        payload_json = excluded.payload_json,
+        updated_at = excluded.updated_at`,
+    ).run(
+      validated.id,
+      validated.kind,
+      validated.label,
+      validated.status,
+      validated.kind === 'follow_up' ? validated.fireAt : null,
+      validated.kind === 'schedule' ? validated.cron : null,
+      validated.kind === 'schedule' ? validated.timezone : 'UTC',
+      nextFireAt,
+      JSON.stringify(validated.payload ?? {}),
+      validated.createdAt,
+      nowIso,
+    );
+  }
+
+  private mapTimerRow(row: {
+    id: string;
+    kind: string;
+    label: string;
+    status: string;
+    fire_at: string | null;
+    cron: string | null;
+    timezone: string;
+    next_fire_at: string | null;
+    payload_json: string;
+    created_at: string;
+  }): Timer {
+    const payload = JSON.parse(row.payload_json) as Record<string, unknown>;
+    if (row.kind === 'follow_up') {
+      return TimerSchema.parse({
+        id: row.id,
+        kind: 'follow_up',
+        label: row.label,
+        status: row.status,
+        createdAt: row.created_at,
+        fireAt: row.fire_at ?? row.created_at,
+        payload,
+      });
+    }
+    return TimerSchema.parse({
+      id: row.id,
+      kind: 'schedule',
+      label: row.label,
+      status: row.status,
+      createdAt: row.created_at,
+      cron: row.cron ?? '0 4 * * *',
+      timezone: row.timezone,
+      nextFireAt: row.next_fire_at ?? undefined,
+      payload,
+    });
+  }
+
+  public getTimer(timerId: string): Timer | null {
+    const db = this.getDb();
+    const row = db
+      .prepare(
+        `SELECT id, kind, label, status, fire_at, cron, timezone, next_fire_at, payload_json, created_at
+         FROM timers WHERE id = ?`,
+      )
+      .get(timerId) as Parameters<SqliteBrainStore['mapTimerRow']>[0] | undefined;
+    return row ? this.mapTimerRow(row) : null;
+  }
+
+  public listTimers(): Timer[] {
+    const db = this.getDb();
+    const rows = db
+      .prepare(
+        `SELECT id, kind, label, status, fire_at, cron, timezone, next_fire_at, payload_json, created_at
+         FROM timers ORDER BY created_at ASC`,
+      )
+      .all() as Array<Parameters<SqliteBrainStore['mapTimerRow']>[0]>;
+    return rows.map((row) => this.mapTimerRow(row));
+  }
+
+  public fireDueTimers(): FiredTimerResult[] {
+    const nowDate = this.clock.now();
+    const nowIso = nowDate.toISOString();
+
+    return this.runInTransaction((db) => {
+      const dueRows = db
+        .prepare(
+          `SELECT id, kind, label, status, fire_at, cron, timezone, next_fire_at, payload_json, created_at
+           FROM timers
+           WHERE status = 'pending' AND next_fire_at IS NOT NULL AND next_fire_at <= ?
+           ORDER BY next_fire_at ASC`,
+        )
+        .all(nowIso) as Array<Parameters<SqliteBrainStore['mapTimerRow']>[0]>;
+
+      const fired: FiredTimerResult[] = [];
+      const insertInbox = db.prepare(
+        `INSERT INTO inbox_events (
+          id, source, idempotency_key, timestamp, trust_level, payload_json,
+          status, lease_id, attempts, last_error, available_at, created_at, processed_at
+        ) VALUES (?, 'timer', ?, ?, 'trusted', ?, 'pending', NULL, 0, NULL, ?, ?, NULL)
+        ON CONFLICT(idempotency_key) DO NOTHING`,
+      );
+
+      for (const row of dueRows) {
+        const timer = this.mapTimerRow(row);
+        const fireStamp = row.next_fire_at ?? nowIso;
+        const eventId = `evt_tmr_${crypto.randomUUID()}`;
+        const idempotencyKey = `timer:${timer.id}:${fireStamp}`;
+        const eventPayload: Record<string, unknown> = {
+          ...timer.payload,
+          timerId: timer.id,
+          timerKind: timer.kind,
+          label: timer.label,
+          scheduledFor: fireStamp,
+        };
+
+        const inboxEvent: InboxEvent = {
+          id: eventId,
+          source: 'timer',
+          idempotencyKey,
+          timestamp: nowIso,
+          trustLevel: 'trusted',
+          payload: eventPayload,
+        };
+
+        insertInbox.run(
+          inboxEvent.id,
+          inboxEvent.idempotencyKey,
+          inboxEvent.timestamp,
+          JSON.stringify(inboxEvent.payload),
+          nowIso,
+          nowIso,
+        );
+
+        if (timer.kind === 'follow_up') {
+          db.prepare(`UPDATE timers SET status = 'fired', updated_at = ? WHERE id = ?`).run(
+            nowIso,
+            timer.id,
+          );
+          fired.push({
+            timer: { ...timer, status: 'fired' },
+            inboxEvent,
+          });
+        } else {
+          const nextDate = computeNextCronFireAt(timer.cron, timer.timezone, nowDate);
+          const nextFireAt = nextDate ? nextDate.toISOString() : null;
+          const nextStatus = nextFireAt ? 'pending' : 'cancelled';
+          db.prepare(
+            `UPDATE timers SET status = ?, next_fire_at = ?, updated_at = ? WHERE id = ?`,
+          ).run(nextStatus, nextFireAt, nowIso, timer.id);
+          fired.push({
+            timer: {
+              ...timer,
+              status: nextStatus,
+              nextFireAt: nextFireAt ?? undefined,
+            },
+            inboxEvent,
+          });
+        }
+      }
+
+      return fired;
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Deferred Approvals (CAS + Frozen Invocation)
+  // ---------------------------------------------------------------------------
+
+  public createApproval(record: StoredApprovalRecord): void {
+    DeferredApprovalSchema.parse(record);
+    const db = this.getDb();
+    db.prepare(
+      `INSERT INTO deferred_approvals (
+        id, action_type, target, summary, risk_level, status,
+        action_invocation_json, task_progress_id, source_event_id,
+        requested_at, expires_at, resolved_at, execution_summary, execution_error, payload_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      record.id,
+      record.actionType,
+      record.target,
+      record.summary,
+      record.riskLevel,
+      record.status,
+      JSON.stringify(record.actionInvocation),
+      record.taskProgressId,
+      record.sourceEventId,
+      record.requestedAt,
+      record.expiresAt ?? null,
+      record.resolvedAt ?? null,
+      record.executionSummary ?? null,
+      record.executionError ?? null,
+      record.payload ? JSON.stringify(record.payload) : null,
+    );
+  }
+
+  private mapApprovalRow(row: {
+    id: string;
+    action_type: string;
+    target: string;
+    summary: string;
+    risk_level: string;
+    status: string;
+    action_invocation_json: string;
+    task_progress_id: string | null;
+    source_event_id: string | null;
+    requested_at: string;
+    expires_at: string | null;
+    resolved_at: string | null;
+    execution_summary: string | null;
+    execution_error: string | null;
+    payload_json: string | null;
+  }): StoredApprovalRecord {
+    const base = DeferredApprovalSchema.parse({
+      id: row.id,
+      actionType: row.action_type,
+      target: row.target,
+      summary: row.summary,
+      riskLevel: row.risk_level,
+      status: ApprovalStatusSchema.parse(row.status),
+      requestedAt: row.requested_at,
+      expiresAt: row.expires_at ?? undefined,
+      resolvedAt: row.resolved_at ?? undefined,
+      executionSummary: row.execution_summary ?? undefined,
+      executionError: row.execution_error ?? undefined,
+      payload: row.payload_json ? (JSON.parse(row.payload_json) as Record<string, unknown>) : undefined,
+    });
+    return {
+      ...base,
+      actionInvocation: JSON.parse(row.action_invocation_json) as StoredApprovalRecord['actionInvocation'],
+      taskProgressId: row.task_progress_id,
+      sourceEventId: row.source_event_id,
+    };
+  }
+
+  public getApproval(approvalId: string): StoredApprovalRecord | null {
+    const db = this.getDb();
+    const row = db
+      .prepare('SELECT * FROM deferred_approvals WHERE id = ?')
+      .get(approvalId) as Parameters<SqliteBrainStore['mapApprovalRow']>[0] | undefined;
+    return row ? this.mapApprovalRow(row) : null;
+  }
+
+  public listPendingApprovals(): StoredApprovalRecord[] {
+    const db = this.getDb();
+    const rows = db
+      .prepare(
+        `SELECT * FROM deferred_approvals
+         WHERE status IN ('pending', 'executing')
+         ORDER BY requested_at ASC, rowid ASC`,
+      )
+      .all() as Array<Parameters<SqliteBrainStore['mapApprovalRow']>[0]>;
+    return rows.map((row) => this.mapApprovalRow(row));
+  }
+
+  public listExecutingApprovals(): StoredApprovalRecord[] {
+    const db = this.getDb();
+    const rows = db
+      .prepare(`SELECT * FROM deferred_approvals WHERE status = 'executing'`)
+      .all() as Array<Parameters<SqliteBrainStore['mapApprovalRow']>[0]>;
+    return rows.map((row) => this.mapApprovalRow(row));
+  }
+
+  public claimApprovalForExecution(approvalId: string, nowIso: string): boolean {
+    const db = this.getDb();
+    const res = db
+      .prepare(
+        `UPDATE deferred_approvals
+         SET status = 'executing', resolved_at = ?
+         WHERE id = ? AND status = 'pending' AND (expires_at IS NULL OR expires_at > ?)`,
+      )
+      .run(nowIso, approvalId, nowIso);
+    return Number(res.changes) === 1;
+  }
+
+  public rejectApprovalIfPending(approvalId: string, nowIso: string): boolean {
+    const db = this.getDb();
+    const res = db
+      .prepare(
+        `UPDATE deferred_approvals
+         SET status = 'rejected', resolved_at = ?
+         WHERE id = ? AND status = 'pending' AND (expires_at IS NULL OR expires_at > ?)`,
+      )
+      .run(nowIso, approvalId, nowIso);
+    return Number(res.changes) === 1;
+  }
+
+  public finalizeApproval(
+    approvalId: string,
+    status: Exclude<ApprovalStatus, 'pending' | 'executing'>,
+    resolvedAt: string,
+    executionSummary?: string,
+    executionError?: string,
+  ): StoredApprovalRecord | null {
+    const db = this.getDb();
+    db.prepare(
+      `UPDATE deferred_approvals
+       SET status = ?, resolved_at = ?, execution_summary = ?, execution_error = ?
+       WHERE id = ?`,
+    ).run(status, resolvedAt, executionSummary ?? null, executionError ?? null, approvalId);
+    return this.getApproval(approvalId);
+  }
+
+  public expireOverdueApprovals(nowIso: string): StoredApprovalRecord[] {
+    return this.runInTransaction((db) => {
+      const overdue = db
+        .prepare(
+          `SELECT * FROM deferred_approvals
+           WHERE status = 'pending' AND expires_at IS NOT NULL AND expires_at <= ?`,
+        )
+        .all(nowIso) as Array<Parameters<SqliteBrainStore['mapApprovalRow']>[0]>;
+
+      const updateStmt = db.prepare(
+        `UPDATE deferred_approvals
+         SET status = 'expired', resolved_at = ?
+         WHERE id = ? AND status = 'pending'`,
+      );
+
+      const expired: StoredApprovalRecord[] = [];
+      for (const row of overdue) {
+        const res = updateStmt.run(nowIso, row.id);
+        if (Number(res.changes) === 1) {
+          const updated = this.mapApprovalRow({
+            ...row,
+            status: 'expired',
+            resolved_at: nowIso,
+          });
+          expired.push(updated);
+        }
+      }
+      return expired;
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Outbox & System State
+  // ---------------------------------------------------------------------------
+
+  public enqueueOutbox(
+    message: OutboxMessage,
+    dedupKey: string | null,
+    status: 'dispatched' | 'throttled',
+  ): void {
+    const validated = OutboxMessageSchema.parse(message);
+    const db = this.getDb();
+    db.prepare(
+      `INSERT INTO outbox_messages (
+        id, channel, priority, content, suggested_moment, metadata_json, status, dedup_key, created_at, dispatched_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      validated.id,
+      validated.channel,
+      validated.priority,
+      validated.content,
+      validated.suggestedMoment ?? null,
+      validated.metadata ? JSON.stringify(validated.metadata) : null,
+      status,
+      dedupKey,
+      validated.createdAt,
+      status === 'dispatched' ? validated.createdAt : null,
+    );
+  }
+
+  public hasRecentOutboxDedup(dedupKey: string, sinceIso: string): boolean {
+    const db = this.getDb();
+    const row = db
+      .prepare(
+        `SELECT 1 AS hit FROM outbox_messages
+         WHERE dedup_key = ? AND status = 'dispatched' AND created_at >= ?
+         LIMIT 1`,
+      )
+      .get(dedupKey, sinceIso) as { hit: number } | undefined;
+    return row !== undefined;
+  }
+
+  public listRecentOutbox(limit: number): OutboxMessage[] {
+    const db = this.getDb();
+    const rows = db
+      .prepare(
+        `SELECT id, channel, priority, content, suggested_moment, metadata_json, created_at
+         FROM outbox_messages
+         WHERE status = 'dispatched'
+         ORDER BY created_at DESC, rowid DESC
+         LIMIT ?`,
+      )
+      .all(limit) as Array<{
+      id: string;
+      channel: string;
+      priority: string;
+      content: string;
+      suggested_moment: string | null;
+      metadata_json: string | null;
+      created_at: string;
+    }>;
+
+    return rows
+      .map((r) =>
+        OutboxMessageSchema.parse({
+          id: r.id,
+          channel: r.channel as OutboxChannel,
+          priority: r.priority as OutboxPriority,
+          content: r.content,
+          suggestedMoment: r.suggested_moment ?? null,
+          metadata: r.metadata_json ? (JSON.parse(r.metadata_json) as Record<string, unknown>) : undefined,
+          createdAt: r.created_at,
+        }),
+      )
+      .reverse();
+  }
+
+  public getSystemState<T>(key: string): T | null {
+    const db = this.getDb();
+    const row = db
+      .prepare('SELECT value_json FROM system_state WHERE key = ?')
+      .get(key) as { value_json: string } | undefined;
+    return row ? (JSON.parse(row.value_json) as T) : null;
+  }
+
+  public setSystemState(key: string, value: unknown): void {
+    const db = this.getDb();
+    const nowIso = this.clock.nowIso();
+    db.prepare(
+      `INSERT INTO system_state (key, value_json, updated_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
+    ).run(key, JSON.stringify(value), nowIso);
+  }
+
+  public deleteSystemState(key: string): void {
+    const db = this.getDb();
+    db.prepare('DELETE FROM system_state WHERE key = ?').run(key);
+  }
+
+  public getAmbientState(): RoomAmbientState | null {
+    const raw = this.getSystemState<unknown>('ambient_state');
+    if (!raw) return null;
+    return RoomAmbientStateSchema.parse(raw);
+  }
+
+  public setAmbientState(state: RoomAmbientState): void {
+    const validated = RoomAmbientStateSchema.parse(state);
+    this.setSystemState('ambient_state', validated);
+  }
+
+  public getActiveCallInvite(): ActiveCallInvite | null {
+    const raw = this.getSystemState<unknown>('active_call_invite');
+    if (!raw) return null;
+    return ActiveCallInviteSchema.parse(raw);
+  }
+
+  public setActiveCallInvite(invite: ActiveCallInvite | null): void {
+    if (invite === null) {
+      this.deleteSystemState('active_call_invite');
+      return;
+    }
+    const validated = ActiveCallInviteSchema.parse(invite);
+    this.setSystemState('active_call_invite', validated);
+  }
+}

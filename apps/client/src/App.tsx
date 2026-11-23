@@ -1,14 +1,21 @@
 import {
+  createIdleAmbientState,
   createInitialEmotionState,
   decayMood,
   emotionToAvatarHint,
   evaluateEmotionMoment,
+  type ActiveCallInvite,
+  type ApprovalDecision,
   type EmotionMomentType,
   type EmotionState,
+  type SimulationScenario,
 } from '@neeko/protocol';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ApprovalCardOverlay } from './components/ApprovalCardOverlay.js';
+import { CallInviteOverlay } from './components/CallInviteOverlay.js';
+import { ConnectionBadge } from './components/ConnectionBadge.js';
 import { CreatorDrawer } from './components/CreatorDrawer.js';
-import { MomentCaptionPill } from './components/MomentCaptionPill.js';
+import { MomentCaptionPill, type LiveCaptionMeta } from './components/MomentCaptionPill.js';
 import { StatusToast, type ToastMessage } from './components/StatusToast.js';
 import { TelemetryPill } from './components/TelemetryPill.js';
 import { getMomentPresetMeta, type MomentPresetMeta } from './engine/moment-presets.js';
@@ -20,6 +27,13 @@ import {
   type LookTuning,
   type VowelViseme,
 } from './engine/types.js';
+import { LiveConnectionMachine, type LiveConnectionState } from './live/connection-machine.js';
+import {
+  buildRelativeWsUrl,
+  createBrowserSocket,
+  postDebugEmotion,
+  postSimulateEvent,
+} from './live/gateway-client.js';
 import { NeekoCanvas } from './scene/NeekoCanvas.js';
 import { createSceneBridge, type TelemetrySnapshot } from './scene/scene-bridge.js';
 import {
@@ -38,13 +52,31 @@ const INITIAL_TELEMETRY: TelemetrySnapshot = {
   triangles: 0,
 };
 
-export function App() {
+export interface AppProps {
+  onCallAccepted?: (invite: ActiveCallInvite) => void;
+}
+
+export function App({ onCallAccepted }: AppProps = {}) {
   const initialPrefs = useMemo(() => loadClientPreferences(), []);
 
   const [emotionState, setEmotionState] = useState<EmotionState>(() =>
     createInitialEmotionState(new Date().toISOString()),
   );
-  const avatarCommand = useMemo(() => emotionToAvatarHint(emotionState), [emotionState]);
+  const idleAmbientRef = useRef(createIdleAmbientState(new Date().toISOString()));
+  const [liveState, setLiveState] = useState<LiveConnectionState | null>(null);
+  const machineRef = useRef<LiveConnectionMachine | null>(null);
+
+  const isOnline = liveState?.mode === 'online';
+  const effectiveEmotionState = isOnline && liveState?.emotionState ? liveState.emotionState : emotionState;
+  const avatarCommand = useMemo(
+    () =>
+      isOnline && liveState?.avatarCommand
+        ? liveState.avatarCommand
+        : emotionToAvatarHint(effectiveEmotionState),
+    [isOnline, liveState?.avatarCommand, effectiveEmotionState],
+  );
+  const effectiveAmbientState =
+    isOnline && liveState?.ambientState ? liveState.ambientState : idleAmbientRef.current;
 
   const [lookTuning, setLookTuning] = useState<LookTuning>(initialPrefs.lookTuning);
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>(initialPrefs.cameraPreset);
@@ -62,6 +94,8 @@ export function App() {
   const [vrmAsset, setVrmAsset] = useState<LoadedVrmAsset | null>(null);
   const [vrmLoading, setVrmLoading] = useState(false);
   const [activeCaption, setActiveCaption] = useState<MomentPresetMeta | null>(null);
+  const [liveCaption, setLiveCaption] = useState<LiveCaptionMeta | null>(null);
+  const [simulatingScenario, setSimulatingScenario] = useState<SimulationScenario | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [telemetry, setTelemetry] = useState<TelemetrySnapshot>(INITIAL_TELEMETRY);
   const [contextLost, setContextLost] = useState(false);
@@ -75,7 +109,7 @@ export function App() {
   const bridgeRef = useRef(
     createSceneBridge(
       avatarCommand,
-      emotionState.current.arousal,
+      effectiveEmotionState.current.arousal,
       initialPrefs.lookTuning,
       initialPrefs.cameraPreset,
       initialPrefs.showTelemetry,
@@ -94,12 +128,71 @@ export function App() {
     }, ms);
   }, []);
 
+  // Start headless dual-mode Gateway connection (silently degrades to Step 2 offline if unreachable)
+  useEffect(() => {
+    const machine = new LiveConnectionMachine({
+      wsUrl: buildRelativeWsUrl('/ws'),
+      createSocket: createBrowserSocket,
+      onBeforeOnlineTakeover: () => {
+        if (captionTimerRef.current !== null) {
+          window.clearTimeout(captionTimerRef.current);
+          captionTimerRef.current = null;
+        }
+        setActiveCaption(null);
+        setLiveCaption(null);
+        setSimulatedSpeech(false);
+        setManualViseme(null);
+        bridgeRef.current.runtime.clearMomentLipSyncBurst();
+      },
+      onOutboxMessage: (message) => {
+        if (message.channel === 'silent_log') return;
+        bridgeRef.current.runtime.triggerMomentLipSyncBurst(2.5);
+        bridgeRef.current.scheduler.markActivity(performance.now());
+        setActiveCaption(null);
+        setLiveCaption({
+          label:
+            message.priority === 'urgent'
+              ? 'Neeko · 紧急提示'
+              : message.channel === 'call_invite'
+                ? 'Neeko · 来电提醒'
+                : 'Neeko',
+          text: message.content,
+          accentHex: message.priority === 'urgent' ? '#f43f5e' : '#818cf8',
+        });
+        if (captionTimerRef.current !== null) {
+          window.clearTimeout(captionTimerRef.current);
+        }
+        captionTimerRef.current = window.setTimeout(() => {
+          setLiveCaption(null);
+          captionTimerRef.current = null;
+        }, 5200);
+      },
+    });
+    machineRef.current = machine;
+    setLiveState(machine.getState());
+    const unsubscribe = machine.subscribe((next) => setLiveState(next));
+    machine.start();
+
+    const onVisibility = () => {
+      machine.setHidden(document.hidden);
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      unsubscribe();
+      machine.stop();
+      machineRef.current = null;
+    };
+  }, []);
+
   // Sync discrete UI state into the pre-allocated mutable SceneBridge (never triggers 60fps React renders)
   useEffect(() => {
     const bridge = bridgeRef.current;
     bridge.inputs.command = avatarCommand;
-    bridge.inputs.arousal = emotionState.current.arousal;
+    bridge.inputs.arousal = effectiveEmotionState.current.arousal;
     bridge.inputs.lookTuning = lookTuning;
+    bridge.inputs.ambientState = effectiveAmbientState;
     bridge.inputs.manualViseme = manualViseme;
     bridge.inputs.simulatedSpeechActive = simulatedSpeech;
     bridge.cameraPreset = cameraPreset;
@@ -110,8 +203,9 @@ export function App() {
     bridge.scheduler.markActivity(performance.now());
   }, [
     avatarCommand,
-    emotionState.current.arousal,
+    effectiveEmotionState.current.arousal,
     lookTuning,
+    effectiveAmbientState,
     manualViseme,
     simulatedSpeech,
     cameraPreset,
@@ -177,25 +271,44 @@ export function App() {
     };
   }, []);
 
-  const handleTriggerMoment = useCallback((type: EmotionMomentType) => {
-    const nowIso = new Date().toISOString();
-    const preset = getMomentPresetMeta(type);
-    setEmotionState((prev) => evaluateEmotionMoment(prev, preset.buildSignal(nowIso)));
+  const handleTriggerMoment = useCallback(
+    (type: EmotionMomentType) => {
+      const preset = getMomentPresetMeta(type);
+      bridgeRef.current.runtime.triggerMomentLipSyncBurst(preset.lipSyncBurstSec);
+      bridgeRef.current.scheduler.markActivity(performance.now());
 
-    bridgeRef.current.runtime.triggerMomentLipSyncBurst(preset.lipSyncBurstSec);
-    bridgeRef.current.scheduler.markActivity(performance.now());
+      setLiveCaption(null);
+      setActiveCaption(preset);
+      if (captionTimerRef.current !== null) {
+        window.clearTimeout(captionTimerRef.current);
+      }
+      captionTimerRef.current = window.setTimeout(() => {
+        setActiveCaption(null);
+        captionTimerRef.current = null;
+      }, 4800);
 
-    setActiveCaption(preset);
-    if (captionTimerRef.current !== null) {
-      window.clearTimeout(captionTimerRef.current);
-    }
-    captionTimerRef.current = window.setTimeout(() => {
-      setActiveCaption(null);
-      captionTimerRef.current = null;
-    }, 4800);
-  }, []);
+      if (isOnline) {
+        void postDebugEmotion({ action: 'trigger_moment', momentType: type }).catch(() => {
+          showToast('后端情绪同步失败，已本地预览', 'error', 2600);
+        });
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      setEmotionState((prev) => evaluateEmotionMoment(prev, preset.buildSignal(nowIso)));
+    },
+    [isOnline, showToast],
+  );
 
   const handleFastForwardDecay = useCallback(() => {
+    bridgeRef.current.scheduler.markActivity(performance.now());
+    if (isOnline) {
+      void postDebugEmotion({ action: 'fast_forward_decay' }).catch(() => {
+        showToast('后端衰减请求失败', 'error', 2400);
+      });
+      return;
+    }
+
     setEmotionState((prev) => {
       const next = decayMood(prev, 15);
       if (!next.activeMoment) {
@@ -203,15 +316,94 @@ export function App() {
       }
       return next;
     });
-    bridgeRef.current.scheduler.markActivity(performance.now());
-  }, []);
+  }, [isOnline, showToast]);
 
   const handleResetEmotion = useCallback(() => {
-    setEmotionState(createInitialEmotionState(new Date().toISOString()));
     bridgeRef.current.runtime.clearMomentLipSyncBurst();
     bridgeRef.current.scheduler.markActivity(performance.now());
     setActiveCaption(null);
+    setLiveCaption(null);
+
+    if (isOnline) {
+      void postDebugEmotion({ action: 'reset' }).catch(() => {
+        showToast('后端重置请求失败', 'error', 2400);
+      });
+      return;
+    }
+
+    setEmotionState(createInitialEmotionState(new Date().toISOString()));
+  }, [isOnline, showToast]);
+
+  const handleApprovalDecision = useCallback(
+    (approvalId: string, decision: ApprovalDecision) => {
+      const machine = machineRef.current;
+      if (!machine) return;
+      const clientRequestId =
+        typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `${Date.now()}_${Math.random().toString(16).slice(2)}`;
+      const sent = machine.submitApprovalDecision(approvalId, decision, clientRequestId);
+      if (!sent) {
+        showToast('当前连接未就绪，稍后重连再试', 'error', 2600);
+      }
+    },
+    [showToast],
+  );
+
+  const handleAcceptCall = useCallback(
+    (invite: ActiveCallInvite) => {
+      machineRef.current?.sendCallResponse(invite.callId, 'accepted');
+      bridgeRef.current.runtime.triggerMomentLipSyncBurst(2.8);
+      bridgeRef.current.scheduler.markActivity(performance.now());
+      setActiveCaption(null);
+      setLiveCaption({
+        label: 'Neeko · 通话预演已接通',
+        text: '喂喂？听得到吗！其实刚才就在等你接电话呢。',
+        accentHex: '#34d399',
+      });
+      if (captionTimerRef.current !== null) {
+        window.clearTimeout(captionTimerRef.current);
+      }
+      captionTimerRef.current = window.setTimeout(() => {
+        setLiveCaption(null);
+        captionTimerRef.current = null;
+      }, 5200);
+      onCallAccepted?.(invite);
+    },
+    [onCallAccepted],
+  );
+
+  const handleDeclineCall = useCallback((invite: ActiveCallInvite) => {
+    machineRef.current?.sendCallResponse(invite.callId, 'declined');
+    bridgeRef.current.scheduler.markActivity(performance.now());
   }, []);
+
+  const handleSimulateScenario = useCallback(
+    async (scenario: SimulationScenario) => {
+      if (!isOnline) {
+        showToast('离线预览模式无法直连大脑，请在终端运行 pnpm dev:live 启动联机闭环', 'info', 4200);
+        return;
+      }
+      setSimulatingScenario(scenario);
+      try {
+        await postSimulateEvent({
+          scenario,
+          bypassCooldown: scenario === 'proactive_call',
+        });
+        bridgeRef.current.scheduler.markActivity(performance.now());
+        showToast(`已投递模拟事件：${scenario}`, 'success', 2200);
+      } catch (err) {
+        showToast(
+          err instanceof Error ? err.message : '模拟事件投递失败',
+          'error',
+          3200,
+        );
+      } finally {
+        setSimulatingScenario(null);
+      }
+    },
+    [isOnline, showToast],
+  );
 
   const handleToggleMic = useCallback(async () => {
     const bridge = bridgeRef.current;
@@ -322,8 +514,32 @@ export function App() {
       {/* Top-left throttled Telemetry Pill (mounted only when toggled on) */}
       <TelemetryPill visible={showTelemetry} snapshot={telemetry} />
 
-      {/* Top safe-area Moment Caption Pill */}
-      <MomentCaptionPill preset={activeCaption} />
+      {/* Top-right compact Connection & Ambient Pill */}
+      <ConnectionBadge
+        mode={liveState?.mode ?? 'offline'}
+        ambientState={effectiveAmbientState}
+      />
+
+      {/* Upper-mid Proactive Call Invite Overlay */}
+      <CallInviteOverlay
+        invite={isOnline ? (liveState?.activeCallInvite ?? null) : null}
+        isOnline={isOnline}
+        onAccept={handleAcceptCall}
+        onDecline={handleDeclineCall}
+      />
+
+      {/* Top safe-area Moment / Live Caption Pill */}
+      <MomentCaptionPill preset={activeCaption} liveCaption={liveCaption} />
+
+      {/* Bottom non-intrusive DeferredApproval Card (collapses to pill when drawer opens) */}
+      <ApprovalCardOverlay
+        pendingApprovals={liveState?.pendingApprovals ?? []}
+        submittingIds={liveState?.submittingApprovalIds ?? new Set<string>()}
+        isOnline={isOnline}
+        drawerOpen={drawerOpen}
+        onDecide={handleApprovalDecision}
+        onExpandFromDrawer={() => setDrawerOpen(false)}
+      />
 
       {/* Transient status/error Toast */}
       <StatusToast toast={toast} drawerOpen={drawerOpen} />
@@ -376,7 +592,11 @@ export function App() {
         activeTab={activeTab}
         onTabChange={setActiveTab}
         onClose={() => setDrawerOpen(false)}
-        emotionState={emotionState}
+        connectionMode={liveState?.mode ?? 'offline'}
+        memorySummary={liveState?.memorySummary ?? null}
+        simulatingScenario={simulatingScenario}
+        onSimulateScenario={(scenario) => void handleSimulateScenario(scenario)}
+        emotionState={effectiveEmotionState}
         avatarCommand={avatarCommand}
         onTriggerMoment={handleTriggerMoment}
         onFastForwardDecay={handleFastForwardDecay}

@@ -1,8 +1,8 @@
-import type { AvatarCommand, AvatarGesture, RoomLighting, Viseme } from '@neeko/protocol';
+import type { AvatarCommand, AvatarGesture, RoomAmbientState, RoomLighting, Viseme } from '@neeko/protocol';
 
 export type CameraPreset = 'bust' | 'closeup' | 'room';
 
-export type CreatorTab = 'emotion' | 'look' | 'voice' | 'perf';
+export type CreatorTab = 'emotion' | 'simulate' | 'look' | 'voice' | 'perf';
 
 export type ModelSourceKind = 'placeholder' | 'default_vrm' | 'local_vrm';
 
@@ -151,6 +151,7 @@ export interface AvatarRuntimeInputs {
   command: AvatarCommand;
   arousal: number;
   lookTuning: LookTuning;
+  ambientState?: RoomAmbientState;
   touchDragActive: boolean;
   touchX: number;
   touchY: number;

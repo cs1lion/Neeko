@@ -1,0 +1,203 @@
+import {
+  decayMood,
+  systemClock,
+  type Clock,
+  type ReasoningModelProvider,
+  type ReasoningStructuredRequest,
+  type ReasoningStructuredResponse,
+  type ReasoningToolRequest,
+  type ReasoningToolResponse,
+} from '@neeko/protocol';
+import type { FileMemoryStore } from './memory-store.js';
+import {
+  DreamingDigestOutputSchema,
+  type DreamingDigestOutput,
+  type DreamingEventInput,
+} from './schemas.js';
+
+/**
+ * Deterministic, zero-network ReasoningModelProvider stub for offline testing
+ * and Phase 3/4 scaffolding before plugging in an external LLM vendor adapter.
+ */
+export class StubReasoningProvider implements ReasoningModelProvider {
+  public readonly providerId = 'stub-deterministic-reasoning';
+
+  public async generateStructured<TOutput>(
+    request: ReasoningStructuredRequest<TOutput>,
+  ): Promise<ReasoningStructuredResponse<TOutput>> {
+    const lastUserMessage = [...request.messages].reverse().find((m) => m.role === 'user')?.content ?? '';
+
+    const candidateLines = lastUserMessage
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line.startsWith('- '))
+      .map((line) => line.slice(2).trim())
+      .filter((line) => line.length > 0);
+
+    const highlights =
+      candidateLines.length > 0 ? candidateLines.slice(0, 6) : ['今天云端小房间很安静，正常巡检完成。'];
+
+    const digest: DreamingDigestOutput = {
+      diaryTitle: 'Neeko 的夜间观察日记',
+      diaryHighlights: highlights,
+      reflection:
+        candidateLines.length > 0
+          ? `今天一共记下了 ${candidateLines.length} 件值得留意的小事，等主人醒来再自然接话。`
+          : '今天没有太多吵闹的新事，房间灯光刚刚好，继续保持基线观察。',
+      noteUpdates: candidateLines.some((line) => line.toLowerCase().includes('ci'))
+        ? [
+            {
+              slug: 'ci-patterns',
+              title: 'CI 与构建观察记录',
+              tags: ['ci', 'github', 'dreaming'],
+              summary: '记录近期仓库 CI 波动与主人修补节奏。',
+              content: `近期夜间 Dreaming 整理：\n${highlights.map((h) => `- ${h}`).join('\n')}`,
+            },
+          ]
+        : [],
+    };
+
+    const parsed = request.outputSchema.parse(digest);
+    return {
+      data: parsed,
+      usage: { inputTokens: 0, outputTokens: 0 },
+    };
+  }
+
+  public async generateWithTools(_request: ReasoningToolRequest): Promise<ReasoningToolResponse> {
+    return {
+      text: 'Structured stub tool response',
+      toolCalls: [],
+      usage: { inputTokens: 0, outputTokens: 0 },
+    };
+  }
+}
+
+export interface RunNightlyDreamingOptions {
+  readonly memoryStore: FileMemoryStore;
+  readonly reasoningProvider: ReasoningModelProvider;
+  readonly events: readonly DreamingEventInput[];
+  readonly clock?: Clock;
+  readonly diaryDate?: string;
+}
+
+export interface NightlyDreamingResult {
+  readonly executed: boolean;
+  readonly skipped: boolean;
+  readonly diaryDate: string;
+  readonly digestedCount: number;
+  readonly updatedNoteSlugs: readonly string[];
+  readonly compactedPastMessages: number;
+}
+
+/**
+ * Runs the 4-step idempotent nightly Dreaming pipeline:
+ * 1) Distill incremental events past the watermark into `diary/YYYY-MM-DD.md`
+ * 2) Upsert distilled topic notes under `user_notes/`
+ * 3) Compact `past_messages.json`
+ * 4) Decay `mood_state.json` once and advance `dreaming_state.json`
+ */
+export async function runNightlyDreaming(
+  options: RunNightlyDreamingOptions,
+): Promise<NightlyDreamingResult> {
+  const clock = options.clock ?? systemClock;
+  const nowIso = clock.nowIso();
+  const diaryDate = options.diaryDate ?? nowIso.slice(0, 10);
+
+  const [dreamState, moodFile] = await Promise.all([
+    options.memoryStore.loadDreamingState(),
+    options.memoryStore.loadMoodState(),
+  ]);
+
+  const digestedSet = new Set(dreamState.digestedEventIds);
+  const incrementalEvents = options.events.filter((evt) => !digestedSet.has(evt.id));
+
+  // Strict same-day idempotency: if already digested today and no new events exist, no-op
+  if (dreamState.lastDiaryDate === diaryDate && incrementalEvents.length === 0) {
+    return {
+      executed: false,
+      skipped: true,
+      diaryDate,
+      digestedCount: 0,
+      updatedNoteSlugs: [],
+      compactedPastMessages: 0,
+    };
+  }
+
+  const eventLines = incrementalEvents.map(
+    (evt) => `- [${evt.source}] ${evt.summary} (${evt.timestamp})`,
+  );
+
+  const response = await options.reasoningProvider.generateStructured({
+    systemPrompt:
+      'Distill today events into Neeko diary highlights, brief reflection, and optional user notes.',
+    messages: [
+      {
+        role: 'user',
+        content:
+          eventLines.length > 0
+            ? `Date: ${diaryDate}\nIncremental events:\n${eventLines.join('\n')}`
+            : `Date: ${diaryDate}\nNo new events today.`,
+      },
+    ],
+    outputSchema: DreamingDigestOutputSchema,
+    temperature: 0.2,
+  });
+
+  const digest = response.data;
+  const moodAnchorIso = dreamState.lastMoodDecayAt ?? moodFile.state.updatedAt;
+  const elapsedMinutes = Math.max(0, (clock.nowMs() - Date.parse(moodAnchorIso)) / 60_000);
+  const decayedMood = decayMood(moodFile.state, elapsedMinutes);
+  const moodSummary = `valence=${decayedMood.current.valence.toFixed(2)}, arousal=${decayedMood.current.arousal.toFixed(2)}, affection=${decayedMood.current.affection.toFixed(2)}`;
+
+  const sectionLines = [
+    `## ${nowIso}`,
+    ...digest.diaryHighlights.map((item) => `- ${item}`),
+    '',
+    digest.reflection,
+  ];
+
+  // Step 1: Write or append diary/YYYY-MM-DD.md
+  await options.memoryStore.writeOrAppendDiary({
+    dateStr: diaryDate,
+    title: digest.diaryTitle,
+    watermarkAt: nowIso,
+    digestedCount: incrementalEvents.length,
+    moodSummary,
+    sectionBody: sectionLines.join('\n'),
+  });
+
+  // Step 2: Update user_notes/ + _index.json
+  const updatedNoteSlugs: string[] = [];
+  for (const note of digest.noteUpdates) {
+    const saved = await options.memoryStore.upsertUserNote(note);
+    updatedNoteSlugs.push(saved.slug);
+  }
+
+  // Step 3: Compact past_messages.json
+  const compactedPastMessages = await options.memoryStore.compactPastMessages();
+
+  // Step 4: Decay mood_state.json once and advance dreaming_state.json watermark
+  await options.memoryStore.saveMoodState({
+    ...decayedMood,
+    updatedAt: nowIso,
+  });
+
+  const lastEvent = incrementalEvents[incrementalEvents.length - 1];
+  await options.memoryStore.saveDreamingState({
+    lastDigestedEventId: lastEvent?.id ?? dreamState.lastDigestedEventId,
+    lastDigestedAt: nowIso,
+    lastDiaryDate: diaryDate,
+    lastMoodDecayAt: nowIso,
+    newDigestedIds: incrementalEvents.map((e) => e.id),
+  });
+
+  return {
+    executed: true,
+    skipped: false,
+    diaryDate,
+    digestedCount: incrementalEvents.length,
+    updatedNoteSlugs,
+    compactedPastMessages,
+  };
+}
