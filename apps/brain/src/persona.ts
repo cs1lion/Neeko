@@ -176,6 +176,49 @@ export class StubPersonaProvider implements PersonaExpressionProvider {
       };
     }
 
+    if (primary.category === 'budget_exhausted') {
+      return {
+        utterance:
+          '今天的云端脑力预算已经见底啦，我先自动切回本地省电模式，等过了零点额度刷新再继续陪你折腾。',
+        avatarCommand: {
+          ...baseCmd,
+          expressions: { ...baseCmd.expressions, relaxed: 0.5, pout: 0.25 },
+          gesture: 'shrug',
+        },
+        channel: 'im',
+        priority: 'normal',
+        suggestedMoment: activeMoment,
+      };
+    }
+
+    if (primary.category === 'approval_proposed') {
+      return {
+        utterance: `刚才查完顺手帮你拟好了操作请求，审批卡已经推过去了——确认没问题点一下批准我就去执行。`,
+        avatarCommand: {
+          ...baseCmd,
+          expressions: { ...baseCmd.expressions, happy: 0.3, smirk: 0.25 },
+          gesture: 'nod',
+        },
+        channel: 'im',
+        priority: 'high',
+        suggestedMoment: activeMoment,
+      };
+    }
+
+    if (primary.category === 'user_chat') {
+      return {
+        utterance: `收到啦～「${primary.summary.slice(0, 60)}」这事我先记下了，随时吩咐就行。`,
+        avatarCommand: {
+          ...baseCmd,
+          expressions: { ...baseCmd.expressions, happy: 0.45, relaxed: 0.4 },
+          gesture: 'nod',
+        },
+        channel: 'im',
+        priority: 'normal',
+        suggestedMoment: activeMoment,
+      };
+    }
+
     return {
       utterance: `记下来了：${primary.summary}。有什么需要我顺手盯着的直接叫我就行。`,
       avatarCommand: baseCmd,

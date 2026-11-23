@@ -1,13 +1,29 @@
 import path from 'node:path';
 import { FileMemoryStore } from '@neeko/memory';
+import type { ActionPlugin } from '@neeko/protocol';
+import { BuiltinActionRegistry } from './actions.js';
+import { SqliteBrainStore } from './brain-store.js';
 import { GovernedBrain } from './governed-brain.js';
 import { BrainHttpServer } from './http-server.js';
 import { resolveInternalToken } from './http-utils.js';
+import { createConfiguredProvidersFromEnv } from './openai-compatible-provider.js';
 import { SerialReversePusher } from './reverse-pusher.js';
 import { installSqliteWarningFilter } from './sqlite-compat.js';
-import { SqliteBrainStore } from './brain-store.js';
+import { CompositeActionRegistry } from './tools/composite-registry.js';
+import { EmailProxyActionPlugin } from './tools/email-proxy-plugin.js';
+import { GitHubActionPlugin } from './tools/github-plugin.js';
+import { WebWeatherActionPlugin } from './tools/web-weather-plugin.js';
+import { WorkspaceNotesActionPlugin } from './tools/workspace-plugin.js';
 
 installSqliteWarningFilter();
+
+function parseCsvList(raw: string | undefined): string[] {
+  if (!raw) return [];
+  return raw
+    .split(',')
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+}
 
 async function main(): Promise<void> {
   const dataRoot = path.resolve(process.env.NEEKO_DATA_DIR ?? path.join(process.cwd(), 'data'));
@@ -15,6 +31,9 @@ async function main(): Promise<void> {
   const host = process.env.NEEKO_BRAIN_HOST ?? '127.0.0.1';
   const gatewayUrl = (process.env.NEEKO_GATEWAY_URL ?? 'http://127.0.0.1:4100').replace(/\/$/, '');
   const internalToken = resolveInternalToken(process.env.NEEKO_INTERNAL_TOKEN);
+  const timezone = process.env.NEEKO_TIMEZONE ?? 'Asia/Shanghai';
+  const dailyTokenBudget = Number(process.env.NEEKO_DAILY_TOKEN_BUDGET ?? 200_000);
+  const maxToolTurns = Number(process.env.NEEKO_MAX_TOOL_TURNS ?? 4);
 
   if (!process.env.NEEKO_INTERNAL_TOKEN && process.env.NODE_ENV !== 'production') {
     console.warn('[brain] Using local dev internal token (set NEEKO_INTERNAL_TOKEN in production).');
@@ -27,31 +46,110 @@ async function main(): Promise<void> {
     internalToken,
   });
 
+  const plugins: ActionPlugin[] = [];
+  const githubToken = process.env.NEEKO_GITHUB_TOKEN?.trim() ?? '';
+  if (githubToken.length > 0) {
+    plugins.push(
+      new GitHubActionPlugin({
+        token: githubToken,
+        allowedRepos: parseCsvList(process.env.NEEKO_GITHUB_ALLOWED_REPOS),
+      }),
+    );
+  }
+
+  if (process.env.NEEKO_ENABLE_EMAIL_TOOL === 'true') {
+    plugins.push(
+      new EmailProxyActionPlugin({
+        gatewayBaseUrl: gatewayUrl,
+        internalToken,
+      }),
+    );
+  }
+
+  plugins.push(
+    new WebWeatherActionPlugin({
+      watchUrls: parseCsvList(process.env.NEEKO_WATCH_URLS),
+      cityName: process.env.NEEKO_CITY_NAME ?? 'Shanghai',
+      latitude: process.env.NEEKO_LAT ? Number(process.env.NEEKO_LAT) : 31.2304,
+      longitude: process.env.NEEKO_LON ? Number(process.env.NEEKO_LON) : 121.4737,
+      timezone,
+    }),
+  );
+
+  plugins.push(
+    new WorkspaceNotesActionPlugin({
+      workspaceDir: path.join(dataRoot, 'workspace'),
+    }),
+  );
+
+  plugins.push(new BuiltinActionRegistry({ memoryStore }));
+
+  const actionRegistry = new CompositeActionRegistry(plugins, {
+    excludeActionNames: githubToken.length > 0 ? new Set(['github.merge_pr']) : undefined,
+  });
+
+  let brainRef: GovernedBrain | null = null;
+  const providers = createConfiguredProvidersFromEnv(process.env, {
+    onStructuredUsage: (usage) => {
+      brainRef?.recordTokenUsage(usage.inputTokens, usage.outputTokens);
+    },
+  });
+
   const brain = new GovernedBrain({
     brainStore,
     memoryStore,
+    actionRegistry,
     workerId: `brain-${process.pid}`,
+    reasoningProvider: providers.reasoningProvider,
+    personaProvider: providers.personaProvider,
+    timezone,
+    dailyTokenBudget,
+    maxToolTurns,
+    dataDir: dataRoot,
+    envReadyOverrides: {
+      llmKeyPresent: providers.llmKeyPresent,
+      githubTokenPresent: githubToken.length > 0,
+    },
   });
+  brainRef = brain;
   brain.onDelta((events) => pusher.push(events));
 
   await brain.start();
 
   let shuttingDown = false;
   let httpServer: BrainHttpServer | null = null;
+  const cloudSleepMode = process.env.NEEKO_CLOUD_SLEEP_MODE === 'true';
+  let callSweepTimer: ReturnType<typeof setTimeout> | null = null;
 
-  const tickInterval = setInterval(() => {
-    void brain
-      .tick()
-      .then(() => brain.flush())
-      .catch(() => {});
-  }, 2_000);
-  tickInterval.unref?.();
+  if (cloudSleepMode) {
+    brain.onDelta((events) => {
+      if (events.some((e) => e.kind === 'call.invited')) {
+        if (callSweepTimer) clearTimeout(callSweepTimer);
+        callSweepTimer = setTimeout(() => {
+          callSweepTimer = null;
+          void brain.tick().catch(() => {});
+        }, 31_000);
+        callSweepTimer.unref?.();
+      }
+    });
+  }
+
+  const tickInterval = cloudSleepMode
+    ? null
+    : setInterval(() => {
+        void brain
+          .tick()
+          .then(() => brain.flush())
+          .catch(() => {});
+      }, 2_000);
+  tickInterval?.unref?.();
 
   const shutdown = async (signal: string) => {
     if (shuttingDown) return;
     shuttingDown = true;
     console.log(`[brain] Received ${signal}, releasing worker lease...`);
-    clearInterval(tickInterval);
+    if (tickInterval) clearInterval(tickInterval);
+    if (callSweepTimer) clearTimeout(callSweepTimer);
     await httpServer?.stop();
     await brain.stop();
     await pusher.drain();
@@ -66,7 +164,9 @@ async function main(): Promise<void> {
     onShutdown: () => shutdown('HTTP_SHUTDOWN'),
   });
   const addr = await httpServer.start();
-  console.log(`[brain] Listening on ${addr.url} (data=${dataRoot})`);
+  console.log(
+    `[brain] Listening on ${addr.url} (data=${dataRoot}, provider=${providers.providerId})`,
+  );
 
   process.on('SIGINT', () => void shutdown('SIGINT'));
   process.on('SIGTERM', () => void shutdown('SIGTERM'));

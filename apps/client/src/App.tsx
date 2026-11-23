@@ -16,6 +16,7 @@ import { CallInviteOverlay } from './components/CallInviteOverlay.js';
 import { ConnectionBadge } from './components/ConnectionBadge.js';
 import { CreatorDrawer } from './components/CreatorDrawer.js';
 import { MomentCaptionPill, type LiveCaptionMeta } from './components/MomentCaptionPill.js';
+import { OwnerAuthOverlay } from './components/OwnerAuthOverlay.js';
 import { StatusToast, type ToastMessage } from './components/StatusToast.js';
 import { TelemetryPill } from './components/TelemetryPill.js';
 import { getMomentPresetMeta, type MomentPresetMeta } from './engine/moment-presets.js';
@@ -27,10 +28,12 @@ import {
   type LookTuning,
   type VowelViseme,
 } from './engine/types.js';
+import { extractCallIdFromSearch, resolveInitialAuthGate } from './live/auth-state.js';
 import { LiveConnectionMachine, type LiveConnectionState } from './live/connection-machine.js';
 import {
   buildRelativeWsUrl,
   createBrowserSocket,
+  fetchAuthStatus,
   postDebugEmotion,
   postSimulateEvent,
 } from './live/gateway-client.js';
@@ -100,6 +103,10 @@ export function App({ onCallAccepted }: AppProps = {}) {
   const [telemetry, setTelemetry] = useState<TelemetrySnapshot>(INITIAL_TELEMETRY);
   const [contextLost, setContextLost] = useState(false);
   const [dragHoverVrm, setDragHoverVrm] = useState(false);
+  const [authGateLocked, setAuthGateLocked] = useState(false);
+  const deepLinkCallIdRef = useRef<string | null>(
+    typeof window !== 'undefined' ? extractCallIdFromSearch(window.location.search) : null,
+  );
 
   const toastTimerRef = useRef<number | null>(null);
   const captionTimerRef = useRef<number | null>(null);
@@ -168,10 +175,21 @@ export function App({ onCallAccepted }: AppProps = {}) {
         }, 5200);
       },
     });
+    let cancelled = false;
     machineRef.current = machine;
     setLiveState(machine.getState());
     const unsubscribe = machine.subscribe((next) => setLiveState(next));
-    machine.start();
+
+    void fetchAuthStatus().then((status) => {
+      if (cancelled) return;
+      const gate = resolveInitialAuthGate(status);
+      if (gate.gateLocked) {
+        setAuthGateLocked(true);
+        return;
+      }
+      setAuthGateLocked(false);
+      machine.start();
+    });
 
     const onVisibility = () => {
       machine.setHidden(document.hidden);
@@ -179,12 +197,31 @@ export function App({ onCallAccepted }: AppProps = {}) {
     document.addEventListener('visibilitychange', onVisibility);
 
     return () => {
+      cancelled = true;
       document.removeEventListener('visibilitychange', onVisibility);
       unsubscribe();
       machine.stop();
       machineRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    if (!isOnline || !deepLinkCallIdRef.current) return;
+    const callId = deepLinkCallIdRef.current;
+    deepLinkCallIdRef.current = null;
+    if (liveState?.activeCallInvite?.callId === callId) {
+      bridgeRef.current.scheduler.markActivity(performance.now());
+      showToast('已定位到 Neeko 的来电邀请，可直接接听', 'success', 3200);
+    } else {
+      showToast(`已打开房间（呼入标识：${callId}）`, 'info', 2800);
+    }
+  }, [isOnline, liveState?.activeCallInvite?.callId, showToast]);
+
+  const handleOwnerAuthenticated = useCallback(() => {
+    setAuthGateLocked(false);
+    machineRef.current?.start();
+    showToast('主人身份已验证，正在同步 Neeko 状态...', 'success', 2600);
+  }, [showToast]);
 
   // Sync discrete UI state into the pre-allocated mutable SceneBridge (never triggers 60fps React renders)
   useEffect(() => {
@@ -543,6 +580,12 @@ export function App({ onCallAccepted }: AppProps = {}) {
 
       {/* Transient status/error Toast */}
       <StatusToast toast={toast} drawerOpen={drawerOpen} />
+
+      {/* Owner Access Token unlock gate when Gateway auth is required */}
+      <OwnerAuthOverlay
+        open={authGateLocked}
+        onAuthenticated={handleOwnerAuthenticated}
+      />
 
       {/* WebGL Context Lost recovery banner */}
       {contextLost && (

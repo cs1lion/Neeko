@@ -1,0 +1,483 @@
+import { StubReasoningProvider } from '@neeko/memory';
+import {
+  PersonaExpressionOutputSchema,
+  type PersonaExpressionInput,
+  type PersonaExpressionOutput,
+  type PersonaExpressionProvider,
+  type ReasoningMessage,
+  type ReasoningModelProvider,
+  type ReasoningStructuredRequest,
+  type ReasoningStructuredResponse,
+  type ReasoningToolCall,
+  type ReasoningToolRequest,
+  type ReasoningToolResponse,
+} from '@neeko/protocol';
+import { StubPersonaProvider } from './persona.js';
+
+export type LlmJsonMode = 'auto' | 'json_object' | 'prompt_only';
+
+export interface OpenAICompatibleProviderOptions {
+  readonly baseUrl: string;
+  readonly apiKey: string;
+  readonly model: string;
+  readonly personaBaseUrl?: string;
+  readonly personaApiKey?: string;
+  readonly personaModel?: string;
+  readonly jsonMode?: LlmJsonMode;
+  readonly timeoutMs?: number;
+  readonly fetchFn?: typeof fetch;
+  readonly onUsage?: (usage: { readonly inputTokens: number; readonly outputTokens: number }) => void;
+  readonly onStructuredUsage?: (usage: {
+    readonly inputTokens: number;
+    readonly outputTokens: number;
+  }) => void;
+}
+
+interface ChatCompletionApiResponse {
+  readonly choices?: ReadonlyArray<{
+    readonly message?: {
+      readonly role?: string;
+      readonly content?: string | null;
+      readonly tool_calls?: ReadonlyArray<{
+        readonly id?: string;
+        readonly type?: string;
+        readonly function?: {
+          readonly name?: string;
+          readonly arguments?: string;
+        };
+      }>;
+    };
+  }>;
+  readonly usage?: {
+    readonly prompt_tokens?: number;
+    readonly completion_tokens?: number;
+  };
+  readonly error?: {
+    readonly message?: string;
+  };
+}
+
+function normalizeBaseUrl(raw: string): string {
+  return raw.replace(/\/+$/, '');
+}
+
+/**
+ * Extracts the first balanced JSON object from raw LLM text, tolerating
+ * Markdown code fences and leading/trailing prose.
+ */
+export function extractJsonObjectText(raw: string): string {
+  const trimmed = raw.trim();
+  const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenceMatch ? (fenceMatch[1] ?? '').trim() : trimmed;
+
+  const start = candidate.indexOf('{');
+  if (start === -1) {
+    throw new Error('No JSON object found in model output');
+  }
+
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+
+  for (let i = start; i < candidate.length; i += 1) {
+    const ch = candidate[i]!;
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inString = true;
+      continue;
+    }
+    if (ch === '{') {
+      depth += 1;
+    } else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) {
+        return candidate.slice(start, i + 1);
+      }
+    }
+  }
+
+  throw new Error('Unterminated JSON object in model output');
+}
+
+function toOpenAiMessages(
+  systemPrompt: string,
+  messages: readonly ReasoningMessage[],
+): Array<Record<string, unknown>> {
+  const mapped: Array<Record<string, unknown>> = [
+    { role: 'system', content: systemPrompt },
+  ];
+  for (const msg of messages) {
+    if (msg.role === 'tool') {
+      mapped.push({
+        role: 'tool',
+        content: msg.content,
+        tool_call_id: msg.toolCallId ?? 'tool_call',
+      });
+    } else {
+      mapped.push({
+        role: msg.role,
+        content: msg.content,
+      });
+    }
+  }
+  return mapped;
+}
+
+function isUnsupportedJsonObjectError(status: number, bodyText: string): boolean {
+  if (status !== 400 && status !== 422) return false;
+  const lower = bodyText.toLowerCase();
+  return (
+    lower.includes('response_format') ||
+    lower.includes('json_object') ||
+    lower.includes('not supported')
+  );
+}
+
+/**
+ * Provider-agnostic OpenAI-compatible adapter built purely on Node 22 native fetch
+ * (zero AI vendor SDK dependencies). Implements both ReasoningModelProvider and
+ * PersonaExpressionProvider with optional dual-model split and JSON fallback resilience.
+ */
+export class OpenAICompatibleProvider
+  implements ReasoningModelProvider, PersonaExpressionProvider
+{
+  public readonly providerId = 'openai-compatible';
+
+  private readonly baseUrl: string;
+  private readonly apiKey: string;
+  private readonly model: string;
+  private readonly personaBaseUrl: string;
+  private readonly personaApiKey: string;
+  private readonly personaModel: string;
+  private readonly jsonMode: LlmJsonMode;
+  private readonly timeoutMs: number;
+  private readonly fetchFn: typeof fetch;
+  private readonly onUsage?: (usage: {
+    readonly inputTokens: number;
+    readonly outputTokens: number;
+  }) => void;
+  private readonly onStructuredUsage?: (usage: {
+    readonly inputTokens: number;
+    readonly outputTokens: number;
+  }) => void;
+
+  private supportsJsonObject = true;
+
+  constructor(options: OpenAICompatibleProviderOptions) {
+    this.baseUrl = normalizeBaseUrl(options.baseUrl);
+    this.apiKey = options.apiKey;
+    this.model = options.model;
+    this.personaBaseUrl = normalizeBaseUrl(options.personaBaseUrl ?? options.baseUrl);
+    this.personaApiKey = options.personaApiKey ?? options.apiKey;
+    this.personaModel = options.personaModel ?? options.model;
+    this.jsonMode = options.jsonMode ?? 'auto';
+    this.timeoutMs = options.timeoutMs ?? 30_000;
+    this.fetchFn = options.fetchFn ?? fetch;
+    this.onUsage = options.onUsage;
+    this.onStructuredUsage = options.onStructuredUsage;
+  }
+
+  private async postChatCompletion(
+    endpoint: { baseUrl: string; apiKey: string; model: string },
+    payload: Record<string, unknown>,
+  ): Promise<{ response: ChatCompletionApiResponse; usage: { inputTokens: number; outputTokens: number } }> {
+    const signal = AbortSignal.timeout(this.timeoutMs);
+    const res = await this.fetchFn(`${endpoint.baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${endpoint.apiKey}`,
+      },
+      body: JSON.stringify({
+        model: endpoint.model,
+        ...payload,
+      }),
+      signal,
+    });
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      const err = new Error(`OpenAI-compatible HTTP ${res.status}: ${errText.slice(0, 300)}`) as Error & {
+        httpStatus?: number;
+        bodyText?: string;
+      };
+      err.httpStatus = res.status;
+      err.bodyText = errText;
+      throw err;
+    }
+
+    const json = (await res.json()) as ChatCompletionApiResponse;
+    const usage = {
+      inputTokens: Number(json.usage?.prompt_tokens ?? 0),
+      outputTokens: Number(json.usage?.completion_tokens ?? 0),
+    };
+    if (usage.inputTokens > 0 || usage.outputTokens > 0) {
+      this.onUsage?.(usage);
+    }
+    return { response: json, usage };
+  }
+
+  private async generateStructuredWithEndpoint<TOutput>(
+    endpoint: { baseUrl: string; apiKey: string; model: string },
+    request: {
+      readonly systemPrompt: string;
+      readonly messages: readonly ReasoningMessage[];
+      readonly outputSchema: { parse(data: unknown): TOutput };
+      readonly temperature?: number;
+      readonly maxTokens?: number;
+    },
+  ): Promise<ReasoningStructuredResponse<TOutput>> {
+    const baseMessages = toOpenAiMessages(
+      `${request.systemPrompt}\n\nIMPORTANT: Return ONLY a single valid JSON object matching the required schema (no markdown explanation needed).`,
+      request.messages,
+    );
+
+    const totalUsage = { inputTokens: 0, outputTokens: 0 };
+    const messages = [...baseMessages];
+    let lastValidationError: string | null = null;
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      if (attempt === 1 && lastValidationError) {
+        messages.push({
+          role: 'user',
+          content: `Your previous response failed JSON/schema validation: ${lastValidationError}. Reply ONLY with a single valid JSON object fixing this error.`,
+        });
+      }
+
+      const useJsonFormat =
+        this.jsonMode === 'json_object' || (this.jsonMode === 'auto' && this.supportsJsonObject);
+
+      const basePayload: Record<string, unknown> = {
+        messages,
+        temperature: request.temperature ?? 0.3,
+        ...(request.maxTokens !== undefined ? { max_tokens: request.maxTokens } : {}),
+      };
+
+      let completion: {
+        response: ChatCompletionApiResponse;
+        usage: { inputTokens: number; outputTokens: number };
+      };
+
+      try {
+        completion = await this.postChatCompletion(
+          endpoint,
+          useJsonFormat ? { ...basePayload, response_format: { type: 'json_object' } } : basePayload,
+        );
+      } catch (err) {
+        const httpErr = err as Error & { httpStatus?: number; bodyText?: string };
+        if (
+          useJsonFormat &&
+          this.jsonMode === 'auto' &&
+          httpErr.httpStatus !== undefined &&
+          isUnsupportedJsonObjectError(httpErr.httpStatus, httpErr.bodyText ?? '')
+        ) {
+          this.supportsJsonObject = false;
+          completion = await this.postChatCompletion(endpoint, basePayload);
+        } else {
+          throw err;
+        }
+      }
+
+      totalUsage.inputTokens += completion.usage.inputTokens;
+      totalUsage.outputTokens += completion.usage.outputTokens;
+      if (completion.usage.inputTokens > 0 || completion.usage.outputTokens > 0) {
+        this.onStructuredUsage?.(completion.usage);
+      }
+
+      const rawText = completion.response.choices?.[0]?.message?.content ?? '';
+      messages.push({ role: 'assistant', content: rawText });
+
+      try {
+        const jsonText = extractJsonObjectText(rawText);
+        const parsedJson = JSON.parse(jsonText) as unknown;
+        const validated = request.outputSchema.parse(parsedJson);
+        return {
+          data: validated,
+          usage: totalUsage,
+        };
+      } catch (err) {
+        lastValidationError = err instanceof Error ? err.message.slice(0, 300) : String(err);
+        if (attempt === 1) {
+          throw new Error(`Structured output validation failed after retry: ${lastValidationError}`);
+        }
+      }
+    }
+
+    throw new Error('Structured output generation exhausted');
+  }
+
+  public async generateStructured<TOutput>(
+    request: ReasoningStructuredRequest<TOutput>,
+  ): Promise<ReasoningStructuredResponse<TOutput>> {
+    return this.generateStructuredWithEndpoint(
+      {
+        baseUrl: this.baseUrl,
+        apiKey: this.apiKey,
+        model: this.model,
+      },
+      request,
+    );
+  }
+
+  public async generateWithTools(request: ReasoningToolRequest): Promise<ReasoningToolResponse> {
+    const payload: Record<string, unknown> = {
+      messages: toOpenAiMessages(request.systemPrompt, request.messages),
+      temperature: request.temperature ?? 0.2,
+      ...(request.maxTokens !== undefined ? { max_tokens: request.maxTokens } : {}),
+    };
+
+    if (request.tools.length > 0) {
+      payload.tools = request.tools.map((t) => ({
+        type: 'function',
+        function: {
+          name: t.name,
+          description: t.description,
+          parameters: t.inputSchema,
+        },
+      }));
+      payload.tool_choice = 'auto';
+    }
+
+    const { response, usage } = await this.postChatCompletion(
+      {
+        baseUrl: this.baseUrl,
+        apiKey: this.apiKey,
+        model: this.model,
+      },
+      payload,
+    );
+
+    const msg = response.choices?.[0]?.message;
+    const toolCalls: ReasoningToolCall[] = [];
+    for (const tc of msg?.tool_calls ?? []) {
+      const name = tc.function?.name;
+      if (!name) continue;
+      let args: Record<string, unknown> = {};
+      if (tc.function?.arguments) {
+        try {
+          const parsed = JSON.parse(tc.function.arguments) as unknown;
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            args = parsed as Record<string, unknown>;
+          }
+        } catch {
+          args = {};
+        }
+      }
+      toolCalls.push({
+        id: tc.id ?? `tc_${toolCalls.length + 1}`,
+        name,
+        arguments: args,
+      });
+    }
+
+    return {
+      text: msg?.content ?? null,
+      toolCalls,
+      usage,
+    };
+  }
+
+  public async express(input: PersonaExpressionInput): Promise<PersonaExpressionOutput> {
+    const systemPrompt = [
+      'You are Neeko. Express the given calm structured facts in Neeko’s authentic voice according to SOUL.md.',
+      'NEVER use robotic customer-service phrases ("好的，我明白了", "请问还有什么可以帮您", "非常抱歉给您带来不便", "感谢您的耐心等待", "为您查询到").',
+      'Return a single JSON object with fields: utterance (1-600 chars), channel ("im"|"call_invite"|"silent_log"), priority ("low"|"normal"|"high"|"urgent"), optional suggestedMoment ("late_night_coding"|"long_time_no_see"|"milestone_celebration"|"caught_bluffing"|null), and optional avatarCommand.',
+      `SOUL & Boundaries:\n${input.soulExcerpt}`,
+    ].join('\n\n');
+
+    const userContent = JSON.stringify({
+      nowIso: input.nowIso,
+      emotionState: input.emotionState,
+      recentMessages: input.recentMessages,
+      pendingApproval: input.pendingApproval ?? null,
+      facts: input.facts,
+    });
+
+    const result = await this.generateStructuredWithEndpoint(
+      {
+        baseUrl: this.personaBaseUrl,
+        apiKey: this.personaApiKey,
+        model: this.personaModel,
+      },
+      {
+        systemPrompt,
+        messages: [{ role: 'user', content: userContent }],
+        outputSchema: PersonaExpressionOutputSchema,
+        temperature: 0.65,
+      },
+    );
+
+    return result.data;
+  }
+}
+
+export interface ConfiguredProviders {
+  readonly reasoningProvider: ReasoningModelProvider;
+  readonly personaProvider: PersonaExpressionProvider;
+  readonly providerId: string;
+  readonly llmKeyPresent: boolean;
+}
+
+export function createConfiguredProvidersFromEnv(
+  env: Record<string, string | undefined>,
+  options: {
+    readonly fetchFn?: typeof fetch;
+    readonly onUsage?: (usage: { readonly inputTokens: number; readonly outputTokens: number }) => void;
+    readonly onStructuredUsage?: (usage: {
+      readonly inputTokens: number;
+      readonly outputTokens: number;
+    }) => void;
+  } = {},
+): ConfiguredProviders {
+  const apiKey = env.NEEKO_LLM_API_KEY?.trim() ?? '';
+  const baseUrl = env.NEEKO_LLM_BASE_URL?.trim() ?? '';
+  const model = env.NEEKO_LLM_MODEL?.trim() ?? '';
+  const mode = (env.NEEKO_PROVIDER_MODE ?? 'auto').trim().toLowerCase();
+  const llmKeyPresent = apiKey.length > 0;
+
+  if (mode === 'stub' || !llmKeyPresent || !baseUrl || !model) {
+    const reasoning = new StubReasoningProvider();
+    const persona = new StubPersonaProvider();
+    return {
+      reasoningProvider: reasoning,
+      personaProvider: persona,
+      providerId: reasoning.providerId,
+      llmKeyPresent,
+    };
+  }
+
+  const rawJsonMode = (env.NEEKO_LLM_JSON_MODE ?? 'auto').trim();
+  const jsonMode: LlmJsonMode =
+    rawJsonMode === 'json_object' || rawJsonMode === 'prompt_only' ? rawJsonMode : 'auto';
+
+  const provider = new OpenAICompatibleProvider({
+    baseUrl,
+    apiKey,
+    model,
+    personaBaseUrl: env.NEEKO_PERSONA_BASE_URL?.trim() || undefined,
+    personaApiKey: env.NEEKO_PERSONA_API_KEY?.trim() || undefined,
+    personaModel: env.NEEKO_PERSONA_MODEL?.trim() || undefined,
+    jsonMode,
+    timeoutMs: env.NEEKO_LLM_TIMEOUT_MS ? Number(env.NEEKO_LLM_TIMEOUT_MS) : 30_000,
+    fetchFn: options.fetchFn,
+    onUsage: options.onUsage,
+    onStructuredUsage: options.onStructuredUsage,
+  });
+
+  return {
+    reasoningProvider: provider,
+    personaProvider: provider,
+    providerId: provider.providerId,
+    llmKeyPresent,
+  };
+}

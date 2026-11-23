@@ -73,12 +73,20 @@ export class StubReasoningProvider implements ReasoningModelProvider {
   }
 }
 
+export interface ExistingNoteSummary {
+  readonly slug: string;
+  readonly title: string;
+  readonly tags: readonly string[];
+}
+
 export interface RunNightlyDreamingOptions {
   readonly memoryStore: FileMemoryStore;
   readonly reasoningProvider: ReasoningModelProvider;
   readonly events: readonly DreamingEventInput[];
   readonly clock?: Clock;
   readonly diaryDate?: string;
+  readonly soulExcerpt?: string;
+  readonly existingNoteSummaries?: readonly ExistingNoteSummary[];
 }
 
 export interface NightlyDreamingResult {
@@ -128,16 +136,34 @@ export async function runNightlyDreaming(
     (evt) => `- [${evt.source}] ${evt.summary} (${evt.timestamp})`,
   );
 
+  const systemParts = [
+    'Distill today events into Neeko diary highlights, brief reflection, and optional user notes.',
+  ];
+  if (options.soulExcerpt && options.soulExcerpt.trim().length > 0) {
+    systemParts.push(`Persona voice & style guidance:\n${options.soulExcerpt.trim()}`);
+  }
+
+  const userParts: string[] = [`Date: ${diaryDate}`];
+  if (options.existingNoteSummaries && options.existingNoteSummaries.length > 0) {
+    const noteLines = options.existingNoteSummaries.map(
+      (n) => `* [${n.slug}] ${n.title} (tags: ${n.tags.join(', ')})`,
+    );
+    userParts.push(
+      `Existing user_notes index (prefer reusing existing slugs when updating topics):\n${noteLines.join('\n')}`,
+    );
+  }
+  userParts.push(
+    eventLines.length > 0
+      ? `Incremental events:\n${eventLines.join('\n')}`
+      : 'No new events today.',
+  );
+
   const response = await options.reasoningProvider.generateStructured({
-    systemPrompt:
-      'Distill today events into Neeko diary highlights, brief reflection, and optional user notes.',
+    systemPrompt: systemParts.join('\n\n'),
     messages: [
       {
         role: 'user',
-        content:
-          eventLines.length > 0
-            ? `Date: ${diaryDate}\nIncremental events:\n${eventLines.join('\n')}`
-            : `Date: ${diaryDate}\nNo new events today.`,
+        content: userParts.join('\n\n'),
       },
     ],
     outputSchema: DreamingDigestOutputSchema,
