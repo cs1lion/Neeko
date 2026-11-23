@@ -25,6 +25,7 @@ Thumbs.db
 
 # Local runtime memory & SQLite state
 /data/
+apps/brain/data/
 
 # Local tool artifacts (e.g. artboard canvas state)
 .ryugi/
