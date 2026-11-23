@@ -304,6 +304,10 @@ export class GovernedBrain extends AlwaysOnBrain {
       return this.handleUserImEvent(event);
     }
 
+    if (event.source === 'timer' && event.payload.kind === 'gateway_patrol') {
+      return this.handleGatewayPatrolEvent(event);
+    }
+
     const nowIso = this.clock.nowIso();
 
     // Zero-trust prompt-injection check on all untrusted payloads
@@ -1366,6 +1370,157 @@ export class GovernedBrain extends AlwaysOnBrain {
       timestamp: nowIso,
     });
 
+    return deltas;
+  }
+
+  private async handleGatewayPatrolEvent(event: StoredInboxEvent): Promise<BrainDeltaEvent[]> {
+    const nowIso = this.clock.nowIso();
+    const rawScopes = Array.isArray(event.payload.scopes)
+      ? event.payload.scopes.map((s) => String(s))
+      : ['github', 'email', 'website'];
+
+    const alertFacts: ToolFact[] = [];
+    const registered = new Set(this.actionRegistry.actions.map((a) => a.name));
+
+    // 1. Website uptime patrol
+    if (rawScopes.includes('website') && registered.has('web.check_sites')) {
+      const siteRes = await this.actionRegistry.execute({
+        actionName: 'web.check_sites',
+        arguments: {},
+      });
+      if (siteRes.success && Number(siteRes.data?.downCount ?? 0) > 0) {
+        const scan = scanPromptInjection(siteRes.data);
+        alertFacts.push({
+          factId: `fact_patrol_web_${event.id}`,
+          source: 'website',
+          category: scan.suspected ? 'security_injection_blocked' : 'site_down_alert',
+          summary: String(siteRes.data?.summary ?? '监控站点存在异常'),
+          severity: 'critical',
+          details: siteRes.data ?? {},
+          untrusted: true,
+          injectionSuspected: scan.suspected,
+          timestamp: nowIso,
+        });
+      }
+    }
+
+    // 2. GitHub CI patrol
+    if (rawScopes.includes('github') && registered.has('github.inspect_ci')) {
+      const repoArg =
+        typeof event.payload.repo === 'string' ? { repo: event.payload.repo } : {};
+      const ciRes = await this.actionRegistry.execute({
+        actionName: 'github.inspect_ci',
+        arguments: repoArg,
+      });
+      if (ciRes.success && ciRes.data?.hasFailure === true) {
+        const scan = scanPromptInjection(ciRes.data);
+        alertFacts.push({
+          factId: `fact_patrol_gh_${event.id}`,
+          source: 'github',
+          category: scan.suspected ? 'security_injection_blocked' : 'ci_alert',
+          summary: String(ciRes.data?.summary ?? 'GitHub CI 检查失败'),
+          severity: scan.suspected ? 'critical' : 'warning',
+          details: ciRes.data ?? {},
+          untrusted: true,
+          injectionSuspected: scan.suspected,
+          timestamp: nowIso,
+        });
+      }
+    }
+
+    // 3. VIP Email patrol
+    if (rawScopes.includes('email') && registered.has('email.list_recent')) {
+      const emailRes = await this.actionRegistry.execute({
+        actionName: 'email.list_recent',
+        arguments: { limit: 10, unreadOnly: true },
+      });
+      if (emailRes.success && Number(emailRes.data?.vipCount ?? 0) > 0) {
+        const scan = scanPromptInjection(emailRes.data);
+        alertFacts.push({
+          factId: `fact_patrol_em_${event.id}`,
+          source: 'email',
+          category: scan.suspected ? 'security_injection_blocked' : 'important_email',
+          summary: String(emailRes.data?.summary ?? '收到未读 VIP 重要邮件'),
+          severity: scan.suspected ? 'critical' : 'warning',
+          details: emailRes.data ?? {},
+          untrusted: true,
+          injectionSuspected: scan.suspected,
+          timestamp: nowIso,
+        });
+      }
+    }
+
+    // Strictly silent when nothing notable/failed/down/VIP/suspicious happened
+    if (alertFacts.length === 0) {
+      const silentMsg: OutboxMessage = {
+        id: `out_patrol_${crypto.randomUUID()}`,
+        channel: 'silent_log',
+        priority: 'low',
+        content: `常规巡检完成（${rawScopes.join(', ')}）：一切正常，保持安静。`,
+        createdAt: nowIso,
+      };
+      this.brainStore.enqueueOutbox(silentMsg, `patrol:${event.idempotencyKey}`, 'dispatched');
+      return [{ kind: 'outbox.message', message: silentMsg, timestamp: nowIso }];
+    }
+
+    const moodState = (await this.memoryStore.loadMoodState()).state;
+    const hasCritical = alertFacts.some((f) => f.severity === 'critical' || f.injectionSuspected);
+    const hasEmailAlert = alertFacts.some((f) => f.source === 'email');
+
+    const ambient: RoomAmbientState = hasCritical || alertFacts.some((f) => f.source === 'github' || f.source === 'website')
+      ? {
+          monitorMode: 'ci_alert',
+          accentHex: '#ff4d6d',
+          pulse: 'alert_blink',
+          label: alertFacts[0]?.summary.slice(0, 40) ?? '巡检告警',
+          updatedAt: nowIso,
+        }
+      : {
+          monitorMode: hasEmailAlert ? 'email_urgent' : 'ci_alert',
+          accentHex: '#f59e0b',
+          pulse: 'breathe',
+          label: alertFacts[0]?.summary.slice(0, 40) ?? '重要邮件提醒',
+          updatedAt: nowIso,
+        };
+    this.brainStore.setAmbientState(ambient);
+
+    const personaOut = await expressWithGuardrails(
+      this.isDailyBudgetExhausted() ? new StubPersonaProvider() : this.personaProvider,
+      {
+        facts: alertFacts,
+        soulExcerpt: await this.getCombinedSoulExcerpt(),
+        emotionState: moodState,
+        recentMessages: [],
+        nowIso,
+      },
+    );
+
+    const deltas: BrainDeltaEvent[] = [
+      { kind: 'ambient.updated', ambientState: ambient, timestamp: nowIso },
+    ];
+    const outMsg = await this.outboxDispatcher.dispatch({
+      channel: 'im',
+      priority: hasCritical ? 'urgent' : 'high',
+      content: personaOut.utterance,
+      topicKey: `patrol_alert:${alertFacts[0]?.category ?? 'alert'}`,
+      dedupKey: `patrol:${event.idempotencyKey}`,
+      suggestedMoment: personaOut.suggestedMoment ?? null,
+      allowQuietHoursBypass: hasCritical,
+    });
+    if (outMsg) {
+      await this.memoryStore.recordPastMessage({
+        id: outMsg.id,
+        channel: outMsg.channel,
+        topicKey: alertFacts[0]?.category ?? 'patrol',
+        content: outMsg.content,
+      });
+      deltas.push({ kind: 'outbox.message', message: outMsg, timestamp: nowIso });
+    }
+    deltas.push({
+      kind: 'avatar.command',
+      avatarCommand: personaOut.avatarCommand ?? emotionToAvatarHint(moodState),
+      timestamp: nowIso,
+    });
     return deltas;
   }
 }

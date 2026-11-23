@@ -1,5 +1,7 @@
 import path from 'node:path';
 import { FileMemoryStore } from '@neeko/memory';
+import type { ActionPlugin } from '@neeko/protocol';
+import { BuiltinActionRegistry } from './actions.js';
 import { SqliteBrainStore } from './brain-store.js';
 import { GovernedBrain } from './governed-brain.js';
 import { BrainHttpServer } from './http-server.js';
@@ -7,8 +9,21 @@ import { resolveInternalToken } from './http-utils.js';
 import { createConfiguredProvidersFromEnv } from './openai-compatible-provider.js';
 import { SerialReversePusher } from './reverse-pusher.js';
 import { installSqliteWarningFilter } from './sqlite-compat.js';
+import { CompositeActionRegistry } from './tools/composite-registry.js';
+import { EmailProxyActionPlugin } from './tools/email-proxy-plugin.js';
+import { GitHubActionPlugin } from './tools/github-plugin.js';
+import { WebWeatherActionPlugin } from './tools/web-weather-plugin.js';
+import { WorkspaceNotesActionPlugin } from './tools/workspace-plugin.js';
 
 installSqliteWarningFilter();
+
+function parseCsvList(raw: string | undefined): string[] {
+  if (!raw) return [];
+  return raw
+    .split(',')
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+}
 
 async function main(): Promise<void> {
   const dataRoot = path.resolve(process.env.NEEKO_DATA_DIR ?? path.join(process.cwd(), 'data'));
@@ -31,6 +46,48 @@ async function main(): Promise<void> {
     internalToken,
   });
 
+  const plugins: ActionPlugin[] = [];
+  const githubToken = process.env.NEEKO_GITHUB_TOKEN?.trim() ?? '';
+  if (githubToken.length > 0) {
+    plugins.push(
+      new GitHubActionPlugin({
+        token: githubToken,
+        allowedRepos: parseCsvList(process.env.NEEKO_GITHUB_ALLOWED_REPOS),
+      }),
+    );
+  }
+
+  if (process.env.NEEKO_ENABLE_EMAIL_TOOL === 'true') {
+    plugins.push(
+      new EmailProxyActionPlugin({
+        gatewayBaseUrl: gatewayUrl,
+        internalToken,
+      }),
+    );
+  }
+
+  plugins.push(
+    new WebWeatherActionPlugin({
+      watchUrls: parseCsvList(process.env.NEEKO_WATCH_URLS),
+      cityName: process.env.NEEKO_CITY_NAME ?? 'Shanghai',
+      latitude: process.env.NEEKO_LAT ? Number(process.env.NEEKO_LAT) : 31.2304,
+      longitude: process.env.NEEKO_LON ? Number(process.env.NEEKO_LON) : 121.4737,
+      timezone,
+    }),
+  );
+
+  plugins.push(
+    new WorkspaceNotesActionPlugin({
+      workspaceDir: path.join(dataRoot, 'workspace'),
+    }),
+  );
+
+  plugins.push(new BuiltinActionRegistry({ memoryStore }));
+
+  const actionRegistry = new CompositeActionRegistry(plugins, {
+    excludeActionNames: githubToken.length > 0 ? new Set(['github.merge_pr']) : undefined,
+  });
+
   let brainRef: GovernedBrain | null = null;
   const providers = createConfiguredProvidersFromEnv(process.env, {
     onStructuredUsage: (usage) => {
@@ -41,6 +98,7 @@ async function main(): Promise<void> {
   const brain = new GovernedBrain({
     brainStore,
     memoryStore,
+    actionRegistry,
     workerId: `brain-${process.pid}`,
     reasoningProvider: providers.reasoningProvider,
     personaProvider: providers.personaProvider,
@@ -50,9 +108,7 @@ async function main(): Promise<void> {
     dataDir: dataRoot,
     envReadyOverrides: {
       llmKeyPresent: providers.llmKeyPresent,
-      githubTokenPresent: Boolean(
-        process.env.NEEKO_GITHUB_TOKEN && process.env.NEEKO_GITHUB_TOKEN.trim().length > 0,
-      ),
+      githubTokenPresent: githubToken.length > 0,
     },
   });
   brainRef = brain;
