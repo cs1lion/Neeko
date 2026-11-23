@@ -39,6 +39,7 @@ function getTimezoneFormatter(timezone: string): Intl.DateTimeFormat {
 }
 
 interface LocalDateParts {
+  readonly year: number;
   readonly month: number;
   readonly day: number;
   readonly weekday: number;
@@ -48,6 +49,7 @@ interface LocalDateParts {
 
 export function getLocalDateParts(date: Date, timezone: string): LocalDateParts {
   const parts = getTimezoneFormatter(timezone).formatToParts(date);
+  let year = 1970;
   let month = 1;
   let day = 1;
   let weekday = 0;
@@ -56,6 +58,9 @@ export function getLocalDateParts(date: Date, timezone: string): LocalDateParts 
 
   for (const part of parts) {
     switch (part.type) {
+      case 'year':
+        year = Number(part.value);
+        break;
       case 'month':
         month = Number(part.value);
         break;
@@ -76,7 +81,7 @@ export function getLocalDateParts(date: Date, timezone: string): LocalDateParts 
     }
   }
 
-  return { month, day, weekday, hour, minute };
+  return { year, month, day, weekday, hour, minute };
 }
 
 function parseField(raw: string, min: number, max: number, normalizeSevenToZero = false): number[] {

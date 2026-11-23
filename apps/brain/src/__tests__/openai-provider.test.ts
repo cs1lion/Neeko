@@ -1,0 +1,314 @@
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { createInitialEmotionState } from '@neeko/protocol';
+import { afterEach, describe, expect, it } from 'vitest';
+import { z } from 'zod';
+import {
+  createConfiguredProvidersFromEnv,
+  OpenAICompatibleProvider,
+} from '../openai-compatible-provider.js';
+
+interface RecordedRequest {
+  readonly path: string;
+  readonly body: Record<string, unknown>;
+}
+
+async function startFakeOpenAiServer(
+  handler: (req: RecordedRequest, res: http.ServerResponse, index: number) => void,
+): Promise<{
+  baseUrl: string;
+  requests: RecordedRequest[];
+  close: () => Promise<void>;
+}> {
+  const requests: RecordedRequest[] = [];
+  let idx = 0;
+
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (c: Buffer) => chunks.push(c));
+    req.on('end', () => {
+      const raw = Buffer.concat(chunks).toString('utf8');
+      const body = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+      const rec: RecordedRequest = { path: req.url ?? '/', body };
+      requests.push(rec);
+      const currentIdx = idx;
+      idx += 1;
+      handler(rec, res, currentIdx);
+    });
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => resolve());
+  });
+
+  const addr = server.address() as AddressInfo;
+  return {
+    baseUrl: `http://127.0.0.1:${addr.port}/v1`,
+    requests,
+    close: async () => {
+      server.closeIdleConnections?.();
+      server.closeAllConnections?.();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
+}
+
+describe('OpenAICompatibleProvider (Step 4 T2)', () => {
+  const closers: Array<() => Promise<void>> = [];
+
+  afterEach(async () => {
+    while (closers.length > 0) {
+      const fn = closers.pop();
+      if (fn) await fn();
+    }
+  });
+
+  it('extracts JSON from markdown fences, auto-downgrades 400 response_format, and tracks usage', async () => {
+    const srv = await startFakeOpenAiServer((req, res, index) => {
+      if (index === 0 && req.body.response_format) {
+        res.writeHead(400, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: { message: 'response_format json_object is not supported' } }));
+        return;
+      }
+
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                role: 'assistant',
+                content:
+                  'Sure, here is the JSON:\n```json\n{"answer": "hello neeko", "score": 9}\n```\nDone!',
+              },
+            },
+          ],
+          usage: { prompt_tokens: 120, completion_tokens: 35 },
+        }),
+      );
+    });
+    closers.push(srv.close);
+
+    const usages: Array<{ inputTokens: number; outputTokens: number }> = [];
+    const provider = new OpenAICompatibleProvider({
+      baseUrl: srv.baseUrl,
+      apiKey: 'ibsec_placeholder',
+      model: 'test-model',
+      jsonMode: 'auto',
+      onUsage: (u) => usages.push(u),
+    });
+
+    const OutSchema = z.object({ answer: z.string(), score: z.number() });
+    const first = await provider.generateStructured({
+      systemPrompt: 'Respond JSON',
+      messages: [{ role: 'user', content: 'hi' }],
+      outputSchema: OutSchema,
+    });
+
+    expect(first.data).toEqual({ answer: 'hello neeko', score: 9 });
+    expect(first.usage).toEqual({ inputTokens: 120, outputTokens: 35 });
+    expect(usages).toEqual([{ inputTokens: 120, outputTokens: 35 }]);
+    expect(srv.requests).toHaveLength(2);
+    expect(srv.requests[0]?.body.response_format).toEqual({ type: 'json_object' });
+    expect(srv.requests[1]?.body.response_format).toBeUndefined();
+
+    // Subsequent call remembers json_object is unsupported and skips directly
+    await provider.generateStructured({
+      systemPrompt: 'Respond JSON',
+      messages: [{ role: 'user', content: 'again' }],
+      outputSchema: OutSchema,
+    });
+    expect(srv.requests).toHaveLength(3);
+    expect(srv.requests[2]?.body.response_format).toBeUndefined();
+  });
+
+  it('retries exactly once on Zod/JSON failure and throws cleanly if the repair attempt also fails', async () => {
+    const srv = await startFakeOpenAiServer((_req, res, index) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      if (index === 0) {
+        res.end(
+          JSON.stringify({
+            choices: [{ message: { content: '{"answer": 123}' } }],
+            usage: { prompt_tokens: 50, completion_tokens: 10 },
+          }),
+        );
+        return;
+      }
+      if (index === 1) {
+        res.end(
+          JSON.stringify({
+            choices: [{ message: { content: '{"answer": "fixed"}' } }],
+            usage: { prompt_tokens: 70, completion_tokens: 12 },
+          }),
+        );
+        return;
+      }
+      res.end(
+        JSON.stringify({
+          choices: [{ message: { content: 'not valid json at all' } }],
+          usage: { prompt_tokens: 40, completion_tokens: 5 },
+        }),
+      );
+    });
+    closers.push(srv.close);
+
+    const provider = new OpenAICompatibleProvider({
+      baseUrl: srv.baseUrl,
+      apiKey: 'ibsec_placeholder',
+      model: 'test-model',
+      jsonMode: 'prompt_only',
+    });
+
+    const Schema = z.object({ answer: z.string() });
+    const repaired = await provider.generateStructured({
+      systemPrompt: 'JSON',
+      messages: [{ role: 'user', content: 'test' }],
+      outputSchema: Schema,
+    });
+    expect(repaired.data).toEqual({ answer: 'fixed' });
+    expect(srv.requests).toHaveLength(2);
+
+    // Double failure stops after 1 retry (requests 2 & 3 -> total 4)
+    await expect(
+      provider.generateStructured({
+        systemPrompt: 'JSON',
+        messages: [{ role: 'user', content: 'fail twice' }],
+        outputSchema: Schema,
+      }),
+    ).rejects.toThrow();
+    expect(srv.requests).toHaveLength(4);
+  });
+
+  it('aborts hung upstream requests after timeoutMs and supports tool calls + persona model override', async () => {
+    const srv = await startFakeOpenAiServer((req, res) => {
+      if (req.body.model === 'hung-model') {
+        // Never respond; let client abort cleanly
+        setTimeout(() => {
+          if (!res.writableEnded) res.end();
+        }, 500);
+        return;
+      }
+
+      if (Array.isArray(req.body.tools) && req.body.tools.length > 0) {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  role: 'assistant',
+                  content: null,
+                  tool_calls: [
+                    {
+                      id: 'call_1',
+                      type: 'function',
+                      function: {
+                        name: 'github.list_repos',
+                        arguments: '{"limit": 3}',
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+            usage: { prompt_tokens: 80, completion_tokens: 20 },
+          }),
+        );
+        return;
+      }
+
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                role: 'assistant',
+                content: JSON.stringify({
+                  utterance: '笨蛋，我刚帮你扫了一眼仓库列表。',
+                  channel: 'im',
+                  priority: 'normal',
+                  suggestedMoment: null,
+                }),
+              },
+            },
+          ],
+          usage: { prompt_tokens: 90, completion_tokens: 25 },
+        }),
+      );
+    });
+    closers.push(srv.close);
+
+    const hungProvider = new OpenAICompatibleProvider({
+      baseUrl: srv.baseUrl,
+      apiKey: 'ibsec_k',
+      model: 'hung-model',
+      timeoutMs: 80,
+    });
+    await expect(
+      hungProvider.generateWithTools({
+        systemPrompt: 'tools',
+        messages: [{ role: 'user', content: 'check' }],
+        tools: [],
+      }),
+    ).rejects.toThrow();
+
+    const dualProvider = new OpenAICompatibleProvider({
+      baseUrl: srv.baseUrl,
+      apiKey: 'ibsec_k',
+      model: 'tool-brain-model',
+      personaModel: 'persona-brain-model',
+      jsonMode: 'prompt_only',
+    });
+
+    const toolRes = await dualProvider.generateWithTools({
+      systemPrompt: 'tools',
+      messages: [{ role: 'user', content: 'check repos' }],
+      tools: [
+        {
+          name: 'github.list_repos',
+          description: 'List repos',
+          inputSchema: { type: 'object', properties: { limit: { type: 'number' } } },
+        },
+      ],
+    });
+    expect(toolRes.toolCalls).toEqual([
+      { id: 'call_1', name: 'github.list_repos', arguments: { limit: 3 } },
+    ]);
+    expect(srv.requests.at(-1)?.body.model).toBe('tool-brain-model');
+
+    const personaRes = await dualProvider.express({
+      facts: [],
+      soulExcerpt: 'SOUL',
+      emotionState: createInitialEmotionState('2026-11-23T12:00:00.000Z'),
+      recentMessages: [],
+      nowIso: '2026-11-23T12:00:00.000Z',
+    });
+    expect(personaRes.utterance).toContain('仓库列表');
+    expect(srv.requests.at(-1)?.body.model).toBe('persona-brain-model');
+  });
+
+  it('falls back cleanly to deterministic stubs when stub mode or key is absent', () => {
+    const stubbed = createConfiguredProvidersFromEnv({});
+    expect(stubbed.llmKeyPresent).toBe(false);
+    expect(stubbed.providerId).toBe('stub-deterministic-reasoning');
+
+    const explicitStub = createConfiguredProvidersFromEnv({
+      NEEKO_PROVIDER_MODE: 'stub',
+      NEEKO_LLM_API_KEY: 'ibsec_x',
+      NEEKO_LLM_BASE_URL: 'https://api.deepseek.com/v1',
+      NEEKO_LLM_MODEL: 'deepseek-chat',
+    });
+    expect(explicitStub.llmKeyPresent).toBe(true);
+    expect(explicitStub.providerId).toBe('stub-deterministic-reasoning');
+
+    const live = createConfiguredProvidersFromEnv({
+      NEEKO_LLM_API_KEY: 'ibsec_x',
+      NEEKO_LLM_BASE_URL: 'https://api.deepseek.com/v1',
+      NEEKO_LLM_MODEL: 'deepseek-chat',
+    });
+    expect(live.llmKeyPresent).toBe(true);
+    expect(live.providerId).toBe('openai-compatible');
+  });
+});

@@ -63,6 +63,22 @@ export interface SqlitePragmaInfo {
   readonly userVersion: number;
 }
 
+export interface ConversationTurn {
+  readonly id: string;
+  readonly role: 'user' | 'assistant';
+  readonly channel: string;
+  readonly content: string;
+  readonly createdAt: string;
+}
+
+export interface DailyTokenUsage {
+  readonly dateStr: string;
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly totalTokens: number;
+  readonly requests: number;
+}
+
 export interface BrainStore {
   init(): void;
   close(): void;
@@ -114,6 +130,10 @@ export interface BrainStore {
   setAmbientState(state: RoomAmbientState): void;
   getActiveCallInvite(): ActiveCallInvite | null;
   setActiveCallInvite(invite: ActiveCallInvite | null): void;
+  appendConversationTurn(turn: ConversationTurn, maxRows?: number): void;
+  listRecentConversationTurns(limit: number): ConversationTurn[];
+  getDailyTokenUsage(dateStr: string): DailyTokenUsage;
+  addDailyTokenUsage(dateStr: string, inputTokens: number, outputTokens: number): DailyTokenUsage;
 }
 
 export interface SqliteBrainStoreOptions {
@@ -250,6 +270,26 @@ export class SqliteBrainStore implements BrainStore {
         );
 
         PRAGMA user_version = 1;
+        COMMIT;
+      `);
+    }
+
+    if (currentVersion < 2) {
+      db.exec(`
+        BEGIN;
+
+        CREATE TABLE IF NOT EXISTS conversation_turns (
+          id TEXT PRIMARY KEY,
+          role TEXT NOT NULL,
+          channel TEXT NOT NULL,
+          content TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_conversation_turns_created
+          ON conversation_turns(created_at);
+
+        PRAGMA user_version = 2;
         COMMIT;
       `);
     }
@@ -1081,5 +1121,109 @@ export class SqliteBrainStore implements BrainStore {
     }
     const validated = ActiveCallInviteSchema.parse(invite);
     this.setSystemState('active_call_invite', validated);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Conversation Turns & Daily Token Budget (Step 4)
+  // ---------------------------------------------------------------------------
+
+  public appendConversationTurn(turn: ConversationTurn, maxRows = 100): void {
+    this.runInTransaction((db) => {
+      db.prepare(
+        `INSERT OR REPLACE INTO conversation_turns (id, role, channel, content, created_at)
+         VALUES (?, ?, ?, ?, ?)`,
+      ).run(turn.id, turn.role, turn.channel, turn.content, turn.createdAt);
+
+      if (maxRows > 0) {
+        db.prepare(
+          `DELETE FROM conversation_turns
+           WHERE rowid NOT IN (
+             SELECT rowid FROM conversation_turns
+             ORDER BY created_at DESC, rowid DESC
+             LIMIT ?
+           )`,
+        ).run(maxRows);
+      }
+    });
+  }
+
+  public listRecentConversationTurns(limit: number): ConversationTurn[] {
+    if (limit <= 0) return [];
+    const db = this.getDb();
+    const rows = db
+      .prepare(
+        `SELECT id, role, channel, content, created_at
+         FROM conversation_turns
+         ORDER BY created_at DESC, rowid DESC
+         LIMIT ?`,
+      )
+      .all(limit) as Array<{
+      id: string;
+      role: 'user' | 'assistant';
+      channel: string;
+      content: string;
+      created_at: string;
+    }>;
+
+    return rows
+      .map((r) => ({
+        id: r.id,
+        role: r.role,
+        channel: r.channel,
+        content: r.content,
+        createdAt: r.created_at,
+      }))
+      .reverse();
+  }
+
+  public getDailyTokenUsage(dateStr: string): DailyTokenUsage {
+    const raw = this.getSystemState<DailyTokenUsage>('daily_token_budget');
+    if (!raw || raw.dateStr !== dateStr) {
+      return {
+        dateStr,
+        inputTokens: 0,
+        outputTokens: 0,
+        totalTokens: 0,
+        requests: 0,
+      };
+    }
+    return raw;
+  }
+
+  public addDailyTokenUsage(
+    dateStr: string,
+    inputTokens: number,
+    outputTokens: number,
+  ): DailyTokenUsage {
+    return this.runInTransaction((db) => {
+      const row = db
+        .prepare('SELECT value_json FROM system_state WHERE key = ?')
+        .get('daily_token_budget') as { value_json: string } | undefined;
+
+      const prev = row ? (JSON.parse(row.value_json) as DailyTokenUsage) : null;
+      const base: DailyTokenUsage =
+        prev && prev.dateStr === dateStr
+          ? prev
+          : { dateStr, inputTokens: 0, outputTokens: 0, totalTokens: 0, requests: 0 };
+
+      const addIn = Math.max(0, Math.floor(inputTokens));
+      const addOut = Math.max(0, Math.floor(outputTokens));
+      const next: DailyTokenUsage = {
+        dateStr,
+        inputTokens: base.inputTokens + addIn,
+        outputTokens: base.outputTokens + addOut,
+        totalTokens: base.inputTokens + base.outputTokens + addIn + addOut,
+        requests: base.requests + 1,
+      };
+
+      const nowIso = this.clock.nowIso();
+      db.prepare(
+        `INSERT INTO system_state (key, value_json, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
+      ).run('daily_token_budget', JSON.stringify(next), nowIso);
+
+      return next;
+    });
   }
 }

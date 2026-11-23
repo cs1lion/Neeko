@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
 import {
   FileMemoryStore,
   runNightlyDreaming,
@@ -6,6 +7,7 @@ import {
   type DreamingEventInput,
 } from '@neeko/memory';
 import {
+  BrainHealthStatusSchema,
   createIdleAmbientState,
   createInitialEmotionState,
   decayMood,
@@ -14,6 +16,8 @@ import {
   systemClock,
   type AvatarCommand,
   type BrainDeltaEvent,
+  type BrainEnvReady,
+  type BrainHealthStatus,
   type Clock,
   type DeferredApproval,
   type EmotionMomentType,
@@ -27,9 +31,12 @@ import {
   type ToolFact,
 } from '@neeko/protocol';
 import type { BrainStore, StoredInboxEvent } from './brain-store.js';
+import { getLocalDateParts } from './cron.js';
 import { expressWithGuardrails, StubPersonaProvider } from './persona.js';
+import { combineSoulAndRules, loadSoulDocument, type SoulLoadResult } from './soul-loader.js';
 
 export const DEFAULT_NIGHTLY_DREAMING_TIMER_ID = 'tmr_nightly_dreaming' as const;
+export const DEFAULT_DAILY_TOKEN_BUDGET = 200_000 as const;
 
 export interface AlwaysOnBrainOptions {
   readonly brainStore: BrainStore;
@@ -42,6 +49,12 @@ export interface AlwaysOnBrainOptions {
   readonly coalesceWindowMs?: number;
   readonly maxBatchSize?: number;
   readonly maxAttempts?: number;
+  readonly timezone?: string;
+  readonly dailyTokenBudget?: number;
+  readonly soulPath?: string;
+  readonly soulLoader?: () => Promise<SoulLoadResult>;
+  readonly dataDir?: string;
+  readonly envReadyOverrides?: Partial<Pick<BrainEnvReady, 'llmKeyPresent' | 'githubTokenPresent'>>;
 }
 
 export type BrainDeltaListener = (events: readonly BrainDeltaEvent[]) => void | Promise<void>;
@@ -79,6 +92,19 @@ export class AlwaysOnBrain {
   protected readonly coalesceWindowMs: number;
   protected readonly maxBatchSize: number;
   protected readonly maxAttempts: number;
+  protected readonly timezone: string;
+  protected readonly dailyTokenBudget: number;
+  private readonly soulLoaderFn: () => Promise<SoulLoadResult>;
+  private readonly dataDir?: string;
+  private readonly envReadyOverrides: Partial<
+    Pick<BrainEnvReady, 'llmKeyPresent' | 'githubTokenPresent'>
+  >;
+
+  protected soulState: SoulLoadResult = {
+    loaded: false,
+    content: '',
+    path: 'soul/SOUL.md',
+  };
 
   protected leaseId: string | null = null;
   private started = false;
@@ -98,6 +124,69 @@ export class AlwaysOnBrain {
     this.coalesceWindowMs = options.coalesceWindowMs ?? 350;
     this.maxBatchSize = options.maxBatchSize ?? 20;
     this.maxAttempts = options.maxAttempts ?? 3;
+    this.timezone = options.timezone ?? 'Asia/Shanghai';
+    this.dailyTokenBudget = Math.max(1, options.dailyTokenBudget ?? DEFAULT_DAILY_TOKEN_BUDGET);
+    this.soulLoaderFn = options.soulLoader ?? (() => loadSoulDocument(options.soulPath));
+    this.dataDir = options.dataDir;
+    this.envReadyOverrides = options.envReadyOverrides ?? {};
+  }
+
+  protected getLocalDateStr(): string {
+    const parts = getLocalDateParts(this.clock.now(), this.timezone);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${parts.year}-${pad(parts.month)}-${pad(parts.day)}`;
+  }
+
+  protected async getCombinedSoulExcerpt(): Promise<string> {
+    const userRules = await this.memoryStore.readUserRules();
+    return combineSoulAndRules(this.soulState.content, userRules);
+  }
+
+  public isDailyBudgetExhausted(): boolean {
+    const usage = this.brainStore.getDailyTokenUsage(this.getLocalDateStr());
+    return usage.totalTokens >= this.dailyTokenBudget;
+  }
+
+  public recordTokenUsage(inputTokens: number, outputTokens: number): void {
+    if (inputTokens <= 0 && outputTokens <= 0) return;
+    this.brainStore.addDailyTokenUsage(this.getLocalDateStr(), inputTokens, outputTokens);
+  }
+
+  public async getHealthStatus(): Promise<BrainHealthStatus> {
+    let dataDirWritable = false;
+    try {
+      if (this.dataDir) {
+        await fs.access(this.dataDir, fs.constants.W_OK);
+        dataDirWritable = true;
+      } else {
+        await this.memoryStore.listUserNoteIndex();
+        dataDirWritable = true;
+      }
+    } catch {
+      dataDirWritable = false;
+    }
+
+    const usage = this.brainStore.getDailyTokenUsage(this.getLocalDateStr());
+    const envReady: BrainEnvReady = {
+      llmKeyPresent:
+        this.envReadyOverrides.llmKeyPresent ??
+        Boolean(process.env.NEEKO_LLM_API_KEY && process.env.NEEKO_LLM_API_KEY.trim().length > 0),
+      githubTokenPresent:
+        this.envReadyOverrides.githubTokenPresent ??
+        Boolean(process.env.NEEKO_GITHUB_TOKEN && process.env.NEEKO_GITHUB_TOKEN.trim().length > 0),
+      soulLoaded: this.soulState.loaded,
+    };
+
+    return BrainHealthStatusSchema.parse({
+      ok: true,
+      service: 'neeko-brain',
+      dataDirWritable,
+      providerId: this.reasoningProvider.providerId,
+      dailyTokenUsage: usage.totalTokens,
+      dailyTokenBudget: this.dailyTokenBudget,
+      budgetExhausted: usage.totalTokens >= this.dailyTokenBudget,
+      envReady,
+    });
   }
 
   public onDelta(listener: BrainDeltaListener): () => void {
@@ -119,6 +208,7 @@ export class AlwaysOnBrain {
 
     this.brainStore.init();
     await this.memoryStore.init();
+    this.soulState = await this.soulLoaderFn();
 
     const leaseId = this.brainStore.acquireLease(this.workerId, this.leaseTtlMs);
     if (!leaseId) {
@@ -375,11 +465,18 @@ export class AlwaysOnBrain {
         timestamp: ce.timestamp,
         tags: [ce.source],
       }));
+      const existingNotes = await this.memoryStore.listUserNoteIndex();
       const result = await runNightlyDreaming({
         memoryStore: this.memoryStore,
         reasoningProvider: this.reasoningProvider,
         events: dreamEvents,
         clock: this.clock,
+        soulExcerpt: this.soulState.content,
+        existingNoteSummaries: existingNotes.map((n) => ({
+          slug: n.slug,
+          title: n.title,
+          tags: n.tags,
+        })),
       });
       const reloadedMood = await this.memoryStore.loadMoodState();
       nextMood = reloadedMood.state;
@@ -442,7 +539,7 @@ export class AlwaysOnBrain {
       await this.memoryStore.saveMoodState(nextMood, event.id);
     }
 
-    const soulExcerpt = await this.memoryStore.readUserRules();
+    const soulExcerpt = await this.getCombinedSoulExcerpt();
     const recentMsgs = (await this.memoryStore.listPastMessages())
       .slice(-5)
       .map((m) => m.snippet);
@@ -572,7 +669,8 @@ export class AlwaysOnBrain {
       this.brainStore.getAmbientState() ?? createIdleAmbientState(this.clock.nowIso());
     const activeCallInvite = this.brainStore.getActiveCallInvite();
     const recentOutbox = this.brainStore.listRecentOutbox(20);
-    const memorySummary = await this.memoryStore.getMemorySummary(pendingApprovals.length);
+    const baseSummary = await this.memoryStore.getMemorySummary(pendingApprovals.length);
+    const usage = this.brainStore.getDailyTokenUsage(this.getLocalDateStr());
 
     return {
       emotionState: moodState,
@@ -581,7 +679,11 @@ export class AlwaysOnBrain {
       pendingApprovals,
       activeCallInvite,
       recentOutbox,
-      memorySummary,
+      memorySummary: {
+        ...baseSummary,
+        dailyTokenUsage: usage.totalTokens,
+        dailyTokenBudget: this.dailyTokenBudget,
+      },
     };
   }
 }

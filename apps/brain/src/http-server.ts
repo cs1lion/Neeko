@@ -94,7 +94,8 @@ export class BrainHttpServer {
       }
 
       if (method === 'GET' && url.pathname === '/internal/health') {
-        sendJson(res, 200, { ok: true, service: 'neeko-brain' });
+        const health = await this.brain.getHealthStatus();
+        sendJson(res, 200, health);
         return;
       }
 

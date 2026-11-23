@@ -12,3 +12,5 @@ export * from './governed-brain.js';
 export * from './http-utils.js';
 export * from './reverse-pusher.js';
 export * from './http-server.js';
+export * from './soul-loader.js';
+export * from './openai-compatible-provider.js';
