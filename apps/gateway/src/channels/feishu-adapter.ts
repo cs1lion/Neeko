@@ -528,8 +528,15 @@ export class FeishuChannelAdapter implements ChannelAdapter {
         wakeController: this.wakeController,
         publicOrigin: this.publicOrigin,
       });
-      this.log(`slash command ${slashCmd} replied`);
-      await this.transport.sendText(this.allowedOpenId, reply);
+      try {
+        const res = await this.transport.sendText(this.allowedOpenId, reply);
+        this.log(`slash command ${slashCmd} replied (messageId=${res.messageId})`);
+      } catch (err) {
+        this.log(
+          `slash command ${slashCmd} reply FAILED: ${err instanceof Error ? err.message : String(err)}`,
+        );
+        throw err;
+      }
       return;
     }
 
