@@ -14,6 +14,11 @@ import { EmailProxyActionPlugin } from './tools/email-proxy-plugin.js';
 import { GitHubActionPlugin } from './tools/github-plugin.js';
 import { WebWeatherActionPlugin } from './tools/web-weather-plugin.js';
 import { WorkspaceNotesActionPlugin } from './tools/workspace-plugin.js';
+import { loadRepoEnvFileForLocalRun } from './env-file.js';
+
+// Local runs: load repository-root `.env` before any env read (existing env wins,
+// production is skipped). Secrets are never printed — only the applied key count.
+loadRepoEnvFileForLocalRun(import.meta.url, (line) => console.log(`[brain] ${line}`));
 
 installSqliteWarningFilter();
 

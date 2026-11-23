@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 
@@ -8,6 +9,43 @@ interface ManagedChild {
 }
 
 const repoRoot = process.cwd();
+
+const ENV_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/**
+ * Load the repository-root `.env` for local runs before spawning children.
+ * Existing environment variables always win; values are never printed.
+ */
+function loadRootEnvFile(): void {
+  if (process.env.NODE_ENV === 'production') return;
+  const envPath = path.join(repoRoot, '.env');
+  if (!fs.existsSync(envPath)) return;
+  let applied = 0;
+  try {
+    for (const line of fs.readFileSync(envPath, 'utf8').split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const eq = trimmed.indexOf('=');
+      if (eq <= 0) continue;
+      const key = trimmed.slice(0, eq).trim();
+      if (!ENV_KEY_PATTERN.test(key) || process.env[key] !== undefined) continue;
+      let value = trimmed.slice(eq + 1).trim();
+      if (
+        (value.startsWith('"') && value.endsWith('"')) ||
+        (value.startsWith("'") && value.endsWith("'"))
+      ) {
+        value = value.slice(1, -1);
+      }
+      process.env[key] = value;
+      applied += 1;
+    }
+  } catch {
+    return;
+  }
+  console.log(`[dev:live] loaded ${envPath} (${applied} new vars; existing environment preserved)`);
+}
+
+loadRootEnvFile();
 const tsxCli = path.join(repoRoot, 'node_modules', 'tsx', 'dist', 'cli.mjs');
 const viteCli = path.join(repoRoot, 'apps', 'client', 'node_modules', 'vite', 'bin', 'vite.js');
 const internalToken = process.env.NEEKO_INTERNAL_TOKEN ?? 'neeko-local-dev-internal-token';

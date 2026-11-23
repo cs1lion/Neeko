@@ -14,6 +14,11 @@ import { OwnerAuthManager } from './owner-auth.js';
 import { GatewayPatrolScheduler } from './patrol-scheduler.js';
 import { createProxyAwareFetch } from './proxy-fetch.js';
 import { InstaBoxWakeController, LocalWakeController } from './wake-controller.js';
+import { loadRepoEnvFileForLocalRun } from './env-file.js';
+
+// Local runs: load repository-root `.env` before any env read (existing env wins,
+// production is skipped). Secrets are never printed — only the applied key count.
+loadRepoEnvFileForLocalRun(import.meta.url, (line) => console.log(`[gateway] ${line}`));
 
 function createEmailProxyFromEnv(): EmailProxyService | undefined {
   const imapHost = process.env.NEEKO_IMAP_HOST?.trim();
@@ -123,6 +128,8 @@ async function main(): Promise<void> {
         brainTransport: transport as BrainTransport,
         wakeController: wakeController as BrainWakeController,
         publicOrigin,
+        // Audit rejected senders: this is how the owner discovers their app-scoped open_id.
+        onLog: (line) => console.log(`[gateway][feishu] ${line}`),
       }),
     );
   }
@@ -154,6 +161,11 @@ async function main(): Promise<void> {
       wakeController,
       publicOrigin,
       fetchFn: proxyFetch,
+      onAuditIgnore: (info) => {
+        console.warn(
+          `[gateway][telegram] ignored inbound (reason=${info.reason}, sender=${info.senderId})`,
+        );
+      },
     });
     adapters.push(telegramAdapter);
   }
@@ -217,10 +229,18 @@ async function main(): Promise<void> {
   const addr = await server.start();
   await channelHub.start();
   patrolScheduler?.start();
-  const channelNames = adapters.map((a) => a.channelId).join(',') || 'none';
+  const feishuEnabled = adapters.some((adapter) => adapter.channelId === 'feishu');
+  const barkEnabled = adapters.some((adapter) => adapter.channelId === 'bark');
+  const channelSummary = [
+    `feishu=${feishuEnabled ? 'enabled(ws)' : 'disabled'}`,
+    `telegram=${telegramAdapter ? `enabled(${telegramAdapter.deliveryMode})` : 'disabled'}`,
+    `bark=${barkEnabled ? 'enabled' : 'disabled'}`,
+    `emailProxy=${emailProxy ? 'enabled' : 'disabled'}`,
+  ].join(', ');
   console.log(
-    `[gateway] Listening on ${addr.url} (brain=${brainUrl}, wake=${wakeMode}, auth=${ownerAuth.authRequired}, channels=${channelNames}, emailProxy=${Boolean(emailProxy)}, patrol=${Boolean(patrolScheduler)}, epoch=${server.serverEpoch})`,
+    `[gateway] Listening on ${addr.url} (brain=${brainUrl}, wake=${wakeMode}, auth=${ownerAuth.authRequired}, patrol=${Boolean(patrolScheduler)}, epoch=${server.serverEpoch})`,
   );
+  console.log(`[gateway] channels: ${channelSummary}`);
 
   let shuttingDown = false;
   const shutdown = async (signal: string) => {

@@ -17,6 +17,7 @@ Scope：`apps/gateway` 是唯一面向公网的单主人边缘服务（鉴权、
 ## 3. 密钥分层与部署可验证性
 
 - Gateway 长期密钥只来自环境变量（Tier 2），不落盘、不进客户端构建产物。
+- 本地启动（`pnpm dev:live`、Gateway/Brain 直启）会自动加载仓库根 `.env`：只补缺失键、不覆盖既有环境变量、不打印任何值、`NODE_ENV=production` 时整体跳过。
 - Brain 的 `/data/neeko/runtime.env` 只放非密钥参数（`chmod 600`），密钥走 InstaBox Org Secrets 由 `systemd` 环境继承；继承是否真正生效必须由 `/internal/health` 的布尔 `envReady` 证明，不能靠“假定继承成功”。
 
 ## 4. 安全回归测试习惯

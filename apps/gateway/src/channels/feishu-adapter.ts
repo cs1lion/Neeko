@@ -160,10 +160,18 @@ export class LarkSdkFeishuTransport implements FeishuTransport {
       loggerLevel: lark.LoggerLevel.warn,
     }).register({
       'im.message.receive_v1': async (data) => {
-        if (data.message.message_type !== 'text') return;
         const senderOpenId = data.sender.sender_id?.open_id ?? '';
+        if (data.message.message_type !== 'text') {
+          console.log(
+            `[gateway][feishu] inbound ignored (message_type=${data.message.message_type}, sender=${senderOpenId})`,
+          );
+          return;
+        }
         const text = extractFeishuTextContent(data.message.content).trim();
-        if (!text) return;
+        if (!text) {
+          console.log(`[gateway][feishu] inbound ignored (empty text, sender=${senderOpenId})`);
+          return;
+        }
         const createTimeMs = Number(data.message.create_time);
         await handlers.onTextMessage({
           messageId: data.message.message_id,
@@ -267,6 +275,8 @@ export interface FeishuChannelAdapterOptions {
     readonly senderOpenId: string;
     readonly chatType?: string;
   }) => void;
+  /** Human-readable flow log sink (already prefixed by the caller). */
+  readonly onLog?: (line: string) => void;
 }
 
 export class FeishuChannelAdapter implements ChannelAdapter {
@@ -281,6 +291,7 @@ export class FeishuChannelAdapter implements ChannelAdapter {
   private readonly wakeController?: BrainWakeController;
   private readonly publicOrigin?: string;
   private readonly onAuditIgnore?: FeishuChannelAdapterOptions['onAuditIgnore'];
+  private readonly onLog?: (line: string) => void;
 
   private readonly inboundHandlers = new Set<(event: InboxEvent) => Promise<void> | void>();
   private readonly approvalMessageIds = new Map<string, string>();
@@ -293,13 +304,26 @@ export class FeishuChannelAdapter implements ChannelAdapter {
     this.wakeController = options.wakeController;
     this.publicOrigin = options.publicOrigin;
     this.onAuditIgnore = options.onAuditIgnore;
+    this.onLog = options.onLog;
+  }
+
+  private log(line: string): void {
+    this.onLog?.(line);
   }
 
   public async start(): Promise<void> {
-    await this.transport.start({
-      onTextMessage: (msg) => this.handleInboundText(msg),
-      onCardAction: (action) => this.handleCardAction(action),
-    });
+    try {
+      await this.transport.start({
+        onTextMessage: (msg) => this.handleInboundText(msg),
+        onCardAction: (action) => this.handleCardAction(action),
+      });
+      this.log('websocket long-connection ready (owner lock active, p2p only)');
+    } catch (err) {
+      this.log(
+        `websocket long-connection failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      throw err;
+    }
   }
 
   public async stop(): Promise<void> {
@@ -466,6 +490,7 @@ export class FeishuChannelAdapter implements ChannelAdapter {
   private async handleInboundText(msg: FeishuInboundTextMessage): Promise<void> {
     if (msg.chatType !== 'p2p') {
       this.ignoredCount += 1;
+      this.log(`inbound dropped: non-p2p chat (chatType=${msg.chatType}, sender=${msg.senderOpenId})`);
       this.onAuditIgnore?.({
         reason: 'non_p2p',
         senderOpenId: msg.senderOpenId,
@@ -476,6 +501,7 @@ export class FeishuChannelAdapter implements ChannelAdapter {
 
     if (msg.senderOpenId !== this.allowedOpenId) {
       this.ignoredCount += 1;
+      this.log(`inbound dropped: unauthorized open_id=${msg.senderOpenId}`);
       this.onAuditIgnore?.({
         reason: 'unauthorized_open_id',
         senderOpenId: msg.senderOpenId,
@@ -493,6 +519,8 @@ export class FeishuChannelAdapter implements ChannelAdapter {
       if (oldest) this.seenMessageIds.delete(oldest);
     }
 
+    this.log(`owner inbound accepted (messageId=${msg.messageId}, chars=${msg.text.length})`);
+
     const slashCmd = parseSlashCommand(msg.text);
     if (slashCmd) {
       const reply = await handleSlashCommand(slashCmd, {
@@ -500,6 +528,7 @@ export class FeishuChannelAdapter implements ChannelAdapter {
         wakeController: this.wakeController,
         publicOrigin: this.publicOrigin,
       });
+      this.log(`slash command ${slashCmd} replied`);
       await this.transport.sendText(this.allowedOpenId, reply);
       return;
     }
@@ -521,14 +550,19 @@ export class FeishuChannelAdapter implements ChannelAdapter {
 
     try {
       await this.dispatchInboundEvent(event);
+      this.log(`owner message delivered to brain (eventId=${event.id})`);
     } catch (err) {
       if (err instanceof BrainCooldownError) {
+        this.log(`brain cooling down, replied with retry hint (${err.retryAfterSeconds ?? '?'}s)`);
         await this.transport.sendText(
           this.allowedOpenId,
           formatBrainCooldownMessage(err),
         );
         return;
       }
+      this.log(
+        `brain delivery failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
       throw err;
     }
   }
@@ -538,6 +572,7 @@ export class FeishuChannelAdapter implements ChannelAdapter {
   ): Promise<FeishuCardActionResponse> {
     if (action.operatorOpenId !== this.allowedOpenId) {
       this.ignoredCount += 1;
+      this.log(`card action dropped: unauthorized open_id=${action.operatorOpenId}`);
       this.onAuditIgnore?.({
         reason: 'unauthorized_open_id',
         senderOpenId: action.operatorOpenId,
@@ -574,6 +609,7 @@ export class FeishuChannelAdapter implements ChannelAdapter {
 
     try {
       await this.dispatchInboundEvent(event);
+      this.log(`owner approval decision delivered to brain (approvalId=${approvalId}, decision=${decision})`);
       return {
         toast: {
           type: 'success',
@@ -582,10 +618,14 @@ export class FeishuChannelAdapter implements ChannelAdapter {
       };
     } catch (err) {
       if (err instanceof BrainCooldownError) {
+        this.log('approval decision rejected: brain cooling down');
         return {
           toast: { type: 'warning', content: formatBrainCooldownMessage(err) },
         };
       }
+      this.log(
+        `approval decision failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
       return {
         toast: { type: 'error', content: '提交审批状态失败，请稍后重试' },
       };

@@ -54,6 +54,11 @@ export class TelegramChannelAdapter implements ChannelAdapter {
 
   public ignoredCount = 0;
 
+  /** Delivery mode, exposed for startup diagnostics only. */
+  public get deliveryMode(): 'polling' | 'webhook' {
+    return this.mode;
+  }
+
   private readonly botToken: string;
   private readonly allowedUserId: string;
   private readonly brainTransport: BrainTransport;
