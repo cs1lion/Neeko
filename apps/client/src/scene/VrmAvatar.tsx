@@ -13,9 +13,11 @@ import {
 } from '../engine/types.js';
 import type { SceneBridge } from './scene-bridge.js';
 import { applyLookTuningToMToonSnapshots, type LoadedVrmAsset } from './vrm-loader.js';
+import { bindVrmaClipsToVrm, type BoundVrmaMixer, type LoadedVrmaLibrary } from './vrma-loader.js';
 
 interface VrmAvatarProps {
   asset: LoadedVrmAsset;
+  vrmaLibrary: LoadedVrmaLibrary | null;
   bridge: SceneBridge;
 }
 
@@ -27,13 +29,27 @@ const RAD_TO_DEG = 180 / Math.PI;
  * ExpressionManager (with alias & fallback synthesis), LookAt, MToon tuning, and
  * 2 lightweight invisible proxy colliders for fast iOS tap-to-poke raycasting.
  */
-export function VrmAvatar({ asset, bridge }: VrmAvatarProps) {
+export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
+  const rootRef = useRef<THREE.Group>(null);
   const headProxyRef = useRef<THREE.Mesh>(null);
   const chestProxyRef = useRef<THREE.Mesh>(null);
 
   const synthWeightsRef = useRef(createSynthesizedVrmWeights());
   const tempWorldPosRef = useRef(new THREE.Vector3());
   const baseGroundYRef = useRef(asset.vrm.scene.position.y);
+  const activeVrmaKeyRef = useRef<string | null>(null);
+
+  const boundMixer = useMemo<BoundVrmaMixer | null>(() => {
+    if (!vrmaLibrary || vrmaLibrary.animations.size === 0) return null;
+    return bindVrmaClipsToVrm(asset.vrm, vrmaLibrary);
+  }, [asset, vrmaLibrary]);
+
+  useEffect(() => {
+    return () => {
+      activeVrmaKeyRef.current = null;
+      boundMixer?.dispose();
+    };
+  }, [boundMixer]);
 
   // Pre-resolve normalized bone nodes once per loaded VRM asset
   const cachedBones = useMemo(() => {
@@ -55,6 +71,8 @@ export function VrmAvatar({ asset, bridge }: VrmAvatarProps) {
   useEffect(() => {
     baseGroundYRef.current = asset.vrm.scene.position.y;
     bridge.runtime.setModelLacksNativeBlush(!asset.expressionBindings.hasNativeBlush);
+    bridge.runtime.resetAvatarFade();
+    asset.vrm.springBoneManager?.reset();
     bridge.proxyColliders.head = headProxyRef.current;
     bridge.proxyColliders.chest = chestProxyRef.current;
 
@@ -73,16 +91,63 @@ export function VrmAvatar({ asset, bridge }: VrmAvatarProps) {
     const frame = bridge.runtime.frame;
     const dt = bridge.lastFrameDeltaSec;
 
+    // 0. Smooth 0.45s reveal scale on async avatar swap/boot
+    if (rootRef.current) {
+      const revealScale = 0.94 + 0.06 * frame.avatarFadeOpacity;
+      rootRef.current.scale.setScalar(revealScale);
+    }
+
     // 1. Apply subtle vertical bounce from gesture/poke without breaking y=0 ground anchor
     vrm.scene.position.y = baseGroundYRef.current + frame.hipsOffsetY;
 
-    // 2. Drive VRM Normalized Bones uniformly (shields 0.x vs 1.0 axis differences)
-    for (let i = 0; i < NORMALIZED_BONE_NAMES.length; i++) {
-      const node = cachedBones.nodes[i];
-      if (!node) continue;
-      const boneName = NORMALIZED_BONE_NAMES[i]!;
-      const euler = frame.bones[boneName];
-      node.rotation.set(euler.x, euler.y, euler.z);
+    // 2. Dual-track motion: play matching .vrma AnimationClip when loaded, else Layer 1 procedural Normalized Bones
+    const stageMotion = bridge.inputs.stageMotion;
+    const requestedClipKey =
+      stageMotion?.active && stageMotion.clipName
+        ? stageMotion.clipName
+        : (bridge.inputs.baseMotion ?? 'idle');
+    const vrmaAction = boundMixer?.actions.get(requestedClipKey) ?? null;
+
+    if (boundMixer && vrmaAction) {
+      if (activeVrmaKeyRef.current !== requestedClipKey) {
+        const prevAction = activeVrmaKeyRef.current
+          ? boundMixer.actions.get(activeVrmaKeyRef.current)
+          : null;
+        vrmaAction.reset().play();
+        if (prevAction && prevAction !== vrmaAction) {
+          prevAction.crossFadeTo(vrmaAction, 0.35, true);
+        }
+        activeVrmaKeyRef.current = requestedClipKey;
+      }
+      if (stageMotion?.active && stageMotion.audioTimeSec !== undefined) {
+        vrmaAction.time = stageMotion.audioTimeSec;
+      }
+      boundMixer.mixer.update(dt);
+
+      // Additive Layer 1 head/neck gaze micro-overlay on top of .vrma base pose
+      const neckNode = cachedBones.nodes[4];
+      const headNode = cachedBones.nodes[5];
+      if (neckNode) {
+        neckNode.rotation.y += frame.gaze.headYaw * 0.25;
+        neckNode.rotation.x += frame.gaze.headPitch * 0.25;
+      }
+      if (headNode) {
+        headNode.rotation.y += frame.gaze.headYaw * 0.45;
+        headNode.rotation.x += frame.gaze.headPitch * 0.45;
+      }
+    } else {
+      if (activeVrmaKeyRef.current !== null && boundMixer) {
+        boundMixer.mixer.stopAllAction();
+        activeVrmaKeyRef.current = null;
+      }
+      // Drive VRM Normalized Bones uniformly from Layer 1 procedural fallback
+      for (let i = 0; i < NORMALIZED_BONE_NAMES.length; i++) {
+        const node = cachedBones.nodes[i];
+        if (!node) continue;
+        const boneName = NORMALIZED_BONE_NAMES[i]!;
+        const euler = frame.bones[boneName];
+        node.rotation.set(euler.x, euler.y, euler.z);
+      }
     }
 
     // 3. Apply synthesized expressions & lip-sync visemes
@@ -156,7 +221,7 @@ export function VrmAvatar({ asset, bridge }: VrmAvatarProps) {
   const chestRadius = Math.max(0.17, asset.metrics.height * 0.14);
 
   return (
-    <group name="neeko-vrm-root">
+    <group ref={rootRef} name="neeko-vrm-root">
       <primitive object={asset.vrm.scene} />
       {/* Lightweight invisible proxy colliders — ONLY targets ever raycasted on tap (0 draw calls) */}
       <mesh ref={headProxyRef} position={[0, asset.metrics.headY, 0]}>

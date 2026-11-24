@@ -35,9 +35,31 @@ export const NORMALIZED_BONE_NAMES = [
   'rightUpperArm',
   'leftLowerArm',
   'rightLowerArm',
+  'leftUpperLeg',
+  'rightUpperLeg',
+  'leftLowerLeg',
+  'rightLowerLeg',
+  'leftFoot',
+  'rightFoot',
 ] as const;
 
 export type NormalizedBoneName = (typeof NORMALIZED_BONE_NAMES)[number];
+
+export type BaseMotionSlot =
+  | 'idle'
+  | 'walk'
+  | 'sit_idle'
+  | 'wave'
+  | 'stretch'
+  | 'hands_on_hips'
+  | 'stage_perform';
+
+export interface StageMotionInput {
+  active: boolean;
+  clipName?: string;
+  audioTimeSec?: number;
+  beatPulse: number;
+}
 
 export type BonePoseMap = Record<NormalizedBoneName, EulerMutable>;
 
@@ -142,6 +164,7 @@ export interface AvatarFrameOutput {
   bones: BonePoseMap;
   hipsOffsetY: number;
   pokeBlushPulse: number;
+  avatarFadeOpacity: number;
   lighting: ComputedLighting;
   /** True while transient motion (gesture/transition/lip-sync/poke) warrants 60fps. */
   wantsHighFps: boolean;
@@ -160,6 +183,8 @@ export interface AvatarRuntimeInputs {
   micAmplitude: number;
   micViseme: VowelViseme;
   simulatedSpeechActive: boolean;
+  baseMotion?: BaseMotionSlot;
+  stageMotion?: StageMotionInput;
 }
 
 export type ActiveGestureState = {

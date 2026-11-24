@@ -9,14 +9,18 @@ import { createZeroBonePoseMap, GestureEngine, writeRelaxedIdlePose } from './ge
 import { createInitialComputedLighting, LightingComposer } from './lighting-composer.js';
 import { LipSyncEngine, type LipSyncStepInput, type LipSyncStepResult } from './lipsync-engine.js';
 import { clamp, clampDt, createSeededRng, damp, SpringScalar } from './math.js';
+import { MotionTrackEngine } from './motion-track-engine.js';
 import {
   EXPRESSION_CHANNELS,
   type AvatarFrameOutput,
   type AvatarRuntimeInputs,
+  type BaseMotionSlot,
+  type BonePoseMap,
   type ExpressionChannel,
   type ExpressionStateMap,
   type PokeZone,
   type Rng,
+  type StageMotionInput,
 } from './types.js';
 
 export interface AvatarRuntimeOptions {
@@ -34,8 +38,11 @@ export class AvatarRuntime {
   private readonly breathingEngine: BreathingEngine;
   private readonly gazeEngine: GazeEngine;
   private readonly gestureEngine: GestureEngine;
+  private readonly motionTrackEngine: MotionTrackEngine;
   private readonly lipSyncEngine: LipSyncEngine;
   private readonly lightingComposer: LightingComposer;
+  private readonly baseBonesScratch: BonePoseMap = createZeroBonePoseMap();
+  private readonly defaultStageMotion: StageMotionInput = { active: false, beatPulse: 0 };
 
   private readonly expressionSprings: Record<ExpressionChannel, SpringScalar>;
   private readonly expressionTargets: ExpressionStateMap;
@@ -65,6 +72,7 @@ export class AvatarRuntime {
     this.breathingEngine = new BreathingEngine();
     this.gazeEngine = new GazeEngine(rng);
     this.gestureEngine = new GestureEngine();
+    this.motionTrackEngine = new MotionTrackEngine();
     this.lipSyncEngine = new LipSyncEngine(rng);
     this.lightingComposer = new LightingComposer();
 
@@ -101,9 +109,15 @@ export class AvatarRuntime {
       bones: initialBones,
       hipsOffsetY: 0,
       pokeBlushPulse: 0,
+      avatarFadeOpacity: 1,
       lighting: createInitialComputedLighting(),
       wantsHighFps: false,
     };
+  }
+
+  public resetAvatarFade(): void {
+    this.motionTrackEngine.resetFade();
+    this.frame.avatarFadeOpacity = 0;
   }
 
   public setModelLacksNativeBlush(lacks: boolean): void {
@@ -210,7 +224,16 @@ export class AvatarRuntime {
     this.frame.activeLipSyncSource = this.lipSyncResultScratch.activeSource;
     this.frame.lipSyncAmplitude = this.lipSyncResultScratch.amplitude;
 
-    // 6. Procedural Humanoid Normalized Bone pose & gesture engine
+    // 6. Procedural Humanoid Base Motion + Normalized Bone pose & gesture engine
+    const activeBaseMotion: BaseMotionSlot = inputs.stageMotion?.active
+      ? 'stage_perform'
+      : (inputs.baseMotion ?? 'idle');
+    const stageMotion = inputs.stageMotion ?? this.defaultStageMotion;
+    const useBaseTrack = activeBaseMotion !== 'idle' || stageMotion.active;
+    if (useBaseTrack) {
+      this.motionTrackEngine.step(dt, activeBaseMotion, stageMotion, this.baseBonesScratch);
+    }
+
     const shyBodyBoost = this.modelLacksNativeBlush ? this.frame.expressions.blush : 0;
     this.frame.hipsOffsetY = this.gestureEngine.step(
       dt,
@@ -219,7 +242,11 @@ export class AvatarRuntime {
       this.frame.gaze,
       shyBodyBoost,
       this.frame.bones,
+      useBaseTrack ? this.baseBonesScratch : null,
     );
+
+    // 6b. Avatar async fade-in progression (0.45s)
+    this.frame.avatarFadeOpacity = this.motionTrackEngine.stepFade(dt);
 
     // 7. Room lighting composition (Moment base + user non-destructive LookTuning + retro monitor ambient)
     this.lightingComposer.step(
@@ -234,6 +261,10 @@ export class AvatarRuntime {
     // 8. Signal whether current activity deserves 60fps
     this.frame.wantsHighFps =
       inputs.touchDragActive ||
+      stageMotion.active ||
+      activeBaseMotion === 'walk' ||
+      this.motionTrackEngine.isCrossFading() ||
+      this.frame.avatarFadeOpacity < 1 ||
       this.frame.activeLipSyncSource !== 'idle' ||
       this.frame.lipSyncAmplitude > 0.02 ||
       this.pokeBlushPulse > 0.02 ||

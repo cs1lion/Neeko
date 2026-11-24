@@ -45,6 +45,11 @@ import {
   tryLoadDefaultVrm,
   type LoadedVrmAsset,
 } from './scene/vrm-loader.js';
+import {
+  loadVrmaFromFile,
+  loadVrmaLibrary,
+  type LoadedVrmaLibrary,
+} from './scene/vrma-loader.js';
 import { loadClientPreferences, saveClientPreferences } from './storage/preferences.js';
 
 const INITIAL_TELEMETRY: TelemetrySnapshot = {
@@ -95,6 +100,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
   const [manualViseme, setManualViseme] = useState<VowelViseme | null>(null);
 
   const [vrmAsset, setVrmAsset] = useState<LoadedVrmAsset | null>(null);
+  const [vrmaLibrary, setVrmaLibrary] = useState<LoadedVrmaLibrary | null>(null);
   const [vrmLoading, setVrmLoading] = useState(false);
   const [activeCaption, setActiveCaption] = useState<MomentPresetMeta | null>(null);
   const [liveCaption, setLiveCaption] = useState<LiveCaptionMeta | null>(null);
@@ -273,14 +279,18 @@ export function App({ onCallAccepted }: AppProps = {}) {
     });
   }, [lookTuning, cameraPreset, showTelemetry]);
 
-  // Attempt loading optional default `/models/neeko.vrm` on boot
+  // Attempt loading optional default `/models/neeko.vrm` and `/animations/manifest.json` asynchronously on boot
   useEffect(() => {
     let cancelled = false;
-    void tryLoadDefaultVrm('/models/neeko.vrm').then((loaded) => {
+    void Promise.all([
+      tryLoadDefaultVrm('/models/neeko.vrm'),
+      loadVrmaLibrary('/animations/manifest.json'),
+    ]).then(([loaded, library]) => {
       if (cancelled) {
         disposeLoadedVrm(loaded);
         return;
       }
+      setVrmaLibrary(library);
       if (loaded) {
         const previous = vrmAssetRef.current;
         vrmAssetRef.current = loaded;
@@ -525,11 +535,33 @@ export function App({ onCallAccepted }: AppProps = {}) {
       e.preventDefault();
       setDragHoverVrm(false);
       const file = e.dataTransfer.files?.[0];
-      if (file) {
-        void handlePickVrmFile(file);
+      if (!file) return;
+      if (file.name.toLowerCase().endsWith('.vrma')) {
+        void loadVrmaFromFile(file)
+          .then(({ name, animation }) => {
+            setVrmaLibrary((prev) => {
+              const nextMap = new Map(prev?.animations ?? []);
+              const nextLoops = new Map(prev?.loopByKey ?? []);
+              nextMap.set(name, animation);
+              nextLoops.set(name, true);
+              return { animations: nextMap, loopByKey: nextLoops };
+            });
+            bridgeRef.current.inputs.stageMotion = {
+              active: true,
+              clipName: name,
+              beatPulse: 0.65,
+            };
+            bridgeRef.current.scheduler.markActivity(performance.now());
+            showToast(`已载入 .vrma 动作「${name}」`, 'success', 2800);
+          })
+          .catch((err) => {
+            showToast(err instanceof Error ? err.message : '.vrma 动画加载失败', 'error', 4200);
+          });
+        return;
       }
+      void handlePickVrmFile(file);
     },
-    [handlePickVrmFile],
+    [handlePickVrmFile, showToast],
   );
 
   return (
@@ -543,6 +575,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
       <NeekoCanvas
         bridge={bridgeRef.current}
         vrmAsset={vrmAsset}
+        vrmaLibrary={vrmaLibrary}
         freeOrbit={freeOrbit}
         onContextLost={handleContextLost}
         onContextRestored={handleContextRestored}

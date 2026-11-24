@@ -74,6 +74,8 @@ export function createSceneBridge(
       micAmplitude: 0,
       micViseme: 'aa',
       simulatedSpeechActive: false,
+      baseMotion: 'idle',
+      stageMotion: { active: false, beatPulse: 0 },
     },
     cameraPreset: initialPreset,
     drawerOpen: false,

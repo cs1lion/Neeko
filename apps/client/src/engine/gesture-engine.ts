@@ -39,6 +39,14 @@ export const BONE_LIMITS: Readonly<Record<NormalizedBoneName, BoneAxisLimits>> =
   // Forearm natural elbow hinge: left bends forward with negative Y; right bends forward with positive Y.
   leftLowerArm: { minX: -0.35, maxX: 0.35, minY: -1.75, maxY: 0.08, minZ: -0.35, maxZ: 0.35 },
   rightLowerArm: { minX: -0.35, maxX: 0.35, minY: -0.08, maxY: 1.75, minZ: -0.35, maxZ: 0.35 },
+  // Legs in VRM Normalized Bone space (+Z forward): negative X swings thigh forward (sitting/stepping), positive X swings back.
+  leftUpperLeg: { minX: -1.55, maxX: 0.55, minY: -0.35, maxY: 0.35, minZ: -0.35, maxZ: 0.35 },
+  rightUpperLeg: { minX: -1.55, maxX: 0.55, minY: -0.35, maxY: 0.35, minZ: -0.35, maxZ: 0.35 },
+  // Knee hinge bends backward (positive X in VRM Normalized space).
+  leftLowerLeg: { minX: -0.05, maxX: 1.75, minY: -0.15, maxY: 0.15, minZ: -0.15, maxZ: 0.15 },
+  rightLowerLeg: { minX: -0.05, maxX: 1.75, minY: -0.15, maxY: 0.15, minZ: -0.15, maxZ: 0.15 },
+  leftFoot: { minX: -0.55, maxX: 0.55, minY: -0.25, maxY: 0.25, minZ: -0.25, maxZ: 0.25 },
+  rightFoot: { minX: -0.55, maxX: 0.55, minY: -0.25, maxY: 0.25, minZ: -0.25, maxZ: 0.25 },
 };
 
 export function createZeroBonePoseMap(): BonePoseMap {
@@ -55,6 +63,12 @@ export function createZeroBonePoseMap(): BonePoseMap {
     rightUpperArm: { x: 0, y: 0, z: 0 },
     leftLowerArm: { x: 0, y: 0, z: 0 },
     rightLowerArm: { x: 0, y: 0, z: 0 },
+    leftUpperLeg: { x: 0, y: 0, z: 0 },
+    rightUpperLeg: { x: 0, y: 0, z: 0 },
+    leftLowerLeg: { x: 0, y: 0, z: 0 },
+    rightLowerLeg: { x: 0, y: 0, z: 0 },
+    leftFoot: { x: 0, y: 0, z: 0 },
+    rightFoot: { x: 0, y: 0, z: 0 },
   };
 }
 
@@ -164,6 +178,7 @@ export class GestureEngine {
     gaze: GazeFrameOutput,
     shyBodyBoost: number,
     outBones: BonePoseMap,
+    basePoseOverride?: BonePoseMap | null,
   ): number {
     this.setGesture(gesture);
 
@@ -178,8 +193,17 @@ export class GestureEngine {
       }
     }
 
-    // 1. Start from relaxed idle baseline (zero allocation)
-    writeRelaxedIdlePose(this.targets);
+    // 1. Start from procedural BaseMotion slot if active, otherwise relaxed idle baseline
+    if (basePoseOverride) {
+      for (let i = 0; i < NORMALIZED_BONE_NAMES.length; i++) {
+        const bone = NORMALIZED_BONE_NAMES[i]!;
+        this.targets[bone].x = basePoseOverride[bone].x;
+        this.targets[bone].y = basePoseOverride[bone].y;
+        this.targets[bone].z = basePoseOverride[bone].z;
+      }
+    } else {
+      writeRelaxedIdlePose(this.targets);
+    }
     let targetHipsOffsetY = 0;
 
     // 2. Gentle alive idle weight shift & breathing micro-motion

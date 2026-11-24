@@ -8,10 +8,12 @@ import { RenderController } from './RenderController.js';
 import type { SceneBridge } from './scene-bridge.js';
 import { VrmAvatar } from './VrmAvatar.js';
 import type { LoadedVrmAsset } from './vrm-loader.js';
+import type { LoadedVrmaLibrary } from './vrma-loader.js';
 
 interface NeekoCanvasProps {
   bridge: SceneBridge;
   vrmAsset: LoadedVrmAsset | null;
+  vrmaLibrary: LoadedVrmaLibrary | null;
   freeOrbit: boolean;
   onContextLost: () => void;
   onContextRestored: () => void;
@@ -26,6 +28,7 @@ interface NeekoCanvasProps {
 export function NeekoCanvas({
   bridge,
   vrmAsset,
+  vrmaLibrary,
   freeOrbit,
   onContextLost,
   onContextRestored,
@@ -174,7 +177,7 @@ export function NeekoCanvas({
         />
         <CozyRoom bridge={bridge} />
         {vrmAsset ? (
-          <VrmAvatar asset={vrmAsset} bridge={bridge} />
+          <VrmAvatar asset={vrmAsset} vrmaLibrary={vrmaLibrary} bridge={bridge} />
         ) : (
           <FallbackNeeko bridge={bridge} />
         )}
