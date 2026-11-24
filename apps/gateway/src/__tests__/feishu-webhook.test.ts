@@ -548,7 +548,7 @@ describe('Single-box Feishu HTTP webhook receiver', () => {
       expect(tamperedResponse.status).toBe(401);
       expect(accepted).toBe(1);
       expect(logs.join('\n')).toContain(
-        'invalid X-Lark-Signature (route=cards sigLen=40 isEncrypted=false hasTimestamp=true hasNonce=true)',
+        'invalid X-Lark-Signature (route=cards sigLen=40 isEncrypted=false hasTimestamp=true timestampKind=numeric hasNonce=true)',
       );
       expect(logs.join('\n')).not.toContain(VERIFICATION_TOKEN);
       expect(logs.join('\n')).not.toContain(signature);
@@ -595,6 +595,77 @@ describe('Single-box Feishu HTTP webhook receiver', () => {
       );
       expect(wrongSignatureResponse.status).toBe(401);
       expect(accepted).toBe(1);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('accepts encrypted v2 card callbacks with Go time.Time timestamp headers and rejects stale ones', async () => {
+    const clock = createFixedClock('2026-11-24T07:18:55.000Z');
+    const logs: string[] = [];
+    let accepted = 0;
+    const receiver = new FeishuWebhookReceiver({
+      verificationToken: VERIFICATION_TOKEN,
+      encryptKey: ENCRYPT_KEY,
+      clock,
+      onTextMessage: async () => {},
+      onCardAction: async () => {
+        accepted += 1;
+        return { toast: { type: 'success', content: 'ok' } };
+      },
+      onLog: (line) => logs.push(line),
+    });
+    const server = await startReceiverServer(receiver);
+    try {
+      const plain = makeCardEvent({ eventId: 'evt_card_go_time' });
+      const iv = Buffer.from('0123456789abcdef', 'utf8');
+      const key = crypto.createHash('sha256').update(ENCRYPT_KEY).digest();
+      const cipher = crypto.createCipheriv('aes-256-cbc', key, iv);
+      const ciphertext = Buffer.concat([
+        cipher.update(JSON.stringify(plain), 'utf8'),
+        cipher.final(),
+      ]);
+      const rawBody = JSON.stringify({
+        encrypt: Buffer.concat([iv, ciphertext]).toString('base64'),
+      });
+      const timestamp =
+        '2026-11-24 15:18:55.014278016 +0800 CST m=+941069.033264998';
+      const nonce = 'go-time-nonce';
+      const signature = signFeishuPayload(
+        'sha256',
+        rawBody,
+        timestamp,
+        nonce,
+        ENCRYPT_KEY,
+      );
+      const ok = await postRawJson(`${server.baseUrl}/api/feishu/cards`, rawBody, {
+        'x-lark-request-timestamp': timestamp,
+        'x-lark-request-nonce': nonce,
+        'x-lark-signature': signature,
+      });
+      expect(ok.status).toBe(200);
+      expect(accepted).toBe(1);
+
+      const staleTimestamp =
+        '2026-11-24 14:18:55.014278016 +0800 CST m=+941069.033264998';
+      const staleSignature = signFeishuPayload(
+        'sha256',
+        rawBody,
+        staleTimestamp,
+        nonce,
+        ENCRYPT_KEY,
+      );
+      const stale = await postRawJson(`${server.baseUrl}/api/feishu/cards`, rawBody, {
+        'x-lark-request-timestamp': staleTimestamp,
+        'x-lark-request-nonce': nonce,
+        'x-lark-signature': staleSignature,
+      });
+      expect(stale.status).toBe(401);
+      expect(accepted).toBe(1);
+      expect(logs.join('\n')).toContain(
+        'invalid X-Lark-Signature (route=cards sigLen=64 isEncrypted=true hasTimestamp=true timestampKind=go-time hasNonce=true)',
+      );
+      expect(logs.join('\n')).not.toContain(staleSignature);
     } finally {
       await server.close();
     }

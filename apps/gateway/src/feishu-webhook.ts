@@ -73,6 +73,45 @@ function signatureLength(raw: string | undefined): number {
   return normalizeSignature(raw)?.length ?? raw.trim().length;
 }
 
+const GO_TIME_HEADER_RE =
+  /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?\s*([+-])(\d{2})(\d{2})/;
+
+type SignatureTimestampKind = 'missing' | 'numeric' | 'go-time' | 'unparseable';
+
+function classifySignatureTimestamp(raw: string | undefined): SignatureTimestampKind {
+  if (!raw) return 'missing';
+  if (/^\d+(?:\.\d+)?$/.test(raw.trim())) return 'numeric';
+  if (GO_TIME_HEADER_RE.test(raw.trim())) return 'go-time';
+  return 'unparseable';
+}
+
+/**
+ * Feishu's event service sends epoch seconds in X-Lark-Request-Timestamp, while
+ * the card service can send Go's time.Time.String() (for example
+ * "2026-11-24 15:18:55.014278016 +0800 CST m=+941069.033264998").
+ *
+ * The timestamp string itself must still be hashed verbatim; this parser only
+ * drives the local freshness check.
+ */
+function parseSignatureTimestampMs(raw: string): number | null {
+  const value = raw.trim();
+  if (/^\d+(?:\.\d+)?$/.test(value)) {
+    const numeric = Number(value);
+    if (!Number.isFinite(numeric)) return null;
+    if (numeric >= 1e17) return numeric / 1e6; // nanoseconds
+    if (numeric >= 1e14) return numeric / 1e3; // microseconds
+    if (numeric >= 1e12) return numeric; // milliseconds
+    return numeric * 1000; // seconds
+  }
+
+  const match = GO_TIME_HEADER_RE.exec(value);
+  if (!match) return null;
+  const fraction = (match[7] ?? '').padEnd(3, '0').slice(0, 3);
+  const iso = `${match[1]}-${match[2]}-${match[3]}T${match[4]}:${match[5]}:${match[6]}.${fraction}${match[8]}${match[9]}:${match[10]}`;
+  const parsed = Date.parse(iso);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 /**
  * Feishu signs the exact request bytes. Keep the raw body as a Buffer and
  * never round-trip it through a string before hashing.
@@ -333,10 +372,12 @@ export class FeishuWebhookReceiver {
     signature: string | undefined,
   ): void {
     const isEncrypted = typeof outer.encrypt === 'string' && outer.encrypt.length > 0;
-    const hasTimestamp = Boolean(headerValue(headers, 'x-lark-request-timestamp'));
+    const timestamp = headerValue(headers, 'x-lark-request-timestamp');
+    const timestampKind = classifySignatureTimestamp(timestamp);
+    const hasTimestamp = timestampKind !== 'missing';
     const hasNonce = Boolean(headerValue(headers, 'x-lark-request-nonce'));
     this.log(
-      `webhook rejected: invalid X-Lark-Signature (route=${route} sigLen=${signatureLength(signature)} isEncrypted=${isEncrypted} hasTimestamp=${hasTimestamp} hasNonce=${hasNonce})`,
+      `webhook rejected: invalid X-Lark-Signature (route=${route} sigLen=${signatureLength(signature)} isEncrypted=${isEncrypted} hasTimestamp=${hasTimestamp} timestampKind=${timestampKind} hasNonce=${hasNonce})`,
     );
   }
 
@@ -381,10 +422,11 @@ export class FeishuWebhookReceiver {
     const normalizedSignature = normalizeSignature(signature);
     if (!normalizedSignature) return false;
 
-    const numericTimestamp = Number(timestamp);
-    const timestampMs = numericTimestamp > 1e12 ? numericTimestamp : numericTimestamp * 1000;
-    if (!Number.isFinite(timestampMs)) return false;
-    if (Math.abs(this.clock.nowMs() - timestampMs) > SIGNATURE_WINDOW_MS) return false;
+    const parsedTimestampMs = parseSignatureTimestampMs(timestamp);
+    if (parsedTimestampMs === null) return false;
+    if (Math.abs(this.clock.nowMs() - parsedTimestampMs) > SIGNATURE_WINDOW_MS) {
+      return false;
+    }
 
     const expected = crypto
       .createHash(algorithm)
