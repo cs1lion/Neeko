@@ -1,3 +1,10 @@
+import { DEFAULT_CYBER_CREAM_LOFT_BLUEPRINT } from '@neeko/protocol';
+import {
+  ActivityDirector,
+  resolveInitialLoftSpawn,
+  type InitialSpawnDecision,
+  type InitialSpawnParams,
+} from './activity-director.js';
 import { BlinkEngine } from './blink-engine.js';
 import { BreathingEngine } from './breathing-engine.js';
 import {
@@ -8,6 +15,7 @@ import { GazeEngine } from './gaze-engine.js';
 import { createZeroBonePoseMap, GestureEngine, writeRelaxedIdlePose } from './gesture-engine.js';
 import { createInitialComputedLighting, LightingComposer } from './lighting-composer.js';
 import { LipSyncEngine, type LipSyncStepInput, type LipSyncStepResult } from './lipsync-engine.js';
+import { WaypointNavigator } from './locomotion-engine.js';
 import { clamp, clampDt, createSeededRng, damp, SpringScalar } from './math.js';
 import { MotionTrackEngine } from './motion-track-engine.js';
 import {
@@ -34,6 +42,7 @@ export interface AvatarRuntimeOptions {
  * per frame with hard `dt <= 50ms` clamping.
  */
 export class AvatarRuntime {
+  private readonly rng: Rng;
   private readonly blinkEngine: BlinkEngine;
   private readonly breathingEngine: BreathingEngine;
   private readonly gazeEngine: GazeEngine;
@@ -41,6 +50,8 @@ export class AvatarRuntime {
   private readonly motionTrackEngine: MotionTrackEngine;
   private readonly lipSyncEngine: LipSyncEngine;
   private readonly lightingComposer: LightingComposer;
+  private readonly navigator: WaypointNavigator;
+  private readonly activityDirector: ActivityDirector;
   private readonly baseBonesScratch: BonePoseMap = createZeroBonePoseMap();
   private readonly defaultStageMotion: StageMotionInput = { active: false, beatPulse: 0 };
 
@@ -68,6 +79,7 @@ export class AvatarRuntime {
 
   constructor(options: AvatarRuntimeOptions = {}) {
     const rng = options.rng ?? createSeededRng(0x4e45454b); // 'NEEK'
+    this.rng = rng;
     this.blinkEngine = new BlinkEngine(rng);
     this.breathingEngine = new BreathingEngine();
     this.gazeEngine = new GazeEngine(rng);
@@ -75,6 +87,8 @@ export class AvatarRuntime {
     this.motionTrackEngine = new MotionTrackEngine();
     this.lipSyncEngine = new LipSyncEngine(rng);
     this.lightingComposer = new LightingComposer();
+    this.navigator = new WaypointNavigator(DEFAULT_CYBER_CREAM_LOFT_BLUEPRINT, 'wp_stage_center');
+    this.activityDirector = new ActivityDirector(rng);
 
     this.expressionTargets = createZeroExpressionStateMap();
     const springs = {} as Record<ExpressionChannel, SpringScalar>;
@@ -98,6 +112,7 @@ export class AvatarRuntime {
         eyePitch: 0,
         headYaw: 0,
         headPitch: 0,
+        torsoYaw: 0,
         parallaxX: 0,
         parallaxY: 0,
       },
@@ -108,11 +123,57 @@ export class AvatarRuntime {
       },
       bones: initialBones,
       hipsOffsetY: 0,
+      locomotion: {
+        x: 0,
+        y: 0,
+        z: 0.08,
+        yaw: 0,
+        zone: 'stage',
+        waypointId: 'wp_stage_center',
+        posture: 'stand',
+        isMoving: false,
+        speedMps: 0,
+        seatOffsetY: 0,
+      },
+      activity: {
+        lifeMode: 'quiet_living',
+        layer: 'autonomous_routine',
+        activeZone: 'stage',
+        recommendedMotion: 'idle',
+        focusPointX: 0,
+        focusPointY: 1.24,
+        focusPointZ: 1.5,
+        focusKind: 'camera',
+      },
       pokeBlushPulse: 0,
       avatarFadeOpacity: 1,
       lighting: createInitialComputedLighting(),
       wantsHighFps: false,
     };
+  }
+
+  /**
+   * Resolves cross-visit initial spawn continuity on room mount and teleports cleanly.
+   */
+  public applyInitialSpawn(params: Omit<InitialSpawnParams, 'rng'>): InitialSpawnDecision {
+    const decision = resolveInitialLoftSpawn({ ...params, rng: this.rng });
+    this.navigator.teleportToWaypoint(decision.waypointId);
+    this.activityDirector.setInitialDirective(decision);
+    this.navigator.step(0, this.frame.locomotion);
+    this.frame.activity.lifeMode = decision.lifeMode;
+    this.frame.activity.activeZone = decision.zone;
+    this.frame.activity.recommendedMotion = decision.initialMotion;
+    return decision;
+  }
+
+  public requestActivityOverride(
+    layer: 'prop_reaction' | 'camera_reflex',
+    waypointId: string,
+    motion: BaseMotionSlot,
+    focusKind: 'camera' | 'monitor' | 'window' | 'projection' | 'stage',
+    durationSec: number,
+  ): void {
+    this.activityDirector.requestOverride(layer, waypointId, motion, focusKind, durationSec);
   }
 
   public resetAvatarFade(): void {
@@ -224,11 +285,33 @@ export class AvatarRuntime {
     this.frame.activeLipSyncSource = this.lipSyncResultScratch.activeSource;
     this.frame.lipSyncAmplitude = this.lipSyncResultScratch.amplitude;
 
-    // 6. Procedural Humanoid Base Motion + Normalized Bone pose & gesture engine
-    const activeBaseMotion: BaseMotionSlot = inputs.stageMotion?.active
-      ? 'stage_perform'
-      : (inputs.baseMotion ?? 'idle');
+    // 5b. Autonomous Activity Priority Stack + Waypoint Navigation (zero GC)
     const stageMotion = inputs.stageMotion ?? this.defaultStageMotion;
+    const activityTarget = this.activityDirector.step(
+      dt,
+      {
+        ambientState: inputs.ambientState,
+        weatherCondition: inputs.environment?.weatherCondition ?? 'clear',
+        beijingHour: inputs.environment?.beijingHour ?? 14,
+        stageActive: stageMotion.active,
+        autonomousRoam: inputs.autonomousRoam ?? true,
+        currentZone: this.frame.locomotion.zone,
+        isMoving: this.frame.locomotion.isMoving,
+        isSeated: this.frame.locomotion.posture === 'sit',
+      },
+      this.frame.activity,
+    );
+    this.navigator.setDestination(activityTarget.waypointId);
+    this.navigator.step(dt, this.frame.locomotion);
+
+    // 6. Procedural Humanoid Base Motion + Normalized Bone pose & gesture engine
+    const activeBaseMotion: BaseMotionSlot = stageMotion.active
+      ? 'stage_perform'
+      : this.frame.locomotion.isMoving
+        ? 'walk'
+        : inputs.baseMotion && inputs.baseMotion !== 'idle'
+          ? inputs.baseMotion
+          : this.frame.activity.recommendedMotion;
     const useBaseTrack = activeBaseMotion !== 'idle' || stageMotion.active;
     if (useBaseTrack) {
       this.motionTrackEngine.step(dt, activeBaseMotion, stageMotion, this.baseBonesScratch);
@@ -263,6 +346,7 @@ export class AvatarRuntime {
     this.frame.wantsHighFps =
       inputs.touchDragActive ||
       stageMotion.active ||
+      this.frame.locomotion.isMoving ||
       activeBaseMotion === 'walk' ||
       this.motionTrackEngine.isCrossFading() ||
       this.frame.avatarFadeOpacity < 1 ||

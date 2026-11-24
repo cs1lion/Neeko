@@ -91,21 +91,28 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
     const frame = bridge.runtime.frame;
     const dt = bridge.lastFrameDeltaSec;
 
-    // 0. Smooth 0.45s reveal scale on async avatar swap/boot
+    // 0. Smooth 0.45s reveal scale & headless Waypoint locomotion transform
+    const loc = frame.locomotion;
     if (rootRef.current) {
+      rootRef.current.position.set(loc.x, loc.seatOffsetY + frame.hipsOffsetY, loc.z);
+      rootRef.current.rotation.y = loc.yaw;
       const revealScale = 0.94 + 0.06 * frame.avatarFadeOpacity;
       rootRef.current.scale.setScalar(revealScale);
     }
 
-    // 1. Apply subtle vertical bounce from gesture/poke without breaking y=0 ground anchor
-    vrm.scene.position.y = baseGroundYRef.current + frame.hipsOffsetY;
+    // Keep internal VRM ground alignment clean inside rootRef
+    vrm.scene.position.y = baseGroundYRef.current;
 
     // 2. Dual-track motion: play matching .vrma AnimationClip when loaded, else Layer 1 procedural Normalized Bones
     const stageMotion = bridge.inputs.stageMotion;
     const requestedClipKey =
       stageMotion?.active && stageMotion.clipName
         ? stageMotion.clipName
-        : (bridge.inputs.baseMotion ?? 'idle');
+        : loc.isMoving
+          ? 'walk'
+          : bridge.inputs.baseMotion && bridge.inputs.baseMotion !== 'idle'
+            ? bridge.inputs.baseMotion
+            : frame.activity.recommendedMotion;
     const vrmaAction = boundMixer?.actions.get(requestedClipKey) ?? null;
 
     if (boundMixer && vrmaAction) {
@@ -221,8 +228,10 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
   const chestRadius = Math.max(0.17, asset.metrics.height * 0.14);
 
   return (
-    <group ref={rootRef} name="neeko-vrm-root">
-      <primitive object={asset.vrm.scene} />
+    <group name="neeko-vrm-world">
+      <group ref={rootRef} name="neeko-vrm-root">
+        <primitive object={asset.vrm.scene} />
+      </group>
       {/* Lightweight invisible proxy colliders — ONLY targets ever raycasted on tap (0 draw calls) */}
       <mesh ref={headProxyRef} position={[0, asset.metrics.headY, 0]}>
         <sphereGeometry args={[headRadius, 8, 8]} />

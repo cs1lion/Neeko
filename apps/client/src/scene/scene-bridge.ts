@@ -76,6 +76,7 @@ export function createSceneBridge(
       simulatedSpeechActive: false,
       baseMotion: 'idle',
       stageMotion: { active: false, beatPulse: 0 },
+      autonomousRoam: true,
     },
     cameraPreset: initialPreset,
     drawerOpen: false,

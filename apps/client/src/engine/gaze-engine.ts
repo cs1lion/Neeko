@@ -159,6 +159,7 @@ export class GazeEngine {
     out.eyePitch = this.eyePitchSpring.step(desiredEyePitch, dt, 20, 0.88);
     out.headYaw = this.headYawSpring.step(desiredHeadYaw, dt, 7.5, 0.92);
     out.headPitch = this.headPitchSpring.step(desiredHeadPitch, dt, 7.5, 0.92);
+    out.torsoYaw = 0;
 
     // Subtle parallax target for Companion camera
     const parallaxTargetX = touchDragActive ? clampedTouchX : 0;

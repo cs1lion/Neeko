@@ -217,10 +217,11 @@ export function CyberCreamLoft({
       starsMatRef.current.opacity = lighting.starOpacity;
     }
 
-    // 5. Real-time following Avatar Blob Shadow (softens slightly during jump/bounce)
+    // 5. Real-time following Avatar Blob Shadow (tracks world x/z & jump lift)
     if (blobShadowRef.current) {
       const lift = Math.max(0, frame.hipsOffsetY);
       const scale = Math.max(0.7, 1 - lift * 1.4);
+      blobShadowRef.current.position.set(frame.locomotion.x, 0.004, frame.locomotion.z);
       blobShadowRef.current.scale.set(scale, scale, 1);
     }
 

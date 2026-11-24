@@ -6,10 +6,22 @@ import type {
   RoomNeonTheme,
   RoomQualityTier,
   RoomWeatherCondition,
+  RoomZoneId,
   Viseme,
 } from '@neeko/protocol';
 
 export type CameraPreset = 'bust' | 'closeup' | 'room';
+
+export type LifeMode = 'quiet_living' | 'task_focus' | 'stage_exclusive';
+
+export type ActivityLayer =
+  | 'autonomous_routine'
+  | 'task_focus'
+  | 'prop_reaction'
+  | 'camera_reflex'
+  | 'stage_activity';
+
+export type ActivityFocusKind = 'camera' | 'monitor' | 'window' | 'projection' | 'stage';
 
 export type CreatorTab = 'emotion' | 'simulate' | 'look' | 'voice' | 'perf';
 
@@ -135,9 +147,35 @@ export interface GazeFrameOutput {
   headYaw: number;
   /** Head pitch contribution in radians (Normalized Bone X, + nods down). */
   headPitch: number;
+  /** Subtle upper-torso follow yaw in radians (clamped within spine/chest limits). */
+  torsoYaw: number;
   /** Subtle normalized parallax offset in [-1, 1] for Companion CameraRig. */
   parallaxX: number;
   parallaxY: number;
+}
+
+export interface LocomotionFrameOutput {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  zone: RoomZoneId;
+  waypointId: string;
+  posture: 'stand' | 'sit';
+  isMoving: boolean;
+  speedMps: number;
+  seatOffsetY: number;
+}
+
+export interface ActivityFrameOutput {
+  lifeMode: LifeMode;
+  layer: ActivityLayer;
+  activeZone: RoomZoneId;
+  recommendedMotion: BaseMotionSlot;
+  focusPointX: number;
+  focusPointY: number;
+  focusPointZ: number;
+  focusKind: ActivityFocusKind;
 }
 
 export interface BreathingFrameOutput {
@@ -179,6 +217,8 @@ export interface AvatarFrameOutput {
   breathing: BreathingFrameOutput;
   bones: BonePoseMap;
   hipsOffsetY: number;
+  locomotion: LocomotionFrameOutput;
+  activity: ActivityFrameOutput;
   pokeBlushPulse: number;
   avatarFadeOpacity: number;
   lighting: ComputedLighting;
@@ -211,6 +251,7 @@ export interface AvatarRuntimeInputs {
   simulatedSpeechActive: boolean;
   baseMotion?: BaseMotionSlot;
   stageMotion?: StageMotionInput;
+  autonomousRoam?: boolean;
 }
 
 export type ActiveGestureState = {

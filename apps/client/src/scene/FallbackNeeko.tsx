@@ -85,10 +85,11 @@ export function FallbackNeeko({ bridge }: FallbackNeekoProps) {
 
   useFrame(() => {
     const frame = bridge.runtime.frame;
-    const { bones, expressions, visemes, gaze, breathing, lighting } = frame;
+    const { bones, expressions, visemes, gaze, breathing, lighting, locomotion } = frame;
 
     if (rootRef.current) {
-      rootRef.current.position.y = frame.hipsOffsetY;
+      rootRef.current.position.set(locomotion.x, locomotion.seatOffsetY + frame.hipsOffsetY, locomotion.z);
+      rootRef.current.rotation.y = locomotion.yaw;
       const revealScale = 0.94 + 0.06 * frame.avatarFadeOpacity;
       rootRef.current.scale.setScalar(revealScale);
     }
@@ -312,7 +313,8 @@ export function FallbackNeeko({ bridge }: FallbackNeekoProps) {
   });
 
   return (
-    <group ref={rootRef} name="neeko-fallback-rig">
+    <group name="neeko-fallback-world">
+      <group ref={rootRef} name="neeko-fallback-rig">
       {/* Hips (parent of articulated legs + torso so walking/sitting never detaches) */}
       <group ref={hipsRef} position={[0, 0.64, 0]}>
         {/* Left articulated leg */}
@@ -565,6 +567,7 @@ export function FallbackNeeko({ bridge }: FallbackNeekoProps) {
             </group>
           </group>
         </group>
+      </group>
       </group>
 
       {/* Lightweight invisible proxy colliders — ONLY targets ever raycasted on tap (0 draw calls) */}

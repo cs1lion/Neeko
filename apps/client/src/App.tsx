@@ -308,6 +308,52 @@ export function App({ onCallAccepted }: AppProps = {}) {
     });
   }, [lookTuning, cameraPreset, qualityTier, neonTheme, showTelemetry]);
 
+  // Cross-visit continuity spawn + last-visit timestamp tracking
+  useEffect(() => {
+    const LAST_VISIT_KEY = 'neeko.client.lastVisitAt.v1';
+    const nowMs = Date.now();
+    let offlineDurationSec = 0;
+    try {
+      const prevRaw = window.localStorage.getItem(LAST_VISIT_KEY);
+      if (prevRaw) {
+        const prevMs = Number(prevRaw);
+        if (Number.isFinite(prevMs) && prevMs > 0 && nowMs >= prevMs) {
+          offlineDurationSec = Math.floor((nowMs - prevMs) / 1000);
+        }
+      }
+      window.localStorage.setItem(LAST_VISIT_KEY, String(nowMs));
+    } catch {
+      // Ignore Safari private-mode storage restrictions
+    }
+
+    const decision = bridgeRef.current.runtime.applyInitialSpawn({
+      beijingHour: getCurrentBeijingHour(),
+      weatherCondition: effectiveWeatherCondition,
+      offlineDurationSec,
+      activeToolRunning: effectiveAmbientState.activeTool?.status === 'running',
+    });
+
+    if (decision.reunionTriggered && !isOnline) {
+      const reunionPreset = getMomentPresetMeta('long_time_no_see');
+      setActiveCaption(reunionPreset);
+      bridgeRef.current.runtime.triggerMomentLipSyncBurst(reunionPreset.lipSyncBurstSec);
+    }
+
+    const touchVisit = () => {
+      try {
+        window.localStorage.setItem(LAST_VISIT_KEY, String(Date.now()));
+      } catch {
+        // Ignore storage write errors
+      }
+    };
+    window.addEventListener('pagehide', touchVisit);
+    return () => {
+      window.removeEventListener('pagehide', touchVisit);
+    };
+    // Run intentionally once on mount to place Neeko coherently on room entry
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Attempt loading optional default `/models/neeko.vrm` and `/animations/manifest.json` asynchronously on boot
   useEffect(() => {
     let cancelled = false;
