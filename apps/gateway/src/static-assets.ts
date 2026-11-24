@@ -42,7 +42,14 @@ export async function tryServeStaticAsset(
   }
 
   const rootResolved = path.resolve(distDir);
-  const decodedRel = decodeURIComponent(pathname).replace(/^\/+/, '');
+  let decodedRel: string;
+  try {
+    decodedRel = decodeURIComponent(pathname).replace(/^\/+/, '');
+  } catch {
+    res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' });
+    res.end('Bad Request');
+    return true;
+  }
   const requestedRel = decodedRel === '' ? 'index.html' : decodedRel;
   let candidate = path.resolve(rootResolved, requestedRel);
 

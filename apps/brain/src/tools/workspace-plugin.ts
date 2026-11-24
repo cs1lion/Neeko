@@ -136,14 +136,11 @@ export class WorkspaceNotesActionPlugin implements ActionPlugin {
       return { rootReal, targetPath: targetReal, relNormalized: rel };
     }
 
-    // Write mode: if target already exists, ensure it's not a symlink escaping root
+    // Write mode: if target already exists, refuse any symlink (including dangling ones)
     try {
       const stat = await fs.lstat(candidate);
       if (stat.isSymbolicLink()) {
-        const targetReal = await fs.realpath(candidate);
-        if (!isInsideRoot(rootReal, targetReal)) {
-          throw new Error(`Symlink escape outside workspace sandbox: ${rel}`);
-        }
+        throw new Error(`Refusing to write through symbolic link: ${rel}`);
       }
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {

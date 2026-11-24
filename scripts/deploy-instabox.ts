@@ -196,8 +196,7 @@ export function renderRuntimeEnvFile(config: BrainRuntimeEnvConfig): string {
 
   for (const [key, val] of entries) {
     if (val !== undefined && val !== '') {
-      const clean = String(val).replace(/[\r\n]/g, ' ');
-      lines.push(`${key}=${clean}`);
+      lines.push(`${key}=${escapeRuntimeEnvValue(String(val))}`);
     }
   }
 
@@ -375,6 +374,7 @@ export function renderBrainSystemdUnit(options: BrainSystemdUnitOptions = {}): s
     `Description=Neeko Always-On Brain Service`,
     `After=network-online.target`,
     `Wants=network-online.target`,
+    `StartLimitIntervalSec=0`,
     ``,
     `[Service]`,
     `Type=simple`,
@@ -383,6 +383,8 @@ export function renderBrainSystemdUnit(options: BrainSystemdUnitOptions = {}): s
     `ExecStart=/bin/bash -lc 'set -a && source ${runtimeEnvPath} && set +a && exec node ${appDir}/node_modules/tsx/dist/cli.mjs ${appDir}/apps/brain/src/main.ts'`,
     `Restart=always`,
     `RestartSec=5`,
+    `TimeoutStopSec=30`,
+    `KillSignal=SIGTERM`,
     `StandardOutput=journal`,
     `StandardError=journal`,
     ``,
@@ -412,6 +414,7 @@ export function renderGatewaySystemdUnit(
     `Description=Neeko Gateway Public Edge Service`,
     `After=network-online.target`,
     `Wants=network-online.target`,
+    `StartLimitIntervalSec=0`,
     ``,
     `[Service]`,
     `Type=simple`,
@@ -446,14 +449,14 @@ export function renderAllInOneSystemdUnits(options: {
   const appDir = options.appDir ?? '/opt/neeko';
   const runtimeEnvPath = options.runtimeEnvPath ?? '/data/neeko/runtime.env';
   const serviceUser = options.serviceUser ?? 'root';
-  const gateway = renderGatewaySystemdUnit({ appDir, runtimeEnvPath, serviceUser });
-  const brainLines = renderBrainSystemdUnit({ appDir, runtimeEnvPath, serviceUser }).split('\n');
-  const brain = brainLines
+  const brain = renderBrainSystemdUnit({ appDir, runtimeEnvPath, serviceUser });
+  const gatewayLines = renderGatewaySystemdUnit({ appDir, runtimeEnvPath, serviceUser }).split('\n');
+  const gateway = gatewayLines
     .map((line) =>
       line === 'After=network-online.target'
-        ? 'After=network-online.target neeko-gateway.service'
+        ? 'After=network-online.target neeko-brain.service'
         : line === 'Wants=network-online.target'
-          ? 'Wants=network-online.target neeko-gateway.service'
+          ? 'Wants=network-online.target neeko-brain.service'
           : line,
     )
     .join('\n');
@@ -819,7 +822,7 @@ export async function runDeployCli(
         'exec',
         boxName,
         '--',
-        'chmod 600 /data/neeko/runtime.env && cd /opt/neeko && pnpm install --frozen-lockfile --filter @neeko/brain... --filter @neeko/gateway... --filter neeko-monorepo && systemctl daemon-reload && systemctl enable --now neeko-gateway.service neeko-brain.service && systemctl restart neeko-gateway.service neeko-brain.service',
+        'chmod 600 /data/neeko/runtime.env && cd /opt/neeko && pnpm install --frozen-lockfile --filter @neeko/brain... --filter @neeko/gateway... --filter neeko-monorepo && systemctl daemon-reload && systemctl enable --now neeko-brain.service neeko-gateway.service && systemctl restart neeko-brain.service neeko-gateway.service',
       ]);
     } else {
       execCmd('instabox', [
@@ -835,7 +838,7 @@ export async function runDeployCli(
         'exec',
         boxName,
         '--',
-        '. /data/neeko/runtime.env && curl -fsS -H "x-neeko-internal-token: $NEEKO_INTERNAL_TOKEN" http://127.0.0.1:4101/internal/health',
+        '. /data/neeko/runtime.env && curl -fsS --retry 10 --retry-delay 1 --retry-connrefused -H "x-neeko-internal-token: $NEEKO_INTERNAL_TOKEN" http://127.0.0.1:4101/internal/health',
       ]);
       const healthJson = JSON.parse(brainHealthRaw) as unknown;
       const check = verifyBrainHealthEnvReady(healthJson);
@@ -846,7 +849,7 @@ export async function runDeployCli(
         'exec',
         boxName,
         '--',
-        'curl -fsS http://127.0.0.1:4100/api/health',
+        'curl -fsS --retry 10 --retry-delay 1 --retry-connrefused http://127.0.0.1:4100/api/health',
       ]);
       const gatewayHealth = JSON.parse(gatewayHealthRaw) as unknown;
       if (
@@ -864,7 +867,7 @@ export async function runDeployCli(
         'exec',
         boxName,
         '--',
-        `curl -fsS -H "x-neeko-internal-token: ${internalToken}" http://127.0.0.1:4101/internal/health`,
+        `NEEKO_INTERNAL_TOKEN=${escapeRuntimeEnvValue(internalToken)} curl -fsS --retry 10 --retry-delay 1 --retry-connrefused -H "x-neeko-internal-token: $NEEKO_INTERNAL_TOKEN" http://127.0.0.1:4101/internal/health`,
       ]);
       const healthJson = JSON.parse(healthRaw) as unknown;
       const check = verifyBrainHealthEnvReady(healthJson);

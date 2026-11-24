@@ -148,28 +148,32 @@ export class GatewayServer {
     this.wss = wss;
 
     server.on('upgrade', (request, socket, head) => {
-      const url = new URL(request.url ?? '/', 'http://127.0.0.1');
-      if (url.pathname !== '/ws') {
+      try {
+        const url = new URL(request.url ?? '/', 'http://127.0.0.1');
+        if (url.pathname !== '/ws') {
+          socket.destroy();
+          return;
+        }
+        if (!this.ownerAuth.isRequestAuthenticated(request)) {
+          socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
+          socket.destroy();
+          return;
+        }
+        // Block cross-site WebSocket hijacking: browsers attach the owner cookie to
+        // cross-origin upgrade requests, so a present-but-mismatched Origin is fatal.
+        const originHeader =
+          typeof request.headers.origin === 'string' ? request.headers.origin : '';
+        if (originHeader && !this.ownerAuth.isOriginAllowed(request)) {
+          socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+          socket.destroy();
+          return;
+        }
+        wss.handleUpgrade(request, socket, head, (ws) => {
+          wss.emit('connection', ws, request);
+        });
+      } catch {
         socket.destroy();
-        return;
       }
-      if (!this.ownerAuth.isRequestAuthenticated(request)) {
-        socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
-        socket.destroy();
-        return;
-      }
-      // Block cross-site WebSocket hijacking: browsers attach the owner cookie to
-      // cross-origin upgrade requests, so a present-but-mismatched Origin is fatal.
-      const originHeader =
-        typeof request.headers.origin === 'string' ? request.headers.origin : '';
-      if (originHeader && !this.ownerAuth.isOriginAllowed(request)) {
-        socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
-        socket.destroy();
-        return;
-      }
-      wss.handleUpgrade(request, socket, head, (ws) => {
-        wss.emit('connection', ws, request);
-      });
     });
 
     wss.on('connection', (ws) => {
@@ -184,6 +188,17 @@ export class GatewayServer {
       });
     });
 
+    const addr = server.address() as AddressInfo;
+    return {
+      host: this.host,
+      port: addr.port,
+      url: `http://${this.host}:${addr.port}`,
+      wsUrl: `ws://${this.host}:${addr.port}`,
+    };
+  }
+
+  private ensureHeartbeatTimer(): void {
+    if (this.heartbeatTimer !== null || this.clients.size === 0) return;
     this.heartbeatTimer = setInterval(() => {
       for (const client of this.clients) {
         if (client.missedPongs >= 2) {
@@ -196,16 +211,18 @@ export class GatewayServer {
           client.ws.ping();
         }
       }
+      if (this.clients.size === 0) {
+        this.stopHeartbeatTimer();
+      }
     }, this.heartbeatIntervalMs);
     this.heartbeatTimer.unref?.();
+  }
 
-    const addr = server.address() as AddressInfo;
-    return {
-      host: this.host,
-      port: addr.port,
-      url: `http://${this.host}:${addr.port}`,
-      wsUrl: `ws://${this.host}:${addr.port}`,
-    };
+  private stopHeartbeatTimer(): void {
+    if (this.heartbeatTimer !== null) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
   }
 
   public async stop(): Promise<void> {
@@ -244,18 +261,22 @@ export class GatewayServer {
   private handleWsConnection(ws: WebSocket): void {
     const tracked: TrackedSocket = { ws, missedPongs: 0 };
     this.clients.add(tracked);
+    this.ensureHeartbeatTimer();
+
+    const removeClient = () => {
+      this.clients.delete(tracked);
+      if (this.clients.size === 0) {
+        this.stopHeartbeatTimer();
+      }
+    };
 
     ws.on('pong', () => {
       tracked.missedPongs = 0;
     });
 
-    ws.on('close', () => {
-      this.clients.delete(tracked);
-    });
+    ws.on('close', removeClient);
 
-    ws.on('error', () => {
-      this.clients.delete(tracked);
-    });
+    ws.on('error', removeClient);
 
     ws.on('message', (rawData) => {
       void this.handleWsMessage(ws, rawData.toString());
@@ -663,7 +684,11 @@ export class GatewayServer {
         return;
       }
       sendJson(res, 502, {
-        error: err instanceof Error ? err.message : 'Bad Gateway',
+        error: this.ownerAuth.isProduction
+          ? 'Bad Gateway'
+          : err instanceof Error
+            ? err.message
+            : 'Bad Gateway',
       });
     }
   }

@@ -2,8 +2,8 @@ name: Neeko Patrol
 
 on:
   schedule:
-    # Hourly wake-up. The gateway itself silences 00:00–07:00 Asia/Shanghai.
-    - cron: '0 * * * *'
+    # Active Beijing hours (07:00-23:00) + 04:00 Dreaming (UTC 20,23,0-15) to avoid waking the box during 00:00-03:00 & 05:00-06:00.
+    - cron: '0 20,23,0-15 * * *'
   workflow_dispatch:
     inputs:
       force:

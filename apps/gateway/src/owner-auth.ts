@@ -34,7 +34,12 @@ function parseCookies(cookieHeader: string | undefined): Map<string, string> {
     if (eq === -1) continue;
     const k = part.slice(0, eq).trim();
     const v = part.slice(eq + 1).trim();
-    if (k) map.set(k, decodeURIComponent(v));
+    if (!k) continue;
+    try {
+      map.set(k, decodeURIComponent(v));
+    } catch {
+      map.set(k, v);
+    }
   }
   return map;
 }

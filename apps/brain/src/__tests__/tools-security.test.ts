@@ -450,4 +450,22 @@ describe('Step 4 T3 — Zero-Trust Action Toolboxes & Patrol', () => {
       await brain.stop();
     }
   });
+
+  it('blocks IPv4-compatible/NAT64/SIIT/6to4/uncompressed IPv6 SSRF vectors', async () => {
+    const vectors = [
+      'http://[::7f00:1]/',
+      'http://[::ffff:0:127.0.0.1]/',
+      'http://[64:ff9b::127.0.0.1]/',
+      'http://[0:0:0:0:0:0:0:1]/',
+      'http://[2002:7f00:1::1]/',
+    ];
+    for (const url of vectors) {
+      await expect(
+        ssrfSafeFetch(url, {
+          lookupAll: async () => [{ address: '93.184.216.34', family: 4 }],
+          fetchFn: fetch,
+        }),
+      ).rejects.toThrow(/ssrf|blocked|private/i);
+    }
+  });
 });

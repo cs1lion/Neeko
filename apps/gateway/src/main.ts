@@ -169,6 +169,7 @@ async function main(): Promise<void> {
     }
   }
 
+  const singleBoxMode = process.env.NEEKO_SINGLE_BOX_MODE === 'true';
   const tgBotToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
   const tgAllowedUserId = process.env.TELEGRAM_ALLOWED_USER_ID?.trim();
   let telegramAdapter: TelegramChannelAdapter | null = null;
@@ -187,22 +188,28 @@ async function main(): Promise<void> {
         'TELEGRAM_WEBHOOK_SECRET is required when TELEGRAM_MODE=webhook (or leave TELEGRAM_MODE unset to auto-select polling)',
       );
     }
-    telegramAdapter = new TelegramChannelAdapter({
-      botToken: tgBotToken,
-      allowedUserId: tgAllowedUserId,
-      webhookSecret: tgWebhookSecret,
-      mode: tgMode,
-      brainTransport: transport,
-      wakeController,
-      publicOrigin,
-      fetchFn: proxyFetch,
-      onAuditIgnore: (info) => {
-        console.warn(
-          `[gateway][telegram] ignored inbound (reason=${info.reason}, sender=${info.senderId})`,
-        );
-      },
-    });
-    adapters.push(telegramAdapter);
+    if (singleBoxMode && tgMode === 'polling') {
+      console.warn(
+        '[gateway] Skipping Telegram polling in NEEKO_SINGLE_BOX_MODE=true to preserve InstaBox idle sleep (set TELEGRAM_WEBHOOK_SECRET for webhook mode).',
+      );
+    } else {
+      telegramAdapter = new TelegramChannelAdapter({
+        botToken: tgBotToken,
+        allowedUserId: tgAllowedUserId,
+        webhookSecret: tgWebhookSecret,
+        mode: tgMode,
+        brainTransport: transport,
+        wakeController,
+        publicOrigin,
+        fetchFn: proxyFetch,
+        onAuditIgnore: (info) => {
+          console.warn(
+            `[gateway][telegram] ignored inbound (reason=${info.reason}, sender=${info.senderId})`,
+          );
+        },
+      });
+      adapters.push(telegramAdapter);
+    }
   }
 
   const barkPushUrl = process.env.BARK_PUSH_URL?.trim();
@@ -273,7 +280,6 @@ async function main(): Promise<void> {
     },
   });
 
-  const singleBoxMode = process.env.NEEKO_SINGLE_BOX_MODE === 'true';
   const patrolEnabled =
     !singleBoxMode &&
     (process.env.NEEKO_PATROL_ENABLED === 'true' ||

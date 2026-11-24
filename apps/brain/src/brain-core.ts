@@ -478,9 +478,7 @@ export class AlwaysOnBrain {
           `[brain] event ${event.id} (${event.source}) lease fencing failed: ${message} ` +
             `(retry error: ${retryMessage}; requeued=${requeued})`,
         );
-        if (!requeued) {
-          this.leaseId = null;
-        }
+        this.leaseId = null;
         return;
       }
     }
@@ -556,10 +554,13 @@ export class AlwaysOnBrain {
       const existingNotes = await this.memoryStore.listUserNoteIndex();
       let dreamResult: Awaited<ReturnType<typeof runNightlyDreaming>> | null = null;
       try {
+        const dreamingReasoningProvider = this.isDailyBudgetExhausted()
+          ? new StubReasoningProvider()
+          : this.reasoningProvider;
         dreamResult = await this.withTimeout(
           runNightlyDreaming({
             memoryStore: this.memoryStore,
-            reasoningProvider: this.reasoningProvider,
+            reasoningProvider: dreamingReasoningProvider,
             events: dreamEvents,
             clock: this.clock,
             soulExcerpt: this.soulState.content,
@@ -667,7 +668,10 @@ export class AlwaysOnBrain {
       .slice(-5)
       .map((m) => m.snippet);
 
-    const personaOut = await expressWithGuardrails(this.personaProvider, {
+    const personaProviderToUse = this.isDailyBudgetExhausted()
+      ? new StubPersonaProvider()
+      : this.personaProvider;
+    const personaOut = await expressWithGuardrails(personaProviderToUse, {
       facts,
       soulExcerpt,
       emotionState: nextMood,

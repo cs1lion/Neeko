@@ -129,7 +129,9 @@ async function main(): Promise<void> {
 
   let shuttingDown = false;
   let httpServer: BrainHttpServer | null = null;
-  const cloudSleepMode = process.env.NEEKO_CLOUD_SLEEP_MODE === 'true';
+  const cloudSleepMode =
+    process.env.NEEKO_CLOUD_SLEEP_MODE === 'true' ||
+    process.env.NEEKO_SINGLE_BOX_MODE === 'true';
   let callSweepTimer: ReturnType<typeof setTimeout> | null = null;
 
   if (cloudSleepMode) {

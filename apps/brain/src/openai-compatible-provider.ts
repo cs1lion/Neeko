@@ -123,6 +123,19 @@ function toOpenAiMessages(
         content: msg.content,
         tool_call_id: msg.toolCallId ?? 'tool_call',
       });
+    } else if (msg.role === 'assistant' && msg.toolCalls && msg.toolCalls.length > 0) {
+      mapped.push({
+        role: 'assistant',
+        content: msg.content || null,
+        tool_calls: msg.toolCalls.map((tc) => ({
+          id: tc.id,
+          type: 'function',
+          function: {
+            name: tc.name,
+            arguments: JSON.stringify(tc.arguments),
+          },
+        })),
+      });
     } else {
       mapped.push({
         role: msg.role,

@@ -232,14 +232,19 @@ export class FeishuWebhookReceiver {
           return null;
         }
       } else {
+        const hasSignatureHeader = Boolean(headerValue(headers, 'x-lark-signature'));
+        if (hasSignatureHeader && !this.verifySignature(rawBuffer, headers)) {
+          this.log('webhook rejected: invalid X-Lark-Signature');
+          return null;
+        }
         const decrypted = decryptFeishuPayload(encrypted, this.encryptKey);
         const parsed = parseJsonRecord(decrypted);
         if (!parsed) return null;
         body = parsed;
         // Feishu excludes the one-time URL verification from callback signature
-        // verification; business events still require a valid X-Lark-Signature.
-        if (body.type !== 'url_verification' && !this.verifySignature(rawBuffer, headers)) {
-          this.log('webhook rejected: invalid X-Lark-Signature');
+        // verification; all business events require a valid X-Lark-Signature.
+        if (body.type !== 'url_verification' && !hasSignatureHeader) {
+          this.log('webhook rejected: missing X-Lark-Signature');
           return null;
         }
       }
@@ -299,6 +304,7 @@ export class FeishuWebhookReceiver {
     this.log(`webhook message accepted (eventId=${eventId}, messageId=${msg.messageId})`);
     // ACK first: Feishu only gives us 3 seconds, while Brain/LLM may be cold.
     void Promise.resolve(this.onTextMessage(msg)).catch((err: unknown) => {
+      this.seenEvents.delete(eventId);
       this.log(
         `webhook message dispatch failed: ${err instanceof Error ? err.message : String(err)}`,
       );
@@ -329,8 +335,12 @@ export class FeishuWebhookReceiver {
     this.log(`webhook card action accepted (eventId=${eventId})`);
     try {
       const ack = await this.onCardAction(action);
+      if (ack && ack.toast?.type === 'error') {
+        this.seenEvents.delete(eventId);
+      }
       sendJson(res, 200, ack ?? { ok: true });
     } catch (err) {
+      this.seenEvents.delete(eventId);
       this.log(
         `webhook card action dispatch failed: ${err instanceof Error ? err.message : String(err)}`,
       );

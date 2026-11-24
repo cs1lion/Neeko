@@ -68,6 +68,14 @@ export class ChannelHub {
   public async handleBrainDeltaEvents(events: readonly BrainDeltaEvent[]): Promise<void> {
     for (const delta of events) {
       if (delta.kind === 'outbox.message') {
+        if (delta.message.channel === 'call_invite') {
+          const callId =
+            typeof delta.message.metadata?.callId === 'string' &&
+            delta.message.metadata.callId.length > 0
+              ? delta.message.metadata.callId
+              : delta.message.id;
+          if (!this.trackCallInviteId(callId)) continue;
+        }
         await this.deliverOutboxMessage(delta.message);
         continue;
       }
@@ -78,12 +86,7 @@ export class ChannelHub {
       }
 
       if (delta.kind === 'call.invited') {
-        if (this.sentCallInviteIds.has(delta.invite.callId)) continue;
-        this.sentCallInviteIds.add(delta.invite.callId);
-        if (this.sentCallInviteIds.size > 500) {
-          const oldest = this.sentCallInviteIds.values().next().value;
-          if (oldest) this.sentCallInviteIds.delete(oldest);
-        }
+        if (!this.trackCallInviteId(delta.invite.callId)) continue;
         const inviteMsg: OutboxMessage = {
           id: `call_msg_${crypto.randomUUID()}`,
           channel: 'call_invite',
@@ -100,6 +103,16 @@ export class ChannelHub {
         await this.deliverOutboxMessage(inviteMsg);
       }
     }
+  }
+
+  private trackCallInviteId(callId: string): boolean {
+    if (this.sentCallInviteIds.has(callId)) return false;
+    this.sentCallInviteIds.add(callId);
+    if (this.sentCallInviteIds.size > 500) {
+      const oldest = this.sentCallInviteIds.values().next().value;
+      if (oldest) this.sentCallInviteIds.delete(oldest);
+    }
+    return true;
   }
 
   private async deliverOutboxMessage(message: OutboxMessage): Promise<void> {
@@ -152,6 +165,10 @@ export class ChannelHub {
     const prevStatus = this.seenApprovalStates.get(approval.id);
     if (prevStatus === approval.status) return;
     this.seenApprovalStates.set(approval.id, approval.status);
+    if (this.seenApprovalStates.size > 500) {
+      const oldest = this.seenApprovalStates.keys().next().value;
+      if (oldest !== undefined) this.seenApprovalStates.delete(oldest);
+    }
 
     if (approval.status === 'pending') {
       if (this.sentPendingApprovalIds.has(approval.id)) return;

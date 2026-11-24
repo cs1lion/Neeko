@@ -528,4 +528,38 @@ describe('Single-box Feishu HTTP webhook receiver', () => {
       await server.close();
     }
   });
+
+  it('rolls back card dedupe entry when dispatch returns an error toast so retry succeeds', async () => {
+    let attempts = 0;
+    const receiver = new FeishuWebhookReceiver({
+      verificationToken: VERIFICATION_TOKEN,
+      onTextMessage: async () => {},
+      onCardAction: async () => {
+        attempts += 1;
+        if (attempts === 1) {
+          return { toast: { type: 'error', content: '提交审批状态失败，请稍后重试' } };
+        }
+        return { toast: { type: 'success', content: '已提交批准指令' } };
+      },
+    });
+    const server = await startReceiverServer(receiver);
+    try {
+      const first = await postJson(
+        `${server.baseUrl}/api/feishu/cards`,
+        makeCardEvent({ eventId: 'evt_card_retry_1' }),
+      );
+      expect(first.status).toBe(200);
+      expect(await first.json()).toMatchObject({ toast: { type: 'error' } });
+
+      const retry = await postJson(
+        `${server.baseUrl}/api/feishu/cards`,
+        makeCardEvent({ eventId: 'evt_card_retry_1' }),
+      );
+      expect(retry.status).toBe(200);
+      expect(await retry.json()).toMatchObject({ toast: { type: 'success' } });
+      expect(attempts).toBe(2);
+    } finally {
+      await server.close();
+    }
+  });
 });

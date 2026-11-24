@@ -246,6 +246,10 @@ export class TelegramChannelAdapter implements ChannelAdapter {
     const msgId = extractTelegramMessageId(res?.result);
     if (msgId !== null) {
       this.approvalMessageIds.set(approval.id, msgId);
+      if (this.approvalMessageIds.size > 500) {
+        const oldest = this.approvalMessageIds.keys().next().value;
+        if (oldest !== undefined) this.approvalMessageIds.delete(oldest);
+      }
     }
     return { delivered: true, externalMessageId: msgId ? String(msgId) : undefined };
   }
@@ -432,23 +436,35 @@ export class TelegramChannelAdapter implements ChannelAdapter {
     }
   }
 
+  private redactBotToken(message: string): string {
+    return message.replace(/\/bot[^/\s]+/g, '/bot<redacted>');
+  }
+
   private async callBotApi(
     method: string,
     payload: Record<string, unknown>,
     signal?: AbortSignal,
   ): Promise<Record<string, unknown> | null> {
-    const res = await this.fetchFn(
-      `${this.apiBaseUrl}/bot${this.botToken}/${method}`,
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(payload),
-        signal,
-      },
-    );
+    let res: Response;
+    try {
+      res = await this.fetchFn(
+        `${this.apiBaseUrl}/bot${this.botToken}/${method}`,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(payload),
+          signal,
+        },
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      throw new Error(this.redactBotToken(msg));
+    }
     if (!res.ok) {
       const text = await res.text().catch(() => '');
-      throw new Error(`Telegram Bot API ${method} failed (${res.status}): ${text}`);
+      throw new Error(
+        this.redactBotToken(`Telegram Bot API ${method} failed (${res.status}): ${text}`),
+      );
     }
     return asRecord(await res.json());
   }

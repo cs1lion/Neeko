@@ -235,7 +235,8 @@ describe('Step 4 T6 — InstaBox deploy bundle, systemd Org Secrets wrapper & en
       "ExecStart=/bin/bash -lc 'set -a && source /data/neeko/runtime.env && set +a && exec",
     );
     expect(units.brain).toContain('Description=Neeko Always-On Brain Service');
-    expect(units.brain).toContain('After=network-online.target neeko-gateway.service');
+    expect(units.brain).toContain('StartLimitIntervalSec=0');
+    expect(units.gateway).toContain('After=network-online.target neeko-brain.service');
     expect(units.brain).toContain('WorkingDirectory=/opt/neeko');
   });
 

@@ -212,4 +212,36 @@ describe('Step 4 hardening — webhook fail-closed, WS origin, login rate-limit 
     );
     expect(otherClient.status).toBe(401);
   });
+
+  it('survives malformed percent-encoded Cookie on /ws upgrade without crashing the server', async () => {
+    const ownerAuth = new OwnerAuthManager({ nodeEnv: 'production', ownerAccessToken: PROD_TOKEN });
+    const gateway = new GatewayServer({
+      brainTransport: createStubTransport(),
+      internalToken: 'internal-token-123',
+      port: 0,
+      ownerAuth,
+    });
+    const addr = await gateway.start();
+    cleanups.push(() => gateway.stop());
+
+    const wsStatus = await new Promise<number>((resolve, reject) => {
+      const ws = new WebSocket(`${addr.wsUrl}/ws`, {
+        headers: { Cookie: 'neeko_session=%ZZ%invalid' },
+      });
+      ws.on('error', () => {});
+      ws.on('unexpected-response', (_req, res) => {
+        res.resume();
+        resolve(res.statusCode ?? 0);
+      });
+      ws.on('open', () => {
+        ws.terminate();
+        reject(new Error('malformed cookie WS must not open'));
+      });
+    });
+    expect(wsStatus).toBe(401);
+
+    // Server must remain alive and healthy after malformed upgrade attempt.
+    const healthRes = await fetch(`${addr.url}/api/health`);
+    expect(healthRes.status).toBe(200);
+  });
 });

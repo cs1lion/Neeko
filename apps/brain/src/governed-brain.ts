@@ -18,7 +18,7 @@ import {
 } from '@neeko/protocol';
 import { BuiltinActionRegistry } from './actions.js';
 import { AlwaysOnBrain, type AlwaysOnBrainOptions } from './brain-core.js';
-import type { StoredApprovalRecord, StoredInboxEvent } from './brain-store.js';
+import { LeaseLostError, type StoredApprovalRecord, type StoredInboxEvent } from './brain-store.js';
 import { OutboxDispatcher } from './outbox.js';
 import { expressWithGuardrails, StubPersonaProvider } from './persona.js';
 import {
@@ -66,6 +66,16 @@ export class GovernedBrain extends AlwaysOnBrain {
     });
     this.approvalTtlMs = options.approvalTtlMs ?? DEFAULT_APPROVAL_TTL_MS;
     this.maxToolTurns = Math.max(1, options.maxToolTurns ?? DEFAULT_MAX_TOOL_TURNS);
+  }
+
+  private getPersonaProviderForTurn() {
+    return this.isDailyBudgetExhausted() ? new StubPersonaProvider() : this.personaProvider;
+  }
+
+  private assertActiveLeaseForOutbox(): void {
+    if (this.leaseId && !this.brainStore.renewLease(this.leaseId, this.leaseTtlMs)) {
+      throw new LeaseLostError('Lease expired before dispatching outbox');
+    }
   }
 
   public getStore() {
@@ -328,7 +338,7 @@ export class GovernedBrain extends AlwaysOnBrain {
           timestamp: nowIso,
         };
 
-        const personaOut = await expressWithGuardrails(this.personaProvider, {
+        const personaOut = await expressWithGuardrails(this.getPersonaProviderForTurn(), {
           facts: [fact],
           soulExcerpt: await this.getCombinedSoulExcerpt(),
           emotionState: moodState,
@@ -449,7 +459,7 @@ export class GovernedBrain extends AlwaysOnBrain {
       injectionSuspected: false,
       timestamp: nowIso,
     };
-    const personaOut = await expressWithGuardrails(this.personaProvider, {
+    const personaOut = await expressWithGuardrails(this.getPersonaProviderForTurn(), {
       facts: [fact],
       soulExcerpt: await this.getCombinedSoulExcerpt(),
       emotionState: moodState,
@@ -552,7 +562,7 @@ export class GovernedBrain extends AlwaysOnBrain {
       injectionSuspected: false,
       timestamp: nowIso,
     };
-    const personaOut = await expressWithGuardrails(this.personaProvider, {
+    const personaOut = await expressWithGuardrails(this.getPersonaProviderForTurn(), {
       facts: [fact],
       soulExcerpt: await this.getCombinedSoulExcerpt(),
       emotionState: moodState,
@@ -665,7 +675,7 @@ export class GovernedBrain extends AlwaysOnBrain {
         });
       }
 
-      const personaOut = await expressWithGuardrails(this.personaProvider, {
+      const personaOut = await expressWithGuardrails(this.getPersonaProviderForTurn(), {
         facts: [
           {
             factId: `fact_${event.id}`,
@@ -773,7 +783,7 @@ export class GovernedBrain extends AlwaysOnBrain {
           });
         }
 
-        const personaOut = await expressWithGuardrails(this.personaProvider, {
+        const personaOut = await expressWithGuardrails(this.getPersonaProviderForTurn(), {
           facts: [
             {
               factId: `fact_${event.id}`,
@@ -878,7 +888,7 @@ export class GovernedBrain extends AlwaysOnBrain {
 
     if (outcome === 'declined') {
       this.outboxDispatcher.setCallCooldown();
-      const personaOut = await expressWithGuardrails(this.personaProvider, {
+      const personaOut = await expressWithGuardrails(this.getPersonaProviderForTurn(), {
         facts: [
           {
             factId: `fact_${event.id}`,
@@ -1093,6 +1103,12 @@ export class GovernedBrain extends AlwaysOnBrain {
         if (res.toolCalls.length === 0) {
           break;
         }
+
+        messages.push({
+          role: 'assistant',
+          content: res.text ?? '',
+          toolCalls: res.toolCalls,
+        });
 
         for (const tc of res.toolCalls) {
           const descriptor = this.actionRegistry.actions.find((a) => a.name === tc.name);
@@ -1336,6 +1352,7 @@ export class GovernedBrain extends AlwaysOnBrain {
       nowIso,
     });
 
+    this.assertActiveLeaseForOutbox();
     this.brainStore.appendConversationTurn({
       id: `turn_a_${event.id}`,
       role: 'assistant',

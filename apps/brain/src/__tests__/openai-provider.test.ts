@@ -330,4 +330,56 @@ describe('OpenAICompatibleProvider (Step 4 T2)', () => {
     expect(live.llmKeyPresent).toBe(true);
     expect(live.providerId).toBe('openai-compatible');
   });
+
+  it('serializes assistant tool_calls before role=tool in multi-turn generateWithTools', async () => {
+    const srv = await startFakeOpenAiServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          choices: [{ message: { role: 'assistant', content: 'done' } }],
+          usage: { prompt_tokens: 10, completion_tokens: 5 },
+        }),
+      );
+    });
+    closers.push(srv.close);
+
+    const provider = new OpenAICompatibleProvider({
+      baseUrl: srv.baseUrl,
+      apiKey: 'ibsec_placeholder',
+      model: 'test-model',
+    });
+
+    await provider.generateWithTools({
+      systemPrompt: 'sys',
+      messages: [
+        { role: 'user', content: 'check status' },
+        {
+          role: 'assistant',
+          content: '',
+          toolCalls: [{ id: 'call_1', name: 'github.list_repos', arguments: { limit: 5 } }],
+        },
+        { role: 'tool', toolCallId: 'call_1', content: '{"count":1}' },
+      ],
+      tools: [],
+    });
+
+    const sentMessages = srv.requests[0]?.body.messages as Array<Record<string, unknown>>;
+    expect(sentMessages[1]?.role).toBe('user');
+    expect(sentMessages[2]).toMatchObject({
+      role: 'assistant',
+      content: null,
+      tool_calls: [
+        {
+          id: 'call_1',
+          type: 'function',
+          function: { name: 'github.list_repos', arguments: '{"limit":5}' },
+        },
+      ],
+    });
+    expect(sentMessages[3]).toMatchObject({
+      role: 'tool',
+      tool_call_id: 'call_1',
+      content: '{"count":1}',
+    });
+  });
 });

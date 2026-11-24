@@ -63,6 +63,7 @@ export interface ReasoningMessage {
   readonly role: 'system' | 'user' | 'assistant' | 'tool';
   readonly content: string;
   readonly toolCallId?: string;
+  readonly toolCalls?: readonly ReasoningToolCall[];
 }
 
 export interface ReasoningToolDefinition {

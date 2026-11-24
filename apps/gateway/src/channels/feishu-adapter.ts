@@ -493,13 +493,21 @@ export class FeishuChannelAdapter implements ChannelAdapter {
     const card = this.buildPendingApprovalCard(approval);
     try {
       const res = await this.transport.sendInteractiveCard(this.allowedOpenId, card);
-      this.approvalMessageIds.set(approval.id, res.messageId);
+      this.recordApprovalMessageId(approval.id, res.messageId);
       this.log(`approval ${approval.id} card sent (messageId=${res.messageId})`);
       return { delivered: true, externalMessageId: res.messageId };
     } catch (err) {
       const error = err instanceof Error ? err.message : String(err);
       this.log(`approval ${approval.id} card send FAILED: ${error}`);
       return { delivered: false, error };
+    }
+  }
+
+  private recordApprovalMessageId(approvalId: string, messageId: string): void {
+    this.approvalMessageIds.set(approvalId, messageId);
+    if (this.approvalMessageIds.size > 500) {
+      const oldest = this.approvalMessageIds.keys().next().value;
+      if (oldest !== undefined) this.approvalMessageIds.delete(oldest);
     }
   }
 
@@ -690,6 +698,7 @@ export class FeishuChannelAdapter implements ChannelAdapter {
       this.log(
         `brain delivery failed: ${err instanceof Error ? err.message : String(err)}`,
       );
+      this.seenMessageIds.delete(msg.messageId);
       throw err;
     }
   }
@@ -718,6 +727,10 @@ export class FeishuChannelAdapter implements ChannelAdapter {
       return {
         toast: { type: 'warning', content: '无效的审批动作参数' },
       };
+    }
+
+    if (action.messageId && !this.approvalMessageIds.has(approvalId)) {
+      this.recordApprovalMessageId(approvalId, action.messageId);
     }
 
     const decision: ApprovalDecision = parsedDecision.data;
