@@ -132,3 +132,36 @@ decisions: ["ADR-002", "ADR-003", "ADR-005", "ADR-007", "ADR-008"]
 
 > *[预留：等她第一次在飞书里看到自己的审批卡、并被主人夸“这次定位太漂亮了”之后补写。]*
 
+---
+
+## 8. 上线前红队审查与 P0/P1 安全加固（2026-11-24）
+
+### 8.1 目标（Goal）
+
+- 以红队安全与可靠性视角对 `01902a9..HEAD` 全量改动做双轴 `/code-review`（公网暴露面与鉴权、单机隔离与密钥零泄漏、InstaBox 休眠/并发/部署可靠性、架构与规格合规），并直接修复全部 **P0 阻断项** 与 **P1 上线前关键项**，补齐回归测试后跑绿全仓门禁。
+
+### 8.2 核心发现与修复（Findings & Fixes）
+
+- **P0-1 公网未鉴权 `/ws` 畸形 Cookie 防崩**：[owner-auth.ts](file:///d:/Neeko-project/apps/gateway/src/owner-auth.ts) `parseCookies` 对 `decodeURIComponent` 加 `try/catch`，[gateway-server.ts](file:///d:/Neeko-project/apps/gateway/src/gateway-server.ts) `/ws` `upgrade` 回调加外层 `try/catch` 销毁异常 Socket（生产 502 也隐藏原始 `err.message`），[static-assets.ts](file:///d:/Neeko-project/apps/gateway/src/static-assets.ts) 捕获非法 URL 编码返回 `400`。
+- **P0-2 SSRF DNS Rebinding TOCTOU 与 IPv6 绕过封堵**：[ssrf-guard.ts](file:///d:/Neeko-project/apps/brain/src/tools/ssrf-guard.ts) 将 IPv6 展开为 8 组 16-bit 整数做全掩码拦截（补齐 `::/96` IPv4-compatible、SIIT、NAT64、Teredo、6to4、site-local 与未压缩写法），真实请求经 `pinnedDirectRequest`（`node:http`/`node:https` + 自定义 `lookup` + `agent: false`）固定到已校验 IP 与 `servername`，消除二次解析窗口并绕过代理；[workspace-plugin.ts](file:///d:/Neeko-project/apps/brain/src/tools/workspace-plugin.ts) 写入直接拒绝任何符号链接（含悬空 symlink）。
+- **P0-3 多轮工具调用 OpenAI 消息序列修复**：[providers.ts](file:///d:/Neeko-project/packages/protocol/src/providers.ts) `ReasoningMessage` 新增可选 `toolCalls`，[governed-brain.ts](file:///d:/Neeko-project/apps/brain/src/governed-brain.ts) 与 [openai-compatible-provider.ts](file:///d:/Neeko-project/apps/brain/src/openai-compatible-provider.ts) 在每轮 `role: 'tool'` 前先压入带 `tool_calls` 的 `assistant` 消息，修复第 2 轮工具调用必报 HTTP 400 的问题。
+- **P1 飞书 Webhook、租约、休眠与部署加固**：
+  - [feishu-webhook.ts](file:///d:/Neeko-project/apps/gateway/src/feishu-webhook.ts) 加密报文有 `X-Lark-Signature` 时先验签后解密，投递失败或卡片 `error` toast 时回滚 `seenEvents`（[feishu-adapter.ts](file:///d:/Neeko-project/apps/gateway/src/channels/feishu-adapter.ts) 同步清理 `seenMessageIds` 并回填 `approvalMessageIds`）。
+  - [brain-core.ts](file:///d:/Neeko-project/apps/brain/src/brain-core.ts) Fencing 失败 `requeueEventAfterLeaseLoss` 后无条件置 `leaseId = null`；[governed-brain.ts](file:///d:/Neeko-project/apps/brain/src/governed-brain.ts) Outbox 写库前校验 `renewLease`，且 Dreaming 与全路径统一受日 Token 预算熔断约束。
+  - [gateway-server.ts](file:///d:/Neeko-project/apps/gateway/src/gateway-server.ts) WS 心跳按连接数按需启停；[apps/brain/src/main.ts](file:///d:/Neeko-project/apps/brain/src/main.ts) 联动 `NEEKO_SINGLE_BOX_MODE=true` 自动开启静默休眠；[apps/gateway/src/main.ts](file:///d:/Neeko-project/apps/gateway/src/main.ts) 单机禁用 Telegram polling；[neeko-patrol.yml](file:///d:/Neeko-project/.github/workflows/neeko-patrol.yml) 改为 `0 20,23,0-15 * * *` 避开北京时间深夜空唤醒。
+  - [channel-hub.ts](file:///d:/Neeko-project/apps/gateway/src/channels/channel-hub.ts) `call_invite` 按 `callId` 去重消除双重扇出；[telegram-adapter.ts](file:///d:/Neeko-project/apps/gateway/src/channels/telegram-adapter.ts) 对错误文本 `/bot<token>` 脱敏；各审批内存 Map 统一限制上限 500 条。
+  - [deploy-instabox.ts](file:///d:/Neeko-project/scripts/deploy-instabox.ts) 调整为 Brain 先起、Gateway `After=neeko-brain.service`，补齐 `StartLimitIntervalSec=0`、`TimeoutStopSec=30`、健康检查 `--retry 10 --retry-connrefused` 与 `escapeRuntimeEnvValue` 统一转义。
+
+### 8.3 验证（Verification）
+
+- **新增回归测试**：`hardening.test.ts`（畸形 Cookie `/ws` 防崩）、`tools-security.test.ts`（进阶 IPv6 SSRF 向量拦截）、`openai-provider.test.ts`（多轮 `assistant.tool_calls` 序列化）、`feishu-webhook.test.ts`（卡片失败去重回滚重试）。
+- `pnpm typecheck`：全仓 5 个 workspace + `tsconfig.scripts.json` 零错误通过。
+- `pnpm test`：**36 个测试文件 / 160 条用例** 全部通过。
+- `pnpm --filter @neeko/client build`：Vite 生产构建通过（405ms）。
+
+### 8.4 踩坑笔记（Pitfalls & Notes）
+
+1. **红队/安全加固收口同样属于里程碑闭环**：修复完成后应立即补齐 `devlog` 并执行 `pnpm knowledge:index`，不能因“属于 bugfix”而跳过知识库沉淀。
+2. **OpenAI 工具循环的隐性契约**：只在单轮测 mock 时很难暴露缺 `assistant(tool_calls)` 的问题，必须用构造好的多轮消息回归断言 `messages` 序列。
+
+

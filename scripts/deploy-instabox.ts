@@ -638,10 +638,53 @@ export async function runDeployCli(
     return 1;
   }
 
-  const execCmd =
-    deps.execCmd ??
-    ((file: string, args: readonly string[]) =>
-      execFileSync(file, [...args], { encoding: 'utf8', stdio: 'pipe' }));
+function execCommandSync(file: string, args: readonly string[]): string {
+  if (
+    process.platform !== 'win32' ||
+    path.isAbsolute(file) ||
+    file.includes('/') ||
+    file.includes('\\')
+  ) {
+    return execFileSync(file, [...args], { encoding: 'utf8', stdio: 'pipe' });
+  }
+
+  const pathDirs = (process.env.PATH ?? '')
+    .split(';')
+    .map((d) => d.trim().replace(/^"|"$/g, ''))
+    .filter(Boolean);
+
+  for (const dir of pathDirs) {
+    const exeCandidate = path.join(dir, `${file}.exe`);
+    if (existsSync(exeCandidate)) {
+      return execFileSync(exeCandidate, [...args], { encoding: 'utf8', stdio: 'pipe' });
+    }
+    const cmdCandidate = path.join(dir, `${file}.cmd`);
+    if (existsSync(cmdCandidate)) {
+      // Unwrap npm-generated .cmd shims to invoke node directly without cmd.exe
+      // so shell metacharacters (&&, $, quotes) in remote args are never mangled.
+      const cmdContent = readFileSync(cmdCandidate, 'utf8');
+      const jsMatch = cmdContent.match(/%dp0%\\+([^\s"]+\.(?:c|m)?js)/i);
+      if (jsMatch?.[1]) {
+        const scriptPath = path.join(dir, jsMatch[1]);
+        if (existsSync(scriptPath)) {
+          return execFileSync(process.execPath, [scriptPath, ...args], {
+            encoding: 'utf8',
+            stdio: 'pipe',
+          });
+        }
+      }
+      return execFileSync(cmdCandidate, [...args], {
+        encoding: 'utf8',
+        stdio: 'pipe',
+        shell: true,
+      });
+    }
+  }
+
+  return execFileSync(file, [...args], { encoding: 'utf8', stdio: 'pipe' });
+}
+
+  const execCmd = deps.execCmd ?? execCommandSync;
 
   if (allInOne && !dryRun && !skipClientBuild) {
     log(`${prefix} Building @neeko/client production bundle...`);
@@ -761,8 +804,8 @@ export async function runDeployCli(
   }
 
   const stagingDir = path.join(
-    repoRoot,
-    allInOne ? '.tmp-cloud-bundle' : '.tmp-brain-bundle',
+    os.tmpdir(),
+    `${allInOne ? 'neeko-cloud-bundle' : 'neeko-brain-bundle'}-${crypto.randomUUID()}`,
   );
   const tempRuntimeEnvPath = allInOne
     ? path.join(os.tmpdir(), `neeko-runtime-${crypto.randomUUID()}.env`)
@@ -783,9 +826,19 @@ export async function runDeployCli(
       'exec',
       boxName,
       '--',
-      `mkdir -p ${remoteAppDir} /data/neeko/memory /data/neeko/workspace /data/neeko/brain`,
+      'sh',
+      '-c',
+      'rm -rf /tmp/neeko-bundle && mkdir -p /data/neeko/memory /data/neeko/workspace /data/neeko/brain',
     ]);
-    execCmd('instabox', ['cp', stagingDir, `${boxName}:${remoteAppDir}`]);
+    execCmd('instabox', ['cp', '-r', stagingDir, `${boxName}:/tmp/neeko-bundle`]);
+    execCmd('instabox', [
+      'exec',
+      boxName,
+      '--',
+      'sh',
+      '-c',
+      `sudo rm -rf ${remoteAppDir} && sudo mv /tmp/neeko-bundle ${remoteAppDir} && sudo chown -R "$(id -un):$(id -gn)" ${remoteAppDir}`,
+    ]);
 
     const unitLocal = path.join(stagingDir, 'neeko-brain.service');
     await fs.writeFile(unitLocal, systemdUnits.brain, 'utf8');
@@ -795,13 +848,13 @@ export async function runDeployCli(
       execCmd('instabox', [
         'cp',
         gatewayUnitLocal,
-        `${boxName}:/etc/systemd/system/neeko-gateway.service`,
+        `${boxName}:/tmp/neeko-gateway.service`,
       ]);
     }
     execCmd('instabox', [
       'cp',
       unitLocal,
-      `${boxName}:/etc/systemd/system/neeko-brain.service`,
+      `${boxName}:/tmp/neeko-brain.service`,
     ]);
 
     if (tempRuntimeEnvPath) {
@@ -809,12 +862,12 @@ export async function runDeployCli(
       execCmd('instabox', [
         'cp',
         tempRuntimeEnvPath,
-        `${boxName}:/data/neeko/runtime.env`,
+        `${boxName}:/tmp/neeko-runtime.env`,
       ]);
     } else {
       const runtimeEnvLocal = path.join(stagingDir, 'runtime.env');
       await fs.writeFile(runtimeEnvLocal, runtimeEnv, 'utf8');
-      execCmd('instabox', ['cp', runtimeEnvLocal, `${boxName}:/data/neeko/runtime.env`]);
+      execCmd('instabox', ['cp', runtimeEnvLocal, `${boxName}:/tmp/neeko-runtime.env`]);
     }
 
     if (allInOne) {
@@ -822,14 +875,18 @@ export async function runDeployCli(
         'exec',
         boxName,
         '--',
-        'chmod 600 /data/neeko/runtime.env && cd /opt/neeko && pnpm install --frozen-lockfile --filter @neeko/brain... --filter @neeko/gateway... --filter neeko-monorepo && systemctl daemon-reload && systemctl enable --now neeko-brain.service neeko-gateway.service && systemctl restart neeko-brain.service neeko-gateway.service',
+        'sh',
+        '-c',
+        'sudo install -m 600 -o root -g root /tmp/neeko-runtime.env /data/neeko/runtime.env && rm -f /tmp/neeko-runtime.env && sudo install -m 644 -o root -g root /tmp/neeko-gateway.service /etc/systemd/system/neeko-gateway.service && sudo install -m 644 -o root -g root /tmp/neeko-brain.service /etc/systemd/system/neeko-brain.service && rm -f /tmp/neeko-gateway.service /tmp/neeko-brain.service && cd /opt/neeko && pnpm install --frozen-lockfile --filter @neeko/brain... --filter @neeko/gateway... --filter neeko-monorepo && sudo systemctl daemon-reload && sudo systemctl enable --now neeko-brain.service neeko-gateway.service && sudo systemctl restart neeko-brain.service neeko-gateway.service',
       ]);
     } else {
       execCmd('instabox', [
         'exec',
         boxName,
         '--',
-        'chmod 600 /data/neeko/runtime.env && cd /opt/neeko-brain && pnpm install --frozen-lockfile --filter @neeko/brain... --filter neeko-monorepo && systemctl daemon-reload && systemctl enable --now neeko-brain.service && systemctl restart neeko-brain.service',
+        'sh',
+        '-c',
+        'sudo install -m 600 -o root -g root /tmp/neeko-runtime.env /data/neeko/runtime.env && rm -f /tmp/neeko-runtime.env && sudo install -m 644 -o root -g root /tmp/neeko-brain.service /etc/systemd/system/neeko-brain.service && rm -f /tmp/neeko-brain.service && cd /opt/neeko-brain && pnpm install --frozen-lockfile --filter @neeko/brain... --filter neeko-monorepo && sudo systemctl daemon-reload && sudo systemctl enable --now neeko-brain.service && sudo systemctl restart neeko-brain.service',
       ]);
     }
 
@@ -838,6 +895,9 @@ export async function runDeployCli(
         'exec',
         boxName,
         '--',
+        'sudo',
+        'sh',
+        '-c',
         '. /data/neeko/runtime.env && curl -fsS --retry 10 --retry-delay 1 --retry-connrefused -H "x-neeko-internal-token: $NEEKO_INTERNAL_TOKEN" http://127.0.0.1:4101/internal/health',
       ]);
       const healthJson = JSON.parse(brainHealthRaw) as unknown;
@@ -849,7 +909,14 @@ export async function runDeployCli(
         'exec',
         boxName,
         '--',
-        'curl -fsS --retry 10 --retry-delay 1 --retry-connrefused http://127.0.0.1:4100/api/health',
+        'curl',
+        '-fsS',
+        '--retry',
+        '10',
+        '--retry-delay',
+        '1',
+        '--retry-connrefused',
+        'http://127.0.0.1:4100/api/health',
       ]);
       const gatewayHealth = JSON.parse(gatewayHealthRaw) as unknown;
       if (
@@ -867,6 +934,8 @@ export async function runDeployCli(
         'exec',
         boxName,
         '--',
+        'sh',
+        '-c',
         `NEEKO_INTERNAL_TOKEN=${escapeRuntimeEnvValue(internalToken)} curl -fsS --retry 10 --retry-delay 1 --retry-connrefused -H "x-neeko-internal-token: $NEEKO_INTERNAL_TOKEN" http://127.0.0.1:4101/internal/health`,
       ]);
       const healthJson = JSON.parse(healthRaw) as unknown;
