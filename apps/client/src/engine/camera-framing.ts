@@ -8,12 +8,14 @@ export interface CameraPose {
   targetX: number;
   targetY: number;
   targetZ: number;
+  fov: number;
 }
 
 /**
  * Computes comfortable vertical-portrait camera framing anchored to the loaded model's
- * real `headY` and scaled proportionally to `height` (so tall VRMs & shorter placeholders
- * both frame cleanly without cropping or wasted space).
+ * real `headY` and scaled proportionally to `height`.
+ * Uses telephoto portrait FOV (30-32 deg) for closeup/bust to avoid wide-angle distortion,
+ * and 45 deg panoramic FOV for full loft `room` view.
  */
 export function computeCameraPoseForPreset(
   preset: CameraPreset,
@@ -34,7 +36,8 @@ export function computeCameraPoseForPreset(
       out.targetZ = 0;
       out.positionX = 0;
       out.positionY = safeHeadY + 0.03 * heightScale;
-      out.positionZ = 1.02 * heightScale * portraitSpread;
+      out.positionZ = 1.12 * heightScale * portraitSpread;
+      out.fov = 30;
       break;
     }
 
@@ -43,18 +46,20 @@ export function computeCameraPoseForPreset(
       out.targetY = safeHeadY - 0.1 * heightScale;
       out.targetZ = 0;
       out.positionX = 0.04 * heightScale;
-      out.positionY = safeHeadY - 0.02 * heightScale;
-      out.positionZ = 1.88 * heightScale * portraitSpread;
+      out.positionY = safeHeadY - 0.01 * heightScale;
+      out.positionZ = 1.96 * heightScale * portraitSpread;
+      out.fov = 32;
       break;
     }
 
     case 'room': {
       out.targetX = 0;
       out.targetY = safeHeight * 0.56;
-      out.targetZ = -0.15;
-      out.positionX = 0.24 * heightScale;
-      out.positionY = safeHeight * 0.66;
-      out.positionZ = 2.85 * heightScale * portraitSpread;
+      out.targetZ = -0.35;
+      out.positionX = 0.34 * heightScale;
+      out.positionY = safeHeight * 0.82;
+      out.positionZ = 2.45 * heightScale * portraitSpread;
+      out.fov = 45;
       break;
     }
   }

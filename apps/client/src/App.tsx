@@ -8,6 +8,9 @@ import {
   type ApprovalDecision,
   type EmotionMomentType,
   type EmotionState,
+  type RoomNeonTheme,
+  type RoomQualityTier,
+  type RoomWeatherCondition,
   type SimulationScenario,
 } from '@neeko/protocol';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -19,6 +22,7 @@ import { MomentCaptionPill, type LiveCaptionMeta } from './components/MomentCapt
 import { OwnerAuthOverlay } from './components/OwnerAuthOverlay.js';
 import { StatusToast, type ToastMessage } from './components/StatusToast.js';
 import { TelemetryPill } from './components/TelemetryPill.js';
+import { getCurrentBeijingHour } from './engine/lighting-composer.js';
 import { getMomentPresetMeta, type MomentPresetMeta } from './engine/moment-presets.js';
 import {
   DEFAULT_LOOK_TUNING,
@@ -88,7 +92,20 @@ export function App({ onCallAccepted }: AppProps = {}) {
 
   const [lookTuning, setLookTuning] = useState<LookTuning>(initialPrefs.lookTuning);
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>(initialPrefs.cameraPreset);
+  const [qualityTier, setQualityTier] = useState<RoomQualityTier>(initialPrefs.qualityTier);
+  const [neonTheme, setNeonTheme] = useState<RoomNeonTheme>(initialPrefs.neonTheme);
+  const [weatherOverride, setWeatherOverride] = useState<RoomWeatherCondition | null>(null);
   const [showTelemetry, setShowTelemetry] = useState<boolean>(initialPrefs.showTelemetry);
+
+  const effectiveWeatherCondition: RoomWeatherCondition =
+    weatherOverride ?? (isOnline ? (liveState?.weatherState?.condition ?? 'clear') : 'clear');
+  const moodLabel = effectiveEmotionState.activeMoment
+    ? effectiveEmotionState.activeMoment.type
+    : effectiveEmotionState.current.valence >= 0.25
+      ? '元气轻松'
+      : effectiveEmotionState.current.valence <= -0.25
+        ? '有点小情绪'
+        : '日常发呆';
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<CreatorTab>('emotion');
@@ -236,19 +253,29 @@ export function App({ onCallAccepted }: AppProps = {}) {
     bridge.inputs.arousal = effectiveEmotionState.current.arousal;
     bridge.inputs.lookTuning = lookTuning;
     bridge.inputs.ambientState = effectiveAmbientState;
+    bridge.inputs.qualityTier = qualityTier;
+    bridge.inputs.environment = {
+      beijingHour: getCurrentBeijingHour(),
+      weatherCondition: effectiveWeatherCondition,
+      neonTheme,
+      beatPulse: bridge.inputs.stageMotion?.active ? bridge.inputs.stageMotion.beatPulse : 0,
+    };
     bridge.inputs.manualViseme = manualViseme;
     bridge.inputs.simulatedSpeechActive = simulatedSpeech;
     bridge.cameraPreset = cameraPreset;
     bridge.drawerOpen = drawerOpen;
     bridge.freeOrbit = freeOrbit;
     bridge.showTelemetry = showTelemetry;
-    bridge.scheduler.setForceIdleFps(force30fps);
+    bridge.scheduler.setForceIdleFps(force30fps || qualityTier === 'eco');
     bridge.scheduler.markActivity(performance.now());
   }, [
     avatarCommand,
     effectiveEmotionState.current.arousal,
     lookTuning,
     effectiveAmbientState,
+    qualityTier,
+    effectiveWeatherCondition,
+    neonTheme,
     manualViseme,
     simulatedSpeech,
     cameraPreset,
@@ -275,9 +302,11 @@ export function App({ onCallAccepted }: AppProps = {}) {
     saveClientPreferences({
       lookTuning,
       cameraPreset,
+      qualityTier,
+      neonTheme,
       showTelemetry,
     });
-  }, [lookTuning, cameraPreset, showTelemetry]);
+  }, [lookTuning, cameraPreset, qualityTier, neonTheme, showTelemetry]);
 
   // Attempt loading optional default `/models/neeko.vrm` and `/animations/manifest.json` asynchronously on boot
   useEffect(() => {
@@ -576,6 +605,9 @@ export function App({ onCallAccepted }: AppProps = {}) {
         bridge={bridgeRef.current}
         vrmAsset={vrmAsset}
         vrmaLibrary={vrmaLibrary}
+        qualityTier={qualityTier}
+        weatherCondition={effectiveWeatherCondition}
+        moodLabel={moodLabel}
         freeOrbit={freeOrbit}
         onContextLost={handleContextLost}
         onContextRestored={handleContextRestored}
@@ -698,6 +730,12 @@ export function App({ onCallAccepted }: AppProps = {}) {
         onShowTelemetryChange={setShowTelemetry}
         force30fps={force30fps}
         onForce30fpsChange={setForce30fps}
+        qualityTier={qualityTier}
+        onQualityTierChange={setQualityTier}
+        neonTheme={neonTheme}
+        onNeonThemeChange={setNeonTheme}
+        weatherOverride={weatherOverride}
+        onWeatherOverrideChange={setWeatherOverride}
       />
     </main>
   );

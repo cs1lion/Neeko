@@ -27,6 +27,7 @@ import {
   type PersonaExpressionProvider,
   type ReasoningModelProvider,
   type RoomAmbientState,
+  type RoomWeatherState,
   type SessionSnapshot,
   type ToolFact,
 } from '@neeko/protocol';
@@ -111,6 +112,8 @@ export class AlwaysOnBrain {
   };
 
   protected leaseId: string | null = null;
+  protected cachedWeatherState: RoomWeatherState | null = null;
+  protected weatherFetchedAtMs: number | null = null;
   private started = false;
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
   private leaseGuardTimer: ReturnType<typeof setInterval> | null = null;
@@ -785,7 +788,12 @@ export class AlwaysOnBrain {
     });
   }
 
+  protected async refreshWeatherStateIfStale(): Promise<RoomWeatherState | null> {
+    return this.cachedWeatherState;
+  }
+
   public async getSnapshot(): Promise<SessionSnapshot> {
+    await this.refreshWeatherStateIfStale();
     const moodState = (await this.memoryStore.loadMoodState()).state;
     const pendingRaw = this.brainStore.listPendingApprovals();
     const pendingApprovals: DeferredApproval[] = pendingRaw.map(
@@ -803,6 +811,7 @@ export class AlwaysOnBrain {
       emotionState: moodState,
       avatarCommand: emotionToAvatarHint(moodState),
       ambientState,
+      weatherState: this.cachedWeatherState,
       pendingApprovals,
       activeCallInvite,
       recentOutbox,

@@ -5,6 +5,7 @@ import {
   DeferredApprovalSchema,
   emotionToAvatarHint,
   evaluateEmotionMoment,
+  mapWmoCodeToWeatherCondition,
   SimulateEventRequestSchema,
   type ActionPlugin,
   type BrainDeltaEvent,
@@ -13,7 +14,9 @@ import {
   type OutboxMessage,
   type ReasoningMessage,
   type RoomAmbientState,
+  type RoomWeatherState,
   type SimulateEventRequest,
+  type ToolActivityCategory,
   type ToolFact,
 } from '@neeko/protocol';
 import { BuiltinActionRegistry } from './actions.js';
@@ -35,6 +38,17 @@ export interface GovernedBrainOptions extends AlwaysOnBrainOptions {
 
 const DEFAULT_APPROVAL_TTL_MS = 24 * 60 * 60_000;
 const DEFAULT_MAX_TOOL_TURNS = 4;
+const WEATHER_CACHE_TTL_MS = 45 * 60_000;
+
+function categorizeToolName(toolName: string): ToolActivityCategory {
+  if (toolName.startsWith('env.')) return 'weather';
+  if (toolName.startsWith('web.search') || toolName.includes('search')) return 'search';
+  if (toolName.startsWith('github.')) return 'github';
+  if (toolName.startsWith('email.')) return 'email';
+  if (toolName.startsWith('notes.') || toolName.startsWith('workspace.')) return 'notes';
+  if (toolName.startsWith('media.')) return 'media';
+  return 'custom';
+}
 
 function toPublicApproval(record: StoredApprovalRecord): DeferredApproval {
   const { actionInvocation: _a, taskProgressId: _t, sourceEventId: _s, ...pub } = record;
@@ -80,6 +94,60 @@ export class GovernedBrain extends AlwaysOnBrain {
 
   public getStore() {
     return this.brainStore;
+  }
+
+  protected override async refreshWeatherStateIfStale(): Promise<RoomWeatherState | null> {
+    const nowMs = this.clock.nowMs();
+    if (
+      this.cachedWeatherState !== null &&
+      this.weatherFetchedAtMs !== null &&
+      nowMs - this.weatherFetchedAtMs < WEATHER_CACHE_TTL_MS
+    ) {
+      return this.cachedWeatherState;
+    }
+
+    const hasWeatherTool = this.actionRegistry.actions.some(
+      (a) => a.name === 'env.get_weather_time',
+    );
+    if (!hasWeatherTool) {
+      return this.cachedWeatherState;
+    }
+
+    try {
+      const res = await this.actionRegistry.execute({
+        actionName: 'env.get_weather_time',
+        arguments: {},
+      });
+      if (!res.success || !res.data) {
+        return this.cachedWeatherState;
+      }
+
+      const weatherCode =
+        typeof res.data.weatherCode === 'number' && Number.isFinite(res.data.weatherCode)
+          ? Math.trunc(res.data.weatherCode)
+          : null;
+      const temperatureC =
+        typeof res.data.temperatureC === 'number' && Number.isFinite(res.data.temperatureC)
+          ? res.data.temperatureC
+          : null;
+      const city =
+        typeof res.data.city === 'string' && res.data.city.trim().length > 0
+          ? res.data.city.trim()
+          : 'Shanghai';
+
+      const nextWeather: RoomWeatherState = {
+        city,
+        condition: mapWmoCodeToWeatherCondition(weatherCode),
+        temperatureC,
+        weatherCode,
+        updatedAt: this.clock.nowIso(),
+      };
+      this.cachedWeatherState = nextWeather;
+      this.weatherFetchedAtMs = nowMs;
+      return nextWeather;
+    } catch {
+      return this.cachedWeatherState;
+    }
   }
 
   protected override normalizeInboundEvent(event: InboxEvent): InboxEvent {
@@ -1237,9 +1305,45 @@ export class GovernedBrain extends AlwaysOnBrain {
           }
 
           // Read-only / sandboxed Auto Mode tool execution
+          const toolNowIso = this.clock.nowIso();
+          const currentAmbient = this.brainStore.getAmbientState() ?? createIdleAmbientState(toolNowIso);
+          const runningAmbient: RoomAmbientState = {
+            ...currentAmbient,
+            activeTool: {
+              toolName: tc.name,
+              category: categorizeToolName(tc.name),
+              label: `正在执行 ${tc.name}`,
+              status: 'running',
+              startedAt: toolNowIso,
+            },
+            updatedAt: toolNowIso,
+          };
+          this.brainStore.setAmbientState(runningAmbient);
+          await this.emitDeltas([
+            { kind: 'ambient.updated', ambientState: runningAmbient, timestamp: toolNowIso },
+          ]);
+
           const execRes = await this.actionRegistry.execute({
             actionName: tc.name,
             arguments: tc.arguments,
+          });
+
+          const doneAmbient: RoomAmbientState = {
+            ...runningAmbient,
+            activeTool: {
+              toolName: tc.name,
+              category: categorizeToolName(tc.name),
+              label: execRes.success ? `完成 ${tc.name}` : `异常 ${tc.name}`,
+              status: execRes.success ? 'completed' : 'failed',
+              startedAt: toolNowIso,
+            },
+            updatedAt: this.clock.nowIso(),
+          };
+          this.brainStore.setAmbientState(doneAmbient);
+          deltas.push({
+            kind: 'ambient.updated',
+            ambientState: doneAmbient,
+            timestamp: doneAmbient.updatedAt,
           });
           const isExternal =
             tc.name.startsWith('github.') ||

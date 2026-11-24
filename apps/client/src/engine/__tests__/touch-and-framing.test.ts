@@ -47,15 +47,21 @@ describe('TouchGestureTracker', () => {
 });
 
 describe('Camera framing & Bottom Sheet view offset', () => {
-  it('scales camera framing proportionally to model height and anchors to real headY', () => {
-    const shortPose = { positionX: 0, positionY: 0, positionZ: 0, targetX: 0, targetY: 0, targetZ: 0 };
-    const tallPose = { positionX: 0, positionY: 0, positionZ: 0, targetX: 0, targetY: 0, targetZ: 0 };
+  it('scales camera framing proportionally to model height and assigns telephoto portrait FOV (28-34 deg) vs wide FOV (44-48 deg)', () => {
+    const shortPose = { positionX: 0, positionY: 0, positionZ: 0, targetX: 0, targetY: 0, targetZ: 0, fov: 32 };
+    const tallPose = { positionX: 0, positionY: 0, positionZ: 0, targetX: 0, targetY: 0, targetZ: 0, fov: 32 };
+    const roomPose = { positionX: 0, positionY: 0, positionZ: 0, targetX: 0, targetY: 0, targetZ: 0, fov: 32 };
 
     computeCameraPoseForPreset('bust', { height: 1.2, headY: 1.0, chestY: 0.72 }, 0.5, shortPose);
     computeCameraPoseForPreset('bust', { height: 1.8, headY: 1.56, chestY: 1.15 }, 0.5, tallPose);
+    computeCameraPoseForPreset('room', { height: 1.55, headY: 1.32, chestY: 0.96 }, 0.5, roomPose);
 
     expect(tallPose.targetY).toBeGreaterThan(shortPose.targetY);
     expect(tallPose.positionZ).toBeGreaterThan(shortPose.positionZ);
+    expect(tallPose.fov).toBeGreaterThanOrEqual(28);
+    expect(tallPose.fov).toBeLessThanOrEqual(34);
+    expect(roomPose.fov).toBeGreaterThanOrEqual(44);
+    expect(roomPose.fov).toBeLessThanOrEqual(48);
   });
 
   it('produces positive offsetY when Bottom Sheet opens to lift Neeko into the upper half', () => {

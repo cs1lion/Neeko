@@ -53,11 +53,45 @@ describe('Client preferences storage fault tolerance', () => {
 
       const sanitized = loadClientPreferences();
       expect(sanitized.cameraPreset).toBe('bust');
+      expect(sanitized.qualityTier).toBe('standard');
+      expect(sanitized.neonTheme).toBe('cream_daily');
       expect(sanitized.showTelemetry).toBe(true);
       expect(sanitized.lookTuning.warmthOffset).toBe(1);
       expect(sanitized.lookTuning.brightnessMultiplier).toBe(0.5);
       expect(sanitized.lookTuning.rimLightIntensity).toBe(1);
       expect(sanitized.lookTuning.shadeSoftnessOffset).toBe(-0.25);
+    } finally {
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: originalWindow,
+      });
+    }
+  });
+
+  it('persists valid qualityTier and neonTheme while rejecting invalid values', () => {
+    const originalWindow = globalThis.window;
+    const store = new Map<string, string>();
+    try {
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: {
+          localStorage: {
+            getItem: (k: string) => store.get(k) ?? null,
+            setItem: (k: string, v: string) => {
+              store.set(k, v);
+            },
+          },
+        },
+      });
+
+      saveClientPreferences({
+        ...DEFAULT_CLIENT_PREFERENCES,
+        qualityTier: 'ultra',
+        neonTheme: 'sakura_glow',
+      });
+      const loaded = loadClientPreferences();
+      expect(loaded.qualityTier).toBe('ultra');
+      expect(loaded.neonTheme).toBe('sakura_glow');
     } finally {
       Object.defineProperty(globalThis, 'window', {
         configurable: true,

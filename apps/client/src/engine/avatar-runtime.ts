@@ -248,7 +248,7 @@ export class AvatarRuntime {
     // 6b. Avatar async fade-in progression (0.45s)
     this.frame.avatarFadeOpacity = this.motionTrackEngine.stepFade(dt);
 
-    // 7. Room lighting composition (Moment base + user non-destructive LookTuning + retro monitor ambient)
+    // 7. Room lighting composition (Moment base + LookTuning + Beijing time + weather + neon + screen bounce)
     this.lightingComposer.step(
       dt,
       inputs.command.roomLighting,
@@ -256,6 +256,7 @@ export class AvatarRuntime {
       this.frame.lighting,
       inputs.ambientState,
       this.frame.elapsedSec,
+      inputs.environment,
     );
 
     // 8. Signal whether current activity deserves 60fps

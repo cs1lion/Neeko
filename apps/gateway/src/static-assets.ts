@@ -10,6 +10,7 @@ const MIME_TYPES: Readonly<Record<string, string>> = {
   '.json': 'application/json; charset=utf-8',
   '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.vrm': 'model/gltf-binary',
+  '.vrma': 'model/gltf-binary',
   '.glb': 'model/gltf-binary',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
@@ -78,14 +79,34 @@ export async function tryServeStaticAsset(
 
   const ext = path.extname(candidate).toLowerCase();
   const contentType = MIME_TYPES[ext] ?? 'application/octet-stream';
-  const body = await fs.readFile(candidate);
-  const cacheControl =
-    ext === '.html' ? 'no-cache' : 'public, max-age=3600';
+  const etag = `W/"${stat.size.toString(16)}-${Math.trunc(stat.mtimeMs).toString(16)}"`;
+  const normalizedRel = path.relative(rootResolved, candidate).replace(/\\/g, '/');
 
+  let cacheControl = 'public, max-age=3600';
+  if (ext === '.html') {
+    cacheControl = 'no-cache';
+  } else if (normalizedRel.startsWith('assets/')) {
+    cacheControl = 'public, max-age=31536000, immutable';
+  } else if (ext === '.vrm' || ext === '.vrma' || ext === '.glb') {
+    cacheControl = 'public, max-age=300, stale-while-revalidate=604800';
+  }
+
+  const ifNoneMatch = req.headers['if-none-match'];
+  if (typeof ifNoneMatch === 'string' && ifNoneMatch.split(',').some((t) => t.trim() === etag)) {
+    res.writeHead(304, {
+      etag,
+      'cache-control': cacheControl,
+    });
+    res.end();
+    return true;
+  }
+
+  const body = await fs.readFile(candidate);
   res.writeHead(200, {
     'content-type': contentType,
     'content-length': body.byteLength,
     'cache-control': cacheControl,
+    etag,
   });
   if (method === 'HEAD') {
     res.end();

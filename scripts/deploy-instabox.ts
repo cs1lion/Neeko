@@ -713,6 +713,14 @@ function execCommandSync(file: string, args: readonly string[]): string {
   }
 
   const bundleFiles = await collectBundleFiles(repoRoot, allInOne ? 'allinone' : 'brain');
+  const hasDefaultVrm = existsSync(path.join(repoRoot, 'apps', 'client', 'public', 'models', 'neeko.vrm'));
+  if (allInOne) {
+    log(
+      hasDefaultVrm
+        ? `${prefix} Found apps/client/public/models/neeko.vrm (included via client/dist).`
+        : `${prefix} No local neeko.vrm found; client will gracefully render built-in stylized placeholder avatar.`,
+    );
+  }
   const runtimeEnv = allInOne
     ? renderAllInOneRuntimeEnvFile(allInOneConfig)
     : renderRuntimeEnvFile({

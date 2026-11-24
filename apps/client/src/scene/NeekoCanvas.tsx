@@ -1,11 +1,13 @@
+import type { RoomQualityTier, RoomWeatherCondition } from '@neeko/protocol';
 import { Canvas } from '@react-three/fiber';
 import { useCallback, useRef } from 'react';
 import * as THREE from 'three';
 import { CameraRig } from './CameraRig.js';
-import { CozyRoom } from './CozyRoom.js';
+import { CyberCreamLoft } from './CyberCreamLoft.js';
 import { FallbackNeeko } from './FallbackNeeko.js';
 import { RenderController } from './RenderController.js';
 import type { SceneBridge } from './scene-bridge.js';
+import { SelectiveBloomEffect } from './SelectiveBloomEffect.js';
 import { VrmAvatar } from './VrmAvatar.js';
 import type { LoadedVrmAsset } from './vrm-loader.js';
 import type { LoadedVrmaLibrary } from './vrma-loader.js';
@@ -14,6 +16,9 @@ interface NeekoCanvasProps {
   bridge: SceneBridge;
   vrmAsset: LoadedVrmAsset | null;
   vrmaLibrary: LoadedVrmaLibrary | null;
+  qualityTier: RoomQualityTier;
+  weatherCondition: RoomWeatherCondition;
+  moodLabel: string;
   freeOrbit: boolean;
   onContextLost: () => void;
   onContextRestored: () => void;
@@ -29,10 +34,14 @@ export function NeekoCanvas({
   bridge,
   vrmAsset,
   vrmaLibrary,
+  qualityTier,
+  weatherCondition,
+  moodLabel,
   freeOrbit,
   onContextLost,
   onContextRestored,
 }: NeekoCanvasProps) {
+  const maxDpr = qualityTier === 'eco' ? 1.25 : qualityTier === 'ultra' ? 2 : 1.75;
   const containerRef = useRef<HTMLDivElement>(null);
   const raycasterRef = useRef(new THREE.Raycaster());
   const ndcScratchRef = useRef(new THREE.Vector2());
@@ -160,13 +169,13 @@ export function NeekoCanvas({
     >
       <Canvas
         frameloop="demand"
-        dpr={[1, 2]}
-        camera={{ fov: 34, near: 0.08, far: 30, position: [0.04, 1.18, 1.52] }}
+        dpr={[1, maxDpr]}
+        camera={{ fov: 32, near: 0.08, far: 30, position: [0.04, 1.18, 1.88] }}
         gl={{
           antialias: true,
           powerPreference: 'high-performance',
           alpha: false,
-          toneMapping: THREE.ACESFilmicToneMapping,
+          toneMapping: THREE.NeutralToneMapping,
           toneMappingExposure: 1.04,
         }}
       >
@@ -175,13 +184,19 @@ export function NeekoCanvas({
           onContextLost={onContextLost}
           onContextRestored={onContextRestored}
         />
-        <CozyRoom bridge={bridge} />
+        <CyberCreamLoft
+          bridge={bridge}
+          qualityTier={qualityTier}
+          weatherCondition={weatherCondition}
+          moodLabel={moodLabel}
+        />
         {vrmAsset ? (
           <VrmAvatar asset={vrmAsset} vrmaLibrary={vrmaLibrary} bridge={bridge} />
         ) : (
           <FallbackNeeko bridge={bridge} />
         )}
         <CameraRig bridge={bridge} freeOrbit={freeOrbit} />
+        {qualityTier !== 'eco' && <SelectiveBloomEffect qualityTier={qualityTier} />}
       </Canvas>
     </div>
   );

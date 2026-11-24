@@ -1,4 +1,13 @@
-import type { AvatarCommand, AvatarGesture, RoomAmbientState, RoomLighting, Viseme } from '@neeko/protocol';
+import type {
+  AvatarCommand,
+  AvatarGesture,
+  RoomAmbientState,
+  RoomLighting,
+  RoomNeonTheme,
+  RoomQualityTier,
+  RoomWeatherCondition,
+  Viseme,
+} from '@neeko/protocol';
 
 export type CameraPreset = 'bust' | 'closeup' | 'room';
 
@@ -142,13 +151,20 @@ export interface ComputedLighting {
   keyIntensity: number;
   ambientColorRgb: [number, number, number];
   ambientIntensity: number;
+  shadowTintRgb: [number, number, number];
   rimColorRgb: [number, number, number];
   rimIntensity: number;
   windowColorRgb: [number, number, number];
   windowIntensity: number;
+  skyTopRgb: [number, number, number];
+  skyBottomRgb: [number, number, number];
+  starOpacity: number;
   lampColorRgb: [number, number, number];
   lampIntensity: number;
   monitorColorRgb: [number, number, number];
+  neonColorRgb: [number, number, number];
+  neonIntensity: number;
+  screenBounceRgb: [number, number, number];
   bgTopRgb: [number, number, number];
   bgBottomRgb: [number, number, number];
 }
@@ -170,11 +186,21 @@ export interface AvatarFrameOutput {
   wantsHighFps: boolean;
 }
 
+export interface LoftEnvironmentInputs {
+  beijingHour: number;
+  weatherCondition: RoomWeatherCondition;
+  neonTheme: RoomNeonTheme;
+  beatPulse: number;
+  screenBounceRgb?: readonly [number, number, number];
+}
+
 export interface AvatarRuntimeInputs {
   command: AvatarCommand;
   arousal: number;
   lookTuning: LookTuning;
   ambientState?: RoomAmbientState;
+  environment?: LoftEnvironmentInputs;
+  qualityTier?: RoomQualityTier;
   touchDragActive: boolean;
   touchX: number;
   touchY: number;

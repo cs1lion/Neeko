@@ -32,6 +32,7 @@ export function CameraRig({ bridge, freeOrbit }: CameraRigProps) {
     targetX: 0,
     targetY: 1.1,
     targetZ: 0,
+    fov: 32,
   });
   const currentTargetRef = useRef(new THREE.Vector3(0, 1.1, 0));
   const initializedRef = useRef(false);
@@ -142,6 +143,10 @@ export function CameraRig({ bridge, freeOrbit }: CameraRigProps) {
       initializedRef.current = true;
       camera.position.set(desiredPosX, desiredPosY, desired.positionZ);
       currentTargetRef.current.set(desired.targetX, desired.targetY, desired.targetZ);
+      if (camera instanceof THREE.PerspectiveCamera && Math.abs(camera.fov - desired.fov) > 0.05) {
+        camera.fov = desired.fov;
+        camera.updateProjectionMatrix();
+      }
     } else {
       const lambda = 6.5;
       camera.position.x = damp(camera.position.x, desiredPosX, lambda, dt);
@@ -151,6 +156,14 @@ export function CameraRig({ bridge, freeOrbit }: CameraRigProps) {
       currentTargetRef.current.x = damp(currentTargetRef.current.x, desired.targetX, lambda, dt);
       currentTargetRef.current.y = damp(currentTargetRef.current.y, desired.targetY, lambda, dt);
       currentTargetRef.current.z = damp(currentTargetRef.current.z, desired.targetZ, lambda, dt);
+
+      if (camera instanceof THREE.PerspectiveCamera) {
+        const nextFov = damp(camera.fov, desired.fov, 6.5, dt);
+        if (Math.abs(nextFov - camera.fov) > 0.05) {
+          camera.fov = nextFov;
+          camera.updateProjectionMatrix();
+        }
+      }
     }
 
     camera.lookAt(currentTargetRef.current);

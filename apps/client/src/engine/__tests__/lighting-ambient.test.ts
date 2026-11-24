@@ -6,7 +6,9 @@ import {
 } from '@neeko/protocol';
 import { describe, expect, it } from 'vitest';
 import { AvatarRuntime } from '../avatar-runtime.js';
+import { LightingComposer, resolveBeijingTimePhase } from '../lighting-composer.js';
 import { createSeededRng } from '../math.js';
+import { createInitialComputedLighting } from '../lighting-composer.js';
 import { DEFAULT_LOOK_TUNING, type AvatarRuntimeInputs } from '../types.js';
 
 function makeInputs(ambientState?: RoomAmbientState): AvatarRuntimeInputs {
@@ -61,5 +63,44 @@ describe('Retro monitor environmental storytelling & 30fps preservation', () => 
 
     // Crucially, background monitor alerts NEVER block 30fps idle step-down
     expect(runtime.frame.wantsHighFps).toBe(false);
+  });
+
+  it('enforces Visual Craft cyber-cream palette, non-black lavender shadows (#3A2E5C), Beijing time & weather synthesis', () => {
+    expect(resolveBeijingTimePhase(7)).toBe('morning');
+    expect(resolveBeijingTimePhase(13)).toBe('day');
+    expect(resolveBeijingTimePhase(18)).toBe('sunset');
+    expect(resolveBeijingTimePhase(23)).toBe('night');
+
+    const composer = new LightingComposer();
+    const out = createInitialComputedLighting();
+    const baseLighting = {
+      preset: 'cozy_warm' as const,
+      colorHex: '#fff5e8',
+      intensity: 0.7,
+      ambientColorHex: '#3a2e5c',
+    };
+
+    composer.step(
+      0,
+      baseLighting,
+      DEFAULT_LOOK_TUNING,
+      out,
+      undefined,
+      0,
+      {
+        beijingHour: 22,
+        weatherCondition: 'rain',
+        neonTheme: 'sakura_glow',
+        beatPulse: 0.9,
+        screenBounceRgb: [0.3, 0.7, 0.95],
+      },
+    );
+
+    // Shadow ground and background MUST NEVER be dead black (#000000)
+    expect(out.shadowTintRgb[0]).toBeGreaterThan(0.15);
+    expect(out.shadowTintRgb[2]).toBeGreaterThan(0.25);
+    expect(out.bgBottomRgb[0] + out.bgBottomRgb[1] + out.bgBottomRgb[2]).toBeGreaterThan(0.22);
+    expect(out.neonIntensity).toBeGreaterThan(1.0);
+    expect(out.screenBounceRgb[2]).toBeGreaterThan(0.6);
   });
 });

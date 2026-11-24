@@ -3,6 +3,9 @@ import type {
   EmotionMomentType,
   EmotionState,
   MemorySummary,
+  RoomNeonTheme,
+  RoomQualityTier,
+  RoomWeatherCondition,
   SimulationScenario,
 } from '@neeko/protocol';
 import { useEffect, useRef } from 'react';
@@ -58,6 +61,12 @@ interface CreatorDrawerProps {
   onShowTelemetryChange: (visible: boolean) => void;
   force30fps: boolean;
   onForce30fpsChange: (forced: boolean) => void;
+  qualityTier: RoomQualityTier;
+  onQualityTierChange: (tier: RoomQualityTier) => void;
+  neonTheme: RoomNeonTheme;
+  onNeonThemeChange: (theme: RoomNeonTheme) => void;
+  weatherOverride: RoomWeatherCondition | null;
+  onWeatherOverrideChange: (weather: RoomWeatherCondition | null) => void;
 }
 
 const TABS: readonly { id: CreatorTab; label: string }[] = [
@@ -116,6 +125,27 @@ const CAMERA_PRESET_ITEMS: readonly { id: CameraPreset; label: string }[] = [
   { id: 'bust', label: '半身聊天' },
   { id: 'closeup', label: '面部特写' },
   { id: 'room', label: '全身房间' },
+];
+
+const NEON_THEME_ITEMS: readonly { id: RoomNeonTheme; label: string }[] = [
+  { id: 'cream_daily', label: '奶油日常' },
+  { id: 'sakura_glow', label: '樱粉微醺' },
+  { id: 'ice_focus', label: '冰蓝专注' },
+  { id: 'party_pulse', label: '派对律动' },
+];
+
+const WEATHER_OVERRIDE_ITEMS: readonly { id: RoomWeatherCondition | null; label: string }[] = [
+  { id: null, label: '真实同步' },
+  { id: 'clear', label: '晴朗' },
+  { id: 'rain', label: '细雨' },
+  { id: 'snow', label: '飘雪' },
+  { id: 'storm', label: '雷夜' },
+];
+
+const QUALITY_TIER_ITEMS: readonly { id: RoomQualityTier; label: string; hint: string }[] = [
+  { id: 'eco', label: 'Eco', hint: 'dpr≤1.25 · 30fps' },
+  { id: 'standard', label: 'Standard', hint: 'dpr≤1.75 · 局部微光' },
+  { id: 'ultra', label: 'Ultra', hint: 'dpr≤2.0 · 全粒子' },
 ];
 
 function MoodBar({
@@ -189,6 +219,12 @@ export function CreatorDrawer({
   onShowTelemetryChange,
   force30fps,
   onForce30fpsChange,
+  qualityTier,
+  onQualityTierChange,
+  neonTheme,
+  onNeonThemeChange,
+  weatherOverride,
+  onWeatherOverrideChange,
 }: CreatorDrawerProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -553,6 +589,44 @@ export function CreatorDrawer({
               </label>
             </div>
 
+            {/* Neon Theme & Weather Preview */}
+            <div className="space-y-2 rounded-2xl border border-white/10 bg-white/5 p-2.5">
+              <div className="text-[11px] text-slate-300">赛博奶油灯带主题</div>
+              <div className="grid grid-cols-4 gap-1.5">
+                {NEON_THEME_ITEMS.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => onNeonThemeChange(item.id)}
+                    className={`rounded-xl border py-1 text-[11px] font-medium transition-colors ${
+                      neonTheme === item.id
+                        ? 'border-pink-300/70 bg-pink-500/25 text-white'
+                        : 'border-white/10 bg-white/6 text-slate-300'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+              <div className="pt-1 text-[11px] text-slate-300">窗外天气试玩</div>
+              <div className="grid grid-cols-5 gap-1">
+                {WEATHER_OVERRIDE_ITEMS.map((item) => (
+                  <button
+                    key={item.id ?? 'auto'}
+                    type="button"
+                    onClick={() => onWeatherOverrideChange(item.id)}
+                    className={`rounded-xl border py-1 text-[10px] font-medium transition-colors ${
+                      weatherOverride === item.id
+                        ? 'border-sky-300/70 bg-sky-500/25 text-white'
+                        : 'border-white/10 bg-white/6 text-slate-300'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <button
               type="button"
               onClick={onResetLookTuning}
@@ -701,6 +775,27 @@ export function CreatorDrawer({
 
         {activeTab === 'perf' && (
           <div className="space-y-3">
+            <div className="rounded-2xl border border-white/10 bg-white/5 p-2.5 space-y-2">
+              <div className="text-[11px] font-medium text-slate-200">画质与功耗档位</div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {QUALITY_TIER_ITEMS.map((tier) => (
+                  <button
+                    key={tier.id}
+                    type="button"
+                    onClick={() => onQualityTierChange(tier.id)}
+                    className={`rounded-xl border px-2 py-1.5 text-left transition-colors ${
+                      qualityTier === tier.id
+                        ? 'border-indigo-300/70 bg-indigo-500/30 text-white'
+                        : 'border-white/10 bg-white/6 text-slate-300'
+                    }`}
+                  >
+                    <div className="text-xs font-semibold">{tier.label}</div>
+                    <div className="text-[9px] text-slate-300/80">{tier.hint}</div>
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
