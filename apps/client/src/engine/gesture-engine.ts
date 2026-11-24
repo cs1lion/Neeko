@@ -345,7 +345,9 @@ export class GestureEngine {
       this.targets.head.z -= shy * 0.07;
     }
 
-    // 5. Compose Gaze head/neck rotation on top (35% neck, 65% head)
+    // 5. Compose Gaze head/neck/torso biomechanical chain on top (spine+chest lead body slightly behind head)
+    this.targets.spine.y += gaze.torsoYaw * 0.55;
+    this.targets.chest.y += gaze.torsoYaw * 0.45;
     this.targets.neck.y += gaze.headYaw * 0.35;
     this.targets.neck.x += gaze.headPitch * 0.35;
     this.targets.head.y += gaze.headYaw * 0.65;

@@ -86,10 +86,12 @@ describe('Client preferences storage fault tolerance', () => {
 
       saveClientPreferences({
         ...DEFAULT_CLIENT_PREFERENCES,
+        cameraMode: 'follow',
         qualityTier: 'ultra',
         neonTheme: 'sakura_glow',
       });
       const loaded = loadClientPreferences();
+      expect(loaded.cameraMode).toBe('follow');
       expect(loaded.qualityTier).toBe('ultra');
       expect(loaded.neonTheme).toBe('sakura_glow');
     } finally {

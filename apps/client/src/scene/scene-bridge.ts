@@ -1,7 +1,13 @@
 import type * as THREE from 'three';
-import { createIdleAmbientState, type AvatarCommand } from '@neeko/protocol';
+import {
+  createIdleAmbientState,
+  DEFAULT_CYBER_CREAM_LOFT_BLUEPRINT,
+  type AvatarCommand,
+  type CameraDirectorMode,
+} from '@neeko/protocol';
 import { MicLipSyncAnalyzer, type MicSampleMutable } from '../audio/mic-lipsync.js';
 import { AvatarRuntime } from '../engine/avatar-runtime.js';
+import { CameraDirector } from '../engine/camera-framing.js';
 import { FrameScheduler, type FrameRateMode } from '../engine/frame-scheduler.js';
 import { TouchGestureTracker } from '../engine/touch-gesture.js';
 import {
@@ -25,12 +31,14 @@ export interface TelemetrySnapshot {
 export interface SceneBridge {
   readonly runtime: AvatarRuntime;
   readonly scheduler: FrameScheduler;
+  readonly cameraDirector: CameraDirector;
   readonly touchTracker: TouchGestureTracker;
   readonly micAnalyzer: MicLipSyncAnalyzer;
   readonly micSampleScratch: MicSampleMutable;
   readonly inputs: AvatarRuntimeInputs;
 
   cameraPreset: CameraPreset;
+  cameraMode: CameraDirectorMode;
   drawerOpen: boolean;
   freeOrbit: boolean;
   modelMetrics: ModelMetrics;
@@ -54,10 +62,12 @@ export function createSceneBridge(
   initialLookTuning: LookTuning = DEFAULT_LOOK_TUNING,
   initialPreset: CameraPreset = 'bust',
   initialShowTelemetry = false,
+  initialCameraMode: CameraDirectorMode = 'auto',
 ): SceneBridge {
   return {
     runtime: new AvatarRuntime(),
     scheduler: new FrameScheduler(typeof performance !== 'undefined' ? performance.now() : 0),
+    cameraDirector: new CameraDirector(DEFAULT_CYBER_CREAM_LOFT_BLUEPRINT),
     touchTracker: new TouchGestureTracker(),
     micAnalyzer: new MicLipSyncAnalyzer(),
     micSampleScratch: { amplitude: 0, viseme: 'aa' },
@@ -79,8 +89,9 @@ export function createSceneBridge(
       autonomousRoam: true,
     },
     cameraPreset: initialPreset,
+    cameraMode: initialCameraMode,
     drawerOpen: false,
-    freeOrbit: false,
+    freeOrbit: initialCameraMode === 'free_orbit',
     modelMetrics: { ...DEFAULT_PLACEHOLDER_METRICS },
     showTelemetry: initialShowTelemetry,
     lastFrameDeltaSec: 1 / 60,

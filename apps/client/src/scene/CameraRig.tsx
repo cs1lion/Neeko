@@ -3,8 +3,7 @@ import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import {
-  computeCameraPoseForPreset,
-  computeDrawerViewOffsetY,
+  computeDrawerViewOffsetYForMode,
   type CameraPose,
 } from '../engine/camera-framing.js';
 import { damp } from '../engine/math.js';
@@ -16,11 +15,11 @@ interface CameraRigProps {
 }
 
 /**
- * Smooth height-scaled camera controller with:
- * - 3 framing presets ('bust' | 'closeup' | 'room') anchored to real model headY
- * - Subtle clamped parallax in Companion Mode
- * - Distortion-free `camera.setViewOffset` shift while Bottom Sheet Drawer is open
- * - Optional 360° Free Orbit inspection mode via Three.js OrbitControls
+ * 5-mode Telephoto Smooth Camera Director:
+ * - Supports `auto` (12s min dwell), `wide` (FOV 46°), `desk` (FOV 31°), `follow` (FOV 30°),
+ *   and `free_orbit` (OrbitControls with seamless damped recovery back to fixed shots).
+ * - Distortion-free `camera.setViewOffset` composition lift while Bottom Sheet Drawer is open.
+ * - Zero React setState inside `useFrame`.
  */
 export function CameraRig({ bridge, freeOrbit }: CameraRigProps) {
   const { camera, gl, size } = useThree();
@@ -66,7 +65,7 @@ export function CameraRig({ bridge, freeOrbit }: CameraRigProps) {
     controls.dampingFactor = 0.08;
     controls.enablePan = true;
     controls.minDistance = 0.55;
-    controls.maxDistance = 4.5;
+    controls.maxDistance = 4.6;
     controls.maxPolarAngle = Math.PI * 0.52;
     controls.target.copy(currentTargetRef.current);
     controls.update();
@@ -100,15 +99,15 @@ export function CameraRig({ bridge, freeOrbit }: CameraRigProps) {
     const height = Math.max(1, size.height);
     const aspect = width / height;
 
-    // 1. Smoothly apply `setViewOffset` when Bottom Sheet opens (avoids pitch tilt distortion)
-    const targetDrawer = bridge.drawerOpen ? 1 : 0;
+    // 1. Smoothly apply `setViewOffset` when Bottom Sheet opens across all fixed modes
+    const targetDrawer = bridge.drawerOpen && bridge.cameraMode !== 'free_orbit' ? 1 : 0;
     drawerAmountRef.current = damp(drawerAmountRef.current, targetDrawer, 9.5, dt);
     if (Math.abs(drawerAmountRef.current - targetDrawer) < 0.002) {
       drawerAmountRef.current = targetDrawer;
     }
 
     if (camera instanceof THREE.PerspectiveCamera) {
-      const offsetY = computeDrawerViewOffsetY(height, drawerAmountRef.current, bridge.cameraPreset);
+      const offsetY = computeDrawerViewOffsetYForMode(height, drawerAmountRef.current, bridge.cameraMode);
       const viewportChanged =
         width !== appliedWidthRef.current || height !== appliedHeightRef.current;
       if (viewportChanged || Math.abs(offsetY - appliedOffsetYRef.current) > 0.25) {
@@ -124,18 +123,29 @@ export function CameraRig({ bridge, freeOrbit }: CameraRigProps) {
       }
     }
 
-    // 2. If user is in Free Orbit mode, let OrbitControls own position/target
+    // 2. If user is in Free Orbit mode, let OrbitControls own position/target cleanly
     if (controlsRef.current) {
       controlsRef.current.update();
       currentTargetRef.current.copy(controlsRef.current.target);
+      if (camera instanceof THREE.PerspectiveCamera && Math.abs(camera.fov - 36) > 0.08) {
+        camera.fov = damp(camera.fov, 36, 5.5, dt);
+        camera.updateProjectionMatrix();
+      }
       return;
     }
 
-    // 3. Companion Mode: compute height-scaled preset framing + subtle clamped parallax
+    // 3. 5-Mode CameraDirector framing + subtle clamped Companion parallax
     const desired = desiredPoseRef.current;
-    computeCameraPoseForPreset(bridge.cameraPreset, bridge.modelMetrics, aspect, desired);
+    bridge.cameraDirector.step(
+      dt,
+      bridge.cameraMode,
+      bridge.runtime.frame.locomotion,
+      bridge.modelMetrics,
+      aspect,
+      desired,
+    );
 
-    const parallaxScale = bridge.cameraPreset === 'closeup' ? 0.045 : 0.085;
+    const parallaxScale = bridge.cameraMode === 'wide' ? 0.04 : 0.075;
     const desiredPosX = desired.positionX + bridge.runtime.frame.gaze.parallaxX * parallaxScale;
     const desiredPosY = desired.positionY + bridge.runtime.frame.gaze.parallaxY * (parallaxScale * 0.65);
 
@@ -148,7 +158,11 @@ export function CameraRig({ bridge, freeOrbit }: CameraRigProps) {
         camera.updateProjectionMatrix();
       }
     } else {
-      const lambda = 6.5;
+      const lambda = 5.5;
+      const dx = Math.abs(camera.position.x - desiredPosX);
+      const dy = Math.abs(camera.position.y - desiredPosY);
+      const dz = Math.abs(camera.position.z - desired.positionZ);
+
       camera.position.x = damp(camera.position.x, desiredPosX, lambda, dt);
       camera.position.y = damp(camera.position.y, desiredPosY, lambda, dt);
       camera.position.z = damp(camera.position.z, desired.positionZ, lambda, dt);
@@ -157,8 +171,12 @@ export function CameraRig({ bridge, freeOrbit }: CameraRigProps) {
       currentTargetRef.current.y = damp(currentTargetRef.current.y, desired.targetY, lambda, dt);
       currentTargetRef.current.z = damp(currentTargetRef.current.z, desired.targetZ, lambda, dt);
 
+      if (dx + dy + dz > 0.03) {
+        bridge.scheduler.markActivity(performance.now());
+      }
+
       if (camera instanceof THREE.PerspectiveCamera) {
-        const nextFov = damp(camera.fov, desired.fov, 6.5, dt);
+        const nextFov = damp(camera.fov, desired.fov, 5.5, dt);
         if (Math.abs(nextFov - camera.fov) > 0.05) {
           camera.fov = nextFov;
           camera.updateProjectionMatrix();

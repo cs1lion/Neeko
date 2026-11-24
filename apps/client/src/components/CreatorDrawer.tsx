@@ -1,5 +1,6 @@
 import type {
   AvatarCommand,
+  CameraDirectorMode,
   EmotionMomentType,
   EmotionState,
   MemorySummary,
@@ -12,7 +13,6 @@ import { useEffect, useRef } from 'react';
 import { MOMENT_PRESETS } from '../engine/moment-presets.js';
 import {
   VOWEL_VISEMES,
-  type CameraPreset,
   type CreatorTab,
   type LookTuning,
   type VowelViseme,
@@ -37,10 +37,8 @@ interface CreatorDrawerProps {
   onFastForwardDecay: () => void;
   onResetEmotion: () => void;
 
-  cameraPreset: CameraPreset;
-  onCameraPresetChange: (preset: CameraPreset) => void;
-  freeOrbit: boolean;
-  onFreeOrbitChange: (enabled: boolean) => void;
+  cameraMode: CameraDirectorMode;
+  onCameraModeChange: (mode: CameraDirectorMode) => void;
   lookTuning: LookTuning;
   onLookTuningChange: (next: LookTuning) => void;
   onResetLookTuning: () => void;
@@ -121,10 +119,12 @@ const SIMULATION_SCENARIOS: ReadonlyArray<{
   },
 ];
 
-const CAMERA_PRESET_ITEMS: readonly { id: CameraPreset; label: string }[] = [
-  { id: 'bust', label: '半身聊天' },
-  { id: 'closeup', label: '面部特写' },
-  { id: 'room', label: '全身房间' },
+const CAMERA_DIRECTOR_ITEMS: readonly { id: CameraDirectorMode; label: string }[] = [
+  { id: 'auto', label: '自动' },
+  { id: 'wide', label: '全景' },
+  { id: 'desk', label: '工位' },
+  { id: 'follow', label: '跟随' },
+  { id: 'free_orbit', label: '自由' },
 ];
 
 const NEON_THEME_ITEMS: readonly { id: RoomNeonTheme; label: string }[] = [
@@ -198,10 +198,8 @@ export function CreatorDrawer({
   onTriggerMoment,
   onFastForwardDecay,
   onResetEmotion,
-  cameraPreset,
-  onCameraPresetChange,
-  freeOrbit,
-  onFreeOrbitChange,
+  cameraMode,
+  onCameraModeChange,
   lookTuning,
   onLookTuningChange,
   onResetLookTuning,
@@ -458,22 +456,27 @@ export function CreatorDrawer({
 
         {activeTab === 'look' && (
           <div className="space-y-3">
-            {/* Camera Presets & Free Orbit */}
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex flex-1 gap-1.5">
-                {CAMERA_PRESET_ITEMS.map((item) => {
-                  const selected = cameraPreset === item.id && !freeOrbit;
+            {/* 5-Mode Telephoto Camera Director */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-[11px] text-slate-300">
+                <span>多机位导演（长焦人像构图）</span>
+                <span className="text-[10px] text-slate-400">
+                  {cameraMode === 'wide' ? 'FOV 46° 全景' : cameraMode === 'free_orbit' ? '360° 自由环绕' : 'FOV 30°–32°'}
+                </span>
+              </div>
+              <div className="grid grid-cols-5 gap-1.5">
+                {CAMERA_DIRECTOR_ITEMS.map((item) => {
+                  const selected = cameraMode === item.id;
                   return (
                     <button
                       key={item.id}
                       type="button"
-                      onClick={() => {
-                        if (freeOrbit) onFreeOrbitChange(false);
-                        onCameraPresetChange(item.id);
-                      }}
-                      className={`flex-1 rounded-xl border py-1.5 text-xs font-medium transition-colors ${
+                      onClick={() => onCameraModeChange(item.id)}
+                      className={`rounded-xl border py-1.5 text-xs font-medium transition-colors ${
                         selected
-                          ? 'border-indigo-300/60 bg-indigo-500/30 text-white'
+                          ? item.id === 'free_orbit'
+                            ? 'border-emerald-300/60 bg-emerald-500/25 text-emerald-100'
+                            : 'border-indigo-300/60 bg-indigo-500/30 text-white'
                           : 'border-white/10 bg-white/6 text-slate-300'
                       }`}
                     >
@@ -482,17 +485,6 @@ export function CreatorDrawer({
                   );
                 })}
               </div>
-              <button
-                type="button"
-                onClick={() => onFreeOrbitChange(!freeOrbit)}
-                className={`rounded-xl border px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                  freeOrbit
-                    ? 'border-emerald-300/60 bg-emerald-500/25 text-emerald-100'
-                    : 'border-white/10 bg-white/6 text-slate-300'
-                }`}
-              >
-                自由镜头
-              </button>
             </div>
 
             {/* Sliders */}

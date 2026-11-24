@@ -6,6 +6,7 @@ import {
   evaluateEmotionMoment,
   type ActiveCallInvite,
   type ApprovalDecision,
+  type CameraDirectorMode,
   type EmotionMomentType,
   type EmotionState,
   type RoomNeonTheme,
@@ -27,11 +28,18 @@ import { getMomentPresetMeta, type MomentPresetMeta } from './engine/moment-pres
 import {
   DEFAULT_LOOK_TUNING,
   DEFAULT_PLACEHOLDER_METRICS,
-  type CameraPreset,
   type CreatorTab,
   type LookTuning,
   type VowelViseme,
 } from './engine/types.js';
+
+const CAMERA_MODE_CYCLE: readonly { id: CameraDirectorMode; label: string }[] = [
+  { id: 'auto', label: '自动' },
+  { id: 'wide', label: '全景' },
+  { id: 'desk', label: '工位' },
+  { id: 'follow', label: '跟随' },
+  { id: 'free_orbit', label: '自由' },
+];
 import { extractCallIdFromSearch, resolveInitialAuthGate } from './live/auth-state.js';
 import { LiveConnectionMachine, type LiveConnectionState } from './live/connection-machine.js';
 import {
@@ -91,7 +99,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
     isOnline && liveState?.ambientState ? liveState.ambientState : idleAmbientRef.current;
 
   const [lookTuning, setLookTuning] = useState<LookTuning>(initialPrefs.lookTuning);
-  const [cameraPreset, setCameraPreset] = useState<CameraPreset>(initialPrefs.cameraPreset);
+  const [cameraMode, setCameraMode] = useState<CameraDirectorMode>(initialPrefs.cameraMode);
   const [qualityTier, setQualityTier] = useState<RoomQualityTier>(initialPrefs.qualityTier);
   const [neonTheme, setNeonTheme] = useState<RoomNeonTheme>(initialPrefs.neonTheme);
   const [weatherOverride, setWeatherOverride] = useState<RoomWeatherCondition | null>(null);
@@ -109,7 +117,6 @@ export function App({ onCallAccepted }: AppProps = {}) {
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<CreatorTab>('emotion');
-  const [freeOrbit, setFreeOrbit] = useState(false);
   const [force30fps, setForce30fps] = useState(false);
 
   const [simulatedSpeech, setSimulatedSpeech] = useState(false);
@@ -143,8 +150,16 @@ export function App({ onCallAccepted }: AppProps = {}) {
       initialPrefs.lookTuning,
       initialPrefs.cameraPreset,
       initialPrefs.showTelemetry,
+      initialPrefs.cameraMode,
     ),
   );
+
+  const cycleCameraMode = useCallback(() => {
+    setCameraMode((prev) => {
+      const idx = CAMERA_MODE_CYCLE.findIndex((item) => item.id === prev);
+      return CAMERA_MODE_CYCLE[(idx + 1) % CAMERA_MODE_CYCLE.length]!.id;
+    });
+  }, []);
 
   const showToast = useCallback((text: string, kind: ToastMessage['kind'] = 'info', ms = 3600) => {
     toastIdRef.current += 1;
@@ -262,9 +277,9 @@ export function App({ onCallAccepted }: AppProps = {}) {
     };
     bridge.inputs.manualViseme = manualViseme;
     bridge.inputs.simulatedSpeechActive = simulatedSpeech;
-    bridge.cameraPreset = cameraPreset;
+    bridge.cameraMode = cameraMode;
     bridge.drawerOpen = drawerOpen;
-    bridge.freeOrbit = freeOrbit;
+    bridge.freeOrbit = cameraMode === 'free_orbit';
     bridge.showTelemetry = showTelemetry;
     bridge.scheduler.setForceIdleFps(force30fps || qualityTier === 'eco');
     bridge.scheduler.markActivity(performance.now());
@@ -278,9 +293,8 @@ export function App({ onCallAccepted }: AppProps = {}) {
     neonTheme,
     manualViseme,
     simulatedSpeech,
-    cameraPreset,
+    cameraMode,
     drawerOpen,
-    freeOrbit,
     showTelemetry,
     force30fps,
   ]);
@@ -301,12 +315,13 @@ export function App({ onCallAccepted }: AppProps = {}) {
   useEffect(() => {
     saveClientPreferences({
       lookTuning,
-      cameraPreset,
+      cameraPreset: initialPrefs.cameraPreset,
+      cameraMode,
       qualityTier,
       neonTheme,
       showTelemetry,
     });
-  }, [lookTuning, cameraPreset, qualityTier, neonTheme, showTelemetry]);
+  }, [lookTuning, initialPrefs.cameraPreset, cameraMode, qualityTier, neonTheme, showTelemetry]);
 
   // Cross-visit continuity spawn + last-visit timestamp tracking
   useEffect(() => {
@@ -654,7 +669,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
         qualityTier={qualityTier}
         weatherCondition={effectiveWeatherCondition}
         moodLabel={moodLabel}
-        freeOrbit={freeOrbit}
+        freeOrbit={cameraMode === 'free_orbit'}
         onContextLost={handleContextLost}
         onContextRestored={handleContextRestored}
       />
@@ -726,9 +741,18 @@ export function App({ onCallAccepted }: AppProps = {}) {
         </div>
       )}
 
-      {/* Bottom-right minimal floating Creator Drawer trigger (only when closed) */}
+      {/* Bottom-right minimal floating Camera & Creator Drawer triggers (90%+ viewport preserved) */}
       {!drawerOpen && (
-        <div className="pointer-events-none fixed bottom-0 right-4 z-20 neeko-safe-bottom">
+        <div className="pointer-events-none fixed bottom-0 right-4 z-20 flex items-center gap-2 neeko-safe-bottom">
+          <button
+            type="button"
+            onClick={cycleCameraMode}
+            aria-label="切换机位"
+            className="neeko-pill-glass pointer-events-auto flex items-center gap-1.5 rounded-full border border-white/15 bg-slate-950/55 px-3 py-2 text-xs font-medium text-slate-100 shadow-lg transition-transform active:scale-95"
+          >
+            <span className="text-[11px] text-indigo-200">机位</span>
+            <span>{CAMERA_MODE_CYCLE.find((m) => m.id === cameraMode)?.label ?? '自动'}</span>
+          </button>
           <button
             type="button"
             onClick={() => setDrawerOpen(true)}
@@ -755,10 +779,8 @@ export function App({ onCallAccepted }: AppProps = {}) {
         onTriggerMoment={handleTriggerMoment}
         onFastForwardDecay={handleFastForwardDecay}
         onResetEmotion={handleResetEmotion}
-        cameraPreset={cameraPreset}
-        onCameraPresetChange={setCameraPreset}
-        freeOrbit={freeOrbit}
-        onFreeOrbitChange={setFreeOrbit}
+        cameraMode={cameraMode}
+        onCameraModeChange={setCameraMode}
         lookTuning={lookTuning}
         onLookTuningChange={setLookTuning}
         onResetLookTuning={() => setLookTuning({ ...DEFAULT_LOOK_TUNING })}

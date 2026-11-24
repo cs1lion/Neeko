@@ -259,33 +259,7 @@ export class AvatarRuntime {
     // 3. Breathing oscillator
     this.breathingEngine.step(dt, inputs.arousal, this.frame.breathing);
 
-    // 4. Gaze & Head LookAt + Saccades + Touch / Avoid arbitration
-    this.gazeEngine.step(
-      dt,
-      inputs.command.gazeTarget,
-      inputs.touchDragActive,
-      inputs.touchX,
-      inputs.touchY,
-      this.frame.gaze,
-    );
-
-    // 5. Lip-Sync priority arbiter (manual > mic > moment > simulated > idle)
-    this.lipSyncInputScratch.manualViseme = inputs.manualViseme;
-    this.lipSyncInputScratch.micActive = inputs.micActive;
-    this.lipSyncInputScratch.micAmplitude = inputs.micAmplitude;
-    this.lipSyncInputScratch.micViseme = inputs.micViseme;
-    this.lipSyncInputScratch.simulatedSpeechActive = inputs.simulatedSpeechActive;
-
-    this.lipSyncEngine.step(
-      dt,
-      this.lipSyncInputScratch,
-      this.frame.visemes,
-      this.lipSyncResultScratch,
-    );
-    this.frame.activeLipSyncSource = this.lipSyncResultScratch.activeSource;
-    this.frame.lipSyncAmplitude = this.lipSyncResultScratch.amplitude;
-
-    // 5b. Autonomous Activity Priority Stack + Waypoint Navigation (zero GC)
+    // 4. Activity Director + Waypoint Locomotion (step first so Gaze AttentionArbiter reads fresh posture/focus)
     const stageMotion = inputs.stageMotion ?? this.defaultStageMotion;
     const activityTarget = this.activityDirector.step(
       dt,
@@ -303,6 +277,43 @@ export class AvatarRuntime {
     );
     this.navigator.setDestination(activityTarget.waypointId);
     this.navigator.step(dt, this.frame.locomotion);
+
+    // 5. Gaze & Head/Torso Biomechanical Chain + AttentionArbiter
+    this.gazeEngine.step(
+      dt,
+      inputs.command.gazeTarget,
+      inputs.touchDragActive,
+      inputs.touchX,
+      inputs.touchY,
+      this.frame.gaze,
+      {
+        lifeMode: this.frame.activity.lifeMode,
+        focusKind: this.frame.activity.focusKind,
+        focusPointX: this.frame.activity.focusPointX,
+        focusPointY: this.frame.activity.focusPointY,
+        focusPointZ: this.frame.activity.focusPointZ,
+        avatarX: this.frame.locomotion.x,
+        avatarY: this.frame.locomotion.seatOffsetY,
+        avatarZ: this.frame.locomotion.z,
+        avatarYaw: this.frame.locomotion.yaw,
+      },
+    );
+
+    // 5b. Lip-Sync priority arbiter (manual > mic > moment > simulated > idle)
+    this.lipSyncInputScratch.manualViseme = inputs.manualViseme;
+    this.lipSyncInputScratch.micActive = inputs.micActive;
+    this.lipSyncInputScratch.micAmplitude = inputs.micAmplitude;
+    this.lipSyncInputScratch.micViseme = inputs.micViseme;
+    this.lipSyncInputScratch.simulatedSpeechActive = inputs.simulatedSpeechActive;
+
+    this.lipSyncEngine.step(
+      dt,
+      this.lipSyncInputScratch,
+      this.frame.visemes,
+      this.lipSyncResultScratch,
+    );
+    this.frame.activeLipSyncSource = this.lipSyncResultScratch.activeSource;
+    this.frame.lipSyncAmplitude = this.lipSyncResultScratch.amplitude;
 
     // 6. Procedural Humanoid Base Motion + Normalized Bone pose & gesture engine
     const activeBaseMotion: BaseMotionSlot = stageMotion.active
