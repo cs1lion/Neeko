@@ -30,6 +30,7 @@ interface CreatorDrawerProps {
   memorySummary: MemorySummary | null;
   simulatingScenario: SimulationScenario | null;
   onSimulateScenario: (scenario: SimulationScenario) => void;
+  onOpenDeskBrief?: () => void;
 
   emotionState: EmotionState;
   avatarCommand: AvatarCommand;
@@ -193,6 +194,7 @@ export function CreatorDrawer({
   memorySummary,
   simulatingScenario,
   onSimulateScenario,
+  onOpenDeskBrief,
   emotionState,
   avatarCommand,
   onTriggerMoment,
@@ -420,9 +422,23 @@ export function CreatorDrawer({
             <div className="rounded-2xl border border-white/10 bg-white/5 p-3 text-[11px] text-slate-300">
               <div className="mb-1.5 flex items-center justify-between font-medium text-slate-100">
                 <span>Brain 持久记忆摘要</span>
-                <span className="font-mono text-[10px] text-slate-400">
-                  {connectionMode === 'online' ? '已联机同步' : '离线未同步'}
-                </span>
+                <div className="flex items-center gap-2">
+                  {onOpenDeskBrief && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenDeskBrief();
+                      }}
+                      className="rounded-lg border border-sky-300/35 bg-sky-500/20 px-2 py-0.5 text-[10px] font-medium text-sky-100 active:bg-sky-500/35"
+                    >
+                      查看桌面日记
+                    </button>
+                  )}
+                  <span className="font-mono text-[10px] text-slate-400">
+                    {connectionMode === 'online' ? '已联机同步' : '离线未同步'}
+                  </span>
+                </div>
               </div>
               {memorySummary ? (
                 <div className="grid grid-cols-3 gap-2 text-center">

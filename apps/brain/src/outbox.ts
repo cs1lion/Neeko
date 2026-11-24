@@ -31,6 +31,7 @@ export interface DispatchOutboxInput {
   readonly dedupKey?: string;
   readonly suggestedMoment?: EmotionMomentType | null;
   readonly allowQuietHoursBypass?: boolean;
+  readonly metadata?: Record<string, unknown>;
 }
 
 export interface IssueCallInviteInput {
@@ -111,6 +112,7 @@ export class OutboxDispatcher {
       content: input.content,
       suggestedMoment: input.suggestedMoment ?? null,
       createdAt: nowIso,
+      ...(input.metadata ? { metadata: input.metadata } : {}),
     };
 
     this.brainStore.enqueueOutbox(message, dedupKey, 'dispatched');

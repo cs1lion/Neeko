@@ -105,6 +105,12 @@ export class BrainHttpServer {
         return;
       }
 
+      if (method === 'GET' && url.pathname === '/internal/desk-brief') {
+        const brief = await this.brain.getDeskBrief();
+        sendJson(res, 200, brief);
+        return;
+      }
+
       if (method === 'POST' && url.pathname === '/internal/inbox') {
         const body = await readJsonBody(req);
         const event = InboxEventSchema.parse(body);

@@ -635,6 +635,16 @@ export class GatewayServer {
         return;
       }
 
+      if (method === 'GET' && url.pathname === '/api/room/desk-brief') {
+        if (!this.brainTransport.getDeskBrief) {
+          sendJson(res, 501, { error: 'Desk brief endpoint is not supported by transport' });
+          return;
+        }
+        const brief = await this.brainTransport.getDeskBrief();
+        sendJson(res, 200, brief);
+        return;
+      }
+
       if (method === 'POST' && url.pathname === '/api/events/simulate') {
         if (!this.ownerAuth.debugRoutesEnabled) {
           sendJson(res, 403, { error: 'Debug/simulate routes are disabled in production' });

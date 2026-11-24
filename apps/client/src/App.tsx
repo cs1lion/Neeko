@@ -7,6 +7,7 @@ import {
   type ActiveCallInvite,
   type ApprovalDecision,
   type CameraDirectorMode,
+  type DeskBriefResponse,
   type EmotionMomentType,
   type EmotionState,
   type RoomNeonTheme,
@@ -19,6 +20,7 @@ import { ApprovalCardOverlay } from './components/ApprovalCardOverlay.js';
 import { CallInviteOverlay } from './components/CallInviteOverlay.js';
 import { ConnectionBadge } from './components/ConnectionBadge.js';
 import { CreatorDrawer } from './components/CreatorDrawer.js';
+import { DeskBriefDrawer } from './components/DeskBriefDrawer.js';
 import { MomentCaptionPill, type LiveCaptionMeta } from './components/MomentCaptionPill.js';
 import { OwnerAuthOverlay } from './components/OwnerAuthOverlay.js';
 import { StatusToast, type ToastMessage } from './components/StatusToast.js';
@@ -46,9 +48,11 @@ import {
   buildRelativeWsUrl,
   createBrowserSocket,
   fetchAuthStatus,
+  fetchDeskBrief,
   postDebugEmotion,
   postSimulateEvent,
 } from './live/gateway-client.js';
+import { RoomInteractionAggregator } from './live/room-interaction-aggregator.js';
 import { NeekoCanvas } from './scene/NeekoCanvas.js';
 import { createSceneBridge, type TelemetrySnapshot } from './scene/scene-bridge.js';
 import {
@@ -116,6 +120,9 @@ export function App({ onCallAccepted }: AppProps = {}) {
         : '日常发呆';
 
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [deskBriefOpen, setDeskBriefOpen] = useState(false);
+  const [deskBriefLoading, setDeskBriefLoading] = useState(false);
+  const [deskBrief, setDeskBrief] = useState<DeskBriefResponse | null>(null);
   const [activeTab, setActiveTab] = useState<CreatorTab>('emotion');
   const [force30fps, setForce30fps] = useState(false);
 
@@ -142,6 +149,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
   const captionTimerRef = useRef<number | null>(null);
   const toastIdRef = useRef(0);
   const vrmAssetRef = useRef<LoadedVrmAsset | null>(null);
+  const aggregatorRef = useRef(new RoomInteractionAggregator());
 
   const bridgeRef = useRef(
     createSceneBridge(
@@ -154,15 +162,48 @@ export function App({ onCallAccepted }: AppProps = {}) {
     ),
   );
 
+  const flushReadyRoomInteractions = useCallback(() => {
+    if (typeof document !== 'undefined' && document.hidden) return;
+    const machine = machineRef.current;
+    if (!machine || machine.getState().mode !== 'online') return;
+    const ready = aggregatorRef.current.drainReady();
+    for (const payload of ready) {
+      machine.sendRoomInteraction(payload);
+    }
+  }, []);
+
+  const refreshDeskBrief = useCallback(async () => {
+    const machine = machineRef.current;
+    if (!machine || machine.getState().mode !== 'online') {
+      setDeskBrief(null);
+      return;
+    }
+    setDeskBriefLoading(true);
+    try {
+      const data = await fetchDeskBrief();
+      if (data) setDeskBrief(data);
+    } finally {
+      setDeskBriefLoading(false);
+    }
+  }, []);
+
+  const handleOpenDeskBrief = useCallback(() => {
+    setDrawerOpen(false);
+    setDeskBriefOpen(true);
+    void refreshDeskBrief();
+  }, [refreshDeskBrief]);
+
   const handleCameraModeChange = useCallback((nextMode: CameraDirectorMode) => {
     bridgeRef.current.runtime.recordCameraSwitch();
     bridgeRef.current.runtime.recordUserActivity();
+    aggregatorRef.current.recordActivity();
     setCameraMode(nextMode);
   }, []);
 
   const cycleCameraMode = useCallback(() => {
     bridgeRef.current.runtime.recordCameraSwitch();
     bridgeRef.current.runtime.recordUserActivity();
+    aggregatorRef.current.recordActivity();
     setCameraMode((prev) => {
       const idx = CAMERA_MODE_CYCLE.findIndex((item) => item.id === prev);
       return CAMERA_MODE_CYCLE[(idx + 1) % CAMERA_MODE_CYCLE.length]!.id;
@@ -336,14 +377,22 @@ export function App({ onCallAccepted }: AppProps = {}) {
     bridge.onTelemetryPush = (snapshot) => {
       setTelemetry(snapshot);
     };
-    bridge.onCameraReaction = (reaction) => {
+    bridge.onCameraReaction = (reaction, zone) => {
       if (reaction.downgraded) return;
       showQuickQuip('Neeko · 镜头感知', reaction.quipText, '#f472b6');
+      aggregatorRef.current.enqueue({
+        interactionKind: 'camera_reflex',
+        zone,
+        escalationLevel: 0,
+        summary: `Neeko 触发镜头感知（${reaction.kind}）：${reaction.quipText}`,
+        deliveryMode: 'silent_remember',
+      });
     };
     bridge.onRoomNotification = (quipText) => {
       showQuickQuip('Neeko · 桌面台灯', quipText, '#f59e0b');
     };
     bridge.onPropTapCallback = (propId) => {
+      aggregatorRef.current.recordActivity();
       const outcome = bridge.roomInteraction.handlePropTap(propId, {
         lifeMode: bridge.runtime.frame.activity.lifeMode,
         currentNeonTheme: neonThemeRef.current,
@@ -365,6 +414,21 @@ export function App({ onCallAccepted }: AppProps = {}) {
       if (outcome.nextWeatherOverride !== undefined) {
         setWeatherOverride(outcome.nextWeatherOverride);
       }
+      if (outcome.openDeskBrief) {
+        handleOpenDeskBrief();
+      }
+
+      aggregatorRef.current.enqueue({
+        interactionKind: propId === 'stage_rug' ? 'stage_easter_egg' : 'prop_toggle',
+        zone: outcome.zone,
+        ...(propId !== 'stage_rug' ? { propId } : {}),
+        escalationLevel: outcome.escalationLevel,
+        summary: outcome.summary,
+        deliveryMode: outcome.requestCloudReplyInRoom ? 'reply_in_room' : 'silent_remember',
+      });
+      if (outcome.requestCloudReplyInRoom) {
+        flushReadyRoomInteractions();
+      }
 
       showQuickQuip(
         propId === 'stage_rug' ? 'Neeko · 中央舞台' : 'Neeko · 小房间互动',
@@ -372,14 +436,29 @@ export function App({ onCallAccepted }: AppProps = {}) {
         outcome.escalationLevel >= 2 ? '#f43f5e' : '#818cf8',
       );
     };
-    bridge.onPokeVisualCallback = null;
+    bridge.onPokeVisualCallback = (zone) => {
+      aggregatorRef.current.enqueue({
+        interactionKind: 'poke',
+        zone: bridge.runtime.frame.locomotion.zone,
+        escalationLevel: 0,
+        summary: zone === 'head' ? '主人轻轻摸了摸 Neeko 的头' : '主人轻拍了 Neeko',
+        deliveryMode: 'silent_remember',
+      });
+    };
+
+    const flushTimer = window.setInterval(() => {
+      flushReadyRoomInteractions();
+    }, 15_000);
+
     return () => {
+      window.clearInterval(flushTimer);
       bridge.onTelemetryPush = null;
       bridge.onCameraReaction = null;
       bridge.onRoomNotification = null;
       bridge.onPropTapCallback = null;
+      bridge.onPokeVisualCallback = null;
     };
-  }, []);
+  }, [flushReadyRoomInteractions, handleOpenDeskBrief]);
 
   // Persist visual preferences safely in localStorage
   useEffect(() => {
@@ -418,10 +497,19 @@ export function App({ onCallAccepted }: AppProps = {}) {
       activeToolRunning: effectiveAmbientState.activeTool?.status === 'running',
     });
 
-    if (decision.reunionTriggered && !isOnline) {
-      const reunionPreset = getMomentPresetMeta('long_time_no_see');
-      setActiveCaption(reunionPreset);
-      bridgeRef.current.runtime.triggerMomentLipSyncBurst(reunionPreset.lipSyncBurstSec);
+    if (decision.reunionTriggered) {
+      aggregatorRef.current.enqueue({
+        interactionKind: 'visit_reunion',
+        zone: 'stage',
+        escalationLevel: 1,
+        summary: `主人隔了 ${Math.round(offlineDurationSec / 3600)} 小时重新走进小房间`,
+        deliveryMode: 'reply_in_room',
+      });
+      if (!isOnline) {
+        const reunionPreset = getMomentPresetMeta('long_time_no_see');
+        setActiveCaption(reunionPreset);
+        bridgeRef.current.runtime.triggerMomentLipSyncBurst(reunionPreset.lipSyncBurstSec);
+      }
     }
 
     const touchVisit = () => {
@@ -841,6 +929,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
         memorySummary={liveState?.memorySummary ?? null}
         simulatingScenario={simulatingScenario}
         onSimulateScenario={(scenario) => void handleSimulateScenario(scenario)}
+        onOpenDeskBrief={handleOpenDeskBrief}
         emotionState={effectiveEmotionState}
         avatarCommand={avatarCommand}
         onTriggerMoment={handleTriggerMoment}
@@ -871,6 +960,16 @@ export function App({ onCallAccepted }: AppProps = {}) {
         onNeonThemeChange={setNeonTheme}
         weatherOverride={weatherOverride}
         onWeatherOverrideChange={setWeatherOverride}
+      />
+
+      {/* Read-only Retro Monitor Desk Brief Sheet */}
+      <DeskBriefDrawer
+        open={deskBriefOpen}
+        isOnline={isOnline}
+        loading={deskBriefLoading}
+        brief={deskBrief}
+        onRefresh={() => void refreshDeskBrief()}
+        onClose={() => setDeskBriefOpen(false)}
       />
     </main>
   );

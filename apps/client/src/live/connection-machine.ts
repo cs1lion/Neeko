@@ -10,6 +10,7 @@ import {
   type MemorySummary,
   type OutboxMessage,
   type RoomAmbientState,
+  type RoomInteractionPayload,
   type RoomWeatherState,
   type ServerToClientMessage,
   type SessionSnapshot,
@@ -295,6 +296,15 @@ export class LiveConnectionMachine {
       type: 'call.response',
       callId,
       outcome,
+    });
+  }
+
+  public sendRoomInteraction(interaction: RoomInteractionPayload): boolean {
+    if (this.state.mode !== 'online') return false;
+    return this.sendClientMessage({
+      protocolVersion: PROTOCOL_VERSION,
+      type: 'room.interaction',
+      interaction,
     });
   }
 

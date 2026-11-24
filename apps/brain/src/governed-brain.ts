@@ -6,6 +6,7 @@ import {
   emotionToAvatarHint,
   evaluateEmotionMoment,
   mapWmoCodeToWeatherCondition,
+  RoomInteractionPayloadSchema,
   SimulateEventRequestSchema,
   type ActionPlugin,
   type BrainDeltaEvent,
@@ -63,10 +64,12 @@ function toPublicApproval(record: StoredApprovalRecord): DeferredApproval {
  * - ADR-005 Tool Brain -> Persona Brain two-stage user_im pipeline & daily token budget
  */
 export class GovernedBrain extends AlwaysOnBrain {
+  private static readonly ROOM_REPLY_COOLDOWN_MS = 10 * 60_000;
   protected readonly actionRegistry: ActionPlugin;
   protected readonly outboxDispatcher: OutboxDispatcher;
   private readonly approvalTtlMs: number;
   private readonly maxToolTurns: number;
+  private lastRoomReplyAtMs: number | null = null;
 
   constructor(options: GovernedBrainOptions) {
     super(options);
@@ -380,6 +383,10 @@ export class GovernedBrain extends AlwaysOnBrain {
 
     if (event.source === 'user_im') {
       return this.handleUserImEvent(event);
+    }
+
+    if (event.source === 'room_interaction') {
+      return this.handleRoomInteractionEvent(event);
     }
 
     if (event.source === 'timer' && event.payload.kind === 'gateway_patrol') {
@@ -1658,6 +1665,117 @@ export class GovernedBrain extends AlwaysOnBrain {
       avatarCommand: personaOut.avatarCommand ?? emotionToAvatarHint(moodState),
       timestamp: nowIso,
     });
+    return deltas;
+  }
+
+  private async handleRoomInteractionEvent(event: StoredInboxEvent): Promise<BrainDeltaEvent[]> {
+    const interaction = RoomInteractionPayloadSchema.parse(event.payload);
+    const nowIso = this.clock.nowIso();
+    const moodFile = await this.memoryStore.loadMoodState();
+    const cur = moodFile.state.current;
+
+    let dValence = 0;
+    let dArousal = 0.02;
+    let dAffection = 0.015;
+    if (interaction.interactionKind === 'visit_reunion') {
+      dValence = 0.08;
+      dArousal = 0.06;
+      dAffection = 0.08;
+    } else if (interaction.interactionKind === 'prop_toggle' && interaction.escalationLevel >= 3) {
+      dValence = -0.06;
+      dArousal = 0.08;
+      dAffection = 0.01;
+    } else if (interaction.interactionKind === 'poke') {
+      dValence = 0.03;
+      dArousal = 0.04;
+      dAffection = 0.03;
+    }
+
+    const clampUnit = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
+    const nextMood = {
+      ...moodFile.state,
+      current: {
+        ...cur,
+        valence: clampUnit(cur.valence + dValence, -1, 1),
+        arousal: clampUnit(cur.arousal + dArousal, 0, 1),
+        affection: clampUnit(cur.affection + dAffection, 0, 1),
+      },
+      updatedAt: nowIso,
+    };
+
+    await this.memoryStore.saveMoodState(nextMood, event.id);
+    const avatarCommand = emotionToAvatarHint(nextMood);
+
+    const deltas: BrainDeltaEvent[] = [
+      { kind: 'emotion.updated', emotionState: nextMood, timestamp: nowIso },
+      { kind: 'avatar.command', avatarCommand, timestamp: nowIso },
+    ];
+
+    const nowMs = this.clock.nowMs();
+    const canReplyInRoom =
+      interaction.deliveryMode === 'reply_in_room' &&
+      (this.lastRoomReplyAtMs === null ||
+        nowMs - this.lastRoomReplyAtMs >= GovernedBrain.ROOM_REPLY_COOLDOWN_MS);
+
+    if (!canReplyInRoom) {
+      // silent_remember: 0 persona LLM calls, 0 outbox push; SQLite completion still feeds Dreaming
+      return deltas;
+    }
+
+    const fact: ToolFact = {
+      factId: `fact_${event.id}`,
+      source: 'room_interaction',
+      category: `room_${interaction.interactionKind}`,
+      summary: interaction.summary,
+      severity: 'info',
+      details: {
+        zone: interaction.zone,
+        propId: interaction.propId ?? null,
+        escalationLevel: interaction.escalationLevel,
+        count: interaction.count,
+      },
+      untrusted: false,
+      injectionSuspected: false,
+      timestamp: nowIso,
+    };
+
+    const recentMsgs = (await this.memoryStore.listPastMessages())
+      .slice(-4)
+      .map((m) => m.snippet);
+    const personaOut = await expressWithGuardrails(this.getPersonaProviderForTurn(), {
+      facts: [fact],
+      soulExcerpt: await this.getCombinedSoulExcerpt(),
+      emotionState: nextMood,
+      recentMessages: recentMsgs,
+      nowIso,
+    });
+
+    const outMsg = await this.outboxDispatcher.dispatch({
+      channel: 'im',
+      priority: 'normal',
+      content: personaOut.utterance,
+      topicKey: 'room_interaction',
+      dedupKey: `room_interaction:${event.idempotencyKey}`,
+      suggestedMoment: personaOut.suggestedMoment ?? null,
+      allowQuietHoursBypass: true,
+      metadata: {
+        roomOnly: true,
+        interactionKind: interaction.interactionKind,
+        zone: interaction.zone,
+      },
+    });
+    if (outMsg) {
+      this.lastRoomReplyAtMs = nowMs;
+      deltas.push({ kind: 'outbox.message', message: outMsg, timestamp: nowIso });
+    }
+    deltas.push({
+      kind: 'memory.updated',
+      memorySummary: await this.memoryStore.getMemorySummary(
+        this.brainStore.listPendingApprovals().length,
+      ),
+      timestamp: nowIso,
+    });
+
     return deltas;
   }
 }
