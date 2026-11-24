@@ -11,6 +11,10 @@ import { AvatarRuntime } from '../engine/avatar-runtime.js';
 import type { CameraAwarenessReaction } from '../engine/camera-awareness.js';
 import { CameraDirector } from '../engine/camera-framing.js';
 import { FrameScheduler, type FrameRateMode } from '../engine/frame-scheduler.js';
+import {
+  RoomInteractionEngine,
+  type InteractiveTargetId,
+} from '../engine/room-interaction-engine.js';
 import { TouchGestureTracker } from '../engine/touch-gesture.js';
 import {
   DEFAULT_LOOK_TUNING,
@@ -34,6 +38,7 @@ export interface SceneBridge {
   readonly runtime: AvatarRuntime;
   readonly scheduler: FrameScheduler;
   readonly cameraDirector: CameraDirector;
+  readonly roomInteraction: RoomInteractionEngine;
   readonly touchTracker: TouchGestureTracker;
   readonly micAnalyzer: MicLipSyncAnalyzer;
   readonly micSampleScratch: MicSampleMutable;
@@ -47,14 +52,17 @@ export interface SceneBridge {
   showTelemetry: boolean;
   lastFrameDeltaSec: number;
 
-  /** Only these 2 lightweight invisible proxy meshes are ever raycasted on tap. */
+  /** Lightweight invisible proxy meshes raycasted on tap (0 draw calls). */
   proxyColliders: {
     head: THREE.Object3D | null;
     chest: THREE.Object3D | null;
   };
+  propColliders: Partial<Record<InteractiveTargetId, THREE.Object3D | null>>;
   activeCamera: THREE.Camera | null;
 
   onPokeVisualCallback: ((zone: PokeZone) => void) | null;
+  onPropTapCallback: ((propId: InteractiveTargetId) => void) | null;
+  onRoomNotification: ((quipText: string) => void) | null;
   onCameraReaction: ((reaction: CameraAwarenessReaction, zone: RoomZoneId) => void) | null;
   onTelemetryPush: ((snapshot: TelemetrySnapshot) => void) | null;
 }
@@ -71,6 +79,7 @@ export function createSceneBridge(
     runtime: new AvatarRuntime(),
     scheduler: new FrameScheduler(typeof performance !== 'undefined' ? performance.now() : 0),
     cameraDirector: new CameraDirector(DEFAULT_CYBER_CREAM_LOFT_BLUEPRINT),
+    roomInteraction: new RoomInteractionEngine(),
     touchTracker: new TouchGestureTracker(),
     micAnalyzer: new MicLipSyncAnalyzer(),
     micSampleScratch: { amplitude: 0, viseme: 'aa' },
@@ -105,8 +114,11 @@ export function createSceneBridge(
       head: null,
       chest: null,
     },
+    propColliders: {},
     activeCamera: null,
     onPokeVisualCallback: null,
+    onPropTapCallback: null,
+    onRoomNotification: null,
     onCameraReaction: null,
     onTelemetryPush: null,
   };

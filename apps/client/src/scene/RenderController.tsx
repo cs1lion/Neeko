@@ -32,9 +32,37 @@ export function RenderController({
   const latestModeRef = useRef<'paused' | 'idle_30' | 'active_60'>('active_60');
   const latestTargetFpsRef = useRef(60);
   const lastHandledReactionSeqRef = useRef(0);
+  const lastRoomNotifSeqRef = useRef(0);
 
   // Run headless runtime step FIRST on every rendered frame (no React setState!)
   useFrame(() => {
+    bridge.roomInteraction.step(bridge.lastFrameDeltaSec);
+    if (bridge.inputs.environment) {
+      bridge.inputs.environment.lampOn = bridge.roomInteraction.state.lampOn;
+      bridge.inputs.environment.cinemaPreviewActive =
+        bridge.roomInteraction.state.cinemaPreviewActive;
+      if (bridge.roomInteraction.state.stageActive) {
+        bridge.inputs.environment.beatPulse = bridge.roomInteraction.state.stageBeatPulse;
+      }
+    }
+    if (bridge.roomInteraction.state.stageActive) {
+      bridge.inputs.stageMotion = {
+        active: true,
+        clipName: bridge.roomInteraction.state.stageClipName,
+        beatPulse: bridge.roomInteraction.state.stageBeatPulse,
+      };
+    } else if (bridge.inputs.stageMotion?.active) {
+      bridge.inputs.stageMotion = { active: false, beatPulse: 0 };
+    }
+
+    if (
+      bridge.roomInteraction.state.notificationSeq !== lastRoomNotifSeqRef.current &&
+      bridge.roomInteraction.state.lastNotificationQuip
+    ) {
+      lastRoomNotifSeqRef.current = bridge.roomInteraction.state.notificationSeq;
+      bridge.onRoomNotification?.(bridge.roomInteraction.state.lastNotificationQuip);
+    }
+
     if (bridge.micAnalyzer.isActive()) {
       bridge.micAnalyzer.sampleInto(bridge.micSampleScratch);
       bridge.inputs.micActive = true;

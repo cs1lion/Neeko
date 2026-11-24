@@ -325,7 +325,8 @@ export class LightingComposer {
     const targetRimIntensity =
       palette.rimBaseIntensity * rimMult * (0.85 + roomLighting.intensity * 0.3);
     const targetWindowIntensity = palette.windowIntensity * brightness;
-    const targetLampIntensity = palette.lampIntensity * brightness;
+    const lampOn = env?.lampOn ?? true;
+    const targetLampIntensity = lampOn ? palette.lampIntensity * brightness : 0;
 
     // Shadow tint stays strictly lavender (#3A2E5C floor, never #000000)
     out.shadowTintRgb[0] = LAVENDER_SHADOW_RGB[0];

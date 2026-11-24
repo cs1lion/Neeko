@@ -280,7 +280,7 @@ export function createMoodWhiteboardCanvas(): MoodWhiteboardController {
 export interface ProjectionCanvasController {
   readonly texture: THREE.CanvasTexture | null;
   readonly dominantRgb: [number, number, number];
-  step(phaseSec: number): void;
+  step(phaseSec: number, cinemaPreviewActive?: boolean): void;
   dispose(): void;
 }
 
@@ -302,36 +302,44 @@ export function createProjectionCanvasSlot(): ProjectionCanvasController {
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   const dominantRgb: [number, number, number] = [0.58, 0.72, 0.96];
-  let lastDrawBucket = -1;
+  let lastDrawSig = '';
 
   return {
     texture,
     dominantRgb,
-    step(phaseSec: number) {
-      // Redraw gently at ~2Hz to keep Canvas uploads nearly free
-      const bucket = Math.floor(phaseSec * 2);
-      if (bucket === lastDrawBucket) return;
-      lastDrawBucket = bucket;
+    step(phaseSec: number, cinemaPreviewActive = false) {
+      // Redraw at ~4Hz during cinema preview, ~2Hz when idle
+      const rate = cinemaPreviewActive ? 4 : 2;
+      const bucket = Math.floor(phaseSec * rate);
+      const sig = `${cinemaPreviewActive ? '1' : '0'}:${bucket}`;
+      if (sig === lastDrawSig) return;
+      lastDrawSig = sig;
 
-      const wave = 0.5 + 0.5 * Math.sin(phaseSec * 0.45);
-      const r = Math.round(135 + wave * 95);
-      const g = Math.round(130 + (1 - wave) * 65);
-      const b = Math.round(215 + wave * 35);
+      const speed = cinemaPreviewActive ? 1.15 : 0.45;
+      const wave = 0.5 + 0.5 * Math.sin(phaseSec * speed);
+      const wave2 = 0.5 + 0.5 * Math.cos(phaseSec * speed * 0.7);
+      const r = cinemaPreviewActive ? Math.round(115 + wave * 135) : Math.round(135 + wave * 95);
+      const g = cinemaPreviewActive ? Math.round(125 + wave2 * 115) : Math.round(130 + (1 - wave) * 65);
+      const b = cinemaPreviewActive ? Math.round(190 + (1 - wave) * 62) : Math.round(215 + wave * 35);
 
       const grad = ctx.createLinearGradient(0, 0, 256, 144);
       grad.addColorStop(0, `rgb(${r},${g},${b})`);
-      grad.addColorStop(1, '#3a2e5c');
+      grad.addColorStop(1, cinemaPreviewActive ? `rgb(${Math.round(g * 0.75)},88,198)` : '#3a2e5c');
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, 256, 144);
 
-      ctx.fillStyle = 'rgba(255, 245, 232, 0.18)';
+      ctx.fillStyle = cinemaPreviewActive ? 'rgba(255, 245, 232, 0.34)' : 'rgba(255, 245, 232, 0.18)';
       ctx.beginPath();
-      ctx.arc(68 + wave * 110, 68, 34, 0, Math.PI * 2);
+      ctx.arc(54 + wave * 145, 58 + wave2 * 24, cinemaPreviewActive ? 44 : 34, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.fillStyle = 'rgba(255, 245, 232, 0.78)';
-      ctx.font = 'bold 14px system-ui, sans-serif';
-      ctx.fillText('LOFT CINEMA · STANDBY', 18, 126);
+      ctx.fillStyle = 'rgba(255, 245, 232, 0.86)';
+      ctx.font = 'bold 13px system-ui, sans-serif';
+      ctx.fillText(
+        cinemaPreviewActive ? 'LOFT CINEMA · WATCH PARTY PREVIEW' : 'LOFT CINEMA · STANDBY',
+        16,
+        126,
+      );
 
       dominantRgb[0] = r / 255;
       dominantRgb[1] = g / 255;

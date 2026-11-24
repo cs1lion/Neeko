@@ -66,6 +66,14 @@ export function CyberCreamLoft({
   const weatherInstancedRef = useRef<THREE.InstancedMesh>(null);
   const weatherMatRef = useRef<THREE.MeshBasicMaterial>(null);
 
+  const lampProxyRef = useRef<THREE.Mesh>(null);
+  const monitorProxyRef = useRef<THREE.Mesh>(null);
+  const neonProxyRef = useRef<THREE.Mesh>(null);
+  const windowProxyRef = useRef<THREE.Mesh>(null);
+  const sofaProxyRef = useRef<THREE.Mesh>(null);
+  const projectionProxyRef = useRef<THREE.Mesh>(null);
+  const stageProxyRef = useRef<THREE.Mesh>(null);
+
   const bgColorRef = useRef(new THREE.Color('#2c2345'));
   const dummyObjRef = useRef(new THREE.Object3D());
   const todayLabel = useMemo(() => new Date().toISOString().slice(5, 10), []);
@@ -126,6 +134,19 @@ export function CyberCreamLoft({
   }, [scene, textures]);
 
   useEffect(() => {
+    bridge.propColliders.desk_lamp = lampProxyRef.current;
+    bridge.propColliders.retro_monitor = monitorProxyRef.current;
+    bridge.propColliders.neon_switch = neonProxyRef.current;
+    bridge.propColliders.window_sill = windowProxyRef.current;
+    bridge.propColliders.sofa_cushion = sofaProxyRef.current;
+    bridge.propColliders.projection_wall = projectionProxyRef.current;
+    bridge.propColliders.stage_rug = stageProxyRef.current;
+    return () => {
+      bridge.propColliders = {};
+    };
+  }, [bridge]);
+
+  useEffect(() => {
     return () => {
       starGeometry.dispose();
     };
@@ -182,15 +203,17 @@ export function CyberCreamLoft({
     }
 
     // 3. Projection wall MediaTextureSlot + Screen Bounce Light
-    textures.projection.step(frame.elapsedSec);
+    const cinemaActive = bridge.roomInteraction.state.cinemaPreviewActive;
+    textures.projection.step(frame.elapsedSec, cinemaActive);
     if (bounceLightRef.current) {
       const dom = textures.projection.dominantRgb;
       bounceLightRef.current.color.setRGB(dom[0], dom[1], dom[2]);
-      bounceLightRef.current.intensity = 0.65;
+      bounceLightRef.current.intensity = cinemaActive ? 1.25 : 0.65;
     }
 
     // 4. HDR Bloom Sources (> 1.05 RGB with toneMapped={false} -> Selective Bloom ONLY)
-    const hdrGain = 1.42;
+    const lampRatio = Math.min(1, lighting.lampIntensity / 0.38);
+    const hdrGain = 0.25 + 1.17 * lampRatio;
     if (lampBulbMatRef.current) {
       lampBulbMatRef.current.color.setRGB(
         lighting.lampColorRgb[0] * hdrGain,
@@ -492,6 +515,36 @@ export function CyberCreamLoft({
           <meshBasicMaterial map={textures.whiteboard.texture ?? undefined} color="#ffffff" />
         </mesh>
       </group>
+
+      {/* 7 Zero-Draw-Call Invisible Prop Proxy Colliders (ONLY targets raycasted on confirmed tap) */}
+      <mesh ref={lampProxyRef} position={[0.84, 1.06, -1.24]} userData={{ propId: 'desk_lamp' }}>
+        <sphereGeometry args={[0.26, 8, 8]} />
+        <meshBasicMaterial visible={false} />
+      </mesh>
+      <mesh ref={monitorProxyRef} position={[0.12, 1.02, -1.32]} userData={{ propId: 'retro_monitor' }}>
+        <boxGeometry args={[0.64, 0.46, 0.24]} />
+        <meshBasicMaterial visible={false} />
+      </mesh>
+      <mesh ref={neonProxyRef} position={[1.34, 1.24, -1.76]} userData={{ propId: 'neon_switch' }}>
+        <sphereGeometry args={[0.26, 8, 8]} />
+        <meshBasicMaterial visible={false} />
+      </mesh>
+      <mesh ref={windowProxyRef} position={[-1.26, 1.48, -1.78]} userData={{ propId: 'window_sill' }}>
+        <boxGeometry args={[1.28, 1.58, 0.28]} />
+        <meshBasicMaterial visible={false} />
+      </mesh>
+      <mesh ref={sofaProxyRef} position={[-1.26, 0.36, 0.34]} userData={{ propId: 'sofa_cushion' }}>
+        <boxGeometry args={[0.78, 0.58, 1.32]} />
+        <meshBasicMaterial visible={false} />
+      </mesh>
+      <mesh ref={projectionProxyRef} position={[1.82, 1.56, 0.34]} userData={{ propId: 'projection_wall' }}>
+        <boxGeometry args={[0.22, 0.92, 1.56]} />
+        <meshBasicMaterial visible={false} />
+      </mesh>
+      <mesh ref={stageProxyRef} position={[0, 0.03, 0.06]} userData={{ propId: 'stage_rug' }}>
+        <cylinderGeometry args={[0.98, 0.98, 0.06, 12]} />
+        <meshBasicMaterial visible={false} />
+      </mesh>
     </group>
   );
 }

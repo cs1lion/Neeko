@@ -311,22 +311,19 @@ export function App({ onCallAccepted }: AppProps = {}) {
     force30fps,
   ]);
 
-  // Wire throttled (~3Hz) telemetry callback & 0-Token fourth-wall camera reactions
+  const neonThemeRef = useRef(neonTheme);
+  const weatherOverrideRef = useRef(weatherOverride);
+  neonThemeRef.current = neonTheme;
+  weatherOverrideRef.current = weatherOverride;
+
+  // Wire throttled (~3Hz) telemetry callback, camera instincts, and interactive prop taps
   useEffect(() => {
     const bridge = bridgeRef.current;
-    bridge.onTelemetryPush = (snapshot) => {
-      setTelemetry(snapshot);
-    };
-    bridge.onCameraReaction = (reaction) => {
-      if (reaction.downgraded) return;
+    const showQuickQuip = (label: string, text: string, accentHex: string) => {
       bridge.runtime.triggerMomentLipSyncBurst(1.4);
       bridge.scheduler.markActivity(performance.now());
       setActiveCaption(null);
-      setLiveCaption({
-        label: 'Neeko · 镜头感知',
-        text: reaction.quipText,
-        accentHex: '#f472b6',
-      });
+      setLiveCaption({ label, text, accentHex });
       if (captionTimerRef.current !== null) {
         window.clearTimeout(captionTimerRef.current);
       }
@@ -335,10 +332,52 @@ export function App({ onCallAccepted }: AppProps = {}) {
         captionTimerRef.current = null;
       }, 4200);
     };
+
+    bridge.onTelemetryPush = (snapshot) => {
+      setTelemetry(snapshot);
+    };
+    bridge.onCameraReaction = (reaction) => {
+      if (reaction.downgraded) return;
+      showQuickQuip('Neeko · 镜头感知', reaction.quipText, '#f472b6');
+    };
+    bridge.onRoomNotification = (quipText) => {
+      showQuickQuip('Neeko · 桌面台灯', quipText, '#f59e0b');
+    };
+    bridge.onPropTapCallback = (propId) => {
+      const outcome = bridge.roomInteraction.handlePropTap(propId, {
+        lifeMode: bridge.runtime.frame.activity.lifeMode,
+        currentNeonTheme: neonThemeRef.current,
+        currentWeatherOverride: weatherOverrideRef.current,
+      });
+
+      if (outcome.activityOverride) {
+        bridge.runtime.requestActivityOverride(
+          'prop_reaction',
+          outcome.activityOverride.waypointId,
+          outcome.activityOverride.motion,
+          outcome.activityOverride.focusKind,
+          outcome.activityOverride.durationSec,
+        );
+      }
+      if (outcome.nextNeonTheme) {
+        setNeonTheme(outcome.nextNeonTheme);
+      }
+      if (outcome.nextWeatherOverride !== undefined) {
+        setWeatherOverride(outcome.nextWeatherOverride);
+      }
+
+      showQuickQuip(
+        propId === 'stage_rug' ? 'Neeko · 中央舞台' : 'Neeko · 小房间互动',
+        outcome.quipText,
+        outcome.escalationLevel >= 2 ? '#f43f5e' : '#818cf8',
+      );
+    };
     bridge.onPokeVisualCallback = null;
     return () => {
       bridge.onTelemetryPush = null;
       bridge.onCameraReaction = null;
+      bridge.onRoomNotification = null;
+      bridge.onPropTapCallback = null;
     };
   }, []);
 
@@ -667,11 +706,8 @@ export function App({ onCallAccepted }: AppProps = {}) {
               nextLoops.set(name, true);
               return { animations: nextMap, loopByKey: nextLoops };
             });
-            bridgeRef.current.inputs.stageMotion = {
-              active: true,
-              clipName: name,
-              beatPulse: 0.65,
-            };
+            bridgeRef.current.roomInteraction.startStagePerformance(name, 16);
+            setNeonTheme('party_pulse');
             bridgeRef.current.scheduler.markActivity(performance.now());
             showToast(`已载入 .vrma 动作「${name}」`, 'success', 2800);
           })

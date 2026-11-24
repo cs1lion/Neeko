@@ -66,6 +66,9 @@ export function NeekoCanvas({
       list.length = 0;
       if (bridge.proxyColliders.head) list.push(bridge.proxyColliders.head);
       if (bridge.proxyColliders.chest) list.push(bridge.proxyColliders.chest);
+      for (const propObj of Object.values(bridge.propColliders)) {
+        if (propObj) list.push(propObj);
+      }
       if (list.length === 0) return;
 
       const raycaster = raycasterRef.current;
@@ -74,10 +77,18 @@ export function NeekoCanvas({
 
       if (hits.length > 0) {
         const hitObj = hits[0]!.object;
-        const zone = hitObj === bridge.proxyColliders.head ? 'head' : 'body';
-        bridge.runtime.triggerPoke(zone);
-        bridge.scheduler.markActivity(performance.now());
-        bridge.onPokeVisualCallback?.(zone);
+        if (hitObj === bridge.proxyColliders.head || hitObj === bridge.proxyColliders.chest) {
+          const zone = hitObj === bridge.proxyColliders.head ? 'head' : 'body';
+          bridge.runtime.triggerPoke(zone);
+          bridge.scheduler.markActivity(performance.now());
+          bridge.onPokeVisualCallback?.(zone);
+          return;
+        }
+        const propId = hitObj.userData?.propId;
+        if (typeof propId === 'string') {
+          bridge.scheduler.markActivity(performance.now());
+          bridge.onPropTapCallback?.(propId as keyof typeof bridge.propColliders);
+        }
       }
     },
     [bridge],
@@ -87,10 +98,11 @@ export function NeekoCanvas({
     (e: React.PointerEvent<HTMLDivElement>) => {
       bridge.scheduler.markActivity(performance.now());
       bridge.runtime.recordUserActivity();
-      if (bridge.freeOrbit) return;
       if (e.button !== 0 && e.pointerType === 'mouse') return;
 
-      e.currentTarget.setPointerCapture(e.pointerId);
+      if (!bridge.freeOrbit) {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      }
       bridge.touchTracker.onPointerDown({
         pointerId: e.pointerId,
         clientX: e.clientX,
@@ -103,7 +115,7 @@ export function NeekoCanvas({
 
   const handlePointerMove = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
-      if (bridge.freeOrbit || !bridge.touchTracker.hasActivePointer()) return;
+      if (!bridge.touchTracker.hasActivePointer()) return;
       const container = containerRef.current;
       if (!container) return;
 
@@ -117,7 +129,7 @@ export function NeekoCanvas({
         container.getBoundingClientRect(),
       );
 
-      if (isDrag) {
+      if (isDrag && !bridge.freeOrbit) {
         bridge.inputs.touchDragActive = true;
         bridge.inputs.touchX = bridge.touchTracker.gazeX;
         bridge.inputs.touchY = bridge.touchTracker.gazeY;
@@ -130,7 +142,6 @@ export function NeekoCanvas({
 
   const handlePointerUp = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
-      if (bridge.freeOrbit) return;
       if (e.currentTarget.hasPointerCapture(e.pointerId)) {
         e.currentTarget.releasePointerCapture(e.pointerId);
       }

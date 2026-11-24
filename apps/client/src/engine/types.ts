@@ -236,6 +236,8 @@ export interface LoftEnvironmentInputs {
   neonTheme: RoomNeonTheme;
   beatPulse: number;
   screenBounceRgb?: readonly [number, number, number];
+  lampOn?: boolean;
+  cinemaPreviewActive?: boolean;
 }
 
 export interface AvatarRuntimeInputs {
