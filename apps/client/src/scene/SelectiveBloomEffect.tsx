@@ -43,7 +43,7 @@ export function SelectiveBloomEffect({ qualityTier }: SelectiveBloomEffectProps)
       bloomRes,
       qualityTier === 'ultra' ? 0.38 : 0.3,
       0.48,
-      0.98, // Strict high threshold (> 0.95) so skin & matte cream walls never bloom
+      1.05, // Strict HDR threshold (> 1.0) so LDR white surfaces & skin never bloom
     );
     const outputPass = new OutputPass();
 

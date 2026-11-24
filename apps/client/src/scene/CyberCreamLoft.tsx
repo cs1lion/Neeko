@@ -189,8 +189,8 @@ export function CyberCreamLoft({
       bounceLightRef.current.intensity = 0.65;
     }
 
-    // 4. HDR Bloom Sources (> 1.0 RGB with toneMapped={false} -> Selective Bloom ONLY)
-    const hdrGain = 1.32;
+    // 4. HDR Bloom Sources (> 1.05 RGB with toneMapped={false} -> Selective Bloom ONLY)
+    const hdrGain = 1.42;
     if (lampBulbMatRef.current) {
       lampBulbMatRef.current.color.setRGB(
         lighting.lampColorRgb[0] * hdrGain,
@@ -199,7 +199,7 @@ export function CyberCreamLoft({
       );
     }
     if (neonMatRef.current) {
-      const neonBoost = 1.15 * lighting.neonIntensity;
+      const neonBoost = 1.28 * lighting.neonIntensity;
       neonMatRef.current.color.setRGB(
         lighting.neonColorRgb[0] * neonBoost,
         lighting.neonColorRgb[1] * neonBoost,
@@ -426,6 +426,18 @@ export function CyberCreamLoft({
           <mesh position={[0, 0.28, 0]}>
             <sphereGeometry args={[0.04, 10, 10]} />
             <meshBasicMaterial ref={lampBulbMatRef} color="#ffdfb0" toneMapped={false} />
+          </mesh>
+        </group>
+
+        {/* Compact cyber-cream desk stool under wp_desk_seat ([0.28, 0, -0.84] local -> [0, 0, 0.46]) */}
+        <group position={[0, 0, 0.46]}>
+          <mesh position={[0, 0.41, 0]}>
+            <cylinderGeometry args={[0.19, 0.18, 0.055, 16]} />
+            <meshStandardMaterial color="#f0e4f5" roughness={0.85} />
+          </mesh>
+          <mesh position={[0, 0.2, 0]}>
+            <cylinderGeometry args={[0.045, 0.11, 0.38, 12]} />
+            <meshStandardMaterial color="#8778b3" roughness={0.62} />
           </mesh>
         </group>
       </group>

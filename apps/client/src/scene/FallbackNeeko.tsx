@@ -317,13 +317,13 @@ export function FallbackNeeko({ bridge }: FallbackNeekoProps) {
       <group ref={hipsRef} position={[0, 0.64, 0]}>
         {/* Left articulated leg */}
         <group ref={leftUpperLegRef} position={[0.08, -0.02, 0]}>
-          <mesh position={[0, -0.145, 0]}>
-            <capsuleGeometry args={[0.036, 0.21, 6, 12]} />
+          <mesh position={[0, -0.15, 0]}>
+            <capsuleGeometry args={[0.036, 0.23, 6, 12]} />
             <meshToonMaterial color="#fde3d8" gradientMap={gradientMap} />
           </mesh>
           <group ref={leftLowerLegRef} position={[0, -0.29, 0]}>
-            <mesh position={[0, -0.135, 0]}>
-              <capsuleGeometry args={[0.034, 0.19, 6, 12]} />
+            <mesh position={[0, -0.14, 0]}>
+              <capsuleGeometry args={[0.034, 0.21, 6, 12]} />
               <meshToonMaterial color="#fde3d8" gradientMap={gradientMap} />
             </mesh>
             <mesh position={[0, -0.275, 0.012]}>
@@ -335,13 +335,13 @@ export function FallbackNeeko({ bridge }: FallbackNeekoProps) {
 
         {/* Right articulated leg */}
         <group ref={rightUpperLegRef} position={[-0.08, -0.02, 0]}>
-          <mesh position={[0, -0.145, 0]}>
-            <capsuleGeometry args={[0.036, 0.21, 6, 12]} />
+          <mesh position={[0, -0.15, 0]}>
+            <capsuleGeometry args={[0.036, 0.23, 6, 12]} />
             <meshToonMaterial color="#fde3d8" gradientMap={gradientMap} />
           </mesh>
           <group ref={rightLowerLegRef} position={[0, -0.29, 0]}>
-            <mesh position={[0, -0.135, 0]}>
-              <capsuleGeometry args={[0.034, 0.19, 6, 12]} />
+            <mesh position={[0, -0.14, 0]}>
+              <capsuleGeometry args={[0.034, 0.21, 6, 12]} />
               <meshToonMaterial color="#fde3d8" gradientMap={gradientMap} />
             </mesh>
             <mesh position={[0, -0.275, 0.012]}>
@@ -378,12 +378,12 @@ export function FallbackNeeko({ bridge }: FallbackNeekoProps) {
             {/* Left Arm (extends along +X in rest T-pose so Normalized Bone Z rotates it cleanly) */}
             <group ref={leftArmRef} position={[0.155, 0.115, 0]}>
               <mesh position={[0.095, 0, 0]} rotation={[0, 0, Math.PI / 2]}>
-                <capsuleGeometry args={[0.038, 0.14, 6, 12]} />
+                <capsuleGeometry args={[0.038, 0.165, 6, 12]} />
                 <meshToonMaterial color="#e8e2f6" gradientMap={gradientMap} />
               </mesh>
               <group ref={leftForearmRef} position={[0.195, 0, 0]}>
                 <mesh position={[0.085, 0, 0]} rotation={[0, 0, Math.PI / 2]}>
-                  <capsuleGeometry args={[0.033, 0.13, 6, 12]} />
+                  <capsuleGeometry args={[0.033, 0.15, 6, 12]} />
                   <meshToonMaterial color="#d8d1ee" gradientMap={gradientMap} />
                 </mesh>
                 <mesh position={[0.175, 0, 0]}>
@@ -396,12 +396,12 @@ export function FallbackNeeko({ bridge }: FallbackNeekoProps) {
             {/* Right Arm (extends along -X in rest T-pose) */}
             <group ref={rightArmRef} position={[-0.155, 0.115, 0]}>
               <mesh position={[-0.095, 0, 0]} rotation={[0, 0, Math.PI / 2]}>
-                <capsuleGeometry args={[0.038, 0.14, 6, 12]} />
+                <capsuleGeometry args={[0.038, 0.165, 6, 12]} />
                 <meshToonMaterial color="#e8e2f6" gradientMap={gradientMap} />
               </mesh>
               <group ref={rightForearmRef} position={[-0.195, 0, 0]}>
                 <mesh position={[-0.085, 0, 0]} rotation={[0, 0, Math.PI / 2]}>
-                  <capsuleGeometry args={[0.033, 0.13, 6, 12]} />
+                  <capsuleGeometry args={[0.033, 0.15, 6, 12]} />
                   <meshToonMaterial color="#d8d1ee" gradientMap={gradientMap} />
                 </mesh>
                 <mesh position={[-0.175, 0, 0]}>
@@ -490,7 +490,7 @@ export function FallbackNeeko({ bridge }: FallbackNeekoProps) {
                 <group ref={leftEyeGroupRef} position={[0.054, 0.016, 0.138]}>
                   <mesh>
                     <circleGeometry args={[0.027, 16]} />
-                    <meshBasicMaterial color="#ffffff" />
+                    <meshBasicMaterial color="#ece7f5" />
                   </mesh>
                   <group ref={leftPupilRef} position={[0, 0, 0.004]}>
                     <mesh>
@@ -512,7 +512,7 @@ export function FallbackNeeko({ bridge }: FallbackNeekoProps) {
                 <group ref={rightEyeGroupRef} position={[-0.054, 0.016, 0.138]}>
                   <mesh>
                     <circleGeometry args={[0.027, 16]} />
-                    <meshBasicMaterial color="#ffffff" />
+                    <meshBasicMaterial color="#ece7f5" />
                   </mesh>
                   <group ref={rightPupilRef} position={[0, 0, 0.004]}>
                     <mesh>
