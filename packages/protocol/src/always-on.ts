@@ -11,6 +11,7 @@ export const InboxEventSourceSchema = z.enum([
   'system',
   'approval_decision',
   'call_response',
+  'room_interaction',
 ]);
 export type InboxEventSource = z.infer<typeof InboxEventSourceSchema>;
 

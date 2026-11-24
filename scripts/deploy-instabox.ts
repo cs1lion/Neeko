@@ -606,7 +606,7 @@ export async function runDeployCli(
     llmDailyTokenBudget: Number(
       process.env.NEEKO_DAILY_TOKEN_BUDGET?.trim() ||
         process.env.NEEKO_LLM_DAILY_TOKEN_BUDGET?.trim() ||
-        200_000,
+        2_000_000,
     ),
     providerMode:
       process.env.NEEKO_PROVIDER_MODE?.trim() ||
@@ -731,7 +731,7 @@ function execCommandSync(file: string, args: readonly string[]): string {
         llmDailyTokenBudget: Number(
           process.env.NEEKO_DAILY_TOKEN_BUDGET?.trim() ||
             process.env.NEEKO_LLM_DAILY_TOKEN_BUDGET?.trim() ||
-            200_000,
+            2_000_000,
         ),
         providerMode:
           process.env.NEEKO_PROVIDER_MODE?.trim() ||

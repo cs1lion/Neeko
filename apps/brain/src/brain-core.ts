@@ -37,7 +37,7 @@ import { expressWithGuardrails, StubPersonaProvider } from './persona.js';
 import { combineSoulAndRules, loadSoulDocument, type SoulLoadResult } from './soul-loader.js';
 
 export const DEFAULT_NIGHTLY_DREAMING_TIMER_ID = 'tmr_nightly_dreaming' as const;
-export const DEFAULT_DAILY_TOKEN_BUDGET = 200_000 as const;
+export const DEFAULT_DAILY_TOKEN_BUDGET = 2_000_000 as const;
 
 export interface AlwaysOnBrainOptions {
   readonly brainStore: BrainStore;

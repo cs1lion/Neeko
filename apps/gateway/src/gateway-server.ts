@@ -364,6 +364,18 @@ export class GatewayServer {
           await this.brainTransport.enqueueEvent(event);
           break;
         }
+        case 'room.interaction': {
+          const event: InboxEvent = {
+            id: `evt_room_${crypto.randomUUID()}`,
+            source: 'room_interaction',
+            idempotencyKey: `room:${parsed.interaction.clientEventId}`,
+            timestamp: nowIso,
+            trustLevel: 'trusted',
+            payload: parsed.interaction,
+          };
+          await this.brainTransport.enqueueEvent(event);
+          break;
+        }
       }
     } catch {
       // Ignore malformed client WS messages cleanly without crashing socket loop
@@ -407,6 +419,8 @@ export class GatewayServer {
         return { ...base, type: 'call.resolved', callId: delta.callId, outcome: delta.outcome };
       case 'memory.updated':
         return { ...base, type: 'memory.updated', memorySummary: delta.memorySummary };
+      case 'weather.updated':
+        return { ...base, type: 'weather.updated', weatherState: delta.weatherState };
     }
   }
 

@@ -16,6 +16,7 @@ import {
 } from '@neeko/protocol';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { BuiltinActionRegistry } from '../actions.js';
+import { DEFAULT_DAILY_TOKEN_BUDGET } from '../brain-core.js';
 import { SqliteBrainStore } from '../brain-store.js';
 import { GovernedBrain } from '../governed-brain.js';
 import { BrainHttpServer } from '../http-server.js';
@@ -29,6 +30,10 @@ describe('Dual-Brain ADR-005 Pipeline, Dynamic SOUL.md & Token Budget (Step 4 T2
 
   afterEach(async () => {
     await fs.rm(tmpDir, { recursive: true, force: true });
+  });
+
+  it('defaults DEFAULT_DAILY_TOKEN_BUDGET to 2_000_000 (10x baseline)', () => {
+    expect(DEFAULT_DAILY_TOKEN_BUDGET).toBe(2_000_000);
   });
 
   it('enforces ADR-005 two-stage flow, loads SOUL.md, persists conversation_turns, and caps tool loop at 4 turns', async () => {
