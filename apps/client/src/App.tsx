@@ -154,7 +154,15 @@ export function App({ onCallAccepted }: AppProps = {}) {
     ),
   );
 
+  const handleCameraModeChange = useCallback((nextMode: CameraDirectorMode) => {
+    bridgeRef.current.runtime.recordCameraSwitch();
+    bridgeRef.current.runtime.recordUserActivity();
+    setCameraMode(nextMode);
+  }, []);
+
   const cycleCameraMode = useCallback(() => {
+    bridgeRef.current.runtime.recordCameraSwitch();
+    bridgeRef.current.runtime.recordUserActivity();
     setCameraMode((prev) => {
       const idx = CAMERA_MODE_CYCLE.findIndex((item) => item.id === prev);
       return CAMERA_MODE_CYCLE[(idx + 1) % CAMERA_MODE_CYCLE.length]!.id;
@@ -277,6 +285,8 @@ export function App({ onCallAccepted }: AppProps = {}) {
     };
     bridge.inputs.manualViseme = manualViseme;
     bridge.inputs.simulatedSpeechActive = simulatedSpeech;
+    bridge.inputs.cameraMode = cameraMode;
+    bridge.inputs.callInviteActive = Boolean(isOnline && liveState?.activeCallInvite);
     bridge.cameraMode = cameraMode;
     bridge.drawerOpen = drawerOpen;
     bridge.freeOrbit = cameraMode === 'free_orbit';
@@ -294,20 +304,41 @@ export function App({ onCallAccepted }: AppProps = {}) {
     manualViseme,
     simulatedSpeech,
     cameraMode,
+    isOnline,
+    liveState?.activeCallInvite,
     drawerOpen,
     showTelemetry,
     force30fps,
   ]);
 
-  // Wire throttled (~3Hz) telemetry callback & poke feedback
+  // Wire throttled (~3Hz) telemetry callback & 0-Token fourth-wall camera reactions
   useEffect(() => {
     const bridge = bridgeRef.current;
     bridge.onTelemetryPush = (snapshot) => {
       setTelemetry(snapshot);
     };
+    bridge.onCameraReaction = (reaction) => {
+      if (reaction.downgraded) return;
+      bridge.runtime.triggerMomentLipSyncBurst(1.4);
+      bridge.scheduler.markActivity(performance.now());
+      setActiveCaption(null);
+      setLiveCaption({
+        label: 'Neeko · 镜头感知',
+        text: reaction.quipText,
+        accentHex: '#f472b6',
+      });
+      if (captionTimerRef.current !== null) {
+        window.clearTimeout(captionTimerRef.current);
+      }
+      captionTimerRef.current = window.setTimeout(() => {
+        setLiveCaption(null);
+        captionTimerRef.current = null;
+      }, 4200);
+    };
     bridge.onPokeVisualCallback = null;
     return () => {
       bridge.onTelemetryPush = null;
+      bridge.onCameraReaction = null;
     };
   }, []);
 
@@ -780,7 +811,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
         onFastForwardDecay={handleFastForwardDecay}
         onResetEmotion={handleResetEmotion}
         cameraMode={cameraMode}
-        onCameraModeChange={setCameraMode}
+        onCameraModeChange={handleCameraModeChange}
         lookTuning={lookTuning}
         onLookTuningChange={setLookTuning}
         onResetLookTuning={() => setLookTuning({ ...DEFAULT_LOOK_TUNING })}

@@ -1,6 +1,7 @@
 import type {
   AvatarCommand,
   AvatarGesture,
+  CameraDirectorMode,
   RoomAmbientState,
   RoomLighting,
   RoomNeonTheme,
@@ -9,6 +10,7 @@ import type {
   RoomZoneId,
   Viseme,
 } from '@neeko/protocol';
+import type { CameraAwarenessReaction } from './camera-awareness.js';
 
 export type CameraPreset = 'bust' | 'closeup' | 'room';
 
@@ -219,6 +221,8 @@ export interface AvatarFrameOutput {
   hipsOffsetY: number;
   locomotion: LocomotionFrameOutput;
   activity: ActivityFrameOutput;
+  cameraReactionSeq: number;
+  latestCameraReaction: CameraAwarenessReaction | null;
   pokeBlushPulse: number;
   avatarFadeOpacity: number;
   lighting: ComputedLighting;
@@ -252,6 +256,9 @@ export interface AvatarRuntimeInputs {
   baseMotion?: BaseMotionSlot;
   stageMotion?: StageMotionInput;
   autonomousRoam?: boolean;
+  cameraWorldPos?: { x: number; y: number; z: number };
+  cameraMode?: CameraDirectorMode;
+  callInviteActive?: boolean;
 }
 
 export type ActiveGestureState = {

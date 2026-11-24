@@ -4,9 +4,11 @@ import {
   DEFAULT_CYBER_CREAM_LOFT_BLUEPRINT,
   type AvatarCommand,
   type CameraDirectorMode,
+  type RoomZoneId,
 } from '@neeko/protocol';
 import { MicLipSyncAnalyzer, type MicSampleMutable } from '../audio/mic-lipsync.js';
 import { AvatarRuntime } from '../engine/avatar-runtime.js';
+import type { CameraAwarenessReaction } from '../engine/camera-awareness.js';
 import { CameraDirector } from '../engine/camera-framing.js';
 import { FrameScheduler, type FrameRateMode } from '../engine/frame-scheduler.js';
 import { TouchGestureTracker } from '../engine/touch-gesture.js';
@@ -53,6 +55,7 @@ export interface SceneBridge {
   activeCamera: THREE.Camera | null;
 
   onPokeVisualCallback: ((zone: PokeZone) => void) | null;
+  onCameraReaction: ((reaction: CameraAwarenessReaction, zone: RoomZoneId) => void) | null;
   onTelemetryPush: ((snapshot: TelemetrySnapshot) => void) | null;
 }
 
@@ -87,6 +90,9 @@ export function createSceneBridge(
       baseMotion: 'idle',
       stageMotion: { active: false, beatPulse: 0 },
       autonomousRoam: true,
+      cameraWorldPos: { x: 0, y: 1.24, z: 1.8 },
+      cameraMode: initialCameraMode,
+      callInviteActive: false,
     },
     cameraPreset: initialPreset,
     cameraMode: initialCameraMode,
@@ -101,6 +107,7 @@ export function createSceneBridge(
     },
     activeCamera: null,
     onPokeVisualCallback: null,
+    onCameraReaction: null,
     onTelemetryPush: null,
   };
 }

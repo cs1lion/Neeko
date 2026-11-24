@@ -131,6 +131,11 @@ export function CameraRig({ bridge, freeOrbit }: CameraRigProps) {
         camera.fov = damp(camera.fov, 36, 5.5, dt);
         camera.updateProjectionMatrix();
       }
+      if (bridge.inputs.cameraWorldPos) {
+        bridge.inputs.cameraWorldPos.x = camera.position.x;
+        bridge.inputs.cameraWorldPos.y = camera.position.y;
+        bridge.inputs.cameraWorldPos.z = camera.position.z;
+      }
       return;
     }
 
@@ -185,6 +190,11 @@ export function CameraRig({ bridge, freeOrbit }: CameraRigProps) {
     }
 
     camera.lookAt(currentTargetRef.current);
+    if (bridge.inputs.cameraWorldPos) {
+      bridge.inputs.cameraWorldPos.x = camera.position.x;
+      bridge.inputs.cameraWorldPos.y = camera.position.y;
+      bridge.inputs.cameraWorldPos.z = camera.position.z;
+    }
   });
 
   return null;

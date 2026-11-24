@@ -31,6 +31,7 @@ export function RenderController({
   const lastTelemetryPushMsRef = useRef(0);
   const latestModeRef = useRef<'paused' | 'idle_30' | 'active_60'>('active_60');
   const latestTargetFpsRef = useRef(60);
+  const lastHandledReactionSeqRef = useRef(0);
 
   // Run headless runtime step FIRST on every rendered frame (no React setState!)
   useFrame(() => {
@@ -45,6 +46,17 @@ export function RenderController({
     }
 
     bridge.runtime.step(bridge.lastFrameDeltaSec, bridge.inputs);
+
+    if (
+      bridge.runtime.frame.cameraReactionSeq !== lastHandledReactionSeqRef.current &&
+      bridge.runtime.frame.latestCameraReaction
+    ) {
+      lastHandledReactionSeqRef.current = bridge.runtime.frame.cameraReactionSeq;
+      bridge.onCameraReaction?.(
+        bridge.runtime.frame.latestCameraReaction,
+        bridge.runtime.frame.locomotion.zone,
+      );
+    }
 
     // Throttled telemetry push (~3Hz max, only when user enabled TelemetryPill)
     if (bridge.showTelemetry && bridge.onTelemetryPush) {

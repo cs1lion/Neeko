@@ -8,6 +8,10 @@ import {
 import { BlinkEngine } from './blink-engine.js';
 import { BreathingEngine } from './breathing-engine.js';
 import {
+  CameraAwarenessEngine,
+  type CameraAwarenessReaction,
+} from './camera-awareness.js';
+import {
   createZeroExpressionStateMap,
   writeProtocolExpressionTargets,
 } from './expression-mapper.js';
@@ -52,8 +56,13 @@ export class AvatarRuntime {
   private readonly lightingComposer: LightingComposer;
   private readonly navigator: WaypointNavigator;
   private readonly activityDirector: ActivityDirector;
+  private readonly cameraAwareness: CameraAwarenessEngine;
   private readonly baseBonesScratch: BonePoseMap = createZeroBonePoseMap();
   private readonly defaultStageMotion: StageMotionInput = { active: false, beatPulse: 0 };
+  private readonly defaultCameraPosScratch = { x: 0, y: 1.24, z: 1.9 };
+  private readonly headPosScratch = { x: 0, y: 1.24, z: 0 };
+  private activeCameraReflex: CameraAwarenessReaction | null = null;
+  private cameraReflexRemainingSec = 0;
 
   private readonly expressionSprings: Record<ExpressionChannel, SpringScalar>;
   private readonly expressionTargets: ExpressionStateMap;
@@ -89,6 +98,7 @@ export class AvatarRuntime {
     this.lightingComposer = new LightingComposer();
     this.navigator = new WaypointNavigator(DEFAULT_CYBER_CREAM_LOFT_BLUEPRINT, 'wp_stage_center');
     this.activityDirector = new ActivityDirector(rng);
+    this.cameraAwareness = new CameraAwarenessEngine();
 
     this.expressionTargets = createZeroExpressionStateMap();
     const springs = {} as Record<ExpressionChannel, SpringScalar>;
@@ -145,6 +155,8 @@ export class AvatarRuntime {
         focusPointZ: 1.5,
         focusKind: 'camera',
       },
+      cameraReactionSeq: 0,
+      latestCameraReaction: null,
       pokeBlushPulse: 0,
       avatarFadeOpacity: 1,
       lighting: createInitialComputedLighting(),
@@ -183,6 +195,14 @@ export class AvatarRuntime {
 
   public setModelLacksNativeBlush(lacks: boolean): void {
     this.modelLacksNativeBlush = lacks;
+  }
+
+  public recordCameraSwitch(): void {
+    this.cameraAwareness.recordCameraSwitch();
+  }
+
+  public recordUserActivity(): void {
+    this.cameraAwareness.recordUserActivity();
   }
 
   public triggerPoke(zone: PokeZone): void {
@@ -229,6 +249,13 @@ export class AvatarRuntime {
       this.pokeBlushPulse,
       this.expressionTargets,
     );
+    if (this.cameraReflexRemainingSec > 0 && this.activeCameraReflex && !this.activeCameraReflex.downgraded) {
+      const ch = this.activeCameraReflex.expressionChannel;
+      this.expressionTargets[ch] = Math.max(
+        this.expressionTargets[ch],
+        this.activeCameraReflex.expressionWeight,
+      );
+    }
 
     // Map transitionMs to natural spring frequency: snappier for 200ms, softer for 600ms
     const transitionSec = clamp(inputs.command.transitionMs / 1000, 0.12, 1.2);
@@ -278,10 +305,46 @@ export class AvatarRuntime {
     this.navigator.setDestination(activityTarget.waypointId);
     this.navigator.step(dt, this.frame.locomotion);
 
+    // 4b. Fourth-wall Camera Awareness Instincts (0-Token frontend reflexes)
+    if (this.cameraReflexRemainingSec > 0 && dt > 0) {
+      this.cameraReflexRemainingSec = Math.max(0, this.cameraReflexRemainingSec - dt);
+      if (this.cameraReflexRemainingSec === 0) {
+        this.activeCameraReflex = null;
+      }
+    }
+
+    this.headPosScratch.x = this.frame.locomotion.x;
+    this.headPosScratch.y = 1.24 + this.frame.locomotion.seatOffsetY;
+    this.headPosScratch.z = this.frame.locomotion.z;
+
+    if (inputs.cameraWorldPos || inputs.cameraMode) {
+      const reaction = this.cameraAwareness.step(dt, {
+        cameraPos: inputs.cameraWorldPos ?? this.defaultCameraPosScratch,
+        avatarHeadPos: this.headPosScratch,
+        avatarYaw: this.frame.locomotion.yaw,
+        cameraMode: inputs.cameraMode ?? 'auto',
+        touchDragActive: inputs.touchDragActive,
+        speakingActive: inputs.simulatedSpeechActive || inputs.micActive,
+        stageActive: stageMotion.active,
+        callInviteActive: inputs.callInviteActive ?? false,
+      });
+      if (reaction) {
+        this.frame.cameraReactionSeq += 1;
+        this.frame.latestCameraReaction = reaction;
+        this.activeCameraReflex = reaction;
+        this.cameraReflexRemainingSec = reaction.durationSec;
+      }
+    }
+
     // 5. Gaze & Head/Torso Biomechanical Chain + AttentionArbiter
+    const effectiveGazeTarget =
+      this.cameraReflexRemainingSec > 0 && this.activeCameraReflex
+        ? this.activeCameraReflex.gazeOverride
+        : inputs.command.gazeTarget;
+
     this.gazeEngine.step(
       dt,
-      inputs.command.gazeTarget,
+      effectiveGazeTarget,
       inputs.touchDragActive,
       inputs.touchX,
       inputs.touchY,
@@ -328,10 +391,17 @@ export class AvatarRuntime {
       this.motionTrackEngine.step(dt, activeBaseMotion, stageMotion, this.baseBonesScratch);
     }
 
+    const effectiveGesture =
+      this.cameraReflexRemainingSec > 0 &&
+      this.activeCameraReflex &&
+      !this.activeCameraReflex.downgraded
+        ? this.activeCameraReflex.gesture
+        : inputs.command.gesture;
+
     const shyBodyBoost = this.modelLacksNativeBlush ? this.frame.expressions.blush : 0;
     this.frame.hipsOffsetY = this.gestureEngine.step(
       dt,
-      inputs.command.gesture,
+      effectiveGesture,
       this.frame.breathing,
       this.frame.gaze,
       shyBodyBoost,

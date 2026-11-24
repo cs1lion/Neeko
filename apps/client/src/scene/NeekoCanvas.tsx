@@ -86,6 +86,7 @@ export function NeekoCanvas({
   const handlePointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       bridge.scheduler.markActivity(performance.now());
+      bridge.runtime.recordUserActivity();
       if (bridge.freeOrbit) return;
       if (e.button !== 0 && e.pointerType === 'mouse') return;
 
@@ -120,6 +121,7 @@ export function NeekoCanvas({
         bridge.inputs.touchDragActive = true;
         bridge.inputs.touchX = bridge.touchTracker.gazeX;
         bridge.inputs.touchY = bridge.touchTracker.gazeY;
+        bridge.runtime.recordUserActivity();
         bridge.scheduler.markActivity(performance.now());
       }
     },
