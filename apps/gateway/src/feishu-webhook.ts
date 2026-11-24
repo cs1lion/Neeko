@@ -60,6 +60,44 @@ function safeEqual(left: string, right: string): boolean {
   return crypto.timingSafeEqual(sha256(left), sha256(right));
 }
 
+type SignatureAlgorithm = 'sha1' | 'sha256';
+
+function normalizeSignature(raw: string | undefined): string | null {
+  if (!raw) return null;
+  const normalized = raw.trim().replace(/^sha(?:1|256)=/i, '').toLowerCase();
+  return /^[0-9a-f]+$/.test(normalized) ? normalized : null;
+}
+
+function signatureLength(raw: string | undefined): number {
+  if (!raw) return 0;
+  return normalizeSignature(raw)?.length ?? raw.trim().length;
+}
+
+/**
+ * Feishu signs the exact request bytes. Keep the raw body as a Buffer and
+ * never round-trip it through a string before hashing.
+ */
+function buildSignaturePayload(
+  timestamp: string,
+  nonce: string,
+  key: string,
+  rawBody: Buffer,
+): Buffer {
+  return Buffer.concat([
+    Buffer.from(timestamp, 'utf8'),
+    Buffer.from(nonce, 'utf8'),
+    Buffer.from(key, 'utf8'),
+    rawBody,
+  ]);
+}
+
+function timingSafeSignatureEqual(receivedHex: string, expected: Buffer): boolean {
+  if (!/^[0-9a-f]+$/.test(receivedHex)) return false;
+  const received = Buffer.from(receivedHex, 'hex');
+  if (received.length !== expected.length) return false;
+  return crypto.timingSafeEqual(received, expected);
+}
+
 function decryptFeishuPayload(encrypted: string, encryptKey: string): string {
   // Feishu encrypts as base64(iv + AES-256-CBC(SHA256(encryptKey), PKCS7(body))).
   // Encrypt Key itself is an arbitrary developer-configured string, not the AES key.
@@ -179,7 +217,7 @@ export class FeishuWebhookReceiver {
         return;
       }
 
-      const decoded = this.decodeAndVerify(rawBuffer, outer, req.headers);
+      const decoded = this.decodeAndVerify(rawBuffer, outer, req.headers, route);
       if (!decoded) {
         sendJson(res, 401, { error: 'Unauthorized Feishu request' });
         return;
@@ -220,24 +258,49 @@ export class FeishuWebhookReceiver {
     rawBuffer: Buffer,
     outer: Record<string, unknown>,
     headers: http.IncomingHttpHeaders,
+    route: 'events' | 'cards',
   ): Record<string, unknown> | null {
+    const encryptedPayload =
+      typeof outer.encrypt === 'string' && outer.encrypt.length > 0 ? outer.encrypt : null;
+    const isEncrypted = encryptedPayload !== null;
+    const signature = headerValue(headers, 'x-lark-signature');
+    const isUrlVerification =
+      outer.type === 'url_verification' && typeof outer.challenge === 'string';
+
+    // Card callbacks must carry a signature. Feishu's URL challenge is exempt,
+    // and the raw body is verified before parsing/decrypting it.
+    let cardSignatureVerified = false;
+    if (route === 'cards' && !isUrlVerification) {
+      if (!signature) {
+        this.log('webhook rejected: missing X-Lark-Signature');
+        return null;
+      }
+      if (!this.verifyCardSignature(rawBuffer, headers, outer)) {
+        this.logInvalidSignature(route, outer, headers, signature);
+        return null;
+      }
+      cardSignatureVerified = true;
+    }
+
     let body = outer;
     if (this.encryptKey) {
-      const encrypted = outer.encrypt;
-      if (typeof encrypted !== 'string' || encrypted.length === 0) {
+      if (!isEncrypted) {
         // Feishu's one-time URL verification may arrive in plaintext even when
-        // Encrypt Key is configured; allow it only for the challenge shape.
-        if (outer.type !== 'url_verification' || typeof outer.challenge !== 'string') {
+        // Encrypt Key is configured. A legacy plaintext card callback is also
+        // allowed only after its SHA-1/SHA-256 signature has been verified.
+        if (!isUrlVerification && !(route === 'cards' && cardSignatureVerified)) {
           this.log('webhook rejected: encrypted payload required when FEISHU_ENCRYPT_KEY is set');
           return null;
         }
       } else {
-        const hasSignatureHeader = Boolean(headerValue(headers, 'x-lark-signature'));
-        if (hasSignatureHeader && !this.verifySignature(rawBuffer, headers)) {
-          this.log('webhook rejected: invalid X-Lark-Signature');
-          return null;
+        const hasSignatureHeader = Boolean(signature);
+        if (hasSignatureHeader && !cardSignatureVerified) {
+          if (!this.verifySignature(rawBuffer, headers, 'sha256', this.encryptKey)) {
+            this.logInvalidSignature(route, outer, headers, signature);
+            return null;
+          }
         }
-        const decrypted = decryptFeishuPayload(encrypted, this.encryptKey);
+        const decrypted = decryptFeishuPayload(encryptedPayload, this.encryptKey);
         const parsed = parseJsonRecord(decrypted);
         if (!parsed) return null;
         body = parsed;
@@ -260,15 +323,60 @@ export class FeishuWebhookReceiver {
     return body;
   }
 
+  private logInvalidSignature(
+    route: 'events' | 'cards',
+    outer: Record<string, unknown>,
+    headers: http.IncomingHttpHeaders,
+    signature: string | undefined,
+  ): void {
+    const isEncrypted = typeof outer.encrypt === 'string' && outer.encrypt.length > 0;
+    const hasTimestamp = Boolean(headerValue(headers, 'x-lark-request-timestamp'));
+    const hasNonce = Boolean(headerValue(headers, 'x-lark-request-nonce'));
+    this.log(
+      `webhook rejected: invalid X-Lark-Signature (route=${route} sigLen=${signatureLength(signature)} isEncrypted=${isEncrypted} hasTimestamp=${hasTimestamp} hasNonce=${hasNonce})`,
+    );
+  }
+
+  private verifyCardSignature(
+    rawBuffer: Buffer,
+    headers: http.IncomingHttpHeaders,
+    outer: Record<string, unknown>,
+  ): boolean {
+    const signature = headerValue(headers, 'x-lark-signature');
+    const normalized = normalizeSignature(signature);
+    if (!normalized) return false;
+
+    const isEncrypted = typeof outer.encrypt === 'string' && outer.encrypt.length > 0;
+    if (isEncrypted) {
+      const encryptKey = this.encryptKey;
+      if (normalized.length !== 64 || !encryptKey) return false;
+      return this.verifySignature(rawBuffer, headers, 'sha256', encryptKey);
+    }
+
+    if (normalized.length === 40 && this.verificationToken) {
+      return this.verifySignature(rawBuffer, headers, 'sha1', this.verificationToken);
+    }
+
+    if (normalized.length === 64 && this.encryptKey) {
+      return this.verifySignature(rawBuffer, headers, 'sha256', this.encryptKey);
+    }
+
+    return false;
+  }
+
   private verifySignature(
     rawBuffer: Buffer,
     headers: http.IncomingHttpHeaders,
+    algorithm: SignatureAlgorithm,
+    key: string,
   ): boolean {
     const signature = headerValue(headers, 'x-lark-signature');
     const timestamp = headerValue(headers, 'x-lark-request-timestamp');
     const nonce = headerValue(headers, 'x-lark-request-nonce');
-    if (!signature || !timestamp || !nonce || !this.encryptKey) return false;
-    const normalizedSignature = signature.replace(/^sha256=/i, '').toLowerCase();
+    if (!signature || !timestamp || !nonce || !key) return false;
+
+    const normalizedSignature = normalizeSignature(signature);
+    if (!normalizedSignature) return false;
 
     const numericTimestamp = Number(timestamp);
     const timestampMs = numericTimestamp > 1e12 ? numericTimestamp : numericTimestamp * 1000;
@@ -276,10 +384,10 @@ export class FeishuWebhookReceiver {
     if (Math.abs(this.clock.nowMs() - timestampMs) > SIGNATURE_WINDOW_MS) return false;
 
     const expected = crypto
-      .createHash('sha256')
-      .update(`${timestamp}${nonce}${this.encryptKey}${rawBuffer.toString('utf8')}`)
-      .digest('hex');
-    return safeEqual(normalizedSignature, expected);
+      .createHash(algorithm)
+      .update(buildSignaturePayload(timestamp, nonce, key, rawBuffer))
+      .digest();
+    return timingSafeSignatureEqual(normalizedSignature, expected);
   }
 
   private verifyToken(body: Record<string, unknown>): boolean {

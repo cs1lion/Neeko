@@ -53,6 +53,15 @@ decisions: ["ADR-002", "ADR-007", "ADR-008"]
 - 真实本地 `.env` 已从 54 项对齐到 73 项：旧名迁移为 canonical 且保留原值，`NEEKO_PROVIDER_MODE` 归一为 `auto`；补齐工具/LLM 默认项。单机 Webhook 仍需用户填 `FEISHU_VERIFICATION_TOKEN`；本地 `FEISHU_CONNECTION_MODE` 保持 `ws`，`deploy:cloud` 的 runtime 会覆盖为 `webhook`。
 - 门禁更新：`pnpm typecheck` 全绿；`pnpm test` **36 文件 / 156 条用例** 全绿；`pnpm --filter @neeko/client build` 通过。
 
+### 4.2 线上卡片签名热修
+
+- 现象：`POST /api/feishu/events` 正常，但卡片点击回调 `/api/feishu/cards` 报 `invalid X-Lark-Signature`（飞书 200671）。
+- 修复：签名输入改为 `Buffer.concat([timestamp, nonce, key, rawBodyBuffer])`，不再把原始 body 转成字符串；卡片回调同时支持 64 位 `SHA-256(encryptKey)` 与 40 位 `SHA-1(verificationToken)`，均使用 `timingSafeEqual`，并继续要求 payload token 校验。
+- 诊断日志只输出 `route/sigLen/isEncrypted/hasTimestamp/hasNonce`，不打印签名、token 或正文。
+- 新增 40 位 SHA-1 正常通过、缺失签名、篡改 rawBody、错误 payload token、错误 verificationToken 五类断言；既有 SHA-256 测试保持不动。
+- 卡片回调现在必须携带签名，仅放行飞书一次性 `url_verification` challenge；缺签名直接 401，不再保留 payload-token-only 的兼容路径。
+- 门禁：`pnpm typecheck` 全绿；`pnpm test` **36 文件 / 161 条用例** 全绿。
+
 ## 5. Neeko 观察旁白（预留 / Neeko's Commentary）
 
 > *[预留区块：等她第一次在单台小盒子里同时听见 Gateway 与 Brain 的呼吸，再补写。]*

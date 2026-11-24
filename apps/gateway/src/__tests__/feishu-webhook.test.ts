@@ -143,11 +143,67 @@ async function postJson(
   body: unknown,
   headers: Record<string, string> = {},
 ): Promise<Response> {
+  const rawBody = JSON.stringify(body);
+  const requestHeaders: Record<string, string> = {
+    'content-type': 'application/json',
+    ...headers,
+  };
+  // Card callbacks require a signature now; tests that focus on payload
+  // parsing sign legacy 40-hex SHA-1 requests with the fixture token.
+  if (
+    url.endsWith('/api/feishu/cards') &&
+    !requestHeaders['x-lark-signature'] &&
+    !requestHeaders['X-Lark-Signature']
+  ) {
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const nonce = 'test-card-nonce';
+    requestHeaders['x-lark-request-timestamp'] = timestamp;
+    requestHeaders['x-lark-request-nonce'] = nonce;
+    requestHeaders['x-lark-signature'] = signFeishuPayload(
+      'sha1',
+      rawBody,
+      timestamp,
+      nonce,
+      VERIFICATION_TOKEN,
+    );
+  }
+  return fetch(url, {
+    method: 'POST',
+    headers: requestHeaders,
+    body: rawBody,
+  });
+}
+
+async function postRawJson(
+  url: string,
+  rawBody: string,
+  headers: Record<string, string> = {},
+): Promise<Response> {
   return fetch(url, {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...headers },
-    body: JSON.stringify(body),
+    body: rawBody,
   });
+}
+
+function signFeishuPayload(
+  algorithm: 'sha1' | 'sha256',
+  rawBody: string,
+  timestamp: string,
+  nonce: string,
+  key: string,
+): string {
+  return crypto
+    .createHash(algorithm)
+    .update(
+      Buffer.concat([
+        Buffer.from(timestamp, 'utf8'),
+        Buffer.from(nonce, 'utf8'),
+        Buffer.from(key, 'utf8'),
+        Buffer.from(rawBody, 'utf8'),
+      ]),
+    )
+    .digest('hex');
 }
 
 describe('Single-box Feishu HTTP webhook receiver', () => {
@@ -429,6 +485,116 @@ describe('Single-box Feishu HTTP webhook receiver', () => {
       } finally {
         await encryptedServer.close();
       }
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('accepts legacy 40-hex SHA-1 card signatures and rejects tampered rawBody or wrong token', async () => {
+    const clock = createFixedClock('2026-11-23T10:00:00.000Z');
+    const logs: string[] = [];
+    let accepted = 0;
+    const receiver = new FeishuWebhookReceiver({
+      verificationToken: VERIFICATION_TOKEN,
+      clock,
+      onTextMessage: async () => {},
+      onCardAction: async () => {
+        accepted += 1;
+        return { toast: { type: 'success', content: 'ok' } };
+      },
+      onLog: (line) => logs.push(line),
+    });
+    const server = await startReceiverServer(receiver);
+    try {
+      const timestamp = String(Math.floor(clock.nowMs() / 1000));
+      const nonce = 'card-legacy-nonce';
+      const body = makeCardEvent({ eventId: 'evt_card_sha1' });
+      const rawBody = JSON.stringify(body);
+      const signature = signFeishuPayload(
+        'sha1',
+        rawBody,
+        timestamp,
+        nonce,
+        VERIFICATION_TOKEN,
+      );
+      const ok = await postRawJson(`${server.baseUrl}/api/feishu/cards`, rawBody, {
+        'x-lark-request-timestamp': timestamp,
+        'x-lark-request-nonce': nonce,
+        'x-lark-signature': signature,
+      });
+      expect(ok.status).toBe(200);
+      expect(accepted).toBe(1);
+
+      const unsignedResponse = await postRawJson(
+        `${server.baseUrl}/api/feishu/cards`,
+        rawBody,
+      );
+      expect(unsignedResponse.status).toBe(401);
+      expect(accepted).toBe(1);
+      expect(logs.join('\n')).toContain('missing X-Lark-Signature');
+
+      const tampered = JSON.stringify(
+        makeCardEvent({ eventId: 'evt_card_sha1', decision: 'rejected' }),
+      );
+      const tamperedResponse = await postRawJson(
+        `${server.baseUrl}/api/feishu/cards`,
+        tampered,
+        {
+          'x-lark-request-timestamp': timestamp,
+          'x-lark-request-nonce': nonce,
+          'x-lark-signature': signature,
+        },
+      );
+      expect(tamperedResponse.status).toBe(401);
+      expect(accepted).toBe(1);
+      expect(logs.join('\n')).toContain(
+        'invalid X-Lark-Signature (route=cards sigLen=40 isEncrypted=false hasTimestamp=true hasNonce=true)',
+      );
+      expect(logs.join('\n')).not.toContain(VERIFICATION_TOKEN);
+      expect(logs.join('\n')).not.toContain(signature);
+
+      const wrongTokenBody = makeCardEvent({ eventId: 'evt_card_sha1_wrong_token' });
+      (wrongTokenBody.header as Record<string, unknown>).token = 'wrong-token';
+      const wrongTokenRaw = JSON.stringify(wrongTokenBody);
+      const wrongTokenSignature = signFeishuPayload(
+        'sha1',
+        wrongTokenRaw,
+        timestamp,
+        nonce,
+        VERIFICATION_TOKEN,
+      );
+      const wrongTokenResponse = await postRawJson(
+        `${server.baseUrl}/api/feishu/cards`,
+        wrongTokenRaw,
+        {
+          'x-lark-request-timestamp': timestamp,
+          'x-lark-request-nonce': nonce,
+          'x-lark-signature': wrongTokenSignature,
+        },
+      );
+      expect(wrongTokenResponse.status).toBe(401);
+      expect(accepted).toBe(1);
+
+      const wrongSignatureBody = makeCardEvent({ eventId: 'evt_card_sha1_wrong_sig' });
+      const wrongSignatureRaw = JSON.stringify(wrongSignatureBody);
+      const wrongSignature = signFeishuPayload(
+        'sha1',
+        wrongSignatureRaw,
+        timestamp,
+        nonce,
+        'wrong-verification-token',
+      );
+      const wrongSignatureResponse = await postRawJson(
+        `${server.baseUrl}/api/feishu/cards`,
+        wrongSignatureRaw,
+        {
+          'x-lark-request-timestamp': timestamp,
+          'x-lark-request-nonce': nonce,
+          'x-lark-signature': wrongSignature,
+        },
+      );
+      expect(wrongSignatureResponse.status).toBe(401);
+      expect(accepted).toBe(1);
     } finally {
       await server.close();
     }
