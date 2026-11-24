@@ -1,9 +1,46 @@
 import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+
+const ENV_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/**
+ * Load the repository-root `.env` for the deploy CLI. Existing environment wins;
+ * values are never logged. This file is intentionally read for deployment too,
+ * because `pnpm deploy:cloud` is normally run from the developer checkout.
+ */
+export function loadDeployEnvFile(repoRoot: string): number {
+  const envPath = path.join(repoRoot, '.env');
+  if (!existsSync(envPath)) return 0;
+
+  let applied = 0;
+  try {
+    for (const line of readFileSync(envPath, 'utf8').split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const eq = trimmed.indexOf('=');
+      if (eq <= 0) continue;
+      const key = trimmed.slice(0, eq).trim();
+      if (!ENV_KEY_PATTERN.test(key) || process.env[key] !== undefined) continue;
+      let value = trimmed.slice(eq + 1).trim();
+      if (
+        (value.startsWith('"') && value.endsWith('"')) ||
+        (value.startsWith("'") && value.endsWith("'"))
+      ) {
+        value = value.slice(1, -1);
+      }
+      process.env[key] = value;
+      applied += 1;
+    }
+  } catch {
+    return 0;
+  }
+  return applied;
+}
 
 const ROOT_ALLOWED_FILES = new Set([
   'package.json',
@@ -87,6 +124,16 @@ export interface BrainRuntimeEnvConfig {
   readonly llmPersonaBaseUrl?: string;
   readonly llmPersonaModel?: string;
   readonly llmDailyTokenBudget?: number;
+  readonly providerMode?: string;
+  readonly llmJsonMode?: string;
+  readonly llmTimeoutMs?: number;
+  readonly maxToolTurns?: number;
+  readonly dreamingTimeoutMs?: number;
+  readonly watchUrls?: string;
+  readonly cityName?: string;
+  readonly latitude?: number;
+  readonly longitude?: number;
+  readonly soulPath?: string;
   readonly githubAllowedRepos?: string;
   readonly gatewayBaseUrl?: string;
   readonly timezone?: string;
@@ -102,14 +149,41 @@ export function renderRuntimeEnvFile(config: BrainRuntimeEnvConfig): string {
     ['NEEKO_CLOUD_SLEEP_MODE', String(config.cloudSleepMode ?? true)],
     ['NEEKO_LLM_BASE_URL', config.llmBaseUrl],
     ['NEEKO_LLM_MODEL', config.llmModel],
-    ['NEEKO_LLM_PERSONA_BASE_URL', config.llmPersonaBaseUrl],
-    ['NEEKO_LLM_PERSONA_MODEL', config.llmPersonaModel],
+    ['NEEKO_PERSONA_BASE_URL', config.llmPersonaBaseUrl],
+    ['NEEKO_PERSONA_MODEL', config.llmPersonaModel],
     [
-      'NEEKO_LLM_DAILY_TOKEN_BUDGET',
+      'NEEKO_DAILY_TOKEN_BUDGET',
       config.llmDailyTokenBudget !== undefined
         ? String(config.llmDailyTokenBudget)
         : undefined,
     ],
+    ['NEEKO_PROVIDER_MODE', config.providerMode],
+    ['NEEKO_LLM_JSON_MODE', config.llmJsonMode],
+    [
+      'NEEKO_LLM_TIMEOUT_MS',
+      config.llmTimeoutMs !== undefined ? String(config.llmTimeoutMs) : undefined,
+    ],
+    [
+      'NEEKO_MAX_TOOL_TURNS',
+      config.maxToolTurns !== undefined ? String(config.maxToolTurns) : undefined,
+    ],
+    [
+      'NEEKO_DREAMING_TIMEOUT_MS',
+      config.dreamingTimeoutMs !== undefined
+        ? String(config.dreamingTimeoutMs)
+        : undefined,
+    ],
+    ['NEEKO_WATCH_URLS', config.watchUrls],
+    ['NEEKO_CITY_NAME', config.cityName],
+    [
+      'NEEKO_LAT',
+      config.latitude !== undefined ? String(config.latitude) : undefined,
+    ],
+    [
+      'NEEKO_LON',
+      config.longitude !== undefined ? String(config.longitude) : undefined,
+    ],
+    ['NEEKO_SOUL_PATH', config.soulPath],
     ['NEEKO_GITHUB_ALLOWED_REPOS', config.githubAllowedRepos],
     ['NEEKO_GATEWAY_URL', config.gatewayBaseUrl],
     ['NEEKO_TIMEZONE', config.timezone ?? 'Asia/Shanghai'],
@@ -150,7 +224,18 @@ export interface AllInOneRuntimeEnvConfig {
   readonly llmPersonaBaseUrl?: string;
   readonly llmPersonaModel?: string;
   readonly llmDailyTokenBudget?: number;
+  readonly providerMode?: string;
+  readonly llmJsonMode?: string;
+  readonly llmTimeoutMs?: number;
+  readonly maxToolTurns?: number;
+  readonly dreamingTimeoutMs?: number;
+  readonly watchUrls?: string;
+  readonly cityName?: string;
+  readonly latitude?: number;
+  readonly longitude?: number;
+  readonly soulPath?: string;
   readonly githubAllowedRepos?: string;
+  readonly enableDebugRoutes?: boolean;
 }
 
 function escapeRuntimeEnvValue(value: string): string {
@@ -194,15 +279,46 @@ export function renderAllInOneRuntimeEnvFile(config: AllInOneRuntimeEnvConfig): 
     ['FEISHU_ENCRYPT_KEY', config.feishuEncryptKey],
     ['NEEKO_LLM_BASE_URL', config.llmBaseUrl],
     ['NEEKO_LLM_MODEL', config.llmModel],
-    ['NEEKO_LLM_PERSONA_BASE_URL', config.llmPersonaBaseUrl],
-    ['NEEKO_LLM_PERSONA_MODEL', config.llmPersonaModel],
+    ['NEEKO_PERSONA_BASE_URL', config.llmPersonaBaseUrl],
+    ['NEEKO_PERSONA_MODEL', config.llmPersonaModel],
     [
-      'NEEKO_LLM_DAILY_TOKEN_BUDGET',
+      'NEEKO_DAILY_TOKEN_BUDGET',
       config.llmDailyTokenBudget !== undefined
         ? String(config.llmDailyTokenBudget)
         : undefined,
     ],
+    ['NEEKO_PROVIDER_MODE', config.providerMode],
+    ['NEEKO_LLM_JSON_MODE', config.llmJsonMode],
+    [
+      'NEEKO_LLM_TIMEOUT_MS',
+      config.llmTimeoutMs !== undefined ? String(config.llmTimeoutMs) : undefined,
+    ],
+    [
+      'NEEKO_MAX_TOOL_TURNS',
+      config.maxToolTurns !== undefined ? String(config.maxToolTurns) : undefined,
+    ],
+    [
+      'NEEKO_DREAMING_TIMEOUT_MS',
+      config.dreamingTimeoutMs !== undefined
+        ? String(config.dreamingTimeoutMs)
+        : undefined,
+    ],
+    ['NEEKO_WATCH_URLS', config.watchUrls],
+    ['NEEKO_CITY_NAME', config.cityName],
+    [
+      'NEEKO_LAT',
+      config.latitude !== undefined ? String(config.latitude) : undefined,
+    ],
+    [
+      'NEEKO_LON',
+      config.longitude !== undefined ? String(config.longitude) : undefined,
+    ],
+    ['NEEKO_SOUL_PATH', config.soulPath],
     ['NEEKO_GITHUB_ALLOWED_REPOS', config.githubAllowedRepos],
+    [
+      'NEEKO_ENABLE_DEBUG_ROUTES',
+      config.enableDebugRoutes === true ? 'true' : undefined,
+    ],
   ];
 
   const lines = [
@@ -478,11 +594,36 @@ export async function runDeployCli(
     feishuDomain: process.env.FEISHU_DOMAIN?.trim(),
     llmBaseUrl: process.env.NEEKO_LLM_BASE_URL,
     llmModel: process.env.NEEKO_LLM_MODEL,
-    llmPersonaBaseUrl: process.env.NEEKO_LLM_PERSONA_BASE_URL,
-    llmPersonaModel: process.env.NEEKO_LLM_PERSONA_MODEL,
-    llmDailyTokenBudget: process.env.NEEKO_LLM_DAILY_TOKEN_BUDGET
-      ? Number(process.env.NEEKO_LLM_DAILY_TOKEN_BUDGET)
-      : 200_000,
+    llmPersonaBaseUrl:
+      process.env.NEEKO_PERSONA_BASE_URL?.trim() ||
+      process.env.NEEKO_LLM_PERSONA_BASE_URL?.trim(),
+    llmPersonaModel:
+      process.env.NEEKO_PERSONA_MODEL?.trim() ||
+      process.env.NEEKO_LLM_PERSONA_MODEL?.trim(),
+    llmDailyTokenBudget: Number(
+      process.env.NEEKO_DAILY_TOKEN_BUDGET?.trim() ||
+        process.env.NEEKO_LLM_DAILY_TOKEN_BUDGET?.trim() ||
+        200_000,
+    ),
+    providerMode:
+      process.env.NEEKO_PROVIDER_MODE?.trim() ||
+      process.env.NEEKO_LLM_PROVIDER?.trim(),
+    llmJsonMode: process.env.NEEKO_LLM_JSON_MODE?.trim(),
+    llmTimeoutMs: process.env.NEEKO_LLM_TIMEOUT_MS
+      ? Number(process.env.NEEKO_LLM_TIMEOUT_MS)
+      : undefined,
+    maxToolTurns: process.env.NEEKO_MAX_TOOL_TURNS
+      ? Number(process.env.NEEKO_MAX_TOOL_TURNS)
+      : undefined,
+    dreamingTimeoutMs: process.env.NEEKO_DREAMING_TIMEOUT_MS
+      ? Number(process.env.NEEKO_DREAMING_TIMEOUT_MS)
+      : undefined,
+    watchUrls: process.env.NEEKO_WATCH_URLS,
+    cityName: process.env.NEEKO_CITY_NAME,
+    latitude: process.env.NEEKO_LAT ? Number(process.env.NEEKO_LAT) : undefined,
+    longitude: process.env.NEEKO_LON ? Number(process.env.NEEKO_LON) : undefined,
+    soulPath: process.env.NEEKO_SOUL_PATH,
+    enableDebugRoutes: process.env.NEEKO_ENABLE_DEBUG_ROUTES === 'true',
     githubAllowedRepos: process.env.NEEKO_GITHUB_ALLOWED_REPOS,
   };
   const validation = allInOne
@@ -535,11 +676,35 @@ export async function runDeployCli(
         cloudSleepMode: true,
         llmBaseUrl: process.env.NEEKO_LLM_BASE_URL,
         llmModel: process.env.NEEKO_LLM_MODEL,
-        llmPersonaBaseUrl: process.env.NEEKO_LLM_PERSONA_BASE_URL,
-        llmPersonaModel: process.env.NEEKO_LLM_PERSONA_MODEL,
-        llmDailyTokenBudget: process.env.NEEKO_LLM_DAILY_TOKEN_BUDGET
-          ? Number(process.env.NEEKO_LLM_DAILY_TOKEN_BUDGET)
-          : 200_000,
+        llmPersonaBaseUrl:
+          process.env.NEEKO_PERSONA_BASE_URL?.trim() ||
+          process.env.NEEKO_LLM_PERSONA_BASE_URL?.trim(),
+        llmPersonaModel:
+          process.env.NEEKO_PERSONA_MODEL?.trim() ||
+          process.env.NEEKO_LLM_PERSONA_MODEL?.trim(),
+        llmDailyTokenBudget: Number(
+          process.env.NEEKO_DAILY_TOKEN_BUDGET?.trim() ||
+            process.env.NEEKO_LLM_DAILY_TOKEN_BUDGET?.trim() ||
+            200_000,
+        ),
+        providerMode:
+          process.env.NEEKO_PROVIDER_MODE?.trim() ||
+          process.env.NEEKO_LLM_PROVIDER?.trim(),
+        llmJsonMode: process.env.NEEKO_LLM_JSON_MODE?.trim(),
+        llmTimeoutMs: process.env.NEEKO_LLM_TIMEOUT_MS
+          ? Number(process.env.NEEKO_LLM_TIMEOUT_MS)
+          : undefined,
+        maxToolTurns: process.env.NEEKO_MAX_TOOL_TURNS
+          ? Number(process.env.NEEKO_MAX_TOOL_TURNS)
+          : undefined,
+        dreamingTimeoutMs: process.env.NEEKO_DREAMING_TIMEOUT_MS
+          ? Number(process.env.NEEKO_DREAMING_TIMEOUT_MS)
+          : undefined,
+        watchUrls: process.env.NEEKO_WATCH_URLS,
+        cityName: process.env.NEEKO_CITY_NAME,
+        latitude: process.env.NEEKO_LAT ? Number(process.env.NEEKO_LAT) : undefined,
+        longitude: process.env.NEEKO_LON ? Number(process.env.NEEKO_LON) : undefined,
+        soulPath: process.env.NEEKO_SOUL_PATH,
         githubAllowedRepos: process.env.NEEKO_GITHUB_ALLOWED_REPOS,
         gatewayBaseUrl: process.env.NEEKO_GATEWAY_URL,
         timezone: process.env.NEEKO_TIMEZONE ?? 'Asia/Shanghai',
@@ -733,6 +898,12 @@ const isEntrypoint =
   pathToFileURL(path.resolve(entrypointArg)).href === import.meta.url;
 
 if (isEntrypoint) {
+  const applied = loadDeployEnvFile(process.cwd());
+  if (applied > 0) {
+    console.log(
+      `[deploy] loaded ${path.join(process.cwd(), '.env')} (${applied} new vars; existing environment preserved)`,
+    );
+  }
   void runDeployCli(process.argv.slice(2)).then((code) => {
     process.exit(code);
   });

@@ -303,6 +303,25 @@ describe('OpenAICompatibleProvider (Step 4 T2)', () => {
     expect(explicitStub.llmKeyPresent).toBe(true);
     expect(explicitStub.providerId).toBe('stub-deterministic-reasoning');
 
+    const legacyStub = createConfiguredProvidersFromEnv({
+      NEEKO_LLM_PROVIDER: 'stub',
+      NEEKO_LLM_API_KEY: 'ibsec_x',
+      NEEKO_LLM_BASE_URL: 'https://api.deepseek.com/v1',
+      NEEKO_LLM_MODEL: 'deepseek-chat',
+    });
+    expect(legacyStub.llmKeyPresent).toBe(true);
+    expect(legacyStub.providerId).toBe('stub-deterministic-reasoning');
+
+    const blankCanonicalLegacyStub = createConfiguredProvidersFromEnv({
+      NEEKO_PROVIDER_MODE: '',
+      NEEKO_LLM_PROVIDER: 'stub',
+      NEEKO_LLM_API_KEY: 'ibsec_x',
+      NEEKO_LLM_BASE_URL: 'https://api.deepseek.com/v1',
+      NEEKO_LLM_MODEL: 'deepseek-chat',
+    });
+    expect(blankCanonicalLegacyStub.llmKeyPresent).toBe(true);
+    expect(blankCanonicalLegacyStub.providerId).toBe('stub-deterministic-reasoning');
+
     const live = createConfiguredProvidersFromEnv({
       NEEKO_LLM_API_KEY: 'ibsec_x',
       NEEKO_LLM_BASE_URL: 'https://api.deepseek.com/v1',

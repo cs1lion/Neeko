@@ -37,7 +37,11 @@ async function main(): Promise<void> {
   const gatewayUrl = (process.env.NEEKO_GATEWAY_URL ?? 'http://127.0.0.1:4100').replace(/\/$/, '');
   const internalToken = resolveInternalToken(process.env.NEEKO_INTERNAL_TOKEN);
   const timezone = process.env.NEEKO_TIMEZONE ?? 'Asia/Shanghai';
-  const dailyTokenBudget = Number(process.env.NEEKO_DAILY_TOKEN_BUDGET ?? 200_000);
+  const dailyTokenBudget = Number(
+    process.env.NEEKO_DAILY_TOKEN_BUDGET?.trim() ||
+      process.env.NEEKO_LLM_DAILY_TOKEN_BUDGET?.trim() ||
+      200_000,
+  );
   const maxToolTurns = Number(process.env.NEEKO_MAX_TOOL_TURNS ?? 4);
 
   if (!process.env.NEEKO_INTERNAL_TOKEN && process.env.NODE_ENV !== 'production') {

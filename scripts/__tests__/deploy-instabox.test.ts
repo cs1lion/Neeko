@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import {
+  loadDeployEnvFile,
   renderAllInOneRuntimeEnvFile,
   renderAllInOneSystemdUnits,
   renderBrainSystemdUnit,
@@ -12,6 +16,35 @@ import {
 } from '../deploy-instabox.js';
 
 describe('Step 4 T6 — InstaBox deploy bundle, systemd Org Secrets wrapper & envReady verification', () => {
+  it('loads repository .env for deploy without overriding existing process env', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'neeko-deploy-env-'));
+    const envPath = path.join(dir, '.env');
+    const fileKey = 'NEEKO_TEST_DEPLOY_ENV_FILE';
+    const existingKey = 'NEEKO_TEST_DEPLOY_ENV_EXISTING';
+    try {
+      fs.writeFileSync(
+        envPath,
+        '# comment\n' +
+          `${fileKey}=from-file\n` +
+          `${existingKey}=from-file\n` +
+          'QUOTED_TEST_VALUE="hello world"\n',
+      );
+      delete process.env[fileKey];
+      delete process.env.QUOTED_TEST_VALUE;
+      process.env[existingKey] = 'from-process';
+
+      expect(loadDeployEnvFile(dir)).toBe(2);
+      expect(process.env[fileKey]).toBe('from-file');
+      expect(process.env[existingKey]).toBe('from-process');
+      expect(process.env.QUOTED_TEST_VALUE).toBe('hello world');
+    } finally {
+      delete process.env[fileKey];
+      delete process.env[existingKey];
+      delete process.env.QUOTED_TEST_VALUE;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('filters brain bundle paths strictly to runtime essentials and excludes secrets, client, gateway, and sqlite', () => {
     expect(shouldIncludeInBrainBundle('package.json')).toBe(true);
     expect(shouldIncludeInBrainBundle('pnpm-lock.yaml')).toBe(true);
@@ -42,6 +75,9 @@ describe('Step 4 T6 — InstaBox deploy bundle, systemd Org Secrets wrapper & en
       cloudSleepMode: true,
       llmBaseUrl: 'https://api.deepseek.com/v1',
       llmModel: 'deepseek-chat',
+      llmDailyTokenBudget: 123456,
+      llmPersonaBaseUrl: 'https://api.persona.example/v1',
+      llmPersonaModel: 'persona-model',
       githubAllowedRepos: 'cs1lion/Neeko',
       // Secret keys accidentally passed must be rejected / stripped
       NEEKO_LLM_API_KEY: 'sk-should-never-appear',
@@ -51,6 +87,11 @@ describe('Step 4 T6 — InstaBox deploy bundle, systemd Org Secrets wrapper & en
     expect(envFile).toContain('NEEKO_DATA_DIR=/data/neeko');
     expect(envFile).toContain('NEEKO_CLOUD_SLEEP_MODE=true');
     expect(envFile).toContain('NEEKO_LLM_BASE_URL=https://api.deepseek.com/v1');
+    expect(envFile).toContain('NEEKO_DAILY_TOKEN_BUDGET=123456');
+    expect(envFile).toContain('NEEKO_PERSONA_BASE_URL=https://api.persona.example/v1');
+    expect(envFile).toContain('NEEKO_PERSONA_MODEL=persona-model');
+    expect(envFile).not.toContain('NEEKO_LLM_PERSONA_BASE_URL');
+    expect(envFile).not.toContain('NEEKO_LLM_DAILY_TOKEN_BUDGET');
     expect(envFile).not.toContain('sk-should-never-appear');
     expect(envFile).not.toContain('ghp_should_never_appear');
 
@@ -139,6 +180,20 @@ describe('Step 4 T6 — InstaBox deploy bundle, systemd Org Secrets wrapper & en
       feishuVerificationToken: 'verify-token',
       llmBaseUrl: 'https://api.deepseek.com/v1',
       llmModel: 'deepseek-chat',
+      llmDailyTokenBudget: 200000,
+      llmPersonaBaseUrl: 'https://api.persona.example/v1',
+      llmPersonaModel: 'persona-model',
+      providerMode: 'auto',
+      llmJsonMode: 'json_object',
+      llmTimeoutMs: 30000,
+      maxToolTurns: 4,
+      dreamingTimeoutMs: 25000,
+      watchUrls: 'https://example.com/health',
+      cityName: 'Miami',
+      latitude: 25.7617,
+      longitude: -80.1918,
+      soulPath: '/data/neeko/soul/SOUL.md',
+      githubAllowedRepos: 'cs1lion/Neeko',
     };
     const envFile = renderAllInOneRuntimeEnvFile(config);
     expect(envFile).toContain('NEEKO_SINGLE_BOX_MODE=true');
@@ -147,6 +202,22 @@ describe('Step 4 T6 — InstaBox deploy bundle, systemd Org Secrets wrapper & en
     expect(envFile).toContain('NEEKO_BRAIN_URL=http://127.0.0.1:4101');
     expect(envFile).toContain('NEEKO_GATEWAY_URL=http://127.0.0.1:4100');
     expect(envFile).toContain('NEEKO_CLIENT_DIST_DIR=/opt/neeko/apps/client/dist');
+    expect(envFile).toContain('NEEKO_DAILY_TOKEN_BUDGET=200000');
+    expect(envFile).toContain('NEEKO_PERSONA_BASE_URL=https://api.persona.example/v1');
+    expect(envFile).toContain('NEEKO_PERSONA_MODEL=persona-model');
+    expect(envFile).toContain('NEEKO_PROVIDER_MODE=auto');
+    expect(envFile).toContain('NEEKO_LLM_JSON_MODE=json_object');
+    expect(envFile).toContain('NEEKO_LLM_TIMEOUT_MS=30000');
+    expect(envFile).toContain('NEEKO_MAX_TOOL_TURNS=4');
+    expect(envFile).toContain('NEEKO_DREAMING_TIMEOUT_MS=25000');
+    expect(envFile).toContain('NEEKO_WATCH_URLS=https://example.com/health');
+    expect(envFile).toContain('NEEKO_CITY_NAME=Miami');
+    expect(envFile).toContain('NEEKO_LAT=25.7617');
+    expect(envFile).toContain('NEEKO_LON=-80.1918');
+    expect(envFile).toContain('NEEKO_SOUL_PATH=/data/neeko/soul/SOUL.md');
+    expect(envFile).toContain('NEEKO_GITHUB_ALLOWED_REPOS=cs1lion/Neeko');
+    expect(envFile).not.toContain('NEEKO_LLM_PERSONA_BASE_URL');
+    expect(envFile).not.toContain('NEEKO_LLM_DAILY_TOKEN_BUDGET');
     expect(envFile).toContain('FEISHU_CONNECTION_MODE=webhook');
     expect(envFile).toContain('NEEKO_INTERNAL_TOKEN=internal-token');
     expect(envFile).toContain('NEEKO_OWNER_TOKEN=owner-token-at-least-24-characters');

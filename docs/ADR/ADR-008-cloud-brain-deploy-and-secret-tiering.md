@@ -16,7 +16,7 @@ topics: ["instabox", "deploy", "systemd", "secrets", "docker", "patrol", "dreami
 
 ## Decision
 1. **三层密钥边界**
-   - Tier 1 InstaBox Org Secrets：`NEEKO_LLM_API_KEY`、`NEEKO_LLM_PERSONA_API_KEY`、`NEEKO_GITHUB_TOKEN`、`NEEKO_INTERNAL_TOKEN`，仅存在于进程环境。
+   - Tier 1 InstaBox Org Secrets：`NEEKO_LLM_API_KEY`、`NEEKO_PERSONA_API_KEY`（legacy alias `NEEKO_LLM_PERSONA_API_KEY`）、`NEEKO_GITHUB_TOKEN`、`NEEKO_INTERNAL_TOKEN`，仅存在于进程环境。
    - Tier 2 Gateway 外部环境变量：主人口令、InstaBox API Key、飞书/Telegram/Bark、IMAP/SMTP、Webhook 密钥；永不进入 VM。
    - Tier 3 `/data/neeko/runtime.env`（`chmod 600`）：只允许 URL、模型名、端口、时区、仓库白名单、日 Token 预算等非密钥参数。
 2. **systemd 继承与可验证性**

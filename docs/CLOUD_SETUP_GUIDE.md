@@ -14,11 +14,13 @@
 
 | 位置 | 允许存放的环境变量 | 禁止存放 |
 | --- | --- | --- |
-| **InstaBox Org Secrets** | `NEEKO_LLM_API_KEY`、`NEEKO_LLM_PERSONA_API_KEY`、`NEEKO_GITHUB_TOKEN`（细粒度 PAT，仅授权 `api.github.com` 与白名单仓库） | 邮箱密码、飞书/Telegram 密钥、Owner Token |
+| **InstaBox Org Secrets** | `NEEKO_LLM_API_KEY`、`NEEKO_PERSONA_API_KEY`（可选双模型）、`NEEKO_GITHUB_TOKEN`（细粒度 PAT，仅授权 `api.github.com` 与白名单仓库） | 邮箱密码、飞书/Telegram 密钥、Owner Token |
 | **Gateway 外部托管环境变量** | `NEEKO_OWNER_TOKEN`（canonical，≥24 位；兼容旧名 `NEEKO_OWNER_ACCESS_TOKEN`）、`NEEKO_INTERNAL_TOKEN`（外置 Gateway 与 Brain 互信）、`INSTABOX_API_KEY`、`INSTABOX_MACHINE_ID`、`FEISHU_*`、`TELEGRAM_*`、`BARK_PUSH_URL`、`NEEKO_IMAP_*`、`NEEKO_SMTP_*`、`NEEKO_*_WEBHOOK_SECRET` | — |
 | **单机 `/data/neeko/runtime.env` (`chmod 600`)** | 非密钥配置（URL/端口/时区/模型名），以及**仅限单机合体**的非 443 代理凭证：`NEEKO_INTERNAL_TOKEN`、`NEEKO_OWNER_TOKEN`、`FEISHU_APP_ID/SECRET`、`FEISHU_VERIFICATION_TOKEN`、`FEISHU_ENCRYPT_KEY` | `NEEKO_LLM_API_KEY`、`NEEKO_GITHUB_TOKEN` 等 443 代理密钥 |
 
 单机合体的 `runtime.env` 由 `deploy-instabox --mode allinone` 写入，严格位于工作区沙盒目录之外（`/data/neeko/runtime.env`），文件权限 `600`。`NEEKO_LLM_API_KEY` / `NEEKO_GITHUB_TOKEN` 仍只放在 InstaBox Org Secrets，由两个 systemd 单元的 `/bin/bash -lc 'set -a && source ...'` 继承，不落盘。
+
+变量命名以 canonical 为准：`NEEKO_PROVIDER_MODE`、`NEEKO_DAILY_TOKEN_BUDGET`、`NEEKO_PERSONA_BASE_URL` / `NEEKO_PERSONA_MODEL` / `NEEKO_PERSONA_API_KEY`。旧部署仍可用 `NEEKO_LLM_PROVIDER`、`NEEKO_LLM_DAILY_TOKEN_BUDGET`、`NEEKO_LLM_PERSONA_*` 作为兼容别名，但新配置不要再写旧名。
 
 ---
 
@@ -77,6 +79,8 @@
 
 ## 3. 单机 InstaBox 合体部署（¥0 固定成本）
 
+`pnpm deploy:cloud` 会自动读取仓库根 `.env`（已有 shell 环境变量优先，且不会打印值）；也可以直接用 shell 环境变量覆盖。
+
 ### 3.1 前置条件
 
 - 一台 InstaBox（默认 box 名 `neeko-brain`，也可用 `--box` 指定）。
@@ -117,6 +121,8 @@ pnpm deploy:cloud -- --box neeko-brain --snapshot
    - `NEEKO_CLIENT_DIST_DIR=/opt/neeko/apps/client/dist`
    - `FEISHU_CONNECTION_MODE=webhook`
    - `NEEKO_INTERNAL_TOKEN` / `NEEKO_OWNER_TOKEN` / `FEISHU_*`
+   - LLM：`NEEKO_LLM_BASE_URL` / `NEEKO_LLM_MODEL`、`NEEKO_PROVIDER_MODE`、`NEEKO_LLM_JSON_MODE`、`NEEKO_LLM_TIMEOUT_MS`、`NEEKO_DAILY_TOKEN_BUDGET`、`NEEKO_MAX_TOOL_TURNS`、`NEEKO_DREAMING_TIMEOUT_MS`、可选 `NEEKO_PERSONA_BASE_URL` / `NEEKO_PERSONA_MODEL`
+   - 工具：`NEEKO_GITHUB_ALLOWED_REPOS`、`NEEKO_WATCH_URLS`、`NEEKO_CITY_NAME` / `NEEKO_LAT` / `NEEKO_LON`、`NEEKO_SOUL_PATH`、`NEEKO_ENABLE_DEBUG_ROUTES`
 4. 安装并启动：
    - `neeko-brain.service`：`127.0.0.1:4101`，先起 Gateway 依赖
    - `neeko-gateway.service`：`0.0.0.0:4100`，托管 `apps/client/dist`
@@ -152,13 +158,42 @@ NEEKO_TIMEZONE=Asia/Shanghai
 NEEKO_PUBLIC_ORIGIN=https://neeko.example.com
 NEEKO_INTERNAL_TOKEN=<random>
 NEEKO_OWNER_TOKEN=<at-least-24-random-chars>
+
+# LLM reasoning brain (base URL/model are runtime; API key stays in Org Secrets)
+NEEKO_LLM_BASE_URL=https://api.deepseek.com/v1
+NEEKO_LLM_MODEL=deepseek-chat
+NEEKO_PROVIDER_MODE=auto
+NEEKO_LLM_JSON_MODE=auto
+NEEKO_LLM_TIMEOUT_MS=30000
+NEEKO_DAILY_TOKEN_BUDGET=200000
+NEEKO_MAX_TOOL_TURNS=4
+NEEKO_DREAMING_TIMEOUT_MS=25000
+
+# Optional persona brain (defaults to the reasoning model)
+NEEKO_PERSONA_BASE_URL=
+NEEKO_PERSONA_MODEL=
+
+# Optional non-secret tools / debug
+NEEKO_GITHUB_ALLOWED_REPOS=cs1lion/Neeko
+NEEKO_WATCH_URLS=
+NEEKO_CITY_NAME=Shanghai
+NEEKO_LAT=31.2304
+NEEKO_LON=121.4737
+NEEKO_SOUL_PATH=
+NEEKO_ENABLE_DEBUG_ROUTES=false
+
 FEISHU_CONNECTION_MODE=webhook
+FEISHU_DOMAIN=feishu
 FEISHU_APP_ID=<cli_xxx>
 FEISHU_APP_SECRET=<secret>
 FEISHU_ALLOWED_OPEN_ID=<ou_xxx>
 FEISHU_VERIFICATION_TOKEN=<token>
 # FEISHU_ENCRYPT_KEY=<encrypt key>
 ```
+
+`NEEKO_LLM_API_KEY`、`NEEKO_PERSONA_API_KEY`、`NEEKO_GITHUB_TOKEN` 只放 InstaBox Org Secrets，不写进 `runtime.env`。
+
+> 单机合体的 `runtime.env` 不写入 IMAP/SMTP App Password，也不自动开启 `NEEKO_ENABLE_EMAIL_TOOL`；邮箱工具继续走「Gateway 外置 + InstaBox Brain」形态（见第 5 节）。
 
 ---
 
@@ -183,6 +218,8 @@ InstaBox 空闲 30 分钟会自动休眠。单机模式做了两层配合：
 | `NEEKO_INTERNAL_TOKEN` | 与 `/data/neeko/runtime.env` 中相同的内部令牌 |
 
 任一缺失时，`.github/workflows/neeko-patrol.yml` 会打印跳过信息并以 `0` 退出，不会让仓库变红。
+
+`NEEKO_PUBLIC_URL` 只作为 GitHub Actions Secret 使用，不是 `/data/neeko/runtime.env` 或 `.env.example` 中的变量；单机运行时对应变量是 `NEEKO_PUBLIC_ORIGIN`。
 
 ### 4.2 手动触发
 
@@ -214,10 +251,15 @@ docker run --rm -p 4100:4100 --env-file .env neeko-gateway
 - `NODE_ENV=production`
 - `NEEKO_OWNER_TOKEN=<24+位随机口令>`（旧部署可继续用 `NEEKO_OWNER_ACCESS_TOKEN`）
 - `NEEKO_INTERNAL_TOKEN=<与 Brain 相同>`（Gateway 回推 `/internal/brain-events`）
-- `NEEKO_WAKE_MODE=instabox`
+- `NEEKO_BRAIN_URL=<Brain 地址>`、`NEEKO_PUBLIC_ORIGIN=<公网 HTTPS 地址>`
+- `NEEKO_WAKE_MODE=instabox`；InstaBox 侧 `INSTABOX_BOX_NAME` / `INSTABOX_MACHINE_ID` / `INSTABOX_API_KEY`；自托管 API 可另设 `INSTABOX_API_BASE_URL`
+- Telegram：`TELEGRAM_BOT_TOKEN` / `TELEGRAM_ALLOWED_USER_ID` / `TELEGRAM_MODE`，Webhook 模式另加 `TELEGRAM_WEBHOOK_SECRET`
 - `NEEKO_PATROL_ENABLED=true`、`NEEKO_PATROL_INTERVAL_MINUTES=60`（≥45 分钟；`00:00–07:00` 仅保留 04:00 1 次 Dreaming）
 - Telegram Webhook 必须同时设置 `TELEGRAM_WEBHOOK_SECRET`（缺失时启动失败）
 - GitHub / 邮箱 Webhook 生产必须设置 `NEEKO_GITHUB_WEBHOOK_SECRET` / `NEEKO_EMAIL_WEBHOOK_SECRET`，否则端点 `503`（fail-closed）
+- 如启用邮箱工具：`NEEKO_ENABLE_EMAIL_TOOL=true`，并配置 `NEEKO_IMAP_*` / `NEEKO_SMTP_*`（含 `NEEKO_IMAP_SECURE` / `NEEKO_SMTP_SECURE`）
+- 邮箱可选限流/过滤：`NEEKO_EMAIL_MAX_SENDS_PER_HOUR`、`NEEKO_VIP_EMAIL_SENDERS`、`NEEKO_VIP_EMAIL_KEYWORDS`、`NEEKO_SMTP_FROM`
+- 可选：需要出网代理时设 `HTTPS_PROXY`；Bark 分组设 `BARK_GROUP`
 
 此形态不要设置 `NEEKO_SINGLE_BOX_MODE=true`，否则会关闭进程内巡检；外部 cron 仅适用于单机合体。
 

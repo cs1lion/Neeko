@@ -46,6 +46,13 @@ decisions: ["ADR-002", "ADR-007", "ADR-008"]
 5. **单机巡检会打死休眠**：`NEEKO_SINGLE_BOX_MODE` 必须比 `NEEKO_PATROL_ENABLED` 优先级高，否则运维残留的 true 会让盒子永不休眠。
 6. **runtime env 的 shell 转义**：文件由 `source` 读取，含 `$`/引号的值必须单引号转义；部署脚本已对非安全字符加引号，避免 token 被 shell 展开。
 
+### 4.1 后续审计：env 与云端指南对齐
+
+- `.env.example` 与 `docs/CLOUD_SETUP_GUIDE.md` 统一使用 canonical 名称：`NEEKO_PROVIDER_MODE`、`NEEKO_DAILY_TOKEN_BUDGET`、`NEEKO_PERSONA_*`；旧名 `NEEKO_LLM_PROVIDER`、`NEEKO_LLM_DAILY_TOKEN_BUDGET`、`NEEKO_LLM_PERSONA_*` 仅作兼容别名。
+- `deploy-instabox.ts` 现在会读取仓库根 `.env`（已有 shell 环境优先、值不打印），并输出 canonical runtime 键；`pnpm deploy:cloud -- --dry-run` 可直接使用本地 `.env`。
+- 真实本地 `.env` 已从 54 项对齐到 73 项：旧名迁移为 canonical 且保留原值，`NEEKO_PROVIDER_MODE` 归一为 `auto`；补齐工具/LLM 默认项。单机 Webhook 仍需用户填 `FEISHU_VERIFICATION_TOKEN`；本地 `FEISHU_CONNECTION_MODE` 保持 `ws`，`deploy:cloud` 的 runtime 会覆盖为 `webhook`。
+- 门禁更新：`pnpm typecheck` 全绿；`pnpm test` **36 文件 / 156 条用例** 全绿；`pnpm --filter @neeko/client build` 通过。
+
 ## 5. Neeko 观察旁白（预留 / Neeko's Commentary）
 
 > *[预留区块：等她第一次在单台小盒子里同时听见 Gateway 与 Brain 的呼吸，再补写。]*

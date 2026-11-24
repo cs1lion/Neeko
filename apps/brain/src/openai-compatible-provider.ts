@@ -442,7 +442,11 @@ export function createConfiguredProvidersFromEnv(
   const apiKey = env.NEEKO_LLM_API_KEY?.trim() ?? '';
   const baseUrl = env.NEEKO_LLM_BASE_URL?.trim() ?? '';
   const model = env.NEEKO_LLM_MODEL?.trim() ?? '';
-  const mode = (env.NEEKO_PROVIDER_MODE ?? 'auto').trim().toLowerCase();
+  const mode = (
+    env.NEEKO_PROVIDER_MODE?.trim() ||
+    env.NEEKO_LLM_PROVIDER?.trim() ||
+    'auto'
+  ).toLowerCase();
   const llmKeyPresent = apiKey.length > 0;
 
   if (mode === 'stub' || !llmKeyPresent || !baseUrl || !model) {
@@ -464,9 +468,18 @@ export function createConfiguredProvidersFromEnv(
     baseUrl,
     apiKey,
     model,
-    personaBaseUrl: env.NEEKO_PERSONA_BASE_URL?.trim() || undefined,
-    personaApiKey: env.NEEKO_PERSONA_API_KEY?.trim() || undefined,
-    personaModel: env.NEEKO_PERSONA_MODEL?.trim() || undefined,
+    personaBaseUrl:
+      env.NEEKO_PERSONA_BASE_URL?.trim() ||
+      env.NEEKO_LLM_PERSONA_BASE_URL?.trim() ||
+      undefined,
+    personaApiKey:
+      env.NEEKO_PERSONA_API_KEY?.trim() ||
+      env.NEEKO_LLM_PERSONA_API_KEY?.trim() ||
+      undefined,
+    personaModel:
+      env.NEEKO_PERSONA_MODEL?.trim() ||
+      env.NEEKO_LLM_PERSONA_MODEL?.trim() ||
+      undefined,
     jsonMode,
     timeoutMs: env.NEEKO_LLM_TIMEOUT_MS ? Number(env.NEEKO_LLM_TIMEOUT_MS) : 30_000,
     fetchFn: options.fetchFn,

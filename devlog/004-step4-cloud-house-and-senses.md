@@ -19,7 +19,7 @@ decisions: ["ADR-002", "ADR-003", "ADR-005", "ADR-007", "ADR-008"]
 ## 2. 核心决策（Key Decisions）
 
 - **密钥三层边界 + 部署可验证性**（[ADR-008](file:///d:/Neeko-project/docs/ADR/ADR-008-cloud-brain-deploy-and-secret-tiering.md)）：Org Secrets（模型 Key / GitHub PAT / 内部令牌）只进进程环境；Gateway 环境持有主人口令与 IM/邮箱密钥；VM 上的 `/data/neeko/runtime.env` 只写非密钥参数并 `chmod 600`。`systemd` 用 `/bin/bash -lc` 加载并继承平台注入的 Secret，是否真的继承到由 `/internal/health` 的布尔 `envReady` 证明，而不是假定。
-- **通用双脑与硬预算**：`OpenAICompatibleProvider` 基于 Node 22 原生 `fetch`，零 AI 厂商 SDK；工具脑与人格脑可拆可不拆（`NEEKO_LLM_PERSONA_*` 可选）；单日 Token 预算（默认 200k）在 SQLite `daily_token_budget` 上硬熔断；单事件最多 4 轮工具、30s 超时；解析兼容不支持 `json_schema` 的端点（提取 JSON + Zod 失败重试一次）。
+- **通用双脑与硬预算**：`OpenAICompatibleProvider` 基于 Node 22 原生 `fetch`，零 AI 厂商 SDK；工具脑与人格脑可拆可不拆（`NEEKO_PERSONA_*` 可选；legacy `NEEKO_LLM_PERSONA_*` 仍兼容）；单日 Token 预算（默认 200k）在 SQLite `daily_token_budget` 上硬熔断；单事件最多 4 轮工具、30s 超时；解析兼容不支持 `json_schema` 的端点（提取 JSON + Zod 失败重试一次）。
 - **人格与工具继续解耦，但灵魂可热更**（[ADR-005](file:///d:/Neeko-project/docs/ADR/ADR-005-persona-and-tool-decoupling.md)）：`soul/SOUL.md` 动态加载，Dreaming 携带灵魂摘要与既有笔记索引；工具结果保持结构化事实，人格表达只在前台发生。
 - **多通道以飞书为主、严格单主人**（[ADR-007](file:///d:/Neeko-project/docs/ADR/ADR-007-gateway-owner-trust-boundary.md)）：飞书走官方纯 JS SDK WebSocket 长连接（国内免翻墙、免公网回调），只认 `p2p` + `FEISHU_ALLOWED_OPEN_ID`；Telegram 提供 Webhook / Long Polling 双模与 `HTTPS_PROXY`；Bark 只承接 `call_invite` / `urgent`。审批卡在任一端拍板后，全部通道 + 3D 房间原地消卡。
 - **公网单人边界 fail-closed**：会话 Cookie（`HttpOnly` + `SameSite=Lax` + `Secure`）、写接口同源 `Origin` 或 `X-Neeko-Client: 1`、`/ws` 额外校验 `Origin`、Webhook 无密钥即拒绝（生产 `503`）、登录限流取 `X-Forwarded-For` 最右一跳并给失败表设上界。
