@@ -7,7 +7,9 @@ import {
   LarkSdkFeishuTransport,
 } from './channels/feishu-adapter.js';
 import { TelegramChannelAdapter } from './channels/telegram-adapter.js';
+import { CronPatrolService } from './cron-patrol.js';
 import { EmailProxyService, ImapSmtpEmailTransport } from './email-proxy.js';
+import { FeishuWebhookReceiver } from './feishu-webhook.js';
 import { GatewayServer } from './gateway-server.js';
 import { resolveInternalToken } from './http-utils.js';
 import { OwnerAuthManager } from './owner-auth.js';
@@ -74,7 +76,10 @@ async function main(): Promise<void> {
 
   const ownerAuth = new OwnerAuthManager({
     nodeEnv: process.env.NODE_ENV,
-    ownerAccessToken: process.env.NEEKO_OWNER_ACCESS_TOKEN,
+    ownerAccessToken:
+      process.env.NEEKO_OWNER_TOKEN?.trim() ||
+      process.env.NEEKO_OWNER_ACCESS_TOKEN?.trim() ||
+      undefined,
     publicOrigin: process.env.NEEKO_PUBLIC_ORIGIN,
     enableDebugRoutes:
       process.env.NEEKO_ENABLE_DEBUG_ROUTES === 'true'
@@ -116,22 +121,52 @@ async function main(): Promise<void> {
   const feishuAppId = process.env.FEISHU_APP_ID?.trim();
   const feishuAppSecret = process.env.FEISHU_APP_SECRET?.trim();
   const feishuOwnerOpenId = process.env.FEISHU_ALLOWED_OPEN_ID?.trim();
-  if (feishuAppId && feishuAppSecret && feishuOwnerOpenId) {
-    adapters.push(
-      new FeishuChannelAdapter({
-        allowedOpenId: feishuOwnerOpenId,
-        transport: new LarkSdkFeishuTransport({
-          appId: feishuAppId,
-          appSecret: feishuAppSecret,
-          domain: process.env.FEISHU_DOMAIN === 'lark' ? 'lark' : 'feishu',
-        }),
-        brainTransport: transport as BrainTransport,
-        wakeController: wakeController as BrainWakeController,
-        publicOrigin,
-        // Audit rejected senders: this is how the owner discovers their app-scoped open_id.
-        onLog: (line) => console.log(`[gateway][feishu] ${line}`),
-      }),
+  const feishuConnectionModeRaw = process.env.FEISHU_CONNECTION_MODE?.trim();
+  if (
+    feishuConnectionModeRaw &&
+    feishuConnectionModeRaw !== 'ws' &&
+    feishuConnectionModeRaw !== 'webhook'
+  ) {
+    throw new Error('FEISHU_CONNECTION_MODE must be either "ws" or "webhook"');
+  }
+  const feishuConnectionMode =
+    feishuConnectionModeRaw === 'webhook' ? 'webhook' : 'ws';
+  const feishuVerificationToken = process.env.FEISHU_VERIFICATION_TOKEN?.trim();
+  const feishuEncryptKey = process.env.FEISHU_ENCRYPT_KEY?.trim() || undefined;
+  if (feishuConnectionMode === 'webhook' && !feishuVerificationToken) {
+    throw new Error(
+      'FEISHU_VERIFICATION_TOKEN is required when FEISHU_CONNECTION_MODE=webhook',
     );
+  }
+  let feishuAdapter: FeishuChannelAdapter | null = null;
+  let feishuWebhookReceiver: FeishuWebhookReceiver | null = null;
+
+  if (feishuAppId && feishuAppSecret && feishuOwnerOpenId) {
+    feishuAdapter = new FeishuChannelAdapter({
+      allowedOpenId: feishuOwnerOpenId,
+      transport: new LarkSdkFeishuTransport({
+        appId: feishuAppId,
+        appSecret: feishuAppSecret,
+        domain: process.env.FEISHU_DOMAIN === 'lark' ? 'lark' : 'feishu',
+      }),
+      brainTransport: transport as BrainTransport,
+      wakeController: wakeController as BrainWakeController,
+      publicOrigin,
+      connectionMode: feishuConnectionMode,
+      // Audit rejected senders: this is how the owner discovers their app-scoped open_id.
+      onLog: (line) => console.log(`[gateway][feishu] ${line}`),
+    });
+    adapters.push(feishuAdapter);
+
+    if (feishuConnectionMode === 'webhook') {
+      feishuWebhookReceiver = new FeishuWebhookReceiver({
+        verificationToken: feishuVerificationToken!,
+        encryptKey: feishuEncryptKey,
+        onTextMessage: (msg) => feishuAdapter!.handleTextMessage(msg),
+        onCardAction: (action) => feishuAdapter!.handleCardAction(action),
+        onLog: (line) => console.log(`[gateway][feishu:webhook] ${line}`),
+      });
+    }
   }
 
   const tgBotToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
@@ -189,6 +224,11 @@ async function main(): Promise<void> {
     onLog: (line) => console.log(`[gateway][channels] ${line}`),
   });
 
+  const cronPatrol = new CronPatrolService({
+    brainTransport: transport,
+    timezone: process.env.NEEKO_TIMEZONE ?? 'Asia/Shanghai',
+  });
+
   const emailProxy = createEmailProxyFromEnv();
   const server = new GatewayServer({
     brainTransport: transport,
@@ -200,10 +240,27 @@ async function main(): Promise<void> {
     emailProxy,
     githubWebhookSecret: process.env.NEEKO_GITHUB_WEBHOOK_SECRET?.trim() || undefined,
     emailWebhookSecret: process.env.NEEKO_EMAIL_WEBHOOK_SECRET?.trim() || undefined,
+    onCronPatrol: (request) => cronPatrol.handle(request),
     onBrainDeltaEvents: async (events) => {
       await channelHub.handleBrainDeltaEvents(events);
     },
     onExtraRoute: async (req, res, url) => {
+      if (
+        feishuWebhookReceiver &&
+        (req.method ?? 'GET') === 'POST' &&
+        url.pathname === '/api/feishu/events'
+      ) {
+        await feishuWebhookReceiver.handleEventsRequest(req, res);
+        return true;
+      }
+      if (
+        feishuWebhookReceiver &&
+        (req.method ?? 'GET') === 'POST' &&
+        url.pathname === '/api/feishu/cards'
+      ) {
+        await feishuWebhookReceiver.handleCardsRequest(req, res);
+        return true;
+      }
       if (
         telegramAdapter &&
         (req.method ?? 'GET') === 'POST' &&
@@ -216,9 +273,11 @@ async function main(): Promise<void> {
     },
   });
 
+  const singleBoxMode = process.env.NEEKO_SINGLE_BOX_MODE === 'true';
   const patrolEnabled =
-    process.env.NEEKO_PATROL_ENABLED === 'true' ||
-    (wakeMode === 'instabox' && process.env.NEEKO_PATROL_ENABLED !== 'false');
+    !singleBoxMode &&
+    (process.env.NEEKO_PATROL_ENABLED === 'true' ||
+      (wakeMode === 'instabox' && process.env.NEEKO_PATROL_ENABLED !== 'false'));
   const patrolScheduler = patrolEnabled
     ? new GatewayPatrolScheduler({
         brainTransport: transport,
@@ -230,16 +289,16 @@ async function main(): Promise<void> {
   const addr = await server.start();
   await channelHub.start();
   patrolScheduler?.start();
-  const feishuEnabled = adapters.some((adapter) => adapter.channelId === 'feishu');
+  const feishuEnabled = feishuAdapter !== null;
   const barkEnabled = adapters.some((adapter) => adapter.channelId === 'bark');
   const channelSummary = [
-    `feishu=${feishuEnabled ? 'enabled(ws)' : 'disabled'}`,
+    `feishu=${feishuEnabled ? `enabled(${feishuConnectionMode})` : 'disabled'}`,
     `telegram=${telegramAdapter ? `enabled(${telegramAdapter.deliveryMode})` : 'disabled'}`,
     `bark=${barkEnabled ? 'enabled' : 'disabled'}`,
     `emailProxy=${emailProxy ? 'enabled' : 'disabled'}`,
   ].join(', ');
   console.log(
-    `[gateway] Listening on ${addr.url} (brain=${brainUrl}, wake=${wakeMode}, auth=${ownerAuth.authRequired}, patrol=${Boolean(patrolScheduler)}, epoch=${server.serverEpoch})`,
+    `[gateway] Listening on ${addr.url} (brain=${brainUrl}, wake=${wakeMode}, auth=${ownerAuth.authRequired}, patrol=${Boolean(patrolScheduler)}, singleBox=${singleBoxMode}, epoch=${server.serverEpoch})`,
   );
   console.log(`[gateway] channels: ${channelSummary}`);
 

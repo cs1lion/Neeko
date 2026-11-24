@@ -6,6 +6,8 @@ export * from './owner-auth.js';
 export * from './static-assets.js';
 export * from './email-proxy.js';
 export * from './webhook-verify.js';
+export * from './feishu-webhook.js';
+export * from './cron-patrol.js';
 export * from './wake-controller.js';
 export * from './patrol-scheduler.js';
 export * from './brain-transport.js';

@@ -1,0 +1,72 @@
+name: Neeko Patrol
+
+on:
+  schedule:
+    # Hourly wake-up. The gateway itself silences 00:00–07:00 Asia/Shanghai.
+    - cron: '0 * * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Force a patrol even during the Beijing quiet window"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: neeko-patrol
+  cancel-in-progress: false
+
+jobs:
+  patrol:
+    name: Trigger single-box cron patrol
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Call /internal/cron-patrol
+        env:
+          NEEKO_PUBLIC_URL: ${{ secrets.NEEKO_PUBLIC_URL }}
+          NEEKO_INTERNAL_TOKEN: ${{ secrets.NEEKO_INTERNAL_TOKEN }}
+          FORCE: ${{ github.event.inputs.force || 'false' }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${NEEKO_PUBLIC_URL:-}" ] || [ -z "${NEEKO_INTERNAL_TOKEN:-}" ]; then
+            echo "NEEKO_PUBLIC_URL or NEEKO_INTERNAL_TOKEN is not configured; skipping."
+            exit 0
+          fi
+
+          base="${NEEKO_PUBLIC_URL%/}"
+          body='{"force":false}'
+          if [ "${FORCE}" = "true" ]; then
+            body='{"force":true}'
+          fi
+
+          set +e
+          http_code=$(curl \
+            --retry 3 \
+            --retry-delay 3 \
+            --retry-all-errors \
+            --max-time 25 \
+            --fail-with-body \
+            -sS \
+            -o /tmp/neeko-patrol-response.json \
+            -w '%{http_code}' \
+            -X POST "${base}/internal/cron-patrol" \
+            -H "Authorization: Bearer ${NEEKO_INTERNAL_TOKEN}" \
+            -H 'content-type: application/json' \
+            --data "${body}")
+          curl_rc=$?
+          set -e
+          http_code="${http_code:-000}"
+
+          echo "HTTP ${http_code} (curl_exit=${curl_rc})"
+          head -c 2000 /tmp/neeko-patrol-response.json 2>/dev/null || true
+          echo
+
+          if [ "${curl_rc}" -ne 0 ] || [ "${http_code}" -lt 200 ] || [ "${http_code}" -ge 300 ]; then
+            echo "Neeko patrol failed; see HTTP status above."
+            exit 1
+          fi

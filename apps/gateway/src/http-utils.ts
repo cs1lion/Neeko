@@ -17,6 +17,24 @@ export function verifyInternalToken(
   return crypto.timingSafeEqual(sha256(received), sha256(expected));
 }
 
+/**
+ * Accepts both the historical `x-neeko-internal-token` header and the
+ * standard `Authorization: Bearer` form used by external cron callers.
+ */
+export function verifyInternalAuthorization(
+  headers: http.IncomingHttpHeaders,
+  expected: string,
+): boolean {
+  if (verifyInternalToken(headers['x-neeko-internal-token'], expected)) {
+    return true;
+  }
+  const authorization = headers.authorization;
+  if (typeof authorization !== 'string' || !authorization.startsWith('Bearer ')) {
+    return false;
+  }
+  return verifyInternalToken(authorization.slice('Bearer '.length).trim(), expected);
+}
+
 export function resolveInternalToken(envValue: string | undefined): string {
   if (envValue && envValue.trim().length > 0) {
     return envValue.trim();

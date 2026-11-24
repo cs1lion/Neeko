@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  renderAllInOneRuntimeEnvFile,
+  renderAllInOneSystemdUnits,
   renderBrainSystemdUnit,
   renderRuntimeEnvFile,
   runDeployCli,
+  shouldIncludeInAllInOneBundle,
   shouldIncludeInBrainBundle,
+  validateAllInOneEnv,
   verifyBrainHealthEnvReady,
 } from '../deploy-instabox.js';
 
@@ -106,5 +110,113 @@ describe('Step 4 T6 — InstaBox deploy bundle, systemd Org Secrets wrapper & en
     expect(exitCode).toBe(0);
     expect(logs.join('\n')).toContain('DRY RUN');
     expect(logs.join('\n')).toContain('/data/neeko/runtime.env');
+  });
+
+  it('filters all-in-one bundles to brain + gateway + built client dist, never source/secrets/tests', () => {
+    expect(shouldIncludeInAllInOneBundle('package.json')).toBe(true);
+    expect(shouldIncludeInAllInOneBundle('packages/protocol/src/always-on.ts')).toBe(true);
+    expect(shouldIncludeInAllInOneBundle('apps/brain/src/main.ts')).toBe(true);
+    expect(shouldIncludeInAllInOneBundle('apps/gateway/src/main.ts')).toBe(true);
+    expect(shouldIncludeInAllInOneBundle('apps/client/package.json')).toBe(true);
+    expect(shouldIncludeInAllInOneBundle('apps/client/dist/index.html')).toBe(true);
+    expect(shouldIncludeInAllInOneBundle('apps/client/dist/assets/index-abc.js')).toBe(true);
+
+    expect(shouldIncludeInAllInOneBundle('apps/client/src/App.tsx')).toBe(false);
+    expect(shouldIncludeInAllInOneBundle('apps/client/dist/../../.env')).toBe(false);
+    expect(shouldIncludeInAllInOneBundle('apps/gateway/src/__tests__/x.test.ts')).toBe(false);
+    expect(shouldIncludeInAllInOneBundle('.env.production')).toBe(false);
+    expect(shouldIncludeInAllInOneBundle('data/neeko.sqlite')).toBe(false);
+  });
+
+  it('renders a single-box runtime.env with only non-443 credentials and both systemd units', () => {
+    const config = {
+      publicOrigin: 'https://neeko.example.com',
+      internalToken: 'internal-token',
+      ownerToken: 'owner-token-at-least-24-characters',
+      feishuAppId: 'cli_xxx',
+      feishuAppSecret: 'feishu-secret',
+      feishuAllowedOpenId: 'ou_owner',
+      feishuVerificationToken: 'verify-token',
+      llmBaseUrl: 'https://api.deepseek.com/v1',
+      llmModel: 'deepseek-chat',
+    };
+    const envFile = renderAllInOneRuntimeEnvFile(config);
+    expect(envFile).toContain('NEEKO_SINGLE_BOX_MODE=true');
+    expect(envFile).toContain('NEEKO_GATEWAY_HOST=0.0.0.0');
+    expect(envFile).toContain('NEEKO_BRAIN_HOST=127.0.0.1');
+    expect(envFile).toContain('NEEKO_BRAIN_URL=http://127.0.0.1:4101');
+    expect(envFile).toContain('NEEKO_GATEWAY_URL=http://127.0.0.1:4100');
+    expect(envFile).toContain('NEEKO_CLIENT_DIST_DIR=/opt/neeko/apps/client/dist');
+    expect(envFile).toContain('FEISHU_CONNECTION_MODE=webhook');
+    expect(envFile).toContain('NEEKO_INTERNAL_TOKEN=internal-token');
+    expect(envFile).toContain('NEEKO_OWNER_TOKEN=owner-token-at-least-24-characters');
+    expect(envFile).not.toContain('NEEKO_LLM_API_KEY');
+    expect(envFile).not.toContain('NEEKO_GITHUB_TOKEN');
+
+    const units = renderAllInOneSystemdUnits();
+    expect(units.gateway).toContain('Description=Neeko Gateway Public Edge Service');
+    expect(units.gateway).toContain('WorkingDirectory=/opt/neeko');
+    expect(units.gateway).toContain('Environment=NEEKO_BRAIN_URL=http://127.0.0.1:4101');
+    expect(units.gateway).toContain('Environment=NEEKO_GATEWAY_URL=http://127.0.0.1:4100');
+    expect(units.gateway).toContain('Environment=FEISHU_CONNECTION_MODE=webhook');
+    expect(units.gateway).toContain('Environment=NEEKO_SINGLE_BOX_MODE=true');
+    expect(units.gateway).toContain(
+      "ExecStart=/bin/bash -lc 'set -a && source /data/neeko/runtime.env && set +a && exec",
+    );
+    expect(units.brain).toContain('Description=Neeko Always-On Brain Service');
+    expect(units.brain).toContain('After=network-online.target neeko-gateway.service');
+    expect(units.brain).toContain('WorkingDirectory=/opt/neeko');
+  });
+
+  it('validates all-in-one required env without printing values', () => {
+    const missing = validateAllInOneEnv({});
+    expect(missing.ok).toBe(false);
+    expect(missing.missing).toContain('NEEKO_INTERNAL_TOKEN');
+    expect(missing.missing).toContain('NEEKO_OWNER_TOKEN(>=24 chars)');
+    expect(missing.missing).toContain('FEISHU_VERIFICATION_TOKEN');
+
+    const valid = validateAllInOneEnv({
+      publicOrigin: 'https://neeko.example.com',
+      internalToken: 'internal-token',
+      ownerToken: 'owner-token-at-least-24-characters',
+      feishuAppId: 'cli_xxx',
+      feishuAppSecret: 'feishu-secret',
+      feishuAllowedOpenId: 'ou_owner',
+      feishuVerificationToken: 'verify-token',
+    });
+    expect(valid).toEqual({ ok: true, missing: [] });
+  });
+
+  it('supports --mode allinone --dry-run without building or calling instabox', async () => {
+    const logs: string[] = [];
+    const calls: Array<{ file: string; args: readonly string[] }> = [];
+    const exitCode = await runDeployCli(
+      ['--mode', 'allinone', '--dry-run', '--box', 'neeko-cloud'],
+      {
+        log: (line) => logs.push(line),
+        execCmd: (file, args) => {
+          calls.push({ file, args });
+          return '';
+        },
+      },
+    );
+    expect(exitCode).toBe(0);
+    const joined = logs.join('\n');
+    expect(joined).toContain('[deploy:cloud] DRY RUN');
+    expect(joined).toContain('mode=allinone');
+    expect(joined).toContain('/opt/neeko');
+    expect(joined).toContain('neeko-gateway.service');
+    expect(joined).toContain('neeko-brain.service');
+    expect(joined).toContain('secret values redacted');
+    expect(calls).toHaveLength(0);
+  });
+
+  it('rejects unknown --mode without side effects', async () => {
+    const logs: string[] = [];
+    const exitCode = await runDeployCli(['--mode', 'edge', '--dry-run'], {
+      log: (line) => logs.push(line),
+    });
+    expect(exitCode).toBe(1);
+    expect(logs.join('\n')).toContain('Unknown --mode');
   });
 });

@@ -74,7 +74,7 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-function extractFeishuTextContent(rawContent: string): string {
+export function extractFeishuTextContent(rawContent: string): string {
   try {
     const parsed = JSON.parse(rawContent) as unknown;
     const rec = asRecord(parsed);
@@ -85,6 +85,85 @@ function extractFeishuTextContent(rawContent: string): string {
     // Fallback to raw content if not JSON
   }
   return rawContent;
+}
+
+function extractString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.length > 0 ? value : undefined;
+}
+
+/**
+ * Normalizes both Feishu event v2 (`header` + `event`) and the older flat
+ * webhook shape into the same transport-neutral text message.
+ */
+export function parseFeishuTextEvent(payload: unknown): FeishuInboundTextMessage | null {
+  const root = asRecord(payload);
+  if (!root) return null;
+  const event = asRecord(root.event) ?? root;
+  const message = asRecord(event.message);
+  const sender = asRecord(event.sender);
+  if (!message) return null;
+  const messageType = extractString(message.message_type);
+  if (messageType && messageType !== 'text') return null;
+
+  const senderOpenId =
+    extractString(asRecord(sender?.sender_id)?.open_id) ??
+    extractString(sender?.open_id) ??
+    extractString(root.open_id) ??
+    '';
+  const rawContent = typeof message.content === 'string' ? message.content : '';
+  const text = extractFeishuTextContent(rawContent).trim();
+  if (!text) return null;
+
+  const messageId = extractString(message.message_id) ?? '';
+  const chatId = extractString(message.chat_id) ?? '';
+  const chatType = extractString(message.chat_type) ?? '';
+  if (!messageId || !chatId || !chatType) return null;
+
+  const createTimeRaw = Number(message.create_time);
+  return {
+    messageId,
+    chatId,
+    chatType,
+    senderOpenId,
+    text,
+    createTimeMs: Number.isFinite(createTimeRaw) ? createTimeRaw : undefined,
+  };
+}
+
+/**
+ * Accepts the v2 card action event and the legacy flat action callback.
+ */
+export function parseFeishuCardActionEvent(
+  payload: unknown,
+): FeishuCardActionTrigger | null {
+  const root = asRecord(payload);
+  if (!root) return null;
+  const event = asRecord(root.event) ?? root;
+  const operator = asRecord(event.operator) ?? asRecord(root.operator);
+  const context = asRecord(event.context) ?? asRecord(root.context);
+  const action = asRecord(event.action) ?? asRecord(root.action);
+  const actionValue =
+    asRecord(action?.value) ??
+    asRecord(root.action_value) ??
+    asRecord(root.actionValue) ??
+    {};
+  const operatorOpenId =
+    extractString(operator?.open_id) ??
+    extractString(operator?.openId) ??
+    extractString(root.open_id) ??
+    extractString(root.operator_open_id) ??
+    '';
+  const messageId =
+    extractString(context?.open_message_id) ??
+    extractString(event.open_message_id) ??
+    extractString(root.open_message_id) ??
+    extractString(root.message_id);
+  const chatId =
+    extractString(context?.open_chat_id) ??
+    extractString(event.open_chat_id) ??
+    extractString(root.open_chat_id);
+  if (!operatorOpenId || Object.keys(actionValue).length === 0) return null;
+  return { operatorOpenId, messageId, chatId, actionValue };
 }
 
 function assertFeishuResponse(operation: string, res: unknown): void {
@@ -282,6 +361,8 @@ export interface FeishuChannelAdapterOptions {
   readonly brainTransport: BrainTransport;
   readonly wakeController?: BrainWakeController;
   readonly publicOrigin?: string;
+  /** Defaults to `ws` so local development keeps the existing long connection. */
+  readonly connectionMode?: 'ws' | 'webhook';
   readonly onAuditIgnore?: (info: {
     readonly reason: 'non_p2p' | 'unauthorized_open_id';
     readonly senderOpenId: string;
@@ -302,6 +383,7 @@ export class FeishuChannelAdapter implements ChannelAdapter {
   private readonly brainTransport: BrainTransport;
   private readonly wakeController?: BrainWakeController;
   private readonly publicOrigin?: string;
+  private readonly connectionMode: 'ws' | 'webhook';
   private readonly onAuditIgnore?: FeishuChannelAdapterOptions['onAuditIgnore'];
   private readonly onLog?: (line: string) => void;
 
@@ -315,6 +397,7 @@ export class FeishuChannelAdapter implements ChannelAdapter {
     this.brainTransport = options.brainTransport;
     this.wakeController = options.wakeController;
     this.publicOrigin = options.publicOrigin;
+    this.connectionMode = options.connectionMode ?? 'ws';
     this.onAuditIgnore = options.onAuditIgnore;
     this.onLog = options.onLog;
   }
@@ -324,9 +407,13 @@ export class FeishuChannelAdapter implements ChannelAdapter {
   }
 
   public async start(): Promise<void> {
+    if (this.connectionMode === 'webhook') {
+      this.log('webhook mode ready (HTTP routes active, owner lock active, p2p only)');
+      return;
+    }
     try {
       await this.transport.start({
-        onTextMessage: (msg) => this.handleInboundText(msg),
+        onTextMessage: (msg) => this.handleTextMessage(msg),
         onCardAction: (action) => this.handleCardAction(action),
       });
       this.log('websocket long-connection ready (owner lock active, p2p only)');
@@ -520,7 +607,7 @@ export class FeishuChannelAdapter implements ChannelAdapter {
     };
   }
 
-  private async handleInboundText(msg: FeishuInboundTextMessage): Promise<void> {
+  public async handleTextMessage(msg: FeishuInboundTextMessage): Promise<void> {
     if (msg.chatType !== 'p2p') {
       this.ignoredCount += 1;
       this.log(`inbound dropped: non-p2p chat (chatType=${msg.chatType}, sender=${msg.senderOpenId})`);
@@ -607,7 +694,7 @@ export class FeishuChannelAdapter implements ChannelAdapter {
     }
   }
 
-  private async handleCardAction(
+  public async handleCardAction(
     action: FeishuCardActionTrigger,
   ): Promise<FeishuCardActionResponse> {
     if (action.operatorOpenId !== this.allowedOpenId) {

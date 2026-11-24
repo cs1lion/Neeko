@@ -25,8 +25,10 @@ import {
   readJsonBody,
   readRawAndJsonBody,
   sendJson,
+  verifyInternalAuthorization,
   verifyInternalToken,
 } from './http-utils.js';
+import type { CronPatrolRequest, CronPatrolResult } from './cron-patrol.js';
 import { OwnerAuthManager } from './owner-auth.js';
 import { tryServeStaticAsset } from './static-assets.js';
 import { verifyEmailWebhookSecret, verifyGitHubSignature256 } from './webhook-verify.js';
@@ -43,6 +45,9 @@ export interface GatewayServerOptions {
   readonly githubWebhookSecret?: string;
   readonly emailWebhookSecret?: string;
   readonly onBrainDeltaEvents?: (events: readonly BrainDeltaEvent[]) => void | Promise<void>;
+  readonly onCronPatrol?: (
+    request: CronPatrolRequest,
+  ) => CronPatrolResult | Promise<CronPatrolResult>;
   readonly onExtraRoute?: (
     req: http.IncomingMessage,
     res: http.ServerResponse,
@@ -59,6 +64,12 @@ const DebugEmotionSchema = z.object({
   action: z.enum(['trigger_moment', 'fast_forward_decay', 'reset']),
   momentType: EmotionMomentTypeSchema.optional(),
 });
+
+const CronPatrolRequestSchema = z
+  .object({
+    force: z.boolean().optional(),
+  })
+  .strict();
 
 interface TrackedSocket {
   readonly ws: WebSocket;
@@ -80,6 +91,9 @@ export class GatewayServer {
   private readonly onBrainDeltaEvents?: (
     events: readonly BrainDeltaEvent[],
   ) => void | Promise<void>;
+  private readonly onCronPatrol?: (
+    request: CronPatrolRequest,
+  ) => CronPatrolResult | Promise<CronPatrolResult>;
   private readonly onExtraRoute?: (
     req: http.IncomingMessage,
     res: http.ServerResponse,
@@ -105,6 +119,7 @@ export class GatewayServer {
     this.githubWebhookSecret = options.githubWebhookSecret;
     this.emailWebhookSecret = options.emailWebhookSecret;
     this.onBrainDeltaEvents = options.onBrainDeltaEvents;
+    this.onCronPatrol = options.onCronPatrol;
     this.onExtraRoute = options.onExtraRoute;
   }
 
@@ -398,6 +413,22 @@ export class GatewayServer {
           }
         }
         sendJson(res, 200, { ok: true, count: batch.events.length });
+        return;
+      }
+
+      if (method === 'POST' && url.pathname === '/internal/cron-patrol') {
+        if (!verifyInternalAuthorization(req.headers, this.internalToken)) {
+          sendJson(res, 401, { error: 'Unauthorized internal request' });
+          return;
+        }
+        if (!this.onCronPatrol) {
+          sendJson(res, 503, { error: 'Cron patrol is not configured' });
+          return;
+        }
+        const body = await readJsonBody(req);
+        const parsed = CronPatrolRequestSchema.parse(body);
+        const result = await this.onCronPatrol(parsed);
+        sendJson(res, 200, result);
         return;
       }
 

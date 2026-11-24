@@ -19,7 +19,7 @@ export interface GatewayPatrolSchedulerOptions {
   readonly tickPeriodMs?: number;
 }
 
-function getLocalClockParts(date: Date, timezone: string): {
+export function getLocalClockParts(date: Date, timezone: string): {
   readonly dateStr: string;
   readonly hour: number;
 } {

@@ -26,6 +26,7 @@ _No superseded ADRs._
 
 | ID | Title | Date | Phase | Status | Topics | Decisions | File |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 005 | 005 - Step 5：¥0 单台 InstaBox 合体、飞书 HTTP Webhook 与外部 cron 唤醒 | 2026-11-23 | Phase 5 | Done | `instabox`, `single-box`, `feishu`, `webhook`, `encrypt`, `cron`, `github-actions`, `systemd`, `deploy`, `gateway`, `brain`, `security` | `ADR-002`, `ADR-007`, `ADR-008` | [View](../devlog/005-step5-single-box-fusion.md) |
 | 004 | 004 - Step 4：云端安家、通用双脑、多通道 IM 共生与公网单主人收口 | 2026-11-23 | Phase 4/5 | Done | `instabox`, `deploy`, `dual-brain`, `openai-compatible`, `soul`, `token-budget`, `tools`, `ssrf`, `gateway`, `auth`, `csrf`, `websocket`, `feishu`, `telegram`, `bark`, `email-proxy`, `devlog` | `ADR-002`, `ADR-003`, `ADR-005`, `ADR-007`, `ADR-008` | [View](../devlog/004-step4-cloud-house-and-senses.md) |
 | 003 | 003 - Step 3：Neeko 持久记忆内核、Always-On 大脑与 3D 房间实时联机闭环 | 2026-11-23 | Phase 3/4 | Done | `memory`, `dreaming`, `always-on`, `sqlite`, `brain`, `gateway`, `ws`, `security`, `ios` | `ADR-002`, `ADR-003`, `ADR-005` | [View](../devlog/003-step3-always-on-brain-and-live-bridge.md) |
 | 002 | 002 - Step 2：Neeko 第一具 3D 躯体、无头生命引擎与 iOS 优先互动小房间 | 2026-11-22 | Phase 2 | Done | `3d`, `vrm`, `mtoon`, `ios`, `pwa`, `animation`, `r3f`, `emotion-engine`, `performance` | `ADR-001`, `ADR-004`, `ADR-005` | [View](../devlog/002-step2-3d-body-and-ios-room.md) |

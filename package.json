@@ -16,7 +16,8 @@
     "test:watch": "vitest",
     "knowledge:index": "tsx scripts/build-knowledge-index.ts",
     "devlog:sync": "tsx scripts/sync-notion.ts",
-    "deploy:brain": "tsx scripts/deploy-instabox.ts"
+    "deploy:brain": "tsx scripts/deploy-instabox.ts",
+    "deploy:cloud": "tsx scripts/deploy-instabox.ts --mode allinone"
   },
   "devDependencies": {
     "@notionhq/client": "^5.31.1",

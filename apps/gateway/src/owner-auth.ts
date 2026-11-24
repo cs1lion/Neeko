@@ -56,7 +56,7 @@ export class OwnerAuthManager {
 
     if (this.isProduction && rawToken.length < 24) {
       throw new Error(
-        'NEEKO_OWNER_ACCESS_TOKEN (>= 24 chars) must be set when NODE_ENV=production',
+        'NEEKO_OWNER_TOKEN (or legacy NEEKO_OWNER_ACCESS_TOKEN) with >= 24 chars must be set when NODE_ENV=production',
       );
     }
 

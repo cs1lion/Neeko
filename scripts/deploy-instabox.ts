@@ -1,5 +1,7 @@
 import { execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -10,17 +12,48 @@ const ROOT_ALLOWED_FILES = new Set([
   'tsconfig.base.json',
 ]);
 
-const ALLOWED_DIR_PREFIXES = [
+const BRAIN_ALLOWED_DIR_PREFIXES = [
   'packages/protocol/',
   'packages/memory/',
   'apps/brain/',
   'soul/',
 ] as const;
 
+const ALL_IN_ONE_ALLOWED_DIR_PREFIXES = [
+  'packages/protocol/',
+  'packages/memory/',
+  'apps/brain/',
+  'apps/gateway/',
+  'apps/client/dist/',
+  'soul/',
+] as const;
+
+const ALL_IN_ONE_ALLOWED_FILES = new Set(['apps/client/package.json']);
+
 export function shouldIncludeInBrainBundle(rawRelPath: string): boolean {
   const normalized = rawRelPath.replace(/\\/g, '/').replace(/^\.\//, '').trim();
   if (!normalized) return false;
+  if (isForbiddenBundlePath(normalized)) return false;
+  if (ROOT_ALLOWED_FILES.has(normalized)) return true;
+  if (normalized.includes('/dist/')) return false;
+  return BRAIN_ALLOWED_DIR_PREFIXES.some((prefix) => normalized.startsWith(prefix));
+}
 
+/**
+ * All-in-one bundle includes Gateway and the prebuilt Client `dist` directory,
+ * while still refusing secrets, tests, SQLite and tooling output.
+ */
+export function shouldIncludeInAllInOneBundle(rawRelPath: string): boolean {
+  const normalized = rawRelPath.replace(/\\/g, '/').replace(/^\.\//, '').trim();
+  if (!normalized) return false;
+  if (isForbiddenBundlePath(normalized)) return false;
+  if (ROOT_ALLOWED_FILES.has(normalized) || ALL_IN_ONE_ALLOWED_FILES.has(normalized)) {
+    return true;
+  }
+  return ALL_IN_ONE_ALLOWED_DIR_PREFIXES.some((prefix) => normalized.startsWith(prefix));
+}
+
+function isForbiddenBundlePath(normalized: string): boolean {
   const base = path.posix.basename(normalized);
   if (
     base === '.env' ||
@@ -31,27 +64,17 @@ export function shouldIncludeInBrainBundle(rawRelPath: string): boolean {
     base.endsWith('.db') ||
     base.endsWith('.test.ts')
   ) {
-    return false;
+    return true;
   }
-
-  if (
+  return (
     normalized.includes('/node_modules/') ||
     normalized.startsWith('node_modules/') ||
     normalized.includes('/.git/') ||
     normalized.startsWith('.git/') ||
     normalized.includes('/.ryugi/') ||
     normalized.startsWith('.ryugi/') ||
-    normalized.includes('/__tests__/') ||
-    normalized.includes('/dist/')
-  ) {
-    return false;
-  }
-
-  if (ROOT_ALLOWED_FILES.has(normalized)) {
-    return true;
-  }
-
-  return ALLOWED_DIR_PREFIXES.some((prefix) => normalized.startsWith(prefix));
+    normalized.includes('/__tests__/')
+  );
 }
 
 export interface BrainRuntimeEnvConfig {
@@ -107,6 +130,117 @@ export function renderRuntimeEnvFile(config: BrainRuntimeEnvConfig): string {
   return `${lines.join('\n')}\n`;
 }
 
+export interface AllInOneRuntimeEnvConfig {
+  readonly brainPort?: number;
+  readonly gatewayPort?: number;
+  readonly dataDir?: string;
+  readonly appDir?: string;
+  readonly publicOrigin?: string;
+  readonly timezone?: string;
+  readonly internalToken?: string;
+  readonly ownerToken?: string;
+  readonly feishuAppId?: string;
+  readonly feishuAppSecret?: string;
+  readonly feishuAllowedOpenId?: string;
+  readonly feishuVerificationToken?: string;
+  readonly feishuEncryptKey?: string;
+  readonly feishuDomain?: string;
+  readonly llmBaseUrl?: string;
+  readonly llmModel?: string;
+  readonly llmPersonaBaseUrl?: string;
+  readonly llmPersonaModel?: string;
+  readonly llmDailyTokenBudget?: number;
+  readonly githubAllowedRepos?: string;
+}
+
+function escapeRuntimeEnvValue(value: string): string {
+  const sanitized = value.replace(/[\r\n]/g, ' ');
+  if (/^[A-Za-z0-9_./:@%+=,-]*$/.test(sanitized)) return sanitized;
+  // runtime.env is consumed via `source`, so quote shell metacharacters.
+  return `'${sanitized.replace(/'/g, `'\\''`)}'`;
+}
+
+/**
+ * All-in-one runtime env intentionally contains only non-443 credentials
+ * (owner/internal/Feishu). LLM and GitHub 443-proxy secrets stay in Org Secrets.
+ * The file is written with mode 0600 outside the repository workspace.
+ */
+export function renderAllInOneRuntimeEnvFile(config: AllInOneRuntimeEnvConfig): string {
+  const appDir = (config.appDir ?? '/opt/neeko').replace(/\/+$/, '');
+  const entries: Array<[string, string | undefined]> = [
+    ['NODE_ENV', 'production'],
+    ['NEEKO_SINGLE_BOX_MODE', 'true'],
+    ['NEEKO_BRAIN_HOST', '127.0.0.1'],
+    ['NEEKO_BRAIN_PORT', String(config.brainPort ?? 4101)],
+    ['NEEKO_GATEWAY_HOST', '0.0.0.0'],
+    ['NEEKO_GATEWAY_PORT', String(config.gatewayPort ?? 4100)],
+    ['NEEKO_BRAIN_URL', `http://127.0.0.1:${config.brainPort ?? 4101}`],
+    ['NEEKO_GATEWAY_URL', `http://127.0.0.1:${config.gatewayPort ?? 4100}`],
+    ['NEEKO_CLIENT_DIST_DIR', `${appDir}/apps/client/dist`],
+    ['NEEKO_DATA_DIR', config.dataDir ?? '/data/neeko'],
+    ['NEEKO_CLOUD_SLEEP_MODE', 'true'],
+    ['NEEKO_WAKE_MODE', 'local'],
+    ['NEEKO_PATROL_ENABLED', 'false'],
+    ['NEEKO_TIMEZONE', config.timezone ?? 'Asia/Shanghai'],
+    ['NEEKO_PUBLIC_ORIGIN', config.publicOrigin],
+    ['NEEKO_INTERNAL_TOKEN', config.internalToken],
+    ['NEEKO_OWNER_TOKEN', config.ownerToken],
+    ['FEISHU_CONNECTION_MODE', 'webhook'],
+    ['FEISHU_DOMAIN', config.feishuDomain],
+    ['FEISHU_APP_ID', config.feishuAppId],
+    ['FEISHU_APP_SECRET', config.feishuAppSecret],
+    ['FEISHU_ALLOWED_OPEN_ID', config.feishuAllowedOpenId],
+    ['FEISHU_VERIFICATION_TOKEN', config.feishuVerificationToken],
+    ['FEISHU_ENCRYPT_KEY', config.feishuEncryptKey],
+    ['NEEKO_LLM_BASE_URL', config.llmBaseUrl],
+    ['NEEKO_LLM_MODEL', config.llmModel],
+    ['NEEKO_LLM_PERSONA_BASE_URL', config.llmPersonaBaseUrl],
+    ['NEEKO_LLM_PERSONA_MODEL', config.llmPersonaModel],
+    [
+      'NEEKO_LLM_DAILY_TOKEN_BUDGET',
+      config.llmDailyTokenBudget !== undefined
+        ? String(config.llmDailyTokenBudget)
+        : undefined,
+    ],
+    ['NEEKO_GITHUB_ALLOWED_REPOS', config.githubAllowedRepos],
+  ];
+
+  const lines = [
+    '# Neeko all-in-one runtime configuration (/data/neeko/runtime.env, chmod 600)',
+    '# Contains only non-443 credentials. LLM/GitHub 443 proxy secrets MUST stay in InstaBox Org Secrets.',
+    '# Generated by deploy-instabox --mode allinone. Do not commit or copy this file into the repo.',
+  ];
+  for (const [key, val] of entries) {
+    if (val !== undefined && val !== '') {
+      lines.push(`${key}=${escapeRuntimeEnvValue(String(val))}`);
+    }
+  }
+  return `${lines.join('\n')}\n`;
+}
+
+export interface AllInOneEnvValidation {
+  readonly ok: boolean;
+  readonly missing: string[];
+}
+
+export function validateAllInOneEnv(
+  config: AllInOneRuntimeEnvConfig,
+): AllInOneEnvValidation {
+  const missing: string[] = [];
+  if (!config.internalToken) missing.push('NEEKO_INTERNAL_TOKEN');
+  if (!config.ownerToken || config.ownerToken.trim().length < 24) {
+    missing.push('NEEKO_OWNER_TOKEN(>=24 chars)');
+  }
+  if (!config.publicOrigin?.startsWith('https://')) {
+    missing.push('NEEKO_PUBLIC_ORIGIN(https)');
+  }
+  if (!config.feishuAppId) missing.push('FEISHU_APP_ID');
+  if (!config.feishuAppSecret) missing.push('FEISHU_APP_SECRET');
+  if (!config.feishuAllowedOpenId) missing.push('FEISHU_ALLOWED_OPEN_ID');
+  if (!config.feishuVerificationToken) missing.push('FEISHU_VERIFICATION_TOKEN');
+  return { ok: missing.length === 0, missing };
+}
+
 export interface BrainSystemdUnitOptions {
   readonly appDir?: string;
   readonly runtimeEnvPath?: string;
@@ -140,6 +274,74 @@ export function renderBrainSystemdUnit(options: BrainSystemdUnitOptions = {}): s
     `WantedBy=multi-user.target`,
     ``,
   ].join('\n');
+}
+
+export interface GatewaySystemdUnitOptions {
+  readonly appDir?: string;
+  readonly runtimeEnvPath?: string;
+  readonly serviceUser?: string;
+}
+
+export function renderGatewaySystemdUnit(
+  options: GatewaySystemdUnitOptions = {},
+): string {
+  const appDir = (options.appDir ?? '/opt/neeko').replace(/\/+$/, '');
+  const runtimeEnvPath = options.runtimeEnvPath ?? '/data/neeko/runtime.env';
+  const serviceUser = options.serviceUser ?? 'root';
+
+  return [
+    `# Setup note: ensure runtime env has strict permissions before starting:`,
+    `#   chmod 600 ${runtimeEnvPath}`,
+    `[Unit]`,
+    `Description=Neeko Gateway Public Edge Service`,
+    `After=network-online.target`,
+    `Wants=network-online.target`,
+    ``,
+    `[Service]`,
+    `Type=simple`,
+    `User=${serviceUser}`,
+    `WorkingDirectory=${appDir}`,
+    `Environment=NEEKO_BRAIN_URL=http://127.0.0.1:4101`,
+    `Environment=NEEKO_GATEWAY_URL=http://127.0.0.1:4100`,
+    `Environment=NEEKO_GATEWAY_HOST=0.0.0.0`,
+    `Environment=NEEKO_GATEWAY_PORT=4100`,
+    `Environment=FEISHU_CONNECTION_MODE=webhook`,
+    `Environment=NEEKO_SINGLE_BOX_MODE=true`,
+    `Environment=NEEKO_CLIENT_DIST_DIR=${appDir}/apps/client/dist`,
+    `ExecStart=/bin/bash -lc 'set -a && source ${runtimeEnvPath} && set +a && exec node ${appDir}/node_modules/tsx/dist/cli.mjs ${appDir}/apps/gateway/src/main.ts'`,
+    `Restart=always`,
+    `RestartSec=5`,
+    `TimeoutStopSec=30`,
+    `KillSignal=SIGTERM`,
+    `StandardOutput=journal`,
+    `StandardError=journal`,
+    ``,
+    `[Install]`,
+    `WantedBy=multi-user.target`,
+    ``,
+  ].join('\n');
+}
+
+export function renderAllInOneSystemdUnits(options: {
+  readonly appDir?: string;
+  readonly runtimeEnvPath?: string;
+  readonly serviceUser?: string;
+} = {}): { readonly gateway: string; readonly brain: string } {
+  const appDir = options.appDir ?? '/opt/neeko';
+  const runtimeEnvPath = options.runtimeEnvPath ?? '/data/neeko/runtime.env';
+  const serviceUser = options.serviceUser ?? 'root';
+  const gateway = renderGatewaySystemdUnit({ appDir, runtimeEnvPath, serviceUser });
+  const brainLines = renderBrainSystemdUnit({ appDir, runtimeEnvPath, serviceUser }).split('\n');
+  const brain = brainLines
+    .map((line) =>
+      line === 'After=network-online.target'
+        ? 'After=network-online.target neeko-gateway.service'
+        : line === 'Wants=network-online.target'
+          ? 'Wants=network-online.target neeko-gateway.service'
+          : line,
+    )
+    .join('\n');
+  return { gateway, brain };
 }
 
 export function verifyBrainHealthEnvReady(payload: unknown): {
@@ -179,7 +381,12 @@ export function verifyBrainHealthEnvReady(payload: unknown): {
   };
 }
 
-async function collectBundleFiles(repoRoot: string): Promise<string[]> {
+async function collectBundleFiles(
+  repoRoot: string,
+  mode: 'brain' | 'allinone',
+): Promise<string[]> {
+  const includeFile =
+    mode === 'allinone' ? shouldIncludeInAllInOneBundle : shouldIncludeInBrainBundle;
   const files: string[] = [];
   async function walk(relDir: string): Promise<void> {
     const absDir = path.join(repoRoot, relDir);
@@ -190,17 +397,29 @@ async function collectBundleFiles(repoRoot: string): Promise<string[]> {
         const clean = `${rel.replace(/\\/g, '/')}/`;
         if (
           clean === 'node_modules/' ||
+          clean.includes('/node_modules/') ||
           clean === '.git/' ||
+          clean.includes('/.git/') ||
           clean === '.ryugi/' ||
-          clean === 'apps/client/' ||
-          clean === 'apps/gateway/' ||
+          clean.includes('/.ryugi/') ||
           clean === 'docs/' ||
           clean === 'devlog/'
         ) {
           continue;
         }
+        if (mode === 'brain' && (clean === 'apps/client/' || clean === 'apps/gateway/')) {
+          continue;
+        }
+        if (
+          mode === 'allinone' &&
+          clean.startsWith('apps/client/') &&
+          clean !== 'apps/client/' &&
+          !clean.startsWith('apps/client/dist/')
+        ) {
+          continue;
+        }
         await walk(rel);
-      } else if (entry.isFile() && shouldIncludeInBrainBundle(rel)) {
+      } else if (entry.isFile() && includeFile(rel)) {
         files.push(rel.replace(/\\/g, '/'));
       }
     }
@@ -224,6 +443,15 @@ export async function runDeployCli(
   const repoRoot = deps.repoRoot ?? process.cwd();
   const dryRun = argv.includes('--dry-run');
   const withSnapshot = argv.includes('--snapshot');
+  const skipClientBuild = argv.includes('--skip-client-build');
+  const modeIdx = argv.indexOf('--mode');
+  const mode = modeIdx >= 0 ? argv[modeIdx + 1] : 'brain';
+  if (mode !== 'brain' && mode !== 'allinone') {
+    log(`[deploy] Unknown --mode "${String(mode)}"; expected brain or allinone`);
+    return 1;
+  }
+  const allInOne = mode === 'allinone';
+  const prefix = allInOne ? '[deploy:cloud]' : '[deploy:brain]';
 
   const boxIdx = argv.indexOf('--box');
   const boxName =
@@ -231,12 +459,23 @@ export async function runDeployCli(
       ? argv[boxIdx + 1]!
       : process.env.INSTABOX_BOX_NAME ?? 'neeko-brain';
 
-  const bundleFiles = await collectBundleFiles(repoRoot);
-  const runtimeEnv = renderRuntimeEnvFile({
+  const allInOneConfig: AllInOneRuntimeEnvConfig = {
     brainPort: Number(process.env.NEEKO_BRAIN_PORT ?? 4101),
-    brainHost: '0.0.0.0',
+    gatewayPort: Number(process.env.NEEKO_GATEWAY_PORT ?? 4100),
     dataDir: '/data/neeko',
-    cloudSleepMode: true,
+    appDir: '/opt/neeko',
+    publicOrigin: process.env.NEEKO_PUBLIC_ORIGIN?.trim(),
+    timezone: process.env.NEEKO_TIMEZONE ?? 'Asia/Shanghai',
+    internalToken: process.env.NEEKO_INTERNAL_TOKEN?.trim(),
+    ownerToken:
+      process.env.NEEKO_OWNER_TOKEN?.trim() ||
+      process.env.NEEKO_OWNER_ACCESS_TOKEN?.trim(),
+    feishuAppId: process.env.FEISHU_APP_ID?.trim(),
+    feishuAppSecret: process.env.FEISHU_APP_SECRET?.trim(),
+    feishuAllowedOpenId: process.env.FEISHU_ALLOWED_OPEN_ID?.trim(),
+    feishuVerificationToken: process.env.FEISHU_VERIFICATION_TOKEN?.trim(),
+    feishuEncryptKey: process.env.FEISHU_ENCRYPT_KEY?.trim(),
+    feishuDomain: process.env.FEISHU_DOMAIN?.trim(),
     llmBaseUrl: process.env.NEEKO_LLM_BASE_URL,
     llmModel: process.env.NEEKO_LLM_MODEL,
     llmPersonaBaseUrl: process.env.NEEKO_LLM_PERSONA_BASE_URL,
@@ -245,23 +484,14 @@ export async function runDeployCli(
       ? Number(process.env.NEEKO_LLM_DAILY_TOKEN_BUDGET)
       : 200_000,
     githubAllowedRepos: process.env.NEEKO_GITHUB_ALLOWED_REPOS,
-    gatewayBaseUrl: process.env.NEEKO_GATEWAY_URL,
-    timezone: process.env.NEEKO_TIMEZONE ?? 'Asia/Shanghai',
-  });
-  const systemdUnit = renderBrainSystemdUnit({
-    appDir: '/opt/neeko-brain',
-    runtimeEnvPath: '/data/neeko/runtime.env',
-  });
+  };
+  const validation = allInOne
+    ? validateAllInOneEnv(allInOneConfig)
+    : { ok: true, missing: [] as string[] };
 
-  if (dryRun) {
-    log(`[deploy:brain] DRY RUN target box: ${boxName}`);
-    log(`[deploy:brain] Bundle includes ${bundleFiles.length} runtime files (excludes client/gateway/.env/sqlite).`);
-    log(`[deploy:brain] Target /data/neeko/runtime.env (chmod 600):\n${runtimeEnv}`);
-    log(`[deploy:brain] Target /etc/systemd/system/neeko-brain.service:\n${systemdUnit}`);
-    if (withSnapshot) {
-      log(`[deploy:brain] Snapshot step (--snapshot): instabox snapshot save ${boxName}`);
-    }
-    return 0;
+  if (!dryRun && !validation.ok) {
+    log(`${prefix} Missing required env: ${validation.missing.join(', ')}`);
+    return 1;
   }
 
   const execCmd =
@@ -269,7 +499,106 @@ export async function runDeployCli(
     ((file: string, args: readonly string[]) =>
       execFileSync(file, [...args], { encoding: 'utf8', stdio: 'pipe' }));
 
-  const stagingDir = path.join(repoRoot, '.tmp-brain-bundle');
+  if (allInOne && !dryRun && !skipClientBuild) {
+    log(`${prefix} Building @neeko/client production bundle...`);
+    const npmExecPath = process.env.npm_execpath;
+    if (npmExecPath && /pnpm/i.test(npmExecPath) && /\.(c|m)?js$/i.test(npmExecPath)) {
+      // When invoked through `pnpm deploy:cloud`, run the same pnpm entrypoint
+      // through Node so Windows/corepack shims are found even without pnpm on PATH.
+      execCmd(process.execPath, [
+        npmExecPath,
+        '--filter',
+        '@neeko/client',
+        'build',
+      ]);
+    } else {
+      execCmd('pnpm', ['--filter', '@neeko/client', 'build']);
+    }
+  }
+
+  if (allInOne && !dryRun) {
+    try {
+      await fs.access(path.join(repoRoot, 'apps', 'client', 'dist', 'index.html'));
+    } catch {
+      log(`${prefix} apps/client/dist/index.html is missing; build was skipped or failed`);
+      return 1;
+    }
+  }
+
+  const bundleFiles = await collectBundleFiles(repoRoot, allInOne ? 'allinone' : 'brain');
+  const runtimeEnv = allInOne
+    ? renderAllInOneRuntimeEnvFile(allInOneConfig)
+    : renderRuntimeEnvFile({
+        brainPort: Number(process.env.NEEKO_BRAIN_PORT ?? 4101),
+        brainHost: '0.0.0.0',
+        dataDir: '/data/neeko',
+        cloudSleepMode: true,
+        llmBaseUrl: process.env.NEEKO_LLM_BASE_URL,
+        llmModel: process.env.NEEKO_LLM_MODEL,
+        llmPersonaBaseUrl: process.env.NEEKO_LLM_PERSONA_BASE_URL,
+        llmPersonaModel: process.env.NEEKO_LLM_PERSONA_MODEL,
+        llmDailyTokenBudget: process.env.NEEKO_LLM_DAILY_TOKEN_BUDGET
+          ? Number(process.env.NEEKO_LLM_DAILY_TOKEN_BUDGET)
+          : 200_000,
+        githubAllowedRepos: process.env.NEEKO_GITHUB_ALLOWED_REPOS,
+        gatewayBaseUrl: process.env.NEEKO_GATEWAY_URL,
+        timezone: process.env.NEEKO_TIMEZONE ?? 'Asia/Shanghai',
+      });
+  const systemdUnits = allInOne
+    ? renderAllInOneSystemdUnits({
+        appDir: '/opt/neeko',
+        runtimeEnvPath: '/data/neeko/runtime.env',
+      })
+    : {
+        gateway: null,
+        brain: renderBrainSystemdUnit({
+          appDir: '/opt/neeko-brain',
+          runtimeEnvPath: '/data/neeko/runtime.env',
+        }),
+      };
+
+  if (dryRun) {
+    log(`${prefix} DRY RUN target box: ${boxName} (mode=${mode})`);
+    if (allInOne) {
+      log(
+        `${prefix} Bundle includes ${bundleFiles.length} files (brain + gateway + client/dist; excludes .env/sqlite/tests/node_modules).`,
+      );
+      if (!validation.ok) {
+        log(`${prefix} Runtime env missing: ${validation.missing.join(', ')}`);
+      }
+      log(
+        `${prefix} /data/neeko/runtime.env key names (secret values redacted): ` +
+          Object.keys(
+            Object.fromEntries(
+              runtimeEnv
+                .split('\n')
+                .filter((line) => !line.startsWith('#') && line.includes('='))
+                .map((line) => [line.slice(0, line.indexOf('=')), true]),
+            ),
+          ).join(', '),
+      );
+      log(`${prefix} Target /etc/systemd/system/neeko-gateway.service:\n${systemdUnits.gateway}`);
+      log(`${prefix} Target /etc/systemd/system/neeko-brain.service:\n${systemdUnits.brain}`);
+    } else {
+      log(
+        `${prefix} Bundle includes ${bundleFiles.length} runtime files (excludes client/gateway/.env/sqlite).`,
+      );
+      log(`${prefix} Target /data/neeko/runtime.env (chmod 600):\n${runtimeEnv}`);
+      log(`${prefix} Target /etc/systemd/system/neeko-brain.service:\n${systemdUnits.brain}`);
+    }
+    if (withSnapshot) {
+      log(`${prefix} Snapshot step (--snapshot): instabox snapshot save ${boxName}`);
+    }
+    return 0;
+  }
+
+  const stagingDir = path.join(
+    repoRoot,
+    allInOne ? '.tmp-cloud-bundle' : '.tmp-brain-bundle',
+  );
+  const tempRuntimeEnvPath = allInOne
+    ? path.join(os.tmpdir(), `neeko-runtime-${crypto.randomUUID()}.env`)
+    : null;
   await fs.rm(stagingDir, { recursive: true, force: true });
   await fs.mkdir(stagingDir, { recursive: true });
   try {
@@ -280,46 +609,119 @@ export async function runDeployCli(
       await fs.copyFile(src, dst);
     }
 
-    log(`[deploy:brain] Uploading runtime bundle (${bundleFiles.length} files) to box "${boxName}"...`);
-    execCmd('instabox', ['exec', boxName, '--', 'mkdir -p /opt/neeko-brain /data/neeko/memory /data/neeko/workspace']);
-    execCmd('instabox', ['cp', stagingDir, `${boxName}:/opt/neeko-brain`]);
-
-    const runtimeEnvLocal = path.join(stagingDir, 'runtime.env');
-    const unitLocal = path.join(stagingDir, 'neeko-brain.service');
-    await fs.writeFile(runtimeEnvLocal, runtimeEnv, 'utf8');
-    await fs.writeFile(unitLocal, systemdUnit, 'utf8');
-
-    execCmd('instabox', ['cp', runtimeEnvLocal, `${boxName}:/data/neeko/runtime.env`]);
-    execCmd('instabox', ['cp', unitLocal, `${boxName}:/etc/systemd/system/neeko-brain.service`]);
+    log(`${prefix} Uploading runtime bundle (${bundleFiles.length} files) to box "${boxName}"...`);
+    const remoteAppDir = allInOne ? '/opt/neeko' : '/opt/neeko-brain';
     execCmd('instabox', [
       'exec',
       boxName,
       '--',
-      'chmod 600 /data/neeko/runtime.env && cd /opt/neeko-brain && pnpm install --frozen-lockfile --filter @neeko/brain... --filter neeko-monorepo && systemctl daemon-reload && systemctl enable --now neeko-brain.service && systemctl restart neeko-brain.service',
+      `mkdir -p ${remoteAppDir} /data/neeko/memory /data/neeko/workspace /data/neeko/brain`,
+    ]);
+    execCmd('instabox', ['cp', stagingDir, `${boxName}:${remoteAppDir}`]);
+
+    const unitLocal = path.join(stagingDir, 'neeko-brain.service');
+    await fs.writeFile(unitLocal, systemdUnits.brain, 'utf8');
+    if (systemdUnits.gateway) {
+      const gatewayUnitLocal = path.join(stagingDir, 'neeko-gateway.service');
+      await fs.writeFile(gatewayUnitLocal, systemdUnits.gateway, 'utf8');
+      execCmd('instabox', [
+        'cp',
+        gatewayUnitLocal,
+        `${boxName}:/etc/systemd/system/neeko-gateway.service`,
+      ]);
+    }
+    execCmd('instabox', [
+      'cp',
+      unitLocal,
+      `${boxName}:/etc/systemd/system/neeko-brain.service`,
     ]);
 
-    const internalToken = process.env.NEEKO_INTERNAL_TOKEN?.trim() ?? '';
-    const healthRaw = execCmd('instabox', [
-      'exec',
-      boxName,
-      '--',
-      `curl -fsS -H "x-neeko-internal-token: ${internalToken}" http://127.0.0.1:4101/internal/health`,
-    ]);
-    const healthJson = JSON.parse(healthRaw) as unknown;
-    const check = verifyBrainHealthEnvReady(healthJson);
-    log(`[deploy:brain] envReady check ok=${check.ok} missing=${JSON.stringify(check.missing)}`);
-    if (!check.ok) {
-      return 1;
+    if (tempRuntimeEnvPath) {
+      await fs.writeFile(tempRuntimeEnvPath, runtimeEnv, { encoding: 'utf8', mode: 0o600 });
+      execCmd('instabox', [
+        'cp',
+        tempRuntimeEnvPath,
+        `${boxName}:/data/neeko/runtime.env`,
+      ]);
+    } else {
+      const runtimeEnvLocal = path.join(stagingDir, 'runtime.env');
+      await fs.writeFile(runtimeEnvLocal, runtimeEnv, 'utf8');
+      execCmd('instabox', ['cp', runtimeEnvLocal, `${boxName}:/data/neeko/runtime.env`]);
+    }
+
+    if (allInOne) {
+      execCmd('instabox', [
+        'exec',
+        boxName,
+        '--',
+        'chmod 600 /data/neeko/runtime.env && cd /opt/neeko && pnpm install --frozen-lockfile --filter @neeko/brain... --filter @neeko/gateway... --filter neeko-monorepo && systemctl daemon-reload && systemctl enable --now neeko-gateway.service neeko-brain.service && systemctl restart neeko-gateway.service neeko-brain.service',
+      ]);
+    } else {
+      execCmd('instabox', [
+        'exec',
+        boxName,
+        '--',
+        'chmod 600 /data/neeko/runtime.env && cd /opt/neeko-brain && pnpm install --frozen-lockfile --filter @neeko/brain... --filter neeko-monorepo && systemctl daemon-reload && systemctl enable --now neeko-brain.service && systemctl restart neeko-brain.service',
+      ]);
+    }
+
+    if (allInOne) {
+      const brainHealthRaw = execCmd('instabox', [
+        'exec',
+        boxName,
+        '--',
+        '. /data/neeko/runtime.env && curl -fsS -H "x-neeko-internal-token: $NEEKO_INTERNAL_TOKEN" http://127.0.0.1:4101/internal/health',
+      ]);
+      const healthJson = JSON.parse(brainHealthRaw) as unknown;
+      const check = verifyBrainHealthEnvReady(healthJson);
+      log(`${prefix} brain envReady check ok=${check.ok} missing=${JSON.stringify(check.missing)}`);
+      if (!check.ok) return 1;
+
+      const gatewayHealthRaw = execCmd('instabox', [
+        'exec',
+        boxName,
+        '--',
+        'curl -fsS http://127.0.0.1:4100/api/health',
+      ]);
+      const gatewayHealth = JSON.parse(gatewayHealthRaw) as unknown;
+      if (
+        typeof gatewayHealth !== 'object' ||
+        gatewayHealth === null ||
+        (gatewayHealth as Record<string, unknown>).ok !== true
+      ) {
+        log(`${prefix} gateway /api/health check failed`);
+        return 1;
+      }
+      log(`${prefix} gateway /api/health check ok=true`);
+    } else {
+      const internalToken = process.env.NEEKO_INTERNAL_TOKEN?.trim() ?? '';
+      const healthRaw = execCmd('instabox', [
+        'exec',
+        boxName,
+        '--',
+        `curl -fsS -H "x-neeko-internal-token: ${internalToken}" http://127.0.0.1:4101/internal/health`,
+      ]);
+      const healthJson = JSON.parse(healthRaw) as unknown;
+      const check = verifyBrainHealthEnvReady(healthJson);
+      log(`${prefix} envReady check ok=${check.ok} missing=${JSON.stringify(check.missing)}`);
+      if (!check.ok) {
+        return 1;
+      }
     }
 
     if (withSnapshot) {
-      const snapName = `neeko-brain-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+      const snapName = `neeko-${allInOne ? 'cloud' : 'brain'}-${new Date()
+        .toISOString()
+        .replace(/[:.]/g, '-')}`;
       execCmd('instabox', ['snapshot', 'save', boxName, '--name', snapName]);
-      log(`[deploy:brain] Snapshot saved: ${snapName}`);
+      log(`${prefix} Snapshot saved: ${snapName}`);
     }
 
     return 0;
   } finally {
+    if (tempRuntimeEnvPath) {
+      await fs.rm(tempRuntimeEnvPath, { force: true }).catch(() => {});
+    }
     await fs.rm(stagingDir, { recursive: true, force: true }).catch(() => {});
   }
 }

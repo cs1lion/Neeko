@@ -1,63 +1,245 @@
-# Step 4 云端安家与多通道实机点火指南（InstaBox + Gateway + 飞书/Telegram/iOS）
+# Step 4/5 云端安家指南（InstaBox 单机合体 + 飞书 HTTP Webhook + ¥0 定时唤醒）
 
-本文档提供零明文密钥落盘 VM 的 Step 4 实机上线清单，配套脚本 `pnpm deploy:brain` 与根目录 `Dockerfile`。
+本文档覆盖三种部署形态，默认推荐本地开发继续用 WebSocket，线上用单台 InstaBox 合体以压到 ¥0 固定成本：
+
+| 形态 | 适用场景 | 飞书接入 | 进程位置 |
+| --- | --- | --- | --- |
+| 本地 `pnpm dev:live` | 日常开发、真机调试 | WebSocket 长连接 | Gateway + Brain 本机 |
+| 单机 InstaBox 合体（`pnpm deploy:cloud`） | ¥0 线上常驻、个人使用 | HTTP Webhook | Gateway + Brain 同一台 InstaBox |
+| Gateway 外置 + Brain InstaBox | 多通道/公网 Gateway 独立扩容 | WebSocket 或 Webhook | Gateway 在 Fly/Railway/VPS，Brain 在 InstaBox |
+
+---
 
 ## 1. 密钥分层边界（务必先核对）
 
 | 位置 | 允许存放的环境变量 | 禁止存放 |
 | --- | --- | --- |
-| **InstaBox Org Secrets** | `NEEKO_LLM_API_KEY`、`NEEKO_LLM_PERSONA_API_KEY`、`NEEKO_GITHUB_TOKEN`（细粒度 PAT，仅授权 `api.github.com` 与白名单仓库）、`NEEKO_INTERNAL_TOKEN` | 邮箱密码、飞书/Telegram 密钥 |
-| **Gateway 外部托管环境变量** | `NEEKO_OWNER_ACCESS_TOKEN`（≥24 位）、`INSTABOX_API_KEY`、`INSTABOX_MACHINE_ID`、`FEISHU_*`、`TELEGRAM_*`、`BARK_PUSH_URL`、`NEEKO_IMAP_*`、`NEEKO_SMTP_*`、`NEEKO_*_WEBHOOK_SECRET` | — |
-| **Brain `/data/neeko/runtime.env` (`chmod 600`)** | 模型 Base URL / Model 名、`NEEKO_DATA_DIR=/data/neeko`、`NEEKO_CLOUD_SLEEP_MODE=true`、时区与白名单仓库名 | 任何长效 API Key / PAT |
+| **InstaBox Org Secrets** | `NEEKO_LLM_API_KEY`、`NEEKO_LLM_PERSONA_API_KEY`、`NEEKO_GITHUB_TOKEN`（细粒度 PAT，仅授权 `api.github.com` 与白名单仓库） | 邮箱密码、飞书/Telegram 密钥、Owner Token |
+| **Gateway 外部托管环境变量** | `NEEKO_OWNER_TOKEN`（canonical，≥24 位；兼容旧名 `NEEKO_OWNER_ACCESS_TOKEN`）、`NEEKO_INTERNAL_TOKEN`（外置 Gateway 与 Brain 互信）、`INSTABOX_API_KEY`、`INSTABOX_MACHINE_ID`、`FEISHU_*`、`TELEGRAM_*`、`BARK_PUSH_URL`、`NEEKO_IMAP_*`、`NEEKO_SMTP_*`、`NEEKO_*_WEBHOOK_SECRET` | — |
+| **单机 `/data/neeko/runtime.env` (`chmod 600`)** | 非密钥配置（URL/端口/时区/模型名），以及**仅限单机合体**的非 443 代理凭证：`NEEKO_INTERNAL_TOKEN`、`NEEKO_OWNER_TOKEN`、`FEISHU_APP_ID/SECRET`、`FEISHU_VERIFICATION_TOKEN`、`FEISHU_ENCRYPT_KEY` | `NEEKO_LLM_API_KEY`、`NEEKO_GITHUB_TOKEN` 等 443 代理密钥 |
+
+单机合体的 `runtime.env` 由 `deploy-instabox --mode allinone` 写入，严格位于工作区沙盒目录之外（`/data/neeko/runtime.env`），文件权限 `600`。`NEEKO_LLM_API_KEY` / `NEEKO_GITHUB_TOKEN` 仍只放在 InstaBox Org Secrets，由两个 systemd 单元的 `/bin/bash -lc 'set -a && source ...'` 继承，不落盘。
 
 ---
 
-## 2. 第一步：创建飞书自建机器人（免备案/免公网域名）
+## 2. 飞书自建机器人：两种连接模式
 
-1. 登录飞书开放平台创建企业自建应用，开启「机器人」能力。
-2. 权限管理至少开通：`im:message`、`im:message:send_as_bot`、`im:message:update`、`im:message.p2p_msg:readonly`。
-3. 事件订阅与卡片回调均选择 **「使用长连接接收事件（WebSocket 模式）」**，订阅 `im.message.receive_v1` 与卡片回传动作 `card.action.trigger`。
-4. 获取 `App ID`、`App Secret` 及你的个人 `open_id`（`ou_...`），填入 Gateway 的 `FEISHU_APP_ID`、`FEISHU_APP_SECRET`、`FEISHU_ALLOWED_OPEN_ID`。
+登录飞书开放平台创建企业自建应用，开启「机器人」能力。权限至少开通：`im:message`、`im:message:send_as_bot`、`im:message:update`、`im:message.p2p_msg:readonly`。
 
----
+### 2.1 本地开发：WebSocket 长连接（默认，不需要公网域名）
 
-## 3. 第二步：把 Neeko 大脑送进 InstaBox
-
-1. 在 InstaBox 控制台将以下 Org Secrets 绑定目标 Host 并授权给 `neeko-brain`：
-   - `NEEKO_LLM_API_KEY` → 对应模型厂商域名（如 `api.deepseek.com` / `openrouter.ai` / `generativelanguage.googleapis.com`）
-   - `NEEKO_GITHUB_TOKEN` → `api.github.com`
-   - `NEEKO_INTERNAL_TOKEN` → Gateway 回推通道
-2. 本地预演检查打包文件列表与 `systemd` 单元（零网络、零外部修改）：
-   ```bash
-   pnpm deploy:brain -- --dry-run --box neeko-brain
+1. 「事件订阅」选择 **使用长连接接收事件（WebSocket 模式）**，订阅 `im.message.receive_v1`。
+2. 卡片回调选择长连接，订阅 `card.action.trigger`。
+3. Gateway 保持默认：
+   ```dotenv
+   FEISHU_CONNECTION_MODE=ws
+   FEISHU_APP_ID=cli_xxx
+   FEISHU_APP_SECRET=xxx
+   FEISHU_ALLOWED_OPEN_ID=ou_xxx
    ```
-3. 执行一键部署（自动排除 `apps/client`、`apps/gateway`、`.env` 与 `.sqlite`，设置 `/data/neeko/runtime.env` 为 `chmod 600`，`systemd` 通过 `/bin/bash -lc` 继承 Org Secrets 占位符与 HTTPS 代理 CA 证书，并仅校验 `/internal/health` 布尔 `envReady`）：
-   ```bash
-   pnpm deploy:brain -- --box neeko-brain --snapshot
+4. `pnpm dev:live` 会启动 `WSClient`，日志出现 `websocket long-connection ready`。
+
+### 2.2 单机线上：HTTP Webhook + 卡片回调 URL
+
+先把 InstaBox 的公网 443 域名准备好（下文用 `https://neeko.example.com` 代指），再在飞书开发者后台切换：
+
+1. **事件订阅** → 选择「将事件发送至开发者服务器」→ 请求地址填：
    ```
+   https://neeko.example.com/api/feishu/events
+   ```
+2. 订阅事件 `im.message.receive_v1`；把后台的 **Verification Token** 填入 Gateway 的 `FEISHU_VERIFICATION_TOKEN`。如果后台开启了 Encrypt Key，把后台的 Encrypt Key 填入 `FEISHU_ENCRYPT_KEY`（飞书会用 SHA256 派生 AES 密钥，Key 本身不必是 32 字节）。
+3. **卡片回调** → 选择「将回调发送至开发者服务器」→ 请求地址填：
+   ```
+   https://neeko.example.com/api/feishu/cards
+   ```
+4. 订阅 `card.action.trigger`。卡片按钮的 `value` 保持 `approvalId` + `decision`（`approved` / `rejected`）。
+5. Gateway 环境变量切换为：
+   ```dotenv
+   FEISHU_CONNECTION_MODE=webhook
+   FEISHU_VERIFICATION_TOKEN=xxx
+   # 可选；设置后业务回调必须加密并校验 X-Lark-Signature（一次性 url_verification challenge 除外）
+   FEISHU_ENCRYPT_KEY=feishu-encrypt-key
+   ```
+6. 保存后飞书会立即发起 `url_verification`，Gateway 校验 token 后返回 `{ "challenge": "..." }`，后台显示验证通过。
+
+实现行为：
+
+- `POST /api/feishu/events` 支持 `url_verification`、纯明文 JSON、可选 AES-256-CBC 加密（Node 内置 `node:crypto`，无第三方依赖）。
+- Token 或 `X-Lark-Signature` 校验失败一律 `401`；签名时间窗 ±5 分钟。
+- 合法消息事件**先返回 HTTP 200**，再异步投递 Brain，避免飞书 3 秒超时。
+- 按 `event_id` 内存去重（TTL 10 分钟、上限 1000 条），飞书 503 重试不会重复回复。
+- 复用现有 `FeishuChannelAdapter`：仅 p2p、`FEISHU_ALLOWED_OPEN_ID` 白名单、`/status` `/approvals` `/dream` `/call` 命令、审批卡片与出站消息全部保持一致。
+- `POST /api/feishu/cards` 同时兼容 v2 `card.action.trigger` 与旧版扁平动作回调；操作者不是 `FEISHU_ALLOWED_OPEN_ID` 时返回 error toast 且不投递审批，授权操作会投递 Brain 并同步更新双端审批卡。
+
+> 同一时间只选一种连接模式。切到 Webhook 后不要再让同一飞书应用跑 WebSocket，否则可能收到重复事件。本地开发仍用 `FEISHU_CONNECTION_MODE=ws`。
 
 ---
 
-## 4. 第三步：部署常驻 Gateway（含静态 3D 客户端）
+## 3. 单机 InstaBox 合体部署（¥0 固定成本）
 
-1. 本地 Docker 验证构建与启动：
-   ```bash
-   docker build -t neeko-gateway .
-   docker run --rm -p 4100:4100 --env-file .env neeko-gateway
-   ```
-2. 海外轻量节点（Fly.io / Railway / VPS）直接基于根目录 `Dockerfile` 部署，并设置：
-   - `NODE_ENV=production`
-   - `NEEKO_OWNER_ACCESS_TOKEN=<24+位随机口令>`
-   - `NEEKO_WAKE_MODE=instabox`
-   - `NEEKO_PATROL_ENABLED=true`、`NEEKO_PATROL_INTERVAL_MINUTES=60`（≥45 分钟，且 `00:00–07:00` 仅保留 04:00 1 次 Dreaming，保障 InstaBox 自然满 30 分钟 Pause，零冷却撞限）
-   - 若启用 Telegram Webhook，必须同时设置 `TELEGRAM_WEBHOOK_SECRET`（缺失时 Gateway 直接启动失败）
-   - 若启用 GitHub / 邮箱 Webhook，生产环境必须设置 `NEEKO_GITHUB_WEBHOOK_SECRET` / `NEEKO_EMAIL_WEBHOOK_SECRET`，否则对应端点返回 `503`（fail-closed）；`/api/webhooks/website` 已不再对外暴露
+### 3.1 前置条件
+
+- 一台 InstaBox（默认 box 名 `neeko-brain`，也可用 `--box` 指定）。
+- InstaBox Org Secrets 已绑定并授权：
+  - `NEEKO_LLM_API_KEY` → 模型厂商域名
+  - `NEEKO_GITHUB_TOKEN` → `api.github.com`
+- 本地已登录 `instabox` CLI，并能 `instabox exec <box> -- true`。
+- 公网 443 域名已指向 InstaBox 的 Gateway 端口（4100）。
+
+### 3.2 本地预演（零网络、零外部修改）
+
+```bash
+pnpm deploy:cloud -- --dry-run --box neeko-brain
+```
+
+预演会打印：
+
+- 合体 bundle 文件数量（brain + gateway + `apps/client/dist`，排除 `.env`、sqlite、测试、`node_modules`）
+- `runtime.env` 的**键名列表**（值全部脱敏，不打印 secret）
+- `neeko-gateway.service` / `neeko-brain.service` 两个 systemd 单元
+
+### 3.3 正式部署
+
+```bash
+# 先在本地构建 @neeko/client，再打包上传、安装两个 systemd 服务并做健康检查
+pnpm deploy:cloud -- --box neeko-brain --snapshot
+```
+
+脚本会：
+
+1. 本地执行 `pnpm --filter @neeko/client build`，把生产包 `apps/client/dist` 一并同步。
+2. 同步 `packages/protocol`、`packages/memory`、`apps/brain`、`apps/gateway`、`apps/client/dist`、`soul/` 到 `/opt/neeko`。
+3. 写入 `/data/neeko/runtime.env`（`chmod 600`，位于工作区沙盒目录之外），包含：
+   - `NEEKO_SINGLE_BOX_MODE=true`
+   - `NEEKO_BRAIN_HOST=127.0.0.1` / `NEEKO_BRAIN_PORT=4101`
+   - `NEEKO_GATEWAY_HOST=0.0.0.0` / `NEEKO_GATEWAY_PORT=4100`
+   - `NEEKO_BRAIN_URL=http://127.0.0.1:4101` / `NEEKO_GATEWAY_URL=http://127.0.0.1:4100`
+   - `NEEKO_CLIENT_DIST_DIR=/opt/neeko/apps/client/dist`
+   - `FEISHU_CONNECTION_MODE=webhook`
+   - `NEEKO_INTERNAL_TOKEN` / `NEEKO_OWNER_TOKEN` / `FEISHU_*`
+4. 安装并启动：
+   - `neeko-brain.service`：`127.0.0.1:4101`，先起 Gateway 依赖
+   - `neeko-gateway.service`：`0.0.0.0:4100`，托管 `apps/client/dist`
+5. 自动校验 `127.0.0.1:4101/internal/health` 的 `envReady` 与 `127.0.0.1:4100/api/health` 的 `{ ok: true }`。
+
+可选参数：
+
+```bash
+pnpm deploy:cloud -- --box neeko-brain --dry-run
+pnpm deploy:cloud -- --box neeko-brain --snapshot
+pnpm deploy:cloud -- --box neeko-brain --skip-client-build
+```
+
+> `--skip-client-build` 仅在你已手动构建过 `apps/client/dist` 时使用，否则脚本会因缺少 `index.html` 失败。
+
+### 3.4 环境变量样例（单机）
+
+```dotenv
+NODE_ENV=production
+NEEKO_SINGLE_BOX_MODE=true
+NEEKO_BRAIN_HOST=127.0.0.1
+NEEKO_BRAIN_PORT=4101
+NEEKO_GATEWAY_HOST=0.0.0.0
+NEEKO_GATEWAY_PORT=4100
+NEEKO_BRAIN_URL=http://127.0.0.1:4101
+NEEKO_GATEWAY_URL=http://127.0.0.1:4100
+NEEKO_CLIENT_DIST_DIR=/opt/neeko/apps/client/dist
+NEEKO_DATA_DIR=/data/neeko
+NEEKO_CLOUD_SLEEP_MODE=true
+NEEKO_WAKE_MODE=local
+NEEKO_PATROL_ENABLED=false
+NEEKO_TIMEZONE=Asia/Shanghai
+NEEKO_PUBLIC_ORIGIN=https://neeko.example.com
+NEEKO_INTERNAL_TOKEN=<random>
+NEEKO_OWNER_TOKEN=<at-least-24-random-chars>
+FEISHU_CONNECTION_MODE=webhook
+FEISHU_APP_ID=<cli_xxx>
+FEISHU_APP_SECRET=<secret>
+FEISHU_ALLOWED_OPEN_ID=<ou_xxx>
+FEISHU_VERIFICATION_TOKEN=<token>
+# FEISHU_ENCRYPT_KEY=<encrypt key>
+```
 
 ---
 
-## 5. 第四步：iPhone Safari PWA 首次解锁与多端联调验证
+## 4. 单机休眠友好：外部定时唤醒（GitHub Actions）
 
-1. 在 iPhone Safari 打开 `https://your-neeko-gateway.example.com`，输入 `NEEKO_OWNER_ACCESS_TOKEN` 解锁（网关签发 30 天 `HttpOnly` + `SameSite=Lax` Cookie，不写 `localStorage`）。
-2. 在飞书私聊发送 `/status` 核对 Brain 唤醒与今日 Token 用量；发送 `/approvals` 查看审批队列。
-3. 触发高风险写操作审批后，分别在飞书或 3D 房间点击批准/拒绝，确认两端卡片与界面同步消卡。
-4. 在飞书发送 `/call`，点击卡片中的 `/?callId=...` 链接（URL 不含任何密钥），确认直达已鉴权的 3D 房间接听面板。
+InstaBox 空闲 30 分钟会自动休眠。单机模式做了两层配合：
+
+1. Gateway 启动时读取 `NEEKO_SINGLE_BOX_MODE=true`，**不注册进程内 `setInterval` 巡检**，避免自己把机器一直唤醒。
+2. GitHub Actions 每小时调用一次 `POST /internal/cron-patrol`：
+   - 北京时间 `00:00–07:00` 静默，不产生日常 patrol；
+   - `04:00` 触发一次夜间 Dreaming；
+   - 其余整点触发 `gateway_patrol`；
+   - 请求体 `{ "force": true }` 可覆盖静默窗口，强制执行 patrol。
+
+### 4.1 配置 GitHub Secrets
+
+在仓库 Settings → Secrets and variables → Actions 添加：
+
+| Secret | 含义 |
+| --- | --- |
+| `NEEKO_PUBLIC_URL` | 单机 Gateway 公网地址，如 `https://neeko.example.com`（不要带结尾 `/`） |
+| `NEEKO_INTERNAL_TOKEN` | 与 `/data/neeko/runtime.env` 中相同的内部令牌 |
+
+任一缺失时，`.github/workflows/neeko-patrol.yml` 会打印跳过信息并以 `0` 退出，不会让仓库变红。
+
+### 4.2 手动触发
+
+Actions → **Neeko Patrol** → Run workflow，可勾选 `force` 跳过静默窗口。
+
+### 4.3 首次唤醒 503 兼容
+
+InstaBox 休眠时首个请求可能返回 `503`。workflow 使用：
+
+```bash
+curl --retry 3 --retry-delay 3 --retry-all-errors ...
+```
+
+最多重试 3 次，覆盖 InstaBox 冷启动窗口；仍失败才退出非 0。飞书 Webhook 自身也建议在开发者后台保留重试；若冷启动超过 3 秒，飞书可能会重试事件，Gateway 侧 `event_id` 去重会避免重复回复。
+
+---
+
+## 5. 外置 Gateway 形态（保留）
+
+若 Gateway 不放在 InstaBox，可继续用根目录 `Dockerfile` 部署到 Fly.io / Railway / VPS：
+
+```bash
+docker build -t neeko-gateway .
+docker run --rm -p 4100:4100 --env-file .env neeko-gateway
+```
+
+需要设置：
+
+- `NODE_ENV=production`
+- `NEEKO_OWNER_TOKEN=<24+位随机口令>`（旧部署可继续用 `NEEKO_OWNER_ACCESS_TOKEN`）
+- `NEEKO_INTERNAL_TOKEN=<与 Brain 相同>`（Gateway 回推 `/internal/brain-events`）
+- `NEEKO_WAKE_MODE=instabox`
+- `NEEKO_PATROL_ENABLED=true`、`NEEKO_PATROL_INTERVAL_MINUTES=60`（≥45 分钟；`00:00–07:00` 仅保留 04:00 1 次 Dreaming）
+- Telegram Webhook 必须同时设置 `TELEGRAM_WEBHOOK_SECRET`（缺失时启动失败）
+- GitHub / 邮箱 Webhook 生产必须设置 `NEEKO_GITHUB_WEBHOOK_SECRET` / `NEEKO_EMAIL_WEBHOOK_SECRET`，否则端点 `503`（fail-closed）
+
+此形态不要设置 `NEEKO_SINGLE_BOX_MODE=true`，否则会关闭进程内巡检；外部 cron 仅适用于单机合体。
+
+---
+
+## 6. iPhone Safari PWA 首次解锁与联调
+
+1. 在 iPhone Safari 打开 `https://neeko.example.com`，输入 `NEEKO_OWNER_TOKEN` 解锁（网关签发 30 天 `HttpOnly` + `SameSite=Lax` Cookie，不写 `localStorage`）。
+2. 飞书私聊 `/status` 核对 Brain 唤醒与今日 Token 用量；`/approvals` 查看审批队列；`/dream` 手动触发 Dreaming；`/call` 发起 3D 房间通话邀请。
+3. 触发高风险写操作审批后，分别在飞书或 3D 房间点击批准/拒绝，确认两端卡片同步消卡。
+4. 点击 `/call` 卡片中的 `/?callId=...` 链接（URL 不含任何密钥），确认直达已鉴权的 3D 房间接听面板。
+
+---
+
+## 7. 排障速查
+
+| 现象 | 排查 |
+| --- | --- |
+| 飞书后台 URL 校验失败 | `FEISHU_CONNECTION_MODE` 是否为 `webhook`、`FEISHU_VERIFICATION_TOKEN` 是否与后台一致、公网 443 是否可达 `/api/feishu/events` |
+| Webhook 一直 401 | Token 不匹配；或开启 `FEISHU_ENCRYPT_KEY` 后请求没有 `X-Lark-Signature` / 时间戳超出 ±5 分钟 |
+| 卡片回调 401 | 回调 URL 是否填 `/api/feishu/cards`；Encrypt Key 是否与后台一致 |
+| 飞书重复回复 | 确认没有同时开 WebSocket 和 Webhook；同 `event_id` 会被 10 分钟内存去重 |
+| 单机不巡检 | 检查 `NEEKO_SINGLE_BOX_MODE=true` 是否为预期；外部 cron 是否配置 `NEEKO_PUBLIC_URL` / `NEEKO_INTERNAL_TOKEN` |
+| 部署后 4100 不通 | 看 `journalctl -u neeko-gateway.service`；确认 `apps/client/dist/index.html` 存在、`NEEKO_CLIENT_DIST_DIR` 正确 |
+| 部署后 4101 envReady false | `journalctl -u neeko-brain.service`；确认 Org Secrets 中 LLM/GitHub Key 已绑定且 443 代理域名正确 |
