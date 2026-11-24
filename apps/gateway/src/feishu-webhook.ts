@@ -268,9 +268,12 @@ export class FeishuWebhookReceiver {
       outer.type === 'url_verification' && typeof outer.challenge === 'string';
 
     // Card callbacks must carry a signature. Feishu's URL challenge is exempt,
-    // and the raw body is verified before parsing/decrypting it.
+    // including encrypted challenges when FEISHU_ENCRYPT_KEY is set (decrypted
+    // business events without X-Lark-Signature are still rejected below).
     let cardSignatureVerified = false;
-    if (route === 'cards' && !isUrlVerification) {
+    const allowEncryptedUrlVerificationProbe =
+      isEncrypted && !signature && Boolean(this.encryptKey);
+    if (route === 'cards' && !isUrlVerification && !allowEncryptedUrlVerificationProbe) {
       if (!signature) {
         this.log('webhook rejected: missing X-Lark-Signature');
         return null;

@@ -728,4 +728,54 @@ describe('Single-box Feishu HTTP webhook receiver', () => {
       await server.close();
     }
   });
+
+  it('allows unsigned encrypted url_verification on /api/feishu/cards while rejecting unsigned encrypted card actions', async () => {
+    const encryptPayload = (plainObj: Record<string, unknown>): string => {
+      const iv = Buffer.from('0123456789abcdef', 'utf8');
+      const key = crypto.createHash('sha256').update(ENCRYPT_KEY).digest();
+      const cipher = crypto.createCipheriv('aes-256-cbc', key, iv);
+      const ciphertext = Buffer.concat([
+        cipher.update(JSON.stringify(plainObj), 'utf8'),
+        cipher.final(),
+      ]);
+      return Buffer.concat([iv, ciphertext]).toString('base64');
+    };
+
+    const logs: string[] = [];
+    const receiver = new FeishuWebhookReceiver({
+      verificationToken: VERIFICATION_TOKEN,
+      encryptKey: ENCRYPT_KEY,
+      onTextMessage: async () => {},
+      onCardAction: async () => ({ toast: { type: 'success', content: 'ok' } }),
+      onLog: (line) => logs.push(line),
+    });
+    const server = await startReceiverServer(receiver);
+    try {
+      const encryptedChallenge = await postRawJson(
+        `${server.baseUrl}/api/feishu/cards`,
+        JSON.stringify({
+          encrypt: encryptPayload({
+            type: 'url_verification',
+            token: VERIFICATION_TOKEN,
+            challenge: 'cards-encrypted-challenge',
+          }),
+        }),
+      );
+      expect(logs).toEqual([]);
+      expect(encryptedChallenge.status).toBe(200);
+      expect(await encryptedChallenge.json()).toEqual({
+        challenge: 'cards-encrypted-challenge',
+      });
+
+      const unsignedCardAction = await postRawJson(
+        `${server.baseUrl}/api/feishu/cards`,
+        JSON.stringify({
+          encrypt: encryptPayload(makeCardEvent({ eventId: 'evt_card_unsigned_enc' })),
+        }),
+      );
+      expect(unsignedCardAction.status).toBe(401);
+    } finally {
+      await server.close();
+    }
+  });
 });
