@@ -5,6 +5,8 @@ import {
   DeferredApprovalSchema,
   emotionToAvatarHint,
   evaluateEmotionMoment,
+  mapWmoCodeToWeatherCondition,
+  RoomInteractionPayloadSchema,
   SimulateEventRequestSchema,
   type ActionPlugin,
   type BrainDeltaEvent,
@@ -13,7 +15,9 @@ import {
   type OutboxMessage,
   type ReasoningMessage,
   type RoomAmbientState,
+  type RoomWeatherState,
   type SimulateEventRequest,
+  type ToolActivityCategory,
   type ToolFact,
 } from '@neeko/protocol';
 import { BuiltinActionRegistry } from './actions.js';
@@ -35,6 +39,17 @@ export interface GovernedBrainOptions extends AlwaysOnBrainOptions {
 
 const DEFAULT_APPROVAL_TTL_MS = 24 * 60 * 60_000;
 const DEFAULT_MAX_TOOL_TURNS = 4;
+const WEATHER_CACHE_TTL_MS = 45 * 60_000;
+
+function categorizeToolName(toolName: string): ToolActivityCategory {
+  if (toolName.startsWith('env.')) return 'weather';
+  if (toolName.startsWith('web.search') || toolName.includes('search')) return 'search';
+  if (toolName.startsWith('github.')) return 'github';
+  if (toolName.startsWith('email.')) return 'email';
+  if (toolName.startsWith('notes.') || toolName.startsWith('workspace.')) return 'notes';
+  if (toolName.startsWith('media.')) return 'media';
+  return 'custom';
+}
 
 function toPublicApproval(record: StoredApprovalRecord): DeferredApproval {
   const { actionInvocation: _a, taskProgressId: _t, sourceEventId: _s, ...pub } = record;
@@ -49,10 +64,12 @@ function toPublicApproval(record: StoredApprovalRecord): DeferredApproval {
  * - ADR-005 Tool Brain -> Persona Brain two-stage user_im pipeline & daily token budget
  */
 export class GovernedBrain extends AlwaysOnBrain {
+  private static readonly ROOM_REPLY_COOLDOWN_MS = 10 * 60_000;
   protected readonly actionRegistry: ActionPlugin;
   protected readonly outboxDispatcher: OutboxDispatcher;
   private readonly approvalTtlMs: number;
   private readonly maxToolTurns: number;
+  private lastRoomReplyAtMs: number | null = null;
 
   constructor(options: GovernedBrainOptions) {
     super(options);
@@ -80,6 +97,60 @@ export class GovernedBrain extends AlwaysOnBrain {
 
   public getStore() {
     return this.brainStore;
+  }
+
+  protected override async refreshWeatherStateIfStale(): Promise<RoomWeatherState | null> {
+    const nowMs = this.clock.nowMs();
+    if (
+      this.cachedWeatherState !== null &&
+      this.weatherFetchedAtMs !== null &&
+      nowMs - this.weatherFetchedAtMs < WEATHER_CACHE_TTL_MS
+    ) {
+      return this.cachedWeatherState;
+    }
+
+    const hasWeatherTool = this.actionRegistry.actions.some(
+      (a) => a.name === 'env.get_weather_time',
+    );
+    if (!hasWeatherTool) {
+      return this.cachedWeatherState;
+    }
+
+    try {
+      const res = await this.actionRegistry.execute({
+        actionName: 'env.get_weather_time',
+        arguments: {},
+      });
+      if (!res.success || !res.data) {
+        return this.cachedWeatherState;
+      }
+
+      const weatherCode =
+        typeof res.data.weatherCode === 'number' && Number.isFinite(res.data.weatherCode)
+          ? Math.trunc(res.data.weatherCode)
+          : null;
+      const temperatureC =
+        typeof res.data.temperatureC === 'number' && Number.isFinite(res.data.temperatureC)
+          ? res.data.temperatureC
+          : null;
+      const city =
+        typeof res.data.city === 'string' && res.data.city.trim().length > 0
+          ? res.data.city.trim()
+          : 'Shanghai';
+
+      const nextWeather: RoomWeatherState = {
+        city,
+        condition: mapWmoCodeToWeatherCondition(weatherCode),
+        temperatureC,
+        weatherCode,
+        updatedAt: this.clock.nowIso(),
+      };
+      this.cachedWeatherState = nextWeather;
+      this.weatherFetchedAtMs = nowMs;
+      return nextWeather;
+    } catch {
+      return this.cachedWeatherState;
+    }
   }
 
   protected override normalizeInboundEvent(event: InboxEvent): InboxEvent {
@@ -312,6 +383,10 @@ export class GovernedBrain extends AlwaysOnBrain {
 
     if (event.source === 'user_im') {
       return this.handleUserImEvent(event);
+    }
+
+    if (event.source === 'room_interaction') {
+      return this.handleRoomInteractionEvent(event);
     }
 
     if (event.source === 'timer' && event.payload.kind === 'gateway_patrol') {
@@ -1237,9 +1312,45 @@ export class GovernedBrain extends AlwaysOnBrain {
           }
 
           // Read-only / sandboxed Auto Mode tool execution
+          const toolNowIso = this.clock.nowIso();
+          const currentAmbient = this.brainStore.getAmbientState() ?? createIdleAmbientState(toolNowIso);
+          const runningAmbient: RoomAmbientState = {
+            ...currentAmbient,
+            activeTool: {
+              toolName: tc.name,
+              category: categorizeToolName(tc.name),
+              label: `正在执行 ${tc.name}`,
+              status: 'running',
+              startedAt: toolNowIso,
+            },
+            updatedAt: toolNowIso,
+          };
+          this.brainStore.setAmbientState(runningAmbient);
+          await this.emitDeltas([
+            { kind: 'ambient.updated', ambientState: runningAmbient, timestamp: toolNowIso },
+          ]);
+
           const execRes = await this.actionRegistry.execute({
             actionName: tc.name,
             arguments: tc.arguments,
+          });
+
+          const doneAmbient: RoomAmbientState = {
+            ...runningAmbient,
+            activeTool: {
+              toolName: tc.name,
+              category: categorizeToolName(tc.name),
+              label: execRes.success ? `完成 ${tc.name}` : `异常 ${tc.name}`,
+              status: execRes.success ? 'completed' : 'failed',
+              startedAt: toolNowIso,
+            },
+            updatedAt: this.clock.nowIso(),
+          };
+          this.brainStore.setAmbientState(doneAmbient);
+          deltas.push({
+            kind: 'ambient.updated',
+            ambientState: doneAmbient,
+            timestamp: doneAmbient.updatedAt,
           });
           const isExternal =
             tc.name.startsWith('github.') ||
@@ -1554,6 +1665,117 @@ export class GovernedBrain extends AlwaysOnBrain {
       avatarCommand: personaOut.avatarCommand ?? emotionToAvatarHint(moodState),
       timestamp: nowIso,
     });
+    return deltas;
+  }
+
+  private async handleRoomInteractionEvent(event: StoredInboxEvent): Promise<BrainDeltaEvent[]> {
+    const interaction = RoomInteractionPayloadSchema.parse(event.payload);
+    const nowIso = this.clock.nowIso();
+    const moodFile = await this.memoryStore.loadMoodState();
+    const cur = moodFile.state.current;
+
+    let dValence = 0;
+    let dArousal = 0.02;
+    let dAffection = 0.015;
+    if (interaction.interactionKind === 'visit_reunion') {
+      dValence = 0.08;
+      dArousal = 0.06;
+      dAffection = 0.08;
+    } else if (interaction.interactionKind === 'prop_toggle' && interaction.escalationLevel >= 3) {
+      dValence = -0.06;
+      dArousal = 0.08;
+      dAffection = 0.01;
+    } else if (interaction.interactionKind === 'poke') {
+      dValence = 0.03;
+      dArousal = 0.04;
+      dAffection = 0.03;
+    }
+
+    const clampUnit = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
+    const nextMood = {
+      ...moodFile.state,
+      current: {
+        ...cur,
+        valence: clampUnit(cur.valence + dValence, -1, 1),
+        arousal: clampUnit(cur.arousal + dArousal, 0, 1),
+        affection: clampUnit(cur.affection + dAffection, 0, 1),
+      },
+      updatedAt: nowIso,
+    };
+
+    await this.memoryStore.saveMoodState(nextMood, event.id);
+    const avatarCommand = emotionToAvatarHint(nextMood);
+
+    const deltas: BrainDeltaEvent[] = [
+      { kind: 'emotion.updated', emotionState: nextMood, timestamp: nowIso },
+      { kind: 'avatar.command', avatarCommand, timestamp: nowIso },
+    ];
+
+    const nowMs = this.clock.nowMs();
+    const canReplyInRoom =
+      interaction.deliveryMode === 'reply_in_room' &&
+      (this.lastRoomReplyAtMs === null ||
+        nowMs - this.lastRoomReplyAtMs >= GovernedBrain.ROOM_REPLY_COOLDOWN_MS);
+
+    if (!canReplyInRoom) {
+      // silent_remember: 0 persona LLM calls, 0 outbox push; SQLite completion still feeds Dreaming
+      return deltas;
+    }
+
+    const fact: ToolFact = {
+      factId: `fact_${event.id}`,
+      source: 'room_interaction',
+      category: `room_${interaction.interactionKind}`,
+      summary: interaction.summary,
+      severity: 'info',
+      details: {
+        zone: interaction.zone,
+        propId: interaction.propId ?? null,
+        escalationLevel: interaction.escalationLevel,
+        count: interaction.count,
+      },
+      untrusted: false,
+      injectionSuspected: false,
+      timestamp: nowIso,
+    };
+
+    const recentMsgs = (await this.memoryStore.listPastMessages())
+      .slice(-4)
+      .map((m) => m.snippet);
+    const personaOut = await expressWithGuardrails(this.getPersonaProviderForTurn(), {
+      facts: [fact],
+      soulExcerpt: await this.getCombinedSoulExcerpt(),
+      emotionState: nextMood,
+      recentMessages: recentMsgs,
+      nowIso,
+    });
+
+    const outMsg = await this.outboxDispatcher.dispatch({
+      channel: 'im',
+      priority: 'normal',
+      content: personaOut.utterance,
+      topicKey: 'room_interaction',
+      dedupKey: `room_interaction:${event.idempotencyKey}`,
+      suggestedMoment: personaOut.suggestedMoment ?? null,
+      allowQuietHoursBypass: true,
+      metadata: {
+        roomOnly: true,
+        interactionKind: interaction.interactionKind,
+        zone: interaction.zone,
+      },
+    });
+    if (outMsg) {
+      this.lastRoomReplyAtMs = nowMs;
+      deltas.push({ kind: 'outbox.message', message: outMsg, timestamp: nowIso });
+    }
+    deltas.push({
+      kind: 'memory.updated',
+      memorySummary: await this.memoryStore.getMemorySummary(
+        this.brainStore.listPendingApprovals().length,
+      ),
+      timestamp: nowIso,
+    });
+
     return deltas;
   }
 }

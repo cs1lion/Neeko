@@ -6,6 +6,7 @@ import { createFixedClock } from '@neeko/protocol';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { SqliteBrainStore } from '../brain-store.js';
 import { GovernedBrain } from '../governed-brain.js';
+import { enforceEventTrustLevel } from '../security.js';
 import { CompositeActionRegistry } from '../tools/composite-registry.js';
 import { EmailProxyActionPlugin } from '../tools/email-proxy-plugin.js';
 import { GitHubActionPlugin } from '../tools/github-plugin.js';
@@ -467,5 +468,10 @@ describe('Step 4 T3 — Zero-Trust Action Toolboxes & Patrol', () => {
         }),
       ).rejects.toThrow(/ssrf|blocked|private/i);
     }
+  });
+
+  it('keeps room_interaction trusted while forcing external webhook sources untrusted', () => {
+    expect(enforceEventTrustLevel('room_interaction', 'trusted')).toBe('trusted');
+    expect(enforceEventTrustLevel('github', 'trusted')).toBe('untrusted');
   });
 });

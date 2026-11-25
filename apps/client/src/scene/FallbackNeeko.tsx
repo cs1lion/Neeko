@@ -9,10 +9,10 @@ interface FallbackNeekoProps {
 }
 
 function createToonGradientTexture(): THREE.DataTexture {
-  // Crisp 3-band anime cel-shading gradient
+  // Crisp 3-band anime cel-shading gradient with warm lavender shadows (NEVER muddy black/gray)
   const data = new Uint8Array([
-    105, 105, 122, 255,
-    205, 205, 215, 255,
+    138, 124, 168, 255, // #8A7CA8 warm lavender shadow band
+    214, 206, 228, 255,
     255, 255, 255, 255,
   ]);
   const tex = new THREE.DataTexture(data, 3, 1, THREE.RGBAFormat);
@@ -41,6 +41,10 @@ export function FallbackNeeko({ bridge }: FallbackNeekoProps) {
   const rightArmRef = useRef<THREE.Group>(null);
   const leftForearmRef = useRef<THREE.Group>(null);
   const rightForearmRef = useRef<THREE.Group>(null);
+  const leftUpperLegRef = useRef<THREE.Group>(null);
+  const rightUpperLegRef = useRef<THREE.Group>(null);
+  const leftLowerLegRef = useRef<THREE.Group>(null);
+  const rightLowerLegRef = useRef<THREE.Group>(null);
 
   const leftEyeGroupRef = useRef<THREE.Group>(null);
   const rightEyeGroupRef = useRef<THREE.Group>(null);
@@ -64,6 +68,7 @@ export function FallbackNeeko({ bridge }: FallbackNeekoProps) {
 
   useEffect(() => {
     bridge.runtime.setModelLacksNativeBlush(false);
+    bridge.runtime.resetAvatarFade();
     bridge.proxyColliders.head = headProxyRef.current;
     bridge.proxyColliders.chest = chestProxyRef.current;
 
@@ -80,14 +85,45 @@ export function FallbackNeeko({ bridge }: FallbackNeekoProps) {
 
   useFrame(() => {
     const frame = bridge.runtime.frame;
-    const { bones, expressions, visemes, gaze, breathing, lighting } = frame;
+    const { bones, expressions, visemes, gaze, breathing, lighting, locomotion } = frame;
 
     if (rootRef.current) {
-      rootRef.current.position.y = frame.hipsOffsetY;
+      rootRef.current.position.set(locomotion.x, locomotion.seatOffsetY + frame.hipsOffsetY, locomotion.z);
+      rootRef.current.rotation.y = locomotion.yaw;
+      const revealScale = 0.94 + 0.06 * frame.avatarFadeOpacity;
+      rootRef.current.scale.setScalar(revealScale);
     }
 
     if (hipsRef.current) {
       hipsRef.current.rotation.set(bones.hips.x, bones.hips.y, bones.hips.z);
+    }
+    if (leftUpperLegRef.current) {
+      leftUpperLegRef.current.rotation.set(
+        bones.leftUpperLeg.x,
+        bones.leftUpperLeg.y,
+        bones.leftUpperLeg.z,
+      );
+    }
+    if (rightUpperLegRef.current) {
+      rightUpperLegRef.current.rotation.set(
+        bones.rightUpperLeg.x,
+        bones.rightUpperLeg.y,
+        bones.rightUpperLeg.z,
+      );
+    }
+    if (leftLowerLegRef.current) {
+      leftLowerLegRef.current.rotation.set(
+        bones.leftLowerLeg.x,
+        bones.leftLowerLeg.y,
+        bones.leftLowerLeg.z,
+      );
+    }
+    if (rightLowerLegRef.current) {
+      rightLowerLegRef.current.rotation.set(
+        bones.rightLowerLeg.x,
+        bones.rightLowerLeg.y,
+        bones.rightLowerLeg.z,
+      );
     }
 
     if (spineRef.current) {
@@ -277,32 +313,46 @@ export function FallbackNeeko({ bridge }: FallbackNeekoProps) {
   });
 
   return (
-    <group ref={rootRef} name="neeko-fallback-rig">
-      {/* Grounded legs & cozy boots starting strictly at y = 0 */}
-      <group position={[0, 0, 0]}>
-        {/* Left leg + boot */}
-        <mesh position={[0.08, 0.055, 0.01]}>
-          <capsuleGeometry args={[0.044, 0.05, 6, 12]} />
-          <meshToonMaterial color="#272b42" gradientMap={gradientMap} />
-        </mesh>
-        <mesh position={[0.08, 0.34, 0]}>
-          <capsuleGeometry args={[0.036, 0.44, 6, 12]} />
-          <meshToonMaterial color="#fde3d8" gradientMap={gradientMap} />
-        </mesh>
-
-        {/* Right leg + boot */}
-        <mesh position={[-0.08, 0.055, 0.01]}>
-          <capsuleGeometry args={[0.044, 0.05, 6, 12]} />
-          <meshToonMaterial color="#272b42" gradientMap={gradientMap} />
-        </mesh>
-        <mesh position={[-0.08, 0.34, 0]}>
-          <capsuleGeometry args={[0.036, 0.44, 6, 12]} />
-          <meshToonMaterial color="#fde3d8" gradientMap={gradientMap} />
-        </mesh>
-      </group>
-
-      {/* Hips */}
+    <group name="neeko-fallback-world">
+      <group ref={rootRef} name="neeko-fallback-rig">
+      {/* Hips (parent of articulated legs + torso so walking/sitting never detaches) */}
       <group ref={hipsRef} position={[0, 0.64, 0]}>
+        {/* Left articulated leg */}
+        <group ref={leftUpperLegRef} position={[0.08, -0.02, 0]}>
+          <mesh position={[0, -0.15, 0]}>
+            <capsuleGeometry args={[0.036, 0.23, 6, 12]} />
+            <meshToonMaterial color="#fde3d8" gradientMap={gradientMap} />
+          </mesh>
+          <group ref={leftLowerLegRef} position={[0, -0.29, 0]}>
+            <mesh position={[0, -0.14, 0]}>
+              <capsuleGeometry args={[0.034, 0.21, 6, 12]} />
+              <meshToonMaterial color="#fde3d8" gradientMap={gradientMap} />
+            </mesh>
+            <mesh position={[0, -0.275, 0.012]}>
+              <capsuleGeometry args={[0.044, 0.05, 6, 12]} />
+              <meshToonMaterial color="#3a335c" gradientMap={gradientMap} />
+            </mesh>
+          </group>
+        </group>
+
+        {/* Right articulated leg */}
+        <group ref={rightUpperLegRef} position={[-0.08, -0.02, 0]}>
+          <mesh position={[0, -0.15, 0]}>
+            <capsuleGeometry args={[0.036, 0.23, 6, 12]} />
+            <meshToonMaterial color="#fde3d8" gradientMap={gradientMap} />
+          </mesh>
+          <group ref={rightLowerLegRef} position={[0, -0.29, 0]}>
+            <mesh position={[0, -0.14, 0]}>
+              <capsuleGeometry args={[0.034, 0.21, 6, 12]} />
+              <meshToonMaterial color="#fde3d8" gradientMap={gradientMap} />
+            </mesh>
+            <mesh position={[0, -0.275, 0.012]}>
+              <capsuleGeometry args={[0.044, 0.05, 6, 12]} />
+              <meshToonMaterial color="#3a335c" gradientMap={gradientMap} />
+            </mesh>
+          </group>
+        </group>
+
         {/* Cozy pleated skirt */}
         <mesh position={[0, -0.02, 0]}>
           <cylinderGeometry args={[0.125, 0.21, 0.24, 18]} />
@@ -330,12 +380,12 @@ export function FallbackNeeko({ bridge }: FallbackNeekoProps) {
             {/* Left Arm (extends along +X in rest T-pose so Normalized Bone Z rotates it cleanly) */}
             <group ref={leftArmRef} position={[0.155, 0.115, 0]}>
               <mesh position={[0.095, 0, 0]} rotation={[0, 0, Math.PI / 2]}>
-                <capsuleGeometry args={[0.038, 0.14, 6, 12]} />
+                <capsuleGeometry args={[0.038, 0.165, 6, 12]} />
                 <meshToonMaterial color="#e8e2f6" gradientMap={gradientMap} />
               </mesh>
               <group ref={leftForearmRef} position={[0.195, 0, 0]}>
                 <mesh position={[0.085, 0, 0]} rotation={[0, 0, Math.PI / 2]}>
-                  <capsuleGeometry args={[0.033, 0.13, 6, 12]} />
+                  <capsuleGeometry args={[0.033, 0.15, 6, 12]} />
                   <meshToonMaterial color="#d8d1ee" gradientMap={gradientMap} />
                 </mesh>
                 <mesh position={[0.175, 0, 0]}>
@@ -348,12 +398,12 @@ export function FallbackNeeko({ bridge }: FallbackNeekoProps) {
             {/* Right Arm (extends along -X in rest T-pose) */}
             <group ref={rightArmRef} position={[-0.155, 0.115, 0]}>
               <mesh position={[-0.095, 0, 0]} rotation={[0, 0, Math.PI / 2]}>
-                <capsuleGeometry args={[0.038, 0.14, 6, 12]} />
+                <capsuleGeometry args={[0.038, 0.165, 6, 12]} />
                 <meshToonMaterial color="#e8e2f6" gradientMap={gradientMap} />
               </mesh>
               <group ref={rightForearmRef} position={[-0.195, 0, 0]}>
                 <mesh position={[-0.085, 0, 0]} rotation={[0, 0, Math.PI / 2]}>
-                  <capsuleGeometry args={[0.033, 0.13, 6, 12]} />
+                  <capsuleGeometry args={[0.033, 0.15, 6, 12]} />
                   <meshToonMaterial color="#d8d1ee" gradientMap={gradientMap} />
                 </mesh>
                 <mesh position={[-0.175, 0, 0]}>
@@ -442,7 +492,7 @@ export function FallbackNeeko({ bridge }: FallbackNeekoProps) {
                 <group ref={leftEyeGroupRef} position={[0.054, 0.016, 0.138]}>
                   <mesh>
                     <circleGeometry args={[0.027, 16]} />
-                    <meshBasicMaterial color="#ffffff" />
+                    <meshBasicMaterial color="#ece7f5" />
                   </mesh>
                   <group ref={leftPupilRef} position={[0, 0, 0.004]}>
                     <mesh>
@@ -464,7 +514,7 @@ export function FallbackNeeko({ bridge }: FallbackNeekoProps) {
                 <group ref={rightEyeGroupRef} position={[-0.054, 0.016, 0.138]}>
                   <mesh>
                     <circleGeometry args={[0.027, 16]} />
-                    <meshBasicMaterial color="#ffffff" />
+                    <meshBasicMaterial color="#ece7f5" />
                   </mesh>
                   <group ref={rightPupilRef} position={[0, 0, 0.004]}>
                     <mesh>
@@ -517,6 +567,7 @@ export function FallbackNeeko({ bridge }: FallbackNeekoProps) {
             </group>
           </group>
         </group>
+      </group>
       </group>
 
       {/* Lightweight invisible proxy colliders — ONLY targets ever raycasted on tap (0 draw calls) */}

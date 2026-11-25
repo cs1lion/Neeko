@@ -1,15 +1,18 @@
 import type {
   AvatarCommand,
+  CameraDirectorMode,
   EmotionMomentType,
   EmotionState,
   MemorySummary,
+  RoomNeonTheme,
+  RoomQualityTier,
+  RoomWeatherCondition,
   SimulationScenario,
 } from '@neeko/protocol';
 import { useEffect, useRef } from 'react';
 import { MOMENT_PRESETS } from '../engine/moment-presets.js';
 import {
   VOWEL_VISEMES,
-  type CameraPreset,
   type CreatorTab,
   type LookTuning,
   type VowelViseme,
@@ -27,6 +30,7 @@ interface CreatorDrawerProps {
   memorySummary: MemorySummary | null;
   simulatingScenario: SimulationScenario | null;
   onSimulateScenario: (scenario: SimulationScenario) => void;
+  onOpenDeskBrief?: () => void;
 
   emotionState: EmotionState;
   avatarCommand: AvatarCommand;
@@ -34,10 +38,8 @@ interface CreatorDrawerProps {
   onFastForwardDecay: () => void;
   onResetEmotion: () => void;
 
-  cameraPreset: CameraPreset;
-  onCameraPresetChange: (preset: CameraPreset) => void;
-  freeOrbit: boolean;
-  onFreeOrbitChange: (enabled: boolean) => void;
+  cameraMode: CameraDirectorMode;
+  onCameraModeChange: (mode: CameraDirectorMode) => void;
   lookTuning: LookTuning;
   onLookTuningChange: (next: LookTuning) => void;
   onResetLookTuning: () => void;
@@ -58,6 +60,12 @@ interface CreatorDrawerProps {
   onShowTelemetryChange: (visible: boolean) => void;
   force30fps: boolean;
   onForce30fpsChange: (forced: boolean) => void;
+  qualityTier: RoomQualityTier;
+  onQualityTierChange: (tier: RoomQualityTier) => void;
+  neonTheme: RoomNeonTheme;
+  onNeonThemeChange: (theme: RoomNeonTheme) => void;
+  weatherOverride: RoomWeatherCondition | null;
+  onWeatherOverrideChange: (weather: RoomWeatherCondition | null) => void;
 }
 
 const TABS: readonly { id: CreatorTab; label: string }[] = [
@@ -112,10 +120,33 @@ const SIMULATION_SCENARIOS: ReadonlyArray<{
   },
 ];
 
-const CAMERA_PRESET_ITEMS: readonly { id: CameraPreset; label: string }[] = [
-  { id: 'bust', label: '半身聊天' },
-  { id: 'closeup', label: '面部特写' },
-  { id: 'room', label: '全身房间' },
+const CAMERA_DIRECTOR_ITEMS: readonly { id: CameraDirectorMode; label: string }[] = [
+  { id: 'auto', label: '自动' },
+  { id: 'wide', label: '全景' },
+  { id: 'desk', label: '工位' },
+  { id: 'follow', label: '跟随' },
+  { id: 'free_orbit', label: '自由' },
+];
+
+const NEON_THEME_ITEMS: readonly { id: RoomNeonTheme; label: string }[] = [
+  { id: 'cream_daily', label: '奶油日常' },
+  { id: 'sakura_glow', label: '樱粉微醺' },
+  { id: 'ice_focus', label: '冰蓝专注' },
+  { id: 'party_pulse', label: '派对律动' },
+];
+
+const WEATHER_OVERRIDE_ITEMS: readonly { id: RoomWeatherCondition | null; label: string }[] = [
+  { id: null, label: '真实同步' },
+  { id: 'clear', label: '晴朗' },
+  { id: 'rain', label: '细雨' },
+  { id: 'snow', label: '飘雪' },
+  { id: 'storm', label: '雷夜' },
+];
+
+const QUALITY_TIER_ITEMS: readonly { id: RoomQualityTier; label: string; hint: string }[] = [
+  { id: 'eco', label: 'Eco', hint: 'dpr≤1.25 · 30fps' },
+  { id: 'standard', label: 'Standard', hint: 'dpr≤1.75 · 局部微光' },
+  { id: 'ultra', label: 'Ultra', hint: 'dpr≤2.0 · 全粒子' },
 ];
 
 function MoodBar({
@@ -163,15 +194,14 @@ export function CreatorDrawer({
   memorySummary,
   simulatingScenario,
   onSimulateScenario,
+  onOpenDeskBrief,
   emotionState,
   avatarCommand,
   onTriggerMoment,
   onFastForwardDecay,
   onResetEmotion,
-  cameraPreset,
-  onCameraPresetChange,
-  freeOrbit,
-  onFreeOrbitChange,
+  cameraMode,
+  onCameraModeChange,
   lookTuning,
   onLookTuningChange,
   onResetLookTuning,
@@ -189,6 +219,12 @@ export function CreatorDrawer({
   onShowTelemetryChange,
   force30fps,
   onForce30fpsChange,
+  qualityTier,
+  onQualityTierChange,
+  neonTheme,
+  onNeonThemeChange,
+  weatherOverride,
+  onWeatherOverrideChange,
 }: CreatorDrawerProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -386,9 +422,23 @@ export function CreatorDrawer({
             <div className="rounded-2xl border border-white/10 bg-white/5 p-3 text-[11px] text-slate-300">
               <div className="mb-1.5 flex items-center justify-between font-medium text-slate-100">
                 <span>Brain 持久记忆摘要</span>
-                <span className="font-mono text-[10px] text-slate-400">
-                  {connectionMode === 'online' ? '已联机同步' : '离线未同步'}
-                </span>
+                <div className="flex items-center gap-2">
+                  {onOpenDeskBrief && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenDeskBrief();
+                      }}
+                      className="rounded-lg border border-sky-300/35 bg-sky-500/20 px-2 py-0.5 text-[10px] font-medium text-sky-100 active:bg-sky-500/35"
+                    >
+                      查看桌面日记
+                    </button>
+                  )}
+                  <span className="font-mono text-[10px] text-slate-400">
+                    {connectionMode === 'online' ? '已联机同步' : '离线未同步'}
+                  </span>
+                </div>
               </div>
               {memorySummary ? (
                 <div className="grid grid-cols-3 gap-2 text-center">
@@ -422,22 +472,27 @@ export function CreatorDrawer({
 
         {activeTab === 'look' && (
           <div className="space-y-3">
-            {/* Camera Presets & Free Orbit */}
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex flex-1 gap-1.5">
-                {CAMERA_PRESET_ITEMS.map((item) => {
-                  const selected = cameraPreset === item.id && !freeOrbit;
+            {/* 5-Mode Telephoto Camera Director */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-[11px] text-slate-300">
+                <span>多机位导演（长焦人像构图）</span>
+                <span className="text-[10px] text-slate-400">
+                  {cameraMode === 'wide' ? 'FOV 46° 全景' : cameraMode === 'free_orbit' ? '360° 自由环绕' : 'FOV 30°–32°'}
+                </span>
+              </div>
+              <div className="grid grid-cols-5 gap-1.5">
+                {CAMERA_DIRECTOR_ITEMS.map((item) => {
+                  const selected = cameraMode === item.id;
                   return (
                     <button
                       key={item.id}
                       type="button"
-                      onClick={() => {
-                        if (freeOrbit) onFreeOrbitChange(false);
-                        onCameraPresetChange(item.id);
-                      }}
-                      className={`flex-1 rounded-xl border py-1.5 text-xs font-medium transition-colors ${
+                      onClick={() => onCameraModeChange(item.id)}
+                      className={`rounded-xl border py-1.5 text-xs font-medium transition-colors ${
                         selected
-                          ? 'border-indigo-300/60 bg-indigo-500/30 text-white'
+                          ? item.id === 'free_orbit'
+                            ? 'border-emerald-300/60 bg-emerald-500/25 text-emerald-100'
+                            : 'border-indigo-300/60 bg-indigo-500/30 text-white'
                           : 'border-white/10 bg-white/6 text-slate-300'
                       }`}
                     >
@@ -446,17 +501,6 @@ export function CreatorDrawer({
                   );
                 })}
               </div>
-              <button
-                type="button"
-                onClick={() => onFreeOrbitChange(!freeOrbit)}
-                className={`rounded-xl border px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                  freeOrbit
-                    ? 'border-emerald-300/60 bg-emerald-500/25 text-emerald-100'
-                    : 'border-white/10 bg-white/6 text-slate-300'
-                }`}
-              >
-                自由镜头
-              </button>
             </div>
 
             {/* Sliders */}
@@ -551,6 +595,44 @@ export function CreatorDrawer({
                   className="neeko-slider"
                 />
               </label>
+            </div>
+
+            {/* Neon Theme & Weather Preview */}
+            <div className="space-y-2 rounded-2xl border border-white/10 bg-white/5 p-2.5">
+              <div className="text-[11px] text-slate-300">赛博奶油灯带主题</div>
+              <div className="grid grid-cols-4 gap-1.5">
+                {NEON_THEME_ITEMS.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => onNeonThemeChange(item.id)}
+                    className={`rounded-xl border py-1 text-[11px] font-medium transition-colors ${
+                      neonTheme === item.id
+                        ? 'border-pink-300/70 bg-pink-500/25 text-white'
+                        : 'border-white/10 bg-white/6 text-slate-300'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+              <div className="pt-1 text-[11px] text-slate-300">窗外天气试玩</div>
+              <div className="grid grid-cols-5 gap-1">
+                {WEATHER_OVERRIDE_ITEMS.map((item) => (
+                  <button
+                    key={item.id ?? 'auto'}
+                    type="button"
+                    onClick={() => onWeatherOverrideChange(item.id)}
+                    className={`rounded-xl border py-1 text-[10px] font-medium transition-colors ${
+                      weatherOverride === item.id
+                        ? 'border-sky-300/70 bg-sky-500/25 text-white'
+                        : 'border-white/10 bg-white/6 text-slate-300'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <button
@@ -701,6 +783,27 @@ export function CreatorDrawer({
 
         {activeTab === 'perf' && (
           <div className="space-y-3">
+            <div className="rounded-2xl border border-white/10 bg-white/5 p-2.5 space-y-2">
+              <div className="text-[11px] font-medium text-slate-200">画质与功耗档位</div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {QUALITY_TIER_ITEMS.map((tier) => (
+                  <button
+                    key={tier.id}
+                    type="button"
+                    onClick={() => onQualityTierChange(tier.id)}
+                    className={`rounded-xl border px-2 py-1.5 text-left transition-colors ${
+                      qualityTier === tier.id
+                        ? 'border-indigo-300/70 bg-indigo-500/30 text-white'
+                        : 'border-white/10 bg-white/6 text-slate-300'
+                    }`}
+                  >
+                    <div className="text-xs font-semibold">{tier.label}</div>
+                    <div className="text-[9px] text-slate-300/80">{tier.hint}</div>
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"

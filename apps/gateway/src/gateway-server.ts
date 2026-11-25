@@ -364,6 +364,18 @@ export class GatewayServer {
           await this.brainTransport.enqueueEvent(event);
           break;
         }
+        case 'room.interaction': {
+          const event: InboxEvent = {
+            id: `evt_room_${crypto.randomUUID()}`,
+            source: 'room_interaction',
+            idempotencyKey: `room:${parsed.interaction.clientEventId}`,
+            timestamp: nowIso,
+            trustLevel: 'trusted',
+            payload: parsed.interaction,
+          };
+          await this.brainTransport.enqueueEvent(event);
+          break;
+        }
       }
     } catch {
       // Ignore malformed client WS messages cleanly without crashing socket loop
@@ -407,6 +419,8 @@ export class GatewayServer {
         return { ...base, type: 'call.resolved', callId: delta.callId, outcome: delta.outcome };
       case 'memory.updated':
         return { ...base, type: 'memory.updated', memorySummary: delta.memorySummary };
+      case 'weather.updated':
+        return { ...base, type: 'weather.updated', weatherState: delta.weatherState };
     }
   }
 
@@ -618,6 +632,16 @@ export class GatewayServer {
       if (method === 'GET' && url.pathname === '/api/snapshot') {
         const snapshot = await this.brainTransport.getSnapshot();
         sendJson(res, 200, snapshot);
+        return;
+      }
+
+      if (method === 'GET' && url.pathname === '/api/room/desk-brief') {
+        if (!this.brainTransport.getDeskBrief) {
+          sendJson(res, 501, { error: 'Desk brief endpoint is not supported by transport' });
+          return;
+        }
+        const brief = await this.brainTransport.getDeskBrief();
+        sendJson(res, 200, brief);
         return;
       }
 

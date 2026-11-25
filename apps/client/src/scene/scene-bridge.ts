@@ -1,8 +1,20 @@
 import type * as THREE from 'three';
-import { createIdleAmbientState, type AvatarCommand } from '@neeko/protocol';
+import {
+  createIdleAmbientState,
+  DEFAULT_CYBER_CREAM_LOFT_BLUEPRINT,
+  type AvatarCommand,
+  type CameraDirectorMode,
+  type RoomZoneId,
+} from '@neeko/protocol';
 import { MicLipSyncAnalyzer, type MicSampleMutable } from '../audio/mic-lipsync.js';
 import { AvatarRuntime } from '../engine/avatar-runtime.js';
+import type { CameraAwarenessReaction } from '../engine/camera-awareness.js';
+import { CameraDirector } from '../engine/camera-framing.js';
 import { FrameScheduler, type FrameRateMode } from '../engine/frame-scheduler.js';
+import {
+  RoomInteractionEngine,
+  type InteractiveTargetId,
+} from '../engine/room-interaction-engine.js';
 import { TouchGestureTracker } from '../engine/touch-gesture.js';
 import {
   DEFAULT_LOOK_TUNING,
@@ -25,26 +37,34 @@ export interface TelemetrySnapshot {
 export interface SceneBridge {
   readonly runtime: AvatarRuntime;
   readonly scheduler: FrameScheduler;
+  readonly cameraDirector: CameraDirector;
+  readonly roomInteraction: RoomInteractionEngine;
   readonly touchTracker: TouchGestureTracker;
   readonly micAnalyzer: MicLipSyncAnalyzer;
   readonly micSampleScratch: MicSampleMutable;
   readonly inputs: AvatarRuntimeInputs;
 
   cameraPreset: CameraPreset;
+  cameraMode: CameraDirectorMode;
   drawerOpen: boolean;
   freeOrbit: boolean;
   modelMetrics: ModelMetrics;
   showTelemetry: boolean;
   lastFrameDeltaSec: number;
 
-  /** Only these 2 lightweight invisible proxy meshes are ever raycasted on tap. */
+  /** Lightweight invisible proxy meshes raycasted on tap (0 draw calls). */
   proxyColliders: {
     head: THREE.Object3D | null;
     chest: THREE.Object3D | null;
   };
+  propColliders: Partial<Record<InteractiveTargetId, THREE.Object3D | null>>;
   activeCamera: THREE.Camera | null;
 
   onPokeVisualCallback: ((zone: PokeZone) => void) | null;
+  onPropTapCallback: ((propId: InteractiveTargetId) => void) | null;
+  onUserActivityCallback: (() => void) | null;
+  onRoomNotification: ((quipText: string) => void) | null;
+  onCameraReaction: ((reaction: CameraAwarenessReaction, zone: RoomZoneId) => void) | null;
   onTelemetryPush: ((snapshot: TelemetrySnapshot) => void) | null;
 }
 
@@ -54,10 +74,13 @@ export function createSceneBridge(
   initialLookTuning: LookTuning = DEFAULT_LOOK_TUNING,
   initialPreset: CameraPreset = 'bust',
   initialShowTelemetry = false,
+  initialCameraMode: CameraDirectorMode = 'auto',
 ): SceneBridge {
   return {
     runtime: new AvatarRuntime(),
     scheduler: new FrameScheduler(typeof performance !== 'undefined' ? performance.now() : 0),
+    cameraDirector: new CameraDirector(DEFAULT_CYBER_CREAM_LOFT_BLUEPRINT),
+    roomInteraction: new RoomInteractionEngine(),
     touchTracker: new TouchGestureTracker(),
     micAnalyzer: new MicLipSyncAnalyzer(),
     micSampleScratch: { amplitude: 0, viseme: 'aa' },
@@ -74,10 +97,17 @@ export function createSceneBridge(
       micAmplitude: 0,
       micViseme: 'aa',
       simulatedSpeechActive: false,
+      baseMotion: 'idle',
+      stageMotion: { active: false, beatPulse: 0 },
+      autonomousRoam: true,
+      cameraWorldPos: { x: 0, y: 1.24, z: 1.8 },
+      cameraMode: initialCameraMode,
+      callInviteActive: false,
     },
     cameraPreset: initialPreset,
+    cameraMode: initialCameraMode,
     drawerOpen: false,
-    freeOrbit: false,
+    freeOrbit: initialCameraMode === 'free_orbit',
     modelMetrics: { ...DEFAULT_PLACEHOLDER_METRICS },
     showTelemetry: initialShowTelemetry,
     lastFrameDeltaSec: 1 / 60,
@@ -85,8 +115,13 @@ export function createSceneBridge(
       head: null,
       chest: null,
     },
+    propColliders: {},
     activeCamera: null,
     onPokeVisualCallback: null,
+    onPropTapCallback: null,
+    onUserActivityCallback: null,
+    onRoomNotification: null,
+    onCameraReaction: null,
     onTelemetryPush: null,
   };
 }

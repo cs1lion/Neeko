@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import {
   FileMemoryStore,
+  parseFrontmatterDocument,
   runNightlyDreaming,
   StubReasoningProvider,
   type DreamingEventInput,
@@ -11,6 +12,7 @@ import {
   createIdleAmbientState,
   createInitialEmotionState,
   decayMood,
+  DeskBriefResponseSchema,
   emotionToAvatarHint,
   evaluateEmotionMoment,
   systemClock,
@@ -20,6 +22,7 @@ import {
   type BrainHealthStatus,
   type Clock,
   type DeferredApproval,
+  type DeskBriefResponse,
   type EmotionMomentType,
   type EmotionState,
   type InboxEvent,
@@ -27,6 +30,7 @@ import {
   type PersonaExpressionProvider,
   type ReasoningModelProvider,
   type RoomAmbientState,
+  type RoomWeatherState,
   type SessionSnapshot,
   type ToolFact,
 } from '@neeko/protocol';
@@ -37,7 +41,7 @@ import { expressWithGuardrails, StubPersonaProvider } from './persona.js';
 import { combineSoulAndRules, loadSoulDocument, type SoulLoadResult } from './soul-loader.js';
 
 export const DEFAULT_NIGHTLY_DREAMING_TIMER_ID = 'tmr_nightly_dreaming' as const;
-export const DEFAULT_DAILY_TOKEN_BUDGET = 200_000 as const;
+export const DEFAULT_DAILY_TOKEN_BUDGET = 2_000_000 as const;
 
 export interface AlwaysOnBrainOptions {
   readonly brainStore: BrainStore;
@@ -111,6 +115,8 @@ export class AlwaysOnBrain {
   };
 
   protected leaseId: string | null = null;
+  protected cachedWeatherState: RoomWeatherState | null = null;
+  protected weatherFetchedAtMs: number | null = null;
   private started = false;
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
   private leaseGuardTimer: ReturnType<typeof setInterval> | null = null;
@@ -785,7 +791,12 @@ export class AlwaysOnBrain {
     });
   }
 
+  protected async refreshWeatherStateIfStale(): Promise<RoomWeatherState | null> {
+    return this.cachedWeatherState;
+  }
+
   public async getSnapshot(): Promise<SessionSnapshot> {
+    await this.refreshWeatherStateIfStale();
     const moodState = (await this.memoryStore.loadMoodState()).state;
     const pendingRaw = this.brainStore.listPendingApprovals();
     const pendingApprovals: DeferredApproval[] = pendingRaw.map(
@@ -803,6 +814,7 @@ export class AlwaysOnBrain {
       emotionState: moodState,
       avatarCommand: emotionToAvatarHint(moodState),
       ambientState,
+      weatherState: this.cachedWeatherState,
       pendingApprovals,
       activeCallInvite,
       recentOutbox,
@@ -812,5 +824,61 @@ export class AlwaysOnBrain {
         dailyTokenBudget: this.dailyTokenBudget,
       },
     };
+  }
+
+  /**
+   * Read-only sanitized diary & user_notes digest for the 3D retro monitor sheet.
+   * Never exposes internal file paths, tokens, or unredacted raw payloads.
+   */
+  public async getDeskBrief(): Promise<DeskBriefResponse> {
+    const [diaryDates, noteIndex] = await Promise.all([
+      this.memoryStore.listDiaries(),
+      this.memoryStore.listUserNoteIndex(),
+    ]);
+
+    const latestDates = diaryDates.slice(-3).reverse();
+    const diaries: DeskBriefResponse['diaries'] = [];
+    for (const date of latestDates) {
+      const raw = await this.memoryStore.readDiary(date);
+      if (!raw) continue;
+      const parsed = parseFrontmatterDocument(raw);
+      const rawTitle =
+        typeof parsed.frontmatter.title === 'string' && parsed.frontmatter.title.trim().length > 0
+          ? parsed.frontmatter.title.trim()
+          : `Neeko 的夜间观察日记 (${date})`;
+      const cleanBody = parsed.body
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0 && !line.startsWith('# '))
+        .join(' ')
+        .replace(/\s+/g, ' ')
+        .slice(0, 380);
+      diaries.push({
+        date,
+        title: rawTitle.slice(0, 120),
+        excerpt: cleanBody || '今天一切正常。',
+      });
+    }
+
+    const notes: DeskBriefResponse['notes'] = noteIndex.slice(0, 5).map((n) => ({
+      slug: n.slug.slice(0, 64),
+      title: n.title.slice(0, 120),
+      tags: n.tags.slice(0, 10).map((t) => t.slice(0, 40)),
+      summary: n.summary.slice(0, 240),
+      updatedAt: n.updatedAt,
+    }));
+
+    const pendingApprovalCount = this.brainStore.listPendingApprovals().length;
+    const ambientState =
+      this.brainStore.getAmbientState() ?? createIdleAmbientState(this.clock.nowIso());
+
+    return DeskBriefResponseSchema.parse({
+      diaries,
+      notes,
+      pendingApprovalCount,
+      ambientState,
+      weatherState: this.cachedWeatherState,
+      generatedAt: this.clock.nowIso(),
+    });
   }
 }

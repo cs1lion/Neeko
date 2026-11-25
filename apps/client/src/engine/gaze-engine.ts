@@ -1,18 +1,34 @@
 import type { GazeTarget } from '@neeko/protocol';
 import { clamp, damp, SpringScalar } from './math.js';
-import type { GazeFrameOutput, Rng } from './types.js';
+import type { ActivityFocusKind, GazeFrameOutput, LifeMode, Rng } from './types.js';
 
 const MAX_EYE_YAW_RAD = 0.28; // ~16 deg
 const MAX_EYE_PITCH_RAD = 0.20; // ~11.5 deg
 const MAX_HEAD_YAW_RAD = 0.36; // ~20.5 deg
 const MAX_HEAD_PITCH_RAD = 0.22; // ~12.6 deg
+const MAX_TORSO_YAW_RAD = 0.16; // ~9.2 deg gentle upper-body follow
+
+const DELAY_STEP_SEC = 0.01;
+const DELAY_BUFFER_LEN = 48;
+const HEAD_DELAY_SLOTS = 9; // ~90ms onset delay before head follows eyes (~200ms peak)
+const TORSO_DELAY_SLOTS = 20; // ~200ms onset delay before torso follows head (~400ms peak)
+
+export interface AttentionContext {
+  lifeMode: LifeMode;
+  focusKind: ActivityFocusKind;
+  focusPointX: number;
+  focusPointY: number;
+  focusPointZ: number;
+  avatarX: number;
+  avatarY: number;
+  avatarZ: number;
+  avatarYaw: number;
+}
 
 /**
- * Procedural gaze & head LookAt engine with:
- * - Natural micro-saccades (deterministic PRNG)
- * - Protocol GazeTarget modes ('camera' | 'point' | 'wander' | 'avoid')
- * - Touch-drag follow with playful 'avoid' tsundere resistance
- * - Realistic fast-eye / lazy-head tracking split
+ * Procedural gaze, biomechanical delay chain (`80ms eye -> 200ms head -> 400ms torso`),
+ * and multi-source AttentionArbiter (touch > poke > protocol avoid > task_focus > quiet_living).
+ * Zero per-frame heap allocations.
  */
 export class GazeEngine {
   private readonly rng: Rng;
@@ -20,6 +36,14 @@ export class GazeEngine {
   private readonly eyePitchSpring = new SpringScalar(0);
   private readonly headYawSpring = new SpringScalar(0);
   private readonly headPitchSpring = new SpringScalar(0);
+  private readonly torsoYawSpring = new SpringScalar(0);
+
+  // Pre-allocated ring buffers for biomechanical delay chain
+  private readonly headDelayBufX = new Float64Array(DELAY_BUFFER_LEN);
+  private readonly headDelayBufY = new Float64Array(DELAY_BUFFER_LEN);
+  private readonly torsoDelayBufX = new Float64Array(DELAY_BUFFER_LEN);
+  private delayWriteIdx = 0;
+  private delayAccumSec = 0;
 
   private saccadeX = 0;
   private saccadeY = 0;
@@ -35,6 +59,10 @@ export class GazeEngine {
   private pokeGlanceTimerSec = 0;
   private pokeGlanceX = 0;
   private pokeGlanceY = 0;
+
+  // Periodic warm glance at camera during calm quiet_living
+  private cameraGlanceCooldownSec = 10.5;
+  private cameraGlanceActiveSec = 0;
 
   constructor(rng: Rng) {
     this.rng = rng;
@@ -58,6 +86,7 @@ export class GazeEngine {
     touchX: number,
     touchY: number,
     out: GazeFrameOutput,
+    attentionContext?: AttentionContext,
   ): void {
     if (dt > 0) {
       // Micro-saccades keep eyes alive even during static gazes
@@ -80,15 +109,44 @@ export class GazeEngine {
       if (this.pokeGlanceTimerSec > 0) {
         this.pokeGlanceTimerSec = Math.max(0, this.pokeGlanceTimerSec - dt);
       }
+
+      if (attentionContext && attentionContext.lifeMode === 'quiet_living' && attentionContext.focusKind !== 'camera') {
+        if (this.cameraGlanceActiveSec > 0) {
+          this.cameraGlanceActiveSec = Math.max(0, this.cameraGlanceActiveSec - dt);
+        } else {
+          this.cameraGlanceCooldownSec -= dt;
+          if (this.cameraGlanceCooldownSec <= 0) {
+            this.cameraGlanceActiveSec = 2.2;
+            this.cameraGlanceCooldownSec = 12 + this.rng() * 6;
+          }
+        }
+      } else {
+        this.cameraGlanceActiveSec = 0;
+      }
     }
 
-    // 1. Base target from AvatarCommand.gazeTarget
+    // 1. Base target from AttentionArbiter + AvatarCommand.gazeTarget
     let baseX = 0;
     let baseY = 0;
     switch (gazeTarget.mode) {
       case 'camera':
-        baseX = clamp(gazeTarget.x * 0.35, -1, 1);
-        baseY = clamp(gazeTarget.y * 0.35, -1, 1);
+        if (attentionContext && (attentionContext.lifeMode === 'task_focus' || (attentionContext.focusKind !== 'camera' && this.cameraGlanceActiveSec <= 0))) {
+          const dx = attentionContext.focusPointX - attentionContext.avatarX;
+          const dy = attentionContext.focusPointY - (attentionContext.avatarY + 1.24);
+          const dz = attentionContext.focusPointZ - attentionContext.avatarZ;
+          const cosY = Math.cos(attentionContext.avatarYaw);
+          const sinY = Math.sin(attentionContext.avatarYaw);
+          const localX = dx * cosY - dz * sinY;
+          const localZ = dx * sinY + dz * cosY;
+          const horizDist = Math.hypot(localX, localZ);
+          const yawRad = Math.atan2(localX, Math.max(0.25, localZ));
+          const pitchRad = Math.atan2(dy, Math.max(0.25, horizDist));
+          baseX = clamp(yawRad / 0.75, -1, 1);
+          baseY = clamp(pitchRad / 0.55, -1, 1);
+        } else {
+          baseX = clamp(gazeTarget.x * 0.35, -1, 1);
+          baseY = clamp(gazeTarget.y * 0.35, -1, 1);
+        }
         break;
       case 'point':
         baseX = clamp(gazeTarget.x, -1, 1);
@@ -144,21 +202,43 @@ export class GazeEngine {
       }
     }
 
-    // 3. Add micro-saccades to eyes (subtly reduced while actively finger-tracking)
+    // 3. Push targets into biomechanical ring buffers (`80ms eye -> 200ms head -> 400ms torso`)
+    const targetTorsoX = targetHeadX * 0.92;
+    if (dt > 0) {
+      this.delayAccumSec += dt;
+      while (this.delayAccumSec >= DELAY_STEP_SEC) {
+        this.delayAccumSec -= DELAY_STEP_SEC;
+        this.delayWriteIdx = (this.delayWriteIdx + 1) % DELAY_BUFFER_LEN;
+        this.headDelayBufX[this.delayWriteIdx] = targetHeadX;
+        this.headDelayBufY[this.delayWriteIdx] = targetHeadY;
+        this.torsoDelayBufX[this.delayWriteIdx] = targetTorsoX;
+      }
+    }
+
+    const headReadIdx = (this.delayWriteIdx - HEAD_DELAY_SLOTS + DELAY_BUFFER_LEN) % DELAY_BUFFER_LEN;
+    const torsoReadIdx = (this.delayWriteIdx - TORSO_DELAY_SLOTS + DELAY_BUFFER_LEN) % DELAY_BUFFER_LEN;
+
+    // 4. Add micro-saccades to eyes (subtly reduced while actively finger-tracking)
     const saccadeScale = touchDragActive ? 0.35 : 1;
     const desiredEyeYaw = clamp((targetEyeX + this.saccadeX * saccadeScale) * MAX_EYE_YAW_RAD, -MAX_EYE_YAW_RAD, MAX_EYE_YAW_RAD);
     const desiredEyePitch = clamp((targetEyeY + this.saccadeY * saccadeScale) * MAX_EYE_PITCH_RAD, -MAX_EYE_PITCH_RAD, MAX_EYE_PITCH_RAD);
 
     // VRM Normalized Bone head: +Y turns to model's left (viewer right = +screenX),
     // +X nods head DOWN (opposite of +screenY upward!).
-    const desiredHeadYaw = clamp(targetHeadX * MAX_HEAD_YAW_RAD, -MAX_HEAD_YAW_RAD, MAX_HEAD_YAW_RAD);
-    const desiredHeadPitch = clamp(-targetHeadY * MAX_HEAD_PITCH_RAD, -MAX_HEAD_PITCH_RAD, MAX_HEAD_PITCH_RAD);
+    const delayedHeadX = this.headDelayBufX[headReadIdx]!;
+    const delayedHeadY = this.headDelayBufY[headReadIdx]!;
+    const delayedTorsoX = this.torsoDelayBufX[torsoReadIdx]!;
 
-    // Eyes snap faster; head follows smoothly with organic lag
-    out.eyeYaw = this.eyeYawSpring.step(desiredEyeYaw, dt, 20, 0.88);
-    out.eyePitch = this.eyePitchSpring.step(desiredEyePitch, dt, 20, 0.88);
-    out.headYaw = this.headYawSpring.step(desiredHeadYaw, dt, 7.5, 0.92);
-    out.headPitch = this.headPitchSpring.step(desiredHeadPitch, dt, 7.5, 0.92);
+    const desiredHeadYaw = clamp(delayedHeadX * MAX_HEAD_YAW_RAD, -MAX_HEAD_YAW_RAD, MAX_HEAD_YAW_RAD);
+    const desiredHeadPitch = clamp(-delayedHeadY * MAX_HEAD_PITCH_RAD, -MAX_HEAD_PITCH_RAD, MAX_HEAD_PITCH_RAD);
+    const desiredTorsoYaw = clamp(delayedTorsoX * MAX_TORSO_YAW_RAD, -MAX_TORSO_YAW_RAD, MAX_TORSO_YAW_RAD);
+
+    // Biomechanical spring cascade: fast eyes -> delayed head -> lazy torso follow
+    out.eyeYaw = this.eyeYawSpring.step(desiredEyeYaw, dt, 25, 0.88);
+    out.eyePitch = this.eyePitchSpring.step(desiredEyePitch, dt, 25, 0.88);
+    out.headYaw = this.headYawSpring.step(desiredHeadYaw, dt, 9.0, 0.92);
+    out.headPitch = this.headPitchSpring.step(desiredHeadPitch, dt, 9.0, 0.92);
+    out.torsoYaw = this.torsoYawSpring.step(desiredTorsoYaw, dt, 5.2, 0.94);
 
     // Subtle parallax target for Companion camera
     const parallaxTargetX = touchDragActive ? clampedTouchX : 0;

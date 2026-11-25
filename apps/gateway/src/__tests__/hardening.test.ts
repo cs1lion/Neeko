@@ -116,6 +116,9 @@ describe('Step 4 hardening — webhook fail-closed, WS origin, login rate-limit 
     expect(
       (await postJson(`${addr.url}/api/webhooks/website`, { url: 'https://x.test' })).status,
     ).toBe(403);
+    expect(
+      (await postJson(`${addr.url}/api/webhooks/room_interaction`, { summary: 'spoofed' })).status,
+    ).toBe(403);
   });
 
   it('rejects cross-origin WebSocket upgrades while allowing same-origin upgrades', async () => {

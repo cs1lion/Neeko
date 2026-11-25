@@ -1,6 +1,8 @@
 import {
   AuthStatusSchema,
+  DeskBriefResponseSchema,
   type AuthStatus,
+  type DeskBriefResponse,
   type EmotionMomentType,
   type SimulateEventRequest,
 } from '@neeko/protocol';
@@ -146,5 +148,24 @@ export async function postDebugEmotion(payload: {
   });
   if (!res.ok) {
     throw new Error(`Emotion debug API failed (${res.status})`);
+  }
+}
+
+export async function fetchDeskBrief(
+  fetchImpl: typeof fetch = fetch,
+): Promise<DeskBriefResponse | null> {
+  try {
+    const res = await fetchImpl('/api/room/desk-brief', {
+      method: 'GET',
+      credentials: 'same-origin',
+    });
+    if (!res.ok) return null;
+    const contentType = res.headers.get('content-type') ?? '';
+    if (!contentType.includes('application/json')) return null;
+    const json = (await res.json()) as unknown;
+    const parsed = DeskBriefResponseSchema.safeParse(json);
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
   }
 }

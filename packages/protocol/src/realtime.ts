@@ -9,6 +9,7 @@ import {
 } from './always-on.js';
 import { AvatarCommandSchema, RoomAmbientStateSchema } from './avatar.js';
 import { EmotionStateSchema } from './emotion.js';
+import { RoomInteractionPayloadSchema, RoomWeatherStateSchema } from './room.js';
 
 export const PROTOCOL_VERSION = 1 as const;
 
@@ -16,6 +17,7 @@ export const SessionSnapshotSchema = z.object({
   emotionState: EmotionStateSchema,
   avatarCommand: AvatarCommandSchema,
   ambientState: RoomAmbientStateSchema,
+  weatherState: RoomWeatherStateSchema.nullable().optional(),
   pendingApprovals: z.array(DeferredApprovalSchema),
   activeCallInvite: ActiveCallInviteSchema.nullable(),
   recentOutbox: z.array(OutboxMessageSchema),
@@ -79,6 +81,11 @@ export const ServerToClientMessageSchema = z.discriminatedUnion('type', [
   }),
   z.object({
     ...BaseServerEnvelopeFields,
+    type: z.literal('weather.updated'),
+    weatherState: RoomWeatherStateSchema,
+  }),
+  z.object({
+    ...BaseServerEnvelopeFields,
     type: z.literal('pong'),
     clientTimeMs: z.number().int().nonnegative().optional(),
   }),
@@ -98,6 +105,11 @@ export const ClientToServerMessageSchema = z.discriminatedUnion('type', [
     type: z.literal('call.response'),
     callId: z.string().min(1),
     outcome: z.enum(['accepted', 'declined']),
+  }),
+  z.object({
+    protocolVersion: z.literal(PROTOCOL_VERSION),
+    type: z.literal('room.interaction'),
+    interaction: RoomInteractionPayloadSchema,
   }),
   z.object({
     protocolVersion: z.literal(PROTOCOL_VERSION),
@@ -151,6 +163,11 @@ export const BrainDeltaEventSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('memory.updated'),
     memorySummary: MemorySummarySchema,
+    timestamp: z.string().datetime(),
+  }),
+  z.object({
+    kind: z.literal('weather.updated'),
+    weatherState: RoomWeatherStateSchema,
     timestamp: z.string().datetime(),
   }),
 ]);

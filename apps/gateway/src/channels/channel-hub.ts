@@ -116,6 +116,10 @@ export class ChannelHub {
   }
 
   private async deliverOutboxMessage(message: OutboxMessage): Promise<void> {
+    if (message.metadata?.roomOnly === true) {
+      this.log(`outbox ${message.id} flagged roomOnly=true (skipped external IM delivery)`);
+      return;
+    }
     if (message.channel === 'silent_log') {
       this.log(`outbox ${message.id} channel=silent_log skipped (not deliverable to IM)`);
       return;

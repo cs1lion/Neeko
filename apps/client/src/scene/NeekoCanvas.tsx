@@ -1,17 +1,25 @@
+import type { RoomQualityTier, RoomWeatherCondition } from '@neeko/protocol';
 import { Canvas } from '@react-three/fiber';
 import { useCallback, useRef } from 'react';
 import * as THREE from 'three';
 import { CameraRig } from './CameraRig.js';
-import { CozyRoom } from './CozyRoom.js';
+import { CyberCreamLoft } from './CyberCreamLoft.js';
 import { FallbackNeeko } from './FallbackNeeko.js';
 import { RenderController } from './RenderController.js';
 import type { SceneBridge } from './scene-bridge.js';
+import { SelectiveBloomEffect } from './SelectiveBloomEffect.js';
 import { VrmAvatar } from './VrmAvatar.js';
 import type { LoadedVrmAsset } from './vrm-loader.js';
+import type { LoadedVrmaLibrary } from './vrma-loader.js';
 
 interface NeekoCanvasProps {
   bridge: SceneBridge;
   vrmAsset: LoadedVrmAsset | null;
+  vrmaLibrary: LoadedVrmaLibrary | null;
+  qualityTier: RoomQualityTier;
+  weatherCondition: RoomWeatherCondition;
+  moodLabel: string;
+  pendingApprovalCount: number;
   freeOrbit: boolean;
   onContextLost: () => void;
   onContextRestored: () => void;
@@ -26,10 +34,16 @@ interface NeekoCanvasProps {
 export function NeekoCanvas({
   bridge,
   vrmAsset,
+  vrmaLibrary,
+  qualityTier,
+  weatherCondition,
+  moodLabel,
+  pendingApprovalCount,
   freeOrbit,
   onContextLost,
   onContextRestored,
 }: NeekoCanvasProps) {
+  const maxDpr = qualityTier === 'eco' ? 1.25 : qualityTier === 'ultra' ? 2 : 1.75;
   const containerRef = useRef<HTMLDivElement>(null);
   const raycasterRef = useRef(new THREE.Raycaster());
   const ndcScratchRef = useRef(new THREE.Vector2());
@@ -54,6 +68,9 @@ export function NeekoCanvas({
       list.length = 0;
       if (bridge.proxyColliders.head) list.push(bridge.proxyColliders.head);
       if (bridge.proxyColliders.chest) list.push(bridge.proxyColliders.chest);
+      for (const propObj of Object.values(bridge.propColliders)) {
+        if (propObj) list.push(propObj);
+      }
       if (list.length === 0) return;
 
       const raycaster = raycasterRef.current;
@@ -62,10 +79,18 @@ export function NeekoCanvas({
 
       if (hits.length > 0) {
         const hitObj = hits[0]!.object;
-        const zone = hitObj === bridge.proxyColliders.head ? 'head' : 'body';
-        bridge.runtime.triggerPoke(zone);
-        bridge.scheduler.markActivity(performance.now());
-        bridge.onPokeVisualCallback?.(zone);
+        if (hitObj === bridge.proxyColliders.head || hitObj === bridge.proxyColliders.chest) {
+          const zone = hitObj === bridge.proxyColliders.head ? 'head' : 'body';
+          bridge.runtime.triggerPoke(zone);
+          bridge.scheduler.markActivity(performance.now());
+          bridge.onPokeVisualCallback?.(zone);
+          return;
+        }
+        const propId = hitObj.userData?.propId;
+        if (typeof propId === 'string') {
+          bridge.scheduler.markActivity(performance.now());
+          bridge.onPropTapCallback?.(propId as keyof typeof bridge.propColliders);
+        }
       }
     },
     [bridge],
@@ -74,10 +99,13 @@ export function NeekoCanvas({
   const handlePointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       bridge.scheduler.markActivity(performance.now());
-      if (bridge.freeOrbit) return;
+      bridge.runtime.recordUserActivity();
+      bridge.onUserActivityCallback?.();
       if (e.button !== 0 && e.pointerType === 'mouse') return;
 
-      e.currentTarget.setPointerCapture(e.pointerId);
+      if (!bridge.freeOrbit) {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      }
       bridge.touchTracker.onPointerDown({
         pointerId: e.pointerId,
         clientX: e.clientX,
@@ -90,7 +118,7 @@ export function NeekoCanvas({
 
   const handlePointerMove = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
-      if (bridge.freeOrbit || !bridge.touchTracker.hasActivePointer()) return;
+      if (!bridge.touchTracker.hasActivePointer()) return;
       const container = containerRef.current;
       if (!container) return;
 
@@ -104,10 +132,12 @@ export function NeekoCanvas({
         container.getBoundingClientRect(),
       );
 
-      if (isDrag) {
+      if (isDrag && !bridge.freeOrbit) {
         bridge.inputs.touchDragActive = true;
         bridge.inputs.touchX = bridge.touchTracker.gazeX;
         bridge.inputs.touchY = bridge.touchTracker.gazeY;
+        bridge.runtime.recordUserActivity();
+        bridge.onUserActivityCallback?.();
         bridge.scheduler.markActivity(performance.now());
       }
     },
@@ -116,7 +146,6 @@ export function NeekoCanvas({
 
   const handlePointerUp = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
-      if (bridge.freeOrbit) return;
       if (e.currentTarget.hasPointerCapture(e.pointerId)) {
         e.currentTarget.releasePointerCapture(e.pointerId);
       }
@@ -157,13 +186,13 @@ export function NeekoCanvas({
     >
       <Canvas
         frameloop="demand"
-        dpr={[1, 2]}
-        camera={{ fov: 34, near: 0.08, far: 30, position: [0.04, 1.18, 1.52] }}
+        dpr={[1, maxDpr]}
+        camera={{ fov: 32, near: 0.08, far: 30, position: [0.04, 1.18, 1.88] }}
         gl={{
           antialias: true,
           powerPreference: 'high-performance',
           alpha: false,
-          toneMapping: THREE.ACESFilmicToneMapping,
+          toneMapping: THREE.NeutralToneMapping,
           toneMappingExposure: 1.04,
         }}
       >
@@ -172,13 +201,20 @@ export function NeekoCanvas({
           onContextLost={onContextLost}
           onContextRestored={onContextRestored}
         />
-        <CozyRoom bridge={bridge} />
+        <CyberCreamLoft
+          bridge={bridge}
+          qualityTier={qualityTier}
+          weatherCondition={weatherCondition}
+          moodLabel={moodLabel}
+          pendingApprovalCount={pendingApprovalCount}
+        />
         {vrmAsset ? (
-          <VrmAvatar asset={vrmAsset} bridge={bridge} />
+          <VrmAvatar asset={vrmAsset} vrmaLibrary={vrmaLibrary} bridge={bridge} />
         ) : (
           <FallbackNeeko bridge={bridge} />
         )}
         <CameraRig bridge={bridge} freeOrbit={freeOrbit} />
+        {qualityTier !== 'eco' && <SelectiveBloomEffect qualityTier={qualityTier} />}
       </Canvas>
     </div>
   );

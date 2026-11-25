@@ -19,6 +19,9 @@
 - **[2026-11-22]** `[instabox, fork, experiments]` **平行分身实验（InstaBox Fork）** — 未来升级资源后，利用 InstaBox 的 Fork 机制派临时分身去跑高危重构或实验性探索，主身稳住日常陪伴。
 - **[2026-11-22]** `[ios, capacitor, callkit]` **Capacitor + iOS PushKit/CallKit 真·锁屏来电** — 将 PWA 房间套壳 Capacitor 并接入 Apple CallKit，把前期的 Telegram + Bark 深链升级为系统级锁屏全屏响铃来电。
 
+### 双态架构演化（Quiet Living vs. Focused Task）
+- **[2026-11-24]** `[architecture, dual-mode, persona, performance, memory]` **「静谧生活态 vs. 清醒工作态」三层彻底解耦** — 明确将 Neeko 的「静谧生活/闲时陪伴态（Quiet Living）」与「清醒工作/任务执行态（Focused Task）」在三个层面解耦：（1）表现层（沙发/窗边轻呼吸自主作息 vs. 工位双屏清晰汇报与工具状态具身）；（2）性能与成本机制（闲时 30fps / 0 Token / InstaBox 友好休眠 vs. 工作态 60fps 专注执行与结构化反馈）；（3）记忆双轨（客观任务事实记忆与温暖陪伴日记记忆分离存储与检索，避免闲聊污染任务精度或公事语气破坏陪伴感）。
+
 ### 3D 具身进阶
 - **[2026-11-23]** `[3d, room, navmesh, locomotion]` **更大可漫游 3D 房间（Multi-Zone Roamable Room）** — 从单一“桌前固定摄像头”扩展为多区域生活空间（书桌工作区、窗边发呆区、沙发休闲区等），支持 Neeko 自主自由行动（NavMesh 寻路 + 走/站/坐姿态切换）。
 - **[2026-11-23]** `[3d, camera, director]` **多视角导演系统（Multi-Camera Director）** — 支持在广角全景监控视角、桌前连麦近景、动态跟随视角（Follow / 过肩跟随 Neeko 移动）及自由机位之间平滑切换。

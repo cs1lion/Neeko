@@ -606,7 +606,7 @@ export async function runDeployCli(
     llmDailyTokenBudget: Number(
       process.env.NEEKO_DAILY_TOKEN_BUDGET?.trim() ||
         process.env.NEEKO_LLM_DAILY_TOKEN_BUDGET?.trim() ||
-        200_000,
+        2_000_000,
     ),
     providerMode:
       process.env.NEEKO_PROVIDER_MODE?.trim() ||
@@ -713,6 +713,14 @@ function execCommandSync(file: string, args: readonly string[]): string {
   }
 
   const bundleFiles = await collectBundleFiles(repoRoot, allInOne ? 'allinone' : 'brain');
+  const hasDefaultVrm = existsSync(path.join(repoRoot, 'apps', 'client', 'public', 'models', 'neeko.vrm'));
+  if (allInOne) {
+    log(
+      hasDefaultVrm
+        ? `${prefix} Found apps/client/public/models/neeko.vrm (included via client/dist).`
+        : `${prefix} No local neeko.vrm found; client will gracefully render built-in stylized placeholder avatar.`,
+    );
+  }
   const runtimeEnv = allInOne
     ? renderAllInOneRuntimeEnvFile(allInOneConfig)
     : renderRuntimeEnvFile({
@@ -731,7 +739,7 @@ function execCommandSync(file: string, args: readonly string[]): string {
         llmDailyTokenBudget: Number(
           process.env.NEEKO_DAILY_TOKEN_BUDGET?.trim() ||
             process.env.NEEKO_LLM_DAILY_TOKEN_BUDGET?.trim() ||
-            200_000,
+            2_000_000,
         ),
         providerMode:
           process.env.NEEKO_PROVIDER_MODE?.trim() ||

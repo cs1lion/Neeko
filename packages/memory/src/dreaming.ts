@@ -37,6 +37,27 @@ export class StubReasoningProvider implements ReasoningModelProvider {
     const highlights =
       candidateLines.length > 0 ? candidateLines.slice(0, 6) : ['今天云端小房间很安静，正常巡检完成。'];
 
+    const noteUpdates: DreamingDigestOutput['noteUpdates'] = [];
+    if (candidateLines.some((line) => line.toLowerCase().includes('ci'))) {
+      noteUpdates.push({
+        slug: 'ci-patterns',
+        title: 'CI 与构建观察记录',
+        tags: ['ci', 'github', 'dreaming'],
+        summary: '记录近期仓库 CI 波动与主人修补节奏。',
+        content: `近期夜间 Dreaming 整理：\n${highlights.map((h) => `- ${h}`).join('\n')}`,
+      });
+    }
+    const roomLines = candidateLines.filter((line) => line.includes('[room_interaction]'));
+    if (roomLines.length > 0) {
+      noteUpdates.push({
+        slug: 'room-habits',
+        title: '小房间互动与生活习惯',
+        tags: ['room', 'habits', 'dreaming'],
+        summary: '记录主人在 3D 小房间里的互动偏好与 Neeko 的情绪反应。',
+        content: `近期小房间互动回顾：\n${roomLines.map((h) => `- ${h}`).join('\n')}`,
+      });
+    }
+
     const digest: DreamingDigestOutput = {
       diaryTitle: 'Neeko 的夜间观察日记',
       diaryHighlights: highlights,
@@ -44,17 +65,7 @@ export class StubReasoningProvider implements ReasoningModelProvider {
         candidateLines.length > 0
           ? `今天一共记下了 ${candidateLines.length} 件值得留意的小事，等主人醒来再自然接话。`
           : '今天没有太多吵闹的新事，房间灯光刚刚好，继续保持基线观察。',
-      noteUpdates: candidateLines.some((line) => line.toLowerCase().includes('ci'))
-        ? [
-            {
-              slug: 'ci-patterns',
-              title: 'CI 与构建观察记录',
-              tags: ['ci', 'github', 'dreaming'],
-              summary: '记录近期仓库 CI 波动与主人修补节奏。',
-              content: `近期夜间 Dreaming 整理：\n${highlights.map((h) => `- ${h}`).join('\n')}`,
-            },
-          ]
-        : [],
+      noteUpdates,
     };
 
     const parsed = request.outputSchema.parse(digest);
@@ -137,7 +148,7 @@ export async function runNightlyDreaming(
   );
 
   const systemParts = [
-    'Distill today events into Neeko diary highlights, brief reflection, and optional user notes.',
+    'Distill today events into Neeko diary highlights, brief reflection, and optional user notes. Preserve any [room_interaction] highlights in the diary and distill recurring room habits into a "room-habits" note.',
   ];
   if (options.soulExcerpt && options.soulExcerpt.trim().length > 0) {
     systemParts.push(`Persona voice & style guidance:\n${options.soulExcerpt.trim()}`);

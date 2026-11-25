@@ -100,6 +100,33 @@ export type RoomMonitorMode = z.infer<typeof RoomMonitorModeSchema>;
 export const RoomMonitorPulseSchema = z.enum(['steady', 'breathe', 'alert_blink']);
 export type RoomMonitorPulse = z.infer<typeof RoomMonitorPulseSchema>;
 
+export const ToolActivityCategorySchema = z.enum([
+  'weather',
+  'search',
+  'github',
+  'email',
+  'notes',
+  'media',
+  'custom',
+]);
+export type ToolActivityCategory = z.infer<typeof ToolActivityCategorySchema>;
+
+export const ToolActivityStatusSchema = z.enum(['running', 'completed', 'failed']);
+export type ToolActivityStatus = z.infer<typeof ToolActivityStatusSchema>;
+
+/**
+ * Embodied generic tool indicator shown on Neeko's retro workstation monitor
+ * whenever any ActionPlugin runs (weather, search, GitHub, email, notes, etc.).
+ */
+export const ToolActivityStateSchema = z.object({
+  toolName: z.string().min(1).max(80),
+  category: ToolActivityCategorySchema,
+  label: z.string().min(1).max(80),
+  status: ToolActivityStatusSchema,
+  startedAt: z.string().datetime(),
+});
+export type ToolActivityState = z.infer<typeof ToolActivityStateSchema>;
+
 /**
  * Independent ambient storytelling state for the cozy room's retro monitor prop,
  * decoupled from AvatarCommand.roomLighting so background alerts never overwrite mood lighting.
@@ -109,6 +136,7 @@ export const RoomAmbientStateSchema = z.object({
   accentHex: HexColor,
   pulse: RoomMonitorPulseSchema,
   label: z.string().min(1),
+  activeTool: ToolActivityStateSchema.nullable().optional(),
   updatedAt: z.string().datetime(),
 });
 export type RoomAmbientState = z.infer<typeof RoomAmbientStateSchema>;

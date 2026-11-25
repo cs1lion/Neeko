@@ -291,4 +291,20 @@ describe('Step 4 T6 — InstaBox deploy bundle, systemd Org Secrets wrapper & en
     expect(exitCode).toBe(1);
     expect(logs.join('\n')).toContain('Unknown --mode');
   });
+
+  it('preserves client dist .vrm/.vrma/.glb assets in allinone bundle and deploys gracefully when neeko.vrm is absent', async () => {
+    expect(shouldIncludeInAllInOneBundle('apps/client/dist/models/neeko.vrm')).toBe(true);
+    expect(shouldIncludeInAllInOneBundle('apps/client/dist/animations/idle.vrma')).toBe(true);
+    expect(shouldIncludeInAllInOneBundle('apps/client/dist/props/decor.glb')).toBe(true);
+
+    const logs: string[] = [];
+    const exitCode = await runDeployCli(
+      ['--mode', 'allinone', '--dry-run', '--box', 'neeko-cloud'],
+      {
+        log: (line) => logs.push(line),
+      },
+    );
+    expect(exitCode).toBe(0);
+    expect(logs.join('\n')).toMatch(/neeko\.vrm|fallback|placeholder/i);
+  });
 });

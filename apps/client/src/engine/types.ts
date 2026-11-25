@@ -1,6 +1,29 @@
-import type { AvatarCommand, AvatarGesture, RoomAmbientState, RoomLighting, Viseme } from '@neeko/protocol';
+import type {
+  AvatarCommand,
+  AvatarGesture,
+  CameraDirectorMode,
+  RoomAmbientState,
+  RoomLighting,
+  RoomNeonTheme,
+  RoomQualityTier,
+  RoomWeatherCondition,
+  RoomZoneId,
+  Viseme,
+} from '@neeko/protocol';
+import type { CameraAwarenessReaction } from './camera-awareness.js';
 
 export type CameraPreset = 'bust' | 'closeup' | 'room';
+
+export type LifeMode = 'quiet_living' | 'task_focus' | 'stage_exclusive';
+
+export type ActivityLayer =
+  | 'autonomous_routine'
+  | 'task_focus'
+  | 'prop_reaction'
+  | 'camera_reflex'
+  | 'stage_activity';
+
+export type ActivityFocusKind = 'camera' | 'monitor' | 'window' | 'projection' | 'stage';
 
 export type CreatorTab = 'emotion' | 'simulate' | 'look' | 'voice' | 'perf';
 
@@ -35,9 +58,31 @@ export const NORMALIZED_BONE_NAMES = [
   'rightUpperArm',
   'leftLowerArm',
   'rightLowerArm',
+  'leftUpperLeg',
+  'rightUpperLeg',
+  'leftLowerLeg',
+  'rightLowerLeg',
+  'leftFoot',
+  'rightFoot',
 ] as const;
 
 export type NormalizedBoneName = (typeof NORMALIZED_BONE_NAMES)[number];
+
+export type BaseMotionSlot =
+  | 'idle'
+  | 'walk'
+  | 'sit_idle'
+  | 'wave'
+  | 'stretch'
+  | 'hands_on_hips'
+  | 'stage_perform';
+
+export interface StageMotionInput {
+  active: boolean;
+  clipName?: string;
+  audioTimeSec?: number;
+  beatPulse: number;
+}
 
 export type BonePoseMap = Record<NormalizedBoneName, EulerMutable>;
 
@@ -104,9 +149,35 @@ export interface GazeFrameOutput {
   headYaw: number;
   /** Head pitch contribution in radians (Normalized Bone X, + nods down). */
   headPitch: number;
+  /** Subtle upper-torso follow yaw in radians (clamped within spine/chest limits). */
+  torsoYaw: number;
   /** Subtle normalized parallax offset in [-1, 1] for Companion CameraRig. */
   parallaxX: number;
   parallaxY: number;
+}
+
+export interface LocomotionFrameOutput {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  zone: RoomZoneId;
+  waypointId: string;
+  posture: 'stand' | 'sit';
+  isMoving: boolean;
+  speedMps: number;
+  seatOffsetY: number;
+}
+
+export interface ActivityFrameOutput {
+  lifeMode: LifeMode;
+  layer: ActivityLayer;
+  activeZone: RoomZoneId;
+  recommendedMotion: BaseMotionSlot;
+  focusPointX: number;
+  focusPointY: number;
+  focusPointZ: number;
+  focusKind: ActivityFocusKind;
 }
 
 export interface BreathingFrameOutput {
@@ -120,13 +191,20 @@ export interface ComputedLighting {
   keyIntensity: number;
   ambientColorRgb: [number, number, number];
   ambientIntensity: number;
+  shadowTintRgb: [number, number, number];
   rimColorRgb: [number, number, number];
   rimIntensity: number;
   windowColorRgb: [number, number, number];
   windowIntensity: number;
+  skyTopRgb: [number, number, number];
+  skyBottomRgb: [number, number, number];
+  starOpacity: number;
   lampColorRgb: [number, number, number];
   lampIntensity: number;
   monitorColorRgb: [number, number, number];
+  neonColorRgb: [number, number, number];
+  neonIntensity: number;
+  screenBounceRgb: [number, number, number];
   bgTopRgb: [number, number, number];
   bgBottomRgb: [number, number, number];
 }
@@ -141,10 +219,25 @@ export interface AvatarFrameOutput {
   breathing: BreathingFrameOutput;
   bones: BonePoseMap;
   hipsOffsetY: number;
+  locomotion: LocomotionFrameOutput;
+  activity: ActivityFrameOutput;
+  cameraReactionSeq: number;
+  latestCameraReaction: CameraAwarenessReaction | null;
   pokeBlushPulse: number;
+  avatarFadeOpacity: number;
   lighting: ComputedLighting;
   /** True while transient motion (gesture/transition/lip-sync/poke) warrants 60fps. */
   wantsHighFps: boolean;
+}
+
+export interface LoftEnvironmentInputs {
+  beijingHour: number;
+  weatherCondition: RoomWeatherCondition;
+  neonTheme: RoomNeonTheme;
+  beatPulse: number;
+  screenBounceRgb?: readonly [number, number, number];
+  lampOn?: boolean;
+  cinemaPreviewActive?: boolean;
 }
 
 export interface AvatarRuntimeInputs {
@@ -152,6 +245,8 @@ export interface AvatarRuntimeInputs {
   arousal: number;
   lookTuning: LookTuning;
   ambientState?: RoomAmbientState;
+  environment?: LoftEnvironmentInputs;
+  qualityTier?: RoomQualityTier;
   touchDragActive: boolean;
   touchX: number;
   touchY: number;
@@ -160,6 +255,12 @@ export interface AvatarRuntimeInputs {
   micAmplitude: number;
   micViseme: VowelViseme;
   simulatedSpeechActive: boolean;
+  baseMotion?: BaseMotionSlot;
+  stageMotion?: StageMotionInput;
+  autonomousRoam?: boolean;
+  cameraWorldPos?: { x: number; y: number; z: number };
+  cameraMode?: CameraDirectorMode;
+  callInviteActive?: boolean;
 }
 
 export type ActiveGestureState = {

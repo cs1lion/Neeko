@@ -40,7 +40,7 @@ async function main(): Promise<void> {
   const dailyTokenBudget = Number(
     process.env.NEEKO_DAILY_TOKEN_BUDGET?.trim() ||
       process.env.NEEKO_LLM_DAILY_TOKEN_BUDGET?.trim() ||
-      200_000,
+      2_000_000,
   );
   const maxToolTurns = Number(process.env.NEEKO_MAX_TOOL_TURNS ?? 4);
 

@@ -26,6 +26,7 @@ _No superseded ADRs._
 
 | ID | Title | Date | Phase | Status | Topics | Decisions | File |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 006 | 006 - Step 5B 赛博奶油活体阁楼、双轨动作与记忆闭环 | 2026-11-25 | Phase 5B | Done | `3d-room`, `vrma`, `locomotion`, `camera-director`, `camera-awareness`, `silent-remember`, `dreaming` | - | [View](../devlog/006-step5b-living-loft.md) |
 | 005 | 005 - Step 5：¥0 单台 InstaBox 合体、飞书 HTTP Webhook 与外部 cron 唤醒 | 2026-11-23 | Phase 5 | Done | `instabox`, `single-box`, `feishu`, `webhook`, `encrypt`, `cron`, `github-actions`, `systemd`, `deploy`, `gateway`, `brain`, `security` | `ADR-002`, `ADR-007`, `ADR-008` | [View](../devlog/005-step5-single-box-fusion.md) |
 | 004 | 004 - Step 4：云端安家、通用双脑、多通道 IM 共生与公网单主人收口 | 2026-11-23 | Phase 4/5 | Done | `instabox`, `deploy`, `dual-brain`, `openai-compatible`, `soul`, `token-budget`, `tools`, `ssrf`, `gateway`, `auth`, `csrf`, `websocket`, `feishu`, `telegram`, `bark`, `email-proxy`, `devlog` | `ADR-002`, `ADR-003`, `ADR-005`, `ADR-007`, `ADR-008` | [View](../devlog/004-step4-cloud-house-and-senses.md) |
 | 003 | 003 - Step 3：Neeko 持久记忆内核、Always-On 大脑与 3D 房间实时联机闭环 | 2026-11-23 | Phase 3/4 | Done | `memory`, `dreaming`, `always-on`, `sqlite`, `brain`, `gateway`, `ws`, `security`, `ios` | `ADR-002`, `ADR-003`, `ADR-005` | [View](../devlog/003-step3-always-on-brain-and-live-bridge.md) |
@@ -34,7 +35,7 @@ _No superseded ADRs._
 
 ## Ideas Backlog
 
-- Source: [IDEAS_BACKLOG.md](IDEAS_BACKLOG.md) (14 items)
+- Source: [IDEAS_BACKLOG.md](IDEAS_BACKLOG.md) (15 items)
   - **[2026-11-22]** `[3d, room, ambient, github, email]` **3D 房间环境叙事（Reactive Room）** — 让房间本身成为信息的无声载体：GitHub CI 挂掉时房间里的显示器变红报警；有未读高优邮件时桌上的线箱/指示灯发光闪烁；窗外光线与天气同步主人所在城市的真实时间与天气。
   - **[2026-11-22]** `[voice, tts, persona]` **后期声音定制化（Custom Emotional TTS）** — 在基础音视频流跑通后，接入专属克隆音色，支持叹气、轻笑、语气词停顿等细腻情感演绎，进一步放大嘴硬心软与情绪 Moment 的反差感。
   - **[2026-11-22]** `[always-on, rss, curiosity]` **生命节律与内在驱动（Autonomous Curiosity）** — 在空闲无人理会时，Neeko 自己逛 RSS / Hacker News / GitHub Trending，把觉得有意思或想吐槽的话题攒进记忆里，等主人上线或开聊时主动抛出来。
@@ -45,4 +46,4 @@ _No superseded ADRs._
   - **[2026-11-22]** `[public, website, dreaming]` **Neeko 的个人“公开客厅”子域名** — 为她开辟一个对外子域名，自动发布脱敏后的夜间 Dreaming 观察日记，并提供只读/受控隔离边界内的访客客厅互动。
   - **[2026-11-22]** `[skills, self-evolution, safety]` **自我编写并测试新 Skill 的受控进化能力** — 允许 Neeko 在沙箱隔离与测试门禁保护下为自己编写、验证新 Skill（需严格受限于测试通过与权限边界）。
   - **[2026-11-22]** `[instabox, fork, experiments]` **平行分身实验（InstaBox Fork）** — 未来升级资源后，利用 InstaBox 的 Fork 机制派临时分身去跑高危重构或实验性探索，主身稳住日常陪伴。
-  - _...and 4 more in IDEAS_BACKLOG.md_
+  - _...and 5 more in IDEAS_BACKLOG.md_

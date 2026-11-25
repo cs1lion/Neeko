@@ -31,9 +31,41 @@ export function RenderController({
   const lastTelemetryPushMsRef = useRef(0);
   const latestModeRef = useRef<'paused' | 'idle_30' | 'active_60'>('active_60');
   const latestTargetFpsRef = useRef(60);
+  const lastHandledReactionSeqRef = useRef(0);
+  const lastRoomNotifSeqRef = useRef(0);
 
   // Run headless runtime step FIRST on every rendered frame (no React setState!)
   useFrame(() => {
+    bridge.roomInteraction.step(bridge.lastFrameDeltaSec);
+    if (bridge.inputs.environment) {
+      bridge.inputs.environment.lampOn = bridge.roomInteraction.state.lampOn;
+      bridge.inputs.environment.cinemaPreviewActive =
+        bridge.roomInteraction.state.cinemaPreviewActive;
+      if (bridge.roomInteraction.state.stageActive) {
+        bridge.inputs.environment.beatPulse = bridge.roomInteraction.state.stageBeatPulse;
+      }
+    }
+    if (!bridge.inputs.stageMotion) {
+      bridge.inputs.stageMotion = { active: false, beatPulse: 0 };
+    }
+    if (bridge.roomInteraction.state.stageActive) {
+      bridge.inputs.stageMotion.active = true;
+      bridge.inputs.stageMotion.clipName = bridge.roomInteraction.state.stageClipName;
+      bridge.inputs.stageMotion.beatPulse = bridge.roomInteraction.state.stageBeatPulse;
+    } else if (bridge.inputs.stageMotion.active) {
+      bridge.inputs.stageMotion.active = false;
+      bridge.inputs.stageMotion.clipName = undefined;
+      bridge.inputs.stageMotion.beatPulse = 0;
+    }
+
+    if (
+      bridge.roomInteraction.state.notificationSeq !== lastRoomNotifSeqRef.current &&
+      bridge.roomInteraction.state.lastNotificationQuip
+    ) {
+      lastRoomNotifSeqRef.current = bridge.roomInteraction.state.notificationSeq;
+      bridge.onRoomNotification?.(bridge.roomInteraction.state.lastNotificationQuip);
+    }
+
     if (bridge.micAnalyzer.isActive()) {
       bridge.micAnalyzer.sampleInto(bridge.micSampleScratch);
       bridge.inputs.micActive = true;
@@ -45,6 +77,17 @@ export function RenderController({
     }
 
     bridge.runtime.step(bridge.lastFrameDeltaSec, bridge.inputs);
+
+    if (
+      bridge.runtime.frame.cameraReactionSeq !== lastHandledReactionSeqRef.current &&
+      bridge.runtime.frame.latestCameraReaction
+    ) {
+      lastHandledReactionSeqRef.current = bridge.runtime.frame.cameraReactionSeq;
+      bridge.onCameraReaction?.(
+        bridge.runtime.frame.latestCameraReaction,
+        bridge.runtime.frame.locomotion.zone,
+      );
+    }
 
     // Throttled telemetry push (~3Hz max, only when user enabled TelemetryPill)
     if (bridge.showTelemetry && bridge.onTelemetryPush) {

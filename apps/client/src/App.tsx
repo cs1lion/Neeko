@@ -6,8 +6,13 @@ import {
   evaluateEmotionMoment,
   type ActiveCallInvite,
   type ApprovalDecision,
+  type CameraDirectorMode,
+  type DeskBriefResponse,
   type EmotionMomentType,
   type EmotionState,
+  type RoomNeonTheme,
+  type RoomQualityTier,
+  type RoomWeatherCondition,
   type SimulationScenario,
 } from '@neeko/protocol';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -15,28 +20,39 @@ import { ApprovalCardOverlay } from './components/ApprovalCardOverlay.js';
 import { CallInviteOverlay } from './components/CallInviteOverlay.js';
 import { ConnectionBadge } from './components/ConnectionBadge.js';
 import { CreatorDrawer } from './components/CreatorDrawer.js';
+import { DeskBriefDrawer } from './components/DeskBriefDrawer.js';
 import { MomentCaptionPill, type LiveCaptionMeta } from './components/MomentCaptionPill.js';
 import { OwnerAuthOverlay } from './components/OwnerAuthOverlay.js';
 import { StatusToast, type ToastMessage } from './components/StatusToast.js';
 import { TelemetryPill } from './components/TelemetryPill.js';
+import { getCurrentBeijingHour } from './engine/lighting-composer.js';
 import { getMomentPresetMeta, type MomentPresetMeta } from './engine/moment-presets.js';
 import {
   DEFAULT_LOOK_TUNING,
   DEFAULT_PLACEHOLDER_METRICS,
-  type CameraPreset,
   type CreatorTab,
   type LookTuning,
   type VowelViseme,
 } from './engine/types.js';
+
+const CAMERA_MODE_CYCLE: readonly { id: CameraDirectorMode; label: string }[] = [
+  { id: 'auto', label: '自动' },
+  { id: 'wide', label: '全景' },
+  { id: 'desk', label: '工位' },
+  { id: 'follow', label: '跟随' },
+  { id: 'free_orbit', label: '自由' },
+];
 import { extractCallIdFromSearch, resolveInitialAuthGate } from './live/auth-state.js';
 import { LiveConnectionMachine, type LiveConnectionState } from './live/connection-machine.js';
 import {
   buildRelativeWsUrl,
   createBrowserSocket,
   fetchAuthStatus,
+  fetchDeskBrief,
   postDebugEmotion,
   postSimulateEvent,
 } from './live/gateway-client.js';
+import { RoomInteractionAggregator } from './live/room-interaction-aggregator.js';
 import { NeekoCanvas } from './scene/NeekoCanvas.js';
 import { createSceneBridge, type TelemetrySnapshot } from './scene/scene-bridge.js';
 import {
@@ -45,6 +61,11 @@ import {
   tryLoadDefaultVrm,
   type LoadedVrmAsset,
 } from './scene/vrm-loader.js';
+import {
+  loadVrmaFromFile,
+  loadVrmaLibrary,
+  type LoadedVrmaLibrary,
+} from './scene/vrma-loader.js';
 import { loadClientPreferences, saveClientPreferences } from './storage/preferences.js';
 
 const INITIAL_TELEMETRY: TelemetrySnapshot = {
@@ -82,12 +103,27 @@ export function App({ onCallAccepted }: AppProps = {}) {
     isOnline && liveState?.ambientState ? liveState.ambientState : idleAmbientRef.current;
 
   const [lookTuning, setLookTuning] = useState<LookTuning>(initialPrefs.lookTuning);
-  const [cameraPreset, setCameraPreset] = useState<CameraPreset>(initialPrefs.cameraPreset);
+  const [cameraMode, setCameraMode] = useState<CameraDirectorMode>(initialPrefs.cameraMode);
+  const [qualityTier, setQualityTier] = useState<RoomQualityTier>(initialPrefs.qualityTier);
+  const [neonTheme, setNeonTheme] = useState<RoomNeonTheme>(initialPrefs.neonTheme);
+  const [weatherOverride, setWeatherOverride] = useState<RoomWeatherCondition | null>(null);
   const [showTelemetry, setShowTelemetry] = useState<boolean>(initialPrefs.showTelemetry);
 
+  const effectiveWeatherCondition: RoomWeatherCondition =
+    weatherOverride ?? (isOnline ? (liveState?.weatherState?.condition ?? 'clear') : 'clear');
+  const moodLabel = effectiveEmotionState.activeMoment
+    ? effectiveEmotionState.activeMoment.type
+    : effectiveEmotionState.current.valence >= 0.25
+      ? '元气轻松'
+      : effectiveEmotionState.current.valence <= -0.25
+        ? '有点小情绪'
+        : '日常发呆';
+
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [deskBriefOpen, setDeskBriefOpen] = useState(false);
+  const [deskBriefLoading, setDeskBriefLoading] = useState(false);
+  const [deskBrief, setDeskBrief] = useState<DeskBriefResponse | null>(null);
   const [activeTab, setActiveTab] = useState<CreatorTab>('emotion');
-  const [freeOrbit, setFreeOrbit] = useState(false);
   const [force30fps, setForce30fps] = useState(false);
 
   const [simulatedSpeech, setSimulatedSpeech] = useState(false);
@@ -95,6 +131,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
   const [manualViseme, setManualViseme] = useState<VowelViseme | null>(null);
 
   const [vrmAsset, setVrmAsset] = useState<LoadedVrmAsset | null>(null);
+  const [vrmaLibrary, setVrmaLibrary] = useState<LoadedVrmaLibrary | null>(null);
   const [vrmLoading, setVrmLoading] = useState(false);
   const [activeCaption, setActiveCaption] = useState<MomentPresetMeta | null>(null);
   const [liveCaption, setLiveCaption] = useState<LiveCaptionMeta | null>(null);
@@ -112,6 +149,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
   const captionTimerRef = useRef<number | null>(null);
   const toastIdRef = useRef(0);
   const vrmAssetRef = useRef<LoadedVrmAsset | null>(null);
+  const aggregatorRef = useRef(new RoomInteractionAggregator());
 
   const bridgeRef = useRef(
     createSceneBridge(
@@ -120,8 +158,57 @@ export function App({ onCallAccepted }: AppProps = {}) {
       initialPrefs.lookTuning,
       initialPrefs.cameraPreset,
       initialPrefs.showTelemetry,
+      initialPrefs.cameraMode,
     ),
   );
+
+  const flushReadyRoomInteractions = useCallback(() => {
+    if (typeof document !== 'undefined' && document.hidden) return;
+    const machine = machineRef.current;
+    if (!machine || machine.getState().mode !== 'online') return;
+    const ready = aggregatorRef.current.drainReady();
+    for (const payload of ready) {
+      machine.sendRoomInteraction(payload);
+    }
+  }, []);
+
+  const refreshDeskBrief = useCallback(async () => {
+    const machine = machineRef.current;
+    if (!machine || machine.getState().mode !== 'online') {
+      setDeskBrief(null);
+      return;
+    }
+    setDeskBriefLoading(true);
+    try {
+      const data = await fetchDeskBrief();
+      if (data) setDeskBrief(data);
+    } finally {
+      setDeskBriefLoading(false);
+    }
+  }, []);
+
+  const handleOpenDeskBrief = useCallback(() => {
+    setDrawerOpen(false);
+    setDeskBriefOpen(true);
+    void refreshDeskBrief();
+  }, [refreshDeskBrief]);
+
+  const handleCameraModeChange = useCallback((nextMode: CameraDirectorMode) => {
+    bridgeRef.current.runtime.recordCameraSwitch();
+    bridgeRef.current.runtime.recordUserActivity();
+    aggregatorRef.current.recordActivity();
+    setCameraMode(nextMode);
+  }, []);
+
+  const cycleCameraMode = useCallback(() => {
+    bridgeRef.current.runtime.recordCameraSwitch();
+    bridgeRef.current.runtime.recordUserActivity();
+    aggregatorRef.current.recordActivity();
+    setCameraMode((prev) => {
+      const idx = CAMERA_MODE_CYCLE.findIndex((item) => item.id === prev);
+      return CAMERA_MODE_CYCLE[(idx + 1) % CAMERA_MODE_CYCLE.length]!.id;
+    });
+  }, []);
 
   const showToast = useCallback((text: string, kind: ToastMessage['kind'] = 'info', ms = 3600) => {
     toastIdRef.current += 1;
@@ -230,57 +317,239 @@ export function App({ onCallAccepted }: AppProps = {}) {
     bridge.inputs.arousal = effectiveEmotionState.current.arousal;
     bridge.inputs.lookTuning = lookTuning;
     bridge.inputs.ambientState = effectiveAmbientState;
+    bridge.inputs.qualityTier = qualityTier;
+    bridge.inputs.environment = {
+      beijingHour: getCurrentBeijingHour(),
+      weatherCondition: effectiveWeatherCondition,
+      neonTheme,
+      beatPulse: bridge.inputs.stageMotion?.active ? bridge.inputs.stageMotion.beatPulse : 0,
+    };
     bridge.inputs.manualViseme = manualViseme;
     bridge.inputs.simulatedSpeechActive = simulatedSpeech;
-    bridge.cameraPreset = cameraPreset;
+    bridge.inputs.cameraMode = cameraMode;
+    bridge.inputs.callInviteActive = Boolean(isOnline && liveState?.activeCallInvite);
+    bridge.cameraMode = cameraMode;
     bridge.drawerOpen = drawerOpen;
-    bridge.freeOrbit = freeOrbit;
+    bridge.freeOrbit = cameraMode === 'free_orbit';
     bridge.showTelemetry = showTelemetry;
-    bridge.scheduler.setForceIdleFps(force30fps);
+    bridge.scheduler.setForceIdleFps(force30fps || qualityTier === 'eco');
     bridge.scheduler.markActivity(performance.now());
   }, [
     avatarCommand,
     effectiveEmotionState.current.arousal,
     lookTuning,
     effectiveAmbientState,
+    qualityTier,
+    effectiveWeatherCondition,
+    neonTheme,
     manualViseme,
     simulatedSpeech,
-    cameraPreset,
+    cameraMode,
+    isOnline,
+    liveState?.activeCallInvite,
     drawerOpen,
-    freeOrbit,
     showTelemetry,
     force30fps,
   ]);
 
-  // Wire throttled (~3Hz) telemetry callback & poke feedback
+  const neonThemeRef = useRef(neonTheme);
+  const weatherOverrideRef = useRef(weatherOverride);
+  neonThemeRef.current = neonTheme;
+  weatherOverrideRef.current = weatherOverride;
+
+  // Wire throttled (~3Hz) telemetry callback, camera instincts, and interactive prop taps
   useEffect(() => {
     const bridge = bridgeRef.current;
+    const showQuickQuip = (label: string, text: string, accentHex: string) => {
+      bridge.runtime.triggerMomentLipSyncBurst(1.4);
+      bridge.scheduler.markActivity(performance.now());
+      setActiveCaption(null);
+      setLiveCaption({ label, text, accentHex });
+      if (captionTimerRef.current !== null) {
+        window.clearTimeout(captionTimerRef.current);
+      }
+      captionTimerRef.current = window.setTimeout(() => {
+        setLiveCaption(null);
+        captionTimerRef.current = null;
+      }, 4200);
+    };
+
     bridge.onTelemetryPush = (snapshot) => {
       setTelemetry(snapshot);
     };
-    bridge.onPokeVisualCallback = null;
-    return () => {
-      bridge.onTelemetryPush = null;
+    bridge.onCameraReaction = (reaction, zone) => {
+      if (reaction.downgraded) return;
+      showQuickQuip('Neeko · 镜头感知', reaction.quipText, '#f472b6');
+      aggregatorRef.current.enqueue({
+        interactionKind: 'camera_reflex',
+        zone,
+        escalationLevel: 0,
+        summary: `Neeko 触发镜头感知（${reaction.kind}）：${reaction.quipText}`,
+        deliveryMode: 'silent_remember',
+      });
     };
-  }, []);
+    bridge.onRoomNotification = (quipText) => {
+      showQuickQuip('Neeko · 桌面台灯', quipText, '#f59e0b');
+    };
+    bridge.onPropTapCallback = (propId) => {
+      aggregatorRef.current.recordActivity();
+      const outcome = bridge.roomInteraction.handlePropTap(propId, {
+        lifeMode: bridge.runtime.frame.activity.lifeMode,
+        currentNeonTheme: neonThemeRef.current,
+        currentWeatherOverride: weatherOverrideRef.current,
+      });
+
+      if (outcome.activityOverride) {
+        bridge.runtime.requestActivityOverride(
+          'prop_reaction',
+          outcome.activityOverride.waypointId,
+          outcome.activityOverride.motion,
+          outcome.activityOverride.focusKind,
+          outcome.activityOverride.durationSec,
+        );
+      }
+      if (outcome.nextNeonTheme) {
+        setNeonTheme(outcome.nextNeonTheme);
+      }
+      if (outcome.nextWeatherOverride !== undefined) {
+        setWeatherOverride(outcome.nextWeatherOverride);
+      }
+      if (outcome.openDeskBrief) {
+        handleOpenDeskBrief();
+      }
+
+      aggregatorRef.current.enqueue({
+        interactionKind: propId === 'stage_rug' ? 'stage_easter_egg' : 'prop_toggle',
+        zone: outcome.zone,
+        ...(propId !== 'stage_rug' ? { propId } : {}),
+        escalationLevel: outcome.escalationLevel,
+        summary: outcome.summary,
+        deliveryMode: outcome.requestCloudReplyInRoom ? 'reply_in_room' : 'silent_remember',
+      });
+      if (outcome.requestCloudReplyInRoom) {
+        flushReadyRoomInteractions();
+      }
+
+      showQuickQuip(
+        propId === 'stage_rug' ? 'Neeko · 中央舞台' : 'Neeko · 小房间互动',
+        outcome.quipText,
+        outcome.escalationLevel >= 2 ? '#f43f5e' : '#818cf8',
+      );
+    };
+    bridge.onPokeVisualCallback = (zone) => {
+      aggregatorRef.current.enqueue({
+        interactionKind: 'poke',
+        zone: bridge.runtime.frame.locomotion.zone,
+        escalationLevel: 0,
+        summary: zone === 'head' ? '主人轻轻摸了摸 Neeko 的头' : '主人轻拍了 Neeko',
+        deliveryMode: 'silent_remember',
+      });
+    };
+    bridge.onUserActivityCallback = () => {
+      aggregatorRef.current.recordActivity();
+    };
+
+    const onKeyDown = () => {
+      bridge.runtime.recordUserActivity();
+      aggregatorRef.current.recordActivity();
+    };
+    window.addEventListener('keydown', onKeyDown);
+
+    const flushTimer = window.setInterval(() => {
+      flushReadyRoomInteractions();
+    }, 15_000);
+
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.clearInterval(flushTimer);
+      bridge.onTelemetryPush = null;
+      bridge.onCameraReaction = null;
+      bridge.onRoomNotification = null;
+      bridge.onPropTapCallback = null;
+      bridge.onPokeVisualCallback = null;
+      bridge.onUserActivityCallback = null;
+    };
+  }, [flushReadyRoomInteractions, handleOpenDeskBrief]);
 
   // Persist visual preferences safely in localStorage
   useEffect(() => {
     saveClientPreferences({
       lookTuning,
-      cameraPreset,
+      cameraPreset: initialPrefs.cameraPreset,
+      cameraMode,
+      qualityTier,
+      neonTheme,
       showTelemetry,
     });
-  }, [lookTuning, cameraPreset, showTelemetry]);
+  }, [lookTuning, initialPrefs.cameraPreset, cameraMode, qualityTier, neonTheme, showTelemetry]);
 
-  // Attempt loading optional default `/models/neeko.vrm` on boot
+  // Cross-visit continuity spawn + last-visit timestamp tracking
+  useEffect(() => {
+    const LAST_VISIT_KEY = 'neeko.client.lastVisitAt.v1';
+    const nowMs = Date.now();
+    let offlineDurationSec = 0;
+    try {
+      const prevRaw = window.localStorage.getItem(LAST_VISIT_KEY);
+      if (prevRaw) {
+        const prevMs = Number(prevRaw);
+        if (Number.isFinite(prevMs) && prevMs > 0 && nowMs >= prevMs) {
+          offlineDurationSec = Math.floor((nowMs - prevMs) / 1000);
+        }
+      }
+      window.localStorage.setItem(LAST_VISIT_KEY, String(nowMs));
+    } catch {
+      // Ignore Safari private-mode storage restrictions
+    }
+
+    const decision = bridgeRef.current.runtime.applyInitialSpawn({
+      beijingHour: getCurrentBeijingHour(),
+      weatherCondition: effectiveWeatherCondition,
+      offlineDurationSec,
+      activeToolRunning: effectiveAmbientState.activeTool?.status === 'running',
+    });
+
+    if (decision.reunionTriggered) {
+      aggregatorRef.current.enqueue({
+        interactionKind: 'visit_reunion',
+        zone: 'stage',
+        escalationLevel: 1,
+        summary: `主人隔了 ${Math.round(offlineDurationSec / 3600)} 小时重新走进小房间`,
+        deliveryMode: 'reply_in_room',
+      });
+      if (!isOnline) {
+        const reunionPreset = getMomentPresetMeta('long_time_no_see');
+        setActiveCaption(reunionPreset);
+        bridgeRef.current.runtime.triggerMomentLipSyncBurst(reunionPreset.lipSyncBurstSec);
+      }
+    }
+
+    const touchVisit = () => {
+      try {
+        window.localStorage.setItem(LAST_VISIT_KEY, String(Date.now()));
+      } catch {
+        // Ignore storage write errors
+      }
+    };
+    window.addEventListener('pagehide', touchVisit);
+    return () => {
+      window.removeEventListener('pagehide', touchVisit);
+    };
+    // Run intentionally once on mount to place Neeko coherently on room entry
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Attempt loading optional default `/models/neeko.vrm` and `/animations/manifest.json` asynchronously on boot
   useEffect(() => {
     let cancelled = false;
-    void tryLoadDefaultVrm('/models/neeko.vrm').then((loaded) => {
+    void Promise.all([
+      tryLoadDefaultVrm('/models/neeko.vrm'),
+      loadVrmaLibrary('/animations/manifest.json'),
+    ]).then(([loaded, library]) => {
       if (cancelled) {
         disposeLoadedVrm(loaded);
         return;
       }
+      setVrmaLibrary(library);
       if (loaded) {
         const previous = vrmAssetRef.current;
         vrmAssetRef.current = loaded;
@@ -525,11 +794,30 @@ export function App({ onCallAccepted }: AppProps = {}) {
       e.preventDefault();
       setDragHoverVrm(false);
       const file = e.dataTransfer.files?.[0];
-      if (file) {
-        void handlePickVrmFile(file);
+      if (!file) return;
+      if (file.name.toLowerCase().endsWith('.vrma')) {
+        void loadVrmaFromFile(file)
+          .then(({ name, animation }) => {
+            setVrmaLibrary((prev) => {
+              const nextMap = new Map(prev?.animations ?? []);
+              const nextLoops = new Map(prev?.loopByKey ?? []);
+              nextMap.set(name, animation);
+              nextLoops.set(name, true);
+              return { animations: nextMap, loopByKey: nextLoops };
+            });
+            bridgeRef.current.roomInteraction.startStagePerformance(name, 16);
+            setNeonTheme('party_pulse');
+            bridgeRef.current.scheduler.markActivity(performance.now());
+            showToast(`已载入 .vrma 动作「${name}」`, 'success', 2800);
+          })
+          .catch((err) => {
+            showToast(err instanceof Error ? err.message : '.vrma 动画加载失败', 'error', 4200);
+          });
+        return;
       }
+      void handlePickVrmFile(file);
     },
-    [handlePickVrmFile],
+    [handlePickVrmFile, showToast],
   );
 
   return (
@@ -543,7 +831,12 @@ export function App({ onCallAccepted }: AppProps = {}) {
       <NeekoCanvas
         bridge={bridgeRef.current}
         vrmAsset={vrmAsset}
-        freeOrbit={freeOrbit}
+        vrmaLibrary={vrmaLibrary}
+        qualityTier={qualityTier}
+        weatherCondition={effectiveWeatherCondition}
+        moodLabel={moodLabel}
+        pendingApprovalCount={isOnline ? (liveState?.pendingApprovals.length ?? 0) : 0}
+        freeOrbit={cameraMode === 'free_orbit'}
         onContextLost={handleContextLost}
         onContextRestored={handleContextRestored}
       />
@@ -615,9 +908,18 @@ export function App({ onCallAccepted }: AppProps = {}) {
         </div>
       )}
 
-      {/* Bottom-right minimal floating Creator Drawer trigger (only when closed) */}
+      {/* Bottom-right minimal floating Camera & Creator Drawer triggers (90%+ viewport preserved) */}
       {!drawerOpen && (
-        <div className="pointer-events-none fixed bottom-0 right-4 z-20 neeko-safe-bottom">
+        <div className="pointer-events-none fixed bottom-0 right-4 z-20 flex items-center gap-2 neeko-safe-bottom">
+          <button
+            type="button"
+            onClick={cycleCameraMode}
+            aria-label="切换机位"
+            className="neeko-pill-glass pointer-events-auto flex items-center gap-1.5 rounded-full border border-white/15 bg-slate-950/55 px-3 py-2 text-xs font-medium text-slate-100 shadow-lg transition-transform active:scale-95"
+          >
+            <span className="text-[11px] text-indigo-200">机位</span>
+            <span>{CAMERA_MODE_CYCLE.find((m) => m.id === cameraMode)?.label ?? '自动'}</span>
+          </button>
           <button
             type="button"
             onClick={() => setDrawerOpen(true)}
@@ -639,15 +941,14 @@ export function App({ onCallAccepted }: AppProps = {}) {
         memorySummary={liveState?.memorySummary ?? null}
         simulatingScenario={simulatingScenario}
         onSimulateScenario={(scenario) => void handleSimulateScenario(scenario)}
+        onOpenDeskBrief={handleOpenDeskBrief}
         emotionState={effectiveEmotionState}
         avatarCommand={avatarCommand}
         onTriggerMoment={handleTriggerMoment}
         onFastForwardDecay={handleFastForwardDecay}
         onResetEmotion={handleResetEmotion}
-        cameraPreset={cameraPreset}
-        onCameraPresetChange={setCameraPreset}
-        freeOrbit={freeOrbit}
-        onFreeOrbitChange={setFreeOrbit}
+        cameraMode={cameraMode}
+        onCameraModeChange={handleCameraModeChange}
         lookTuning={lookTuning}
         onLookTuningChange={setLookTuning}
         onResetLookTuning={() => setLookTuning({ ...DEFAULT_LOOK_TUNING })}
@@ -665,6 +966,22 @@ export function App({ onCallAccepted }: AppProps = {}) {
         onShowTelemetryChange={setShowTelemetry}
         force30fps={force30fps}
         onForce30fpsChange={setForce30fps}
+        qualityTier={qualityTier}
+        onQualityTierChange={setQualityTier}
+        neonTheme={neonTheme}
+        onNeonThemeChange={setNeonTheme}
+        weatherOverride={weatherOverride}
+        onWeatherOverrideChange={setWeatherOverride}
+      />
+
+      {/* Read-only Retro Monitor Desk Brief Sheet */}
+      <DeskBriefDrawer
+        open={deskBriefOpen}
+        isOnline={isOnline}
+        loading={deskBriefLoading}
+        brief={deskBrief}
+        onRefresh={() => void refreshDeskBrief()}
+        onClose={() => setDeskBriefOpen(false)}
       />
     </main>
   );

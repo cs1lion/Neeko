@@ -10,6 +10,8 @@ import {
   type MemorySummary,
   type OutboxMessage,
   type RoomAmbientState,
+  type RoomInteractionPayload,
+  type RoomWeatherState,
   type ServerToClientMessage,
   type SessionSnapshot,
 } from '@neeko/protocol';
@@ -38,6 +40,7 @@ export interface LiveConnectionState {
   readonly emotionState: EmotionState | null;
   readonly avatarCommand: AvatarCommand | null;
   readonly ambientState: RoomAmbientState | null;
+  readonly weatherState: RoomWeatherState | null;
   readonly pendingApprovals: readonly DeferredApproval[];
   readonly submittingApprovalIds: ReadonlySet<string>;
   readonly activeCallInvite: ActiveCallInvite | null;
@@ -96,6 +99,7 @@ export class LiveConnectionMachine {
     emotionState: null,
     avatarCommand: null,
     ambientState: null,
+    weatherState: null,
     pendingApprovals: [],
     submittingApprovalIds: new Set<string>(),
     activeCallInvite: null,
@@ -295,6 +299,15 @@ export class LiveConnectionMachine {
     });
   }
 
+  public sendRoomInteraction(interaction: RoomInteractionPayload): boolean {
+    if (this.state.mode !== 'online') return false;
+    return this.sendClientMessage({
+      protocolVersion: PROTOCOL_VERSION,
+      type: 'room.interaction',
+      interaction,
+    });
+  }
+
   private handleRawMessage(rawText: string): void {
     let msg: ServerToClientMessage;
     try {
@@ -366,6 +379,9 @@ export class LiveConnectionMachine {
       case 'memory.updated':
         this.setState({ ...baseUpdate, memorySummary: msg.memorySummary });
         break;
+      case 'weather.updated':
+        this.setState({ ...baseUpdate, weatherState: msg.weatherState });
+        break;
     }
   }
 
@@ -383,6 +399,7 @@ export class LiveConnectionMachine {
       emotionState: snapshot.emotionState,
       avatarCommand: snapshot.avatarCommand,
       ambientState: snapshot.ambientState,
+      weatherState: snapshot.weatherState ?? null,
       pendingApprovals: snapshot.pendingApprovals,
       submittingApprovalIds: new Set<string>(),
       activeCallInvite: snapshot.activeCallInvite,

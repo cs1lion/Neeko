@@ -30,6 +30,7 @@ const NEUTRAL_GAZE: GazeFrameOutput = {
   eyePitch: 0,
   headYaw: 0,
   headPitch: 0,
+  torsoYaw: 0,
   parallaxX: 0,
   parallaxY: 0,
 };
@@ -55,6 +56,7 @@ describe('GestureEngine', () => {
       eyePitch: 0.2,
       headYaw: 0.36,
       headPitch: 0.22,
+      torsoYaw: 0.16,
       parallaxX: 1,
       parallaxY: 1,
     };

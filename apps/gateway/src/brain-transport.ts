@@ -1,6 +1,8 @@
 import {
+  DeskBriefResponseSchema,
   SessionSnapshotSchema,
   type BrainWakeController,
+  type DeskBriefResponse,
   type EmotionMomentType,
   type InboxEvent,
   type SessionSnapshot,
@@ -11,6 +13,7 @@ import { LocalWakeController } from './wake-controller.js';
 export interface BrainTransport {
   healthCheck(): Promise<boolean>;
   getSnapshot(): Promise<SessionSnapshot>;
+  getDeskBrief?(): Promise<DeskBriefResponse>;
   enqueueEvent(event: InboxEvent): Promise<{ inserted: boolean }>;
   simulate(req: SimulateEventRequest): Promise<{ eventId: string; inserted: boolean }>;
   debugEmotion(payload: {
@@ -72,6 +75,11 @@ export class HttpBrainTransport implements BrainTransport {
   public async getSnapshot(): Promise<SessionSnapshot> {
     const data = await this.requestJson('/internal/snapshot', { method: 'GET' });
     return SessionSnapshotSchema.parse(data);
+  }
+
+  public async getDeskBrief(): Promise<DeskBriefResponse> {
+    const data = await this.requestJson('/internal/desk-brief', { method: 'GET' });
+    return DeskBriefResponseSchema.parse(data);
   }
 
   public async enqueueEvent(event: InboxEvent): Promise<{ inserted: boolean }> {

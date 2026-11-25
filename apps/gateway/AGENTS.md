@@ -23,3 +23,7 @@ Scope：`apps/gateway` 是唯一面向公网的单主人边缘服务（鉴权、
 ## 4. 安全回归测试习惯
 
 - 每条信任边界规则都要有真实回环 HTTP/WS（端口 `0`）+ 内存 `GovernedBrain` + stub transport 的回归用例；参考 `src/__tests__/hardening.test.ts`。
+
+## 5. 静态 3D 二进制托管与流式传输
+
+- 托管 `.vrm` / `.vrma` / `.glb` 等数 MB 资产时，先基于 `(stat.size, stat.mtimeMs)` 校验 `If-None-Match` 直接返回 `304`（零读盘）；`HEAD` 仅用 `stat.size` 回写头信息，严禁 `fs.readFile`；`GET` 统一使用 `fs.createReadStream` 并监听 `res.close` 释放流，防止客户端断连泄漏文件句柄。对未带构建哈希的 3D 资产采用 `public, max-age=300, stale-while-revalidate=604800` + `ETag`，兼顾首屏秒开与原地换皮热更新。

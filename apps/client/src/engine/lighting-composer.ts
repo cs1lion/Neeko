@@ -1,6 +1,35 @@
-import type { RoomAmbientState, RoomLighting } from '@neeko/protocol';
+import type {
+  RoomAmbientState,
+  RoomLighting,
+  RoomNeonTheme,
+  RoomWeatherCondition,
+} from '@neeko/protocol';
 import { applyWarmthToRgbInPlace, clamp, damp, dampRgbInPlace, parseHexIntoRgb } from './math.js';
-import type { ComputedLighting, LookTuning } from './types.js';
+import type { ComputedLighting, LoftEnvironmentInputs, LookTuning } from './types.js';
+
+export type BeijingTimePhase = 'morning' | 'day' | 'sunset' | 'night';
+
+export function resolveBeijingTimePhase(hour: number): BeijingTimePhase {
+  const h = ((Math.floor(hour) % 24) + 24) % 24;
+  if (h >= 5 && h <= 10) return 'morning';
+  if (h >= 11 && h <= 16) return 'day';
+  if (h >= 17 && h <= 19) return 'sunset';
+  return 'night';
+}
+
+export function getCurrentBeijingHour(now: Date = new Date()): number {
+  try {
+    const formatted = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Asia/Shanghai',
+      hour: 'numeric',
+      hour12: false,
+    }).format(now);
+    const parsed = Number(formatted);
+    return Number.isFinite(parsed) ? parsed % 24 : (now.getUTCHours() + 8) % 24;
+  } catch {
+    return (now.getUTCHours() + 8) % 24;
+  }
+}
 
 interface PresetRoomPalette {
   readonly windowHex: string;
@@ -16,112 +45,190 @@ interface PresetRoomPalette {
 
 const ROOM_PRESET_PALETTES: Readonly<Record<RoomLighting['preset'], PresetRoomPalette>> = {
   daylight: {
-    windowHex: '#fff5e4',
-    windowIntensity: 0.9,
+    windowHex: '#fff5e8',
+    windowIntensity: 0.92,
     lampHex: '#ffd8a8',
-    lampIntensity: 0.45,
-    rimHex: '#cfe7ff',
-    rimBaseIntensity: 0.85,
+    lampIntensity: 0.55,
+    rimHex: '#e6d8ff',
+    rimBaseIntensity: 1.05,
     monitorHex: '#7cc6fe',
-    bgTopHex: '#25324a',
-    bgBottomHex: '#151b29',
+    bgTopHex: '#3f355c',
+    bgBottomHex: '#2c2345',
   },
   sunset: {
-    windowHex: '#ff9666',
+    windowHex: '#ffb089',
     windowIntensity: 1.0,
-    lampHex: '#ffb07c',
-    lampIntensity: 0.72,
-    rimHex: '#ff9b7d',
-    rimBaseIntensity: 1.1,
+    lampHex: '#ffbe8a',
+    lampIntensity: 0.85,
+    rimHex: '#ffc4b0',
+    rimBaseIntensity: 1.2,
     monitorHex: '#ffa87a',
-    bgTopHex: '#3f2338',
-    bgBottomHex: '#1a1322',
+    bgTopHex: '#4b3358',
+    bgBottomHex: '#312344',
   },
   late_night_desk: {
-    windowHex: '#4f6d9a',
-    windowIntensity: 0.35,
-    lampHex: '#ffbf75',
-    lampIntensity: 1.15,
-    rimHex: '#ffcf96',
-    rimBaseIntensity: 0.95,
-    monitorHex: '#6bd4cd',
-    bgTopHex: '#151d36',
-    bgBottomHex: '#0b0e1b',
+    windowHex: '#7c8ec9',
+    windowIntensity: 0.52,
+    lampHex: '#ffd099',
+    lampIntensity: 1.18,
+    rimHex: '#ffd7aa',
+    rimBaseIntensity: 1.1,
+    monitorHex: '#73dcd4',
+    bgTopHex: '#302850',
+    bgBottomHex: '#231c3c',
   },
   cozy_warm: {
-    windowHex: '#ffd7b0',
-    windowIntensity: 0.78,
-    lampHex: '#ffc58f',
-    lampIntensity: 0.88,
-    rimHex: '#ffe0bd',
-    rimBaseIntensity: 0.95,
+    windowHex: '#ffe3c4',
+    windowIntensity: 0.85,
+    lampHex: '#ffd2a3',
+    lampIntensity: 0.92,
+    rimHex: '#ffe6cb',
+    rimBaseIntensity: 1.1,
     monitorHex: '#94d2ff',
-    bgTopHex: '#352630',
-    bgBottomHex: '#19131b',
+    bgTopHex: '#433457',
+    bgBottomHex: '#2e2444',
   },
   neon_celebration: {
-    windowHex: '#c084fc',
-    windowIntensity: 0.88,
-    lampHex: '#ff70cc',
+    windowHex: '#d5a8ff',
+    windowIntensity: 0.9,
+    lampHex: '#ff8fd6',
     lampIntensity: 1.25,
-    rimHex: '#7ef9ff',
-    rimBaseIntensity: 1.35,
-    monitorHex: '#ff7ee2',
-    bgTopHex: '#30175c',
-    bgBottomHex: '#120d26',
+    rimHex: '#9af7ff',
+    rimBaseIntensity: 1.4,
+    monitorHex: '#ff8ee8',
+    bgTopHex: '#44286e',
+    bgBottomHex: '#2b1c4c',
   },
   dim_sulk: {
-    windowHex: '#7180c9',
-    windowIntensity: 0.42,
-    lampHex: '#8d94dc',
-    lampIntensity: 0.52,
-    rimHex: '#9aa4f0',
-    rimBaseIntensity: 0.8,
-    monitorHex: '#7b8cde',
-    bgTopHex: '#1e2138',
-    bgBottomHex: '#101120',
+    windowHex: '#8a96d6',
+    windowIntensity: 0.5,
+    lampHex: '#a5ace6',
+    lampIntensity: 0.62,
+    rimHex: '#b2baf4',
+    rimBaseIntensity: 0.92,
+    monitorHex: '#8fa0eb',
+    bgTopHex: '#332b52',
+    bgBottomHex: '#262040',
   },
 };
 
+const NEON_THEME_HEX: Readonly<Record<RoomNeonTheme, string>> = {
+  cream_daily: '#ffe4c4',
+  sakura_glow: '#ff96d2',
+  ice_focus: '#8be8ff',
+  party_pulse: '#d18cff',
+};
+
+const TIME_SKY_PALETTES: Readonly<
+  Record<BeijingTimePhase, { readonly top: string; readonly bottom: string; readonly stars: number }>
+> = {
+  morning: { top: '#8db4e8', bottom: '#ffe2cc', stars: 0.0 },
+  day: { top: '#7fb5f0', bottom: '#d8eaff', stars: 0.0 },
+  sunset: { top: '#6d5596', bottom: '#ff9d84', stars: 0.18 },
+  night: { top: '#2b244e', bottom: '#4d3b75', stars: 0.92 },
+};
+
+// Lavender shadow anchor (#3A2E5C): strictly non-black anime shadow floor
+const LAVENDER_SHADOW_RGB: readonly [number, number, number] = [0.227, 0.18, 0.361];
+// Warm cyber-cream key anchor (#FFF5E8)
+const CREAM_KEY_RGB: readonly [number, number, number] = [1.0, 0.961, 0.91];
+
 export function createInitialComputedLighting(): ComputedLighting {
   return {
-    keyColorRgb: [1, 0.96, 0.9],
-    keyIntensity: 1.1,
-    ambientColorRgb: [0.81, 0.88, 0.96],
-    ambientIntensity: 0.65,
-    rimColorRgb: [0.81, 0.91, 1],
-    rimIntensity: 0.85,
-    windowColorRgb: [1, 0.96, 0.89],
+    keyColorRgb: [1, 0.96, 0.91],
+    keyIntensity: 1.15,
+    ambientColorRgb: [0.95, 0.85, 0.94],
+    ambientIntensity: 0.72,
+    shadowTintRgb: [0.227, 0.18, 0.361],
+    rimColorRgb: [0.9, 0.85, 1],
+    rimIntensity: 1.05,
+    windowColorRgb: [1, 0.96, 0.9],
     windowIntensity: 0.9,
+    skyTopRgb: [0.5, 0.71, 0.94],
+    skyBottomRgb: [0.85, 0.92, 1],
+    starOpacity: 0,
     lampColorRgb: [1, 0.85, 0.66],
-    lampIntensity: 0.45,
+    lampIntensity: 0.75,
     monitorColorRgb: [0.49, 0.78, 1],
-    bgTopRgb: [0.15, 0.2, 0.29],
-    bgBottomRgb: [0.08, 0.11, 0.16],
+    neonColorRgb: [1, 0.89, 0.77],
+    neonIntensity: 1.15,
+    screenBounceRgb: [0.55, 0.76, 0.98],
+    bgTopRgb: [0.26, 0.21, 0.38],
+    bgBottomRgb: [0.18, 0.14, 0.27],
   };
 }
 
+function mixWeatherIntoSky(
+  weather: RoomWeatherCondition,
+  skyTop: [number, number, number],
+  skyBottom: [number, number, number],
+  starOpacity: number,
+): number {
+  switch (weather) {
+    case 'cloudy':
+      skyTop[0] *= 0.84;
+      skyTop[1] *= 0.85;
+      skyTop[2] *= 0.9;
+      skyBottom[0] *= 0.88;
+      skyBottom[1] *= 0.88;
+      skyBottom[2] *= 0.92;
+      return starOpacity * 0.35;
+    case 'rain':
+      skyTop[0] *= 0.68;
+      skyTop[1] *= 0.72;
+      skyTop[2] *= 0.86;
+      skyBottom[0] *= 0.7;
+      skyBottom[1] *= 0.74;
+      skyBottom[2] *= 0.88;
+      return starOpacity * 0.12;
+    case 'snow':
+      skyTop[0] = clamp(skyTop[0] * 0.82 + 0.14, 0, 1);
+      skyTop[1] = clamp(skyTop[1] * 0.84 + 0.14, 0, 1);
+      skyTop[2] = clamp(skyTop[2] * 0.88 + 0.14, 0, 1);
+      skyBottom[0] = clamp(skyBottom[0] * 0.82 + 0.14, 0, 1);
+      skyBottom[1] = clamp(skyBottom[1] * 0.84 + 0.14, 0, 1);
+      skyBottom[2] = clamp(skyBottom[2] * 0.88 + 0.14, 0, 1);
+      return starOpacity * 0.2;
+    case 'storm':
+      skyTop[0] *= 0.56;
+      skyTop[1] *= 0.54;
+      skyTop[2] *= 0.76;
+      skyBottom[0] *= 0.58;
+      skyBottom[1] *= 0.56;
+      skyBottom[2] *= 0.78;
+      return starOpacity * 0.05;
+    case 'clear':
+    default:
+      return starOpacity;
+  }
+}
+
 /**
- * Composes protocol `AvatarCommand.roomLighting` with non-destructive user `LookTuning`
- * offsets/multipliers and smoothly damps into pre-allocated `ComputedLighting` (zero GC).
+ * Composes protocol `AvatarCommand.roomLighting`, Beijing time-of-day sky,
+ * `RoomWeatherState`, cyber-cream neon theme, `beatPulse`, and `LookTuning`
+ * into pre-allocated `ComputedLighting` (zero per-frame GC).
  */
 export class LightingComposer {
-  // Pre-allocated scratch buffers
   private readonly rawKey: [number, number, number] = [1, 1, 1];
-  private readonly rawAmbient: [number, number, number] = [0.5, 0.5, 0.5];
+  private readonly rawAmbient: [number, number, number] = [0.95, 0.85, 0.94];
   private readonly rawRim: [number, number, number] = [1, 1, 1];
   private readonly rawWindow: [number, number, number] = [1, 1, 1];
   private readonly rawLamp: [number, number, number] = [1, 1, 1];
   private readonly rawMonitor: [number, number, number] = [0.5, 0.8, 1];
-  private readonly rawBgTop: [number, number, number] = [0.15, 0.2, 0.3];
-  private readonly rawBgBottom: [number, number, number] = [0.08, 0.1, 0.16];
+  private readonly rawNeon: [number, number, number] = [1, 0.89, 0.77];
+  private readonly rawBgTop: [number, number, number] = [0.26, 0.21, 0.38];
+  private readonly rawBgBottom: [number, number, number] = [0.18, 0.14, 0.27];
+  private readonly rawSkyTop: [number, number, number] = [0.5, 0.7, 0.94];
+  private readonly rawSkyBottom: [number, number, number] = [0.85, 0.92, 1];
 
   private readonly targetKey: [number, number, number] = [1, 1, 1];
-  private readonly targetAmbient: [number, number, number] = [0.5, 0.5, 0.5];
+  private readonly targetAmbient: [number, number, number] = [0.95, 0.85, 0.94];
   private readonly targetRim: [number, number, number] = [1, 1, 1];
   private readonly targetWindow: [number, number, number] = [1, 1, 1];
   private readonly targetLamp: [number, number, number] = [1, 1, 1];
   private readonly targetMonitor: [number, number, number] = [0.5, 0.8, 1];
+  private readonly targetNeon: [number, number, number] = [1, 0.89, 0.77];
+  private readonly targetBounce: [number, number, number] = [0.55, 0.76, 0.98];
 
   private initialized = false;
 
@@ -132,19 +239,62 @@ export class LightingComposer {
     out: ComputedLighting,
     ambientState?: RoomAmbientState,
     elapsedSec = 0,
+    env?: LoftEnvironmentInputs,
   ): void {
     const palette = ROOM_PRESET_PALETTES[roomLighting.preset];
     const brightness = clamp(tuning.brightnessMultiplier, 0.5, 1.5);
     const rimMult = clamp(tuning.rimLightIntensity, 0, 2);
 
     parseHexIntoRgb(roomLighting.colorHex, this.rawKey);
-    parseHexIntoRgb(roomLighting.ambientColorHex ?? '#2b3248', this.rawAmbient);
+    // Blend warm cream key (#FFF5E8) so character skin & hair stay luminous and never muddy
+    this.rawKey[0] = this.rawKey[0] * 0.55 + CREAM_KEY_RGB[0] * 0.45;
+    this.rawKey[1] = this.rawKey[1] * 0.55 + CREAM_KEY_RGB[1] * 0.45;
+    this.rawKey[2] = this.rawKey[2] * 0.55 + CREAM_KEY_RGB[2] * 0.45;
+
+    // Soft pink/lavender upper fill to keep facial shadows airy
+    parseHexIntoRgb(roomLighting.ambientColorHex ?? '#f3d9f0', this.rawAmbient);
+    this.rawAmbient[0] = Math.max(0.55, this.rawAmbient[0] * 0.65 + 0.34);
+    this.rawAmbient[1] = Math.max(0.48, this.rawAmbient[1] * 0.65 + 0.3);
+    this.rawAmbient[2] = Math.max(0.62, this.rawAmbient[2] * 0.65 + 0.35);
+
     parseHexIntoRgb(palette.rimHex, this.rawRim);
     parseHexIntoRgb(palette.windowHex, this.rawWindow);
     parseHexIntoRgb(palette.lampHex, this.rawLamp);
     parseHexIntoRgb(palette.monitorHex, this.rawMonitor);
     parseHexIntoRgb(palette.bgTopHex, this.rawBgTop);
     parseHexIntoRgb(palette.bgBottomHex, this.rawBgBottom);
+
+    // Ensure room backdrop never collapses into pure black (#3A2E5C floor)
+    this.rawBgBottom[0] = Math.max(LAVENDER_SHADOW_RGB[0] * 0.72, this.rawBgBottom[0]);
+    this.rawBgBottom[1] = Math.max(LAVENDER_SHADOW_RGB[1] * 0.72, this.rawBgBottom[1]);
+    this.rawBgBottom[2] = Math.max(LAVENDER_SHADOW_RGB[2] * 0.72, this.rawBgBottom[2]);
+
+    const beijingHour = env?.beijingHour ?? getCurrentBeijingHour();
+    const phase = resolveBeijingTimePhase(beijingHour);
+    const skyPalette = TIME_SKY_PALETTES[phase];
+    parseHexIntoRgb(skyPalette.top, this.rawSkyTop);
+    parseHexIntoRgb(skyPalette.bottom, this.rawSkyBottom);
+    const targetStars = mixWeatherIntoSky(
+      env?.weatherCondition ?? 'clear',
+      this.rawSkyTop,
+      this.rawSkyBottom,
+      skyPalette.stars,
+    );
+
+    const neonTheme = env?.neonTheme ?? 'cream_daily';
+    parseHexIntoRgb(NEON_THEME_HEX[neonTheme], this.rawNeon);
+    const beatPulse = clamp(env?.beatPulse ?? 0, 0, 1);
+    const targetNeonIntensity = 1.1 + beatPulse * 0.55;
+
+    if (env?.screenBounceRgb) {
+      this.targetBounce[0] = clamp(env.screenBounceRgb[0], 0, 1);
+      this.targetBounce[1] = clamp(env.screenBounceRgb[1], 0, 1);
+      this.targetBounce[2] = clamp(env.screenBounceRgb[2], 0, 1);
+    } else {
+      this.targetBounce[0] = this.rawNeon[0] * 0.6 + 0.25;
+      this.targetBounce[1] = this.rawNeon[1] * 0.6 + 0.25;
+      this.targetBounce[2] = this.rawNeon[2] * 0.6 + 0.35;
+    }
 
     if (ambientState && ambientState.monitorMode !== 'idle') {
       parseHexIntoRgb(ambientState.accentHex, this.rawMonitor);
@@ -168,12 +318,20 @@ export class LightingComposer {
     applyWarmthToRgbInPlace(this.rawRim, tuning.warmthOffset * 0.45, this.targetRim);
     applyWarmthToRgbInPlace(this.rawWindow, tuning.warmthOffset * 0.8, this.targetWindow);
     applyWarmthToRgbInPlace(this.rawLamp, tuning.warmthOffset * 0.5, this.targetLamp);
+    applyWarmthToRgbInPlace(this.rawNeon, tuning.warmthOffset * 0.35, this.targetNeon);
 
-    const targetKeyIntensity = (0.55 + roomLighting.intensity * 1.05) * brightness;
-    const targetAmbientIntensity = (0.42 + roomLighting.intensity * 0.45) * brightness;
-    const targetRimIntensity = palette.rimBaseIntensity * rimMult * (0.75 + roomLighting.intensity * 0.35);
+    const targetKeyIntensity = (0.72 + roomLighting.intensity * 0.95) * brightness;
+    const targetAmbientIntensity = (0.56 + roomLighting.intensity * 0.38) * brightness;
+    const targetRimIntensity =
+      palette.rimBaseIntensity * rimMult * (0.85 + roomLighting.intensity * 0.3);
     const targetWindowIntensity = palette.windowIntensity * brightness;
-    const targetLampIntensity = palette.lampIntensity * brightness;
+    const lampOn = env?.lampOn ?? true;
+    const targetLampIntensity = lampOn ? palette.lampIntensity * brightness : 0;
+
+    // Shadow tint stays strictly lavender (#3A2E5C floor, never #000000)
+    out.shadowTintRgb[0] = LAVENDER_SHADOW_RGB[0];
+    out.shadowTintRgb[1] = LAVENDER_SHADOW_RGB[1];
+    out.shadowTintRgb[2] = LAVENDER_SHADOW_RGB[2];
 
     if (!this.initialized || dt <= 0) {
       this.initialized = true;
@@ -197,6 +355,14 @@ export class LightingComposer {
       out.windowColorRgb[2] = this.targetWindow[2];
       out.windowIntensity = targetWindowIntensity;
 
+      out.skyTopRgb[0] = this.rawSkyTop[0];
+      out.skyTopRgb[1] = this.rawSkyTop[1];
+      out.skyTopRgb[2] = this.rawSkyTop[2];
+      out.skyBottomRgb[0] = this.rawSkyBottom[0];
+      out.skyBottomRgb[1] = this.rawSkyBottom[1];
+      out.skyBottomRgb[2] = this.rawSkyBottom[2];
+      out.starOpacity = targetStars;
+
       out.lampColorRgb[0] = this.targetLamp[0];
       out.lampColorRgb[1] = this.targetLamp[1];
       out.lampColorRgb[2] = this.targetLamp[2];
@@ -206,10 +372,18 @@ export class LightingComposer {
       out.monitorColorRgb[1] = this.targetMonitor[1];
       out.monitorColorRgb[2] = this.targetMonitor[2];
 
+      out.neonColorRgb[0] = this.targetNeon[0];
+      out.neonColorRgb[1] = this.targetNeon[1];
+      out.neonColorRgb[2] = this.targetNeon[2];
+      out.neonIntensity = targetNeonIntensity;
+
+      out.screenBounceRgb[0] = this.targetBounce[0];
+      out.screenBounceRgb[1] = this.targetBounce[1];
+      out.screenBounceRgb[2] = this.targetBounce[2];
+
       out.bgTopRgb[0] = this.rawBgTop[0];
       out.bgTopRgb[1] = this.rawBgTop[1];
       out.bgTopRgb[2] = this.rawBgTop[2];
-
       out.bgBottomRgb[0] = this.rawBgBottom[0];
       out.bgBottomRgb[1] = this.rawBgBottom[1];
       out.bgBottomRgb[2] = this.rawBgBottom[2];
@@ -229,10 +403,18 @@ export class LightingComposer {
     dampRgbInPlace(out.windowColorRgb, this.targetWindow, lambda, dt);
     out.windowIntensity = damp(out.windowIntensity, targetWindowIntensity, lambda, dt);
 
+    dampRgbInPlace(out.skyTopRgb, this.rawSkyTop, lambda, dt);
+    dampRgbInPlace(out.skyBottomRgb, this.rawSkyBottom, lambda, dt);
+    out.starOpacity = damp(out.starOpacity, targetStars, lambda, dt);
+
     dampRgbInPlace(out.lampColorRgb, this.targetLamp, lambda, dt);
     out.lampIntensity = damp(out.lampIntensity, targetLampIntensity, lambda, dt);
 
     dampRgbInPlace(out.monitorColorRgb, this.targetMonitor, lambda, dt);
+    dampRgbInPlace(out.neonColorRgb, this.targetNeon, lambda, dt);
+    out.neonIntensity = damp(out.neonIntensity, targetNeonIntensity, 8.0, dt);
+    dampRgbInPlace(out.screenBounceRgb, this.targetBounce, 5.0, dt);
+
     dampRgbInPlace(out.bgTopRgb, this.rawBgTop, lambda, dt);
     dampRgbInPlace(out.bgBottomRgb, this.rawBgBottom, lambda, dt);
   }

@@ -1,3 +1,4 @@
+import type { CameraDirectorMode, RoomNeonTheme, RoomQualityTier } from '@neeko/protocol';
 import { clamp } from '../engine/math.js';
 import { DEFAULT_LOOK_TUNING, type CameraPreset, type LookTuning } from '../engine/types.js';
 
@@ -6,17 +7,46 @@ const STORAGE_KEY = 'neeko.client.preferences.v1';
 export interface ClientPreferences {
   lookTuning: LookTuning;
   cameraPreset: CameraPreset;
+  cameraMode: CameraDirectorMode;
+  qualityTier: RoomQualityTier;
+  neonTheme: RoomNeonTheme;
   showTelemetry: boolean;
 }
 
 export const DEFAULT_CLIENT_PREFERENCES: Readonly<ClientPreferences> = {
   lookTuning: { ...DEFAULT_LOOK_TUNING },
   cameraPreset: 'bust',
+  cameraMode: 'auto',
+  qualityTier: 'standard',
+  neonTheme: 'cream_daily',
   showTelemetry: false,
 };
 
 function isValidPreset(value: unknown): value is CameraPreset {
   return value === 'bust' || value === 'closeup' || value === 'room';
+}
+
+function isValidCameraMode(value: unknown): value is CameraDirectorMode {
+  return (
+    value === 'auto' ||
+    value === 'wide' ||
+    value === 'desk' ||
+    value === 'follow' ||
+    value === 'free_orbit'
+  );
+}
+
+function isValidQualityTier(value: unknown): value is RoomQualityTier {
+  return value === 'eco' || value === 'standard' || value === 'ultra';
+}
+
+function isValidNeonTheme(value: unknown): value is RoomNeonTheme {
+  return (
+    value === 'cream_daily' ||
+    value === 'sakura_glow' ||
+    value === 'ice_focus' ||
+    value === 'party_pulse'
+  );
 }
 
 function safeFiniteNumber(value: unknown, fallback: number, min: number, max: number): number {
@@ -26,6 +56,17 @@ function safeFiniteNumber(value: unknown, fallback: number, min: number, max: nu
   return clamp(value, min, max);
 }
 
+function cloneDefaultPreferences(): ClientPreferences {
+  return {
+    lookTuning: { ...DEFAULT_LOOK_TUNING },
+    cameraPreset: DEFAULT_CLIENT_PREFERENCES.cameraPreset,
+    cameraMode: DEFAULT_CLIENT_PREFERENCES.cameraMode,
+    qualityTier: DEFAULT_CLIENT_PREFERENCES.qualityTier,
+    neonTheme: DEFAULT_CLIENT_PREFERENCES.neonTheme,
+    showTelemetry: DEFAULT_CLIENT_PREFERENCES.showTelemetry,
+  };
+}
+
 /**
  * Fault-tolerant `localStorage` loader (guards Safari Private Mode, quota errors,
  * and corrupted/outdated payloads).
@@ -33,29 +74,17 @@ function safeFiniteNumber(value: unknown, fallback: number, min: number, max: nu
 export function loadClientPreferences(): ClientPreferences {
   try {
     if (typeof window === 'undefined' || !window.localStorage) {
-      return {
-        lookTuning: { ...DEFAULT_LOOK_TUNING },
-        cameraPreset: DEFAULT_CLIENT_PREFERENCES.cameraPreset,
-        showTelemetry: DEFAULT_CLIENT_PREFERENCES.showTelemetry,
-      };
+      return cloneDefaultPreferences();
     }
 
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) {
-      return {
-        lookTuning: { ...DEFAULT_LOOK_TUNING },
-        cameraPreset: DEFAULT_CLIENT_PREFERENCES.cameraPreset,
-        showTelemetry: DEFAULT_CLIENT_PREFERENCES.showTelemetry,
-      };
+      return cloneDefaultPreferences();
     }
 
     const parsed: unknown = JSON.parse(raw);
     if (typeof parsed !== 'object' || parsed === null) {
-      return {
-        lookTuning: { ...DEFAULT_LOOK_TUNING },
-        cameraPreset: DEFAULT_CLIENT_PREFERENCES.cameraPreset,
-        showTelemetry: DEFAULT_CLIENT_PREFERENCES.showTelemetry,
-      };
+      return cloneDefaultPreferences();
     }
 
     const record = parsed as Record<string, unknown>;
@@ -89,17 +118,22 @@ export function loadClientPreferences(): ClientPreferences {
       cameraPreset: isValidPreset(record.cameraPreset)
         ? record.cameraPreset
         : DEFAULT_CLIENT_PREFERENCES.cameraPreset,
+      cameraMode: isValidCameraMode(record.cameraMode)
+        ? record.cameraMode
+        : DEFAULT_CLIENT_PREFERENCES.cameraMode,
+      qualityTier: isValidQualityTier(record.qualityTier)
+        ? record.qualityTier
+        : DEFAULT_CLIENT_PREFERENCES.qualityTier,
+      neonTheme: isValidNeonTheme(record.neonTheme)
+        ? record.neonTheme
+        : DEFAULT_CLIENT_PREFERENCES.neonTheme,
       showTelemetry:
         typeof record.showTelemetry === 'boolean'
           ? record.showTelemetry
           : DEFAULT_CLIENT_PREFERENCES.showTelemetry,
     };
   } catch {
-    return {
-      lookTuning: { ...DEFAULT_LOOK_TUNING },
-      cameraPreset: DEFAULT_CLIENT_PREFERENCES.cameraPreset,
-      showTelemetry: DEFAULT_CLIENT_PREFERENCES.showTelemetry,
-    };
+    return cloneDefaultPreferences();
   }
 }
 
