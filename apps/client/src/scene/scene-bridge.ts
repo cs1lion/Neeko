@@ -62,6 +62,7 @@ export interface SceneBridge {
 
   onPokeVisualCallback: ((zone: PokeZone) => void) | null;
   onPropTapCallback: ((propId: InteractiveTargetId) => void) | null;
+  onUserActivityCallback: (() => void) | null;
   onRoomNotification: ((quipText: string) => void) | null;
   onCameraReaction: ((reaction: CameraAwarenessReaction, zone: RoomZoneId) => void) | null;
   onTelemetryPush: ((snapshot: TelemetrySnapshot) => void) | null;
@@ -118,6 +119,7 @@ export function createSceneBridge(
     activeCamera: null,
     onPokeVisualCallback: null,
     onPropTapCallback: null,
+    onUserActivityCallback: null,
     onRoomNotification: null,
     onCameraReaction: null,
     onTelemetryPush: null,

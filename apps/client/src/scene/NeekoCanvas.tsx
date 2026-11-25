@@ -19,6 +19,7 @@ interface NeekoCanvasProps {
   qualityTier: RoomQualityTier;
   weatherCondition: RoomWeatherCondition;
   moodLabel: string;
+  pendingApprovalCount: number;
   freeOrbit: boolean;
   onContextLost: () => void;
   onContextRestored: () => void;
@@ -37,6 +38,7 @@ export function NeekoCanvas({
   qualityTier,
   weatherCondition,
   moodLabel,
+  pendingApprovalCount,
   freeOrbit,
   onContextLost,
   onContextRestored,
@@ -98,6 +100,7 @@ export function NeekoCanvas({
     (e: React.PointerEvent<HTMLDivElement>) => {
       bridge.scheduler.markActivity(performance.now());
       bridge.runtime.recordUserActivity();
+      bridge.onUserActivityCallback?.();
       if (e.button !== 0 && e.pointerType === 'mouse') return;
 
       if (!bridge.freeOrbit) {
@@ -134,6 +137,7 @@ export function NeekoCanvas({
         bridge.inputs.touchX = bridge.touchTracker.gazeX;
         bridge.inputs.touchY = bridge.touchTracker.gazeY;
         bridge.runtime.recordUserActivity();
+        bridge.onUserActivityCallback?.();
         bridge.scheduler.markActivity(performance.now());
       }
     },
@@ -202,6 +206,7 @@ export function NeekoCanvas({
           qualityTier={qualityTier}
           weatherCondition={weatherCondition}
           moodLabel={moodLabel}
+          pendingApprovalCount={pendingApprovalCount}
         />
         {vrmAsset ? (
           <VrmAvatar asset={vrmAsset} vrmaLibrary={vrmaLibrary} bridge={bridge} />

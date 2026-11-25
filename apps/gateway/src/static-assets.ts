@@ -1,3 +1,4 @@
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import type http from 'node:http';
 import path from 'node:path';
@@ -101,17 +102,37 @@ export async function tryServeStaticAsset(
     return true;
   }
 
-  const body = await fs.readFile(candidate);
   res.writeHead(200, {
     'content-type': contentType,
-    'content-length': body.byteLength,
+    'content-length': stat.size,
     'cache-control': cacheControl,
     etag,
   });
   if (method === 'HEAD') {
     res.end();
-  } else {
-    res.end(body);
+    return true;
   }
+
+  await new Promise<void>((resolve) => {
+    const stream = fsSync.createReadStream(candidate);
+    const cleanup = () => {
+      stream.destroy();
+      resolve();
+    };
+    res.once('close', cleanup);
+    stream.once('error', () => {
+      res.removeListener('close', cleanup);
+      if (!res.headersSent) {
+        res.writeHead(500);
+      }
+      res.end();
+      resolve();
+    });
+    stream.once('end', () => {
+      res.removeListener('close', cleanup);
+      resolve();
+    });
+    stream.pipe(res);
+  });
   return true;
 }

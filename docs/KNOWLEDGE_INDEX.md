@@ -26,6 +26,7 @@ _No superseded ADRs._
 
 | ID | Title | Date | Phase | Status | Topics | Decisions | File |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 006 | 006 - Step 5B 赛博奶油活体阁楼、双轨动作与记忆闭环 | 2026-11-25 | Phase 5B | Done | `3d-room`, `vrma`, `locomotion`, `camera-director`, `camera-awareness`, `silent-remember`, `dreaming` | - | [View](../devlog/006-step5b-living-loft.md) |
 | 005 | 005 - Step 5：¥0 单台 InstaBox 合体、飞书 HTTP Webhook 与外部 cron 唤醒 | 2026-11-23 | Phase 5 | Done | `instabox`, `single-box`, `feishu`, `webhook`, `encrypt`, `cron`, `github-actions`, `systemd`, `deploy`, `gateway`, `brain`, `security` | `ADR-002`, `ADR-007`, `ADR-008` | [View](../devlog/005-step5-single-box-fusion.md) |
 | 004 | 004 - Step 4：云端安家、通用双脑、多通道 IM 共生与公网单主人收口 | 2026-11-23 | Phase 4/5 | Done | `instabox`, `deploy`, `dual-brain`, `openai-compatible`, `soul`, `token-budget`, `tools`, `ssrf`, `gateway`, `auth`, `csrf`, `websocket`, `feishu`, `telegram`, `bark`, `email-proxy`, `devlog` | `ADR-002`, `ADR-003`, `ADR-005`, `ADR-007`, `ADR-008` | [View](../devlog/004-step4-cloud-house-and-senses.md) |
 | 003 | 003 - Step 3：Neeko 持久记忆内核、Always-On 大脑与 3D 房间实时联机闭环 | 2026-11-23 | Phase 3/4 | Done | `memory`, `dreaming`, `always-on`, `sqlite`, `brain`, `gateway`, `ws`, `security`, `ios` | `ADR-002`, `ADR-003`, `ADR-005` | [View](../devlog/003-step3-always-on-brain-and-live-bridge.md) |

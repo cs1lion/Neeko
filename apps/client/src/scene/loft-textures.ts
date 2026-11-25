@@ -225,7 +225,7 @@ export function createRetroMonitorCanvas(highRes: boolean): RetroMonitorCanvasCo
 
 export interface MoodWhiteboardController {
   readonly texture: THREE.CanvasTexture | null;
-  update(dateLabel: string, moodLabel: string, weatherLabel: string): void;
+  update(dateLabel: string, moodLabel: string, weatherLabel: string, pendingApprovalCount?: number): void;
   dispose(): void;
 }
 
@@ -241,8 +241,8 @@ export function createMoodWhiteboardCanvas(): MoodWhiteboardController {
 
   return {
     texture,
-    update(dateLabel: string, moodLabel: string, weatherLabel: string) {
-      const sig = `${dateLabel}|${moodLabel}|${weatherLabel}`;
+    update(dateLabel: string, moodLabel: string, weatherLabel: string, pendingApprovalCount = 0) {
+      const sig = `${dateLabel}|${moodLabel}|${weatherLabel}|${pendingApprovalCount}`;
       if (sig === lastSig) return;
       lastSig = sig;
 
@@ -265,9 +265,13 @@ export function createMoodWhiteboardCanvas(): MoodWhiteboardController {
       ctx.font = '600 20px system-ui, sans-serif';
       ctx.fillText(`窗外: ${weatherLabel}`, 24, 156);
 
-      ctx.fillStyle = '#9f8ec4';
-      ctx.font = '500 16px system-ui, sans-serif';
-      ctx.fillText('“才没有在等你回家呢…”', 24, 212);
+      ctx.fillStyle = pendingApprovalCount > 0 ? '#e11d48' : '#9f8ec4';
+      ctx.font = pendingApprovalCount > 0 ? 'bold 17px system-ui, sans-serif' : '500 16px system-ui, sans-serif';
+      ctx.fillText(
+        pendingApprovalCount > 0 ? `⚠ 待审批事项: ${pendingApprovalCount} 项` : '“才没有在等你回家呢…”',
+        24,
+        212,
+      );
 
       texture.needsUpdate = true;
     },

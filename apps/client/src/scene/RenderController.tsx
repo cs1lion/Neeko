@@ -45,14 +45,17 @@ export function RenderController({
         bridge.inputs.environment.beatPulse = bridge.roomInteraction.state.stageBeatPulse;
       }
     }
-    if (bridge.roomInteraction.state.stageActive) {
-      bridge.inputs.stageMotion = {
-        active: true,
-        clipName: bridge.roomInteraction.state.stageClipName,
-        beatPulse: bridge.roomInteraction.state.stageBeatPulse,
-      };
-    } else if (bridge.inputs.stageMotion?.active) {
+    if (!bridge.inputs.stageMotion) {
       bridge.inputs.stageMotion = { active: false, beatPulse: 0 };
+    }
+    if (bridge.roomInteraction.state.stageActive) {
+      bridge.inputs.stageMotion.active = true;
+      bridge.inputs.stageMotion.clipName = bridge.roomInteraction.state.stageClipName;
+      bridge.inputs.stageMotion.beatPulse = bridge.roomInteraction.state.stageBeatPulse;
+    } else if (bridge.inputs.stageMotion.active) {
+      bridge.inputs.stageMotion.active = false;
+      bridge.inputs.stageMotion.clipName = undefined;
+      bridge.inputs.stageMotion.beatPulse = 0;
     }
 
     if (

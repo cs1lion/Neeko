@@ -18,6 +18,7 @@ interface CyberCreamLoftProps {
   qualityTier: RoomQualityTier;
   weatherCondition: RoomWeatherCondition;
   moodLabel: string;
+  pendingApprovalCount: number;
 }
 
 const WEATHER_LABELS: Readonly<Record<RoomWeatherCondition, string>> = {
@@ -49,6 +50,7 @@ export function CyberCreamLoft({
   qualityTier,
   weatherCondition,
   moodLabel,
+  pendingApprovalCount,
 }: CyberCreamLoftProps) {
   const { scene } = useThree();
 
@@ -253,7 +255,12 @@ export function CyberCreamLoft({
     if (ambient) {
       textures.monitor.update(ambient, rgbToHexCss(lighting.monitorColorRgb));
     }
-    textures.whiteboard.update(todayLabel, moodLabel, WEATHER_LABELS[weatherCondition]);
+    textures.whiteboard.update(
+      todayLabel,
+      moodLabel,
+      WEATHER_LABELS[weatherCondition],
+      pendingApprovalCount,
+    );
 
     // 7. 1-Draw-Call InstancedMesh window weather particles
     if (weatherInstancedRef.current && weatherMatRef.current && particleCount > 0) {

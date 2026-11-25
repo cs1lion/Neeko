@@ -66,6 +66,12 @@ describe('Step 5B / T3 — Gateway static asset MIME, ETag/304 & tiered Cache-Co
     expect(assetRes.status).toBe(200);
     expect(assetRes.headers.get('cache-control')).toBe('public, max-age=31536000, immutable');
 
+    const headRes = await fetch(`${baseUrl}/models/neeko.vrm`, { method: 'HEAD' });
+    expect(headRes.status).toBe(200);
+    expect(headRes.headers.get('content-type')).toBe('model/gltf-binary');
+    expect(headRes.headers.get('content-length')).toBe(String(Buffer.from('glTFbinaryvrm').byteLength));
+    expect(await headRes.text()).toBe('');
+
     const htmlRes = await fetch(`${baseUrl}/index.html`);
     expect(htmlRes.status).toBe(200);
     expect(htmlRes.headers.get('cache-control')).toBe('no-cache');

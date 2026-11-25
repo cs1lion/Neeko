@@ -445,18 +445,29 @@ export function App({ onCallAccepted }: AppProps = {}) {
         deliveryMode: 'silent_remember',
       });
     };
+    bridge.onUserActivityCallback = () => {
+      aggregatorRef.current.recordActivity();
+    };
+
+    const onKeyDown = () => {
+      bridge.runtime.recordUserActivity();
+      aggregatorRef.current.recordActivity();
+    };
+    window.addEventListener('keydown', onKeyDown);
 
     const flushTimer = window.setInterval(() => {
       flushReadyRoomInteractions();
     }, 15_000);
 
     return () => {
+      window.removeEventListener('keydown', onKeyDown);
       window.clearInterval(flushTimer);
       bridge.onTelemetryPush = null;
       bridge.onCameraReaction = null;
       bridge.onRoomNotification = null;
       bridge.onPropTapCallback = null;
       bridge.onPokeVisualCallback = null;
+      bridge.onUserActivityCallback = null;
     };
   }, [flushReadyRoomInteractions, handleOpenDeskBrief]);
 
@@ -824,6 +835,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
         qualityTier={qualityTier}
         weatherCondition={effectiveWeatherCondition}
         moodLabel={moodLabel}
+        pendingApprovalCount={isOnline ? (liveState?.pendingApprovals.length ?? 0) : 0}
         freeOrbit={cameraMode === 'free_orbit'}
         onContextLost={handleContextLost}
         onContextRestored={handleContextRestored}
