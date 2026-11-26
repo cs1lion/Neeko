@@ -4,6 +4,8 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { BrainTransport } from '../brain-transport.js';
 import { loadRepoEnvFile } from '../env-file.js';
+import { parsePositiveNumberEnv } from '../env-parse.js';
+import { DEFAULT_FISH_SPEED, resolveFishSpeechSpeed } from '../voice/tts-fish.js';
 import {
   FeishuChannelAdapter,
   type FeishuInboundTextMessage,
@@ -113,5 +115,32 @@ describe('Feishu adapter flow logs', () => {
     });
     expect(lines.join('\n')).toContain('owner inbound accepted');
     expect(lines.join('\n')).toContain('owner message delivered to brain');
+  });
+});
+
+describe('parsePositiveNumberEnv & Fish speed env safety', () => {
+  it('falls back safely on undefined, blank, non-numeric, non-finite, or non-positive values', () => {
+    for (const raw of [undefined, '', '   ', '\t\n', 'abc', '12abc', '0', '-5', '-0.1', 'Infinity', '-Infinity', 'NaN']) {
+      expect(parsePositiveNumberEnv(raw, 120)).toBe(120);
+      expect(parsePositiveNumberEnv(raw, 50, 0.01)).toBe(50);
+    }
+  });
+
+  it('parses valid positive numbers and clamps to optional min', () => {
+    expect(parsePositiveNumberEnv('120', 50)).toBe(120);
+    expect(parsePositiveNumberEnv(' 42.5 ', 10)).toBe(42.5);
+    expect(parsePositiveNumberEnv('0.2', 50, 1)).toBe(1);
+    expect(parsePositiveNumberEnv('0', 50, 1)).toBe(50);
+  });
+
+  it('keeps NEEKO_FISH_SPEED safe for invalid/non-positive inputs while preserving valid range clamping', () => {
+    for (const raw of [undefined, '', '   ', 'abc', '0', '-5', 'Infinity', 'NaN']) {
+      expect(resolveFishSpeechSpeed(parsePositiveNumberEnv(raw, DEFAULT_FISH_SPEED))).toBe(
+        DEFAULT_FISH_SPEED,
+      );
+    }
+    expect(resolveFishSpeechSpeed(parsePositiveNumberEnv('0.3', DEFAULT_FISH_SPEED))).toBe(0.5);
+    expect(resolveFishSpeechSpeed(parsePositiveNumberEnv('3', DEFAULT_FISH_SPEED))).toBe(2.0);
+    expect(resolveFishSpeechSpeed(parsePositiveNumberEnv('1.4', DEFAULT_FISH_SPEED))).toBe(1.4);
   });
 });

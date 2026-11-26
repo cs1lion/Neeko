@@ -14,11 +14,23 @@ describe('Step 5B / T3 — Gateway static asset MIME, ETag/304 & tiered Cache-Co
     await fs.mkdir(path.join(distDir, 'assets'), { recursive: true });
     await fs.mkdir(path.join(distDir, 'models'), { recursive: true });
     await fs.mkdir(path.join(distDir, 'animations'), { recursive: true });
+    await fs.mkdir(path.join(distDir, 'worklets'), { recursive: true });
+    await fs.mkdir(path.join(distDir, 'audio', 'fillers'), { recursive: true });
 
     await fs.writeFile(path.join(distDir, 'index.html'), '<html><body>Neeko</body></html>', 'utf8');
     await fs.writeFile(path.join(distDir, 'assets', 'app-1234.js'), 'console.log(1);', 'utf8');
     await fs.writeFile(path.join(distDir, 'models', 'neeko.vrm'), Buffer.from('glTFbinaryvrm'));
     await fs.writeFile(path.join(distDir, 'animations', 'idle.vrma'), Buffer.from('glTFbinaryvrma'));
+    await fs.writeFile(path.join(distDir, 'worklets', 'voice-capture-processor.js'), 'registerProcessor("x",class{});', 'utf8');
+    await fs.writeFile(
+      path.join(distDir, 'audio', 'fillers', 'confirm_01.pcm'),
+      Buffer.from([0, 0, 1, 0, 2, 0]),
+    );
+    await fs.writeFile(
+      path.join(distDir, 'audio', 'fillers', 'manifest.json'),
+      JSON.stringify([{ id: 'confirm_01' }]),
+      'utf8',
+    );
   });
 
   afterEach(async () => {
@@ -75,5 +87,26 @@ describe('Step 5B / T3 — Gateway static asset MIME, ETag/304 & tiered Cache-Co
     const htmlRes = await fetch(`${baseUrl}/index.html`);
     expect(htmlRes.status).toBe(200);
     expect(htmlRes.headers.get('cache-control')).toBe('no-cache');
+
+    const workletRes = await fetch(`${baseUrl}/worklets/voice-capture-processor.js`);
+    expect(workletRes.status).toBe(200);
+    expect(workletRes.headers.get('cache-control')).toBe('no-cache');
+
+    // Baked PCM fillers: long-lived cache so iOS Safari reuses local disk and skips edge TTFB.
+    const pcmRes = await fetch(`${baseUrl}/audio/fillers/confirm_01.pcm`);
+    expect(pcmRes.status).toBe(200);
+    expect(pcmRes.headers.get('content-type')).toBe('application/octet-stream');
+    expect(pcmRes.headers.get('cache-control')).toBe('public, max-age=604800');
+
+    const pcmHead = await fetch(`${baseUrl}/audio/fillers/confirm_01.pcm`, { method: 'HEAD' });
+    expect(pcmHead.status).toBe(200);
+    expect(pcmHead.headers.get('cache-control')).toBe('public, max-age=604800');
+    expect(await pcmHead.text()).toBe('');
+
+    // Manifest stays short-cached so a re-baked filler list is picked up quickly.
+    const manifestRes = await fetch(`${baseUrl}/audio/fillers/manifest.json`);
+    expect(manifestRes.status).toBe(200);
+    expect(manifestRes.headers.get('content-type')).toBe('application/json; charset=utf-8');
+    expect(manifestRes.headers.get('cache-control')).toBe('public, max-age=300');
   });
 });

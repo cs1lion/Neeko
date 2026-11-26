@@ -1,0 +1,441 @@
+import type { VoiceBodyState, VoiceCallTodo, VoiceContextSnapshot } from '@neeko/protocol';
+import { DirectiveStreamParser } from './directive-stream-parser.js';
+import { sanitizeDiagnosticError } from './ws-proxy.js';
+
+export interface VoiceHistoryTurn {
+  readonly role: 'user' | 'assistant';
+  readonly text: string;
+}
+
+export interface VoiceToolDispatchRequest {
+  readonly toolName: string;
+  readonly query: string;
+  readonly label: string;
+}
+
+export interface VoiceTurnStreamInput {
+  readonly systemPrompt: string;
+  readonly history: readonly VoiceHistoryTurn[];
+  readonly userText: string;
+  readonly visionJpegBase64?: string;
+  readonly disableTools?: boolean;
+  readonly signal: AbortSignal;
+  readonly onTextDelta: (delta: string) => void;
+  readonly onDirective?: (attrs: Record<string, string>) => void;
+}
+
+export interface VoiceTurnStreamResult {
+  readonly fullText: string;
+  readonly toolDispatchRequests: readonly VoiceToolDispatchRequest[];
+}
+
+export interface VoiceSummarizeInput {
+  readonly transcriptHighlights: readonly string[];
+  readonly validTurnCount: number;
+  readonly endReason: string;
+  readonly durationSec: number;
+}
+
+export interface VoiceSummarizeResult {
+  readonly summaryText: string;
+  readonly todos: readonly VoiceCallTodo[];
+}
+
+export interface FastVoiceLlmClient {
+  streamTurn(input: VoiceTurnStreamInput): Promise<VoiceTurnStreamResult>;
+  summarizeCall(input: VoiceSummarizeInput): Promise<VoiceSummarizeResult>;
+}
+
+export interface OpenAiFastVoiceLlmOptions {
+  readonly textBaseUrl: string;
+  readonly textApiKey: string;
+  readonly textModel: string;
+  readonly textDisableThinking?: boolean;
+  readonly visionBaseUrl?: string;
+  readonly visionApiKey?: string;
+  readonly visionModel?: string;
+  readonly visionDisableThinking?: boolean;
+  readonly visionCooldownMs?: number;
+  readonly maxReplyChars?: number;
+  readonly fetchFn?: typeof fetch;
+  readonly onLog?: (line: string) => void;
+}
+
+export function buildVoiceSystemPrompt(
+  context: VoiceContextSnapshot | null,
+  options: {
+    maxReplyChars?: number;
+    inviteReason?: string;
+    bodyState?: VoiceBodyState;
+    capabilitiesBlock?: string;
+    fillerText?: string;
+  } = {},
+): string {
+  const maxReplyChars = options.maxReplyChars ?? 120;
+  const parts = [
+    '你是 Neeko，住在云端赛博奶油阁楼里的 3D 数字生命体，正在和主人实时语音连麦打电话。',
+    '【语音口语铁律】只输出适合直接朗读的口语短句；严禁使用 Markdown（*、#、`、列表符号）、Emoji、代码或括号动作描写（如“（笑）”）；正文精简控制在 1–2 句以内、约 3–5 秒可播完（纯正文不超过 ' +
+      `${maxReplyChars} 字，可选的开头 <act .../> 控制头不计入字数上限）。`,
+    '如果主人让你查 GitHub、邮件、天气或记事等需要后台检索的任务，先用简短自然的口吻接话，同时调用 dispatch_brain_task 交给后台处理，切勿编造结果或变成客服腔。',
+  ];
+
+  if (options.capabilitiesBlock) {
+    parts.push(options.capabilitiesBlock);
+  } else if (options.bodyState) {
+    parts.push(
+      `当前身体状态：posture=${options.bodyState.posture}, outfit=${options.bodyState.outfit}。`,
+    );
+  }
+
+  if (context) {
+    parts.push(`灵魂与准则：\n${context.soulExcerpt}`);
+    parts.push(
+      `当前情绪：valence=${context.emotionState.current.valence.toFixed(2)}, arousal=${context.emotionState.current.arousal.toFixed(2)}, affection=${context.emotionState.current.affection.toFixed(2)}`,
+    );
+    if (context.recentDiarySummary) {
+      parts.push(`近期观察日记：\n${context.recentDiarySummary}`);
+    }
+    if (context.recentTurnHighlights.length > 0) {
+      parts.push(`最近记忆对话：\n${context.recentTurnHighlights.join('\n')}`);
+    }
+    if (context.pendingApprovalsSummary.length > 0) {
+      parts.push(`待审批事项：\n${context.pendingApprovalsSummary.join('\n')}`);
+    }
+  } else {
+    parts.push('性格：嘴硬心软、俏皮敏锐、关心主人但不说机械客服模板。');
+  }
+
+  if (options.inviteReason) {
+    parts.push(`本次是你主动来电，来电缘由：${options.inviteReason}`);
+  }
+
+  if (options.fillerText) {
+    parts.push(
+      `【气口词续接强约束】你刚刚已经脱口而出气口词「${options.fillerText}」，请直接顺着说完后半句，严禁重复该气口词或重新寒暄。`,
+    );
+  }
+
+  return parts.join('\n\n');
+}
+
+export type ThinkingDisableStyle = 'none' | 'thinking_object' | 'enable_thinking_false';
+
+export function resolveThinkingDisableStyle(
+  baseUrl: string,
+  model: string,
+  explicitOverride?: boolean,
+): ThinkingDisableStyle {
+  if (explicitOverride === false) {
+    return 'none';
+  }
+  const isQwenOrBailian = /qwen/i.test(model) || /aliyuncs\.com|dashscope/i.test(baseUrl);
+  // `glm-4` prefix intentionally covers both vision generations we ship defaults for:
+  // `glm-4v-flash` (current default, stable) and `glm-4.6v-flash` (free but 1305-prone).
+  const isGlm = /glm-4/i.test(model);
+  const isSparkOrGlm = /spark/i.test(model) || isGlm;
+
+  if (isQwenOrBailian) {
+    return 'enable_thinking_false';
+  }
+  if (isSparkOrGlm) {
+    return 'thinking_object';
+  }
+  if (explicitOverride === true) {
+    return 'thinking_object';
+  }
+  return 'none';
+}
+
+export class OpenAiFastVoiceLlmClient implements FastVoiceLlmClient {
+  private readonly textBaseUrl: string;
+  private readonly textApiKey: string;
+  private readonly textModel: string;
+  private readonly textThinkingStyle: ThinkingDisableStyle;
+  private readonly visionBaseUrl: string;
+  private readonly visionApiKey: string;
+  private readonly visionModel: string;
+  private readonly visionThinkingStyle: ThinkingDisableStyle;
+  private readonly visionCooldownMs: number;
+  private readonly maxReplyChars: number;
+  private readonly fetchFn: typeof fetch;
+  private readonly onLog?: (line: string) => void;
+
+  private visionInFlight = false;
+  private visionCooldownUntilMs = 0;
+
+  constructor(options: OpenAiFastVoiceLlmOptions) {
+    this.textBaseUrl = options.textBaseUrl.replace(/\/+$/, '');
+    this.textApiKey = options.textApiKey;
+    this.textModel = options.textModel;
+    this.textThinkingStyle = resolveThinkingDisableStyle(
+      this.textBaseUrl,
+      this.textModel,
+      options.textDisableThinking,
+    );
+    this.visionBaseUrl = (options.visionBaseUrl || options.textBaseUrl).replace(/\/+$/, '');
+    this.visionApiKey = options.visionApiKey || options.textApiKey;
+    this.visionModel = options.visionModel || options.textModel;
+    this.visionThinkingStyle = resolveThinkingDisableStyle(
+      this.visionBaseUrl,
+      this.visionModel,
+      options.visionDisableThinking,
+    );
+    this.visionCooldownMs = options.visionCooldownMs ?? 45_000;
+    this.maxReplyChars = options.maxReplyChars ?? 120;
+    this.fetchFn = options.fetchFn ?? fetch;
+    this.onLog = options.onLog;
+  }
+
+  public async streamTurn(input: VoiceTurnStreamInput): Promise<VoiceTurnStreamResult> {
+    const nowMs = Date.now();
+    const wantsVision = Boolean(input.visionJpegBase64);
+    const canRunVision =
+      wantsVision && !this.visionInFlight && nowMs >= this.visionCooldownUntilMs;
+
+    if (canRunVision) {
+      this.visionInFlight = true;
+      try {
+        return await this.executeStreamTurn(input, true);
+      } catch (err) {
+        if (input.signal.aborted) {
+          throw err;
+        }
+        this.visionCooldownUntilMs = Date.now() + this.visionCooldownMs;
+        this.onLog?.(
+          `Vision call degraded (${sanitizeDiagnosticError(err)}); entering ${Math.round(this.visionCooldownMs / 1000)}s cooldown`,
+        );
+        return await this.executeStreamTurn(input, false);
+      } finally {
+        this.visionInFlight = false;
+      }
+    }
+
+    return await this.executeStreamTurn(input, false);
+  }
+
+  private async executeStreamTurn(
+    input: VoiceTurnStreamInput,
+    useVision: boolean,
+  ): Promise<VoiceTurnStreamResult> {
+    const baseUrl = useVision ? this.visionBaseUrl : this.textBaseUrl;
+    const apiKey = useVision ? this.visionApiKey : this.textApiKey;
+    const model = useVision ? this.visionModel : this.textModel;
+
+    const messages: Array<Record<string, unknown>> = [
+      { role: 'system', content: input.systemPrompt },
+      ...input.history.slice(-10).map((turn) => ({
+        role: turn.role,
+        content: turn.text,
+      })),
+    ];
+
+    if (useVision && input.visionJpegBase64) {
+      messages.push({
+        role: 'user',
+        content: [
+          { type: 'text', text: input.userText },
+          {
+            type: 'image_url',
+            image_url: { url: `data:image/jpeg;base64,${input.visionJpegBase64}` },
+          },
+        ],
+      });
+    } else {
+      messages.push({ role: 'user', content: input.userText });
+    }
+
+    const thinkingStyle = useVision ? this.visionThinkingStyle : this.textThinkingStyle;
+    const thinkingFields =
+      thinkingStyle === 'thinking_object'
+        ? { thinking: { type: 'disabled' } }
+        : thinkingStyle === 'enable_thinking_false'
+          ? { enable_thinking: false }
+          : {};
+
+    const res = await this.fetchFn(`${baseUrl}/chat/completions`, {
+      method: 'POST',
+      signal: input.signal,
+      headers: {
+        'content-type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model,
+        stream: true,
+        temperature: 0.7,
+        max_tokens: 260,
+        messages,
+        ...thinkingFields,
+        ...(input.disableTools
+          ? {}
+          : {
+              tools: [
+                {
+                  type: 'function',
+                  function: {
+                    name: 'dispatch_brain_task',
+                    description:
+                      'Dispatch an asynchronous background check or reminder task to Neeko Always-On Brain (GitHub CI, email, weather, notes, follow-up).',
+                    parameters: {
+                      type: 'object',
+                      properties: {
+                        query: { type: 'string' },
+                        label: { type: 'string' },
+                      },
+                      required: ['query', 'label'],
+                    },
+                  },
+                },
+              ],
+            }),
+      }),
+    });
+
+    if (!res.ok) {
+      throw new Error(sanitizeDiagnosticError(`Voice LLM HTTP ${res.status}`));
+    }
+    if (!res.body) {
+      return { fullText: '', toolDispatchRequests: [] };
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let sseBuf = '';
+    const parser = new DirectiveStreamParser(
+      {
+        onDirective: input.onDirective,
+        onText: (cleanDelta) => {
+          input.onTextDelta(cleanDelta);
+        },
+      },
+      { maxBodyChars: this.maxReplyChars },
+    );
+    const toolAcc = new Map<number, { name: string; args: string }>();
+
+    while (!input.signal.aborted) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      sseBuf += decoder.decode(value, { stream: true });
+      const lines = sseBuf.split(/\r?\n/);
+      sseBuf = lines.pop() ?? '';
+
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith('data:')) continue;
+        const payload = trimmed.slice('data:'.length).trim();
+        if (!payload || payload === '[DONE]') continue;
+        try {
+          const parsed = JSON.parse(payload) as {
+            choices?: Array<{
+              delta?: {
+                content?: string;
+                tool_calls?: Array<{
+                  index?: number;
+                  function?: { name?: string; arguments?: string };
+                }>;
+              };
+            }>;
+          };
+          const delta = parsed.choices?.[0]?.delta;
+          if (delta?.content) {
+            parser.push(delta.content);
+          }
+          if (Array.isArray(delta?.tool_calls)) {
+            for (const tc of delta.tool_calls) {
+              const idx = tc.index ?? 0;
+              const cur = toolAcc.get(idx) ?? { name: '', args: '' };
+              if (tc.function?.name) cur.name += tc.function.name;
+              if (tc.function?.arguments) cur.args += tc.function.arguments;
+              toolAcc.set(idx, cur);
+            }
+          }
+        } catch {
+          // ignore malformed SSE chunk
+        }
+      }
+    }
+    if (!input.signal.aborted) {
+      parser.finish();
+    }
+    const fullText = parser.getBodyText();
+
+    const toolDispatchRequests: VoiceToolDispatchRequest[] = [];
+    for (const tc of toolAcc.values()) {
+      if (tc.name !== 'dispatch_brain_task') continue;
+      try {
+        const parsedArgs = JSON.parse(tc.args) as { query?: string; label?: string };
+        if (parsedArgs.query) {
+          toolDispatchRequests.push({
+            toolName: 'dispatch_brain_task',
+            query: parsedArgs.query,
+            label: parsedArgs.label || '后台处理中',
+          });
+        }
+      } catch {
+        // ignore unparseable tool args
+      }
+    }
+
+    return { fullText, toolDispatchRequests };
+  }
+
+  public async summarizeCall(input: VoiceSummarizeInput): Promise<VoiceSummarizeResult> {
+    const res = await this.fetchFn(`${this.textBaseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        Authorization: `Bearer ${this.textApiKey}`,
+      },
+      body: JSON.stringify({
+        model: this.textModel,
+        stream: false,
+        temperature: 0.2,
+        max_tokens: 240,
+        messages: [
+          {
+            role: 'system',
+            content:
+              '把下面的语音通话摘要整理成 JSON：{"summaryText": "不超过120字的通话记忆摘要", "todos": [{"label": "明确待办", "fireAtIso": "可选ISO时间"}]}。如果没有明确待办，todos 返回 []。只输出 JSON。',
+          },
+          {
+            role: 'user',
+            content: `结束原因=${input.endReason}，时长=${input.durationSec}s，轮次=${input.validTurnCount}\n${input.transcriptHighlights.join('\n')}`,
+          },
+        ],
+      }),
+    });
+
+    if (!res.ok) {
+      throw new Error(`Summarize HTTP ${res.status}`);
+    }
+    const body = (await res.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    const raw = body.choices?.[0]?.message?.content?.trim() ?? '';
+    const match = raw.match(/\{[\s\S]*\}/);
+    const parsed = JSON.parse(match ? match[0] : raw) as {
+      summaryText?: string;
+      todos?: Array<{ label?: string; fireAtIso?: string }>;
+    };
+    const summaryText =
+      typeof parsed.summaryText === 'string' && parsed.summaryText.trim().length > 0
+        ? parsed.summaryText.trim()
+        : input.transcriptHighlights.slice(-4).join(' / ') || '与主人进行了一次语音通话。';
+    const todos: VoiceCallTodo[] = Array.isArray(parsed.todos)
+      ? parsed.todos
+          .filter((t) => typeof t?.label === 'string' && t.label.trim().length > 0)
+          .map((t) => {
+            const parsedMs =
+              typeof t.fireAtIso === 'string' ? Date.parse(t.fireAtIso) : Number.NaN;
+            return {
+              label: t.label!.trim(),
+              ...(Number.isFinite(parsedMs)
+                ? { fireAtIso: new Date(parsedMs).toISOString() }
+                : {}),
+            };
+          })
+      : [];
+
+    return { summaryText, todos };
+  }
+}

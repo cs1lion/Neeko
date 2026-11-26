@@ -1,3 +1,4 @@
+import path from 'node:path';
 import type { BrainWakeController } from '@neeko/protocol';
 import { HttpBrainTransport, type BrainTransport } from './brain-transport.js';
 import { BarkChannelAdapter } from './channels/bark-adapter.js';
@@ -15,8 +16,17 @@ import { resolveInternalToken } from './http-utils.js';
 import { OwnerAuthManager } from './owner-auth.js';
 import { GatewayPatrolScheduler } from './patrol-scheduler.js';
 import { createProxyAwareFetch } from './proxy-fetch.js';
+import { AliyunParaformerAsrAdapter } from './voice/asr-paraformer.js';
+import { VoiceBudgetTracker } from './voice/budget-tracker.js';
+import { OpenAiFastVoiceLlmClient } from './voice/fast-voice-llm.js';
+import { FishAudioTtsStreamProvider, DEFAULT_FISH_SPEED } from './voice/tts-fish.js';
+import { MiniMaxTtsStreamProvider } from './voice/tts-minimax.js';
+import { VoiceSessionCoordinator } from './voice/voice-coordinator.js';
 import { InstaBoxWakeController, LocalWakeController } from './wake-controller.js';
 import { loadRepoEnvFileForLocalRun } from './env-file.js';
+import { parsePositiveNumberEnv } from './env-parse.js';
+
+export { parsePositiveNumberEnv };
 
 // Local runs: load repository-root `.env` before any env read (existing env wins,
 // production is skipped). Secrets are never printed — only the applied key count.
@@ -45,12 +55,12 @@ function createEmailProxyFromEnv(): EmailProxyService | undefined {
   return new EmailProxyService({
     transport: new ImapSmtpEmailTransport({
       imapHost,
-      imapPort: Number(process.env.NEEKO_IMAP_PORT ?? 993),
+      imapPort: parsePositiveNumberEnv(process.env.NEEKO_IMAP_PORT, 993, 1),
       imapSecure: process.env.NEEKO_IMAP_SECURE !== 'false',
       imapUser,
       imapPass,
       smtpHost,
-      smtpPort: Number(process.env.NEEKO_SMTP_PORT ?? 465),
+      smtpPort: parsePositiveNumberEnv(process.env.NEEKO_SMTP_PORT, 465, 1),
       smtpSecure: process.env.NEEKO_SMTP_SECURE !== 'false',
       smtpUser,
       smtpPass,
@@ -58,12 +68,16 @@ function createEmailProxyFromEnv(): EmailProxyService | undefined {
       vipSenders,
       vipKeywords: vipKeywords.length > 0 ? vipKeywords : undefined,
     }),
-    hourlySendLimit: Number(process.env.NEEKO_EMAIL_MAX_SENDS_PER_HOUR ?? 5),
+    hourlySendLimit: parsePositiveNumberEnv(process.env.NEEKO_EMAIL_MAX_SENDS_PER_HOUR, 5, 1),
   });
 }
 
 async function main(): Promise<void> {
-  const port = Number(process.env.PORT ?? process.env.NEEKO_GATEWAY_PORT ?? 4100);
+  const port = parsePositiveNumberEnv(
+    process.env.PORT?.trim() || process.env.NEEKO_GATEWAY_PORT,
+    4100,
+    1,
+  );
   const host = process.env.NEEKO_GATEWAY_HOST ?? '127.0.0.1';
   const brainUrl = (process.env.NEEKO_BRAIN_URL ?? 'http://127.0.0.1:4101').replace(/\/$/, '');
   const internalToken = resolveInternalToken(process.env.NEEKO_INTERNAL_TOKEN);
@@ -237,6 +251,101 @@ async function main(): Promise<void> {
   });
 
   const emailProxy = createEmailProxyFromEnv();
+
+  let voiceCoordinator: VoiceSessionCoordinator | null = null;
+  const voiceEnabled = process.env.NEEKO_VOICE_ENABLED === 'true';
+  const asrApiKey = process.env.NEEKO_ASR_API_KEY?.trim() || '';
+  const ttsApiKey = process.env.NEEKO_TTS_API_KEY?.trim() || '';
+  const voiceLlmApiKey =
+    process.env.NEEKO_VOICE_LLM_API_KEY?.trim() ||
+    process.env.NEEKO_LLM_API_KEY?.trim() ||
+    '';
+
+  if (voiceEnabled && asrApiKey && ttsApiKey && voiceLlmApiKey) {
+    const dataDir = process.env.NEEKO_DATA_DIR?.trim() || './data/neeko';
+    const usagePath =
+      process.env.NEEKO_VOICE_USAGE_PATH?.trim() || path.join(dataDir, 'voice-usage.json');
+    const budgetTracker = new VoiceBudgetTracker({
+      usageFilePath: usagePath,
+      monthlyBudgetCny: parsePositiveNumberEnv(process.env.NEEKO_VOICE_MONTHLY_BUDGET_CNY, 50, 0.01),
+      timezone: process.env.NEEKO_TIMEZONE ?? 'Asia/Shanghai',
+    });
+    await budgetTracker.init();
+
+    const ttsVendor = process.env.NEEKO_TTS_PROVIDER === 'fish' ? 'fish' : 'minimax';
+    const ttsProvider =
+      ttsVendor === 'fish'
+        ? new FishAudioTtsStreamProvider({
+            apiKey: ttsApiKey,
+            model: process.env.NEEKO_FISH_MODEL?.trim() || 's2-pro',
+            wsUrl: process.env.NEEKO_TTS_WS_URL?.trim() || undefined,
+            speed: parsePositiveNumberEnv(process.env.NEEKO_FISH_SPEED, DEFAULT_FISH_SPEED),
+          })
+        : new MiniMaxTtsStreamProvider({
+            apiKey: ttsApiKey,
+            transport: process.env.NEEKO_TTS_TRANSPORT === 'https' ? 'https' : 'wss',
+            model: process.env.NEEKO_TTS_MODEL?.trim() || 'speech-2.6-turbo',
+            wsUrl: process.env.NEEKO_TTS_WS_URL?.trim() || undefined,
+            httpUrl: process.env.NEEKO_TTS_HTTP_URL?.trim() || undefined,
+            fetchFn: proxyFetch,
+          });
+
+    const createAsrProvider = () =>
+      new AliyunParaformerAsrAdapter({
+        apiKey: asrApiKey,
+        wsUrl: process.env.NEEKO_ASR_WS_URL?.trim() || undefined,
+        model: process.env.NEEKO_ASR_MODEL?.trim() || 'paraformer-realtime-v2',
+      });
+
+    const maxReplyChars = parsePositiveNumberEnv(process.env.NEEKO_VOICE_MAX_REPLY_CHARS, 120, 1);
+    const llmClient = new OpenAiFastVoiceLlmClient({
+      textBaseUrl:
+        process.env.NEEKO_VOICE_LLM_BASE_URL?.trim() ||
+        process.env.NEEKO_LLM_BASE_URL?.trim() ||
+        'https://api.deepseek.com/v1',
+      textApiKey: voiceLlmApiKey,
+      textModel:
+        process.env.NEEKO_VOICE_LLM_MODEL?.trim() ||
+        process.env.NEEKO_LLM_MODEL?.trim() ||
+        'deepseek-chat',
+      textDisableThinking:
+        process.env.NEEKO_VOICE_LLM_DISABLE_THINKING !== undefined
+          ? process.env.NEEKO_VOICE_LLM_DISABLE_THINKING === 'true'
+          : undefined,
+      visionBaseUrl: process.env.NEEKO_VOICE_VISION_BASE_URL?.trim() || undefined,
+      visionApiKey: process.env.NEEKO_VOICE_VISION_API_KEY?.trim() || undefined,
+      visionModel: process.env.NEEKO_VOICE_VISION_MODEL?.trim() || undefined,
+      visionDisableThinking:
+        process.env.NEEKO_VOICE_VISION_DISABLE_THINKING !== undefined
+          ? process.env.NEEKO_VOICE_VISION_DISABLE_THINKING === 'true'
+          : undefined,
+      maxReplyChars,
+      fetchFn: proxyFetch,
+      onLog: (line) => console.log(`[gateway][voice][llm] ${line}`),
+    });
+
+    voiceCoordinator = new VoiceSessionCoordinator({
+      brainTransport: transport,
+      asrProvider: createAsrProvider,
+      ttsProvider,
+      llmClient,
+      budgetTracker,
+      ttsVendor,
+      ttsVoiceId: process.env.NEEKO_TTS_VOICE_ID?.trim() || 'female-shaonv',
+      ttsModel:
+        ttsVendor === 'fish'
+          ? process.env.NEEKO_FISH_MODEL?.trim() || 's2-pro'
+          : process.env.NEEKO_TTS_MODEL?.trim() || 'speech-2.6-turbo',
+      maxReplyChars,
+      idleTimeoutMs: parsePositiveNumberEnv(process.env.NEEKO_VOICE_IDLE_TIMEOUT_MS, 300_000, 1_000),
+      onLog: (line) => console.log(`[gateway][voice] ${line}`),
+    });
+  } else if (voiceEnabled) {
+    console.warn(
+      '[gateway] NEEKO_VOICE_ENABLED=true but NEEKO_ASR_API_KEY / NEEKO_TTS_API_KEY / NEEKO_LLM_API_KEY is missing; /ws/voice pipeline disabled.',
+    );
+  }
+
   const server = new GatewayServer({
     brainTransport: transport,
     internalToken,
@@ -247,9 +356,11 @@ async function main(): Promise<void> {
     emailProxy,
     githubWebhookSecret: process.env.NEEKO_GITHUB_WEBHOOK_SECRET?.trim() || undefined,
     emailWebhookSecret: process.env.NEEKO_EMAIL_WEBHOOK_SECRET?.trim() || undefined,
+    voiceHandler: voiceCoordinator ?? undefined,
     onCronPatrol: (request) => cronPatrol.handle(request),
     onBrainDeltaEvents: async (events) => {
       await channelHub.handleBrainDeltaEvents(events);
+      await voiceCoordinator?.handleBrainDeltaEvents(events);
     },
     onExtraRoute: async (req, res, url) => {
       if (
@@ -288,7 +399,7 @@ async function main(): Promise<void> {
     ? new GatewayPatrolScheduler({
         brainTransport: transport,
         timezone: process.env.NEEKO_TIMEZONE ?? 'Asia/Shanghai',
-        intervalMinutes: Number(process.env.NEEKO_PATROL_INTERVAL_MINUTES ?? 60),
+        intervalMinutes: parsePositiveNumberEnv(process.env.NEEKO_PATROL_INTERVAL_MINUTES, 60, 1),
       })
     : null;
 

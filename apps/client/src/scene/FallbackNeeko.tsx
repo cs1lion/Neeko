@@ -272,17 +272,21 @@ export function FallbackNeeko({ bridge }: FallbackNeekoProps) {
       }
     }
 
-    // Sync subtle glowing hairband accent & sweater rim response to room mood lighting
+    // Sync subtle glowing hairband accent & sweater rim response to room mood lighting + thinking badge pulse
     if (earGlowMatRef.current) {
       earGlowMatRef.current.emissive.setRGB(
         lighting.rimColorRgb[0],
         lighting.rimColorRgb[1],
         lighting.rimColorRgb[2],
       );
+      const badgeBoost =
+        frame.choreography.badgeState === 'thinking'
+          ? frame.choreography.badgeEmissiveIntensity * 0.45
+          : 0;
       earGlowMatRef.current.emissiveIntensity = clamp(
-        0.55 + lighting.rimIntensity * 0.45,
+        0.55 + lighting.rimIntensity * 0.45 + badgeBoost,
         0.2,
-        1.8,
+        2.0,
       );
     }
 

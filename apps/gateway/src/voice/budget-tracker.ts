@@ -1,0 +1,207 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { systemClock, type Clock } from '@neeko/protocol';
+
+export type VoiceTtsVendor = 'minimax' | 'fish';
+
+export interface VoiceUsageSnapshot {
+  readonly dailyDate: string;
+  readonly monthKey: string;
+  readonly dailyAsrSeconds: number;
+  readonly dailyTtsChars: number;
+  readonly monthlyAsrSeconds: number;
+  readonly monthlyTtsChars: number;
+  readonly monthlyEstimatedCny: number;
+}
+
+export interface VoiceBudgetTrackerOptions {
+  readonly usageFilePath?: string;
+  readonly monthlyBudgetCny?: number;
+  readonly timezone?: string;
+  readonly clock?: Clock;
+  readonly persistThrottleMs?: number;
+}
+
+const PARAFORMER_CNY_PER_SEC = 0.00024;
+const MINIMAX_CNY_PER_EFFECTIVE_CHAR = 2 / 10_000;
+const FISH_CNY_PER_UTF8_BYTE = (15 / 1_000_000) * 7.2;
+
+function getTimezoneDateKeys(date: Date, timezone: string): { dailyDate: string; monthKey: string } {
+  const formatted = new Intl.DateTimeFormat('en-CA', {
+    timeZone: timezone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(date);
+  return {
+    dailyDate: formatted,
+    monthKey: formatted.slice(0, 7),
+  };
+}
+
+/**
+ * MiniMax bills 2 chars per CJK/non-ASCII character and 1 char per ASCII character.
+ */
+export function countMiniMaxEffectiveChars(text: string): number {
+  let count = 0;
+  for (const ch of text) {
+    count += ch.charCodeAt(0) > 0x7f ? 2 : 1;
+  }
+  return count;
+}
+
+/**
+ * Tracks daily/monthly ASR + TTS spend partitioned in `timezone` (`Asia/Shanghai`),
+ * persists atomically with mode 0600, and guards the ¥50/month voice cap.
+ */
+export class VoiceBudgetTracker {
+  private readonly usageFilePath?: string;
+  private readonly monthlyBudgetCny: number;
+  private readonly timezone: string;
+  private readonly clock: Clock;
+  private readonly persistThrottleMs: number;
+
+  private state: VoiceUsageSnapshot;
+  private dirty = false;
+  private lastPersistedMs = 0;
+
+  constructor(options: VoiceBudgetTrackerOptions = {}) {
+    this.usageFilePath = options.usageFilePath;
+    this.monthlyBudgetCny = Math.max(0.01, options.monthlyBudgetCny ?? 50);
+    this.timezone = options.timezone ?? 'Asia/Shanghai';
+    this.clock = options.clock ?? systemClock;
+    this.persistThrottleMs = options.persistThrottleMs ?? 5_000;
+
+    const keys = getTimezoneDateKeys(this.clock.now(), this.timezone);
+    this.state = {
+      dailyDate: keys.dailyDate,
+      monthKey: keys.monthKey,
+      dailyAsrSeconds: 0,
+      dailyTtsChars: 0,
+      monthlyAsrSeconds: 0,
+      monthlyTtsChars: 0,
+      monthlyEstimatedCny: 0,
+    };
+  }
+
+  public async init(): Promise<void> {
+    if (!this.usageFilePath) return;
+    try {
+      const raw = await fs.readFile(this.usageFilePath, 'utf8');
+      const parsed = JSON.parse(raw) as Partial<VoiceUsageSnapshot>;
+      if (typeof parsed.dailyDate === 'string' && typeof parsed.monthKey === 'string') {
+        this.state = {
+          dailyDate: parsed.dailyDate,
+          monthKey: parsed.monthKey,
+          dailyAsrSeconds: Number(parsed.dailyAsrSeconds ?? 0),
+          dailyTtsChars: Number(parsed.dailyTtsChars ?? 0),
+          monthlyAsrSeconds: Number(parsed.monthlyAsrSeconds ?? 0),
+          monthlyTtsChars: Number(parsed.monthlyTtsChars ?? 0),
+          monthlyEstimatedCny: Number(parsed.monthlyEstimatedCny ?? 0),
+        };
+      }
+    } catch {
+      // Missing or invalid file starts fresh cleanly
+    }
+    this.rolloverIfNeeded();
+  }
+
+  private rolloverIfNeeded(): void {
+    const keys = getTimezoneDateKeys(this.clock.now(), this.timezone);
+    if (this.state.monthKey !== keys.monthKey) {
+      this.state = {
+        dailyDate: keys.dailyDate,
+        monthKey: keys.monthKey,
+        dailyAsrSeconds: 0,
+        dailyTtsChars: 0,
+        monthlyAsrSeconds: 0,
+        monthlyTtsChars: 0,
+        monthlyEstimatedCny: 0,
+      };
+      this.dirty = true;
+      return;
+    }
+    if (this.state.dailyDate !== keys.dailyDate) {
+      this.state = {
+        ...this.state,
+        dailyDate: keys.dailyDate,
+        dailyAsrSeconds: 0,
+        dailyTtsChars: 0,
+      };
+      this.dirty = true;
+    }
+  }
+
+  public getSnapshot(): VoiceUsageSnapshot {
+    this.rolloverIfNeeded();
+    return { ...this.state };
+  }
+
+  public getRemainingCny(): number {
+    this.rolloverIfNeeded();
+    return Math.max(0, Number((this.monthlyBudgetCny - this.state.monthlyEstimatedCny).toFixed(4)));
+  }
+
+  public isBudgetExceeded(): boolean {
+    this.rolloverIfNeeded();
+    return this.state.monthlyEstimatedCny >= this.monthlyBudgetCny;
+  }
+
+  public recordAsrSeconds(seconds: number): void {
+    if (!Number.isFinite(seconds) || seconds <= 0) return;
+    this.rolloverIfNeeded();
+    const cost = seconds * PARAFORMER_CNY_PER_SEC;
+    this.state = {
+      ...this.state,
+      dailyAsrSeconds: Number((this.state.dailyAsrSeconds + seconds).toFixed(3)),
+      monthlyAsrSeconds: Number((this.state.monthlyAsrSeconds + seconds).toFixed(3)),
+      monthlyEstimatedCny: Number((this.state.monthlyEstimatedCny + cost).toFixed(6)),
+    };
+    this.dirty = true;
+  }
+
+  public recordTtsText(text: string, vendor: VoiceTtsVendor, model?: string): void {
+    if (!text) return;
+    this.rolloverIfNeeded();
+    const effectiveChars =
+      vendor === 'minimax'
+        ? countMiniMaxEffectiveChars(text)
+        : Buffer.byteLength(text, 'utf8');
+    const isFreeModel =
+      vendor === 'fish' && model?.trim().toLowerCase() === 's2.1-pro-free';
+    const cost = isFreeModel
+      ? 0
+      : vendor === 'minimax'
+        ? effectiveChars * MINIMAX_CNY_PER_EFFECTIVE_CHAR
+        : effectiveChars * FISH_CNY_PER_UTF8_BYTE;
+
+    this.state = {
+      ...this.state,
+      dailyTtsChars: this.state.dailyTtsChars + effectiveChars,
+      monthlyTtsChars: this.state.monthlyTtsChars + effectiveChars,
+      monthlyEstimatedCny: Number((this.state.monthlyEstimatedCny + cost).toFixed(6)),
+    };
+    this.dirty = true;
+  }
+
+  public async flushToDisk(force = false): Promise<void> {
+    if (!this.usageFilePath) return;
+    this.rolloverIfNeeded();
+    if (!this.dirty && !force) return;
+    const nowMs = this.clock.nowMs();
+    if (!force && nowMs - this.lastPersistedMs < this.persistThrottleMs) {
+      return;
+    }
+
+    const dir = path.dirname(this.usageFilePath);
+    await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+    const tmpPath = `${this.usageFilePath}.${process.pid}.${nowMs}.tmp`;
+    await fs.writeFile(tmpPath, `${JSON.stringify(this.state, null, 2)}\n`, {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+    await fs.rename(tmpPath, this.usageFilePath);
+    this.dirty = false;
+    this.lastPersistedMs = nowMs;
+  }
+}

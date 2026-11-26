@@ -1,0 +1,367 @@
+import type { TtsStreamProvider, TtsStreamSession, TtsVoiceConfig } from '@neeko/protocol';
+import {
+  createProxyAwareWebSocket,
+  extractWebSocketErrorMessage,
+  sanitizeDiagnosticError,
+  type ProxyWebSocketFactory,
+} from './ws-proxy.js';
+
+export type MiniMaxTtsTransportMode = 'wss' | 'https';
+
+export interface MiniMaxTtsOptions {
+  readonly apiKey: string;
+  readonly transport?: MiniMaxTtsTransportMode;
+  readonly model?: string;
+  readonly wsUrl?: string;
+  readonly httpUrl?: string;
+  readonly fetchFn?: typeof fetch;
+  readonly createSocket?: ProxyWebSocketFactory;
+}
+
+const DEFAULT_MINIMAX_WS_URL = 'wss://api.minimaxi.com/ws/v1/t2a_v2';
+const DEFAULT_MINIMAX_HTTP_URL = 'https://api.minimaxi.com/v1/t2a_v2';
+
+function decodeHexToUint8Array(hex: string): Uint8Array {
+  const clean = hex.trim();
+  if (!clean) return new Uint8Array(0);
+  const buf = Buffer.from(clean, 'hex');
+  return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+}
+
+/**
+ * MiniMax streaming TTS adapter supporting both `wss` (`t2a_v2` WebSocket) and
+ * `https` (`t2a_v2` `stream: true` SSE over `proxy-fetch.ts`).
+ * - Serializes HTTPS `pushTextDelta` segments sequentially so sentence audio never interleaves.
+ * - Attaches `close` listeners & `.catch(() => {})` on `donePromise` to avoid Node 22 crashes/hangs.
+ */
+export class MiniMaxTtsStreamProvider implements TtsStreamProvider {
+  public readonly providerId = 'minimax-tts';
+  private readonly apiKey: string;
+  private readonly transport: MiniMaxTtsTransportMode;
+  private readonly model: string;
+  private readonly wsUrl: string;
+  private readonly httpUrl: string;
+  private readonly fetchFn: typeof fetch;
+  private readonly createSocket: ProxyWebSocketFactory;
+
+  constructor(options: MiniMaxTtsOptions) {
+    this.apiKey = options.apiKey;
+    this.transport = options.transport ?? 'wss';
+    this.model = options.model || 'speech-2.6-turbo';
+    this.wsUrl = options.wsUrl || DEFAULT_MINIMAX_WS_URL;
+    this.httpUrl = options.httpUrl || DEFAULT_MINIMAX_HTTP_URL;
+    this.fetchFn = options.fetchFn ?? fetch;
+    this.createSocket =
+      options.createSocket ?? ((url, init) => createProxyAwareWebSocket(url, init));
+  }
+
+  public async connect(turnId: number, config: TtsVoiceConfig): Promise<TtsStreamSession> {
+    if (this.transport === 'https') {
+      return this.connectHttpsStream(turnId, config);
+    }
+    return this.connectWsStream(turnId, config);
+  }
+
+  private async connectHttpsStream(turnId: number, config: TtsVoiceConfig): Promise<TtsStreamSession> {
+    const chunkHandlers = new Set<(pcm: Uint8Array, seq: number) => void>();
+    const errorHandlers = new Set<(err: Error) => void>();
+    const abortCtrl = new AbortController();
+    let aborted = false;
+    let seq = 0;
+    let sendChain: Promise<void> = Promise.resolve();
+    const model = config.model || this.model;
+    const sampleRate = config.sampleRateHz ?? 24_000;
+
+    const sendSegment = async (segmentText: string) => {
+      if (aborted || !segmentText.trim()) return;
+      try {
+        const res = await this.fetchFn(this.httpUrl, {
+          method: 'POST',
+          signal: abortCtrl.signal,
+          headers: {
+            'content-type': 'application/json',
+            Authorization: `Bearer ${this.apiKey}`,
+          },
+          body: JSON.stringify({
+            model,
+            text: segmentText,
+            stream: true,
+            voice_setting: {
+              voice_id: config.voiceId,
+              speed: config.speed ?? 1,
+            },
+            audio_setting: {
+              sample_rate: sampleRate,
+              format: 'pcm',
+              channel: 1,
+            },
+          }),
+        });
+
+        if (!res.ok) {
+          throw new Error(`MiniMax TTS HTTPS ${res.status}`);
+        }
+        if (!res.body) return;
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let sseBuf = '';
+        while (!aborted) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          sseBuf += decoder.decode(value, { stream: true });
+          const lines = sseBuf.split(/\r?\n/);
+          sseBuf = lines.pop() ?? '';
+          for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed.startsWith('data:')) continue;
+            const jsonText = trimmed.slice('data:'.length).trim();
+            if (!jsonText || jsonText === '[DONE]') continue;
+            try {
+              const payload = JSON.parse(jsonText) as {
+                data?: { audio?: string };
+                base_resp?: { status_code?: number; status_msg?: string };
+              };
+              if (payload.base_resp?.status_code && payload.base_resp.status_code !== 0) {
+                throw new Error(payload.base_resp.status_msg ?? 'MiniMax error');
+              }
+              const hex = payload.data?.audio;
+              if (hex) {
+                const pcm = decodeHexToUint8Array(hex);
+                if (pcm.byteLength > 0 && !aborted) {
+                  const chunkSeq = seq++;
+                  for (const cb of chunkHandlers) cb(pcm, chunkSeq);
+                }
+              }
+            } catch (err) {
+              if (err instanceof SyntaxError) continue;
+              throw err;
+            }
+          }
+        }
+      } catch (err) {
+        if (aborted) return;
+        const wrapped = new Error(sanitizeDiagnosticError(err));
+        for (const cb of errorHandlers) cb(wrapped);
+      }
+    };
+
+    return {
+      turnId,
+      pushTextDelta: async (delta) => {
+        if (aborted || !delta.trim()) return;
+        sendChain = sendChain.then(() => sendSegment(delta));
+        await sendChain;
+      },
+      finishText: async () => {
+        if (aborted) return;
+        await sendChain;
+      },
+      abort: async () => {
+        aborted = true;
+        abortCtrl.abort();
+      },
+      onPcmChunk: (cb) => {
+        chunkHandlers.add(cb);
+        return () => chunkHandlers.delete(cb);
+      },
+      onError: (cb) => {
+        errorHandlers.add(cb);
+        return () => errorHandlers.delete(cb);
+      },
+    };
+  }
+
+  private async connectWsStream(turnId: number, config: TtsVoiceConfig): Promise<TtsStreamSession> {
+    const chunkHandlers = new Set<(pcm: Uint8Array, seq: number) => void>();
+    const errorHandlers = new Set<(err: Error) => void>();
+    const model = config.model || this.model;
+    const sampleRate = config.sampleRateHz ?? 24_000;
+
+    const sock = this.createSocket(this.wsUrl, {
+      headers: {
+        Authorization: `Bearer ${this.apiKey}`,
+      },
+    });
+
+    let aborted = false;
+    let finished = false;
+    let started = false;
+    let seq = 0;
+    let streamError: Error | null = null;
+
+    let resolveDone!: () => void;
+    let rejectDone!: (err: Error) => void;
+    const donePromise = new Promise<void>((resolve, reject) => {
+      resolveDone = resolve;
+      rejectDone = reject;
+    });
+    donePromise.catch(() => {});
+
+    await new Promise<void>((resolve, reject) => {
+      const onOpen = () => {
+        cleanup();
+        resolve();
+      };
+      const onError = (ev: unknown) => {
+        cleanup();
+        reject(
+          new Error(
+            sanitizeDiagnosticError(extractWebSocketErrorMessage(ev, 'MiniMax WS handshake failed')),
+          ),
+        );
+      };
+      const onClose = () => {
+        cleanup();
+        reject(new Error('MiniMax WS closed during handshake'));
+      };
+      const cleanup = () => {
+        sock.removeEventListener('open', onOpen);
+        sock.removeEventListener('error', onError);
+        sock.removeEventListener('close', onClose);
+      };
+      sock.addEventListener('open', onOpen);
+      sock.addEventListener('error', onError);
+      sock.addEventListener('close', onClose);
+    });
+
+    let resolveStarted!: () => void;
+    let rejectStarted!: (err: Error) => void;
+    const startedPromise = new Promise<void>((resolve, reject) => {
+      resolveStarted = resolve;
+      rejectStarted = reject;
+    });
+    startedPromise.catch(() => {});
+
+    const failStream = (err: Error) => {
+      if (aborted || finished) return;
+      finished = true;
+      streamError = err;
+      cleanupListeners();
+      for (const cb of errorHandlers) cb(err);
+      if (!started) rejectStarted(err);
+      rejectDone(err);
+    };
+
+    const onMessage = (ev: unknown) => {
+      if (aborted || finished) return;
+      const raw = (ev as { data?: unknown })?.data;
+      if (typeof raw !== 'string') return;
+      try {
+        const msg = JSON.parse(raw) as {
+          event?: string;
+          data?: { audio?: string };
+          base_resp?: { status_code?: number; status_msg?: string };
+        };
+        if (msg.base_resp?.status_code && msg.base_resp.status_code !== 0) {
+          failStream(new Error(sanitizeDiagnosticError(msg.base_resp.status_msg ?? 'MiniMax WS error')));
+          return;
+        }
+        if (msg.event === 'task_started') {
+          started = true;
+          resolveStarted();
+        }
+        if (msg.data?.audio) {
+          const pcm = decodeHexToUint8Array(msg.data.audio);
+          if (pcm.byteLength > 0) {
+            const chunkSeq = seq++;
+            for (const cb of chunkHandlers) cb(pcm, chunkSeq);
+          }
+        }
+        if (msg.event === 'task_finished') {
+          finished = true;
+          cleanupListeners();
+          sock.close(1000, 'done');
+          resolveDone();
+        }
+      } catch {
+        // ignore non-JSON
+      }
+    };
+
+    const onError = (ev: unknown) => {
+      failStream(
+        new Error(sanitizeDiagnosticError(extractWebSocketErrorMessage(ev, 'MiniMax WS error'))),
+      );
+    };
+
+    const onClose = () => {
+      if (!finished && !aborted) {
+        failStream(new Error('MiniMax WS closed unexpectedly'));
+      }
+    };
+
+    const cleanupListeners = () => {
+      sock.removeEventListener('message', onMessage);
+      sock.removeEventListener('error', onError);
+      sock.removeEventListener('close', onClose);
+    };
+
+    sock.addEventListener('message', onMessage);
+    sock.addEventListener('error', onError);
+    sock.addEventListener('close', onClose);
+
+    sock.send(
+      JSON.stringify({
+        event: 'task_start',
+        model,
+        voice_setting: {
+          voice_id: config.voiceId,
+          speed: config.speed ?? 1,
+        },
+        audio_setting: {
+          sample_rate: sampleRate,
+          format: 'pcm',
+          channel: 1,
+        },
+      }),
+    );
+
+    const startTimeout = setTimeout(() => {
+      if (!started && !aborted && !finished) {
+        failStream(new Error('MiniMax WS task_start acknowledgement timed out'));
+      }
+    }, 3_000);
+    startTimeout.unref?.();
+
+    try {
+      await startedPromise;
+    } finally {
+      clearTimeout(startTimeout);
+    }
+
+    return {
+      turnId,
+      pushTextDelta: async (delta) => {
+        if (aborted || finished || !delta) return;
+        sock.send(JSON.stringify({ event: 'task_continue', text: delta }));
+      },
+      finishText: async () => {
+        if (aborted) return;
+        if (streamError) throw streamError;
+        if (finished) return;
+        sock.send(JSON.stringify({ event: 'task_finish' }));
+        await donePromise;
+      },
+      abort: async () => {
+        if (aborted) return;
+        aborted = true;
+        cleanupListeners();
+        try {
+          sock.close(1000, 'barge-in');
+        } catch {
+          // ignore
+        }
+        resolveDone();
+      },
+      onPcmChunk: (cb) => {
+        chunkHandlers.add(cb);
+        return () => chunkHandlers.delete(cb);
+      },
+      onError: (cb) => {
+        errorHandlers.add(cb);
+        return () => errorHandlers.delete(cb);
+      },
+    };
+  }
+}

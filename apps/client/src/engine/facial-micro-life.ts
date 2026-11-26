@@ -210,13 +210,18 @@ export class FacialMicroLifeEngine {
     expressions.relaxed = clamp(expressions.relaxed + baselineRelaxed, 0, 1);
     expressions.happy = clamp(expressions.happy + baselineHappy, 0, 1);
 
-    // 2. Living Expression Modulation (breathing-synced ±5% variation on active weights)
+    // 2. Living Expression Modulation (breathing-synced ±5% variation on active weights,
+    //    soft-tapered upward near 1.0 so high weights don't flat-top clip at 1.0)
     for (let i = 0; i < MODULATED_CHANNELS.length; i++) {
       const entry = MODULATED_CHANNELS[i]!;
       const w = expressions[entry.ch];
       if (w > 0.005) {
-        const mod = 1 + BREATH_MOD_DEPTH * Math.sin(input.breathingPhase + entry.phaseOffset);
-        expressions[entry.ch] = clamp(w * mod, 0, 1);
+        const sinVal = Math.sin(input.breathingPhase + entry.phaseOffset);
+        const delta =
+          sinVal >= 0
+            ? Math.min(w * BREATH_MOD_DEPTH, Math.max(0, (1 - w) * 0.5)) * sinVal
+            : w * BREATH_MOD_DEPTH * sinVal;
+        expressions[entry.ch] = clamp(w + delta, 0, 1);
       }
     }
 

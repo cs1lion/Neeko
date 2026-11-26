@@ -26,9 +26,11 @@ Thumbs.db
 # Local runtime memory & SQLite state
 /data/
 apps/brain/data/
+apps/gateway/data/
 
-# Local tool artifacts (e.g. artboard canvas state)
+# Local tool artifacts (e.g. artboard canvas state, local key-entry helpers)
 .ryugi/
+tools/voice-key-wizard.html
 
 # Local optional 3D binary assets (synced directly on deploy:cloud)
 apps/client/public/models/*.vrm

@@ -1,10 +1,6 @@
-import { clamp } from '../engine/math.js';
-import type { VowelViseme } from '../engine/types.js';
+import { AudioLipSyncSampler, type LipSyncSampleMutable } from './audio-lipsync.js';
 
-export interface MicSampleMutable {
-  amplitude: number;
-  viseme: VowelViseme;
-}
+export type MicSampleMutable = LipSyncSampleMutable;
 
 export type MicStartResult =
   | { ok: true }
@@ -12,16 +8,14 @@ export type MicStartResult =
 
 /**
  * Browser WebAudio `AnalyserNode` microphone lip-sync sampler.
- * Pre-allocates typed arrays once on start so per-frame `sampleInto()` performs
- * ZERO heap allocations in the 60fps `useFrame` hot path.
+ * Delegates FFT vowel sampling to shared zero-allocation `AudioLipSyncSampler`.
  */
 export class MicLipSyncAnalyzer {
   private audioContext: AudioContext | null = null;
   private analyser: AnalyserNode | null = null;
   private mediaStream: MediaStream | null = null;
   private sourceNode: MediaStreamAudioSourceNode | null = null;
-  private timeData: Uint8Array<ArrayBuffer> | null = null;
-  private freqData: Uint8Array<ArrayBuffer> | null = null;
+  private readonly sampler = new AudioLipSyncSampler({ noiseFloor: 0.018, gainScale: 5.2 });
   private active = false;
 
   public isActive(): boolean {
@@ -100,8 +94,7 @@ export class MicLipSyncAnalyzer {
       this.analyser = analyser;
       this.mediaStream = stream;
       this.sourceNode = source;
-      this.timeData = new Uint8Array(new ArrayBuffer(analyser.fftSize));
-      this.freqData = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
+      this.sampler.attach(analyser);
       this.active = true;
 
       return { ok: true };
@@ -115,61 +108,18 @@ export class MicLipSyncAnalyzer {
     }
   }
 
-  /**
-   * Samples live RMS amplitude & rough formant-band vowel guess into `out` (zero allocation).
-   */
   public sampleInto(out: MicSampleMutable): void {
-    if (!this.active || !this.analyser || !this.timeData || !this.freqData) {
+    if (!this.active) {
       out.amplitude = 0;
       out.viseme = 'aa';
       return;
     }
-
-    this.analyser.getByteTimeDomainData(this.timeData);
-    let sumSq = 0;
-    const len = this.timeData.length;
-    for (let i = 0; i < len; i++) {
-      const centered = (this.timeData[i]! - 128) / 128;
-      sumSq += centered * centered;
-    }
-    const rms = Math.sqrt(sumSq / len);
-    // Noise gate + soft gain curve suitable for conversational phone mic distance
-    const gated = rms < 0.018 ? 0 : clamp((rms - 0.018) * 5.2, 0, 1);
-    out.amplitude = gated;
-
-    if (gated <= 0.01) {
-      return;
-    }
-
-    // Coarse 3-band spectral energy heuristic to vary vowel shapes organically
-    this.analyser.getByteFrequencyData(this.freqData);
-    let low = 0;
-    let mid = 0;
-    let high = 0;
-    const bins = this.freqData.length;
-    const lowEnd = Math.min(8, bins);
-    const midEnd = Math.min(24, bins);
-    const highEnd = Math.min(56, bins);
-
-    for (let i = 2; i < lowEnd; i++) low += this.freqData[i]!;
-    for (let i = lowEnd; i < midEnd; i++) mid += this.freqData[i]!;
-    for (let i = midEnd; i < highEnd; i++) high += this.freqData[i]!;
-
-    low /= Math.max(1, lowEnd - 2);
-    mid /= Math.max(1, midEnd - lowEnd);
-    high /= Math.max(1, highEnd - midEnd);
-
-    if (high > mid * 0.95 && high > low * 0.75) {
-      out.viseme = gated > 0.5 ? 'ee' : 'ih';
-    } else if (low > mid * 1.15) {
-      out.viseme = gated > 0.45 ? 'oh' : 'ou';
-    } else {
-      out.viseme = 'aa';
-    }
+    this.sampler.sampleInto(out);
   }
 
   public stop(): void {
     this.active = false;
+    this.sampler.detach();
     if (this.sourceNode) {
       try {
         this.sourceNode.disconnect();
@@ -187,7 +137,5 @@ export class MicLipSyncAnalyzer {
       this.audioContext = null;
     }
     this.analyser = null;
-    this.timeData = null;
-    this.freqData = null;
   }
 }

@@ -33,7 +33,7 @@ export function CallInviteOverlay({
               Neeko 主动来电中…
             </span>
           </div>
-          <span className="font-mono text-[10px] text-slate-400">预演通道</span>
+          <span className="font-mono text-[10px] text-slate-400">语音来电</span>
         </div>
 
         <p className="mt-1.5 text-xs leading-relaxed text-slate-100">{invite.content}</p>
@@ -45,7 +45,7 @@ export function CallInviteOverlay({
             onClick={() => onAccept(invite)}
             className="flex-1 rounded-2xl bg-emerald-500 py-2 text-xs font-semibold text-white shadow active:scale-[0.98] disabled:opacity-45"
           >
-            接听预演
+            接听语音
           </button>
           <button
             type="button"

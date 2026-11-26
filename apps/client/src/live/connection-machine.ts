@@ -289,13 +289,18 @@ export class LiveConnectionMachine {
     return sent;
   }
 
-  public sendCallResponse(callId: string, outcome: 'accepted' | 'declined'): boolean {
+  public sendCallResponse(
+    callId: string,
+    outcome: 'accepted' | 'declined',
+    options?: { readonly voiceTakeover?: boolean },
+  ): boolean {
     if (this.state.mode !== 'online') return false;
     return this.sendClientMessage({
       protocolVersion: PROTOCOL_VERSION,
       type: 'call.response',
       callId,
       outcome,
+      ...(options?.voiceTakeover !== undefined ? { voiceTakeover: options.voiceTakeover } : {}),
     });
   }
 

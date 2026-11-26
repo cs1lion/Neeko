@@ -111,6 +111,12 @@ export class BrainHttpServer {
         return;
       }
 
+      if (method === 'GET' && url.pathname === '/internal/voice/context') {
+        const ctx = await this.brain.getVoiceContext();
+        sendJson(res, 200, ctx);
+        return;
+      }
+
       if (method === 'POST' && url.pathname === '/internal/inbox') {
         const body = await readJsonBody(req);
         const event = InboxEventSchema.parse(body);

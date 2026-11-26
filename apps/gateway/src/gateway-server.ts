@@ -31,6 +31,7 @@ import {
 import type { CronPatrolRequest, CronPatrolResult } from './cron-patrol.js';
 import { OwnerAuthManager } from './owner-auth.js';
 import { tryServeStaticAsset } from './static-assets.js';
+import { VoiceWsServer, type VoiceWsSessionFactory } from './voice/voice-ws-server.js';
 import { verifyEmailWebhookSecret, verifyGitHubSignature256 } from './webhook-verify.js';
 
 export interface GatewayServerOptions {
@@ -44,6 +45,8 @@ export interface GatewayServerOptions {
   readonly emailProxy?: EmailProxyService;
   readonly githubWebhookSecret?: string;
   readonly emailWebhookSecret?: string;
+  readonly voiceHandler?: VoiceWsSessionFactory;
+  readonly voiceHeartbeatIntervalMs?: number;
   readonly onBrainDeltaEvents?: (events: readonly BrainDeltaEvent[]) => void | Promise<void>;
   readonly onCronPatrol?: (
     request: CronPatrolRequest,
@@ -103,6 +106,9 @@ export class GatewayServer {
   private seq = 0;
   private httpServer: http.Server | null = null;
   private wss: WebSocketServer | null = null;
+  private voiceWss: WebSocketServer | null = null;
+  private readonly voiceServer: VoiceWsServer;
+  private readonly voiceEnabled: boolean;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private readonly clients = new Set<TrackedSocket>();
 
@@ -121,6 +127,14 @@ export class GatewayServer {
     this.onBrainDeltaEvents = options.onBrainDeltaEvents;
     this.onCronPatrol = options.onCronPatrol;
     this.onExtraRoute = options.onExtraRoute;
+    this.voiceEnabled = Boolean(options.voiceHandler);
+    this.voiceServer = new VoiceWsServer({
+      sessionFactory: options.voiceHandler,
+      heartbeatIntervalMs: options.voiceHeartbeatIntervalMs,
+      onDiagnosticError: (msg) => {
+        console.warn(`[gateway/voice] ${msg}`);
+      },
+    });
   }
 
   private nextSeq(): number {
@@ -146,11 +160,13 @@ export class GatewayServer {
 
     const wss = new WebSocketServer({ noServer: true, maxPayload: 1_048_576 });
     this.wss = wss;
+    const voiceWss = new WebSocketServer({ noServer: true, maxPayload: 262_144 });
+    this.voiceWss = voiceWss;
 
     server.on('upgrade', (request, socket, head) => {
       try {
         const url = new URL(request.url ?? '/', 'http://127.0.0.1');
-        if (url.pathname !== '/ws') {
+        if (url.pathname !== '/ws' && url.pathname !== '/ws/voice') {
           socket.destroy();
           return;
         }
@@ -168,8 +184,9 @@ export class GatewayServer {
           socket.destroy();
           return;
         }
-        wss.handleUpgrade(request, socket, head, (ws) => {
-          wss.emit('connection', ws, request);
+        const targetWss = url.pathname === '/ws/voice' ? voiceWss : wss;
+        targetWss.handleUpgrade(request, socket, head, (ws) => {
+          targetWss.emit('connection', ws, request);
         });
       } catch {
         socket.destroy();
@@ -178,6 +195,26 @@ export class GatewayServer {
 
     wss.on('connection', (ws) => {
       this.handleWsConnection(ws);
+    });
+
+    voiceWss.on('connection', (ws) => {
+      if (!this.voiceEnabled) {
+        try {
+          ws.send(
+            JSON.stringify({
+              type: 'voice.error',
+              code: 'VOICE_DISABLED',
+              message: '实时语音通道未启用',
+              recoverable: false,
+            }),
+          );
+          ws.close(1008, 'Voice disabled');
+        } catch {
+          ws.terminate();
+        }
+        return;
+      }
+      this.voiceServer.handleConnection(ws);
     });
 
     await new Promise<void>((resolve, reject) => {
@@ -235,6 +272,18 @@ export class GatewayServer {
       client.ws.terminate();
     }
     this.clients.clear();
+    this.voiceServer.stop();
+
+    if (this.voiceWss) {
+      const vw = this.voiceWss;
+      this.voiceWss = null;
+      for (const client of vw.clients) {
+        client.terminate();
+      }
+      await new Promise<void>((resolve) => {
+        vw.close(() => resolve());
+      });
+    }
 
     if (this.wss) {
       const w = this.wss;
@@ -359,6 +408,9 @@ export class GatewayServer {
             payload: {
               callId: parsed.callId,
               outcome: parsed.outcome,
+              ...(parsed.voiceTakeover !== undefined
+                ? { voiceTakeover: parsed.voiceTakeover }
+                : {}),
             },
           };
           await this.brainTransport.enqueueEvent(event);
@@ -385,6 +437,7 @@ export class GatewayServer {
   private broadcastDeltaEvents(events: readonly BrainDeltaEvent[]): void {
     for (const delta of events) {
       const msg = this.mapDeltaToServerMessage(delta);
+      if (!msg) continue;
       const serialized = JSON.stringify(msg);
       for (const client of this.clients) {
         if (client.ws.readyState === client.ws.OPEN) {
@@ -394,7 +447,7 @@ export class GatewayServer {
     }
   }
 
-  private mapDeltaToServerMessage(delta: BrainDeltaEvent): ServerToClientMessage {
+  private mapDeltaToServerMessage(delta: BrainDeltaEvent): ServerToClientMessage | null {
     const base = {
       protocolVersion: PROTOCOL_VERSION,
       serverEpoch: this.serverEpoch,
@@ -421,6 +474,8 @@ export class GatewayServer {
         return { ...base, type: 'memory.updated', memorySummary: delta.memorySummary };
       case 'weather.updated':
         return { ...base, type: 'weather.updated', weatherState: delta.weatherState };
+      case 'voice.task_completed':
+        return null;
     }
   }
 
@@ -498,7 +553,10 @@ export class GatewayServer {
       }
 
       if (method === 'GET' && url.pathname === '/api/auth/me') {
-        sendJson(res, 200, this.ownerAuth.getAuthStatus(req));
+        sendJson(res, 200, {
+          ...this.ownerAuth.getAuthStatus(req),
+          voiceEnabled: this.voiceEnabled,
+        });
         return;
       }
 

@@ -276,6 +276,7 @@ export const AuthStatusSchema = z.object({
   authenticated: z.boolean(),
   authRequired: z.boolean(),
   debugRoutesEnabled: z.boolean(),
+  voiceEnabled: z.boolean().optional(),
 });
 export type AuthStatus = z.infer<typeof AuthStatusSchema>;
 

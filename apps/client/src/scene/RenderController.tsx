@@ -1,3 +1,4 @@
+import type { VoiceBodyOutfit, VoiceBodyPosture } from '@neeko/protocol';
 import { useFrame, useThree } from '@react-three/fiber';
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
@@ -6,7 +7,7 @@ import {
   clampAnimationTimeScale,
   type LookDevToneMappingMode,
 } from '../engine/lookdev-qa.js';
-import type { SceneBridge } from './scene-bridge.js';
+import { syncVoiceLipSyncInputs, type SceneBridge } from './scene-bridge.js';
 
 function resolveThreeToneMapping(mode: LookDevToneMappingMode): THREE.ToneMapping {
   switch (mode) {
@@ -53,6 +54,8 @@ export function RenderController({
   const lastRoomNotifSeqRef = useRef(0);
   const lastChoreoIdRef = useRef(bridge.choreography.getActiveId());
   const appliedToneMappingRef = useRef<LookDevToneMappingMode | null>(null);
+  const lastBodyPostureRef = useRef<VoiceBodyPosture>('stand');
+  const lastChoreographyOutfitRef = useRef<VoiceBodyOutfit>('work');
 
   // Run headless runtime step FIRST on every rendered frame (no React setState!)
   useFrame(() => {
@@ -118,17 +121,18 @@ export function RenderController({
       bridge.onRoomNotification?.(bridge.roomInteraction.state.lastNotificationQuip);
     }
 
-    if (bridge.micAnalyzer.isActive()) {
-      bridge.micAnalyzer.sampleInto(bridge.micSampleScratch);
-      bridge.inputs.micActive = true;
-      bridge.inputs.micAmplitude = bridge.micSampleScratch.amplitude;
-      bridge.inputs.micViseme = bridge.micSampleScratch.viseme;
-    } else {
-      bridge.inputs.micActive = false;
-      bridge.inputs.micAmplitude = 0;
-    }
+    syncVoiceLipSyncInputs(bridge);
 
     bridge.runtime.step(dt, bridge.inputs);
+
+    if (bridge.runtime.frame.locomotion.posture !== lastBodyPostureRef.current) {
+      lastBodyPostureRef.current = bridge.runtime.frame.locomotion.posture;
+      bridge.onBodyPostureChange?.(lastBodyPostureRef.current);
+    }
+    if (bridge.runtime.frame.choreography.outfitPreset !== lastChoreographyOutfitRef.current) {
+      lastChoreographyOutfitRef.current = bridge.runtime.frame.choreography.outfitPreset;
+      bridge.onChoreographyOutfitChange?.(lastChoreographyOutfitRef.current);
+    }
 
     if (
       bridge.runtime.frame.cameraReactionSeq !== lastHandledReactionSeqRef.current &&

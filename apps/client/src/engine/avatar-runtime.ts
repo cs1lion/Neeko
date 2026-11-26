@@ -12,6 +12,10 @@ import {
   type CameraAwarenessReaction,
 } from './camera-awareness.js';
 import {
+  ChoreographyEngine,
+  createInitialChoreographyFrameOutput,
+} from './choreography-engine.js';
+import {
   createZeroExpressionStateMap,
   writeProtocolExpressionTargets,
 } from './expression-mapper.js';
@@ -33,6 +37,7 @@ import {
   type AvatarRuntimeInputs,
   type BaseMotionSlot,
   type BonePoseMap,
+  type ChoreographyMotionSlot,
   type ExpressionChannel,
   type ExpressionStateMap,
   type PokeZone,
@@ -123,6 +128,8 @@ export class AvatarRuntime {
   private pokeBlushPulse = 0;
   private modelLacksNativeBlush = false;
 
+  /** Pre-allocated choreography arbiter for Stage 5A voice directives. */
+  public readonly choreography: ChoreographyEngine;
   /** Pre-allocated frame output updated in place on every `step()` call. */
   public readonly frame: AvatarFrameOutput;
 
@@ -140,6 +147,7 @@ export class AvatarRuntime {
     this.activityDirector = new ActivityDirector(rng);
     this.cameraAwareness = new CameraAwarenessEngine();
     this.facialMicroLifeEngine = new FacialMicroLifeEngine(rng);
+    this.choreography = new ChoreographyEngine();
 
     this.expressionTargets = createZeroExpressionStateMap();
     const springs = {} as Record<ExpressionChannel, SpringScalar>;
@@ -202,6 +210,7 @@ export class AvatarRuntime {
       pokeBlushPulse: 0,
       avatarFadeOpacity: 1,
       lighting: createInitialComputedLighting(),
+      choreography: createInitialChoreographyFrameOutput(),
       wantsHighFps: false,
     };
   }
@@ -285,12 +294,33 @@ export class AvatarRuntime {
     }
     this.frame.pokeBlushPulse = this.pokeBlushPulse;
 
+    // 0b. Voice choreography priority arbitration & timeline (zero allocations)
+    this.choreography.step(
+      dt,
+      this.frame.elapsedSec,
+      this.frame.locomotion.posture,
+      inputs.outfit ?? 'work',
+      this.frame.choreography,
+    );
+
     // 1. Expressions via second-order spring-damper
     writeProtocolExpressionTargets(
       inputs.command.expressions,
       this.pokeBlushPulse,
       this.expressionTargets,
     );
+    if (this.frame.choreography.hasExpressionOverride) {
+      const co = this.frame.choreography.expressionOverrides;
+      this.expressionTargets.happy = co.happy;
+      this.expressionTargets.angry = co.angry;
+      this.expressionTargets.sad = co.sad;
+      this.expressionTargets.relaxed = co.relaxed;
+      this.expressionTargets.surprised = co.surprised;
+      this.expressionTargets.neutral = co.neutral;
+      this.expressionTargets.pout = co.pout;
+      this.expressionTargets.smirk = co.smirk;
+      this.expressionTargets.blush = clamp(co.blush + this.pokeBlushPulse * 0.55, 0, 1);
+    }
     if (this.cameraReflexRemainingSec > 0 && this.activeCameraReflex && !this.activeCameraReflex.downgraded) {
       const ch = this.activeCameraReflex.expressionChannel;
       this.expressionTargets[ch] = Math.max(
@@ -388,7 +418,9 @@ export class AvatarRuntime {
     const effectiveGazeTarget =
       this.cameraReflexRemainingSec > 0 && this.activeCameraReflex
         ? this.activeCameraReflex.gazeOverride
-        : inputs.command.gazeTarget;
+        : this.frame.choreography.hasGazeOverride
+          ? this.frame.choreography.gazeOverride
+          : inputs.command.gazeTarget;
 
     this.attentionCtxScratch.lifeMode = this.frame.activity.lifeMode;
     this.attentionCtxScratch.focusKind = this.frame.activity.focusKind;
@@ -456,13 +488,20 @@ export class AvatarRuntime {
     );
 
     // 6. Procedural Humanoid Base Motion + Normalized Bone pose & gesture engine
-    const activeBaseMotion: BaseMotionSlot = stageMotion.active
+    const rawBaseMotion: ChoreographyMotionSlot = stageMotion.active
       ? 'stage_perform'
       : this.frame.locomotion.isMoving
         ? 'walk'
-        : inputs.baseMotion && inputs.baseMotion !== 'idle'
-          ? inputs.baseMotion
-          : this.frame.activity.recommendedMotion;
+        : this.frame.choreography.motionSlot
+          ? this.frame.choreography.motionSlot
+          : inputs.baseMotion && inputs.baseMotion !== 'idle'
+            ? inputs.baseMotion
+            : this.frame.activity.recommendedMotion;
+    const activeBaseMotion: ChoreographyMotionSlot =
+      this.frame.locomotion.posture === 'sit' &&
+      (rawBaseMotion === 'walk' || rawBaseMotion === 'trip_recover')
+        ? 'sit_idle'
+        : rawBaseMotion;
     const useBaseTrack = activeBaseMotion !== 'idle' || stageMotion.active;
     if (useBaseTrack) {
       this.motionTrackEngine.step(dt, activeBaseMotion, stageMotion, this.baseBonesScratch);
@@ -473,7 +512,7 @@ export class AvatarRuntime {
       this.activeCameraReflex &&
       !this.activeCameraReflex.downgraded
         ? this.activeCameraReflex.gesture
-        : inputs.command.gesture;
+        : (this.frame.choreography.gestureOverride ?? inputs.command.gesture);
 
     const shyBodyBoost = this.modelLacksNativeBlush ? this.frame.expressions.blush : 0;
     this.frame.hipsOffsetY = this.gestureEngine.step(
@@ -515,6 +554,8 @@ export class AvatarRuntime {
       this.frame.activeLipSyncSource !== 'idle' ||
       this.frame.lipSyncAmplitude > 0.02 ||
       this.pokeBlushPulse > 0.02 ||
+      this.frame.choreography.waitingForTts ||
+      this.frame.choreography.motionSlot !== null ||
       anyExpressionMoving ||
       this.gestureEngine.isGestureTransitioning();
 

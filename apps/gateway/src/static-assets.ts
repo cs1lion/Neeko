@@ -19,6 +19,7 @@ const MIME_TYPES: Readonly<Record<string, string>> = {
   '.jpeg': 'image/jpeg',
   '.webp': 'image/webp',
   '.wasm': 'application/wasm',
+  '.pcm': 'application/octet-stream',
   '.ico': 'image/x-icon',
 };
 
@@ -38,7 +39,8 @@ export async function tryServeStaticAsset(
   if (
     pathname.startsWith('/api/') ||
     pathname.startsWith('/internal/') ||
-    pathname === '/ws'
+    pathname === '/ws' ||
+    pathname === '/ws/voice'
   ) {
     return false;
   }
@@ -84,8 +86,15 @@ export async function tryServeStaticAsset(
   const normalizedRel = path.relative(rootResolved, candidate).replace(/\\/g, '/');
 
   let cacheControl = 'public, max-age=3600';
-  if (ext === '.html') {
+  if (ext === '.html' || normalizedRel.startsWith('worklets/')) {
     cacheControl = 'no-cache';
+  } else if (normalizedRel === 'audio/fillers/manifest.json') {
+    // Short cache: the filler manifest is re-baked whenever voice directives change.
+    cacheControl = 'public, max-age=300';
+  } else if (normalizedRel.startsWith('audio/fillers/') && ext === '.pcm') {
+    // Baked PCM fillers are content-addressed by id and never edited in place; a long
+    // max-age keeps iPhone Safari on local disk cache and skips the edge TTFB entirely.
+    cacheControl = 'public, max-age=604800';
   } else if (normalizedRel.startsWith('assets/')) {
     cacheControl = 'public, max-age=31536000, immutable';
   } else if (ext === '.vrm' || ext === '.vrma' || ext === '.glb') {

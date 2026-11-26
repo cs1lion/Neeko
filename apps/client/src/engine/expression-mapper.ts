@@ -5,6 +5,8 @@ import {
   VOWEL_VISEMES,
   type ExpressionChannel,
   type ExpressionStateMap,
+  type EyeVfxChannel,
+  type HeadVfxChannel,
   type VisemeWeightMap,
   type VowelViseme,
 } from './types.js';
@@ -56,6 +58,10 @@ export interface ResolvedExpressionBindings {
   readonly channels: Readonly<Record<ExpressionChannel, string | null>>;
   /** Resolved actual VRM expression key for each vowel viseme, or null if absent. */
   readonly visemes: Readonly<Record<VowelViseme, string | null>>;
+  /** Resolved actual VRM expression key for head VFX (`vfx_anger`, `vfx_question`, `vfx_bulb`). */
+  readonly headVfx: Readonly<Record<HeadVfxChannel, string | null>>;
+  /** Resolved actual VRM expression key for eye VFX (`star_eyes`, `dark_eyes`, `spiral_eyes`). */
+  readonly eyeVfx: Readonly<Record<EyeVfxChannel, string | null>>;
   readonly hasNativeBlush: boolean;
   readonly hasNativePout: boolean;
   readonly hasNativeSmirk: boolean;
@@ -117,9 +123,23 @@ export function resolveVrmExpressionBindings(
     visemes[v] = findMatchingExpressionKey(availableExpressionNames, VISEME_ALIASES[v], false);
   }
 
+  const headVfx: Record<HeadVfxChannel, string | null> = {
+    vfx_anger: findMatchingExpressionKey(availableExpressionNames, ['vfx_anger'], false),
+    vfx_question: findMatchingExpressionKey(availableExpressionNames, ['vfx_question'], false),
+    vfx_bulb: findMatchingExpressionKey(availableExpressionNames, ['vfx_bulb'], false),
+  };
+
+  const eyeVfx: Record<EyeVfxChannel, string | null> = {
+    star_eyes: findMatchingExpressionKey(availableExpressionNames, ['star_eyes'], false),
+    dark_eyes: findMatchingExpressionKey(availableExpressionNames, ['dark_eyes'], false),
+    spiral_eyes: findMatchingExpressionKey(availableExpressionNames, ['spiral_eyes'], false),
+  };
+
   return {
     channels,
     visemes,
+    headVfx,
+    eyeVfx,
     hasNativeBlush: channels.blush !== null,
     hasNativePout: channels.pout !== null,
     hasNativeSmirk: channels.smirk !== null,

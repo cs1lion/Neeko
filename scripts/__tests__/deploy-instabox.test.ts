@@ -3,16 +3,20 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  collectVoiceRuntimeEnv,
   loadDeployEnvFile,
   renderAllInOneRuntimeEnvFile,
   renderAllInOneSystemdUnits,
   renderBrainSystemdUnit,
   renderRuntimeEnvFile,
+  renderVoiceEnvInstallCommand,
+  renderVoiceRuntimeEnvFile,
   runDeployCli,
   shouldIncludeInAllInOneBundle,
   shouldIncludeInBrainBundle,
   validateAllInOneEnv,
   verifyBrainHealthEnvReady,
+  VOICE_RUNTIME_ENV_KEYS,
 } from '../deploy-instabox.js';
 
 describe('Step 4 T6 — InstaBox deploy bundle, systemd Org Secrets wrapper & envReady verification', () => {
@@ -231,13 +235,113 @@ describe('Step 4 T6 — InstaBox deploy bundle, systemd Org Secrets wrapper & en
     expect(units.gateway).toContain('Environment=NEEKO_GATEWAY_URL=http://127.0.0.1:4100');
     expect(units.gateway).toContain('Environment=FEISHU_CONNECTION_MODE=webhook');
     expect(units.gateway).toContain('Environment=NEEKO_SINGLE_BOX_MODE=true');
+    expect(units.gateway).toContain('EnvironmentFile=-/data/neeko/runtime.voice.env');
     expect(units.gateway).toContain(
-      "ExecStart=/bin/bash -lc 'set -a && source /data/neeko/runtime.env && set +a && exec",
+      "ExecStart=/bin/bash -lc 'set -a; . /data/neeko/runtime.env; if [ -f /data/neeko/runtime.voice.env ]; then . /data/neeko/runtime.voice.env; fi; set +a; exec",
     );
     expect(units.brain).toContain('Description=Neeko Always-On Brain Service');
     expect(units.brain).toContain('StartLimitIntervalSec=0');
     expect(units.gateway).toContain('After=network-online.target neeko-brain.service');
     expect(units.brain).toContain('WorkingDirectory=/opt/neeko');
+  });
+
+  it('keeps voice keys out of runtime.env and layers runtime.voice.env via an optional EnvironmentFile', () => {
+    const config = {
+      publicOrigin: 'https://neeko.example.com',
+      internalToken: 'internal-token',
+      ownerToken: 'owner-token-at-least-24-characters',
+      feishuAppId: 'cli_xxx',
+      feishuAppSecret: 'feishu-secret',
+      feishuAllowedOpenId: 'ou_owner',
+      feishuVerificationToken: 'verify-token',
+      // Voice keys must be ignored even if someone passes them in the main config.
+      voiceEnabled: true,
+      asrApiKey: 'sk-voice-should-never-land-here',
+      visionModel: 'glm-4v-flash',
+    } as unknown as Parameters<typeof renderAllInOneRuntimeEnvFile>[0];
+    const envFile = renderAllInOneRuntimeEnvFile(config);
+    for (const key of VOICE_RUNTIME_ENV_KEYS) {
+      expect(envFile).not.toContain(`${key}=`);
+    }
+    expect(envFile).not.toContain('sk-voice-should-never-land-here');
+
+    const units = renderAllInOneSystemdUnits();
+    expect(units.gateway).toContain('EnvironmentFile=-/data/neeko/runtime.voice.env');
+    // Voice env is sourced AFTER runtime.env so voice keys win on any future overlap.
+    expect(units.gateway.indexOf('. /data/neeko/runtime.env')).toBeLessThan(
+      units.gateway.indexOf('. /data/neeko/runtime.voice.env'),
+    );
+    expect(units.brain).not.toContain('runtime.voice.env');
+  });
+
+  it('renders runtime.voice.env from a strict whitelist and never lets deploy delete it', () => {
+    const voiceEnv = renderVoiceRuntimeEnvFile({
+      NEEKO_VOICE_ENABLED: 'true',
+      NEEKO_ASR_MODEL: 'paraformer-realtime-v2',
+      NEEKO_TTS_PROVIDER: 'fish',
+      NEEKO_FISH_MODEL: 's2.1-pro-free',
+      NEEKO_FISH_SPEED: '1.15',
+      NEEKO_TTS_VOICE_ID: 'voice-id-123',
+      NEEKO_VOICE_VISION_MODEL: 'glm-4v-flash',
+      NEEKO_ASR_API_KEY: 'placeholder-asr-secret',
+      // Unknown / non-voice keys are dropped by the whitelist.
+      NEEKO_LLM_API_KEY: 'sk-must-not-be-here',
+      NEEKO_OPS_NOISE: 'noise',
+    } as Parameters<typeof renderVoiceRuntimeEnvFile>[0]);
+
+    expect(voiceEnv).toContain('NEEKO_VOICE_ENABLED=true');
+    expect(voiceEnv).toContain('NEEKO_VOICE_VISION_MODEL=glm-4v-flash');
+    expect(voiceEnv).toContain('NEEKO_FISH_SPEED=1.15');
+    expect(voiceEnv).toContain('NEEKO_ASR_API_KEY=placeholder-asr-secret');
+    expect(voiceEnv).not.toContain('sk-must-not-be-here');
+    expect(voiceEnv).not.toContain('NEEKO_OPS_NOISE');
+    expect(voiceEnv.startsWith('#')).toBe(true);
+
+    const collected = collectVoiceRuntimeEnv({
+      NEEKO_VOICE_ENABLED: 'true',
+      NEEKO_ASR_API_KEY: 'asr',
+      NEEKO_LLM_API_KEY: 'llm',
+    } as Record<string, string | undefined>);
+    expect(collected).toEqual({ NEEKO_VOICE_ENABLED: 'true', NEEKO_ASR_API_KEY: 'asr' });
+
+    const install = renderVoiceEnvInstallCommand();
+    expect(install).toContain('if [ -f /data/neeko/runtime.voice.env ]');
+    expect(install).toContain('sudo install -m 600 -o root -g root');
+    expect(install).not.toMatch(/rm\s+(-\w+\s+)?\/data\/neeko\/runtime\.voice\.env/);
+  });
+
+  it('reports voice env as preserved (not seeded) when --seed-voice-env is absent', async () => {
+    const logs: string[] = [];
+    const calls: Array<{ file: string; args: readonly string[] }> = [];
+    const exitCode = await runDeployCli(
+      ['--mode', 'allinone', '--dry-run', '--box', 'neeko-cloud'],
+      {
+        log: (line) => logs.push(line),
+        execCmd: (file, args) => {
+          calls.push({ file, args });
+          return '';
+        },
+      },
+    );
+    expect(exitCode).toBe(0);
+    expect(logs.join('\n')).toContain('preserved as-is');
+    expect(calls).toHaveLength(0);
+  });
+
+  it('logs the guarded seed mode when --seed-voice-env is requested (never overwrites an existing file)', async () => {
+    const logs: string[] = [];
+    const exitCode = await runDeployCli(
+      ['--mode', 'allinone', '--dry-run', '--seed-voice-env', '--box', 'neeko-cloud'],
+      {
+        log: (line) => logs.push(line),
+        execCmd: () => {
+          throw new Error('dry run must not shell out');
+        },
+      },
+    );
+    expect(exitCode).toBe(0);
+    expect(logs.join('\n')).toContain('seeded only when absent');
+    expect(logs.join('\n')).toContain('EnvironmentFile=-/data/neeko/runtime.voice.env');
   });
 
   it('validates all-in-one required env without printing values', () => {

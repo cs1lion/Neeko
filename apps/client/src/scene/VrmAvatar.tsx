@@ -1,3 +1,4 @@
+import type { VoiceBodyOutfit } from '@neeko/protocol';
 import { useFrame } from '@react-three/fiber';
 import type { VRMHumanBoneName } from '@pixiv/three-vrm';
 import { useEffect, useMemo, useRef } from 'react';
@@ -8,6 +9,7 @@ import {
 } from '../engine/expression-mapper.js';
 import { clamp, damp } from '../engine/math.js';
 import {
+  DEFAULT_OFF_DUTY_OUTFIT,
   DEFAULT_WORK_OUTFIT,
   EXPRESSION_CHANNELS,
   NORMALIZED_BONE_NAMES,
@@ -51,6 +53,20 @@ const OUTFIT_BURST_SEC = 0.65;
 const OUTFIT_REACTION_SEC = 0.45;
 // Indices into NORMALIZED_BONE_NAMES for chest, upperChest, neck, head, leftShoulder, rightShoulder
 const OVERLAY_BONE_INDICES = [2, 3, 4, 5, 6, 7] as const;
+
+const OUTFIT_NODE_RULES: ReadonlyArray<{
+  readonly name: string;
+  readonly workVisible: boolean;
+  readonly offDutyVisible: boolean;
+}> = [
+  { name: 'MaidHeadband', workVisible: true, offDutyVisible: false },
+  { name: 'MaidApron', workVisible: true, offDutyVisible: false },
+  { name: 'MaidGlasses', workVisible: true, offDutyVisible: false },
+  { name: 'Accessory_Glasses', workVisible: false, offDutyVisible: true },
+  { name: 'Accessory_Headphones', workVisible: false, offDutyVisible: true },
+  { name: 'Accessory_Hairpin', workVisible: false, offDutyVisible: true },
+  { name: 'Accessory_InternBadge', workVisible: true, offDutyVisible: true },
+];
 
 /**
  * Elastic pop curve peaking at ~1.15 and settling smoothly at 1.0.
@@ -111,10 +127,16 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
   const smoothedChannelsRef = useRef(createZeroSmoothedChannels());
   const smoothedEyeVfxRef = useRef(createZeroSmoothedEyes());
   const headVfxAnimRef = useRef(createHeadVfxState());
+  const headVfxWeightsRef = useRef<Record<VfxHeadExpression, number>>({
+    vfx_anger: 0,
+    vfx_question: 0,
+    vfx_bulb: 0,
+  });
   const smoothedHeadRollRef = useRef(0);
   const smoothedHeadPitchOffsetRef = useRef(0);
 
-  const prevOutfitVisRef = useRef<OutfitVisibilityMap>({ ...DEFAULT_WORK_OUTFIT });
+  const prevInputOutfitVisRef = useRef<OutfitVisibilityMap>({ ...DEFAULT_WORK_OUTFIT });
+  const lastOutfitRef = useRef<VoiceBodyOutfit | null>(null);
   const lastOutfitSeqRef = useRef(bridge.outfitTransitionSeq);
   const outfitBurstRemainingRef = useRef(0);
   const outfitReactionRemainingRef = useRef(0);
@@ -128,6 +150,8 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
   const qaCacheRef = useRef<AvatarQaMaterialCache | null>(null);
   const appliedViewModeRef = useRef<LookDevViewMode>('normal');
   const appliedFaceShadowRef = useRef(false);
+  const lastRequestedClipKeyRef = useRef<string | null>(null);
+  const lastChoreoTurnIdRef = useRef<number>(0);
 
   const boundMixer = useMemo<BoundVrmaMixer | null>(() => {
     if (!vrmaLibrary || vrmaLibrary.animations.size === 0) return null;
@@ -136,8 +160,10 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
 
   useEffect(() => {
     hasOverlayAppliedRef.current = false;
+    lastRequestedClipKeyRef.current = null;
     return () => {
       hasOverlayAppliedRef.current = false;
+      lastRequestedClipKeyRef.current = null;
       boundMixer?.dispose();
     };
   }, [boundMixer]);
@@ -205,7 +231,57 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
     return { nodes, headTrackingNode, chestTrackingNode };
   }, [asset]);
 
+  const accessoryBindings = useMemo(() => {
+    const outfitNodes: Array<{
+      node: THREE.Object3D;
+      workVisible: boolean;
+      offDutyVisible: boolean;
+    }> = [];
+    for (const rule of OUTFIT_NODE_RULES) {
+      const found = asset.vrm.scene.getObjectByName(rule.name);
+      if (found) {
+        outfitNodes.push({
+          node: found,
+          workVisible: rule.workVisible,
+          offDutyVisible: rule.offDutyVisible,
+        });
+      }
+    }
+
+    const badgeMats = new Set<{ emissiveIntensity: number }>();
+    const collectBadgeMats = (obj: THREE.Object3D, forceCollect: boolean) => {
+      if (obj instanceof THREE.Mesh) {
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const mat of mats) {
+          if (!mat) continue;
+          const isTarget = forceCollect || mat.name === 'Neeko_Accessories_MToon';
+          if (
+            isTarget &&
+            'emissiveIntensity' in mat &&
+            typeof (mat as { emissiveIntensity?: unknown }).emissiveIntensity === 'number'
+          ) {
+            badgeMats.add(mat as unknown as { emissiveIntensity: number });
+          }
+        }
+      }
+    };
+
+    const badgeNode = asset.vrm.scene.getObjectByName('Accessory_InternBadge');
+    if (badgeNode) {
+      badgeNode.traverse((child) => collectBadgeMats(child, true));
+    }
+    asset.vrm.scene.traverse((obj) => collectBadgeMats(obj, false));
+
+    return {
+      outfitNodes,
+      badgeMaterials: [...badgeMats],
+    };
+  }, [asset]);
+
   useEffect(() => {
+    lastOutfitRef.current = null;
+    lastRequestedClipKeyRef.current = null;
+    lastChoreoTurnIdRef.current = 0;
     baseGroundYRef.current = asset.vrm.scene.position.y;
     bridge.runtime.setModelLacksNativeBlush(!asset.expressionBindings.hasNativeBlush);
     bridge.runtime.resetAvatarFade();
@@ -251,24 +327,48 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
     const choreo = bridge.choreography.frame;
     const dt = bridge.scaledFrameDeltaSec;
 
-    // 0. Sync outfit visibility diffs & trigger transition burst + light body reaction
+    // 0. Sync outfit visibility diffs & voice choreography outfitPreset + burst/nod reaction
     const outfitVis = bridge.inputs.outfitVisibility;
     let outfitChanged = false;
     if (bridge.outfitTransitionSeq !== lastOutfitSeqRef.current) {
       lastOutfitSeqRef.current = bridge.outfitTransitionSeq;
       outfitChanged = true;
     }
+
+    const nextVoiceOutfit = frame.choreography.outfitPreset;
+    if (nextVoiceOutfit !== lastOutfitRef.current) {
+      const wasInitialized = lastOutfitRef.current !== null;
+      lastOutfitRef.current = nextVoiceOutfit;
+      const presetMap =
+        nextVoiceOutfit === 'off_duty' ? DEFAULT_OFF_DUTY_OUTFIT : DEFAULT_WORK_OUTFIT;
+      for (let i = 0; i < OUTFIT_NODE_IDS.length; i++) {
+        const id = OUTFIT_NODE_IDS[i]!;
+        const node = asset.toggleNodes.get(id);
+        if (node) {
+          node.visible = presetMap[id];
+        }
+      }
+      for (let i = 0; i < accessoryBindings.outfitNodes.length; i++) {
+        const entry = accessoryBindings.outfitNodes[i]!;
+        entry.node.visible =
+          nextVoiceOutfit === 'off_duty' ? entry.offDutyVisible : entry.workVisible;
+      }
+      if (wasInitialized) {
+        outfitChanged = true;
+      }
+    }
+
     if (outfitVis && asset.toggleNodes.size > 0) {
       for (let i = 0; i < OUTFIT_NODE_IDS.length; i++) {
         const id = OUTFIT_NODE_IDS[i]!;
         const visible = outfitVis[id];
-        if (prevOutfitVisRef.current[id] !== visible) {
-          prevOutfitVisRef.current[id] = visible;
+        if (prevInputOutfitVisRef.current[id] !== visible) {
+          prevInputOutfitVisRef.current[id] = visible;
           outfitChanged = true;
-        }
-        const node = asset.toggleNodes.get(id);
-        if (node) {
-          node.visible = visible;
+          const node = asset.toggleNodes.get(id);
+          if (node) {
+            node.visible = visible;
+          }
         }
       }
     }
@@ -330,19 +430,30 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
     const stageMotion = bridge.inputs.stageMotion;
     const baseClipKey = loc.isMoving
       ? 'walk'
-      : frame.activity.recommendedMotion === 'sit_idle'
+      : frame.activity.recommendedMotion === 'sit_idle' || loc.posture === 'sit'
         ? 'sit_idle'
         : 'idle';
-    const requestedClipKey =
+    const rawClipKey =
       stageMotion?.active && stageMotion.clipName
         ? stageMotion.clipName
         : choreo.active && choreo.motionSlot
           ? choreo.motionSlot
           : loc.isMoving
             ? 'walk'
-            : bridge.inputs.baseMotion && bridge.inputs.baseMotion !== 'idle'
-              ? bridge.inputs.baseMotion
-              : baseClipKey;
+            : frame.choreography.motionSlot
+              ? frame.choreography.motionSlot
+              : bridge.inputs.baseMotion && bridge.inputs.baseMotion !== 'idle'
+                ? bridge.inputs.baseMotion
+                : baseClipKey;
+    const requestedClipKey =
+      loc.posture === 'sit' && (rawClipKey === 'walk' || rawClipKey === 'trip_recover')
+        ? 'sit_idle'
+        : rawClipKey;
+
+    if (frame.choreography.activeTurnId !== lastChoreoTurnIdRef.current) {
+      lastChoreoTurnIdRef.current = frame.choreography.activeTurnId;
+      lastRequestedClipKeyRef.current = null;
+    }
 
     const targetAction = boundMixer?.actions.get(requestedClipKey) ?? null;
 
@@ -353,8 +464,11 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
     }
 
     if (boundMixer && targetAction) {
-      if (boundMixer.getActiveKey() !== requestedClipKey) {
-        boundMixer.playClip(requestedClipKey, CROSSFADE_SEC);
+      if (lastRequestedClipKeyRef.current !== requestedClipKey) {
+        lastRequestedClipKeyRef.current = requestedClipKey;
+        if (boundMixer.getActiveKey() !== requestedClipKey) {
+          boundMixer.playClip(requestedClipKey, CROSSFADE_SEC);
+        }
       }
 
       if (stageMotion?.active && stageMotion.audioTimeSec !== undefined) {
@@ -486,11 +600,10 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
 
     // 3. Smooth-damped expressions (~0.20s lerp/damp), comic VFX easeOutBack, and lip-sync visemes
     const exprManager = vrm.expressionManager;
-    const headVfxWeights: Record<VfxHeadExpression, number> = {
-      vfx_anger: 0,
-      vfx_question: 0,
-      vfx_bulb: 0,
-    };
+    const headVfxWeights = headVfxWeightsRef.current;
+    headVfxWeights.vfx_anger = 0;
+    headVfxWeights.vfx_question = 0;
+    headVfxWeights.vfx_bulb = 0;
 
     if (exprManager) {
       const synth = synthWeightsRef.current;
@@ -513,6 +626,14 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
             choreo.expressions.smirk > 0.15 ||
             choreo.expressions.happy > 0.3 ||
             choreo.expressions.relaxed > 0.3)) ||
+        (frame.choreography.hasExpressionOverride &&
+          (frame.choreography.expressionOverrides.angry > 0.15 ||
+            frame.choreography.expressionOverrides.sad > 0.15 ||
+            frame.choreography.expressionOverrides.surprised > 0.15 ||
+            frame.choreography.expressionOverrides.pout > 0.15 ||
+            frame.choreography.expressionOverrides.smirk > 0.15 ||
+            frame.choreography.expressionOverrides.happy > 0.3 ||
+            frame.choreography.expressionOverrides.relaxed > 0.3)) ||
         vfx?.forceBlushPout === true;
 
       for (let i = 0; i < EXPRESSION_CHANNELS.length; i++) {
@@ -544,18 +665,25 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
         exprManager.setValue(vrmKey, smoothedCh[ch]);
       }
 
-      const activeEyeVfx = choreo.active ? choreo.vfxEye : (vfx?.eye ?? null);
+      const activeEyeVfx = choreo.active
+        ? choreo.vfxEye
+        : (frame.choreography.eyeVfx ?? vfx?.eye ?? null);
       const smoothedEyes = smoothedEyeVfxRef.current;
       for (let i = 0; i < VFX_EYE_EXPRESSIONS.length; i++) {
         const eyeKey = VFX_EYE_EXPRESSIONS[i]!;
-        if (!exprManager.getExpression(eyeKey)) continue;
+        const vrmKey =
+          asset.expressionBindings.eyeVfx[eyeKey] ??
+          (exprManager.getExpression(eyeKey) ? eyeKey : null);
+        if (!vrmKey) continue;
         const target = activeEyeVfx === eyeKey ? 1 : 0;
-        smoothedEyes[eyeKey] = damp(smoothedEyes[eyeKey], target, 14, dt);
+        smoothedEyes[eyeKey] = dt > 0 ? damp(smoothedEyes[eyeKey], target, 14, dt) : target;
         if (smoothedEyes[eyeKey] < 0.002 && target === 0) smoothedEyes[eyeKey] = 0;
-        exprManager.setValue(eyeKey, smoothedEyes[eyeKey]);
+        exprManager.setValue(vrmKey, smoothedEyes[eyeKey]);
       }
 
-      const activeHeadVfx = choreo.active ? choreo.vfxHead : (vfx?.head ?? null);
+      const activeHeadVfx = choreo.active
+        ? choreo.vfxHead
+        : (frame.choreography.headVfx ?? vfx?.head ?? null);
       const headAnims = headVfxAnimRef.current;
       for (let i = 0; i < VFX_HEAD_EXPRESSIONS.length; i++) {
         const headKey = VFX_HEAD_EXPRESSIONS[i]!;
@@ -582,8 +710,11 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
           headVfxWeights[headKey] = st.progress * st.progress;
         }
 
-        if (exprManager.getExpression(headKey)) {
-          exprManager.setValue(headKey, clamp(headVfxWeights[headKey], 0, 1));
+        const vrmKey =
+          asset.expressionBindings.headVfx[headKey] ??
+          (exprManager.getExpression(headKey) ? headKey : null);
+        if (vrmKey) {
+          exprManager.setValue(vrmKey, clamp(headVfxWeights[headKey], 0, 1));
         }
       }
 
@@ -596,19 +727,26 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
       }
     }
 
-    // 3c. InternBadge thinking pulse on shared Accessory Emission Mask (high-freq on eureka_flash)
+    // 3b. InternBadge emissive pulse across shared Accessory Emission Mask & badge materials
+    let badgeIntensity = 1.42;
+    if (choreo.active && choreo.badgePulseMode === 'eureka') {
+      badgeIntensity = 1.85 + 0.45 * Math.sin(frame.elapsedSec * 11.5);
+    } else if (frame.choreography.waitingForTts || frame.choreography.badgeState !== 'idle') {
+      badgeIntensity =
+        frame.choreography.badgeState === 'eureka'
+          ? 1.85 + 0.45 * Math.sin(frame.elapsedSec * 11.5)
+          : frame.choreography.badgeEmissiveIntensity;
+    } else if (
+      bridge.inputs.badgeThinkingPulse === true ||
+      bridge.inputs.ambientState?.activeTool?.status === 'running'
+    ) {
+      badgeIntensity = 1.55 + 0.55 * Math.sin(frame.elapsedSec * 4.2);
+    }
     if (asset.accessoryEmissiveMaterial) {
-      if (choreo.active && choreo.badgePulseMode === 'eureka') {
-        asset.accessoryEmissiveMaterial.emissiveIntensity =
-          1.85 + 0.45 * Math.sin(frame.elapsedSec * 11.5);
-      } else {
-        const thinking =
-          bridge.inputs.badgeThinkingPulse === true ||
-          bridge.inputs.ambientState?.activeTool?.status === 'running';
-        asset.accessoryEmissiveMaterial.emissiveIntensity = thinking
-          ? 1.55 + 0.55 * Math.sin(frame.elapsedSec * 4.2)
-          : 1.42;
-      }
+      asset.accessoryEmissiveMaterial.emissiveIntensity = badgeIntensity;
+    }
+    for (let i = 0; i < accessoryBindings.badgeMaterials.length; i++) {
+      accessoryBindings.badgeMaterials[i]!.emissiveIntensity = badgeIntensity;
     }
 
     // 4. Drive VRM eye LookAt in degrees

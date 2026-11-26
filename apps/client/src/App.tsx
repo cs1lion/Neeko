@@ -14,6 +14,7 @@ import {
   type RoomQualityTier,
   type RoomWeatherCondition,
   type SimulationScenario,
+  type VoiceBodyOutfit,
 } from '@neeko/protocol';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApprovalCardOverlay } from './components/ApprovalCardOverlay.js';
@@ -25,6 +26,12 @@ import { MomentCaptionPill, type LiveCaptionMeta } from './components/MomentCapt
 import { OwnerAuthOverlay } from './components/OwnerAuthOverlay.js';
 import { StatusToast, type ToastMessage } from './components/StatusToast.js';
 import { TelemetryPill } from './components/TelemetryPill.js';
+import { VoiceCallCapsule } from './components/VoiceCallCapsule.js';
+import {
+  INITIAL_VOICE_TELEMETRY,
+  VoiceSessionController,
+  type VoiceSessionUiState,
+} from './audio/voice-session-controller.js';
 import { getCurrentBeijingHour } from './engine/lighting-composer.js';
 import { createDefaultLookDevQaState, type LookDevQaState } from './engine/lookdev-qa.js';
 import { getMomentPresetMeta, type MomentPresetMeta } from './engine/moment-presets.js';
@@ -149,6 +156,10 @@ export function App({ onCallAccepted }: AppProps = {}) {
   const [simulatedSpeech, setSimulatedSpeech] = useState(false);
   const [micActive, setMicActive] = useState(false);
   const [manualViseme, setManualViseme] = useState<VowelViseme | null>(null);
+  const [outfit, setOutfit] = useState<VoiceBodyOutfit>('work');
+  const outfitRef = useRef<VoiceBodyOutfit>('work');
+  outfitRef.current = outfit;
+  const lastInteractionAtMsRef = useRef<number>(Date.now());
 
   const [vrmAsset, setVrmAsset] = useState<LoadedVrmAsset | null>(null);
   const [vrmaLibrary, setVrmaLibrary] = useState<LoadedVrmaLibrary | null>(null);
@@ -161,6 +172,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
   const [contextLost, setContextLost] = useState(false);
   const [dragHoverVrm, setDragHoverVrm] = useState(false);
   const [authGateLocked, setAuthGateLocked] = useState(false);
+  const [voiceEnabled, setVoiceEnabled] = useState(true);
   const deepLinkCallIdRef = useRef<string | null>(
     typeof window !== 'undefined' ? extractCallIdFromSearch(window.location.search) : null,
   );
@@ -242,6 +254,81 @@ export function App({ onCallAccepted }: AppProps = {}) {
     }, ms);
   }, []);
 
+  const [voiceState, setVoiceState] = useState<VoiceSessionUiState>({
+    status: 'idle',
+    muted: false,
+    vadProfile: 'headset',
+    inputMode: 'vad',
+    cameraActive: false,
+    visionPreviewUrl: null,
+    visionHint: null,
+    activeToolLabel: null,
+    lastCaption: null,
+    waitingForTts: false,
+    budgetRemainingCny: null,
+    errorMessage: null,
+    telemetry: INITIAL_VOICE_TELEMETRY,
+  });
+  const voiceControllerRef = useRef<VoiceSessionController | null>(null);
+  const prevVoiceCaptionRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const controller = new VoiceSessionController({
+      getBodyState: () => ({
+        posture: bridgeRef.current.runtime.frame.locomotion.posture,
+        outfit: outfitRef.current,
+        lastInteractionSec: Math.max(
+          0,
+          Math.round((Date.now() - lastInteractionAtMsRef.current) / 1000),
+        ),
+      }),
+      onSessionReady: (activeTurnId) => {
+        bridgeRef.current.runtime.choreography.resetSessionTurn(activeTurnId);
+      },
+      onDirective: (ev) => {
+        bridgeRef.current.runtime.choreography.applyDirective(ev);
+        bridgeRef.current.scheduler.markActivity(performance.now());
+      },
+      onWaitingTtsChange: (waiting) => {
+        bridgeRef.current.runtime.choreography.setWaitingForTts(waiting);
+        bridgeRef.current.scheduler.markActivity(performance.now());
+      },
+      onBargeInChoreography: (nextTurnId) => {
+        bridgeRef.current.runtime.choreography.onBargeIn(nextTurnId);
+        bridgeRef.current.scheduler.markActivity(performance.now());
+      },
+      onStateChange: (next) => {
+        setVoiceState(next);
+        if (next.lastCaption) {
+          prevVoiceCaptionRef.current = next.lastCaption;
+          setActiveCaption(null);
+          setLiveCaption({
+            label: next.activeToolLabel
+              ? `Neeko · ${next.activeToolLabel}`
+              : next.waitingForTts
+                ? 'Neeko · 思考续接中…'
+                : 'Neeko · 语音连麦',
+            text: next.lastCaption,
+            accentHex: next.waitingForTts ? '#fbbf24' : '#34d399',
+          });
+        } else if (prevVoiceCaptionRef.current !== null) {
+          prevVoiceCaptionRef.current = null;
+          setLiveCaption(null);
+        }
+      },
+      onErrorToast: (message) => showToast(message, 'error', 4200),
+      onNotice: (message, kind = 'info') => showToast(message, kind, 3200),
+      onReplaced: () => showToast('语音通话已在其他窗口或设备接管', 'info', 3200),
+    });
+    voiceControllerRef.current = controller;
+    bridgeRef.current.voiceController = controller;
+    return () => {
+      controller.dispose();
+      voiceControllerRef.current = null;
+      bridgeRef.current.voiceController = undefined;
+    };
+  }, [showToast]);
+
   // Start headless dual-mode Gateway connection (silently degrades to Step 2 offline if unreachable)
   useEffect(() => {
     const machine = new LiveConnectionMachine({
@@ -289,6 +376,9 @@ export function App({ onCallAccepted }: AppProps = {}) {
 
     void fetchAuthStatus().then((status) => {
       if (cancelled) return;
+      if (typeof status?.voiceEnabled === 'boolean') {
+        setVoiceEnabled(status.voiceEnabled);
+      }
       const gate = resolveInitialAuthGate(status);
       if (gate.gateLocked) {
         setAuthGateLocked(true);
@@ -300,12 +390,20 @@ export function App({ onCallAccepted }: AppProps = {}) {
 
     const onVisibility = () => {
       machine.setHidden(document.hidden);
+      if (document.hidden) {
+        voiceControllerRef.current?.releaseHardwareOnBackground();
+      }
+    };
+    const onPageHide = () => {
+      voiceControllerRef.current?.releaseHardwareOnBackground();
     };
     document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', onPageHide);
 
     return () => {
       cancelled = true;
       document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', onPageHide);
       unsubscribe();
       machine.stop();
       machineRef.current = null;
@@ -327,6 +425,11 @@ export function App({ onCallAccepted }: AppProps = {}) {
   const handleOwnerAuthenticated = useCallback(() => {
     setAuthGateLocked(false);
     machineRef.current?.start();
+    void fetchAuthStatus().then((status) => {
+      if (typeof status?.voiceEnabled === 'boolean') {
+        setVoiceEnabled(status.voiceEnabled);
+      }
+    });
     showToast('主人身份已验证，正在同步 Neeko 状态...', 'success', 2600);
   }, [showToast]);
 
@@ -346,6 +449,9 @@ export function App({ onCallAccepted }: AppProps = {}) {
     };
     bridge.inputs.manualViseme = manualViseme;
     bridge.inputs.simulatedSpeechActive = simulatedSpeech;
+    bridge.inputs.outfit = outfit;
+    bridge.runtime.choreography.setOutfitPreset(outfit);
+    voiceControllerRef.current?.updateBodyState({ outfit });
     bridge.inputs.cameraMode = cameraMode;
     bridge.inputs.callInviteActive = Boolean(isOnline && liveState?.activeCallInvite);
     bridge.cameraMode = cameraMode;
@@ -364,6 +470,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
     neonTheme,
     manualViseme,
     simulatedSpeech,
+    outfit,
     cameraMode,
     isOnline,
     liveState?.activeCallInvite,
@@ -417,6 +524,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
       showQuickQuip('Neeko · 桌面台灯', quipText, '#f59e0b');
     };
     bridge.onPropTapCallback = (propId) => {
+      lastInteractionAtMsRef.current = Date.now();
       aggregatorRef.current.recordActivity();
       const outcome = bridge.roomInteraction.handlePropTap(propId, {
         lifeMode: bridge.runtime.frame.activity.lifeMode,
@@ -462,6 +570,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
       );
     };
     bridge.onPokeVisualCallback = (zone) => {
+      lastInteractionAtMsRef.current = Date.now();
       aggregatorRef.current.enqueue({
         interactionKind: 'poke',
         zone: bridge.runtime.frame.locomotion.zone,
@@ -471,6 +580,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
       });
     };
     bridge.onUserActivityCallback = () => {
+      lastInteractionAtMsRef.current = Date.now();
       aggregatorRef.current.recordActivity();
     };
     bridge.onOneShotMotionComplete = () => {
@@ -480,9 +590,22 @@ export function App({ onCallAccepted }: AppProps = {}) {
       setOutfitVisibility(
         preset === 'off_duty' ? { ...DEFAULT_OFF_DUTY_OUTFIT } : { ...DEFAULT_WORK_OUTFIT },
       );
+      setOutfit(preset);
+      voiceControllerRef.current?.syncOutfitFromChoreography(preset);
     };
     bridge.onChoreographyActiveChange = (activeId) => {
       setActiveChoreography(activeId);
+    };
+    bridge.onBodyPostureChange = (posture) => {
+      voiceControllerRef.current?.updateBodyState({ posture });
+    };
+    bridge.onChoreographyOutfitChange = (nextOutfit) => {
+      bridge.outfitTransitionSeq += 1;
+      setOutfit(nextOutfit);
+      setOutfitVisibility(
+        nextOutfit === 'off_duty' ? { ...DEFAULT_OFF_DUTY_OUTFIT } : { ...DEFAULT_WORK_OUTFIT },
+      );
+      voiceControllerRef.current?.syncOutfitFromChoreography(nextOutfit);
     };
 
     const onKeyDown = () => {
@@ -507,6 +630,8 @@ export function App({ onCallAccepted }: AppProps = {}) {
       bridge.onOneShotMotionComplete = null;
       bridge.onChoreographyOutfitPreset = null;
       bridge.onChoreographyActiveChange = null;
+      bridge.onBodyPostureChange = null;
+      bridge.onChoreographyOutfitChange = null;
     };
   }, [flushReadyRoomInteractions, handleOpenDeskBrief]);
 
@@ -705,25 +830,45 @@ export function App({ onCallAccepted }: AppProps = {}) {
 
   const handleAcceptCall = useCallback(
     (invite: ActiveCallInvite) => {
-      machineRef.current?.sendCallResponse(invite.callId, 'accepted');
-      bridgeRef.current.runtime.triggerMomentLipSyncBurst(2.8);
-      bridgeRef.current.scheduler.markActivity(performance.now());
-      setActiveCaption(null);
-      setLiveCaption({
-        label: 'Neeko · 通话预演已接通',
-        text: '喂喂？听得到吗！其实刚才就在等你接电话呢。',
-        accentHex: '#34d399',
-      });
-      if (captionTimerRef.current !== null) {
-        window.clearTimeout(captionTimerRef.current);
+      const voiceCtrl = voiceControllerRef.current;
+      const canUseVoice = Boolean(voiceCtrl) && voiceEnabled;
+      // Unlock native-rate AudioContext synchronously inside user click gesture (iOS Safari)
+      if (canUseVoice) {
+        voiceCtrl?.unlockAudioContextSync();
       }
-      captionTimerRef.current = window.setTimeout(() => {
-        setLiveCaption(null);
-        captionTimerRef.current = null;
-      }, 5200);
+      machineRef.current?.sendCallResponse(invite.callId, 'accepted', {
+        voiceTakeover: canUseVoice,
+      });
+      bridgeRef.current.scheduler.markActivity(performance.now());
       onCallAccepted?.(invite);
+
+      if (!canUseVoice || !voiceCtrl) {
+        bridgeRef.current.runtime.triggerMomentLipSyncBurst(2.8);
+        setActiveCaption(null);
+        setLiveCaption({
+          label: 'Neeko · 文字频道接通',
+          text: invite.content || '喂喂？听得到吗！其实刚才就在等你接电话呢。',
+          accentHex: '#34d399',
+        });
+        return;
+      }
+
+      void voiceCtrl
+        .startCall({ callId: invite.callId, inviteReason: invite.content })
+        .then((res) => {
+          if (!res.ok) {
+            // Graceful fallback to text channel + caption burst when mic/WS fails
+            bridgeRef.current.runtime.triggerMomentLipSyncBurst(2.8);
+            setActiveCaption(null);
+            setLiveCaption({
+              label: 'Neeko · 文字频道接通',
+              text: invite.content,
+              accentHex: '#34d399',
+            });
+          }
+        });
     },
-    [onCallAccepted],
+    [onCallAccepted, voiceEnabled],
   );
 
   const handleDeclineCall = useCallback((invite: ActiveCallInvite) => {
@@ -829,6 +974,15 @@ export function App({ onCallAccepted }: AppProps = {}) {
     bridgeRef.current.outfitTransitionSeq += 1;
     bridgeRef.current.scheduler.markActivity(performance.now());
     setOutfitVisibility(next);
+  }, []);
+
+  const handleVoiceOutfitChange = useCallback((nextOutfit: VoiceBodyOutfit) => {
+    bridgeRef.current.outfitTransitionSeq += 1;
+    bridgeRef.current.scheduler.markActivity(performance.now());
+    setOutfit(nextOutfit);
+    setOutfitVisibility(
+      nextOutfit === 'off_duty' ? { ...DEFAULT_OFF_DUTY_OUTFIT } : { ...DEFAULT_WORK_OUTFIT },
+    );
   }, []);
 
   const handleVfxOverrideChange = useCallback((next: VfxOverrideState) => {
@@ -1008,9 +1162,30 @@ export function App({ onCallAccepted }: AppProps = {}) {
         </div>
       )}
 
-      {/* Bottom-right minimal floating Camera & Creator Drawer triggers (90%+ viewport preserved) */}
+      {/* Bottom-right minimal floating Voice, Camera & Creator Drawer triggers (90%+ viewport preserved) */}
       {!drawerOpen && (
-        <div className="pointer-events-none fixed bottom-0 right-4 z-20 flex items-center gap-2 neeko-safe-bottom">
+        <div className="pointer-events-none fixed bottom-0 right-4 z-20 flex flex-wrap items-center justify-end gap-2 neeko-safe-bottom">
+          <VoiceCallCapsule
+            voiceState={voiceState}
+            isOnline={isOnline}
+            voiceEnabled={voiceEnabled}
+            onStartCall={() => {
+              const voiceCtrl = voiceControllerRef.current;
+              if (!voiceCtrl) return;
+              voiceCtrl.unlockAudioContextSync();
+              void voiceCtrl.startCall();
+            }}
+            onHangup={() => voiceControllerRef.current?.stopCall()}
+            onToggleMute={() =>
+              voiceControllerRef.current?.setMuted(!voiceControllerRef.current.getState().muted)
+            }
+            onVadProfileChange={(profile) => voiceControllerRef.current?.setVadProfile(profile)}
+            onInterrupt={() => voiceControllerRef.current?.triggerBargeIn()}
+            onStartPtt={() => voiceControllerRef.current?.startPtt()}
+            onStopPtt={() => voiceControllerRef.current?.stopPtt()}
+            onToggleCamera={() => void voiceControllerRef.current?.toggleCamera()}
+            onSnapVision={() => void voiceControllerRef.current?.snapVisionFrame()}
+          />
           <button
             type="button"
             onClick={cycleCameraMode}
@@ -1058,6 +1233,9 @@ export function App({ onCallAccepted }: AppProps = {}) {
         onToggleMic={() => void handleToggleMic()}
         activeManualViseme={manualViseme}
         onManualVisemeChange={setManualViseme}
+        outfit={outfit}
+        onOutfitChange={handleVoiceOutfitChange}
+        voiceState={voiceState}
         vrmAsset={vrmAsset}
         vrmLoading={vrmLoading}
         onPickVrmFile={(file) => void handlePickVrmFile(file)}

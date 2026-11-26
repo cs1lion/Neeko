@@ -1,12 +1,14 @@
 import {
   DeskBriefResponseSchema,
   SessionSnapshotSchema,
+  VoiceContextSnapshotSchema,
   type BrainWakeController,
   type DeskBriefResponse,
   type EmotionMomentType,
   type InboxEvent,
   type SessionSnapshot,
   type SimulateEventRequest,
+  type VoiceContextSnapshot,
 } from '@neeko/protocol';
 import { LocalWakeController } from './wake-controller.js';
 
@@ -14,6 +16,7 @@ export interface BrainTransport {
   healthCheck(): Promise<boolean>;
   getSnapshot(): Promise<SessionSnapshot>;
   getDeskBrief?(): Promise<DeskBriefResponse>;
+  getVoiceContext?(): Promise<VoiceContextSnapshot>;
   enqueueEvent(event: InboxEvent): Promise<{ inserted: boolean }>;
   simulate(req: SimulateEventRequest): Promise<{ eventId: string; inserted: boolean }>;
   debugEmotion(payload: {
@@ -80,6 +83,11 @@ export class HttpBrainTransport implements BrainTransport {
   public async getDeskBrief(): Promise<DeskBriefResponse> {
     const data = await this.requestJson('/internal/desk-brief', { method: 'GET' });
     return DeskBriefResponseSchema.parse(data);
+  }
+
+  public async getVoiceContext(): Promise<VoiceContextSnapshot> {
+    const data = await this.requestJson('/internal/voice/context', { method: 'GET' });
+    return VoiceContextSnapshotSchema.parse(data);
   }
 
   public async enqueueEvent(event: InboxEvent): Promise<{ inserted: boolean }> {

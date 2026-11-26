@@ -19,6 +19,9 @@ import {
   type SimulateEventRequest,
   type ToolActivityCategory,
   type ToolFact,
+  VoiceCallSummaryPayloadSchema,
+  VoiceContextSnapshotSchema,
+  type VoiceContextSnapshot,
 } from '@neeko/protocol';
 import { BuiltinActionRegistry } from './actions.js';
 import { AlwaysOnBrain, type AlwaysOnBrainOptions } from './brain-core.js';
@@ -97,6 +100,40 @@ export class GovernedBrain extends AlwaysOnBrain {
 
   public getStore() {
     return this.brainStore;
+  }
+
+  public async getVoiceContext(): Promise<VoiceContextSnapshot> {
+    const [soulExcerpt, moodFile, deskBrief, pendingRaw] = await Promise.all([
+      this.getCombinedSoulExcerpt(),
+      this.memoryStore.loadMoodState(),
+      this.getDeskBrief(),
+      Promise.resolve(this.brainStore.listPendingApprovals()),
+    ]);
+
+    const recentTurns = this.brainStore
+      .listRecentConversationTurns(8)
+      .map((t) => `${t.role === 'user' ? '主人' : 'Neeko'}: ${t.content}`);
+
+    const recentDiarySummary = deskBrief.diaries
+      .slice(0, 2)
+      .map((d) => `[${d.date}] ${d.title}: ${d.excerpt}`)
+      .join('\n')
+      .slice(0, 900);
+
+    return VoiceContextSnapshotSchema.parse({
+      soulExcerpt: soulExcerpt.slice(0, 1200),
+      emotionState: moodFile.state,
+      recentDiarySummary,
+      recentTurnHighlights: recentTurns,
+      pendingApprovalsSummary: pendingRaw
+        .slice(0, 5)
+        .map((p) => `${p.actionType} (${p.target}): ${p.summary}`),
+      availableTools: this.actionRegistry.actions.map((a) => ({
+        name: a.name,
+        description: a.description,
+        requiresApproval: a.requiresApproval,
+      })),
+    });
   }
 
   protected override async refreshWeatherStateIfStale(): Promise<RoomWeatherState | null> {
@@ -383,6 +420,10 @@ export class GovernedBrain extends AlwaysOnBrain {
 
     if (event.source === 'user_im') {
       return this.handleUserImEvent(event);
+    }
+
+    if (event.source === 'voice_call_summary') {
+      return this.handleVoiceCallSummaryEvent(event);
     }
 
     if (event.source === 'room_interaction') {
@@ -1006,17 +1047,20 @@ export class GovernedBrain extends AlwaysOnBrain {
         nowIso,
       });
       await this.memoryStore.saveMoodState(nextMood, event.id);
-      const outMsg = await this.outboxDispatcher.dispatch({
-        channel: 'im',
-        priority: 'high',
-        content: '接通啦！虽然嘴上说随便打的，但其实等你接电话等了一小会儿呢。',
-        topicKey: `call_accepted:${callId}`,
-        dedupKey: `call_accepted:${callId}`,
-        suggestedMoment: 'milestone_celebration',
-        allowQuietHoursBypass: true,
-      });
-      if (outMsg) {
-        deltas.push({ kind: 'outbox.message', message: outMsg, timestamp: nowIso });
+      const voiceTakeover = event.payload.voiceTakeover === true;
+      if (!voiceTakeover) {
+        const outMsg = await this.outboxDispatcher.dispatch({
+          channel: 'im',
+          priority: 'high',
+          content: '接通啦！虽然嘴上说随便打的，但其实等你接电话等了一小会儿呢。',
+          topicKey: `call_accepted:${callId}`,
+          dedupKey: `call_accepted:${callId}`,
+          suggestedMoment: 'milestone_celebration',
+          allowQuietHoursBypass: true,
+        });
+        if (outMsg) {
+          deltas.push({ kind: 'outbox.message', message: outMsg, timestamp: nowIso });
+        }
       }
       deltas.push({ kind: 'emotion.updated', emotionState: nextMood, timestamp: nowIso });
       deltas.push({
@@ -1029,8 +1073,106 @@ export class GovernedBrain extends AlwaysOnBrain {
     return deltas;
   }
 
+  private async handleVoiceCallSummaryEvent(event: StoredInboxEvent): Promise<BrainDeltaEvent[]> {
+    const summary = VoiceCallSummaryPayloadSchema.parse(event.payload);
+    if (summary.validTurnCount === 0) {
+      return [];
+    }
+
+    const nowIso = this.clock.nowIso();
+    this.brainStore.appendConversationTurn({
+      id: `turn_voice_${summary.callSessionId}`,
+      role: 'assistant',
+      channel: 'voice',
+      content: summary.summaryText,
+      createdAt: summary.endedAt,
+    });
+
+    await this.memoryStore.recordPastMessage({
+      id: `voice_summary_${summary.callSessionId}`,
+      channel: 'silent_log',
+      topicKey: 'voice_call_summary',
+      content: summary.summaryText,
+    });
+
+    const defaultFireAtIso = new Date(this.clock.nowMs() + 30 * 60_000).toISOString();
+    summary.todos.forEach((todo, idx) => {
+      this.brainStore.upsertTimer({
+        id: `timer_voice_${summary.callSessionId}_${idx}`,
+        kind: 'follow_up',
+        label: todo.label,
+        status: 'pending',
+        createdAt: nowIso,
+        fireAt: todo.fireAtIso ?? defaultFireAtIso,
+        payload: {
+          kind: 'follow_up_check',
+          note: todo.label,
+          callSessionId: summary.callSessionId,
+        },
+      });
+    });
+
+    const moodFile = await this.memoryStore.loadMoodState();
+    const cur = moodFile.state.current;
+    const clampUnit = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
+    const nextMood = {
+      ...moodFile.state,
+      current: {
+        ...cur,
+        valence: clampUnit(cur.valence + 0.03, -1, 1),
+        affection: clampUnit(cur.affection + 0.04, 0, 1),
+      },
+      updatedAt: nowIso,
+    };
+    await this.memoryStore.saveMoodState(nextMood, event.id);
+
+    const pendingCount = this.brainStore.listPendingApprovals().length;
+    const baseSummary = await this.memoryStore.getMemorySummary(pendingCount);
+    const usage = this.brainStore.getDailyTokenUsage(this.getLocalDateStr());
+
+    return [
+      { kind: 'emotion.updated', emotionState: nextMood, timestamp: nowIso },
+      {
+        kind: 'memory.updated',
+        memorySummary: {
+          ...baseSummary,
+          dailyTokenUsage: usage.totalTokens,
+          dailyTokenBudget: this.dailyTokenBudget,
+        },
+        timestamp: nowIso,
+      },
+    ];
+  }
+
   private async handleUserImEvent(event: StoredInboxEvent): Promise<BrainDeltaEvent[]> {
     const nowIso = this.clock.nowIso();
+
+    if (
+      event.payload.kind === 'voice_fallback_im' &&
+      typeof event.payload.text === 'string' &&
+      event.payload.text.trim().length > 0
+    ) {
+      const fallbackText = event.payload.text.trim();
+      const deltas: BrainDeltaEvent[] = [];
+      const outMsg = await this.outboxDispatcher.dispatch({
+        channel: 'im',
+        priority: 'normal',
+        content: fallbackText,
+        topicKey: `voice_fallback:${event.id}`,
+        dedupKey: `voice_fallback:${event.idempotencyKey}`,
+      });
+      await this.memoryStore.recordPastMessage({
+        id: `voice_fb_${event.id}`,
+        channel: 'im',
+        topicKey: 'voice_fallback',
+        content: fallbackText,
+      });
+      if (outMsg) {
+        deltas.push({ kind: 'outbox.message', message: outMsg, timestamp: nowIso });
+      }
+      return deltas;
+    }
+
     const userText =
       typeof event.payload.text === 'string' && event.payload.text.trim().length > 0
         ? event.payload.text.trim()
@@ -1463,40 +1605,63 @@ export class GovernedBrain extends AlwaysOnBrain {
       nowIso,
     });
 
+    const callScoped =
+      event.payload.callScoped === true &&
+      typeof event.payload.voiceSessionId === 'string' &&
+      event.payload.voiceSessionId.trim().length > 0;
+    const voiceSessionId = callScoped ? (event.payload.voiceSessionId as string).trim() : '';
+
     this.assertActiveLeaseForOutbox();
     this.brainStore.appendConversationTurn({
       id: `turn_a_${event.id}`,
       role: 'assistant',
-      channel: channelId,
+      channel: callScoped ? 'voice' : channelId,
       content: personaOut.utterance,
       createdAt: nowIso,
     });
 
-    const outMsg = await this.outboxDispatcher.dispatch({
-      channel: personaOut.channel,
-      priority: personaOut.priority,
-      content: personaOut.utterance,
-      topicKey: `user_im:${event.id}`,
-      dedupKey: `user_im:${event.idempotencyKey}`,
-      suggestedMoment: personaOut.suggestedMoment ?? null,
-      allowQuietHoursBypass: true,
-    });
-    if (outMsg) {
-      console.log(
-        `[brain] user_im outbox id=${outMsg.id} channel=${outMsg.channel} ` +
-          `priority=${outMsg.priority} chars=${outMsg.content.length}`,
-      );
+    if (callScoped) {
       await this.memoryStore.recordPastMessage({
-        id: outMsg.id,
-        channel: outMsg.channel,
-        topicKey: facts[0]?.category ?? 'user_im',
-        content: outMsg.content,
+        id: `voice_task_${event.id}`,
+        channel: 'silent_log',
+        topicKey: facts[0]?.category ?? 'voice_task',
+        content: personaOut.utterance,
       });
-      deltas.push({ kind: 'outbox.message', message: outMsg, timestamp: nowIso });
+      deltas.push({
+        kind: 'voice.task_completed',
+        voiceSessionId,
+        taskId: event.id,
+        fact: facts[0]!,
+        suggestedUtterance: personaOut.utterance,
+        timestamp: nowIso,
+      });
     } else {
-      console.log(
-        `[brain] user_im outbox suppressed (dedup/quiet-hours) event=${event.id}`,
-      );
+      const outMsg = await this.outboxDispatcher.dispatch({
+        channel: personaOut.channel,
+        priority: personaOut.priority,
+        content: personaOut.utterance,
+        topicKey: `user_im:${event.id}`,
+        dedupKey: `user_im:${event.idempotencyKey}`,
+        suggestedMoment: personaOut.suggestedMoment ?? null,
+        allowQuietHoursBypass: true,
+      });
+      if (outMsg) {
+        console.log(
+          `[brain] user_im outbox id=${outMsg.id} channel=${outMsg.channel} ` +
+            `priority=${outMsg.priority} chars=${outMsg.content.length}`,
+        );
+        await this.memoryStore.recordPastMessage({
+          id: outMsg.id,
+          channel: outMsg.channel,
+          topicKey: facts[0]?.category ?? 'user_im',
+          content: outMsg.content,
+        });
+        deltas.push({ kind: 'outbox.message', message: outMsg, timestamp: nowIso });
+      } else {
+        console.log(
+          `[brain] user_im outbox suppressed (dedup/quiet-hours) event=${event.id}`,
+        );
+      }
     }
 
     await this.memoryStore.saveMoodState(moodState, event.id);

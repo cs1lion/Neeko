@@ -8,8 +8,10 @@ import type {
   RoomQualityTier,
   RoomWeatherCondition,
   SimulationScenario,
+  VoiceBodyOutfit,
 } from '@neeko/protocol';
 import { useEffect, useRef, useState } from 'react';
+import type { VoiceSessionUiState } from '../audio/voice-session-controller.js';
 import { CHOREOGRAPHY_PRESETS } from '../engine/choreography-engine.js';
 import {
   DEFAULT_LOOKDEV_QA_STATE,
@@ -69,6 +71,9 @@ interface CreatorDrawerProps {
   onToggleMic: () => void;
   activeManualViseme: VowelViseme | null;
   onManualVisemeChange: (viseme: VowelViseme | null) => void;
+  outfit?: VoiceBodyOutfit;
+  onOutfitChange?: (outfit: VoiceBodyOutfit) => void;
+  voiceState?: VoiceSessionUiState;
 
   vrmAsset: LoadedVrmAsset | null;
   vrmLoading: boolean;
@@ -276,6 +281,9 @@ export function CreatorDrawer({
   onToggleMic,
   activeManualViseme,
   onManualVisemeChange,
+  outfit = 'work',
+  onOutfitChange,
+  voiceState,
   vrmAsset,
   vrmLoading,
   onPickVrmFile,
@@ -768,14 +776,20 @@ export function CreatorDrawer({
                   <div className="flex gap-1.5">
                     <button
                       type="button"
-                      onClick={() => onOutfitVisibilityChange({ ...DEFAULT_WORK_OUTFIT })}
+                      onClick={() => {
+                        onOutfitVisibilityChange({ ...DEFAULT_WORK_OUTFIT });
+                        onOutfitChange?.('work');
+                      }}
                       className="rounded-lg border border-indigo-300/40 bg-indigo-500/20 px-2 py-0.5 text-[10px] font-medium text-indigo-100"
                     >
                       工作态
                     </button>
                     <button
                       type="button"
-                      onClick={() => onOutfitVisibilityChange({ ...DEFAULT_OFF_DUTY_OUTFIT })}
+                      onClick={() => {
+                        onOutfitVisibilityChange({ ...DEFAULT_OFF_DUTY_OUTFIT });
+                        onOutfitChange?.('off_duty');
+                      }}
                       className="rounded-lg border border-amber-300/40 bg-amber-500/20 px-2 py-0.5 text-[10px] font-medium text-amber-100"
                     >
                       下班态
@@ -1335,6 +1349,106 @@ export function CreatorDrawer({
                 })}
               </div>
             </div>
+
+            {/* Outfit & Voice Choreography Telemetry */}
+            {onOutfitChange && (
+              <div className="rounded-2xl border border-white/10 bg-white/5 p-2.5 space-y-1.5">
+                <div className="flex items-center justify-between text-[11px] text-slate-300">
+                  <span>装扮姿态同步（voice.body_state）</span>
+                  <span className="font-mono text-[10px] text-indigo-200">{outfit}</span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => onOutfitChange('work')}
+                    className={`rounded-xl border py-1.5 text-xs font-medium transition-colors ${
+                      outfit === 'work'
+                        ? 'border-indigo-300/70 bg-indigo-500/30 text-white'
+                        : 'border-white/10 bg-white/6 text-slate-300'
+                    }`}
+                  >
+                    工作女仆装 (work)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOutfitChange('off_duty')}
+                    className={`rounded-xl border py-1.5 text-xs font-medium transition-colors ${
+                      outfit === 'off_duty'
+                        ? 'border-pink-300/70 bg-pink-500/25 text-white'
+                        : 'border-white/10 bg-white/6 text-slate-300'
+                    }`}
+                  >
+                    下班陪读装 (off_duty)
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {voiceState && (
+              <div className="rounded-2xl border border-white/10 bg-white/5 p-3 space-y-2 text-[11px]">
+                <div className="flex items-center justify-between font-medium text-slate-100">
+                  <span>语音编排遥测</span>
+                  <span className="font-mono text-[10px] text-emerald-300">
+                    turnId #{voiceState.telemetry.turnId} · {voiceState.status}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[10px] text-slate-300">
+                  <div>
+                    气口词触发：
+                    <span className="font-mono text-slate-100">
+                      {voiceState.telemetry.fillerTriggered
+                        ? `是 (${voiceState.telemetry.fillerId ?? '-'})`
+                        : '否'}
+                    </span>
+                  </div>
+                  <div>
+                    首声耗时：
+                    <span className="font-mono text-slate-100">
+                      气口 {voiceState.telemetry.fillerFirstSoundMs !== null ? `${voiceState.telemetry.fillerFirstSoundMs}ms` : '--'} / TTS {voiceState.telemetry.ttsFirstPacketMs !== null ? `${voiceState.telemetry.ttsFirstPacketMs}ms` : '--'}
+                    </span>
+                  </div>
+                  <div className="col-span-2 truncate">
+                    3D Directive ({voiceState.telemetry.directiveSource ?? 'none'})：
+                    <span className="font-mono text-indigo-200">
+                      {voiceState.telemetry.directive
+                        ? JSON.stringify(voiceState.telemetry.directive)
+                        : '—'}
+                    </span>
+                  </div>
+                  <div className="col-span-2">
+                    护栏拦截/降级：
+                    <span className="font-mono text-amber-200">
+                      {voiceState.telemetry.guardFlags.length > 0
+                        ? voiceState.telemetry.guardFlags.join(', ')
+                        : '无'}
+                    </span>
+                    {voiceState.telemetry.insertedPauseMs !== null && (
+                      <span className="ml-2 font-mono text-slate-400">
+                        (换气 {voiceState.telemetry.insertedPauseMs}ms)
+                      </span>
+                    )}
+                  </div>
+                  <div>
+                    网关路由原因：
+                    <span className="font-mono text-slate-100">
+                      {voiceState.telemetry.fillerRouteReason ?? '—'}
+                    </span>
+                  </div>
+                  <div>
+                    播放结果：
+                    <span className="font-mono text-emerald-200">
+                      {voiceState.telemetry.fillerPlaybackReason ?? '—'}
+                    </span>
+                  </div>
+                  <div className="col-span-2">
+                    预热缓存：
+                    <span className="font-mono text-indigo-200">
+                      已预热 {voiceState.telemetry.warmupCachedCount}/{voiceState.telemetry.warmupTotalCount} · {voiceState.telemetry.warmupState}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
 
             {/* Local VRM Hot-Swap */}
             <div className="rounded-2xl border border-white/10 bg-white/5 p-3 space-y-2">

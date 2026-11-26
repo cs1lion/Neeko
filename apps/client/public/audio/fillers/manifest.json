@@ -1,0 +1,222 @@
+[
+  {
+    "id": "curious_01",
+    "category": "curious",
+    "text": "诶？让我想想哦……",
+    "durationMs": 1698,
+    "mood": "neutral",
+    "vfx": "vfx_question",
+    "outfitFilter": null,
+    "audioUrl": "/audio/fillers/curious_01.pcm?v=0a593349",
+    "byteLength": 81522
+  },
+  {
+    "id": "curious_02",
+    "category": "curious",
+    "text": "唔，这个问题嘛……",
+    "durationMs": 1479,
+    "mood": "neutral",
+    "vfx": null,
+    "outfitFilter": null,
+    "audioUrl": "/audio/fillers/curious_02.pcm?v=b4616321",
+    "byteLength": 71008
+  },
+  {
+    "id": "curious_03",
+    "category": "curious",
+    "text": "等我捋一下思路哦……",
+    "durationMs": 1574,
+    "mood": "neutral",
+    "vfx": null,
+    "outfitFilter": null,
+    "audioUrl": "/audio/fillers/curious_03.pcm?v=12621289",
+    "byteLength": 75534
+  },
+  {
+    "id": "curious_04",
+    "category": "curious",
+    "text": "嗯哼，我看看啊……",
+    "durationMs": 1665,
+    "mood": "happy",
+    "vfx": null,
+    "outfitFilter": null,
+    "audioUrl": "/audio/fillers/curious_04.pcm?v=d812735d",
+    "byteLength": 79912
+  },
+  {
+    "id": "curious_05",
+    "category": "curious",
+    "text": "稍等一下下哦……",
+    "durationMs": 1265,
+    "mood": "neutral",
+    "vfx": null,
+    "outfitFilter": null,
+    "audioUrl": "/audio/fillers/curious_05.pcm?v=f4aed1ed",
+    "byteLength": 60720
+  },
+  {
+    "id": "playful_01",
+    "category": "playful",
+    "text": "诶——你这么说的话……",
+    "durationMs": 1672,
+    "mood": "smirk",
+    "vfx": null,
+    "outfitFilter": null,
+    "audioUrl": "/audio/fillers/playful_01.pcm?v=35a4bced",
+    "byteLength": 80262
+  },
+  {
+    "id": "playful_02",
+    "category": "playful",
+    "text": "嘿嘿，这题我知道一点点……",
+    "durationMs": 2090,
+    "mood": "happy",
+    "vfx": null,
+    "outfitFilter": null,
+    "audioUrl": "/audio/fillers/playful_02.pcm?v=3cb687b9",
+    "byteLength": 100298
+  },
+  {
+    "id": "playful_03",
+    "category": "playful",
+    "text": "哎呀，你又考我啦……",
+    "durationMs": 1647,
+    "mood": "pout",
+    "vfx": "vfx_question",
+    "outfitFilter": null,
+    "audioUrl": "/audio/fillers/playful_03.pcm?v=85a121da",
+    "byteLength": 79070
+  },
+  {
+    "id": "playful_04",
+    "category": "playful",
+    "text": "唔，让实习生认真想想……",
+    "durationMs": 2209,
+    "mood": "neutral",
+    "vfx": null,
+    "outfitFilter": "work",
+    "audioUrl": "/audio/fillers/playful_04.pcm?v=c64bbec9",
+    "byteLength": 106044
+  },
+  {
+    "id": "playful_05",
+    "category": "playful",
+    "text": "哦？听起来挺有意思的……",
+    "durationMs": 1933,
+    "mood": "happy",
+    "vfx": null,
+    "outfitFilter": null,
+    "audioUrl": "/audio/fillers/playful_05.pcm?v=feed2a5a",
+    "byteLength": 92800
+  },
+  {
+    "id": "confirm_01",
+    "category": "confirm",
+    "text": "好嘞，我马上看看……",
+    "durationMs": 1640,
+    "mood": "happy",
+    "vfx": null,
+    "outfitFilter": null,
+    "audioUrl": "/audio/fillers/confirm_01.pcm?v=8ce3934e",
+    "byteLength": 78728
+  },
+  {
+    "id": "confirm_02",
+    "category": "confirm",
+    "text": "收到！等我一秒……",
+    "durationMs": 1650,
+    "mood": "happy",
+    "vfx": null,
+    "outfitFilter": null,
+    "audioUrl": "/audio/fillers/confirm_02.pcm?v=36088d25",
+    "byteLength": 79208
+  },
+  {
+    "id": "confirm_03",
+    "category": "confirm",
+    "text": "没问题，让我想想怎么弄……",
+    "durationMs": 2181,
+    "mood": "neutral",
+    "vfx": null,
+    "outfitFilter": null,
+    "audioUrl": "/audio/fillers/confirm_03.pcm?v=e38ba9ab",
+    "byteLength": 104698
+  },
+  {
+    "id": "confirm_04",
+    "category": "confirm",
+    "text": "嗯嗯，交给我来看看……",
+    "durationMs": 1974,
+    "mood": "happy",
+    "vfx": null,
+    "outfitFilter": null,
+    "audioUrl": "/audio/fillers/confirm_04.pcm?v=7be35cac",
+    "byteLength": 94752
+  },
+  {
+    "id": "confirm_05",
+    "category": "confirm",
+    "text": "好的哦，马上就来……",
+    "durationMs": 1614,
+    "mood": "happy",
+    "vfx": null,
+    "outfitFilter": null,
+    "audioUrl": "/audio/fillers/confirm_05.pcm?v=dd31c8ad",
+    "byteLength": 77456
+  },
+  {
+    "id": "chill_01",
+    "category": "off_duty_chill",
+    "text": "嗯……我想想啊……",
+    "durationMs": 1334,
+    "mood": "neutral",
+    "vfx": null,
+    "outfitFilter": "off_duty",
+    "audioUrl": "/audio/fillers/chill_01.pcm?v=ad9c2d9e",
+    "byteLength": 64016
+  },
+  {
+    "id": "chill_02",
+    "category": "off_duty_chill",
+    "text": "哈啊，等我缓一秒……",
+    "durationMs": 1786,
+    "mood": "neutral",
+    "vfx": null,
+    "outfitFilter": "off_duty",
+    "audioUrl": "/audio/fillers/chill_02.pcm?v=e998a74f",
+    "byteLength": 85718
+  },
+  {
+    "id": "chill_03",
+    "category": "off_duty_chill",
+    "text": "哦对，说到这个……",
+    "durationMs": 1622,
+    "mood": "happy",
+    "vfx": null,
+    "outfitFilter": "off_duty",
+    "audioUrl": "/audio/fillers/chill_03.pcm?v=656897df",
+    "byteLength": 77832
+  },
+  {
+    "id": "chill_04",
+    "category": "off_duty_chill",
+    "text": "唔，我觉得嘛……",
+    "durationMs": 1471,
+    "mood": "neutral",
+    "vfx": null,
+    "outfitFilter": "off_duty",
+    "audioUrl": "/audio/fillers/chill_04.pcm?v=13b48726",
+    "byteLength": 70614
+  },
+  {
+    "id": "chill_05",
+    "category": "off_duty_chill",
+    "text": "让我想想怎么跟你说……",
+    "durationMs": 1833,
+    "mood": "neutral",
+    "vfx": null,
+    "outfitFilter": "off_duty",
+    "audioUrl": "/audio/fillers/chill_05.pcm?v=ad98024c",
+    "byteLength": 87970
+  }
+]

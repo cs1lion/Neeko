@@ -9,6 +9,7 @@ import type {
   RoomWeatherCondition,
   RoomZoneId,
   Viseme,
+  VoiceBodyOutfit,
 } from '@neeko/protocol';
 import type { CameraAwarenessReaction } from './camera-awareness.js';
 
@@ -78,6 +79,30 @@ export type BaseMotionSlot =
   | 'trip_recover'
   | 'peek'
   | 'stage_perform';
+
+export type ChoreographyMotionSlot = BaseMotionSlot | 'trip_recover' | 'peek';
+
+export type HeadVfxChannel = 'vfx_anger' | 'vfx_question' | 'vfx_bulb';
+export type EyeVfxChannel = 'star_eyes' | 'dark_eyes' | 'spiral_eyes';
+export type InternBadgeState = 'idle' | 'thinking' | 'alert' | 'eureka';
+
+export interface ChoreographyFrameOutput {
+  activeTurnId: number;
+  activePriority: 0 | 1 | 2;
+  hasExpressionOverride: boolean;
+  expressionOverrides: ExpressionStateMap;
+  hasGazeOverride: boolean;
+  gazeOverride: AvatarCommand['gazeTarget'];
+  gestureOverride: AvatarGesture | null;
+  motionSlot: ChoreographyMotionSlot | null;
+  headVfx: HeadVfxChannel | null;
+  eyeVfx: EyeVfxChannel | null;
+  badgeState: InternBadgeState;
+  badgeEmissiveIntensity: number;
+  outfitPreset: VoiceBodyOutfit;
+  waitingForTts: boolean;
+  isActive: boolean;
+}
 
 export interface StageMotionInput {
   active: boolean;
@@ -299,6 +324,7 @@ export interface AvatarFrameOutput {
   pokeBlushPulse: number;
   avatarFadeOpacity: number;
   lighting: ComputedLighting;
+  choreography: ChoreographyFrameOutput;
   /** True while transient motion (gesture/transition/lip-sync/poke) warrants 60fps. */
   wantsHighFps: boolean;
 }
@@ -331,6 +357,7 @@ export interface AvatarRuntimeInputs {
   baseMotion?: BaseMotionSlot;
   stageMotion?: StageMotionInput;
   autonomousRoam?: boolean;
+  outfit?: VoiceBodyOutfit;
   cameraWorldPos?: { x: number; y: number; z: number };
   cameraMode?: CameraDirectorMode;
   callInviteActive?: boolean;

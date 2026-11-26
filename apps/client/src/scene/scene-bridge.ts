@@ -5,8 +5,11 @@ import {
   type AvatarCommand,
   type CameraDirectorMode,
   type RoomZoneId,
+  type VoiceBodyOutfit,
+  type VoiceBodyPosture,
 } from '@neeko/protocol';
 import { MicLipSyncAnalyzer, type MicSampleMutable } from '../audio/mic-lipsync.js';
+import type { VoiceSessionController } from '../audio/voice-session-controller.js';
 import { AvatarRuntime } from '../engine/avatar-runtime.js';
 import type { CameraAwarenessReaction } from '../engine/camera-awareness.js';
 import { CameraDirector } from '../engine/camera-framing.js';
@@ -51,6 +54,7 @@ export interface SceneBridge {
   readonly touchTracker: TouchGestureTracker;
   readonly micAnalyzer: MicLipSyncAnalyzer;
   readonly micSampleScratch: MicSampleMutable;
+  voiceController?: VoiceSessionController;
   readonly inputs: AvatarRuntimeInputs;
 
   cameraPreset: CameraPreset;
@@ -81,6 +85,8 @@ export interface SceneBridge {
   onOneShotMotionComplete: (() => void) | null;
   onChoreographyOutfitPreset: ((preset: ChoreographyOutfitPreset) => void) | null;
   onChoreographyActiveChange: ((activeId: ChoreographyPresetId | null) => void) | null;
+  onBodyPostureChange: ((posture: VoiceBodyPosture) => void) | null;
+  onChoreographyOutfitChange: ((outfit: VoiceBodyOutfit) => void) | null;
 }
 
 export function createSceneBridge(
@@ -122,6 +128,7 @@ export function createSceneBridge(
       baseMotion: 'idle',
       stageMotion: { active: false, beatPulse: 0 },
       autonomousRoam: true,
+      outfit: 'work',
       cameraWorldPos: { x: 0, y: 1.24, z: 1.8 },
       cameraMode: initialCameraMode,
       callInviteActive: false,
@@ -154,5 +161,30 @@ export function createSceneBridge(
     onOneShotMotionComplete: null,
     onChoreographyOutfitPreset: null,
     onChoreographyActiveChange: null,
+    onBodyPostureChange: null,
+    onChoreographyOutfitChange: null,
   };
+}
+
+/**
+ * Feeds live lip-sync amplitude & viseme into `bridge.inputs`, preferring active
+ * voice playback (`AudioWorklet -> AnalyserNode`) over standalone mic testing.
+ */
+export function syncVoiceLipSyncInputs(bridge: SceneBridge): void {
+  if (bridge.voiceController?.isPlaybackLipSyncActive()) {
+    bridge.voiceController.samplePlaybackLipSyncInto(bridge.micSampleScratch);
+    bridge.inputs.micActive = true;
+    bridge.inputs.micAmplitude = bridge.micSampleScratch.amplitude;
+    bridge.inputs.micViseme = bridge.micSampleScratch.viseme;
+    return;
+  }
+  if (bridge.micAnalyzer.isActive()) {
+    bridge.micAnalyzer.sampleInto(bridge.micSampleScratch);
+    bridge.inputs.micActive = true;
+    bridge.inputs.micAmplitude = bridge.micSampleScratch.amplitude;
+    bridge.inputs.micViseme = bridge.micSampleScratch.viseme;
+    return;
+  }
+  bridge.inputs.micActive = false;
+  bridge.inputs.micAmplitude = 0;
 }

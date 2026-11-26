@@ -10,6 +10,7 @@ import {
 import { AvatarCommandSchema, RoomAmbientStateSchema } from './avatar.js';
 import { EmotionStateSchema } from './emotion.js';
 import { RoomInteractionPayloadSchema, RoomWeatherStateSchema } from './room.js';
+import { VoiceTaskCompletedDeltaSchema } from './voice.js';
 
 export const PROTOCOL_VERSION = 1 as const;
 
@@ -105,6 +106,7 @@ export const ClientToServerMessageSchema = z.discriminatedUnion('type', [
     type: z.literal('call.response'),
     callId: z.string().min(1),
     outcome: z.enum(['accepted', 'declined']),
+    voiceTakeover: z.boolean().optional(),
   }),
   z.object({
     protocolVersion: z.literal(PROTOCOL_VERSION),
@@ -170,6 +172,7 @@ export const BrainDeltaEventSchema = z.discriminatedUnion('kind', [
     weatherState: RoomWeatherStateSchema,
     timestamp: z.string().datetime(),
   }),
+  VoiceTaskCompletedDeltaSchema,
 ]);
 export type BrainDeltaEvent = z.infer<typeof BrainDeltaEventSchema>;
 

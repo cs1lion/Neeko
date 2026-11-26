@@ -2,8 +2,8 @@ import { BONE_LIMITS, createZeroBonePoseMap, writeRelaxedIdlePose } from './gest
 import { clamp, damp } from './math.js';
 import {
   NORMALIZED_BONE_NAMES,
-  type BaseMotionSlot,
   type BonePoseMap,
+  type ChoreographyMotionSlot,
   type StageMotionInput,
 } from './types.js';
 
@@ -20,7 +20,7 @@ export class MotionTrackEngine {
   private readonly toPose: BonePoseMap = createZeroBonePoseMap();
   private readonly blendedPose: BonePoseMap = createZeroBonePoseMap();
 
-  private activeSlot: BaseMotionSlot = 'idle';
+  private activeSlot: ChoreographyMotionSlot = 'idle';
   private crossFadeElapsedSec = MOTION_CROSS_FADE_SEC;
   private slotClockSec = 0;
 
@@ -50,7 +50,7 @@ export class MotionTrackEngine {
 
   public step(
     dt: number,
-    slot: BaseMotionSlot,
+    slot: ChoreographyMotionSlot,
     stage: StageMotionInput,
     outBones: BonePoseMap,
   ): void {
@@ -107,7 +107,7 @@ export class MotionTrackEngine {
   }
 
   private writeSlotPoseInPlace(
-    slot: BaseMotionSlot,
+    slot: ChoreographyMotionSlot,
     t: number,
     beatPulse: number,
     out: BonePoseMap,
@@ -211,6 +211,30 @@ export class MotionTrackEngine {
         break;
       }
 
+      case 'trip_recover': {
+        const stumble = Math.sin(Math.min(t, 1.4) * Math.PI) * Math.exp(-t * 0.8);
+        const steady = clamp((t - 0.9) / 0.8, 0, 1);
+        out.spine.x = stumble * 0.16;
+        out.chest.x = stumble * 0.08;
+        out.head.z = stumble * 0.14;
+        out.leftUpperArm.z = -0.35 + stumble * 0.4;
+        out.rightUpperArm.z = 0.35 - stumble * 0.4 + steady * -0.45;
+        out.rightUpperArm.x = 0.25 + steady * 0.35;
+        out.rightLowerArm.y = 0.6 + steady * 0.85;
+        break;
+      }
+
+      case 'peek': {
+        out.spine.x = 0.12;
+        out.spine.z = 0.07;
+        out.head.z = -0.11;
+        out.head.x = -0.07;
+        out.rightUpperArm.z = 0.48;
+        out.rightUpperArm.x = 0.42;
+        out.rightLowerArm.y = 1.25;
+        break;
+      }
+
       case 'stage_perform': {
         const groove = Math.sin(t * 4.4);
         const pulse = clamp(beatPulse, 0, 1);
@@ -229,15 +253,6 @@ export class MotionTrackEngine {
         out.rightUpperLeg.x = -Math.max(0, -groove) * 0.18;
         out.leftLowerLeg.x = Math.max(0, groove) * 0.24;
         out.rightLowerLeg.x = Math.max(0, -groove) * 0.24;
-        break;
-      }
-
-      case 'trip_recover':
-      case 'peek': {
-        // Primary playback uses trip_recover.vrma / peek.vrma; keep subtle idle sway fallback
-        const sway = Math.sin(t * 0.8);
-        out.hips.z = sway * 0.014;
-        out.spine.z = -sway * 0.01;
         break;
       }
     }

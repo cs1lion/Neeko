@@ -1,0 +1,1464 @@
+import {
+  PROTOCOL_VERSION,
+  VOICE_CLOSE_CODE_REPLACED,
+  type FillerRouteReason,
+  type VoiceBodyOutfit,
+  type VoiceBodyState,
+  type VoiceDirectivePayload,
+  type VoiceInputMode,
+  type VoiceServerMessage,
+  type VoiceVadProfile,
+} from '@neeko/protocol';
+import { buildRelativeWsUrl } from '../live/gateway-client.js';
+import { VoiceWsClient, type BinarySocketLike } from '../live/voice-ws-client.js';
+import { AudioLipSyncSampler, type LipSyncSampleMutable } from './audio-lipsync.js';
+import {
+  captureVisionFrameDetailed,
+  describeCameraError,
+  describeVisionFailure,
+  isCameraConstraintFailure,
+  waitForVideoReady,
+} from './vision-capture.js';
+import {
+  VoiceAudioStitcher,
+  type FillerPlaybackReason,
+  type WarmupProgress,
+  type WarmupState,
+} from './voice-audio-stitcher.js';
+import { AdaptiveVadEngine } from './voice-vad.js';
+
+export type VoiceCallStatus =
+  | 'idle'
+  | 'connecting'
+  | 'listening'
+  | 'thinking'
+  | 'speaking'
+  | 'error';
+
+export interface VoiceOrchestrationTelemetry {
+  readonly turnId: number;
+  readonly fillerTriggered: boolean;
+  readonly fillerId: string | null;
+  readonly fillerText: string | null;
+  readonly directive: VoiceDirectivePayload | null;
+  readonly directiveSource: 'filler' | 'llm' | null;
+  readonly guardFlags: readonly string[];
+  readonly fillerFirstSoundMs: number | null;
+  readonly ttsFirstPacketMs: number | null;
+  readonly insertedPauseMs: number | null;
+  /** Gateway-side routing decision (telemetry protocol field is optional/backward compatible). */
+  readonly fillerRouteReason: FillerRouteReason | null;
+  /** Client-side playback outcome for the emitted filler. */
+  readonly fillerPlaybackReason: FillerPlaybackReason | null;
+  readonly warmupCachedCount: number;
+  readonly warmupTotalCount: number;
+  readonly warmupState: WarmupState;
+}
+
+export const INITIAL_VOICE_TELEMETRY: VoiceOrchestrationTelemetry = {
+  turnId: 0,
+  fillerTriggered: false,
+  fillerId: null,
+  fillerText: null,
+  directive: null,
+  directiveSource: null,
+  guardFlags: [],
+  fillerFirstSoundMs: null,
+  ttsFirstPacketMs: null,
+  insertedPauseMs: null,
+  fillerRouteReason: null,
+  fillerPlaybackReason: null,
+  warmupCachedCount: 0,
+  warmupTotalCount: 0,
+  warmupState: 'idle',
+};
+
+export interface VoiceSessionUiState {
+  readonly status: VoiceCallStatus;
+  readonly muted: boolean;
+  readonly vadProfile: VoiceVadProfile;
+  readonly inputMode: VoiceInputMode;
+  readonly cameraActive: boolean;
+  readonly visionPreviewUrl: string | null;
+  readonly visionHint: string | null;
+  readonly activeToolLabel: string | null;
+  readonly lastCaption: string | null;
+  readonly waitingForTts: boolean;
+  readonly budgetRemainingCny: number | null;
+  readonly errorMessage: string | null;
+  readonly telemetry: VoiceOrchestrationTelemetry;
+}
+
+export interface VoiceDirectiveEvent {
+  readonly turnId: number;
+  readonly source: 'filler' | 'llm';
+  readonly priority: 1 | 2;
+  readonly directive: VoiceDirectivePayload;
+  readonly guardFlags?: readonly string[];
+  readonly bodyState: VoiceBodyState;
+}
+
+export interface VoiceSessionControllerOptions {
+  readonly wsUrl?: string;
+  readonly createVoiceSocket?: (url: string) => BinarySocketLike;
+  readonly workletVersionTag?: string;
+  readonly readyTimeoutMs?: number;
+  readonly fetchFn?: typeof fetch;
+  readonly nowMs?: () => number;
+  readonly getBodyState?: () => VoiceBodyState;
+  readonly onStateChange?: (state: VoiceSessionUiState) => void;
+  readonly onErrorToast?: (message: string) => void;
+  readonly onNotice?: (message: string, kind?: 'info' | 'success') => void;
+  readonly onReplaced?: () => void;
+  readonly onDirective?: (event: VoiceDirectiveEvent) => void;
+  readonly onWaitingTtsChange?: (waiting: boolean) => void;
+  readonly onBargeInChoreography?: (nextTurnId: number) => void;
+  readonly onSessionReady?: (activeTurnId: number) => void;
+}
+
+const PRE_ROLL_CHUNK_LIMIT = 13; // ~260ms @ 20ms/chunk
+const WORKLET_VERSION_DEFAULT = '5a-2';
+
+function formatVoiceErrorMessage(
+  msg: Extract<VoiceServerMessage, { type: 'voice.error' }>,
+): string {
+  const isTtsQuotaOrStreamError =
+    msg.code === 'TTS_STREAM_ERROR' ||
+    /\b402\b|quota|insufficient|payment\s*required|credit|balance|额度/i.test(msg.message);
+  if (isTtsQuotaOrStreamError) {
+    return '语音合成额度已用尽或暂不可用，已保留文字回复';
+  }
+  return msg.message;
+}
+
+function bytesToJpegDataUrl(bytes: Uint8Array): string {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return `data:image/jpeg;base64,${btoa(binary)}`;
+}
+
+/**
+ * Browser orchestrator for Step 5A live voice + on-demand vision + filler stitching:
+ * - Unlocks native-rate `AudioContext` synchronously inside user click gesture.
+ * - Loads cache-busted static AudioWorklets (`/worklets/*.js?v=...`).
+ * - Coordinates `VoiceAudioStitcher` for on-demand filler prefetch, idle warmup,
+ *   dynamic 180ms breath-pause stitching, and unified 24kHz AnalyserNode lip-sync.
+ * - Syncs `VoiceBodyState` (`posture`/`outfit`/`lastInteractionSec`) and 3D directives.
+ */
+export class VoiceSessionController {
+  private readonly wsUrl: string;
+  private readonly createVoiceSocket?: (url: string) => BinarySocketLike;
+  private readonly workletVersionTag: string;
+  private readonly readyTimeoutMs: number;
+  private readonly nowMs: () => number;
+  private readonly getBodyState?: () => VoiceBodyState;
+  private readonly onStateChange?: (state: VoiceSessionUiState) => void;
+  private readonly onErrorToast?: (message: string) => void;
+  private readonly onNotice?: (message: string, kind?: 'info' | 'success') => void;
+  private readonly onReplaced?: () => void;
+  private readonly onDirective?: (event: VoiceDirectiveEvent) => void;
+  private readonly onWaitingTtsChange?: (waiting: boolean) => void;
+  private readonly onBargeInChoreography?: (nextTurnId: number) => void;
+  private readonly onSessionReady?: (activeTurnId: number) => void;
+
+  private readonly vad = new AdaptiveVadEngine({ profile: 'headset' });
+  private readonly playbackSampler = new AudioLipSyncSampler({ noiseFloor: 0.012, gainScale: 5.5 });
+  public readonly stitcher: VoiceAudioStitcher;
+
+  private audioContext: AudioContext | null = null;
+  private micStream: MediaStream | null = null;
+  private micSource: MediaStreamAudioSourceNode | null = null;
+  private captureNode: AudioWorkletNode | null = null;
+  private playbackNode: AudioWorkletNode | null = null;
+  private playbackAnalyser: AnalyserNode | null = null;
+  private wakeLock: WakeLockSentinel | null = null;
+  private wsClient: VoiceWsClient | null = null;
+
+  private videoStream: MediaStream | null = null;
+  private videoElement: HTMLVideoElement | null = null;
+  private visionTimer: ReturnType<typeof setInterval> | null = null;
+  private visibilityListener: (() => void) | null = null;
+  private pagehideListener: (() => void) | null = null;
+
+  private callSessionId = 0;
+  private cameraOpId = 0;
+  private cameraStarting = false;
+  private playbackEpoch = 0;
+  private captionTurnId: number | null = null;
+
+  private inputTurnId = 0;
+  private assistantTurnId = 0;
+  private assistantPlaying = false;
+  private turnEndPendingDrain = false;
+  private currentPlayedMs = 0;
+  private currentTurnFillerText = '';
+  private currentTurnAnchorMs: number | null = null;
+  private lastSentBodyState: VoiceBodyState | null = null;
+  private pttPressed = false;
+  private readonly preRollChunks: Uint8Array[] = [];
+  private readyWaiter: ((res: { ok: boolean; error?: string }) => void) | null = null;
+
+  private state: VoiceSessionUiState = {
+    status: 'idle',
+    muted: false,
+    vadProfile: 'headset',
+    inputMode: 'vad',
+    cameraActive: false,
+    visionPreviewUrl: null,
+    visionHint: null,
+    activeToolLabel: null,
+    lastCaption: null,
+    waitingForTts: false,
+    budgetRemainingCny: null,
+    errorMessage: null,
+    telemetry: INITIAL_VOICE_TELEMETRY,
+  };
+
+  constructor(options: VoiceSessionControllerOptions = {}) {
+    this.wsUrl =
+      options.wsUrl ??
+      (typeof window !== 'undefined' ? buildRelativeWsUrl('/ws/voice') : 'ws://127.0.0.1:4100/ws/voice');
+    this.createVoiceSocket = options.createVoiceSocket;
+    this.workletVersionTag = options.workletVersionTag ?? WORKLET_VERSION_DEFAULT;
+    this.readyTimeoutMs = options.readyTimeoutMs ?? 6_000;
+    this.nowMs =
+      options.nowMs ?? (() => (typeof performance !== 'undefined' ? performance.now() : Date.now()));
+    this.getBodyState = options.getBodyState;
+    this.onStateChange = options.onStateChange;
+    this.onErrorToast = options.onErrorToast;
+    this.onNotice = options.onNotice;
+    this.onReplaced = options.onReplaced;
+    this.onDirective = options.onDirective;
+    this.onWaitingTtsChange = options.onWaitingTtsChange;
+    this.onBargeInChoreography = options.onBargeInChoreography;
+    this.onSessionReady = options.onSessionReady;
+
+    this.stitcher = new VoiceAudioStitcher({
+      fetchFn: options.fetchFn,
+      nowMs: this.nowMs,
+      enqueuePcm24: (turnId, pcm24Le) => this.enqueueWorkletPcm24(turnId, pcm24Le),
+      clearPlayback: (nextTurnId) => this.clearPlaybackRing(nextTurnId),
+      onWaitingTtsChange: (waiting) => {
+        this.onWaitingTtsChange?.(waiting);
+        this.updateState({ waitingForTts: waiting });
+      },
+      onWarmupProgress: (progress) => this.applyWarmupTelemetry(progress),
+    });
+  }
+
+  public getState(): VoiceSessionUiState {
+    return { ...this.state };
+  }
+
+  public isPlaybackLipSyncActive(): boolean {
+    return this.playbackSampler.isAttached() && (this.state.status === 'speaking' || this.assistantPlaying);
+  }
+
+  public samplePlaybackLipSyncInto(out: LipSyncSampleMutable): void {
+    if (!this.isPlaybackLipSyncActive()) {
+      out.amplitude = 0;
+      out.viseme = 'aa';
+      return;
+    }
+    this.playbackSampler.sampleInto(out);
+  }
+
+  public getCurrentBodyState(): VoiceBodyState {
+    return (
+      this.getBodyState?.() ?? {
+        posture: 'stand',
+        outfit: 'work',
+        lastInteractionSec: 0,
+      }
+    );
+  }
+
+  public updateBodyState(partial?: Partial<VoiceBodyState>): void {
+    const base = this.getCurrentBodyState();
+    const next: VoiceBodyState = {
+      posture: partial?.posture ?? base.posture,
+      outfit: partial?.outfit ?? base.outfit,
+      lastInteractionSec: partial?.lastInteractionSec ?? base.lastInteractionSec,
+    };
+    this.stitcher.updateWarmupOutfit(next.outfit);
+
+    if (!this.wsClient?.isConnected()) return;
+    if (
+      this.lastSentBodyState &&
+      this.lastSentBodyState.posture === next.posture &&
+      this.lastSentBodyState.outfit === next.outfit
+    ) {
+      return;
+    }
+    this.lastSentBodyState = next;
+    this.wsClient.sendControl({
+      type: 'voice.body_state',
+      turnId: Math.max(this.inputTurnId, this.assistantTurnId),
+      bodyState: next,
+    });
+  }
+
+  public syncOutfitFromChoreography(outfit: VoiceBodyOutfit): void {
+    this.stitcher.updateWarmupOutfit(outfit);
+  }
+
+  /**
+   * MUST be invoked synchronously inside a user click/tap handler on iOS Safari
+   * so the native-sample-rate `AudioContext` is unlocked immediately.
+   */
+  public unlockAudioContextSync(): AudioContext | null {
+    if (typeof window === 'undefined') return null;
+    if (!this.audioContext) {
+      const CtxCtor =
+        window.AudioContext ??
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!CtxCtor) return null;
+      // Preserve device native sample rate (typically 48kHz on iOS)
+      this.audioContext = new CtxCtor();
+    }
+    if (this.audioContext.state === 'suspended') {
+      void this.audioContext.resume().catch(() => {});
+    }
+    return this.audioContext;
+  }
+
+  public async startCall(options: { callId?: string; inviteReason?: string } = {}): Promise<{
+    ok: boolean;
+    error?: string;
+  }> {
+    if (this.state.status !== 'idle' && this.state.status !== 'error') {
+      return { ok: true };
+    }
+
+    if (typeof window === 'undefined' || !window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+      const msg = 'iOS Safari 需在 HTTPS 或 localhost 下才能开启语音连麦，已保留文字频道。';
+      this.updateState({ status: 'error', errorMessage: msg });
+      this.onErrorToast?.(msg);
+      return { ok: false, error: msg };
+    }
+
+    const ctx = this.unlockAudioContextSync();
+    if (!ctx || !ctx.audioWorklet) {
+      const msg = '当前浏览器不支持 AudioWorklet 实时音频管线，已退回文字互动。';
+      this.updateState({ status: 'error', errorMessage: msg });
+      this.onErrorToast?.(msg);
+      return { ok: false, error: msg };
+    }
+
+    const sessionId = ++this.callSessionId;
+    this.updateState({ status: 'connecting', errorMessage: null });
+
+    let stream: MediaStream | null = null;
+    let micSource: MediaStreamAudioSourceNode | null = null;
+    let captureNode: AudioWorkletNode | null = null;
+    let playbackNode: AudioWorkletNode | null = null;
+    let playbackAnalyser: AnalyserNode | null = null;
+
+    const cleanupLocalAttempt = () => {
+      this.cleanupAudioGraph(
+        { micSource, captureNode, playbackNode, playbackAnalyser },
+        stream,
+        this.audioContext === ctx ? ctx : null,
+      );
+      if (this.micStream === stream) this.micStream = null;
+      if (this.micSource === micSource) this.micSource = null;
+      if (this.captureNode === captureNode) this.captureNode = null;
+      if (this.playbackNode === playbackNode) this.playbackNode = null;
+      if (this.playbackAnalyser === playbackAnalyser) this.playbackAnalyser = null;
+      if (this.audioContext === ctx) {
+        this.audioContext = null;
+      } else if (ctx.state !== 'closed') {
+        void ctx.close().catch(() => {});
+      }
+    };
+
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+        video: false,
+      });
+      if (sessionId !== this.callSessionId) {
+        cleanupLocalAttempt();
+        return { ok: false, error: '通话已取消' };
+      }
+      this.micStream = stream;
+
+      if (ctx.state === 'suspended') {
+        await ctx.resume();
+        if (sessionId !== this.callSessionId) {
+          cleanupLocalAttempt();
+          return { ok: false, error: '通话已取消' };
+        }
+      }
+
+      const v = encodeURIComponent(this.workletVersionTag);
+      await Promise.all([
+        ctx.audioWorklet.addModule(`/worklets/voice-capture-processor.js?v=${v}`),
+        ctx.audioWorklet.addModule(`/worklets/voice-playback-processor.js?v=${v}`),
+      ]);
+      if (sessionId !== this.callSessionId) {
+        cleanupLocalAttempt();
+        return { ok: false, error: '通话已取消' };
+      }
+
+      captureNode = new AudioWorkletNode(ctx, 'voice-capture-processor');
+      playbackNode = new AudioWorkletNode(ctx, 'voice-playback-processor');
+      playbackAnalyser = ctx.createAnalyser();
+      playbackAnalyser.fftSize = 256;
+      playbackAnalyser.smoothingTimeConstant = 0.65;
+
+      micSource = ctx.createMediaStreamSource(stream);
+      micSource.connect(captureNode);
+      // Do NOT route captureNode to destination (prevents local acoustic feedback)
+      playbackNode.connect(playbackAnalyser);
+      playbackAnalyser.connect(ctx.destination);
+
+      this.micSource = micSource;
+      this.captureNode = captureNode;
+      this.playbackNode = playbackNode;
+      this.playbackAnalyser = playbackAnalyser;
+      this.playbackSampler.attach(playbackAnalyser);
+
+      captureNode.port.onmessage = (ev: MessageEvent) => {
+        const data = ev.data as { type?: string; rms?: number; durationMs?: number; pcm16Buffer?: ArrayBuffer };
+        if (data?.type !== 'chunk' || !data.pcm16Buffer) return;
+        this.handleCapturedChunk(new Uint8Array(data.pcm16Buffer), data.rms ?? 0, data.durationMs ?? 20);
+      };
+
+      playbackNode.port.onmessage = (ev: MessageEvent) => {
+        const data = ev.data as {
+          type?: string;
+          turnId?: number;
+          epoch?: number;
+          playedMs?: number;
+          playing?: boolean;
+        };
+        if (data?.type !== 'progress') return;
+        this.handleWorkletPlaybackProgress(
+          data.turnId ?? 0,
+          data.playedMs ?? this.currentPlayedMs,
+          Boolean(data.playing),
+          data.epoch,
+        );
+      };
+
+      await this.requestWakeLock(sessionId);
+      if (sessionId !== this.callSessionId) {
+        this.playbackSampler.detach();
+        cleanupLocalAttempt();
+        return { ok: false, error: '通话已取消' };
+      }
+      this.bindLifecycleListeners();
+
+      const readyPromise = new Promise<{ ok: boolean; error?: string }>((resolve) => {
+        let settled = false;
+        const timer = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          this.readyWaiter = null;
+          const timeoutMsg = '实时语音握手超时，已保留文字频道。';
+          this.onErrorToast?.(timeoutMsg);
+          this.stopCall({ skipBye: true, reasonText: timeoutMsg });
+          resolve({ ok: false, error: timeoutMsg });
+        }, this.readyTimeoutMs);
+
+        this.readyWaiter = (res) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          this.readyWaiter = null;
+          resolve(res);
+        };
+      });
+
+      const buildHelloPayload = () => {
+        const bodyState = this.getCurrentBodyState();
+        this.lastSentBodyState = bodyState;
+        return {
+          type: 'voice.hello' as const,
+          protocolVersion: PROTOCOL_VERSION,
+          clientSampleRateHz: ctx.sampleRate,
+          vadProfile: this.state.vadProfile,
+          mode: this.state.inputMode,
+          bodyState,
+          ...(options.callId ? { callId: options.callId } : {}),
+          ...(options.inviteReason ? { inviteReason: options.inviteReason } : {}),
+        };
+      };
+
+      const wsClient = new VoiceWsClient({
+        wsUrl: this.wsUrl,
+        createSocket: this.createVoiceSocket,
+        getHelloPayload: buildHelloPayload,
+        onOpen: () => {
+          if (this.state.muted) {
+            this.wsClient?.sendControl({ type: 'voice.mode.update', muted: true });
+          }
+        },
+        onServerMessage: (msg) => this.handleServerMessage(msg),
+        onAudioDown: (turnId, _seq, pcm24Le) => this.handleDownlinkAudio(turnId, pcm24Le),
+        onClose: (code, reason) => {
+          if (code === VOICE_CLOSE_CODE_REPLACED) {
+            this.onReplaced?.();
+            this.resolveReadyWaiter({ ok: false, error: '已在其他设备接管语音通话' });
+            this.stopCall({ skipBye: true, reasonText: '已在其他设备接管语音通话' });
+            return;
+          }
+          if (code === 1000 || code === 1001 || code === 1008) {
+            const msg = reason || '实时语音通话已结束';
+            this.resolveReadyWaiter({ ok: false, error: msg });
+            this.stopCall({ skipBye: true, reasonText: code === 1000 ? undefined : msg });
+          }
+        },
+        onReconnectExhausted: () => {
+          const msg = '实时语音连接已断开，请稍后重试';
+          this.onErrorToast?.(msg);
+          this.resolveReadyWaiter({ ok: false, error: msg });
+          this.stopCall({ skipBye: true, reasonText: msg });
+        },
+      });
+      this.wsClient = wsClient;
+
+      wsClient.connect(buildHelloPayload());
+
+      return await readyPromise;
+    } catch {
+      if (sessionId !== this.callSessionId) {
+        cleanupLocalAttempt();
+        return { ok: false, error: '通话已取消' };
+      }
+      cleanupLocalAttempt();
+      const msg = '麦克风授权被拒绝或实时通道启动失败，已保留文字对话通道。';
+      this.resolveReadyWaiter({ ok: false, error: msg });
+      this.stopCall({ skipBye: true });
+      this.updateState({ status: 'error', errorMessage: msg });
+      this.onErrorToast?.(msg);
+      return { ok: false, error: msg };
+    }
+  }
+
+  private resolveReadyWaiter(res: { ok: boolean; error?: string }): void {
+    const waiter = this.readyWaiter;
+    this.readyWaiter = null;
+    waiter?.(res);
+  }
+
+  private enqueueWorkletPcm24(turnId: number, pcm24Le: Uint8Array): void {
+    if (!this.playbackNode || pcm24Le.byteLength === 0) return;
+    const copy = new Uint8Array(pcm24Le);
+    this.playbackNode.port.postMessage(
+      {
+        type: 'enqueue',
+        turnId,
+        epoch: this.playbackEpoch,
+        pcm24Buffer: copy.buffer,
+      },
+      [copy.buffer],
+    );
+  }
+
+  private handleWorkletPlaybackProgress(
+    turnId: number,
+    playedMs: number,
+    playing: boolean,
+    epoch?: number,
+  ): void {
+    if (this.state.status === 'idle' || this.state.status === 'error') return;
+    if (typeof epoch === 'number' && epoch !== this.playbackEpoch) return;
+    if (turnId <= 0 || turnId < this.assistantTurnId) return;
+    if (turnId > this.assistantTurnId) {
+      if (!playing) return;
+      this.assistantTurnId = turnId;
+    }
+    this.currentPlayedMs = playedMs;
+    this.assistantPlaying = playing;
+    if (playing) {
+      this.wsClient?.sendControl({
+        type: 'voice.playback.progress',
+        turnId: this.assistantTurnId,
+        playedMs: this.currentPlayedMs,
+      });
+      return;
+    }
+
+    if (this.turnEndPendingDrain) {
+      this.turnEndPendingDrain = false;
+      this.stitcher.completeTurn(turnId);
+      if (this.state.status === 'speaking' || this.state.waitingForTts) {
+        this.updateState({ status: 'listening', waitingForTts: false });
+      }
+      return;
+    }
+
+    const enteredSilentThinking = this.stitcher.notifyPlaybackDrained(turnId);
+    if (enteredSilentThinking) {
+      this.updateState({ status: 'thinking', waitingForTts: true });
+    }
+  }
+
+  private handleCapturedChunk(pcm16Bytes: Uint8Array, rms: number, durationMs: number): void {
+    if (this.state.muted || !this.wsClient?.isConnected()) {
+      return;
+    }
+
+    if (this.state.inputMode === 'ptt') {
+      if (this.pttPressed && this.inputTurnId > 0) {
+        this.wsClient.sendAudioUp(this.inputTurnId, pcm16Bytes);
+      }
+      return;
+    }
+
+    this.preRollChunks.push(pcm16Bytes);
+    if (this.preRollChunks.length > PRE_ROLL_CHUNK_LIMIT) {
+      this.preRollChunks.shift();
+    }
+
+    const transition = this.vad.step(rms, durationMs, {
+      assistantPlaying: this.assistantPlaying || this.state.status === 'speaking',
+    });
+
+    if (transition === 'speech_start') {
+      if (
+        this.assistantPlaying ||
+        this.state.status === 'speaking' ||
+        this.state.waitingForTts ||
+        this.state.status === 'thinking'
+      ) {
+        this.triggerBargeIn();
+      }
+      this.inputTurnId += 1;
+      this.wsClient.sendControl({ type: 'voice.utterance.start', turnId: this.inputTurnId });
+      for (const chunk of this.preRollChunks) {
+        this.wsClient.sendAudioUp(this.inputTurnId, chunk);
+      }
+      this.preRollChunks.length = 0;
+      return;
+    }
+
+    if (this.vad.isSpeaking() && this.inputTurnId > 0) {
+      this.wsClient.sendAudioUp(this.inputTurnId, pcm16Bytes);
+    }
+
+    if (transition === 'speech_end' && this.inputTurnId > 0) {
+      this.currentTurnAnchorMs = this.nowMs();
+      this.wsClient.sendControl({ type: 'voice.utterance.end', turnId: this.inputTurnId });
+      this.updateState({ status: 'thinking' });
+    }
+  }
+
+  private handleDownlinkAudio(turnId: number, pcm24Le: Uint8Array): void {
+    if (!this.playbackNode) return;
+    if (turnId < this.assistantTurnId) return;
+    if (turnId > this.assistantTurnId) {
+      this.assistantTurnId = turnId;
+      this.currentPlayedMs = 0;
+      this.currentTurnFillerText = '';
+    }
+
+    const res = this.stitcher.handleDownlinkTtsPcm(turnId, pcm24Le);
+    if (!res.accepted) return;
+
+    this.assistantPlaying = true;
+    const prevTel = this.state.telemetry;
+    const isSameTurn = prevTel.turnId === turnId;
+    const ttsMs =
+      isSameTurn && prevTel.ttsFirstPacketMs !== null
+        ? prevTel.ttsFirstPacketMs
+        : this.currentTurnAnchorMs !== null
+          ? Math.max(0, Math.round(this.nowMs() - this.currentTurnAnchorMs))
+          : 0;
+
+    this.updateState({
+      status: 'speaking',
+      waitingForTts: false,
+      telemetry: {
+        ...(isSameTurn ? prevTel : INITIAL_VOICE_TELEMETRY),
+        turnId,
+        ttsFirstPacketMs: ttsMs,
+        insertedPauseMs:
+          isSameTurn && prevTel.insertedPauseMs !== null
+            ? prevTel.insertedPauseMs
+            : res.insertedPauseMs,
+      },
+    });
+  }
+
+  private handleServerMessage(msg: VoiceServerMessage): void {
+    switch (msg.type) {
+      case 'voice.ready':
+        this.playbackEpoch += 1;
+        this.captionTurnId = null;
+        this.clearPlaybackRing(0);
+        this.stitcher.resetSessionTurn(msg.activeTurnId);
+        this.assistantTurnId = msg.activeTurnId;
+        this.inputTurnId = 0;
+        this.currentPlayedMs = 0;
+        this.currentTurnFillerText = '';
+        this.currentTurnAnchorMs = null;
+        this.assistantPlaying = false;
+        this.turnEndPendingDrain = false;
+        void this.stitcher.prefetchManifest();
+        this.stitcher.startIdleWarmup(
+          this.getCurrentBodyState().outfit,
+          () =>
+            this.state.status === 'listening' &&
+            !this.assistantPlaying &&
+            !this.vad.isSpeaking(),
+        );
+        this.onSessionReady?.(msg.activeTurnId);
+        this.updateState({
+          status: 'listening',
+          waitingForTts: false,
+          budgetRemainingCny: msg.budgetRemainingCny,
+          vadProfile: msg.vadProfile,
+          activeToolLabel: null,
+        });
+        this.resolveReadyWaiter({ ok: true });
+        break;
+
+      case 'voice.asr.transcript':
+        if (msg.isFinal) {
+          if (msg.text.trim().length > 0) {
+            this.currentTurnAnchorMs = this.nowMs();
+            this.captionTurnId = null;
+            this.updateState({
+              status: 'thinking',
+              waitingForTts: false,
+              lastCaption: `你: ${msg.text}`,
+            });
+          } else if (this.state.status === 'thinking') {
+            this.updateState({ status: 'listening', waitingForTts: false });
+          }
+        }
+        break;
+
+      case 'voice.assistant.filler': {
+        if (msg.turnId < this.assistantTurnId) break;
+        if (msg.turnId > this.assistantTurnId) {
+          this.assistantTurnId = msg.turnId;
+          this.currentPlayedMs = 0;
+        }
+        this.turnEndPendingDrain = false;
+        this.currentTurnFillerText = msg.text;
+        this.captionTurnId = msg.turnId;
+        const bodyState = this.getCurrentBodyState();
+        this.onDirective?.({
+          turnId: msg.turnId,
+          source: 'filler',
+          priority: 1,
+          directive: msg.directive,
+          bodyState,
+        });
+
+        const anchor = this.currentTurnAnchorMs;
+        this.updateState({
+          status: 'speaking',
+          waitingForTts: true,
+          lastCaption: `Neeko: ${msg.text}`,
+          telemetry: {
+            ...this.state.telemetry,
+            turnId: msg.turnId,
+            fillerTriggered: true,
+            fillerId: msg.fillerId,
+            fillerText: msg.text,
+            directive: msg.directive,
+            directiveSource: 'filler',
+            guardFlags: [],
+            fillerFirstSoundMs:
+              anchor !== null ? Math.max(0, Math.round(this.nowMs() - anchor)) : null,
+            ttsFirstPacketMs: null,
+            insertedPauseMs: null,
+            fillerRouteReason: msg.fillerRouteReason ?? 'emitted',
+            fillerPlaybackReason: null,
+          },
+        });
+
+        void this.stitcher
+          .handleFiller({
+            turnId: msg.turnId,
+            fillerId: msg.fillerId,
+            audioUrl: msg.audioUrl,
+          })
+          .then((res) => {
+            if (msg.turnId !== this.assistantTurnId) return;
+            const firstSoundMs =
+              anchor !== null ? Math.max(0, Math.round(this.nowMs() - anchor)) : 0;
+            this.updateState({
+              status: res.accepted ? 'speaking' : this.state.status,
+              telemetry: {
+                ...this.state.telemetry,
+                turnId: msg.turnId,
+                fillerPlaybackReason: res.reason,
+                ...(res.accepted ? { fillerFirstSoundMs: firstSoundMs } : {}),
+              },
+            });
+            if (res.accepted) this.assistantPlaying = true;
+          });
+        break;
+      }
+
+      case 'voice.assistant.directive': {
+        if (msg.turnId < this.assistantTurnId) break;
+        if (msg.turnId > this.assistantTurnId) {
+          this.assistantTurnId = msg.turnId;
+          this.currentPlayedMs = 0;
+          this.currentTurnFillerText = '';
+        }
+        const bodyState = this.getCurrentBodyState();
+        this.onDirective?.({
+          turnId: msg.turnId,
+          source: msg.source,
+          priority: msg.priority,
+          directive: msg.directive,
+          guardFlags: msg.guardFlags,
+          bodyState,
+        });
+        const prevTel = this.state.telemetry;
+        const sameTurn = prevTel.turnId === msg.turnId;
+        this.updateState({
+          telemetry: {
+            turnId: msg.turnId,
+            fillerTriggered: sameTurn ? prevTel.fillerTriggered : false,
+            fillerId: sameTurn ? prevTel.fillerId : null,
+            fillerText: sameTurn ? prevTel.fillerText : null,
+            directive: msg.directive,
+            directiveSource: msg.source,
+            guardFlags: msg.guardFlags ?? [],
+            fillerFirstSoundMs: sameTurn ? prevTel.fillerFirstSoundMs : null,
+            ttsFirstPacketMs: sameTurn ? prevTel.ttsFirstPacketMs : null,
+            insertedPauseMs: sameTurn ? prevTel.insertedPauseMs : null,
+            fillerRouteReason: sameTurn ? prevTel.fillerRouteReason : null,
+            fillerPlaybackReason: sameTurn ? prevTel.fillerPlaybackReason : null,
+            warmupCachedCount: prevTel.warmupCachedCount,
+            warmupTotalCount: prevTel.warmupTotalCount,
+            warmupState: prevTel.warmupState,
+          },
+        });
+        break;
+      }
+
+      case 'voice.assistant.text_delta': {
+        if (msg.turnId < this.assistantTurnId) break;
+        if (msg.turnId > this.assistantTurnId) {
+          this.assistantTurnId = msg.turnId;
+          this.currentPlayedMs = 0;
+          this.currentTurnFillerText = '';
+        }
+        this.turnEndPendingDrain = false;
+        const sameCaptionTurn =
+          this.captionTurnId === msg.turnId &&
+          Boolean(this.state.lastCaption?.startsWith('Neeko: '));
+        const nextCaption = sameCaptionTurn
+          ? `${this.state.lastCaption}${msg.textDelta}`
+          : `Neeko: ${this.currentTurnFillerText}${msg.textDelta}`;
+        this.captionTurnId = msg.turnId;
+        this.updateState({
+          status: 'speaking',
+          lastCaption: nextCaption,
+        });
+        break;
+      }
+
+      case 'voice.assistant.turn_end': {
+        if (msg.turnId < this.assistantTurnId) break;
+        const prevTelemetry = this.state.telemetry;
+        const routeReason =
+          msg.fillerRouteReason ??
+          (prevTelemetry.turnId === msg.turnId ? prevTelemetry.fillerRouteReason : null);
+        const combinedText = msg.fullPlayedText
+          ? `${this.currentTurnFillerText}${msg.fullPlayedText}`
+          : '';
+        const nextCaption = combinedText
+          ? `Neeko: ${combinedText}`
+          : this.captionTurnId === msg.turnId
+            ? this.state.lastCaption
+            : null;
+        if (combinedText) {
+          this.captionTurnId = msg.turnId;
+        }
+        if (this.assistantPlaying) {
+          this.turnEndPendingDrain = true;
+          this.updateState({
+            status: 'speaking',
+            lastCaption: nextCaption,
+            activeToolLabel: null,
+            telemetry: { ...prevTelemetry, fillerRouteReason: routeReason },
+          });
+        } else {
+          this.turnEndPendingDrain = false;
+          this.stitcher.completeTurn(msg.turnId);
+          this.updateState({
+            status: 'listening',
+            waitingForTts: false,
+            lastCaption: nextCaption,
+            activeToolLabel: null,
+            telemetry: { ...prevTelemetry, fillerRouteReason: routeReason },
+          });
+        }
+        break;
+      }
+
+      case 'voice.turn_aborted': {
+        if (msg.turnId < this.assistantTurnId) {
+          // Already locally aborted via triggerBargeIn() or stale abort from an earlier turn.
+          break;
+        }
+        const nextTurnId = Math.max(this.assistantTurnId, msg.turnId + 1);
+        this.assistantPlaying = false;
+        this.turnEndPendingDrain = false;
+        this.currentTurnFillerText = '';
+        this.currentTurnAnchorMs = null;
+        this.currentPlayedMs = 0;
+        this.captionTurnId = null;
+        this.assistantTurnId = nextTurnId;
+        this.stitcher.bargeIn(nextTurnId);
+        this.onWaitingTtsChange?.(false);
+        this.onBargeInChoreography?.(nextTurnId);
+        this.updateState({
+          status: 'listening',
+          waitingForTts: false,
+          activeToolLabel: null,
+          telemetry: {
+            ...this.state.telemetry,
+            fillerPlaybackReason:
+              this.state.telemetry.fillerPlaybackReason === null &&
+              this.state.telemetry.fillerTriggered
+                ? 'aborted_by_barge_in'
+                : this.state.telemetry.fillerPlaybackReason,
+          },
+        });
+        break;
+      }
+
+      case 'voice.tool.queued':
+        this.updateState({ activeToolLabel: msg.label });
+        break;
+
+      case 'voice.error': {
+        const displayMessage = formatVoiceErrorMessage(msg);
+        this.onErrorToast?.(displayMessage);
+        if (!msg.recoverable) {
+          this.resolveReadyWaiter({ ok: false, error: displayMessage });
+          this.stopCall({ skipBye: true, reasonText: displayMessage });
+          break;
+        }
+        const wasPlayingOrWaiting =
+          this.assistantPlaying ||
+          this.state.status === 'speaking' ||
+          this.state.waitingForTts ||
+          this.stitcher.getTurnPhase() !== 'idle';
+        this.assistantPlaying = false;
+        this.turnEndPendingDrain = false;
+        this.currentTurnFillerText = '';
+        this.currentTurnAnchorMs = null;
+        this.currentPlayedMs = 0;
+        if (wasPlayingOrWaiting) {
+          this.assistantTurnId += 1;
+          this.stitcher.bargeIn(this.assistantTurnId);
+          this.onWaitingTtsChange?.(false);
+          this.onBargeInChoreography?.(this.assistantTurnId);
+        }
+        if (
+          this.state.status === 'thinking' ||
+          this.state.status === 'speaking' ||
+          this.state.waitingForTts ||
+          this.state.activeToolLabel !== null
+        ) {
+          this.updateState({
+            status:
+              this.state.status === 'thinking' || this.state.status === 'speaking'
+                ? 'listening'
+                : this.state.status,
+            waitingForTts: false,
+            activeToolLabel: null,
+          });
+        }
+        break;
+      }
+
+      case 'voice.pong':
+        break;
+    }
+  }
+
+  public triggerBargeIn(): void {
+    const interrupted = this.assistantTurnId;
+    const playedMs = this.currentPlayedMs;
+    this.assistantPlaying = false;
+    this.turnEndPendingDrain = false;
+    this.currentTurnFillerText = '';
+    this.currentTurnAnchorMs = null;
+    this.captionTurnId = null;
+    this.assistantTurnId += 1;
+    this.currentPlayedMs = 0;
+    this.stitcher.bargeIn(this.assistantTurnId);
+    this.onWaitingTtsChange?.(false);
+    this.onBargeInChoreography?.(this.assistantTurnId);
+    this.wsClient?.sendControl({
+      type: 'voice.barge_in',
+      interruptedTurnId: interrupted,
+      playedMs,
+    });
+    this.updateState({
+      status: 'listening',
+      waitingForTts: false,
+      activeToolLabel: null,
+      telemetry: {
+        ...this.state.telemetry,
+        fillerPlaybackReason:
+          this.state.telemetry.fillerPlaybackReason === null &&
+          this.state.telemetry.fillerTriggered
+            ? 'aborted_by_barge_in'
+            : this.state.telemetry.fillerPlaybackReason,
+      },
+    });
+  }
+
+  public setMuted(muted: boolean): void {
+    if (muted && (this.vad.isSpeaking() || this.pttPressed) && this.inputTurnId > 0) {
+      this.vad.reset();
+      this.pttPressed = false;
+      this.preRollChunks.length = 0;
+      this.currentTurnAnchorMs = this.nowMs();
+      this.wsClient?.sendControl({ type: 'voice.utterance.end', turnId: this.inputTurnId });
+      this.updateState({ muted, status: 'thinking', inputMode: 'vad' });
+    } else {
+      this.updateState({ muted });
+    }
+    this.wsClient?.sendControl({ type: 'voice.mode.update', muted });
+  }
+
+  public setVadProfile(profile: VoiceVadProfile): void {
+    this.vad.setProfile(profile);
+    this.updateState({ vadProfile: profile });
+    this.wsClient?.sendControl({ type: 'voice.mode.update', vadProfile: profile });
+  }
+
+  public startPtt(): void {
+    if (this.state.status === 'idle' || this.state.status === 'error') return;
+    if (
+      this.assistantPlaying ||
+      this.state.status === 'speaking' ||
+      this.state.waitingForTts ||
+      this.state.status === 'thinking'
+    ) {
+      this.triggerBargeIn();
+    }
+    this.pttPressed = true;
+    this.inputTurnId += 1;
+    this.updateState({ inputMode: 'ptt' });
+    this.wsClient?.sendControl({ type: 'voice.mode.update', mode: 'ptt' });
+    this.wsClient?.sendControl({ type: 'voice.utterance.start', turnId: this.inputTurnId });
+  }
+
+  public stopPtt(): void {
+    if (!this.pttPressed) return;
+    this.pttPressed = false;
+    const connected = Boolean(this.wsClient?.isConnected());
+    if (connected && this.inputTurnId > 0) {
+      this.currentTurnAnchorMs = this.nowMs();
+      this.wsClient?.sendControl({ type: 'voice.utterance.end', turnId: this.inputTurnId });
+    }
+    this.updateState({
+      inputMode: 'vad',
+      status: connected ? 'thinking' : this.state.status === 'idle' ? 'idle' : 'listening',
+    });
+    this.wsClient?.sendControl({ type: 'voice.mode.update', mode: 'vad' });
+  }
+
+  public async toggleCamera(enable?: boolean): Promise<void> {
+    const next = enable ?? !this.state.cameraActive;
+    if (!next) {
+      this.stopCamera();
+      this.onNotice?.('镜头已关闭', 'info');
+      return;
+    }
+    if (this.state.cameraActive || this.cameraStarting) return;
+
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      this.onErrorToast?.('当前浏览器不支持摄像头：请用 iOS Safari 并通过 HTTPS 打开');
+      this.updateState({ cameraActive: false, visionHint: '浏览器不支持摄像头' });
+      return;
+    }
+
+    const opId = ++this.cameraOpId;
+    const callIdAtStart = this.callSessionId;
+    this.cameraStarting = true;
+    this.bindLifecycleListeners();
+    this.updateState({ visionHint: '正在请求摄像头权限…' });
+    let stream: MediaStream | null = null;
+    let video: HTMLVideoElement | null = null;
+
+    const cleanupLocalCamera = () => {
+      stream?.getTracks().forEach((t) => t.stop());
+      if (video) {
+        video.srcObject = null;
+        video.remove();
+      }
+      if (opId === this.cameraOpId) {
+        this.cameraStarting = false;
+      }
+    };
+
+    const isCameraOpValid = () =>
+      opId === this.cameraOpId && callIdAtStart === this.callSessionId;
+
+    try {
+      stream = await this.openCameraStream();
+      if (!isCameraOpValid()) {
+        cleanupLocalCamera();
+        return;
+      }
+
+      video = document.createElement('video');
+      // iOS Safari only decodes frames for a DOM-attached, inline, muted, autoplay video.
+      video.playsInline = true;
+      video.muted = true;
+      video.autoplay = true;
+      video.setAttribute('playsinline', 'true');
+      video.setAttribute('webkit-playsinline', 'true');
+      video.style.cssText =
+        'position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none;';
+      video.srcObject = stream;
+      if (typeof document !== 'undefined' && document.body) {
+        document.body.appendChild(video);
+      }
+      await video.play().catch(() => {});
+      if (!isCameraOpValid()) {
+        cleanupLocalCamera();
+        return;
+      }
+
+      const ready = await waitForVideoReady(video, 4_000);
+      if (!isCameraOpValid()) {
+        cleanupLocalCamera();
+        return;
+      }
+      if (!ready) {
+        throw new Error('video_not_ready');
+      }
+
+      this.cameraStarting = false;
+      this.videoStream = stream;
+      this.videoElement = video;
+      this.updateState({
+        cameraActive: true,
+        visionHint: '镜头已开启 · 每 3 秒自动抓拍，点“看一眼”可立即抓拍',
+      });
+      this.onNotice?.('镜头已开启，点“看一眼”可立即抓拍', 'success');
+
+      void this.snapVisionFrame({ manual: false });
+      this.visionTimer = setInterval(() => {
+        void this.snapVisionFrame({ manual: false });
+      }, 3_000);
+    } catch (err) {
+      cleanupLocalCamera();
+      if (!isCameraOpValid()) {
+        return;
+      }
+      const message = describeCameraError(err);
+      this.onErrorToast?.(message);
+      this.updateState({ cameraActive: false, visionPreviewUrl: null, visionHint: message });
+    }
+  }
+
+  private async openCameraStream(): Promise<MediaStream> {
+    const mediaDevices = navigator.mediaDevices;
+    const userFacing: MediaStreamConstraints = {
+      video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } },
+      audio: false,
+    };
+    try {
+      return await mediaDevices.getUserMedia(userFacing);
+    } catch (err) {
+      if (isCameraConstraintFailure(err)) {
+        // Some iPhones reject the exact facingMode constraint; retry the front camera as ideal.
+        return await mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: 'user' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+          audio: false,
+        });
+      }
+      throw err;
+    }
+  }
+
+  public async snapVisionFrame(options: { manual?: boolean } = {}): Promise<boolean> {
+    const manual = options.manual ?? true;
+    const opId = this.cameraOpId;
+    const videoEl = this.videoElement;
+    if (!this.state.cameraActive || !videoEl) {
+      if (manual) this.onErrorToast?.('请先点“看镜头”开启摄像头，再抓拍');
+      return false;
+    }
+    if (!this.wsClient?.isConnected()) {
+      if (manual) this.onErrorToast?.('语音连接已断开，无法发送画面');
+      return false;
+    }
+
+    const outcome = await captureVisionFrameDetailed(videoEl);
+    if (
+      opId !== this.cameraOpId ||
+      !this.state.cameraActive ||
+      !this.videoElement ||
+      !this.wsClient?.isConnected()
+    ) {
+      return false;
+    }
+    if (!outcome.ok) {
+      const message = describeVisionFailure(outcome.reason);
+      if (manual) this.onErrorToast?.(`抓拍失败：${message}`);
+      this.updateState({ visionHint: `抓拍失败：${message}` });
+      return false;
+    }
+
+    try {
+      this.wsClient.sendVisionUp(
+        Math.max(1, this.inputTurnId),
+        outcome.result.timestampMs,
+        outcome.result.jpegBytes,
+      );
+    } catch {
+      const message = '画面发送失败（帧过大或连接异常）';
+      if (manual) this.onErrorToast?.(message);
+      this.updateState({ visionHint: message });
+      return false;
+    }
+
+    const previewUrl = bytesToJpegDataUrl(outcome.result.jpegBytes);
+    const hint = manual
+      ? `已抓拍 ${outcome.result.width}×${outcome.result.height} · 下一轮开口时一起看`
+      : `自动抓拍 ${new Date().toLocaleTimeString('zh-CN', { hour12: false })}`;
+    this.updateState({ visionPreviewUrl: previewUrl, visionHint: hint });
+    if (manual) this.onNotice?.('已抓拍，下一轮开口时会一起看', 'success');
+    return true;
+  }
+
+  private stopCamera(): void {
+    this.cameraOpId += 1;
+    this.cameraStarting = false;
+    if (this.visionTimer !== null) {
+      clearInterval(this.visionTimer);
+      this.visionTimer = null;
+    }
+    if (this.videoStream) {
+      this.videoStream.getTracks().forEach((t) => t.stop());
+      this.videoStream = null;
+    }
+    if (this.videoElement) {
+      this.videoElement.srcObject = null;
+      this.videoElement.remove();
+      this.videoElement = null;
+    }
+    this.updateState({ cameraActive: false, visionPreviewUrl: null, visionHint: null });
+  }
+
+  private clearPlaybackRing(nextTurnId: number): void {
+    this.playbackNode?.port.postMessage({
+      type: 'clear',
+      turnId: nextTurnId,
+      epoch: this.playbackEpoch,
+    });
+  }
+
+  private async requestWakeLock(expectedSessionId = this.callSessionId): Promise<void> {
+    try {
+      if (typeof navigator !== 'undefined' && 'wakeLock' in navigator) {
+        const sentinel = await navigator.wakeLock.request('screen');
+        if (
+          expectedSessionId !== this.callSessionId ||
+          this.state.status === 'idle' ||
+          this.state.status === 'error'
+        ) {
+          void sentinel.release().catch(() => {});
+          return;
+        }
+        if (this.wakeLock && this.wakeLock !== sentinel) {
+          void this.wakeLock.release().catch(() => {});
+        }
+        this.wakeLock = sentinel;
+      }
+    } catch {
+      // Non-fatal if WakeLock is unsupported or blocked
+    }
+  }
+
+  private hasActiveCallOrHardware(): boolean {
+    return (
+      (this.state.status !== 'idle' && this.state.status !== 'error') ||
+      this.state.cameraActive ||
+      this.cameraStarting ||
+      this.micStream !== null ||
+      this.videoStream !== null
+    );
+  }
+
+  /**
+   * Immediately stops active call/camera hardware when the page backgrounds or unloads.
+   */
+  public releaseHardwareOnBackground(): void {
+    if (this.hasActiveCallOrHardware()) {
+      this.stopCall({ skipBye: true, reasonText: '页面退至后台，已释放麦克风与摄像头' });
+    }
+  }
+
+  private bindLifecycleListeners(): void {
+    if (typeof document !== 'undefined' && !this.visibilityListener) {
+      this.visibilityListener = () => {
+        if (document.visibilityState === 'hidden' || document.hidden) {
+          if (this.hasActiveCallOrHardware()) {
+            this.stopCall({ reasonText: '页面退至后台，已释放麦克风与摄像头' });
+          }
+          return;
+        }
+        if (
+          document.visibilityState === 'visible' &&
+          this.state.status !== 'idle' &&
+          this.state.status !== 'error'
+        ) {
+          if (this.audioContext && this.audioContext.state === 'suspended') {
+            void this.audioContext.resume().catch(() => {});
+          }
+          void this.requestWakeLock(this.callSessionId);
+        }
+      };
+      document.addEventListener('visibilitychange', this.visibilityListener);
+    }
+
+    if (typeof window !== 'undefined' && !this.pagehideListener) {
+      this.pagehideListener = () => {
+        if (this.hasActiveCallOrHardware()) {
+          this.stopCall({ skipBye: true, reasonText: '页面已离开，已释放麦克风与摄像头' });
+        }
+      };
+      window.addEventListener('pagehide', this.pagehideListener);
+    }
+  }
+
+  private cleanupAudioGraph(
+    nodes: {
+      micSource: MediaStreamAudioSourceNode | null;
+      captureNode: AudioWorkletNode | null;
+      playbackNode: AudioWorkletNode | null;
+      playbackAnalyser: AnalyserNode | null;
+    },
+    stream: MediaStream | null,
+    ctx: AudioContext | null,
+  ): void {
+    if (nodes.captureNode) {
+      nodes.captureNode.port.onmessage = null;
+    }
+    if (nodes.playbackNode) {
+      nodes.playbackNode.port.onmessage = null;
+    }
+    try {
+      nodes.micSource?.disconnect();
+      nodes.captureNode?.disconnect();
+      nodes.playbackNode?.disconnect();
+      nodes.playbackAnalyser?.disconnect();
+    } catch {
+      // ignore
+    }
+    if (stream) {
+      stream.getTracks().forEach((t) => t.stop());
+    }
+    if (ctx && ctx.state !== 'closed') {
+      void ctx.close().catch(() => {});
+    }
+  }
+
+  public stopCall(options: { skipBye?: boolean; reasonText?: string } = {}): void {
+    this.callSessionId += 1;
+    this.playbackEpoch += 1;
+    this.captionTurnId = null;
+    this.resolveReadyWaiter({ ok: false, error: options.reasonText ?? '通话已取消' });
+    this.stopCamera();
+    this.vad.reset();
+    this.preRollChunks.length = 0;
+    this.assistantPlaying = false;
+    this.turnEndPendingDrain = false;
+    this.currentTurnFillerText = '';
+    this.currentTurnAnchorMs = null;
+    this.currentPlayedMs = 0;
+    this.lastSentBodyState = null;
+    this.pttPressed = false;
+    this.playbackSampler.detach();
+    this.stitcher.stopWarmup();
+    this.stitcher.bargeIn(this.assistantTurnId + 1);
+    this.onWaitingTtsChange?.(false);
+    this.onBargeInChoreography?.(this.assistantTurnId + 1);
+
+    if (this.visibilityListener && typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.visibilityListener);
+      this.visibilityListener = null;
+    }
+    if (this.pagehideListener && typeof window !== 'undefined') {
+      window.removeEventListener('pagehide', this.pagehideListener);
+      this.pagehideListener = null;
+    }
+    if (this.wakeLock) {
+      void this.wakeLock.release().catch(() => {});
+      this.wakeLock = null;
+    }
+
+    if (this.wsClient) {
+      this.wsClient.disconnect(Boolean(options.skipBye));
+      this.wsClient = null;
+    }
+
+    const micSource = this.micSource;
+    const captureNode = this.captureNode;
+    const playbackNode = this.playbackNode;
+    const playbackAnalyser = this.playbackAnalyser;
+    const micStream = this.micStream;
+    const audioContext = this.audioContext;
+
+    this.micSource = null;
+    this.captureNode = null;
+    this.playbackNode = null;
+    this.playbackAnalyser = null;
+    this.micStream = null;
+    this.audioContext = null;
+
+    this.cleanupAudioGraph(
+      { micSource, captureNode, playbackNode, playbackAnalyser },
+      micStream,
+      audioContext,
+    );
+
+    this.updateState({
+      status: 'idle',
+      waitingForTts: false,
+      activeToolLabel: null,
+      lastCaption: null,
+      errorMessage: options.reasonText ?? null,
+    });
+  }
+
+  public dispose(): void {
+    this.stopCall({ skipBye: true });
+    this.stitcher.dispose();
+  }
+
+  private applyWarmupTelemetry(progress: WarmupProgress): void {
+    this.updateState({
+      telemetry: {
+        ...this.state.telemetry,
+        warmupCachedCount: progress.cached,
+        warmupTotalCount: progress.total,
+        warmupState: progress.state,
+      },
+    });
+  }
+
+  private updateState(partial: Partial<VoiceSessionUiState>): void {
+    this.state = { ...this.state, ...partial };
+    this.onStateChange?.(this.getState());
+  }
+}
