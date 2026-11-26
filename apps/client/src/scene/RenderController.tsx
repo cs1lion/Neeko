@@ -1,6 +1,24 @@
 import { useFrame, useThree } from '@react-three/fiber';
 import { useEffect, useRef } from 'react';
+import * as THREE from 'three';
+import {
+  TONE_MAPPING_EXPOSURE,
+  clampAnimationTimeScale,
+  type LookDevToneMappingMode,
+} from '../engine/lookdev-qa.js';
 import type { SceneBridge } from './scene-bridge.js';
+
+function resolveThreeToneMapping(mode: LookDevToneMappingMode): THREE.ToneMapping {
+  switch (mode) {
+    case 'ACES':
+      return THREE.ACESFilmicToneMapping;
+    case 'Neutral':
+      return THREE.NeutralToneMapping;
+    case 'AgX':
+    default:
+      return THREE.AgXToneMapping;
+  }
+}
 
 interface RenderControllerProps {
   bridge: SceneBridge;
@@ -33,10 +51,44 @@ export function RenderController({
   const latestTargetFpsRef = useRef(60);
   const lastHandledReactionSeqRef = useRef(0);
   const lastRoomNotifSeqRef = useRef(0);
+  const lastChoreoIdRef = useRef(bridge.choreography.getActiveId());
+  const appliedToneMappingRef = useRef<LookDevToneMappingMode | null>(null);
 
   // Run headless runtime step FIRST on every rendered frame (no React setState!)
   useFrame(() => {
-    bridge.roomInteraction.step(bridge.lastFrameDeltaSec);
+    const rawDt = bridge.lastFrameDeltaSec;
+    const dt = bridge.scaledFrameDeltaSec;
+
+    // 0. Sync QA Tone Mapping + auto turntable light rotation (zero heap allocation)
+    const qa = bridge.lookDevQa;
+    if (appliedToneMappingRef.current !== qa.toneMapping) {
+      appliedToneMappingRef.current = qa.toneMapping;
+      gl.toneMapping = resolveThreeToneMapping(qa.toneMapping);
+      gl.toneMappingExposure = TONE_MAPPING_EXPOSURE[qa.toneMapping];
+    }
+    bridge.inputs.lookDevPreset = qa.lightingPreset;
+    if (qa.turntableAutoSpin && rawDt > 0) {
+      qa.turntableAzimuthDeg = (qa.turntableAzimuthDeg + rawDt * 42) % 360;
+    }
+
+    if (bridge.inputs.mouseHoverActive) {
+      bridge.inputs.mouseIdleSec = Math.min(30, (bridge.inputs.mouseIdleSec ?? 10) + rawDt);
+    }
+
+    const choreo = bridge.choreography.step(dt);
+    bridge.inputs.choreoGazeAversionX = choreo.active ? choreo.gazeAversionX : 0;
+    bridge.inputs.choreoGazeAversionY = choreo.active ? choreo.gazeAversionY : 0;
+    if (choreo.activeId !== lastChoreoIdRef.current) {
+      lastChoreoIdRef.current = choreo.activeId;
+      bridge.onChoreographyActiveChange?.(choreo.activeId);
+    }
+    const pendingOutfitPreset = bridge.choreography.consumePendingOutfitPreset();
+    if (pendingOutfitPreset) {
+      bridge.outfitTransitionSeq += 1;
+      bridge.onChoreographyOutfitPreset?.(pendingOutfitPreset);
+    }
+
+    bridge.roomInteraction.step(dt);
     if (bridge.inputs.environment) {
       bridge.inputs.environment.lampOn = bridge.roomInteraction.state.lampOn;
       bridge.inputs.environment.cinemaPreviewActive =
@@ -76,7 +128,7 @@ export function RenderController({
       bridge.inputs.micAmplitude = 0;
     }
 
-    bridge.runtime.step(bridge.lastFrameDeltaSec, bridge.inputs);
+    bridge.runtime.step(dt, bridge.inputs);
 
     if (
       bridge.runtime.frame.cameraReactionSeq !== lastHandledReactionSeqRef.current &&
@@ -128,13 +180,18 @@ export function RenderController({
         return;
       }
 
-      const continuousActivity = bridge.runtime.frame.wantsHighFps;
+      const continuousActivity =
+        bridge.runtime.frame.wantsHighFps ||
+        bridge.choreography.isActive() ||
+        bridge.lookDevQa.turntableAutoSpin;
       const decision = bridge.scheduler.tick(nowMs, continuousActivity);
       latestModeRef.current = decision.mode;
       latestTargetFpsRef.current = decision.targetFps;
 
       if (decision.shouldRender) {
         bridge.lastFrameDeltaSec = decision.deltaSec;
+        bridge.scaledFrameDeltaSec =
+          decision.deltaSec * clampAnimationTimeScale(bridge.lookDevQa.timeScale);
         invalidate();
       }
 

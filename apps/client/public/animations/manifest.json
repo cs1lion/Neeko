@@ -6,7 +6,9 @@
     "sit_idle": { "url": "/animations/sit_idle.vrma", "loop": true, "optional": true },
     "wave": { "url": "/animations/wave.vrma", "loop": false, "optional": true },
     "stretch": { "url": "/animations/stretch.vrma", "loop": false, "optional": true },
-    "hands_on_hips": { "url": "/animations/hands_on_hips.vrma", "loop": true, "optional": true }
+    "hands_on_hips": { "url": "/animations/hands_on_hips.vrma", "loop": true, "optional": true },
+    "trip_recover": { "url": "/animations/trip_recover.vrma", "loop": false, "optional": true },
+    "peek": { "url": "/animations/peek.vrma", "loop": false, "optional": true }
   },
   "stagePerformances": []
 }

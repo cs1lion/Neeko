@@ -4,6 +4,10 @@ import type {
   RoomNeonTheme,
   RoomWeatherCondition,
 } from '@neeko/protocol';
+import {
+  LOOKDEV_LIGHTING_MATRIX,
+  type LookDevLightingPreset,
+} from './lookdev-qa.js';
 import { applyWarmthToRgbInPlace, clamp, damp, dampRgbInPlace, parseHexIntoRgb } from './math.js';
 import type { ComputedLighting, LoftEnvironmentInputs, LookTuning } from './types.js';
 
@@ -232,6 +236,12 @@ export class LightingComposer {
 
   private initialized = false;
 
+  private hexNumIntoRgb(hex: number, out: [number, number, number]): void {
+    out[0] = ((hex >> 16) & 0xff) / 255;
+    out[1] = ((hex >> 8) & 0xff) / 255;
+    out[2] = (hex & 0xff) / 255;
+  }
+
   public step(
     dt: number,
     roomLighting: RoomLighting,
@@ -240,24 +250,35 @@ export class LightingComposer {
     ambientState?: RoomAmbientState,
     elapsedSec = 0,
     env?: LoftEnvironmentInputs,
+    lookDevPreset?: LookDevLightingPreset,
   ): void {
     const palette = ROOM_PRESET_PALETTES[roomLighting.preset];
+    const qaPreset =
+      lookDevPreset && lookDevPreset !== 'default'
+        ? LOOKDEV_LIGHTING_MATRIX[lookDevPreset]
+        : null;
     const brightness = clamp(tuning.brightnessMultiplier, 0.5, 1.5);
     const rimMult = clamp(tuning.rimLightIntensity, 0, 2);
 
-    parseHexIntoRgb(roomLighting.colorHex, this.rawKey);
-    // Blend warm cream key (#FFF5E8) so character skin & hair stay luminous and never muddy
-    this.rawKey[0] = this.rawKey[0] * 0.55 + CREAM_KEY_RGB[0] * 0.45;
-    this.rawKey[1] = this.rawKey[1] * 0.55 + CREAM_KEY_RGB[1] * 0.45;
-    this.rawKey[2] = this.rawKey[2] * 0.55 + CREAM_KEY_RGB[2] * 0.45;
+    if (qaPreset) {
+      this.hexNumIntoRgb(qaPreset.keyColorHex, this.rawKey);
+      this.hexNumIntoRgb(qaPreset.hemiSkyHex, this.rawAmbient);
+      this.hexNumIntoRgb(qaPreset.rimColorHex, this.rawRim);
+    } else {
+      parseHexIntoRgb(roomLighting.colorHex, this.rawKey);
+      // Blend warm cream key (#FFF5E8) so character skin & hair stay luminous and never muddy
+      this.rawKey[0] = this.rawKey[0] * 0.55 + CREAM_KEY_RGB[0] * 0.45;
+      this.rawKey[1] = this.rawKey[1] * 0.55 + CREAM_KEY_RGB[1] * 0.45;
+      this.rawKey[2] = this.rawKey[2] * 0.55 + CREAM_KEY_RGB[2] * 0.45;
 
-    // Soft pink/lavender upper fill to keep facial shadows airy
-    parseHexIntoRgb(roomLighting.ambientColorHex ?? '#f3d9f0', this.rawAmbient);
-    this.rawAmbient[0] = Math.max(0.55, this.rawAmbient[0] * 0.65 + 0.34);
-    this.rawAmbient[1] = Math.max(0.48, this.rawAmbient[1] * 0.65 + 0.3);
-    this.rawAmbient[2] = Math.max(0.62, this.rawAmbient[2] * 0.65 + 0.35);
+      // Soft pink/lavender upper fill to keep facial shadows airy
+      parseHexIntoRgb(roomLighting.ambientColorHex ?? '#f3d9f0', this.rawAmbient);
+      this.rawAmbient[0] = Math.max(0.55, this.rawAmbient[0] * 0.65 + 0.34);
+      this.rawAmbient[1] = Math.max(0.48, this.rawAmbient[1] * 0.65 + 0.3);
+      this.rawAmbient[2] = Math.max(0.62, this.rawAmbient[2] * 0.65 + 0.35);
 
-    parseHexIntoRgb(palette.rimHex, this.rawRim);
+      parseHexIntoRgb(palette.rimHex, this.rawRim);
+    }
     parseHexIntoRgb(palette.windowHex, this.rawWindow);
     parseHexIntoRgb(palette.lampHex, this.rawLamp);
     parseHexIntoRgb(palette.monitorHex, this.rawMonitor);
@@ -265,6 +286,10 @@ export class LightingComposer {
     parseHexIntoRgb(palette.bgBottomHex, this.rawBgBottom);
 
     // Ensure room backdrop never collapses into pure black (#3A2E5C floor)
+    if (qaPreset) {
+      this.hexNumIntoRgb(qaPreset.bgColorHex, this.rawBgTop);
+      this.hexNumIntoRgb(qaPreset.bgColorHex, this.rawBgBottom);
+    }
     this.rawBgBottom[0] = Math.max(LAVENDER_SHADOW_RGB[0] * 0.72, this.rawBgBottom[0]);
     this.rawBgBottom[1] = Math.max(LAVENDER_SHADOW_RGB[1] * 0.72, this.rawBgBottom[1]);
     this.rawBgBottom[2] = Math.max(LAVENDER_SHADOW_RGB[2] * 0.72, this.rawBgBottom[2]);
@@ -320,10 +345,15 @@ export class LightingComposer {
     applyWarmthToRgbInPlace(this.rawLamp, tuning.warmthOffset * 0.5, this.targetLamp);
     applyWarmthToRgbInPlace(this.rawNeon, tuning.warmthOffset * 0.35, this.targetNeon);
 
-    const targetKeyIntensity = (0.72 + roomLighting.intensity * 0.95) * brightness;
-    const targetAmbientIntensity = (0.56 + roomLighting.intensity * 0.38) * brightness;
-    const targetRimIntensity =
-      palette.rimBaseIntensity * rimMult * (0.85 + roomLighting.intensity * 0.3);
+    const targetKeyIntensity = qaPreset
+      ? qaPreset.keyIntensity * brightness
+      : (0.72 + roomLighting.intensity * 0.95) * brightness;
+    const targetAmbientIntensity = qaPreset
+      ? (qaPreset.hemiIntensity + qaPreset.ambientBoost) * brightness
+      : (0.42 + roomLighting.intensity * 0.28) * brightness;
+    const targetRimIntensity = qaPreset
+      ? qaPreset.rimIntensity * rimMult
+      : palette.rimBaseIntensity * rimMult * (0.85 + roomLighting.intensity * 0.3);
     const targetWindowIntensity = palette.windowIntensity * brightness;
     const lampOn = env?.lampOn ?? true;
     const targetLampIntensity = lampOn ? palette.lampIntensity * brightness : 0;

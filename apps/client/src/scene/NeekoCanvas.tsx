@@ -2,6 +2,7 @@ import type { RoomQualityTier, RoomWeatherCondition } from '@neeko/protocol';
 import { Canvas } from '@react-three/fiber';
 import { useCallback, useRef } from 'react';
 import * as THREE from 'three';
+import { TONE_MAPPING_EXPOSURE } from '../engine/lookdev-qa.js';
 import { CameraRig } from './CameraRig.js';
 import { CyberCreamLoft } from './CyberCreamLoft.js';
 import { FallbackNeeko } from './FallbackNeeko.js';
@@ -21,6 +22,7 @@ interface NeekoCanvasProps {
   moodLabel: string;
   pendingApprovalCount: number;
   freeOrbit: boolean;
+  grayscale?: boolean;
   onContextLost: () => void;
   onContextRestored: () => void;
 }
@@ -40,6 +42,7 @@ export function NeekoCanvas({
   moodLabel,
   pendingApprovalCount,
   freeOrbit,
+  grayscale = false,
   onContextLost,
   onContextRestored,
 }: NeekoCanvasProps) {
@@ -48,6 +51,7 @@ export function NeekoCanvas({
   const raycasterRef = useRef(new THREE.Raycaster());
   const ndcScratchRef = useRef(new THREE.Vector2());
   const proxyListScratchRef = useRef<THREE.Object3D[]>([]);
+  const lastMouseClientRef = useRef<{ x: number; y: number } | null>(null);
 
   const performProxyTapRaycast = useCallback(
     (clientX: number, clientY: number) => {
@@ -118,9 +122,28 @@ export function NeekoCanvas({
 
   const handlePointerMove = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
-      if (!bridge.touchTracker.hasActivePointer()) return;
       const container = containerRef.current;
       if (!container) return;
+      const rect = container.getBoundingClientRect();
+
+      // Passive desktop mouse hover gaze tracking (eyes-first -> delayed head, zero setState)
+      if (e.pointerType === 'mouse' && !bridge.freeOrbit && rect.width > 1 && rect.height > 1) {
+        const last = lastMouseClientRef.current;
+        const movedEnough =
+          !last || Math.hypot(e.clientX - last.x, e.clientY - last.y) >= 2;
+        if (movedEnough) {
+          lastMouseClientRef.current = { x: e.clientX, y: e.clientY };
+          const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+          const ny = -(((e.clientY - rect.top) / rect.height) * 2 - 1);
+          bridge.inputs.mouseHoverActive = true;
+          bridge.inputs.mouseX = THREE.MathUtils.clamp(nx, -1, 1);
+          bridge.inputs.mouseY = THREE.MathUtils.clamp(ny, -1, 1);
+          bridge.inputs.mouseIdleSec = 0;
+          bridge.scheduler.markActivity(performance.now());
+        }
+      }
+
+      if (!bridge.touchTracker.hasActivePointer()) return;
 
       const isDrag = bridge.touchTracker.onPointerMove(
         {
@@ -129,7 +152,7 @@ export function NeekoCanvas({
           clientY: e.clientY,
           timeMs: performance.now(),
         },
-        container.getBoundingClientRect(),
+        rect,
       );
 
       if (isDrag && !bridge.freeOrbit) {
@@ -143,6 +166,11 @@ export function NeekoCanvas({
     },
     [bridge],
   );
+
+  const handlePointerLeave = useCallback(() => {
+    bridge.inputs.mouseHoverActive = false;
+    lastMouseClientRef.current = null;
+  }, [bridge]);
 
   const handlePointerUp = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
@@ -178,22 +206,27 @@ export function NeekoCanvas({
     <div
       ref={containerRef}
       className="relative h-full w-full touch-none select-none overflow-hidden"
-      style={{ touchAction: 'none' }}
+      style={{
+        touchAction: 'none',
+        filter: grayscale ? 'grayscale(1)' : undefined,
+      }}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerCancel}
+      onPointerLeave={handlePointerLeave}
     >
       <Canvas
+        shadows
         frameloop="demand"
         dpr={[1, maxDpr]}
-        camera={{ fov: 32, near: 0.08, far: 30, position: [0.04, 1.18, 1.88] }}
+        camera={{ fov: 34, near: 0.08, far: 30, position: [0.04, 1.18, 1.85] }}
         gl={{
           antialias: true,
           powerPreference: 'high-performance',
           alpha: false,
-          toneMapping: THREE.NeutralToneMapping,
-          toneMappingExposure: 1.04,
+          toneMapping: THREE.AgXToneMapping,
+          toneMappingExposure: TONE_MAPPING_EXPOSURE.AgX,
         }}
       >
         <RenderController
@@ -214,7 +247,7 @@ export function NeekoCanvas({
           <FallbackNeeko bridge={bridge} />
         )}
         <CameraRig bridge={bridge} freeOrbit={freeOrbit} />
-        {qualityTier !== 'eco' && <SelectiveBloomEffect qualityTier={qualityTier} />}
+        {qualityTier !== 'eco' && <SelectiveBloomEffect qualityTier={qualityTier} bridge={bridge} />}
       </Canvas>
     </div>
   );

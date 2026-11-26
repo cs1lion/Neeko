@@ -17,6 +17,7 @@
 | ADR-006 | 渐进式知识库与自动化开发日记体系 | 2026-11-22 | active | `knowledge-base`, `adr`, `devlog`, `skills`, `workflow` | [ADR-006](ADR/ADR-006-progressive-knowledge-base-and-devlog.md) |
 | ADR-007 | 公网单主人信任边界与多通道身份锁 | 2026-11-23 | active | `gateway`, `auth`, `csrf`, `websocket`, `webhook`, `rate-limit`, `im` | [ADR-007](ADR/ADR-007-gateway-owner-trust-boundary.md) |
 | ADR-008 | InstaBox 云端大脑部署与三层密钥边界 | 2026-11-23 | active | `instabox`, `deploy`, `systemd`, `secrets`, `docker`, `patrol`, `dreaming` | [ADR-008](ADR/ADR-008-cloud-brain-deploy-and-secret-tiering.md) |
+| ADR-009 | LookDev V2 二次元质感规范与移动端渲染预算硬约束 | 2026-11-26 | active | `3d`, `lookdev`, `vrm`, `mtoon`, `shadows`, `bloom`, `performance`, `qa` | [ADR-009](ADR/ADR-009-lookdev-v2-and-qa-budget-guardrails.md) |
 
 ## Superseded ADRs
 
@@ -26,6 +27,7 @@ _No superseded ADRs._
 
 | ID | Title | Date | Phase | Status | Topics | Decisions | File |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 007 | 007 - Neeko LookDev V2 番剧质感升级与 9 合 1 审片级 QA 工装 | 2026-11-26 | Phase 5C | Done | `3d`, `lookdev`, `vrm`, `mtoon`, `shadows`, `bloom`, `qa`, `performance` | `ADR-009` | [View](../devlog/007-lookdev-v2-and-qa-tooling.md) |
 | 006 | 006 - Step 5B 赛博奶油活体阁楼、双轨动作与记忆闭环 | 2026-11-25 | Phase 5B | Done | `3d-room`, `vrma`, `locomotion`, `camera-director`, `camera-awareness`, `silent-remember`, `dreaming` | - | [View](../devlog/006-step5b-living-loft.md) |
 | 005 | 005 - Step 5：¥0 单台 InstaBox 合体、飞书 HTTP Webhook 与外部 cron 唤醒 | 2026-11-23 | Phase 5 | Done | `instabox`, `single-box`, `feishu`, `webhook`, `encrypt`, `cron`, `github-actions`, `systemd`, `deploy`, `gateway`, `brain`, `security` | `ADR-002`, `ADR-007`, `ADR-008` | [View](../devlog/005-step5-single-box-fusion.md) |
 | 004 | 004 - Step 4：云端安家、通用双脑、多通道 IM 共生与公网单主人收口 | 2026-11-23 | Phase 4/5 | Done | `instabox`, `deploy`, `dual-brain`, `openai-compatible`, `soul`, `token-budget`, `tools`, `ssrf`, `gateway`, `auth`, `csrf`, `websocket`, `feishu`, `telegram`, `bark`, `email-proxy`, `devlog` | `ADR-002`, `ADR-003`, `ADR-005`, `ADR-007`, `ADR-008` | [View](../devlog/004-step4-cloud-house-and-senses.md) |

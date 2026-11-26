@@ -75,6 +75,8 @@ export type BaseMotionSlot =
   | 'wave'
   | 'stretch'
   | 'hands_on_hips'
+  | 'trip_recover'
+  | 'peek'
   | 'stage_perform';
 
 export interface StageMotionInput {
@@ -102,6 +104,63 @@ export const EXPRESSION_CHANNELS = [
 ] as const;
 
 export type ExpressionChannel = (typeof EXPRESSION_CHANNELS)[number];
+
+export const OUTFIT_NODE_IDS = [
+  'MaidHeadband',
+  'MaidApron',
+  'MaidGlasses',
+  'Accessory_Glasses',
+  'Accessory_Headphones',
+  'Accessory_Hairpin',
+  'Accessory_InternBadge',
+] as const;
+
+export type OutfitNodeId = (typeof OUTFIT_NODE_IDS)[number];
+
+export type OutfitVisibilityMap = Record<OutfitNodeId, boolean>;
+
+export const DEFAULT_WORK_OUTFIT: Readonly<OutfitVisibilityMap> = {
+  MaidHeadband: true,
+  MaidApron: true,
+  MaidGlasses: true,
+  Accessory_Glasses: false,
+  Accessory_Headphones: false,
+  Accessory_Hairpin: false,
+  Accessory_InternBadge: true,
+};
+
+export const DEFAULT_OFF_DUTY_OUTFIT: Readonly<OutfitVisibilityMap> = {
+  MaidHeadband: false,
+  MaidApron: false,
+  MaidGlasses: false,
+  Accessory_Glasses: true,
+  Accessory_Headphones: true,
+  Accessory_Hairpin: true,
+  Accessory_InternBadge: true,
+};
+
+export const VFX_EYE_EXPRESSIONS = ['star_eyes', 'dark_eyes', 'spiral_eyes'] as const;
+export type VfxEyeExpression = (typeof VFX_EYE_EXPRESSIONS)[number];
+
+export const VFX_HEAD_EXPRESSIONS = ['vfx_anger', 'vfx_question', 'vfx_bulb'] as const;
+export type VfxHeadExpression = (typeof VFX_HEAD_EXPRESSIONS)[number];
+
+export interface VfxOverrideState {
+  eye: VfxEyeExpression | null;
+  head: VfxHeadExpression | null;
+  forceBlushPout: boolean;
+}
+
+export type ChoreographyPresetId =
+  | 'tsundere_retort'
+  | 'eureka_flash'
+  | 'blank_out'
+  | 'flustered_intern'
+  | 'off_duty_ritual';
+
+export type ChoreographyBadgePulseMode = 'none' | 'normal' | 'eureka';
+
+export type ChoreographyOutfitPreset = 'work' | 'off_duty';
 
 export type ExpressionStateMap = Record<ExpressionChannel, number>;
 
@@ -261,11 +320,23 @@ export interface AvatarRuntimeInputs {
   cameraWorldPos?: { x: number; y: number; z: number };
   cameraMode?: CameraDirectorMode;
   callInviteActive?: boolean;
+  outfitVisibility?: OutfitVisibilityMap;
+  badgeThinkingPulse?: boolean;
+  vfxOverride?: VfxOverrideState;
+  mouseHoverActive?: boolean;
+  mouseX?: number;
+  mouseY?: number;
+  mouseIdleSec?: number;
+  choreoGazeAversionX?: number;
+  choreoGazeAversionY?: number;
+  lookDevPreset?: LookDevLightingPreset;
 }
 
 export type ActiveGestureState = {
   gesture: AvatarGesture;
   elapsedSec: number;
 };
+
+import type { LookDevLightingPreset } from './lookdev-qa.js';
 
 export type RoomLightingInput = RoomLighting;

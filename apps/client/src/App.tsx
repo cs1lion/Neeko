@@ -26,14 +26,22 @@ import { OwnerAuthOverlay } from './components/OwnerAuthOverlay.js';
 import { StatusToast, type ToastMessage } from './components/StatusToast.js';
 import { TelemetryPill } from './components/TelemetryPill.js';
 import { getCurrentBeijingHour } from './engine/lighting-composer.js';
+import { createDefaultLookDevQaState, type LookDevQaState } from './engine/lookdev-qa.js';
 import { getMomentPresetMeta, type MomentPresetMeta } from './engine/moment-presets.js';
 import {
   DEFAULT_LOOK_TUNING,
+  DEFAULT_OFF_DUTY_OUTFIT,
   DEFAULT_PLACEHOLDER_METRICS,
+  DEFAULT_WORK_OUTFIT,
+  type BaseMotionSlot,
+  type ChoreographyPresetId,
   type CreatorTab,
   type LookTuning,
+  type OutfitVisibilityMap,
+  type VfxOverrideState,
   type VowelViseme,
 } from './engine/types.js';
+import { CHOREOGRAPHY_PRESETS } from './engine/choreography-engine.js';
 
 const CAMERA_MODE_CYCLE: readonly { id: CameraDirectorMode; label: string }[] = [
   { id: 'auto', label: '自动' },
@@ -108,6 +116,18 @@ export function App({ onCallAccepted }: AppProps = {}) {
   const [neonTheme, setNeonTheme] = useState<RoomNeonTheme>(initialPrefs.neonTheme);
   const [weatherOverride, setWeatherOverride] = useState<RoomWeatherCondition | null>(null);
   const [showTelemetry, setShowTelemetry] = useState<boolean>(initialPrefs.showTelemetry);
+  const [outfitVisibility, setOutfitVisibility] = useState<OutfitVisibilityMap>(() => ({
+    ...DEFAULT_WORK_OUTFIT,
+  }));
+  const [badgeThinkingPulse, setBadgeThinkingPulse] = useState<boolean>(false);
+  const [vfxOverride, setVfxOverride] = useState<VfxOverrideState>({
+    eye: null,
+    head: null,
+    forceBlushPout: false,
+  });
+  const [activeMotionSlot, setActiveMotionSlot] = useState<BaseMotionSlot>('idle');
+  const [activeChoreography, setActiveChoreography] = useState<ChoreographyPresetId | null>(null);
+  const [lookDevQa, setLookDevQa] = useState<LookDevQaState>(() => createDefaultLookDevQaState());
 
   const effectiveWeatherCondition: RoomWeatherCondition =
     weatherOverride ?? (isOnline ? (liveState?.weatherState?.condition ?? 'clear') : 'clear');
@@ -352,6 +372,11 @@ export function App({ onCallAccepted }: AppProps = {}) {
     force30fps,
   ]);
 
+  useEffect(() => {
+    bridgeRef.current.lookDevQa = { ...lookDevQa };
+    bridgeRef.current.scheduler.markActivity(performance.now());
+  }, [lookDevQa]);
+
   const neonThemeRef = useRef(neonTheme);
   const weatherOverrideRef = useRef(weatherOverride);
   neonThemeRef.current = neonTheme;
@@ -448,6 +473,17 @@ export function App({ onCallAccepted }: AppProps = {}) {
     bridge.onUserActivityCallback = () => {
       aggregatorRef.current.recordActivity();
     };
+    bridge.onOneShotMotionComplete = () => {
+      setActiveMotionSlot('idle');
+    };
+    bridge.onChoreographyOutfitPreset = (preset) => {
+      setOutfitVisibility(
+        preset === 'off_duty' ? { ...DEFAULT_OFF_DUTY_OUTFIT } : { ...DEFAULT_WORK_OUTFIT },
+      );
+    };
+    bridge.onChoreographyActiveChange = (activeId) => {
+      setActiveChoreography(activeId);
+    };
 
     const onKeyDown = () => {
       bridge.runtime.recordUserActivity();
@@ -468,10 +504,21 @@ export function App({ onCallAccepted }: AppProps = {}) {
       bridge.onPropTapCallback = null;
       bridge.onPokeVisualCallback = null;
       bridge.onUserActivityCallback = null;
+      bridge.onOneShotMotionComplete = null;
+      bridge.onChoreographyOutfitPreset = null;
+      bridge.onChoreographyActiveChange = null;
     };
   }, [flushReadyRoomInteractions, handleOpenDeskBrief]);
 
   // Persist visual preferences safely in localStorage
+  useEffect(() => {
+    bridgeRef.current.inputs.outfitVisibility = outfitVisibility;
+    bridgeRef.current.inputs.badgeThinkingPulse = badgeThinkingPulse;
+    bridgeRef.current.inputs.vfxOverride = vfxOverride;
+    bridgeRef.current.inputs.baseMotion = activeMotionSlot;
+    bridgeRef.current.scheduler.markActivity(performance.now());
+  }, [outfitVisibility, badgeThinkingPulse, vfxOverride, activeMotionSlot]);
+
   useEffect(() => {
     saveClientPreferences({
       lookTuning,
@@ -778,6 +825,58 @@ export function App({ onCallAccepted }: AppProps = {}) {
     showToast('3D 渲染上下文已自动恢复', 'success', 2600);
   }, [showToast]);
 
+  const handleOutfitVisibilityChange = useCallback((next: OutfitVisibilityMap) => {
+    bridgeRef.current.outfitTransitionSeq += 1;
+    bridgeRef.current.scheduler.markActivity(performance.now());
+    setOutfitVisibility(next);
+  }, []);
+
+  const handleVfxOverrideChange = useCallback((next: VfxOverrideState) => {
+    if (bridgeRef.current.choreography.isActive()) {
+      bridgeRef.current.choreography.stop();
+      setActiveChoreography(null);
+    }
+    bridgeRef.current.scheduler.markActivity(performance.now());
+    setVfxOverride(next);
+  }, []);
+
+  const handleMotionSlotChange = useCallback((slot: BaseMotionSlot) => {
+    if (bridgeRef.current.choreography.isActive()) {
+      bridgeRef.current.choreography.stop();
+      setActiveChoreography(null);
+    }
+    bridgeRef.current.scheduler.markActivity(performance.now());
+    setActiveMotionSlot(slot);
+  }, []);
+
+  const handleTriggerChoreography = useCallback((id: ChoreographyPresetId) => {
+    const meta = CHOREOGRAPHY_PRESETS.find((p) => p.id === id);
+    bridgeRef.current.choreography.trigger(id);
+    setActiveChoreography(id);
+    bridgeRef.current.runtime.triggerMomentLipSyncBurst(1.6);
+    bridgeRef.current.scheduler.markActivity(performance.now());
+    if (meta) {
+      setLiveCaption({
+        label: `Neeko · ${meta.label}`,
+        text: meta.summary,
+        accentHex: meta.accentHex,
+      });
+      if (captionTimerRef.current !== null) {
+        window.clearTimeout(captionTimerRef.current);
+      }
+      captionTimerRef.current = window.setTimeout(() => {
+        setLiveCaption(null);
+        captionTimerRef.current = null;
+      }, 4200);
+    }
+  }, []);
+
+  const handleStopChoreography = useCallback(() => {
+    bridgeRef.current.choreography.stop();
+    setActiveChoreography(null);
+    bridgeRef.current.scheduler.markActivity(performance.now());
+  }, []);
+
   const handleDragOver = useCallback((e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     if (!dragHoverVrm) setDragHoverVrm(true);
@@ -837,6 +936,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
         moodLabel={moodLabel}
         pendingApprovalCount={isOnline ? (liveState?.pendingApprovals.length ?? 0) : 0}
         freeOrbit={cameraMode === 'free_orbit'}
+        grayscale={lookDevQa.grayscale}
         onContextLost={handleContextLost}
         onContextRestored={handleContextRestored}
       />
@@ -972,6 +1072,20 @@ export function App({ onCallAccepted }: AppProps = {}) {
         onNeonThemeChange={setNeonTheme}
         weatherOverride={weatherOverride}
         onWeatherOverrideChange={setWeatherOverride}
+        outfitVisibility={outfitVisibility}
+        onOutfitVisibilityChange={handleOutfitVisibilityChange}
+        badgeThinkingPulse={badgeThinkingPulse}
+        onBadgeThinkingPulseChange={setBadgeThinkingPulse}
+        vfxOverride={vfxOverride}
+        onVfxOverrideChange={handleVfxOverrideChange}
+        activeMotionSlot={activeMotionSlot}
+        onMotionSlotChange={handleMotionSlotChange}
+        activeChoreography={activeChoreography}
+        onTriggerChoreography={handleTriggerChoreography}
+        onStopChoreography={handleStopChoreography}
+        lookDevQa={lookDevQa}
+        onLookDevQaChange={setLookDevQa}
+        onResetLookDevQa={() => setLookDevQa(createDefaultLookDevQaState())}
       />
 
       {/* Read-only Retro Monitor Desk Brief Sheet */}

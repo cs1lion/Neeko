@@ -10,7 +10,12 @@ import { MicLipSyncAnalyzer, type MicSampleMutable } from '../audio/mic-lipsync.
 import { AvatarRuntime } from '../engine/avatar-runtime.js';
 import type { CameraAwarenessReaction } from '../engine/camera-awareness.js';
 import { CameraDirector } from '../engine/camera-framing.js';
+import { ChoreographyEngine } from '../engine/choreography-engine.js';
 import { FrameScheduler, type FrameRateMode } from '../engine/frame-scheduler.js';
+import {
+  createDefaultLookDevQaState,
+  type LookDevQaState,
+} from '../engine/lookdev-qa.js';
 import {
   RoomInteractionEngine,
   type InteractiveTargetId,
@@ -19,8 +24,11 @@ import { TouchGestureTracker } from '../engine/touch-gesture.js';
 import {
   DEFAULT_LOOK_TUNING,
   DEFAULT_PLACEHOLDER_METRICS,
+  DEFAULT_WORK_OUTFIT,
   type AvatarRuntimeInputs,
   type CameraPreset,
+  type ChoreographyOutfitPreset,
+  type ChoreographyPresetId,
   type LookTuning,
   type ModelMetrics,
   type PokeZone,
@@ -36,6 +44,7 @@ export interface TelemetrySnapshot {
 
 export interface SceneBridge {
   readonly runtime: AvatarRuntime;
+  readonly choreography: ChoreographyEngine;
   readonly scheduler: FrameScheduler;
   readonly cameraDirector: CameraDirector;
   readonly roomInteraction: RoomInteractionEngine;
@@ -51,6 +60,9 @@ export interface SceneBridge {
   modelMetrics: ModelMetrics;
   showTelemetry: boolean;
   lastFrameDeltaSec: number;
+  scaledFrameDeltaSec: number;
+  outfitTransitionSeq: number;
+  lookDevQa: LookDevQaState;
 
   /** Lightweight invisible proxy meshes raycasted on tap (0 draw calls). */
   proxyColliders: {
@@ -66,6 +78,9 @@ export interface SceneBridge {
   onRoomNotification: ((quipText: string) => void) | null;
   onCameraReaction: ((reaction: CameraAwarenessReaction, zone: RoomZoneId) => void) | null;
   onTelemetryPush: ((snapshot: TelemetrySnapshot) => void) | null;
+  onOneShotMotionComplete: (() => void) | null;
+  onChoreographyOutfitPreset: ((preset: ChoreographyOutfitPreset) => void) | null;
+  onChoreographyActiveChange: ((activeId: ChoreographyPresetId | null) => void) | null;
 }
 
 export function createSceneBridge(
@@ -78,6 +93,7 @@ export function createSceneBridge(
 ): SceneBridge {
   return {
     runtime: new AvatarRuntime(),
+    choreography: new ChoreographyEngine(),
     scheduler: new FrameScheduler(typeof performance !== 'undefined' ? performance.now() : 0),
     cameraDirector: new CameraDirector(DEFAULT_CYBER_CREAM_LOFT_BLUEPRINT),
     roomInteraction: new RoomInteractionEngine(),
@@ -92,6 +108,12 @@ export function createSceneBridge(
       touchDragActive: false,
       touchX: 0,
       touchY: 0,
+      mouseHoverActive: false,
+      mouseX: 0,
+      mouseY: 0,
+      mouseIdleSec: 10,
+      choreoGazeAversionX: 0,
+      choreoGazeAversionY: 0,
       manualViseme: null,
       micActive: false,
       micAmplitude: 0,
@@ -103,6 +125,9 @@ export function createSceneBridge(
       cameraWorldPos: { x: 0, y: 1.24, z: 1.8 },
       cameraMode: initialCameraMode,
       callInviteActive: false,
+      outfitVisibility: { ...DEFAULT_WORK_OUTFIT },
+      badgeThinkingPulse: false,
+      vfxOverride: { eye: null, head: null, forceBlushPout: false },
     },
     cameraPreset: initialPreset,
     cameraMode: initialCameraMode,
@@ -111,6 +136,9 @@ export function createSceneBridge(
     modelMetrics: { ...DEFAULT_PLACEHOLDER_METRICS },
     showTelemetry: initialShowTelemetry,
     lastFrameDeltaSec: 1 / 60,
+    scaledFrameDeltaSec: 1 / 60,
+    outfitTransitionSeq: 0,
+    lookDevQa: createDefaultLookDevQaState(),
     proxyColliders: {
       head: null,
       chest: null,
@@ -123,5 +151,8 @@ export function createSceneBridge(
     onRoomNotification: null,
     onCameraReaction: null,
     onTelemetryPush: null,
+    onOneShotMotionComplete: null,
+    onChoreographyOutfitPreset: null,
+    onChoreographyActiveChange: null,
   };
 }

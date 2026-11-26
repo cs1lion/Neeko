@@ -25,9 +25,18 @@ export interface AttentionContext {
   avatarYaw: number;
 }
 
+export interface MouseGazeContext {
+  hoverActive: boolean;
+  x: number;
+  y: number;
+  idleSec: number;
+  aversionX?: number;
+  aversionY?: number;
+}
+
 /**
  * Procedural gaze, biomechanical delay chain (`80ms eye -> 200ms head -> 400ms torso`),
- * and multi-source AttentionArbiter (touch > poke > protocol avoid > task_focus > quiet_living).
+ * and multi-source AttentionArbiter (choreo aversion > touch > poke > mouse hover > protocol avoid > task_focus > quiet_living).
  * Zero per-frame heap allocations.
  */
 export class GazeEngine {
@@ -87,6 +96,7 @@ export class GazeEngine {
     touchY: number,
     out: GazeFrameOutput,
     attentionContext?: AttentionContext,
+    mouseContext?: MouseGazeContext,
   ): void {
     if (dt > 0) {
       // Micro-saccades keep eyes alive even during static gazes
@@ -165,7 +175,7 @@ export class GazeEngine {
       }
     }
 
-    // 2. Arbitrate touch drag & poke glance against protocol gaze mode
+    // 2. Arbitrate choreo aversion > touch drag > poke glance > mouse hover > protocol gaze mode
     let targetEyeX = baseX;
     let targetEyeY = baseY;
     let targetHeadX = baseX;
@@ -173,8 +183,18 @@ export class GazeEngine {
 
     const clampedTouchX = clamp(touchX, -1, 1);
     const clampedTouchY = clamp(touchY, -1, 1);
+    const aversionX = mouseContext?.aversionX ?? 0;
+    const aversionY = mouseContext?.aversionY ?? 0;
+    const hasAversion = Math.abs(aversionX) > 0.01 || Math.abs(aversionY) > 0.01;
+    const hoverActive = mouseContext?.hoverActive === true;
+    const hoverIdleSec = mouseContext?.idleSec ?? 10;
 
-    if (touchDragActive) {
+    if (hasAversion) {
+      targetEyeX = clamp(aversionX, -1, 1);
+      targetEyeY = clamp(aversionY, -1, 1);
+      targetHeadX = clamp(aversionX * 0.55, -1, 1);
+      targetHeadY = clamp(aversionY * 0.45, -1, 1);
+    } else if (touchDragActive) {
       if (gazeTarget.mode === 'avoid') {
         // Tsundere resistance: head stays mostly averted while eyes steal a hesitant peek
         const avoidSign = baseX >= 0 ? 1 : -1;
@@ -200,6 +220,22 @@ export class GazeEngine {
         targetHeadX = clamp(baseX * (1 - 0.7 * blend) + this.pokeGlanceX * 0.7 * blend, -1, 1);
         targetHeadY = clamp(baseY * (1 - 0.7 * blend) + this.pokeGlanceY * 0.7 * blend, -1, 1);
       }
+    } else if (hoverActive && mouseContext && gazeTarget.mode !== 'avoid') {
+      const mx = clamp(mouseContext.x, -1, 1);
+      const my = clamp(mouseContext.y, -1, 1);
+      if (hoverIdleSec < 3.0) {
+        // Eyes lead rapidly; delayed head follows gently inside comfortable neck bounds
+        targetEyeX = mx * 0.88;
+        targetEyeY = my * 0.72;
+        targetHeadX = mx * 0.68;
+        targetHeadY = my * 0.56;
+      } else {
+        // Cursor still >3s: soften lingering glance while eye micro-saccades resume
+        targetEyeX = mx * 0.52;
+        targetEyeY = my * 0.42;
+        targetHeadX = mx * 0.38;
+        targetHeadY = my * 0.32;
+      }
     }
 
     // 3. Push targets into biomechanical ring buffers (`80ms eye -> 200ms head -> 400ms torso`)
@@ -218,8 +254,9 @@ export class GazeEngine {
     const headReadIdx = (this.delayWriteIdx - HEAD_DELAY_SLOTS + DELAY_BUFFER_LEN) % DELAY_BUFFER_LEN;
     const torsoReadIdx = (this.delayWriteIdx - TORSO_DELAY_SLOTS + DELAY_BUFFER_LEN) % DELAY_BUFFER_LEN;
 
-    // 4. Add micro-saccades to eyes (subtly reduced while actively finger-tracking)
-    const saccadeScale = touchDragActive ? 0.35 : 1;
+    // 4. Add micro-saccades to eyes (subtly reduced while actively finger/cursor tracking, full after >3s still)
+    const saccadeScale =
+      touchDragActive || (hoverActive && hoverIdleSec < 3.0 && !hasAversion) ? 0.3 : 1;
     const desiredEyeYaw = clamp((targetEyeX + this.saccadeX * saccadeScale) * MAX_EYE_YAW_RAD, -MAX_EYE_YAW_RAD, MAX_EYE_YAW_RAD);
     const desiredEyePitch = clamp((targetEyeY + this.saccadeY * saccadeScale) * MAX_EYE_PITCH_RAD, -MAX_EYE_PITCH_RAD, MAX_EYE_PITCH_RAD);
 

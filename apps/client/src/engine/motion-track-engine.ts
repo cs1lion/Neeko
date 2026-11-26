@@ -231,6 +231,15 @@ export class MotionTrackEngine {
         out.rightLowerLeg.x = Math.max(0, -groove) * 0.24;
         break;
       }
+
+      case 'trip_recover':
+      case 'peek': {
+        // Primary playback uses trip_recover.vrma / peek.vrma; keep subtle idle sway fallback
+        const sway = Math.sin(t * 0.8);
+        out.hips.z = sway * 0.014;
+        out.spine.z = -sway * 0.01;
+        break;
+      }
     }
   }
 }

@@ -9,12 +9,31 @@ import type {
   RoomWeatherCondition,
   SimulationScenario,
 } from '@neeko/protocol';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { CHOREOGRAPHY_PRESETS } from '../engine/choreography-engine.js';
+import {
+  DEFAULT_LOOKDEV_QA_STATE,
+  LOOKDEV_LIGHTING_MATRIX,
+  type LookDevFovPreset,
+  type LookDevLightingPreset,
+  type LookDevQaState,
+  type LookDevToneMappingMode,
+  type LookDevViewMode,
+} from '../engine/lookdev-qa.js';
 import { MOMENT_PRESETS } from '../engine/moment-presets.js';
 import {
+  DEFAULT_OFF_DUTY_OUTFIT,
+  DEFAULT_WORK_OUTFIT,
   VOWEL_VISEMES,
+  type BaseMotionSlot,
+  type ChoreographyPresetId,
   type CreatorTab,
   type LookTuning,
+  type OutfitNodeId,
+  type OutfitVisibilityMap,
+  type VfxEyeExpression,
+  type VfxHeadExpression,
+  type VfxOverrideState,
   type VowelViseme,
 } from '../engine/types.js';
 import type { ConnectionMode } from '../live/connection-machine.js';
@@ -66,6 +85,21 @@ interface CreatorDrawerProps {
   onNeonThemeChange: (theme: RoomNeonTheme) => void;
   weatherOverride: RoomWeatherCondition | null;
   onWeatherOverrideChange: (weather: RoomWeatherCondition | null) => void;
+
+  outfitVisibility?: OutfitVisibilityMap;
+  onOutfitVisibilityChange?: (next: OutfitVisibilityMap) => void;
+  badgeThinkingPulse?: boolean;
+  onBadgeThinkingPulseChange?: (enabled: boolean) => void;
+  vfxOverride?: VfxOverrideState;
+  onVfxOverrideChange?: (next: VfxOverrideState) => void;
+  activeMotionSlot?: BaseMotionSlot;
+  onMotionSlotChange?: (slot: BaseMotionSlot) => void;
+  activeChoreography?: ChoreographyPresetId | null;
+  onTriggerChoreography?: (id: ChoreographyPresetId) => void;
+  onStopChoreography?: () => void;
+  lookDevQa?: LookDevQaState;
+  onLookDevQaChange?: (next: LookDevQaState) => void;
+  onResetLookDevQa?: () => void;
 }
 
 const TABS: readonly { id: CreatorTab; label: string }[] = [
@@ -149,6 +183,37 @@ const QUALITY_TIER_ITEMS: readonly { id: RoomQualityTier; label: string; hint: s
   { id: 'ultra', label: 'Ultra', hint: 'dpr≤2.0 · 全粒子' },
 ];
 
+const OUTFIT_NODE_LABELS: ReadonlyArray<{ id: OutfitNodeId; label: string }> = [
+  { id: 'MaidHeadband', label: '蕾丝发箍' },
+  { id: 'MaidApron', label: '白围裙' },
+  { id: 'MaidGlasses', label: '圆框黑镜' },
+  { id: 'Accessory_Glasses', label: '金丝眼镜' },
+  { id: 'Accessory_Headphones', label: '复古耳机' },
+  { id: 'Accessory_Hairpin', label: '侧边发卡' },
+  { id: 'Accessory_InternBadge', label: '实习工牌' },
+];
+
+const VFX_EYE_ITEMS: ReadonlyArray<{ id: VfxEyeExpression; label: string }> = [
+  { id: 'star_eyes', label: '星星眼' },
+  { id: 'dark_eyes', label: '黑化眼' },
+  { id: 'spiral_eyes', label: '蚊香眼' },
+];
+
+const VFX_HEAD_ITEMS: ReadonlyArray<{ id: VfxHeadExpression; label: string }> = [
+  { id: 'vfx_anger', label: '十字青筋' },
+  { id: 'vfx_question', label: '立体问号' },
+  { id: 'vfx_bulb', label: '灵光灯泡' },
+];
+
+const MOTION_PREVIEW_ITEMS: ReadonlyArray<{ id: BaseMotionSlot; label: string }> = [
+  { id: 'idle', label: '自动/待机' },
+  { id: 'wave', label: '招手' },
+  { id: 'stretch', label: '伸懒腰' },
+  { id: 'hands_on_hips', label: '叉腰' },
+  { id: 'trip_recover', label: '绊倒扶箍' },
+  { id: 'peek', label: '探头偷看' },
+];
+
 function MoodBar({
   label,
   value,
@@ -225,8 +290,23 @@ export function CreatorDrawer({
   onNeonThemeChange,
   weatherOverride,
   onWeatherOverrideChange,
+  outfitVisibility,
+  onOutfitVisibilityChange,
+  badgeThinkingPulse = false,
+  onBadgeThinkingPulseChange,
+  vfxOverride,
+  onVfxOverrideChange,
+  activeMotionSlot = 'idle',
+  onMotionSlotChange,
+  activeChoreography = null,
+  onTriggerChoreography,
+  onStopChoreography,
+  lookDevQa = DEFAULT_LOOKDEV_QA_STATE,
+  onLookDevQaChange,
+  onResetLookDevQa,
 }: CreatorDrawerProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [qaOpen, setQaOpen] = useState(false);
 
   // Release any held manual viseme if drawer closes, tab changes, or browser loses focus
   useEffect(() => {
@@ -302,6 +382,52 @@ export function CreatorDrawer({
       >
         {activeTab === 'emotion' && (
           <div className="space-y-3">
+            {/* Choreographed Linked Presets */}
+            {onTriggerChoreography && (
+              <div className="space-y-2 rounded-2xl border border-indigo-300/20 bg-indigo-500/8 p-2.5">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-semibold text-indigo-100">情景表演（错峰编排演出）</span>
+                  {activeChoreography && onStopChoreography && (
+                    <button
+                      type="button"
+                      onClick={onStopChoreography}
+                      className="rounded-lg border border-white/15 bg-white/10 px-2 py-0.5 text-[10px] text-slate-200 hover:bg-white/20"
+                    >
+                      停止演出
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {CHOREOGRAPHY_PRESETS.map((preset, idx) => {
+                    const isActive = activeChoreography === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => onTriggerChoreography(preset.id)}
+                        className={`flex flex-col items-start rounded-xl border px-2.5 py-2 text-left transition-all active:scale-[0.98] ${
+                          idx === 4 ? 'col-span-2' : ''
+                        } ${
+                          isActive
+                            ? 'border-amber-300/75 bg-amber-500/25 text-white shadow-md'
+                            : 'border-white/10 bg-white/6 text-slate-200 hover:bg-white/10'
+                        }`}
+                      >
+                        <div className="flex w-full items-center justify-between gap-1">
+                          <span className="text-xs font-semibold">{preset.label}</span>
+                          <span
+                            className="h-2 w-2 shrink-0 rounded-full"
+                            style={{ backgroundColor: preset.accentHex }}
+                          />
+                        </div>
+                        <span className="mt-0.5 text-[10px] text-slate-300/85">{preset.hint}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             <div className="grid grid-cols-2 gap-2">
               {MOMENT_PRESETS.map((preset) => {
                 const isActive = emotionState.activeMoment?.type === preset.type;
@@ -597,6 +723,209 @@ export function CreatorDrawer({
               </label>
             </div>
 
+            {/* Quick Choreographed Presets Strip */}
+            {onTriggerChoreography && (
+              <div className="space-y-1.5 rounded-2xl border border-indigo-300/20 bg-indigo-500/8 p-2.5">
+                <div className="flex items-center justify-between text-[11px] text-indigo-100">
+                  <span className="font-medium">情景表演快捷触发</span>
+                  {activeChoreography && onStopChoreography && (
+                    <button
+                      type="button"
+                      onClick={onStopChoreography}
+                      className="text-[10px] text-slate-300 hover:text-white"
+                    >
+                      停止演出
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  {CHOREOGRAPHY_PRESETS.map((preset) => {
+                    const isActive = activeChoreography === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => onTriggerChoreography(preset.id)}
+                        className={`rounded-xl border py-1 text-[10px] font-medium transition-colors ${
+                          isActive
+                            ? 'border-amber-300/75 bg-amber-500/30 text-white'
+                            : 'border-white/10 bg-white/6 text-slate-200 hover:bg-white/10'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Work / Off-Duty Outfit & Accessories + VFX */}
+            {outfitVisibility && onOutfitVisibilityChange && (
+              <div className="space-y-2 rounded-2xl border border-white/10 bg-white/5 p-2.5">
+                <div className="flex items-center justify-between text-[11px] text-slate-200">
+                  <span>工作 / 下班换装与饰品</span>
+                  <div className="flex gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onOutfitVisibilityChange({ ...DEFAULT_WORK_OUTFIT })}
+                      className="rounded-lg border border-indigo-300/40 bg-indigo-500/20 px-2 py-0.5 text-[10px] font-medium text-indigo-100"
+                    >
+                      工作态
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onOutfitVisibilityChange({ ...DEFAULT_OFF_DUTY_OUTFIT })}
+                      className="rounded-lg border border-amber-300/40 bg-amber-500/20 px-2 py-0.5 text-[10px] font-medium text-amber-100"
+                    >
+                      下班态
+                    </button>
+                  </div>
+                </div>
+                <div className="grid grid-cols-4 gap-1">
+                  {OUTFIT_NODE_LABELS.map((item) => {
+                    const active = outfitVisibility[item.id];
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() =>
+                          onOutfitVisibilityChange({
+                            ...outfitVisibility,
+                            [item.id]: !active,
+                          })
+                        }
+                        className={`rounded-xl border py-1 text-[10px] font-medium transition-colors ${
+                          active
+                            ? 'border-emerald-300/60 bg-emerald-500/25 text-emerald-100'
+                            : 'border-white/10 bg-white/5 text-slate-400'
+                        }`}
+                      >
+                        {item.label}
+                      </button>
+                    );
+                  })}
+                  {onBadgeThinkingPulseChange && (
+                    <button
+                      type="button"
+                      onClick={() => onBadgeThinkingPulseChange(!badgeThinkingPulse)}
+                      className={`rounded-xl border py-1 text-[10px] font-medium transition-colors ${
+                        badgeThinkingPulse
+                          ? 'border-teal-300/70 bg-teal-500/30 text-teal-100'
+                          : 'border-white/10 bg-white/5 text-slate-400'
+                      }`}
+                    >
+                      工牌呼吸
+                    </button>
+                  )}
+                </div>
+
+                {vfxOverride && onVfxOverrideChange && (
+                  <div className="space-y-1.5 pt-1 border-t border-white/10">
+                    <div className="flex items-center justify-between text-[11px] text-slate-300">
+                      <span>二期情绪眼神 & 漫画特效</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onVfxOverrideChange({ eye: null, head: null, forceBlushPout: false })
+                        }
+                        className="text-[10px] text-slate-400 hover:text-slate-200"
+                      >
+                        清除特效
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-4 gap-1">
+                      {VFX_EYE_ITEMS.map((item) => {
+                        const active = vfxOverride.eye === item.id;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() =>
+                              onVfxOverrideChange({
+                                ...vfxOverride,
+                                eye: active ? null : item.id,
+                              })
+                            }
+                            className={`rounded-xl border py-1 text-[10px] font-medium transition-colors ${
+                              active
+                                ? 'border-pink-300/70 bg-pink-500/30 text-white'
+                                : 'border-white/10 bg-white/5 text-slate-300'
+                            }`}
+                          >
+                            {item.label}
+                          </button>
+                        );
+                      })}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onVfxOverrideChange({
+                            ...vfxOverride,
+                            forceBlushPout: !vfxOverride.forceBlushPout,
+                          })
+                        }
+                        className={`rounded-xl border py-1 text-[10px] font-medium transition-colors ${
+                          vfxOverride.forceBlushPout
+                            ? 'border-rose-300/70 bg-rose-500/30 text-white'
+                            : 'border-white/10 bg-white/5 text-slate-300'
+                        }`}
+                      >
+                        脸红+嘟嘴
+                      </button>
+                      {VFX_HEAD_ITEMS.map((item) => {
+                        const active = vfxOverride.head === item.id;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() =>
+                              onVfxOverrideChange({
+                                ...vfxOverride,
+                                head: active ? null : item.id,
+                              })
+                            }
+                            className={`rounded-xl border py-1 text-[10px] font-medium transition-colors ${
+                              active
+                                ? 'border-amber-300/70 bg-amber-500/30 text-white'
+                                : 'border-white/10 bg-white/5 text-slate-300'
+                            }`}
+                          >
+                            {item.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {onMotionSlotChange && (
+                  <div className="space-y-1.5 pt-1 border-t border-white/10">
+                    <div className="text-[11px] text-slate-300">二期 `.vrma` 招牌动作试播</div>
+                    <div className="grid grid-cols-3 gap-1">
+                      {MOTION_PREVIEW_ITEMS.map((item) => {
+                        const active = activeMotionSlot === item.id;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => onMotionSlotChange(item.id)}
+                            className={`rounded-xl border py-1 text-[10px] font-medium transition-colors ${
+                              active
+                                ? 'border-indigo-300/70 bg-indigo-500/30 text-white'
+                                : 'border-white/10 bg-white/5 text-slate-300'
+                            }`}
+                          >
+                            {item.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Neon Theme & Weather Preview */}
             <div className="space-y-2 rounded-2xl border border-white/10 bg-white/5 p-2.5">
               <div className="text-[11px] text-slate-300">赛博奶油灯带主题</div>
@@ -634,6 +963,290 @@ export function CreatorDrawer({
                 ))}
               </div>
             </div>
+
+            {/* Collapsible 9-in-1 LookDev QA Inspection Tooling (0 idle overhead when collapsed) */}
+            {onLookDevQaChange && (
+              <div className="rounded-2xl border border-amber-300/25 bg-white/5 p-2.5">
+                <button
+                  type="button"
+                  aria-expanded={qaOpen}
+                  onClick={() => setQaOpen((prev) => !prev)}
+                  className="flex w-full items-center justify-between text-left"
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] font-semibold text-amber-100">
+                      质感验收（LookDev QA）
+                    </span>
+                    <span className="rounded-full bg-amber-400/15 px-1.5 py-0.5 text-[9px] text-amber-200">
+                      9合1审片
+                    </span>
+                  </div>
+                  <span className="text-xs text-slate-300">{qaOpen ? '▾' : '▸'}</span>
+                </button>
+
+                {qaOpen && (
+                  <div className="mt-2.5 space-y-2.5 border-t border-white/10 pt-2.5">
+                    {/* 1. Room Lighting Preset */}
+                    <div>
+                      <div className="mb-1 text-[10px] text-slate-300">布光环境预设</div>
+                      <div className="grid grid-cols-4 gap-1">
+                        {(
+                          [
+                            { id: 'default', label: '默认' },
+                            { id: 'studio', label: LOOKDEV_LIGHTING_MATRIX.studio.label },
+                            { id: 'sunset_room', label: LOOKDEV_LIGHTING_MATRIX.sunset_room.label },
+                            { id: 'night_lamp', label: LOOKDEV_LIGHTING_MATRIX.night_lamp.label },
+                          ] as const
+                        ).map((item) => (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() =>
+                              onLookDevQaChange({
+                                ...lookDevQa,
+                                lightingPreset: item.id as LookDevLightingPreset,
+                              })
+                            }
+                            className={`rounded-lg border py-1 text-[10px] font-medium transition-colors ${
+                              lookDevQa.lightingPreset === item.id
+                                ? 'border-amber-300/75 bg-amber-400/25 text-white'
+                                : 'border-white/10 bg-white/5 text-slate-300'
+                            }`}
+                          >
+                            {item.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* 2. ToneMapping Switch */}
+                    <div>
+                      <div className="mb-1 text-[10px] text-slate-300">ToneMapping 色调映射</div>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {(['AgX', 'Neutral', 'ACES'] as const).map((tm: LookDevToneMappingMode) => (
+                          <button
+                            key={tm}
+                            type="button"
+                            onClick={() => onLookDevQaChange({ ...lookDevQa, toneMapping: tm })}
+                            className={`rounded-lg border py-1 text-[10px] font-medium transition-colors ${
+                              lookDevQa.toneMapping === tm
+                                ? 'border-emerald-300/75 bg-emerald-400/25 text-white'
+                                : 'border-white/10 bg-white/5 text-slate-300'
+                            }`}
+                          >
+                            {tm}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* 3. Turntable Key Light */}
+                    <div className="space-y-1.5 rounded-xl bg-black/20 p-2">
+                      <div className="flex items-center justify-between text-[10px]">
+                        <span className="text-slate-300">
+                          打光转盘方位 {Math.round(lookDevQa.turntableAzimuthDeg)}° / 仰角{' '}
+                          {Math.round(lookDevQa.turntableElevationDeg)}°
+                        </span>
+                        <div className="flex gap-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onLookDevQaChange({
+                                ...lookDevQa,
+                                turntableAutoSpin: !lookDevQa.turntableAutoSpin,
+                              })
+                            }
+                            className={`rounded-md px-1.5 py-0.5 text-[10px] ${
+                              lookDevQa.turntableAutoSpin
+                                ? 'bg-amber-400/30 text-amber-100'
+                                : 'bg-white/10 text-slate-300'
+                            }`}
+                          >
+                            {lookDevQa.turntableAutoSpin ? '转盘旋转中' : '自动旋转'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onLookDevQaChange({
+                                ...lookDevQa,
+                                turntableAzimuthDeg: 36,
+                                turntableElevationDeg: 44,
+                                turntableAutoSpin: false,
+                              })
+                            }
+                            className="rounded-md bg-white/10 px-1.5 py-0.5 text-[10px] text-slate-300"
+                          >
+                            3/4角
+                          </button>
+                        </div>
+                      </div>
+                      <input
+                        type="range"
+                        aria-label="打光转盘方位角"
+                        min={0}
+                        max={360}
+                        step={1}
+                        value={lookDevQa.turntableAzimuthDeg}
+                        onChange={(e) =>
+                          onLookDevQaChange({
+                            ...lookDevQa,
+                            turntableAzimuthDeg: Number(e.target.value),
+                            turntableAutoSpin: false,
+                          })
+                        }
+                        className="h-1.5 w-full accent-amber-300"
+                      />
+                      <input
+                        type="range"
+                        aria-label="打光转盘仰角"
+                        min={10}
+                        max={75}
+                        step={1}
+                        value={lookDevQa.turntableElevationDeg}
+                        onChange={(e) =>
+                          onLookDevQaChange({
+                            ...lookDevQa,
+                            turntableElevationDeg: Number(e.target.value),
+                          })
+                        }
+                        className="h-1.5 w-full accent-amber-300"
+                      />
+                    </div>
+
+                    {/* 4. Camera FOV Compare */}
+                    <div>
+                      <div className="mb-1 text-[10px] text-slate-300">相机焦段 (等距补偿)</div>
+                      <div className="grid grid-cols-4 gap-1">
+                        {(
+                          [
+                            { id: null, label: '自动' },
+                            { id: 28, label: '28° 特写' },
+                            { id: 34, label: '34° 标准' },
+                            { id: 45, label: '45° 广角' },
+                          ] as ReadonlyArray<{ id: LookDevFovPreset | null; label: string }>
+                        ).map((item) => (
+                          <button
+                            key={String(item.id)}
+                            type="button"
+                            onClick={() => onLookDevQaChange({ ...lookDevQa, fovOverride: item.id })}
+                            className={`rounded-lg border py-1 text-[10px] font-medium transition-colors ${
+                              lookDevQa.fovOverride === item.id
+                                ? 'border-sky-300/75 bg-sky-400/25 text-white'
+                                : 'border-white/10 bg-white/5 text-slate-300'
+                            }`}
+                          >
+                            {item.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* 5 & 6. View Mode & Grayscale Value Check */}
+                    <div>
+                      <div className="mb-1 text-[10px] text-slate-300">审片视图 & 素描明度</div>
+                      <div className="grid grid-cols-4 gap-1">
+                        {(
+                          [
+                            { id: 'normal', label: '正常着色' },
+                            { id: 'silhouette', label: '纯黑剪影' },
+                            { id: 'unlit', label: '无光色块' },
+                          ] as ReadonlyArray<{ id: LookDevViewMode; label: string }>
+                        ).map((item) => (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => onLookDevQaChange({ ...lookDevQa, viewMode: item.id })}
+                            className={`rounded-lg border py-1 text-[10px] font-medium transition-colors ${
+                              lookDevQa.viewMode === item.id
+                                ? 'border-purple-300/75 bg-purple-400/25 text-white'
+                                : 'border-white/10 bg-white/5 text-slate-300'
+                            }`}
+                          >
+                            {item.label}
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onLookDevQaChange({ ...lookDevQa, grayscale: !lookDevQa.grayscale })
+                          }
+                          className={`rounded-lg border py-1 text-[10px] font-medium transition-colors ${
+                            lookDevQa.grayscale
+                              ? 'border-white/80 bg-white/30 text-white'
+                              : 'border-white/10 bg-white/5 text-slate-300'
+                          }`}
+                        >
+                          黑白素描
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* 7 & 8. Face Shadow Mask & Bloom Guard */}
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onLookDevQaChange({
+                            ...lookDevQa,
+                            faceReceiveShadow: !lookDevQa.faceReceiveShadow,
+                          })
+                        }
+                        className={`rounded-lg border py-1 text-[10px] font-medium transition-colors ${
+                          !lookDevQa.faceReceiveShadow
+                            ? 'border-pink-300/70 bg-pink-400/20 text-white'
+                            : 'border-white/10 bg-white/5 text-slate-300'
+                        }`}
+                      >
+                        脸部影遮罩：{lookDevQa.faceReceiveShadow ? '开影' : '隔离'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onLookDevQaChange({ ...lookDevQa, bloomGuard: !lookDevQa.bloomGuard })
+                        }
+                        className={`rounded-lg border py-1 text-[10px] font-medium transition-colors ${
+                          lookDevQa.bloomGuard
+                            ? 'border-cyan-300/70 bg-cyan-400/25 text-white'
+                            : 'border-white/10 bg-white/5 text-slate-300'
+                        }`}
+                      >
+                        Bloom护盾：{lookDevQa.bloomGuard ? '限幅中' : '关闭'}
+                      </button>
+                    </div>
+
+                    {/* 9. Physics & CrossFade TimeScale */}
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="shrink-0 text-[10px] text-slate-300">慢放验收</span>
+                      <div className="grid flex-1 grid-cols-4 gap-1">
+                        {([1, 0.5, 0.2, 0.1] as const).map((ts) => (
+                          <button
+                            key={ts}
+                            type="button"
+                            onClick={() => onLookDevQaChange({ ...lookDevQa, timeScale: ts })}
+                            className={`rounded-lg border py-1 text-[10px] font-medium transition-colors ${
+                              Math.abs(lookDevQa.timeScale - ts) < 0.01
+                                ? 'border-indigo-300/75 bg-indigo-400/25 text-white'
+                                : 'border-white/10 bg-white/5 text-slate-300'
+                            }`}
+                          >
+                            {ts}x
+                          </button>
+                        ))}
+                      </div>
+                      {onResetLookDevQa && (
+                        <button
+                          type="button"
+                          onClick={onResetLookDevQa}
+                          className="shrink-0 rounded-lg border border-white/15 bg-white/10 px-2 py-1 text-[10px] text-slate-200 active:bg-white/20"
+                        >
+                          重置验收
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
 
             <button
               type="button"

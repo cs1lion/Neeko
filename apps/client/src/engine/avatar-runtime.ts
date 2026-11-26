@@ -15,7 +15,7 @@ import {
   createZeroExpressionStateMap,
   writeProtocolExpressionTargets,
 } from './expression-mapper.js';
-import { GazeEngine } from './gaze-engine.js';
+import { GazeEngine, type AttentionContext, type MouseGazeContext } from './gaze-engine.js';
 import { createZeroBonePoseMap, GestureEngine, writeRelaxedIdlePose } from './gesture-engine.js';
 import { createInitialComputedLighting, LightingComposer } from './lighting-composer.js';
 import { LipSyncEngine, type LipSyncStepInput, type LipSyncStepResult } from './lipsync-engine.js';
@@ -61,6 +61,25 @@ export class AvatarRuntime {
   private readonly defaultStageMotion: StageMotionInput = { active: false, beatPulse: 0 };
   private readonly defaultCameraPosScratch = { x: 0, y: 1.24, z: 1.9 };
   private readonly headPosScratch = { x: 0, y: 1.24, z: 0 };
+  private readonly attentionCtxScratch: AttentionContext = {
+    lifeMode: 'quiet_living',
+    focusKind: 'camera',
+    focusPointX: 0,
+    focusPointY: 1.24,
+    focusPointZ: 1.5,
+    avatarX: 0,
+    avatarY: 0,
+    avatarZ: 0,
+    avatarYaw: 0,
+  };
+  private readonly mouseCtxScratch: MouseGazeContext = {
+    hoverActive: false,
+    x: 0,
+    y: 0,
+    idleSec: 10,
+    aversionX: 0,
+    aversionY: 0,
+  };
   private activeCameraReflex: CameraAwarenessReaction | null = null;
   private cameraReflexRemainingSec = 0;
 
@@ -275,8 +294,14 @@ export class AvatarRuntime {
       }
     }
 
-    // 2. Poisson blinking composed non-destructively over protocol blink
-    const proceduralBlink = this.blinkEngine.step(dt, this.frame.expressions.happy);
+    // 2. Poisson blinking composed non-destructively over protocol blink (suppressed during happy/squint)
+    const blinkSuppressedBy = Math.max(
+      this.frame.expressions.happy,
+      this.frame.expressions.blinkLeft,
+      this.frame.expressions.blinkRight,
+      this.expressionTargets.blink,
+    );
+    const proceduralBlink = this.blinkEngine.step(dt, blinkSuppressedBy);
     this.frame.expressions.blink = clamp(
       Math.max(this.expressionTargets.blink, proceduralBlink),
       0,
@@ -342,6 +367,23 @@ export class AvatarRuntime {
         ? this.activeCameraReflex.gazeOverride
         : inputs.command.gazeTarget;
 
+    this.attentionCtxScratch.lifeMode = this.frame.activity.lifeMode;
+    this.attentionCtxScratch.focusKind = this.frame.activity.focusKind;
+    this.attentionCtxScratch.focusPointX = this.frame.activity.focusPointX;
+    this.attentionCtxScratch.focusPointY = this.frame.activity.focusPointY;
+    this.attentionCtxScratch.focusPointZ = this.frame.activity.focusPointZ;
+    this.attentionCtxScratch.avatarX = this.frame.locomotion.x;
+    this.attentionCtxScratch.avatarY = this.frame.locomotion.seatOffsetY;
+    this.attentionCtxScratch.avatarZ = this.frame.locomotion.z;
+    this.attentionCtxScratch.avatarYaw = this.frame.locomotion.yaw;
+
+    this.mouseCtxScratch.hoverActive = inputs.mouseHoverActive === true;
+    this.mouseCtxScratch.x = inputs.mouseX ?? 0;
+    this.mouseCtxScratch.y = inputs.mouseY ?? 0;
+    this.mouseCtxScratch.idleSec = inputs.mouseIdleSec ?? 10;
+    this.mouseCtxScratch.aversionX = inputs.choreoGazeAversionX ?? 0;
+    this.mouseCtxScratch.aversionY = inputs.choreoGazeAversionY ?? 0;
+
     this.gazeEngine.step(
       dt,
       effectiveGazeTarget,
@@ -349,17 +391,8 @@ export class AvatarRuntime {
       inputs.touchX,
       inputs.touchY,
       this.frame.gaze,
-      {
-        lifeMode: this.frame.activity.lifeMode,
-        focusKind: this.frame.activity.focusKind,
-        focusPointX: this.frame.activity.focusPointX,
-        focusPointY: this.frame.activity.focusPointY,
-        focusPointZ: this.frame.activity.focusPointZ,
-        avatarX: this.frame.locomotion.x,
-        avatarY: this.frame.locomotion.seatOffsetY,
-        avatarZ: this.frame.locomotion.z,
-        avatarYaw: this.frame.locomotion.yaw,
-      },
+      this.attentionCtxScratch,
+      this.mouseCtxScratch,
     );
 
     // 5b. Lip-Sync priority arbiter (manual > mic > moment > simulated > idle)
@@ -421,11 +454,15 @@ export class AvatarRuntime {
       inputs.ambientState,
       this.frame.elapsedSec,
       inputs.environment,
+      inputs.lookDevPreset,
     );
 
-    // 8. Signal whether current activity deserves 60fps
+    // 8. Signal whether current activity deserves 60fps (never pin 60fps when mouse sits idle)
+    const activeMouseMotion =
+      inputs.mouseHoverActive === true && (inputs.mouseIdleSec ?? 10) < 0.4;
     this.frame.wantsHighFps =
       inputs.touchDragActive ||
+      activeMouseMotion ||
       stageMotion.active ||
       this.frame.locomotion.isMoving ||
       activeBaseMotion === 'walk' ||

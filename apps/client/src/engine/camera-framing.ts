@@ -50,8 +50,8 @@ export function computeCameraPoseForPreset(
       out.targetZ = 0;
       out.positionX = 0.04 * heightScale;
       out.positionY = safeHeadY - 0.01 * heightScale;
-      out.positionZ = 1.96 * heightScale * portraitSpread;
-      out.fov = 32;
+      out.positionZ = 1.85 * heightScale * portraitSpread;
+      out.fov = 34;
       break;
     }
 
@@ -232,8 +232,8 @@ export class CameraDirector {
         out.targetZ = locomotion.zone === 'stage' ? locomotion.z : 0.08;
         out.positionX = 0.04 * heightScale;
         out.positionY = (headWorldY - 0.01) * heightScale;
-        out.positionZ = 1.96 * heightScale * portraitSpread;
-        out.fov = 32;
+        out.positionZ = 1.85 * heightScale * portraitSpread;
+        out.fov = 34;
         break;
       }
     }

@@ -7,6 +7,7 @@ import {
   type CameraPose,
 } from '../engine/camera-framing.js';
 import { damp } from '../engine/math.js';
+import { computeFovCompensatedDistance } from '../engine/lookdev-qa.js';
 import type { SceneBridge } from './scene-bridge.js';
 
 interface CameraRigProps {
@@ -127,8 +128,9 @@ export function CameraRig({ bridge, freeOrbit }: CameraRigProps) {
     if (controlsRef.current) {
       controlsRef.current.update();
       currentTargetRef.current.copy(controlsRef.current.target);
-      if (camera instanceof THREE.PerspectiveCamera && Math.abs(camera.fov - 36) > 0.08) {
-        camera.fov = damp(camera.fov, 36, 5.5, dt);
+      const orbitFov = bridge.lookDevQa.fovOverride ?? 36;
+      if (camera instanceof THREE.PerspectiveCamera && Math.abs(camera.fov - orbitFov) > 0.08) {
+        camera.fov = damp(camera.fov, orbitFov, 5.5, dt);
         camera.updateProjectionMatrix();
       }
       if (bridge.inputs.cameraWorldPos) {
@@ -149,6 +151,18 @@ export function CameraRig({ bridge, freeOrbit }: CameraRigProps) {
       aspect,
       desired,
     );
+
+    const targetFov = bridge.lookDevQa.fovOverride ?? desired.fov;
+    if (bridge.lookDevQa.fovOverride !== null) {
+      const dxBase = desired.positionX - desired.targetX;
+      const dyBase = desired.positionY - desired.targetY;
+      const dzBase = desired.positionZ - desired.targetZ;
+      const distRatio = computeFovCompensatedDistance(1, desired.fov, targetFov);
+      desired.positionX = desired.targetX + dxBase * distRatio;
+      desired.positionY = desired.targetY + dyBase * distRatio;
+      desired.positionZ = desired.targetZ + dzBase * distRatio;
+      desired.fov = targetFov;
+    }
 
     const parallaxScale = bridge.cameraMode === 'wide' ? 0.04 : 0.075;
     const desiredPosX = desired.positionX + bridge.runtime.frame.gaze.parallaxX * parallaxScale;

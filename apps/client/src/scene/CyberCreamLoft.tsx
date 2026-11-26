@@ -11,6 +11,7 @@ import {
   createRetroMonitorCanvas,
   createWarmWoodFloorTexture,
 } from './loft-textures.js';
+import { computeTurntableLightPosition } from '../engine/lookdev-qa.js';
 import type { SceneBridge } from './scene-bridge.js';
 
 interface CyberCreamLoftProps {
@@ -165,7 +166,7 @@ export function CyberCreamLoft({
       lighting.bgBottomRgb[2],
     );
 
-    // 2. 3-Point Anime Lighting + Lavender Shadow Fill
+    // 2. 3-Point Anime Lighting + Turntable Key Light + Lavender Shadow Fill
     if (keyLightRef.current) {
       keyLightRef.current.color.setRGB(
         lighting.keyColorRgb[0],
@@ -173,6 +174,13 @@ export function CyberCreamLoft({
         lighting.keyColorRgb[2],
       );
       keyLightRef.current.intensity = lighting.keyIntensity;
+      const [kx, ky, kz] = computeTurntableLightPosition(
+        bridge.lookDevQa.turntableAzimuthDeg,
+        bridge.lookDevQa.turntableElevationDeg,
+        3.4,
+        1.1,
+      );
+      keyLightRef.current.position.set(kx, ky, kz);
     }
     if (rimLightRef.current) {
       rimLightRef.current.color.setRGB(
@@ -213,9 +221,9 @@ export function CyberCreamLoft({
       bounceLightRef.current.intensity = cinemaActive ? 1.25 : 0.65;
     }
 
-    // 4. HDR Bloom Sources (> 1.05 RGB with toneMapped={false} -> Selective Bloom ONLY)
+    // 4. HDR Bloom Sources (> 1.35 RGB with toneMapped={false} -> Selective Bloom ONLY)
     const lampRatio = Math.min(1, lighting.lampIntensity / 0.38);
-    const hdrGain = 0.25 + 1.17 * lampRatio;
+    const hdrGain = 0.35 + 1.45 * lampRatio;
     if (lampBulbMatRef.current) {
       lampBulbMatRef.current.color.setRGB(
         lighting.lampColorRgb[0] * hdrGain,
@@ -224,7 +232,7 @@ export function CyberCreamLoft({
       );
     }
     if (neonMatRef.current) {
-      const neonBoost = 1.28 * lighting.neonIntensity;
+      const neonBoost = 1.55 * lighting.neonIntensity;
       neonMatRef.current.color.setRGB(
         lighting.neonColorRgb[0] * neonBoost,
         lighting.neonColorRgb[1] * neonBoost,
@@ -242,11 +250,19 @@ export function CyberCreamLoft({
       starsMatRef.current.opacity = lighting.starOpacity;
     }
 
-    // 5. Real-time following Avatar Blob Shadow (tracks world x/z & jump lift)
+    // 5. Real-time following Avatar Blob Shadow (tracks world x/z, seat elevation & jump lift)
     if (blobShadowRef.current) {
       const lift = Math.max(0, frame.hipsOffsetY);
       const scale = Math.max(0.7, 1 - lift * 1.4);
-      blobShadowRef.current.position.set(frame.locomotion.x, 0.004, frame.locomotion.z);
+      const seatShadowY =
+        frame.locomotion.posture === 'sit'
+          ? frame.locomotion.zone === 'sofa'
+            ? 0.383
+            : frame.locomotion.zone === 'desk'
+              ? 0.44
+              : 0.004
+          : 0.004;
+      blobShadowRef.current.position.set(frame.locomotion.x, seatShadowY, frame.locomotion.z);
       blobShadowRef.current.scale.set(scale, scale, 1);
     }
 
@@ -293,7 +309,21 @@ export function CyberCreamLoft({
     <group name="neeko-cyber-cream-loft">
       {/* 3-Point Anime Lighting + Lavender Non-Black Ground Fill */}
       <hemisphereLight ref={hemiLightRef} intensity={0.72} />
-      <directionalLight ref={keyLightRef} position={[1.9, 2.7, 2.3]} intensity={1.15} />
+      <directionalLight
+        ref={keyLightRef}
+        position={[1.9, 2.7, 2.3]}
+        intensity={1.15}
+        castShadow={qualityTier !== 'eco'}
+        shadow-mapSize={[1024, 1024]}
+        shadow-bias={-0.0004}
+        shadow-normalBias={0.025}
+        shadow-camera-left={-2.2}
+        shadow-camera-right={2.2}
+        shadow-camera-top={2.4}
+        shadow-camera-bottom={-0.8}
+        shadow-camera-near={0.4}
+        shadow-camera-far={9.5}
+      />
       <directionalLight ref={rimLightRef} position={[-2.0, 2.2, -1.8]} intensity={1.1} />
       <pointLight ref={lampLightRef} position={[0.84, 1.12, -1.16]} distance={4.8} decay={2} intensity={0.95} />
       {qualityTier !== 'eco' && (
@@ -301,7 +331,7 @@ export function CyberCreamLoft({
       )}
 
       {/* Honey-Oak Wood Floor + Central Stage Plush Rug */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, -0.1]}>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, -0.1]} receiveShadow>
         <planeGeometry args={[5.4, 4.4]} />
         <meshStandardMaterial
           map={textures.woodFloor ?? undefined}
@@ -310,7 +340,7 @@ export function CyberCreamLoft({
           metalness={0.02}
         />
       </mesh>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.002, 0.06]}>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.002, 0.06]} receiveShadow>
         <circleGeometry args={[1.05, 32]} />
         <meshStandardMaterial
           map={textures.rug ?? undefined}
@@ -462,7 +492,7 @@ export function CyberCreamLoft({
 
         {/* Compact cyber-cream desk stool under wp_desk_seat ([0.28, 0, -0.84] local -> [0, 0, 0.46]) */}
         <group position={[0, 0, 0.46]}>
-          <mesh position={[0, 0.41, 0]}>
+          <mesh position={[0, 0.41, 0]} receiveShadow>
             <cylinderGeometry args={[0.19, 0.18, 0.055, 16]} />
             <meshStandardMaterial color="#f0e4f5" roughness={0.85} />
           </mesh>
@@ -481,11 +511,11 @@ export function CyberCreamLoft({
             <meshBasicMaterial map={textures.contactShadow} transparent opacity={0.65} depthWrite={false} />
           </mesh>
         )}
-        <mesh position={[0, 0.21, 0]}>
+        <mesh position={[0, 0.21, 0]} receiveShadow>
           <boxGeometry args={[1.32, 0.34, 0.72]} />
           <meshStandardMaterial color="#e8dcf7" roughness={0.88} />
         </mesh>
-        <mesh position={[0, 0.5, -0.26]}>
+        <mesh position={[0, 0.5, -0.26]} receiveShadow>
           <boxGeometry args={[1.32, 0.42, 0.2]} />
           <meshStandardMaterial color="#dccae8" roughness={0.88} />
         </mesh>

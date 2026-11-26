@@ -1,0 +1,237 @@
+{
+  "$schema": "https://neeko.local/schemas/avatar-capabilities-v1.json",
+  "version": "2.1.0",
+  "model": {
+    "name": "Neeko_Intern_Maid",
+    "vrmSpec": "1.0",
+    "heightMeters": 1.58,
+    "modelPath": "/models/neeko.vrm",
+    "fileSizeBytes": 10322676,
+    "triangles": 36442,
+    "budget": {
+      "maxRoomTriangles": 65000,
+      "maxRoomDrawCalls": 90
+    }
+  },
+  "expressions": {
+    "presets": [
+      "neutral",
+      "happy",
+      "angry",
+      "sad",
+      "relaxed",
+      "surprised",
+      "aa",
+      "ih",
+      "ou",
+      "ee",
+      "oh",
+      "blink",
+      "blinkLeft",
+      "blinkRight"
+    ],
+    "custom": {
+      "blush": {
+        "description": "柔和二次元斜线腮红叠加",
+        "combinableWith": ["pout", "smirk", "happy", "relaxed", "surprised", "star_eyes"],
+        "triggerContext": "被夸奖、摸头、撒娇掩饰关心或羞耻时刻"
+      },
+      "pout": {
+        "description": "闭口鼓腮傲娇小脾气表情",
+        "combinableWith": ["blush", "vfx_anger"],
+        "triggerContext": "久未联系、被戳穿口是心非、傲娇吐槽"
+      },
+      "smirk": {
+        "description": "单侧嘴角上扬自信坏笑",
+        "combinableWith": ["blush", "star_eyes", "hands_on_hips"],
+        "triggerContext": "抢先预判成功、调侃主人代码bug、得意炫耀"
+      },
+      "star_eyes": {
+        "description": "金色亮晶晶星星眼叠加（随眼球注视跟随）",
+        "mutuallyExclusiveWith": ["dark_eyes", "spiral_eyes"],
+        "triggerContext": "里程碑庆祝、发现超棒点子、收到夸夸或美食/游戏话题"
+      },
+      "dark_eyes": {
+        "description": "失去高光暗沉黑化眼（自动隐藏原高光）",
+        "mutuallyExclusiveWith": ["star_eyes", "spiral_eyes"],
+        "triggerContext": "看到灾难级代码/安全风险、吃醋/冷笑吐槽、危险警告"
+      },
+      "spiral_eyes": {
+        "description": "二次元眩晕蚊香眼（随眼球注视跟随）",
+        "mutuallyExclusiveWith": ["star_eyes", "dark_eyes"],
+        "triggerContext": "被复杂问题绕晕、熬夜迷糊、平地差点绊倒后的慌乱"
+      },
+      "vfx_anger": {
+        "description": "额角十字青筋漫画特效件（默认藏于头骨内）",
+        "mutuallyExclusiveWith": ["vfx_question", "vfx_bulb"],
+        "triggerContext": "被连续戳头惹毛、代码反复报错、嘴硬生气"
+      },
+      "vfx_question": {
+        "description": "头顶悬浮立体感粉珊瑚问号特效件",
+        "mutuallyExclusiveWith": ["vfx_anger", "vfx_bulb"],
+        "triggerContext": "收到迷糊指令、好奇打量主人动作、待确认需求"
+      },
+      "vfx_bulb": {
+        "description": "头顶发光金黄灵光小灯泡特效件",
+        "mutuallyExclusiveWith": ["vfx_anger", "vfx_question"],
+        "triggerContext": "想到绝妙主意、工具执行突然打通、主动提醒灵感"
+      }
+    }
+  },
+  "outfitAndAccessories": {
+    "presets": {
+      "work": {
+        "label": "工作态（实习女仆）",
+        "nodes": {
+          "MaidHeadband": true,
+          "MaidApron": true,
+          "MaidGlasses": true,
+          "Accessory_Glasses": false,
+          "Accessory_Headphones": false,
+          "Accessory_Hairpin": false,
+          "Accessory_InternBadge": true
+        }
+      },
+      "off_duty": {
+        "label": "下班 / 陪读态",
+        "nodes": {
+          "MaidHeadband": false,
+          "MaidApron": false,
+          "MaidGlasses": false,
+          "Accessory_Glasses": true,
+          "Accessory_Headphones": true,
+          "Accessory_Hairpin": true,
+          "Accessory_InternBadge": true
+        }
+      }
+    },
+    "nodes": {
+      "MaidHeadband": { "bone": "J_Bip_C_Head", "defaultVisible": true, "role": "奶油蕾丝女仆发箍" },
+      "MaidApron": { "bone": "J_Bip_C_Hips", "defaultVisible": true, "role": "白褶皱围裙与肩带蝴蝶结" },
+      "MaidGlasses": { "bone": "J_Bip_C_Head", "defaultVisible": true, "role": "日常大圆框黑边眼镜" },
+      "Accessory_Glasses": { "bone": "J_Bip_C_Head", "defaultVisible": false, "role": "下班细框金丝眼镜" },
+      "Accessory_Headphones": { "bone": "J_Bip_C_Head", "defaultVisible": false, "role": "复古奶油头戴式耳机" },
+      "Accessory_Hairpin": { "bone": "J_Bip_C_Head", "defaultVisible": false, "role": "左侧刘海双色小发卡" },
+      "Accessory_InternBadge": { "bone": "J_Bip_C_UpperChest", "defaultVisible": true, "role": "左胸实习生电子工牌（紧贴衣身，脱围裙不悬空）" }
+    },
+    "badgeEmissionInterface": {
+      "materialName": "Neeko_Accessories_MToon",
+      "emissiveMask": "Neeko_Acc_Emissive",
+      "states": {
+        "idle": { "emissiveIntensity": 0.72, "behavior": "steady_subtle_glow" },
+        "thinking": { "emissiveIntensity": "0.92 + 0.48 * sin(elapsedSec * 4.2)", "behavior": "breathe_pulse" },
+        "alert": { "emissiveIntensity": 1.45, "behavior": "bright_highlight" }
+      }
+    }
+  },
+  "animations": {
+    "manifestPath": "/animations/manifest.json",
+    "slots": {
+      "idle": {
+        "url": "/animations/idle.vrma",
+        "loop": true,
+        "durationSec": 4.0,
+        "recommendedExpressions": ["neutral", "relaxed"],
+        "triggerContext": "站立待机呼吸起伏与轻微重心转移"
+      },
+      "walk": {
+        "url": "/animations/walk.vrma",
+        "loop": true,
+        "durationSec": 1.2,
+        "recommendedExpressions": ["neutral", "happy"],
+        "triggerContext": "房间区域巡检或自主走动换位（配合裙摆碰撞体防穿模）"
+      },
+      "sit_idle": {
+        "url": "/animations/sit_idle.vrma",
+        "loop": true,
+        "durationSec": 4.8,
+        "recommendedExpressions": ["relaxed", "blush"],
+        "triggerContext": "沙发坐姿休息、交替小幅度晃脚与偶尔单手托腮"
+      },
+      "wave": {
+        "url": "/animations/wave.vrma",
+        "loop": false,
+        "durationSec": 7.27,
+        "recommendedExpressions": ["happy"],
+        "triggerContext": "上线欢迎主人、道别或主动打招呼"
+      },
+      "stretch": {
+        "url": "/animations/stretch.vrma",
+        "loop": false,
+        "durationSec": 2.8,
+        "recommendedExpressions": ["relaxed", "happy"],
+        "triggerContext": "长时间编程/巡检后的元气伸懒腰放松"
+      },
+      "hands_on_hips": {
+        "url": "/animations/hands_on_hips.vrma",
+        "loop": true,
+        "durationSec": 3.2,
+        "recommendedExpressions": ["pout", "smirk"],
+        "triggerContext": "傲娇吐槽、叉腰得意炫耀或催主人早点休息"
+      },
+      "trip_recover": {
+        "url": "/animations/trip_recover.vrma",
+        "loop": false,
+        "durationSec": 3.0,
+        "recommendedExpressions": ["surprised", "spiral_eyes", "blush"],
+        "triggerContext": "实习女仆招牌彩蛋：平地差点绊倒慌张稳住身形并顺手扶正发箍"
+      },
+      "peek": {
+        "url": "/animations/peek.vrma",
+        "loop": false,
+        "durationSec": 2.6,
+        "recommendedExpressions": ["vfx_question", "happy"],
+        "triggerContext": "久未互动、唤醒来电或偷偷探头观察镜头"
+      }
+    }
+  },
+  "choreographies": {
+    "tsundere_retort": {
+      "label": "傲娇反驳",
+      "durationSec": 3.8,
+      "timeline": [
+        { "atMs": 0, "gazeAversion": { "x": 0.62, "y": 0.08 } },
+        { "atMs": 80, "expressions": { "pout": 1.0, "blush": 0.9 } },
+        { "atMs": 150, "motion": "hands_on_hips", "vfxHead": "vfx_anger" }
+      ],
+      "triggerContext": "被主人调侃戳穿心事、代码吐槽不服气、傲娇反驳时调用"
+    },
+    "eureka_flash": {
+      "label": "灵光一闪",
+      "durationSec": 4.2,
+      "timeline": [
+        { "atMs": 0, "vfxEye": "star_eyes", "expressions": { "happy": 0.65 } },
+        { "atMs": 80, "vfxHead": "vfx_bulb", "badgePulseMode": "eureka" },
+        { "atMs": 150, "motion": "wave" }
+      ],
+      "triggerContext": "想到绝妙解决方案、任务突然跑通或兴奋分享主意时调用"
+    },
+    "blank_out": {
+      "label": "呆滞卡壳",
+      "durationSec": 3.6,
+      "timeline": [
+        { "atMs": 0, "vfxEye": "spiral_eyes", "expressions": { "surprised": 0.28 } },
+        { "atMs": 100, "vfxHead": "vfx_question", "headTiltRad": { "roll": 0.16, "pitch": -0.05 } }
+      ],
+      "triggerContext": "遇到难以理解的迷糊需求、复杂异常或需要向主人二次确认时调用"
+    },
+    "flustered_intern": {
+      "label": "慌张实习生",
+      "durationSec": 3.2,
+      "timeline": [
+        { "atMs": 0, "expressions": { "blush": 0.95, "surprised": 0.62 } },
+        { "atMs": 50, "motion": "trip_recover", "autoReturnToIdle": true }
+      ],
+      "triggerContext": "被突然夸奖或惊吓手忙脚乱、不小心说漏嘴时的实习生萌态反应"
+    },
+    "off_duty_ritual": {
+      "label": "一键下班仪式",
+      "durationSec": 3.4,
+      "timeline": [
+        { "atMs": 0, "outfitPreset": "off_duty", "expressions": { "relaxed": 0.75, "happy": 0.35 } },
+        { "atMs": 180, "motion": "stretch", "autoReturnToIdle": true }
+      ],
+      "triggerContext": "结束一天工作、切换陪伴放松模式或提示主人一起下班休息时调用"
+    }
+  }
+}

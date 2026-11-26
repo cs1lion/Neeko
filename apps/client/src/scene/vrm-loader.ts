@@ -14,9 +14,14 @@ import {
 import { createZeroBonePoseMap, writeRelaxedIdlePose } from '../engine/gesture-engine.js';
 import { clamp } from '../engine/math.js';
 import {
+  DEFAULT_WORK_OUTFIT,
   NORMALIZED_BONE_NAMES,
+  OUTFIT_NODE_IDS,
+  VFX_HEAD_EXPRESSIONS,
   type LookTuning,
   type ModelMetrics,
+  type OutfitNodeId,
+  type VfxHeadExpression,
 } from '../engine/types.js';
 
 /** Little-endian 'glTF' magic header (0x46546c67). */
@@ -31,6 +36,11 @@ export interface MToonMaterialSnapshot {
   readonly baseShadingToony: number;
 }
 
+export interface VfxMorphTargetRef {
+  readonly mesh: THREE.Mesh;
+  readonly morphIndex: number;
+}
+
 export interface LoadedVrmAsset {
   readonly vrm: VRM;
   readonly name: string;
@@ -38,6 +48,9 @@ export interface LoadedVrmAsset {
   readonly metrics: ModelMetrics;
   readonly expressionBindings: ResolvedExpressionBindings;
   readonly mtoonSnapshots: readonly MToonMaterialSnapshot[];
+  readonly toggleNodes: ReadonlyMap<OutfitNodeId, THREE.Object3D>;
+  readonly accessoryEmissiveMaterial: MToonMaterial | null;
+  readonly vfxMorphTargets: ReadonlyMap<VfxHeadExpression, VfxMorphTargetRef>;
 }
 
 export function isMToonMaterial(material: THREE.Material): material is MToonMaterial {
@@ -204,6 +217,58 @@ function initializeNormalizedVrm(vrm: VRM, displayName: string): LoadedVrmAsset 
   const mtoonSnapshots = snapshotMToonMaterials(vrm.scene);
   const metaVersion: '0' | '1' = vrm.meta?.metaVersion === '0' ? '0' : '1';
 
+  const toggleNodeSet = new Set<string>(OUTFIT_NODE_IDS);
+  const toggleNodes = new Map<OutfitNodeId, THREE.Object3D>();
+  const vfxMorphTargets = new Map<VfxHeadExpression, VfxMorphTargetRef>();
+  let accessoryEmissiveMaterial: MToonMaterial | null = null;
+  vrm.scene.traverse((obj) => {
+    if (toggleNodeSet.has(obj.name)) {
+      const id = obj.name as OutfitNodeId;
+      toggleNodes.set(id, obj);
+      obj.visible = DEFAULT_WORK_OUTFIT[id];
+    }
+    if (obj instanceof THREE.Mesh) {
+      if (obj.morphTargetDictionary) {
+        for (let i = 0; i < VFX_HEAD_EXPRESSIONS.length; i++) {
+          const headKey = VFX_HEAD_EXPRESSIONS[i]!;
+          if (!vfxMorphTargets.has(headKey)) {
+            const idx = obj.morphTargetDictionary[headKey];
+            if (typeof idx === 'number' && idx >= 0) {
+              vfxMorphTargets.set(headKey, { mesh: obj, morphIndex: idx });
+            }
+          }
+        }
+      }
+      if (!accessoryEmissiveMaterial) {
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (let i = 0; i < mats.length; i++) {
+          const m = mats[i];
+          if (m && isMToonMaterial(m) && m.name.includes('Accessories') && m.emissiveMap) {
+            accessoryEmissiveMaterial = m;
+            break;
+          }
+        }
+      }
+    }
+  });
+
+  // Fallback: inspect VRMExpression morphTargetBinds if glTF exporter stripped morphTargetDictionary names
+  if (vrm.expressionManager) {
+    for (let i = 0; i < VFX_HEAD_EXPRESSIONS.length; i++) {
+      const headKey = VFX_HEAD_EXPRESSIONS[i]!;
+      if (vfxMorphTargets.has(headKey)) continue;
+      const expr = vrm.expressionManager.getExpression(headKey) as
+        | { _binds?: Array<{ primitives?: THREE.Mesh[]; index?: number }> }
+        | null;
+      const bind = expr?._binds?.[0];
+      const mesh = bind?.primitives?.[0];
+      const morphIndex = bind?.index;
+      if (mesh && typeof morphIndex === 'number' && morphIndex >= 0) {
+        vfxMorphTargets.set(headKey, { mesh, morphIndex });
+      }
+    }
+  }
+
   return {
     vrm,
     name: displayName,
@@ -211,6 +276,9 @@ function initializeNormalizedVrm(vrm: VRM, displayName: string): LoadedVrmAsset 
     metrics: { height, headY, chestY },
     expressionBindings,
     mtoonSnapshots,
+    toggleNodes,
+    accessoryEmissiveMaterial,
+    vfxMorphTargets,
   };
 }
 

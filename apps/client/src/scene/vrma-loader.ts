@@ -46,6 +46,8 @@ export function parseVrmaManifest(raw: unknown): VrmaManifest {
     'wave',
     'stretch',
     'hands_on_hips',
+    'trip_recover',
+    'peek',
     'stage_perform',
   ];
   for (const key of allowedKeys) {
@@ -181,6 +183,13 @@ export interface BoundVrmaMixer {
   readonly mixer: THREE.AnimationMixer;
   readonly actions: ReadonlyMap<string, THREE.AnimationAction>;
   readonly loopByKey: ReadonlyMap<string, boolean>;
+  readonly durationByKey: ReadonlyMap<string, number>;
+  playClip(key: string, fadeDurationSec?: number): boolean;
+  update(dt: number): void;
+  getActiveKey(): string | null;
+  getActiveAction(): THREE.AnimationAction | null;
+  isTransitioning(): boolean;
+  getActiveOneShotRemainingSec(): number | null;
   dispose(): void;
 }
 
@@ -189,6 +198,7 @@ export function bindVrmaClipsToVrm(vrm: VRM, library: LoadedVrmaLibrary): BoundV
 
   const mixer = new THREE.AnimationMixer(vrm.scene);
   const actions = new Map<string, THREE.AnimationAction>();
+  const durationByKey = new Map<string, number>();
 
   for (const [key, anim] of library.animations.entries()) {
     const clip = createVRMAnimationClip(anim, vrm);
@@ -197,15 +207,137 @@ export function bindVrmaClipsToVrm(vrm: VRM, library: LoadedVrmaLibrary): BoundV
     action.setLoop(shouldLoop ? THREE.LoopRepeat : THREE.LoopOnce, shouldLoop ? Infinity : 1);
     action.clampWhenFinished = !shouldLoop;
     actions.set(key, action);
+    durationByKey.set(key, clip.duration);
   }
+
+  let activeKey: string | null = null;
+  let fadeRemainingSec = 0;
 
   return {
     mixer,
     actions,
     loopByKey: library.loopByKey,
+    durationByKey,
+    playClip(key: string, fadeDurationSec = 0.4): boolean {
+      const nextAction = actions.get(key);
+      if (!nextAction) return false;
+      if (activeKey === key && nextAction.isRunning()) {
+        return true;
+      }
+
+      const prevAction = activeKey ? actions.get(activeKey) ?? null : null;
+
+      // Halt any stale third action cleanly before initiating a new cross-fade
+      for (const [k, act] of actions.entries()) {
+        if (k !== key && act !== prevAction) {
+          act.stopFading();
+          act.stopWarping();
+          if (act.isRunning()) {
+            act.stop();
+          }
+        }
+      }
+
+      nextAction.stopFading();
+      nextAction.stopWarping();
+      nextAction.reset();
+      nextAction.enabled = true;
+      nextAction.setEffectiveTimeScale(1);
+      nextAction.setEffectiveWeight(1);
+
+      const safeFade = Math.max(0.05, fadeDurationSec);
+      if (
+        prevAction &&
+        prevAction !== nextAction &&
+        prevAction.isRunning() &&
+        prevAction.getEffectiveWeight() > 0.001
+      ) {
+        prevAction.stopFading();
+        prevAction.stopWarping();
+        prevAction.enabled = true;
+        nextAction.play();
+        const canWarp =
+          prevAction.getClip().duration > 0.05 && nextAction.getClip().duration > 0.05;
+        prevAction.crossFadeTo(nextAction, safeFade, canWarp);
+        fadeRemainingSec = safeFade;
+      } else if (activeKey !== null) {
+        nextAction.fadeIn(safeFade).play();
+        fadeRemainingSec = safeFade;
+      } else {
+        nextAction.play();
+        fadeRemainingSec = 0;
+      }
+
+      activeKey = key;
+      return true;
+    },
+    update(dt: number): void {
+      if (dt > 0 && fadeRemainingSec > 0) {
+        fadeRemainingSec = Math.max(0, fadeRemainingSec - dt);
+      }
+      mixer.update(dt);
+    },
+    getActiveKey(): string | null {
+      return activeKey;
+    },
+    getActiveAction(): THREE.AnimationAction | null {
+      return activeKey ? actions.get(activeKey) ?? null : null;
+    },
+    isTransitioning(): boolean {
+      return fadeRemainingSec > 0;
+    },
+    getActiveOneShotRemainingSec(): number | null {
+      if (!activeKey) return null;
+      const shouldLoop = library.loopByKey.get(activeKey) ?? true;
+      if (shouldLoop) return null;
+      const action = actions.get(activeKey);
+      const duration = durationByKey.get(activeKey) ?? action?.getClip().duration ?? 0;
+      if (!action || duration <= 0) return null;
+      return Math.max(0, duration - action.time);
+    },
     dispose() {
+      activeKey = null;
+      fadeRemainingSec = 0;
+      for (const action of actions.values()) {
+        action.stopFading();
+        action.stopWarping();
+        action.stop();
+      }
       mixer.stopAllAction();
-      mixer.uncacheRoot(vrm.scene);
     },
   };
+}
+
+/**
+ * Snapshots current base quaternions right after `mixer.update(dt)` into pre-allocated scratch quaternions.
+ * Paired with `restoreBoneQuats`, this prevents Three.js `PropertyMixer` constant-track caching
+ * from accumulating additive post-mixer Euler overlays frame after frame.
+ */
+export function snapshotBoneQuats(
+  nodes: ReadonlyArray<THREE.Object3D | null>,
+  indices: readonly number[],
+  savedQuats: readonly THREE.Quaternion[],
+): void {
+  for (let i = 0; i < indices.length; i++) {
+    const node = nodes[indices[i]!];
+    if (node) {
+      savedQuats[i]!.copy(node.quaternion);
+    }
+  }
+}
+
+/**
+ * Restores the pre-overlay mixer base quaternions right before `mixer.update(dt)`.
+ */
+export function restoreBoneQuats(
+  nodes: ReadonlyArray<THREE.Object3D | null>,
+  indices: readonly number[],
+  savedQuats: readonly THREE.Quaternion[],
+): void {
+  for (let i = 0; i < indices.length; i++) {
+    const node = nodes[indices[i]!];
+    if (node) {
+      node.quaternion.copy(savedQuats[i]!);
+    }
+  }
 }

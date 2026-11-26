@@ -6,11 +6,11 @@ const HOLD_DURATION_SEC = 0.025;
 const OPEN_DURATION_SEC = 0.11;
 const TOTAL_BLINK_DURATION_SEC = CLOSE_DURATION_SEC + HOLD_DURATION_SEC + OPEN_DURATION_SEC;
 
-const MIN_INTERVAL_SEC = 1.2;
-const MAX_INTERVAL_SEC = 6.8;
-/** Mean ~0.27 blinks/sec (~16 blinks/min, natural relaxed human rate). */
-const POISSON_LAMBDA_PER_SEC = 0.27;
-const DOUBLE_BLINK_PROBABILITY = 0.12;
+const MIN_INTERVAL_SEC = 2.5;
+const MAX_INTERVAL_SEC = 6.0;
+/** Mean ~0.26 blinks/sec (~15.5 blinks/min, natural relaxed human rate). */
+const POISSON_LAMBDA_PER_SEC = 0.26;
+const DOUBLE_BLINK_PROBABILITY = 0.15;
 const DOUBLE_BLINK_GAP_SEC = 0.18;
 
 /**
@@ -97,8 +97,13 @@ export class BlinkEngine {
       this.weight = 0;
     }
 
-    // Reduce heavy eyelid clip when smiling intensely (prevents ugly eye mesh overlap)
-    const smileDamping = 1 - clamp(suppressedBySmileWeight, 0, 1) * 0.45;
+    // Suppress procedural blinks cleanly when happy/squinting or explicit blink is active
+    const suppressed = clamp(suppressedBySmileWeight, 0, 1);
+    if (suppressed >= 0.55) {
+      this.weight = 0;
+      return 0;
+    }
+    const smileDamping = 1 - (suppressed / 0.55) * 0.65;
     this.weight = clamp(this.weight * smileDamping, 0, 1);
     return this.weight;
   }
