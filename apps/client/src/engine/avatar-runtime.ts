@@ -15,6 +15,11 @@ import {
   createZeroExpressionStateMap,
   writeProtocolExpressionTargets,
 } from './expression-mapper.js';
+import {
+  createInitialFacialMicroLifeFrameOutput,
+  FacialMicroLifeEngine,
+  type FacialMicroLifeStepInput,
+} from './facial-micro-life.js';
 import { GazeEngine, type AttentionContext, type MouseGazeContext } from './gaze-engine.js';
 import { createZeroBonePoseMap, GestureEngine, writeRelaxedIdlePose } from './gesture-engine.js';
 import { createInitialComputedLighting, LightingComposer } from './lighting-composer.js';
@@ -57,6 +62,7 @@ export class AvatarRuntime {
   private readonly navigator: WaypointNavigator;
   private readonly activityDirector: ActivityDirector;
   private readonly cameraAwareness: CameraAwarenessEngine;
+  private readonly facialMicroLifeEngine: FacialMicroLifeEngine;
   private readonly baseBonesScratch: BonePoseMap = createZeroBonePoseMap();
   private readonly defaultStageMotion: StageMotionInput = { active: false, beatPulse: 0 };
   private readonly defaultCameraPosScratch = { x: 0, y: 1.24, z: 1.9 };
@@ -99,6 +105,21 @@ export class AvatarRuntime {
     amplitude: 0,
   };
 
+  private readonly microLifeInputScratch: FacialMicroLifeStepInput = {
+    dt: 0,
+    breathingPhase: 0,
+    eyePitch: 0,
+    activeLipSyncSource: 'idle',
+    lipSyncAmplitude: 0,
+    mouseHoverActive: false,
+    mouseX: 0,
+    mouseY: 0,
+    touchDragActive: false,
+    isMoving: false,
+    stageActive: false,
+    cameraReflexActive: false,
+  };
+
   private pokeBlushPulse = 0;
   private modelLacksNativeBlush = false;
 
@@ -118,6 +139,7 @@ export class AvatarRuntime {
     this.navigator = new WaypointNavigator(DEFAULT_CYBER_CREAM_LOFT_BLUEPRINT, 'wp_stage_center');
     this.activityDirector = new ActivityDirector(rng);
     this.cameraAwareness = new CameraAwarenessEngine();
+    this.facialMicroLifeEngine = new FacialMicroLifeEngine(rng);
 
     this.expressionTargets = createZeroExpressionStateMap();
     const springs = {} as Record<ExpressionChannel, SpringScalar>;
@@ -150,6 +172,7 @@ export class AvatarRuntime {
         chestLift: 0,
         shoulderLift: 0,
       },
+      microLife: createInitialFacialMicroLifeFrameOutput(),
       bones: initialBones,
       hipsOffsetY: 0,
       locomotion: {
@@ -410,6 +433,27 @@ export class AvatarRuntime {
     );
     this.frame.activeLipSyncSource = this.lipSyncResultScratch.activeSource;
     this.frame.lipSyncAmplitude = this.lipSyncResultScratch.amplitude;
+
+    // 5c. Facial micro-life (warm baseline, eyelid-gaze coupling, breathing modulation, idle/proximity ripples)
+    this.microLifeInputScratch.dt = dt;
+    this.microLifeInputScratch.breathingPhase = this.frame.breathing.phase;
+    this.microLifeInputScratch.eyePitch = this.frame.gaze.eyePitch;
+    this.microLifeInputScratch.activeLipSyncSource = this.frame.activeLipSyncSource;
+    this.microLifeInputScratch.lipSyncAmplitude = this.frame.lipSyncAmplitude;
+    this.microLifeInputScratch.mouseHoverActive = inputs.mouseHoverActive === true;
+    this.microLifeInputScratch.mouseX = inputs.mouseX ?? 0;
+    this.microLifeInputScratch.mouseY = inputs.mouseY ?? 0;
+    this.microLifeInputScratch.touchDragActive = inputs.touchDragActive;
+    this.microLifeInputScratch.isMoving = this.frame.locomotion.isMoving;
+    this.microLifeInputScratch.stageActive = stageMotion.active;
+    this.microLifeInputScratch.cameraReflexActive = this.cameraReflexRemainingSec > 0;
+
+    this.facialMicroLifeEngine.step(
+      this.microLifeInputScratch,
+      this.frame.expressions,
+      this.frame.visemes,
+      this.frame.microLife,
+    );
 
     // 6. Procedural Humanoid Base Motion + Normalized Bone pose & gesture engine
     const activeBaseMotion: BaseMotionSlot = stageMotion.active

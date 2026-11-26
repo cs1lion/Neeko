@@ -504,12 +504,30 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
 
       const vfx = bridge.inputs.vfxOverride;
       const smoothedCh = smoothedChannelsRef.current;
+      const choreoSuppressesBaseline =
+        (choreo.active &&
+          (choreo.expressions.angry > 0.15 ||
+            choreo.expressions.sad > 0.15 ||
+            choreo.expressions.surprised > 0.15 ||
+            choreo.expressions.pout > 0.15 ||
+            choreo.expressions.smirk > 0.15 ||
+            choreo.expressions.happy > 0.3 ||
+            choreo.expressions.relaxed > 0.3)) ||
+        vfx?.forceBlushPout === true;
+
       for (let i = 0; i < EXPRESSION_CHANNELS.length; i++) {
         const ch = EXPRESSION_CHANNELS[i]!;
         const vrmKey = asset.expressionBindings.channels[ch];
         if (vrmKey === null) continue;
 
         let target = synth.channels[ch];
+        if (choreoSuppressesBaseline) {
+          if (ch === 'relaxed') {
+            target = Math.max(0, target - frame.microLife.baselineRelaxed);
+          } else if (ch === 'happy') {
+            target = Math.max(0, target - frame.microLife.baselineHappy);
+          }
+        }
         if (vfx?.forceBlushPout && (ch === 'blush' || ch === 'pout')) {
           target = Math.max(target, 1);
         }

@@ -1,0 +1,94 @@
+{
+  "version": 1,
+  "vrmPath": "apps/client/public/models/neeko.vrm",
+  "inboxDir": "apps/client/assets/mocap_inbox",
+  "outputDir": "apps/client/public/animations",
+  "manifestPath": "apps/client/public/animations/manifest.json",
+  "capabilitiesPath": "apps/client/public/models/neeko_capabilities.json",
+  "fps": 30,
+  "runtime": {
+    "standingHipsHeightM": 0.64,
+    "sofaSeatHeightY": 0.42,
+    "sofaCushionHeightM": 0.383,
+    "runtimeSeatOffsetY": -0.22
+  },
+  "torsoSplit": {
+    "blendWeight": 0.45,
+    "weights": [0.3, 0.35, 0.35]
+  },
+  "relaxedFingerDefaults": {
+    "enabled": true,
+    "thumb": [8.0, 12.0, 14.0],
+    "index": [14.0, 18.0, 12.0],
+    "middle": [17.0, 22.0, 15.0],
+    "ring": [20.0, 26.0, 18.0],
+    "little": [24.0, 30.0, 20.0]
+  },
+  "clips": {
+    "idle": {
+      "fbx": "idle.fbx",
+      "output": "idle.vrma",
+      "loop": true,
+      "groundMode": "standing_ground",
+      "clearHorizontalDrift": true,
+      "loopBlendRatio": 0.11,
+      "armSpaceOffsetDeg": 5.0
+    },
+    "walk": {
+      "fbx": "walk.fbx",
+      "output": "walk.vrma",
+      "loop": true,
+      "groundMode": "standing_ground",
+      "clearHorizontalDrift": true,
+      "loopBlendRatio": 0.11,
+      "armSpaceOffsetDeg": 6.0
+    },
+    "sit_idle": {
+      "fbx": "sit_idle.fbx",
+      "output": "sit_idle.vrma",
+      "loop": true,
+      "groundMode": "sofa_sit",
+      "seatKneeExtendDeg": 36.0,
+      "clearHorizontalDrift": true,
+      "loopBlendRatio": 0.11,
+      "armSpaceOffsetDeg": 5.0
+    },
+    "hands_on_hips": {
+      "fbx": "hands_on_hips.fbx",
+      "output": "hands_on_hips.vrma",
+      "loop": true,
+      "groundMode": "standing_ground",
+      "clearHorizontalDrift": true,
+      "loopBlendRatio": 0.11,
+      "armSpaceOffsetDeg": 3.5
+    },
+    "stretch": {
+      "fbx": "stretch.fbx",
+      "output": "stretch.vrma",
+      "loop": false,
+      "groundMode": "standing_ground",
+      "clearHorizontalDrift": true,
+      "loopBlendRatio": 0.0,
+      "armSpaceOffsetDeg": 4.0
+    },
+    "trip_recover": {
+      "fbx": "trip_recover.fbx",
+      "output": "trip_recover.vrma",
+      "loop": false,
+      "groundMode": "standing_ground",
+      "clearHorizontalDrift": false,
+      "centerStartXz": true,
+      "loopBlendRatio": 0.0,
+      "armSpaceOffsetDeg": 5.0
+    },
+    "peek": {
+      "fbx": "peek.fbx",
+      "output": "peek.vrma",
+      "loop": false,
+      "groundMode": "standing_ground",
+      "clearHorizontalDrift": true,
+      "loopBlendRatio": 0.0,
+      "armSpaceOffsetDeg": 4.5
+    }
+  }
+}

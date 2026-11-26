@@ -245,6 +245,19 @@ export interface BreathingFrameOutput {
   shoulderLift: number;
 }
 
+export type FacialMicroLifeRippleKind = 'none' | 'squint' | 'sigh' | 'mouth_uptick';
+
+export interface FacialMicroLifeFrameOutput {
+  baselineRelaxed: number;
+  baselineHappy: number;
+  gazeEyelidDroop: number;
+  upwardEyeBrighten: number;
+  proximityActive: boolean;
+  proximityWeight: number;
+  idleRippleKind: FacialMicroLifeRippleKind;
+  idleRippleWeight: number;
+}
+
 export interface ComputedLighting {
   keyColorRgb: [number, number, number];
   keyIntensity: number;
@@ -276,6 +289,7 @@ export interface AvatarFrameOutput {
   lipSyncAmplitude: number;
   gaze: GazeFrameOutput;
   breathing: BreathingFrameOutput;
+  microLife: FacialMicroLifeFrameOutput;
   bones: BonePoseMap;
   hipsOffsetY: number;
   locomotion: LocomotionFrameOutput;

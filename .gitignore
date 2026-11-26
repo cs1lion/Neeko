@@ -33,4 +33,5 @@ apps/brain/data/
 # Local optional 3D binary assets (synced directly on deploy:cloud)
 apps/client/public/models/*.vrm
 apps/client/public/props/*.glb
+apps/client/assets/mocap_inbox/*.fbx
 

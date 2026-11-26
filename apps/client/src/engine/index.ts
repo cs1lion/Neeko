@@ -6,6 +6,7 @@ export * from './gaze-engine.js';
 export * from './gesture-engine.js';
 export * from './motion-track-engine.js';
 export * from './expression-mapper.js';
+export * from './facial-micro-life.js';
 export * from './lipsync-engine.js';
 export * from './frame-scheduler.js';
 export * from './touch-gesture.js';

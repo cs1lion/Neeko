@@ -130,21 +130,21 @@
       "idle": {
         "url": "/animations/idle.vrma",
         "loop": true,
-        "durationSec": 4.0,
+        "durationSec": 2.0,
         "recommendedExpressions": ["neutral", "relaxed"],
         "triggerContext": "站立待机呼吸起伏与轻微重心转移"
       },
       "walk": {
         "url": "/animations/walk.vrma",
         "loop": true,
-        "durationSec": 1.2,
+        "durationSec": 1.17,
         "recommendedExpressions": ["neutral", "happy"],
         "triggerContext": "房间区域巡检或自主走动换位（配合裙摆碰撞体防穿模）"
       },
       "sit_idle": {
         "url": "/animations/sit_idle.vrma",
         "loop": true,
-        "durationSec": 4.8,
+        "durationSec": 4.3,
         "recommendedExpressions": ["relaxed", "blush"],
         "triggerContext": "沙发坐姿休息、交替小幅度晃脚与偶尔单手托腮"
       },
@@ -158,28 +158,28 @@
       "stretch": {
         "url": "/animations/stretch.vrma",
         "loop": false,
-        "durationSec": 2.8,
+        "durationSec": 8.87,
         "recommendedExpressions": ["relaxed", "happy"],
         "triggerContext": "长时间编程/巡检后的元气伸懒腰放松"
       },
       "hands_on_hips": {
         "url": "/animations/hands_on_hips.vrma",
         "loop": true,
-        "durationSec": 3.2,
+        "durationSec": 19.17,
         "recommendedExpressions": ["pout", "smirk"],
         "triggerContext": "傲娇吐槽、叉腰得意炫耀或催主人早点休息"
       },
       "trip_recover": {
         "url": "/animations/trip_recover.vrma",
         "loop": false,
-        "durationSec": 3.0,
+        "durationSec": 1.53,
         "recommendedExpressions": ["surprised", "spiral_eyes", "blush"],
         "triggerContext": "实习女仆招牌彩蛋：平地差点绊倒慌张稳住身形并顺手扶正发箍"
       },
       "peek": {
         "url": "/animations/peek.vrma",
         "loop": false,
-        "durationSec": 2.6,
+        "durationSec": 4.47,
         "recommendedExpressions": ["vfx_question", "happy"],
         "triggerContext": "久未互动、唤醒来电或偷偷探头观察镜头"
       }
