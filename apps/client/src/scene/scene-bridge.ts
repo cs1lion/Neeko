@@ -13,7 +13,6 @@ import type { VoiceSessionController } from '../audio/voice-session-controller.j
 import { AvatarRuntime } from '../engine/avatar-runtime.js';
 import type { CameraAwarenessReaction } from '../engine/camera-awareness.js';
 import { CameraDirector } from '../engine/camera-framing.js';
-import { ChoreographyEngine } from '../engine/choreography-engine.js';
 import { FrameScheduler, type FrameRateMode } from '../engine/frame-scheduler.js';
 import {
   createDefaultLookDevQaState,
@@ -30,7 +29,6 @@ import {
   DEFAULT_WORK_OUTFIT,
   type AvatarRuntimeInputs,
   type CameraPreset,
-  type ChoreographyOutfitPreset,
   type ChoreographyPresetId,
   type LookTuning,
   type ModelMetrics,
@@ -45,9 +43,16 @@ export interface TelemetrySnapshot {
   triangles: number;
 }
 
+export interface OrbitTransitionState {
+  active: boolean;
+  targetPos: { x: number; y: number; z: number };
+  targetLookAt: { x: number; y: number; z: number };
+  targetFov: number;
+  seq: number;
+}
+
 export interface SceneBridge {
   readonly runtime: AvatarRuntime;
-  readonly choreography: ChoreographyEngine;
   readonly scheduler: FrameScheduler;
   readonly cameraDirector: CameraDirector;
   readonly roomInteraction: RoomInteractionEngine;
@@ -61,6 +66,7 @@ export interface SceneBridge {
   cameraMode: CameraDirectorMode;
   drawerOpen: boolean;
   freeOrbit: boolean;
+  readonly orbitTransition: OrbitTransitionState;
   modelMetrics: ModelMetrics;
   showTelemetry: boolean;
   lastFrameDeltaSec: number;
@@ -83,7 +89,6 @@ export interface SceneBridge {
   onCameraReaction: ((reaction: CameraAwarenessReaction, zone: RoomZoneId) => void) | null;
   onTelemetryPush: ((snapshot: TelemetrySnapshot) => void) | null;
   onOneShotMotionComplete: (() => void) | null;
-  onChoreographyOutfitPreset: ((preset: ChoreographyOutfitPreset) => void) | null;
   onChoreographyActiveChange: ((activeId: ChoreographyPresetId | null) => void) | null;
   onBodyPostureChange: ((posture: VoiceBodyPosture) => void) | null;
   onChoreographyOutfitChange: ((outfit: VoiceBodyOutfit) => void) | null;
@@ -99,7 +104,6 @@ export function createSceneBridge(
 ): SceneBridge {
   return {
     runtime: new AvatarRuntime(),
-    choreography: new ChoreographyEngine(),
     scheduler: new FrameScheduler(typeof performance !== 'undefined' ? performance.now() : 0),
     cameraDirector: new CameraDirector(DEFAULT_CYBER_CREAM_LOFT_BLUEPRINT),
     roomInteraction: new RoomInteractionEngine(),
@@ -118,8 +122,6 @@ export function createSceneBridge(
       mouseX: 0,
       mouseY: 0,
       mouseIdleSec: 10,
-      choreoGazeAversionX: 0,
-      choreoGazeAversionY: 0,
       manualViseme: null,
       micActive: false,
       micAmplitude: 0,
@@ -140,6 +142,13 @@ export function createSceneBridge(
     cameraMode: initialCameraMode,
     drawerOpen: false,
     freeOrbit: initialCameraMode === 'free_orbit',
+    orbitTransition: {
+      active: false,
+      targetPos: { x: 0.04, y: 1.24, z: 1.85 },
+      targetLookAt: { x: 0, y: 1.1, z: 0 },
+      targetFov: 36,
+      seq: 0,
+    },
     modelMetrics: { ...DEFAULT_PLACEHOLDER_METRICS },
     showTelemetry: initialShowTelemetry,
     lastFrameDeltaSec: 1 / 60,
@@ -159,7 +168,6 @@ export function createSceneBridge(
     onCameraReaction: null,
     onTelemetryPush: null,
     onOneShotMotionComplete: null,
-    onChoreographyOutfitPreset: null,
     onChoreographyActiveChange: null,
     onBodyPostureChange: null,
     onChoreographyOutfitChange: null,

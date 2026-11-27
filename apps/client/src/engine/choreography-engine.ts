@@ -9,20 +9,14 @@ import type {
 import { createZeroExpressionStateMap } from './expression-mapper.js';
 import { clamp, clampDt } from './math.js';
 import {
-  EXPRESSION_CHANNELS,
-  type BaseMotionSlot,
-  type ChoreographyBadgePulseMode,
   type ChoreographyFrameOutput,
   type ChoreographyMotionSlot,
-  type ChoreographyOutfitPreset,
   type ChoreographyPresetId,
   type ExpressionChannel,
   type ExpressionStateMap,
   type EyeVfxChannel,
   type HeadVfxChannel,
   type InternBadgeState,
-  type VfxEyeExpression,
-  type VfxHeadExpression,
 } from './types.js';
 
 export interface ChoreographyPresetMeta {
@@ -76,30 +70,6 @@ export const CHOREOGRAPHY_PRESETS: readonly ChoreographyPresetMeta[] = [
     summary: '星光切换下班金丝镜+耳机+发卡，顺势伸一个大大的懒腰。',
   },
 ];
-
-export interface PresetChoreographyFrameOutput {
-  activeId: ChoreographyPresetId | null;
-  elapsedSec: number;
-  active: boolean;
-  readonly expressions: ExpressionStateMap;
-  vfxEye: VfxEyeExpression | null;
-  vfxHead: VfxHeadExpression | null;
-  motionSlot: BaseMotionSlot | null;
-  gazeAversionX: number;
-  gazeAversionY: number;
-  headRollRad: number;
-  headPitchOffsetRad: number;
-  badgePulseMode: ChoreographyBadgePulseMode;
-  pendingOutfitPreset: ChoreographyOutfitPreset | null;
-}
-
-const PRESET_DURATIONS: Record<ChoreographyPresetId, number> = {
-  tsundere_retort: 3.8,
-  eureka_flash: 4.2,
-  blank_out: 3.6,
-  flustered_intern: 3.2,
-  off_duty_ritual: 3.4,
-};
 
 interface ComboStepSpec {
   readonly atMs: number;
@@ -182,6 +152,7 @@ export function createInitialChoreographyFrameOutput(): ChoreographyFrameOutput 
   return {
     activeTurnId: 0,
     activePriority: 0,
+    activeComboId: null,
     hasExpressionOverride: false,
     expressionOverrides: createZeroExpressionStateMap(),
     hasGazeOverride: false,
@@ -190,6 +161,8 @@ export function createInitialChoreographyFrameOutput(): ChoreographyFrameOutput 
     motionSlot: null,
     headVfx: null,
     eyeVfx: null,
+    headRollRad: 0,
+    headPitchOffsetRad: 0,
     badgeState: 'idle',
     badgeEmissiveIntensity: 0.72,
     outfitPreset: 'work',
@@ -236,34 +209,11 @@ function isMotionSlot(v?: string): v is ChoreographyMotionSlot {
 }
 
 /**
- * Pure TypeScript 3D choreography engine supporting both:
- * 1) CreatorDrawer manual preset timelines (`trigger()` / `step(dt)` -> `frame`), and
- * 2) Stage 5A voice directive priority arbitration, silent-thinking fallback, and barge-in blend
- *    (`applyDirective()` / `step(dt, elapsedSec, posture, baseOutfit, out)`).
- * Zero heap allocations inside `step()`.
+ * Pure TypeScript unified 3D choreography engine driving voice directive priority arbitration,
+ * CreatorDrawer manual combo triggers (via `applyDirective()`), silent-thinking fallback,
+ * and barge-in blend. Zero heap allocations inside `step()`.
  */
 export class ChoreographyEngine {
-  // --- CreatorDrawer preset timeline state ---
-  public readonly frame: PresetChoreographyFrameOutput = {
-    activeId: null,
-    elapsedSec: 0,
-    active: false,
-    expressions: createZeroExpressionStateMap(),
-    vfxEye: null,
-    vfxHead: null,
-    motionSlot: null,
-    gazeAversionX: 0,
-    gazeAversionY: 0,
-    headRollRad: 0,
-    headPitchOffsetRad: 0,
-    badgePulseMode: 'none',
-    pendingOutfitPreset: null,
-  };
-
-  private outfitCueFired = false;
-  private oneShotMotionFinished = false;
-
-  // --- Stage 5A voice directive arbitration state ---
   private activeTurnId = 0;
   private activePriority: 0 | 1 | 2 = 0;
   private activeSource: 'filler' | 'llm' | null = null;
@@ -276,194 +226,29 @@ export class ChoreographyEngine {
   private motionSlot: ChoreographyMotionSlot | null = null;
   private headVfx: HeadVfxChannel | null = null;
   private eyeVfx: EyeVfxChannel | null = null;
+  private headRollRad = 0;
+  private headPitchOffsetRad = 0;
   private directiveBadgeState: InternBadgeState = 'idle';
   private outfitPreset: VoiceBodyOutfit = 'work';
 
-  private activeComboName: string | null = null;
+  private activeComboName: ChoreographyPresetId | null = null;
   private activeComboStepIdx = 0;
   private comboClockSec = 0;
   private ttlRemainingSec = 0;
   private waitingForTts = false;
 
-  // =========================================================================
-  // CreatorDrawer Preset Timeline API
-  // =========================================================================
-
-  public trigger(id: ChoreographyPresetId): void {
-    this.clearPresetExpressions();
-    this.frame.activeId = id;
-    this.frame.elapsedSec = 0;
-    this.frame.active = true;
-    this.frame.vfxEye = null;
-    this.frame.vfxHead = null;
-    this.frame.motionSlot = null;
-    this.frame.gazeAversionX = 0;
-    this.frame.gazeAversionY = 0;
-    this.frame.headRollRad = 0;
-    this.frame.headPitchOffsetRad = 0;
-    this.frame.badgePulseMode = 'none';
-    this.frame.pendingOutfitPreset = null;
-    this.outfitCueFired = false;
-    this.oneShotMotionFinished = false;
-    // Immediately evaluate t=0ms cues
-    this.evaluatePresetTimeline(0);
+  public getActiveComboId(): ChoreographyPresetId | null {
+    return this.activeComboName;
   }
 
   public stop(): void {
-    this.clearPresetExpressions();
-    this.frame.activeId = null;
-    this.frame.elapsedSec = 0;
-    this.frame.active = false;
-    this.frame.vfxEye = null;
-    this.frame.vfxHead = null;
-    this.frame.motionSlot = null;
-    this.frame.gazeAversionX = 0;
-    this.frame.gazeAversionY = 0;
-    this.frame.headRollRad = 0;
-    this.frame.headPitchOffsetRad = 0;
-    this.frame.badgePulseMode = 'none';
-    this.frame.pendingOutfitPreset = null;
-    this.outfitCueFired = false;
-    this.oneShotMotionFinished = false;
-  }
-
-  public isActive(): boolean {
-    return this.frame.active;
-  }
-
-  public getActiveId(): ChoreographyPresetId | null {
-    return this.frame.activeId;
-  }
-
-  public consumePendingOutfitPreset(): ChoreographyOutfitPreset | null {
-    const preset = this.frame.pendingOutfitPreset;
-    this.frame.pendingOutfitPreset = null;
-    return preset;
+    this.clearDirectiveState();
+    this.waitingForTts = false;
   }
 
   public notifyOneShotMotionFinished(): void {
-    this.oneShotMotionFinished = true;
-    if (this.frame.active) {
-      this.frame.motionSlot = null;
-    }
+    this.motionSlot = null;
   }
-
-  private clearPresetExpressions(): void {
-    for (let i = 0; i < EXPRESSION_CHANNELS.length; i++) {
-      this.frame.expressions[EXPRESSION_CHANNELS[i]!] = 0;
-    }
-  }
-
-  private stepPresetTimeline(rawDtSec: number): PresetChoreographyFrameOutput {
-    if (!this.frame.active || !this.frame.activeId) {
-      return this.frame;
-    }
-
-    const dt = clampDt(rawDtSec);
-    this.frame.elapsedSec += dt;
-
-    const duration = PRESET_DURATIONS[this.frame.activeId];
-    if (this.frame.elapsedSec >= duration) {
-      this.stop();
-      return this.frame;
-    }
-
-    this.evaluatePresetTimeline(this.frame.elapsedSec * 1000);
-    return this.frame;
-  }
-
-  private evaluatePresetTimeline(elapsedMs: number): void {
-    const id = this.frame.activeId;
-    if (!id) return;
-
-    this.clearPresetExpressions();
-    this.frame.vfxEye = null;
-    this.frame.vfxHead = null;
-    this.frame.motionSlot = null;
-    this.frame.gazeAversionX = 0;
-    this.frame.gazeAversionY = 0;
-    this.frame.headRollRad = 0;
-    this.frame.headPitchOffsetRad = 0;
-    this.frame.badgePulseMode = 'none';
-
-    switch (id) {
-      case 'tsundere_retort': {
-        // 0ms slight eye aversion
-        this.frame.gazeAversionX = 0.62;
-        this.frame.gazeAversionY = 0.08;
-        // 80ms pout & blush
-        if (elapsedMs >= 80) {
-          this.frame.expressions.pout = 1;
-          this.frame.expressions.blush = 0.9;
-        }
-        // 150ms hands_on_hips + vfx_anger
-        if (elapsedMs >= 150) {
-          this.frame.motionSlot = 'hands_on_hips';
-          this.frame.vfxHead = 'vfx_anger';
-        }
-        break;
-      }
-
-      case 'eureka_flash': {
-        // 0ms star_eyes
-        this.frame.vfxEye = 'star_eyes';
-        this.frame.expressions.happy = 0.65;
-        // 80ms vfx_bulb + high-frequency badge glow
-        if (elapsedMs >= 80) {
-          this.frame.vfxHead = 'vfx_bulb';
-          this.frame.badgePulseMode = 'eureka';
-        }
-        // 150ms wave (auto-returns 0.4s before end)
-        if (elapsedMs >= 150 && !this.oneShotMotionFinished) {
-          this.frame.motionSlot = 'wave';
-        }
-        break;
-      }
-
-      case 'blank_out': {
-        // 0ms spiral_eyes
-        this.frame.vfxEye = 'spiral_eyes';
-        this.frame.expressions.surprised = 0.28;
-        // 100ms vfx_question + subtle head tilt
-        if (elapsedMs >= 100) {
-          this.frame.vfxHead = 'vfx_question';
-          this.frame.headRollRad = 0.16;
-          this.frame.headPitchOffsetRad = -0.05;
-        }
-        break;
-      }
-
-      case 'flustered_intern': {
-        // 0ms blush + mild surprised
-        this.frame.expressions.blush = 0.95;
-        this.frame.expressions.surprised = 0.62;
-        // 50ms trip_recover (one-shot auto-returns smoothly to idle)
-        if (elapsedMs >= 50 && !this.oneShotMotionFinished) {
-          this.frame.motionSlot = 'trip_recover';
-        }
-        break;
-      }
-
-      case 'off_duty_ritual': {
-        // 0ms off_duty outfit switch + relaxed smile
-        if (!this.outfitCueFired) {
-          this.outfitCueFired = true;
-          this.frame.pendingOutfitPreset = 'off_duty';
-        }
-        this.frame.expressions.relaxed = 0.75;
-        this.frame.expressions.happy = 0.35;
-        // 180ms stretch (one-shot auto-returns smoothly to idle)
-        if (elapsedMs >= 180 && !this.oneShotMotionFinished) {
-          this.frame.motionSlot = 'stretch';
-        }
-        break;
-      }
-    }
-  }
-
-  // =========================================================================
-  // Stage 5A Voice Directive Priority Arbiter API
-  // =========================================================================
 
   public getActiveTurnId(): number {
     return this.activeTurnId;
@@ -509,6 +294,8 @@ export class ChoreographyEngine {
     this.motionSlot = null;
     this.headVfx = null;
     this.eyeVfx = null;
+    this.headRollRad = 0;
+    this.headPitchOffsetRad = 0;
     this.directiveBadgeState = 'idle';
     this.activeComboName = null;
     this.activeComboStepIdx = 0;
@@ -548,6 +335,8 @@ export class ChoreographyEngine {
     this.motionSlot = null;
     this.headVfx = null;
     this.eyeVfx = null;
+    this.headRollRad = 0;
+    this.headPitchOffsetRad = 0;
     this.directiveBadgeState = 'idle';
     this.activeComboName = null;
     this.activeComboStepIdx = 0;
@@ -593,7 +382,8 @@ export class ChoreographyEngine {
 
     // Client-side posture & outfit safety mutexes (defense-in-depth)
     const rawMotion = isMotionSlot(d.motion) ? d.motion : undefined;
-    const rawCombo = d.combo && VOICE_COMBO_PRESETS[d.combo] ? d.combo : undefined;
+    const rawCombo =
+      d.combo && d.combo in VOICE_COMBO_PRESETS ? (d.combo as ChoreographyPresetId) : undefined;
     let requestedMotion = rawMotion;
     let requestedCombo = rawCombo;
 
@@ -719,6 +509,8 @@ export class ChoreographyEngine {
         this.gazeOverride.x = step.headTilt.x;
         this.gazeOverride.y = step.headTilt.y;
         this.gazeOverride.z = 1;
+        this.headRollRad = step.headTilt.x;
+        this.headPitchOffsetRad = step.headTilt.y;
       }
       if (step.expressions) {
         this.hasExpressionOverride = true;
@@ -762,40 +554,14 @@ export class ChoreographyEngine {
     return this.activeTurnId;
   }
 
-  public step(rawDtSec: number): PresetChoreographyFrameOutput;
   public step(
-    dt: number,
-    elapsedSec: number,
-    posture: VoiceBodyPosture,
-    baseOutfit: VoiceBodyOutfit,
-    out: ChoreographyFrameOutput,
-  ): void;
-  public step(
-    dtOrRawDt: number,
-    elapsedSec?: number,
-    posture?: VoiceBodyPosture,
-    baseOutfit?: VoiceBodyOutfit,
-    out?: ChoreographyFrameOutput,
-  ): PresetChoreographyFrameOutput | void {
-    if (
-      out !== undefined &&
-      elapsedSec !== undefined &&
-      posture !== undefined &&
-      baseOutfit !== undefined
-    ) {
-      this.stepVoiceDirective(dtOrRawDt, elapsedSec, posture, baseOutfit, out);
-      return;
-    }
-    return this.stepPresetTimeline(dtOrRawDt);
-  }
-
-  private stepVoiceDirective(
-    dt: number,
+    rawDtSec: number,
     elapsedSec: number,
     posture: VoiceBodyPosture,
     baseOutfit: VoiceBodyOutfit,
     out: ChoreographyFrameOutput,
   ): void {
+    const dt = clampDt(rawDtSec);
     if (dt > 0 && this.ttlRemainingSec > 0) {
       if (this.activeComboName) {
         this.comboClockSec += dt;
@@ -814,6 +580,7 @@ export class ChoreographyEngine {
 
     out.activeTurnId = this.activeTurnId;
     out.activePriority = this.activePriority;
+    out.activeComboId = this.activeComboName;
     out.hasExpressionOverride = this.hasExpressionOverride;
     const dst = out.expressionOverrides;
     const src = this.expressionOverrides;
@@ -834,6 +601,8 @@ export class ChoreographyEngine {
     out.motionSlot = this.motionSlot;
     out.headVfx = this.headVfx;
     out.eyeVfx = this.eyeVfx;
+    out.headRollRad = this.headRollRad;
+    out.headPitchOffsetRad = this.headPitchOffsetRad;
     out.outfitPreset = this.ttlRemainingSec > 0 ? this.outfitPreset : baseOutfit;
     out.waitingForTts = this.waitingForTts;
 

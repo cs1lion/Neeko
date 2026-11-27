@@ -1,15 +1,17 @@
-import { describe, expect, it } from 'vitest';
 import {
   createInitialEmotionState,
   decayMood,
   emotionToAvatarHint,
   evaluateEmotionMoment,
 } from '@neeko/protocol';
+import { describe, expect, it } from 'vitest';
 import { AvatarRuntime } from '../avatar-runtime.js';
 import { BlinkEngine } from '../blink-engine.js';
+import { FrameScheduler } from '../frame-scheduler.js';
+import { LipSyncEngine, type LipSyncStepInput, type LipSyncStepResult } from '../lipsync-engine.js';
 import { clampDt, createSeededRng, MAX_DT_SECONDS, SpringScalar } from '../math.js';
 import { getMomentPresetMeta, MOMENT_PRESETS } from '../moment-presets.js';
-import { DEFAULT_LOOK_TUNING, type AvatarRuntimeInputs } from '../types.js';
+import { DEFAULT_LOOK_TUNING, type AvatarRuntimeInputs, type VisemeWeightMap } from '../types.js';
 
 function makeInputs(overrides: Partial<AvatarRuntimeInputs> = {}): AvatarRuntimeInputs {
   const emotion = createInitialEmotionState('2026-11-22T12:00:00.000Z');
@@ -29,6 +31,14 @@ function makeInputs(overrides: Partial<AvatarRuntimeInputs> = {}): AvatarRuntime
   };
 }
 
+function emptyVisemes(): VisemeWeightMap {
+  return { aa: 0, ih: 0, ou: 0, ee: 0, oh: 0 };
+}
+
+function emptyLipSyncResult(): LipSyncStepResult {
+  return { activeSource: 'idle', amplitude: 0 };
+}
+
 describe('SpringScalar & dt clamping', () => {
   it('clamps invalid and oversized dt values to MAX_DT_SECONDS (50ms)', () => {
     expect(clampDt(-1)).toBe(0);
@@ -41,19 +51,22 @@ describe('SpringScalar & dt clamping', () => {
   it('converges smoothly across underdamped, critically damped, and overdamped springs without exploding', () => {
     for (const zeta of [0.75, 1.0, 1.4]) {
       const spring = new SpringScalar(0);
+      let bounded = true;
       for (let i = 0; i < 120; i++) {
         const v = spring.step(1, 1 / 60, 14, zeta);
-        expect(Number.isFinite(v)).toBe(true);
-        expect(v).toBeGreaterThan(-0.2);
-        expect(v).toBeLessThan(1.25);
+        if (!Number.isFinite(v) || v <= -0.2 || v >= 1.25) {
+          bounded = false;
+          break;
+        }
       }
+      expect(bounded).toBe(true);
       expect(spring.value).toBeCloseTo(1, 2);
       expect(spring.isSettled(1, 0.01)).toBe(true);
     }
   });
 });
 
-describe('BlinkEngine determinism', () => {
+describe('BlinkEngine determinism & suppression', () => {
   it('produces identical Poisson blink timelines for identical PRNG seeds and stays bounded in [0, 1]', () => {
     const a = new BlinkEngine(createSeededRng(1337));
     const b = new BlinkEngine(createSeededRng(1337));
@@ -61,22 +74,173 @@ describe('BlinkEngine determinism', () => {
     let observedBlinkPeak = 0;
     let blinkTransitions = 0;
     let prevClosed = false;
+    let allExactAndBounded = true;
 
     for (let i = 0; i < 60 * 20; i++) {
       const wa = a.step(1 / 60, 0);
       const wb = b.step(1 / 60, 0);
-      expect(wa).toBe(wb);
-      expect(wa).toBeGreaterThanOrEqual(0);
-      expect(wa).toBeLessThanOrEqual(1);
+      if (wa !== wb || wa < 0 || wa > 1) {
+        allExactAndBounded = false;
+        break;
+      }
       if (wa > observedBlinkPeak) observedBlinkPeak = wa;
       const closed = wa > 0.7;
       if (closed && !prevClosed) blinkTransitions += 1;
       prevClosed = closed;
     }
 
+    expect(allExactAndBounded).toBe(true);
     expect(observedBlinkPeak).toBeGreaterThan(0.9);
     expect(blinkTransitions).toBeGreaterThanOrEqual(2);
     expect(blinkTransitions).toBeLessThanOrEqual(14);
+  });
+
+  it('suppresses procedural blinks when happy/blink weight is high and samples intervals in [2.5s, 6.0s]', () => {
+    const blink = new BlinkEngine(createSeededRng(99));
+    blink.triggerBlink();
+    expect(blink.step(0.075, 0)).toBeGreaterThan(0.7);
+    expect(blink.step(0.016, 0.85)).toBe(0);
+
+    const intervalBlink = new BlinkEngine(createSeededRng(2026));
+    const initialDelay = intervalBlink.getTimeUntilNextBlink();
+    expect(initialDelay).toBeGreaterThanOrEqual(2.5);
+    expect(initialDelay).toBeLessThanOrEqual(6.0);
+  });
+});
+
+describe('FrameScheduler', () => {
+  it('runs at 60fps while active, steps down to 30fps after idle timeout, and wakes instantly on activity', () => {
+    const scheduler = new FrameScheduler(0, { idleTimeoutMs: 6000, activeFps: 60, idleFps: 30 });
+
+    let activeRenders = 0;
+    let allActiveMode = true;
+    for (let i = 0; i < 120; i++) {
+      const decision = scheduler.tick(i * (1000 / 120), false);
+      if (decision.mode !== 'active_60') allActiveMode = false;
+      if (decision.shouldRender) activeRenders += 1;
+    }
+    expect(allActiveMode).toBe(true);
+    expect(activeRenders).toBeGreaterThanOrEqual(58);
+    expect(activeRenders).toBeLessThanOrEqual(62);
+
+    let idleRenders = 0;
+    let allIdleMode = true;
+    for (let i = 0; i < 60; i++) {
+      const nowMs = 7000 + i * (1000 / 60);
+      const decision = scheduler.tick(nowMs, false);
+      if (decision.mode !== 'idle_30' || decision.targetFps !== 30) allIdleMode = false;
+      if (decision.shouldRender) idleRenders += 1;
+    }
+    expect(allIdleMode).toBe(true);
+    expect(idleRenders).toBeGreaterThanOrEqual(29);
+    expect(idleRenders).toBeLessThanOrEqual(31);
+
+    scheduler.markActivity(8500);
+    const wakeDecision = scheduler.tick(8517, false);
+    expect(wakeDecision.mode).toBe('active_60');
+    expect(wakeDecision.targetFps).toBe(60);
+  });
+
+  it('pauses completely to 0fps when hidden, resumes with clamped dt, and respects forceIdleFps', () => {
+    const scheduler = new FrameScheduler(100);
+    scheduler.tick(100, false);
+
+    scheduler.setHidden(true, 200);
+    const paused = scheduler.tick(50_000, true);
+    expect(paused.mode).toBe('paused');
+    expect(paused.shouldRender).toBe(false);
+    expect(paused.targetFps).toBe(0);
+
+    scheduler.setHidden(false, 50_200);
+    const resumed = scheduler.tick(50_216, false);
+    expect(resumed.mode).toBe('active_60');
+    expect(resumed.shouldRender).toBe(true);
+    expect(resumed.deltaSec).toBeLessThanOrEqual(0.05);
+
+    scheduler.setForceIdleFps(true);
+    const forced = scheduler.tick(50_250, true);
+    expect(forced.mode).toBe('idle_30');
+    expect(forced.targetFps).toBe(30);
+  });
+});
+
+describe('LipSyncEngine', () => {
+  it('enforces strict priority order: manual > mic > moment > simulated > idle', () => {
+    const engine = new LipSyncEngine(createSeededRng(77));
+    const visemes = emptyVisemes();
+    const result = emptyLipSyncResult();
+
+    engine.triggerMomentBurst(2.5);
+
+    const allOn: LipSyncStepInput = {
+      manualViseme: 'oh',
+      micActive: true,
+      micAmplitude: 0.75,
+      micViseme: 'ee',
+      simulatedSpeechActive: true,
+    };
+
+    for (let i = 0; i < 20; i++) engine.step(1 / 60, allOn, visemes, result);
+    expect(result.activeSource).toBe('manual');
+    expect(visemes.oh).toBeGreaterThan(0.7);
+
+    const micOn: LipSyncStepInput = { ...allOn, manualViseme: null };
+    for (let i = 0; i < 20; i++) engine.step(1 / 60, micOn, visemes, result);
+    expect(result.activeSource).toBe('mic');
+    expect(visemes.ee).toBeGreaterThan(0.5);
+
+    const momentOn: LipSyncStepInput = { ...micOn, micActive: false };
+    engine.step(1 / 60, momentOn, visemes, result);
+    expect(result.activeSource).toBe('moment');
+
+    for (let i = 0; i < 160; i++) engine.step(1 / 60, momentOn, visemes, result);
+    expect(engine.getMomentBurstRemainingSec()).toBe(0);
+    expect(result.activeSource).toBe('simulated');
+
+    const allOff: LipSyncStepInput = { ...momentOn, simulatedSpeechActive: false };
+    for (let i = 0; i < 40; i++) engine.step(1 / 60, allOff, visemes, result);
+    expect(result.activeSource).toBe('idle');
+    expect(result.amplitude).toBe(0);
+    expect(visemes).toEqual({ aa: 0, ih: 0, ou: 0, ee: 0, oh: 0 });
+  });
+
+  it('generates deterministic multi-vowel speech cadences for the same PRNG seed', () => {
+    const a = new LipSyncEngine(createSeededRng(2026));
+    const b = new LipSyncEngine(createSeededRng(2026));
+    const va = emptyVisemes();
+    const vb = emptyVisemes();
+    const ra = emptyLipSyncResult();
+    const rb = emptyLipSyncResult();
+    const input: LipSyncStepInput = {
+      manualViseme: null,
+      micActive: false,
+      micAmplitude: 0,
+      micViseme: 'aa',
+      simulatedSpeechActive: true,
+    };
+
+    const seenActiveVowels = new Set<string>();
+    let deterministic = true;
+    for (let i = 0; i < 240; i++) {
+      a.step(1 / 60, input, va, ra);
+      b.step(1 / 60, input, vb, rb);
+      if (
+        va.aa !== vb.aa ||
+        va.ih !== vb.ih ||
+        va.ou !== vb.ou ||
+        va.ee !== vb.ee ||
+        va.oh !== vb.oh
+      ) {
+        deterministic = false;
+        break;
+      }
+      for (const [k, v] of Object.entries(va)) {
+        if (v > 0.35) seenActiveVowels.add(k);
+      }
+    }
+
+    expect(deterministic).toBe(true);
+    expect(seenActiveVowels.size).toBeGreaterThanOrEqual(3);
   });
 });
 
@@ -86,7 +250,7 @@ describe('AvatarRuntime end-to-end integration with @neeko/protocol', () => {
     const inputs = makeInputs();
 
     const firstRef = runtime.step(1 / 60, inputs);
-    const secondRef = runtime.step(10.0, inputs); // simulated 10s background pause
+    const secondRef = runtime.step(10.0, inputs);
 
     expect(secondRef).toBe(firstRef);
     expect(secondRef.elapsedSec).toBeCloseTo(1 / 60 + MAX_DT_SECONDS, 6);
@@ -130,7 +294,6 @@ describe('AvatarRuntime end-to-end integration with @neeko/protocol', () => {
         expect(runtime.frame.expressions.relaxed).toBeGreaterThan(0.35);
       }
 
-      // Fast-forward decay beyond moment expiration
       const decayed = decayMood(nextEmotion, 120);
       expect(decayed.activeMoment).toBeNull();
     }
@@ -149,7 +312,6 @@ describe('AvatarRuntime end-to-end integration with @neeko/protocol', () => {
     const cameraRuntime = new AvatarRuntime({ rng: createSeededRng(7) });
     const cameraCmd = emotionToAvatarHint(initial);
 
-    // Drag hard to the opposite side (-1)
     for (let i = 0; i < 60; i++) {
       avoidRuntime.step(
         1 / 60,
@@ -161,7 +323,6 @@ describe('AvatarRuntime end-to-end integration with @neeko/protocol', () => {
       );
     }
 
-    // In camera mode, head turns strongly toward -1; in avoid mode, head resists and stays mostly averted (+)
     expect(cameraRuntime.frame.gaze.headYaw).toBeLessThan(-0.22);
     expect(avoidRuntime.frame.gaze.headYaw).toBeGreaterThan(0);
   });
@@ -175,5 +336,24 @@ describe('AvatarRuntime end-to-end integration with @neeko/protocol', () => {
     expect(runtime.frame.pokeBlushPulse).toBeGreaterThan(0.8);
     expect(runtime.frame.expressions.blink).toBeGreaterThan(0);
     expect(runtime.frame.wantsHighFps).toBe(true);
+  });
+
+  it('wires model headHeightOffsetM into GazeEngine & CameraAwarenessEngine without breaking default 1.24m behavior', () => {
+    const runtime = new AvatarRuntime({ rng: createSeededRng(314) });
+    expect(runtime.getHeadHeightOffsetM()).toBeCloseTo(1.24, 6);
+
+    runtime.setHeadHeightOffsetM(1.16);
+    expect(runtime.getHeadHeightOffsetM()).toBeCloseTo(1.16, 6);
+
+    const cameraRuntimeDefault = new AvatarRuntime({ rng: createSeededRng(314) });
+    const inputs = makeInputs({
+      cameraWorldPos: { x: 0, y: 1.28, z: 1.6 },
+    });
+    for (let i = 0; i < 30; i++) {
+      runtime.step(1 / 60, inputs);
+      cameraRuntimeDefault.step(1 / 60, inputs);
+    }
+    // 1.16m head looks slightly higher up at a 1.28m camera than a 1.24m head
+    expect(runtime.frame.gaze.eyePitch).toBeGreaterThan(cameraRuntimeDefault.frame.gaze.eyePitch);
   });
 });

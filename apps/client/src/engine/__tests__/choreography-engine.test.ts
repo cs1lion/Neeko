@@ -8,13 +8,12 @@ import {
   DEFAULT_LOOK_TUNING,
 } from '../index.js';
 
-describe('Phase 2 — ChoreographyEngine Priority Arbitration, Silent Thinking & Barge-In Blend', () => {
+describe('ChoreographyEngine — Unified Priority Arbitration, Combos, Silent Thinking & Barge-In', () => {
   it('allows priority 2 (llm) to take over priority 1 (filler) smoothly and drops stale turns / lower priorities', () => {
     const engine = new ChoreographyEngine();
     const out = createInitialChoreographyFrameOutput();
     const standWork: VoiceBodyState = { posture: 'stand', outfit: 'work', lastInteractionSec: 1 };
 
-    // Filler directive (priority 1)
     const r1 = engine.applyDirective({
       turnId: 2,
       source: 'filler',
@@ -27,7 +26,6 @@ describe('Phase 2 — ChoreographyEngine Priority Arbitration, Silent Thinking &
     expect(out.headVfx).toBe('vfx_question');
     expect(out.activePriority).toBe(1);
 
-    // LLM directive (priority 2) for the SAME turn takes over cleanly
     const r2 = engine.applyDirective({
       turnId: 2,
       source: 'llm',
@@ -38,7 +36,6 @@ describe('Phase 2 — ChoreographyEngine Priority Arbitration, Silent Thinking &
     expect(r2.accepted).toBe(true);
     expect(engine.getActivePriority()).toBe(2);
 
-    // Step through 160ms so combo timeline reaches pout+blush+hands_on_hips+vfx_anger
     for (let i = 0; i < 10; i += 1) {
       engine.step(0.016, 1.0 + i * 0.016, 'stand', 'work', out);
     }
@@ -47,7 +44,6 @@ describe('Phase 2 — ChoreographyEngine Priority Arbitration, Silent Thinking &
     expect(out.expressionOverrides.pout).toBeCloseTo(1.0, 2);
     expect(out.expressionOverrides.blush).toBeCloseTo(0.9, 2);
 
-    // Lower-priority filler directive arriving late for turnId=2 MUST be dropped
     const rLower = engine.applyDirective({
       turnId: 2,
       source: 'filler',
@@ -59,7 +55,6 @@ describe('Phase 2 — ChoreographyEngine Priority Arbitration, Silent Thinking &
     expect(rLower.reason).toBe('lower_priority');
     expect(out.headVfx).toBe('vfx_anger');
 
-    // Stale turnId=1 directive MUST be dropped
     const rStale = engine.applyDirective({
       turnId: 1,
       source: 'llm',
@@ -69,6 +64,115 @@ describe('Phase 2 — ChoreographyEngine Priority Arbitration, Silent Thinking &
     });
     expect(rStale.accepted).toBe(false);
     expect(rStale.reason).toBe('stale_turn');
+  });
+
+  it('fires all 5 staggered combo presets cleanly through the unified applyDirective pipeline', () => {
+    const engine = new ChoreographyEngine();
+    const out = createInitialChoreographyFrameOutput();
+    const standWork: VoiceBodyState = { posture: 'stand', outfit: 'work', lastInteractionSec: 0 };
+
+    // 1. tsundere_retort: 0ms gaze aversion, 80ms pout+blush, 150ms hands_on_hips+vfx_anger, expires after 3.8s
+    engine.applyDirective({
+      turnId: 1,
+      source: 'llm',
+      priority: 2,
+      directive: { combo: 'tsundere_retort' },
+      bodyState: standWork,
+    });
+    engine.step(0, 0, 'stand', 'work', out);
+    expect(out.isActive).toBe(true);
+    expect(out.activeComboId).toBe('tsundere_retort');
+    expect(out.hasGazeOverride).toBe(true);
+    expect(out.gazeOverride.mode).toBe('avoid');
+    expect(out.gazeOverride.x).toBeGreaterThan(0.5);
+    expect(out.expressionOverrides.pout).toBe(0);
+    expect(out.motionSlot).toBeNull();
+
+    engine.step(0.045, 0.045, 'stand', 'work', out);
+    engine.step(0.045, 0.09, 'stand', 'work', out);
+    expect(out.expressionOverrides.pout).toBe(1);
+    expect(out.expressionOverrides.blush).toBeCloseTo(0.9, 3);
+    expect(out.motionSlot).toBeNull();
+
+    engine.step(0.04, 0.13, 'stand', 'work', out);
+    engine.step(0.04, 0.17, 'stand', 'work', out);
+    expect(out.motionSlot).toBe('hands_on_hips');
+    expect(out.headVfx).toBe('vfx_anger');
+
+    for (let i = 0; i < 80; i += 1) {
+      engine.step(0.05, 0.2 + i * 0.05, 'stand', 'work', out);
+    }
+    expect(out.isActive).toBe(false);
+    expect(out.activeComboId).toBeNull();
+
+    // 2. eureka_flash: star_eyes -> vfx_bulb + eureka badge -> wave + notifyOneShotMotionFinished
+    engine.applyDirective({
+      turnId: 2,
+      source: 'llm',
+      priority: 2,
+      directive: { combo: 'eureka_flash' },
+      bodyState: standWork,
+    });
+    engine.step(0, 0, 'stand', 'work', out);
+    expect(out.eyeVfx).toBe('star_eyes');
+    engine.step(0.05, 0.05, 'stand', 'work', out);
+    engine.step(0.04, 0.09, 'stand', 'work', out);
+    expect(out.headVfx).toBe('vfx_bulb');
+    expect(out.badgeState).toBe('eureka');
+    engine.step(0.04, 0.13, 'stand', 'work', out);
+    engine.step(0.04, 0.17, 'stand', 'work', out);
+    expect(out.motionSlot).toBe('wave');
+    engine.notifyOneShotMotionFinished();
+    engine.step(0.016, 0.186, 'stand', 'work', out);
+    expect(out.motionSlot).toBeNull();
+
+    // 3. blank_out: spiral_eyes -> vfx_question + head tilt
+    engine.applyDirective({
+      turnId: 3,
+      source: 'llm',
+      priority: 2,
+      directive: { combo: 'blank_out' },
+      bodyState: standWork,
+    });
+    engine.step(0, 0, 'stand', 'work', out);
+    expect(out.eyeVfx).toBe('spiral_eyes');
+    engine.step(0.05, 0.05, 'stand', 'work', out);
+    engine.step(0.05, 0.1, 'stand', 'work', out);
+    expect(out.headVfx).toBe('vfx_question');
+    expect(out.headRollRad).toBeGreaterThan(0.1);
+    expect(out.headPitchOffsetRad).toBeLessThan(0);
+
+    // 4. flustered_intern: blush+surprised -> trip_recover
+    engine.applyDirective({
+      turnId: 4,
+      source: 'llm',
+      priority: 2,
+      directive: { combo: 'flustered_intern' },
+      bodyState: standWork,
+    });
+    engine.step(0, 0, 'stand', 'work', out);
+    expect(out.expressionOverrides.blush).toBeGreaterThan(0.9);
+    engine.step(0.05, 0.05, 'stand', 'work', out);
+    expect(out.motionSlot).toBe('trip_recover');
+
+    // 5. off_duty_ritual: switches outfitPreset to off_duty + stretch, and stop() clears immediately
+    engine.applyDirective({
+      turnId: 5,
+      source: 'llm',
+      priority: 2,
+      directive: { combo: 'off_duty_ritual' },
+      bodyState: standWork,
+    });
+    engine.step(0.05, 0.05, 'stand', 'work', out);
+    expect(out.outfitPreset).toBe('off_duty');
+    for (let i = 0; i < 4; i += 1) engine.step(0.05, 0.1 + i * 0.05, 'stand', 'work', out);
+    expect(out.motionSlot).toBe('stretch');
+
+    engine.stop();
+    engine.step(0.016, 0.35, 'stand', 'off_duty', out);
+    expect(out.isActive).toBe(false);
+    expect(out.activeComboId).toBeNull();
+    expect(out.motionSlot).toBeNull();
   });
 
   it('activates InternBadge breathing pulse and gentle micro-gaze scan during silent waiting-for-TTS', () => {
@@ -108,7 +212,6 @@ describe('Phase 2 — ChoreographyEngine Priority Arbitration, Silent Thinking &
     engine.step(0.016, 0.1, 'sit', 'off_duty', out);
     expect(out.motionSlot).toBeNull();
 
-    // off_duty_ritual flips outfitPreset to off_duty
     engine.applyDirective({
       turnId: 2,
       source: 'llm',
@@ -116,7 +219,9 @@ describe('Phase 2 — ChoreographyEngine Priority Arbitration, Silent Thinking &
       directive: { combo: 'off_duty_ritual' },
       bodyState: { posture: 'stand', outfit: 'work', lastInteractionSec: 3 },
     });
-    engine.step(0.2, 0.3, 'stand', 'work', out);
+    for (let i = 0; i < 4; i += 1) {
+      engine.step(0.05, 0.1 + i * 0.05, 'stand', 'work', out);
+    }
     expect(out.outfitPreset).toBe('off_duty');
     expect(out.motionSlot).toBe('stretch');
   });
@@ -158,14 +263,12 @@ describe('Phase 2 — ChoreographyEngine Priority Arbitration, Silent Thinking &
     const nextTurn = runtime.choreography.onBargeIn();
     expect(nextTurn).toBe(2);
 
-    // First frame after barge-in: VFX/motion targets clear immediately, while pout damps smoothly (no discontinuous pop to 0)
     runtime.step(1 / 60, baseInputs);
     expect(runtime.frame.choreography.headVfx).toBeNull();
     expect(runtime.frame.choreography.motionSlot).toBeNull();
     expect(runtime.frame.expressions.pout).toBeGreaterThan(0.5);
     expect(runtime.frame.expressions.pout).toBeLessThan(poutBeforeBargeIn);
 
-    // After ~1s, pout settles smoothly back to 0
     for (let i = 0; i < 60; i += 1) {
       runtime.step(1 / 60, baseInputs);
     }

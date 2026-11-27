@@ -615,6 +615,24 @@ def retarget_single_clip(
                 q_deltas[f"{side}_foot"][f] = (q_foot_comp @ q_deltas[f"{side}_foot"][f]).normalized()
                 q_deltas[f"{side}_toes"][f] = (q_foot_comp @ q_deltas[f"{side}_toes"][f]).normalized()
 
+    # Optional thigh adduction to narrow seated knee splay cleanly without ankle/shoe overlap
+    thigh_adduct_rad = math.radians(float(clip_cfg.get("seatThighAdductDeg", 0.0)))
+    if abs(thigh_adduct_rad) > 1e-5:
+        shin_ratio = float(clip_cfg.get("seatShinAdductRatio", 0.68))
+        shin_adduct_rad = thigh_adduct_rad * shin_ratio
+        for f in range(num_frames):
+            hips_q = q_deltas["hips"][f]
+            hips_up = (hips_q @ Vector((0.0, 0.0, 1.0))).normalized()
+            q_thigh_l = Quaternion(hips_up, -thigh_adduct_rad)
+            q_thigh_r = Quaternion(hips_up, +thigh_adduct_rad)
+            q_shin_l = Quaternion(hips_up, -shin_adduct_rad)
+            q_shin_r = Quaternion(hips_up, +shin_adduct_rad)
+            q_deltas["left_upper_leg"][f] = (q_thigh_l @ q_deltas["left_upper_leg"][f]).normalized()
+            q_deltas["right_upper_leg"][f] = (q_thigh_r @ q_deltas["right_upper_leg"][f]).normalized()
+            for part in ("lower_leg", "foot", "toes"):
+                q_deltas[f"left_{part}"][f] = (q_shin_l @ q_deltas[f"left_{part}"][f]).normalized()
+                q_deltas[f"right_{part}"][f] = (q_shin_r @ q_deltas[f"right_{part}"][f]).normalized()
+
     # Horizontal drift handling (Blender XY = Three.js XZ)
     if clip_cfg.get("clearHorizontalDrift", False):
         if clip_cfg.get("loop", False):

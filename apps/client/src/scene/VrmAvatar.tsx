@@ -9,6 +9,11 @@ import {
 } from '../engine/expression-mapper.js';
 import { clamp, damp } from '../engine/math.js';
 import {
+  computeEmbodiedPostureOverlayInPlace,
+  createInitialEmbodiedPostureOverlayOutput,
+  type EmbodiedPostureOverlayInput,
+} from '../engine/posture-overlay.js';
+import {
   DEFAULT_OFF_DUTY_OUTFIT,
   DEFAULT_WORK_OUTFIT,
   EXPRESSION_CHANNELS,
@@ -51,20 +56,17 @@ const CROSSFADE_SEC = 0.4;
 const SPARKLE_COUNT = 20;
 const OUTFIT_BURST_SEC = 0.65;
 const OUTFIT_REACTION_SEC = 0.45;
-// Indices into NORMALIZED_BONE_NAMES for chest, upperChest, neck, head, leftShoulder, rightShoulder
-const OVERLAY_BONE_INDICES = [2, 3, 4, 5, 6, 7] as const;
+// Indices into NORMALIZED_BONE_NAMES for spine, chest, upperChest, neck, head, leftShoulder, rightShoulder
+const OVERLAY_BONE_INDICES = [1, 2, 3, 4, 5, 6, 7] as const;
 
 const OUTFIT_NODE_RULES: ReadonlyArray<{
   readonly name: string;
   readonly workVisible: boolean;
   readonly offDutyVisible: boolean;
 }> = [
-  { name: 'MaidHeadband', workVisible: true, offDutyVisible: false },
-  { name: 'MaidApron', workVisible: true, offDutyVisible: false },
-  { name: 'MaidGlasses', workVisible: true, offDutyVisible: false },
-  { name: 'Accessory_Glasses', workVisible: false, offDutyVisible: true },
+  { name: 'Accessory_Glasses', workVisible: true, offDutyVisible: false },
   { name: 'Accessory_Headphones', workVisible: false, offDutyVisible: true },
-  { name: 'Accessory_Hairpin', workVisible: false, offDutyVisible: true },
+  { name: 'Accessory_Hairpin', workVisible: true, offDutyVisible: true },
   { name: 'Accessory_InternBadge', workVisible: true, offDutyVisible: true },
 ];
 
@@ -109,7 +111,7 @@ function isOutlineMesh(mesh: THREE.Mesh): boolean {
 }
 
 /**
- * Thin R3F adapter consuming `bridge.runtime.frame` & `bridge.choreography.frame` inside `useFrame`
+ * Thin R3F adapter consuming `bridge.runtime.frame` inside `useFrame`
  * (zero React setState, zero per-frame heap allocations) to drive:
  * - Single-mixer .vrma crossFading (`0.4s`) + automatic one-shot blend-back to base idle
  * - Continuous subtle chest/shoulder breathing layered softly onto idle/sit_idle
@@ -134,6 +136,22 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
   });
   const smoothedHeadRollRef = useRef(0);
   const smoothedHeadPitchOffsetRef = useRef(0);
+  const postureOverlayInputRef = useRef<EmbodiedPostureOverlayInput>({
+    elapsedSec: 0,
+    breathingPhase: 0,
+    chestLift: 0,
+    shoulderLift: 0,
+    headYaw: 0,
+    headPitch: 0,
+    eyeYaw: 0,
+    torsoYaw: 0,
+    lipSyncAmplitude: 0,
+    choreoHeadRollRad: 0,
+    choreoHeadPitchOffsetRad: 0,
+    isIdleClip: true,
+    isSeated: false,
+  });
+  const postureOverlayOutRef = useRef(createInitialEmbodiedPostureOverlayOutput());
 
   const prevInputOutfitVisRef = useRef<OutfitVisibilityMap>({ ...DEFAULT_WORK_OUTFIT });
   const lastOutfitRef = useRef<VoiceBodyOutfit | null>(null);
@@ -284,6 +302,7 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
     lastChoreoTurnIdRef.current = 0;
     baseGroundYRef.current = asset.vrm.scene.position.y;
     bridge.runtime.setModelLacksNativeBlush(!asset.expressionBindings.hasNativeBlush);
+    bridge.runtime.setHeadHeightOffsetM(asset.metrics.headY);
     bridge.runtime.resetAvatarFade();
     asset.vrm.springBoneManager?.reset();
     bridge.proxyColliders.head = headProxyRef.current;
@@ -324,7 +343,6 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
   useFrame(() => {
     const vrm = asset.vrm;
     const frame = bridge.runtime.frame;
-    const choreo = bridge.choreography.frame;
     const dt = bridge.scaledFrameDeltaSec;
 
     // 0. Sync outfit visibility diffs & voice choreography outfitPreset + burst/nod reaction
@@ -436,15 +454,13 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
     const rawClipKey =
       stageMotion?.active && stageMotion.clipName
         ? stageMotion.clipName
-        : choreo.active && choreo.motionSlot
-          ? choreo.motionSlot
-          : loc.isMoving
-            ? 'walk'
-            : frame.choreography.motionSlot
-              ? frame.choreography.motionSlot
-              : bridge.inputs.baseMotion && bridge.inputs.baseMotion !== 'idle'
-                ? bridge.inputs.baseMotion
-                : baseClipKey;
+        : loc.isMoving
+          ? 'walk'
+          : frame.choreography.motionSlot
+            ? frame.choreography.motionSlot
+            : bridge.inputs.baseMotion && bridge.inputs.baseMotion !== 'idle'
+              ? bridge.inputs.baseMotion
+              : baseClipKey;
     const requestedClipKey =
       loc.posture === 'sit' && (rawClipKey === 'walk' || rawClipKey === 'trip_recover')
         ? 'sit_idle'
@@ -490,66 +506,86 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
           bridge.inputs.baseMotion = 'idle';
           bridge.onOneShotMotionComplete?.();
         }
-        if (choreo.active && choreo.motionSlot === activeKey) {
-          bridge.choreography.notifyOneShotMotionFinished();
+        if (frame.choreography.motionSlot === activeKey) {
+          bridge.runtime.choreography.notifyOneShotMotionFinished();
         }
       }
 
       const activeActionNow = boundMixer.getActiveAction();
       const running = Boolean(activeActionNow?.isRunning());
+      const currentKey = boundMixer.getActiveKey();
+      const overlayIn = postureOverlayInputRef.current;
+      overlayIn.elapsedSec = frame.elapsedSec;
+      overlayIn.breathingPhase = frame.breathing.phase;
+      overlayIn.chestLift = frame.breathing.chestLift;
+      overlayIn.shoulderLift = frame.breathing.shoulderLift;
+      overlayIn.headYaw = frame.gaze.headYaw;
+      overlayIn.headPitch = frame.gaze.headPitch;
+      overlayIn.eyeYaw = frame.gaze.eyeYaw;
+      overlayIn.torsoYaw = frame.gaze.torsoYaw;
+      overlayIn.lipSyncAmplitude = frame.lipSyncAmplitude;
+      overlayIn.choreoHeadRollRad = frame.choreography.headRollRad;
+      overlayIn.choreoHeadPitchOffsetRad = frame.choreography.headPitchOffsetRad;
+      overlayIn.isIdleClip = currentKey === 'idle' || currentKey === 'sit_idle';
+      overlayIn.isSeated = currentKey === 'sit_idle';
 
-      // Smooth-damp choreography head tilt offsets
+      const overlayOut = postureOverlayOutRef.current;
+      computeEmbodiedPostureOverlayInPlace(overlayIn, overlayOut);
+
+      // Smooth-damp choreography + curious head roll and speech cadence micro-nods
       smoothedHeadRollRef.current = damp(
         smoothedHeadRollRef.current,
-        choreo.active ? choreo.headRollRad : 0,
+        overlayOut.targetHeadRollRad,
         10,
         dt,
       );
       smoothedHeadPitchOffsetRef.current = damp(
         smoothedHeadPitchOffsetRef.current,
-        choreo.active ? choreo.headPitchOffsetRad : 0,
+        overlayOut.targetHeadPitchOffsetRad,
         10,
         dt,
       );
 
-      // Additive micro-life layer on top of .vrma: continuous breathing + gaze + head tilt (snapshot base first!)
+      // Additive embodied micro-life layer on top of .vrma: torso cascade + breathing + sway + gaze + speech micro-nods
       if (running) {
         snapshotBoneQuats(cachedBones.nodes, OVERLAY_BONE_INDICES, savedOverlayQuatsRef.current);
         hasOverlayAppliedRef.current = true;
-        const currentKey = boundMixer.getActiveKey();
-        if (currentKey === 'idle' || currentKey === 'sit_idle') {
-          const chestNode = cachedBones.nodes[2];
-          const upperChestNode = cachedBones.nodes[3];
-          const leftShoulderNode = cachedBones.nodes[6];
-          const rightShoulderNode = cachedBones.nodes[7];
-          if (chestNode) {
-            chestNode.rotation.x = clamp(
-              chestNode.rotation.x - frame.breathing.chestLift * 0.028,
-              -0.4,
-              0.4,
-            );
-          }
-          if (upperChestNode) {
-            upperChestNode.rotation.x = clamp(
-              upperChestNode.rotation.x - frame.breathing.chestLift * 0.016,
-              -0.4,
-              0.4,
-            );
-          }
-          if (leftShoulderNode) {
-            leftShoulderNode.rotation.z = clamp(
-              leftShoulderNode.rotation.z + frame.breathing.shoulderLift * 0.032,
-              -0.35,
-              0.35,
-            );
-          }
-          if (rightShoulderNode) {
-            rightShoulderNode.rotation.z = clamp(
-              rightShoulderNode.rotation.z - frame.breathing.shoulderLift * 0.032,
-              -0.35,
-              0.35,
-            );
-          }
+        const spineNode = cachedBones.nodes[1];
+        const chestNode = cachedBones.nodes[2];
+        const upperChestNode = cachedBones.nodes[3];
+        const leftShoulderNode = cachedBones.nodes[6];
+        const rightShoulderNode = cachedBones.nodes[7];
+
+        if (spineNode) {
+          spineNode.rotation.x = clamp(spineNode.rotation.x + overlayOut.spinePitch, -0.35, 0.35);
+          spineNode.rotation.y = clamp(spineNode.rotation.y + overlayOut.spineYaw, -0.35, 0.35);
+          spineNode.rotation.z = clamp(spineNode.rotation.z + overlayOut.spineRoll, -0.25, 0.25);
+        }
+        if (chestNode) {
+          chestNode.rotation.x = clamp(chestNode.rotation.x + overlayOut.chestPitch, -0.4, 0.4);
+          chestNode.rotation.y = clamp(chestNode.rotation.y + overlayOut.chestYaw, -0.35, 0.35);
+          chestNode.rotation.z = clamp(chestNode.rotation.z + overlayOut.chestRoll, -0.25, 0.25);
+        }
+        if (upperChestNode && overlayOut.upperChestPitch !== 0) {
+          upperChestNode.rotation.x = clamp(
+            upperChestNode.rotation.x + overlayOut.upperChestPitch,
+            -0.4,
+            0.4,
+          );
+        }
+        if (leftShoulderNode && overlayOut.leftShoulderRoll !== 0) {
+          leftShoulderNode.rotation.z = clamp(
+            leftShoulderNode.rotation.z + overlayOut.leftShoulderRoll,
+            -0.35,
+            0.35,
+          );
+        }
+        if (rightShoulderNode && overlayOut.rightShoulderRoll !== 0) {
+          rightShoulderNode.rotation.z = clamp(
+            rightShoulderNode.rotation.z + overlayOut.rightShoulderRoll,
+            -0.35,
+            0.35,
+          );
         }
 
         const neckNode = cachedBones.nodes[4];
@@ -557,7 +593,10 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
         if (neckNode) {
           neckNode.rotation.y = clamp(neckNode.rotation.y + frame.gaze.headYaw * 0.22, -0.45, 0.45);
           neckNode.rotation.x = clamp(
-            neckNode.rotation.x + frame.gaze.headPitch * 0.2 + outfitNodRad * 0.45,
+            neckNode.rotation.x +
+              frame.gaze.headPitch * 0.2 +
+              smoothedHeadPitchOffsetRef.current * 0.25 +
+              outfitNodRad * 0.45,
             -0.42,
             0.52,
           );
@@ -572,7 +611,7 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
           headNode.rotation.x = clamp(
             headNode.rotation.x +
               frame.gaze.headPitch * 0.35 +
-              smoothedHeadPitchOffsetRef.current +
+              smoothedHeadPitchOffsetRef.current * 0.75 +
               outfitNodRad * 0.55,
             -0.45,
             0.45,
@@ -618,14 +657,6 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
       const vfx = bridge.inputs.vfxOverride;
       const smoothedCh = smoothedChannelsRef.current;
       const choreoSuppressesBaseline =
-        (choreo.active &&
-          (choreo.expressions.angry > 0.15 ||
-            choreo.expressions.sad > 0.15 ||
-            choreo.expressions.surprised > 0.15 ||
-            choreo.expressions.pout > 0.15 ||
-            choreo.expressions.smirk > 0.15 ||
-            choreo.expressions.happy > 0.3 ||
-            choreo.expressions.relaxed > 0.3)) ||
         (frame.choreography.hasExpressionOverride &&
           (frame.choreography.expressionOverrides.angry > 0.15 ||
             frame.choreography.expressionOverrides.sad > 0.15 ||
@@ -652,9 +683,6 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
         if (vfx?.forceBlushPout && (ch === 'blush' || ch === 'pout')) {
           target = Math.max(target, 1);
         }
-        if (choreo.active && choreo.expressions[ch] > target) {
-          target = choreo.expressions[ch];
-        }
 
         if (ch === 'blink' || ch === 'blinkLeft' || ch === 'blinkRight') {
           smoothedCh[ch] = target;
@@ -665,9 +693,7 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
         exprManager.setValue(vrmKey, smoothedCh[ch]);
       }
 
-      const activeEyeVfx = choreo.active
-        ? choreo.vfxEye
-        : (frame.choreography.eyeVfx ?? vfx?.eye ?? null);
+      const activeEyeVfx = frame.choreography.eyeVfx ?? vfx?.eye ?? null;
       const smoothedEyes = smoothedEyeVfxRef.current;
       for (let i = 0; i < VFX_EYE_EXPRESSIONS.length; i++) {
         const eyeKey = VFX_EYE_EXPRESSIONS[i]!;
@@ -681,9 +707,7 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
         exprManager.setValue(vrmKey, smoothedEyes[eyeKey]);
       }
 
-      const activeHeadVfx = choreo.active
-        ? choreo.vfxHead
-        : (frame.choreography.headVfx ?? vfx?.head ?? null);
+      const activeHeadVfx = frame.choreography.headVfx ?? vfx?.head ?? null;
       const headAnims = headVfxAnimRef.current;
       for (let i = 0; i < VFX_HEAD_EXPRESSIONS.length; i++) {
         const headKey = VFX_HEAD_EXPRESSIONS[i]!;
@@ -729,9 +753,7 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
 
     // 3b. InternBadge emissive pulse across shared Accessory Emission Mask & badge materials
     let badgeIntensity = 1.42;
-    if (choreo.active && choreo.badgePulseMode === 'eureka') {
-      badgeIntensity = 1.85 + 0.45 * Math.sin(frame.elapsedSec * 11.5);
-    } else if (frame.choreography.waitingForTts || frame.choreography.badgeState !== 'idle') {
+    if (frame.choreography.waitingForTts || frame.choreography.badgeState !== 'idle') {
       badgeIntensity =
         frame.choreography.badgeState === 'eureka'
           ? 1.85 + 0.45 * Math.sin(frame.elapsedSec * 11.5)

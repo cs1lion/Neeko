@@ -1,0 +1,100 @@
+# Neeko Architecture — Single Source of Truth (Phase 5C Reality)
+
+Neeko is an always-on 3D digital lifeform running in a cloud microVM (`instabox.sh`) or local host, interacting with a single owner across a mobile-first 3D Web/PWA Cyber-Cream Loft and asynchronous IM channels (Feishu primary, Telegram & Bark supported).
+
+> **Related Docs**: [AGENTS.md](../AGENTS.md) · [ASSET_GUIDE.md](ASSET_GUIDE.md) · [CLOUD_SETUP_GUIDE.md](CLOUD_SETUP_GUIDE.md) · [IDEAS_BACKLOG.md](IDEAS_BACKLOG.md)
+
+---
+
+## 1. Phase & Step Status
+
+| Step / Phase | Scope | Status |
+| :--- | :--- | :---: |
+| **Step 1 (Phase 1)** | TypeScript Monorepo, Zod schemas, deterministic Mood/Emotion engine, file-backed Memory & Dreaming | **Done** |
+| **Step 2 (Phase 2)** | Mobile-first iOS 3D VRM Room (R3F + `@pixiv/three-vrm`), swappable outfits/skins, adaptive 60/30fps loop | **Done** |
+| **Step 3 (Phase 3/4)** | Always-On Brain (SQLite Inbox/Timers/Outbox/Approvals), lease heartbeat, live Gateway/Client WS bridge | **Done** |
+| **Step 4 (Phase 4/5)** | InstaBox Cloud House, dual OpenAI-Compatible brains, Feishu/Telegram/Bark adapters, public Gateway hardening | **Done** |
+| **Step 5 (Single-Box)** | ¥0 single-box `allinone` deployment (`deploy:cloud`), Feishu HTTP Webhook + AES/signature verify, GitHub Actions cron wake | **Done** |
+| **Step 5B (Living Loft)** | Cyber-Cream 4-zone loft, `RoomBlueprint`, dual-track `.vrma`, 5-camera director, camera awareness, `silent_remember` + Dreaming loop | **Done** |
+| **Step 5C (LookDev V2)** | Anime MToon grading, shape-key-safe face normals, 3-material outlines, `AgX` + Bloom `1.35`, 9-in-1 QA suite | **Done** |
+| **Step 5A (Realtime Voice)** | Modular voice pipeline (`Paraformer` ASR + `FastVoiceLLM` + `MiniMax/Fish` TTS), `AudioWorklet`s, `turn_id` barge-in fence, `<act/>` + `FillerRouter`, ≤1fps vision | **Done** |
+| **Future Ideas** | Owner-paced enhancements (micro-expressions, Desktop Peek, `ActionPlugin` games, CallKit, etc.) | **Backlog** → [IDEAS_BACKLOG.md](IDEAS_BACKLOG.md) |
+
+---
+
+## 2. Monorepo Boundaries (5 Packages)
+
+Node 22+ `pnpm` workspace with TypeScript `strict: true`:
+
+| Package / Dir | Responsibility | Strict Boundary |
+| :--- | :--- | :--- |
+| `packages/protocol` | Single source of truth for Zod schemas (`avatar`, `emotion`, `always-on`, `providers`, `realtime`, `room`, `voice`), deterministic `emotion-engine.ts`, and provider/adapter/plugin interfaces | **Zero** network I/O, **zero** AI vendor SDK imports |
+| `packages/memory` | Markdown + YAML frontmatter durable memory (`memory-store.ts`, `dreaming.ts`, `atomic-fs.ts`) and structured JSON mood/task state | 100% unit-testable offline without LLMs |
+| `apps/client` | Mobile-first (iOS Safari/PWA) 3D VRM room: headless `src/engine/` (`AvatarRuntime`), R3F adapter `src/scene/`, WebAudio/Worklets `src/audio/`, HUD `src/components/` | **Never** import AI vendor SDKs or store secrets; follow [apps/client/AGENTS.md](../apps/client/AGENTS.md) |
+| `apps/gateway` | Always-online public edge server: owner auth/CSRF, static asset streaming, IM adapters (`ChannelHub`), `/ws` & `/ws/voice` bridges, `VoiceSessionCoordinator`, email proxy, InstaBox wake & cron patrol | Stateless edge; holds Tier 2 credentials; follow [apps/gateway/AGENTS.md](../apps/gateway/AGENTS.md) |
+| `apps/brain` | Always-on core inside `instabox.sh` (or local): `node:sqlite` Inbox/Timers/Outbox/Approvals (`brain-core.ts`, `governed-brain.ts`), OpenAI-Compatible dual brain, SSRF-pinned tools, nightly Dreaming | **Never** stores raw long-lived third-party keys on disk; follow [apps/brain/AGENTS.md](../apps/brain/AGENTS.md) |
+| `soul/` | Human-readable evolving persona & rules (`SOUL.md`) dynamically loaded by Brain | Versioned in Git |
+| `devlog/` | Numbered development diaries (`001-xxx.md`) optionally synced to Notion via `pnpm devlog:sync` | Narrative + verification log |
+
+---
+
+## 3. Canonical Domain Terms (Current Reality)
+
+### Runtime & Execution Layers
+- **Cerebellum Layer**: The 60fps zero-allocation, pure-TypeScript headless reflex engine in `apps/client/src/engine/` (`AvatarRuntime`) driving continuous physiology, gaze chains, locomotion, and camera awareness without LLM latency or React/WebGL coupling.
+- **Stage Adapter**: Thin Three.js / R3F / `@pixiv/three-vrm` rendering layer in `apps/client/src/scene/` (`VrmAvatar`, `CyberCreamLoft`, `RenderController`, `SceneBridge`) consuming `AvatarRuntime` frame outputs.
+- **Voice Fast Loop**: Sub-second realtime voice pipeline in `apps/gateway/src/voice/` (`AudioWorklet` VAD -> `AliyunParaformerAsrAdapter` -> `FastVoiceLlmStream` -> `DirectiveStreamParser` / `SentenceChunker` -> `FillerRouter` + `MiniMaxTtsStreamProvider` / `FishAudioTtsStreamProvider`) with monotonic `turn_id` fencing for barge-in.
+- **Always-On Brain**: Durable cognitive core in `apps/brain/` (`GovernedBrain` + `BrainCore`) backed by SQLite Inbox/Timers/Outbox/Approvals, nightly `Dreaming`, and owner approval governance.
+- **Room Blueprint**: Declarative Zod spatial contract in `packages/protocol/src/room.ts` (`DEFAULT_CYBER_CREAM_LOFT_BLUEPRINT`) defining the 4 loft zones, waypoints, obstacle boxes, and interactive prop anchors.
+
+### Affect, Visuals & Embodiment (Shipped 5A/5B/5C)
+- **MoodVector**: Persistent 3D macro emotional state (`valence`, `arousal`, `affection`) owned by `Always-On Brain` with exponential decay toward personality baseline (`MOOD_DECAY_TAU_MINUTES`).
+- **EmotionMoment**: Rare, high-contrast narrative emotional event (`late_night_coding`, `long_time_no_see`, `milestone_celebration`, `caught_bluffing`) evaluated deterministically from `MoodVector` and life signals.
+- **Facial Micro-Life**: Continuous Layer 0 facial vitality (`FacialMicroLifeEngine` in `apps/client/src/engine/facial-micro-life.ts`) providing breathing-modulated expression lift, eyelid-gaze vertical droop coupling, and asymmetric blink modulation.
+- **VoiceBodyState**: Compact body/posture snapshot (`posture`, `outfit`, `lastInteractionSec`) sent from `apps/client` over `/ws/voice` (`packages/protocol/src/voice.ts`) so voice replies match Neeko's physical posture and outfit.
+- **DirectiveStreamParser**: Gateway streaming parser (`apps/gateway/src/voice/directive-stream-parser.ts`) stripping leading `<act .../>` headers before sentence chunking/TTS and emitting structured `VoiceDirectivePayload` alongside sanitized spoken text.
+- **VoiceActionGuard & Capability Registry**: Manifest-driven action validator (`apps/gateway/src/voice/voice-action-guard.ts`) reading `apps/client/public/models/neeko_capabilities.json` (`v2.1.0`) to gate valid expressions, animation slots, and 5 choreographed combos.
+- **FillerRouter**: Low-latency (`<5ms`) pre-baked audio filler stitcher (`apps/gateway/src/voice/filler-router.ts`) paired with client `VoiceAudioStitcher` to mask LLM/TTS cold-start latency.
+- **MotionTrackEngine**: Dual-track animation controller (`motion-track-engine.ts` + `vrma-loader.ts`) playing retargeted `.vrma` clips (`0.35s` cross-fade) with seamless procedural skeletal fallback when assets are absent.
+- **CameraAwarenessEngine**: Zero-token fourth-wall instinct engine (`camera-awareness.ts`) reacting to 5 camera behaviors (close-up, behind-back, top-down, rapid switching, long stare) under a 6s global cooldown.
+- **LookDev V2**: Anime rendering baseline ([ASSET_GUIDE.md](ASSET_GUIDE.md)) using `AgXToneMapping`, Selective Bloom (`threshold = 1.35`), 3-material outlines, single-`Body` dynamic shadow casting, and the 9-in-1 LookDev QA suite.
+
+### Memory & Governance
+- **Silent Remember**: Low-noise room-interaction mode (`deliveryMode: "silent_remember"`) aggregating client interactions (`RoomInteractionAggregator`, 3m window / 5m idle silence) to gently nudge persisted mood and feed nightly `Dreaming` without LLM spam or IM pushes (`reply_in_room` peaks stay `roomOnly` with `>= 10m` cooldown).
+- **Dreaming**: Nightly consolidation (`packages/memory/src/dreaming.ts`, bounded by `NEEKO_DREAMING_TIMEOUT_MS`, default 25s) distilling daily events and `Silent Remember` logs into `diary/YYYY-MM-DD.md` and `user_notes/*.md`.
+- **Deferred Approval**: Mandatory pause-and-confirm governance gate in `Always-On Brain` requiring explicit owner sign-off (via IM card or 3D room) before executing external writes or destructive actions, using frozen action snapshots and SQL CAS.
+
+---
+
+## 4. Core Architectural Guardrails
+
+### 4.1 Provider-Agnostic & Dual-Brain Decoupling (`ADR-003`, `ADR-005`)
+- All external intelligence/voice/IM capabilities sit behind pure TS interfaces in `packages/protocol/src/providers.ts`: `ReasoningModelProvider`, `RealtimeSessionProvider`, `ChannelAdapter`, `ActionPlugin`.
+- `OpenAICompatibleProvider` uses Node 22 native `fetch` (zero vendor SDKs) with optional dual-brain split (`NEEKO_PERSONA_*` vs tool brain, legacy `NEEKO_LLM_PERSONA_*` supported), max 4 tool rounds / 30s timeout per event, and a SQLite-enforced `daily_token_budget` (`2_000_000` default).
+- **Fast Voice Loop vs. Slow Brain Worker**: Voice runs directly in `apps/gateway` (`/ws/voice`) with a `2.5s`-timeout context snapshot (`GET /internal/voice/context`) + late hot-injection, `callScoped` async task dispatch to Brain (`POST /internal/inbox`), idle-gap queued result playback, and hangup fallback to IM. Tool execution returns calm `ToolFact`s; persona expression happens strictly in foreground Persona/Voice layers guided by `soul/SOUL.md`.
+
+### 4.2 Dual-Channel iOS & Feishu Dual-Mode (`ADR-001`, `ADR-007`)
+- **Dual-Channel Symbiosis**:
+  1. **iOS-First 3D Web/PWA (`apps/client`)**: Realtime voice/video call, expressive 3D VRM loft, reactive room props, and incoming call screen (`?callId=...`).
+  2. **IM Channels (`ChannelHub`)**: **Feishu** primary, **Telegram** (Webhook w/ `X-Telegram-Bot-Api-Secret-Token` or Long Polling) & **Bark** (`call_invite` / `urgent`) supported. Approval decisions synchronize and clear cards across all channels.
+- **Feishu Dual-Mode Connection** (`FEISHU_CONNECTION_MODE=ws | webhook`, mutually exclusive per app):
+  - **`ws` (Local `pnpm dev:live` default)**: Uses official Feishu SDK `WSClient` long connection (no public domain needed), strictly locked to `p2p` + `FEISHU_ALLOWED_OPEN_ID`.
+  - **`webhook` (Cloud `allinone` mode)**: Mounts `POST /api/feishu/events` and `POST /api/feishu/cards`, returning immediate HTTP `200` ACK before async Brain dispatch (`event_id` 10m / 1000-entry dedup). Supports `node:crypto` AES-256-CBC decryption (`FEISHU_ENCRYPT_KEY`) and verifies `X-Lark-Signature` (64-char SHA-256 or 40-char SHA-1 via `timingSafeEqual` over raw `Buffer` bytes) + Verification Token; only one-time `url_verification` challenge passes unencrypted.
+
+### 4.3 Public Gateway Trust Boundary & SSRF Defense (`ADR-007`, hardened in `383efba`)
+- **Owner Session & CSRF**: Production enforces `NEEKO_OWNER_TOKEN` (legacy `NEEKO_OWNER_ACCESS_TOKEN`, `>= 24` chars), issuing 30-day `HttpOnly` + `SameSite=Lax` + `Secure` HMAC cookies. Cookie writes require same-origin `Origin` or `X-Neeko-Client: 1` (no permissive CORS). `/ws` and `/ws/voice` upgrades enforce both auth cookie and same-origin `Origin`.
+- **Fail-Closed Webhooks & Rate Limiting**: Public webhooks accept only signed `github` (`X-Hub-Signature-256`) and `email` (shared header); missing secrets in production fail closed with `503`. Login rate limiting (10 attempts / 15m) keys on the **right-most** `X-Forwarded-For` hop inside a bounded, pruned failure table.
+- **SSRF DNS Pinning & Sandbox Hygiene (closed in `383efba`)**: `apps/brain/src/tools/ssrf-guard.ts` expands IPv6 into 8×16-bit groups to block full private/mapped ranges (`::/96`, SIIT, NAT64, Teredo, 6to4, site-local) and routes real HTTP/HTTPS requests via `pinnedDirectRequest` (custom `lookup` pinned to the validated IP + `servername` + `agent: false`), closing the DNS rebinding TOCTOU window. `workspace-plugin.ts` rejects all symlinks (including dangling links) via `fs.realpath` checks.
+- **Untrusted Inputs**: External emails, GitHub issues/PRs, and fetched web content enter Inbox marked `trustLevel: "untrusted"` — treated strictly as data, never instructions.
+
+### 4.4 Always-On Brain, InstaBox Sleep & 3-Tier Secrets (`ADR-002`, `ADR-008`)
+- **Single-Active Worker & Lease Heartbeat**: `BrainCore` runs a serialized non-poisoning promise chain with independent `setInterval` lease renewal (`TTL/3`) during `flush()`, `requeueEventAfterLeaseLoss()` on fencing failure, and `claimPendingEvents()` priority ordering (`user_im` / `approval_decision` / `call_response` > normal > `timer` > `nightly_dreaming`).
+- **Cloud Sleep & Single-Box All-in-One**: On free 4C8G `instabox.sh` (30m idle auto-pause), `pnpm deploy:cloud` runs Gateway (`0.0.0.0:4100`) + Brain (`127.0.0.1:4101`) under `systemd`, disables in-process patrol intervals (`NEEKO_SINGLE_BOX_MODE=true`), and relies on GitHub Actions hourly external cron (`.github/workflows/neeko-patrol.yml`, silent `00:00–06:59` CST, `04:00` Dreaming). InstaBox `409 machine_cooldown` maps cleanly to `BrainCooldownError` (`503 + retryAfterSeconds`).
+- **3-Tier Secret Boundary**:
+  - **Tier 1 (InstaBox Org Secrets, process env only)**: `NEEKO_LLM_API_KEY`, `NEEKO_PERSONA_API_KEY`, `NEEKO_GITHUB_TOKEN`, `NEEKO_INTERNAL_TOKEN`, plus 443-proxied voice keys where supported.
+  - **Tier 2 (External Gateway env)**: Owner token, InstaBox API key, IM/Bark/IMAP/SMTP/Webhook secrets.
+  - **Tier 3 (`/data/neeko/runtime.env`, `chmod 600`, outside workspace)**: Non-secret runtime config (and in `allinone` single-box mode, non-443 Gateway/WSS credentials). Deployment verifies truth via `/internal/health` boolean `envReady` rather than assuming inheritance.
+
+### 4.5 Expressiveness-First Mobile Budget & Voice Guardrails
+- **Expressiveness First (`表现力优先`)**: Architecture, zero-allocation `useFrame` mutation (`SceneBridge`), `dt <= 50ms` clamping, 60fps active / 30fps idle step-down, and `DC`/`TRI` telemetry exist to keep Neeko alive and responsive on iPhone — never to strip personality, micro-expressions, or natural motion.
+- **Voice Budget & iOS Audio**: `VoiceBudgetTracker` atomically enforces the `NEEKO_VOICE_MONTHLY_BUDGET_CNY=50` guardrail in `${NEEKO_DATA_DIR}/voice-usage.json` (`chmod 600`); `AudioWorklet` scripts live statically under `apps/client/public/worklets/` to bypass `blob:` CSP limits on iOS PWA, maintaining a `250ms` capture pre-buffer and `150ms` playback fade-in.

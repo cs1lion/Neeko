@@ -21,21 +21,34 @@ export function resolveBeijingTimePhase(hour: number): BeijingTimePhase {
   return 'night';
 }
 
-export function getCurrentBeijingHour(now: Date = new Date()): number {
+const BEIJING_HOUR_FORMATTER: Intl.DateTimeFormat | null = (() => {
   try {
-    const formatted = new Intl.DateTimeFormat('en-US', {
+    return new Intl.DateTimeFormat('en-US', {
       timeZone: 'Asia/Shanghai',
       hour: 'numeric',
       hour12: false,
-    }).format(now);
-    const parsed = Number(formatted);
-    return Number.isFinite(parsed) ? parsed % 24 : (now.getUTCHours() + 8) % 24;
+    });
   } catch {
-    return (now.getUTCHours() + 8) % 24;
+    return null;
   }
+})();
+
+export function getCurrentBeijingHour(nowMsOrDate: Date | number = Date.now()): number {
+  const ms = typeof nowMsOrDate === 'number' ? nowMsOrDate : nowMsOrDate.getTime();
+  if (BEIJING_HOUR_FORMATTER) {
+    try {
+      const parsed = Number(BEIJING_HOUR_FORMATTER.format(ms));
+      if (Number.isFinite(parsed)) {
+        return parsed % 24;
+      }
+    } catch {
+      // Fallback to UTC+8 offset below
+    }
+  }
+  return (((Math.floor(ms / 3_600_000) + 8) % 24) + 24) % 24;
 }
 
-interface PresetRoomPalette {
+export interface PresetRoomPalette {
   readonly windowHex: string;
   readonly windowIntensity: number;
   readonly lampHex: string;
@@ -47,93 +60,99 @@ interface PresetRoomPalette {
   readonly bgBottomHex: string;
 }
 
-const ROOM_PRESET_PALETTES: Readonly<Record<RoomLighting['preset'], PresetRoomPalette>> = {
+export const ROOM_PRESET_PALETTES: Readonly<Record<RoomLighting['preset'], PresetRoomPalette>> = {
   daylight: {
-    windowHex: '#fff5e8',
-    windowIntensity: 0.92,
-    lampHex: '#ffd8a8',
-    lampIntensity: 0.55,
-    rimHex: '#e6d8ff',
-    rimBaseIntensity: 1.05,
-    monitorHex: '#7cc6fe',
-    bgTopHex: '#3f355c',
-    bgBottomHex: '#2c2345',
+    windowHex: '#dff6ff',
+    windowIntensity: 0.96,
+    lampHex: '#ffe0b8',
+    lampIntensity: 0.62,
+    rimHex: '#9f78ff',
+    rimBaseIntensity: 1.15,
+    monitorHex: '#4ff3ff',
+    bgTopHex: '#2c244f',
+    bgBottomHex: '#211b3d',
   },
   sunset: {
-    windowHex: '#ffb089',
-    windowIntensity: 1.0,
-    lampHex: '#ffbe8a',
-    lampIntensity: 0.85,
-    rimHex: '#ffc4b0',
-    rimBaseIntensity: 1.2,
-    monitorHex: '#ffa87a',
-    bgTopHex: '#4b3358',
-    bgBottomHex: '#312344',
+    windowHex: '#ff8ab8',
+    windowIntensity: 1.02,
+    lampHex: '#ffc494',
+    lampIntensity: 0.9,
+    rimHex: '#ff5ea8',
+    rimBaseIntensity: 1.28,
+    monitorHex: '#ff8ad4',
+    bgTopHex: '#3b2452',
+    bgBottomHex: '#251a3f',
   },
   late_night_desk: {
-    windowHex: '#7c8ec9',
-    windowIntensity: 0.52,
-    lampHex: '#ffd099',
-    lampIntensity: 1.18,
-    rimHex: '#ffd7aa',
-    rimBaseIntensity: 1.1,
-    monitorHex: '#73dcd4',
-    bgTopHex: '#302850',
-    bgBottomHex: '#231c3c',
+    windowHex: '#5c73c9',
+    windowIntensity: 0.58,
+    lampHex: '#ffd4a3',
+    lampIntensity: 1.22,
+    rimHex: '#4ff3ff',
+    rimBaseIntensity: 1.24,
+    monitorHex: '#4ff3ff',
+    bgTopHex: '#271f47',
+    bgBottomHex: '#1e1938',
   },
   cozy_warm: {
-    windowHex: '#ffe3c4',
-    windowIntensity: 0.85,
-    lampHex: '#ffd2a3',
-    lampIntensity: 0.92,
-    rimHex: '#ffe6cb',
-    rimBaseIntensity: 1.1,
-    monitorHex: '#94d2ff',
-    bgTopHex: '#433457',
-    bgBottomHex: '#2e2444',
+    windowHex: '#ffd7c2',
+    windowIntensity: 0.86,
+    lampHex: '#ffd09e',
+    lampIntensity: 0.98,
+    rimHex: '#c996ff',
+    rimBaseIntensity: 1.18,
+    monitorHex: '#6ae8ff',
+    bgTopHex: '#332550',
+    bgBottomHex: '#221b3e',
   },
   neon_celebration: {
-    windowHex: '#d5a8ff',
-    windowIntensity: 0.9,
-    lampHex: '#ff8fd6',
-    lampIntensity: 1.25,
-    rimHex: '#9af7ff',
-    rimBaseIntensity: 1.4,
-    monitorHex: '#ff8ee8',
-    bgTopHex: '#44286e',
-    bgBottomHex: '#2b1c4c',
+    windowHex: '#9f78ff',
+    windowIntensity: 0.95,
+    lampHex: '#ff5ea8',
+    lampIntensity: 1.28,
+    rimHex: '#4ff3ff',
+    rimBaseIntensity: 1.45,
+    monitorHex: '#ff5ea8',
+    bgTopHex: '#351e5e',
+    bgBottomHex: '#231844',
   },
   dim_sulk: {
-    windowHex: '#8a96d6',
-    windowIntensity: 0.5,
-    lampHex: '#a5ace6',
-    lampIntensity: 0.62,
-    rimHex: '#b2baf4',
-    rimBaseIntensity: 0.92,
-    monitorHex: '#8fa0eb',
-    bgTopHex: '#332b52',
-    bgBottomHex: '#262040',
+    windowHex: '#6d7cd4',
+    windowIntensity: 0.54,
+    lampHex: '#9f78ff',
+    lampIntensity: 0.68,
+    rimHex: '#80d8ff',
+    rimBaseIntensity: 1.04,
+    monitorHex: '#9f78ff',
+    bgTopHex: '#282147',
+    bgBottomHex: '#1e1938',
   },
 };
 
-const NEON_THEME_HEX: Readonly<Record<RoomNeonTheme, string>> = {
-  cream_daily: '#ffe4c4',
-  sakura_glow: '#ff96d2',
-  ice_focus: '#8be8ff',
-  party_pulse: '#d18cff',
+export const NEON_THEME_HEX: Readonly<Record<RoomNeonTheme, string>> = {
+  cream_daily: '#5ce1e6',
+  sakura_glow: '#ff66c4',
+  ice_focus: '#4ff3ff',
+  party_pulse: '#c678ff',
 };
 
-const TIME_SKY_PALETTES: Readonly<
+export const TIME_SKY_PALETTES: Readonly<
   Record<BeijingTimePhase, { readonly top: string; readonly bottom: string; readonly stars: number }>
 > = {
-  morning: { top: '#8db4e8', bottom: '#ffe2cc', stars: 0.0 },
-  day: { top: '#7fb5f0', bottom: '#d8eaff', stars: 0.0 },
-  sunset: { top: '#6d5596', bottom: '#ff9d84', stars: 0.18 },
-  night: { top: '#2b244e', bottom: '#4d3b75', stars: 0.92 },
+  morning: { top: '#6d9de8', bottom: '#ffb5d8', stars: 0.05 },
+  day: { top: '#5a94eb', bottom: '#a8e6ff', stars: 0.0 },
+  sunset: { top: '#4b2d7a', bottom: '#ff6ea8', stars: 0.28 },
+  night: { top: '#1e1938', bottom: '#432873', stars: 0.95 },
 };
 
-// Lavender shadow anchor (#3A2E5C): strictly non-black anime shadow floor
-const LAVENDER_SHADOW_RGB: readonly [number, number, number] = [0.227, 0.18, 0.361];
+// Deep indigo-violet backdrop floor (#1e1938): strictly non-black evening floor
+export const DEEP_INDIGO_SHADOW_FLOOR_RGB: readonly [number, number, number] = [
+  30 / 255,
+  25 / 255,
+  56 / 255,
+];
+// Indigo-lavender hemisphere ground bounce (#322858): keeps anime underside shadows luminous & non-black
+const LAVENDER_SHADOW_RGB: readonly [number, number, number] = [50 / 255, 40 / 255, 88 / 255];
 // Warm cyber-cream key anchor (#FFF5E8)
 const CREAM_KEY_RGB: readonly [number, number, number] = [1.0, 0.961, 0.91];
 
@@ -143,22 +162,22 @@ export function createInitialComputedLighting(): ComputedLighting {
     keyIntensity: 1.15,
     ambientColorRgb: [0.95, 0.85, 0.94],
     ambientIntensity: 0.72,
-    shadowTintRgb: [0.227, 0.18, 0.361],
-    rimColorRgb: [0.9, 0.85, 1],
-    rimIntensity: 1.05,
-    windowColorRgb: [1, 0.96, 0.9],
-    windowIntensity: 0.9,
-    skyTopRgb: [0.5, 0.71, 0.94],
-    skyBottomRgb: [0.85, 0.92, 1],
+    shadowTintRgb: [LAVENDER_SHADOW_RGB[0], LAVENDER_SHADOW_RGB[1], LAVENDER_SHADOW_RGB[2]],
+    rimColorRgb: [0.62, 0.47, 1],
+    rimIntensity: 1.15,
+    windowColorRgb: [0.87, 0.96, 1],
+    windowIntensity: 0.96,
+    skyTopRgb: [0.35, 0.58, 0.92],
+    skyBottomRgb: [0.66, 0.9, 1],
     starOpacity: 0,
-    lampColorRgb: [1, 0.85, 0.66],
+    lampColorRgb: [1, 0.88, 0.72],
     lampIntensity: 0.75,
-    monitorColorRgb: [0.49, 0.78, 1],
-    neonColorRgb: [1, 0.89, 0.77],
+    monitorColorRgb: [0.31, 0.95, 1],
+    neonColorRgb: [0.36, 0.88, 0.9],
     neonIntensity: 1.15,
-    screenBounceRgb: [0.55, 0.76, 0.98],
-    bgTopRgb: [0.26, 0.21, 0.38],
-    bgBottomRgb: [0.18, 0.14, 0.27],
+    screenBounceRgb: [0.47, 0.78, 0.89],
+    bgTopRgb: [0.17, 0.14, 0.31],
+    bgBottomRgb: [0.13, 0.11, 0.24],
   };
 }
 
@@ -266,18 +285,22 @@ export class LightingComposer {
       this.hexNumIntoRgb(qaPreset.rimColorHex, this.rawRim);
     } else {
       parseHexIntoRgb(roomLighting.colorHex, this.rawKey);
-      // Blend warm cream key (#FFF5E8) so character skin & hair stay luminous and never muddy
-      this.rawKey[0] = this.rawKey[0] * 0.55 + CREAM_KEY_RGB[0] * 0.45;
-      this.rawKey[1] = this.rawKey[1] * 0.55 + CREAM_KEY_RGB[1] * 0.45;
-      this.rawKey[2] = this.rawKey[2] * 0.55 + CREAM_KEY_RGB[2] * 0.45;
+      // Blend warm cream key (#FFF5E8) so Neeko's face, eyes, and skin stay bright & clean
+      this.rawKey[0] = this.rawKey[0] * 0.5 + CREAM_KEY_RGB[0] * 0.5;
+      this.rawKey[1] = this.rawKey[1] * 0.5 + CREAM_KEY_RGB[1] * 0.5;
+      this.rawKey[2] = this.rawKey[2] * 0.5 + CREAM_KEY_RGB[2] * 0.5;
 
-      // Soft pink/lavender upper fill to keep facial shadows airy
+      // Soft lavender/cream upper fill so facial shadows stay airy even in late_night_desk / dim_sulk
       parseHexIntoRgb(roomLighting.ambientColorHex ?? '#f3d9f0', this.rawAmbient);
-      this.rawAmbient[0] = Math.max(0.55, this.rawAmbient[0] * 0.65 + 0.34);
-      this.rawAmbient[1] = Math.max(0.48, this.rawAmbient[1] * 0.65 + 0.3);
-      this.rawAmbient[2] = Math.max(0.62, this.rawAmbient[2] * 0.65 + 0.35);
+      this.rawAmbient[0] = Math.max(0.58, this.rawAmbient[0] * 0.62 + 0.36);
+      this.rawAmbient[1] = Math.max(0.54, this.rawAmbient[1] * 0.62 + 0.34);
+      this.rawAmbient[2] = Math.max(0.68, this.rawAmbient[2] * 0.62 + 0.36);
 
+      // Vivid cyber-neon rim light lifted slightly with soft lavender-white for crisp silhouette read
       parseHexIntoRgb(palette.rimHex, this.rawRim);
+      this.rawRim[0] = this.rawRim[0] * 0.88 + 0.957 * 0.12;
+      this.rawRim[1] = this.rawRim[1] * 0.88 + 0.941 * 0.12;
+      this.rawRim[2] = this.rawRim[2] * 0.88 + 1.0 * 0.12;
     }
     parseHexIntoRgb(palette.windowHex, this.rawWindow);
     parseHexIntoRgb(palette.lampHex, this.rawLamp);
@@ -285,14 +308,17 @@ export class LightingComposer {
     parseHexIntoRgb(palette.bgTopHex, this.rawBgTop);
     parseHexIntoRgb(palette.bgBottomHex, this.rawBgBottom);
 
-    // Ensure room backdrop never collapses into pure black (#3A2E5C floor)
+    // Ensure room backdrop never collapses into pure black (#1e1938 deep indigo-violet floor)
     if (qaPreset) {
       this.hexNumIntoRgb(qaPreset.bgColorHex, this.rawBgTop);
       this.hexNumIntoRgb(qaPreset.bgColorHex, this.rawBgBottom);
     }
-    this.rawBgBottom[0] = Math.max(LAVENDER_SHADOW_RGB[0] * 0.72, this.rawBgBottom[0]);
-    this.rawBgBottom[1] = Math.max(LAVENDER_SHADOW_RGB[1] * 0.72, this.rawBgBottom[1]);
-    this.rawBgBottom[2] = Math.max(LAVENDER_SHADOW_RGB[2] * 0.72, this.rawBgBottom[2]);
+    this.rawBgTop[0] = Math.max(DEEP_INDIGO_SHADOW_FLOOR_RGB[0], this.rawBgTop[0]);
+    this.rawBgTop[1] = Math.max(DEEP_INDIGO_SHADOW_FLOOR_RGB[1], this.rawBgTop[1]);
+    this.rawBgTop[2] = Math.max(DEEP_INDIGO_SHADOW_FLOOR_RGB[2], this.rawBgTop[2]);
+    this.rawBgBottom[0] = Math.max(DEEP_INDIGO_SHADOW_FLOOR_RGB[0], this.rawBgBottom[0]);
+    this.rawBgBottom[1] = Math.max(DEEP_INDIGO_SHADOW_FLOOR_RGB[1], this.rawBgBottom[1]);
+    this.rawBgBottom[2] = Math.max(DEEP_INDIGO_SHADOW_FLOOR_RGB[2], this.rawBgBottom[2]);
 
     const beijingHour = env?.beijingHour ?? getCurrentBeijingHour();
     const phase = resolveBeijingTimePhase(beijingHour);
@@ -347,10 +373,10 @@ export class LightingComposer {
 
     const targetKeyIntensity = qaPreset
       ? qaPreset.keyIntensity * brightness
-      : (0.72 + roomLighting.intensity * 0.95) * brightness;
+      : (0.76 + roomLighting.intensity * 0.88) * brightness;
     const targetAmbientIntensity = qaPreset
       ? (qaPreset.hemiIntensity + qaPreset.ambientBoost) * brightness
-      : (0.42 + roomLighting.intensity * 0.28) * brightness;
+      : (0.44 + roomLighting.intensity * 0.28) * brightness;
     const targetRimIntensity = qaPreset
       ? qaPreset.rimIntensity * rimMult
       : palette.rimBaseIntensity * rimMult * (0.85 + roomLighting.intensity * 0.3);
@@ -358,7 +384,7 @@ export class LightingComposer {
     const lampOn = env?.lampOn ?? true;
     const targetLampIntensity = lampOn ? palette.lampIntensity * brightness : 0;
 
-    // Shadow tint stays strictly lavender (#3A2E5C floor, never #000000)
+    // Shadow tint stays non-black indigo-lavender (never #000000)
     out.shadowTintRgb[0] = LAVENDER_SHADOW_RGB[0];
     out.shadowTintRgb[1] = LAVENDER_SHADOW_RGB[1];
     out.shadowTintRgb[2] = LAVENDER_SHADOW_RGB[2];

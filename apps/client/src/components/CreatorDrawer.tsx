@@ -189,13 +189,10 @@ const QUALITY_TIER_ITEMS: readonly { id: RoomQualityTier; label: string; hint: s
 ];
 
 const OUTFIT_NODE_LABELS: ReadonlyArray<{ id: OutfitNodeId; label: string }> = [
-  { id: 'MaidHeadband', label: '蕾丝发箍' },
-  { id: 'MaidApron', label: '白围裙' },
-  { id: 'MaidGlasses', label: '圆框黑镜' },
-  { id: 'Accessory_Glasses', label: '金丝眼镜' },
-  { id: 'Accessory_Headphones', label: '复古耳机' },
-  { id: 'Accessory_Hairpin', label: '侧边发卡' },
-  { id: 'Accessory_InternBadge', label: '实习工牌' },
+  { id: 'Accessory_Glasses', label: '防蓝光眼镜' },
+  { id: 'Accessory_Headphones', label: '电竞耳机' },
+  { id: 'Accessory_Hairpin', label: '像素发卡' },
+  { id: 'Accessory_InternBadge', label: '极客挂件' },
 ];
 
 const VFX_EYE_ITEMS: ReadonlyArray<{ id: VfxEyeExpression; label: string }> = [
@@ -731,43 +728,6 @@ export function CreatorDrawer({
               </label>
             </div>
 
-            {/* Quick Choreographed Presets Strip */}
-            {onTriggerChoreography && (
-              <div className="space-y-1.5 rounded-2xl border border-indigo-300/20 bg-indigo-500/8 p-2.5">
-                <div className="flex items-center justify-between text-[11px] text-indigo-100">
-                  <span className="font-medium">情景表演快捷触发</span>
-                  {activeChoreography && onStopChoreography && (
-                    <button
-                      type="button"
-                      onClick={onStopChoreography}
-                      className="text-[10px] text-slate-300 hover:text-white"
-                    >
-                      停止演出
-                    </button>
-                  )}
-                </div>
-                <div className="grid grid-cols-3 gap-1">
-                  {CHOREOGRAPHY_PRESETS.map((preset) => {
-                    const isActive = activeChoreography === preset.id;
-                    return (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        onClick={() => onTriggerChoreography(preset.id)}
-                        className={`rounded-xl border py-1 text-[10px] font-medium transition-colors ${
-                          isActive
-                            ? 'border-amber-300/75 bg-amber-500/30 text-white'
-                            : 'border-white/10 bg-white/6 text-slate-200 hover:bg-white/10'
-                        }`}
-                      >
-                        {preset.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
             {/* Work / Off-Duty Outfit & Accessories + VFX */}
             {outfitVisibility && onOutfitVisibilityChange && (
               <div className="space-y-2 rounded-2xl border border-white/10 bg-white/5 p-2.5">
@@ -780,9 +740,13 @@ export function CreatorDrawer({
                         onOutfitVisibilityChange({ ...DEFAULT_WORK_OUTFIT });
                         onOutfitChange?.('work');
                       }}
-                      className="rounded-lg border border-indigo-300/40 bg-indigo-500/20 px-2 py-0.5 text-[10px] font-medium text-indigo-100"
+                      className={`rounded-lg border px-2 py-0.5 text-[10px] font-medium transition-colors ${
+                        outfit === 'work'
+                          ? 'border-indigo-300/70 bg-indigo-500/35 text-white'
+                          : 'border-indigo-300/30 bg-indigo-500/15 text-indigo-100'
+                      }`}
                     >
-                      工作态
+                      极客写码 (work)
                     </button>
                     <button
                       type="button"
@@ -790,9 +754,13 @@ export function CreatorDrawer({
                         onOutfitVisibilityChange({ ...DEFAULT_OFF_DUTY_OUTFIT });
                         onOutfitChange?.('off_duty');
                       }}
-                      className="rounded-lg border border-amber-300/40 bg-amber-500/20 px-2 py-0.5 text-[10px] font-medium text-amber-100"
+                      className={`rounded-lg border px-2 py-0.5 text-[10px] font-medium transition-colors ${
+                        outfit === 'off_duty'
+                          ? 'border-amber-300/70 bg-amber-500/35 text-white'
+                          : 'border-amber-300/30 bg-amber-500/15 text-amber-100'
+                      }`}
                     >
-                      下班态
+                      电竞休闲 (off_duty)
                     </button>
                   </div>
                 </div>
@@ -1262,6 +1230,62 @@ export function CreatorDrawer({
               </div>
             )}
 
+            {/* Local VRM Hot-Swap */}
+            <div className="rounded-2xl border border-white/10 bg-white/5 p-3 space-y-2">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-slate-300">当前躯体</span>
+                <span className="max-w-[65%] truncate font-medium text-slate-100">
+                  {vrmAsset
+                    ? `VRM ${vrmAsset.metaVersion}.x · ${vrmAsset.name}`
+                    : '内置三渲二风格化占位体'}
+                </span>
+              </div>
+              {vrmAsset && (
+                <div className="text-[10px] text-slate-400">
+                  身高 {vrmAsset.metrics.height.toFixed(2)}m · MToon 材质 {vrmAsset.mtoonSnapshots.length} 个
+                  {vrmAsset.expressionBindings.hasNativeBlush
+                    ? ` · 脸红表情已匹配 (${vrmAsset.expressionBindings.channels.blush})`
+                    : ' · 脸红/撇嘴已启用标准微表情合成降级'}
+                </div>
+              )}
+
+              <input
+                ref={fileInputRef}
+                type="file"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (file) {
+                    onPickVrmFile(file);
+                  }
+                }}
+              />
+
+              <div className="flex gap-2 pt-0.5">
+                <button
+                  type="button"
+                  disabled={vrmLoading}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="flex-1 rounded-xl border border-indigo-300/40 bg-indigo-500/25 py-2 text-xs font-medium text-indigo-100 active:bg-indigo-500/35 disabled:opacity-50"
+                >
+                  {vrmLoading ? '解析模型中…' : '选择本地 .vrm 试穿'}
+                </button>
+                {vrmAsset && (
+                  <button
+                    type="button"
+                    onClick={onResetToPlaceholder}
+                    className="rounded-xl border border-white/12 bg-white/8 px-3 py-2 text-xs font-medium text-slate-300 active:bg-white/15"
+                  >
+                    还原占位体
+                  </button>
+                )}
+              </div>
+              <p className="text-[10px] text-slate-400">
+                支持 VRM 1.0 / 0.x 原子热替换；桌面端也可直接拖入 .vrm 文件，或放置至 public/models/neeko.vrm。
+              </p>
+            </div>
+
             <button
               type="button"
               onClick={onResetLookTuning}
@@ -1350,40 +1374,6 @@ export function CreatorDrawer({
               </div>
             </div>
 
-            {/* Outfit & Voice Choreography Telemetry */}
-            {onOutfitChange && (
-              <div className="rounded-2xl border border-white/10 bg-white/5 p-2.5 space-y-1.5">
-                <div className="flex items-center justify-between text-[11px] text-slate-300">
-                  <span>装扮姿态同步（voice.body_state）</span>
-                  <span className="font-mono text-[10px] text-indigo-200">{outfit}</span>
-                </div>
-                <div className="grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => onOutfitChange('work')}
-                    className={`rounded-xl border py-1.5 text-xs font-medium transition-colors ${
-                      outfit === 'work'
-                        ? 'border-indigo-300/70 bg-indigo-500/30 text-white'
-                        : 'border-white/10 bg-white/6 text-slate-300'
-                    }`}
-                  >
-                    工作女仆装 (work)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onOutfitChange('off_duty')}
-                    className={`rounded-xl border py-1.5 text-xs font-medium transition-colors ${
-                      outfit === 'off_duty'
-                        ? 'border-pink-300/70 bg-pink-500/25 text-white'
-                        : 'border-white/10 bg-white/6 text-slate-300'
-                    }`}
-                  >
-                    下班陪读装 (off_duty)
-                  </button>
-                </div>
-              </div>
-            )}
-
             {voiceState && (
               <div className="rounded-2xl border border-white/10 bg-white/5 p-3 space-y-2 text-[11px]">
                 <div className="flex items-center justify-between font-medium text-slate-100">
@@ -1450,61 +1440,6 @@ export function CreatorDrawer({
               </div>
             )}
 
-            {/* Local VRM Hot-Swap */}
-            <div className="rounded-2xl border border-white/10 bg-white/5 p-3 space-y-2">
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="text-slate-300">当前躯体</span>
-                <span className="max-w-[65%] truncate font-medium text-slate-100">
-                  {vrmAsset
-                    ? `VRM ${vrmAsset.metaVersion}.x · ${vrmAsset.name}`
-                    : '内置三渲二风格化占位体'}
-                </span>
-              </div>
-              {vrmAsset && (
-                <div className="text-[10px] text-slate-400">
-                  身高 {vrmAsset.metrics.height.toFixed(2)}m · MToon 材质 {vrmAsset.mtoonSnapshots.length} 个
-                  {vrmAsset.expressionBindings.hasNativeBlush
-                    ? ` · 脸红表情已匹配 (${vrmAsset.expressionBindings.channels.blush})`
-                    : ' · 脸红/撇嘴已启用标准微表情合成降级'}
-                </div>
-              )}
-
-              <input
-                ref={fileInputRef}
-                type="file"
-                className="hidden"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  e.target.value = '';
-                  if (file) {
-                    onPickVrmFile(file);
-                  }
-                }}
-              />
-
-              <div className="flex gap-2 pt-0.5">
-                <button
-                  type="button"
-                  disabled={vrmLoading}
-                  onClick={() => fileInputRef.current?.click()}
-                  className="flex-1 rounded-xl border border-indigo-300/40 bg-indigo-500/25 py-2 text-xs font-medium text-indigo-100 active:bg-indigo-500/35 disabled:opacity-50"
-                >
-                  {vrmLoading ? '解析模型中…' : '选择本地 .vrm 试穿'}
-                </button>
-                {vrmAsset && (
-                  <button
-                    type="button"
-                    onClick={onResetToPlaceholder}
-                    className="rounded-xl border border-white/12 bg-white/8 px-3 py-2 text-xs font-medium text-slate-300 active:bg-white/15"
-                  >
-                    还原占位体
-                  </button>
-                )}
-              </div>
-              <p className="text-[10px] text-slate-400">
-                支持 VRM 1.0 / 0.x 原子热替换；桌面端也可直接拖入 .vrm 文件，或放置至 public/models/neeko.vrm。
-              </p>
-            </div>
           </div>
         )}
 
@@ -1564,11 +1499,11 @@ export function CreatorDrawer({
             </div>
 
             <div className="rounded-2xl border border-white/10 bg-white/5 p-3 text-[11px] leading-relaxed text-slate-300 space-y-1">
-              <div className="font-medium text-slate-100">iOS 性能红线已启用（ADR-004）</div>
+              <div className="font-medium text-slate-100">LookDev V2 · 表现力优先 Telemetry 参考</div>
               <div>• 按需帧循环：交互 60fps / 静置 6s 自动 30fps / 切后台 0fps 停帧</div>
-              <div>• 零热路径 GC + 严禁 useFrame 触发 React setState</div>
-              <div>• 分辨率上限 dpr ≤ 2、无重型后处理与实时 ShadowMap</div>
-              <div>• webglcontextlost 自动暂停并优雅恢复，dt ≤ 50ms 防弹簧爆炸</div>
+              <div>• 零热路径 GC + 严禁 useFrame 触发 React setState（dt ≤ 50ms 防抖）</div>
+              <div>• LookDev V2 质感管线：AgX 色调映射 + 局部 Selective Bloom + 主体软阴影</div>
+              <div>• 性能监视条（FPS / Draw Calls / TRI）仅作功耗参考，表现力与微表情优先</div>
             </div>
           </div>
         )}

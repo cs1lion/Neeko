@@ -31,9 +31,14 @@ apps/gateway/data/
 # Local tool artifacts (e.g. artboard canvas state, local key-entry helpers)
 .ryugi/
 tools/voice-key-wizard.html
+.claude/skills/
 
 # Local optional 3D binary assets (synced directly on deploy:cloud)
 apps/client/public/models/*.vrm
 apps/client/public/props/*.glb
 apps/client/assets/mocap_inbox/*.fbx
 
+
+# Local art source & Python caches (kept off Git, synced manually)
+assets/
+**/__pycache__/

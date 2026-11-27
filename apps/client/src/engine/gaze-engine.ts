@@ -23,6 +23,12 @@ export interface AttentionContext {
   avatarY: number;
   avatarZ: number;
   avatarYaw: number;
+  /** Eye/head height above avatar root in meters (defaults to 1.24 for backward compatibility). */
+  headHeightOffsetM?: number;
+  /** Optional live camera world coordinates for accurate eye-contact lock. */
+  cameraX?: number;
+  cameraY?: number;
+  cameraZ?: number;
 }
 
 export interface MouseGazeContext {
@@ -30,13 +36,11 @@ export interface MouseGazeContext {
   x: number;
   y: number;
   idleSec: number;
-  aversionX?: number;
-  aversionY?: number;
 }
 
 /**
  * Procedural gaze, biomechanical delay chain (`80ms eye -> 200ms head -> 400ms torso`),
- * and multi-source AttentionArbiter (choreo aversion > touch > poke > mouse hover > protocol avoid > task_focus > quiet_living).
+ * and multi-source AttentionArbiter (touch > poke > mouse hover > protocol/choreo gaze > task_focus > quiet_living).
  * Zero per-frame heap allocations.
  */
 export class GazeEngine {
@@ -139,10 +143,19 @@ export class GazeEngine {
     let baseX = 0;
     let baseY = 0;
     switch (gazeTarget.mode) {
-      case 'camera':
-        if (attentionContext && (attentionContext.lifeMode === 'task_focus' || (attentionContext.focusKind !== 'camera' && this.cameraGlanceActiveSec <= 0))) {
+      case 'camera': {
+        const headOffset =
+          attentionContext?.headHeightOffsetM !== undefined &&
+          Number.isFinite(attentionContext.headHeightOffsetM)
+            ? attentionContext.headHeightOffsetM
+            : 1.24;
+        if (
+          attentionContext &&
+          (attentionContext.lifeMode === 'task_focus' ||
+            (attentionContext.focusKind !== 'camera' && this.cameraGlanceActiveSec <= 0))
+        ) {
           const dx = attentionContext.focusPointX - attentionContext.avatarX;
-          const dy = attentionContext.focusPointY - (attentionContext.avatarY + 1.24);
+          const dy = attentionContext.focusPointY - (attentionContext.avatarY + headOffset);
           const dz = attentionContext.focusPointZ - attentionContext.avatarZ;
           const cosY = Math.cos(attentionContext.avatarYaw);
           const sinY = Math.sin(attentionContext.avatarYaw);
@@ -153,11 +166,35 @@ export class GazeEngine {
           const pitchRad = Math.atan2(dy, Math.max(0.25, horizDist));
           baseX = clamp(yawRad / 0.75, -1, 1);
           baseY = clamp(pitchRad / 0.55, -1, 1);
+        } else if (
+          attentionContext &&
+          attentionContext.cameraX !== undefined &&
+          attentionContext.cameraY !== undefined &&
+          attentionContext.cameraZ !== undefined
+        ) {
+          const dx = attentionContext.cameraX - attentionContext.avatarX;
+          const dy = attentionContext.cameraY - (attentionContext.avatarY + headOffset);
+          const dz = attentionContext.cameraZ - attentionContext.avatarZ;
+          const cosY = Math.cos(attentionContext.avatarYaw);
+          const sinY = Math.sin(attentionContext.avatarYaw);
+          const localX = dx * cosY - dz * sinY;
+          const localZ = dx * sinY + dz * cosY;
+          if (localZ > 0.1) {
+            const horizDist = Math.hypot(localX, localZ);
+            const yawRad = Math.atan2(localX, Math.max(0.25, localZ));
+            const pitchRad = Math.atan2(dy, Math.max(0.25, horizDist));
+            baseX = clamp(yawRad / 0.75 + gazeTarget.x * 0.25, -1, 1);
+            baseY = clamp(pitchRad / 0.55 + gazeTarget.y * 0.25, -1, 1);
+          } else {
+            baseX = clamp(gazeTarget.x * 0.35, -1, 1);
+            baseY = clamp(gazeTarget.y * 0.35, -1, 1);
+          }
         } else {
           baseX = clamp(gazeTarget.x * 0.35, -1, 1);
           baseY = clamp(gazeTarget.y * 0.35, -1, 1);
         }
         break;
+      }
       case 'point':
         baseX = clamp(gazeTarget.x, -1, 1);
         baseY = clamp(gazeTarget.y, -1, 1);
@@ -175,7 +212,7 @@ export class GazeEngine {
       }
     }
 
-    // 2. Arbitrate choreo aversion > touch drag > poke glance > mouse hover > protocol gaze mode
+    // 2. Arbitrate touch drag > poke glance > mouse hover > protocol/choreo gaze mode
     let targetEyeX = baseX;
     let targetEyeY = baseY;
     let targetHeadX = baseX;
@@ -183,18 +220,10 @@ export class GazeEngine {
 
     const clampedTouchX = clamp(touchX, -1, 1);
     const clampedTouchY = clamp(touchY, -1, 1);
-    const aversionX = mouseContext?.aversionX ?? 0;
-    const aversionY = mouseContext?.aversionY ?? 0;
-    const hasAversion = Math.abs(aversionX) > 0.01 || Math.abs(aversionY) > 0.01;
     const hoverActive = mouseContext?.hoverActive === true;
     const hoverIdleSec = mouseContext?.idleSec ?? 10;
 
-    if (hasAversion) {
-      targetEyeX = clamp(aversionX, -1, 1);
-      targetEyeY = clamp(aversionY, -1, 1);
-      targetHeadX = clamp(aversionX * 0.55, -1, 1);
-      targetHeadY = clamp(aversionY * 0.45, -1, 1);
-    } else if (touchDragActive) {
+    if (touchDragActive) {
       if (gazeTarget.mode === 'avoid') {
         // Tsundere resistance: head stays mostly averted while eyes steal a hesitant peek
         const avoidSign = baseX >= 0 ? 1 : -1;
@@ -256,7 +285,7 @@ export class GazeEngine {
 
     // 4. Add micro-saccades to eyes (subtly reduced while actively finger/cursor tracking, full after >3s still)
     const saccadeScale =
-      touchDragActive || (hoverActive && hoverIdleSec < 3.0 && !hasAversion) ? 0.3 : 1;
+      touchDragActive || (hoverActive && hoverIdleSec < 3.0) ? 0.3 : 1;
     const desiredEyeYaw = clamp((targetEyeX + this.saccadeX * saccadeScale) * MAX_EYE_YAW_RAD, -MAX_EYE_YAW_RAD, MAX_EYE_YAW_RAD);
     const desiredEyePitch = clamp((targetEyeY + this.saccadeY * saccadeScale) * MAX_EYE_PITCH_RAD, -MAX_EYE_PITCH_RAD, MAX_EYE_PITCH_RAD);
 

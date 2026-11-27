@@ -1,12 +1,9 @@
-import {
-  PROTOCOL_VERSION,
-  type VoiceBodyState,
-  type VoiceClientMessage,
-  type VoiceServerMessage,
-} from '@neeko/protocol';
 import { describe, expect, it, vi } from 'vitest';
-import { createSilencePcm24, VoiceAudioStitcher } from '../voice-audio-stitcher.js';
-import { VoiceSessionController } from '../voice-session-controller.js';
+import {
+  createSilencePcm24,
+  VoiceAudioStitcher,
+  type WarmupProgress,
+} from '../voice-audio-stitcher.js';
 
 const SAMPLE_MANIFEST = [
   {
@@ -66,13 +63,96 @@ const SAMPLE_MANIFEST = [
   },
 ];
 
+const TELEMETRY_MANIFEST = [
+  {
+    id: 'confirm_01',
+    category: 'confirm',
+    text: '好嘞',
+    durationMs: 800,
+    mood: 'happy',
+    vfx: null,
+    outfitFilter: null,
+    audioUrl: '/audio/fillers/confirm_01.pcm?v=aaaaaaaa',
+    byteLength: 38_400,
+  },
+  {
+    id: 'curious_01',
+    category: 'curious',
+    text: '唔',
+    durationMs: 900,
+    mood: 'neutral',
+    vfx: null,
+    outfitFilter: null,
+    audioUrl: '/audio/fillers/curious_01.pcm?v=bbbbbbbb',
+    byteLength: 43_200,
+  },
+  {
+    id: 'playful_01',
+    category: 'playful',
+    text: '嘿嘿',
+    durationMs: 1_000,
+    mood: 'happy',
+    vfx: null,
+    outfitFilter: null,
+    audioUrl: '/audio/fillers/playful_01.pcm?v=cccccccc',
+    byteLength: 48_000,
+  },
+];
+
 function makeFakePcm(fillValue: number, sampleCount = 240): Uint8Array {
   const arr = new Int16Array(sampleCount);
   arr.fill(fillValue);
   return new Uint8Array(arr.buffer);
 }
 
-describe('Phase 2 — VoiceAudioStitcher, Dynamic Breath Stitching & Unified Caption/Turn Control', () => {
+function pcmBytes(length: number): Uint8Array {
+  const bytes = new Uint8Array(length);
+  for (let i = 0; i < length; i += 1) bytes[i] = i % 251;
+  return bytes;
+}
+
+function createTelemetryFetch(gate?: { promise: Promise<void> }) {
+  const requested: string[] = [];
+  const fetchFn = (async (input: unknown) => {
+    const url = String(input);
+    requested.push(url);
+    if (url.includes('manifest.json')) {
+      return new Response(JSON.stringify(TELEMETRY_MANIFEST), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    if (gate) await gate.promise;
+    return new Response(pcmBytes(38_400) as unknown as BodyInit, { status: 200 });
+  }) as typeof fetch;
+  return { fetchFn, requested };
+}
+
+async function waitFor(predicate: () => boolean, timeoutMs = 2_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  throw new Error('waitFor timed out');
+}
+
+function createTelemetryStitcher(
+  fetchFn: typeof fetch,
+  options: { limit?: number; onProgress?: (p: WarmupProgress) => void } = {},
+): VoiceAudioStitcher {
+  return new VoiceAudioStitcher({
+    fetchFn,
+    warmupIntervalMs: 0,
+    warmupLimit: options.limit ?? Number.POSITIVE_INFINITY,
+    logger: () => {},
+    onWarmupProgress: options.onProgress,
+    enqueuePcm24: () => {},
+    clearPlayback: () => {},
+  });
+}
+
+describe('VoiceAudioStitcher — Dynamic Breath Stitching, Warmup & Race Control', () => {
   it('prefetches only manifest.json on connect, caches on-demand hits without refetching, and stagger-warms <=4 outfit fillers every ~1000ms', async () => {
     vi.useFakeTimers();
     try {
@@ -98,12 +178,10 @@ describe('Phase 2 — VoiceAudioStitcher, Dynamic Breath Stitching & Unified Cap
         clearPlayback: () => {},
       });
 
-      // Connect: ONLY manifest.json fetched, zero .pcm requests!
       await stitcher.prefetchManifest();
       expect(requestedUrls).toEqual(['/audio/fillers/manifest.json']);
       expect(stitcher.getCachedCount()).toBe(0);
 
-      // Hit curious_01 twice across turns -> fetched ONLY once!
       const r1 = await stitcher.handleFiller({
         turnId: 1,
         fillerId: 'curious_01',
@@ -125,9 +203,8 @@ describe('Phase 2 — VoiceAudioStitcher, Dynamic Breath Stitching & Unified Cap
       expect(requestedUrls).toHaveLength(2);
       stitcher.completeTurn(2);
 
-      // Idle staggered warmup for off_duty: 1 request per 1000ms, never fetches work-only playful_04
       stitcher.startIdleWarmup('off_duty', () => true);
-      expect(requestedUrls).toHaveLength(2); // 0 eager fetches at t=0
+      expect(requestedUrls).toHaveLength(2);
 
       await vi.advanceTimersByTimeAsync(1_000);
       expect(requestedUrls).toHaveLength(3);
@@ -141,7 +218,6 @@ describe('Phase 2 — VoiceAudioStitcher, Dynamic Breath Stitching & Unified Cap
       expect(requestedUrls).toHaveLength(5);
       expect(requestedUrls[4]).toBe('/audio/fillers/playful_01.pcm');
 
-      // All 4 off_duty warmup slots (`chill_01`, `confirm_01`, `curious_01` already cached, `playful_01`) are done -> no further fetches
       await vi.advanceTimersByTimeAsync(5_000);
       expect(requestedUrls).toHaveLength(5);
       expect(requestedUrls).not.toContain('/audio/fillers/playful_04.pcm');
@@ -174,7 +250,6 @@ describe('Phase 2 — VoiceAudioStitcher, Dynamic Breath Stitching & Unified Cap
     const res = stitcher.handleDownlinkTtsPcm(1, ttsFirst);
     expect(res).toEqual({ accepted: true, insertedPauseMs: 180 });
 
-    // Order: [filler, 180ms silence (24000 * 0.18 * 2 = 8640 bytes), ttsFirst]
     expect(enqueued).toHaveLength(3);
     expect(enqueued[0]!.pcm.byteLength).toBe(2400);
     expect(enqueued[1]!.pcm.byteLength).toBe(createSilencePcm24(180).byteLength);
@@ -199,7 +274,6 @@ describe('Phase 2 — VoiceAudioStitcher, Dynamic Breath Stitching & Unified Cap
       onWaitingTtsChange: (waiting) => waitingHistory.push(waiting),
     });
 
-    // Turn 1: filler drains at t=2800 -> enters silent thinking -> TTS arrives 100ms later -> 80ms pause
     await stitcher.handleFiller({
       turnId: 1,
       fillerId: 'curious_01',
@@ -209,11 +283,9 @@ describe('Phase 2 — VoiceAudioStitcher, Dynamic Breath Stitching & Unified Cap
     expect(stitcher.notifyPlaybackDrained(1)).toBe(true);
     expect(stitcher.isWaitingForTtsAfterFiller()).toBe(true);
     expect(waitingHistory).toEqual([true]);
-
-    // Ensure no second filler is ever triggered while waiting
     expect(enqueued).toHaveLength(1);
 
-    clockMs = 2_900; // 100ms elapsed since fillerEndedAt -> remaining = 80ms
+    clockMs = 2_900;
     const res1 = stitcher.handleDownlinkTtsPcm(1, makeFakePcm(4000, 240));
     expect(res1).toEqual({ accepted: true, insertedPauseMs: 80 });
     expect(stitcher.isWaitingForTtsAfterFiller()).toBe(false);
@@ -221,7 +293,6 @@ describe('Phase 2 — VoiceAudioStitcher, Dynamic Breath Stitching & Unified Cap
     expect(enqueued).toHaveLength(3);
     expect(enqueued[1]!.pcm.byteLength).toBe(createSilencePcm24(80).byteLength);
 
-    // Turn 2: filler drains at t=6800 -> network delay 300ms -> 0ms immediate playback, zero silence!
     enqueued.length = 0;
     clockMs = 5_000;
     await stitcher.handleFiller({
@@ -232,10 +303,10 @@ describe('Phase 2 — VoiceAudioStitcher, Dynamic Breath Stitching & Unified Cap
     clockMs = 6_800;
     expect(stitcher.notifyPlaybackDrained(2)).toBe(true);
 
-    clockMs = 7_100; // 300ms elapsed (>= 180ms)
+    clockMs = 7_100;
     const res2 = stitcher.handleDownlinkTtsPcm(2, makeFakePcm(4000, 240));
     expect(res2).toEqual({ accepted: true, insertedPauseMs: 0 });
-    expect(enqueued).toHaveLength(2); // ONLY [filler, ttsFirst], NO silence packet!
+    expect(enqueued).toHaveLength(2);
     expect(enqueued[1]!.pcm.byteLength).toBe(480);
   });
 
@@ -264,7 +335,6 @@ describe('Phase 2 — VoiceAudioStitcher, Dynamic Breath Stitching & Unified Cap
     expect(cleared).toEqual([3]);
     expect(stitcher.isWaitingForTtsAfterFiller()).toBe(false);
 
-    // Stale turnId=2 audio & filler must be dropped silently
     const staleAudio = stitcher.handleDownlinkTtsPcm(2, makeFakePcm(3000, 240));
     expect(staleAudio.accepted).toBe(false);
     const staleFiller = await stitcher.handleFiller({
@@ -321,13 +391,11 @@ describe('Phase 2 — VoiceAudioStitcher, Dynamic Breath Stitching & Unified Cap
       await stitcher.prefetchManifest();
       stitcher.startIdleWarmup('off_duty', () => true);
 
-      // 6 off_duty-eligible entries -> exactly 6 staggered fetches at 400ms cadence.
       for (let i = 0; i < 6; i += 1) {
         await vi.advanceTimersByTimeAsync(400);
       }
       const pcmOrder = requested.filter((u) => u.endsWith('.pcm'));
       expect(pcmOrder).toHaveLength(6);
-      // Outfit-specific first, then generic by category priority.
       expect(pcmOrder[0]).toContain('chill_0');
       expect(pcmOrder[1]).toContain('chill_0');
       expect(pcmOrder.slice(2).every((u) => !u.includes('work_01'))).toBe(true);
@@ -372,7 +440,6 @@ describe('Phase 2 — VoiceAudioStitcher, Dynamic Breath Stitching & Unified Cap
       await vi.advanceTimersByTimeAsync(400);
       expect(requested.filter((u) => u.endsWith('.pcm'))).toHaveLength(1);
 
-      // Live turn: warmup must yield (no further prefetch) until the turn completes.
       idle = false;
       await stitcher.handleFiller({
         turnId: 1,
@@ -427,7 +494,6 @@ describe('Phase 2 — VoiceAudioStitcher, Dynamic Breath Stitching & Unified Cap
     await Promise.resolve();
     expect(stitcher.getTurnPhase()).toBe('filler_fetching');
 
-    // Real Fish TTS first packet arrives while the filler is still fetching.
     const ttsRes = stitcher.handleDownlinkTtsPcm(1, ttsChunk);
     expect(ttsRes).toEqual({ accepted: true, insertedPauseMs: 180, buffered: true });
 
@@ -439,122 +505,122 @@ describe('Phase 2 — VoiceAudioStitcher, Dynamic Breath Stitching & Unified Cap
       reason: 'aborted_by_tts_first_chunk',
     });
 
-    // Only the real TTS audio is queued: late filler dropped, zero breath silence.
     expect(enqueued).toHaveLength(1);
     expect(enqueued[0]!.pcm.byteLength).toBe(ttsChunk.byteLength);
     expect(enqueued[0]!.pcm.every((b) => b === 0)).toBe(false);
     expect(stitcher.getTurnPhase()).toBe('tts_playing');
     expect(stitcher.isCached('confirm_01')).toBe(false);
   });
+});
 
-  it('VoiceSessionController stitches filler + text_delta in one bubble, tracks telemetry, and syncs bodyState', async () => {
-    let bodyState: VoiceBodyState = { posture: 'stand', outfit: 'work', lastInteractionSec: 4 };
-    const sentControls: VoiceClientMessage[] = [];
-    const fakeFetch = (async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url.endsWith('manifest.json')) {
-        return new Response(JSON.stringify(SAMPLE_MANIFEST), { status: 200 });
-      }
-      return new Response(makeFakePcm(1200, 400).slice().buffer, { status: 200 });
-    }) as typeof fetch;
-
-    const postedWorklet: unknown[] = [];
-    const controller = new VoiceSessionController({
-      wsUrl: 'wss://neeko.example.com/ws/voice',
-      fetchFn: fakeFetch,
-      getBodyState: () => bodyState,
+describe('VoiceAudioStitcher — Warmup Telemetry & Filler Playback Reasons', () => {
+  it('reports warmup progress as `已预热 N/M · state` and ends complete', async () => {
+    const { fetchFn } = createTelemetryFetch();
+    const progress: WarmupProgress[] = [];
+    const stitcher = createTelemetryStitcher(fetchFn, {
+      limit: 2,
+      onProgress: (p) => progress.push(p),
     });
+    await stitcher.prefetchManifest();
 
-    const internal = controller as unknown as {
-      handleServerMessage: (m: VoiceServerMessage) => void;
-      handleDownlinkAudio: (turnId: number, pcm: Uint8Array) => void;
-      handleWorkletPlaybackProgress: (turnId: number, playedMs: number, playing: boolean) => void;
-      playbackNode: { port: { postMessage: (msg: unknown) => void } } | null;
-      wsClient: { isConnected: () => boolean; sendControl: (m: VoiceClientMessage) => void } | null;
-    };
+    stitcher.startIdleWarmup('work', () => true);
+    await waitFor(() => stitcher.getWarmupProgress().cached === 2);
 
-    internal.playbackNode = {
-      port: { postMessage: (msg) => postedWorklet.push(msg) },
-    };
-    internal.wsClient = {
-      isConnected: () => true,
-      sendControl: (m) => sentControls.push(m),
-    };
+    const final = stitcher.getWarmupProgress();
+    expect(final).toMatchObject({ cached: 2, total: 2, state: 'complete' });
+    expect(progress.some((p) => p.state === 'warming')).toBe(true);
+    expect(progress.some((p) => p.cached === 1)).toBe(true);
+    expect(final.lastFillerId).not.toBeNull();
+  });
 
-    internal.handleServerMessage({
-      type: 'voice.ready',
-      sessionId: 'vs_1',
-      activeTurnId: 0,
-      ttsSampleRateHz: 24_000,
-      budgetRemainingCny: 48,
-      vadProfile: 'headset',
-      contextStatus: 'loaded',
-    });
+  it('reports paused_for_turn when a live turn owns the radio', async () => {
+    const { fetchFn } = createTelemetryFetch();
+    const stitcher = createTelemetryStitcher(fetchFn, { limit: 2 });
+    await stitcher.prefetchManifest();
+    stitcher.startIdleWarmup('work', () => false);
+    expect(stitcher.getWarmupProgress().state).toBe('paused_for_turn');
+    stitcher.stopWarmup();
+  });
 
-    // Updating posture triggers voice.body_state
-    bodyState = { posture: 'sit', outfit: 'off_duty', lastInteractionSec: 2 };
-    controller.updateBodyState({ posture: 'sit', outfit: 'off_duty' });
-    expect(sentControls.some((m) => m.type === 'voice.body_state' && m.bodyState.posture === 'sit')).toBe(
-      true,
-    );
+  it('distinguishes played_cache_hit from played_network', async () => {
+    const { fetchFn } = createTelemetryFetch();
+    const stitcher = createTelemetryStitcher(fetchFn, { limit: 1 });
+    await stitcher.prefetchManifest();
+    stitcher.startIdleWarmup('work', () => true);
+    await waitFor(() => stitcher.getWarmupProgress().cached === 1);
+    stitcher.stopWarmup();
 
-    internal.handleServerMessage({
-      type: 'voice.asr.transcript',
-      turnId: 1,
-      text: '帮我看看这个报错',
-      isFinal: true,
-    });
-    internal.handleServerMessage({
-      type: 'voice.assistant.filler',
+    const cached = await stitcher.handleFiller({
       turnId: 1,
       fillerId: 'confirm_01',
-      text: '好嘞，我马上看看……',
-      directive: { mood: 'happy' },
-      audioUrl: '/audio/fillers/confirm_01.pcm',
+      audioUrl: '/audio/fillers/confirm_01.pcm?v=aaaaaaaa',
     });
+    expect(cached).toMatchObject({ accepted: true, cacheHit: true, reason: 'played_cache_hit' });
 
-    // Wait microtask for mocked filler fetch to enqueue into playbackNode
-    await Promise.resolve();
-    await Promise.resolve();
-
-    expect(controller.getState().lastCaption).toBe('Neeko: 好嘞，我马上看看……');
-    expect(controller.getState().telemetry.fillerTriggered).toBe(true);
-    expect(controller.getState().telemetry.fillerId).toBe('confirm_01');
-
-    // Text delta & turn_end continue seamlessly in the SAME bubble
-    internal.handleServerMessage({
-      type: 'voice.assistant.directive',
+    const fetched = await stitcher.handleFiller({
       turnId: 1,
-      source: 'llm',
-      priority: 2,
-      directive: { mood: 'smirk', blush: true },
-      guardFlags: ['sit_posture_mutex'],
+      fillerId: 'playful_01',
+      audioUrl: '/audio/fillers/playful_01.pcm?v=cccccccc',
     });
-    internal.handleServerMessage({
-      type: 'voice.assistant.text_delta',
+    expect(fetched).toMatchObject({ accepted: true, cacheHit: false, reason: 'played_network' });
+  });
+
+  it('reports aborted_by_tts_first_chunk when real TTS wins the race', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { fetchFn } = createTelemetryFetch({ promise: gate });
+    const stitcher = createTelemetryStitcher(fetchFn);
+    await stitcher.prefetchManifest();
+
+    const fillerPromise = stitcher.handleFiller({
       turnId: 1,
-      seq: 0,
-      textDelta: '这里少了个分号呀！',
+      fillerId: 'confirm_01',
+      audioUrl: '/audio/fillers/confirm_01.pcm?v=aaaaaaaa',
     });
-    expect(controller.getState().lastCaption).toBe('Neeko: 好嘞，我马上看看……这里少了个分号呀！');
-    expect(controller.getState().telemetry.guardFlags).toEqual(['sit_posture_mutex']);
+    stitcher.handleDownlinkTtsPcm(1, pcmBytes(480));
+    release();
+    const result = await fillerPromise;
+    expect(result).toMatchObject({ accepted: false, reason: 'aborted_by_tts_first_chunk' });
+  });
 
-    internal.handleDownlinkAudio(1, makeFakePcm(3000, 480));
-    expect(controller.getState().telemetry.ttsFirstPacketMs).not.toBeNull();
+  it('reports aborted_by_barge_in when the user interrupts mid-fetch', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { fetchFn } = createTelemetryFetch({ promise: gate });
+    const stitcher = createTelemetryStitcher(fetchFn);
+    await stitcher.prefetchManifest();
 
-    internal.handleServerMessage({
-      type: 'voice.assistant.turn_end',
+    const fillerPromise = stitcher.handleFiller({
       turnId: 1,
-      fullPlayedText: '这里少了个分号呀！',
-      truncated: false,
+      fillerId: 'confirm_01',
+      audioUrl: '/audio/fillers/confirm_01.pcm?v=aaaaaaaa',
     });
-    expect(controller.getState().lastCaption).toBe('Neeko: 好嘞，我马上看看……这里少了个分号呀！');
+    stitcher.bargeIn(2);
+    release();
+    const result = await fillerPromise;
+    expect(result).toMatchObject({ accepted: false, reason: 'aborted_by_barge_in' });
+  });
 
-    // Barge-in clears playback and increments turn
-    controller.triggerBargeIn();
-    expect(controller.getState().status).toBe('listening');
-    expect(postedWorklet.some((m) => (m as { type?: string }).type === 'clear')).toBe(true);
-    expect(sentControls.some((m) => m.type === 'voice.barge_in')).toBe(true);
-    controller.stitcher.dispose();
+  it('reports fetch_failed when the PCM request 404s', async () => {
+    const fetchFn = (async (input: unknown) => {
+      const url = String(input);
+      if (url.includes('manifest.json')) {
+        return new Response(JSON.stringify(TELEMETRY_MANIFEST), { status: 200 });
+      }
+      return new Response('', { status: 404 });
+    }) as typeof fetch;
+    const stitcher = createTelemetryStitcher(fetchFn);
+    await stitcher.prefetchManifest();
+
+    const result = await stitcher.handleFiller({
+      turnId: 1,
+      fillerId: 'confirm_01',
+      audioUrl: '/audio/fillers/confirm_01.pcm?v=aaaaaaaa',
+    });
+    expect(result).toMatchObject({ accepted: false, reason: 'fetch_failed' });
   });
 });

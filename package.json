@@ -14,12 +14,10 @@
     "typecheck": "pnpm -r typecheck && tsc -p tsconfig.scripts.json --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "knowledge:index": "tsx scripts/build-knowledge-index.ts",
     "devlog:sync": "tsx scripts/sync-notion.ts",
     "deploy:brain": "tsx scripts/deploy-instabox.ts",
     "deploy:cloud": "tsx scripts/deploy-instabox.ts --mode allinone",
-    "bake:vrma": "node -e \"require('node:child_process').execFileSync('D:/Program Files/Blender Foundation/Blender 5.3/blender.exe', ['--background', '--python', 'scripts/retarget_mocap_to_vrma.py', '--', '--config', 'scripts/retarget_config.json', ...process.argv.slice(1)], { stdio: 'inherit' })\"",
-    "voice:probe-wss": "tsx scripts/verify-wss-proxy.ts"
+    "bake:vrma": "node -e \"require('node:child_process').execFileSync('D:/Program Files/Blender Foundation/Blender 5.3/blender.exe', ['--background', '--python', 'scripts/retarget_mocap_to_vrma.py', '--', '--config', 'scripts/retarget_config.json', ...process.argv.slice(1)], { stdio: 'inherit' })\""
   },
   "devDependencies": {
     "@notionhq/client": "^5.31.1",

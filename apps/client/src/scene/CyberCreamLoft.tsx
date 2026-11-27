@@ -2,16 +2,20 @@ import type { RoomQualityTier, RoomWeatherCondition } from '@neeko/protocol';
 import { useFrame, useThree } from '@react-three/fiber';
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
+import { computeTurntableLightPosition } from '../engine/lookdev-qa.js';
+import { buildCyberLoftGeometries } from './cyber-loft-props.js';
 import {
+  createCitySkylineTexture,
+  createCodeMonitorCanvas,
   createCreamWallpaperTexture,
   createLavenderContactShadowTexture,
   createMoodWhiteboardCanvas,
+  createNeonSignTexture,
   createPlushRugTexture,
   createProjectionCanvasSlot,
   createRetroMonitorCanvas,
   createWarmWoodFloorTexture,
 } from './loft-textures.js';
-import { computeTurntableLightPosition } from '../engine/lookdev-qa.js';
 import type { SceneBridge } from './scene-bridge.js';
 
 interface CyberCreamLoftProps {
@@ -30,6 +34,10 @@ const WEATHER_LABELS: Readonly<Record<RoomWeatherCondition, string>> = {
   storm: '雷雨夜色',
 };
 
+const HDR_SIGN_TINT = new THREE.Color(1.48, 1.48, 1.48);
+const HDR_CYAN_COLOR = new THREE.Color(0.36 * 1.48, 0.88 * 1.48, 0.92 * 1.48);
+const HDR_CORAL_COLOR = new THREE.Color(1.0 * 1.45, 0.46 * 1.45, 0.56 * 1.45);
+
 function rgbToHexCss(rgb: readonly [number, number, number]): string {
   const r = Math.min(255, Math.max(0, Math.round(rgb[0] * 255)));
   const g = Math.min(255, Math.max(0, Math.round(rgb[1] * 255)));
@@ -38,13 +46,11 @@ function rgbToHexCss(rgb: readonly [number, number, number]): string {
 }
 
 /**
- * 4-Zone Cyber-Cream Loft scene adhering to all 6 Visual Craft constraints:
- * 1) Cyber-cream (#FFF5E8) & non-black lavender shadows (#3A2E5C)
- * 2) 3-point anime lighting + strong Rim Light
- * 3) Zero dynamic ShadowMaps: real-time avatar Blob Shadow + baked-feel furniture AO decals
- * 4) Selective Bloom targets ONLY HDR (`toneMapped={false}`) bulb/neon/stars (> 0.98)
- * 5) Boot-time procedural micro-textured Canvas surfaces (wallpaper, oak floor, rug, CRT, whiteboard)
- * 6) Lean Draw Calls (`DC <= 90` in Standard) + 1-DC InstancedMesh weather particles
+ * 360° Dollhouse Cutaway Cyber-Neon Loft:
+ * - All 4 walls (`FrontSide` inward) + open-top coffered ceiling (`y=3.05`, `FrontSide` `-Y`)
+ *   auto-cull from outside during 360° Free Orbit so walls never block the camera.
+ * - Preserves exact seated alignments (`y=0.44` chair, `y=0.388` sofa), all 7 zero-DC prop proxies,
+ *   and strict mobile-cool budget (`DC <= 90`, `TRI <= 65k`, zero-GC `useFrame`).
  */
 export function CyberCreamLoft({
   bridge,
@@ -86,11 +92,118 @@ export function CyberCreamLoft({
     const woodFloor = createWarmWoodFloorTexture();
     const rug = createPlushRugTexture();
     const contactShadow = createLavenderContactShadowTexture();
+    const citySkyline = createCitySkylineTexture();
+    const codeMonitor = createCodeMonitorCanvas();
+    const neekoEmblem = createNeonSignTexture('>_ NEEKO', 'CYBER LOFT // 01', '#6cf0ff', '#ff7eb6', 512, 128);
+    const doorSign = createNeonSignTexture('NEEKO // LOFT-01', null, '#6cf0ff', '#ff7eb6', 512, 96);
+    const doorKeypad = createNeonSignTexture('ACCESS', 'OWNER', '#5ce1e6', '#50fa7b', 192, 192);
     const monitor = createRetroMonitorCanvas(qualityTier === 'ultra');
     const whiteboard = createMoodWhiteboardCanvas();
     const projection = createProjectionCanvasSlot();
-    return { wallpaper, woodFloor, rug, contactShadow, monitor, whiteboard, projection };
+    return {
+      wallpaper,
+      woodFloor,
+      rug,
+      contactShadow,
+      citySkyline,
+      codeMonitor,
+      neekoEmblem,
+      doorSign,
+      doorKeypad,
+      monitor,
+      whiteboard,
+      projection,
+    };
   }, [qualityTier]);
+
+  const mergedGeos = useMemo(() => buildCyberLoftGeometries(), []);
+
+  const sharedMats = useMemo(() => {
+    const wall = new THREE.MeshStandardMaterial({
+      map: textures.wallpaper ?? undefined,
+      color: textures.wallpaper ? '#ffffff' : '#1d2038',
+      roughness: 0.88,
+      metalness: 0.08,
+      side: THREE.FrontSide,
+    });
+    const ceiling = new THREE.MeshStandardMaterial({
+      color: '#17192d',
+      roughness: 0.9,
+      metalness: 0.1,
+      side: THREE.FrontSide,
+    });
+    const titaniumMetal = new THREE.MeshStandardMaterial({
+      color: '#2c334d',
+      roughness: 0.34,
+      metalness: 0.68,
+      side: THREE.FrontSide,
+    });
+    const darkGraphite = new THREE.MeshStandardMaterial({
+      color: '#171a2b',
+      roughness: 0.52,
+      metalness: 0.25,
+      side: THREE.FrontSide,
+    });
+    const baseboard = new THREE.MeshStandardMaterial({
+      color: '#131526',
+      roughness: 0.7,
+      metalness: 0.2,
+      side: THREE.FrontSide,
+    });
+    const cofferBeam = new THREE.MeshStandardMaterial({
+      color: '#1c1f36',
+      roughness: 0.75,
+      metalness: 0.22,
+      side: THREE.FrontSide,
+    });
+    const cyanHdr = new THREE.MeshBasicMaterial({
+      color: HDR_CYAN_COLOR,
+      toneMapped: false,
+    });
+    const coralHdr = new THREE.MeshBasicMaterial({
+      color: HDR_CORAL_COLOR,
+      toneMapped: false,
+    });
+    const sofaPlum = new THREE.MeshStandardMaterial({
+      color: '#251e38',
+      roughness: 0.86,
+      metalness: 0.05,
+    });
+    const sofaBack = new THREE.MeshStandardMaterial({
+      color: '#1e182e',
+      roughness: 0.88,
+      metalness: 0.05,
+    });
+    const plantLeaf = new THREE.MeshStandardMaterial({
+      color: '#4de8b8',
+      emissive: '#104a3c',
+      emissiveIntensity: 0.45,
+      roughness: 0.45,
+    });
+    const contactShadow = textures.contactShadow
+      ? new THREE.MeshBasicMaterial({
+          map: textures.contactShadow,
+          transparent: true,
+          opacity: 0.65,
+          depthWrite: false,
+        })
+      : null;
+
+    return {
+      wall,
+      ceiling,
+      titaniumMetal,
+      darkGraphite,
+      baseboard,
+      cofferBeam,
+      cyanHdr,
+      coralHdr,
+      sofaPlum,
+      sofaBack,
+      plantLeaf,
+      contactShadow,
+    };
+  }, [textures]);
 
   const starGeometry = useMemo(() => {
     const count = 42;
@@ -98,9 +211,9 @@ export function CyberCreamLoft({
     let seed = 0x7a11;
     for (let i = 0; i < count; i++) {
       seed = (seed * 1664525 + 1013904223) >>> 0;
-      positions[i * 3] = ((seed % 1000) / 1000 - 0.5) * 1.15;
+      positions[i * 3] = ((seed % 1000) / 1000 - 0.5) * 1.18;
       seed = (seed * 1664525 + 1013904223) >>> 0;
-      positions[i * 3 + 1] = ((seed % 1000) / 1000 - 0.35) * 1.25;
+      positions[i * 3 + 1] = 0.08 + ((seed % 1000) / 1000) * 0.65;
       positions[i * 3 + 2] = 0;
     }
     const geo = new THREE.BufferGeometry();
@@ -130,11 +243,35 @@ export function CyberCreamLoft({
       textures.woodFloor?.dispose();
       textures.rug?.dispose();
       textures.contactShadow?.dispose();
+      textures.citySkyline?.dispose();
+      textures.codeMonitor?.dispose();
+      textures.neekoEmblem?.dispose();
+      textures.doorSign?.dispose();
+      textures.doorKeypad?.dispose();
       textures.monitor.dispose();
       textures.whiteboard.dispose();
       textures.projection.dispose();
     };
   }, [scene, textures]);
+
+  useEffect(() => {
+    return () => {
+      mergedGeos.dispose();
+      starGeometry.dispose();
+      sharedMats.wall.dispose();
+      sharedMats.ceiling.dispose();
+      sharedMats.titaniumMetal.dispose();
+      sharedMats.darkGraphite.dispose();
+      sharedMats.baseboard.dispose();
+      sharedMats.cofferBeam.dispose();
+      sharedMats.cyanHdr.dispose();
+      sharedMats.coralHdr.dispose();
+      sharedMats.sofaPlum.dispose();
+      sharedMats.sofaBack.dispose();
+      sharedMats.plantLeaf.dispose();
+      sharedMats.contactShadow?.dispose();
+    };
+  }, [mergedGeos, sharedMats, starGeometry]);
 
   useEffect(() => {
     bridge.propColliders.desk_lamp = lampProxyRef.current;
@@ -148,12 +285,6 @@ export function CyberCreamLoft({
       bridge.propColliders = {};
     };
   }, [bridge]);
-
-  useEffect(() => {
-    return () => {
-      starGeometry.dispose();
-    };
-  }, [starGeometry]);
 
   useFrame(() => {
     const frame = bridge.runtime.frame;
@@ -266,7 +397,7 @@ export function CyberCreamLoft({
       blobShadowRef.current.scale.set(scale, scale, 1);
     }
 
-    // 6. Update CRT Monitor & Mood Whiteboard canvases ONLY when discrete text changes
+    // 6. Update Cyber-OS Monitor & Holo Mood Board canvases ONLY when discrete text changes
     const ambient = bridge.inputs.ambientState;
     if (ambient) {
       textures.monitor.update(ambient, rgbToHexCss(lighting.monitorColorRgb));
@@ -330,228 +461,207 @@ export function CyberCreamLoft({
         <pointLight ref={bounceLightRef} position={[1.35, 1.45, 0.34]} distance={4.2} decay={2} intensity={0.65} />
       )}
 
-      {/* Honey-Oak Wood Floor + Central Stage Plush Rug */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, -0.1]} receiveShadow>
-        <planeGeometry args={[5.4, 4.4]} />
+      {/* Dark Satin Indigo-Walnut Herringbone Floor + Octagonal Cyber Stage Rug */}
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, 0.02]} receiveShadow>
+        <planeGeometry args={[4.8, 3.76]} />
         <meshStandardMaterial
           map={textures.woodFloor ?? undefined}
-          color={textures.woodFloor ? '#ffffff' : '#d2b49b'}
-          roughness={0.82}
-          metalness={0.02}
+          color={textures.woodFloor ? '#ffffff' : '#222338'}
+          roughness={0.58}
+          metalness={0.14}
         />
       </mesh>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.002, 0.06]} receiveShadow>
-        <circleGeometry args={[1.05, 32]} />
+      <mesh rotation={[-Math.PI / 2, 0, Math.PI / 8]} position={[0, 0.002, 0.06]} receiveShadow>
+        <circleGeometry args={[1.06, 8]} />
         <meshStandardMaterial
           map={textures.rug ?? undefined}
-          color={textures.rug ? '#ffffff' : '#eadff5'}
-          roughness={0.95}
+          color={textures.rug ? '#ffffff' : '#221e3e'}
+          roughness={0.9}
         />
       </mesh>
 
       {/* Real-time Avatar Blob Shadow (warm lavender #3A2E5C, zero ShadowMap) */}
-      {textures.contactShadow && (
-        <mesh ref={blobShadowRef} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.004, 0]}>
+      {sharedMats.contactShadow && (
+        <mesh
+          ref={blobShadowRef}
+          rotation={[-Math.PI / 2, 0, 0]}
+          position={[0, 0.004, 0]}
+          material={sharedMats.contactShadow}
+        >
           <planeGeometry args={[0.92, 0.92]} />
-          <meshBasicMaterial map={textures.contactShadow} transparent depthWrite={false} />
         </mesh>
       )}
 
-      {/* Matte Cyber-Cream Walls (Back + Left + Right) + Wainscoting + HDR Neon Coving */}
-      <mesh position={[0, 1.55, -1.86]}>
-        <planeGeometry args={[5.4, 3.2]} />
-        <meshStandardMaterial
-          map={textures.wallpaper ?? undefined}
-          color={textures.wallpaper ? '#ffffff' : '#efe3da'}
-          roughness={0.92}
-        />
+      {/* 360° Dollhouse Cutaway Shell: All 4 Walls + Coffered Ceiling use FrontSide inward */}
+      {/* Back Wall (z=-1.86, facing +Z) */}
+      <mesh position={[0, 1.525, -1.86]} material={sharedMats.wall}>
+        <planeGeometry args={[4.8, 3.05]} />
       </mesh>
-      <mesh position={[-2.4, 1.55, -0.1]} rotation={[0, Math.PI / 2, 0]}>
-        <planeGeometry args={[4.4, 3.2]} />
-        <meshStandardMaterial
-          map={textures.wallpaper ?? undefined}
-          color={textures.wallpaper ? '#ffffff' : '#e9dce4'}
-          roughness={0.94}
-        />
+      {/* Front Wall (z=1.90, facing -Z inward -> culled when camera z > 1.90) */}
+      <mesh position={[0, 1.525, 1.9]} rotation={[0, Math.PI, 0]} material={sharedMats.wall}>
+        <planeGeometry args={[4.8, 3.05]} />
       </mesh>
-      <mesh position={[2.4, 1.55, -0.1]} rotation={[0, -Math.PI / 2, 0]}>
-        <planeGeometry args={[4.4, 3.2]} />
-        <meshStandardMaterial
-          map={textures.wallpaper ?? undefined}
-          color={textures.wallpaper ? '#ffffff' : '#e9dce4'}
-          roughness={0.94}
-        />
+      {/* Left Wall (x=-2.4, facing +X) */}
+      <mesh position={[-2.4, 1.525, 0.02]} rotation={[0, Math.PI / 2, 0]} material={sharedMats.wall}>
+        <planeGeometry args={[3.76, 3.05]} />
       </mesh>
-      {/* HDR Neon Strip along back cove (selective bloom > 0.98) */}
-      <mesh position={[0.25, 2.48, -1.83]}>
-        <boxGeometry args={[2.6, 0.024, 0.024]} />
-        <meshBasicMaterial ref={neonMatRef} color="#ffe8d2" toneMapped={false} />
+      {/* Right Wall (x=2.4, facing -X) */}
+      <mesh position={[2.4, 1.525, 0.02]} rotation={[0, -Math.PI / 2, 0]} material={sharedMats.wall}>
+        <planeGeometry args={[3.76, 3.05]} />
+      </mesh>
+      {/* Coffered Ceiling (y=3.05, facing -Y downward -> culled from above) */}
+      <mesh position={[0, 3.05, 0.02]} rotation={[Math.PI / 2, 0, 0]} material={sharedMats.ceiling}>
+        <planeGeometry args={[4.8, 3.76]} />
       </mesh>
 
-      {/* ZONE: Tall Window + Beijing Sky + Night Stars + 1-DC Instanced Weather Particles */}
+      {/* Batched Architectural & Prop Geometries (7 Draw Calls total) */}
+      <mesh geometry={mergedGeos.titaniumMetal} material={sharedMats.titaniumMetal} />
+      <mesh geometry={mergedGeos.darkGraphite} material={sharedMats.darkGraphite} />
+      <mesh geometry={mergedGeos.inwardBaseboards} material={sharedMats.baseboard} />
+      <mesh geometry={mergedGeos.cyanHdrAccents} material={sharedMats.cyanHdr} />
+      <mesh geometry={mergedGeos.coralHdrAccents} material={sharedMats.coralHdr} />
+      <mesh geometry={mergedGeos.cofferBeams} material={sharedMats.cofferBeam} />
+      <mesh geometry={mergedGeos.sofaArmrests} material={sharedMats.sofaBack} receiveShadow />
+      <mesh geometry={mergedGeos.cyberPlantLeaves} material={sharedMats.plantLeaf} />
+
+      {/* Theme-Reactive Dual HDR Ceiling Neon Coves */}
+      <mesh geometry={mergedGeos.dynamicNeonCoves}>
+        <meshBasicMaterial ref={neonMatRef} color="#6cf0ff" toneMapped={false} />
+      </mesh>
+
+      {/* ZONE: Recessed Panoramic Cyber Bay Window (`[-1.26, 1.54, -1.82]`) */}
       <group position={[-1.26, 1.54, -1.82]}>
-        <mesh>
-          <planeGeometry args={[1.26, 1.66]} />
-          <meshBasicMaterial ref={skyMatRef} color="#8ab8f2" />
+        <mesh position={[0, 0, -0.02]}>
+          <planeGeometry args={[1.28, 1.64]} />
+          <meshBasicMaterial ref={skyMatRef} color="#3a4c7a" />
         </mesh>
-        <points position={[0, 0, 0.006]} geometry={starGeometry}>
+        <points position={[0, 0, -0.015]} geometry={starGeometry}>
           <pointsMaterial ref={starsMatRef} color="#fff9e6" size={0.032} transparent opacity={0} toneMapped={false} />
         </points>
+        {textures.citySkyline && (
+          <mesh position={[0, 0, -0.008]}>
+            <planeGeometry args={[1.28, 1.64]} />
+            <meshBasicMaterial map={textures.citySkyline} transparent depthWrite={false} />
+          </mesh>
+        )}
         {particleCount > 0 && (
           <instancedMesh ref={weatherInstancedRef} args={[undefined, undefined, particleCount]} visible={false}>
             <planeGeometry args={[1, 1]} />
             <meshBasicMaterial ref={weatherMatRef} color="#a8d8ff" transparent opacity={0.7} depthWrite={false} />
           </instancedMesh>
         )}
-        {/* Minimalist cream window frame */}
-        <mesh position={[0, 0, 0.018]}>
-          <boxGeometry args={[1.32, 0.04, 0.03]} />
-          <meshStandardMaterial color="#f6eee7" roughness={0.65} />
-        </mesh>
-        <mesh position={[0, 0, 0.018]}>
-          <boxGeometry args={[0.04, 1.72, 0.03]} />
-          <meshStandardMaterial color="#f6eee7" roughness={0.65} />
-        </mesh>
-        <mesh position={[0, -0.84, 0.04]}>
-          <boxGeometry args={[1.38, 0.06, 0.14]} />
-          <meshStandardMaterial color="#e5d5c8" roughness={0.72} />
-        </mesh>
       </group>
 
-      {/* ZONE: Dual-Screen Cyber-Cream Workstation Desk (`[0.28, 0, -1.30]`) */}
-      <group position={[0.28, 0, -1.3]}>
-        {/* Baked-feel lavender AO contact shadow under desk */}
-        {textures.contactShadow && (
-          <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.003, 0]}>
-            <planeGeometry args={[2.0, 1.05]} />
-            <meshBasicMaterial map={textures.contactShadow} transparent opacity={0.65} depthWrite={false} />
-          </mesh>
-        )}
-        {/* Cream-oak tabletop */}
-        <mesh position={[0, 0.74, 0]}>
-          <boxGeometry args={[1.76, 0.055, 0.66]} />
-          <meshStandardMaterial color="#efe3d6" roughness={0.68} />
+      {/* ZONE: Cyber Sliding Door Signage & Frosted Glass Slit (`[2.37, 0, -1.15]`) */}
+      <mesh position={[2.346, 1.11, -1.15]} rotation={[0, -Math.PI / 2, 0]}>
+        <planeGeometry args={[0.095, 2.08]} />
+        <meshBasicMaterial color="#4de8ff" transparent opacity={0.56} toneMapped={false} />
+      </mesh>
+      {textures.doorSign && (
+        <mesh position={[2.344, 2.38, -1.15]} rotation={[0, -Math.PI / 2, 0]}>
+          <planeGeometry args={[0.88, 0.16]} />
+          <meshBasicMaterial map={textures.doorSign} toneMapped={false} color={HDR_SIGN_TINT} />
         </mesh>
-        {/* Side leg panels */}
-        <mesh position={[-0.78, 0.36, 0]}>
-          <boxGeometry args={[0.055, 0.72, 0.56]} />
-          <meshStandardMaterial color="#706299" roughness={0.72} />
+      )}
+      {textures.doorKeypad && (
+        <mesh position={[2.348, 1.18, -0.54]} rotation={[0, -Math.PI / 2, 0]}>
+          <planeGeometry args={[0.14, 0.17]} />
+          <meshBasicMaterial map={textures.doorKeypad} toneMapped={false} color={HDR_SIGN_TINT} />
         </mesh>
-        <mesh position={[0.78, 0.36, 0]}>
-          <boxGeometry args={[0.055, 0.72, 0.56]} />
-          <meshStandardMaterial color="#706299" roughness={0.72} />
-        </mesh>
+      )}
 
-        {/* Primary Retro CRT Monitor (CanvasTexture with scanlines & activeTool) */}
-        <group position={[-0.16, 0.77, -0.04]} rotation={[0, 0.14, 0]}>
-          <mesh position={[0, 0.23, 0]}>
-            <boxGeometry args={[0.52, 0.35, 0.06]} />
-            <meshStandardMaterial color="#e7dcf2" roughness={0.5} />
-          </mesh>
-          <mesh position={[0, 0.23, 0.032]}>
-            <planeGeometry args={[0.45, 0.28]} />
-            <meshBasicMaterial map={textures.monitor.texture ?? undefined} color="#ffffff" />
-          </mesh>
-          <mesh position={[0, 0.04, -0.01]}>
-            <boxGeometry args={[0.08, 0.08, 0.06]} />
-            <meshStandardMaterial color="#b4a4d6" roughness={0.55} />
-          </mesh>
-        </group>
-
-        {/* Secondary Desktop Peek Slate */}
-        <group position={[-0.56, 0.77, 0.05]} rotation={[0, 0.42, 0]}>
-          <mesh position={[0, 0.17, 0]}>
-            <boxGeometry args={[0.26, 0.28, 0.03]} />
-            <meshStandardMaterial color="#dcd0ee" roughness={0.5} />
-          </mesh>
-          <mesh position={[0, 0.17, 0.017]}>
-            <planeGeometry args={[0.22, 0.23]} />
-            <meshBasicMaterial color="#3c3162" />
-          </mesh>
-        </group>
-
-        {/* Warm Cream Desk Lamp + HDR Glowing Filament Bulb */}
-        <group position={[0.56, 0.77, 0.06]}>
-          <mesh position={[0, 0.02, 0]}>
-            <cylinderGeometry args={[0.08, 0.09, 0.035, 14]} />
-            <meshStandardMaterial color="#9e8ec4" roughness={0.55} />
-          </mesh>
-          <mesh position={[0, 0.17, 0]}>
-            <cylinderGeometry args={[0.014, 0.016, 0.28, 8]} />
-            <meshStandardMaterial color="#c9b8e6" roughness={0.45} />
-          </mesh>
-          <mesh position={[0, 0.32, 0]}>
-            <coneGeometry args={[0.125, 0.14, 16, 1, true]} />
-            <meshStandardMaterial color="#fff3e2" roughness={0.65} side={THREE.DoubleSide} />
-          </mesh>
-          <mesh position={[0, 0.28, 0]}>
-            <sphereGeometry args={[0.04, 10, 10]} />
-            <meshBasicMaterial ref={lampBulbMatRef} color="#ffdfb0" toneMapped={false} />
-          </mesh>
-        </group>
-
-        {/* Compact cyber-cream desk stool under wp_desk_seat ([0.28, 0, -0.84] local -> [0, 0, 0.46]) */}
-        <group position={[0, 0, 0.46]}>
-          <mesh position={[0, 0.41, 0]} receiveShadow>
-            <cylinderGeometry args={[0.19, 0.18, 0.055, 16]} />
-            <meshStandardMaterial color="#f0e4f5" roughness={0.85} />
-          </mesh>
-          <mesh position={[0, 0.2, 0]}>
-            <cylinderGeometry args={[0.045, 0.11, 0.38, 12]} />
-            <meshStandardMaterial color="#8778b3" roughness={0.62} />
-          </mesh>
-        </group>
-      </group>
-
-      {/* ZONE: Plush Pastel Sofa & Cushions (`[-1.28, 0, 0.34]`) */}
-      <group position={[-1.28, 0, 0.34]} rotation={[0, Math.PI / 2, 0]}>
-        {textures.contactShadow && (
-          <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.003, 0]}>
-            <planeGeometry args={[1.6, 1.05]} />
-            <meshBasicMaterial map={textures.contactShadow} transparent opacity={0.65} depthWrite={false} />
-          </mesh>
-        )}
-        <mesh position={[0, 0.21, 0]} receiveShadow>
-          <boxGeometry args={[1.32, 0.34, 0.72]} />
-          <meshStandardMaterial color="#e8dcf7" roughness={0.88} />
+      {/* ZONE: Cyber-Gamer Battlestation Desk Contact AO, Screens, PC Glass, Lamp Halo & Chair */}
+      {sharedMats.contactShadow && (
+        <mesh
+          rotation={[-Math.PI / 2, 0, 0]}
+          position={[0.28, 0.003, -1.3]}
+          material={sharedMats.contactShadow}
+        >
+          <planeGeometry args={[2.0, 1.05]} />
         </mesh>
-        <mesh position={[0, 0.5, -0.26]} receiveShadow>
-          <boxGeometry args={[1.32, 0.42, 0.2]} />
-          <meshStandardMaterial color="#dccae8" roughness={0.88} />
-        </mesh>
-        <mesh position={[-0.36, 0.44, -0.06]} rotation={[0.15, 0.2, 0.1]}>
-          <boxGeometry args={[0.26, 0.24, 0.11]} />
-          <meshStandardMaterial color="#ffb4d8" roughness={0.9} />
-        </mesh>
-        <mesh position={[0.36, 0.44, -0.06]} rotation={[0.15, -0.2, -0.1]}>
-          <boxGeometry args={[0.26, 0.24, 0.11]} />
-          <meshStandardMaterial color="#a6e6ff" roughness={0.9} />
+      )}
+      {/* Primary Curved-Bezel Cyber-OS Monitor Screen */}
+      <group position={[0.12, 1.02, -1.36]} rotation={[0, 0.14, 0]}>
+        <mesh position={[0, 0, 0.022]}>
+          <planeGeometry args={[0.48, 0.29]} />
+          <meshBasicMaterial map={textures.monitor.texture ?? undefined} color="#ffffff" />
         </mesh>
       </group>
-
-      {/* ZONE: Projection Cinema Wall (`[1.86, 1.56, 0.34]`, opposite Sofa) */}
-      <group position={[1.86, 1.56, 0.34]} rotation={[0, -Math.PI / 2, 0]}>
-        <mesh>
-          <boxGeometry args={[1.56, 0.92, 0.04]} />
-          <meshStandardMaterial color="#dcd0ee" roughness={0.6} />
-        </mesh>
-        <mesh position={[0, 0, 0.024]}>
-          <planeGeometry args={[1.44, 0.8]} />
-          <meshBasicMaterial map={textures.projection.texture ?? undefined} color="#ffffff" />
+      {/* Vertical Syntax-Highlighted Code Side Monitor Screen */}
+      <group position={[-0.28, 0.98, -1.25]} rotation={[0, 0.42, 0]}>
+        <mesh position={[0, 0, 0.017]}>
+          <planeGeometry args={[0.22, 0.31]} />
+          <meshBasicMaterial map={textures.codeMonitor ?? undefined} color="#ffffff" />
         </mesh>
       </group>
+      {/* Under-Desk Mini-ITX PC Tower Tempered Glass Panel */}
+      <mesh position={[0.758, 0.23, -1.32]} rotation={[0, -Math.PI / 2, 0]}>
+        <planeGeometry args={[0.36, 0.38]} />
+        <meshStandardMaterial color="#182442" transparent opacity={0.32} roughness={0.14} metalness={0.6} />
+      </mesh>
+      {/* Cantilevered Cyber Halo Ring Desk Lamp Head (aligned to desk_lamp [0.84, 1.06, -1.24]) */}
+      <mesh position={[0.84, 1.08, -1.24]} rotation={[Math.PI / 2, 0, 0]}>
+        <torusGeometry args={[0.09, 0.014, 10, 24]} />
+        <meshBasicMaterial ref={lampBulbMatRef} color="#ffdfb0" toneMapped={false} />
+      </mesh>
+      <mesh position={[0.84, 1.095, -1.24]} material={sharedMats.titaniumMetal}>
+        <cylinderGeometry args={[0.105, 0.105, 0.012, 18]} />
+      </mesh>
+      {/* Ergonomic Cyber Gaming Chair Seat Cushion (`[0.28, 0, -0.84]`, top strictly y = 0.44) */}
+      <mesh position={[0.28, 0.415, -0.84]} material={sharedMats.sofaPlum} receiveShadow>
+        <boxGeometry args={[0.4, 0.05, 0.38]} />
+      </mesh>
 
-      {/* Read-only Doodle Mood Whiteboard (`[1.24, 1.54, -1.82]`) */}
-      <group position={[1.24, 1.54, -1.82]}>
-        <mesh>
-          <boxGeometry args={[0.92, 0.62, 0.035]} />
-          <meshStandardMaterial color="#dcd0ee" roughness={0.6} />
+      {/* ZONE: Modular Cyber Lounge Sofa (`[-1.28, 0, 0.34]`, seat top strictly y = 0.388) & Side Table */}
+      {sharedMats.contactShadow && (
+        <mesh
+          rotation={[-Math.PI / 2, 0, Math.PI / 2]}
+          position={[-1.28, 0.003, 0.34]}
+          material={sharedMats.contactShadow}
+        >
+          <planeGeometry args={[1.6, 1.05]} />
         </mesh>
-        <mesh position={[0, 0, 0.02]}>
-          <planeGeometry args={[0.84, 0.54]} />
-          <meshBasicMaterial map={textures.whiteboard.texture ?? undefined} color="#ffffff" />
+      )}
+      <mesh position={[-1.24, 0.299, 0.34]} rotation={[0, Math.PI / 2, 0]} material={sharedMats.sofaPlum} receiveShadow>
+        <boxGeometry args={[1.18, 0.178, 0.68]} />
+      </mesh>
+      <group position={[-1.53, 0.5, 0.34]} rotation={[0, Math.PI / 2, 0]}>
+        <mesh rotation={[-0.14, 0, 0]} material={sharedMats.sofaBack} receiveShadow>
+          <boxGeometry args={[1.24, 0.44, 0.18]} />
         </mesh>
       </group>
+      {/* Cyan (#5CE1E6) & Coral (#FF758F) Lounge Pillows */}
+      <mesh position={[-1.38, 0.46, 0.0]} rotation={[0.18, Math.PI / 2 + 0.2, 0.12]}>
+        <boxGeometry args={[0.25, 0.23, 0.1]} />
+        <meshStandardMaterial color="#5CE1E6" roughness={0.85} />
+      </mesh>
+      <mesh position={[-1.38, 0.46, 0.68]} rotation={[-0.18, Math.PI / 2 - 0.2, 0.12]}>
+        <boxGeometry args={[0.25, 0.23, 0.1]} />
+        <meshStandardMaterial color="#FF758F" roughness={0.85} />
+      </mesh>
+      {/* Sleek Smoked Acrylic Side Table Top */}
+      <mesh position={[-1.36, 0.415, 1.26]}>
+        <cylinderGeometry args={[0.19, 0.19, 0.016, 24]} />
+        <meshStandardMaterial color="#283558" transparent opacity={0.62} roughness={0.18} metalness={0.35} />
+      </mesh>
+
+      {/* ZONE: Cinema Media Wall Screen (`[1.86, 1.56, 0.34]`, opposite Sofa) */}
+      <mesh position={[1.832, 1.56, 0.34]} rotation={[0, -Math.PI / 2, 0]}>
+        <planeGeometry args={[1.48, 0.84]} />
+        <meshBasicMaterial map={textures.projection.texture ?? undefined} color="#ffffff" />
+      </mesh>
+
+      {/* Back Wall Decor: `>_ NEEKO` Pixel Neon Emblem & Holo Mood Board */}
+      {textures.neekoEmblem && (
+        <mesh position={[0.12, 2.24, -1.845]}>
+          <planeGeometry args={[0.92, 0.23]} />
+          <meshBasicMaterial map={textures.neekoEmblem} toneMapped={false} color={HDR_SIGN_TINT} />
+        </mesh>
+      )}
+      <mesh position={[1.24, 1.6, -1.812]}>
+        <planeGeometry args={[0.86, 0.56]} />
+        <meshBasicMaterial map={textures.whiteboard.texture ?? undefined} color="#ffffff" />
+      </mesh>
 
       {/* 7 Zero-Draw-Call Invisible Prop Proxy Colliders (ONLY targets raycasted on confirmed tap) */}
       <mesh ref={lampProxyRef} position={[0.84, 1.06, -1.24]} userData={{ propId: 'desk_lamp' }}>

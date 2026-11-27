@@ -1,0 +1,144 @@
+import { clamp } from './math.js';
+
+export interface EmbodiedPostureOverlayInput {
+  elapsedSec: number;
+  breathingPhase: number;
+  chestLift: number;
+  shoulderLift: number;
+  headYaw: number;
+  headPitch: number;
+  eyeYaw: number;
+  torsoYaw: number;
+  lipSyncAmplitude: number;
+  choreoHeadRollRad: number;
+  choreoHeadPitchOffsetRad: number;
+  isIdleClip: boolean;
+  isSeated: boolean;
+}
+
+export interface EmbodiedPostureOverlayOutput {
+  spinePitch: number;
+  spineYaw: number;
+  spineRoll: number;
+  chestPitch: number;
+  chestYaw: number;
+  chestRoll: number;
+  upperChestPitch: number;
+  leftShoulderRoll: number;
+  rightShoulderRoll: number;
+  gazeCuriousHeadRollRad: number;
+  speechMicroNodRad: number;
+  targetHeadRollRad: number;
+  targetHeadPitchOffsetRad: number;
+}
+
+export const MAX_CURIOUS_HEAD_ROLL_RAD = 0.07;
+export const MAX_SPEECH_MICRO_NOD_RAD = 0.055;
+
+export function createInitialEmbodiedPostureOverlayOutput(): EmbodiedPostureOverlayOutput {
+  return {
+    spinePitch: 0,
+    spineYaw: 0,
+    spineRoll: 0,
+    chestPitch: 0,
+    chestYaw: 0,
+    chestRoll: 0,
+    upperChestPitch: 0,
+    leftShoulderRoll: 0,
+    rightShoulderRoll: 0,
+    gazeCuriousHeadRollRad: 0,
+    speechMicroNodRad: 0,
+    targetHeadRollRad: 0,
+    targetHeadPitchOffsetRad: 0,
+  };
+}
+
+/**
+ * Pure, deterministic, zero-allocation embodied posture overlay layered over `.vrma` clips:
+ * - Biomechanical torso follow (`torsoYaw` split 40% spine / 60% chest) across all clips
+ * - Continuous chest/shoulder breathing + low-frequency idle weight-shift sway on `idle`/`sit_idle`
+ * - Gaze-coupled curious head-roll tilt (`±0.07 rad`)
+ * - Organic speech-cadence head micro-nods coupled to `lipSyncAmplitude`
+ */
+export function computeEmbodiedPostureOverlayInPlace(
+  input: EmbodiedPostureOverlayInput,
+  out: EmbodiedPostureOverlayOutput,
+): void {
+  const t = Number.isFinite(input.elapsedSec) ? input.elapsedSec : 0;
+  const breathPhase = Number.isFinite(input.breathingPhase) ? input.breathingPhase : 0;
+  const chestLift = Number.isFinite(input.chestLift) ? input.chestLift : 0;
+  const shoulderLift = Number.isFinite(input.shoulderLift) ? input.shoulderLift : 0;
+  const torsoYaw = Number.isFinite(input.torsoYaw) ? input.torsoYaw : 0;
+  const headYaw = Number.isFinite(input.headYaw) ? input.headYaw : 0;
+  const eyeYaw = Number.isFinite(input.eyeYaw) ? input.eyeYaw : 0;
+  const lipAmp = clamp(Number.isFinite(input.lipSyncAmplitude) ? input.lipSyncAmplitude : 0, 0, 1);
+
+  // 1. Torso cascade (40% spine + 60% chest) runs on all .vrma clips
+  let spineYaw = torsoYaw * 0.4;
+  let chestYaw = torsoYaw * 0.6;
+  let spinePitch = 0;
+  let chestPitch = 0;
+  let upperChestPitch = 0;
+  let spineRoll = 0;
+  let chestRoll = 0;
+  let leftShoulderRoll = 0;
+  let rightShoulderRoll = 0;
+
+  // 2. Breathing + gentle low-frequency idle weight-shift sway in harmony with breathing
+  if (input.isIdleClip) {
+    const swayScale = input.isSeated ? 0.65 : 1.0;
+    const breathHarmonic = Math.sin(breathPhase * 0.5);
+    const swayRoll =
+      (Math.sin(t * 0.64) * 0.014 +
+        Math.sin(t * 0.37 + 1.15) * 0.007 +
+        breathHarmonic * 0.005) *
+      swayScale;
+    const swayPitch = (Math.sin(t * 0.52 + 0.4) * 0.009) * swayScale;
+    const swayYaw = (Math.sin(t * 0.43 + 2.0) * 0.012) * swayScale;
+
+    spinePitch = chestLift * 0.011 + swayPitch;
+    chestPitch = -chestLift * 0.028 - swayPitch * 0.55;
+    upperChestPitch = -chestLift * 0.016;
+
+    spineRoll = swayRoll * 0.6;
+    chestRoll = -swayRoll * 0.4;
+
+    spineYaw += swayYaw * 0.45;
+    chestYaw += swayYaw * 0.55;
+
+    leftShoulderRoll = shoulderLift * 0.032;
+    rightShoulderRoll = -shoulderLift * 0.032;
+  }
+
+  // 3. Gaze-coupled curious head-roll tilt (strictly bounded ±0.07 rad)
+  const gazeCuriousHeadRollRad = clamp(
+    -headYaw * 0.16 - eyeYaw * 0.05,
+    -MAX_CURIOUS_HEAD_ROLL_RAD,
+    MAX_CURIOUS_HEAD_ROLL_RAD,
+  );
+
+  // 4. Organic speech-cadence head micro-nods coupled to lipSyncAmplitude
+  let speechMicroNodRad = 0;
+  if (lipAmp > 0.01) {
+    const cadence = 0.6 * Math.sin(t * 5.4) + 0.4 * Math.sin(t * 8.9 + 1.1);
+    speechMicroNodRad = clamp(
+      lipAmp * (0.016 + 0.032 * cadence),
+      -MAX_SPEECH_MICRO_NOD_RAD,
+      MAX_SPEECH_MICRO_NOD_RAD,
+    );
+  }
+
+  out.spinePitch = spinePitch;
+  out.spineYaw = spineYaw;
+  out.spineRoll = spineRoll;
+  out.chestPitch = chestPitch;
+  out.chestYaw = chestYaw;
+  out.chestRoll = chestRoll;
+  out.upperChestPitch = upperChestPitch;
+  out.leftShoulderRoll = leftShoulderRoll;
+  out.rightShoulderRoll = rightShoulderRoll;
+  out.gazeCuriousHeadRollRad = gazeCuriousHeadRollRad;
+  out.speechMicroNodRad = speechMicroNodRad;
+  out.targetHeadRollRad = input.choreoHeadRollRad + gazeCuriousHeadRollRad;
+  out.targetHeadPitchOffsetRad = input.choreoHeadPitchOffsetRad + speechMicroNodRad;
+}

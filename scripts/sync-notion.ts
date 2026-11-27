@@ -7,7 +7,88 @@ import type {
   CreatePageParameters,
   RichTextItemRequest,
 } from '@notionhq/client/build/src/api-endpoints.js';
-import { parseFrontmatter, type FrontmatterValue } from './build-knowledge-index.js';
+
+export type FrontmatterValue = string | string[] | null;
+export type FrontmatterRecord = Record<string, FrontmatterValue>;
+
+function unquote(raw: string): string {
+  const trimmed = raw.trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return trimmed.slice(1, -1);
+  }
+  return trimmed;
+}
+
+function parseInlineArray(raw: string): string[] {
+  const inner = raw.slice(1, -1).trim();
+  if (!inner) return [];
+  return inner
+    .split(',')
+    .map((item) => unquote(item))
+    .filter((item) => item.length > 0);
+}
+
+/**
+ * Deterministic, zero-dependency YAML frontmatter parser supporting scalars,
+ * null, inline arrays (`["a", "b"]`), and multi-line `- item` lists.
+ */
+export function parseFrontmatter(markdown: string): {
+  frontmatter: FrontmatterRecord;
+  body: string;
+} {
+  const match = markdown.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n([\s\S]*))?$/);
+  if (!match) {
+    return { frontmatter: {}, body: markdown };
+  }
+
+  const rawYaml = match[1] ?? '';
+  const body = match[2] ?? '';
+  const lines = rawYaml.split(/\r?\n/);
+  const frontmatter: FrontmatterRecord = {};
+
+  let currentArrayKey: string | null = null;
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) {
+      continue;
+    }
+
+    if (currentArrayKey && /^-\s+/.test(trimmed)) {
+      const item = unquote(trimmed.replace(/^-\s+/, ''));
+      const existing = frontmatter[currentArrayKey];
+      if (Array.isArray(existing) && item.length > 0) {
+        existing.push(item);
+      }
+      continue;
+    }
+
+    currentArrayKey = null;
+    const kvMatch = line.match(/^([A-Za-z0-9_-]+)\s*:\s*(.*)$/);
+    if (!kvMatch) {
+      continue;
+    }
+
+    const key = kvMatch[1]!;
+    const rawValue = (kvMatch[2] ?? '').trim();
+
+    if (rawValue === '') {
+      frontmatter[key] = [];
+      currentArrayKey = key;
+    } else if (rawValue === 'null' || rawValue === '~') {
+      frontmatter[key] = null;
+    } else if (rawValue.startsWith('[') && rawValue.endsWith(']')) {
+      frontmatter[key] = parseInlineArray(rawValue);
+    } else {
+      frontmatter[key] = unquote(rawValue);
+    }
+  }
+
+  return { frontmatter, body };
+}
 
 const { Client } = notionSdk;
 

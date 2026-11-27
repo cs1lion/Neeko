@@ -9,7 +9,7 @@ import type {
   ReasoningStructuredResponse,
   ReasoningToolRequest,
 } from '@neeko/protocol';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AlwaysOnBrain } from '../brain-core.js';
 import { SqliteBrainStore, type StoredInboxEvent } from '../brain-store.js';
 
@@ -33,6 +33,9 @@ describe('Brain worker lease resilience under slow model calls', () => {
   });
 
   it('keeps the lease alive during a slow handler and commits the event instead of leaving it processing', async () => {
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
+    });
     const brainStore = new SqliteBrainStore({
       dbPath: path.join(tmpDir, 'brain.sqlite'),
     });
@@ -42,22 +45,36 @@ describe('Brain worker lease resilience under slow model calls', () => {
       workerId: 'lease-test',
       leaseTtlMs: 400,
     });
-    await brain.start();
+    try {
+      vi.setSystemTime(new Date('2026-11-26T00:00:00.000Z'));
+      await brain.start();
 
-    await brain.enqueueEvent({
-      id: 'evt_slow_1',
-      source: 'user_im',
-      idempotencyKey: 'im:feishu:om_slow_1',
-      timestamp: new Date().toISOString(),
-      trustLevel: 'trusted',
-      payload: { channelId: 'feishu', text: '帮我看看仓库状态' },
-    });
+      await brain.enqueueEvent({
+        id: 'evt_slow_1',
+        source: 'user_im',
+        idempotencyKey: 'im:feishu:om_slow_1',
+        timestamp: new Date().toISOString(),
+        trustLevel: 'trusted',
+        payload: { channelId: 'feishu', text: '帮我看看仓库状态' },
+      });
 
-    const processed = await brain.flush();
-    expect(processed).toBe(1);
-    expect(brainStore.getEventStatus('evt_slow_1')).toBe('completed');
-
-    await brain.stop();
+      let done = false;
+      const flushPromise = brain.flush().finally(() => {
+        done = true;
+      });
+      for (let i = 0; !done && i < 10_000; i += 1) {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        if (vi.getTimerCount() >= 2) {
+          await vi.advanceTimersByTimeAsync(250);
+        }
+      }
+      const processed = await flushPromise;
+      expect(processed).toBe(1);
+      expect(brainStore.getEventStatus('evt_slow_1')).toBe('completed');
+    } finally {
+      await brain.stop().catch(() => {});
+      vi.useRealTimers();
+    }
   });
 
   it('requeues an event to pending when the lease fencing check can no longer commit it', async () => {
@@ -127,6 +144,9 @@ describe('Brain worker lease resilience under slow model calls', () => {
   });
 
   it('bounds nightly_dreaming with its own timeout instead of blocking the queue with retries', async () => {
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
+    });
     const hangingReasoning: ReasoningModelProvider = {
       providerId: 'mock-hanging-dreaming',
       async generateStructured<TOutput>(
@@ -149,24 +169,38 @@ describe('Brain worker lease resilience under slow model calls', () => {
       reasoningProvider: hangingReasoning,
       dreamingTimeoutMs: 1_000,
     });
-    await brain.start();
+    try {
+      vi.setSystemTime(new Date('2026-11-26T00:00:00.000Z'));
+      await brain.start();
 
-    await brain.enqueueEvent({
-      id: 'evt_dream_timeout',
-      source: 'timer',
-      idempotencyKey: 'timer:nightly_dreaming:timeout_test',
-      timestamp: new Date().toISOString(),
-      trustLevel: 'trusted',
-      payload: { kind: 'nightly_dreaming' },
-    });
+      await brain.enqueueEvent({
+        id: 'evt_dream_timeout',
+        source: 'timer',
+        idempotencyKey: 'timer:nightly_dreaming:timeout_test',
+        timestamp: new Date().toISOString(),
+        trustLevel: 'trusted',
+        payload: { kind: 'nightly_dreaming' },
+      });
 
-    const startedAt = Date.now();
-    await brain.flush();
-    const elapsedMs = Date.now() - startedAt;
+      const startedAt = Date.now();
+      let done = false;
+      const flushPromise = brain.flush().finally(() => {
+        done = true;
+      });
+      for (let i = 0; !done && i < 10_000; i += 1) {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        if (vi.getTimerCount() >= 2) {
+          await vi.advanceTimersByTimeAsync(250);
+        }
+      }
+      await flushPromise;
+      const elapsedMs = Date.now() - startedAt;
 
-    expect(brainStore.getEventStatus('evt_dream_timeout')).toBe('completed');
-    expect(elapsedMs).toBeLessThan(4_000);
-
-    await brain.stop();
+      expect(brainStore.getEventStatus('evt_dream_timeout')).toBe('completed');
+      expect(elapsedMs).toBeLessThan(4_000);
+    } finally {
+      await brain.stop().catch(() => {});
+      vi.useRealTimers();
+    }
   });
 });

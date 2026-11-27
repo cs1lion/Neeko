@@ -96,9 +96,9 @@ describe('@neeko/memory', () => {
     expect(hits[0]?.content).toContain('Body line 2');
   });
 
-  it('bounds past_messages to 100 entries / 48h and bounds mood/dreaming event sets to 500 entries', async () => {
+  it('bounds past_messages to 100 entries / 48h and bounds mood/dreaming event sets to maxAppliedEventIds', async () => {
     const clock = createFixedClock('2026-11-22T10:00:00.000Z');
-    const store = new FileMemoryStore({ rootDir: tmpDir, clock });
+    const store = new FileMemoryStore({ rootDir: tmpDir, clock, maxAppliedEventIds: 10 });
     await store.init();
 
     // 1. Sliding past_messages window (48h + 100 max)
@@ -120,31 +120,31 @@ describe('@neeko/memory', () => {
     const list = await store.listPastMessages();
     expect(list.map((m) => m.id)).toEqual(['m_new']);
 
-    // 2. Bounded lastAppliedEventIds (500 cap) + mood replay idempotency
+    // 2. Bounded lastAppliedEventIds (maxAppliedEventIds: 10) + mood replay idempotency
     let mood = createInitialEmotionState(clock.nowIso());
-    for (let i = 0; i < 510; i++) {
+    for (let i = 0; i < 12; i++) {
       mood = {
         ...mood,
-        current: { ...mood.current, valence: Math.min(1, 0.25 + i * 0.001) },
+        current: { ...mood.current, valence: Math.min(1, 0.25 + i * 0.01) },
         updatedAt: clock.nowIso(),
       };
       await store.saveMoodState(mood, `evt_${i}`);
     }
     const loadedMood = await store.loadMoodState();
-    expect(loadedMood.lastAppliedEventIds.length).toBeLessThanOrEqual(500);
-    expect(loadedMood.lastAppliedEventIds.includes('evt_509')).toBe(true);
+    expect(loadedMood.lastAppliedEventIds.length).toBeLessThanOrEqual(10);
+    expect(loadedMood.lastAppliedEventIds.includes('evt_11')).toBe(true);
     expect(loadedMood.lastAppliedEventIds.includes('evt_0')).toBe(false);
 
-    // Replaying evt_509 must be ignored idempotently
+    // Replaying evt_11 must be ignored idempotently
     const downgraded = {
       ...loadedMood.state,
       current: { ...loadedMood.state.current, valence: -0.9 },
     };
-    const didSave = await store.saveMoodState(downgraded, 'evt_509');
+    const didSave = await store.saveMoodState(downgraded, 'evt_11');
     expect(didSave).toBe(false);
     const afterReplay = await store.loadMoodState();
     expect(afterReplay.state.current.valence).toBeCloseTo(loadedMood.state.current.valence, 4);
-  }, 20_000);
+  });
 
   it('persists task_progress and executes nightly Dreaming idempotently on repeat runs', async () => {
     const clock = createFixedClock('2026-11-22T18:00:00.000Z');

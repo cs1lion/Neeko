@@ -52,7 +52,7 @@ export function RenderController({
   const latestTargetFpsRef = useRef(60);
   const lastHandledReactionSeqRef = useRef(0);
   const lastRoomNotifSeqRef = useRef(0);
-  const lastChoreoIdRef = useRef(bridge.choreography.getActiveId());
+  const lastChoreoIdRef = useRef(bridge.runtime.frame.choreography.activeComboId);
   const appliedToneMappingRef = useRef<LookDevToneMappingMode | null>(null);
   const lastBodyPostureRef = useRef<VoiceBodyPosture>('stand');
   const lastChoreographyOutfitRef = useRef<VoiceBodyOutfit>('work');
@@ -76,19 +76,6 @@ export function RenderController({
 
     if (bridge.inputs.mouseHoverActive) {
       bridge.inputs.mouseIdleSec = Math.min(30, (bridge.inputs.mouseIdleSec ?? 10) + rawDt);
-    }
-
-    const choreo = bridge.choreography.step(dt);
-    bridge.inputs.choreoGazeAversionX = choreo.active ? choreo.gazeAversionX : 0;
-    bridge.inputs.choreoGazeAversionY = choreo.active ? choreo.gazeAversionY : 0;
-    if (choreo.activeId !== lastChoreoIdRef.current) {
-      lastChoreoIdRef.current = choreo.activeId;
-      bridge.onChoreographyActiveChange?.(choreo.activeId);
-    }
-    const pendingOutfitPreset = bridge.choreography.consumePendingOutfitPreset();
-    if (pendingOutfitPreset) {
-      bridge.outfitTransitionSeq += 1;
-      bridge.onChoreographyOutfitPreset?.(pendingOutfitPreset);
     }
 
     bridge.roomInteraction.step(dt);
@@ -128,6 +115,10 @@ export function RenderController({
     if (bridge.runtime.frame.locomotion.posture !== lastBodyPostureRef.current) {
       lastBodyPostureRef.current = bridge.runtime.frame.locomotion.posture;
       bridge.onBodyPostureChange?.(lastBodyPostureRef.current);
+    }
+    if (bridge.runtime.frame.choreography.activeComboId !== lastChoreoIdRef.current) {
+      lastChoreoIdRef.current = bridge.runtime.frame.choreography.activeComboId;
+      bridge.onChoreographyActiveChange?.(lastChoreoIdRef.current);
     }
     if (bridge.runtime.frame.choreography.outfitPreset !== lastChoreographyOutfitRef.current) {
       lastChoreographyOutfitRef.current = bridge.runtime.frame.choreography.outfitPreset;
@@ -186,7 +177,6 @@ export function RenderController({
 
       const continuousActivity =
         bridge.runtime.frame.wantsHighFps ||
-        bridge.choreography.isActive() ||
         bridge.lookDevQa.turntableAutoSpin;
       const decision = bridge.scheduler.tick(nowMs, continuousActivity);
       latestModeRef.current = decision.mode;

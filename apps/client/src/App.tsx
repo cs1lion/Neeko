@@ -23,6 +23,7 @@ import { ConnectionBadge } from './components/ConnectionBadge.js';
 import { CreatorDrawer } from './components/CreatorDrawer.js';
 import { DeskBriefDrawer } from './components/DeskBriefDrawer.js';
 import { MomentCaptionPill, type LiveCaptionMeta } from './components/MomentCaptionPill.js';
+import { OrbitControlsBar } from './components/OrbitControlsBar.js';
 import { OwnerAuthOverlay } from './components/OwnerAuthOverlay.js';
 import { StatusToast, type ToastMessage } from './components/StatusToast.js';
 import { TelemetryPill } from './components/TelemetryPill.js';
@@ -49,13 +50,17 @@ import {
   type VowelViseme,
 } from './engine/types.js';
 import { CHOREOGRAPHY_PRESETS } from './engine/choreography-engine.js';
+import {
+  computeOrbitPresetPose,
+  getOrbitPresetFov,
+  type OrbitFocusPreset,
+} from './engine/orbit-camera.js';
 
 const CAMERA_MODE_CYCLE: readonly { id: CameraDirectorMode; label: string }[] = [
   { id: 'auto', label: '自动' },
   { id: 'wide', label: '全景' },
   { id: 'desk', label: '工位' },
   { id: 'follow', label: '跟随' },
-  { id: 'free_orbit', label: '自由' },
 ];
 import { extractCallIdFromSearch, resolveInitialAuthGate } from './live/auth-state.js';
 import { LiveConnectionMachine, type LiveConnectionState } from './live/connection-machine.js';
@@ -119,6 +124,10 @@ export function App({ onCallAccepted }: AppProps = {}) {
 
   const [lookTuning, setLookTuning] = useState<LookTuning>(initialPrefs.lookTuning);
   const [cameraMode, setCameraMode] = useState<CameraDirectorMode>(initialPrefs.cameraMode);
+  const [activeOrbitPreset, setActiveOrbitPreset] = useState<OrbitFocusPreset | null>('avatar');
+  const lastFixedCameraModeRef = useRef<CameraDirectorMode>(
+    initialPrefs.cameraMode === 'free_orbit' ? 'auto' : initialPrefs.cameraMode,
+  );
   const [qualityTier, setQualityTier] = useState<RoomQualityTier>(initialPrefs.qualityTier);
   const [neonTheme, setNeonTheme] = useState<RoomNeonTheme>(initialPrefs.neonTheme);
   const [weatherOverride, setWeatherOverride] = useState<RoomWeatherCondition | null>(null);
@@ -225,22 +234,75 @@ export function App({ onCallAccepted }: AppProps = {}) {
     void refreshDeskBrief();
   }, [refreshDeskBrief]);
 
-  const handleCameraModeChange = useCallback((nextMode: CameraDirectorMode) => {
-    bridgeRef.current.runtime.recordCameraSwitch();
-    bridgeRef.current.runtime.recordUserActivity();
-    aggregatorRef.current.recordActivity();
-    setCameraMode(nextMode);
+  const triggerOrbitPreset = useCallback((preset: OrbitFocusPreset) => {
+    const bridge = bridgeRef.current;
+    const aspect =
+      typeof window !== 'undefined' && window.innerHeight > 0
+        ? window.innerWidth / window.innerHeight
+        : 1;
+    computeOrbitPresetPose(
+      preset,
+      bridge.runtime.frame.locomotion,
+      bridge.modelMetrics,
+      aspect,
+      bridge.orbitTransition.targetPos,
+      bridge.orbitTransition.targetLookAt,
+    );
+    bridge.orbitTransition.targetFov = getOrbitPresetFov(preset);
+    bridge.orbitTransition.active = true;
+    bridge.orbitTransition.seq += 1;
+    bridge.scheduler.markActivity(performance.now());
+    setActiveOrbitPreset(preset);
   }, []);
 
+  const handleCameraModeChange = useCallback(
+    (nextMode: CameraDirectorMode) => {
+      const bridge = bridgeRef.current;
+      bridge.runtime.recordCameraSwitch();
+      bridge.runtime.recordUserActivity();
+      aggregatorRef.current.recordActivity();
+      if (nextMode === 'free_orbit') {
+        triggerOrbitPreset('avatar');
+      } else {
+        lastFixedCameraModeRef.current = nextMode;
+        bridge.orbitTransition.active = false;
+      }
+      setCameraMode(nextMode);
+    },
+    [triggerOrbitPreset],
+  );
+
   const cycleCameraMode = useCallback(() => {
-    bridgeRef.current.runtime.recordCameraSwitch();
-    bridgeRef.current.runtime.recordUserActivity();
+    const bridge = bridgeRef.current;
+    bridge.runtime.recordCameraSwitch();
+    bridge.runtime.recordUserActivity();
     aggregatorRef.current.recordActivity();
+    bridge.orbitTransition.active = false;
     setCameraMode((prev) => {
       const idx = CAMERA_MODE_CYCLE.findIndex((item) => item.id === prev);
-      return CAMERA_MODE_CYCLE[(idx + 1) % CAMERA_MODE_CYCLE.length]!.id;
+      const next = CAMERA_MODE_CYCLE[(idx + 1) % CAMERA_MODE_CYCLE.length]!.id;
+      lastFixedCameraModeRef.current = next;
+      return next;
     });
   }, []);
+
+  const toggleFreeOrbit = useCallback(() => {
+    if (cameraMode === 'free_orbit') {
+      handleCameraModeChange(lastFixedCameraModeRef.current);
+      return;
+    }
+    lastFixedCameraModeRef.current = cameraMode;
+    handleCameraModeChange('free_orbit');
+  }, [cameraMode, handleCameraModeChange]);
+
+  const handleSelectOrbitPreset = useCallback(
+    (preset: OrbitFocusPreset) => {
+      bridgeRef.current.runtime.recordUserActivity();
+      aggregatorRef.current.recordActivity();
+      triggerOrbitPreset(preset);
+    },
+    [triggerOrbitPreset],
+  );
 
   const showToast = useCallback((text: string, kind: ToastMessage['kind'] = 'info', ms = 3600) => {
     toastIdRef.current += 1;
@@ -586,13 +648,6 @@ export function App({ onCallAccepted }: AppProps = {}) {
     bridge.onOneShotMotionComplete = () => {
       setActiveMotionSlot('idle');
     };
-    bridge.onChoreographyOutfitPreset = (preset) => {
-      setOutfitVisibility(
-        preset === 'off_duty' ? { ...DEFAULT_OFF_DUTY_OUTFIT } : { ...DEFAULT_WORK_OUTFIT },
-      );
-      setOutfit(preset);
-      voiceControllerRef.current?.syncOutfitFromChoreography(preset);
-    };
     bridge.onChoreographyActiveChange = (activeId) => {
       setActiveChoreography(activeId);
     };
@@ -628,7 +683,6 @@ export function App({ onCallAccepted }: AppProps = {}) {
       bridge.onPokeVisualCallback = null;
       bridge.onUserActivityCallback = null;
       bridge.onOneShotMotionComplete = null;
-      bridge.onChoreographyOutfitPreset = null;
       bridge.onChoreographyActiveChange = null;
       bridge.onBodyPostureChange = null;
       bridge.onChoreographyOutfitChange = null;
@@ -986,8 +1040,8 @@ export function App({ onCallAccepted }: AppProps = {}) {
   }, []);
 
   const handleVfxOverrideChange = useCallback((next: VfxOverrideState) => {
-    if (bridgeRef.current.choreography.isActive()) {
-      bridgeRef.current.choreography.stop();
+    if (bridgeRef.current.runtime.frame.choreography.isActive) {
+      bridgeRef.current.runtime.choreography.stop();
       setActiveChoreography(null);
     }
     bridgeRef.current.scheduler.markActivity(performance.now());
@@ -995,8 +1049,8 @@ export function App({ onCallAccepted }: AppProps = {}) {
   }, []);
 
   const handleMotionSlotChange = useCallback((slot: BaseMotionSlot) => {
-    if (bridgeRef.current.choreography.isActive()) {
-      bridgeRef.current.choreography.stop();
+    if (bridgeRef.current.runtime.frame.choreography.isActive) {
+      bridgeRef.current.runtime.choreography.stop();
       setActiveChoreography(null);
     }
     bridgeRef.current.scheduler.markActivity(performance.now());
@@ -1005,9 +1059,23 @@ export function App({ onCallAccepted }: AppProps = {}) {
 
   const handleTriggerChoreography = useCallback((id: ChoreographyPresetId) => {
     const meta = CHOREOGRAPHY_PRESETS.find((p) => p.id === id);
-    bridgeRef.current.choreography.trigger(id);
-    setActiveChoreography(id);
-    bridgeRef.current.runtime.triggerMomentLipSyncBurst(1.6);
+    const runtime = bridgeRef.current.runtime;
+    const nextTurnId = runtime.choreography.getActiveTurnId() + 1;
+    const res = runtime.choreography.applyDirective({
+      turnId: nextTurnId,
+      source: 'llm',
+      priority: 2,
+      directive: { combo: id },
+      bodyState: {
+        posture: runtime.frame.locomotion.posture,
+        outfit: outfitRef.current,
+        lastInteractionSec: 0,
+      },
+    });
+    if (res.accepted) {
+      setActiveChoreography(runtime.choreography.getActiveComboId());
+    }
+    runtime.triggerMomentLipSyncBurst(1.6);
     bridgeRef.current.scheduler.markActivity(performance.now());
     if (meta) {
       setLiveCaption({
@@ -1026,7 +1094,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
   }, []);
 
   const handleStopChoreography = useCallback(() => {
-    bridgeRef.current.choreography.stop();
+    bridgeRef.current.runtime.choreography.stop();
     setActiveChoreography(null);
     bridgeRef.current.scheduler.markActivity(performance.now());
   }, []);
@@ -1162,47 +1230,76 @@ export function App({ onCallAccepted }: AppProps = {}) {
         </div>
       )}
 
-      {/* Bottom-right minimal floating Voice, Camera & Creator Drawer triggers (90%+ viewport preserved) */}
+      {/* Bottom floating Orbit quick-focus bar + Voice, Camera & Creator Drawer triggers */}
       {!drawerOpen && (
-        <div className="pointer-events-none fixed bottom-0 right-4 z-20 flex flex-wrap items-center justify-end gap-2 neeko-safe-bottom">
-          <VoiceCallCapsule
-            voiceState={voiceState}
-            isOnline={isOnline}
-            voiceEnabled={voiceEnabled}
-            onStartCall={() => {
-              const voiceCtrl = voiceControllerRef.current;
-              if (!voiceCtrl) return;
-              voiceCtrl.unlockAudioContextSync();
-              void voiceCtrl.startCall();
-            }}
-            onHangup={() => voiceControllerRef.current?.stopCall()}
-            onToggleMute={() =>
-              voiceControllerRef.current?.setMuted(!voiceControllerRef.current.getState().muted)
-            }
-            onVadProfileChange={(profile) => voiceControllerRef.current?.setVadProfile(profile)}
-            onInterrupt={() => voiceControllerRef.current?.triggerBargeIn()}
-            onStartPtt={() => voiceControllerRef.current?.startPtt()}
-            onStopPtt={() => voiceControllerRef.current?.stopPtt()}
-            onToggleCamera={() => void voiceControllerRef.current?.toggleCamera()}
-            onSnapVision={() => void voiceControllerRef.current?.snapVisionFrame()}
+        <div className="pointer-events-none fixed inset-x-3 bottom-0 z-20 flex flex-col items-end gap-2 neeko-safe-bottom sm:inset-x-4">
+          <OrbitControlsBar
+            visible={cameraMode === 'free_orbit'}
+            activePreset={activeOrbitPreset}
+            onSelectPreset={handleSelectOrbitPreset}
+            onExit={toggleFreeOrbit}
           />
-          <button
-            type="button"
-            onClick={cycleCameraMode}
-            aria-label="切换机位"
-            className="neeko-pill-glass pointer-events-auto flex items-center gap-1.5 rounded-full border border-white/15 bg-slate-950/55 px-3 py-2 text-xs font-medium text-slate-100 shadow-lg transition-transform active:scale-95"
-          >
-            <span className="text-[11px] text-indigo-200">机位</span>
-            <span>{CAMERA_MODE_CYCLE.find((m) => m.id === cameraMode)?.label ?? '自动'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setDrawerOpen(true)}
-            className="neeko-pill-glass pointer-events-auto flex items-center gap-2 rounded-full border border-white/15 bg-slate-950/60 px-3.5 py-2 text-xs font-medium text-slate-100 shadow-lg transition-transform active:scale-95"
-          >
-            <span className="inline-block h-2 w-2 rounded-full bg-indigo-400" />
-            <span>造物主调试</span>
-          </button>
+          <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2">
+            <VoiceCallCapsule
+              voiceState={voiceState}
+              isOnline={isOnline}
+              voiceEnabled={voiceEnabled}
+              onStartCall={() => {
+                const voiceCtrl = voiceControllerRef.current;
+                if (!voiceCtrl) return;
+                voiceCtrl.unlockAudioContextSync();
+                void voiceCtrl.startCall();
+              }}
+              onHangup={() => voiceControllerRef.current?.stopCall()}
+              onToggleMute={() =>
+                voiceControllerRef.current?.setMuted(!voiceControllerRef.current.getState().muted)
+              }
+              onVadProfileChange={(profile) => voiceControllerRef.current?.setVadProfile(profile)}
+              onInterrupt={() => voiceControllerRef.current?.triggerBargeIn()}
+              onStartPtt={() => voiceControllerRef.current?.startPtt()}
+              onStopPtt={() => voiceControllerRef.current?.stopPtt()}
+              onToggleCamera={() => void voiceControllerRef.current?.toggleCamera()}
+              onSnapVision={() => void voiceControllerRef.current?.snapVisionFrame()}
+            />
+            <button
+              type="button"
+              onClick={cycleCameraMode}
+              aria-label="切换机位"
+              className="neeko-pill-glass pointer-events-auto flex items-center gap-1.5 rounded-full border border-white/15 bg-slate-950/55 px-2.5 py-2 text-xs font-medium text-slate-100 shadow-lg transition-transform active:scale-95 sm:px-3"
+            >
+              <span className="text-[11px] text-indigo-200">机位</span>
+              <span>
+                {CAMERA_MODE_CYCLE.find((m) => m.id === cameraMode)?.label ??
+                  (cameraMode === 'free_orbit' ? '自由' : '自动')}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={toggleFreeOrbit}
+              aria-pressed={cameraMode === 'free_orbit'}
+              aria-label={cameraMode === 'free_orbit' ? '退出自由视角' : '进入自由视角'}
+              className={`neeko-pill-glass pointer-events-auto flex items-center gap-1.5 rounded-full border px-2.5 py-2 text-xs font-medium transition-all active:scale-95 sm:px-3 ${
+                cameraMode === 'free_orbit'
+                  ? 'border-cyan-300/65 bg-cyan-500/25 text-cyan-100 shadow-[0_0_18px_rgba(34,211,238,0.45)]'
+                  : 'border-white/15 bg-slate-950/55 text-slate-100 shadow-lg hover:border-cyan-300/35'
+              }`}
+            >
+              <span
+                className={`inline-block h-2 w-2 rounded-full ${
+                  cameraMode === 'free_orbit' ? 'bg-cyan-300 shadow-[0_0_8px_#67e8f9]' : 'bg-cyan-400/75'
+                }`}
+              />
+              <span>自由视角</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setDrawerOpen(true)}
+              className="neeko-pill-glass pointer-events-auto flex items-center gap-1.5 rounded-full border border-white/15 bg-slate-950/60 px-3 py-2 text-xs font-medium text-slate-100 shadow-lg transition-transform active:scale-95 sm:gap-2 sm:px-3.5"
+            >
+              <span className="inline-block h-2 w-2 rounded-full bg-indigo-400" />
+              <span>造物主调试</span>
+            </button>
+          </div>
         </div>
       )}
 

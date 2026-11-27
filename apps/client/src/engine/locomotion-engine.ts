@@ -9,7 +9,7 @@ import type { LocomotionFrameOutput } from './types.js';
 
 const BASE_WALK_SPEED_MPS = 0.85;
 const YAW_TURN_RATE_RAD_S = 7.2;
-const STANDING_HIPS_HEIGHT_M = 0.64;
+const STANDING_HIPS_HEIGHT_M = 0.75;
 const ARRIVAL_EPSILON_M = 0.025;
 const OBSTACLE_CLEARANCE_M = 0.02;
 

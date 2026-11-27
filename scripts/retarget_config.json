@@ -7,10 +7,10 @@
   "capabilitiesPath": "apps/client/public/models/neeko_capabilities.json",
   "fps": 30,
   "runtime": {
-    "standingHipsHeightM": 0.64,
+    "standingHipsHeightM": 0.75,
     "sofaSeatHeightY": 0.42,
-    "sofaCushionHeightM": 0.383,
-    "runtimeSeatOffsetY": -0.22
+    "sofaCushionHeightM": 0.388,
+    "runtimeSeatOffsetY": -0.33
   },
   "torsoSplit": {
     "blendWeight": 0.45,
@@ -32,7 +32,7 @@
       "groundMode": "standing_ground",
       "clearHorizontalDrift": true,
       "loopBlendRatio": 0.11,
-      "armSpaceOffsetDeg": 5.0
+      "armSpaceOffsetDeg": 3.0
     },
     "walk": {
       "fbx": "walk.fbx",
@@ -41,17 +41,19 @@
       "groundMode": "standing_ground",
       "clearHorizontalDrift": true,
       "loopBlendRatio": 0.11,
-      "armSpaceOffsetDeg": 6.0
+      "armSpaceOffsetDeg": 4.0
     },
     "sit_idle": {
       "fbx": "sit_idle.fbx",
       "output": "sit_idle.vrma",
       "loop": true,
       "groundMode": "sofa_sit",
-      "seatKneeExtendDeg": 36.0,
+      "seatKneeExtendDeg": 26.0,
+      "seatThighAdductDeg": 9.5,
+      "seatShinAdductRatio": 0.68,
       "clearHorizontalDrift": true,
       "loopBlendRatio": 0.11,
-      "armSpaceOffsetDeg": 5.0
+      "armSpaceOffsetDeg": 3.0
     },
     "hands_on_hips": {
       "fbx": "hands_on_hips.fbx",
@@ -60,7 +62,7 @@
       "groundMode": "standing_ground",
       "clearHorizontalDrift": true,
       "loopBlendRatio": 0.11,
-      "armSpaceOffsetDeg": 3.5
+      "armSpaceOffsetDeg": 2.0
     },
     "stretch": {
       "fbx": "stretch.fbx",
@@ -69,7 +71,7 @@
       "groundMode": "standing_ground",
       "clearHorizontalDrift": true,
       "loopBlendRatio": 0.0,
-      "armSpaceOffsetDeg": 4.0
+      "armSpaceOffsetDeg": 2.5
     },
     "trip_recover": {
       "fbx": "trip_recover.fbx",
@@ -79,7 +81,7 @@
       "clearHorizontalDrift": false,
       "centerStartXz": true,
       "loopBlendRatio": 0.0,
-      "armSpaceOffsetDeg": 5.0
+      "armSpaceOffsetDeg": 3.5
     },
     "peek": {
       "fbx": "peek.fbx",
@@ -88,7 +90,7 @@
       "groundMode": "standing_ground",
       "clearHorizontalDrift": true,
       "loopBlendRatio": 0.0,
-      "armSpaceOffsetDeg": 4.5
+      "armSpaceOffsetDeg": 3.0
     }
   }
 }

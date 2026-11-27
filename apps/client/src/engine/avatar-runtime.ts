@@ -82,14 +82,13 @@ export class AvatarRuntime {
     avatarY: 0,
     avatarZ: 0,
     avatarYaw: 0,
+    headHeightOffsetM: 1.24,
   };
   private readonly mouseCtxScratch: MouseGazeContext = {
     hoverActive: false,
     x: 0,
     y: 0,
     idleSec: 10,
-    aversionX: 0,
-    aversionY: 0,
   };
   private activeCameraReflex: CameraAwarenessReaction | null = null;
   private cameraReflexRemainingSec = 0;
@@ -127,6 +126,7 @@ export class AvatarRuntime {
 
   private pokeBlushPulse = 0;
   private modelLacksNativeBlush = false;
+  private headHeightOffsetM = 1.24;
 
   /** Pre-allocated choreography arbiter for Stage 5A voice directives. */
   public readonly choreography: ChoreographyEngine;
@@ -246,6 +246,16 @@ export class AvatarRuntime {
 
   public setModelLacksNativeBlush(lacks: boolean): void {
     this.modelLacksNativeBlush = lacks;
+  }
+
+  public setHeadHeightOffsetM(headHeightOffsetM: number): void {
+    if (Number.isFinite(headHeightOffsetM)) {
+      this.headHeightOffsetM = clamp(headHeightOffsetM, 0.5, 2.2);
+    }
+  }
+
+  public getHeadHeightOffsetM(): number {
+    return this.headHeightOffsetM;
   }
 
   public recordCameraSwitch(): void {
@@ -391,8 +401,13 @@ export class AvatarRuntime {
       }
     }
 
+    const effectiveHeadHeightM =
+      inputs.headHeightOffsetM !== undefined && Number.isFinite(inputs.headHeightOffsetM)
+        ? clamp(inputs.headHeightOffsetM, 0.5, 2.2)
+        : this.headHeightOffsetM;
+
     this.headPosScratch.x = this.frame.locomotion.x;
-    this.headPosScratch.y = 1.24 + this.frame.locomotion.seatOffsetY;
+    this.headPosScratch.y = effectiveHeadHeightM + this.frame.locomotion.seatOffsetY;
     this.headPosScratch.z = this.frame.locomotion.z;
 
     if (inputs.cameraWorldPos || inputs.cameraMode) {
@@ -431,13 +446,21 @@ export class AvatarRuntime {
     this.attentionCtxScratch.avatarY = this.frame.locomotion.seatOffsetY;
     this.attentionCtxScratch.avatarZ = this.frame.locomotion.z;
     this.attentionCtxScratch.avatarYaw = this.frame.locomotion.yaw;
+    this.attentionCtxScratch.headHeightOffsetM = effectiveHeadHeightM;
+    if (inputs.cameraWorldPos) {
+      this.attentionCtxScratch.cameraX = inputs.cameraWorldPos.x;
+      this.attentionCtxScratch.cameraY = inputs.cameraWorldPos.y;
+      this.attentionCtxScratch.cameraZ = inputs.cameraWorldPos.z;
+    } else {
+      this.attentionCtxScratch.cameraX = undefined;
+      this.attentionCtxScratch.cameraY = undefined;
+      this.attentionCtxScratch.cameraZ = undefined;
+    }
 
     this.mouseCtxScratch.hoverActive = inputs.mouseHoverActive === true;
     this.mouseCtxScratch.x = inputs.mouseX ?? 0;
     this.mouseCtxScratch.y = inputs.mouseY ?? 0;
     this.mouseCtxScratch.idleSec = inputs.mouseIdleSec ?? 10;
-    this.mouseCtxScratch.aversionX = inputs.choreoGazeAversionX ?? 0;
-    this.mouseCtxScratch.aversionY = inputs.choreoGazeAversionY ?? 0;
 
     this.gazeEngine.step(
       dt,
@@ -554,8 +577,7 @@ export class AvatarRuntime {
       this.frame.activeLipSyncSource !== 'idle' ||
       this.frame.lipSyncAmplitude > 0.02 ||
       this.pokeBlushPulse > 0.02 ||
-      this.frame.choreography.waitingForTts ||
-      this.frame.choreography.motionSlot !== null ||
+      this.frame.choreography.isActive ||
       anyExpressionMoving ||
       this.gestureEngine.isGestureTransitioning();
 

@@ -1,4 +1,4 @@
-import { clamp, lerp, smoothstep } from './math.js';
+import { clamp, damp, lerp, smoothstep } from './math.js';
 import type {
   ExpressionChannel,
   ExpressionStateMap,
@@ -85,6 +85,7 @@ export class FacialMicroLifeEngine {
   private proximityCooldownSec = 0;
   private proximityActive = false;
   private proximityElapsedSec = 0;
+  private hoverCuriosityBlend = 0;
 
   private timeUntilNextRippleSec: number;
   private activeRippleKind: FacialMicroLifeRippleKind = 'none';
@@ -182,6 +183,13 @@ export class FacialMicroLifeEngine {
       }
       this.wasInFaceVicinity = inFaceVicinity;
 
+      const targetCuriosity =
+        inFaceVicinity && !input.touchDragActive && !input.cameraReflexActive ? 1 : 0;
+      this.hoverCuriosityBlend = damp(this.hoverCuriosityBlend, targetCuriosity, 8, dt);
+      if (this.hoverCuriosityBlend < 0.002 && targetCuriosity === 0) {
+        this.hoverCuriosityBlend = 0;
+      }
+
       if (this.activeRippleKind !== 'none') {
         this.rippleElapsedSec += dt;
         if (!isCalmIdle || this.rippleElapsedSec >= RIPPLE_DURATION_SEC) {
@@ -247,13 +255,14 @@ export class FacialMicroLifeEngine {
       expressions.surprised = clamp(expressions.surprised + upwardEyeBrighten, 0, 1);
     }
 
-    // 4. Mouse face-proximity "noticed you" micro-reaction (~0.25s)
+    // 4. Mouse face-proximity "noticed you" micro-reaction (~0.25s) + cheeky smirk/curiosity lift
     let proximityWeight = 0;
+    const proxYield = 1 - smoothstep(0.05, 0.25, Math.max(baseAngry, baseSad));
+    const proxBlinkYield = 1 - smoothstep(0.1, 0.45, expressions.blink);
+    const smirkYield = 1 - smoothstep(0.1, 0.4, Math.max(basePout, baseSad, baseAngry));
     if (this.proximityActive) {
       const u = clamp(this.proximityElapsedSec / PROXIMITY_DURATION_SEC, 0, 1);
       proximityWeight = Math.sin(Math.PI * u);
-      const proxYield = 1 - smoothstep(0.05, 0.25, Math.max(baseAngry, baseSad));
-      const proxBlinkYield = 1 - smoothstep(0.1, 0.45, expressions.blink);
       expressions.surprised = clamp(
         expressions.surprised + 0.075 * proximityWeight * proxYield * proxBlinkYield,
         0,
@@ -264,9 +273,28 @@ export class FacialMicroLifeEngine {
         0,
         1,
       );
+      expressions.smirk = clamp(
+        expressions.smirk + 0.115 * proximityWeight * proxYield * smirkYield,
+        0,
+        1,
+      );
+      const maxExtraLeft = Math.max(0, 1 - expressions.blink);
+      expressions.blinkLeft = clamp(
+        Math.max(
+          expressions.blinkLeft,
+          Math.min(0.045 * proximityWeight * proxYield * proxBlinkYield, maxExtraLeft),
+        ),
+        0,
+        1,
+      );
+    }
+    if (this.hoverCuriosityBlend > 0.002) {
+      const hoverLift = this.hoverCuriosityBlend * proxYield * smirkYield;
+      expressions.smirk = clamp(expressions.smirk + 0.06 * hoverLift, 0, 1);
+      expressions.happy = clamp(expressions.happy + 0.03 * hoverLift, 0, 1);
     }
 
-    // 5. Calm idle micro-ripple (6–12s): thoughtful squint, gentle sigh, or playful mouth uptick
+    // 5. Calm idle micro-ripple (6–12s): cheeky squint, gentle sigh, or playful mouth uptick
     let idleRippleWeight = 0;
     if (this.activeRippleKind !== 'none') {
       const u = clamp(this.rippleElapsedSec / RIPPLE_DURATION_SEC, 0, 1);
@@ -276,16 +304,17 @@ export class FacialMicroLifeEngine {
           const squintYield = 1 - smoothstep(0.1, 0.4, expressions.blink);
           const maxExtra = Math.max(0, 1 - expressions.blink);
           expressions.blinkLeft = clamp(
-            Math.max(expressions.blinkLeft, Math.min(0.14 * idleRippleWeight * squintYield, maxExtra)),
+            Math.max(expressions.blinkLeft, Math.min(0.16 * idleRippleWeight * squintYield, maxExtra)),
             0,
             1,
           );
           expressions.blinkRight = clamp(
-            Math.max(expressions.blinkRight, Math.min(0.1 * idleRippleWeight * squintYield, maxExtra)),
+            Math.max(expressions.blinkRight, Math.min(0.09 * idleRippleWeight * squintYield, maxExtra)),
             0,
             1,
           );
           expressions.relaxed = clamp(expressions.relaxed + 0.04 * idleRippleWeight, 0, 1);
+          expressions.smirk = clamp(expressions.smirk + 0.055 * idleRippleWeight * smirkYield, 0, 1);
           break;
         }
         case 'sigh': {
@@ -294,12 +323,13 @@ export class FacialMicroLifeEngine {
             visemes.oh = clamp(Math.max(visemes.oh, 0.08 * idleRippleWeight), 0, 1);
             visemes.aa = clamp(Math.max(visemes.aa, 0.04 * idleRippleWeight), 0, 1);
           }
-          expressions.relaxed = clamp(expressions.relaxed + 0.05 * idleRippleWeight, 0, 1);
+          expressions.relaxed = clamp(expressions.relaxed + 0.055 * idleRippleWeight, 0, 1);
           break;
         }
         case 'mouth_uptick': {
-          expressions.happy = clamp(expressions.happy + 0.085 * idleRippleWeight, 0, 1);
-          expressions.smirk = clamp(expressions.smirk + 0.07 * idleRippleWeight, 0, 1);
+          expressions.happy = clamp(expressions.happy + 0.09 * idleRippleWeight, 0, 1);
+          expressions.smirk = clamp(expressions.smirk + 0.105 * idleRippleWeight, 0, 1);
+          expressions.blush = clamp(expressions.blush + 0.025 * idleRippleWeight * proxYield, 0, 1);
           break;
         }
       }

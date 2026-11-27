@@ -1,6 +1,6 @@
 import type { RoomQualityTier, RoomWeatherCondition } from '@neeko/protocol';
 import { Canvas } from '@react-three/fiber';
-import { useCallback, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { TONE_MAPPING_EXPOSURE } from '../engine/lookdev-qa.js';
 import { CameraRig } from './CameraRig.js';
@@ -52,6 +52,27 @@ export function NeekoCanvas({
   const ndcScratchRef = useRef(new THREE.Vector2());
   const proxyListScratchRef = useRef<THREE.Object3D[]>([]);
   const lastMouseClientRef = useRef<{ x: number; y: number } | null>(null);
+  const orbitTapRef = useRef<{
+    pointerId: number | null;
+    startX: number;
+    startY: number;
+    startMs: number;
+    maxDistSq: number;
+  }>({
+    pointerId: null,
+    startX: 0,
+    startY: 0,
+    startMs: 0,
+    maxDistSq: 0,
+  });
+
+  useEffect(() => {
+    if (freeOrbit) {
+      bridge.inputs.mouseHoverActive = false;
+      bridge.inputs.touchDragActive = false;
+      lastMouseClientRef.current = null;
+    }
+  }, [bridge, freeOrbit]);
 
   const performProxyTapRaycast = useCallback(
     (clientX: number, clientY: number) => {
@@ -107,17 +128,31 @@ export function NeekoCanvas({
       bridge.onUserActivityCallback?.();
       if (e.button !== 0 && e.pointerType === 'mouse') return;
 
-      if (!bridge.freeOrbit) {
+      const isFreeOrbit = freeOrbit || bridge.freeOrbit;
+      if (!isFreeOrbit) {
         e.currentTarget.setPointerCapture(e.pointerId);
       }
+
+      const nowMs = performance.now();
+      if (orbitTapRef.current.pointerId === null) {
+        orbitTapRef.current.pointerId = e.pointerId;
+        orbitTapRef.current.startX = e.clientX;
+        orbitTapRef.current.startY = e.clientY;
+        orbitTapRef.current.startMs = nowMs;
+        orbitTapRef.current.maxDistSq = 0;
+      } else {
+        // Multi-touch detected: invalidate tap candidate
+        orbitTapRef.current.maxDistSq = 9999;
+      }
+
       bridge.touchTracker.onPointerDown({
         pointerId: e.pointerId,
         clientX: e.clientX,
         clientY: e.clientY,
-        timeMs: performance.now(),
+        timeMs: nowMs,
       });
     },
-    [bridge],
+    [bridge, freeOrbit],
   );
 
   const handlePointerMove = useCallback(
@@ -125,9 +160,19 @@ export function NeekoCanvas({
       const container = containerRef.current;
       if (!container) return;
       const rect = container.getBoundingClientRect();
+      const isFreeOrbit = freeOrbit || bridge.freeOrbit;
 
-      // Passive desktop mouse hover gaze tracking (eyes-first -> delayed head, zero setState)
-      if (e.pointerType === 'mouse' && !bridge.freeOrbit && rect.width > 1 && rect.height > 1) {
+      if (orbitTapRef.current.pointerId === e.pointerId) {
+        const dx = e.clientX - orbitTapRef.current.startX;
+        const dy = e.clientY - orbitTapRef.current.startY;
+        const distSq = dx * dx + dy * dy;
+        if (distSq > orbitTapRef.current.maxDistSq) {
+          orbitTapRef.current.maxDistSq = distSq;
+        }
+      }
+
+      // Passive desktop mouse hover gaze tracking (disabled during free-orbit so OrbitControls owns camera)
+      if (e.pointerType === 'mouse' && !isFreeOrbit && rect.width > 1 && rect.height > 1) {
         const last = lastMouseClientRef.current;
         const movedEnough =
           !last || Math.hypot(e.clientX - last.x, e.clientY - last.y) >= 2;
@@ -155,7 +200,7 @@ export function NeekoCanvas({
         rect,
       );
 
-      if (isDrag && !bridge.freeOrbit) {
+      if (isDrag && !isFreeOrbit) {
         bridge.inputs.touchDragActive = true;
         bridge.inputs.touchX = bridge.touchTracker.gazeX;
         bridge.inputs.touchY = bridge.touchTracker.gazeY;
@@ -164,7 +209,7 @@ export function NeekoCanvas({
         bridge.scheduler.markActivity(performance.now());
       }
     },
-    [bridge],
+    [bridge, freeOrbit],
   );
 
   const handlePointerLeave = useCallback(() => {
@@ -178,24 +223,41 @@ export function NeekoCanvas({
         e.currentTarget.releasePointerCapture(e.pointerId);
       }
 
+      const nowMs = performance.now();
+      const tapRef = orbitTapRef.current;
+      let withinStrictOrbitTap = true;
+      if (tapRef.pointerId === e.pointerId) {
+        const dx = e.clientX - tapRef.startX;
+        const dy = e.clientY - tapRef.startY;
+        const finalDistSq = Math.max(tapRef.maxDistSq, dx * dx + dy * dy);
+        const elapsedMs = nowMs - tapRef.startMs;
+        withinStrictOrbitTap = finalDistSq <= 64 && elapsedMs <= 260;
+        tapRef.pointerId = null;
+        tapRef.maxDistSq = 0;
+      }
+
       const outcome = bridge.touchTracker.onPointerUp({
         pointerId: e.pointerId,
         clientX: e.clientX,
         clientY: e.clientY,
-        timeMs: performance.now(),
+        timeMs: nowMs,
       });
 
       bridge.inputs.touchDragActive = false;
 
-      if (outcome.kind === 'tap') {
+      if (outcome.kind === 'tap' && (!(freeOrbit || bridge.freeOrbit) || withinStrictOrbitTap)) {
         performProxyTapRaycast(outcome.clientX, outcome.clientY);
       }
     },
-    [bridge, performProxyTapRaycast],
+    [bridge, freeOrbit, performProxyTapRaycast],
   );
 
   const handlePointerCancel = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
+      if (orbitTapRef.current.pointerId === e.pointerId) {
+        orbitTapRef.current.pointerId = null;
+        orbitTapRef.current.maxDistSq = 0;
+      }
       bridge.touchTracker.onPointerCancel(e.pointerId);
       bridge.inputs.touchDragActive = false;
     },

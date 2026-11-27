@@ -31,6 +31,7 @@ export interface FileMemoryStoreOptions {
   readonly clock?: Clock;
   readonly maxPastMessages?: number;
   readonly pastMessageWindowHours?: number;
+  readonly maxAppliedEventIds?: number;
   readonly maxTrackedEventIds?: number;
 }
 
@@ -114,7 +115,7 @@ export class FileMemoryStore {
     this.clock = options.clock ?? systemClock;
     this.maxPastMessages = options.maxPastMessages ?? 100;
     this.pastMessageWindowHours = options.pastMessageWindowHours ?? 48;
-    this.maxTrackedEventIds = options.maxTrackedEventIds ?? 500;
+    this.maxTrackedEventIds = options.maxAppliedEventIds ?? options.maxTrackedEventIds ?? 500;
 
     this.userRulesPath = path.join(this.rootDir, 'user_rules.md');
     this.userNotesDir = path.join(this.rootDir, 'user_notes');

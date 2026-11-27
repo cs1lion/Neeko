@@ -1,6 +1,6 @@
 ---
 name: capture-idea
-description: "Quickly capture a sudden inspiration mid-coding into docs/IDEAS_BACKLOG.md or a draft ADR without interrupting the main coding flow."
+description: "Quickly capture a sudden inspiration mid-coding into docs/IDEAS_BACKLOG.md without interrupting the main coding flow."
 ---
 
 # Capture Idea (`/capture-idea`)
@@ -13,15 +13,11 @@ Use this skill when a sudden idea, future optimization, or architectural thought
 
 ## Steps
 
-1. **Classify**:
-   - **Deferred feature / inspiration / experiment**: Append a concise bullet entry to `docs/IDEAS_BACKLOG.md` (creating it with a `# Ideas Backlog` header if absent):
-     ```markdown
-     - **[YYYY-MM-DD]** `[topic-1, topic-2]` **Short title** — One-line description and when/why to revisit.
-     ```
-   - **Structural decision candidate (needs later review)**: Create a draft ADR `docs/ADR/ADR-00N-xxx.md` with `status: "draft"` in its YAML frontmatter.
+1. **Append to Backlog**:
+   Append a concise bullet entry under the matching section in `docs/IDEAS_BACKLOG.md` (creating it with a `# Neeko Ideas Backlog` header if absent):
+   ```markdown
+   - **[YYYY-MM-DD]** `[topic-1, topic-2]` **Short title** — One-line description and when/why to revisit.
+   ```
 
-2. **Refresh Index**:
-   - Run `pnpm knowledge:index` so `docs/KNOWLEDGE_INDEX.md` stays in sync.
-
-3. **Resume**:
-   - Immediately continue the current coding task.
+2. **Resume**:
+   Immediately continue the current coding task.

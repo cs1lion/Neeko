@@ -64,7 +64,7 @@ const VignetteShader = {
 };
 
 /**
- * Restrained high-threshold selective bloom (`threshold > 0.95`) for `Standard` and `Ultra` tiers,
+ * Restrained high-threshold selective bloom (`threshold = 1.35`) for `Standard` and `Ultra` tiers,
  * plus optional QA BloomGuard (0 DC when disabled) and subtle film Vignette after OutputPass.
  */
 export function SelectiveBloomEffect({ qualityTier, bridge }: SelectiveBloomEffectProps) {
@@ -95,9 +95,9 @@ export function SelectiveBloomEffect({ qualityTier, bridge }: SelectiveBloomEffe
     );
     const bloomPass = new UnrealBloomPass(
       bloomRes,
-      qualityTier === 'ultra' ? 0.3 : 0.24,
-      0.48,
-      1.35, // Strict HDR threshold (> 1.35) so bright white apron/cuffs never bloom halo
+      qualityTier === 'ultra' ? 0.38 : 0.3,
+      0.56,
+      1.35, // Strict HDR threshold (= 1.35) so Cyber-Cream hoodie and white socks never bloom halo
     );
     const outputPass = new OutputPass();
     const vignettePass = new ShaderPass(VignetteShader);

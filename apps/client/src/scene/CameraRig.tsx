@@ -8,6 +8,13 @@ import {
 } from '../engine/camera-framing.js';
 import { damp } from '../engine/math.js';
 import { computeFovCompensatedDistance } from '../engine/lookdev-qa.js';
+import {
+  clampOrbitTargetInPlace,
+  computeOrbitPresetPose,
+  DEFAULT_ORBIT_TARGET_BOUNDS,
+  getOrbitPresetFov,
+  ORBIT_CONTROLS_CONFIG,
+} from '../engine/orbit-camera.js';
 import type { SceneBridge } from './scene-bridge.js';
 
 interface CameraRigProps {
@@ -41,6 +48,8 @@ export function CameraRig({ bridge, freeOrbit }: CameraRigProps) {
   const appliedWidthRef = useRef(-1);
   const appliedHeightRef = useRef(-1);
   const controlsRef = useRef<OrbitControls | null>(null);
+  const lastOrbitSeqRef = useRef(-1);
+  const sizeRef = useRef({ width: 1280, height: 800 });
 
   useEffect(() => {
     bridge.activeCamera = camera;
@@ -63,21 +72,51 @@ export function CameraRig({ bridge, freeOrbit }: CameraRigProps) {
 
     const controls = new OrbitControls(camera, gl.domElement);
     controls.enableDamping = true;
-    controls.dampingFactor = 0.08;
+    controls.dampingFactor = ORBIT_CONTROLS_CONFIG.dampingFactor;
     controls.enablePan = true;
-    controls.minDistance = 0.55;
-    controls.maxDistance = 4.6;
-    controls.maxPolarAngle = Math.PI * 0.52;
+    controls.screenSpacePanning = true;
+    controls.minDistance = ORBIT_CONTROLS_CONFIG.minDistance;
+    controls.maxDistance = ORBIT_CONTROLS_CONFIG.maxDistance;
+    controls.minAzimuthAngle = -Infinity;
+    controls.maxAzimuthAngle = Infinity;
+    controls.minPolarAngle = ORBIT_CONTROLS_CONFIG.minPolarAngle;
+    controls.maxPolarAngle = ORBIT_CONTROLS_CONFIG.maxPolarAngle;
+
+    clampOrbitTargetInPlace(currentTargetRef.current, DEFAULT_ORBIT_TARGET_BOUNDS);
     controls.target.copy(currentTargetRef.current);
     controls.update();
 
-    const onControlChange = () => {
+    if (!bridge.orbitTransition.active) {
+      const aspect = sizeRef.current.width / Math.max(1, sizeRef.current.height);
+      computeOrbitPresetPose(
+        'avatar',
+        bridge.runtime.frame.locomotion,
+        bridge.modelMetrics,
+        aspect,
+        bridge.orbitTransition.targetPos,
+        bridge.orbitTransition.targetLookAt,
+      );
+      bridge.orbitTransition.targetFov = getOrbitPresetFov('avatar');
+      bridge.orbitTransition.active = true;
+      bridge.orbitTransition.seq += 1;
+    }
+    lastOrbitSeqRef.current = bridge.orbitTransition.seq;
+
+    const onControlStart = () => {
+      bridge.orbitTransition.active = false;
       bridge.scheduler.markActivity(performance.now());
     };
+    const onControlChange = () => {
+      clampOrbitTargetInPlace(controls.target, DEFAULT_ORBIT_TARGET_BOUNDS);
+      bridge.scheduler.markActivity(performance.now());
+    };
+
+    controls.addEventListener('start', onControlStart);
     controls.addEventListener('change', onControlChange);
     controlsRef.current = controls;
 
     return () => {
+      controls.removeEventListener('start', onControlStart);
       controls.removeEventListener('change', onControlChange);
       controls.dispose();
       controlsRef.current = null;
@@ -98,6 +137,8 @@ export function CameraRig({ bridge, freeOrbit }: CameraRigProps) {
     const dt = bridge.lastFrameDeltaSec;
     const width = Math.max(1, size.width);
     const height = Math.max(1, size.height);
+    sizeRef.current.width = width;
+    sizeRef.current.height = height;
     const aspect = width / height;
 
     // 1. Smoothly apply `setViewOffset` when Bottom Sheet opens across all fixed modes
@@ -126,9 +167,55 @@ export function CameraRig({ bridge, freeOrbit }: CameraRigProps) {
 
     // 2. If user is in Free Orbit mode, let OrbitControls own position/target cleanly
     if (controlsRef.current) {
-      controlsRef.current.update();
-      currentTargetRef.current.copy(controlsRef.current.target);
-      const orbitFov = bridge.lookDevQa.fovOverride ?? 36;
+      const controls = controlsRef.current;
+      initializedRef.current = true;
+
+      if (bridge.orbitTransition.active) {
+        if (lastOrbitSeqRef.current !== bridge.orbitTransition.seq) {
+          lastOrbitSeqRef.current = bridge.orbitTransition.seq;
+          // Flush residual OrbitControls inertia before gliding to a preset
+          controls.enableDamping = false;
+          controls.saveState();
+          controls.reset();
+          controls.enableDamping = true;
+        }
+
+        const lambda = 6.5;
+        const tPos = bridge.orbitTransition.targetPos;
+        const tLook = bridge.orbitTransition.targetLookAt;
+
+        camera.position.x = damp(camera.position.x, tPos.x, lambda, dt);
+        camera.position.y = damp(camera.position.y, tPos.y, lambda, dt);
+        camera.position.z = damp(camera.position.z, tPos.z, lambda, dt);
+
+        controls.target.x = damp(controls.target.x, tLook.x, lambda, dt);
+        controls.target.y = damp(controls.target.y, tLook.y, lambda, dt);
+        controls.target.z = damp(controls.target.z, tLook.z, lambda, dt);
+        clampOrbitTargetInPlace(controls.target, DEFAULT_ORBIT_TARGET_BOUNDS);
+
+        const err =
+          Math.abs(camera.position.x - tPos.x) +
+          Math.abs(camera.position.y - tPos.y) +
+          Math.abs(camera.position.z - tPos.z) +
+          Math.abs(controls.target.x - tLook.x) +
+          Math.abs(controls.target.y - tLook.y) +
+          Math.abs(controls.target.z - tLook.z);
+
+        if (err < 0.004) {
+          camera.position.set(tPos.x, tPos.y, tPos.z);
+          controls.target.set(tLook.x, tLook.y, tLook.z);
+          clampOrbitTargetInPlace(controls.target, DEFAULT_ORBIT_TARGET_BOUNDS);
+          bridge.orbitTransition.active = false;
+        } else {
+          bridge.scheduler.markActivity(performance.now());
+        }
+      }
+
+      controls.update();
+      clampOrbitTargetInPlace(controls.target, DEFAULT_ORBIT_TARGET_BOUNDS);
+      currentTargetRef.current.copy(controls.target);
+
+      const orbitFov = bridge.lookDevQa.fovOverride ?? bridge.orbitTransition.targetFov;
       if (camera instanceof THREE.PerspectiveCamera && Math.abs(camera.fov - orbitFov) > 0.08) {
         camera.fov = damp(camera.fov, orbitFov, 5.5, dt);
         camera.updateProjectionMatrix();
