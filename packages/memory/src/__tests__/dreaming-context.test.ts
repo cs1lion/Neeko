@@ -10,7 +10,12 @@ import {
   type ReasoningToolResponse,
 } from '@neeko/protocol';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { FileMemoryStore, runNightlyDreaming, StubReasoningProvider } from '../index.js';
+import {
+  FileMemoryStore,
+  removeTreeRobust,
+  runNightlyDreaming,
+  StubReasoningProvider,
+} from '../index.js';
 
 describe('@neeko/memory Step 4 Dreaming context upgrade', () => {
   let tmpDir: string;
@@ -20,7 +25,7 @@ describe('@neeko/memory Step 4 Dreaming context upgrade', () => {
   });
 
   afterEach(async () => {
-    await fs.rm(tmpDir, { recursive: true, force: true });
+    await removeTreeRobust(tmpDir);
   });
 
   it('forwards optional soulExcerpt and existingNoteSummaries without breaking stub parsing or idempotency', async () => {

@@ -23,7 +23,7 @@ import {
   type SessionSnapshot,
 } from '@neeko/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { FileMemoryStore } from '../../../../packages/memory/src/index.js';
+import { FileMemoryStore, removeTreeRobust } from '../../../../packages/memory/src/index.js';
 import {
   BrainHttpServer,
   GovernedBrain,
@@ -371,7 +371,7 @@ describe('Feishu IM full round trip: inbound -> Brain -> ReversePusher -> Channe
   });
 
   afterEach(async () => {
-    await fs.rm(tmpDir, { recursive: true, force: true });
+    await removeTreeRobust(tmpDir);
   });
 
   it('delivers the persona reply and the DeferredApproval card back to Feishu', async () => {

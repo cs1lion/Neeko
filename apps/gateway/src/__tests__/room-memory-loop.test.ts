@@ -1,7 +1,11 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { FileMemoryStore, StubReasoningProvider } from '../../../../packages/memory/src/index.js';
+import {
+  FileMemoryStore,
+  removeTreeRobust,
+  StubReasoningProvider,
+} from '../../../../packages/memory/src/index.js';
 import {
   DeskBriefResponseSchema,
   emotionToAvatarHint,
@@ -110,7 +114,7 @@ describe('Step 5B / T8 — Desk brief API, silent_remember, roomOnly reply & Dre
       const fn = cleanupFns.pop();
       if (fn) await fn();
     }
-    await fs.rm(tmpDir, { recursive: true, force: true });
+    await removeTreeRobust(tmpDir);
   });
 
   it('processes silent_remember without IM/LLM burn, digests into diary/user_notes via Dreaming, serves /api/room/desk-brief, and gates reply_in_room', async () => {

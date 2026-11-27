@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { FileMemoryStore } from '@neeko/memory';
+import { FileMemoryStore, removeTreeRobust } from '@neeko/memory';
 import { createFixedClock, type BrainDeltaEvent } from '@neeko/protocol';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
@@ -20,7 +20,7 @@ describe('@neeko/brain governance, approvals, and clocked outbox', () => {
   });
 
   afterEach(async () => {
-    await fs.rm(tmpDir, { recursive: true, force: true });
+    await removeTreeRobust(tmpDir);
   });
 
   it('forces external sources to untrusted, wraps with nonce delimiters, and hard-blocks prompt-injection write proposals', async () => {

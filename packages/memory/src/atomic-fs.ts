@@ -56,3 +56,70 @@ export async function atomicWriteFile(filePath: string, content: string): Promis
 export async function atomicWriteJson(filePath: string, value: unknown): Promise<void> {
   await atomicWriteFile(filePath, `${JSON.stringify(value, null, 2)}\n`);
 }
+
+export interface RemoveTreeOptions {
+  /** Total removal passes, including the first one. Defaults to 5. */
+  readonly attempts?: number;
+  /** Delay before the next pass. Defaults to 100ms. */
+  readonly retryDelayMs?: number;
+}
+
+const RETRYABLE_REMOVE_CODES = new Set([
+  'ENOTEMPTY',
+  'EBUSY',
+  'EPERM',
+  'EACCES',
+  'ENFILE',
+  'EMFILE',
+]);
+
+const DEFAULT_REMOVE_ATTEMPTS = 5;
+const DEFAULT_REMOVE_RETRY_DELAY_MS = 100;
+
+/**
+ * Recursively removes `dirPath`, retrying the whole pass on transient
+ * "still in use / not empty" errors.
+ *
+ * WHY THIS EXISTS: `fs.rm`'s own `maxRetries`/`retryDelay` options only retry
+ * EBUSY/EMFILE/ENFILE/EPERM — they skip ENOTEMPTY. On Linux a producer that is
+ * still writing into the tree while teardown runs therefore makes `fs.rm`
+ * fail hard with `ENOTEMPTY: directory not empty, rmdir '<dir>'` (the mkdtemp
+ * teardown race behind the red CI job), and passing `maxRetries` is a no-op
+ * there. Re-running the whole removal is what actually recovers: by the next
+ * pass the racing write has landed and is visible to the walker.
+ *
+ * A tree that is already gone (ENOENT), or whose path can no longer be
+ * traversed (ENOTDIR, e.g. an ancestor was removed by a concurrent teardown),
+ * counts as success, so callers can use this in `afterEach`/`afterAll` hooks
+ * without guarding existence first.
+ */
+export async function removeTreeRobust(
+  dirPath: string,
+  options: RemoveTreeOptions = {},
+): Promise<void> {
+  const attempts = Math.max(1, options.attempts ?? DEFAULT_REMOVE_ATTEMPTS);
+  const retryDelayMs = Math.max(0, options.retryDelayMs ?? DEFAULT_REMOVE_RETRY_DELAY_MS);
+
+  let lastError: unknown;
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    try {
+      await fs.rm(dirPath, { recursive: true, force: true });
+      return;
+    } catch (err) {
+      if (!isErrnoWithCode(err) || err.code === undefined) {
+        throw err;
+      }
+      if (err.code === 'ENOENT' || err.code === 'ENOTDIR') {
+        return;
+      }
+
+      lastError = err;
+      if (!RETRYABLE_REMOVE_CODES.has(err.code) || attempt === attempts - 1) {
+        throw err;
+      }
+      await sleepMs(retryDelayMs);
+    }
+  }
+
+  throw lastError ?? new Error(`removeTreeRobust: failed to remove ${dirPath}`);
+}

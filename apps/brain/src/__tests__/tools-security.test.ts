@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { FileMemoryStore } from '@neeko/memory';
+import { FileMemoryStore, removeTreeRobust } from '@neeko/memory';
 import { createFixedClock } from '@neeko/protocol';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { SqliteBrainStore } from '../brain-store.js';
@@ -22,7 +22,7 @@ describe('Step 4 T3 — Zero-Trust Action Toolboxes & Patrol', () => {
   });
 
   afterEach(async () => {
-    await fs.rm(tmpDir, { recursive: true, force: true });
+    await removeTreeRobust(tmpDir);
   });
 
   it('enforces GitHub repo allowlist, blocks unapproved writes, and exposes no merge_pr tool', async () => {

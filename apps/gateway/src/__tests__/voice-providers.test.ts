@@ -7,6 +7,7 @@ import {
   type AsrStreamProvider,
   type TtsStreamProvider,
 } from '@neeko/protocol';
+import { removeTreeRobust } from '../../../../packages/memory/src/index.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AliyunParaformerAsrAdapter } from '../voice/asr-paraformer.js';
 import { VoiceBudgetTracker } from '../voice/budget-tracker.js';
@@ -138,7 +139,7 @@ describe('Task 4A — SentenceChunker, VoiceBudgetTracker & ASR/TTS Adapters', (
   });
 
   afterEach(async () => {
-    await fs.rm(tmpDir, { recursive: true, force: true });
+    await removeTreeRobust(tmpDir);
   });
 
   it('strips markdown/stage directions and chunks first sentence aggressively on punctuation', () => {

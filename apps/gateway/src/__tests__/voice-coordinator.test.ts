@@ -17,7 +17,7 @@ import {
 } from '@neeko/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
-import { FileMemoryStore } from '../../../../packages/memory/src/index.js';
+import { FileMemoryStore, removeTreeRobust } from '../../../../packages/memory/src/index.js';
 import { GovernedBrain, SqliteBrainStore } from '../../../brain/src/index.js';
 import type { BrainTransport } from '../brain-transport.js';
 import { GatewayServer } from '../gateway-server.js';
@@ -136,7 +136,7 @@ describe('Task 4B — VoiceSessionCoordinator (barge-in, 2.5s hot-inject, task q
   });
 
   afterEach(async () => {
-    await fs.rm(tmpDir, { recursive: true, force: true });
+    await removeTreeRobust(tmpDir);
   });
 
   it('drops unvoiced turn when playedMs < 150 and truncates played text when playedMs >= 150', async () => {
@@ -612,7 +612,7 @@ describe('Step 5A Review Fix Pass — Gateway & Brain Regressions', () => {
   });
 
   afterEach(async () => {
-    await fs.rm(tmpDir, { recursive: true, force: true });
+    await removeTreeRobust(tmpDir);
   });
 
   it('Paraformer returns session synchronously, buffers pre-roll before task-started, accumulates multi-sentence utterances, and avoids unhandled rejections on mid-stream error', async () => {

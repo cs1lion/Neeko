@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { FileMemoryStore } from '@neeko/memory';
+import { FileMemoryStore, removeTreeRobust } from '@neeko/memory';
 import {
   createFixedClock,
   type PersonaExpressionProvider,
@@ -24,7 +24,7 @@ describe('@neeko/brain core loop', () => {
   });
 
   afterEach(async () => {
-    await fs.rm(tmpDir, { recursive: true, force: true });
+    await removeTreeRobust(tmpDir);
   });
 
   it('configures WAL/PRAGMAs/indexes and enforces single-active lease + fencing checks', async () => {

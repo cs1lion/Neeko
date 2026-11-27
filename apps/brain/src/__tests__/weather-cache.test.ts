@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { FileMemoryStore } from '@neeko/memory';
+import { FileMemoryStore, removeTreeRobust } from '@neeko/memory';
 import {
   createFixedClock,
   type ActionDescriptor,
@@ -27,7 +27,7 @@ describe('Step 5B / T3 — 45m cached RoomWeatherState & embodied activeTool amb
   });
 
   afterEach(async () => {
-    await fs.rm(tmpDir, { recursive: true, force: true });
+    await removeTreeRobust(tmpDir);
   });
 
   it('caches env.get_weather_time for 45 minutes and broadcasts activeTool during tool execution', async () => {

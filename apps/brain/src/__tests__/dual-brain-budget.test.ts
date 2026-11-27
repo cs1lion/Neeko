@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { FileMemoryStore } from '@neeko/memory';
+import { FileMemoryStore, removeTreeRobust } from '@neeko/memory';
 import {
   BrainHealthStatusSchema,
   createFixedClock,
@@ -29,7 +29,7 @@ describe('Dual-Brain ADR-005 Pipeline, Dynamic SOUL.md & Token Budget (Step 4 T2
   });
 
   afterEach(async () => {
-    await fs.rm(tmpDir, { recursive: true, force: true });
+    await removeTreeRobust(tmpDir);
   });
 
   it('defaults DEFAULT_DAILY_TOKEN_BUDGET to 2_000_000 (10x baseline)', () => {

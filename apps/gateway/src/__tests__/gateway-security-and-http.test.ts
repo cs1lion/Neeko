@@ -11,7 +11,7 @@ import {
 } from '@neeko/protocol';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
-import { FileMemoryStore } from '../../../../packages/memory/src/index.js';
+import { FileMemoryStore, removeTreeRobust } from '../../../../packages/memory/src/index.js';
 import { GovernedBrain, SqliteBrainStore } from '../../../brain/src/index.js';
 import { HttpBrainTransport, type BrainTransport } from '../brain-transport.js';
 import { TelegramChannelAdapter } from '../channels/telegram-adapter.js';
@@ -65,7 +65,7 @@ describe('Step 4 hardening — webhook fail-closed, WS origin, login rate-limit 
       await brain.stop();
       brain = null;
     }
-    await fs.rm(tmpDir, { recursive: true, force: true });
+    await removeTreeRobust(tmpDir);
   });
 
   it('rejects Telegram webhook requests when no webhook secret is configured', async () => {
@@ -267,7 +267,7 @@ describe('Step 4 T4 — Gateway Public Auth/CSRF, Static 3D Hosting, Email Proxy
       const fn = cleanups.pop();
       if (fn) await fn();
     }
-    await fs.rm(tmpDir, { recursive: true, force: true });
+    await removeTreeRobust(tmpDir);
   });
 
   it('fails closed in production when NEEKO_OWNER_ACCESS_TOKEN is missing or too short', () => {
@@ -622,7 +622,7 @@ describe('Step 5B / T3 — Gateway static asset MIME, ETag/304 & tiered Cache-Co
       srv.closeAllConnections?.();
       await new Promise<void>((resolve) => srv.close(() => resolve()));
     }
-    await fs.rm(distDir, { recursive: true, force: true });
+    await removeTreeRobust(distDir);
   });
 
   async function startStaticServer(): Promise<string> {

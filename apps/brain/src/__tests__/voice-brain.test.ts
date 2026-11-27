@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { FileMemoryStore } from '../../../../packages/memory/src/index.js';
+import { FileMemoryStore, removeTreeRobust } from '../../../../packages/memory/src/index.js';
 import {
   createFixedClock,
   type BrainDeltaEvent,
@@ -30,7 +30,7 @@ describe('Task 3 — Brain Voice Context, voice_call_summary & callScoped reflow
       await brain.stop();
       brain = null;
     }
-    await fs.rm(tmpDir, { recursive: true, force: true });
+    await removeTreeRobust(tmpDir);
   });
 
   it('exposes GET /internal/voice/context with soul, emotion, recent turns, and tools', async () => {

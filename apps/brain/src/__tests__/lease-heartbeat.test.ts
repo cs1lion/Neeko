@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { FileMemoryStore } from '@neeko/memory';
+import { FileMemoryStore, removeTreeRobust } from '@neeko/memory';
 import type {
   BrainDeltaEvent,
   ReasoningModelProvider,
@@ -29,7 +29,7 @@ describe('Brain worker lease resilience under slow model calls', () => {
   });
 
   afterEach(async () => {
-    await fs.rm(tmpDir, { recursive: true, force: true });
+    await removeTreeRobust(tmpDir);
   });
 
   it('keeps the lease alive during a slow handler and commits the event instead of leaving it processing', async () => {

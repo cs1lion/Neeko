@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { removeTreeRobust } from '../../../../packages/memory/src/index.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { loadRepoEnvFile } from '../env-file.js';
 import { parsePositiveNumberEnv } from '../env-parse.js';
@@ -18,7 +19,7 @@ describe('repo .env loader', () => {
 
   afterEach(async () => {
     for (const key of TEST_KEYS) delete process.env[key];
-    await fs.rm(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    await removeTreeRobust(tmpDir);
   });
 
   it('applies missing keys, preserves existing ones, and never requires quotes', async () => {

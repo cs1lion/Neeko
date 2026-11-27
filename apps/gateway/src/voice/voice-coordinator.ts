@@ -460,7 +460,13 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
           finishedText = (await asr.finishUtterance()).trim();
           state.lastAsrTailMs = Math.max(0, Math.round(this.clock.nowMs() - utteranceEndAtMs));
           this.budgetTracker.recordAsrSeconds(elapsedSec);
-          void this.budgetTracker.flushToDisk(false).catch(() => {});
+          // Hot path stays fire-and-forget on purpose (awaiting here would add a
+          // disk round-trip to ASR-finish latency). The write is still drained by
+          // `drainBudgetFlushes` on every teardown path, and skipped outright once
+          // the session is closing so no flush can start after teardown has drained.
+          if (!state.closed) {
+            void this.budgetTracker.flushToDisk(false).catch(() => {});
+          }
         } catch (err) {
           asrFailed = true;
           state.socket.sendJson({
@@ -1026,7 +1032,11 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
         });
       }
 
-      await this.budgetTracker.flushToDisk(false);
+      // Skipped once the session is closing so no budget write can start after
+      // finalizeSession has drained; finalize's own force flush persists it.
+      if (!state.closed) {
+        await this.budgetTracker.flushToDisk(false);
+      }
 
       if (options.isBackgroundTask) {
         state.inFlightTask = null;
@@ -1095,6 +1105,16 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
     });
   }
 
+  /**
+   * Waits for every budget flush already handed to the tracker (notably the
+   * fire-and-forget ASR-finish flush) to settle. Rejections are swallowed: the
+   * tracker keeps failures off its chain, and teardown must not fail because a
+   * usage file could not be written.
+   */
+  private async drainBudgetFlushes(): Promise<void> {
+    await this.budgetTracker.waitForPendingFlushes().catch(() => {});
+  }
+
   private async handleClose(
     state: ActiveSessionState,
     reason: VoiceSocketCloseReason,
@@ -1135,7 +1155,13 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
     }
     await state.asrProvider.closeIdle?.().catch(() => {});
 
+    // Drain every budget flush started before this point (including the
+    // fire-and-forget ASR-finish flush) BEFORE the final force flush, so no
+    // mkdir/writeFile/rename can outlive session teardown and race a caller's
+    // temp-dir cleanup (CI: ENOTEMPTY on /tmp/neeko-voice-fix-*).
+    await this.drainBudgetFlushes();
     await this.budgetTracker.flushToDisk(true).catch(() => {});
+    await this.drainBudgetFlushes();
 
     if (state.inFlightTask) {
       state.pendingTaskQueue.unshift(state.inFlightTask);

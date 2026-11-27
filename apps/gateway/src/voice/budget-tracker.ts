@@ -64,6 +64,7 @@ export class VoiceBudgetTracker {
   private state: VoiceUsageSnapshot;
   private dirty = false;
   private lastPersistedMs = 0;
+  private flushChain: Promise<void> = Promise.resolve();
 
   constructor(options: VoiceBudgetTrackerOptions = {}) {
     this.usageFilePath = options.usageFilePath;
@@ -184,7 +185,25 @@ export class VoiceBudgetTracker {
     this.dirty = true;
   }
 
-  public async flushToDisk(force = false): Promise<void> {
+  /**
+   * Serializes every flush onto an internal chain, so awaiting one flush is
+   * guaranteed to drain all writes started before it. Without this, the
+   * fire-and-forget flush on ASR finish can interleave its
+   * `mkdir -> writeFile -> rename` with a later shutdown flush (corrupting the
+   * usage file on Windows) and outlive the caller's teardown.
+   */
+  public flushToDisk(force = false): Promise<void> {
+    const pending = this.flushChain.then(() => this.flushOnce(force));
+    this.flushChain = pending.catch(() => {});
+    return pending;
+  }
+
+  /** Resolves once every flush started so far has settled. */
+  public waitForPendingFlushes(): Promise<void> {
+    return this.flushChain;
+  }
+
+  private async flushOnce(force: boolean): Promise<void> {
     if (!this.usageFilePath) return;
     this.rolloverIfNeeded();
     if (!this.dirty && !force) return;

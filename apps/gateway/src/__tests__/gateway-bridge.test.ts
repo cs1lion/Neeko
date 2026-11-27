@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { FileMemoryStore } from '../../../../packages/memory/src/index.js';
+import { FileMemoryStore, removeTreeRobust } from '../../../../packages/memory/src/index.js';
 import {
   createFixedClock,
   PROTOCOL_VERSION,
@@ -92,7 +92,7 @@ describe('@neeko/gateway <-> @neeko/brain HTTP & WS bridge', () => {
       const fn = cleanupFns.pop();
       if (fn) await fn();
     }
-    await fs.rm(tmpDir, { recursive: true, force: true });
+    await removeTreeRobust(tmpDir);
   });
 
   it('rejects mismatched-length internal tokens (401) and >1MB payloads (413)', async () => {
