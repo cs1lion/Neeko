@@ -1,4 +1,5 @@
 import type { VoiceBodyOutfit } from '@neeko/protocol';
+import type { TurnInterruptBus } from './turn-interrupt-bus.js';
 
 export interface VoiceFillerManifestEntry {
   readonly id: string;
@@ -56,6 +57,12 @@ export interface VoiceAudioStitcherOptions {
   readonly enqueuePcm24: (turnId: number, pcm24Le: Uint8Array) => void;
   readonly clearPlayback: (nextTurnId: number) => void;
   readonly onWaitingTtsChange?: (waiting: boolean) => void;
+  /**
+   * Shared turn fencing source of truth (Actor-Pipeline #29). When attached, bus
+   * interrupt/reset events auto-clean the stitch pipeline and stale-turn checks
+   * consult the bus fence instead of only the local `activeTurnId`.
+   */
+  readonly turnBus?: TurnInterruptBus;
 }
 
 export interface HandleFillerInput {
@@ -107,6 +114,9 @@ export class VoiceAudioStitcher {
   private readonly enqueuePcm24: (turnId: number, pcm24Le: Uint8Array) => void;
   private readonly clearPlayback: (nextTurnId: number) => void;
   private readonly onWaitingTtsChange?: (waiting: boolean) => void;
+  private readonly turnBus?: TurnInterruptBus;
+  private unsubTurnBus: (() => void) | null = null;
+  private unsubTurnReset: (() => void) | null = null;
 
   private readonly pcmCache = new Map<string, Uint8Array>();
   private readonly inFlightFetches = new Map<string, Promise<Uint8Array | null>>();
@@ -144,6 +154,28 @@ export class VoiceAudioStitcher {
     this.enqueuePcm24 = options.enqueuePcm24;
     this.clearPlayback = options.clearPlayback;
     this.onWaitingTtsChange = options.onWaitingTtsChange;
+    this.turnBus = options.turnBus;
+    if (this.turnBus) {
+      this.unsubTurnBus = this.turnBus.subscribe((ev) => {
+        this.abortFillerFetch();
+        this.resetTurnState(ev.minValidTurnId);
+        this.clearPlayback(ev.minValidTurnId);
+      });
+      this.unsubTurnReset = this.turnBus.subscribeReset((ev) => {
+        this.resetSessionTurn(ev.activeTurnId);
+      });
+    }
+  }
+
+  /**
+   * Fence check against the shared `TurnInterruptBus` when attached, otherwise the
+   * stitcher-local `activeTurnId` (legacy standalone usage).
+   */
+  private isTurnStale(turnId: number): boolean {
+    if (this.turnBus) {
+      return this.turnBus.isStale(turnId);
+    }
+    return turnId < this.activeTurnId;
   }
 
   public getWarmupProgress(): WarmupProgress {
@@ -498,7 +530,7 @@ export class VoiceAudioStitcher {
     if (this.disposed) {
       return { accepted: false, cacheHit: false, reason: 'not_emitted' };
     }
-    if (input.turnId < this.activeTurnId) {
+    if (this.isTurnStale(input.turnId)) {
       return { accepted: false, cacheHit: false, reason: 'aborted_by_barge_in' };
     }
     if (input.turnId > this.activeTurnId) {
@@ -589,7 +621,7 @@ export class VoiceAudioStitcher {
    * `remainingPauseMs = Math.max(0, 180 - elapsedMsSinceFillerEnded)`.
    */
   public handleDownlinkTtsPcm(turnId: number, pcm24Le: Uint8Array): HandleTtsPcmResult {
-    if (this.disposed || turnId < this.activeTurnId) {
+    if (this.disposed || this.isTurnStale(turnId)) {
       return { accepted: false, insertedPauseMs: 0 };
     }
     if (turnId > this.activeTurnId) {
@@ -698,6 +730,10 @@ export class VoiceAudioStitcher {
     this.stopWarmup();
     this.abortWarmupFetch();
     this.abortFillerFetch();
+    this.unsubTurnBus?.();
+    this.unsubTurnBus = null;
+    this.unsubTurnReset?.();
+    this.unsubTurnReset = null;
     this.pendingTtsChunks.length = 0;
     this.inFlightFetches.clear();
   }
