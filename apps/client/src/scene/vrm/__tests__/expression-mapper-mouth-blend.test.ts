@@ -1,0 +1,278 @@
+import { describe, expect, it } from 'vitest';
+import { createZeroExpressionStateMap } from '../../../engine/expression-mapper.js';
+import {
+  createSynthesizedVrmWeights,
+  resolveVrmExpressionBindings,
+  synthesizeVrmWeightsInPlace,
+} from '../expression-mapper.js';
+
+const ZERO_VISEMES = { aa: 0, ih: 0, ou: 0, ee: 0, oh: 0 };
+const SPEAKING_VISEMES = { aa: 0.72, ih: 0.1, ou: 0, ee: 0, oh: 0.15 };
+
+/** Bindings where every mouth-affecting channel is native, so no fallback synthesis runs. */
+function nativeBindings(
+  overrides: Partial<Record<'happy' | 'relaxed' | 'surprised', 'none' | 'blend' | 'block'>> = {},
+) {
+  return resolveVrmExpressionBindings([
+    { name: 'happy', overrideMouth: overrides.happy ?? 'none' },
+    { name: 'relaxed', overrideMouth: overrides.relaxed ?? 'none' },
+    { name: 'surprised', overrideMouth: overrides.surprised ?? 'none' },
+    { name: 'angry', overrideMouth: overrides.happy ?? 'none' },
+    { name: 'sad', overrideMouth: overrides.happy ?? 'none' },
+    { name: 'blush' },
+    { name: 'pout' },
+    { name: 'smirk' },
+    { name: 'aa' },
+  ]);
+}
+
+describe('VRM speech vs emotion-mouth attenuation (#30)', () => {
+  it('keeps emotion weights 100% untouched when silent (lipSyncAmplitude <= 0.06)', () => {
+    const bindings = nativeBindings({ happy: 'none', relaxed: 'blend', surprised: 'block' });
+    const logical = createZeroExpressionStateMap();
+    logical.happy = 0.95;
+    logical.relaxed = 0.85;
+    logical.surprised = 0.9;
+    logical.blush = 0.7;
+
+    const out = createSynthesizedVrmWeights();
+    synthesizeVrmWeightsInPlace(logical, ZERO_VISEMES, 0.04, bindings, out);
+
+    expect(out.channels.happy).toBeCloseTo(0.95, 5);
+    expect(out.channels.relaxed).toBeCloseTo(0.85, 5);
+    expect(out.channels.surprised).toBeCloseTo(0.9, 5);
+    expect(out.channels.blush).toBeCloseTo(0.7, 5);
+    expect(out.shyPostureFallbackBoost).toBe(0);
+  });
+
+  it('is exactly pass-through at the silent threshold boundary (0.06)', () => {
+    const bindings = nativeBindings();
+    const logical = createZeroExpressionStateMap();
+    logical.happy = 1;
+    logical.surprised = 0.9;
+
+    const out = createSynthesizedVrmWeights();
+    synthesizeVrmWeightsInPlace(logical, ZERO_VISEMES, 0.06, bindings, out);
+
+    expect(out.channels.happy).toBeCloseTo(1, 5);
+    expect(out.channels.surprised).toBeCloseTo(0.9, 5);
+  });
+
+  it('soft-caps peak emotion weights while speaking for overrideMouth=none and leaves visemes alone', () => {
+    const bindings = nativeBindings();
+    const logical = createZeroExpressionStateMap();
+    logical.happy = 1;
+    logical.relaxed = 0.9;
+    logical.surprised = 0.9;
+    logical.blush = 0.8;
+    logical.blink = 0.75;
+    logical.blinkLeft = 0.4;
+    logical.neutral = 0.6;
+
+    const out = createSynthesizedVrmWeights();
+    synthesizeVrmWeightsInPlace(logical, SPEAKING_VISEMES, 0.5, bindings, out);
+
+    expect(out.channels.happy).toBeCloseTo(0.55, 5);
+    expect(out.channels.relaxed).toBeCloseTo(0.62, 5);
+    expect(out.channels.surprised).toBeCloseTo(0.5, 5);
+    // Non-mouth channels never participate in the attenuation.
+    expect(out.channels.blush).toBeCloseTo(0.8, 5);
+    expect(out.channels.blink).toBeCloseTo(0.75, 5);
+    expect(out.channels.blinkLeft).toBeCloseTo(0.4, 5);
+    expect(out.channels.neutral).toBeCloseTo(0.6, 5);
+    // Visemes pass through untouched: the adapter only lowers the emotion side.
+    expect(out.visemes.aa).toBeCloseTo(0.72, 5);
+    expect(out.visemes.oh).toBeCloseTo(0.15, 5);
+  });
+
+  it('applies the tighter ceiling when overrideMouth is blend or block', () => {
+    const bindings = nativeBindings({ happy: 'block', relaxed: 'blend', surprised: 'none' });
+    const logical = createZeroExpressionStateMap();
+    logical.happy = 0.95;
+    logical.relaxed = 0.9;
+    logical.surprised = 0.9;
+
+    const out = createSynthesizedVrmWeights();
+    synthesizeVrmWeightsInPlace(logical, SPEAKING_VISEMES, 0.5, bindings, out);
+
+    // Loader downgrades the runtime override, but bindings keep the authored metadata.
+    expect(bindings.overrideMouth.happy).toBe('block');
+    expect(bindings.overrideMouth.relaxed).toBe('blend');
+    expect(out.channels.happy).toBeCloseTo(0.45, 5);
+    expect(out.channels.relaxed).toBeCloseTo(0.5, 5);
+    expect(out.channels.surprised).toBeCloseTo(0.5, 5);
+  });
+
+  it('ramps smoothly between silent and peak speech (no hard clamp jump)', () => {
+    const bindings = nativeBindings();
+    const logical = createZeroExpressionStateMap();
+    logical.happy = 1;
+
+    const outLow = createSynthesizedVrmWeights();
+    const outMid = createSynthesizedVrmWeights();
+    const outHigh = createSynthesizedVrmWeights();
+
+    synthesizeVrmWeightsInPlace(logical, SPEAKING_VISEMES, 0.06, bindings, outLow);
+    synthesizeVrmWeightsInPlace(logical, SPEAKING_VISEMES, 0.205, bindings, outMid);
+    synthesizeVrmWeightsInPlace(logical, SPEAKING_VISEMES, 0.35, bindings, outHigh);
+
+    expect(outLow.channels.happy).toBeCloseTo(1, 5);
+    expect(outMid.channels.happy).toBeGreaterThan(0.55);
+    expect(outMid.channels.happy).toBeLessThan(1);
+    expect(outHigh.channels.happy).toBeCloseTo(0.55, 5);
+  });
+
+  it('does not dim subtle smiles that already sit below the active ceiling', () => {
+    const bindings = nativeBindings();
+    const logical = createZeroExpressionStateMap();
+    logical.happy = 0.25;
+    logical.relaxed = 0.3;
+
+    const out = createSynthesizedVrmWeights();
+    synthesizeVrmWeightsInPlace(logical, SPEAKING_VISEMES, 0.5, bindings, out);
+
+    expect(out.channels.happy).toBeCloseTo(0.25, 5);
+    expect(out.channels.relaxed).toBeCloseTo(0.3, 5);
+  });
+
+  it('caps fallback-synthesized happy/relaxed from missing smirk/blush too', () => {
+    // Bare-name bindings (VRM 0.x style): no native smirk/blush, so the fallback
+    // branches inject smile weight which must still obey the speech ceiling.
+    const bindings = resolveVrmExpressionBindings(['happy', 'relaxed', 'sad', 'angry', 'aa']);
+    expect(bindings.overrideMouth.happy).toBe('none');
+    expect(bindings.hasNativeSmirk).toBe(false);
+    expect(bindings.hasNativeBlush).toBe(false);
+
+    const logical = createZeroExpressionStateMap();
+    logical.happy = 0.5;
+    logical.relaxed = 0.9;
+    logical.smirk = 0.9; // fallback adds +0.324 to happy -> 0.824 before the cap
+    logical.blush = 0.8; // fallback adds +0.08 to happy, +0.112 to relaxed
+
+    const out = createSynthesizedVrmWeights();
+    synthesizeVrmWeightsInPlace(logical, SPEAKING_VISEMES, 0.5, bindings, out);
+
+    expect(out.channels.happy).toBeCloseTo(0.55, 5);
+    expect(out.channels.relaxed).toBeCloseTo(0.62, 5);
+    expect(out.shyPostureFallbackBoost).toBeCloseTo(0.8, 5);
+    expect(out.channels.blush).toBe(0);
+  });
+
+  it('leaves fallback contributions that already sit under the ceiling intact', () => {
+    // Same missing-blush model, but a faint smile: the blush-driven +0.112 must survive.
+    const bindings = resolveVrmExpressionBindings(['happy', 'relaxed', 'sad', 'angry', 'aa']);
+    const logical = createZeroExpressionStateMap();
+    logical.blush = 0.8;
+
+    const out = createSynthesizedVrmWeights();
+    synthesizeVrmWeightsInPlace(logical, SPEAKING_VISEMES, 0.5, bindings, out);
+
+    expect(out.channels.relaxed).toBeCloseTo(0.112, 5);
+    expect(out.channels.happy).toBeCloseTo(0.08, 5);
+    expect(out.shyPostureFallbackBoost).toBeCloseTo(0.8, 5);
+  });
+
+  describe('speech envelope follower (anti-syllable-flicker)', () => {
+    // `lipSyncAmplitude` is a per-syllable arch that returns to 0 between syllables, so
+    // reading it raw would pulse the emotion ceiling ~6x/sec and visibly flicker the
+    // smile. The follower keeps the ceiling clamped across dips and only recovers after
+    // a genuine pause.
+    const DT = 1 / 60;
+
+    function driveSyllables(
+      amplitudes: number[],
+      dt: number | undefined,
+      overrides?: Partial<Record<'happy' | 'relaxed' | 'surprised', 'none' | 'blend' | 'block'>>,
+    ): number[] {
+      const bindings = nativeBindings(overrides);
+      const logical = createZeroExpressionStateMap();
+      logical.happy = 1;
+      const out = createSynthesizedVrmWeights();
+      const happy: number[] = [];
+      for (const amp of amplitudes) {
+        synthesizeVrmWeightsInPlace(logical, SPEAKING_VISEMES, amp, bindings, out, dt);
+        happy.push(out.channels.happy);
+      }
+      return happy;
+    }
+
+    /** 8 syllables of 150ms: rise to 0.8 mid-syllable, drop to 0 at the boundary. */
+    function syllableTrain(syllableCount: number): number[] {
+      const amps: number[] = [];
+      for (let s = 0; s < syllableCount; s++) {
+        amps.push(0.15, 0.55, 0.8, 0.6, 0.3, 0, 0, 0);
+      }
+      return amps;
+    }
+
+    it('keeps the smile ceiling stable across inter-syllable dips', () => {
+      const happy = driveSyllables(syllableTrain(10), DT).slice(40);
+      const min = Math.min(...happy);
+      const max = Math.max(...happy);
+
+      // Steady-state speech: capped well below 1 but never snapping back up.
+      expect(max).toBeLessThan(0.75);
+      expect(min).toBeGreaterThanOrEqual(0.55 - 1e-9);
+      expect(max - min).toBeLessThan(0.15);
+    });
+
+    it('would flicker without the follower (documents why dt is required in the render loop)', () => {
+      const raw = driveSyllables(syllableTrain(10), undefined).slice(40);
+      expect(Math.max(...raw) - Math.min(...raw)).toBeGreaterThan(0.4);
+    });
+
+    it('attacks quickly when speech starts and releases slowly after it stops', () => {
+      const out = createSynthesizedVrmWeights();
+      const bindings = nativeBindings();
+      const logical = createZeroExpressionStateMap();
+      logical.happy = 1;
+
+      // Silence first: the envelope parks at the untouched passthrough level.
+      for (let i = 0; i < 30; i++) {
+        synthesizeVrmWeightsInPlace(logical, ZERO_VISEMES, 0, bindings, out, DT);
+      }
+      expect(out.channels.happy).toBeCloseTo(1, 5);
+
+      // First syllable onset: within ~5 frames (83ms) the ceiling is already engaged.
+      let engagedAt = -1;
+      for (let i = 0; i < 12; i++) {
+        synthesizeVrmWeightsInPlace(logical, SPEAKING_VISEMES, 0.8, bindings, out, DT);
+        if (engagedAt === -1 && out.channels.happy < 0.8) engagedAt = i;
+      }
+      expect(engagedAt).toBeGreaterThanOrEqual(0);
+      expect(engagedAt).toBeLessThan(6);
+
+      // Speech ends: the follower eases the smile back up rather than snapping.
+      const afterSpeech = out.channels.happy;
+      synthesizeVrmWeightsInPlace(logical, ZERO_VISEMES, 0, bindings, out, DT);
+      // One frame of silence moves the expression by ~3.6% only (release tau = 450ms).
+      expect(out.channels.happy).toBeGreaterThanOrEqual(afterSpeech);
+      expect(out.channels.happy).toBeLessThan(afterSpeech + 0.03);
+      for (let i = 0; i < 60; i++) {
+        synthesizeVrmWeightsInPlace(logical, ZERO_VISEMES, 0, bindings, out, DT);
+      }
+      expect(out.channels.happy).toBeGreaterThan(afterSpeech + 0.1);
+      expect(out.channels.happy).toBeLessThan(1);
+      // ~1s of silence fully recovers the expression.
+      for (let i = 0; i < 60; i++) {
+        synthesizeVrmWeightsInPlace(logical, ZERO_VISEMES, 0, bindings, out, DT);
+      }
+      expect(out.channels.happy).toBeGreaterThan(0.95);
+    });
+
+    it('never mutates the envelope when dt is omitted (stateless single-shot callers)', () => {
+      const out = createSynthesizedVrmWeights();
+      const bindings = nativeBindings();
+      const logical = createZeroExpressionStateMap();
+      logical.happy = 1;
+
+      synthesizeVrmWeightsInPlace(logical, SPEAKING_VISEMES, 0.8, bindings, out);
+      expect(out.speechEnvelope).toBe(0);
+      expect(out.channels.happy).toBeCloseTo(0.55, 5);
+
+      synthesizeVrmWeightsInPlace(logical, ZERO_VISEMES, 0, bindings, out);
+      expect(out.speechEnvelope).toBe(0);
+      expect(out.channels.happy).toBeCloseTo(1, 5);
+    });
+  });
+});

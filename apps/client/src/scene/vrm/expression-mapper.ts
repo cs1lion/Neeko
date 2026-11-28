@@ -1,5 +1,5 @@
 import { createZeroExpressionStateMap } from '../../engine/expression-mapper.js';
-import { clamp } from '../../engine/math.js';
+import { clamp, smoothstep } from '../../engine/math.js';
 import {
   EXPRESSION_CHANNELS,
   VOWEL_VISEMES,
@@ -10,6 +10,15 @@ import {
   type VisemeWeightMap,
   type VowelViseme,
 } from '../../engine/types.js';
+
+/** VRM 1.0 expression override mode for the mouth group (`aa`/`ee`/`ih`/`oh`/`ou`). */
+export type VrmOverrideType = 'none' | 'block' | 'blend';
+
+/** Expression name plus the optional `overrideMouth` metadata read off the loaded asset. */
+export interface VrmExpressionMetadata {
+  readonly name: string;
+  readonly overrideMouth?: VrmOverrideType;
+}
 
 /**
  * Common non-standard VRM custom expression aliases for blush/shy cheeks
@@ -53,6 +62,68 @@ const VISEME_ALIASES: Readonly<Record<VowelViseme, readonly string[]>> = {
   oh: ['oh', 'o'],
 };
 
+/**
+ * `lipSyncAmplitude` ramp: below SILENT the emotion weights pass through 100%
+ * untouched; at FULL SPEECH the peak ceiling below applies. Everything in between
+ * interpolates through `smoothstep` so there is never a hard clamp jump.
+ */
+const SPEECH_AMP_SILENT = 0.06;
+const SPEECH_AMP_FULL = 0.35;
+
+/**
+ * Envelope follower time constants (seconds) applied to the amplitude ramp.
+ *
+ * `lipsync-engine` drives `lipSyncAmplitude` from a per-syllable arch
+ * (`sin(phase^0.78 * PI)`, 110-195ms per segment) that falls to 0 at every syllable
+ * boundary. Reading the raw amplitude frame-by-frame would pulse the emotion ceiling
+ * at ~6Hz, visibly flickering the smile while talking, so the ramp is smoothed with a
+ * fast attack (lock in as soon as speech starts) and a slow release (stay clamped
+ * across inter-syllable dips, recover the full expression only after a real pause).
+ */
+const SPEECH_ENVELOPE_ATTACK_SEC = 0.04;
+const SPEECH_ENVELOPE_RELEASE_SEC = 0.45;
+
+/**
+ * Mouth-affecting emotion channels that need a soft ceiling while speaking.
+ * `blink`/`blinkLeft`/`blinkRight`/`blush`/`neutral` are intentionally excluded:
+ * they never bind mouth geometry, so attenuating them would only flatten the face.
+ */
+export const SPEECH_CONFLICT_EMOTION_CHANNELS = [
+  'happy',
+  'relaxed',
+  'surprised',
+  'angry',
+  'sad',
+] as const;
+
+type SpeechConflictEmotionChannel = (typeof SPEECH_CONFLICT_EMOTION_CHANNELS)[number];
+
+/**
+ * Peak ceiling for `overrideMouth: 'none'`. three-vrm adds the emotion mouth bind
+ * straight onto the visemes, so a near-1.0 smile plus a wide `aa` tears the mesh.
+ * Capping at ~0.55 keeps the cheek lift / eye crinkle while freeing the lips.
+ */
+const PEAK_CAP_OVERRIDE_NONE: Readonly<Record<SpeechConflictEmotionChannel, number>> = {
+  happy: 0.55,
+  relaxed: 0.62,
+  surprised: 0.5,
+  angry: 0.65,
+  sad: 0.65,
+};
+
+/**
+ * Tighter ceiling for `overrideMouth: 'blend'` (or a downgraded `'block'`), where
+ * three-vrm multiplies every viseme by `(1 - emotionWeight)`: at `happy = 0.9`
+ * the mouth would only open 10%. Holding at 0.45 guarantees ~55% viseme authority.
+ */
+const PEAK_CAP_OVERRIDE_BLEND: Readonly<Record<SpeechConflictEmotionChannel, number>> = {
+  happy: 0.45,
+  relaxed: 0.5,
+  surprised: 0.45,
+  angry: 0.55,
+  sad: 0.55,
+};
+
 export interface ResolvedExpressionBindings {
   /** Resolved actual VRM expression key for each logical channel, or null if absent. */
   readonly channels: Readonly<Record<ExpressionChannel, string | null>>;
@@ -62,9 +133,15 @@ export interface ResolvedExpressionBindings {
   readonly headVfx: Readonly<Record<HeadVfxChannel, string | null>>;
   /** Resolved actual VRM expression key for eye VFX (`star_eyes`, `dark_eyes`, `spiral_eyes`). */
   readonly eyeVfx: Readonly<Record<EyeVfxChannel, string | null>>;
+  /** Detected `overrideMouth` per logical channel (`'none'` when unbound, custom, or VRM 0.x). */
+  readonly overrideMouth: Readonly<Record<ExpressionChannel, VrmOverrideType>>;
   readonly hasNativeBlush: boolean;
   readonly hasNativePout: boolean;
   readonly hasNativeSmirk: boolean;
+}
+
+function normalizeOverrideType(value: unknown): VrmOverrideType {
+  return value === 'block' || value === 'blend' ? value : 'none';
 }
 
 function findMatchingExpressionKey(
@@ -100,39 +177,59 @@ function findMatchingExpressionKey(
 }
 
 /**
- * Inspects the expression names present on a loaded VRM (1.0 or 0.x) and builds
- * a pre-resolved lookup table once at model load time.
+ * Inspects the expressions present on a loaded VRM (1.0 or 0.x) and builds a
+ * pre-resolved lookup table (including `overrideMouth` metadata) once at load time.
+ *
+ * Accepts bare names for backward compatibility with VRM 0.x / metadata-less callers;
+ * every channel then reports `overrideMouth: 'none'`.
  */
 export function resolveVrmExpressionBindings(
-  availableExpressionNames: readonly string[],
+  availableExpressions: readonly (string | VrmExpressionMetadata)[],
 ): ResolvedExpressionBindings {
+  const availableNames: string[] = new Array(availableExpressions.length);
+  const overrideByName = new Map<string, VrmOverrideType>();
+
+  for (let i = 0; i < availableExpressions.length; i++) {
+    const entry = availableExpressions[i]!;
+    if (typeof entry === 'string') {
+      availableNames[i] = entry;
+      overrideByName.set(entry, 'none');
+    } else {
+      availableNames[i] = entry.name;
+      overrideByName.set(entry.name, normalizeOverrideType(entry.overrideMouth));
+    }
+  }
+
   const channels = {} as Record<ExpressionChannel, string | null>;
+  const overrideMouth = {} as Record<ExpressionChannel, VrmOverrideType>;
   for (let i = 0; i < EXPRESSION_CHANNELS.length; i++) {
     const ch = EXPRESSION_CHANNELS[i]!;
     const isCustomStylized = ch === 'blush' || ch === 'pout' || ch === 'smirk';
-    channels[ch] = findMatchingExpressionKey(
-      availableExpressionNames,
+    const matchedKey = findMatchingExpressionKey(
+      availableNames,
       STANDARD_CHANNEL_ALIASES[ch],
       isCustomStylized,
     );
+    channels[ch] = matchedKey;
+    overrideMouth[ch] = matchedKey !== null ? overrideByName.get(matchedKey) ?? 'none' : 'none';
   }
 
   const visemes = {} as Record<VowelViseme, string | null>;
   for (let i = 0; i < VOWEL_VISEMES.length; i++) {
     const v = VOWEL_VISEMES[i]!;
-    visemes[v] = findMatchingExpressionKey(availableExpressionNames, VISEME_ALIASES[v], false);
+    visemes[v] = findMatchingExpressionKey(availableNames, VISEME_ALIASES[v], false);
   }
 
   const headVfx: Record<HeadVfxChannel, string | null> = {
-    vfx_anger: findMatchingExpressionKey(availableExpressionNames, ['vfx_anger'], false),
-    vfx_question: findMatchingExpressionKey(availableExpressionNames, ['vfx_question'], false),
-    vfx_bulb: findMatchingExpressionKey(availableExpressionNames, ['vfx_bulb'], false),
+    vfx_anger: findMatchingExpressionKey(availableNames, ['vfx_anger'], false),
+    vfx_question: findMatchingExpressionKey(availableNames, ['vfx_question'], false),
+    vfx_bulb: findMatchingExpressionKey(availableNames, ['vfx_bulb'], false),
   };
 
   const eyeVfx: Record<EyeVfxChannel, string | null> = {
-    star_eyes: findMatchingExpressionKey(availableExpressionNames, ['star_eyes'], false),
-    dark_eyes: findMatchingExpressionKey(availableExpressionNames, ['dark_eyes'], false),
-    spiral_eyes: findMatchingExpressionKey(availableExpressionNames, ['spiral_eyes'], false),
+    star_eyes: findMatchingExpressionKey(availableNames, ['star_eyes'], false),
+    dark_eyes: findMatchingExpressionKey(availableNames, ['dark_eyes'], false),
+    spiral_eyes: findMatchingExpressionKey(availableNames, ['spiral_eyes'], false),
   };
 
   return {
@@ -140,6 +237,7 @@ export function resolveVrmExpressionBindings(
     visemes,
     headVfx,
     eyeVfx,
+    overrideMouth,
     hasNativeBlush: channels.blush !== null,
     hasNativePout: channels.pout !== null,
     hasNativeSmirk: channels.smirk !== null,
@@ -156,6 +254,11 @@ export interface SynthesizedVrmWeights {
   readonly visemes: VisemeWeightMap;
   /** Extra shy-posture boost emitted when blush is active on a model lacking native blush. */
   shyPostureFallbackBoost: number;
+  /**
+   * Persisted speech-envelope follower (0..1). Lives in the reusable buffer so the
+   * render loop keeps its own monotonic smoothing across frames without allocating.
+   */
+  speechEnvelope: number;
 }
 
 export function createSynthesizedVrmWeights(): SynthesizedVrmWeights {
@@ -163,11 +266,16 @@ export function createSynthesizedVrmWeights(): SynthesizedVrmWeights {
     channels: createZeroExpressionStateMap(),
     visemes: { aa: 0, ih: 0, ou: 0, ee: 0, oh: 0 },
     shyPostureFallbackBoost: 0,
+    speechEnvelope: 0,
   };
 }
 
 /**
  * Synthesizes final VRM weights in place without heap allocations.
+ *
+ * @param lipSyncAmplitude current viseme amplitude (0..1) from the lip-sync engine
+ * @param dtSeconds frame delta for the speech-envelope follower. Omit for the
+ *                  instantaneous (unsmoothed) ramp, e.g. in single-shot unit tests.
  */
 export function synthesizeVrmWeightsInPlace(
   logical: Readonly<ExpressionStateMap>,
@@ -175,6 +283,7 @@ export function synthesizeVrmWeightsInPlace(
   lipSyncAmplitude: number,
   bindings: ResolvedExpressionBindings,
   out: SynthesizedVrmWeights,
+  dtSeconds?: number,
 ): void {
   const ch = out.channels;
   ch.happy = logical.happy;
@@ -223,5 +332,38 @@ export function synthesizeVrmWeightsInPlace(
     ch.happy = clamp(ch.happy + b * 0.1, 0, 1);
     out.shyPostureFallbackBoost = b;
     ch.blush = 0;
+  }
+
+  // Speech vs emotion-mouth soft ceiling: keeps the cheek/eye smile alive while freeing
+  // the lips, instead of letting the smile tear the mouth mesh ('none') or lock the
+  // visemes out ('blend'/'block'). Runs after the fallback synthesis above so the
+  // injected pout/smirk/blush contributions obey the same ceiling.
+  const instantFactor = smoothstep(SPEECH_AMP_SILENT, SPEECH_AMP_FULL, lipSyncAmplitude);
+  let speechFactor = instantFactor;
+  if (dtSeconds !== undefined) {
+    // Fast attack / slow release: the per-syllable amplitude dips must not pulse the ceiling.
+    const tau =
+      instantFactor > out.speechEnvelope ? SPEECH_ENVELOPE_ATTACK_SEC : SPEECH_ENVELOPE_RELEASE_SEC;
+    const k = 1 - Math.exp(-dtSeconds / tau);
+    speechFactor = out.speechEnvelope + (instantFactor - out.speechEnvelope) * k;
+    out.speechEnvelope = speechFactor;
+  }
+
+  if (speechFactor > 0) {
+    for (let i = 0; i < SPEECH_CONFLICT_EMOTION_CHANNELS.length; i++) {
+      const channel = SPEECH_CONFLICT_EMOTION_CHANNELS[i]!;
+      const currentWeight = ch[channel];
+      if (currentWeight <= 0) continue;
+
+      const mode = bindings.overrideMouth[channel];
+      const peakCap =
+        mode === 'blend' || mode === 'block'
+          ? PEAK_CAP_OVERRIDE_BLEND[channel]
+          : PEAK_CAP_OVERRIDE_NONE[channel];
+      const effectiveCap = 1 - speechFactor * (1 - peakCap);
+      if (currentWeight > effectiveCap) {
+        ch[channel] = effectiveCap;
+      }
+    }
   }
 }

@@ -9,7 +9,9 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {
   resolveVrmExpressionBindings,
+  SPEECH_CONFLICT_EMOTION_CHANNELS,
   type ResolvedExpressionBindings,
+  type VrmExpressionMetadata,
 } from './vrm/expression-mapper.js';
 import { createZeroBonePoseMap, writeRelaxedIdlePose } from '../engine/gesture-engine.js';
 import { clamp } from '../engine/math.js';
@@ -210,10 +212,36 @@ function initializeNormalizedVrm(vrm: VRM, displayName: string): LoadedVrmAsset 
     vrm.lookAt.autoUpdate = false;
   }
 
-  const availableNames = vrm.expressionManager
-    ? Object.keys(vrm.expressionManager.expressionMap)
+  const expressionManager = vrm.expressionManager;
+  // `expressionMap` returns a shallow copy, so the VRMExpression instances themselves
+  // are still the live objects: reading `overrideMouth` here and downgrading it below
+  // both target the real per-frame expressions.
+  const expressionMeta: VrmExpressionMetadata[] = expressionManager
+    ? Object.entries(expressionManager.expressionMap).map(([name, expr]) => ({
+        name,
+        overrideMouth: expr.overrideMouth,
+      }))
     : [];
-  const expressionBindings = resolveVrmExpressionBindings(availableNames);
+  const expressionBindings = resolveVrmExpressionBindings(expressionMeta);
+
+  // VRM 1.0 `overrideMouth: 'block'` zeroes every viseme as soon as the emotion weight
+  // is > 0, which turns "talking while happy" into a silent mouth. Downgrade the runtime
+  // override to 'blend' so three-vrm scales the visemes proportionally; the original
+  // 'block' value stays recorded in `expressionBindings.overrideMouth` so the
+  // attenuation table can still pick the tighter ceiling for that asset.
+  if (expressionManager) {
+    const liveExpressionMap = expressionManager.expressionMap;
+    for (let i = 0; i < SPEECH_CONFLICT_EMOTION_CHANNELS.length; i++) {
+      const channel = SPEECH_CONFLICT_EMOTION_CHANNELS[i]!;
+      if (expressionBindings.overrideMouth[channel] !== 'block') continue;
+      const vrmKey = expressionBindings.channels[channel];
+      if (!vrmKey) continue;
+      const expr = liveExpressionMap[vrmKey];
+      if (expr && expr.overrideMouth === 'block') {
+        expr.overrideMouth = 'blend';
+      }
+    }
+  }
   const mtoonSnapshots = snapshotMToonMaterials(vrm.scene);
   const metaVersion: '0' | '1' = vrm.meta?.metaVersion === '0' ? '0' : '1';
 
