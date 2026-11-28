@@ -345,7 +345,17 @@ export function App({ onCallAccepted }: AppProps = {}) {
         ),
       }),
       onDirective: (ev) => {
-        bridgeRef.current.runtime.choreography.applyDirective(ev);
+        // Timeline-aligned cues (segmentId present) queue until their sentence audio
+        // starts playing; legacy immediate directives keep the old path.
+        if (ev.segmentId !== undefined) {
+          bridgeRef.current.runtime.choreography.queueDirectiveForSegment(ev, ev.segmentId);
+        } else {
+          bridgeRef.current.runtime.choreography.applyDirective(ev);
+        }
+        bridgeRef.current.scheduler.markActivity(performance.now());
+      },
+      onSegmentStart: (turnId, segmentId) => {
+        bridgeRef.current.runtime.choreography.onSegmentStart(turnId, segmentId);
         bridgeRef.current.scheduler.markActivity(performance.now());
       },
       onWaitingTtsChange: (waiting) => {

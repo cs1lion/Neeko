@@ -469,5 +469,30 @@ describe('Step 5A Phase 1 — DirectiveStreamParser, TtsTextSanitizer, VoiceActi
     expect(ttsInputs.join('')).not.toContain('<act');
     expect(ttsInputs.join('')).not.toContain('搓手');
     expect(ttsInputs.join('')).not.toContain('✨');
+
+    // #31: every TTS sentence announces its playback anchor, and LLM directives are
+    // bound to the segment that was next in the queue when the tag was parsed.
+    const boundaries = sentMsgs.filter(
+      (m) => m.type === 'voice.assistant.segment_boundary',
+    ) as Array<Extract<VoiceServerMessage, { type: 'voice.assistant.segment_boundary' }>>;
+    expect(boundaries.length).toBeGreaterThan(0);
+    expect(boundaries[0]!.segmentId).toBe(0);
+    // No PCM was emitted before the first sentence, so its byte lower bound is 0.
+    expect(boundaries[0]!.startByte).toBe(0);
+    // Segment ids stay dense/monotonic and the text-share estimate never decreases.
+    boundaries.forEach((b, i) => {
+      expect(b.segmentId).toBe(i);
+      expect(b.turnId).toBe(1);
+      if (i > 0) expect(b.estStartMs).toBeGreaterThanOrEqual(boundaries[i - 1]!.estStartMs);
+    });
+
+    const llmDir = sentMsgs.find(
+      (m) => m.type === 'voice.assistant.directive' && m.source === 'llm',
+    );
+    if (llmDir?.type === 'voice.assistant.directive') {
+      expect(llmDir.segmentId).toBeTypeOf('number');
+      expect(llmDir.segmentId).toBeGreaterThanOrEqual(0);
+      expect(llmDir.segmentId).toBeLessThan(boundaries.length);
+    }
   });
 });

@@ -148,10 +148,33 @@ export const VoiceServerMessageSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('voice.assistant.directive'),
     turnId: z.number().int().positive(),
+    /**
+     * Optional TTS sentence segment index (0-based) for timeline-aligned emotion
+     * triggering. When present the client queues the cue until the segment's audio
+     * actually starts playing; absent directives apply immediately (backward compat).
+     */
+    segmentId: z.number().int().nonnegative().optional(),
     source: z.enum(['filler', 'llm']),
     priority: z.union([z.literal(1), z.literal(2)]),
     directive: VoiceDirectivePayloadSchema,
     guardFlags: z.array(z.string()).optional(),
+  }),
+  z.object({
+    type: z.literal('voice.assistant.segment_boundary'),
+    turnId: z.number().int().positive(),
+    segmentId: z.number().int().nonnegative(),
+    /**
+     * Guaranteed-lower-bound byte offset into the turn's TTS PCM stream: total TTS
+     * bytes the gateway had already emitted when this sentence's text was pushed.
+     * Sentence audio starts at or after this byte (vendors synthesize sequentially).
+     */
+    startByte: z.number().int().nonnegative(),
+    /**
+     * Text-share estimate of the sentence start on the TTS-relative timeline (chars
+     * / estimated chars-per-second). The client combines it with the byte lower
+     * bound to pick a never-early, bounded-late trigger point.
+     */
+    estStartMs: z.number().int().nonnegative(),
   }),
   z.object({
     type: z.literal('voice.assistant.turn_end'),
