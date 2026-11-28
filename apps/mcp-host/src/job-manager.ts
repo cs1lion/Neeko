@@ -1,0 +1,527 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  canTransitionRemoteTaskStatus,
+  isTerminalRemoteTaskStatus,
+  type ApprovalRiskLevel,
+  type Clock,
+  type RemoteTask,
+  type RemoteTaskArtifactRef,
+  type RemoteTaskControlAck,
+  type RemoteTaskEvent,
+  type RemoteTaskStatus,
+  systemClock,
+} from '@neeko/protocol';
+import type { CallbackClient } from './callback-client.js';
+import type { CodingRunnerAdapter, CodingRunnerContext } from './coding-runner.js';
+
+/**
+ * Job lifecycle owner for the mcp-host control plane (Phase 4, issue #40).
+ *
+ * - `requestId` idempotency (never double-launches a coding agent on retries),
+ * - transitions guarded by the Phase 1 protocol state machine (cancel/completed
+ *   races can never unseat a terminal state),
+ * - concurrency cap + per-job TTL abort,
+ * - approval parking: `need_approval` suspends the runner on a promise that
+ *   `tasks.approve` resolves; owner rejection aborts the job to `cancelled`,
+ * - every significant transition pushes a signed callback (best effort — the
+ *   Brain reconciles by polling if delivery fails).
+ */
+
+export interface HostJob {
+  readonly jobId: string;
+  readonly requestId: string;
+  readonly hostId: string;
+  readonly toolName: string;
+  readonly domain: RemoteTask['domain'];
+  readonly arguments: Record<string, unknown>;
+  readonly callbackUrl?: string;
+  readonly createdAt: string;
+  status: RemoteTaskStatus;
+  summary: string;
+  artifactRefs: RemoteTaskArtifactRef[];
+  errorMessage: string | null;
+  updatedAt: string;
+  expiresAt: string;
+  approvalId: string | null;
+}
+
+export interface PendingApprovalRequest {
+  readonly actionType: string;
+  readonly target: string;
+  readonly summary: string;
+  readonly riskLevel: ApprovalRiskLevel;
+  readonly payload?: Record<string, unknown>;
+}
+
+export interface JobManagerOptions {
+  readonly hostId: string;
+  readonly runner: CodingRunnerAdapter;
+  readonly clock?: Clock;
+  readonly callbackClient?: CallbackClient | null;
+  readonly defaultCallbackUrl?: string;
+  readonly maxConcurrentJobs?: number;
+  readonly defaultTtlMs?: number;
+  readonly stateDir?: string;
+  readonly onLog?: (line: string) => void;
+}
+
+interface PendingApproval {
+  readonly approvalId: string;
+  resolve: (decision: 'approved' | 'rejected') => void;
+  readonly job: HostJob;
+}
+
+const SUMMARY_MAX_CHARS = 500;
+
+function truncate(text: string, maxChars: number): string {
+  return text.length <= maxChars ? text : `${text.slice(0, maxChars)}…`;
+}
+
+function nowIsoFrom(clock: Clock, ms: number): string {
+  return new Date(ms).toISOString();
+}
+
+export class JobManager {
+  public readonly hostId: string;
+  private readonly clock: Clock;
+  private readonly runner: CodingRunnerAdapter;
+  private readonly callbackClient: CallbackClient | null;
+  private readonly defaultCallbackUrl?: string;
+  private readonly maxConcurrentJobs: number;
+  private readonly defaultTtlMs: number;
+  private readonly stateDir?: string;
+  private readonly onLog: (line: string) => void;
+
+  private readonly jobs = new Map<string, HostJob>();
+  private readonly jobsByRequestId = new Map<string, string>();
+  private readonly queue: string[] = [];
+  private readonly pendingApprovals = new Map<string, PendingApproval>();
+  private readonly abortControllers = new Map<string, AbortController>();
+  private readonly ttlTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private runningCount = 0;
+  private jobSeq = 0;
+
+  constructor(options: JobManagerOptions) {
+    this.hostId = options.hostId;
+    this.clock = options.clock ?? systemClock;
+    this.runner = options.runner;
+    this.callbackClient = options.callbackClient ?? null;
+    this.defaultCallbackUrl = options.defaultCallbackUrl;
+    this.maxConcurrentJobs = Math.max(1, options.maxConcurrentJobs ?? 2);
+    this.defaultTtlMs = Math.max(1_000, options.defaultTtlMs ?? 30 * 60_000);
+    this.stateDir = options.stateDir;
+    this.onLog = options.onLog ?? (() => undefined);
+
+    if (this.stateDir) {
+      fs.mkdirSync(path.join(this.stateDir, 'logs'), { recursive: true });
+      this.loadPersistedJobs();
+    }
+  }
+
+  public getLogPath(jobId: string): string {
+    return path.join(this.stateDir ?? path.join(process.cwd(), 'state'), 'logs', `${jobId}.log`);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Submit (idempotent)
+  // ---------------------------------------------------------------------------
+
+  public submit(params: {
+    requestId: string;
+    toolName: string;
+    domain: RemoteTask['domain'];
+    arguments: Record<string, unknown>;
+    callbackUrl?: string;
+    ttlMs?: number;
+  }): { jobId: string; requestId: string; status: RemoteTaskStatus; acceptedAt: string; created: boolean } {
+    const existingId = this.jobsByRequestId.get(params.requestId);
+    if (existingId) {
+      const existing = this.jobs.get(existingId);
+      if (existing) {
+        // Idempotent retry: return the original accept, never re-launch.
+        return {
+          jobId: existing.jobId,
+          requestId: existing.requestId,
+          status: existing.status,
+          acceptedAt: existing.createdAt,
+          created: false,
+        };
+      }
+    }
+
+    const nowMs = this.clock.nowMs();
+    const ttlMs = Math.max(1_000, params.ttlMs ?? this.defaultTtlMs);
+    const jobId = `job_${++this.jobSeq}_${crypto.randomUUID().slice(0, 8)}`;
+    const job: HostJob = {
+      jobId,
+      requestId: params.requestId,
+      hostId: this.hostId,
+      toolName: params.toolName,
+      domain: params.domain,
+      arguments: params.arguments ?? {},
+      callbackUrl: params.callbackUrl ?? this.defaultCallbackUrl,
+      createdAt: nowIsoFrom(this.clock, nowMs),
+      status: 'queued',
+      summary: '',
+      artifactRefs: [],
+      errorMessage: null,
+      updatedAt: nowIsoFrom(this.clock, nowMs),
+      expiresAt: nowIsoFrom(this.clock, nowMs + ttlMs),
+      approvalId: null,
+    };
+
+    this.jobs.set(jobId, job);
+    this.jobsByRequestId.set(params.requestId, jobId);
+    this.queue.push(jobId);
+    this.persistSnapshot();
+
+    // Snapshot the accept payload BEFORE pumping: runJob() transitions to
+    // 'running' synchronously up to its first await, and the Brain expects the
+    // queued-state receipt from the submit contract.
+    const accept = {
+      jobId: job.jobId,
+      requestId: job.requestId,
+      status: job.status,
+      acceptedAt: job.createdAt,
+      created: true,
+    };
+    this.pumpQueue();
+    return accept;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Queries & control plane
+  // ---------------------------------------------------------------------------
+
+  public getStatus(jobId: string): RemoteTask | null {
+    const job = this.jobs.get(jobId);
+    if (!job) return null;
+    return {
+      jobId: job.jobId,
+      requestId: job.requestId,
+      hostId: this.hostId,
+      toolName: job.toolName,
+      domain: job.domain,
+      status: job.status,
+      summary: job.summary,
+      artifactRefs: job.artifactRefs,
+      errorMessage: job.errorMessage,
+      createdAt: job.createdAt,
+      updatedAt: job.updatedAt,
+      expiresAt: job.expiresAt,
+      approvalId: job.approvalId,
+    };
+  }
+
+  public listJobs(): readonly HostJob[] {
+    return [...this.jobs.values()];
+  }
+
+  public approve(jobId: string, approvalId: string, decision: 'approved' | 'rejected', note?: string): RemoteTaskControlAck {
+    const job = this.jobs.get(jobId);
+    if (!job) {
+      return { jobId, accepted: false, status: 'failed', message: `unknown job ${jobId}` };
+    }
+    const pending = this.pendingApprovals.get(jobId);
+    if (job.status !== 'waiting_approval' || !pending || pending.approvalId !== approvalId) {
+      return {
+        jobId,
+        accepted: false,
+        status: job.status,
+        message: 'job is not waiting for this approval',
+      };
+    }
+    this.pendingApprovals.delete(jobId);
+    job.approvalId = null;
+    this.touch(job);
+
+    if (decision === 'approved') {
+      pending.resolve('approved');
+      this.transition(job, 'running', { summary: note ? `已批准：${note}` : '已批准，继续执行' });
+      void this.pushCallback(job, { kind: 'progress', summary: job.summary });
+    } else {
+      // Rejection aborts the runner and settles the job to `cancelled`
+      // deterministically (the Brain's forwardApprovalDecision syncs on the ack).
+      pending.resolve('rejected');
+      this.abortControllers.get(jobId)?.abort(new Error('approval_rejected'));
+      this.transition(job, 'cancelled', { summary: note ? `主人拒绝：${note}` : '主人拒绝了审批，任务已取消' });
+      void this.pushCallback(job, { kind: 'cancelled', reason: job.summary });
+    }
+    this.persistSnapshot();
+    return { jobId, accepted: true, status: job.status };
+  }
+
+  public cancel(jobId: string, reason?: string): RemoteTaskControlAck {
+    const job = this.jobs.get(jobId);
+    if (!job) {
+      // Unknown job (e.g. host restarted): the Brain may settle its local row.
+      return { jobId, accepted: true, status: 'cancelled', message: 'job not tracked (already gone)' };
+    }
+    if (isTerminalRemoteTaskStatus(job.status)) {
+      return { jobId, accepted: true, status: job.status, message: 'already terminal' };
+    }
+    const pending = this.pendingApprovals.get(jobId);
+    if (pending) {
+      this.pendingApprovals.delete(jobId);
+      pending.resolve('rejected');
+    }
+    this.abortControllers.get(jobId)?.abort(new Error('cancelled_by_owner'));
+    this.transition(job, 'cancelled', { summary: reason ? `已取消：${reason}` : '已取消' });
+    void this.pushCallback(job, { kind: 'cancelled', reason: reason ?? '' });
+    this.persistSnapshot();
+    return { jobId, accepted: true, status: 'cancelled' };
+  }
+
+  public async steer(jobId: string, instruction: string): Promise<RemoteTaskControlAck> {
+    const job = this.jobs.get(jobId);
+    if (!job) {
+      return { jobId, accepted: false, status: 'failed', message: `unknown job ${jobId}` };
+    }
+    if (isTerminalRemoteTaskStatus(job.status)) {
+      return { jobId, accepted: false, status: job.status, message: 'job already terminal' };
+    }
+    const forwarded = (await this.runner.steer?.(jobId, instruction)) ?? false;
+    if (job.status === 'running' && !forwarded) {
+      return { jobId, accepted: false, status: 'running', message: 'runner does not accept steering' };
+    }
+    this.touch(job);
+    return { jobId, accepted: true, status: job.status, message: forwarded ? 'instruction forwarded' : 'queued for resume' };
+  }
+
+  /** Shutdown hook: abort everything currently running/queued. */
+  public abortAll(reason = 'host_shutdown'): void {
+    for (const controller of this.abortControllers.values()) {
+      controller.abort(new Error(reason));
+    }
+    for (const timer of this.ttlTimers.values()) {
+      clearTimeout(timer);
+    }
+    this.ttlTimers.clear();
+    this.queue.length = 0;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Internals
+  // ---------------------------------------------------------------------------
+
+  private pumpQueue(): void {
+    while (this.runningCount < this.maxConcurrentJobs && this.queue.length > 0) {
+      const jobId = this.queue.shift();
+      if (!jobId) break;
+      const job = this.jobs.get(jobId);
+      if (!job || job.status !== 'queued') continue;
+      this.runningCount += 1;
+      void this.runJob(job);
+    }
+  }
+
+  private async runJob(job: HostJob): Promise<void> {
+    const abortController = new AbortController();
+    this.abortControllers.set(job.jobId, abortController);
+
+    const ttlMs = Math.max(1_000, Date.parse(job.expiresAt) - this.clock.nowMs());
+    const ttlTimer = setTimeout(() => {
+      abortController.abort(new Error('ttl_expired'));
+    }, ttlMs);
+    ttlTimer.unref?.();
+    this.ttlTimers.set(job.jobId, ttlTimer);
+
+    const logFilePath = this.getLogPath(job.jobId);
+    const ctx: CodingRunnerContext = {
+      jobId: job.jobId,
+      requestId: job.requestId,
+      workspaceDir: this.stateDir ?? process.cwd(),
+      logFilePath,
+      arguments: job.arguments,
+      signal: abortController.signal,
+      emitProgress: async (summary, artifactRefs) => {
+        if (abortController.signal.aborted || isTerminalRemoteTaskStatus(job.status)) return;
+        this.transition(job, 'running', {
+          summary: truncate(summary, SUMMARY_MAX_CHARS),
+          ...(artifactRefs ? { artifactRefs } : {}),
+        });
+        void this.pushCallback(job, {
+          kind: 'progress',
+          summary: job.summary,
+          ...(artifactRefs ? { artifactRefs } : {}),
+        });
+      },
+      requestApproval: async (req) => {
+        if (abortController.signal.aborted || job.status !== 'running') {
+          throw new Error('job is not running');
+        }
+        const approvalId = `appr_${crypto.randomUUID()}`;
+        job.approvalId = approvalId;
+        this.transition(job, 'waiting_approval', { summary: truncate(req.summary, SUMMARY_MAX_CHARS) });
+        void this.pushCallback(job, {
+          kind: 'need_approval',
+          actionType: req.actionType,
+          target: req.target,
+          summary: req.summary,
+          riskLevel: req.riskLevel,
+          expiresAt: job.expiresAt,
+          ...(req.payload ? { payload: req.payload } : {}),
+        });
+
+        const decision = await new Promise<'approved' | 'rejected'>((resolve) => {
+          this.pendingApprovals.set(job.jobId, { approvalId, resolve, job });
+          const onAbort = () => resolve('rejected');
+          abortController.signal.addEventListener('abort', onAbort, { once: true });
+        });
+
+        if (this.pendingApprovals.get(job.jobId)?.approvalId === approvalId) {
+          this.pendingApprovals.delete(job.jobId);
+        }
+        if (decision === 'rejected') {
+          throw new Error('approval_rejected');
+        }
+        job.approvalId = null;
+        this.transition(job, 'running', { summary: '审批通过，继续执行' });
+        return { decision };
+      },
+    };
+
+    try {
+      if (!this.transition(job, 'running', { summary: '任务已启动' })) {
+        return; // cancel raced ahead of the pump
+      }
+      this.persistSnapshot();
+      const result = await this.runner.run(ctx);
+      if (isTerminalRemoteTaskStatus(job.status)) {
+        return; // cancel / rejection already settled the terminal
+      }
+      const logRef: RemoteTaskArtifactRef[] = [
+        { kind: 'log', label: 'Execution Log', uri: `file://${logFilePath.replace(/\\/g, '/')}` },
+      ];
+      const artifactRefs = [...result.artifactRefs, ...logRef].slice(0, 12);
+      this.transition(job, 'completed', {
+        summary: truncate(result.summary || '任务完成', SUMMARY_MAX_CHARS),
+        artifactRefs,
+        errorMessage: null,
+      });
+      void this.pushCallback(job, { kind: 'completed', summary: job.summary, artifactRefs });
+    } catch (err) {
+      if (isTerminalRemoteTaskStatus(job.status)) {
+        return;
+      }
+      const message = truncate(
+        err instanceof Error ? err.message : String(err),
+        SUMMARY_MAX_CHARS,
+      );
+      this.transition(job, 'failed', { errorMessage: message, summary: `任务失败：${message}` });
+      void this.pushCallback(job, {
+        kind: 'failed',
+        errorMessage: message,
+        summary: job.summary,
+      });
+    } finally {
+      const timer = this.ttlTimers.get(job.jobId);
+      if (timer) clearTimeout(timer);
+      this.ttlTimers.delete(job.jobId);
+      this.abortControllers.delete(job.jobId);
+      this.runningCount = Math.max(0, this.runningCount - 1);
+      this.persistSnapshot();
+      this.pumpQueue();
+    }
+  }
+
+  /**
+   * State-machine-guarded local transition. Returns false (no write, no
+   * callback) when the target state is illegal from the current one.
+   */
+  private transition(
+    job: HostJob,
+    next: RemoteTaskStatus,
+    patch: Partial<Pick<HostJob, 'summary' | 'artifactRefs' | 'errorMessage' | 'approvalId'>> = {},
+  ): boolean {
+    if (!canTransitionRemoteTaskStatus(job.status, next)) {
+      return false;
+    }
+    job.status = next;
+    if (patch.summary !== undefined) job.summary = patch.summary;
+    if (patch.artifactRefs !== undefined) job.artifactRefs = patch.artifactRefs;
+    if (patch.errorMessage !== undefined) job.errorMessage = patch.errorMessage;
+    if (patch.approvalId !== undefined) job.approvalId = patch.approvalId;
+    this.touch(job);
+    return true;
+  }
+
+  private touch(job: HostJob): void {
+    job.updatedAt = this.clock.nowIso();
+  }
+
+  private async pushCallback(
+    job: HostJob,
+    // Per-kind required fields come from the discriminated union arms.
+    fields: Partial<RemoteTaskEvent> & { kind: RemoteTaskEvent['kind'] },
+  ): Promise<void> {
+    if (!this.callbackClient || !job.callbackUrl) return;
+    const event = {
+      eventId: `evt_${crypto.randomUUID()}`,
+      jobId: job.jobId,
+      requestId: job.requestId,
+      hostId: this.hostId,
+      timestamp: this.clock.nowIso(),
+      ...fields,
+    } as unknown as RemoteTaskEvent;
+
+    try {
+      const result = await this.callbackClient.send(job.callbackUrl, event);
+      if (!result.delivered) {
+        this.onLog(
+          `[jobs] callback ${fields.kind} for ${job.jobId} undelivered (${result.error ?? 'unknown'}) — Brain polling will reconcile`,
+        );
+      }
+    } catch (err) {
+      this.onLog(
+        `[jobs] callback push threw for ${job.jobId}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Optional JSON persistence (survives host restarts without a database)
+  // ---------------------------------------------------------------------------
+
+  private persistSnapshot(): void {
+    if (!this.stateDir) return;
+    try {
+      const file = path.join(this.stateDir, 'jobs.json');
+      const tmp = `${file}.tmp`;
+      const snapshot = [...this.jobs.values()].slice(-500);
+      fs.writeFileSync(tmp, JSON.stringify(snapshot, null, 2), 'utf8');
+      fs.renameSync(tmp, file);
+    } catch (err) {
+      this.onLog(`[jobs] persist failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  private loadPersistedJobs(): void {
+    const file = path.join(this.stateDir!, 'jobs.json');
+    if (!fs.existsSync(file)) return;
+    try {
+      const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as HostJob[];
+      for (const job of raw) {
+        if (!job || typeof job.jobId !== 'string') continue;
+        if (!isTerminalRemoteTaskStatus(job.status)) {
+          // Never auto-replay a coding agent after restart; settle it as failed
+          // so the Brain reports it and the owner can resubmit deliberately.
+          job.status = 'failed';
+          job.errorMessage = 'interrupted_during_host_restart';
+          job.updatedAt = this.clock.nowIso();
+        }
+        this.jobs.set(job.jobId, job);
+        this.jobsByRequestId.set(job.requestId, job.jobId);
+        const seq = Number(/^job_(\d+)_/.exec(job.jobId)?.[1]);
+        if (Number.isFinite(seq) && seq > this.jobSeq) this.jobSeq = seq;
+      }
+      this.persistSnapshot();
+    } catch (err) {
+      this.onLog(`[jobs] load failed (starting fresh): ${err instanceof Error ? err.message : String(err)}`);
+      this.jobs.clear();
+      this.jobsByRequestId.clear();
+    }
+  }
+}

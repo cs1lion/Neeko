@@ -119,6 +119,18 @@ importers:
         specifier: ^8.18.2
         version: 8.18.2
 
+  apps/mcp-host:
+    dependencies:
+      '@modelcontextprotocol/sdk':
+        specifier: ^1.32.2
+        version: 1.32.2(zod@3.25.76)
+      '@neeko/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
+      zod:
+        specifier: ^3.25.76
+        version: 3.25.76
+
   packages/memory:
     dependencies:
       '@neeko/protocol':

@@ -1,0 +1,107 @@
+# deploy/mcp-host — Neeko remote execution machine (Phase 4, issue #40)
+#
+# Physical dual-domain isolation (Epic #25 core constraint):
+#   * mcp-host        = control plane (MCP server + job manager), holds the
+#                       Bearer auth token and the callback HMAC secret.
+#   * coding-sandbox  = coding execution domain. NO control-plane secrets,
+#                       NO browser profile — only the shared coding workspace.
+#   * browser-runtime = (Phase 5) social browser domain with its OWN persistent
+#                       login volume, isolated network, activated via profile.
+#
+# Red line: coding_net and browser_net never carry each other's volumes or env;
+# the sandbox container must never see NEEKO_MCP_CALLBACK_SECRET / _AUTH_TOKEN.
+#
+# Recommended: run only on the Neeko-dedicated machine and bind mcp-host to a
+# Tailscale/LAN address (127.0.0.1 publish shown) — never expose it to the public.
+
+services:
+  mcp-host:
+    build:
+      context: ../..
+      dockerfile: apps/mcp-host/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:4200:4200" # keep local/Tailscale-only; do not bind 0.0.0.0 to the public net
+    environment:
+      NEEKO_MCP_HOST_ID: ${NEEKO_MCP_HOST_ID:-neeko-pc}
+      NEEKO_MCP_HOST_BIND: 0.0.0.0
+      NEEKO_MCP_HOST_PORT: "4200"
+      # Control-plane secrets — ONLY this service receives them.
+      NEEKO_MCP_HOST_AUTH_TOKEN: ${NEEKO_MCP_HOST_AUTH_TOKEN:?required}
+      NEEKO_MCP_CALLBACK_SECRET: ${NEEKO_MCP_CALLBACK_SECRET:?required}
+      NEEKO_MCP_DEFAULT_CALLBACK_URL: ${NEEKO_MCP_DEFAULT_CALLBACK_URL:-}
+      NEEKO_MCP_STATE_DIR: /data/state
+      NEEKO_MCP_MAX_CONCURRENT_JOBS: ${NEEKO_MCP_MAX_CONCURRENT_JOBS:-2}
+      NEEKO_MCP_TASK_TTL_MS: ${NEEKO_MCP_TASK_TTL_MS:-1800000}
+      # Coding CLI wiring (bin + arg template + explicit safe env names).
+      NEEKO_MCP_CODING_CLI_BIN: ${NEEKO_MCP_CODING_CLI_BIN:-}
+      NEEKO_MCP_CODING_CLI_ARGS_JSON: ${NEEKO_MCP_CODING_CLI_ARGS_JSON:-}
+      NEEKO_MCP_CODING_ENV_ALLOWLIST: ${NEEKO_MCP_CODING_ENV_ALLOWLIST:-}
+    volumes:
+      - mcp_host_state:/data/state
+      - coding_workspace:/data/workspace
+    networks:
+      - control_net
+      # Dispatch path into the execution domain (sandbox shares coding_net too).
+      - coding_net
+    security_opt:
+      - no-new-privileges:true
+
+  # Execution domain for the open-source coding agent (issue #40). Reachable only
+  # over coding_net; it has NO access to control-plane secrets or the browser
+  # profile volume, and shares nothing with browser-runtime.
+  coding-sandbox:
+    build:
+      context: ../..
+      dockerfile: deploy/mcp-host/coding-sandbox.Dockerfile
+    restart: unless-stopped
+    # Deliberately: no env_file, no control-plane secrets, no browser profile.
+    # Only the coding workspace is mounted; the CLI's model key (if any) is
+    # injected here as a single explicit variable, never from the host control plane.
+    environment:
+      NEEKO_CODING_MODEL_API_KEY: ${NEEKO_CODING_MODEL_API_KEY:-}
+    volumes:
+      - coding_workspace:/workspace
+    networks:
+      - coding_net
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "4.0"
+          memory: 6G
+
+  # Phase 5 — enable with: docker compose --profile browser up -d
+  # Independent persistent browser profile volume for Neeko's social accounts,
+  # physically isolated from the coding sandbox (different network + volume).
+  browser-runtime:
+    image: mcr.microsoft.com/playwright:v1.52.0-noble
+    profiles: ["browser"]
+    restart: unless-stopped
+    volumes:
+      - browser_profile:/data/browser-profile
+    networks:
+      - browser_net
+    shm_size: "2gb"
+    security_opt:
+      - no-new-privileges:true
+
+networks:
+  # Three disjoint segments with strict red lines:
+  #   * mcp-host      ∈ {control_net, coding_net}
+  #   * coding-sandbox ∈ {coding_net}          — never sees browser_net/volume
+  #   * browser-runtime ∈ {browser_net}        — never sees coding_net/volume/env
+  # coding_net keeps egress (agents fetch deps); browser_net is internal-only
+  # (Phase 5 routes it through its own proxy).
+  control_net:
+  coding_net:
+  browser_net:
+    internal: true
+
+volumes:
+  mcp_host_state:
+  coding_workspace:
+  browser_profile:

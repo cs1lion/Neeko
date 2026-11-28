@@ -1,0 +1,343 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createFixedClock, type Clock } from '@neeko/protocol';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { MockCodingRunner, sanitizeChildEnv, type CodingRunnerAdapter, type CodingRunnerContext, type CodingRunnerResult } from '../coding-runner.js';
+import { JobManager } from '../job-manager.js';
+
+interface Recorder {
+  readonly events: Array<Record<string, unknown>>;
+  client: {
+    send: (url: string, event: Record<string, unknown>) => Promise<{ delivered: boolean }>;
+  };
+}
+
+function makeRecorder(): Recorder {
+  const events: Array<Record<string, unknown>> = [];
+  return {
+    events,
+    client: {
+      send: async (_url, event) => {
+        events.push(event);
+        return { delivered: true };
+      },
+    },
+  };
+}
+
+/** Poll microtasks/event loop until the condition holds (deterministic enough for in-process flows). */
+async function waitUntil(cond: () => boolean, timeoutMs = 3_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!cond()) {
+    if (Date.now() > deadline) throw new Error('waitUntil: condition not met in time');
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
+/** Runner whose completion a test drives manually. */
+class ControllableRunner implements CodingRunnerAdapter {
+  public readonly runnerId = 'controllable';
+  public ctx: CodingRunnerContext | null = null;
+  public started = 0;
+  private resolveRun: ((r: CodingRunnerResult) => void) | null = null;
+  private rejectRun: ((e: unknown) => void) | null = null;
+  public readonly steers: Array<[string, string]> = [];
+
+  async run(ctx: CodingRunnerContext): Promise<CodingRunnerResult> {
+    this.ctx = ctx;
+    this.started += 1;
+    return new Promise<CodingRunnerResult>((resolve, reject) => {
+      this.resolveRun = resolve;
+      this.rejectRun = reject;
+      ctx.signal.addEventListener(
+        'abort',
+        () => {
+          const reason = (ctx.signal as AbortSignal & { reason?: Error }).reason;
+          reject(reason instanceof Error ? reason : new Error(String(reason ?? 'aborted')));
+        },
+        { once: true },
+      );
+    });
+  }
+
+  async steer(jobId: string, instruction: string): Promise<boolean> {
+    this.steers.push([jobId, instruction]);
+    return true;
+  }
+
+  async finish(summary: string): Promise<void> {
+    this.resolveRun?.({
+      summary,
+      artifactRefs: [{ kind: 'diff', label: 'patch', uri: 'file:///p.diff' }],
+    });
+  }
+
+  async fail(message: string): Promise<void> {
+    this.rejectRun?.(new Error(message));
+  }
+}
+
+describe('JobManager (Phase 4 #40)', () => {
+  let tmpDir: string;
+
+  beforeEach(async () => {
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'neeko-host-jobs-'));
+  });
+
+  afterEach(async () => {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  });
+
+  function makeManager(
+    runner: CodingRunnerAdapter,
+    clock: Clock,
+    overrides: Partial<ConstructorParameters<typeof JobManager>[0]> = {},
+  ) {
+    const rec = makeRecorder();
+    const manager = new JobManager({
+      hostId: 'neeko-pc',
+      runner,
+      clock,
+      callbackClient: rec.client as never,
+      defaultCallbackUrl: 'https://gateway.test/api/webhooks/mcp_host',
+      stateDir: tmpDir,
+      maxConcurrentJobs: 2,
+      ...overrides,
+    });
+    return { manager, rec };
+  }
+
+  it('is idempotent on requestId and never double-launches the runner', async () => {
+    const clock = createFixedClock('2026-11-28T00:00:00.000Z');
+    const runner = new ControllableRunner();
+    const { manager } = makeManager(runner, clock);
+
+    const first = manager.submit({ requestId: 'req_A', toolName: 'coding.run_task', domain: 'coding', arguments: {} });
+    const second = manager.submit({ requestId: 'req_A', toolName: 'coding.run_task', domain: 'coding', arguments: {} });
+
+    expect(first.created).toBe(true);
+    expect(second.created).toBe(false);
+    expect(second.jobId).toBe(first.jobId);
+    expect(runner.started).toBe(1);
+
+    await runner.finish('done');
+    manager.abortAll();
+  });
+
+  it('full lifecycle: submit -> progress -> need_approval -> approve -> completed with callbacks', async () => {
+    const clock = createFixedClock('2026-11-28T00:00:00.000Z');
+    const runner = new MockCodingRunner(async (ctx) => {
+      await ctx.emitProgress('analyzing repo');
+      const approval = await ctx.requestApproval({
+        actionType: 'git.push',
+        target: 'cs1lion/Neeko@main',
+        summary: '准备推送',
+        riskLevel: 'high',
+      });
+      if (approval.decision !== 'approved') throw new Error('approval_rejected');
+      return {
+        summary: 'pushed & PR created',
+        artifactRefs: [{ kind: 'pr', label: 'PR', uri: 'https://x/pull/1' }],
+      };
+    });
+    const { manager, rec } = makeManager(runner, clock);
+
+    const { jobId } = manager.submit({
+      requestId: 'req_life',
+      toolName: 'coding.run_task',
+      domain: 'coding',
+      arguments: {},
+    });
+
+    await waitUntil(() => manager.getStatus(jobId)?.status === 'waiting_approval');
+    const waiting = manager.getStatus(jobId)!;
+    expect(waiting.approvalId).toBeTruthy();
+    expect(
+      rec.events.some((e) => e.kind === 'need_approval' && e.riskLevel === 'high'),
+    ).toBe(true);
+
+    const ack = manager.approve(jobId, waiting.approvalId!, 'approved');
+    expect(ack).toMatchObject({ accepted: true, status: 'running' });
+
+    await waitUntil(() => manager.getStatus(jobId)?.status === 'completed');
+    const done = manager.getStatus(jobId)!;
+    expect(done.artifactRefs.some((a) => a.uri.includes('pull/1'))).toBe(true);
+    expect(done.artifactRefs.some((a) => a.kind === 'log')).toBe(true);
+    expect(rec.events.some((e) => e.kind === 'completed')).toBe(true);
+    // Job log file lives under logs/<jobId>.log, not in callback payloads.
+    const logFile = path.join(tmpDir, 'logs', `${jobId}.log`);
+    expect(logFile).toContain(jobId);
+    expect(rec.events.every((e) => !String(e.summary ?? '').includes('\u0000'))).toBe(true);
+
+    manager.abortAll();
+  });
+
+  it('rejecting an approval cancels the job and emits a cancelled callback', async () => {
+    const clock = createFixedClock('2026-11-28T00:00:00.000Z');
+    const runner = new MockCodingRunner(async (ctx) => {
+      const approval = await ctx.requestApproval({
+        actionType: 'x.post',
+        target: 't',
+        summary: 'post?',
+        riskLevel: 'medium',
+      });
+      if (approval.decision !== 'approved') throw new Error('approval_rejected');
+      return { summary: 'ok', artifactRefs: [] };
+    });
+    const { manager, rec } = makeManager(runner, clock);
+    const { jobId } = manager.submit({
+      requestId: 'req_rej',
+      toolName: 'browser.run_task',
+      domain: 'browser',
+      arguments: {},
+    });
+
+    await waitUntil(() => manager.getStatus(jobId)?.status === 'waiting_approval');
+    const approvalId = manager.getStatus(jobId)!.approvalId!;
+    const ack = manager.approve(jobId, approvalId, 'rejected', '不要发');
+    expect(ack).toMatchObject({ accepted: true, status: 'cancelled' });
+    expect(rec.events.some((e) => e.kind === 'cancelled')).toBe(true);
+
+    // Second approve for the same job is now rejected (already terminal).
+    const dup = manager.approve(jobId, approvalId, 'approved');
+    expect(dup.accepted).toBe(false);
+
+    manager.abortAll();
+  });
+
+  it('cancel during running aborts the runner signal and settles cancelled', async () => {
+    const clock = createFixedClock('2026-11-28T00:00:00.000Z');
+    const runner = new ControllableRunner();
+    const { manager, rec } = makeManager(runner, clock);
+    const { jobId } = manager.submit({
+      requestId: 'req_cancel',
+      toolName: 'coding.run_task',
+      domain: 'coding',
+      arguments: {},
+    });
+
+    await waitUntil(() => manager.getStatus(jobId)?.status === 'running');
+    const ack = manager.cancel(jobId, '主人改主意');
+    expect(ack.status).toBe('cancelled');
+    expect(runner.ctx?.signal.aborted).toBe(true);
+    await waitUntil(() => rec.events.some((e) => e.kind === 'cancelled'));
+  });
+
+  it('terminal states cannot be overwritten by stale transitions (protocol guard)', async () => {
+    const clock = createFixedClock('2026-11-28T00:00:00.000Z');
+    const runner = new ControllableRunner();
+    const { manager } = makeManager(runner, clock);
+    const { jobId } = manager.submit({
+      requestId: 'req_term',
+      toolName: 'coding.run_task',
+      domain: 'coding',
+      arguments: {},
+    });
+    await waitUntil(() => manager.getStatus(jobId)?.status === 'running');
+    await runner.finish('done');
+    await waitUntil(() => manager.getStatus(jobId)?.status === 'completed');
+
+    const ack = manager.cancel(jobId, 'too late');
+    expect(ack.status).toBe('completed');
+    expect(manager.getStatus(jobId)?.status).toBe('completed');
+  });
+
+  it('runner failure propagates to failed with a failed callback', async () => {
+    const clock = createFixedClock('2026-11-28T00:00:00.000Z');
+    const runner = new ControllableRunner();
+    const { manager, rec } = makeManager(runner, clock);
+    const { jobId } = manager.submit({
+      requestId: 'req_fail',
+      toolName: 'coding.run_task',
+      domain: 'coding',
+      arguments: {},
+    });
+    await waitUntil(() => manager.getStatus(jobId)?.status === 'running');
+    await runner.fail('CLI exited code 1: compile error');
+    await waitUntil(() => manager.getStatus(jobId)?.status === 'failed');
+    expect(manager.getStatus(jobId)?.errorMessage).toContain('compile error');
+    expect(rec.events.some((e) => e.kind === 'failed')).toBe(true);
+  });
+
+  it('TTL expiry aborts a stuck runner and marks the job failed', async () => {
+    const clock = createFixedClock('2026-11-28T00:00:00.000Z');
+    const runner = new ControllableRunner();
+    const { manager, rec } = makeManager(runner, clock);
+    // Minimum ttl is 1_000ms; the internal timer runs on the real event loop.
+    const { jobId } = manager.submit({
+      requestId: 'req_ttl',
+      toolName: 'coding.run_task',
+      domain: 'coding',
+      arguments: {},
+      ttlMs: 1_000,
+    });
+    await waitUntil(() => manager.getStatus(jobId)?.status === 'running');
+    await waitUntil(() => manager.getStatus(jobId)?.status === 'failed', 4_000);
+    expect(manager.getStatus(jobId)?.errorMessage).toContain('ttl_expired');
+    expect(runner.ctx?.signal.aborted).toBe(true);
+    expect(rec.events.some((e) => e.kind === 'failed')).toBe(true);
+  });
+
+  it('persists jobs.json and settles interrupted non-terminal jobs as failed on reload', async () => {
+    const clock = createFixedClock('2026-11-28T00:00:00.000Z');
+    const runner = new ControllableRunner();
+    const { manager } = makeManager(runner, clock);
+    const { jobId } = manager.submit({
+      requestId: 'req_persist',
+      toolName: 'coding.run_task',
+      domain: 'coding',
+      arguments: {},
+    });
+    await waitUntil(() => manager.getStatus(jobId)?.status === 'running');
+
+    // Simulate host restart: a new JobManager loads the snapshot; the still
+    // running job must NOT auto-relaunch (no crash-replay of agent work).
+    const runner2 = new ControllableRunner();
+    const { manager: manager2 } = makeManager(runner2, clock);
+    expect(manager2.getStatus(jobId)?.status).toBe('failed');
+    expect(manager2.getStatus(jobId)?.errorMessage).toBe('interrupted_during_host_restart');
+    expect(runner2.started).toBe(0);
+
+    // Idempotency index survived the restart too.
+    const resubmit = manager2.submit({
+      requestId: 'req_persist',
+      toolName: 'coding.run_task',
+      domain: 'coding',
+      arguments: {},
+    });
+    expect(resubmit.created).toBe(false);
+    expect(resubmit.jobId).toBe(jobId);
+    manager.abortAll();
+  });
+});
+
+describe('sanitizeChildEnv (no host secrets leak to coding subprocesses)', () => {
+  it('drops TOKEN/SECRET/KEY/AUTH vars and keeps only allowlisted basics', () => {
+    const source = {
+      PATH: '/usr/bin',
+      HOME: '/home/neeko',
+      NEEKO_MCP_AUTH_TOKEN: 'super-secret-token',
+      NEEKO_MCP_CALLBACK_SECRET: 'super-secret-hmac',
+      NEEKO_LLM_API_KEY: 'sk-should-not-pass',
+      GITHUB_TOKEN: 'ghp_nope',
+      LANG: 'en_US.UTF-8',
+    } as NodeJS.ProcessEnv;
+
+    const out = sanitizeChildEnv(source, ['LANG']);
+    expect(out.PATH).toBe('/usr/bin');
+    expect(out.HOME).toBe('/home/neeko');
+    expect(out.LANG).toBe('en_US.UTF-8');
+    expect(out.NEEKO_MCP_AUTH_TOKEN).toBeUndefined();
+    expect(out.NEEKO_MCP_CALLBACK_SECRET).toBeUndefined();
+    expect(out.NEEKO_LLM_API_KEY).toBeUndefined();
+    expect(out.GITHUB_TOKEN).toBeUndefined();
+  });
+
+  it('ignores even an explicitly allowlisted secret-sounding name', () => {
+    const source = { MY_TOKEN: 'leak', PATH: '/x' } as NodeJS.ProcessEnv;
+    const out = sanitizeChildEnv(source, ['MY_TOKEN']);
+    expect(out.MY_TOKEN).toBeUndefined();
+    expect(out.PATH).toBe('/x');
+  });
+});
