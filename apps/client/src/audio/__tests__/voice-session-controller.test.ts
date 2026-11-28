@@ -516,7 +516,6 @@ describe('VoiceSessionController — Lifecycle, Races, Barge-In, Epoch & Turn Co
     const internal = controller as unknown as {
       handleServerMessage: (m: VoiceServerMessage) => void;
       handleDownlinkAudio: (turnId: number, pcm: Uint8Array) => void;
-      assistantTurnId: number;
       playbackNode: { port: { postMessage: (msg: unknown) => void } } | null;
       wsClient: {
         isConnected: () => boolean;
@@ -549,31 +548,47 @@ describe('VoiceSessionController — Lifecycle, Races, Barge-In, Epoch & Turn Co
       textDelta: '第一句',
     });
     internal.handleDownlinkAudio(1, makePcm(1200, 240));
-    expect(internal.assistantTurnId).toBe(1);
+    expect(controller.turnBus.getCurrentTurnId()).toBe(1);
 
+    // Two rapid local barge-ins seal turn 1 WITHOUT guessing past the gateway.
     controller.triggerBargeIn();
-    expect(internal.assistantTurnId).toBe(2);
     controller.triggerBargeIn();
-    expect(internal.assistantTurnId).toBe(3);
+    expect(controller.turnBus.getCurrentTurnId()).toBe(1);
+    expect(controller.turnBus.getAbortedUpToTurnId()).toBe(1);
 
+    // Gateway echo of the same barge-in is idempotently ignored (turn 1 already sealed).
     internal.handleServerMessage({ type: 'voice.turn_aborted', turnId: 1, reason: 'barge_in' });
-    internal.handleServerMessage({ type: 'voice.turn_aborted', turnId: 2, reason: 'barge_in' });
-    expect(internal.assistantTurnId).toBe(3);
+    expect(controller.turnBus.getCurrentTurnId()).toBe(1);
 
+    // The gateway's next legitimate turn (2) must NOT be fenced away — this is the
+    // regression the old `assistantTurnId += 1` guessing caused.
     internal.handleServerMessage({
       type: 'voice.assistant.text_delta',
-      turnId: 4,
+      turnId: 2,
       seq: 0,
-      textDelta: '第四轮正常回复',
+      textDelta: '第二轮正常回复',
     });
     expect(controller.getState().status).toBe('speaking');
-    expect(controller.getState().lastCaption).toBe('Neeko: 第四轮正常回复');
+    expect(controller.getState().lastCaption).toBe('Neeko: 第二轮正常回复');
 
-    internal.handleServerMessage({ type: 'voice.turn_aborted', turnId: 1, reason: 'barge_in' });
-    expect(controller.getState().status).toBe('speaking');
+    // Late duplicate from the sealed turn 1 is still dropped.
+    internal.handleServerMessage({
+      type: 'voice.assistant.text_delta',
+      turnId: 1,
+      seq: 1,
+      textDelta: '迟到包',
+    });
+    expect(controller.getState().lastCaption).toBe('Neeko: 第二轮正常回复');
 
+    // Server aborts the live turn 5 → adopt the authoritative turn 6.
+    internal.handleServerMessage({
+      type: 'voice.assistant.text_delta',
+      turnId: 5,
+      seq: 0,
+      textDelta: '第五轮',
+    });
     internal.handleServerMessage({ type: 'voice.turn_aborted', turnId: 5, reason: 'budget_limit' });
-    expect(internal.assistantTurnId).toBe(6);
+    expect(controller.turnBus.getCurrentTurnId()).toBe(6);
     expect(controller.getState().status).toBe('listening');
     controller.dispose();
   });
@@ -691,7 +706,7 @@ describe('VoiceSessionController — Lifecycle, Races, Barge-In, Epoch & Turn Co
     internal.playbackNode = {
       port: { postMessage: (msg) => postedToWorklet.push(msg as { type?: string; turnId?: number; epoch?: number }) },
     };
-    internal.assistantTurnId = 5;
+    controller.turnBus.advanceTurn(5);
     internal.playbackEpoch = 1;
 
     internal.handleServerMessage({
@@ -704,11 +719,11 @@ describe('VoiceSessionController — Lifecycle, Races, Barge-In, Epoch & Turn Co
       contextStatus: 'loaded',
     });
     expect(internal.playbackEpoch).toBe(2);
-    expect(internal.assistantTurnId).toBe(0);
+    expect(controller.turnBus.getCurrentTurnId()).toBe(0);
     expect(postedToWorklet.some((m) => m.type === 'clear' && m.turnId === 0)).toBe(true);
 
     internal.handleWorkletPlaybackProgress(5, 800, true, 1);
-    expect(internal.assistantTurnId).toBe(0);
+    expect(controller.turnBus.getCurrentTurnId()).toBe(0);
 
     internal.handleServerMessage({
       type: 'voice.assistant.text_delta',
@@ -849,10 +864,9 @@ describe('VoiceSessionController — Lifecycle, Races, Barge-In, Epoch & Turn Co
     const internal = controller as unknown as {
       handleServerMessage: (m: VoiceServerMessage) => void;
       handleWorkletPlaybackProgress: (turnId: number, playedMs: number, playing: boolean) => void;
-      assistantTurnId: number;
     };
 
-    internal.assistantTurnId = 5;
+    controller.turnBus.advanceTurn(5);
     internal.handleServerMessage({
       type: 'voice.ready',
       sessionId: 'vs_new',
@@ -862,7 +876,7 @@ describe('VoiceSessionController — Lifecycle, Races, Barge-In, Epoch & Turn Co
       vadProfile: 'headset',
       contextStatus: 'loaded',
     });
-    expect(internal.assistantTurnId).toBe(0);
+    expect(controller.turnBus.getCurrentTurnId()).toBe(0);
 
     internal.handleWorkletPlaybackProgress(1, 200, true);
     internal.handleServerMessage({

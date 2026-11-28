@@ -209,6 +209,17 @@ function isMotionSlot(v?: string): v is ChoreographyMotionSlot {
 }
 
 /**
+ * Structural view of the client-wide `TurnInterruptBus` (lives in `src/audio/`,
+ * but `engine/` must never import from it). ChoreographyEngine only needs stale
+ * checks plus interrupt/reset broadcasts.
+ */
+export interface ChoreographyTurnBus {
+  isStale(turnId: number): boolean;
+  subscribe(listener: (event: { minValidTurnId: number }) => void): () => void;
+  subscribeReset(listener: (event: { activeTurnId: number }) => void): () => void;
+}
+
+/**
  * Pure TypeScript unified 3D choreography engine driving voice directive priority arbitration,
  * CreatorDrawer manual combo triggers (via `applyDirective()`), silent-thinking fallback,
  * and barge-in blend. Zero heap allocations inside `step()`.
@@ -217,6 +228,9 @@ export class ChoreographyEngine {
   private activeTurnId = 0;
   private activePriority: 0 | 1 | 2 = 0;
   private activeSource: 'filler' | 'llm' | null = null;
+  private turnBus: ChoreographyTurnBus | null = null;
+  private unsubTurnBus: (() => void) | null = null;
+  private unsubTurnReset: (() => void) | null = null;
 
   private hasExpressionOverride = false;
   private readonly expressionOverrides: ExpressionStateMap = createZeroExpressionStateMap();
@@ -252,6 +266,32 @@ export class ChoreographyEngine {
 
   public getActiveTurnId(): number {
     return this.activeTurnId;
+  }
+
+  /**
+   * Subscribes to the shared turn fence so barge-ins / session resets propagate
+   * without per-subsystem glue callbacks. Returns a detach function.
+   */
+  public attachTurnBus(bus: ChoreographyTurnBus): () => void {
+    this.detachTurnBus();
+    this.turnBus = bus;
+    this.unsubTurnBus = bus.subscribe((ev) => {
+      this.activeTurnId = Math.max(this.activeTurnId, ev.minValidTurnId);
+      this.clearDirectiveState();
+      this.waitingForTts = false;
+    });
+    this.unsubTurnReset = bus.subscribeReset((ev) => {
+      this.resetSessionTurn(ev.activeTurnId);
+    });
+    return () => this.detachTurnBus();
+  }
+
+  public detachTurnBus(): void {
+    this.unsubTurnBus?.();
+    this.unsubTurnBus = null;
+    this.unsubTurnReset?.();
+    this.unsubTurnReset = null;
+    this.turnBus = null;
   }
 
   public getActivePriority(): 0 | 1 | 2 {
@@ -306,7 +346,7 @@ export class ChoreographyEngine {
   public applyDirective(input: ApplyDirectiveInput): ApplyDirectiveResult {
     const clientGuardFlags: string[] = [...(input.guardFlags ?? [])];
 
-    if (input.turnId < this.activeTurnId) {
+    if (this.turnBus ? this.turnBus.isStale(input.turnId) : input.turnId < this.activeTurnId) {
       clientGuardFlags.push('stale_turn_dropped');
       return { accepted: false, reason: 'stale_turn', clientGuardFlags };
     }

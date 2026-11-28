@@ -344,19 +344,12 @@ export function App({ onCallAccepted }: AppProps = {}) {
           Math.round((Date.now() - lastInteractionAtMsRef.current) / 1000),
         ),
       }),
-      onSessionReady: (activeTurnId) => {
-        bridgeRef.current.runtime.choreography.resetSessionTurn(activeTurnId);
-      },
       onDirective: (ev) => {
         bridgeRef.current.runtime.choreography.applyDirective(ev);
         bridgeRef.current.scheduler.markActivity(performance.now());
       },
       onWaitingTtsChange: (waiting) => {
         bridgeRef.current.runtime.choreography.setWaitingForTts(waiting);
-        bridgeRef.current.scheduler.markActivity(performance.now());
-      },
-      onBargeInChoreography: (nextTurnId) => {
-        bridgeRef.current.runtime.choreography.onBargeIn(nextTurnId);
         bridgeRef.current.scheduler.markActivity(performance.now());
       },
       onStateChange: (next) => {
@@ -384,7 +377,17 @@ export function App({ onCallAccepted }: AppProps = {}) {
     });
     voiceControllerRef.current = controller;
     bridgeRef.current.voiceController = controller;
+    // Turn fencing now flows through the shared bus: choreography cleans itself up on
+    // interrupt/reset, and any turn change wakes the scheduler. No per-subsystem glue.
+    const detachChoreoBus = bridgeRef.current.runtime.choreography.attachTurnBus(
+      controller.turnBus,
+    );
+    const unsubSchedulerWake = controller.turnBus.subscribe(() => {
+      bridgeRef.current.scheduler.markActivity(performance.now());
+    });
     return () => {
+      unsubSchedulerWake();
+      detachChoreoBus();
       controller.dispose();
       voiceControllerRef.current = null;
       bridgeRef.current.voiceController = undefined;

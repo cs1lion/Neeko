@@ -26,6 +26,12 @@ import {
   type WarmupState,
 } from './voice-audio-stitcher.js';
 import { AdaptiveVadEngine } from './voice-vad.js';
+import {
+  DefaultTurnInterruptBus,
+  type InterruptReason,
+  type TurnInterruptBus,
+  type TurnInterruptEvent,
+} from './turn-interrupt-bus.js';
 
 export type VoiceCallStatus =
   | 'idle'
@@ -114,6 +120,12 @@ export interface VoiceSessionControllerOptions {
   readonly onWaitingTtsChange?: (waiting: boolean) => void;
   readonly onBargeInChoreography?: (nextTurnId: number) => void;
   readonly onSessionReady?: (activeTurnId: number) => void;
+  /**
+   * Optional shared turn fence. Defaults to a controller-owned
+   * `DefaultTurnInterruptBus`; inject in tests or when several subsystems must
+   * share one fencing source of truth.
+   */
+  readonly turnBus?: TurnInterruptBus;
 }
 
 const PRE_ROLL_CHUNK_LIMIT = 13; // ~260ms @ 20ms/chunk
@@ -167,6 +179,14 @@ export class VoiceSessionController {
   private readonly vad = new AdaptiveVadEngine({ profile: 'headset' });
   private readonly playbackSampler = new AudioLipSyncSampler({ noiseFloor: 0.012, gainScale: 5.5 });
   public readonly stitcher: VoiceAudioStitcher;
+  /**
+   * Single source of truth for assistant turn fencing. The client never guesses a
+   * next turnId: local interrupts only seal the live turn, and `currentTurnId`
+   * advances strictly on server-confirmed turns (packet arrival / `voice.turn_aborted`).
+   */
+  public readonly turnBus: TurnInterruptBus;
+  /** Only a controller-owned bus gets disposed with the controller (injected ones stay external). */
+  private readonly ownsTurnBus: boolean;
 
   private audioContext: AudioContext | null = null;
   private micStream: MediaStream | null = null;
@@ -190,7 +210,6 @@ export class VoiceSessionController {
   private captionTurnId: number | null = null;
 
   private inputTurnId = 0;
-  private assistantTurnId = 0;
   private assistantPlaying = false;
   private turnEndPendingDrain = false;
   private currentPlayedMs = 0;
@@ -235,6 +254,8 @@ export class VoiceSessionController {
     this.onWaitingTtsChange = options.onWaitingTtsChange;
     this.onBargeInChoreography = options.onBargeInChoreography;
     this.onSessionReady = options.onSessionReady;
+    this.turnBus = options.turnBus ?? new DefaultTurnInterruptBus(0);
+    this.ownsTurnBus = options.turnBus === undefined;
 
     this.stitcher = new VoiceAudioStitcher({
       fetchFn: options.fetchFn,
@@ -246,7 +267,81 @@ export class VoiceSessionController {
         this.updateState({ waitingForTts: waiting });
       },
       onWarmupProgress: (progress) => this.applyWarmupTelemetry(progress),
+      turnBus: this.turnBus,
     });
+  }
+
+  /**
+   * Fencing helper for server-originated turn payloads: drops sealed/stale turns
+   * and adopts a newer authoritative turn, resetting per-turn playback scratch state.
+   * Returns false when the payload must be discarded.
+   */
+  private acceptIncomingTurn(turnId: number, resetFillerText = true): boolean {
+    if (this.turnBus.isStale(turnId)) return false;
+    if (turnId > this.turnBus.getCurrentTurnId()) {
+      this.turnBus.advanceTurn(turnId);
+      this.currentPlayedMs = 0;
+      if (resetFillerText) {
+        this.currentTurnFillerText = '';
+      }
+    }
+    return true;
+  }
+
+  /** True while `turnId` is still the live, unsealed turn (late async callbacks). */
+  private isLiveTurn(turnId: number): boolean {
+    return !this.turnBus.isStale(turnId) && turnId === this.turnBus.getCurrentTurnId();
+  }
+
+  private resetTransientTurnState(preserveCaption: boolean): void {
+    this.assistantPlaying = false;
+    this.turnEndPendingDrain = false;
+    this.currentTurnFillerText = '';
+    this.currentTurnAnchorMs = null;
+    this.currentPlayedMs = 0;
+    if (!preserveCaption) {
+      this.captionTurnId = null;
+    }
+  }
+
+  /**
+   * The one and only interrupt funnel (replaces three duplicated cleanup sites).
+   * Seals the live turn on the shared bus; downstream stitcher/choreography clean up
+   * through their own subscriptions, so no subsystem has to guess the next turnId.
+   */
+  private abortCurrentTurnInternal(
+    reason: InterruptReason,
+    options: {
+      nextTurnId?: number;
+      /** Recoverable `voice.error` keeps the streamed caption text visible. */
+      preserveCaption?: boolean;
+      /** Push the canonical listening-state update + aborted-filler telemetry stamping. */
+      markFillerAborted?: boolean;
+    } = {},
+  ): TurnInterruptEvent {
+    this.resetTransientTurnState(Boolean(options.preserveCaption));
+
+    const event = this.turnBus.abortCurrentTurn(reason, options.nextTurnId);
+    this.onWaitingTtsChange?.(false);
+    // Legacy glue for call sites not yet migrated to `attachTurnBus` (App.tsx passes none).
+    this.onBargeInChoreography?.(event.minValidTurnId);
+
+    if (options.markFillerAborted) {
+      this.updateState({
+        status: 'listening',
+        waitingForTts: false,
+        activeToolLabel: null,
+        telemetry: {
+          ...this.state.telemetry,
+          fillerPlaybackReason:
+            this.state.telemetry.fillerPlaybackReason === null &&
+            this.state.telemetry.fillerTriggered
+              ? 'aborted_by_barge_in'
+              : this.state.telemetry.fillerPlaybackReason,
+        },
+      });
+    }
+    return event;
   }
 
   public getState(): VoiceSessionUiState {
@@ -296,7 +391,14 @@ export class VoiceSessionController {
     this.lastSentBodyState = next;
     this.wsClient.sendControl({
       type: 'voice.body_state',
-      turnId: Math.max(this.inputTurnId, this.assistantTurnId),
+      // Sealed turn (barge-in / disconnect) falls back to the user's input turn so
+      // body-state sync never gets fenced away on the gateway side.
+      turnId: Math.max(
+        this.inputTurnId,
+        this.turnBus.isStale(this.turnBus.getCurrentTurnId())
+          ? 0
+          : this.turnBus.getCurrentTurnId(),
+      ),
       bodyState: next,
     });
   }
@@ -572,17 +674,17 @@ export class VoiceSessionController {
   ): void {
     if (this.state.status === 'idle' || this.state.status === 'error') return;
     if (typeof epoch === 'number' && epoch !== this.playbackEpoch) return;
-    if (turnId <= 0 || turnId < this.assistantTurnId) return;
-    if (turnId > this.assistantTurnId) {
+    if (turnId <= 0 || this.turnBus.isStale(turnId)) return;
+    if (turnId > this.turnBus.getCurrentTurnId()) {
       if (!playing) return;
-      this.assistantTurnId = turnId;
+      this.turnBus.advanceTurn(turnId);
     }
     this.currentPlayedMs = playedMs;
     this.assistantPlaying = playing;
     if (playing) {
       this.wsClient?.sendControl({
         type: 'voice.playback.progress',
-        turnId: this.assistantTurnId,
+        turnId: this.turnBus.getCurrentTurnId(),
         playedMs: this.currentPlayedMs,
       });
       return;
@@ -655,12 +757,7 @@ export class VoiceSessionController {
 
   private handleDownlinkAudio(turnId: number, pcm24Le: Uint8Array): void {
     if (!this.playbackNode) return;
-    if (turnId < this.assistantTurnId) return;
-    if (turnId > this.assistantTurnId) {
-      this.assistantTurnId = turnId;
-      this.currentPlayedMs = 0;
-      this.currentTurnFillerText = '';
-    }
+    if (!this.acceptIncomingTurn(turnId)) return;
 
     const res = this.stitcher.handleDownlinkTtsPcm(turnId, pcm24Le);
     if (!res.accepted) return;
@@ -696,8 +793,8 @@ export class VoiceSessionController {
         this.playbackEpoch += 1;
         this.captionTurnId = null;
         this.clearPlaybackRing(0);
-        this.stitcher.resetSessionTurn(msg.activeTurnId);
-        this.assistantTurnId = msg.activeTurnId;
+        // Broadcasts the reset to stitcher (and any attached choreography) subscribers.
+        this.turnBus.resetSessionTurn(msg.activeTurnId);
         this.inputTurnId = 0;
         this.currentPlayedMs = 0;
         this.currentTurnFillerText = '';
@@ -740,11 +837,7 @@ export class VoiceSessionController {
         break;
 
       case 'voice.assistant.filler': {
-        if (msg.turnId < this.assistantTurnId) break;
-        if (msg.turnId > this.assistantTurnId) {
-          this.assistantTurnId = msg.turnId;
-          this.currentPlayedMs = 0;
-        }
+        if (!this.acceptIncomingTurn(msg.turnId, false)) break;
         this.turnEndPendingDrain = false;
         this.currentTurnFillerText = msg.text;
         this.captionTurnId = msg.turnId;
@@ -787,7 +880,7 @@ export class VoiceSessionController {
             audioUrl: msg.audioUrl,
           })
           .then((res) => {
-            if (msg.turnId !== this.assistantTurnId) return;
+            if (!this.isLiveTurn(msg.turnId)) return;
             const firstSoundMs =
               anchor !== null ? Math.max(0, Math.round(this.nowMs() - anchor)) : 0;
             this.updateState({
@@ -805,12 +898,7 @@ export class VoiceSessionController {
       }
 
       case 'voice.assistant.directive': {
-        if (msg.turnId < this.assistantTurnId) break;
-        if (msg.turnId > this.assistantTurnId) {
-          this.assistantTurnId = msg.turnId;
-          this.currentPlayedMs = 0;
-          this.currentTurnFillerText = '';
-        }
+        if (!this.acceptIncomingTurn(msg.turnId)) break;
         const bodyState = this.getCurrentBodyState();
         this.onDirective?.({
           turnId: msg.turnId,
@@ -845,12 +933,7 @@ export class VoiceSessionController {
       }
 
       case 'voice.assistant.text_delta': {
-        if (msg.turnId < this.assistantTurnId) break;
-        if (msg.turnId > this.assistantTurnId) {
-          this.assistantTurnId = msg.turnId;
-          this.currentPlayedMs = 0;
-          this.currentTurnFillerText = '';
-        }
+        if (!this.acceptIncomingTurn(msg.turnId)) break;
         this.turnEndPendingDrain = false;
         const sameCaptionTurn =
           this.captionTurnId === msg.turnId &&
@@ -867,7 +950,7 @@ export class VoiceSessionController {
       }
 
       case 'voice.assistant.turn_end': {
-        if (msg.turnId < this.assistantTurnId) break;
+        if (this.turnBus.isStale(msg.turnId)) break;
         const prevTelemetry = this.state.telemetry;
         const routeReason =
           msg.fillerRouteReason ??
@@ -906,33 +989,14 @@ export class VoiceSessionController {
       }
 
       case 'voice.turn_aborted': {
-        if (msg.turnId < this.assistantTurnId) {
+        if (this.turnBus.isStale(msg.turnId)) {
           // Already locally aborted via triggerBargeIn() or stale abort from an earlier turn.
           break;
         }
-        const nextTurnId = Math.max(this.assistantTurnId, msg.turnId + 1);
-        this.assistantPlaying = false;
-        this.turnEndPendingDrain = false;
-        this.currentTurnFillerText = '';
-        this.currentTurnAnchorMs = null;
-        this.currentPlayedMs = 0;
-        this.captionTurnId = null;
-        this.assistantTurnId = nextTurnId;
-        this.stitcher.bargeIn(nextTurnId);
-        this.onWaitingTtsChange?.(false);
-        this.onBargeInChoreography?.(nextTurnId);
-        this.updateState({
-          status: 'listening',
-          waitingForTts: false,
-          activeToolLabel: null,
-          telemetry: {
-            ...this.state.telemetry,
-            fillerPlaybackReason:
-              this.state.telemetry.fillerPlaybackReason === null &&
-              this.state.telemetry.fillerTriggered
-                ? 'aborted_by_barge_in'
-                : this.state.telemetry.fillerPlaybackReason,
-          },
+        // Gateway is authoritative here: seal `msg.turnId` and adopt turn `msg.turnId + 1`.
+        this.abortCurrentTurnInternal('server_aborted', {
+          nextTurnId: msg.turnId + 1,
+          markFillerAborted: true,
         });
         break;
       }
@@ -954,16 +1018,11 @@ export class VoiceSessionController {
           this.state.status === 'speaking' ||
           this.state.waitingForTts ||
           this.stitcher.getTurnPhase() !== 'idle';
-        this.assistantPlaying = false;
-        this.turnEndPendingDrain = false;
-        this.currentTurnFillerText = '';
-        this.currentTurnAnchorMs = null;
-        this.currentPlayedMs = 0;
         if (wasPlayingOrWaiting) {
-          this.assistantTurnId += 1;
-          this.stitcher.bargeIn(this.assistantTurnId);
-          this.onWaitingTtsChange?.(false);
-          this.onBargeInChoreography?.(this.assistantTurnId);
+          // Seal the live turn without guessing the next one; the caption stays visible.
+          this.abortCurrentTurnInternal('error', { preserveCaption: true });
+        } else {
+          this.resetTransientTurnState(true);
         }
         if (
           this.state.status === 'thinking' ||
@@ -989,35 +1048,15 @@ export class VoiceSessionController {
   }
 
   public triggerBargeIn(): void {
-    const interrupted = this.assistantTurnId;
+    const interrupted = this.turnBus.getCurrentTurnId();
     const playedMs = this.currentPlayedMs;
-    this.assistantPlaying = false;
-    this.turnEndPendingDrain = false;
-    this.currentTurnFillerText = '';
-    this.currentTurnAnchorMs = null;
-    this.captionTurnId = null;
-    this.assistantTurnId += 1;
-    this.currentPlayedMs = 0;
-    this.stitcher.bargeIn(this.assistantTurnId);
-    this.onWaitingTtsChange?.(false);
-    this.onBargeInChoreography?.(this.assistantTurnId);
+    // Seal-only: never bump `currentTurnId` locally, so rapid consecutive barge-ins
+    // cannot fence away the gateway's next legitimate turn.
+    this.abortCurrentTurnInternal('barge_in', { markFillerAborted: true });
     this.wsClient?.sendControl({
       type: 'voice.barge_in',
       interruptedTurnId: interrupted,
       playedMs,
-    });
-    this.updateState({
-      status: 'listening',
-      waitingForTts: false,
-      activeToolLabel: null,
-      telemetry: {
-        ...this.state.telemetry,
-        fillerPlaybackReason:
-          this.state.telemetry.fillerPlaybackReason === null &&
-          this.state.telemetry.fillerTriggered
-            ? 'aborted_by_barge_in'
-            : this.state.telemetry.fillerPlaybackReason,
-      },
     });
   }
 
@@ -1390,9 +1429,7 @@ export class VoiceSessionController {
     this.pttPressed = false;
     this.playbackSampler.detach();
     this.stitcher.stopWarmup();
-    this.stitcher.bargeIn(this.assistantTurnId + 1);
-    this.onWaitingTtsChange?.(false);
-    this.onBargeInChoreography?.(this.assistantTurnId + 1);
+    this.abortCurrentTurnInternal('disconnect');
 
     if (this.visibilityListener && typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', this.visibilityListener);
@@ -1444,6 +1481,9 @@ export class VoiceSessionController {
   public dispose(): void {
     this.stopCall({ skipBye: true });
     this.stitcher.dispose();
+    if (this.ownsTurnBus) {
+      this.turnBus.dispose();
+    }
   }
 
   private applyWarmupTelemetry(progress: WarmupProgress): void {
