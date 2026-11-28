@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { PlaywrightBrowserRunner } from './browser-runner.js';
 import { CallbackClient } from './callback-client.js';
 import { MockCodingRunner, SubprocessCliCodingRunner, type CodingRunnerAdapter } from './coding-runner.js';
 import { JobManager } from './job-manager.js';
@@ -25,6 +26,7 @@ interface HostEnv {
   readonly defaultTtlMs: number;
   readonly stateDir: string;
   readonly runner: CodingRunnerAdapter;
+  readonly browserRunner: CodingRunnerAdapter | null;
 }
 
 function parsePositive(raw: string | undefined, fallback: number, min: number): number {
@@ -72,6 +74,32 @@ function loadEnv(): HostEnv {
     console.warn('[mcp-host] NEEKO_MCP_CODING_CLI_BIN unset — using MockCodingRunner');
   }
 
+  // Phase 5 (#43): browser execution domain is opt-in. Coding-only deployments
+  // leave NEEKO_MCP_ENABLE_BROWSER unset and the JobManager then fails closed on
+  // domain='browser' submits (never routes social actions to the coding runner).
+  let browserRunner: CodingRunnerAdapter | null = null;
+  if (process.env.NEEKO_MCP_ENABLE_BROWSER === 'true') {
+    const profileDir =
+      process.env.NEEKO_BROWSER_PROFILE_DIR?.trim() ||
+      path.resolve(process.cwd(), '.mcp-host-browser-profile');
+    const cdpUrl = process.env.NEEKO_BROWSER_CDP_URL?.trim() || undefined;
+    const allowedDomains = (process.env.NEEKO_BROWSER_ALLOWED_DOMAINS?.trim() || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0);
+    browserRunner = new PlaywrightBrowserRunner({
+      profileDir,
+      cdpUrl,
+      headless: process.env.NEEKO_BROWSER_HEADLESS !== 'false',
+      allowedDomains: allowedDomains.length > 0 ? new Set(allowedDomains) : undefined,
+      timeoutMs: parsePositive(process.env.NEEKO_BROWSER_STEP_TIMEOUT_MS, 45_000, 1_000),
+    });
+    console.log(
+      `[mcp-host] browser domain enabled (${cdpUrl ? `cdp=${cdpUrl}` : `profile=${profileDir}`}, ` +
+        `domains=${allowedDomains.length > 0 ? allowedDomains.join(',') : '*'})`,
+    );
+  }
+
   return {
     hostId: process.env.NEEKO_MCP_HOST_ID?.trim() || 'neeko-pc',
     port: parsePositive(process.env.NEEKO_MCP_HOST_PORT, 4200, 1),
@@ -85,6 +113,7 @@ function loadEnv(): HostEnv {
     // the cwd default keeps bare local runs inside the workspace.
     stateDir: process.env.NEEKO_MCP_STATE_DIR?.trim() || path.resolve(process.cwd(), '.mcp-host-state'),
     runner,
+    browserRunner,
   };
 }
 
@@ -113,6 +142,7 @@ async function main(): Promise<void> {
   const jobManager = new JobManager({
     hostId: env.hostId,
     runner: env.runner,
+    browserRunner: env.browserRunner,
     callbackClient,
     defaultCallbackUrl: env.defaultCallbackUrl,
     maxConcurrentJobs: env.maxConcurrentJobs,

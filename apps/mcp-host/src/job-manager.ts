@@ -58,6 +58,12 @@ export interface PendingApprovalRequest {
 export interface JobManagerOptions {
   readonly hostId: string;
   readonly runner: CodingRunnerAdapter;
+  /**
+   * Phase 5 (#43): browser-domain runner. When absent, `domain: 'browser'`
+   * submissions FAIL CLOSED (never routed to the coding runner — that would
+   * run social actions against code-agent credentials/tooling).
+   */
+  readonly browserRunner?: CodingRunnerAdapter | null;
   readonly clock?: Clock;
   readonly callbackClient?: CallbackClient | null;
   readonly defaultCallbackUrl?: string;
@@ -87,6 +93,7 @@ export class JobManager {
   public readonly hostId: string;
   private readonly clock: Clock;
   private readonly runner: CodingRunnerAdapter;
+  private readonly browserRunner: CodingRunnerAdapter | null;
   private readonly callbackClient: CallbackClient | null;
   private readonly defaultCallbackUrl?: string;
   private readonly maxConcurrentJobs: number;
@@ -107,6 +114,7 @@ export class JobManager {
     this.hostId = options.hostId;
     this.clock = options.clock ?? systemClock;
     this.runner = options.runner;
+    this.browserRunner = options.browserRunner ?? null;
     this.callbackClient = options.callbackClient ?? null;
     this.defaultCallbackUrl = options.defaultCallbackUrl;
     this.maxConcurrentJobs = Math.max(1, options.maxConcurrentJobs ?? 2);
@@ -136,6 +144,13 @@ export class JobManager {
     callbackUrl?: string;
     ttlMs?: number;
   }): { jobId: string; requestId: string; status: RemoteTaskStatus; acceptedAt: string; created: boolean } {
+    // Phase 5 (#43) fail-closed domain routing: a `browser` job must never
+    // silently fall back to the coding runner (wrong creds/tooling/egress
+    // domain), so refuse the submit outright when no browser runner exists.
+    if (params.domain === 'browser' && !this.browserRunner) {
+      throw new Error('Browser domain is not enabled on this mcp-host');
+    }
+
     const existingId = this.jobsByRequestId.get(params.requestId);
     if (existingId) {
       const existing = this.jobs.get(existingId);
@@ -282,7 +297,7 @@ export class JobManager {
     if (isTerminalRemoteTaskStatus(job.status)) {
       return { jobId, accepted: false, status: job.status, message: 'job already terminal' };
     }
-    const forwarded = (await this.runner.steer?.(jobId, instruction)) ?? false;
+    const forwarded = (await this.runnerFor(job.domain).steer?.(jobId, instruction)) ?? false;
     if (job.status === 'running' && !forwarded) {
       return { jobId, accepted: false, status: 'running', message: 'runner does not accept steering' };
     }
@@ -305,6 +320,10 @@ export class JobManager {
   // ---------------------------------------------------------------------------
   // Internals
   // ---------------------------------------------------------------------------
+
+  private runnerFor(domain: RemoteTask['domain']): CodingRunnerAdapter {
+    return domain === 'browser' && this.browserRunner ? this.browserRunner : this.runner;
+  }
 
   private pumpQueue(): void {
     while (this.runningCount < this.maxConcurrentJobs && this.queue.length > 0) {
@@ -388,7 +407,7 @@ export class JobManager {
         return; // cancel raced ahead of the pump
       }
       this.persistSnapshot();
-      const result = await this.runner.run(ctx);
+      const result = await this.runnerFor(job.domain).run(ctx);
       if (isTerminalRemoteTaskStatus(job.status)) {
         return; // cancel / rejection already settled the terminal
       }

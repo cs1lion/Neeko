@@ -186,10 +186,12 @@ describe('JobManager (Phase 4 #40)', () => {
       return { summary: 'ok', artifactRefs: [] };
     });
     const { manager, rec } = makeManager(runner, clock);
+    // Uses the 'general' domain: since Phase 5 the 'browser' domain fails closed
+    // without a browserRunner (covered separately in browser-runner.test.ts).
     const { jobId } = manager.submit({
       requestId: 'req_rej',
-      toolName: 'browser.run_task',
-      domain: 'browser',
+      toolName: 'social.run_task',
+      domain: 'general',
       arguments: {},
     });
 
