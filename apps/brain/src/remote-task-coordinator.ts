@@ -1,0 +1,609 @@
+import crypto from 'node:crypto';
+import {
+  remoteTaskEventKindToStatus,
+  RemoteTaskApproveInputSchema,
+  RemoteTaskCancelInputSchema,
+  RemoteTaskControlAckSchema,
+  RemoteTaskEventSchema,
+  RemoteTaskSchema,
+  RemoteTaskStatusOutputSchema,
+  RemoteTaskSteerInputSchema,
+  RemoteTaskSubmitInputSchema,
+  RemoteTaskSubmitOutputSchema,
+  ToolFactSchema,
+  systemClock,
+  type Clock,
+  type RemoteTask,
+  type RemoteTaskEvent,
+  type ToolFact,
+} from '@neeko/protocol';
+import type { SqliteBrainStore, StoredApprovalRecord } from './brain-store.js';
+import type { McpActionPlugin } from './tools/mcp-plugin.js';
+
+/**
+ * `RemoteTaskCoordinator` (Phase 3, issue #37): the async remote-task loop
+ * between Neeko's Brain and the physically isolated `apps/mcp-host`.
+ *
+ * - Non-blocking dispatch: `submitTask()` returns within milliseconds so
+ *   GovernedBrain can keep chatting (`tasks.submit` short-commit contract).
+ * - Callback consumption: `handleTaskEvent()` applies protocol state-machine
+ *   transitions, `need_approval` fans into the existing `DeferredApproval` CAS
+ *   flow, terminal states emit a `ToolFact` + Outbox report.
+ * - Reconciliation: `reconcileActiveTasks()` runs inside `GovernedBrain.tick()`
+ *   — sweeps expired zombie tasks and polls `tasks.status` for active tasks
+ *   whose callbacks went missing.
+ */
+
+export interface RemoteTaskCoordinatorOptions {
+  readonly brainStore: SqliteBrainStore;
+  readonly mcpPlugin: McpActionPlugin | null;
+  readonly clock?: Clock;
+  readonly hostId: string;
+  readonly callbackUrl?: string;
+  readonly defaultTtlMs?: number;
+  readonly stalePollAfterMs?: number;
+  /** Progress notifications are throttled to at most one Outbox message per interval. */
+  readonly progressNotifyIntervalMs?: number;
+}
+
+export interface SubmitRemoteTaskParams {
+  readonly requestId?: string;
+  readonly toolName: string;
+  readonly domain: RemoteTask['domain'];
+  readonly arguments?: Record<string, unknown>;
+  readonly ttlMs?: number;
+}
+
+export interface SubmitRemoteTaskResult {
+  readonly jobId: string;
+  readonly requestId: string;
+  readonly status: RemoteTask['status'];
+  readonly summary: string;
+  readonly created: boolean;
+}
+
+export type McpActionCaller = Pick<
+  McpActionPlugin,
+  'execute'
+>;
+
+const APPROVAL_ACTION_TYPE = 'mcp_host.approve' as const;
+
+export class RemoteTaskCoordinator {
+  private readonly brainStore: SqliteBrainStore;
+  private readonly mcpPlugin: McpActionCaller | null;
+  private readonly clock: Clock;
+  public readonly hostId: string;
+  private readonly callbackUrl?: string;
+  private readonly defaultTtlMs: number;
+  private readonly stalePollAfterMs: number;
+  private readonly progressNotifyIntervalMs: number;
+  private lastProgressNotifyAtMs = new Map<string, number>();
+
+  constructor(options: RemoteTaskCoordinatorOptions) {
+    this.brainStore = options.brainStore;
+    this.mcpPlugin = options.mcpPlugin;
+    this.clock = options.clock ?? systemClock;
+    this.hostId = options.hostId;
+    this.callbackUrl = options.callbackUrl;
+    this.defaultTtlMs = options.defaultTtlMs ?? 30 * 60_000;
+    this.stalePollAfterMs = options.stalePollAfterMs ?? 60_000;
+    this.progressNotifyIntervalMs = options.progressNotifyIntervalMs ?? 120_000;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Dispatch — non-blocking submit
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Fire a remote task and persist it idempotently. Returns immediately with
+   * the `jobId` so the caller can answer the user without waiting for the
+   * long-running remote work.
+   */
+  public async submitTask(params: SubmitRemoteTaskParams): Promise<SubmitRemoteTaskResult> {
+    const input = RemoteTaskSubmitInputSchema.parse({
+      requestId: params.requestId ?? crypto.randomUUID(),
+      toolName: params.toolName,
+      domain: params.domain,
+      arguments: params.arguments ?? {},
+      ...(this.callbackUrl ? { callbackUrl: this.callbackUrl } : {}),
+      ttlMs: params.ttlMs ?? this.defaultTtlMs,
+    });
+
+    const submitAction = `mcp.${this.hostId}.tasks.submit`;
+    if (!this.mcpPlugin) {
+      throw new Error(`Remote MCP host is not configured (cannot submit ${submitAction})`);
+    }
+    const exec = await this.mcpPlugin.execute({
+      actionName: submitAction,
+      arguments: {
+        requestId: input.requestId,
+        toolName: input.toolName,
+        domain: input.domain,
+        arguments: input.arguments,
+        ttlMs: input.ttlMs,
+        callbackUrl: input.callbackUrl,
+      },
+    });
+    if (!exec.success) {
+      throw new Error(exec.error ?? `Remote host rejected ${submitAction}`);
+    }
+
+    // The plugin marshals tool content into data.output / data.structuredContent;
+    // recover the SubmitOutput JSON the host returned.
+    const output = RemoteTaskSubmitOutputSchema.parse(extractStructured(exec.data));
+    const nowIso = this.clock.nowIso();
+    const task = RemoteTaskSchema.parse({
+      jobId: output.jobId,
+      requestId: input.requestId,
+      hostId: this.hostId,
+      toolName: input.toolName,
+      domain: input.domain,
+      status: output.status,
+      summary: '',
+      artifactRefs: [],
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      expiresAt: new Date(this.clock.nowMs() + (input.ttlMs ?? this.defaultTtlMs)).toISOString(),
+    });
+    // Idempotency: a retried submit for the same requestId keeps the FIRST
+    // persisted job (host-side dedup may return a different jobId string).
+    const { task: persisted, created } = this.brainStore.createRemoteTaskIdempotent(task);
+
+    return {
+      jobId: persisted.jobId,
+      requestId: persisted.requestId,
+      status: persisted.status,
+      summary: persisted.summary,
+      created,
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Callback consumption
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Entry point for `source: 'mcp_host'` inbox events (webhook payloads or
+   * reconciliation snapshots — same code path, same terminal protection).
+   */
+  public async handleTaskEvent(
+    rawEvent: unknown,
+    notify?: (message: { content: string; priority: 'low' | 'normal' | 'high' }) => void,
+  ): Promise<{ applied: boolean; task: RemoteTask | null }> {
+    const event = RemoteTaskEventSchema.parse(rawEvent);
+    const nextStatus = remoteTaskEventKindToStatus(event.kind);
+
+    if (event.kind === 'need_approval') {
+      return this.handleNeedApprovalEvent(event, notify);
+    }
+
+    const patch: Parameters<SqliteBrainStore['transitionRemoteTaskStatus']>[2] = {};
+    if (event.kind === 'progress') {
+      patch.summary = event.summary;
+      if (event.artifactRefs.length > 0) patch.artifactRefs = event.artifactRefs;
+    } else if (event.kind === 'completed') {
+      patch.summary = event.summary;
+      patch.artifactRefs = event.artifactRefs;
+      patch.errorMessage = null;
+    } else if (event.kind === 'failed') {
+      patch.summary = event.summary.length > 0 ? event.summary : '远程任务失败';
+      patch.errorMessage = event.errorMessage;
+    } else {
+      patch.summary = event.reason.length > 0 ? `已取消：${event.reason}` : '已取消';
+    }
+
+    const { applied, task } = this.brainStore.transitionRemoteTaskStatus(
+      event.jobId,
+      nextStatus,
+      patch,
+    );
+
+    if (!applied) {
+      // Out-of-order / duplicate callbacks must never overwrite terminal state
+      // or re-notify the owner — silently acknowledge.
+      return { applied: false, task };
+    }
+
+    if (event.kind === 'progress') {
+      this.maybeNotifyProgress(event, notify);
+    } else {
+      const fact = this.buildTerminalToolFact(event, task);
+      notify?.({
+        content: buildTerminalNotification(event.kind, task, fact.summary),
+        priority: event.kind === 'failed' ? 'high' : 'normal',
+      });
+    }
+
+    return { applied: true, task };
+  }
+
+  private handleNeedApprovalEvent(
+    event: Extract<RemoteTaskEvent, { kind: 'need_approval' }>,
+    notify?: (message: { content: string; priority: 'low' | 'normal' | 'high' }) => void,
+  ): { applied: boolean; task: RemoteTask | null } {
+    const existing = this.brainStore.getRemoteTask(event.jobId);
+    if (!existing) {
+      // Callbacks for unknown jobs (e.g. submit response was lost) must not
+      // mint orphan approvals.
+      return { applied: false, task: null };
+    }
+    if (existing.status === 'waiting_approval') {
+      // Duplicate need_approval for the same job: keep the first approval.
+      return { applied: false, task: existing };
+    }
+
+    // Transition first so terminal/stale jobs never receive a dangling approval.
+    const transitioned = this.brainStore.transitionRemoteTaskStatus(event.jobId, 'waiting_approval', {
+      summary: event.summary,
+    });
+    if (!transitioned.applied) {
+      return transitioned;
+    }
+
+    const nowIso = this.clock.nowIso();
+    const approval: StoredApprovalRecord = {
+      id: `appr_${crypto.randomUUID()}`,
+      actionType: APPROVAL_ACTION_TYPE,
+      target: event.target,
+      summary: event.summary,
+      riskLevel: event.riskLevel,
+      status: 'pending',
+      requestedAt: nowIso,
+      expiresAt: event.expiresAt ?? new Date(this.clock.nowMs() + 24 * 60 * 60_000).toISOString(),
+      actionInvocation: {
+        actionName: APPROVAL_ACTION_TYPE,
+        arguments: {
+          jobId: event.jobId,
+          hostId: event.hostId,
+          remoteActionType: event.actionType,
+        },
+      },
+      taskProgressId: event.jobId,
+      sourceEventId: event.eventId,
+    };
+    this.brainStore.createApproval(approval);
+
+    // Same-state idempotent patch to bind the approvalId onto the task row.
+    const { task } = this.brainStore.transitionRemoteTaskStatus(event.jobId, 'waiting_approval', {
+      summary: event.summary,
+      approvalId: approval.id,
+    });
+
+    notify?.({
+      content: `远程任务 ${event.jobId} 需要审批：${event.summary}`,
+      priority: 'high',
+    });
+    return { applied: true, task: task ?? this.brainStore.getRemoteTask(event.jobId) };
+  }
+
+  private maybeNotifyProgress(
+    event: Extract<RemoteTaskEvent, { kind: 'progress' }>,
+    notify?: (message: { content: string; priority: 'low' | 'normal' | 'high' }) => void,
+  ): void {
+    const nowMs = this.clock.nowMs();
+    const last = this.lastProgressNotifyAtMs.get(event.jobId) ?? 0;
+    if (nowMs - last < this.progressNotifyIntervalMs) {
+      return;
+    }
+    this.lastProgressNotifyAtMs.set(event.jobId, nowMs);
+    notify?.({
+      content: `远程任务 ${event.jobId} 进行中：${event.summary}`,
+      priority: 'low',
+    });
+  }
+
+  private buildTerminalToolFact(
+    event: Extract<RemoteTaskEvent, { kind: 'completed' | 'failed' | 'cancelled' }>,
+    task: RemoteTask | null,
+  ): ToolFact {
+    return ToolFactSchema.parse({
+      factId: `mcp_${crypto.randomUUID()}`,
+      source: 'mcp_host',
+      category: 'remote_task',
+      summary:
+        event.kind === 'completed'
+          ? event.summary
+          : event.kind === 'failed'
+            ? `远程任务失败：${event.errorMessage}`
+            : `远程任务已取消${event.reason ? `：${event.reason}` : ''}`,
+      severity: event.kind === 'failed' ? 'warning' : 'info',
+      details: {
+        jobId: event.jobId,
+        domain: task?.domain ?? null,
+        toolName: task?.toolName ?? null,
+        artifactRefs:
+          event.kind === 'cancelled' ? (task?.artifactRefs ?? []) : event.artifactRefs,
+        errorMessage: event.kind === 'failed' ? event.errorMessage : null,
+      },
+      untrusted: true,
+      injectionSuspected: false,
+      timestamp: event.timestamp,
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Approval round-trip
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Forward an owner decision on a `mcp_host.approve` DeferredApproval back to
+   * the remote host, then sync the local state machine from the ack.
+   */
+  public async forwardApprovalDecision(
+    approval: StoredApprovalRecord,
+    decision: 'approved' | 'rejected',
+    note?: string,
+  ): Promise<{ forwarded: boolean; task: RemoteTask | null }> {
+    if (approval.actionType !== APPROVAL_ACTION_TYPE) {
+      return { forwarded: false, task: null };
+    }
+    const jobId = approval.taskProgressId;
+    if (!jobId) {
+      return { forwarded: false, task: null };
+    }
+
+    const input = RemoteTaskApproveInputSchema.parse({
+      jobId,
+      approvalId: approval.id,
+      decision,
+      note,
+    });
+    let ack: { accepted: boolean; status: RemoteTask['status']; message?: string };
+    try {
+      ack = await this.callControlAction('tasks.approve', input);
+    } catch (err) {
+      console.warn(
+        `[brain] tasks.approve forward failed for ${jobId}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return { forwarded: false, task: this.brainStore.getRemoteTask(jobId) };
+    }
+    if (!ack.accepted) {
+      // Remote did not take the decision (e.g. task already terminal there).
+      return { forwarded: false, task: this.brainStore.getRemoteTask(jobId) };
+    }
+
+    let task: RemoteTask | null;
+    if (decision === 'approved') {
+      task = this.brainStore.transitionRemoteTaskStatus(jobId, 'running', {
+        approvalId: null,
+        summary: '审批通过，远程任务继续执行',
+      }).task;
+    } else {
+      // Rejection settles into whatever terminal the host acked; a non-terminal
+      // ack (host still winding down) is coerced to 'cancelled'.
+      const settled =
+        ack.status === 'completed' || ack.status === 'failed' ? ack.status : 'cancelled';
+      task = this.brainStore.transitionRemoteTaskStatus(jobId, settled, {
+        summary: settled === 'cancelled' ? '主人拒绝了审批，任务已取消' : `主人拒绝了审批（远端状态：${ack.status}）`,
+        errorMessage: settled === 'failed' ? 'remote_reported_failed_on_reject' : undefined,
+      }).task;
+    }
+    return { forwarded: true, task };
+  }
+
+  public static isMcpHostApproval(approval: StoredApprovalRecord): boolean {
+    return approval.actionType === APPROVAL_ACTION_TYPE;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Mid-flight control
+  // ---------------------------------------------------------------------------
+
+  public async cancelTask(jobId: string, reason?: string): Promise<{ cancelled: boolean; task: RemoteTask | null }> {
+    const input = RemoteTaskCancelInputSchema.parse({ jobId, reason });
+    const ack = await this.callControlAction('tasks.cancel', input);
+    if (!ack.accepted || (ack.status !== 'cancelled' && ack.status !== 'failed')) {
+      // Host kept the task alive (or is still winding down); later callbacks
+      // or the tick reconciliation will settle it. Don't fake a terminal here.
+      return { cancelled: false, task: this.brainStore.getRemoteTask(jobId) };
+    }
+    if (ack.status === 'failed') {
+      const { applied, task } = this.brainStore.transitionRemoteTaskStatus(jobId, 'failed', {
+        errorMessage: reason ?? 'cancel_reported_failure',
+        summary: '取消时远端报告任务已失败',
+      });
+      return { cancelled: applied, task };
+    }
+    const { applied, task } = this.brainStore.transitionRemoteTaskStatus(jobId, 'cancelled', {
+      summary: reason ? `主人取消了任务：${reason}` : '主人取消了任务',
+    });
+    return { cancelled: applied, task };
+  }
+
+  public async steerTask(jobId: string, instruction: string): Promise<{ steered: boolean; task: RemoteTask | null }> {
+    const input = RemoteTaskSteerInputSchema.parse({ jobId, instruction });
+    const ack = await this.callControlAction('tasks.steer', input);
+    if (!ack.accepted) {
+      return { steered: false, task: this.brainStore.getRemoteTask(jobId) };
+    }
+    const { applied, task } = this.brainStore.transitionRemoteTaskStatus(jobId, 'running', {
+      summary: `已纠偏：${instruction}`,
+    });
+    return { steered: applied, task };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Reconciliation (Timers / tick() sweep)
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Zombie sweep + connectivity catch-up. Runs inside `GovernedBrain.tick()`;
+   * without an MCP plugin it is a cheap no-op.
+   */
+  public async reconcileActiveTasks(
+    notify?: (message: { content: string; priority: 'low' | 'normal' | 'high' }) => void,
+  ): Promise<{ expired: RemoteTask[]; reconciled: number }> {
+    if (!this.mcpPlugin) {
+      return { expired: [], reconciled: 0 };
+    }
+
+    const expired = this.brainStore.expireStaleRemoteTasks();
+    for (const task of expired) {
+      notify?.({
+        content: `远程任务 ${task.jobId} 超时未完成，已标记失败（${task.toolName}）`,
+        priority: 'high',
+      });
+    }
+
+    const nowMs = this.clock.nowMs();
+    const stale = this.brainStore
+      .listActiveRemoteTasks()
+      .filter((task) => nowMs - Date.parse(task.updatedAt) >= this.stalePollAfterMs);
+
+    let reconciled = 0;
+    for (const task of stale) {
+      try {
+        const ack = await this.callControlActionRaw('tasks.status', { jobId: task.jobId });
+        const output = RemoteTaskStatusOutputSchema.parse(ack.raw);
+        if (output.status === task.status) {
+          // Still in the same state; refresh updatedAt so the next poll waits
+          // a full stalePollAfterMs window instead of hammering the host.
+          this.brainStore.transitionRemoteTaskStatus(task.jobId, task.status, {
+            summary: output.summary.length > 0 ? output.summary : task.summary,
+          });
+          continue;
+        }
+        // Synthesize the callback event so terminal protection and notifications
+        // flow through the exact same path as webhook deliveries. A lost
+        // need_approval webhook has no action detail in tasks.status; rebuild a
+        // conservative fallback (high risk, owner must see it before approval).
+        await this.handleTaskEvent(
+          output.status === 'waiting_approval'
+            ? {
+                eventId: `reconcile_${crypto.randomUUID()}`,
+                jobId: task.jobId,
+                requestId: task.requestId,
+                hostId: task.hostId,
+                timestamp: this.clock.nowIso(),
+                kind: 'need_approval',
+                actionType: 'mcp_host.unknown_action',
+                target: task.toolName,
+                summary:
+                  output.summary.length > 0
+                    ? output.summary
+                    : `远程任务 ${task.jobId} 等待审批（回调丢失，由巡检补建）`,
+                riskLevel: 'high',
+              }
+            : {
+                eventId: `reconcile_${crypto.randomUUID()}`,
+                jobId: task.jobId,
+                requestId: task.requestId,
+                hostId: task.hostId,
+                timestamp: this.clock.nowIso(),
+                kind: statusToEventKind(output.status),
+                summary: output.summary.length > 0 ? output.summary : '状态由 tasks.status 巡检追平',
+                artifactRefs: output.artifactRefs,
+                errorMessage: output.errorMessage ?? '远程任务在断联期间失败',
+              },
+          notify,
+        );
+        reconciled += 1;
+      } catch (err) {
+        // Single-host flakiness must not break the rest of the sweep.
+        console.warn(
+          `[brain] remote task reconcile failed for ${task.jobId}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+
+    return { expired, reconciled };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Remote action plumbing
+  // ---------------------------------------------------------------------------
+
+  private async callControlAction(
+    action: 'tasks.approve' | 'tasks.cancel' | 'tasks.steer',
+    args: Record<string, unknown>,
+  ): Promise<{ accepted: boolean; status: RemoteTask['status']; message?: string }> {
+    const { ack } = await this.callControlActionRaw(action, args);
+    return ack;
+  }
+
+  private async callControlActionRaw(
+    action: 'tasks.approve' | 'tasks.cancel' | 'tasks.steer' | 'tasks.status',
+    args: Record<string, unknown>,
+  ): Promise<{
+    ack: { accepted: boolean; status: RemoteTask['status']; message?: string };
+    raw: Record<string, unknown>;
+  }> {
+    if (!this.mcpPlugin) {
+      throw new Error(`Remote MCP host is not configured (cannot call mcp.${this.hostId}.${action})`);
+    }
+    const exec = await this.mcpPlugin.execute({
+      actionName: `mcp.${this.hostId}.${action}`,
+      arguments: args,
+    });
+    if (!exec.success) {
+      throw new Error(exec.error ?? `Remote host call ${action} failed`);
+    }
+    const raw = extractStructured(exec.data);
+    const ack = RemoteTaskControlAckSchema.parse({
+      jobId: String(raw.jobId ?? ''),
+      accepted: raw.accepted === undefined ? true : raw.accepted,
+      status: raw.status,
+      ...(raw.message !== undefined ? { message: raw.message } : {}),
+    });
+    return { ack, raw };
+  }
+}
+
+/**
+ * The `McpActionPlugin.execute()` result marshals tool content into
+ * `data.output` (truncated text) plus `data.structuredContent` when the host
+ * returned one. Control-plane payloads are small JSON objects; parse them from
+ * the structured passthrough first, then fall back to the JSON text output.
+ */
+function extractStructured(data: Record<string, unknown> | undefined): Record<string, unknown> {
+  if (!data) {
+    throw new Error('Remote MCP host returned no data payload');
+  }
+  const structured = data.structuredContent;
+  if (structured && typeof structured === 'object' && !Array.isArray(structured)) {
+    return structured as Record<string, unknown>;
+  }
+  const output = typeof data.output === 'string' ? data.output : '';
+  const parsed: unknown = JSON.parse(output);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Remote MCP host returned a non-object payload');
+  }
+  return parsed as Record<string, unknown>;
+}
+
+function statusToEventKind(
+  status: RemoteTask['status'],
+): 'progress' | 'need_approval' | 'completed' | 'failed' | 'cancelled' {
+  switch (status) {
+    case 'queued':
+    case 'running':
+      return 'progress';
+    case 'waiting_approval':
+      return 'need_approval';
+    case 'completed':
+      return 'completed';
+    case 'failed':
+      return 'failed';
+    case 'cancelled':
+      return 'cancelled';
+  }
+}
+
+function buildTerminalNotification(
+  kind: 'completed' | 'failed' | 'cancelled',
+  task: RemoteTask | null,
+  factSummary: string,
+): string {
+  const job = task?.jobId ?? '远程任务';
+  if (kind === 'completed') {
+    const links = (task?.artifactRefs ?? [])
+      .map((ref) => `${ref.label}: ${ref.uri}`)
+      .join('，');
+    return links.length > 0 ? `远程任务完成（${job}）：${links}` : `远程任务完成：${factSummary}`;
+  }
+  if (kind === 'failed') {
+    return `远程任务失败（${job}）：${factSummary}`;
+  }
+  return `远程任务已取消（${job}）`;
+}
