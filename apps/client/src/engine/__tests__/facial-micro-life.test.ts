@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { createInitialEmotionState, emotionToAvatarHint } from '@neeko/protocol';
 import { AvatarRuntime } from '../avatar-runtime.js';
+import { createZeroExpressionStateMap } from '../expression-mapper.js';
 import {
   createSynthesizedVrmWeights,
-  createZeroExpressionStateMap,
   resolveVrmExpressionBindings,
   synthesizeVrmWeightsInPlace,
-} from '../expression-mapper.js';
+} from '../../scene/vrm/expression-mapper.js';
 import {
   createInitialFacialMicroLifeFrameOutput,
   FacialMicroLifeEngine,
