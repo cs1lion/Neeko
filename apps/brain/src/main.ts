@@ -8,6 +8,7 @@ import { BrainHttpServer } from './http-server.js';
 import { resolveInternalToken } from './http-utils.js';
 import { createConfiguredProvidersFromEnv } from './openai-compatible-provider.js';
 import { SerialReversePusher } from './reverse-pusher.js';
+import { RemoteTaskCoordinator } from './remote-task-coordinator.js';
 import { installSqliteWarningFilter } from './sqlite-compat.js';
 import { CompositeActionRegistry } from './tools/composite-registry.js';
 import { EmailProxyActionPlugin } from './tools/email-proxy-plugin.js';
@@ -142,6 +143,23 @@ async function main(): Promise<void> {
     excludeActionNames: githubToken.length > 0 ? new Set(['github.merge_pr']) : undefined,
   });
 
+  // Phase 3 (#37): remote task coordinator is only built when an MCP host plugin
+  // exists. NEEKO_MCP_CALLBACK_URL is the public Gateway endpoint the host uses
+  // to push progress/approval/terminal callbacks back into the Inbox.
+  let remoteTaskCoordinator: RemoteTaskCoordinator | null = null;
+  if (mcpPlugin) {
+    const mcpHostId = process.env.NEEKO_MCP_HOST_ID?.trim() || 'mcp-host';
+    const callbackUrl = process.env.NEEKO_MCP_CALLBACK_URL?.trim() || undefined;
+    remoteTaskCoordinator = new RemoteTaskCoordinator({
+      brainStore,
+      mcpPlugin,
+      hostId: mcpHostId,
+      callbackUrl,
+      defaultTtlMs: Number(process.env.NEEKO_MCP_TASK_TTL_MS ?? 30 * 60_000),
+      stalePollAfterMs: Number(process.env.NEEKO_MCP_STALE_POLL_MS ?? 60_000),
+    });
+  }
+
   let brainRef: GovernedBrain | null = null;
   const providers = createConfiguredProvidersFromEnv(process.env, {
     onStructuredUsage: (usage) => {
@@ -153,6 +171,7 @@ async function main(): Promise<void> {
     brainStore,
     memoryStore,
     actionRegistry,
+    remoteTaskCoordinator: remoteTaskCoordinator ?? undefined,
     workerId: `brain-${process.pid}`,
     reasoningProvider: providers.reasoningProvider,
     personaProvider: providers.personaProvider,

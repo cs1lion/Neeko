@@ -28,6 +28,7 @@ import { AlwaysOnBrain, type AlwaysOnBrainOptions } from './brain-core.js';
 import { LeaseLostError, type StoredApprovalRecord, type StoredInboxEvent } from './brain-store.js';
 import { OutboxDispatcher } from './outbox.js';
 import { expressWithGuardrails, StubPersonaProvider } from './persona.js';
+import { RemoteTaskCoordinator } from './remote-task-coordinator.js';
 import {
   enforceEventTrustLevel,
   scanPromptInjection,
@@ -38,6 +39,8 @@ export interface GovernedBrainOptions extends AlwaysOnBrainOptions {
   readonly actionRegistry?: ActionPlugin;
   readonly approvalTtlMs?: number;
   readonly maxToolTurns?: number;
+  /** Phase 3 (#37): absent = remote MCP host disabled; zero behavior change. */
+  readonly remoteTaskCoordinator?: RemoteTaskCoordinator;
 }
 
 const DEFAULT_APPROVAL_TTL_MS = 24 * 60 * 60_000;
@@ -70,6 +73,7 @@ export class GovernedBrain extends AlwaysOnBrain {
   private static readonly ROOM_REPLY_COOLDOWN_MS = 10 * 60_000;
   protected readonly actionRegistry: ActionPlugin;
   protected readonly outboxDispatcher: OutboxDispatcher;
+  protected readonly remoteTasks: RemoteTaskCoordinator | null;
   private readonly approvalTtlMs: number;
   private readonly maxToolTurns: number;
   private lastRoomReplyAtMs: number | null = null;
@@ -78,6 +82,7 @@ export class GovernedBrain extends AlwaysOnBrain {
     super(options);
     this.actionRegistry =
       options.actionRegistry ?? new BuiltinActionRegistry({ memoryStore: this.memoryStore });
+    this.remoteTasks = options.remoteTaskCoordinator ?? null;
     this.outboxDispatcher = new OutboxDispatcher({
       brainStore: this.brainStore,
       memoryStore: this.memoryStore,
@@ -272,6 +277,31 @@ export class GovernedBrain extends AlwaysOnBrain {
       deltas.push(callResolved);
     }
 
+    // Phase 3 (#37): zombie expiry + lost-callback reconciliation for remote
+    // tasks. Must never wedge the tick chain — failures degrade to a warning.
+    if (this.remoteTasks) {
+      const notifications: Array<{ content: string; priority: 'low' | 'normal' | 'high' }> = [];
+      try {
+        await this.remoteTasks.reconcileActiveTasks((message) => notifications.push(message));
+      } catch (err) {
+        console.warn(
+          `[brain] remote task reconciliation failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+      for (const message of notifications) {
+        const outMsg = await this.outboxDispatcher.dispatch({
+          channel: 'im',
+          priority: message.priority,
+          content: message.content,
+          topicKey: `remote_task_expiry:${this.clock.nowIso().slice(0, 10)}`,
+          dedupKey: `remote_task_expiry:${message.content}`,
+        });
+        if (outMsg) {
+          deltas.push({ kind: 'outbox.message', message: outMsg, timestamp: nowIso });
+        }
+      }
+    }
+
     if (deltas.length > 0) {
       await this.emitDeltas(deltas);
     }
@@ -412,6 +442,10 @@ export class GovernedBrain extends AlwaysOnBrain {
 
     if (event.source === 'approval_decision') {
       return this.handleApprovalDecisionEvent(event);
+    }
+
+    if (event.source === 'mcp_host') {
+      return this.handleRemoteTaskEvent(event);
     }
 
     if (event.source === 'call_response') {
@@ -741,6 +775,68 @@ export class GovernedBrain extends AlwaysOnBrain {
     ];
   }
 
+  /**
+   * Phase 3 (#37) — signed `mcp_host` webhook callbacks consumed from the Inbox.
+   * Payload is untrusted external data: the coordinator re-validates it through
+   * `RemoteTaskEventSchema`, and the protocol state machine drops any out-of-order
+   * or terminal-overwriting event. Persona LLM is never invoked here; only calm
+   * Outbox reports and `approval.updated` deltas fan out to channels.
+   */
+  private async handleRemoteTaskEvent(event: StoredInboxEvent): Promise<BrainDeltaEvent[]> {
+    const nowIso = this.clock.nowIso();
+    if (!this.remoteTasks) {
+      return [];
+    }
+
+    const deltas: BrainDeltaEvent[] = [];
+    const pendingNotifications: Array<{ content: string; priority: 'low' | 'normal' | 'high' }> = [];
+    const notify = (message: { content: string; priority: 'low' | 'normal' | 'high' }) => {
+      pendingNotifications.push(message);
+    };
+
+    const result = await this.remoteTasks.handleTaskEvent(event.payload, notify);
+
+    for (const message of pendingNotifications) {
+      const outMsg = await this.outboxDispatcher.dispatch({
+        channel: 'im',
+        priority: message.priority,
+        content: message.content,
+        topicKey: `remote_task:${event.idempotencyKey}`,
+        dedupKey: `remote_task:${event.idempotencyKey}`,
+      });
+      if (outMsg) {
+        deltas.push({ kind: 'outbox.message', message: outMsg, timestamp: nowIso });
+      }
+    }
+
+    // New approvals fan out as approval.updated so room/IM clients render the card.
+    const approvalId =
+      typeof event.payload.kind === 'string' && event.payload.kind === 'need_approval'
+        ? (result.task?.approvalId ?? null)
+        : null;
+    if (approvalId) {
+      const approval = this.brainStore.getApproval(approvalId);
+      if (approval) {
+        deltas.push({
+          kind: 'approval.updated',
+          approval: toPublicApproval(approval),
+          timestamp: nowIso,
+        });
+      }
+    }
+
+    if (result.applied) {
+      deltas.push({
+        kind: 'memory.updated',
+        memorySummary: await this.memoryStore.getMemorySummary(
+          this.brainStore.listPendingApprovals().length,
+        ),
+        timestamp: nowIso,
+      });
+    }
+    return deltas;
+  }
+
   private async handleApprovalDecisionEvent(event: StoredInboxEvent): Promise<BrainDeltaEvent[]> {
     const nowIso = this.clock.nowIso();
     const approvalId = typeof event.payload.approvalId === 'string' ? event.payload.approvalId : '';
@@ -789,6 +885,12 @@ export class GovernedBrain extends AlwaysOnBrain {
           approval: toPublicApproval(rejected),
           timestamp: nowIso,
         });
+      }
+
+      // Phase 3 (#37): tell the remote host the owner rejected, so the parked
+      // task can settle there too (failures are logged inside the coordinator).
+      if (rejected && this.remoteTasks && RemoteTaskCoordinator.isMcpHostApproval(rejected)) {
+        await this.remoteTasks.forwardApprovalDecision(rejected, 'rejected');
       }
 
       const personaOut = await expressWithGuardrails(this.getPersonaProviderForTurn(), {
@@ -856,8 +958,16 @@ export class GovernedBrain extends AlwaysOnBrain {
       }
 
       // Execute strictly using frozen DB parameters outside DB lock
-      const frozen = existing.actionInvocation;
+      // Phase 3 (#37): owner decisions on remote MCP approvals are forwarded to
+      // the host instead of executing a local registry action.
       let execResult: Awaited<ReturnType<BuiltinActionRegistry['execute']>>;
+      if (this.remoteTasks && RemoteTaskCoordinator.isMcpHostApproval(existing)) {
+        const forwarded = await this.remoteTasks.forwardApprovalDecision(existing, 'approved');
+        execResult = forwarded.forwarded
+          ? { success: true, data: { summary: '审批已回传远程主机，任务继续执行' } }
+          : { success: false, error: 'tasks.approve_forward_failed' };
+      } else {
+      const frozen = existing.actionInvocation;
       try {
         execResult = await this.actionRegistry.execute({
           actionName: frozen.actionName,
@@ -869,6 +979,7 @@ export class GovernedBrain extends AlwaysOnBrain {
           success: false,
           error: err instanceof Error ? err.message : String(err),
         };
+      }
       }
 
       const finishedIso = this.clock.nowIso();

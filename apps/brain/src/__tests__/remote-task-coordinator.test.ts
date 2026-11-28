@@ -1,0 +1,518 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import {
+  createFixedClock,
+  type ActionExecutionResult,
+  type ActionInvocation,
+  type BrainDeltaEvent,
+  type RemoteTask,
+} from '@neeko/protocol';
+import { FileMemoryStore, removeTreeRobust } from '@neeko/memory';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { GovernedBrain, SqliteBrainStore } from '../index.js';
+import { RemoteTaskCoordinator } from '../remote-task-coordinator.js';
+import type { McpActionPlugin } from '../tools/mcp-plugin.js';
+
+// -----------------------------------------------------------------------------
+// Mock MCP action plugin: emulates the future apps/mcp-host control plane
+// -----------------------------------------------------------------------------
+
+interface HostJob {
+  status: RemoteTask['status'];
+  summary: string;
+  artifactRefs: RemoteTask['artifactRefs'];
+  errorMessage?: string;
+}
+
+class MockHostPlugin {
+  public readonly pluginId = 'neeko-mcp-neeko-pc';
+  public readonly name = 'Mock MCP Host';
+  public readonly description = 'in-process mcp-host control plane double';
+  public readonly actions = [];
+
+  public readonly jobs = new Map<string, HostJob>();
+  public readonly approveCalls: Array<Record<string, unknown>> = [];
+  public readonly cancelCalls: Array<Record<string, unknown>> = [];
+  public readonly steerCalls: Array<Record<string, unknown>> = [];
+  public readonly statusCalls: string[] = [];
+  public submitCount = 0;
+  /** jobId -> statuses the host reports on tasks.status poll (reconcile path). */
+  public statusOverrides = new Map<string, Partial<HostJob>>();
+
+  private jobSeq = 0;
+
+  async execute(invocation: ActionInvocation): Promise<ActionExecutionResult> {
+    const { actionName, arguments: args } = invocation;
+    if (!actionName.startsWith('mcp.neeko-pc.')) {
+      return { success: false, error: `Unknown MCP action: ${actionName}` };
+    }
+    const control = actionName.slice('mcp.neeko-pc.'.length);
+
+    switch (control) {
+      case 'tasks.submit': {
+        this.submitCount += 1;
+        const jobId = `job_${++this.jobSeq}_${args.requestId}`;
+        this.jobs.set(jobId, { status: 'queued', summary: '', artifactRefs: [] });
+        return {
+          success: true,
+          data: {
+            structuredContent: { jobId, requestId: args.requestId, status: 'queued', acceptedAt: '2026-11-28T00:00:00.000Z' },
+          },
+        };
+      }
+      case 'tasks.status': {
+        const jobId = String(args.jobId);
+        this.statusCalls.push(jobId);
+        const job = this.statusOverrides.get(jobId) ?? this.jobs.get(jobId);
+        if (!job) {
+          return { success: false, error: `unknown job ${jobId}` };
+        }
+        return {
+          success: true,
+          data: {
+            structuredContent: {
+              jobId,
+              status: job.status,
+              summary: job.summary,
+              artifactRefs: job.artifactRefs,
+              errorMessage: job.errorMessage ?? null,
+              updatedAt: '2026-11-28T00:10:00.000Z',
+            },
+          },
+        };
+      }
+      case 'tasks.approve': {
+        this.approveCalls.push(args);
+        const jobId = String(args.jobId);
+        const decision = args.decision;
+        const job = this.jobs.get(jobId);
+        if (job) {
+          if (decision === 'approved') job.status = 'running';
+          else job.status = 'cancelled';
+        }
+        return {
+          success: true,
+          data: {
+            structuredContent: {
+              jobId,
+              accepted: true,
+              status: decision === 'approved' ? 'running' : 'cancelled',
+            },
+          },
+        };
+      }
+      case 'tasks.cancel': {
+        this.cancelCalls.push(args);
+        const jobId = String(args.jobId);
+        const job = this.jobs.get(jobId);
+        if (job && job.status !== 'completed') job.status = 'cancelled';
+        return {
+          success: true,
+          data: { structuredContent: { jobId, accepted: true, status: 'cancelled' } },
+        };
+      }
+      case 'tasks.steer': {
+        this.steerCalls.push(args);
+        const jobId = String(args.jobId);
+        const job = this.jobs.get(jobId);
+        if (job) {
+          job.status = 'running';
+          job.summary = `steered: ${args.instruction}`;
+        }
+        return {
+          success: true,
+          data: { structuredContent: { jobId, accepted: true, status: 'running' } },
+        };
+      }
+      default:
+        return { success: false, error: `Unknown control ${control}` };
+    }
+  }
+}
+
+type MockPlugin = MockHostPlugin & McpActionPlugin;
+
+function makeCoordinator(
+  brainStore: SqliteBrainStore,
+  host: MockHostPlugin,
+  clock: ReturnType<typeof createFixedClock>,
+  overrides: Partial<ConstructorParameters<typeof RemoteTaskCoordinator>[0]> = {},
+): RemoteTaskCoordinator {
+  return new RemoteTaskCoordinator({
+    brainStore,
+    mcpPlugin: host as unknown as McpActionPlugin,
+    clock,
+    hostId: 'neeko-pc',
+    callbackUrl: 'https://instabox.sh/api/webhooks/mcp_host',
+    ...overrides,
+  });
+}
+
+function evt(over: Record<string, unknown>): Record<string, unknown> {
+  return {
+    eventId: `evt_${Math.random().toString(36).slice(2, 10)}`,
+    hostId: 'neeko-pc',
+    timestamp: '2026-11-28T00:05:00.000Z',
+    ...over,
+  };
+}
+
+describe('RemoteTaskCoordinator (Phase 3 #37)', () => {
+  let tmpDir: string;
+
+  beforeEach(async () => {
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'neeko-rtc-'));
+  });
+
+  afterEach(async () => {
+    await removeTreeRobust(tmpDir);
+  });
+
+  it('full loop: submit -> progress -> need_approval -> approve -> completed with ToolFact + Outbox', async () => {
+    const clock = createFixedClock('2026-11-28T00:00:00.000Z');
+    const memoryStore = new FileMemoryStore({ rootDir: path.join(tmpDir, 'memory'), clock });
+    const brainStore = new SqliteBrainStore({ dbPath: path.join(tmpDir, 'brain.sqlite'), clock });
+    brainStore.init();
+    const host = new MockHostPlugin();
+    const coordinator = makeCoordinator(brainStore, host, clock);
+
+    // 1. Non-blocking submit persists an idempotent task row.
+    const submitted = await coordinator.submitTask({
+      toolName: 'coding.run_task',
+      domain: 'coding',
+      arguments: { repo: 'cs1lion/Neeko', brief: 'fix flaky test' },
+    });    expect(submitted.created).toBe(true);
+    expect(submitted.status).toBe('queued');
+    const jobId = submitted.jobId;
+    expect(brainStore.getRemoteTask(jobId)?.requestId).toBe(submitted.requestId);
+
+    // 2. Progress updates.
+    clock.advanceMs(30_000);
+    const progress = await coordinator.handleTaskEvent(
+      evt({ kind: 'progress', jobId, requestId: submitted.requestId, summary: '跑测试中 3/12' }),
+    );
+    expect(progress.applied).toBe(true);
+    expect(brainStore.getRemoteTask(jobId)?.status).toBe('running');
+
+    // 3. need_approval creates a DeferredApproval bound to the job.
+    const approvalNotifs: string[] = [];
+    const needApproval = await coordinator.handleTaskEvent(
+      evt({
+        kind: 'need_approval',
+        jobId,
+        requestId: submitted.requestId,
+        actionType: 'git.push',
+        target: 'cs1lion/Neeko@main',
+        summary: '准备推送修复分支',
+        riskLevel: 'high',
+      }),
+      (m) => approvalNotifs.push(m.content),
+    );
+    expect(needApproval.applied).toBe(true);
+    const task = brainStore.getRemoteTask(jobId)!;
+    expect(task.status).toBe('waiting_approval');
+    expect(task.approvalId).toBeTruthy();
+    expect(approvalNotifs[0]).toContain('准备推送修复分支');
+
+    const pending = brainStore.listPendingApprovals();
+    expect(pending).toHaveLength(1);
+    const approval = pending[0]!;
+    expect(approval.actionType).toBe('mcp_host.approve');
+    expect(approval.taskProgressId).toBe(jobId);
+    expect(approval.actionInvocation.arguments).toMatchObject({ jobId, hostId: 'neeko-pc' });
+
+    // 4. Owner approves -> forwardApprovalDecision returns the job to running.
+    const forwarded = await coordinator.forwardApprovalDecision(approval, 'approved');
+    expect(forwarded.forwarded).toBe(true);
+    expect(host.approveCalls[0]).toMatchObject({ jobId, decision: 'approved' });
+    expect(brainStore.getRemoteTask(jobId)?.status).toBe('running');
+    expect(brainStore.getRemoteTask(jobId)?.approvalId).toBeNull();
+
+    // 5. completed -> terminal state + artifact refs; terminal notification fired.
+    const terminalNotifs: Array<{ content: string; priority: string }> = [];
+    const completed = await coordinator.handleTaskEvent(
+      evt({
+        kind: 'completed',
+        jobId,
+        requestId: submitted.requestId,
+        summary: 'PR #100 已创建并 CI 通过',
+        artifactRefs: [{ kind: 'pr', label: 'PR #100', uri: 'https://github.com/cs1lion/Neeko/pull/100' }],
+      }),
+      (m) => terminalNotifs.push(m),
+    );
+    expect(completed.applied).toBe(true);
+    expect(completed.task?.status).toBe('completed');
+    expect(completed.task?.artifactRefs[0]?.uri).toContain('pull/100');
+    expect(terminalNotifs).toHaveLength(1);
+    expect(terminalNotifs[0]?.content).toContain('pull/100');
+    expect(brainStore.listActiveRemoteTasks()).toHaveLength(0);
+
+    brainStore.close();
+  });
+
+  it('guards out-of-order and duplicate callbacks without re-notifying', async () => {
+    const clock = createFixedClock('2026-11-28T00:00:00.000Z');
+    const brainStore = new SqliteBrainStore({ dbPath: path.join(tmpDir, 'b.sqlite'), clock });
+    brainStore.init();
+    const host = new MockHostPlugin();
+    const coordinator = makeCoordinator(brainStore, host, clock);
+
+    const { jobId, requestId } = await coordinator.submitTask({ toolName: 'coding.run_task', domain: 'coding' });
+
+    await coordinator.handleTaskEvent(evt({ kind: 'completed', jobId, requestId, summary: 'done' }));
+
+    // Late/duplicate progress after terminal: applied=false, zero notifications.
+    let notified = 0;
+    const late = await coordinator.handleTaskEvent(
+      evt({ kind: 'progress', jobId, requestId, summary: '迟到的进度' }),
+      () => {
+        notified += 1;
+      },
+    );
+    expect(late.applied).toBe(false);
+    expect(notified).toBe(0);
+    expect(brainStore.getRemoteTask(jobId)?.status).toBe('completed');
+
+    // Duplicate need_approval for a waiting_approval task: no second approval.
+    const { jobId: job2, requestId: req2 } = await coordinator.submitTask({ toolName: 'browser.run_task', domain: 'browser' });
+    await coordinator.handleTaskEvent(
+      evt({ kind: 'need_approval', jobId: job2, requestId: req2, actionType: 'x.post', target: 't', summary: 's', riskLevel: 'medium' }),
+    );
+    const dup = await coordinator.handleTaskEvent(
+      evt({ kind: 'need_approval', jobId: job2, requestId: req2, actionType: 'x.post', target: 't', summary: 's', riskLevel: 'medium' }),
+    );
+    expect(dup.applied).toBe(false);
+    expect(brainStore.listPendingApprovals()).toHaveLength(1);
+
+    // need_approval for an unknown job must not mint an orphan approval.
+    const orphan = await coordinator.handleTaskEvent(
+      evt({ kind: 'need_approval', jobId: 'job_ghost', requestId: 'req_ghost', actionType: 'x', target: 't', summary: 's', riskLevel: 'high' }),
+    );
+    expect(orphan.applied).toBe(false);
+    expect(brainStore.listPendingApprovals()).toHaveLength(1);
+
+    brainStore.close();
+  });
+
+  it('cancel and steer mid-flight sync local state from acks', async () => {
+    const clock = createFixedClock('2026-11-28T00:00:00.000Z');
+    const brainStore = new SqliteBrainStore({ dbPath: path.join(tmpDir, 'b.sqlite'), clock });
+    brainStore.init();
+    const host = new MockHostPlugin();
+    const coordinator = makeCoordinator(brainStore, host, clock);
+
+    const { jobId } = await coordinator.submitTask({ toolName: 'coding.run_task', domain: 'coding' });
+
+    const steered = await coordinator.steerTask(jobId, '改用 bun 跑测试');
+    expect(steered.steered).toBe(true);
+    expect(host.steerCalls[0]).toMatchObject({ jobId, instruction: '改用 bun 跑测试' });
+    expect(brainStore.getRemoteTask(jobId)?.status).toBe('running');
+
+    const cancelled = await coordinator.cancelTask(jobId, '主人改主意了');
+    expect(cancelled.cancelled).toBe(true);
+    expect(host.cancelCalls[0]).toMatchObject({ jobId });
+    expect(brainStore.getRemoteTask(jobId)?.status).toBe('cancelled');
+
+    brainStore.close();
+  });
+
+  it('reconcile sweeps zombie expiry and catches up lost completed callbacks via tasks.status', async () => {
+    const clock = createFixedClock('2026-11-28T00:00:00.000Z');
+    const brainStore = new SqliteBrainStore({ dbPath: path.join(tmpDir, 'b.sqlite'), clock });
+    brainStore.init();
+    const host = new MockHostPlugin();
+    // No callbackUrl: pure status-polling path.
+    const coordinator = makeCoordinator(brainStore, host, clock, {
+      stalePollAfterMs: 60_000,
+    });
+
+    // Zombie: expiresAt already passed, no callback ever arrives.
+    const zombie = await coordinator.submitTask({
+      toolName: 'coding.run_task',
+      domain: 'coding',
+      ttlMs: 30_000,
+    });
+    // Lost-callback task: host actually finished, but the webhook never arrived.
+    const lost = await coordinator.submitTask({ toolName: 'browser.run_task', domain: 'browser' });
+    host.jobs.set(lost.jobId, {
+      status: 'completed',
+      summary: '网页回复已发送',
+      artifactRefs: [{ kind: 'url', label: '帖子', uri: 'https://x.com/neeko/1' }],
+    });
+    // A fresh task still running normally, not stale yet.
+    const fresh = await coordinator.submitTask({ toolName: 'coding.run_task', domain: 'coding' });
+    void fresh;
+
+    // Advance past zombie TTL and the stale-poll threshold.
+    clock.advanceMs(120_000);
+
+    const notifications: string[] = [];
+    const result = await coordinator.reconcileActiveTasks((m) => notifications.push(m.content));
+
+    // Zombie expired to failed with an alert.
+    expect(result.expired.map((t) => t.jobId)).toContain(zombie.jobId);
+    expect(brainStore.getRemoteTask(zombie.jobId)?.status).toBe('failed');
+    expect(notifications.some((n) => n.includes(zombie.jobId))).toBe(true);
+
+    // Lost callback caught up to completed via tasks.status.
+    expect(result.reconciled).toBe(1);
+    expect(host.statusCalls).toContain(lost.jobId);
+    expect(brainStore.getRemoteTask(lost.jobId)?.status).toBe('completed');
+    expect(notifications.some((n) => n.includes('x.com/neeko/1'))).toBe(true);
+
+    // A second reconcile right after must not re-poll fresh rows (updatedAt refreshed).
+    const before = host.statusCalls.length;
+    await coordinator.reconcileActiveTasks();
+    expect(host.statusCalls.length).toBe(before);
+
+    brainStore.close();
+  });
+
+  it('reconcile is a no-op without an MCP plugin and survives per-task host errors', async () => {
+    const clock = createFixedClock('2026-11-28T00:00:00.000Z');
+    const brainStore = new SqliteBrainStore({ dbPath: path.join(tmpDir, 'b.sqlite'), clock });
+    brainStore.init();
+
+    const noPlugin = new RemoteTaskCoordinator({
+      brainStore,
+      mcpPlugin: null,
+      clock,
+      hostId: 'neeko-pc',
+    });
+    expect(await noPlugin.reconcileActiveTasks()).toEqual({ expired: [], reconciled: 0 });
+
+    // One job whose tasks.status throws must not break the sweep for others.
+    const host = new MockHostPlugin();
+    const coordinator = makeCoordinator(brainStore, host, clock, { stalePollAfterMs: 10_000 });
+    const good = await coordinator.submitTask({ toolName: 'a', domain: 'general' });
+    const bad = await coordinator.submitTask({ toolName: 'b', domain: 'general' });
+    const origExecute = host.execute.bind(host);
+    host.execute = async (inv: ActionInvocation) => {
+      if (inv.actionName === 'mcp.neeko-pc.tasks.status' && inv.arguments.jobId === bad.jobId) {
+        throw new Error('host exploded');
+      }
+      return origExecute(inv);
+    };
+    host.jobs.set(good.jobId, { status: 'completed', summary: 'ok', artifactRefs: [] });
+
+    clock.advanceMs(60_000);
+    const res = await coordinator.reconcileActiveTasks();
+    expect(res.reconciled).toBe(1);
+    expect(brainStore.getRemoteTask(good.jobId)?.status).toBe('completed');
+    // bad job stays active (error was contained) until it expires.
+    expect(brainStore.getRemoteTask(bad.jobId)?.status).not.toBe('completed');
+
+    brainStore.close();
+  });
+});
+
+describe('GovernedBrain mcp_host event routing (Phase 3 #37)', () => {
+  let tmpDir: string;
+
+  beforeEach(async () => {
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'neeko-rt-gov-'));
+  });
+
+  afterEach(async () => {
+    await removeTreeRobust(tmpDir);
+  });
+
+  it('routes source=mcp_host events through the coordinator, emits approval + outbox deltas, and forwards the owner decision', async () => {
+    const clock = createFixedClock('2026-11-28T00:00:00.000Z');
+    const memoryStore = new FileMemoryStore({ rootDir: path.join(tmpDir, 'memory'), clock });
+    const brainStore = new SqliteBrainStore({ dbPath: path.join(tmpDir, 'brain.sqlite'), clock });
+    brainStore.init();
+    const host = new MockHostPlugin();
+    const coordinator = makeCoordinator(brainStore, host, clock);
+    const brain = new GovernedBrain({
+      brainStore,
+      memoryStore,
+      clock,
+      workerId: 'rt-gov-1',
+      remoteTaskCoordinator: coordinator,
+    });
+    await brain.start();
+
+    const { jobId, requestId } = await coordinator.submitTask({
+      toolName: 'coding.run_task',
+      domain: 'coding',
+    });
+
+    const deltas: BrainDeltaEvent[] = [];
+    brain.onDelta((evts) => {
+      deltas.push(...evts);
+    });
+
+    // Webhook-shaped inbox event (what the Gateway forwards after HMAC checks).
+    await brain.enqueueEvent({
+      id: 'mcp_evt_a1',
+      source: 'mcp_host',
+      idempotencyKey: 'mcp_event:neeko-pc:evt_a1',
+      timestamp: clock.nowIso(),
+      trustLevel: 'trusted', // Gateway claims trusted; zero-trust must downgrade it
+      payload: evt({ kind: 'need_approval', eventId: 'evt_a1', jobId, requestId, actionType: 'git.push', target: 'main', summary: '准备推送', riskLevel: 'high' }),
+    });
+    await brain.flush();
+
+    // Event was normalized to untrusted (external source).
+    expect(brainStore.getRemoteTask(jobId)?.status).toBe('waiting_approval');
+    const pending = brainStore.listPendingApprovals();
+    expect(pending).toHaveLength(1);
+    expect(deltas.some((d) => d.kind === 'approval.updated')).toBe(true);
+    // Untrusted external content must not push persona chat lines.
+    const outbox = deltas.filter((d) => d.kind === 'outbox.message');
+    expect(outbox.every((d) => d.kind === 'outbox.message' && d.message.content.includes('准备推送'))).toBe(true);
+
+    // Owner approves through the standard approval_decision path.
+    deltas.length = 0;
+    await brain.enqueueEvent({
+      id: 'evt_ad_1',
+      source: 'approval_decision',
+      idempotencyKey: 'ad:1',
+      timestamp: clock.nowIso(),
+      trustLevel: 'trusted',
+      payload: { approvalId: pending[0]!.id, decision: 'approved' },
+    });
+    await brain.flush();
+
+    // Decision forwarded to the host; task resumed.
+    expect(host.approveCalls).toHaveLength(1);
+    expect(host.approveCalls[0]).toMatchObject({ jobId, decision: 'approved' });
+    expect(brainStore.getRemoteTask(jobId)?.status).toBe('running');
+    expect(deltas.some((d) => d.kind === 'approval.updated')).toBe(true);
+
+    await brain.stop();
+    brainStore.close();
+  });
+
+  it('without a coordinator, mcp_host events are dropped silently (zero regression)', async () => {
+    const clock = createFixedClock('2026-11-28T00:00:00.000Z');
+    const memoryStore = new FileMemoryStore({ rootDir: path.join(tmpDir, 'memory'), clock });
+    const brainStore = new SqliteBrainStore({ dbPath: path.join(tmpDir, 'brain.sqlite'), clock });
+    const brain = new GovernedBrain({ brainStore, memoryStore, clock, workerId: 'rt-gov-2' });
+    await brain.start();
+
+    const deltas: BrainDeltaEvent[] = [];
+    brain.onDelta((evts) => {
+      deltas.push(...evts);
+    });
+
+    await brain.enqueueEvent({
+      id: 'mcp_evt_x',
+      source: 'mcp_host',
+      idempotencyKey: 'mcp_event:h:x',
+      timestamp: clock.nowIso(),
+      trustLevel: 'untrusted',
+      payload: evt({ kind: 'progress', jobId: 'job_none', summary: 'ignored' }),
+    });
+    await brain.flush();
+
+    expect(brainStore.getEventStatus('mcp_evt_x')).toBe('completed');
+    expect(deltas.filter((d) => d.kind === 'outbox.message')).toHaveLength(0);
+    expect(brainStore.listPendingApprovals()).toHaveLength(0);
+
+    await brain.stop();
+    brainStore.close();
+  });
+});
