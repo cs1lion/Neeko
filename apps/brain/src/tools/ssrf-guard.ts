@@ -151,7 +151,12 @@ export function isDisallowedIp(rawIp: string): boolean {
   return true;
 }
 
-async function assertUrlSafe(
+/**
+ * Shared strict public-URL validation (protocol, embedded credentials, DNS
+ * result pinning against private/CGNAT/metadata ranges). Exported so the MCP
+ * endpoint guard can reuse the exact same policy without weakening it.
+ */
+export async function assertUrlSafe(
   url: URL,
   lookupAll: LookupAllFn,
 ): Promise<readonly LookupRecord[]> {

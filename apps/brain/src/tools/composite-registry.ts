@@ -13,7 +13,10 @@ export class CompositeActionRegistry implements ActionPlugin {
   public readonly pluginId = 'neeko-composite-registry';
   public readonly name = 'Neeko Composite Action Registry';
   public readonly description = 'Routes tool invocations across registered plugins with approval enforcement.';
-  public readonly actions: readonly ActionDescriptor[];
+
+  private readonly plugins: readonly ActionPlugin[];
+  private readonly excludeActionNames?: ReadonlySet<string>;
+  private collectedActions: ActionDescriptor[] = [];
 
   private readonly actionToPlugin = new Map<
     string,
@@ -24,16 +27,32 @@ export class CompositeActionRegistry implements ActionPlugin {
     plugins: readonly ActionPlugin[],
     options: { readonly excludeActionNames?: ReadonlySet<string> } = {},
   ) {
+    this.plugins = plugins;
+    this.excludeActionNames = options.excludeActionNames;
+    this.refresh();
+  }
+
+  /**
+   * Re-scan registered plugins and rebuild the action routing table. Keeps
+   * construction-time behavior for static plugins while allowing dynamic
+   * plugins (e.g. `McpActionPlugin` after a reconnect) to publish new tools.
+   */
+  public refresh(): void {
+    this.actionToPlugin.clear();
     const collected: ActionDescriptor[] = [];
-    for (const plugin of plugins) {
+    for (const plugin of this.plugins) {
       for (const descriptor of plugin.actions) {
-        if (options.excludeActionNames?.has(descriptor.name)) continue;
+        if (this.excludeActionNames?.has(descriptor.name)) continue;
         if (this.actionToPlugin.has(descriptor.name)) continue;
         this.actionToPlugin.set(descriptor.name, { plugin, descriptor });
         collected.push(descriptor);
       }
     }
-    this.actions = collected;
+    this.collectedActions = collected;
+  }
+
+  public get actions(): readonly ActionDescriptor[] {
+    return this.collectedActions;
   }
 
   public getDescriptor(actionName: string): ActionDescriptor | undefined {
