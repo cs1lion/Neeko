@@ -12,6 +12,8 @@ import { installSqliteWarningFilter } from './sqlite-compat.js';
 import { CompositeActionRegistry } from './tools/composite-registry.js';
 import { EmailProxyActionPlugin } from './tools/email-proxy-plugin.js';
 import { GitHubActionPlugin } from './tools/github-plugin.js';
+import { StreamableHttpMcpClient } from './tools/mcp-client.js';
+import { McpActionPlugin } from './tools/mcp-plugin.js';
 import { WebWeatherActionPlugin } from './tools/web-weather-plugin.js';
 import { WorkspaceNotesActionPlugin } from './tools/workspace-plugin.js';
 import { loadRepoEnvFileForLocalRun } from './env-file.js';
@@ -94,6 +96,48 @@ async function main(): Promise<void> {
 
   plugins.push(new BuiltinActionRegistry({ memoryStore }));
 
+  // Remote MCP host (issue #27): strictly opt-in. With NEEKO_MCP_HOST_URL unset
+  // nothing below runs, so existing deployments see zero behavior change. The
+  // plugin must initialize BEFORE CompositeActionRegistry snapshots plugin.actions
+  // (offline hosts degrade to a warning instead of blocking Brain startup).
+  let mcpPlugin: McpActionPlugin | null = null;
+  const mcpHostUrl = process.env.NEEKO_MCP_HOST_URL?.trim() ?? '';
+  if (mcpHostUrl.length > 0) {
+    const mcpHostId = process.env.NEEKO_MCP_HOST_ID?.trim() || 'mcp-host';
+    const mcpToken = process.env.NEEKO_MCP_AUTH_TOKEN?.trim() ?? '';
+    const allowedHostsList = parseCsvList(process.env.NEEKO_MCP_ALLOWED_HOSTS);
+    const allowedToolsList = parseCsvList(process.env.NEEKO_MCP_ALLOWED_TOOLS);
+    const autoApproveList = parseCsvList(process.env.NEEKO_MCP_AUTO_APPROVE_TOOLS);
+
+    const mcpClient = new StreamableHttpMcpClient({
+      endpointUrl: mcpHostUrl,
+      headers: mcpToken ? { Authorization: `Bearer ${mcpToken}` } : undefined,
+      requestTimeoutMs: Number(process.env.NEEKO_MCP_TIMEOUT_MS ?? 15_000),
+      guardOptions: {
+        allowedHosts: allowedHostsList.length > 0 ? new Set(allowedHostsList) : undefined,
+      },
+    });
+
+    mcpPlugin = new McpActionPlugin({
+      hostId: mcpHostId,
+      client: mcpClient,
+      allowedTools: allowedToolsList.length > 0 ? new Set(allowedToolsList) : undefined,
+      autoApproveTools: autoApproveList.length > 0 ? new Set(autoApproveList) : undefined,
+      maxOutputChars: Number(process.env.NEEKO_MCP_MAX_OUTPUT_CHARS ?? 8_000),
+    });
+
+    try {
+      const discovered = await mcpPlugin.initialize();
+      console.log(`[brain] MCP host "${mcpHostId}" connected (${discovered.length} tools)`);
+    } catch (err) {
+      console.warn(
+        `[brain] MCP host "${mcpHostId}" unavailable at startup (continuing without MCP tools):`,
+        err instanceof Error ? err.message : String(err),
+      );
+    }
+    plugins.push(mcpPlugin);
+  }
+
   const actionRegistry = new CompositeActionRegistry(plugins, {
     excludeActionNames: githubToken.length > 0 ? new Set(['github.merge_pr']) : undefined,
   });
@@ -170,6 +214,7 @@ async function main(): Promise<void> {
     await httpServer?.stop();
     await brain.stop();
     await pusher.drain();
+    await mcpPlugin?.close().catch(() => undefined);
     process.exit(0);
   };
 
