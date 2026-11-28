@@ -37,13 +37,21 @@ services:
       NEEKO_MCP_CODING_CLI_BIN: ${NEEKO_MCP_CODING_CLI_BIN:-}
       NEEKO_MCP_CODING_CLI_ARGS_JSON: ${NEEKO_MCP_CODING_CLI_ARGS_JSON:-}
       NEEKO_MCP_CODING_ENV_ALLOWLIST: ${NEEKO_MCP_CODING_ENV_ALLOWLIST:-}
+      # Phase 5 browser execution domain (optional). Secrets never enter the
+      # browser container itself; the host drives it over private CDP only.
+      NEEKO_MCP_ENABLE_BROWSER: ${NEEKO_MCP_ENABLE_BROWSER:-false}
+      NEEKO_BROWSER_CDP_URL: ${NEEKO_BROWSER_CDP_URL:-http://browser-runtime:9222}
+      NEEKO_BROWSER_ALLOWED_DOMAINS: ${NEEKO_BROWSER_ALLOWED_DOMAINS:-}
+      NEEKO_BROWSER_STEP_TIMEOUT_MS: ${NEEKO_BROWSER_STEP_TIMEOUT_MS:-45000}
     volumes:
       - mcp_host_state:/data/state
       - coding_workspace:/data/workspace
     networks:
       - control_net
-      # Dispatch path into the execution domain (sandbox shares coding_net too).
+      # Dispatch path into BOTH execution domains (sandbox shares coding_net,
+      # browser-runtime shares browser_net; coding_net ↔ browser_net never touch).
       - coding_net
+      - browser_net
     security_opt:
       - no-new-privileges:true
 
@@ -74,11 +82,15 @@ services:
           cpus: "4.0"
           memory: 6G
 
-  # Phase 5 — enable with: docker compose --profile browser up -d
-  # Independent persistent browser profile volume for Neeko's social accounts,
-  # physically isolated from the coding sandbox (different network + volume).
+  # Phase 5 (#43) — persistent social-login browser domain. Enable with:
+  #   docker compose --profile browser up -d
+  # Owns the ONLY persistent browser profile volume; shares no network path,
+  # volume, or env with coding-sandbox. CDP stays private (no host port map).
   browser-runtime:
-    image: mcr.microsoft.com/playwright:v1.52.0-noble
+    build:
+      context: ../..
+      dockerfile: deploy/mcp-host/browser-runtime.Dockerfile
+      target: browser-runtime
     profiles: ["browser"]
     restart: unless-stopped
     volumes:
@@ -89,17 +101,43 @@ services:
     security_opt:
       - no-new-privileges:true
 
+  # First-time MANUAL social login bootstrap (scan QR / enter password). Run it
+  # ONLY while browser-runtime is stopped (one Chromium per profile volume),
+  # then stop this profile and restart browser-runtime headless — the login
+  # state persists in the shared browser_profile volume for later runs.
+  # noVNC binds loopback-only and the VNC password is enforced in-container.
+  browser-login:
+    build:
+      context: ../..
+      dockerfile: deploy/mcp-host/browser-runtime.Dockerfile
+      target: browser-login
+    profiles: ["browser-login"]
+    # One-shot helper: not restarted, stop it after the manual login session.
+    restart: "no"
+    environment:
+      X11VNC_PASSWORD: ${NEEKO_BROWSER_VNC_PASSWORD:-}
+    ports:
+      - "127.0.0.1:6080:6080" # noVNC — open http://127.0.0.1:6080/vnc.html locally, then stop this profile
+    volumes:
+      - browser_profile:/data/browser-profile
+    networks:
+      - browser_net
+    shm_size: "2gb"
+    security_opt:
+      - no-new-privileges:true
+
 networks:
   # Three disjoint segments with strict red lines:
-  #   * mcp-host      ∈ {control_net, coding_net}
-  #   * coding-sandbox ∈ {coding_net}          — never sees browser_net/volume
-  #   * browser-runtime ∈ {browser_net}        — never sees coding_net/volume/env
-  # coding_net keeps egress (agents fetch deps); browser_net is internal-only
-  # (Phase 5 routes it through its own proxy).
+  #   * mcp-host        ∈ {control_net, coding_net, browser_net} — the control
+  #     plane dispatches to BOTH execution domains but coding_net and
+  #     browser_net NEVER intersect each other (no route between the code
+  #     sandbox and the logged-in social browser).
+  #   * coding-sandbox  ∈ {coding_net}  — no browser profile, no secrets.
+  #   * browser-runtime ∈ {browser_net} — persistent social logins only; needs
+  #     public egress for the platforms, so browser_net is NOT internal.
   control_net:
   coding_net:
   browser_net:
-    internal: true
 
 volumes:
   mcp_host_state:

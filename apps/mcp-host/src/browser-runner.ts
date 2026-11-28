@@ -1,0 +1,384 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { z } from 'zod';
+import type { RemoteTaskArtifactRef } from '@neeko/protocol';
+import {
+  assertBrowserUrlSafe,
+  buildBrowserApprovalPreview,
+  classifyBrowserAction,
+} from './browser-policy.js';
+import type { CodingRunnerAdapter, CodingRunnerContext, CodingRunnerResult } from './coding-runner.js';
+import { loadChromium, type BrowserLike } from './playwright-shim.js';
+
+/**
+ * Browser execution domain runners (Phase 5, issue #43).
+ *
+ * Both adapters share ONE policy-guarded step loop (`runBrowserSteps`) so CI
+ * exercises exactly the host-side governance path — URL hard-block, tier
+ * classification, approval-before-mutate, screenshot/log artifacts — without
+ * needing a Chromium binary.
+ */
+
+export const BrowserStepSchema = z.object({
+  action: z.enum([
+    // Tier 0 (read-only)
+    'navigate',
+    'extract_text',
+    'snapshot',
+    'screenshot',
+    'scroll',
+    'read_feed',
+    // Tier 1 (outward social change — always need_approval)
+    'post',
+    'reply',
+    'comment',
+    'like',
+    'follow',
+    'send_dm',
+    'submit_form',
+    'upload_file',
+    'click_mutating',
+    // Tier 2 (hard-blocked even with an approval)
+    'export_cookies',
+    'change_account_security',
+  ]),
+  url: z.string().optional(),
+  selector: z.string().optional(),
+  text: z.string().optional(),
+  targetLabel: z.string().optional(),
+});
+export type BrowserStep = z.infer<typeof BrowserStepSchema>;
+
+export const BrowserTaskInputSchema = z.object({
+  steps: z.array(BrowserStepSchema).min(1).max(40),
+  allowedDomains: z.array(z.string().min(1)).max(50).optional(),
+});
+export type BrowserTaskInput = z.infer<typeof BrowserTaskInputSchema>;
+
+/** Max chars of extracted page text returned to the Brain (full text: log file). */
+const INLINE_TEXT_CHARS = 500;
+
+export interface BrowserPagePort {
+  goto(url: string): Promise<void>;
+  currentUrl(): string;
+  extractText(selector?: string): Promise<string>;
+  screenshot(label: string): Promise<RemoteTaskArtifactRef>;
+  scroll(): Promise<void>;
+  mutate(step: BrowserStep): Promise<string>;
+  close(): Promise<void>;
+}
+
+export interface BrowserRunnerHooks {
+  openPage(ctx: CodingRunnerContext): Promise<BrowserPagePort>;
+}
+
+/**
+ * Policy-guarded step loop shared by every browser adapter.
+ * Throws on Tier-2 requests, on blocked URLs, and on owner rejection — the
+ * mutating action is then provably never executed.
+ */
+export async function runBrowserSteps(
+  input: BrowserTaskInput,
+  ctx: CodingRunnerContext,
+  hooks: BrowserRunnerHooks,
+  guardOptions: { allowedDomains?: ReadonlySet<string> } = {},
+): Promise<CodingRunnerResult> {
+  const artifactRefs: RemoteTaskArtifactRef[] = [];
+  const logLines: string[] = [];
+  let page: BrowserPagePort | null = null;
+
+  const appendLog = (line: string): void => {
+    logLines.push(line);
+    try {
+      fs.appendFileSync(ctx.logFilePath, `${line}\n`, 'utf8');
+    } catch {
+      // Log file problems must never be the reason a job dies.
+    }
+  };
+
+  try {
+    for (let index = 0; index < input.steps.length; index += 1) {
+      if (ctx.signal.aborted) {
+        throw new Error('browser_job_aborted');
+      }
+      const step = input.steps[index]!;
+      const tier = classifyBrowserAction(step.action);
+
+      // Tier 2 / unknown actions never reach the browser and never ask for
+      // approval (asking would legitimize a forbidden capability).
+      if (tier === 'blocked') {
+        throw new Error(`browser action blocked by policy: ${step.action}`);
+      }
+
+      // The URL guard applies to every step carrying a URL, read or write.
+      if (step.url !== undefined) {
+        assertBrowserUrlSafe(step.url, {
+          allowedDomains:
+            guardOptions.allowedDomains ??
+            (input.allowedDomains && input.allowedDomains.length > 0
+              ? new Set(input.allowedDomains)
+              : undefined),
+        });
+      }
+
+      if (!page) {
+        page = await hooks.openPage(ctx);
+      }
+      if (ctx.signal.aborted) {
+        throw new Error('browser_job_aborted');
+      }
+
+      if (tier === 'requires_approval') {
+        const preview = buildBrowserApprovalPreview({
+          action: step.action,
+          currentUrl: safeCurrentUrl(page),
+          ...(step.targetLabel !== undefined ? { targetLabel: step.targetLabel } : {}),
+          ...(step.text !== undefined ? { text: step.text } : {}),
+        });
+        const decision = await ctx.requestApproval({
+          actionType: preview.actionType,
+          target: preview.target,
+          summary: preview.summary,
+          riskLevel: preview.riskLevel,
+          payload: preview.payload,
+        });
+        if (decision.decision !== 'approved') {
+          appendLog(`step[${index}] ${step.action} rejected by owner — NOT executed`);
+          throw new Error('approval_rejected');
+        }
+        appendLog(`step[${index}] ${step.action} approved, executing`);
+        const outcome = await page.mutate(step);
+        appendLog(`step[${index}] result: ${outcome}`);
+        artifactRefs.push(await page.screenshot(`${index}_${step.action}`));
+        continue;
+      }
+
+      // Tier 0 -------------------------------------------------------------
+      switch (step.action) {
+        case 'navigate': {
+          if (step.url === undefined) throw new Error('navigate step requires url');
+          await page.goto(step.url);
+          appendLog(`step[${index}] navigated to ${step.url}`);
+          break;
+        }
+        case 'extract_text':
+        case 'read_feed':
+        case 'snapshot': {
+          const text = await page.extractText(step.selector);
+          appendLog(`step[${index}] ${step.action}:\n${text}`);
+          break;
+        }
+        case 'scroll': {
+          await page.scroll();
+          appendLog(`step[${index}] scrolled`);
+          break;
+        }
+        case 'screenshot': {
+          artifactRefs.push(await page.screenshot(step.targetLabel ?? `step_${index}`));
+          appendLog(`step[${index}] screenshot captured`);
+          break;
+        }
+      }
+
+      void ctx
+        .emitProgress(`browser 步骤 ${index + 1}/${input.steps.length}：${step.action}`)
+        .catch(() => undefined);
+    }
+
+    const summary =
+      logLines.length > 0 ? logLines.slice(-4).join('\n').slice(0, INLINE_TEXT_CHARS) : 'browser task completed';
+    return { summary, artifactRefs: dedupeArtifacts(artifactRefs).slice(0, 12) };
+  } finally {
+    await page?.close().catch(() => undefined);
+  }
+}
+
+function safeCurrentUrl(page: BrowserPagePort): string | null {
+  try {
+    return page.currentUrl();
+  } catch {
+    return null;
+  }
+}
+
+function dedupeArtifacts(refs: readonly RemoteTaskArtifactRef[]): RemoteTaskArtifactRef[] {
+  const seen = new Set<string>();
+  const out: RemoteTaskArtifactRef[] = [];
+  for (const ref of refs) {
+    if (seen.has(ref.uri)) continue;
+    seen.add(ref.uri);
+    out.push(ref);
+  }
+  return out;
+}
+
+// -----------------------------------------------------------------------------
+// Mock browser runner — programmable page port, full policy coverage in CI
+// -----------------------------------------------------------------------------
+
+export interface MockBrowserCall {
+  readonly kind: 'goto' | 'extract' | 'screenshot' | 'scroll' | 'mutate';
+  readonly action: string;
+  readonly detail: string;
+}
+
+export class MockBrowserRunner implements CodingRunnerAdapter {
+  public readonly runnerId = 'mock-browser-runner';
+  public readonly calls: MockBrowserCall[] = [];
+
+  constructor(
+    private readonly options: {
+      pageText?: (step: BrowserStep) => string;
+      allowedDomains?: ReadonlySet<string>;
+    } = {},
+  ) {}
+
+  async run(ctx: CodingRunnerContext): Promise<CodingRunnerResult> {
+    const input = BrowserTaskInputSchema.parse(ctx.arguments);
+    return runBrowserSteps(input, ctx, { openPage: async () => this.openPort(ctx) }, {
+      allowedDomains: this.options.allowedDomains,
+    });
+  }
+
+  private openPort(ctx: CodingRunnerContext): BrowserPagePort {
+    let url = 'about:blank';
+    return {
+      goto: async (target) => {
+        url = target;
+        this.calls.push({ kind: 'goto', action: 'navigate', detail: target });
+      },
+      currentUrl: () => url,
+      extractText: async (selector) => {
+        this.calls.push({ kind: 'extract', action: 'extract_text', detail: selector ?? 'body' });
+        return this.options.pageText?.({ action: 'extract_text', ...(selector !== undefined ? { selector } : {}) }) ?? 'feed content (mock)';
+      },
+      screenshot: async (label) => {
+        this.calls.push({ kind: 'screenshot', action: 'screenshot', detail: label });
+        return {
+          kind: 'screenshot',
+          label,
+          uri: `file:///${path.posix.join('mock-shots', `${label.replace(/[^\w-]+/g, '_')}.png`)}`,
+        };
+      },
+      scroll: async () => {
+        this.calls.push({ kind: 'scroll', action: 'scroll', detail: url });
+      },
+      mutate: async (step) => {
+        this.calls.push({
+          kind: 'mutate',
+          action: step.action,
+          detail: step.text ?? step.targetLabel ?? url,
+        });
+        return `${step.action} published (mock)`;
+      },
+      close: async () => undefined,
+    };
+    void ctx;
+  }
+
+  public get mutateCount(): number {
+    return this.calls.filter((c) => c.kind === 'mutate').length;
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Playwright runner — optional dependency, lazily imported so deployments and
+// CI without Chromium never load it. Two topologies:
+//   local:  launchPersistentContext(profileDir)        (single-box dev)
+//   remote: connectOverCDP(cdpUrl) to a persistent
+//           headless Chromium in the browser-runtime container (compose split)
+// -----------------------------------------------------------------------------
+
+export interface PlaywrightBrowserRunnerOptions {
+  readonly profileDir: string;
+  readonly headless?: boolean;
+  readonly allowedDomains?: ReadonlySet<string>;
+  /** CDP http endpoint (e.g. http://browser-runtime:9222) for the remote topology. */
+  readonly cdpUrl?: string;
+  readonly timeoutMs?: number;
+}
+
+export class PlaywrightBrowserRunner implements CodingRunnerAdapter {
+  public readonly runnerId = 'playwright-browser-runner';
+
+  constructor(private readonly options: PlaywrightBrowserRunnerOptions) {}
+
+  async run(ctx: CodingRunnerContext): Promise<CodingRunnerResult> {
+    const input = BrowserTaskInputSchema.parse(ctx.arguments);
+    const chromium = await loadChromium();
+
+    const timeoutMs = this.options.timeoutMs ?? 45_000;
+    // Holder object: the browser is opened lazily inside the page hook, and TS
+    // control-flow narrowing would otherwise stale-type the outer references.
+    const session: { browser: BrowserLike | null } = { browser: null };
+
+    const hooks: BrowserRunnerHooks = {
+      openPage: async () => {
+        if (!session.browser) {
+          if (this.options.cdpUrl) {
+            session.browser = await chromium.connectOverCDP(this.options.cdpUrl);
+          } else {
+            fs.mkdirSync(this.options.profileDir, { recursive: true });
+            session.browser = await chromium.launchPersistentContext(this.options.profileDir, {
+              headless: this.options.headless ?? true,
+            });
+          }
+        }
+        const context =
+          session.browser.contexts()[0] ??
+          (await session.browser.newContext());
+        const page = await context.newPage();
+        page.setDefaultTimeout(timeoutMs);
+        return {
+          goto: async (target) => {
+            await page.goto(target, { waitUntil: 'domcontentloaded' });
+          },
+          currentUrl: () => page.url(),
+          // String-expression evaluate keeps this file free of DOM lib types.
+          extractText: async (selector) => {
+            const expr = selector
+              ? `document.querySelector(${JSON.stringify(selector)})?.textContent ?? ''`
+              : 'document.body.innerText';
+            return String(await page.evaluate(expr));
+          },
+          screenshot: async (label) => {
+            const dir = ctx.logFilePath.replace(/\.log$/, '');
+            fs.mkdirSync(dir, { recursive: true });
+            const file = path.join(dir, `shot_${sanitizeLabel(label)}.png`);
+            await page.screenshot({ path: file });
+            return { kind: 'screenshot', label, uri: `file://${file.replace(/\\/g, '/')}` };
+          },
+          scroll: async () => {
+            await page.evaluate('window.scrollBy(0, Math.floor(window.innerHeight * 0.8))');
+          },
+          mutate: async (step) => {
+            // Host-side page-script contract (platform userscripts injected by
+            // the browser-runtime image mark the composer/submit elements):
+            if (step.text && (await page.$('[data-neeko-composer]'))) {
+              await page.fill('[data-neeko-composer]', step.text);
+            }
+            const submitSelector = step.selector ?? '[data-neeko-submit]';
+            await page.click(submitSelector, { timeout: 15_000 });
+            return `${step.action} submitted via ${submitSelector}`;
+          },
+          close: async () => page.close().catch(() => undefined),
+        };
+      },
+    };
+
+    const abortClose = () => void session.browser?.close().catch(() => undefined);
+    ctx.signal.addEventListener('abort', abortClose, { once: true });
+    try {
+      return await runBrowserSteps(input, ctx, hooks, {
+        allowedDomains: this.options.allowedDomains,
+      });
+    } finally {
+      ctx.signal.removeEventListener('abort', abortClose);
+      await session.browser?.close().catch(() => undefined);
+    }
+  }
+}
+
+function sanitizeLabel(label: string): string {
+  return label.replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 60);
+}
