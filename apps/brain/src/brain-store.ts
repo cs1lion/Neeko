@@ -7,8 +7,10 @@ import {
   DeferredApprovalSchema,
   InboxEventSchema,
   OutboxMessageSchema,
+  RemoteTaskSchema,
   RoomAmbientStateSchema,
   TimerSchema,
+  canTransitionRemoteTaskStatus,
   systemClock,
   type ActiveCallInvite,
   type ApprovalStatus,
@@ -18,6 +20,9 @@ import {
   type OutboxChannel,
   type OutboxMessage,
   type OutboxPriority,
+  type RemoteTask,
+  type RemoteTaskArtifactRef,
+  type RemoteTaskStatus,
   type RoomAmbientState,
   type Timer,
 } from '@neeko/protocol';
@@ -291,6 +296,37 @@ export class SqliteBrainStore implements BrainStore {
           ON conversation_turns(created_at);
 
         PRAGMA user_version = 2;
+        COMMIT;
+      `);
+    }
+
+    if (currentVersion < 3) {
+      db.exec(`
+        BEGIN;
+
+        CREATE TABLE IF NOT EXISTS remote_tasks (
+          job_id TEXT PRIMARY KEY,
+          request_id TEXT NOT NULL UNIQUE,
+          host_id TEXT NOT NULL,
+          tool_name TEXT NOT NULL,
+          domain TEXT NOT NULL,
+          status TEXT NOT NULL,
+          summary TEXT NOT NULL DEFAULT '',
+          artifact_refs_json TEXT NOT NULL DEFAULT '[]',
+          approval_id TEXT,
+          error_message TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          expires_at TEXT
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_remote_tasks_status_updated
+          ON remote_tasks(status, updated_at);
+
+        CREATE INDEX IF NOT EXISTS idx_remote_tasks_status_expires
+          ON remote_tasks(status, expires_at);
+
+        PRAGMA user_version = 3;
         COMMIT;
       `);
     }
@@ -1027,6 +1063,230 @@ export class SqliteBrainStore implements BrainStore {
         }
       }
       return expired;
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Remote Tasks (Phase 1 #26 — mcp-host async execution state model)
+  // ---------------------------------------------------------------------------
+
+  /**
+   * 按 requestId 幂等创建远程任务；若相同 requestId 已存在，直接返回既有记录。
+   */
+  public createRemoteTaskIdempotent(
+    task: RemoteTask,
+  ): { task: RemoteTask; created: boolean } {
+    const validated = RemoteTaskSchema.parse(task);
+    return this.runInTransaction((db) => {
+      const existing = this.getRemoteTaskByRequestIdWithDb(db, validated.requestId);
+      if (existing) {
+        return { task: existing, created: false };
+      }
+
+      db.prepare(
+        `INSERT INTO remote_tasks (
+          job_id, request_id, host_id, tool_name, domain, status, summary,
+          artifact_refs_json, approval_id, error_message, created_at, updated_at, expires_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(
+        validated.jobId,
+        validated.requestId,
+        validated.hostId,
+        validated.toolName,
+        validated.domain,
+        validated.status,
+        validated.summary,
+        JSON.stringify(validated.artifactRefs),
+        validated.approvalId ?? null,
+        validated.errorMessage ?? null,
+        validated.createdAt,
+        validated.updatedAt,
+        validated.expiresAt ?? null,
+      );
+
+      return { task: validated, created: true };
+    });
+  }
+
+  public getRemoteTask(jobId: string): RemoteTask | null {
+    const db = this.getDb();
+    const row = db
+      .prepare(
+        `SELECT job_id, request_id, host_id, tool_name, domain, status, summary,
+                artifact_refs_json, approval_id, error_message, created_at, updated_at, expires_at
+         FROM remote_tasks WHERE job_id = ?`,
+      )
+      .get(jobId) as Parameters<SqliteBrainStore['mapRemoteTaskRow']>[0] | undefined;
+    return row ? this.mapRemoteTaskRow(row) : null;
+  }
+
+  public getRemoteTaskByRequestId(requestId: string): RemoteTask | null {
+    return this.getRemoteTaskByRequestIdWithDb(this.getDb(), requestId);
+  }
+
+  /**
+   * 带状态机校验的更新：若任务不存在或试图覆盖终态（如乱序 progress 到达），返回 applied: false。
+   */
+  public transitionRemoteTaskStatus(
+    jobId: string,
+    nextStatus: RemoteTaskStatus,
+    patch: {
+      summary?: string;
+      artifactRefs?: RemoteTaskArtifactRef[];
+      approvalId?: string | null;
+      errorMessage?: string | null;
+      expiresAt?: string | null;
+    } = {},
+  ): { applied: boolean; task: RemoteTask | null } {
+    return this.runInTransaction((db) => {
+      const row = db
+        .prepare(
+          `SELECT job_id, request_id, host_id, tool_name, domain, status, summary,
+                  artifact_refs_json, approval_id, error_message, created_at, updated_at, expires_at
+           FROM remote_tasks WHERE job_id = ?`,
+        )
+        .get(jobId) as Parameters<SqliteBrainStore['mapRemoteTaskRow']>[0] | undefined;
+
+      if (!row) {
+        return { applied: false, task: null };
+      }
+
+      const current = this.mapRemoteTaskRow(row);
+      if (!canTransitionRemoteTaskStatus(current.status, nextStatus)) {
+        return { applied: false, task: current };
+      }
+
+      const nowIso = this.clock.nowIso();
+      const updated = RemoteTaskSchema.parse({
+        ...current,
+        status: nextStatus,
+        summary: patch.summary !== undefined ? patch.summary : current.summary,
+        artifactRefs: patch.artifactRefs !== undefined ? patch.artifactRefs : current.artifactRefs,
+        approvalId: patch.approvalId !== undefined ? patch.approvalId : current.approvalId,
+        errorMessage: patch.errorMessage !== undefined ? patch.errorMessage : current.errorMessage,
+        expiresAt: patch.expiresAt !== undefined ? patch.expiresAt : current.expiresAt,
+        updatedAt: nowIso,
+      });
+
+      db.prepare(
+        `UPDATE remote_tasks
+         SET status = ?, summary = ?, artifact_refs_json = ?, approval_id = ?,
+             error_message = ?, updated_at = ?, expires_at = ?
+         WHERE job_id = ?`,
+      ).run(
+        updated.status,
+        updated.summary,
+        JSON.stringify(updated.artifactRefs),
+        updated.approvalId ?? null,
+        updated.errorMessage ?? null,
+        updated.updatedAt,
+        updated.expiresAt ?? null,
+        updated.jobId,
+      );
+
+      return { applied: true, task: updated };
+    });
+  }
+
+  /**
+   * 查询所有未进入终态的活跃远程任务，供 Timers 兜底巡检。
+   */
+  public listActiveRemoteTasks(): RemoteTask[] {
+    const db = this.getDb();
+    const rows = db
+      .prepare(
+        `SELECT job_id, request_id, host_id, tool_name, domain, status, summary,
+                artifact_refs_json, approval_id, error_message, created_at, updated_at, expires_at
+         FROM remote_tasks
+         WHERE status IN ('queued', 'running', 'waiting_approval')
+         ORDER BY updated_at ASC, rowid ASC`,
+      )
+      .all() as Array<Parameters<SqliteBrainStore['mapRemoteTaskRow']>[0]>;
+    return rows.map((row) => this.mapRemoteTaskRow(row));
+  }
+
+  /**
+   * 将已超过 expiresAt 的非终态任务标记为 failed，防止断联僵尸任务。
+   */
+  public expireStaleRemoteTasks(
+    reason = 'Remote task expired without completion',
+  ): RemoteTask[] {
+    const nowIso = this.clock.nowIso();
+    return this.runInTransaction((db) => {
+      const rows = db
+        .prepare(
+          `SELECT job_id, request_id, host_id, tool_name, domain, status, summary,
+                  artifact_refs_json, approval_id, error_message, created_at, updated_at, expires_at
+           FROM remote_tasks
+           WHERE status IN ('queued', 'running', 'waiting_approval')
+             AND expires_at IS NOT NULL
+             AND expires_at <= ?`,
+        )
+        .all(nowIso) as Array<Parameters<SqliteBrainStore['mapRemoteTaskRow']>[0]>;
+
+      const expired: RemoteTask[] = [];
+      for (const row of rows) {
+        const current = this.mapRemoteTaskRow(row);
+        const updated = RemoteTaskSchema.parse({
+          ...current,
+          status: 'failed',
+          errorMessage: reason,
+          updatedAt: nowIso,
+        });
+        db.prepare(
+          `UPDATE remote_tasks
+           SET status = ?, error_message = ?, updated_at = ?
+           WHERE job_id = ?`,
+        ).run(updated.status, updated.errorMessage ?? null, updated.updatedAt, updated.jobId);
+        expired.push(updated);
+      }
+      return expired;
+    });
+  }
+
+  private getRemoteTaskByRequestIdWithDb(
+    db: NodeSqlite.DatabaseSync,
+    requestId: string,
+  ): RemoteTask | null {
+    const row = db
+      .prepare(
+        `SELECT job_id, request_id, host_id, tool_name, domain, status, summary,
+                artifact_refs_json, approval_id, error_message, created_at, updated_at, expires_at
+         FROM remote_tasks WHERE request_id = ?`,
+      )
+      .get(requestId) as Parameters<SqliteBrainStore['mapRemoteTaskRow']>[0] | undefined;
+    return row ? this.mapRemoteTaskRow(row) : null;
+  }
+
+  private mapRemoteTaskRow(row: {
+    job_id: string;
+    request_id: string;
+    host_id: string;
+    tool_name: string;
+    domain: string;
+    status: string;
+    summary: string;
+    artifact_refs_json: string;
+    approval_id: string | null;
+    error_message: string | null;
+    created_at: string;
+    updated_at: string;
+    expires_at: string | null;
+  }): RemoteTask {
+    return RemoteTaskSchema.parse({
+      jobId: row.job_id,
+      requestId: row.request_id,
+      hostId: row.host_id,
+      toolName: row.tool_name,
+      domain: row.domain,
+      status: row.status,
+      summary: row.summary,
+      artifactRefs: JSON.parse(row.artifact_refs_json) as unknown[],
+      approvalId: row.approval_id,
+      errorMessage: row.error_message,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      expiresAt: row.expires_at,
     });
   }
 

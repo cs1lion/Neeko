@@ -12,6 +12,7 @@ export const InboxEventSourceSchema = z.enum([
   'approval_decision',
   'call_response',
   'room_interaction',
+  'mcp_host',
 ]);
 export type InboxEventSource = z.infer<typeof InboxEventSourceSchema>;
 
