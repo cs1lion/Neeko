@@ -10,7 +10,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {
   resolveVrmExpressionBindings,
   type ResolvedExpressionBindings,
-} from '../engine/expression-mapper.js';
+} from './vrm/expression-mapper.js';
 import { createZeroBonePoseMap, writeRelaxedIdlePose } from '../engine/gesture-engine.js';
 import { clamp } from '../engine/math.js';
 import {
