@@ -652,6 +652,7 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
         frame.lipSyncAmplitude,
         asset.expressionBindings,
         synth,
+        dt,
       );
 
       const vfx = bridge.inputs.vfxOverride;
