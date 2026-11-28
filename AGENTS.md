@@ -13,8 +13,9 @@ Node 22+ `pnpm` TypeScript monorepo (`strict: true`, avoid `any`):
 2. `packages/memory` — Durable file-backed memory & nightly `Dreaming` (Markdown + YAML frontmatter + JSON state). 100% unit-testable offline without LLMs.
 3. `apps/client` — Mobile-first (iOS Safari/PWA) 3D VRM Web App (React + Vite + R3F + `@pixiv/three-vrm`). **Never** import AI vendor SDKs or store secrets. Read [apps/client/AGENTS.md](apps/client/AGENTS.md) for 3D/iOS rules.
 4. `apps/gateway` — Public single-owner edge server (auth/CSRF, static streaming, `ChannelHub`, `/ws` & `/ws/voice`, `VoiceSessionCoordinator`, wake/cron). Read [apps/gateway/AGENTS.md](apps/gateway/AGENTS.md) for trust-boundary rules.
-5. `apps/brain` — Always-on cognitive core (`node:sqlite` Inbox/Timers/Outbox/Approvals, dual brain, SSRF-pinned tools, Dreaming). **Never** store raw long-lived third-party tokens on disk. Read [apps/brain/AGENTS.md](apps/brain/AGENTS.md) for SQLite/lease rules.
+5. `apps/brain` — Always-on cognitive core (`node:sqlite` Inbox/Timers/Outbox/Approvals/RemoteTasks, dual brain, SSRF-pinned tools, Dreaming). **Never** store raw long-lived third-party tokens on disk. Read [apps/brain/AGENTS.md](apps/brain/AGENTS.md) for SQLite/lease rules.
 6. `soul/` & `devlog/` — Evolving `SOUL.md` persona and optional Notion-synced milestone notes (`pnpm devlog:sync`).
+7. `apps/mcp-host` (planned, Phase 4–5) — Physically isolated remote execution machine running as its own MCP Server. Reuses `@neeko/protocol` (`remote-task.ts` schemas + `remote_tasks` SQLite state in Brain) as the single protocol source; will deploy two strictly separated execution domains via `deploy/mcp-host/docker-compose.yml`: `coding-sandbox` (no persisted personal credentials) and `browser-runtime` (own persistent volume for social-account logins).
 
 ## Non-Negotiable Engineering Rules
 1. **表现力优先，架构与性能限制为表现力让步 (Expressiveness First)**:
