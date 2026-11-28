@@ -102,6 +102,11 @@ export interface VoiceDirectiveEvent {
   readonly directive: VoiceDirectivePayload;
   readonly guardFlags?: readonly string[];
   readonly bodyState: VoiceBodyState;
+  /**
+   * TTS sentence segment this cue belongs to (Actor-Pipeline #31). When present the
+   * cue should be queued until that segment's audio actually starts playing.
+   */
+  readonly segmentId?: number;
 }
 
 export interface VoiceSessionControllerOptions {
@@ -126,6 +131,11 @@ export interface VoiceSessionControllerOptions {
    * share one fencing source of truth.
    */
   readonly turnBus?: TurnInterruptBus;
+  /**
+   * Fires when a timeline-aligned TTS segment's audio reaches the speaker (#31),
+   * forwarded from `VoiceAudioStitcher`. `segmentId` is 0-based within the turn.
+   */
+  readonly onSegmentStart?: (turnId: number, segmentId: number) => void;
 }
 
 const PRE_ROLL_CHUNK_LIMIT = 13; // ~260ms @ 20ms/chunk
@@ -268,6 +278,7 @@ export class VoiceSessionController {
       },
       onWarmupProgress: (progress) => this.applyWarmupTelemetry(progress),
       turnBus: this.turnBus,
+      onSegmentStart: options.onSegmentStart,
     });
   }
 
@@ -681,6 +692,9 @@ export class VoiceSessionController {
     }
     this.currentPlayedMs = playedMs;
     this.assistantPlaying = playing;
+    // Drive the segment playback clock with the actual consumed position so queued
+    // emotion cues fire when their sentence audio reaches the speaker (#31).
+    this.stitcher.advancePlaybackClock(turnId, playedMs);
     if (playing) {
       this.wsClient?.sendControl({
         type: 'voice.playback.progress',
@@ -907,6 +921,7 @@ export class VoiceSessionController {
           directive: msg.directive,
           guardFlags: msg.guardFlags,
           bodyState,
+          ...(msg.segmentId !== undefined ? { segmentId: msg.segmentId } : {}),
         });
         const prevTel = this.state.telemetry;
         const sameTurn = prevTel.turnId === msg.turnId;
@@ -1000,6 +1015,18 @@ export class VoiceSessionController {
         });
         break;
       }
+
+      case 'voice.assistant.segment_boundary':
+        // Timeline-aligned segment anchor (#31): register on the playback clock so the
+        // bound emotion cue fires when this sentence's audio reaches the speaker.
+        if (this.turnBus.isStale(msg.turnId)) break;
+        this.stitcher.registerSegmentBoundary(
+          msg.turnId,
+          msg.segmentId,
+          msg.startByte,
+          msg.estStartMs,
+        );
+        break;
 
       case 'voice.tool.queued':
         this.updateState({ activeToolLabel: msg.label });
