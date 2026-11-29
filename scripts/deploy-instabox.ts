@@ -261,6 +261,13 @@ export interface AllInOneRuntimeEnvConfig {
   readonly mcpMaxOutputChars?: number;
 }
 
+export function listRuntimeEnvKeys(content: string): string[] {
+  return content
+    .split('\n')
+    .filter((line) => !line.startsWith('#') && line.includes('='))
+    .map((line) => line.slice(0, line.indexOf('=')));
+}
+
 function escapeRuntimeEnvValue(value: string): string {
   const sanitized = value.replace(/[\r\n]/g, ' ');
   if (/^[A-Za-z0-9_./:@%+=,-]*$/.test(sanitized)) return sanitized;
@@ -954,14 +961,7 @@ function execCommandSync(file: string, args: readonly string[]): string {
       }
       log(
         `${prefix} /data/neeko/runtime.env key names (secret values redacted): ` +
-          Object.keys(
-            Object.fromEntries(
-              runtimeEnv
-                .split('\n')
-                .filter((line) => !line.startsWith('#') && line.includes('='))
-                .map((line) => [line.slice(0, line.indexOf('=')), true]),
-            ),
-          ).join(', '),
+          listRuntimeEnvKeys(runtimeEnv).join(', '),
       );
       log(
         `${prefix} ${voiceEnvPath} is ${voiceEnvContent ? 'seeded only when absent' : 'preserved as-is'} ` +
@@ -973,7 +973,10 @@ function execCommandSync(file: string, args: readonly string[]): string {
       log(
         `${prefix} Bundle includes ${bundleFiles.length} runtime files (excludes client/gateway/.env/sqlite).`,
       );
-      log(`${prefix} Target /data/neeko/runtime.env (chmod 600):\n${runtimeEnv}`);
+      log(
+        `${prefix} Target /data/neeko/runtime.env (chmod 600) key names: ` +
+          listRuntimeEnvKeys(runtimeEnv).join(', '),
+      );
       log(`${prefix} Target /etc/systemd/system/neeko-brain.service:\n${systemdUnits.brain}`);
     }
     if (withSnapshot) {
