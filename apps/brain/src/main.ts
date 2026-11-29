@@ -11,6 +11,7 @@ import { SerialReversePusher } from './reverse-pusher.js';
 import { RemoteTaskCoordinator } from './remote-task-coordinator.js';
 import { installSqliteWarningFilter } from './sqlite-compat.js';
 import { CompositeActionRegistry } from './tools/composite-registry.js';
+import { RemoteTaskActionPlugin } from './tools/remote-task-plugin.js';
 import { EmailProxyActionPlugin } from './tools/email-proxy-plugin.js';
 import { GitHubActionPlugin } from './tools/github-plugin.js';
 import { StreamableHttpMcpClient } from './tools/mcp-client.js';
@@ -104,7 +105,7 @@ async function main(): Promise<void> {
   let mcpPlugin: McpActionPlugin | null = null;
   const mcpHostUrl = process.env.NEEKO_MCP_HOST_URL?.trim() ?? '';
   if (mcpHostUrl.length > 0) {
-    const mcpHostId = process.env.NEEKO_MCP_HOST_ID?.trim() || 'mcp-host';
+    const mcpHostId = process.env.NEEKO_MCP_HOST_ID?.trim() || 'neeko-pc';
     const mcpToken = process.env.NEEKO_MCP_AUTH_TOKEN?.trim() ?? '';
     const allowedHostsList = parseCsvList(process.env.NEEKO_MCP_ALLOWED_HOSTS);
     const allowedToolsList = parseCsvList(process.env.NEEKO_MCP_ALLOWED_TOOLS);
@@ -139,16 +140,12 @@ async function main(): Promise<void> {
     plugins.push(mcpPlugin);
   }
 
-  const actionRegistry = new CompositeActionRegistry(plugins, {
-    excludeActionNames: githubToken.length > 0 ? new Set(['github.merge_pr']) : undefined,
-  });
-
   // Phase 3 (#37): remote task coordinator is only built when an MCP host plugin
   // exists. NEEKO_MCP_CALLBACK_URL is the public Gateway endpoint the host uses
   // to push progress/approval/terminal callbacks back into the Inbox.
   let remoteTaskCoordinator: RemoteTaskCoordinator | null = null;
   if (mcpPlugin) {
-    const mcpHostId = process.env.NEEKO_MCP_HOST_ID?.trim() || 'mcp-host';
+    const mcpHostId = process.env.NEEKO_MCP_HOST_ID?.trim() || 'neeko-pc';
     const callbackUrl = process.env.NEEKO_MCP_CALLBACK_URL?.trim() || undefined;
     remoteTaskCoordinator = new RemoteTaskCoordinator({
       brainStore,
@@ -158,7 +155,15 @@ async function main(): Promise<void> {
       defaultTtlMs: Number(process.env.NEEKO_MCP_TASK_TTL_MS ?? 30 * 60_000),
       stalePollAfterMs: Number(process.env.NEEKO_MCP_STALE_POLL_MS ?? 60_000),
     });
+    // Model-facing façade — the ONLY model-reachable path into the coordinator.
+    // Without it the Reasoning Loop could only call `tasks.submit` through the
+    // transport plugin, which never persisted a `remote_tasks` row.
+    plugins.push(new RemoteTaskActionPlugin({ coordinator: remoteTaskCoordinator, brainStore }));
   }
+
+  const actionRegistry = new CompositeActionRegistry(plugins, {
+    excludeActionNames: githubToken.length > 0 ? new Set(['github.merge_pr']) : undefined,
+  });
 
   let brainRef: GovernedBrain | null = null;
   const providers = createConfiguredProvidersFromEnv(process.env, {
@@ -224,11 +229,30 @@ async function main(): Promise<void> {
       }, 2_000);
   tickInterval?.unref?.();
 
+  // Remote MCP task reconciliation runs OUT OF BAND from tick() (P1 hardening).
+  // It is pure network I/O against a possibly unreachable host, so awaiting it
+  // inside BrainCore's serialized tick chain starved flush()/IM processing.
+  // In cloud-sleep / single-box modes tick() itself is off, yet remote tasks
+  // still need expiry and lost-callback settlement — hence a slower timer.
+  const reconcileBaseMs = Number(process.env.NEEKO_MCP_RECONCILE_INTERVAL_MS ?? '') || 60_000;
+  const reconcileIntervalMs = cloudSleepMode ? Math.max(reconcileBaseMs, 300_000) : reconcileBaseMs;
+  const reconcileInterval = remoteTaskCoordinator
+    ? setInterval(() => {
+        void brain.reconcileRemoteTasks().catch((err: unknown) => {
+          console.warn(
+            `[brain] remote task reconcile failed: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        });
+      }, reconcileIntervalMs)
+    : null;
+  reconcileInterval?.unref?.();
+
   const shutdown = async (signal: string) => {
     if (shuttingDown) return;
     shuttingDown = true;
     console.log(`[brain] Received ${signal}, releasing worker lease...`);
     if (tickInterval) clearInterval(tickInterval);
+    if (reconcileInterval) clearInterval(reconcileInterval);
     if (callSweepTimer) clearTimeout(callSweepTimer);
     await httpServer?.stop();
     await brain.stop();

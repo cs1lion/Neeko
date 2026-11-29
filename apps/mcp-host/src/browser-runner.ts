@@ -8,7 +8,13 @@ import {
   classifyBrowserAction,
 } from './browser-policy.js';
 import type { CodingRunnerAdapter, CodingRunnerContext, CodingRunnerResult } from './coding-runner.js';
-import { loadChromium, type BrowserLike } from './playwright-shim.js';
+import {
+  loadChromium,
+  type BrowserContextLike,
+  type BrowserLike,
+  type ChromiumLike,
+  type PageLike,
+} from './playwright-shim.js';
 
 /**
  * Browser execution domain runners (Phase 5, issue #43).
@@ -296,42 +302,65 @@ export interface PlaywrightBrowserRunnerOptions {
   /** CDP http endpoint (e.g. http://browser-runtime:9222) for the remote topology. */
   readonly cdpUrl?: string;
   readonly timeoutMs?: number;
+  /** Test seam: defaults to the lazy `playwright-core` loader. */
+  readonly loadChromium?: () => Promise<ChromiumLike>;
 }
 
 export class PlaywrightBrowserRunner implements CodingRunnerAdapter {
   public readonly runnerId = 'playwright-browser-runner';
+  /** Contexts whose request guard is already installed (route handlers are global per context). */
+  private readonly guardedContexts = new WeakSet<BrowserContextLike>();
 
   constructor(private readonly options: PlaywrightBrowserRunnerOptions) {}
 
   async run(ctx: CodingRunnerContext): Promise<CodingRunnerResult> {
     const input = BrowserTaskInputSchema.parse(ctx.arguments);
-    const chromium = await loadChromium();
+    const chromium = await (this.options.loadChromium ?? loadChromium)();
 
     const timeoutMs = this.options.timeoutMs ?? 45_000;
-    // Holder object: the browser is opened lazily inside the page hook, and TS
-    // control-flow narrowing would otherwise stale-type the outer references.
-    const session: { browser: BrowserLike | null } = { browser: null };
+    // CDP topology: we connect to a browser owned by browser-runtime and must
+    // NEVER close it (that would kill the shared, logged-in Chromium and every
+    // concurrent job with it). Persistent-context topology: we own the context.
+    const session: {
+      browser: BrowserLike | null;
+      context: BrowserContextLike | null;
+      ownsBrowser: boolean;
+    } = { browser: null, context: null, ownsBrowser: false };
+    let activePage: PageLike | null = null;
 
     const hooks: BrowserRunnerHooks = {
       openPage: async () => {
-        if (!session.browser) {
+        if (!session.context) {
           if (this.options.cdpUrl) {
             session.browser = await chromium.connectOverCDP(this.options.cdpUrl);
+            // Reuse the default persistent context so social logins survive.
+            session.context =
+              session.browser.contexts()[0] ?? (await session.browser.newContext());
+            session.ownsBrowser = false;
           } else {
             fs.mkdirSync(this.options.profileDir, { recursive: true });
-            session.browser = await chromium.launchPersistentContext(this.options.profileDir, {
+            // NOTE: launchPersistentContext resolves to a BrowserContext — it has
+            // no `contexts()`; the old code threw "contexts is not a function".
+            session.context = await chromium.launchPersistentContext(this.options.profileDir, {
               headless: this.options.headless ?? true,
             });
+            session.ownsBrowser = true;
           }
+          await this.ensureRequestGuard(session.context);
         }
-        const context =
-          session.browser.contexts()[0] ??
-          (await session.browser.newContext());
+        const context = session.context;
         const page = await context.newPage();
+        activePage = page;
         page.setDefaultTimeout(timeoutMs);
         return {
           goto: async (target) => {
             await page.goto(target, { waitUntil: 'domcontentloaded' });
+            // Redirect re-check: the guard intercepts every hop, but a final
+            // explicit assertion keeps cached/service-worker navigations honest.
+            const landed = page.url();
+            if (landed.startsWith('http://') || landed.startsWith('https://')) {
+              assertBrowserUrlSafe(landed, { allowedDomains: this.options.allowedDomains });
+            }
           },
           currentUrl: () => page.url(),
           // String-expression evaluate keeps this file free of DOM lib types.
@@ -366,7 +395,9 @@ export class PlaywrightBrowserRunner implements CodingRunnerAdapter {
       },
     };
 
-    const abortClose = () => void session.browser?.close().catch(() => undefined);
+    const abortClose = (): void => {
+      void activePage?.close().catch(() => undefined);
+    };
     ctx.signal.addEventListener('abort', abortClose, { once: true });
     try {
       return await runBrowserSteps(input, ctx, hooks, {
@@ -374,8 +405,43 @@ export class PlaywrightBrowserRunner implements CodingRunnerAdapter {
       });
     } finally {
       ctx.signal.removeEventListener('abort', abortClose);
-      await session.browser?.close().catch(() => undefined);
+      activePage = null;
+      if (session.ownsBrowser) {
+        await session.context?.close().catch(() => undefined);
+      }
     }
+  }
+
+  /**
+   * Per-request SSRF enforcement. `runBrowserSteps` only validates the URLs it is
+   * given; a public page can still 302 into `http://127.0.0.1:4200`, or `fetch()`
+   * an intranet address from injected JS. Intercepting every request closes that
+   * hole without blocking page-internal `about:`/`data:`/`blob:` URLs.
+   */
+  private async ensureRequestGuard(context: BrowserContextLike): Promise<void> {
+    if (this.guardedContexts.has(context)) return;
+    this.guardedContexts.add(context);
+
+    const allowedDomains = this.options.allowedDomains;
+    await context.route('**/*', (route) => {
+      const target = route.request().url();
+      let protocol = '';
+      try {
+        protocol = new URL(target).protocol;
+      } catch {
+        // unparseable → block below
+      }
+      if (protocol === 'about:' || protocol === 'data:' || protocol === 'blob:') {
+        void route.continue().catch(() => undefined);
+        return;
+      }
+      try {
+        assertBrowserUrlSafe(target, { allowedDomains });
+        void route.continue().catch(() => undefined);
+      } catch {
+        void route.abort('blockedbyclient').catch(() => undefined);
+      }
+    });
   }
 }
 

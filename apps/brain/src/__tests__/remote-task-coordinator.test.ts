@@ -3,8 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   createFixedClock,
+  REMOTE_TASK_JOB_NOT_FOUND,
   type ActionExecutionResult,
-  type ActionInvocation,
   type BrainDeltaEvent,
   type RemoteTask,
 } from '@neeko/protocol';
@@ -42,13 +42,30 @@ class MockHostPlugin {
 
   private jobSeq = 0;
 
-  async execute(invocation: ActionInvocation): Promise<ActionExecutionResult> {
-    const { actionName, arguments: args } = invocation;
-    if (!actionName.startsWith('mcp.neeko-pc.')) {
-      return { success: false, error: `Unknown MCP action: ${actionName}` };
+  /**
+   * Control-plane surface (P1-2/P1-3): only `invokeControlTool` is reachable;
+   * `tasks.*` tools are never exposed to the persona brain's action list.
+   */
+  async invokeControlTool(
+    toolName: string,
+    args: Record<string, unknown>,
+  ): Promise<{ text: string; structured?: unknown; isError: boolean }> {
+    const result = await this.dispatch(toolName, args ?? {});
+    if (!result.success) {
+      return { text: result.error ?? `mock failure: ${toolName}`, isError: true };
     }
-    const control = actionName.slice('mcp.neeko-pc.'.length);
+    const structured = (result.data as { structuredContent?: unknown } | undefined)?.structuredContent;
+    return {
+      text: JSON.stringify(structured ?? {}),
+      ...(structured !== undefined ? { structured } : {}),
+      isError: false,
+    };
+  }
 
+  private async dispatch(
+    control: string,
+    args: Record<string, unknown>,
+  ): Promise<ActionExecutionResult> {
     switch (control) {
       case 'tasks.submit': {
         this.submitCount += 1;
@@ -66,7 +83,21 @@ class MockHostPlugin {
         this.statusCalls.push(jobId);
         const job = this.statusOverrides.get(jobId) ?? this.jobs.get(jobId);
         if (!job) {
-          return { success: false, error: `unknown job ${jobId}` };
+          // Mirrors the real host: an unknown job is a non-terminal signal, not
+          // a failure (the host may have restarted and lost the job).
+          return {
+            success: true,
+            data: {
+              structuredContent: {
+                jobId,
+                status: 'failed',
+                summary: '',
+                artifactRefs: [],
+                errorMessage: REMOTE_TASK_JOB_NOT_FOUND,
+                updatedAt: '2026-11-28T00:10:00.000Z',
+              },
+            },
+          };
         }
         return {
           success: true,
@@ -387,12 +418,12 @@ describe('RemoteTaskCoordinator (Phase 3 #37)', () => {
     const coordinator = makeCoordinator(brainStore, host, clock, { stalePollAfterMs: 10_000 });
     const good = await coordinator.submitTask({ toolName: 'a', domain: 'general' });
     const bad = await coordinator.submitTask({ toolName: 'b', domain: 'general' });
-    const origExecute = host.execute.bind(host);
-    host.execute = async (inv: ActionInvocation) => {
-      if (inv.actionName === 'mcp.neeko-pc.tasks.status' && inv.arguments.jobId === bad.jobId) {
+    const origInvoke = host.invokeControlTool.bind(host);
+    host.invokeControlTool = async (toolName, args) => {
+      if (toolName === 'tasks.status' && args.jobId === bad.jobId) {
         throw new Error('host exploded');
       }
-      return origExecute(inv);
+      return origInvoke(toolName, args);
     };
     host.jobs.set(good.jobId, { status: 'completed', summary: 'ok', artifactRefs: [] });
 
@@ -402,6 +433,29 @@ describe('RemoteTaskCoordinator (Phase 3 #37)', () => {
     expect(brainStore.getRemoteTask(good.jobId)?.status).toBe('completed');
     // bad job stays active (error was contained) until it expires.
     expect(brainStore.getRemoteTask(bad.jobId)?.status).not.toBe('completed');
+
+    brainStore.close();
+  });
+
+  it('treats job_not_found_on_host as non-terminal (no false failure after a host restart)', async () => {
+    const clock = createFixedClock('2026-11-28T00:00:00.000Z');
+    const brainStore = new SqliteBrainStore({ dbPath: path.join(tmpDir, 'c.sqlite'), clock });
+    brainStore.init();
+
+    const host = new MockHostPlugin();
+    const coordinator = makeCoordinator(brainStore, host, clock, { stalePollAfterMs: 10_000 });
+    const submitted = await coordinator.submitTask({ toolName: 'a', domain: 'general' });
+
+    // Host restarted and lost the job: `tasks.status` now answers with the
+    // non-terminal sentinel instead of a real snapshot.
+    host.jobs.delete(submitted.jobId);
+    clock.advanceMs(60_000);
+
+    const res = await coordinator.reconcileActiveTasks();
+    expect(res.reconciled).toBe(0);
+    const task = brainStore.getRemoteTask(submitted.jobId);
+    expect(task?.status).toBe('queued');
+    expect(task?.status).not.toBe('failed');
 
     brainStore.close();
   });

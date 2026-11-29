@@ -4,6 +4,11 @@
 FROM node:22-slim AS builder
 WORKDIR /app
 
+# Server-side only: playwright-core drives the remote Chromium over CDP, so the
+# ~300MB browser bundle is never downloaded into this image.
+ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
+ENV PLAYWRIGHT_SKIP_BROWSER_GC=1
+
 RUN corepack enable && corepack prepare pnpm@11.21.0 --activate
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
@@ -22,6 +27,8 @@ ENV NODE_ENV=production
 ENV NEEKO_MCP_HOST_BIND=0.0.0.0
 ENV NEEKO_MCP_HOST_PORT=4200
 ENV NEEKO_MCP_STATE_DIR=/data/state
+ENV NEEKO_MCP_WORKSPACE_DIR=/data/workspace
+ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 
 # tsx runtime (used to run TS entrypoint directly, matching brain/gateway style)
 RUN corepack enable && corepack prepare pnpm@11.21.0 --activate
@@ -31,7 +38,13 @@ COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/packages/protocol ./packages/protocol
 COPY --from=builder /app/apps/mcp-host ./apps/mcp-host
 
-RUN mkdir -p /data/state && chown -R node:node /app /data
+# Shared GID with coding-sandbox (10000) so the read side of the workspace
+# volume works across containers. setgid keeps new subdirs group-inherited.
+RUN groupadd --gid 10000 neeko-shared \
+  && usermod -aG neeko-shared node \
+  && install -d -o node -g neeko-shared -m 2775 /data/workspace \
+  && install -d -o node -g neeko-shared -m 2775 /data/state/logs \
+  && chown -R node:neeko-shared /app /data
 USER node
 
 EXPOSE 4200

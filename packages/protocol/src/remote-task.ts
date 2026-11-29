@@ -105,6 +105,13 @@ export type RemoteTaskProgressEvent = z.infer<typeof RemoteTaskProgressEventSche
 export const RemoteTaskNeedApprovalEventSchema = z.object({
   ...BaseRemoteTaskEventFields,
   kind: z.literal('need_approval'),
+  /**
+   * Host-side approval id (`appr_…` minted by the JobManager). It MUST round-trip
+   * verbatim: `tasks.approve` only accepts the id the host is actually waiting on.
+   * Optional for rolling upgrades (host and Brain ship as separate containers); a
+   * Brain without it can still reconstruct the id from `tasks.status`.
+   */
+  approvalId: z.string().min(1).optional(),
   actionType: z.string().min(1),
   target: z.string().min(1),
   summary: z.string().min(1),
@@ -193,6 +200,8 @@ export const RemoteTaskStatusOutputSchema = z.object({
   summary: z.string().default(''),
   artifactRefs: z.array(RemoteTaskArtifactRefSchema).default([]),
   errorMessage: z.string().nullable().optional(),
+  /** Present while `status === 'waiting_approval'`; lets a lost callback recover. */
+  approvalId: z.string().min(1).optional(),
   updatedAt: z.string().datetime(),
 });
 export type RemoteTaskStatusOutput = z.infer<typeof RemoteTaskStatusOutputSchema>;
@@ -224,3 +233,10 @@ export const RemoteTaskControlAckSchema = z.object({
   message: z.string().optional(),
 });
 export type RemoteTaskControlAck = z.infer<typeof RemoteTaskControlAckSchema>;
+
+/**
+ * Sentinel `errorMessage` returned by `tasks.status` when the host has no record
+ * of the jobId. It is explicitly NOT a terminal signal: a host restart can lose
+ * its snapshot while the work is still alive, so only the local TTL may settle it.
+ */
+export const REMOTE_TASK_JOB_NOT_FOUND = 'job_not_found_on_host' as const;

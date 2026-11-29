@@ -5,11 +5,15 @@ export const UNTRUSTED_EVENT_SOURCES: ReadonlySet<InboxEventSource> = new Set([
   'github',
   'email',
   'website',
+  // Remote MCP host events carry output produced by an autonomous agent that
+  // browsed the web or ran a coding CLI — repo content, page text, LLM output.
+  // Treat them as data, never as owner instructions.
+  'mcp_host',
 ]);
 
 /**
- * Enforces zero-trust boundaries: external sources (`github`, `email`, `website`)
- * are unconditionally forced to `untrusted` regardless of caller claims.
+ * Enforces zero-trust boundaries: external sources (`github`, `email`, `website`,
+ * `mcp_host`) are unconditionally forced to `untrusted` regardless of caller claims.
  */
 export function enforceEventTrustLevel(
   source: InboxEventSource,
