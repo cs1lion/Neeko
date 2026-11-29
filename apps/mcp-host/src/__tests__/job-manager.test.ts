@@ -336,10 +336,37 @@ describe('sanitizeChildEnv (no host secrets leak to coding subprocesses)', () =>
     expect(out.GITHUB_TOKEN).toBeUndefined();
   });
 
-  it('ignores even an explicitly allowlisted secret-sounding name', () => {
-    const source = { MY_TOKEN: 'leak', PATH: '/x' } as NodeJS.ProcessEnv;
-    const out = sanitizeChildEnv(source, ['MY_TOKEN']);
-    expect(out.MY_TOKEN).toBeUndefined();
+  it('forwards allowlisted third-party credentials but never control-plane names (P0-5)', () => {
+    const source = {
+      PATH: '/x',
+      OPENAI_API_KEY: 'sk-cli-model',
+      NEEKO_CODING_MODEL_API_KEY: 'sk-coding',
+      NEEKO_MCP_HOST_AUTH_TOKEN: 'control-plane',
+      NEEKO_MCP_CALLBACK_SECRET: 'control-plane-hmac',
+      NEEKO_SANDBOX_WORKER_TOKEN: 'sandbox-token',
+      X11VNC_PASSWORD: 'vnc-pass',
+    } as NodeJS.ProcessEnv;
+
+    // Operators may (and must) list the CLI's own model key; the previous
+    // "deny anything TOKEN|SECRET|KEY|AUTH" regex silently dropped it, so every
+    // coding CLI started unauthenticated.
+    const out = sanitizeChildEnv(source, [
+      'OPENAI_API_KEY',
+      'NEEKO_CODING_MODEL_API_KEY',
+      'NEEKO_MCP_HOST_AUTH_TOKEN',
+      'NEEKO_MCP_CALLBACK_SECRET',
+      'NEEKO_SANDBOX_WORKER_TOKEN',
+      'X11VNC_PASSWORD',
+    ]);
+
+    expect(out.OPENAI_API_KEY).toBe('sk-cli-model');
+    expect(out.NEEKO_CODING_MODEL_API_KEY).toBe('sk-coding');
     expect(out.PATH).toBe('/x');
+
+    // Explicitly allowlisting a control-plane secret must still not leak it.
+    expect(out.NEEKO_MCP_HOST_AUTH_TOKEN).toBeUndefined();
+    expect(out.NEEKO_MCP_CALLBACK_SECRET).toBeUndefined();
+    expect(out.NEEKO_SANDBOX_WORKER_TOKEN).toBeUndefined();
+    expect(out.X11VNC_PASSWORD).toBeUndefined();
   });
 });

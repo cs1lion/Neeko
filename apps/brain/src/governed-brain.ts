@@ -77,6 +77,11 @@ export class GovernedBrain extends AlwaysOnBrain {
   private readonly approvalTtlMs: number;
   private readonly maxToolTurns: number;
   private lastRoomReplyAtMs: number | null = null;
+  /** Single-flight guard for the out-of-band remote-task reconciler. */
+  private remoteReconcileInFlight = false;
+  /** Per-round wall-clock budget; the sweep is abandoned (logically) past it. */
+  private readonly remoteReconcileBudgetMs =
+    Number(process.env.NEEKO_MCP_RECONCILE_BUDGET_MS ?? '') || 10_000;
 
   constructor(options: GovernedBrainOptions) {
     super(options);
@@ -277,17 +282,65 @@ export class GovernedBrain extends AlwaysOnBrain {
       deltas.push(callResolved);
     }
 
-    // Phase 3 (#37): zombie expiry + lost-callback reconciliation for remote
-    // tasks. Must never wedge the tick chain — failures degrade to a warning.
-    if (this.remoteTasks) {
-      const notifications: Array<{ content: string; priority: 'low' | 'normal' | 'high' }> = [];
-      try {
-        await this.remoteTasks.reconcileActiveTasks((message) => notifications.push(message));
-      } catch (err) {
-        console.warn(
-          `[brain] remote task reconciliation failed: ${err instanceof Error ? err.message : String(err)}`,
-        );
+    // Remote-task reconciliation is deliberately NOT awaited here (P1 hardening):
+    // `tick()` runs inside BrainCore.runSerialized, so a slow or unreachable MCP
+    // host used to starve `flush()` and stall the whole IM pipeline. It now runs
+    // on its own interval via `reconcileRemoteTasks()`.
+
+    if (deltas.length > 0) {
+      await this.emitDeltas(deltas);
+    }
+  }
+
+  /**
+   * Out-of-band zombie sweep + lost-callback catch-up for remote tasks.
+   *
+   * - never enters the `runSerialized` chain for network work,
+   * - single-flight (`remoteReconcileInFlight`) so a hung host cannot pile up,
+   * - bounded by `remoteReconcileBudgetMs` per round (the underlying call keeps
+   *   running to completion, but the scheduler stops waiting on it).
+   */
+  public async reconcileRemoteTasks(): Promise<void> {
+    if (!this.remoteTasks || this.remoteReconcileInFlight) return;
+    this.remoteReconcileInFlight = true;
+
+    const notifications: Array<{ content: string; priority: 'low' | 'normal' | 'high' }> = [];
+    const work = this.remoteTasks.reconcileActiveTasks((message) => notifications.push(message));
+
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let timedOut = false;
+    try {
+      await Promise.race([
+        work,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            timedOut = true;
+            reject(new Error(`reconcile budget ${this.remoteReconcileBudgetMs}ms exceeded`));
+          }, this.remoteReconcileBudgetMs);
+          timer.unref?.();
+        }),
+      ]);
+    } catch (err) {
+      console.warn(
+        `[brain] remote task reconciliation failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (timedOut) {
+        // Keep the flight lock until the underlying sweep really settles.
+        void work
+          .catch(() => undefined)
+          .finally(() => {
+            this.remoteReconcileInFlight = false;
+          });
+      } else {
+        this.remoteReconcileInFlight = false;
       }
+    }
+
+    if (notifications.length === 0) return;
+    await this.runSerialized(async () => {
+      const deltas: BrainDeltaEvent[] = [];
       for (const message of notifications) {
         const outMsg = await this.outboxDispatcher.dispatch({
           channel: 'im',
@@ -297,14 +350,13 @@ export class GovernedBrain extends AlwaysOnBrain {
           dedupKey: `remote_task_expiry:${message.content}`,
         });
         if (outMsg) {
-          deltas.push({ kind: 'outbox.message', message: outMsg, timestamp: nowIso });
+          deltas.push({ kind: 'outbox.message', message: outMsg, timestamp: this.clock.nowIso() });
         }
       }
-    }
-
-    if (deltas.length > 0) {
-      await this.emitDeltas(deltas);
-    }
+      if (deltas.length > 0) {
+        await this.emitDeltas(deltas);
+      }
+    });
   }
 
   public async simulateScenario(

@@ -31,9 +31,15 @@ services:
       NEEKO_MCP_CALLBACK_SECRET: ${NEEKO_MCP_CALLBACK_SECRET:?required}
       NEEKO_MCP_DEFAULT_CALLBACK_URL: ${NEEKO_MCP_DEFAULT_CALLBACK_URL:-}
       NEEKO_MCP_STATE_DIR: /data/state
+      NEEKO_MCP_WORKSPACE_DIR: /data/workspace
       NEEKO_MCP_MAX_CONCURRENT_JOBS: ${NEEKO_MCP_MAX_CONCURRENT_JOBS:-2}
       NEEKO_MCP_TASK_TTL_MS: ${NEEKO_MCP_TASK_TTL_MS:-1800000}
-      # Coding CLI wiring (bin + arg template + explicit safe env names).
+      # Coding execution goes to the isolated sandbox worker over coding_net.
+      # The CLI itself is never spawned in this container.
+      NEEKO_MCP_SANDBOX_URL: ${NEEKO_MCP_SANDBOX_URL:-http://coding-sandbox:4210}
+      NEEKO_SANDBOX_WORKER_TOKEN: ${NEEKO_SANDBOX_WORKER_TOKEN:?set NEEKO_SANDBOX_WORKER_TOKEN}
+      # Fallback only (single-box / Docker-less runs); ignored when the sandbox
+      # URL above is set.
       NEEKO_MCP_CODING_CLI_BIN: ${NEEKO_MCP_CODING_CLI_BIN:-}
       NEEKO_MCP_CODING_CLI_ARGS_JSON: ${NEEKO_MCP_CODING_CLI_ARGS_JSON:-}
       NEEKO_MCP_CODING_ENV_ALLOWLIST: ${NEEKO_MCP_CODING_ENV_ALLOWLIST:-}
@@ -54,6 +60,9 @@ services:
       - browser_net
     security_opt:
       - no-new-privileges:true
+    depends_on:
+      coding-sandbox:
+        condition: service_healthy
 
   # Execution domain for the open-source coding agent (issue #40). Reachable only
   # over coding_net; it has NO access to control-plane secrets or the browser
@@ -62,12 +71,24 @@ services:
     build:
       context: ../..
       dockerfile: deploy/mcp-host/coding-sandbox.Dockerfile
+      args:
+        # Bake an open-source CLI at build time, e.g. opencode-ai / aider-chat.
+        CODING_CLI_PACKAGE: ${CODING_CLI_PACKAGE:-}
     restart: unless-stopped
     # Deliberately: no env_file, no control-plane secrets, no browser profile.
     # Only the coding workspace is mounted; the CLI's model key (if any) is
     # injected here as a single explicit variable, never from the host control plane.
     environment:
+      NEEKO_SANDBOX_WORKER_TOKEN: ${NEEKO_SANDBOX_WORKER_TOKEN:?set NEEKO_SANDBOX_WORKER_TOKEN}
+      NEEKO_SANDBOX_WORKER_PORT: "4210"
+      NEEKO_SANDBOX_WORKSPACE_DIR: /workspace
+      NEEKO_MCP_CODING_CLI_BIN: ${NEEKO_MCP_CODING_CLI_BIN:?set NEEKO_MCP_CODING_CLI_BIN}
+      NEEKO_MCP_CODING_CLI_ARGS_JSON: ${NEEKO_MCP_CODING_CLI_ARGS_JSON:-}
+      NEEKO_MCP_CODING_ENV_ALLOWLIST: ${NEEKO_MCP_CODING_ENV_ALLOWLIST:-}
       NEEKO_CODING_MODEL_API_KEY: ${NEEKO_CODING_MODEL_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
     volumes:
       - coding_workspace:/workspace
     networks:
@@ -76,6 +97,16 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:4210/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
     deploy:
       resources:
         limits:

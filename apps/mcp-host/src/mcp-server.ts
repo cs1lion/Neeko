@@ -5,6 +5,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import {
+  REMOTE_TASK_JOB_NOT_FOUND,
   RemoteTaskApproveInputSchema,
   RemoteTaskCancelInputSchema,
   RemoteTaskSteerInputSchema,
@@ -104,7 +105,7 @@ export function buildHostMcpServer(jobManager: JobManager): McpServer {
           status: 'failed' as const,
           summary: '',
           artifactRefs: [],
-          errorMessage: 'job_not_found_on_host',
+          errorMessage: REMOTE_TASK_JOB_NOT_FOUND,
           updatedAt: new Date().toISOString(),
         });
       }
@@ -114,6 +115,12 @@ export function buildHostMcpServer(jobManager: JobManager): McpServer {
         summary: job.summary,
         artifactRefs: job.artifactRefs,
         errorMessage: job.errorMessage,
+        // Recovery channel: if the signed `need_approval` webhook was lost, the
+        // Brain rebuilds the approval from this snapshot and still needs the
+        // host-side id to make `tasks.approve` succeed.
+        ...(job.status === 'waiting_approval' && job.approvalId
+          ? { approvalId: job.approvalId }
+          : {}),
         updatedAt: job.updatedAt,
       });
     },

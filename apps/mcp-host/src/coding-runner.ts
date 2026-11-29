@@ -61,8 +61,38 @@ export interface SubprocessCliRunnerOptions {
 
 const BASE_ENV_ALLOWLIST = ['PATH', 'HOME', 'LANG', 'LC_ALL', 'TZ', 'NODE_ENV', 'SHELL', 'TMPDIR', 'TEMP', 'TMP'] as const;
 
-// Any host secret-ish variable is excluded even if duplicated into the allowlist.
-const SECRET_ENV_PATTERN = /(TOKEN|SECRET|KEY|PASSWORD|PASSWD|CREDENTIAL|AUTH)/i;
+/**
+ * Neeko control-plane secrets: never forwarded to a coding CLI, even when an
+ * operator lists them in `NEEKO_MCP_CODING_ENV_ALLOWLIST`.
+ *
+ * The previous implementation used a blanket `/(TOKEN|SECRET|KEY|PASSWORD)/`
+ * name filter, which also silently dropped the CLI's own model key
+ * (`OPENAI_API_KEY`, `NEEKO_CODING_MODEL_API_KEY`, …) — making the documented
+ * allowlist unusable. A denylist keyed to *our* names keeps the guarantee while
+ * letting the operator pass third-party credentials deliberately.
+ */
+const DENIED_ENV_NAMES: ReadonlySet<string> = new Set([
+  'NEEKO_INTERNAL_TOKEN',
+  'NEEKO_GITHUB_TOKEN',
+  'NEEKO_LLM_API_KEY',
+  'NEEKO_OWNER_TOKEN',
+]);
+
+const DENIED_ENV_PREFIXES = [
+  'NEEKO_MCP_', // host auth token, callback HMAC secret, state/workspace dirs
+  'NEEKO_SANDBOX_', // sandbox worker bearer token
+  'NEEKO_LLM_',
+  'NEEKO_OWNER_',
+  'NEEKO_INTERNAL_',
+  'NEEKO_GITHUB_',
+  'NEEKO_EMAIL_',
+  'X11VNC_',
+] as const;
+
+export function isDeniedChildEnvName(name: string): boolean {
+  if (DENIED_ENV_NAMES.has(name)) return true;
+  return DENIED_ENV_PREFIXES.some((prefix) => name.startsWith(prefix));
+}
 
 export function sanitizeChildEnv(
   source: NodeJS.ProcessEnv,
@@ -70,14 +100,14 @@ export function sanitizeChildEnv(
 ): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = {};
   for (const name of [...BASE_ENV_ALLOWLIST, ...extraAllowedNames]) {
-    if (SECRET_ENV_PATTERN.test(name)) continue; // names can never smuggle secrets
+    if (isDeniedChildEnvName(name)) continue; // control-plane secrets can never be smuggled
     const value = source[name];
     if (value !== undefined) out[name] = value;
   }
   return out;
 }
 
-function extractPrompt(args: Record<string, unknown>): string {
+export function extractPrompt(args: Record<string, unknown>): string {
   for (const key of ['prompt', 'brief', 'instruction', 'task', 'message']) {
     const value = args[key];
     if (typeof value === 'string' && value.trim().length > 0) {
@@ -87,7 +117,7 @@ function extractPrompt(args: Record<string, unknown>): string {
   return JSON.stringify(args).slice(0, 8_000);
 }
 
-function tailLines(text: string, count: number): string {
+export function tailLines(text: string, count: number): string {
   return text.split(/\r?\n/).filter((l) => l.length > 0).slice(-count).join('\n');
 }
 

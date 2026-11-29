@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import {
   remoteTaskEventKindToStatus,
+  REMOTE_TASK_JOB_NOT_FOUND,
   RemoteTaskApproveInputSchema,
   RemoteTaskCancelInputSchema,
   RemoteTaskControlAckSchema,
@@ -64,7 +65,7 @@ export interface SubmitRemoteTaskResult {
 
 export type McpActionCaller = Pick<
   McpActionPlugin,
-  'execute'
+  'invokeControlTool'
 >;
 
 const APPROVAL_ACTION_TYPE = 'mcp_host.approve' as const;
@@ -110,28 +111,24 @@ export class RemoteTaskCoordinator {
       ttlMs: params.ttlMs ?? this.defaultTtlMs,
     });
 
-    const submitAction = `mcp.${this.hostId}.tasks.submit`;
     if (!this.mcpPlugin) {
-      throw new Error(`Remote MCP host is not configured (cannot submit ${submitAction})`);
+      throw new Error('Remote MCP host is not configured (cannot submit tasks.submit)');
     }
-    const exec = await this.mcpPlugin.execute({
-      actionName: submitAction,
-      arguments: {
-        requestId: input.requestId,
-        toolName: input.toolName,
-        domain: input.domain,
-        arguments: input.arguments,
-        ttlMs: input.ttlMs,
-        callbackUrl: input.callbackUrl,
-      },
+    const exec = await this.mcpPlugin.invokeControlTool('tasks.submit', {
+      requestId: input.requestId,
+      toolName: input.toolName,
+      domain: input.domain,
+      arguments: input.arguments,
+      ttlMs: input.ttlMs,
+      ...(input.callbackUrl ? { callbackUrl: input.callbackUrl } : {}),
     });
-    if (!exec.success) {
-      throw new Error(exec.error ?? `Remote host rejected ${submitAction}`);
+    if (exec.isError) {
+      throw new Error(exec.text || 'Remote host rejected tasks.submit');
     }
 
-    // The plugin marshals tool content into data.output / data.structuredContent;
-    // recover the SubmitOutput JSON the host returned.
-    const output = RemoteTaskSubmitOutputSchema.parse(extractStructured(exec.data));
+    // Control-plane payloads are small JSON objects: prefer structuredContent,
+    // fall back to the JSON text block.
+    const output = RemoteTaskSubmitOutputSchema.parse(parseControlPayload(exec));
     const nowIso = this.clock.nowIso();
     const task = RemoteTaskSchema.parse({
       jobId: output.jobId,
@@ -257,6 +254,9 @@ export class RemoteTaskCoordinator {
           jobId: event.jobId,
           hostId: event.hostId,
           remoteActionType: event.actionType,
+          // Host-side id wins over the locally minted `approval.id`: the host's
+          // parked promise only accepts the id it generated.
+          ...(event.approvalId ? { remoteApprovalId: event.approvalId } : {}),
         },
       },
       taskProgressId: event.jobId,
@@ -345,7 +345,7 @@ export class RemoteTaskCoordinator {
 
     const input = RemoteTaskApproveInputSchema.parse({
       jobId,
-      approvalId: approval.id,
+      approvalId: this.resolveRemoteApprovalId(approval),
       decision,
       note,
     });
@@ -384,6 +384,16 @@ export class RemoteTaskCoordinator {
 
   public static isMcpHostApproval(approval: StoredApprovalRecord): boolean {
     return approval.actionType === APPROVAL_ACTION_TYPE;
+  }
+
+  /**
+   * The id the remote host is actually waiting on. `need_approval` carries it
+   * (and `tasks.status` can recover it after a lost callback); older hosts that
+   * never send it keep working through the local `approval.id` fallback.
+   */
+  private resolveRemoteApprovalId(approval: StoredApprovalRecord): string {
+    const remoteId = approval.actionInvocation.arguments['remoteApprovalId'];
+    return typeof remoteId === 'string' && remoteId.length > 0 ? remoteId : approval.id;
   }
 
   // ---------------------------------------------------------------------------
@@ -456,6 +466,15 @@ export class RemoteTaskCoordinator {
       try {
         const ack = await this.callControlActionRaw('tasks.status', { jobId: task.jobId });
         const output = RemoteTaskStatusOutputSchema.parse(ack.raw);
+        if (output.errorMessage === REMOTE_TASK_JOB_NOT_FOUND) {
+          // Host restarted or lost its jobs.json snapshot. A missing snapshot is
+          // NOT proof the work failed: leave the local row active and let
+          // `expiresAt` (TTL) settle it instead of killing a live task.
+          console.warn(
+            `[brain] remote task ${task.jobId} is unknown on host ${task.hostId}; keeping it active until TTL`,
+          );
+          continue;
+        }
         if (output.status === task.status) {
           // Still in the same state; refresh updatedAt so the next poll waits
           // a full stalePollAfterMs window instead of hammering the host.
@@ -477,6 +496,7 @@ export class RemoteTaskCoordinator {
                 hostId: task.hostId,
                 timestamp: this.clock.nowIso(),
                 kind: 'need_approval',
+                ...(output.approvalId ? { approvalId: output.approvalId } : {}),
                 actionType: 'mcp_host.unknown_action',
                 target: task.toolName,
                 summary:
@@ -530,16 +550,13 @@ export class RemoteTaskCoordinator {
     raw: Record<string, unknown>;
   }> {
     if (!this.mcpPlugin) {
-      throw new Error(`Remote MCP host is not configured (cannot call mcp.${this.hostId}.${action})`);
+      throw new Error(`Remote MCP host is not configured (cannot call ${action})`);
     }
-    const exec = await this.mcpPlugin.execute({
-      actionName: `mcp.${this.hostId}.${action}`,
-      arguments: args,
-    });
-    if (!exec.success) {
-      throw new Error(exec.error ?? `Remote host call ${action} failed`);
+    const exec = await this.mcpPlugin.invokeControlTool(action, args);
+    if (exec.isError) {
+      throw new Error(exec.text || `Remote host call ${action} failed`);
     }
-    const raw = extractStructured(exec.data);
+    const raw = parseControlPayload(exec);
     const ack = RemoteTaskControlAckSchema.parse({
       jobId: String(raw.jobId ?? ''),
       accepted: raw.accepted === undefined ? true : raw.accepted,
@@ -551,21 +568,17 @@ export class RemoteTaskCoordinator {
 }
 
 /**
- * The `McpActionPlugin.execute()` result marshals tool content into
- * `data.output` (truncated text) plus `data.structuredContent` when the host
- * returned one. Control-plane payloads are small JSON objects; parse them from
- * the structured passthrough first, then fall back to the JSON text output.
+ * Control-plane calls always return a small JSON object. Prefer the MCP
+ * `structuredContent` passthrough, then fall back to the JSON text block.
  */
-function extractStructured(data: Record<string, unknown> | undefined): Record<string, unknown> {
-  if (!data) {
-    throw new Error('Remote MCP host returned no data payload');
+function parseControlPayload(result: {
+  readonly structured?: Record<string, unknown>;
+  readonly text: string;
+}): Record<string, unknown> {
+  if (result.structured) {
+    return result.structured;
   }
-  const structured = data.structuredContent;
-  if (structured && typeof structured === 'object' && !Array.isArray(structured)) {
-    return structured as Record<string, unknown>;
-  }
-  const output = typeof data.output === 'string' ? data.output : '';
-  const parsed: unknown = JSON.parse(output);
+  const parsed: unknown = JSON.parse(result.text);
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new Error('Remote MCP host returned a non-object payload');
   }

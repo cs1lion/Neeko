@@ -1,16 +1,23 @@
 /**
- * Structural type shim + lazy loader for the OPTIONAL `playwright` peer
- * dependency (Phase 5, issue #43).
+ * Structural type shim + lazy loader for Playwright (Phase 5, issue #43).
  *
- * `playwright` is intentionally NOT in apps/mcp-host dependencies: coding-only
- * deployments and CI must not download a browser. The browser-runtime image
- * installs it, and PlaywrightBrowserRunner loads it lazily through this shim,
- * typing only the surface the runner actually touches.
+ * `playwright-core` is the declared dependency of `apps/mcp-host`: the browser
+ * domain always drives a REMOTE Chromium over CDP, so the ~300MB browser bundle
+ * is never needed here. `playwright` (full package) is still accepted as a
+ * fallback for developer machines that installed it locally.
+ *
+ * The shim only types the surface the runner actually touches.
  */
+
+export interface RouteLike {
+  request(): { url(): string };
+  continue(): Promise<void>;
+  abort(errorCode?: string): Promise<void>;
+}
 
 export interface PageLike {
   setDefaultTimeout(ms: number): void;
-  goto(url: string, opts?: { waitUntil?: 'load' | 'domcontentloaded' }): Promise<void>;
+  goto(url: string, opts?: { waitUntil?: 'load' | 'domcontentloaded' }): Promise<unknown>;
   url(): string;
   evaluate(expression: string): Promise<unknown>;
   screenshot(opts: { path: string }): Promise<void>;
@@ -22,6 +29,9 @@ export interface PageLike {
 
 export interface BrowserContextLike {
   newPage(): Promise<PageLike>;
+  /** Registers an interception handler; used for per-request SSRF enforcement. */
+  route(url: string, handler: (route: RouteLike) => void): Promise<void>;
+  close(): Promise<void>;
 }
 
 export interface BrowserLike {
@@ -31,31 +41,30 @@ export interface BrowserLike {
 }
 
 export interface ChromiumLike {
+  /** Persistent-context topology returns a BrowserContext, NOT a Browser. */
   launchPersistentContext(
     profileDir: string,
     options: { headless?: boolean; [key: string]: unknown },
-  ): Promise<BrowserLike>;
+  ): Promise<BrowserContextLike>;
   connectOverCDP(endpointUrl: string): Promise<BrowserLike>;
 }
 
 /**
- * Import the optional package dynamically (string indirection keeps
- * typechecking possible without it installed). Throws a caller-friendly error
- * when absent.
+ * Import the package dynamically (string indirection keeps typechecking
+ * possible without it installed). Throws a caller-friendly error when absent.
  */
 export async function loadChromium(): Promise<ChromiumLike> {
-  const specifier = 'playwright';
-  let mod: unknown;
-  try {
-    mod = await import(specifier);
-  } catch {
-    throw new Error(
-      'browser domain requires the optional `playwright` package (present in the browser-runtime image; for local runs: pnpm --filter @neeko/mcp-host add -D playwright && npx playwright install chromium)',
-    );
+  const errors: string[] = [];
+  for (const specifier of ['playwright-core', 'playwright']) {
+    try {
+      const mod = (await import(specifier)) as { chromium?: ChromiumLike };
+      if (mod.chromium) return mod.chromium;
+      errors.push(`${specifier}: no chromium export`);
+    } catch (err) {
+      errors.push(`${specifier}: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
-  const chromium = (mod as { chromium?: ChromiumLike }).chromium;
-  if (!chromium) {
-    throw new Error('playwright module loaded but exports no chromium');
-  }
-  return chromium;
+  throw new Error(
+    `browser domain requires playwright-core in apps/mcp-host (pnpm --filter @neeko/mcp-host add playwright-core). Tried: ${errors.join(' | ')}`,
+  );
 }

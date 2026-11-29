@@ -4,6 +4,7 @@ import { CallbackClient } from './callback-client.js';
 import { MockCodingRunner, SubprocessCliCodingRunner, type CodingRunnerAdapter } from './coding-runner.js';
 import { JobManager } from './job-manager.js';
 import { startHostHttpServer } from './mcp-server.js';
+import { RemoteSandboxCodingRunner } from './sandbox-runner.js';
 
 /**
  * `apps/mcp-host` entrypoint (Phase 4, issue #40).
@@ -25,6 +26,7 @@ interface HostEnv {
   readonly maxConcurrentJobs: number;
   readonly defaultTtlMs: number;
   readonly stateDir: string;
+  readonly workspaceDir: string;
   readonly runner: CodingRunnerAdapter;
   readonly browserRunner: CodingRunnerAdapter | null;
 }
@@ -42,8 +44,23 @@ function loadEnv(): HostEnv {
     process.env.NODE_ENV !== 'production';
 
   const cliBin = process.env.NEEKO_MCP_CODING_CLI_BIN?.trim() || '';
+  const sandboxUrl = process.env.NEEKO_MCP_SANDBOX_URL?.trim() || '';
+  const sandboxToken = process.env.NEEKO_SANDBOX_WORKER_TOKEN?.trim() || '';
   let runner: CodingRunnerAdapter;
-  if (cliBin.length > 0) {
+  if (sandboxUrl.length > 0) {
+    // Preferred topology: the CLI runs in the isolated coding-sandbox container,
+    // never in this control-plane process.
+    if (sandboxToken.length === 0) {
+      throw new Error('NEEKO_SANDBOX_WORKER_TOKEN is required when NEEKO_MCP_SANDBOX_URL is set');
+    }
+    runner = new RemoteSandboxCodingRunner({
+      baseUrl: sandboxUrl,
+      token: sandboxToken,
+      progressIntervalMs: parsePositive(process.env.NEEKO_MCP_PROGRESS_INTERVAL_MS, 5_000, 500),
+      requestTimeoutMs: parsePositive(process.env.NEEKO_MCP_TIMEOUT_MS, 15_000, 1_000),
+    });
+    console.log(`[mcp-host] coding domain -> sandbox worker ${sandboxUrl}`);
+  } else if (cliBin.length > 0) {
     let cliArgs: string[] = ['{{prompt}}'];
     const rawArgs = process.env.NEEKO_MCP_CODING_CLI_ARGS_JSON?.trim();
     if (rawArgs) {
@@ -57,6 +74,9 @@ function loadEnv(): HostEnv {
       .split(',')
       .map((s) => s.trim())
       .filter((s) => s.length > 0);
+    console.warn(
+      '[mcp-host] NEEKO_MCP_SANDBOX_URL unset — spawning the coding CLI inside the control-plane container (single-box dev only).',
+    );
     runner = new SubprocessCliCodingRunner(process.env.NEEKO_MCP_RUNNER_ID?.trim() || 'coding-cli', {
       bin: cliBin,
       args: cliArgs,
@@ -71,7 +91,7 @@ function loadEnv(): HostEnv {
       await ctx.emitProgress('mock runner: working');
       return { summary: `mock task ${ctx.jobId} completed`, artifactRefs: [] };
     });
-    console.warn('[mcp-host] NEEKO_MCP_CODING_CLI_BIN unset — using MockCodingRunner');
+    console.warn('[mcp-host] no coding CLI/sandbox configured — using MockCodingRunner');
   }
 
   // Phase 5 (#43): browser execution domain is opt-in. Coding-only deployments
@@ -112,6 +132,10 @@ function loadEnv(): HostEnv {
     // Containers must set NEEKO_MCP_STATE_DIR=/data/state (see deploy compose);
     // the cwd default keeps bare local runs inside the workspace.
     stateDir: process.env.NEEKO_MCP_STATE_DIR?.trim() || path.resolve(process.cwd(), '.mcp-host-state'),
+    // Job workspaces never share a directory with state (jobs.json / logs).
+    workspaceDir:
+      process.env.NEEKO_MCP_WORKSPACE_DIR?.trim() ||
+      path.resolve(process.cwd(), '.mcp-host-workspace'),
     runner,
     browserRunner,
   };
@@ -148,6 +172,7 @@ async function main(): Promise<void> {
     maxConcurrentJobs: env.maxConcurrentJobs,
     defaultTtlMs: env.defaultTtlMs,
     stateDir: env.stateDir,
+    workspaceDir: env.workspaceDir,
     onLog: (line) => console.log(`[mcp-host] ${line}`),
   });
 

@@ -12,7 +12,7 @@
     "dev:gateway": "pnpm --filter @neeko/gateway dev",
     "dev:mcp-host": "pnpm --filter @neeko/mcp-host dev",
     "dev:live": "tsx scripts/dev-live.ts",
-    "typecheck": "pnpm -r typecheck && tsc -p tsconfig.scripts.json --noEmit",
+    "typecheck": "pnpm -r typecheck && tsc -p tsconfig.scripts.json --noEmit && tsc -p tsconfig.tests.json --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
     "devlog:sync": "tsx scripts/sync-notion.ts",

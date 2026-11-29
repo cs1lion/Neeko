@@ -1,0 +1,307 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { systemClock, type BrainDeltaEvent } from '../../packages/protocol/src/index.js';
+import { FileMemoryStore, removeTreeRobust } from '../../packages/memory/src/index.js';
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  CompositeActionRegistry,
+  GovernedBrain,
+  RemoteTaskCoordinator,
+  SqliteBrainStore,
+  type StoredApprovalRecord,
+} from '../../apps/brain/src/index.js';
+import { McpActionPlugin } from '../../apps/brain/src/tools/mcp-plugin.js';
+import { StreamableHttpMcpClient } from '../../apps/brain/src/tools/mcp-client.js';
+import { RemoteTaskActionPlugin } from '../../apps/brain/src/tools/remote-task-plugin.js';
+import { verifyMcpHostSignature } from '../../apps/gateway/src/webhook-verify.js';
+import {
+  CallbackClient,
+  JobManager,
+  startHostHttpServer,
+  type CodingRunnerAdapter,
+  type CodingRunnerContext,
+  type CodingRunnerResult,
+} from '../../apps/mcp-host/src/index.js';
+
+/**
+ * Real cross-process-chain integration test for the remote-task loop.
+ *
+ * Everything below is production code except the coding CLI itself:
+ *   CompositeActionRegistry -> RemoteTaskActionPlugin -> RemoteTaskCoordinator
+ *   -> StreamableHttpMcpClient --HTTP--> McpServer + JobManager (host)
+ *   --signed callback--> verifyMcpHostSignature -> GovernedBrain inbox
+ *   -> need_approval -> DeferredApproval -> forwardApprovalDecision
+ *   -> tasks.approve (with the HOST-side approvalId) -> completed.
+ *
+ * This is the regression guard for PR #45 P0-1 (approval never crossed the
+ * process boundary) and P0-2/P1-2/P1-3 (no production submit entry point, and
+ * control-plane tools being exposed to the Reasoning Loop).
+ */
+
+const HOST_ID = 'neeko-pc';
+const CALLBACK_SECRET = crypto.randomBytes(24).toString('hex');
+const HOST_TOKEN = crypto.randomBytes(24).toString('hex');
+
+class GatedApprovalRunner implements CodingRunnerAdapter {
+  public readonly runnerId = 'it-gated-approval-runner';
+  public approvalRequests = 0;
+  public sawWorkspaceDir = '';
+  private releaseCompletion: (() => void) | null = null;
+  private readonly completionGate = new Promise<void>((resolve) => {
+    this.releaseCompletion = resolve;
+  });
+
+  public release(): void {
+    this.releaseCompletion?.();
+  }
+
+  public async run(ctx: CodingRunnerContext): Promise<CodingRunnerResult> {
+    this.sawWorkspaceDir = ctx.workspaceDir;
+    await ctx.emitProgress('已克隆仓库，开始修改');
+    const decision = await ctx.requestApproval({
+      actionType: 'git.push',
+      target: 'cs1lion/Neeko@main',
+      summary: '准备推送修复分支',
+      riskLevel: 'high',
+    });
+    this.approvalRequests += 1;
+    if (decision.decision !== 'approved') {
+      throw new Error('approval_rejected');
+    }
+    // Hold the job in `running` until the test has observed the ack, so the
+    // assertion on host state is not racing the completion callback.
+    await this.completionGate;
+    return {
+      summary: 'PR #100 已创建并 CI 通过',
+      artifactRefs: [
+        { kind: 'pr', label: 'PR #100', uri: 'https://github.com/cs1lion/Neeko/pull/100' },
+      ],
+    };
+  }
+}
+
+async function startGatewayReceiver(deps: {
+  secret: string;
+  onEvent: (event: unknown) => Promise<void>;
+}): Promise<{ url: string; close: () => Promise<void> }> {
+  const server = http.createServer((req, res) => {
+    void (async () => {
+      if (req.method !== 'POST') {
+        res.writeHead(405, { 'content-type': 'application/json' });
+        res.end('{"error":"method_not_allowed"}');
+        return;
+      }
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(Buffer.from(chunk));
+      const raw = Buffer.concat(chunks);
+      const valid = verifyMcpHostSignature(
+        raw,
+        req.headers['x-neeko-mcp-timestamp'],
+        req.headers['x-neeko-mcp-signature'],
+        deps.secret,
+      );
+      if (!valid) {
+        res.writeHead(401, { 'content-type': 'application/json' });
+        res.end('{"error":"bad_signature"}');
+        return;
+      }
+      await deps.onEvent(JSON.parse(raw.toString('utf8')) as unknown);
+      res.writeHead(202, { 'content-type': 'application/json' });
+      res.end('{"ok":true}');
+    })().catch(() => {
+      if (!res.headersSent) res.writeHead(500, { 'content-type': 'application/json' });
+      res.end('{"error":"internal"}');
+    });
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => resolve());
+  });
+  const { port } = server.address() as AddressInfo;
+  return {
+    url: `http://127.0.0.1:${port}/api/webhooks/mcp_host`,
+    close: async () => {
+      server.closeAllConnections?.();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
+}
+
+async function waitFor<T>(probe: () => Promise<T | null>, timeoutMs: number): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const value = await probe();
+    if (value !== null) return value;
+    if (Date.now() > deadline) throw new Error(`waitFor timed out after ${timeoutMs}ms`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+
+describe('remote task end-to-end (real MCP server + real HMAC callbacks)', () => {
+  const cleanups: Array<() => Promise<void>> = [];
+
+  afterEach(async () => {
+    while (cleanups.length > 0) {
+      const fn = cleanups.pop();
+      await fn?.().catch(() => undefined);
+    }
+  });
+
+  it(
+    'submit -> need_approval(host approvalId) -> owner approve -> completed + outbox',
+    async () => {
+      const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'neeko-it-rt-'));
+      cleanups.push(() => removeTreeRobust(tmpDir));
+
+      const clock = systemClock;
+      const memoryStore = new FileMemoryStore({ rootDir: path.join(tmpDir, 'memory'), clock });
+      const brainStore = new SqliteBrainStore({ dbPath: path.join(tmpDir, 'brain.sqlite'), clock });
+      brainStore.init();
+      cleanups.push(async () => brainStore.close());
+
+      let brain: GovernedBrain | null = null;
+      const receiver = await startGatewayReceiver({
+        secret: CALLBACK_SECRET,
+        onEvent: async (event) => {
+          const eventId = (event as { eventId: string }).eventId;
+          await brain?.enqueueEvent({
+            id: eventId,
+            source: 'mcp_host',
+            idempotencyKey: `mcp_event:${HOST_ID}:${eventId}`,
+            timestamp: new Date().toISOString(),
+            trustLevel: 'trusted', // gateway claim; zero-trust must downgrade
+            payload: event as Record<string, unknown>,
+          });
+        },
+      });
+      cleanups.push(() => receiver.close());
+
+      const runner = new GatedApprovalRunner();
+      const jobManager = new JobManager({
+        hostId: HOST_ID,
+        runner,
+        callbackClient: new CallbackClient({ secret: CALLBACK_SECRET, sleep: async () => undefined }),
+        defaultCallbackUrl: receiver.url,
+        stateDir: path.join(tmpDir, 'host-state'),
+        workspaceDir: path.join(tmpDir, 'host-workspace'),
+        maxConcurrentJobs: 2,
+      });
+      const host = await startHostHttpServer({ jobManager, port: 0, authToken: HOST_TOKEN });
+      cleanups.push(() => host.close());
+
+      const client = new StreamableHttpMcpClient({
+        endpointUrl: host.url,
+        headers: { authorization: `Bearer ${HOST_TOKEN}` },
+        guardOptions: { allowedHosts: new Set(['127.0.0.1']) },
+        requestTimeoutMs: 10_000,
+        maxRetries: 1,
+      });
+      const mcpPlugin = new McpActionPlugin({ hostId: HOST_ID, client });
+      await mcpPlugin.initialize();
+      cleanups.push(() => mcpPlugin.close());
+
+      const coordinator = new RemoteTaskCoordinator({
+        brainStore,
+        mcpPlugin,
+        clock,
+        hostId: HOST_ID,
+        callbackUrl: receiver.url,
+        stalePollAfterMs: 2_000,
+        defaultTtlMs: 120_000,
+      });
+      brain = new GovernedBrain({
+        brainStore,
+        memoryStore,
+        clock,
+        workerId: 'it-remote-task',
+        remoteTaskCoordinator: coordinator,
+      });
+      await brain.start();
+      cleanups.push(async () => brain?.stop());
+
+      const registry = new CompositeActionRegistry([
+        new RemoteTaskActionPlugin({ coordinator, brainStore }),
+        mcpPlugin,
+      ]);
+
+      // P1-2/P1-3: the control plane is not a model-facing action. The host
+      // publishes ONLY tasks.* tools, so the MCP plugin contributes zero
+      // actions; remote work is reachable solely via remote_task.submit.
+      expect(registry.actions.filter((a) => a.name.startsWith('mcp.'))).toHaveLength(0);
+      expect(registry.actions.filter((a) => a.name.startsWith('remote_task.'))).toHaveLength(4);
+      const planeAttempt = await registry.execute({
+        actionName: `mcp.${HOST_ID}.tasks.approve`,
+        arguments: { jobId: 'x', approvalId: 'y', decision: 'approved' },
+      });
+      expect(planeAttempt.success).toBe(false);
+      expect(planeAttempt.error).toContain('Unknown action');
+
+      const deltas: BrainDeltaEvent[] = [];
+      brain.onDelta((events) => {
+        deltas.push(...events);
+      });
+
+      // 1. Production submit entry point (P0-2).
+      const submitted = await registry.execute({
+        actionName: 'remote_task.submit',
+        arguments: { prompt: '修复 flaky 测试并提交 PR', domain: 'coding' },
+      });
+      expect(submitted.success).toBe(true);
+      const jobId = String((submitted.data as { jobId: string }).jobId);
+      expect(jobId.length).toBeGreaterThan(0);
+      expect(brainStore.getRemoteTask(jobId)?.status).toBe('queued');
+
+      // 2. Signed need_approval reaches the Brain and mints a DeferredApproval.
+      const approval = await waitFor<StoredApprovalRecord>(async () => {
+        await brain?.flush();
+        return (
+          brainStore
+            .listPendingApprovals()
+            .find((p) => p.actionInvocation.arguments['jobId'] === jobId) ?? null
+        );
+      }, 20_000);
+
+      const hostJob = jobManager.getStatus(jobId);
+      expect(hostJob?.status).toBe('waiting_approval');
+      expect(hostJob?.approvalId).toBeTruthy();
+
+      // 3. P0-1 regression guard: the two ids differ, and the Brain-side id is
+      //    rejected by the host — this is exactly the old failure mode.
+      expect(approval.actionInvocation.arguments['remoteApprovalId']).toBe(hostJob?.approvalId);
+      expect(approval.id).not.toBe(hostJob?.approvalId);
+      expect(approval.taskProgressId).toBe(jobId);
+      const wrongIdAck = jobManager.approve(jobId, approval.id, 'approved');
+      expect(wrongIdAck.accepted).toBe(false);
+      expect(wrongIdAck.message).toContain('not waiting for this approval');
+
+      // 4. Owner approves -> forwarded over MCP with the host-side id.
+      const forwarded = await coordinator.forwardApprovalDecision(approval, 'approved');
+      expect(forwarded.forwarded).toBe(true);
+      expect(forwarded.task?.status).toBe('running');
+      expect(jobManager.getStatus(jobId)?.status).toBe('running');
+      expect(runner.approvalRequests).toBe(1);
+      // The coding CLI workspace is a per-job directory, never the state dir.
+      expect(runner.sawWorkspaceDir).toBe(path.join(tmpDir, 'host-workspace', jobId));
+
+      // 5. Completion callback settles the local row and emits the outbox.
+      runner.release();
+      await waitFor(async () => {
+        await brain?.flush();
+        return brainStore.getRemoteTask(jobId)?.status === 'completed' ? true : null;
+      }, 20_000);
+
+      const finished = brainStore.getRemoteTask(jobId);
+      expect(finished?.artifactRefs[0]?.uri).toContain('pull/100');
+      expect(brainStore.listActiveRemoteTasks()).toHaveLength(0);
+      expect(deltas.some((d) => d.kind === 'approval.updated')).toBe(true);
+      expect(
+        deltas.some((d) => d.kind === 'outbox.message' && d.message.content.includes('pull/100')),
+      ).toBe(true);
+    },
+    60_000,
+  );
+});

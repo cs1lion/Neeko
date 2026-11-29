@@ -70,6 +70,12 @@ export interface JobManagerOptions {
   readonly maxConcurrentJobs?: number;
   readonly defaultTtlMs?: number;
   readonly stateDir?: string;
+  /**
+   * Root for per-job working directories (`<workspaceDir>/<jobId>`). MUST be
+   * separate from `stateDir`: the coding CLI must never get a cwd that contains
+   * `jobs.json` or other jobs' logs.
+   */
+  readonly workspaceDir?: string;
   readonly onLog?: (line: string) => void;
 }
 
@@ -99,6 +105,7 @@ export class JobManager {
   private readonly maxConcurrentJobs: number;
   private readonly defaultTtlMs: number;
   private readonly stateDir?: string;
+  private readonly workspaceDir?: string;
   private readonly onLog: (line: string) => void;
 
   private readonly jobs = new Map<string, HostJob>();
@@ -120,11 +127,15 @@ export class JobManager {
     this.maxConcurrentJobs = Math.max(1, options.maxConcurrentJobs ?? 2);
     this.defaultTtlMs = Math.max(1_000, options.defaultTtlMs ?? 30 * 60_000);
     this.stateDir = options.stateDir;
+    this.workspaceDir = options.workspaceDir;
     this.onLog = options.onLog ?? (() => undefined);
 
     if (this.stateDir) {
       fs.mkdirSync(path.join(this.stateDir, 'logs'), { recursive: true });
       this.loadPersistedJobs();
+    }
+    if (this.workspaceDir) {
+      fs.mkdirSync(this.workspaceDir, { recursive: true });
     }
   }
 
@@ -348,10 +359,31 @@ export class JobManager {
     this.ttlTimers.set(job.jobId, ttlTimer);
 
     const logFilePath = this.getLogPath(job.jobId);
+    // Per-job cwd, deliberately OUTSIDE stateDir. Falling back to stateDir only
+    // for legacy single-container runs, and even then under a jobs/ subtree.
+    const jobWorkspace = path.join(
+      this.workspaceDir ?? path.join(this.stateDir ?? process.cwd(), 'jobs'),
+      job.jobId,
+    );
+    try {
+      fs.mkdirSync(jobWorkspace, { recursive: true });
+    } catch (err) {
+      this.onLog(
+        `[jobs] workspace mkdir failed for ${job.jobId}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    try {
+      // The coding CLI may run in another container/UID (coding-sandbox), so the
+      // directory must stay group-writable. umask strips that from mkdir's mode,
+      // hence the explicit chmod; on Windows this is a harmless no-op.
+      fs.chmodSync(jobWorkspace, 0o2775);
+    } catch {
+      // non-POSIX filesystem or not the owner — the local runner still works
+    }
     const ctx: CodingRunnerContext = {
       jobId: job.jobId,
       requestId: job.requestId,
-      workspaceDir: this.stateDir ?? process.cwd(),
+      workspaceDir: jobWorkspace,
       logFilePath,
       arguments: job.arguments,
       signal: abortController.signal,
@@ -376,6 +408,9 @@ export class JobManager {
         this.transition(job, 'waiting_approval', { summary: truncate(req.summary, SUMMARY_MAX_CHARS) });
         void this.pushCallback(job, {
           kind: 'need_approval',
+          // Round-trip contract: the Brain must echo THIS id back via
+          // `tasks.approve`; it is the only id the parked promise accepts.
+          approvalId,
           actionType: req.actionType,
           target: req.target,
           summary: req.summary,

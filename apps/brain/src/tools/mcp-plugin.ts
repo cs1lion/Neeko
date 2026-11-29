@@ -24,6 +24,32 @@ import type { McpRemoteToolDefinition, McpRpcClient } from './mcp-client.js';
  * flood the Reasoning Brain context.
  */
 
+/**
+ * Control-plane tools of the `apps/mcp-host` contract. They are consumed ONLY by
+ * `RemoteTaskCoordinator` through `invokeControlTool()`: never listed in
+ * `actions`, never subject to `NEEKO_MCP_ALLOWED_TOOLS`, and never callable by the
+ * Reasoning Loop (no self-approval, no silent cancel of the owner's work).
+ */
+export const MCP_CONTROL_PLANE_TOOLS: ReadonlySet<string> = new Set([
+  'tasks.submit',
+  'tasks.status',
+  'tasks.cancel',
+  'tasks.steer',
+  'tasks.approve',
+]);
+export type McpControlPlaneTool =
+  | 'tasks.submit'
+  | 'tasks.status'
+  | 'tasks.cancel'
+  | 'tasks.steer'
+  | 'tasks.approve';
+
+export interface McpControlToolResult {
+  readonly text: string;
+  readonly structured?: Record<string, unknown>;
+  readonly isError: boolean;
+}
+
 export interface McpActionPluginOptions {
   readonly hostId: string;
   readonly client: McpRpcClient;
@@ -72,11 +98,22 @@ export class McpActionPlugin implements ActionPlugin {
     this.actionNameToRemoteTool.clear();
 
     for (const tool of remoteTools) {
-      if (this.options.allowedTools && !this.options.allowedTools.has(tool.name)) {
+      const isControlPlane = MCP_CONTROL_PLANE_TOOLS.has(tool.name);
+      // Business allowlist narrows what the Reasoning Loop may call. The control
+      // plane is infrastructure, not a business tool: it must stay reachable or
+      // a tightened allowlist would silently break submit/approve/reconcile.
+      if (!isControlPlane && this.options.allowedTools && !this.options.allowedTools.has(tool.name)) {
         continue;
       }
 
       const actionName = `${this.actionPrefix}.${tool.name}`;
+      this.actionNameToRemoteTool.set(actionName, tool);
+
+      // Control-plane tools are routed through `invokeControlTool()` only.
+      if (isControlPlane) {
+        continue;
+      }
+
       const isReadOnlyAnnotated =
         tool.annotations?.readOnlyHint === true && tool.annotations?.destructiveHint !== true;
       const isAutoApproved =
@@ -89,7 +126,6 @@ export class McpActionPlugin implements ActionPlugin {
         requiresApproval: !isAutoApproved,
       };
 
-      this.actionNameToRemoteTool.set(actionName, tool);
       nextActions.push(descriptor);
     }
 
@@ -101,6 +137,29 @@ export class McpActionPlugin implements ActionPlugin {
     await this.options.client.close();
   }
 
+  /**
+   * Internal control-plane call path (used by `RemoteTaskCoordinator` only).
+   * Deliberately bypasses the business allowlist and the `actions` surface:
+   * control operations are orchestration, not model-facing tools.
+   */
+  public async invokeControlTool(
+    toolName: McpControlPlaneTool,
+    args: Record<string, unknown>,
+    options: { readonly timeoutMs?: number } = {},
+  ): Promise<McpControlToolResult> {
+    if (!MCP_CONTROL_PLANE_TOOLS.has(toolName)) {
+      throw new Error(`${toolName} is not an MCP control-plane tool`);
+    }
+    const result = await this.options.client.callTool(toolName, args, {
+      timeoutMs: options.timeoutMs ?? this.callTimeoutMs,
+    });
+    return {
+      text: flattenContent(result.content),
+      ...(result.structuredContent ? { structured: result.structuredContent } : {}),
+      isError: result.isError === true,
+    };
+  }
+
   public async execute(invocation: ActionInvocation): Promise<ActionExecutionResult> {
     const remoteTool = this.actionNameToRemoteTool.get(invocation.actionName);
     if (!remoteTool) {
@@ -109,16 +168,21 @@ export class McpActionPlugin implements ActionPlugin {
         error: `Unknown MCP action: ${invocation.actionName}`,
       };
     }
+    if (MCP_CONTROL_PLANE_TOOLS.has(remoteTool.name)) {
+      // Defence in depth: even if a descriptor ever leaks into the registry, the
+      // Reasoning Loop must not be able to drive the control plane.
+      return {
+        success: false,
+        error: `${remoteTool.name} is a control-plane tool; it is not exposed to actions`,
+      };
+    }
 
     try {
       const result = await this.options.client.callTool(remoteTool.name, invocation.arguments, {
         timeoutMs: this.callTimeoutMs,
       });
 
-      const rawText = result.content
-        .map((block) => (typeof block.text === 'string' ? block.text : JSON.stringify(block)))
-        .join('\n')
-        .trim();
+      const rawText = flattenContent(result.content);
 
       const truncated = rawText.length > this.maxOutputChars;
       const outputText = truncated
@@ -175,4 +239,12 @@ export class McpActionPlugin implements ActionPlugin {
       };
     }
   }
+}
+
+/** Flatten MCP content blocks into the plain text the Brain consumes. */
+function flattenContent(content: ReadonlyArray<{ readonly text?: unknown }>): string {
+  return content
+    .map((block) => (typeof block.text === 'string' ? block.text : JSON.stringify(block)))
+    .join('\n')
+    .trim();
 }
