@@ -71,6 +71,7 @@ export class McpActionPlugin implements ActionPlugin {
   private readonly callTimeoutMs?: number;
   private readonly clock: Clock;
   private discoveredActions: ActionDescriptor[] = [];
+  private remoteToolNames: ReadonlySet<string> = new Set();
   private readonly actionNameToRemoteTool = new Map<string, McpRemoteToolDefinition>();
 
   constructor(private readonly options: McpActionPluginOptions) {
@@ -95,6 +96,7 @@ export class McpActionPlugin implements ActionPlugin {
   public async refreshTools(): Promise<readonly ActionDescriptor[]> {
     const remoteTools = await this.options.client.listTools();
     const nextActions: ActionDescriptor[] = [];
+    this.remoteToolNames = new Set(remoteTools.map((tool) => tool.name));
     this.actionNameToRemoteTool.clear();
 
     for (const tool of remoteTools) {
@@ -135,6 +137,16 @@ export class McpActionPlugin implements ActionPlugin {
 
   public async close(): Promise<void> {
     await this.options.client.close();
+  }
+
+  /**
+   * Whether the remote host advertises `name` (control-plane tools included).
+   * `remote_task.*` must only be registered when `tasks.submit` exists — a
+   * public MCP server (e.g. Simular Box) exposes native tools and no control
+   * plane, and offering the façade there would bait the model into a 404.
+   */
+  public hasTool(name: string): boolean {
+    return this.remoteToolNames.has(name);
   }
 
   /**

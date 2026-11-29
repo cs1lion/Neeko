@@ -182,6 +182,27 @@ describe('McpActionPlugin discovery + approval policy (fail-closed)', () => {
     expect(client.connectCount).toBe(1);
   });
 
+  it('reports whether the host advertises the tasks control plane', async () => {
+    const nativeOnly = new McpActionPlugin({
+      hostId: 'simular',
+      client: new MockMcpClient([{ name: 'open_page', description: 'native tool' }]),
+    });
+    await nativeOnly.initialize();
+    // A public MCP server has native tools but no tasks.*: the remote_task.*
+    // façade must stay unregistered (main.ts keys off this probe).
+    expect(nativeOnly.hasTool('open_page')).toBe(true);
+    expect(nativeOnly.hasTool('tasks.submit')).toBe(false);
+
+    const taskHost = new McpActionPlugin({
+      hostId: 'neeko-pc',
+      client: new MockMcpClient([{ name: 'tasks.submit', description: 'control plane' }]),
+    });
+    await taskHost.initialize();
+    expect(taskHost.hasTool('tasks.submit')).toBe(true);
+    // Control-plane tools are routable but never listed as model actions.
+    expect(taskHost.actions).toHaveLength(0);
+  });
+
   it('requires approval unless the tool is annotated read-only or auto-approved', async () => {
     const client = new MockMcpClient(THREE_TOOLS);
     const plugin = new McpActionPlugin({

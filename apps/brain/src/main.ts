@@ -140,11 +140,12 @@ async function main(): Promise<void> {
     plugins.push(mcpPlugin);
   }
 
-  // Phase 3 (#37): remote task coordinator is only built when an MCP host plugin
-  // exists. NEEKO_MCP_CALLBACK_URL is the public Gateway endpoint the host uses
-  // to push progress/approval/terminal callbacks back into the Inbox.
+  // Phase 3 (#37): remote task coordinator is only built when the host really
+  // exposes the `tasks.*` control plane. A public MCP server (Simular Box et al.)
+  // has native tools only — registering the façade there would send the model
+  // after `tasks.submit`, which does not exist on that host.
   let remoteTaskCoordinator: RemoteTaskCoordinator | null = null;
-  if (mcpPlugin) {
+  if (mcpPlugin?.hasTool('tasks.submit')) {
     const mcpHostId = process.env.NEEKO_MCP_HOST_ID?.trim() || 'neeko-pc';
     const callbackUrl = process.env.NEEKO_MCP_CALLBACK_URL?.trim() || undefined;
     remoteTaskCoordinator = new RemoteTaskCoordinator({
@@ -159,6 +160,10 @@ async function main(): Promise<void> {
     // Without it the Reasoning Loop could only call `tasks.submit` through the
     // transport plugin, which never persisted a `remote_tasks` row.
     plugins.push(new RemoteTaskActionPlugin({ coordinator: remoteTaskCoordinator, brainStore }));
+  } else if (mcpPlugin) {
+    console.log(
+      '[brain] remote host exposes no tasks.submit; remote_task.* façade disabled (native tools only)',
+    );
   }
 
   const actionRegistry = new CompositeActionRegistry(plugins, {
