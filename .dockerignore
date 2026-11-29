@@ -1,4 +1,8 @@
 node_modules
+# Nested workspace node_modules must never enter the build context: on Windows
+# pnpm writes absolute `D:/...` symlinks that break inside Linux images, and a
+# context COPY after `pnpm install` silently overwrites the correct links.
+**/node_modules
 .git
 .env
 .env.*

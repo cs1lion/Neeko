@@ -45,7 +45,12 @@ function resolveChromium() {
 const args = process.argv.slice(2);
 const hasProfileArg = args.some((arg) => arg.startsWith('--user-data-dir'));
 if (!hasProfileArg && process.env.PROFILE_DIR) {
-  args.push(`--user-data-dir=${process.env.PROFILE_DIR}`);
+  // Insert BEFORE the first positional argument (e.g. `about:blank`); appending
+  // after it works today but relies on Chromium tolerating trailing switches.
+  const profileArg = `--user-data-dir=${process.env.PROFILE_DIR}`;
+  const firstPositional = args.findIndex((arg) => !arg.startsWith('-'));
+  if (firstPositional === -1) args.push(profileArg);
+  else args.splice(firstPositional, 0, profileArg);
 }
 
 const executable = resolveChromium();
