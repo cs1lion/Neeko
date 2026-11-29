@@ -356,6 +356,8 @@ async function main(): Promise<void> {
     emailProxy,
     githubWebhookSecret: process.env.NEEKO_GITHUB_WEBHOOK_SECRET?.trim() || undefined,
     emailWebhookSecret: process.env.NEEKO_EMAIL_WEBHOOK_SECRET?.trim() || undefined,
+    mcpCallbackSecret: process.env.NEEKO_MCP_CALLBACK_SECRET?.trim() || undefined,
+    mcpCallbackMaxSkewMs: parsePositiveNumberEnv(process.env.NEEKO_MCP_CALLBACK_MAX_SKEW_MS, 300_000, 1_000),
     voiceHandler: voiceCoordinator ?? undefined,
     onCronPatrol: (request) => cronPatrol.handle(request),
     onBrainDeltaEvents: async (events) => {

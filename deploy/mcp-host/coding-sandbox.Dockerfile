@@ -1,0 +1,73 @@
+# Restricted coding sandbox (Phase 4, issue #40; hardened for PR #45)
+#
+# This image is the ONLY place a coding CLI is spawned. It is deliberately
+# SEPARATE from the mcp-host control plane and from the browser-runtime:
+#   - NO Neeko control-plane secrets (host auth token / callback HMAC secret)
+#   - NO browser profile / social-account login state
+#   - non-root `coder`, dropped capabilities, CPU/mem capped (compose)
+#
+# It runs `sandbox-worker.ts` (a tiny authenticated HTTP job API on coding_net),
+# so the control plane never needs a Docker socket or a shared PID namespace.
+
+# ── deps layer: only what the worker needs to run TS ─────────────────────────
+FROM node:22-slim AS builder
+WORKDIR /app
+
+RUN corepack enable && corepack prepare pnpm@11.21.0 --activate
+
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
+COPY packages/protocol/package.json ./packages/protocol/package.json
+COPY apps/mcp-host/package.json ./apps/mcp-host/package.json
+
+RUN pnpm install --frozen-lockfile --filter @neeko/mcp-host... --filter neeko-monorepo
+
+# ── runtime ──────────────────────────────────────────────────────────────────
+FROM node:22-slim
+
+# Optional open-source coding CLI, baked at build time:
+#   docker compose build --build-arg CODING_CLI_PACKAGE=opencode-ai coding-sandbox
+#   docker compose build --build-arg CODING_CLI_PACKAGE=aider-chat coding-sandbox
+ARG CODING_CLI_PACKAGE=""
+
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends git ca-certificates ripgrep curl \
+  && rm -rf /var/lib/apt/lists/*
+
+RUN if [ -n "$CODING_CLI_PACKAGE" ]; then npm install -g "$CODING_CLI_PACKAGE"; fi
+
+# Shared GID with the mcp-host image so the workspace volume is readable by both
+# (the host reads artifacts; the sandbox owns writes). setgid on the directory
+# makes every per-job subdir inherit the shared group.
+RUN groupadd --gid 10000 neeko-shared \
+  && useradd --create-home --uid 10001 --gid 10000 coder
+
+COPY --from=builder /app/node_modules /app/node_modules
+COPY --from=builder /app/package.json /app/package.json
+# Workspace link target for @neeko/protocol. All protocol imports in the worker
+# are type-only today, but an explicit link means a future value import cannot
+# break the sandbox at runtime. (node_modules is .dockerignored, so it is rebuilt
+# here rather than copied.)
+COPY packages/protocol /app/packages/protocol
+RUN mkdir -p /app/apps/mcp-host/node_modules/@neeko \
+  && ln -s /app/packages/protocol /app/apps/mcp-host/node_modules/@neeko/protocol
+# Only the execution-side sources — the control plane (mcp-server/job-manager/
+# auth/callbacks) is deliberately absent from this image.
+COPY apps/mcp-host/src/coding-runner.ts \
+  apps/mcp-host/src/sandbox-worker.ts \
+  apps/mcp-host/src/sandbox-worker-main.ts \
+  /app/apps/mcp-host/src/
+
+RUN install -d -o coder -g neeko-shared -m 2775 /workspace \
+  && install -d -o coder -g neeko-shared -m 2775 /workspace/.logs
+
+WORKDIR /workspace
+USER coder
+ENV HOME=/home/coder
+ENV NEEKO_SANDBOX_WORKSPACE_DIR=/workspace
+
+EXPOSE 4210
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:4210/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+
+CMD ["node", "/app/node_modules/tsx/dist/cli.mjs", "/app/apps/mcp-host/src/sandbox-worker-main.ts"]
