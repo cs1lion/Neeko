@@ -6,6 +6,7 @@ import {
   collectVoiceRuntimeEnv,
   listRuntimeEnvKeys,
   loadDeployEnvFile,
+  mergePreservedRuntimeEnv,
   renderAllInOneRuntimeEnvFile,
   renderAllInOneSystemdUnits,
   renderBrainSystemdUnit,
@@ -31,6 +32,41 @@ describe('Step 4 T6 — InstaBox deploy bundle, systemd Org Secrets wrapper & en
     const keys = listRuntimeEnvKeys(content);
     expect(keys).toEqual(['NEEKO_MCP_HOST_URL', 'NEEKO_MCP_AUTH_TOKEN']);
     expect(keys.join(',')).not.toContain('cb_deadbeef');
+  });
+
+  it('a brain-only deploy keeps keys owned by the gateway on the shared runtime.env', () => {
+    const rendered = 'NODE_ENV=production\nNEEKO_BRAIN_PORT=4101\nNEEKO_MCP_HOST_URL=https://mcp.box.simular.ai/mcp\n';
+    const existing = [
+      '# managed by an earlier deploy',
+      'NODE_ENV=production',
+      'NEEKO_BRAIN_PORT=4000',
+      'NEEKO_INTERNAL_TOKEN=internal-secret',
+      'FEISHU_APP_ID=cli_test',
+      'FEISHU_APP_SECRET=feishu-secret',
+      'NEEKO_OWNER_TOKEN=owner-secret',
+      '',
+    ].join('\n');
+
+    const merged = mergePreservedRuntimeEnv(rendered, existing);
+    const keys = listRuntimeEnvKeys(merged.content);
+
+    expect(merged.preservedKeys).toEqual([
+      'NEEKO_INTERNAL_TOKEN',
+      'FEISHU_APP_ID',
+      'FEISHU_APP_SECRET',
+      'NEEKO_OWNER_TOKEN',
+    ]);
+    expect(keys.filter((key) => key === 'NEEKO_BRAIN_PORT')).toEqual(['NEEKO_BRAIN_PORT']);
+    expect(merged.content).toContain('NEEKO_BRAIN_PORT=4101');
+    expect(merged.content).not.toContain('NEEKO_BRAIN_PORT=4000');
+    expect(merged.content).toContain('FEISHU_APP_SECRET=feishu-secret');
+  });
+
+  it('a brain-only deploy with no prior runtime.env is unchanged', () => {
+    const rendered = 'NODE_ENV=production\n';
+    const merged = mergePreservedRuntimeEnv(rendered, '');
+    expect(merged.preservedKeys).toEqual([]);
+    expect(merged.content).toBe(rendered);
   });
 
   it('loads repository .env for deploy without overriding existing process env', () => {
