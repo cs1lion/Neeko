@@ -13,6 +13,10 @@ FROM mcr.microsoft.com/playwright:v1.52.0-noble AS base
 USER root
 RUN install -d -o pwuser -g pwuser -m 0755 /data/browser-profile /opt/neeko
 COPY --chown=pwuser:pwuser deploy/mcp-host/browser-launch.mjs /opt/neeko/browser-launch.mjs
+# socat is the loopback→network bridge for CDP (see the CMD below).
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends socat \
+  && rm -rf /var/lib/apt/lists/*
 
 # pwuser is the non-root user baked into the official Playwright image.
 USER pwuser
@@ -25,9 +29,14 @@ ENV PROFILE_DIR=/data/browser-profile
 RUN node -e "const fs=require('fs');let ok=false;try{ok=!!require('playwright').chromium.executablePath()}catch{};if(!ok){const b=process.env.PLAYWRIGHT_BROWSERS_PATH||'/ms-playwright';ok=fs.existsSync(b)&&fs.readdirSync(b).some(d=>d.startsWith('chromium'))}if(!ok){throw new Error('no chromium in base image')};console.log('chromium ok')"
 
 # ── Default: persistent headless Chromium, CDP on the private browser_net only ─
+#
+# Chromium ≥136 ignores `--remote-debugging-address` and always binds the
+# DevTools socket to 127.0.0.1, so a sibling container cannot reach it directly.
+# socat publishes 0.0.0.0:9222 on the private network and forwards to the
+# loopback-only DevTools port. Nothing is published to the host.
 FROM base AS browser-runtime
 EXPOSE 9222
-CMD ["node", "/opt/neeko/browser-launch.mjs", "--headless=new", "--no-sandbox", "--disable-dev-shm-usage", "--remote-debugging-address=0.0.0.0", "--remote-debugging-port=9222", "about:blank"]
+CMD ["sh", "-c", "socat TCP-LISTEN:9222,fork,reuseaddr TCP:127.0.0.1:9223 & exec node /opt/neeko/browser-launch.mjs --headless=new --no-sandbox --disable-dev-shm-usage --remote-debugging-port=9223 about:blank"]
 
 # ── First-time manual login (docker compose --profile browser-login) ──────────
 # Xvfb + x11vnc + noVNC on loopback only. The startup script enforces a

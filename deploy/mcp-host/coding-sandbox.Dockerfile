@@ -43,11 +43,13 @@ RUN groupadd --gid 10000 neeko-shared \
 
 COPY --from=builder /app/node_modules /app/node_modules
 COPY --from=builder /app/package.json /app/package.json
-# Workspace link target for @neeko/protocol. All protocol imports in the worker
-# are type-only today, but an explicit link means a future value import cannot
-# break the sandbox at runtime. (node_modules is .dockerignored, so it is rebuilt
-# here rather than copied.)
+# Workspace link target for @neeko/protocol, plus its OWN dependency links:
+# `**/node_modules` is .dockerignored, so `packages/protocol/node_modules` is
+# rebuilt in the builder and must be carried over explicitly — otherwise a
+# value import from @neeko/protocol (which pulls zod) fails at runtime with
+# ERR_MODULE_NOT_FOUND under pnpm's isolated layout.
 COPY packages/protocol /app/packages/protocol
+COPY --from=builder /app/packages/protocol/node_modules /app/packages/protocol/node_modules
 RUN mkdir -p /app/apps/mcp-host/node_modules/@neeko \
   && ln -s /app/packages/protocol /app/apps/mcp-host/node_modules/@neeko/protocol
 # Only the execution-side sources — the control plane (mcp-server/job-manager/

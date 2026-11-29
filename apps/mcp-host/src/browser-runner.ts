@@ -1,5 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import dns from 'node:dns/promises';
+import net from 'node:net';
 import { z } from 'zod';
 import type { RemoteTaskArtifactRef } from '@neeko/protocol';
 import {
@@ -332,7 +334,9 @@ export class PlaywrightBrowserRunner implements CodingRunnerAdapter {
       openPage: async () => {
         if (!session.context) {
           if (this.options.cdpUrl) {
-            session.browser = await chromium.connectOverCDP(this.options.cdpUrl);
+            session.browser = await chromium.connectOverCDP(
+              await resolveCdpEndpoint(this.options.cdpUrl),
+            );
             // Reuse the default persistent context so social logins survive.
             session.context =
               session.browser.contexts()[0] ?? (await session.browser.newContext());
@@ -447,4 +451,28 @@ export class PlaywrightBrowserRunner implements CodingRunnerAdapter {
 
 function sanitizeLabel(label: string): string {
   return label.replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 60);
+}
+
+/**
+ * Rewrite a CDP endpoint hostname to its IPv4 literal before connecting.
+ *
+ * Chromium ≥136 answers `GET /json/version` with 400 `Host header is specified
+ * and is not an IP address or localhost` when the request carries a DNS name,
+ * so `http://browser-runtime:9222` fails even though the socket is reachable.
+ * Resolving first also makes the returned `webSocketDebuggerUrl` point at the
+ * same IP the caller can route to. IP literals pass through untouched.
+ */
+export async function resolveCdpEndpoint(rawUrl: string): Promise<string> {
+  let url: URL;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    return rawUrl;
+  }
+  if (url.hostname === '' || net.isIP(url.hostname) !== 0) {
+    return rawUrl;
+  }
+  const { address } = await dns.lookup(url.hostname, { family: 4 });
+  url.hostname = address;
+  return url.toString();
 }

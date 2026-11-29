@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { CodingRunnerContext } from '../../apps/mcp-host/src/index.js';
-import { PlaywrightBrowserRunner } from '../../apps/mcp-host/src/browser-runner.js';
+import { PlaywrightBrowserRunner, resolveCdpEndpoint } from '../../apps/mcp-host/src/browser-runner.js';
 import type {
   BrowserContextLike,
   BrowserLike,
@@ -260,5 +260,22 @@ describe('browser domain hardening', () => {
     expect(context.closeCalls).toBe(1);
     expect(context.page.closed).toBe(true);
     expect(context.routes).toHaveLength(1);
+  });
+});
+
+describe('resolveCdpEndpoint (Chromium ≥136 Host-header rule)', () => {
+  it('keeps IPv4 literals byte-for-byte', async () => {
+    await expect(resolveCdpEndpoint('http://172.19.0.2:9222')).resolves.toBe(
+      'http://172.19.0.2:9222',
+    );
+  });
+
+  it('rewrites a DNS name to its IPv4 so /json/version is not rejected', async () => {
+    const resolved = await resolveCdpEndpoint('http://localhost:9222');
+    expect(resolved).toMatch(/^http:\/\/127\.0\.0\.1:9222\/?$/);
+  });
+
+  it('passes unparseable input through instead of masking the real error', async () => {
+    await expect(resolveCdpEndpoint('not-a-url')).resolves.toBe('not-a-url');
   });
 });
