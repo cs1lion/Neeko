@@ -1019,7 +1019,11 @@ export class VoiceSessionController {
       case 'voice.assistant.segment_boundary':
         // Timeline-aligned segment anchor (#31): register on the playback clock so the
         // bound emotion cue fires when this sentence's audio reaches the speaker.
-        if (this.turnBus.isStale(msg.turnId)) break;
+        // Adopt the turn through the shared fence like every other server payload: a
+        // boundary that precedes the turn's first text_delta must advance the bus too,
+        // otherwise the stitcher clock resets while the bus still reports the old turn
+        // and late worklet progress leaks the previous turn's playedMs into the new one.
+        if (!this.acceptIncomingTurn(msg.turnId, false)) break;
         this.stitcher.registerSegmentBoundary(
           msg.turnId,
           msg.segmentId,

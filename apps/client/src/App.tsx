@@ -1073,9 +1073,15 @@ export function App({ onCallAccepted }: AppProps = {}) {
   const handleTriggerChoreography = useCallback((id: ChoreographyPresetId) => {
     const meta = CHOREOGRAPHY_PRESETS.find((p) => p.id === id);
     const runtime = bridgeRef.current.runtime;
-    const nextTurnId = runtime.choreography.getActiveTurnId() + 1;
+    // Reuse the authoritative live turn instead of inventing `activeTurnId + 1`: the
+    // synthetic id let the choreography cursor drift past the shared TurnInterruptBus
+    // and demoted the live turn's priority-1 (filler) cues. Falls back to the engine's
+    // own cursor only when no voice session exists.
+    const turnId =
+      voiceControllerRef.current?.turnBus.getCurrentTurnId() ??
+      runtime.choreography.getActiveTurnId();
     const res = runtime.choreography.applyDirective({
-      turnId: nextTurnId,
+      turnId,
       source: 'llm',
       priority: 2,
       directive: { combo: id },

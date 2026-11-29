@@ -19,15 +19,21 @@ function pcm(ms: number, value = 1000): Uint8Array {
 }
 
 /** Integration rig: real TurnInterruptBus + VoiceAudioStitcher + ChoreographyEngine. */
-function createRig(options: { withFiller?: boolean } = {}) {
+function createRig(options: {
+  fetchFn?: typeof fetch;
+  breathPauseMs?: number;
+  nowMs?: () => number;
+} = {}) {
   const bus = new DefaultTurnInterruptBus(0);
   const onSegmentStart = vi.fn<(turnId: number, segmentId: number) => void>();
-  const enqueued: Array<{ turnId: number; bytes: number }> = [];
   let choreo: { onSegmentStart: (turnId: number, segmentId: number) => unknown } | null = null;
 
   const stitcher = new VoiceAudioStitcher({
     manifestUrl: '/audio/fillers/manifest.json',
-    enqueuePcm24: (turnId, bytes) => enqueued.push({ turnId, bytes: bytes.byteLength }),
+    breathPauseMs: options.breathPauseMs,
+    fetchFn: options.fetchFn,
+    nowMs: options.nowMs,
+    enqueuePcm24: () => {},
     clearPlayback: () => {},
     turnBus: bus,
     // Same wiring App.tsx performs: playback clock drives the choreography cue flush.
@@ -41,7 +47,7 @@ function createRig(options: { withFiller?: boolean } = {}) {
   const bridge = createSceneBridge(emotionToAvatarHint(emotion), emotion.current.arousal);
   const choreography = bridge.runtime.choreography;
   choreo = choreography;
-  const detach = choreography.attachTurnBus(bus);
+  choreography.attachTurnBus(bus);
 
   const makeCue = (
     turnId: number,
@@ -57,27 +63,7 @@ function createRig(options: { withFiller?: boolean } = {}) {
 
   bus.resetSessionTurn(1);
 
-  return { bus, stitcher, choreography, onSegmentStart, enqueued, makeCue, detach };
-}
-
-/** Simulates the TTS path: register boundary, feed PCM, advance the speaker clock. */
-function feedSegment(
-  rig: ReturnType<typeof createRig>,
-  opts: {
-    segmentId: number;
-    startByte: number;
-    estStartMs: number;
-    pcmMs: number;
-    playFromMs: number;
-    playToMs: number;
-  },
-): void {
-  rig.stitcher.registerSegmentBoundary(1, opts.segmentId, opts.startByte, opts.estStartMs);
-  rig.stitcher.handleDownlinkTtsPcm(1, pcm(opts.pcmMs));
-  // Worklet reports every 200ms; walk it so due triggers fire between ticks.
-  for (let t = Math.ceil(opts.playFromMs / 200) * 200; t <= opts.playToMs; t += 200) {
-    rig.stitcher.advancePlaybackClock(1, t);
-  }
+  return { bus, stitcher, choreography, onSegmentStart, makeCue };
 }
 
 describe('timeline-aligned emotion cues (#31 integration)', () => {
@@ -167,24 +153,39 @@ describe('timeline-aligned emotion cues (#31 integration)', () => {
     expect(rig.choreography.getActiveSource()).toBe('llm');
   });
 
-  it('accounts for filler + breath lead-in so segment 0 fires after the filler finishes, not during it', () => {
-    const rig = createRig();
-    // Filler plays first (600ms), breath pause 180ms, then TTS starts.
-    rig.bus.advanceTurn(1);
-    rig.stitcher.handleFiller({
+  it('accounts for filler + breath lead-in so segment 0 fires after the filler finishes, not during it', async () => {
+    // 600ms of filler PCM (28_800 bytes) served through the injected fetchFn — the old
+    // version of this test never mocked fetch and never awaited handleFiller, so the
+    // filler was dropped and the assertion below passed vacuously.
+    const fillerPcm = pcm(600);
+    const fillerBody = fillerPcm.buffer as ArrayBuffer;
+    let fetchCalls = 0;
+    const fetchFn = (async () => {
+      fetchCalls += 1;
+      return new Response(fillerBody, { status: 200 });
+    }) as unknown as typeof fetch;
+    // nowMs frozen so "elapsed since filler ended" is exactly 0 → full 180ms breath pause.
+    const rig = createRig({ fetchFn, breathPauseMs: 180, nowMs: () => 0 });
+
+    const filler = await rig.stitcher.handleFiller({
       turnId: 1,
       fillerId: 'confirm_01',
       audioUrl: '/audio/fillers/confirm_01.pcm',
     });
+    expect(filler.accepted).toBe(true);
+    expect(fetchCalls).toBe(1);
+    // Filler actually reached the speaker queue: phase only advances after enqueue.
+    expect(rig.stitcher.getTurnPhase()).toBe('filler_playing');
+
     rig.stitcher.registerSegmentBoundary(1, 0, 0, 0);
+    rig.stitcher.handleDownlinkTtsPcm(1, pcm(1000)); // TTS arrives mid-filler → 180ms pause
 
-    // Simulate filler PCM queued while fetch resolves (network mocked inline).
-    rig.stitcher.handleDownlinkTtsPcm(1, pcm(600));
-    rig.stitcher.advancePlaybackClock(1, 0);
-    rig.stitcher.advancePlaybackClock(1, 400);
-
-    // Segment 0 must not fire while the filler is still playing (before 780ms).
+    // TTS byte 0 sits at 600ms (filler) + 180ms (breath) = 780ms of speaker time.
+    rig.stitcher.advancePlaybackClock(1, 700);
     expect(rig.onSegmentStart).not.toHaveBeenCalledWith(1, 0);
+
+    rig.stitcher.advancePlaybackClock(1, 800);
+    expect(rig.onSegmentStart).toHaveBeenCalledWith(1, 0);
   });
 
   it('resets segment clocks on session reset so a new turn starts from byte 0', () => {

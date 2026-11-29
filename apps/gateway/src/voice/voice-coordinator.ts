@@ -827,6 +827,10 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
     let downSeq = 0;
     let llmSeq = 0;
     let ttsStreamError: Error | null = null;
+    // True once TTS is known to be unusable for this turn (connect rejected / stream
+    // error). Directives then go out without `segmentId` so the client applies them
+    // immediately instead of queueing cues for anchors that will never arrive.
+    let ttsUnavailable = false;
     let turnEnded = false;
     let turnCompletedCleanly = false;
 
@@ -861,6 +865,7 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
         });
         connected.onError((err) => {
           if (turnEnded || state.closed || turnId !== state.activeOutputTurnId) return;
+          ttsUnavailable = true;
           ttsStreamError = err;
           abortCtrl.abort(err);
         });
@@ -868,6 +873,7 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
       })
       .catch((err) => {
         const errorObj = err instanceof Error ? err : new Error(String(err));
+        ttsUnavailable = true;
         ttsStreamError = errorObj;
         abortCtrl.abort(errorObj);
         return null;
@@ -954,7 +960,9 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
             state.socket.sendJson({
               type: 'voice.assistant.directive',
               turnId,
-              segmentId: enqueuedSegmentCount,
+              // Text-only fallback: without a TTS session there is no segment to anchor
+              // to, so let the client apply the mood immediately (same as pre-#31).
+              ...(ttsUnavailable ? {} : { segmentId: enqueuedSegmentCount }),
               source: 'llm',
               priority: 2,
               directive: guarded,
