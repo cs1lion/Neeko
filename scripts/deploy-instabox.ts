@@ -268,6 +268,36 @@ export function listRuntimeEnvKeys(content: string): string[] {
     .map((line) => line.slice(0, line.indexOf('=')));
 }
 
+/**
+ * A brain-only deploy still owns the shared `/data/neeko/runtime.env` that the
+ * gateway unit sources. Keep keys the brain render does not emit (Feishu
+ * credentials, owner/internal tokens, gateway ports) so a later gateway
+ * restart does not lose its configuration.
+ */
+export function mergePreservedRuntimeEnv(
+  rendered: string,
+  existing: string,
+): { content: string; preservedKeys: string[] } {
+  const renderedKeys = new Set(listRuntimeEnvKeys(rendered));
+  const preservedKeys: string[] = [];
+  const preservedLines: string[] = [];
+  for (const raw of existing.split('\n')) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#') || !line.includes('=')) continue;
+    const key = line.slice(0, line.indexOf('='));
+    if (!key || renderedKeys.has(key)) continue;
+    preservedLines.push(line);
+    preservedKeys.push(key);
+  }
+  if (preservedLines.length === 0) return { content: rendered, preservedKeys };
+  const suffix = [
+    '# Preserved from the previous runtime.env (owned by other services on this box).',
+    ...preservedLines,
+    '',
+  ].join('\n');
+  return { content: `${rendered.replace(/\n*$/, '\n')}${suffix}`, preservedKeys };
+}
+
 function escapeRuntimeEnvValue(value: string): string {
   const sanitized = value.replace(/[\r\n]/g, ' ');
   if (/^[A-Za-z0-9_./:@%+=,-]*$/.test(sanitized)) return sanitized;
@@ -989,6 +1019,23 @@ function execCommandSync(file: string, args: readonly string[]): string {
     os.tmpdir(),
     `${allInOne ? 'neeko-cloud-bundle' : 'neeko-brain-bundle'}-${crypto.randomUUID()}`,
   );
+  let runtimeEnvContent = runtimeEnv;
+  if (!allInOne) {
+    const existingRuntimeEnv = execCmd('instabox', [
+      'exec',
+      boxName,
+      '--',
+      'sh',
+      '-c',
+      `sudo cat /data/neeko/runtime.env 2>/dev/null || true`,
+    ]);
+    const merged = mergePreservedRuntimeEnv(runtimeEnv, existingRuntimeEnv);
+    runtimeEnvContent = merged.content;
+    log(
+      `${prefix} Preserved ${merged.preservedKeys.length} key(s) owned by other services: ` +
+        `${merged.preservedKeys.join(', ') || '(none)'}`,
+    );
+  }
   const tempRuntimeEnvPath = allInOne
     ? path.join(os.tmpdir(), `neeko-runtime-${crypto.randomUUID()}.env`)
     : null;
@@ -1044,7 +1091,7 @@ function execCommandSync(file: string, args: readonly string[]): string {
     ]);
 
     if (tempRuntimeEnvPath) {
-      await fs.writeFile(tempRuntimeEnvPath, runtimeEnv, { encoding: 'utf8', mode: 0o600 });
+      await fs.writeFile(tempRuntimeEnvPath, runtimeEnvContent, { encoding: 'utf8', mode: 0o600 });
       execCmd('instabox', [
         'cp',
         tempRuntimeEnvPath,
@@ -1052,7 +1099,7 @@ function execCommandSync(file: string, args: readonly string[]): string {
       ]);
     } else {
       const runtimeEnvLocal = path.join(stagingDir, 'runtime.env');
-      await fs.writeFile(runtimeEnvLocal, runtimeEnv, 'utf8');
+      await fs.writeFile(runtimeEnvLocal, runtimeEnvContent, 'utf8');
       execCmd('instabox', ['cp', runtimeEnvLocal, `${boxName}:/tmp/neeko-runtime.env`]);
     }
 
@@ -1173,14 +1220,15 @@ function execCommandSync(file: string, args: readonly string[]): string {
         );
       }
     } else {
-      const internalToken = process.env.NEEKO_INTERNAL_TOKEN?.trim() ?? '';
+      // Read the token the box actually runs with: a brain-only deploy preserves the
+      // existing runtime.env, so a value from the local shell is not authoritative.
       const healthRaw = execCmd('instabox', [
         'exec',
         boxName,
         '--',
         'sh',
         '-c',
-        `NEEKO_INTERNAL_TOKEN=${escapeRuntimeEnvValue(internalToken)} curl -fsS --retry 10 --retry-delay 1 --retry-connrefused -H "x-neeko-internal-token: $NEEKO_INTERNAL_TOKEN" http://127.0.0.1:4101/internal/health`,
+        `sudo bash -lc '. /data/neeko/runtime.env; curl -fsS --retry 10 --retry-delay 1 --retry-connrefused -H "x-neeko-internal-token: $NEEKO_INTERNAL_TOKEN" http://127.0.0.1:4101/internal/health'`,
       ]);
       const healthJson = JSON.parse(healthRaw) as unknown;
       const check = verifyBrainHealthEnvReady(healthJson);
