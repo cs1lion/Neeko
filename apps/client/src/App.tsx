@@ -344,19 +344,22 @@ export function App({ onCallAccepted }: AppProps = {}) {
           Math.round((Date.now() - lastInteractionAtMsRef.current) / 1000),
         ),
       }),
-      onSessionReady: (activeTurnId) => {
-        bridgeRef.current.runtime.choreography.resetSessionTurn(activeTurnId);
-      },
       onDirective: (ev) => {
-        bridgeRef.current.runtime.choreography.applyDirective(ev);
+        // Timeline-aligned cues (segmentId present) queue until their sentence audio
+        // starts playing; legacy immediate directives keep the old path.
+        if (ev.segmentId !== undefined) {
+          bridgeRef.current.runtime.choreography.queueDirectiveForSegment(ev, ev.segmentId);
+        } else {
+          bridgeRef.current.runtime.choreography.applyDirective(ev);
+        }
+        bridgeRef.current.scheduler.markActivity(performance.now());
+      },
+      onSegmentStart: (turnId, segmentId) => {
+        bridgeRef.current.runtime.choreography.onSegmentStart(turnId, segmentId);
         bridgeRef.current.scheduler.markActivity(performance.now());
       },
       onWaitingTtsChange: (waiting) => {
         bridgeRef.current.runtime.choreography.setWaitingForTts(waiting);
-        bridgeRef.current.scheduler.markActivity(performance.now());
-      },
-      onBargeInChoreography: (nextTurnId) => {
-        bridgeRef.current.runtime.choreography.onBargeIn(nextTurnId);
         bridgeRef.current.scheduler.markActivity(performance.now());
       },
       onStateChange: (next) => {
@@ -384,7 +387,17 @@ export function App({ onCallAccepted }: AppProps = {}) {
     });
     voiceControllerRef.current = controller;
     bridgeRef.current.voiceController = controller;
+    // Turn fencing now flows through the shared bus: choreography cleans itself up on
+    // interrupt/reset, and any turn change wakes the scheduler. No per-subsystem glue.
+    const detachChoreoBus = bridgeRef.current.runtime.choreography.attachTurnBus(
+      controller.turnBus,
+    );
+    const unsubSchedulerWake = controller.turnBus.subscribe(() => {
+      bridgeRef.current.scheduler.markActivity(performance.now());
+    });
     return () => {
+      unsubSchedulerWake();
+      detachChoreoBus();
       controller.dispose();
       voiceControllerRef.current = null;
       bridgeRef.current.voiceController = undefined;
@@ -1060,9 +1073,15 @@ export function App({ onCallAccepted }: AppProps = {}) {
   const handleTriggerChoreography = useCallback((id: ChoreographyPresetId) => {
     const meta = CHOREOGRAPHY_PRESETS.find((p) => p.id === id);
     const runtime = bridgeRef.current.runtime;
-    const nextTurnId = runtime.choreography.getActiveTurnId() + 1;
+    // Reuse the authoritative live turn instead of inventing `activeTurnId + 1`: the
+    // synthetic id let the choreography cursor drift past the shared TurnInterruptBus
+    // and demoted the live turn's priority-1 (filler) cues. Falls back to the engine's
+    // own cursor only when no voice session exists.
+    const turnId =
+      voiceControllerRef.current?.turnBus.getCurrentTurnId() ??
+      runtime.choreography.getActiveTurnId();
     const res = runtime.choreography.applyDirective({
-      turnId: nextTurnId,
+      turnId,
       source: 'llm',
       priority: 2,
       directive: { combo: id },

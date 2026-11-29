@@ -124,6 +124,15 @@ const VISION_MAX_AGE_MS = 8_000;
 const MIN_BARGE_IN_PLAYED_MS = 150;
 
 /**
+ * Conservative Chinese speech rate used to estimate where a TTS sentence starts
+ * inside the turn's audio (issue #31). Deliberately low: the estimate only has to
+ * pull the client's trigger point forward from a strict byte lower bound, so an
+ * under-estimate (→ trigger later) is safe while an over-estimate would make the
+ * face change before the audio.
+ */
+const TTS_EST_CHARS_PER_SEC = 4.2;
+
+/**
  * Truncates partially played assistant text using recorded per-sentence audio
  * windows against consumed `playedMs` (with proportional character fallback).
  */
@@ -805,10 +814,23 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
     state.lastAsrTailMs = null;
 
     const chunker = new SentenceChunker();
+    // Timeline-aligned emotion cues (issue #31): each TTS sentence gets a segment id
+    // plus two anchors for the client's playback clock. `startByte` is a strict lower
+    // bound (vendors synthesize sentences sequentially over one stream, so sentence
+    // N's audio cannot start before every byte emitted before its text was pushed);
+    // `estStartMs` is a text-share estimate that pulls the trigger toward the real
+    // position. The client triggers at max(byteMs, ttsStart + est) — never early,
+    // bounded late, and vendor-agnostic (works for fire-and-forget Fish WSS too).
+    let enqueuedSegmentCount = 0;
+    const segmentCharCounts: number[] = [];
     const ttsHolder: { session: TtsStreamSession | null } = { session: null };
     let downSeq = 0;
     let llmSeq = 0;
     let ttsStreamError: Error | null = null;
+    // True once TTS is known to be unusable for this turn (connect rejected / stream
+    // error). Directives then go out without `segmentId` so the client applies them
+    // immediately instead of queueing cues for anchors that will never arrive.
+    let ttsUnavailable = false;
     let turnEnded = false;
     let turnCompletedCleanly = false;
 
@@ -843,6 +865,7 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
         });
         connected.onError((err) => {
           if (turnEnded || state.closed || turnId !== state.activeOutputTurnId) return;
+          ttsUnavailable = true;
           ttsStreamError = err;
           abortCtrl.abort(err);
         });
@@ -850,6 +873,7 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
       })
       .catch((err) => {
         const errorObj = err instanceof Error ? err : new Error(String(err));
+        ttsUnavailable = true;
         ttsStreamError = errorObj;
         abortCtrl.abort(errorObj);
         return null;
@@ -886,12 +910,30 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
         const sentence = sanitizeTtsText(rawSentence);
         if (!sentence || turnEnded || state.closed || turnId !== state.activeOutputTurnId) return;
         this.budgetTracker.recordTtsText(sentence, this.ttsVendor, this.ttsModel);
+        const segmentId = enqueuedSegmentCount++;
+        segmentCharCounts.push(sentence.length);
         ttsSendChain = ttsSendChain.then(async () => {
           const activeTts = ttsHolder.session;
           if (turnEnded || !activeTts || state.closed || turnId !== state.activeOutputTurnId) return;
           if (firstSentenceToTtsAtMs === null) {
             firstSentenceToTtsAtMs = this.clock.nowMs();
           }
+          // Strict lower bound: TTS vendors synthesize sequentially over one stream, so
+          // this sentence's audio can only start at/after every byte already emitted.
+          // Exact for fully serialized vendors (MiniMax HTTPS); for fire-and-forget
+          // WSS vendors it is still a valid bound, just looser.
+          const startByte = state.currentTurnPcmBytes;
+          const charsBefore = segmentCharCounts
+            .slice(0, segmentId)
+            .reduce((a, c) => a + c, 0);
+          const estStartMs = Math.round((charsBefore / TTS_EST_CHARS_PER_SEC) * 1000);
+          state.socket.sendJson({
+            type: 'voice.assistant.segment_boundary',
+            turnId,
+            segmentId,
+            startByte,
+            estStartMs,
+          });
           const startMs = Math.round((state.currentTurnPcmBytes / (24_000 * 2)) * 1000);
           await activeTts.pushTextDelta(sentence);
           const endMs = Math.round((state.currentTurnPcmBytes / (24_000 * 2)) * 1000);
@@ -918,6 +960,9 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
             state.socket.sendJson({
               type: 'voice.assistant.directive',
               turnId,
+              // Text-only fallback: without a TTS session there is no segment to anchor
+              // to, so let the client apply the mood immediately (same as pre-#31).
+              ...(ttsUnavailable ? {} : { segmentId: enqueuedSegmentCount }),
               source: 'llm',
               priority: 2,
               directive: guarded,

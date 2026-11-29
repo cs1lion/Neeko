@@ -469,5 +469,123 @@ describe('Step 5A Phase 1 — DirectiveStreamParser, TtsTextSanitizer, VoiceActi
     expect(ttsInputs.join('')).not.toContain('<act');
     expect(ttsInputs.join('')).not.toContain('搓手');
     expect(ttsInputs.join('')).not.toContain('✨');
+
+    // #31: every TTS sentence announces its playback anchor, and LLM directives are
+    // bound to the segment that was next in the queue when the tag was parsed.
+    const boundaries = sentMsgs.filter(
+      (m) => m.type === 'voice.assistant.segment_boundary',
+    ) as Array<Extract<VoiceServerMessage, { type: 'voice.assistant.segment_boundary' }>>;
+    expect(boundaries.length).toBeGreaterThan(0);
+    expect(boundaries[0]!.segmentId).toBe(0);
+    // No PCM was emitted before the first sentence, so its byte lower bound is 0.
+    expect(boundaries[0]!.startByte).toBe(0);
+    // Segment ids stay dense/monotonic and the text-share estimate never decreases.
+    boundaries.forEach((b, i) => {
+      expect(b.segmentId).toBe(i);
+      expect(b.turnId).toBe(1);
+      if (i > 0) expect(b.estStartMs).toBeGreaterThanOrEqual(boundaries[i - 1]!.estStartMs);
+    });
+
+    const llmDir = sentMsgs.find(
+      (m) => m.type === 'voice.assistant.directive' && m.source === 'llm',
+    );
+    if (llmDir?.type === 'voice.assistant.directive') {
+      expect(llmDir.segmentId).toBeTypeOf('number');
+      expect(llmDir.segmentId).toBeGreaterThanOrEqual(0);
+      expect(llmDir.segmentId).toBeLessThan(boundaries.length);
+    }
+  });
+
+  it('omits segmentId on LLM directives when TTS is unavailable (text-only fallback keeps immediate mood)', async () => {
+    const sentMsgs: VoiceServerMessage[] = [];
+
+    const asr: AsrStreamProvider = {
+      providerId: 'fake',
+      async startUtterance(turnId) {
+        return {
+          turnId,
+          async pushPcm() {},
+          async finishUtterance() {
+            return '帮我查一下那个仓库的状态';
+          },
+          async abort() {},
+          onPartial: () => () => {},
+          onFinal: () => () => {},
+          onError: () => () => {},
+        };
+      },
+    };
+    // No TTS session for this turn: connect rejects before the model streams.
+    const tts: TtsStreamProvider = {
+      providerId: 'fake',
+      async connect() {
+        throw new Error('tts connect refused');
+      },
+    };
+    const llm: FastVoiceLlmClient = {
+      async streamTurn({ onDirective, onTextDelta }) {
+        // Let the connect rejection settle first so the directive exercises the
+        // text-only branch instead of racing the handshake.
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        onDirective?.({ mood: 'happy' });
+        onTextDelta?.('好呀，我在。');
+        return { fullText: '好呀，我在。', toolDispatchRequests: [] };
+      },
+      async summarizeCall() {
+        return { summaryText: 'ok', todos: [] };
+      },
+    };
+
+    const coordinator = new VoiceSessionCoordinator({
+      brainTransport: {
+        healthCheck: async () => true,
+        getSnapshot: async () => {
+          throw new Error('x');
+        },
+        enqueueEvent: async () => ({ inserted: true }),
+        simulate: async () => ({ eventId: '1', inserted: true }),
+        debugEmotion: async () => ({}),
+        debugDreaming: async () => ({}),
+      },
+      asrProvider: asr,
+      ttsProvider: tts,
+      llmClient: llm,
+      budgetTracker: new VoiceBudgetTracker({ clock: createFixedClock('2026-11-28T04:00:00.000Z') }),
+      actionGuard: new VoiceActionGuard({ capabilitiesPath: CAPABILITIES_PATH }),
+      fillerRouter: new FillerRouter({ entries: SAMPLE_MANIFEST }),
+    });
+
+    const handle = coordinator.onConnect({
+      sessionId: 'vs_text_only',
+      replacedPrior: false,
+      socket: {
+        sendJson: (m) => sentMsgs.push(m),
+        sendBinary: () => {},
+        close: () => {},
+        isOpen: () => true,
+      },
+    });
+
+    await handle.onClientMessage?.({
+      type: 'voice.hello',
+      protocolVersion: PROTOCOL_VERSION,
+      clientSampleRateHz: 48_000,
+      vadProfile: 'headset',
+      mode: 'vad',
+      bodyState: { posture: 'stand', outfit: 'work', lastInteractionSec: 0 },
+    });
+    await handle.onClientMessage?.({ type: 'voice.utterance.start', turnId: 1 });
+    await handle.onClientMessage?.({ type: 'voice.utterance.end', turnId: 1 });
+
+    const dirMsg = sentMsgs.find(
+      (m) => m.type === 'voice.assistant.directive' && m.source === 'llm',
+    );
+    expect(dirMsg).toBeDefined();
+    if (dirMsg?.type === 'voice.assistant.directive') {
+      // Client falls back to the immediate-apply branch (no queued segment cue).
+      expect(dirMsg.segmentId).toBeUndefined();
+    }
+    // No TTS session → no segment anchors at all.
+    expect(sentMsgs.some((m) => m.type === 'voice.assistant.segment_boundary')).toBe(false);
   });
 });

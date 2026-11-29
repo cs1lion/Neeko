@@ -209,6 +209,17 @@ function isMotionSlot(v?: string): v is ChoreographyMotionSlot {
 }
 
 /**
+ * Structural view of the client-wide `TurnInterruptBus` (lives in `src/audio/`,
+ * but `engine/` must never import from it). ChoreographyEngine only needs stale
+ * checks plus interrupt/reset broadcasts.
+ */
+export interface ChoreographyTurnBus {
+  isStale(turnId: number): boolean;
+  subscribe(listener: (event: { minValidTurnId: number }) => void): () => void;
+  subscribeReset(listener: (event: { activeTurnId: number }) => void): () => void;
+}
+
+/**
  * Pure TypeScript unified 3D choreography engine driving voice directive priority arbitration,
  * CreatorDrawer manual combo triggers (via `applyDirective()`), silent-thinking fallback,
  * and barge-in blend. Zero heap allocations inside `step()`.
@@ -217,6 +228,9 @@ export class ChoreographyEngine {
   private activeTurnId = 0;
   private activePriority: 0 | 1 | 2 = 0;
   private activeSource: 'filler' | 'llm' | null = null;
+  private turnBus: ChoreographyTurnBus | null = null;
+  private unsubTurnBus: (() => void) | null = null;
+  private unsubTurnReset: (() => void) | null = null;
 
   private hasExpressionOverride = false;
   private readonly expressionOverrides: ExpressionStateMap = createZeroExpressionStateMap();
@@ -236,6 +250,21 @@ export class ChoreographyEngine {
   private comboClockSec = 0;
   private ttlRemainingSec = 0;
   private waitingForTts = false;
+  /**
+   * Timeline-aligned emotion cues (Actor-Pipeline #31) keyed by segmentId for the
+   * single live turn: queued on `voice.assistant.directive(segmentId)`, applied when
+   * `VoiceAudioStitcher` reports that segment's audio actually started playing.
+   */
+  private cueTurnId = -1;
+  private readonly pendingSegmentCues = new Map<number, ApplyDirectiveInput>();
+  private readonly startedSegments = new Set<number>();
+
+  /** Clears all pending/started segment cues (interrupt, session reset, teardown). */
+  private clearSegmentQueue(): void {
+    this.cueTurnId = -1;
+    this.pendingSegmentCues.clear();
+    this.startedSegments.clear();
+  }
 
   public getActiveComboId(): ChoreographyPresetId | null {
     return this.activeComboName;
@@ -243,6 +272,7 @@ export class ChoreographyEngine {
 
   public stop(): void {
     this.clearDirectiveState();
+    this.clearSegmentQueue();
     this.waitingForTts = false;
   }
 
@@ -252,6 +282,33 @@ export class ChoreographyEngine {
 
   public getActiveTurnId(): number {
     return this.activeTurnId;
+  }
+
+  /**
+   * Subscribes to the shared turn fence so barge-ins / session resets propagate
+   * without per-subsystem glue callbacks. Returns a detach function.
+   */
+  public attachTurnBus(bus: ChoreographyTurnBus): () => void {
+    this.detachTurnBus();
+    this.turnBus = bus;
+    this.unsubTurnBus = bus.subscribe((ev) => {
+      this.activeTurnId = Math.max(this.activeTurnId, ev.minValidTurnId);
+      this.clearDirectiveState();
+      this.clearSegmentQueue();
+      this.waitingForTts = false;
+    });
+    this.unsubTurnReset = bus.subscribeReset((ev) => {
+      this.resetSessionTurn(ev.activeTurnId);
+    });
+    return () => this.detachTurnBus();
+  }
+
+  public detachTurnBus(): void {
+    this.unsubTurnBus?.();
+    this.unsubTurnBus = null;
+    this.unsubTurnReset?.();
+    this.unsubTurnReset = null;
+    this.turnBus = null;
   }
 
   public getActivePriority(): 0 | 1 | 2 {
@@ -277,6 +334,7 @@ export class ChoreographyEngine {
   public resetSessionTurn(turnId: number): void {
     this.activeTurnId = Math.max(0, turnId);
     this.clearDirectiveState();
+    this.clearSegmentQueue();
     this.waitingForTts = false;
   }
 
@@ -306,7 +364,7 @@ export class ChoreographyEngine {
   public applyDirective(input: ApplyDirectiveInput): ApplyDirectiveResult {
     const clientGuardFlags: string[] = [...(input.guardFlags ?? [])];
 
-    if (input.turnId < this.activeTurnId) {
+    if (this.turnBus ? this.turnBus.isStale(input.turnId) : input.turnId < this.activeTurnId) {
       clientGuardFlags.push('stale_turn_dropped');
       return { accepted: false, reason: 'stale_turn', clientGuardFlags };
     }
@@ -550,8 +608,74 @@ export class ChoreographyEngine {
   public onBargeIn(nextTurnId?: number): number {
     this.activeTurnId = Math.max(this.activeTurnId + 1, nextTurnId ?? this.activeTurnId + 1);
     this.clearDirectiveState();
+    this.clearSegmentQueue();
     this.waitingForTts = false;
     return this.activeTurnId;
+  }
+
+  /**
+   * Queues a timeline-aligned directive for `(input.turnId, segmentId)` (#31).
+   * If that segment's audio has already started playing, applies immediately so a
+   * cue arriving after its boundary is never dropped.
+   */
+  public queueDirectiveForSegment(
+    input: ApplyDirectiveInput,
+    segmentId: number,
+  ): ApplyDirectiveResult {
+    const clientGuardFlags: string[] = [...(input.guardFlags ?? [])];
+    const isStale = this.turnBus
+      ? this.turnBus.isStale(input.turnId)
+      : input.turnId < this.activeTurnId;
+    if (isStale) {
+      clientGuardFlags.push('stale_turn_dropped');
+      return { accepted: false, reason: 'stale_turn', clientGuardFlags };
+    }
+
+    if (input.turnId !== this.cueTurnId) {
+      // Newer turn: drop any cues left over from an older one (interrupt pruning is
+      // handled by clearSegmentQueue; this guards against silent turn drift).
+      this.clearSegmentQueue();
+      this.cueTurnId = input.turnId;
+    }
+
+    if (this.startedSegments.has(segmentId)) {
+      return this.applyDirective(input);
+    }
+
+    const existing = this.pendingSegmentCues.get(segmentId);
+    if (!existing || input.priority >= existing.priority) {
+      this.pendingSegmentCues.set(segmentId, input);
+    }
+    clientGuardFlags.push('segment_cue_queued');
+    return { accepted: true, clientGuardFlags };
+  }
+
+  /**
+   * Invoked by the playback clock (VoiceAudioStitcher) when audio for
+   * `(turnId, segmentId)` actually reaches the speaker. Applies a queued cue for
+   * that segment if one exists; marks the segment started either way so a cue that
+   * arrives late still applies immediately.
+   */
+  public onSegmentStart(turnId: number, segmentId: number): ApplyDirectiveResult | null {
+    const isStale = this.turnBus
+      ? this.turnBus.isStale(turnId)
+      : turnId < this.activeTurnId;
+    if (isStale) return null;
+
+    if (turnId !== this.cueTurnId) {
+      this.clearSegmentQueue();
+      this.cueTurnId = turnId;
+    }
+    this.startedSegments.add(segmentId);
+
+    const cue = this.pendingSegmentCues.get(segmentId);
+    if (!cue) return null;
+    this.pendingSegmentCues.delete(segmentId);
+    return this.applyDirective(cue);
+  }
+
+  public getPendingSegmentCueCount(): number {
+    return this.pendingSegmentCues.size;
   }
 
   public step(

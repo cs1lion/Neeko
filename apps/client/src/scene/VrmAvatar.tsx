@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import {
   createSynthesizedVrmWeights,
   synthesizeVrmWeightsInPlace,
-} from '../engine/expression-mapper.js';
+} from './vrm/expression-mapper.js';
 import { clamp, damp } from '../engine/math.js';
 import {
   computeEmbodiedPostureOverlayInPlace,
@@ -652,6 +652,7 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
         frame.lipSyncAmplitude,
         asset.expressionBindings,
         synth,
+        dt,
       );
 
       const vfx = bridge.inputs.vfxOverride;

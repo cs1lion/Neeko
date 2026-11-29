@@ -1,4 +1,5 @@
 import type { VoiceBodyOutfit } from '@neeko/protocol';
+import type { TurnInterruptBus } from './turn-interrupt-bus.js';
 
 export interface VoiceFillerManifestEntry {
   readonly id: string;
@@ -56,6 +57,29 @@ export interface VoiceAudioStitcherOptions {
   readonly enqueuePcm24: (turnId: number, pcm24Le: Uint8Array) => void;
   readonly clearPlayback: (nextTurnId: number) => void;
   readonly onWaitingTtsChange?: (waiting: boolean) => void;
+  /**
+   * Shared turn fencing source of truth (Actor-Pipeline #29). When attached, bus
+   * interrupt/reset events auto-clean the stitch pipeline and stale-turn checks
+   * consult the bus fence instead of only the local `activeTurnId`.
+   */
+  readonly turnBus?: TurnInterruptBus;
+  /**
+   * Fires when a timeline-aligned TTS segment's audio actually starts playing on
+   * the speaker clock (Actor-Pipeline #31). One shot per (turnId, segmentId).
+   */
+  readonly onSegmentStart?: (turnId: number, segmentId: number) => void;
+}
+
+/** One pending segment_boundary cue on the stitcher's speaker timeline (#31). */
+interface SegmentBoundary {
+  readonly segmentId: number;
+  /** Byte offset into the turn's TTS PCM stream where this sentence starts (lower bound). */
+  readonly startByte: number;
+  /** Gateway text-share estimate, ms after the first TTS chunk of the turn. */
+  readonly estStartMs: number;
+  /** Speaker-time trigger (ms since turn playback start); null until resolvable. */
+  triggerPlayedMs: number | null;
+  fired: boolean;
 }
 
 export interface HandleFillerInput {
@@ -107,6 +131,21 @@ export class VoiceAudioStitcher {
   private readonly enqueuePcm24: (turnId: number, pcm24Le: Uint8Array) => void;
   private readonly clearPlayback: (nextTurnId: number) => void;
   private readonly onWaitingTtsChange?: (waiting: boolean) => void;
+  private readonly turnBus?: TurnInterruptBus;
+  private unsubTurnBus: (() => void) | null = null;
+  private unsubTurnReset: (() => void) | null = null;
+  private readonly onSegmentStart?: (turnId: number, segmentId: number) => void;
+  /**
+   * Playback timeline clocks for #31: byte-accurate position of everything queued to
+   * the worklet for the live turn (filler + breath silence + TTS), and the speaker-time
+   * offset where the first TTS byte sits (skips the filler lead-in).
+   */
+  private readonly segmentBoundaries: SegmentBoundary[] = [];
+  private queuedPcmBytes = 0;
+  /** Bytes of real TTS audio queued this turn (excludes filler / breath silence). */
+  private ttsQueuedBytes = 0;
+  private turnQueuedBytesAtFirstTts: number | null = null;
+  private lastObservedPlayedMs = 0;
 
   private readonly pcmCache = new Map<string, Uint8Array>();
   private readonly inFlightFetches = new Map<string, Promise<Uint8Array | null>>();
@@ -144,6 +183,29 @@ export class VoiceAudioStitcher {
     this.enqueuePcm24 = options.enqueuePcm24;
     this.clearPlayback = options.clearPlayback;
     this.onWaitingTtsChange = options.onWaitingTtsChange;
+    this.turnBus = options.turnBus;
+    this.onSegmentStart = options.onSegmentStart;
+    if (this.turnBus) {
+      this.unsubTurnBus = this.turnBus.subscribe((ev) => {
+        this.abortFillerFetch();
+        this.resetTurnState(ev.minValidTurnId);
+        this.clearPlayback(ev.minValidTurnId);
+      });
+      this.unsubTurnReset = this.turnBus.subscribeReset((ev) => {
+        this.resetSessionTurn(ev.activeTurnId);
+      });
+    }
+  }
+
+  /**
+   * Fence check against the shared `TurnInterruptBus` when attached, otherwise the
+   * stitcher-local `activeTurnId` (legacy standalone usage).
+   */
+  private isTurnStale(turnId: number): boolean {
+    if (this.turnBus) {
+      return this.turnBus.isStale(turnId);
+    }
+    return turnId < this.activeTurnId;
   }
 
   public getWarmupProgress(): WarmupProgress {
@@ -466,12 +528,14 @@ export class VoiceAudioStitcher {
     if (pauseMs !== null && pauseMs > 0) {
       const silence = createSilencePcm24(pauseMs, this.sampleRateHz);
       if (silence.byteLength > 0) {
+        this.trackQueuedPcm(turnId, silence.byteLength, false);
         this.enqueuePcm24(turnId, silence);
       }
     }
     this.lastInsertedPauseMs = pauseMs ?? 0;
     this.turnPhase = 'tts_playing';
     for (const chunk of buffered) {
+      this.trackQueuedPcm(turnId, chunk.byteLength, true);
       this.enqueuePcm24(turnId, chunk);
     }
     return true;
@@ -485,9 +549,115 @@ export class VoiceAudioStitcher {
     this.ttsFirstChunkReceived = false;
     this.pendingTtsChunks.length = 0;
     this.lastInsertedPauseMs = null;
+    this.segmentBoundaries.length = 0;
+    this.queuedPcmBytes = 0;
+    this.ttsQueuedBytes = 0;
+    this.turnQueuedBytesAtFirstTts = null;
+    this.lastObservedPlayedMs = 0;
     if (wasWaiting) {
       this.onWaitingTtsChange?.(false);
     }
+  }
+
+  /**
+   * Accounts for bytes queued to the worklet for the live turn and re-resolves pending
+   * segment triggers. All TTS/filler/breath-silence enqueues MUST go through here so
+   * the byte timeline stays aligned with what the speaker will actually play.
+   *
+   * @param isTtsAudio false for filler / breath silence, true for real TTS PCM. The
+   *                   TTS-stream byte-0 anchor is latched on the first `true` call so
+   *                   the breath pause inserted between filler and TTS is not double
+   *                   counted as lead-in (which would shift every boundary early).
+   */
+  private trackQueuedPcm(turnId: number, byteLength: number, isTtsAudio: boolean): void {
+    if (byteLength <= 0) return;
+    if (isTtsAudio && this.turnQueuedBytesAtFirstTts === null) {
+      // First TTS byte of the turn: everything queued before it (filler + breath
+      // silence) is lead-in, so TTS-stream byte 0 sits at this absolute speaker offset.
+      this.turnQueuedBytesAtFirstTts = this.queuedPcmBytes;
+    }
+    this.queuedPcmBytes += byteLength;
+    this.ttsQueuedBytes += isTtsAudio ? byteLength : 0;
+    this.resolveSegmentTriggers(turnId);
+  }
+
+  /** Converts an absolute queued-byte offset into speaker time (24kHz mono 16-bit). */
+  private bytesToPlayedMs(byteOffset: number): number {
+    return (byteOffset / (this.sampleRateHz * 2)) * 1000;
+  }
+
+  /**
+   * Resolves each boundary to a speaker-time trigger once the first TTS byte has been
+   * queued (which anchors the filler lead-in), taking the LATER of the byte lower bound
+   * and the text-share estimate so the face never changes before its sentence sounds.
+   * Segment 0 hits both anchors exactly; later segments err toward never-early.
+   */
+  private resolveSegmentTriggers(turnId: number): void {
+    const ttsBase = this.turnQueuedBytesAtFirstTts;
+    if (ttsBase === null) return;
+    const ttsBaseMs = this.bytesToPlayedMs(ttsBase);
+    let resolved = false;
+    for (const b of this.segmentBoundaries) {
+      if (b.fired || b.triggerPlayedMs !== null) continue;
+      const byteMs = this.bytesToPlayedMs(ttsBase + b.startByte);
+      const estMs = ttsBaseMs + b.estStartMs;
+      // Only commit once enough audio is queued to bracket the byte bound; otherwise
+      // the estimate alone could fire before the sentence's audio even exists.
+      if (b.startByte > this.ttsQueuedBytes) continue;
+      b.triggerPlayedMs = Math.max(byteMs, estMs);
+      resolved = true;
+    }
+    if (resolved) this.flushDueSegments(turnId);
+  }
+
+  private flushDueSegments(turnId: number): void {
+    for (const b of this.segmentBoundaries) {
+      if (b.fired || b.triggerPlayedMs === null) continue;
+      if (this.lastObservedPlayedMs >= b.triggerPlayedMs) {
+        b.fired = true;
+        this.onSegmentStart?.(turnId, b.segmentId);
+      }
+    }
+  }
+
+  /**
+   * Registers where sentence `segmentId` starts inside the turn's TTS byte stream
+   * (`voice.assistant.segment_boundary`). Idempotent per (turn, segment).
+   */
+  public registerSegmentBoundary(
+    turnId: number,
+    segmentId: number,
+    startByte: number,
+    estStartMs: number,
+  ): void {
+    if (this.disposed || this.isTurnStale(turnId)) return;
+    if (turnId > this.activeTurnId) {
+      this.resetTurnState(turnId);
+    }
+    if (this.segmentBoundaries.some((b) => b.segmentId === segmentId)) return;
+    this.segmentBoundaries.push({
+      segmentId,
+      startByte,
+      estStartMs,
+      triggerPlayedMs: null,
+      fired: false,
+    });
+    this.resolveSegmentTriggers(turnId);
+  }
+
+  /**
+   * Feeds the speaker clock (worklet-consumed `playedMs` for the live turn) so due
+   * segment triggers fire. Monotonic: never rewinds.
+   */
+  public advancePlaybackClock(turnId: number, playedMs: number): void {
+    if (this.disposed || this.isTurnStale(turnId)) return;
+    if (playedMs <= this.lastObservedPlayedMs) return;
+    this.lastObservedPlayedMs = playedMs;
+    this.flushDueSegments(turnId);
+  }
+
+  public getPendingSegmentCount(): number {
+    return this.segmentBoundaries.reduce((n, b) => (b.fired ? n : n + 1), 0);
   }
 
   /**
@@ -498,7 +668,7 @@ export class VoiceAudioStitcher {
     if (this.disposed) {
       return { accepted: false, cacheHit: false, reason: 'not_emitted' };
     }
-    if (input.turnId < this.activeTurnId) {
+    if (this.isTurnStale(input.turnId)) {
       return { accepted: false, cacheHit: false, reason: 'aborted_by_barge_in' };
     }
     if (input.turnId > this.activeTurnId) {
@@ -552,6 +722,7 @@ export class VoiceAudioStitcher {
     }
 
     this.turnPhase = 'filler_playing';
+    this.trackQueuedPcm(input.turnId, pcmBytes.byteLength, false);
     this.enqueuePcm24(input.turnId, pcmBytes);
 
     if (this.pendingTtsChunks.length > 0) {
@@ -589,7 +760,7 @@ export class VoiceAudioStitcher {
    * `remainingPauseMs = Math.max(0, 180 - elapsedMsSinceFillerEnded)`.
    */
   public handleDownlinkTtsPcm(turnId: number, pcm24Le: Uint8Array): HandleTtsPcmResult {
-    if (this.disposed || turnId < this.activeTurnId) {
+    if (this.disposed || this.isTurnStale(turnId)) {
       return { accepted: false, insertedPauseMs: 0 };
     }
     if (turnId > this.activeTurnId) {
@@ -634,13 +805,16 @@ export class VoiceAudioStitcher {
       if (roundedPauseMs > 0) {
         const silence = createSilencePcm24(roundedPauseMs, this.sampleRateHz);
         if (silence.byteLength > 0) {
+          this.trackQueuedPcm(turnId, silence.byteLength, false);
           this.enqueuePcm24(turnId, silence);
         }
       }
+      this.trackQueuedPcm(turnId, pcm24Le.byteLength, true);
       this.enqueuePcm24(turnId, pcm24Le);
       return { accepted: true, insertedPauseMs: roundedPauseMs };
     }
 
+    this.trackQueuedPcm(turnId, pcm24Le.byteLength, true);
     this.enqueuePcm24(turnId, pcm24Le);
     return { accepted: true, insertedPauseMs: 0 };
   }
@@ -698,6 +872,10 @@ export class VoiceAudioStitcher {
     this.stopWarmup();
     this.abortWarmupFetch();
     this.abortFillerFetch();
+    this.unsubTurnBus?.();
+    this.unsubTurnBus = null;
+    this.unsubTurnReset?.();
+    this.unsubTurnReset = null;
     this.pendingTtsChunks.length = 0;
     this.inFlightFetches.clear();
   }
