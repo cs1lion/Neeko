@@ -21,7 +21,7 @@ services:
       dockerfile: apps/mcp-host/Dockerfile
     restart: unless-stopped
     ports:
-      - "127.0.0.1:4200:4200" # keep local/Tailscale-only; do not bind 0.0.0.0 to the public net
+      - "${NEEKO_MCP_PUBLISH_IP:-127.0.0.1}:4200:4200" # default loopback; set NEEKO_MCP_PUBLISH_IP to the Tailscale 100.x address for cross-machine access
     environment:
       NEEKO_MCP_HOST_ID: ${NEEKO_MCP_HOST_ID:-neeko-pc}
       NEEKO_MCP_HOST_BIND: 0.0.0.0
