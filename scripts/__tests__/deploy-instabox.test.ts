@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   collectVoiceRuntimeEnv,
+  listRuntimeEnvKeys,
   loadDeployEnvFile,
   renderAllInOneRuntimeEnvFile,
   renderAllInOneSystemdUnits,
@@ -20,6 +21,18 @@ import {
 } from '../deploy-instabox.js';
 
 describe('Step 4 T6 — InstaBox deploy bundle, systemd Org Secrets wrapper & envReady verification', () => {
+  it('lists runtime.env key names only, so dry runs never echo secrets', () => {
+    const content = [
+      '# comment',
+      'NEEKO_MCP_HOST_URL=https://mcp.box.simular.ai/mcp',
+      'NEEKO_MCP_AUTH_TOKEN=cb_deadbeef',
+      '',
+    ].join('\n');
+    const keys = listRuntimeEnvKeys(content);
+    expect(keys).toEqual(['NEEKO_MCP_HOST_URL', 'NEEKO_MCP_AUTH_TOKEN']);
+    expect(keys.join(',')).not.toContain('cb_deadbeef');
+  });
+
   it('loads repository .env for deploy without overriding existing process env', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'neeko-deploy-env-'));
     const envPath = path.join(dir, '.env');
