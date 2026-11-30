@@ -36,8 +36,8 @@ blender --background --python scripts/blender/route_b_render_verify.py -- \
 | VRoid geometry imported | No |
 | PBR maps | Albedo / ORM / Normal preserved at 2K |
 | Rest pose | Native **A-pose** (see below) |
-| Outfit A triangles | 53,564 |
-| Outfit B triangles | 52,464 |
+| Outfit A triangles | 54,396 |
+| Outfit B triangles | 53,296 |
 | Armature bones | 84 |
 | Unweighted vertices | 0 |
 | Orphaned vertex groups | 0 |
@@ -78,6 +78,12 @@ records the winning set.
 - `assets/route-b/renders/stage1_arms_raised_twist_verified.png`
 - `assets/route-b/renders/stage1_high_leg_lift_skirt_verified.png`
 - `assets/route-b/renders/stage1_back_and_tail_verified.png`
+
+The tail centreline lives once, in `TAIL_CONTROLS` (`route_b_prep.py`), and the
+rig imports it, so the skeleton can never drift from the mesh. Its silhouette
+follows the source figure: slim root, swelling rounded plume, tufted tip built
+from high-frequency tuft noise generated at final density (no decimation, which
+was erasing the fur).
 
 `stage1_render_audit.json` also carries `arm_stretch`, the per-mesh worst
 face-area ratio under the raised-arm stress pose.

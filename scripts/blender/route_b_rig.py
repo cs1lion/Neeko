@@ -20,14 +20,20 @@ from mathutils.kdtree import KDTree
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parents[1]
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from route_b_prep import tail_control_vectors
 DEFAULT_INPUT = REPO_ROOT / "assets" / "route-b" / "neeko_route_b_stage1a_prep.blend"
 DEFAULT_OUT = REPO_ROOT / "assets" / "route-b"
 SCALE = 1.355
 A_CENTER_X = -0.0036
 A_CENTER_Y = -0.0340
-# Jacket torso/arm blend ramp, tuned by parameter sweep so no face
-# exceeds a 4x stretch when the arms raise (see ROUTE_B_STAGE1.md).
-JACK = (0.085, 0.32, 1.02, 1.12)
+# Jacket torso/arm blend ramp, chosen by sweeping endpoints against the
+# raised-arm face-stretch metric in route_b_render_verify.py. Values below 0.42
+# tear the shoulder yoke (7-13 faces over 4x); values at 0.52 damp the stretch
+# further but only by keeping the upper sleeve welded to the chest.
+JACK = (0.085, 0.42, 1.02, 1.12)
 SKIRT_SECTORS = (
     ("Skirt_Front_L", -60.0),
     ("Skirt_Front_R", -120.0),
@@ -507,16 +513,7 @@ def build_skeleton() -> bpy.types.Object:
         @ Matrix.Diagonal((SCALE, SCALE, SCALE, 1.0))
         @ Matrix.Translation((-A_CENTER_X, -A_CENTER_Y, 0.0))
     )
-    tail_controls = [
-        Vector((0.000, 0.020, 0.560)),
-        Vector((0.005, 0.100, 0.480)),
-        Vector((0.010, 0.200, 0.400)),
-        Vector((0.045, 0.280, 0.420)),
-        Vector((0.110, 0.320, 0.480)),
-        Vector((0.190, 0.300, 0.550)),
-        Vector((0.235, 0.255, 0.575)),
-    ]
-    tail_points = [base_a @ point for point in tail_controls]
+    tail_points = [base_a @ point for point in tail_control_vectors()]
     for idx in range(4):
         add_bone(
             eb,

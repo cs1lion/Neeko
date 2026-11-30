@@ -34,24 +34,35 @@ def load_inspector():
     return module
 
 
-def set_world_rotation(pose_bone, world_rotation: Quaternion) -> None:
-    rest_rotation = pose_bone.bone.matrix_local.to_quaternion()
-    local_rotation = rest_rotation.inverted() @ world_rotation @ rest_rotation
-    pose_bone.rotation_mode = "XYZ"
-    pose_bone.rotation_euler = local_rotation.to_euler("XYZ")
+def aim_bone(pose_bone, target_dir: Vector) -> None:
+    """Rotate a bone so its local +Y (head->tail) points along target_dir.
 
-
-def set_world_orientation(pose_bone, desired_world_rotation: Quaternion) -> None:
+    Bone world rotation is parent_pose @ basis @ rest, so the basis must be
+    parent_pose^-1 @ desired @ rest^-1. Composing those factors in another order
+    silently pointed the arms straight backward instead of outward, which made
+    the stress renders look like a broken rig.
+    """
     bpy.context.view_layer.update()
-    rest_rotation = pose_bone.bone.matrix_local.to_quaternion()
-    if pose_bone.parent is None:
-        basis_rotation = rest_rotation.inverted() @ desired_world_rotation
-    else:
-        parent_rest = pose_bone.parent.bone.matrix_local.to_quaternion()
-        parent_pose = pose_bone.parent.matrix.to_quaternion()
-        basis_rotation = rest_rotation.inverted() @ parent_rest @ parent_pose.inverted() @ desired_world_rotation
+    rest = pose_bone.bone.matrix_local.to_quaternion()
+    parent_pose = (
+        pose_bone.parent.matrix.to_quaternion() if pose_bone.parent is not None else Quaternion()
+    )
+    rest_dir = (parent_pose @ rest).to_matrix() @ Vector((0, 1, 0))
+    desired = rest_dir.rotation_difference(target_dir.normalized())
+    basis = parent_pose.inverted() @ desired @ rest.inverted()
     pose_bone.rotation_mode = "QUATERNION"
-    pose_bone.rotation_quaternion = basis_rotation
+    pose_bone.rotation_quaternion = basis
+
+
+def set_world_rotation(pose_bone, world_rotation: Quaternion) -> None:
+    """Rotate a bone by a world-space delta applied to its rest direction."""
+    bpy.context.view_layer.update()
+    rest = pose_bone.bone.matrix_local.to_quaternion()
+    parent_pose = (
+        pose_bone.parent.matrix.to_quaternion() if pose_bone.parent is not None else Quaternion()
+    )
+    rest_dir = (parent_pose @ rest).to_matrix() @ Vector((0, 1, 0))
+    aim_bone(pose_bone, world_rotation @ rest_dir)
 
 
 def reset_pose(arm: bpy.types.Object) -> None:
@@ -96,11 +107,8 @@ def measure_stretch(arm: bpy.types.Object) -> dict:
         if o.type == "MESH" and not o.name.startswith(("Eval", "Icosphere"))
     ]
     rest = {o.name: [poly.area for poly in o.data.polygons] for o in meshes}
-    for side, angle in (("Left", -70.0), ("Right", 70.0)):
-        set_world_orientation(
-            arm.pose.bones[f"{side}UpperArm"],
-            Quaternion((0.0, 1.0, 0.0), math.radians(angle)),
-        )
+    aim_bone(arm.pose.bones["LeftUpperArm"], Vector((1, 0, 0)))
+    aim_bone(arm.pose.bones["RightUpperArm"], Vector((-1, 0, 0)))
     bpy.context.view_layer.update()
     deps = bpy.context.evaluated_depsgraph_get()
 
@@ -168,24 +176,18 @@ def main() -> None:
     render_pose("apose")
 
     reset_pose(arm)
-    # Raise from the native A-pose rest to horizontal T, then counter-rotate the
-    # forearms so the stress test measures shoulder/sleeve deformation only.
-    set_world_orientation(
-        arm.pose.bones["LeftUpperArm"],
-        Quaternion((0.0, 1.0, 0.0), math.radians(-70)),
-    )
-    set_world_orientation(
-        arm.pose.bones["RightUpperArm"],
-        Quaternion((0.0, 1.0, 0.0), math.radians(70)),
-    )
+    # Raise both arms to a horizontal T-pose from the native A-pose rest, then
+    # counter-rotate the forearms so the sheet measures shoulder/sleeve deformation.
+    aim_bone(arm.pose.bones["LeftUpperArm"], Vector((1, 0, 0)))
+    aim_bone(arm.pose.bones["RightUpperArm"], Vector((-1, 0, 0)))
     bpy.context.view_layer.update()
-    set_world_orientation(arm.pose.bones["LeftLowerArm"], Quaternion((1.0, 0.0, 0.0), math.radians(15)))
-    set_world_orientation(arm.pose.bones["RightLowerArm"], Quaternion((1.0, 0.0, 0.0), math.radians(-15)))
+    aim_bone(arm.pose.bones["LeftLowerArm"], Vector((1, 0, 0.26)))
+    aim_bone(arm.pose.bones["RightLowerArm"], Vector((-1, 0, 0.26)))
     render_pose("arms_raised_twist")
 
     reset_pose(arm)
-    set_world_rotation(arm.pose.bones["LeftUpperLeg"], Quaternion((1.0, 0.0, 0.0), math.radians(-74)))
-    arm.pose.bones["LeftLowerLeg"].rotation_euler = (math.radians(18), 0.0, 0.0)
+    aim_bone(arm.pose.bones["LeftUpperLeg"], Vector((0.0, -0.10, 0.99)))
+    aim_bone(arm.pose.bones["LeftLowerLeg"], Vector((0.0, -0.55, 0.84)))
     for bone_name, angle in (
         ("Skirt_Front_L_01", -22.0),
         ("Skirt_Front_L_02", -18.0),
@@ -196,7 +198,7 @@ def main() -> None:
     render_pose("high_leg_lift_skirt")
 
     reset_pose(arm)
-    arm.pose.bones["CatTail_01"].rotation_euler = (0.0, math.radians(12), 0.0)
+    set_world_rotation(arm.pose.bones["CatTail_01"], Quaternion((1.0, 0.0, 0.0), math.radians(14)))
     arm.pose.bones["CatTail_02"].rotation_euler = (0.0, math.radians(18), 0.0)
     arm.pose.bones["CatTail_03"].rotation_euler = (0.0, math.radians(22), 0.0)
     render_pose("back_and_tail")

@@ -38,6 +38,13 @@ def parse_args() -> argparse.Namespace:
     return p.parse_args(argv)
 
 
+def smoothstep(edge0: float, edge1: float, x: float) -> float:
+    if edge1 <= edge0:
+        return 1.0 if x >= edge1 else 0.0
+    t = max(0.0, min(1.0, (x - edge0) / (edge1 - edge0)))
+    return t * t * (3.0 - 2.0 * t)
+
+
 def sha256(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as handle:
@@ -324,17 +331,32 @@ def decimate_to(obj: bpy.types.Object, target: int) -> int:
     return after
 
 
+# Single source of truth for the tail centreline, in Hunyuan source space.
+# route_b_rig.py imports this so the skeleton can never drift from the mesh.
+TAIL_CONTROLS = [
+    (0.000, 0.020, 0.560),
+    (0.005, 0.100, 0.478),
+    (0.012, 0.205, 0.398),
+    (0.052, 0.285, 0.412),
+    (0.122, 0.325, 0.470),
+    (0.198, 0.300, 0.552),
+    (0.240, 0.250, 0.602),
+]
+
+
+def tail_control_vectors() -> list[Vector]:
+    return [Vector(point) for point in TAIL_CONTROLS]
+
+
+def _hash_noise(i: int, j: int) -> float:
+    """Deterministic 0..1 value noise so fur tufts stay irregular but reproducible."""
+    n = (i * 73856093) ^ (j * 19349663)
+    return ((n * 1103515245 + 12345) >> 7 & 0xFFFF) / 65535.0
+
+
 def build_native_pbr_tail(src: bpy.types.Object, col: bpy.types.Collection) -> bpy.types.Object:
     uv_layer = src.data.uv_layers.active
-    controls = [
-        Vector((0.000, 0.020, 0.560)),
-        Vector((0.005, 0.100, 0.480)),
-        Vector((0.010, 0.200, 0.400)),
-        Vector((0.045, 0.280, 0.420)),
-        Vector((0.110, 0.320, 0.480)),
-        Vector((0.190, 0.300, 0.550)),
-        Vector((0.235, 0.255, 0.575)),
-    ]
+    controls = tail_control_vectors()
 
     def distance_to_path(point: Vector) -> float:
         best = 1e9
@@ -366,8 +388,8 @@ def build_native_pbr_tail(src: bpy.types.Object, col: bpy.types.Collection) -> b
             + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3
         )
 
-    rings = 56
-    sides = 14
+    rings = 48
+    sides = 25
     centers: list[Vector] = []
     for i in range(rings):
         t = i / float(rings - 1)
@@ -389,11 +411,29 @@ def build_native_pbr_tail(src: bpy.types.Object, col: bpy.types.Collection) -> b
             reference = Vector((0.0, 1.0, 0.0))
         normal = tangent.cross(reference).normalized()
         binormal = tangent.cross(normal).normalized()
-        radius = 0.042 * ((1.0 - t) ** 0.50) + 0.002
+        # Match the source figure's silhouette: a slim root that swells into a
+        # rounded plume near the tip, rather than a uniformly fat tube.
+        radius = 0.020 + 0.034 * smoothstep(0.08, 0.78, t)
+        radius *= 1.0 - 0.72 * smoothstep(0.88, 1.0, t)
+        plume = smoothstep(0.40, 0.90, t)
         for j in range(sides):
             angle = 2.0 * math.pi * j / sides
-            fluff = 1.0 + 0.10 * math.sin(angle * 6.0 + t * 9.0)
-            verts.append(center + (normal * math.cos(angle) + binormal * math.sin(angle)) * radius * fluff)
+            # A fluffy silhouette needs many small, irregular tufts. A handful of
+            # large angular sine lobes reads as a pomegranate, so use high
+            # circumferential frequencies plus per-vertex hash jitter and taper
+            # the displacement to nothing at the very tip for a round cap.
+            tuft = (
+                0.42 * math.sin(angle * 17.0 + t * 5.0)
+                + 0.30 * math.sin(angle * 29.0 - t * 8.0)
+                + 0.22 * math.sin(angle * 47.0 + t * 2.5)
+                + 0.55 * _hash_noise(j, i)
+                - 0.20
+            )
+            amount = radius * (0.16 + 0.26 * plume) * tuft
+            amount *= 1.0 - smoothstep(0.94, 1.0, t)
+            axial = 0.55 * amount
+            radial_dir = normal * math.cos(angle) + binormal * math.sin(angle)
+            verts.append(center + radial_dir * (radius + amount) + tangent * axial)
 
     faces = []
     for i in range(rings - 1):
