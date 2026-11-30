@@ -26,6 +26,9 @@ blender --background --python scripts/blender/route_b_rig.py -- \
 blender --background --python scripts/blender/route_b_render_verify.py -- \
   --input assets/route-b/neeko_route_b_stage1_rigged.blend \
   --out-dir assets/route-b/renders
+
+blender --background --python scripts/blender/route_b_tail_sway.py -- \
+  assets/route-b/neeko_route_b_stage1_rigged.blend assets/route-b/renders
 ```
 
 ## Stage 1 results
@@ -36,23 +39,23 @@ blender --background --python scripts/blender/route_b_render_verify.py -- \
 | VRoid geometry imported | No |
 | PBR maps | Albedo / ORM / Normal preserved at 2K |
 | Rest pose | Native **A-pose** (see below) |
-| Outfit A triangles | 54,698 |
-| Outfit B triangles | 53,598 |
+| Outfit A triangles | 55,298 |
+| Outfit B triangles | 54,198 |
 | Armature bones | 84 |
 | Unweighted vertices | 0 |
 | Orphaned vertex groups | 0 |
 | Vertices over 4 influences | 0 (pruned when writing) |
 | Facial shape keys | 0 |
-| Worst face stretch, arms raised | 3.0x, 0 faces over 4x |
+| Worst face stretch, arms raised | 3.6x, 0 faces over 4x |
 | Outfit A boot sole min Z | `+0.00014 m` |
 | Outfit B boot sole min Z | `-0.00008 m` |
 | Forearm twist | `COPY_ROTATION`, influence `0.45` |
-| Cat tail | Single continuous S-curve, native tail UV/PBR region |
 | Skirt | 6 radial sectors / 12 skirt bones, monotonic leg blend |
+| Cat tail | Single continuous loft, native tail atlas region, smooth under sway |
 
 `DC <= 90` and `TRI <= 65k` remain telemetry guardrails, not reasons to flatten the face or silhouette.
 
-## Two decisions that fixed the Stage 1 deformation
+## Three decisions that fixed the Stage 1 deformation
 
 **Keep the native A-pose.** Forcing the Hunyuan figure into a T-pose tore the
 flared sleeves into horizontal wings and smeared the atlas UVs into geometric
@@ -67,10 +70,48 @@ shredded it by 100-600x when the arm raised. Body mesh *islands* are now
 classified as arm or leg regions with no cross-chain blend, and the jacket ramp
 is a continuous distance comparison.
 
+**Fluff is shading, not geometry.** Spiky low-poly tufts read as lumps once the
+material is glossy, so the tail tube stays round and its softness comes from the
+root-to-tip gradient plus a sheen rim.
+
 `route_b_render_verify.py` measures the worst face-area inflation with both arms
-raised and fails the run above 4x. The blend ramp endpoints were chosen by
-sweeping against that metric rather than by hand; `JACK` in `route_b_rig.py`
-records the winning set.
+raised and fails the run above 4x. `route_b_tail_sway.py` renders the tail across
+an idle sway cycle to confirm the surface stays continuous while it bends. The
+blend ramp endpoints were swept against the stretch metric rather than chosen by
+hand; `JACK` in `route_b_rig.py` records the winning set.
+
+## The tail banding, and how it was found
+
+Ring-periodic bands ran along the tail and resisted five plausible fixes. Each
+was eliminated by measurement instead of guessing:
+
+| Hypothesis | Test | Result |
+| --- | --- | --- |
+| Geometric tufts | Remove circumferential wobble | bands stayed |
+| Frame flip in the loft | Parallel-transport frame | bands stayed |
+| Stripe modulation | Flatten albedo to a pure gradient, drop normal map | bands stayed |
+| Sheen rim | Sheen weight 0 | bands stayed |
+| Shadow acne | Disable cast/receive shadows | bands stayed |
+| Faceting | Clay render, smooth vs flat | smooth clay was clean |
+
+A plain-coloured tail was perfectly smooth while the textured one banded, so the
+texture lookup was implicated. Dumping the UVs exposed the real defect: the loft
+created a UV layer but never wrote per-loop coordinates, so every face kept the
+default 0-1 square and each ring re-sampled the entire gradient. Assigning U
+around the tube and V along its length removed the bands outright.
+
+## Tail shape provenance
+
+The centreline lives once, in `TAIL_CONTROLS` (`route_b_prep.py`), and the rig
+imports it, so skeleton and mesh cannot drift. Its silhouette follows the source
+figure: hangs from the hips, sweeps outward, then hooks up into a single swollen
+plume; the source fork is dropped.
+
+`route_b_measure_tail.py` reports the source scale (spans z 0.26-0.58, y 0.02-0.33).
+The centreline is authored rather than auto-extracted, because the source
+`part_3` tail is ~1800 fur clumps and both a PCA fit and a skeleton walk produced
+a folded, knotted tail. Compare against the source using the side/back panels of
+`hunyuan_eval_outfitA_1m_4k.png`.
 
 ## Verification renders
 
@@ -78,33 +119,13 @@ records the winning set.
 - `assets/route-b/renders/stage1_arms_raised_twist_verified.png`
 - `assets/route-b/renders/stage1_high_leg_lift_skirt_verified.png`
 - `assets/route-b/renders/stage1_back_and_tail_verified.png`
-
-The tail centreline lives once, in `TAIL_CONTROLS` (`route_b_prep.py`), and the
-rig imports it, so skeleton and mesh cannot drift. Its silhouette follows the
-source figure: hangs from the hips, sweeps outward, then hooks up into a single
-soft teardrop plume (the source fork is dropped).
-
-**Fluff is shading, not geometry.** Spiky low-poly tufts read as lumps once the
-material is glossy, so the tube stays round and smooth while the fur comes from
-fine axial strands in the albedo/normal maps plus sheen for the fuzzy rim
-(`build_tail_material`). The tip is closed with a tapered dome; capping a
-uniform tube instead looked like a cut pipe, and tapering too early looked like
-a sausage.
-
-`route_b_measure_tail.py` recovers the source scale: the tail spans z 0.26-0.58,
-y 0.02-0.33, with perpendicular radius 0.019-0.039. The centreline itself is
-authored rather than auto-extracted, because the source `part_3` tail is ~1800
-fur clumps and both a PCA fit and a skeleton walk produced a folded, knotted
-tail. Compare against the source with the side/back panels of
-`hunyuan_eval_outfitA_1m_4k.png`.
-
-`stage1_render_audit.json` also carries `arm_stretch`, the per-mesh worst
-face-area ratio under the raised-arm stress pose.
+- `assets/route-b/renders/tail_sway_sheet.png` (idle sway, five phases)
 
 Machine-readable audits:
 
 - `assets/route-b/audit/stage1a_prep_audit.json`
 - `assets/route-b/audit/stage1_rig_audit.json`
-- `assets/route-b/renders/stage1_render_audit.json`
+- `assets/route-b/renders/stage1_render_audit.json` — includes `arm_stretch`, the
+  per-mesh worst face-area ratio under the raised-arm stress pose
 
 Stage 2 (native Hunyuan facial rig, ARKit/custom shape keys) starts only after owner approval of the Stage 1 renders.

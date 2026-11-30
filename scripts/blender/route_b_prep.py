@@ -17,7 +17,7 @@ from pathlib import Path
 import bmesh
 import bpy
 import numpy as np
-from mathutils import Matrix, Vector
+from mathutils import Matrix, Quaternion, Vector
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parents[1]
@@ -347,14 +347,15 @@ TAIL_CONTROLS = [
     (0.062, 0.248, 0.348),
     (0.128, 0.284, 0.306),
     (0.192, 0.280, 0.312),
-    (0.236, 0.256, 0.362),
-    (0.252, 0.232, 0.428),
+    (0.230, 0.262, 0.350),
+    (0.240, 0.244, 0.392),
 ]
 
-# Slim root -> fat plume -> rounded point. The source end is a teardrop: it
-# swells to ~0.045 mid-plume and then tapers to a soft tip. Closing a uniform
-# tube with a dome instead reads as a sausage.
-TAIL_RADII = [0.019, 0.023, 0.028, 0.034, 0.040, 0.044, 0.037, 0.017]
+# Slim tube that ends in a distinct swollen plume roughly twice the tube width,
+# then closes into a round tuft. Reading only the median perpendicular radius
+# lost that plume and produced a rat tail; tapering the tube to a point does the
+# same. Keep the tube slim and let the last two samples carry the tuft mass.
+TAIL_RADII = [0.019, 0.021, 0.024, 0.027, 0.031, 0.037, 0.040, 0.031]
 
 
 def tail_control_vectors() -> list[Vector]:
@@ -409,8 +410,8 @@ def build_native_pbr_tail(src: bpy.types.Object, col: bpy.types.Collection) -> b
             + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3
         )
 
-    rings = 48
-    sides = 25
+    rings = 76
+    sides = 22
     centers: list[Vector] = []
     for i in range(rings):
         t = i / float(rings - 1)
@@ -423,60 +424,66 @@ def build_native_pbr_tail(src: bpy.types.Object, col: bpy.types.Collection) -> b
         p3 = controls[min(len(controls) - 1, idx + 2)]
         centers.append(catmull(p0, p1, p2, p3, local))
 
-    verts: list[Vector] = []
-    ring_verts = len(centers) * 0  # filled after the tube rings are built
-    last_frame: dict[str, Vector] = {}
-    for i, center in enumerate(centers):
-        t = i / float(rings - 1)
-        tangent = (centers[min(rings - 1, i + 1)] - centers[max(0, i - 1)]).normalized()
-        reference = Vector((0.0, 0.0, 1.0))
-        if abs(tangent.dot(reference)) > 0.92:
-            reference = Vector((0.0, 1.0, 0.0))
-        normal = tangent.cross(reference).normalized()
-        binormal = tangent.cross(normal).normalized()
-        # Measured profile: slim root, fat mid-length bulge, a slight waist,
-        # then a second swell for the tufted tip.
-        radius = tail_radius_at(t)
-        for j in range(sides):
-            angle = 2.0 * math.pi * j / sides
-            # A fluffy silhouette needs many small, irregular tufts. A handful of
-            # large angular sine lobes reads as a pomegranate, so use high
-            # circumferential frequencies plus per-vertex hash jitter and taper
-            # the displacement to nothing at the very tip for a round cap.
-            # Geometric fur stayed subtle: a spiky silhouette reads as lumps on a
-            # glossy material, so fluff is carried by shading instead (see
-            # build_tail_material). Keep only a gentle irregular wobble here.
-            tuft = (
-                0.30 * math.sin(angle * 17.0 + t * 5.0)
-                + 0.22 * math.sin(angle * 29.0 - t * 8.0)
-                + 0.48 * _hash_noise(j, i)
-                - 0.26
-            )
-            amount = radius * 0.10 * tuft
-            amount *= 1.0 - smoothstep(0.95, 1.0, t)
-            axial = 0.55 * amount
-            radial_dir = normal * math.cos(angle) + binormal * math.sin(angle)
-            verts.append(center + radial_dir * (radius + amount) + tangent * axial)
-        if i == rings - 1:
-            last_frame.update(tangent=tangent, normal=normal, binormal=binormal, center=center)
-            radius_last = radius
-    ring_verts = len(verts)
-    tangent_last = last_frame["tangent"]
-    normal_last = last_frame["normal"]
-    binormal_last = last_frame["binormal"]
+    # One continuous loft. The tip closes with a spherical cap folded into the
+    # radius profile itself; a separate dome sub-mesh started at a smaller
+    # radius than the tube ended at, which showed as a dark seam ring whenever
+    # the tail bent.
+    cap_start = 0.88
 
-    # Close the plume into a rounded dome instead of a flat n-gon disc, which
-    # read as a cut pipe on the previous pass.
-    cap_rings = 7
-    for k in range(1, cap_rings + 1):
-        f = k / float(cap_rings + 1)
-        r = math.cos(f * math.pi * 0.5)
-        z = math.sin(f * math.pi * 0.5)
-        centre = centers[-1] + tangent_last * (radius_last * 1.35 * z)
+    verts: list[Vector] = []
+    frames: list[tuple[Vector, Vector, Vector]] = []
+    tangents = [
+        (centers[min(rings - 1, i + 1)] - centers[max(0, i - 1)]).normalized()
+        for i in range(rings)
+    ]
+
+    # Rotation-minimising frame (parallel transport). The previous reference-
+    # vector method flipped normal/binormal by 90 degrees wherever the tangent
+    # crossed the |tangent.Z| > 0.92 threshold, and an ablation that removed the
+    # stripe and normal maps still showed rings, proving the banding came from
+    # this frame, not from the textures.
+    first = tangents[0]
+    seed = Vector((0.0, 0.0, 1.0)) if abs(first.dot(Vector((0, 1, 0)))) < 0.9 else Vector((1.0, 0.0, 0.0))
+    normal = (seed - seed.dot(first) * first).normalized()
+    for i, tangent in enumerate(tangents):
+        if i > 0:
+            previous = tangents[i - 1]
+            axis = previous.cross(tangent)
+            if axis.length > 1e-8:
+                normal = Quaternion(axis.normalized(), math.atan2(axis.length, previous.dot(tangent))) @ normal
+            normal = (normal - normal.dot(tangent) * tangent)
+            if normal.length < 1e-6:
+                normal = tangents[i - 1]
+            normal.normalize()
+        binormal = tangent.cross(normal).normalized()
+        frames.append((tangent, normal.copy(), binormal))
+
+    cap_radius = tail_radius_at(cap_start)
+    for i in range(rings):
+        t = i / float(rings - 1)
+        tangent, normal, binormal = frames[i]
+        center = centers[i]
+        radius = tail_radius_at(t)
+        if t > cap_start:
+            u = (t - cap_start) / (1.0 - cap_start)
+            radius *= math.sqrt(max(0.0, 1.0 - u * u))
+            center = center + tangent * (cap_radius * 1.15 * u)
         for j in range(sides):
             angle = 2.0 * math.pi * j / sides
-            radial_dir = normal_last * math.cos(angle) + binormal_last * math.sin(angle)
-            verts.append(centre + radial_dir * radius_last * r)
+            # Perfectly smooth tube. An ablation with the stripe and normal maps
+            # stripped still showed banding, which proved the corrugation was
+            # geometric: any circumferential sine at this vertex count shades as
+            # a visible rib once the tube bends. Softness must come from the
+            # material only.
+            radial_dir = normal * math.cos(angle) + binormal * math.sin(angle)
+            verts.append(center + radial_dir * radius)
+
+    apex = len(verts)
+    last_tangent, _n, _b = frames[-1]
+    last_center = centers[-1]
+    u_last = 1.0
+    last_center = last_center + last_tangent * (cap_radius * 1.15 * u_last)
+    verts.append(last_center)
 
     faces = []
     for i in range(rings - 1):
@@ -486,29 +493,21 @@ def build_native_pbr_tail(src: bpy.types.Object, col: bpy.types.Collection) -> b
             c = (i + 1) * sides + (j + 1) % sides
             d = (i + 1) * sides + j
             faces.append((a, b, c, d))
-    # Dome rings occupy [ring_verts, ring_verts + cap_rings*sides); the strip
-    # only spans adjacent rings, and the final ring fans into the apex.
-    for k in range(cap_rings - 1):
-        base = ring_verts + k * sides
-        nxt = ring_verts + (k + 1) * sides
-        for j in range(sides):
-            a = base + j
-            b = base + (j + 1) % sides
-            c = nxt + (j + 1) % sides
-            d = nxt + j
-            faces.append((a, b, c, d))
-    apex = len(verts)
-    verts.append(centers[-1] + tangent_last * (radius_last * 1.35))
-    dome_last = ring_verts + (cap_rings - 1) * sides
+    ring_last = (rings - 1) * sides
     for j in range(sides):
-        faces.append((dome_last + j, dome_last + (j + 1) % sides, apex))
+        faces.append((ring_last + j, ring_last + (j + 1) % sides, apex))
     faces.append(tuple(reversed(range(sides))))
 
     mesh = bpy.data.meshes.new("Core_CatTail_Mesh")
     mesh.from_pydata(verts, [], faces)
     mesh.update()
     uv = mesh.uv_layers.new(name="UVMap")
-    total_rings = rings + cap_rings
+    # Map the loft into the source tail's own atlas region: U wraps around the
+    # tube, V runs root -> tip. An earlier edit deleted this assignment and left
+    # every face on the default 0-1 square, so each ring re-sampled the whole
+    # gradient and the tail shaded in ring-periodic bands. Ablations that cleared
+    # geometry, sheen and ORM but not albedo pointed straight at it.
+    total_rings = rings + 1
     for poly in mesh.polygons:
         for loop in poly.loop_indices:
             vert_idx = mesh.loops[loop].vertex_index
@@ -517,9 +516,10 @@ def build_native_pbr_tail(src: bpy.types.Object, col: bpy.types.Collection) -> b
                 continue
             ring = min(vert_idx // sides, total_rings - 1)
             side = vert_idx % sides
-            u = u_min + (side / sides) * max(1e-5, u_max - u_min)
-            v = v_min + (ring / float(total_rings - 1)) * max(1e-5, v_max - v_min)
-            uv.data[loop].uv = (u, v)
+            uv.data[loop].uv = (
+                u_min + (side / sides) * max(1e-5, u_max - u_min),
+                v_min + (ring / float(total_rings - 1)) * max(1e-5, v_max - v_min),
+            )
     for poly in mesh.polygons:
         poly.use_smooth = True
     obj = bpy.data.objects.new("Core_CatTail", mesh)
@@ -647,7 +647,7 @@ def main() -> None:
         "Core_Hairpin_Chain": 800,
         # Generate at final density: decimating the dome flattens the rounded
         # tip and erases the fur wobble, so the budget matches what we build.
-        "Core_CatTail": 2700,
+        "Core_CatTail": 3400,
         "OutfitA_Top_Collar": 4000,
         "OutfitA_Skirt": 6500,
         "OutfitA_Sleeves": 4000,

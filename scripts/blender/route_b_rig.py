@@ -307,61 +307,37 @@ def build_rig_skirt(old: bpy.types.Object, outfit: str) -> bpy.types.Object:
 
 
 def build_tail_material(tex_dir: Path) -> bpy.types.Material:
-    """Fluffy tail carried by shading, not by a spiky silhouette.
+    """Smooth matte tube with a fuzzy rim: the tail's softness is all shading.
 
-    A low-poly tail with geometric tufts reads as lumps once the material is
-    glossy, so the tube stays round and smooth and fur comes from fine axial
-    strands (normal + albedo streaks), high broad roughness, and sheen for the
-    fuzzy rim. U axis runs around the tail, V along its length.
+    Ablation history matters here. Geometric tufts read as lumps, per-ring
+    jitter and a reference-vector frame both produced lengthwise corrugation,
+    and stripe modulation in the albedo/normal/roughness maps read as ribs once
+    the tube bent. So the geometry is a clean loft and these maps carry only the
+    root-to-tip colour gradient; sheen supplies the fuzzy silhouette.
+    U runs around the tail, V along its length.
     """
     tex_dir.mkdir(parents=True, exist_ok=True)
-    width, height = 512, 1024
+    width, height = 64, 1024
     v = np.linspace(0.0, 1.0, height, dtype=np.float32)[:, None]
-    u = np.linspace(0.0, 1.0, width, dtype=np.float32)[None, :]
 
     root = np.array([0.56, 0.43, 0.86], dtype=np.float32)
     tip = np.array([0.96, 0.66, 0.88], dtype=np.float32)
-    # Gradient only varies along V, so broadcast it across the full map.
     rgb = np.zeros((height, width, 3), dtype=np.float32)
     rgb += (root[None, None, :] + (tip - root)[None, None, :] * v[:, None, :])
 
-    # Strand pattern: many fine axial lines with slow wobble along the length.
-    strands = (
-        np.sin((u * 148.0 + v * 5.0 + 0.9 * np.sin(v * 22.0)) * 2.0 * math.pi)
-        + 0.55 * np.sin((u * 211.0 - v * 3.0) * 2.0 * math.pi)
-        + 0.35 * np.sin((u * 77.0 + v * 9.0) * 2.0 * math.pi)
-    )
-    strands = strands / strands.max()
-    # Lighter root, slightly deeper tip so strands stay visible on the plume.
-    depth = 0.10 + 0.06 * v  # (height, 1), broadcasts across U
-    rgb = np.clip(rgb * (1.0 + depth * strands)[..., None], 0.0, 1.0)
-
     albedo_arr = np.ones((height, width, 4), dtype=np.float32)
     albedo_arr[:, :, :3] = rgb
-    albedo_arr[:, :, 3] = 1.0
 
-    # Fur is matte: high roughness with strand modulation, no metallic coat.
-    rough = 0.72 + 0.14 * strands
+    # Uniform matte: any roughness modulation reappeared as banding.
     orm_arr = np.ones((height, width, 4), dtype=np.float32)
     orm_arr[:, :, 0] = 1.0
-    orm_arr[:, :, 1] = np.clip(rough, 0.0, 1.0)
+    orm_arr[:, :, 1] = 0.76
     orm_arr[:, :, 2] = 0.0
-
-    # Axial grooves: perturb the U normal only, so highlights streak lengthwise.
-    d_strand = (
-        np.cos((u * 148.0 + v * 5.0 + 0.9 * np.sin(v * 22.0)) * 2.0 * math.pi) * 148.0
-        + 0.55 * np.cos((u * 211.0 - v * 3.0) * 2.0 * math.pi) * 211.0
-    )
-    d_strand = d_strand / np.abs(d_strand).max()
-    normal_arr = np.ones((height, width, 4), dtype=np.float32)
-    normal_arr[:, :, 0] = np.clip(0.5 + 0.30 * d_strand, 0.0, 1.0)
-    normal_arr[:, :, 1] = 0.5
-    normal_arr[:, :, 2] = 1.0
 
     def save_array(name: str, array: np.ndarray, colorspace: str) -> bpy.types.Image:
         image = bpy.data.images.new(name, width=width, height=height, alpha=True)
         image.colorspace_settings.name = colorspace
-        image.pixels.foreach_set(array.ravel())
+        image.pixels.foreach_set(array.astype(np.float32).ravel())
         path = tex_dir / f"{name}.png"
         image.filepath_raw = str(path)
         image.file_format = "PNG"
@@ -371,7 +347,7 @@ def build_tail_material(tex_dir: Path) -> bpy.types.Material:
 
     albedo = save_array("RouteB_Tail_Albedo", albedo_arr, "sRGB")
     orm = save_array("RouteB_Tail_ORM", orm_arr, "Non-Color")
-    normal = save_array("RouteB_Tail_Normal", normal_arr, "Non-Color")
+
     mat = bpy.data.materials.new("RouteB_Tail_FurPBR")
     mat.use_nodes = True
     nodes = mat.node_tree.nodes
@@ -380,9 +356,9 @@ def build_tail_material(tex_dir: Path) -> bpy.types.Material:
     out = nodes.new("ShaderNodeOutputMaterial")
     bsdf = nodes.new("ShaderNodeBsdfPrincipled")
     # Sheen is what makes the silhouette read fuzzy at grazing angles; coat 0
-    # removes the plastic specular that flattened the earlier attempt.
-    bsdf.inputs["Sheen Weight"].default_value = 0.85
-    bsdf.inputs["Sheen Roughness"].default_value = 0.32
+    # removes the plastic specular that flattened the earlier attempts.
+    bsdf.inputs["Sheen Weight"].default_value = 0.70
+    bsdf.inputs["Sheen Roughness"].default_value = 0.52
     bsdf.inputs["Sheen Tint"].default_value = (1.0, 0.86, 0.95, 1.0)
     bsdf.inputs["Coat Weight"].default_value = 0.0
     bsdf.inputs["Subsurface Weight"].default_value = 0.04
@@ -397,11 +373,6 @@ def build_tail_material(tex_dir: Path) -> bpy.types.Material:
     links.new(tex_orm.outputs["Color"], sep.inputs["Color"])
     links.new(sep.outputs["Green"], bsdf.inputs["Roughness"])
     links.new(sep.outputs["Blue"], bsdf.inputs["Metallic"])
-    tex_n = nodes.new("ShaderNodeTexImage")
-    tex_n.image = normal
-    normal_map = nodes.new("ShaderNodeNormalMap")
-    links.new(tex_n.outputs["Color"], normal_map.inputs["Color"])
-    links.new(normal_map.outputs["Normal"], bsdf.inputs["Normal"])
     return mat
 
 
