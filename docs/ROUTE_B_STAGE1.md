@@ -35,27 +35,52 @@ blender --background --python scripts/blender/route_b_render_verify.py -- \
 | Native Hunyuan face/body/hair | Preserved |
 | VRoid geometry imported | No |
 | PBR maps | Albedo / ORM / Normal preserved at 2K |
-| Outfit A triangles | 55,564 |
+| Rest pose | Native **A-pose** (see below) |
+| Outfit A triangles | 53,564 |
 | Outfit B triangles | 52,464 |
 | Armature bones | 84 |
 | Unweighted vertices | 0 |
 | Orphaned vertex groups | 0 |
+| Vertices over 4 influences | 0 (pruned when writing) |
 | Facial shape keys | 0 |
+| Worst face stretch, arms raised | 3.0x, 0 faces over 4x |
 | Outfit A boot sole min Z | `+0.00014 m` |
 | Outfit B boot sole min Z | `-0.00008 m` |
 | Forearm twist | `COPY_ROTATION`, influence `0.45` |
 | Cat tail | Single continuous S-curve, native tail UV/PBR region |
-| Sleeve refinement | Tapered radial volume, shoulder anchor blend, 1.8 mm rim |
-| Skirt refinement | 6 radial sectors / 12 skirt bones with monotonic leg blend |
+| Skirt | 6 radial sectors / 12 skirt bones, monotonic leg blend |
 
 `DC <= 90` and `TRI <= 65k` remain telemetry guardrails, not reasons to flatten the face or silhouette.
 
+## Two decisions that fixed the Stage 1 deformation
+
+**Keep the native A-pose.** Forcing the Hunyuan figure into a T-pose tore the
+flared sleeves into horizontal wings and smeared the atlas UVs into geometric
+patchwork. VRM / `three-vrm` retarget an A-pose rest skeleton directly, so the
+rig now follows the measured sleeve axis instead of fighting it.
+
+**Never blend unrelated bones across one face.** The coarse native body mesh has
+mittens that sit right beside the thighs at rest, and the shoulder bone passes
+within ~0.12 m of the neck. Proximity-based weights therefore put `Hand` and
+`UpperLeg`, or `Shoulder` and `Neck`, on the corners of the same triangle and
+shredded it by 100-600x when the arm raised. Body mesh *islands* are now
+classified as arm or leg regions with no cross-chain blend, and the jacket ramp
+is a continuous distance comparison.
+
+`route_b_render_verify.py` measures the worst face-area inflation with both arms
+raised and fails the run above 4x. The blend ramp endpoints were chosen by
+sweeping against that metric rather than by hand; `JACK` in `route_b_rig.py`
+records the winning set.
+
 ## Verification renders
 
-- `assets/route-b/renders/stage1_tpose_verified.png`
+- `assets/route-b/renders/stage1_apose_verified.png`
 - `assets/route-b/renders/stage1_arms_raised_twist_verified.png`
 - `assets/route-b/renders/stage1_high_leg_lift_skirt_verified.png`
 - `assets/route-b/renders/stage1_back_and_tail_verified.png`
+
+`stage1_render_audit.json` also carries `arm_stretch`, the per-mesh worst
+face-area ratio under the raised-arm stress pose.
 
 Machine-readable audits:
 

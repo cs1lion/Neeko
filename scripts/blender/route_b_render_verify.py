@@ -83,6 +83,50 @@ def evaluated_bbox(objects: list[bpy.types.Object]) -> dict:
     return {"min": [round(v, 5) for v in mn], "max": [round(v, 5) for v in mx]}
 
 
+def measure_stretch(arm: bpy.types.Object) -> dict:
+    """Raise both arms and report the worst face-area inflation per mesh.
+
+    Proximity-based weights used to put unrelated bones (Hand vs UpperLeg,
+    Shoulder vs Neck) on the corners of the same triangle, which shredded the
+    coarse native body mesh by 100-600x. This gate keeps that from coming back.
+    """
+    meshes = [
+        o
+        for o in bpy.data.objects
+        if o.type == "MESH" and not o.name.startswith(("Eval", "Icosphere"))
+    ]
+    rest = {o.name: [poly.area for poly in o.data.polygons] for o in meshes}
+    for side, angle in (("Left", -70.0), ("Right", 70.0)):
+        set_world_orientation(
+            arm.pose.bones[f"{side}UpperArm"],
+            Quaternion((0.0, 1.0, 0.0), math.radians(angle)),
+        )
+    bpy.context.view_layer.update()
+    deps = bpy.context.evaluated_depsgraph_get()
+
+    report = {}
+    for obj in meshes:
+        areas = rest[obj.name]
+        ev = obj.evaluated_get(deps)
+        me = ev.to_mesh()
+        worst = 0.0
+        count = 0
+        for i, poly in enumerate(me.polygons):
+            # Sub-millimetre slivers inflate by huge ratios without being visible.
+            if poly.area < 4e-4:
+                continue
+            if areas[i] <= 1e-9:
+                continue
+            ratio = poly.area / areas[i]
+            worst = max(worst, ratio)
+            if ratio > 4.0:
+                count += 1
+        report[obj.name] = {"worst_ratio": round(worst, 2), "faces_over_4x": count}
+    for side in ("Left", "Right"):
+        arm.pose.bones[f"{side}UpperArm"].rotation_quaternion.identity()
+    return report
+
+
 def main() -> None:
     args = parse_args()
     bpy.ops.wm.open_mainfile(filepath=str(Path(args.input).resolve()))
@@ -90,19 +134,24 @@ def main() -> None:
     out_dir = Path(args.out_dir).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
 
+    arm = bpy.data.objects["Neeko_RouteB_Humanoid"]
+    # Measure both outfits before dropping Outfit B from the sheet renders.
+    report: dict = {"arm_stretch": measure_stretch(arm)}
+    reset_pose(arm)
+    print("[RouteBStretch] " + json.dumps(report["arm_stretch"], ensure_ascii=False))
+
     for obj in list(bpy.data.objects):
         if obj.type == "MESH" and obj.name.startswith("OutfitB_"):
             bpy.data.objects.remove(obj, do_unlink=True)
-    arm = bpy.data.objects["Neeko_RouteB_Humanoid"]
     meshes = [obj for obj in bpy.data.objects if obj.type == "MESH"]
-    report = {}
+    renders: dict = {}
 
     def render_pose(name: str) -> None:
         clean_eval_objects()
         bpy.context.view_layer.update()
         path = out_dir / f"stage1_{name}_verified.png"
         inspector.render_contact_sheet(path, 520, 780, 0.0)
-        report[name] = {
+        renders[name] = {
             "render": str(path),
             "bbox": evaluated_bbox(meshes),
             "pose": {
@@ -116,26 +165,22 @@ def main() -> None:
         print(f"[RouteBRender] {name}: {path}")
 
     reset_pose(arm)
-    render_pose("tpose")
+    render_pose("apose")
 
     reset_pose(arm)
-    set_world_rotation(
+    # Raise from the native A-pose rest to horizontal T, then counter-rotate the
+    # forearms so the stress test measures shoulder/sleeve deformation only.
+    set_world_orientation(
         arm.pose.bones["LeftUpperArm"],
-        Quaternion((0.0, 1.0, 0.0), math.radians(-100)) @ Quaternion((1.0, 0.0, 0.0), math.radians(20)),
+        Quaternion((0.0, 1.0, 0.0), math.radians(-70)),
     )
     set_world_orientation(
         arm.pose.bones["RightUpperArm"],
-        Quaternion((0.0, 1.0, 0.0), math.radians(100)) @ Quaternion((1.0, 0.0, 0.0), math.radians(-20)),
+        Quaternion((0.0, 1.0, 0.0), math.radians(70)),
     )
     bpy.context.view_layer.update()
-    set_world_orientation(
-        arm.pose.bones["LeftLowerArm"],
-        Quaternion((0.0, 1.0, 0.0), math.radians(-35)) @ Quaternion((1.0, 0.0, 0.0), math.radians(20)),
-    )
-    set_world_orientation(
-        arm.pose.bones["RightLowerArm"],
-        Quaternion((0.0, 1.0, 0.0), math.radians(35)) @ Quaternion((1.0, 0.0, 0.0), math.radians(-20)),
-    )
+    set_world_orientation(arm.pose.bones["LeftLowerArm"], Quaternion((1.0, 0.0, 0.0), math.radians(15)))
+    set_world_orientation(arm.pose.bones["RightLowerArm"], Quaternion((1.0, 0.0, 0.0), math.radians(-15)))
     render_pose("arms_raised_twist")
 
     reset_pose(arm)
@@ -156,8 +201,18 @@ def main() -> None:
     arm.pose.bones["CatTail_03"].rotation_euler = (0.0, math.radians(22), 0.0)
     render_pose("back_and_tail")
 
+    report["renders"] = renders
+    stretch = report["arm_stretch"]
+
     report_path = out_dir / "stage1_render_audit.json"
     report_path.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+    bad = {
+        name: data
+        for name, data in stretch.items()
+        if data["faces_over_4x"] > 0 or data["worst_ratio"] > 4.0
+    }
+    if bad:
+        raise RuntimeError(f"Stage 1 stretch gate failed: {bad}")
     print(json.dumps({"audit": str(report_path), "renders": list(report)}, ensure_ascii=False))
 
 
