@@ -28,7 +28,7 @@ import {
 } from './fast-voice-llm.js';
 import { FillerRouter } from './filler-router.js';
 import { SentenceChunker, stripSpokenMarkdown } from './sentence-chunker.js';
-import { sanitizeTtsText } from './tts-text-sanitizer.js';
+import { sanitizeTtsText, StreamingBracketCueStripper } from './tts-text-sanitizer.js';
 import { VoiceActionGuard } from './voice-action-guard.js';
 import type {
   VoiceSocketCloseReason,
@@ -813,7 +813,9 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
       options.isSyntheticGreeting || options.isBackgroundTask ? null : state.lastAsrTailMs;
     state.lastAsrTailMs = null;
 
-    const chunker = new SentenceChunker();
+    const useFishTags = this.ttsVendor === 'fish';
+    const chunker = new SentenceChunker({ preserveFishEmotionTags: useFishTags });
+    const uiCueStripper = new StreamingBracketCueStripper();
     // Timeline-aligned emotion cues (issue #31): each TTS sentence gets a segment id
     // plus two anchors for the client's playback clock. `startByte` is a strict lower
     // bound (vendors synthesize sentences sequentially over one stream, so sentence
@@ -904,14 +906,18 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
         bodyState: state.bodyState,
         capabilitiesBlock: this.actionGuard.buildCapabilitiesPromptBlock(state.bodyState),
         fillerText: options.fillerText,
+        enableFishEmotionTags: useFishTags,
       });
 
       const enqueueTtsSentence = (rawSentence: string) => {
-        const sentence = sanitizeTtsText(rawSentence);
+        const sentence = sanitizeTtsText(rawSentence, { preserveFishEmotionTags: useFishTags });
         if (!sentence || turnEnded || state.closed || turnId !== state.activeOutputTurnId) return;
+        const cleanSpokenSentence = useFishTags
+          ? sanitizeTtsText(rawSentence, { preserveFishEmotionTags: false })
+          : sentence;
         this.budgetTracker.recordTtsText(sentence, this.ttsVendor, this.ttsModel);
         const segmentId = enqueuedSegmentCount++;
-        segmentCharCounts.push(sentence.length);
+        segmentCharCounts.push((cleanSpokenSentence || sentence).length);
         ttsSendChain = ttsSendChain.then(async () => {
           const activeTts = ttsHolder.session;
           if (turnEnded || !activeTts || state.closed || turnId !== state.activeOutputTurnId) return;
@@ -937,7 +943,11 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
           const startMs = Math.round((state.currentTurnPcmBytes / (24_000 * 2)) * 1000);
           await activeTts.pushTextDelta(sentence);
           const endMs = Math.round((state.currentTurnPcmBytes / (24_000 * 2)) * 1000);
-          state.sentenceWindows.push({ text: sentence, startMs, endMs: Math.max(startMs, endMs) });
+          state.sentenceWindows.push({
+            text: cleanSpokenSentence || sentence,
+            startMs,
+            endMs: Math.max(startMs, endMs),
+          });
         });
         // Prevent unhandledRejection if streamTurn throws before ttsSendChain is awaited
         ttsSendChain.catch(() => {});
@@ -975,13 +985,16 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
           if (firstBodyTokenAtMs === null && delta.length > 0) {
             firstBodyTokenAtMs = this.clock.nowMs();
           }
-          state.currentAssistantText += delta;
-          state.socket.sendJson({
-            type: 'voice.assistant.text_delta',
-            turnId,
-            seq: llmSeq++,
-            textDelta: delta,
-          });
+          const uiDelta = uiCueStripper.push(delta);
+          if (uiDelta.length > 0) {
+            state.currentAssistantText += uiDelta;
+            state.socket.sendJson({
+              type: 'voice.assistant.text_delta',
+              turnId,
+              seq: llmSeq++,
+              textDelta: uiDelta,
+            });
+          }
           for (const sentence of chunker.push(delta)) {
             enqueueTtsSentence(sentence);
           }
@@ -995,6 +1008,17 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
       if (state.closed || turnId !== state.activeOutputTurnId) {
         await ttsConnectPromise;
         return;
+      }
+
+      const tailUiDelta = uiCueStripper.flush();
+      if (tailUiDelta.length > 0) {
+        state.currentAssistantText += tailUiDelta;
+        state.socket.sendJson({
+          type: 'voice.assistant.text_delta',
+          turnId,
+          seq: llmSeq++,
+          textDelta: tailUiDelta,
+        });
       }
 
       for (const rest of chunker.flush()) {

@@ -1,9 +1,18 @@
 import type { VoiceBodyOutfit } from '@neeko/protocol';
 import type { TurnInterruptBus } from './turn-interrupt-bus.js';
 
+export type VoiceFillerCategory =
+  | 'curious'
+  | 'playful'
+  | 'confirm'
+  | 'off_duty_chill'
+  | 'tsundere'
+  | 'late_night_soft'
+  | 'eureka';
+
 export interface VoiceFillerManifestEntry {
   readonly id: string;
-  readonly category: 'curious' | 'playful' | 'confirm' | 'off_duty_chill';
+  readonly category: VoiceFillerCategory;
   readonly text: string;
   readonly durationMs: number;
   readonly mood: string;

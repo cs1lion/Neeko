@@ -10,6 +10,7 @@ const PUBLIC_DIR = path.resolve(__dirname, '../../../public');
 const ANIMATIONS_DIR = path.join(PUBLIC_DIR, 'animations');
 const ANIMATIONS_MANIFEST_PATH = path.join(ANIMATIONS_DIR, 'manifest.json');
 const FILLERS_MANIFEST_PATH = path.join(PUBLIC_DIR, 'audio/fillers/manifest.json');
+const FOLEY_MANIFEST_PATH = path.join(PUBLIC_DIR, 'audio/foley/manifest.json');
 
 const GLB_MAGIC = 0x46546c67; // 'glTF'
 const JSON_CHUNK_TYPE = 0x4e4f534a; // 'JSON'
@@ -156,16 +157,35 @@ function quaternionErrorDeg(
 }
 
 describe('Baked filler manifest integrity', () => {
-  it('ships all 20 fillers with `?v=<8-char content hash>` URLs matching on-disk PCM bytes', () => {
+  it('ships >= 20 fillers with `?v=<8-char content hash>` URLs matching on-disk PCM bytes', () => {
     const manifest = JSON.parse(
       fs.readFileSync(FILLERS_MANIFEST_PATH, 'utf8'),
     ) as FillerManifestEntry[];
-    expect(manifest).toHaveLength(20);
+    expect(manifest.length).toBeGreaterThanOrEqual(20);
 
     for (const entry of manifest) {
       expect(entry.audioUrl).toMatch(/^\/audio\/fillers\/[a-z0-9_]+\.pcm\?v=[0-9a-f]{8}$/);
       expect(entry.durationMs).toBeGreaterThanOrEqual(400);
       expect(entry.durationMs).toBeLessThan(6_000);
+
+      const pcmPath = path.join(PUBLIC_DIR, entry.audioUrl.replace(/^\//, '').split('?')[0]!);
+      const bytes = fs.readFileSync(pcmPath);
+      expect(entry.byteLength).toBe(bytes.byteLength);
+      expect(entry.audioUrl.split('?v=')[1]).toBe(hash8(bytes));
+    }
+  });
+
+  it('validates optional foley manifest entries when present', () => {
+    if (!fs.existsSync(FOLEY_MANIFEST_PATH)) return;
+    const manifest = JSON.parse(
+      fs.readFileSync(FOLEY_MANIFEST_PATH, 'utf8'),
+    ) as FillerManifestEntry[];
+    expect(manifest.length).toBeGreaterThan(0);
+
+    for (const entry of manifest) {
+      expect(entry.audioUrl).toMatch(/^\/audio\/foley\/[a-z0-9_]+\.pcm\?v=[0-9a-f]{8}$/);
+      expect(entry.durationMs).toBeGreaterThanOrEqual(150);
+      expect(entry.durationMs).toBeLessThan(3_000);
 
       const pcmPath = path.join(PUBLIC_DIR, entry.audioUrl.replace(/^\//, '').split('?')[0]!);
       const bytes = fs.readFileSync(pcmPath);

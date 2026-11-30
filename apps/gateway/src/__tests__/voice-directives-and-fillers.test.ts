@@ -20,7 +20,8 @@ import {
   loadFillerManifest,
   type VoiceFillerEntry,
 } from '../voice/filler-router.js';
-import { sanitizeTtsText } from '../voice/tts-text-sanitizer.js';
+import { SentenceChunker } from '../voice/sentence-chunker.js';
+import { sanitizeTtsText, StreamingBracketCueStripper } from '../voice/tts-text-sanitizer.js';
 import {
   defaultCapabilityCandidates,
   loadNeekoCapabilities,
@@ -274,6 +275,34 @@ describe('Step 5A Phase 1 — DirectiveStreamParser, TtsTextSanitizer, VoiceActi
       ),
     ).toBe('哼！ 今天代码零报错！');
     expect(sanitizeTtsText('<act mood="neutral"/>*微笑*（点头）✨……！？')).toBe('');
+  });
+
+  it('TtsTextSanitizer, StreamingBracketCueStripper, and SentenceChunker preserve whitelisted Fish S2 tags for TTS only', () => {
+    expect(
+      sanitizeTtsText('[tsk] [whispering] 笨蛋，别看这里。[叹气][madeup_cue]', {
+        preserveFishEmotionTags: true,
+      }),
+    ).toBe('[tsk] [whispering] 笨蛋，别看这里。');
+
+    const stripper = new StreamingBracketCueStripper();
+    const uiParts = [
+      stripper.push('[ts'),
+      stripper.push('k] 哼，才不是'),
+      stripper.push('[whisp'),
+      stripper.push('ering]专门等你的！'),
+      stripper.flush(),
+    ];
+    expect(uiParts.join('')).toBe('哼，才不是专门等你的！');
+
+    const chunker = new SentenceChunker({ preserveFishEmotionTags: true });
+    const chunks = [
+      ...chunker.push('[whisper'),
+      ...chunker.push('ing] 过来一点，'),
+      ...chunker.push('我只说一遍哦！'),
+      ...chunker.flush(),
+    ];
+    expect(chunks.join('')).toContain('[whispering]');
+    expect(chunks).toEqual(['[whispering] 过来一点，我只说一遍哦！']);
   });
 
   it('VoiceActionGuard enforces sit posture mutex, off_duty headband mutex, eye-VFX mutex, and 3-turn combo cooldown', () => {
@@ -587,5 +616,106 @@ describe('Step 5A Phase 1 — DirectiveStreamParser, TtsTextSanitizer, VoiceActi
     }
     // No TTS session → no segment anchors at all.
     expect(sentMsgs.some((m) => m.type === 'voice.assistant.segment_boundary')).toBe(false);
+  });
+
+  it('VoiceSessionCoordinator forwards Fish S2 tags to TTS while stripping them from subtitles when ttsVendor=fish', async () => {
+    const sentMsgs: VoiceServerMessage[] = [];
+    const ttsInputs: string[] = [];
+    let capturedPrompt = '';
+
+    const coordinator = new VoiceSessionCoordinator({
+      ttsVendor: 'fish',
+      ttsVoiceId: 'test_voice_id',
+      brainTransport: {
+        healthCheck: async () => true,
+        getSnapshot: async () => {
+          throw new Error('x');
+        },
+        enqueueEvent: async () => ({ inserted: true }),
+        simulate: async () => ({ eventId: '1', inserted: true }),
+        debugEmotion: async () => ({}),
+        debugDreaming: async () => ({}),
+      },
+      asrProvider: {
+        providerId: 'fake',
+        async startUtterance(turnId) {
+          return {
+            turnId,
+            async pushPcm() {},
+            async finishUtterance() {
+              return 'Neeko 怎么啦';
+            },
+            async abort() {},
+            onPartial: () => () => {},
+            onFinal: () => () => {},
+            onError: () => () => {},
+          };
+        },
+      },
+      ttsProvider: {
+        providerId: 'fake-fish',
+        async connect(turnId) {
+          return {
+            turnId,
+            async pushTextDelta(text) {
+              ttsInputs.push(text);
+            },
+            async finishText() {},
+            async abort() {},
+            onPcmChunk: () => () => {},
+            onError: () => () => {},
+          };
+        },
+      },
+      llmClient: {
+        async streamTurn({ systemPrompt, onDirective, onTextDelta }) {
+          capturedPrompt = systemPrompt;
+          const p = new DirectiveStreamParser({ onDirective, onText: onTextDelta });
+          p.push('<act mood="pout"/>[tsk] ');
+          p.push('哼，才不是[whisper');
+          p.push('ing]在等你呢！');
+          p.finish();
+          return { fullText: p.getBodyText(), toolDispatchRequests: [] };
+        },
+        async summarizeCall() {
+          return { summaryText: 'ok', todos: [] };
+        },
+      },
+      budgetTracker: new VoiceBudgetTracker({ clock: createFixedClock('2026-11-26T04:00:00.000Z') }),
+      actionGuard: new VoiceActionGuard({ capabilitiesPath: CAPABILITIES_PATH }),
+      fillerRouter: new FillerRouter({ entries: SAMPLE_MANIFEST }),
+    });
+
+    const handle = coordinator.onConnect({
+      sessionId: 'vs_fish_tags',
+      replacedPrior: false,
+      socket: {
+        sendJson: (m) => sentMsgs.push(m),
+        sendBinary: () => {},
+        close: () => {},
+        isOpen: () => true,
+      },
+    });
+
+    await handle.onClientMessage?.({
+      type: 'voice.hello',
+      protocolVersion: PROTOCOL_VERSION,
+      clientSampleRateHz: 48_000,
+      vadProfile: 'headset',
+      mode: 'vad',
+    });
+    await handle.onClientMessage?.({ type: 'voice.utterance.start', turnId: 1 });
+    await handle.onClientMessage?.({ type: 'voice.utterance.end', turnId: 1 });
+
+    expect(capturedPrompt).toContain('[whispering]');
+    expect(ttsInputs.join('')).toContain('[tsk]');
+    expect(ttsInputs.join('')).toContain('[whispering]');
+
+    const subtitleText = sentMsgs
+      .filter((m): m is Extract<VoiceServerMessage, { type: 'voice.assistant.text_delta' }> => m.type === 'voice.assistant.text_delta')
+      .map((m) => m.textDelta)
+      .join('');
+    expect(subtitleText).toBe('哼，才不是在等你呢！');
+    expect(subtitleText).not.toContain('[');
   });
 });

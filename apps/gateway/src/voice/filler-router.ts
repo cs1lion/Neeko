@@ -7,7 +7,14 @@ import type {
   VoiceDirectivePayload,
 } from '@neeko/protocol';
 
-export type FillerCategory = 'curious' | 'playful' | 'confirm' | 'off_duty_chill';
+export type FillerCategory =
+  | 'curious'
+  | 'playful'
+  | 'confirm'
+  | 'off_duty_chill'
+  | 'tsundere'
+  | 'late_night_soft'
+  | 'eureka';
 
 export interface VoiceFillerEntry {
   readonly id: string;
@@ -76,6 +83,12 @@ const CONFIRM_TASK_RE =
 
 const PLAYFUL_RE =
   /哈哈|嘿嘿|搞笑|偷懒|摸鱼|笨|傻|傲娇|女仆|猜猜|考考|考你|笑死|离谱|开玩笑|太可爱|卖萌/;
+
+const TSUNDERE_RE = /笨蛋|傲娇|小气|哼|吹牛|才不是|嫌弃|嘴硬|逗你/;
+
+const EUREKA_RE = /搞定|通过|全绿|修好|成功|上线|哇塞|厉害|太棒/;
+
+const LATE_NIGHT_RE = /好晚|熬夜|两点|三点|困了|通宵|睡觉|早点睡/;
 
 export function loadFillerManifest(explicitPath?: string): VoiceFillerEntry[] {
   const candidates = explicitPath
@@ -172,7 +185,7 @@ export class FillerRouter {
       return { path: 'A', filler: null, reason: 'skip_no_manifest' };
     }
 
-    const preferredCategory = this.pickCategory(trimmed, bodyState.outfit);
+    const preferredCategory = this.pickCategory(trimmed, bodyState.outfit, outfitEligible);
     const inCategory = outfitEligible.filter((item) => item.category === preferredCategory);
 
     // Apply cooldown first inside preferred category, then across all outfit-eligible entries
@@ -204,8 +217,16 @@ export class FillerRouter {
     };
   }
 
-  private pickCategory(text: string, outfit: VoiceBodyOutfit): FillerCategory {
+  private pickCategory(
+    text: string,
+    outfit: VoiceBodyOutfit,
+    eligible: readonly VoiceFillerEntry[],
+  ): FillerCategory {
+    const hasCategory = (cat: FillerCategory) => eligible.some((item) => item.category === cat);
     if (CONFIRM_TASK_RE.test(text)) return 'confirm';
+    if (TSUNDERE_RE.test(text) && hasCategory('tsundere')) return 'tsundere';
+    if (EUREKA_RE.test(text) && hasCategory('eureka')) return 'eureka';
+    if (LATE_NIGHT_RE.test(text) && hasCategory('late_night_soft')) return 'late_night_soft';
     if (PLAYFUL_RE.test(text)) return 'playful';
     if (outfit === 'off_duty') return 'off_duty_chill';
     return 'curious';
