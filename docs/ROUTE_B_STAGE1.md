@@ -35,9 +35,9 @@ blender --background --python scripts/blender/route_b_render_verify.py -- \
 | Native Hunyuan face/body/hair | Preserved |
 | VRoid geometry imported | No |
 | PBR maps | Albedo / ORM / Normal preserved at 2K |
-| Outfit A triangles | 53,148 |
-| Outfit B triangles | 52,048 |
-| Armature bones | 72 |
+| Outfit A triangles | 55,564 |
+| Outfit B triangles | 52,464 |
+| Armature bones | 84 |
 | Unweighted vertices | 0 |
 | Orphaned vertex groups | 0 |
 | Facial shape keys | 0 |
@@ -45,6 +45,8 @@ blender --background --python scripts/blender/route_b_render_verify.py -- \
 | Outfit B boot sole min Z | `-0.00008 m` |
 | Forearm twist | `COPY_ROTATION`, influence `0.45` |
 | Cat tail | Single continuous S-curve, native tail UV/PBR region |
+| Sleeve refinement | Tapered radial volume, shoulder anchor blend, 1.8 mm rim |
+| Skirt refinement | 6 radial sectors / 12 skirt bones with monotonic leg blend |
 
 `DC <= 90` and `TRI <= 65k` remain telemetry guardrails, not reasons to flatten the face or silhouette.
 

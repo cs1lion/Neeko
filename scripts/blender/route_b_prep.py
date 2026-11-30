@@ -326,21 +326,35 @@ def decimate_to(obj: bpy.types.Object, target: int) -> int:
 
 def build_native_pbr_tail(src: bpy.types.Object, col: bpy.types.Collection) -> bpy.types.Object:
     uv_layer = src.data.uv_layers.active
-    uv_coords = [loop.uv for loop in uv_layer.data]
+    controls = [
+        Vector((0.000, 0.020, 0.560)),
+        Vector((0.005, 0.100, 0.480)),
+        Vector((0.010, 0.200, 0.400)),
+        Vector((0.045, 0.280, 0.420)),
+        Vector((0.110, 0.320, 0.480)),
+        Vector((0.190, 0.300, 0.550)),
+        Vector((0.235, 0.255, 0.575)),
+    ]
+
+    def distance_to_path(point: Vector) -> float:
+        best = 1e9
+        for a, b in zip(controls, controls[1:]):
+            ab = b - a
+            t = max(0.0, min(1.0, (point - a).dot(ab) / max(1e-12, ab.length_squared)))
+            best = min(best, (point - (a + ab * t)).length)
+        return best
+
+    uv_coords = [
+        loop.uv
+        for loop_index, loop in enumerate(uv_layer.data)
+        if distance_to_path(src.data.vertices[src.data.loops[loop_index].vertex_index].co) < 0.085
+    ]
+    if not uv_coords:
+        uv_coords = [loop.uv for loop in uv_layer.data]
     u_min = min(uv.x for uv in uv_coords)
     u_max = max(uv.x for uv in uv_coords)
     v_min = min(uv.y for uv in uv_coords)
     v_max = max(uv.y for uv in uv_coords)
-
-    controls = [
-        Vector((0.000, 0.020, 0.560)),
-        Vector((0.008, 0.100, 0.475)),
-        Vector((0.018, 0.205, 0.385)),
-        Vector((0.065, 0.290, 0.405)),
-        Vector((0.135, 0.325, 0.465)),
-        Vector((0.215, 0.300, 0.535)),
-        Vector((0.245, 0.255, 0.570)),
-    ]
 
     def catmull(p0: Vector, p1: Vector, p2: Vector, p3: Vector, t: float) -> Vector:
         t2 = t * t
@@ -352,8 +366,8 @@ def build_native_pbr_tail(src: bpy.types.Object, col: bpy.types.Collection) -> b
             + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3
         )
 
-    rings = 48
-    sides = 12
+    rings = 56
+    sides = 14
     centers: list[Vector] = []
     for i in range(rings):
         t = i / float(rings - 1)
@@ -375,10 +389,10 @@ def build_native_pbr_tail(src: bpy.types.Object, col: bpy.types.Collection) -> b
             reference = Vector((0.0, 1.0, 0.0))
         normal = tangent.cross(reference).normalized()
         binormal = tangent.cross(normal).normalized()
-        radius = 0.052 * ((1.0 - t) ** 0.48) + 0.003
+        radius = 0.042 * ((1.0 - t) ** 0.50) + 0.002
         for j in range(sides):
             angle = 2.0 * math.pi * j / sides
-            fluff = 1.0 + 0.07 * math.sin(angle * 6.0 + t * 9.0)
+            fluff = 1.0 + 0.10 * math.sin(angle * 6.0 + t * 9.0)
             verts.append(center + (normal * math.cos(angle) + binormal * math.sin(angle)) * radius * fluff)
 
     faces = []

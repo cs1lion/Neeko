@@ -23,6 +23,14 @@ DEFAULT_OUT = REPO_ROOT / "assets" / "route-b"
 SCALE = 1.355
 A_CENTER_X = -0.0036
 A_CENTER_Y = -0.0340
+SKIRT_SECTORS = (
+    ("Skirt_Front_L", -60.0),
+    ("Skirt_Front_R", -120.0),
+    ("Skirt_Side_L", 0.0),
+    ("Skirt_Side_R", 180.0),
+    ("Skirt_Back_L", 60.0),
+    ("Skirt_Back_R", 120.0),
+)
 
 
 def parse_args() -> argparse.Namespace:
@@ -57,6 +65,20 @@ def object_bbox(obj: bpy.types.Object) -> tuple[Vector, Vector]:
 
 def tri_count(obj: bpy.types.Object) -> int:
     return sum(max(1, len(poly.vertices) - 2) for poly in obj.data.polygons)
+
+
+def decimate_to(obj: bpy.types.Object, target: int) -> int:
+    current = tri_count(obj)
+    if current <= target:
+        return current
+    bpy.context.view_layer.objects.active = obj
+    modifier = obj.modifiers.new(name="RouteB_PostSolidifyDecimate", type="DECIMATE")
+    modifier.decimate_type = "COLLAPSE"
+    modifier.ratio = max(0.01, min(0.98, target / float(current)))
+    modifier.use_collapse_triangulate = True
+    modifier.delimit = {"UV"}
+    bpy.ops.object.modifier_apply(modifier=modifier.name)
+    return tri_count(obj)
 
 
 def source_arm(side: str) -> tuple[Vector, Vector, Vector]:
@@ -98,6 +120,33 @@ def deform_point_to_tpose(p: Vector, side: str, force_full: bool) -> Vector:
         region = smoothstep(0.10, 0.14, abs(p.x)) * (1.0 - smoothstep(1.10, 1.16, p.z))
         mask = region * (1.0 - smoothstep(0.055, 0.125, dist))
     return p + (target_point_on_arm(side, t) - q) * mask
+
+
+def refine_sleeve_cuffs(obj: bpy.types.Object) -> None:
+    if obj.name not in {"OutfitA_Sleeves", "OutfitB_Jacket"}:
+        return
+    if obj.name == "OutfitA_Sleeves":
+        root_factor, cuff_factor = 0.55, 0.25
+    else:
+        root_factor, cuff_factor = 0.75, 0.50
+    for vert in obj.data.vertices:
+        ax = abs(vert.co.x)
+        t = smoothstep(0.150, 0.585, ax)
+        factor = root_factor + (cuff_factor - root_factor) * t
+        vert.co.y *= factor
+        vert.co.z = 1.040 + (vert.co.z - 1.040) * factor
+    obj.data.update()
+
+
+def add_solidify(obj: bpy.types.Object, thickness: float) -> None:
+    bpy.context.view_layer.objects.active = obj
+    modifier = obj.modifiers.new(name="RouteB_Solidify", type="SOLIDIFY")
+    modifier.thickness = thickness
+    modifier.offset = 0.0
+    modifier.use_even_offset = True
+    modifier.use_quality_normals = True
+    modifier.use_rim_only = True
+    bpy.ops.object.modifier_apply(modifier=modifier.name)
 
 
 def deform_arms(obj: bpy.types.Object) -> int:
@@ -208,12 +257,12 @@ def build_skeleton() -> bpy.types.Object:
     )
     tail_controls = [
         Vector((0.000, 0.020, 0.560)),
-        Vector((0.008, 0.100, 0.475)),
-        Vector((0.018, 0.205, 0.385)),
-        Vector((0.065, 0.290, 0.405)),
-        Vector((0.135, 0.325, 0.465)),
-        Vector((0.215, 0.300, 0.535)),
-        Vector((0.245, 0.255, 0.570)),
+        Vector((0.005, 0.100, 0.480)),
+        Vector((0.010, 0.200, 0.400)),
+        Vector((0.045, 0.280, 0.420)),
+        Vector((0.110, 0.320, 0.480)),
+        Vector((0.190, 0.300, 0.550)),
+        Vector((0.235, 0.255, 0.575)),
     ]
     tail_points = [base_a @ point for point in tail_controls]
     for idx in range(4):
@@ -225,6 +274,14 @@ def build_skeleton() -> bpy.types.Object:
             "Hips" if idx == 0 else f"CatTail_0{idx}",
             idx > 0,
         )
+
+    for sector, angle_deg in SKIRT_SECTORS:
+        angle = math.radians(angle_deg)
+        p0 = Vector((math.cos(angle) * 0.110, math.sin(angle) * 0.100, 0.940))
+        p1 = Vector((math.cos(angle) * 0.190, math.sin(angle) * 0.170, 0.720))
+        p2 = Vector((math.cos(angle) * 0.270, math.sin(angle) * 0.240, 0.490))
+        add_bone(eb, f"{sector}_01", p0, p1, "Hips")
+        add_bone(eb, f"{sector}_02", p1, p2, f"{sector}_01", True)
 
     bpy.ops.object.mode_set(mode="OBJECT")
     arm.show_in_front = True
@@ -281,19 +338,6 @@ def side_leg_weights(p: Vector, z: float) -> dict[str, float]:
     return {f"{side}LowerLeg": 1.0}
 
 
-def skirt_weights(obj: bpy.types.Object, p: Vector, mn: Vector, mx: Vector) -> dict[str, float]:
-    span = max(0.05, mx.z - mn.z)
-    t = max(0.0, min(1.0, (mx.z - p.z) / span))
-    leg = 0.65 * t
-    hips = 1.0 - leg
-    side_t = smoothstep(-0.02, 0.02, p.x)
-    return {
-        "Hips": hips,
-        "LeftUpperLeg": leg * side_t,
-        "RightUpperLeg": leg * (1.0 - side_t),
-    }
-
-
 def assign_weights(obj: bpy.types.Object, arm: bpy.types.Object) -> dict:
     for existing in list(obj.vertex_groups):
         obj.vertex_groups.remove(existing)
@@ -311,7 +355,31 @@ def assign_weights(obj: bpy.types.Object, arm: bpy.types.Object) -> dict:
             finger_names.extend([f"{side}{finger}Proximal", f"{side}{finger}Intermediate", f"{side}{finger}Distal"])
     finger_segments = bone_segments(arm, finger_names)
     tail_segments = bone_segments(arm, ["CatTail_01", "CatTail_02", "CatTail_03", "CatTail_04"])
+    skirt_sector_names = [name for name, _angle in SKIRT_SECTORS]
+    sector_angles = dict(SKIRT_SECTORS)
     mn, mx = object_bbox(obj)
+
+    def skirt_weights(p: Vector) -> dict[str, float]:
+        span = max(0.05, mx.z - mn.z)
+        t = max(0.0, min(1.0, (mx.z - p.z) / span))
+        if t <= 0.12:
+            return {"Hips": 1.0}
+        angle = math.degrees(math.atan2(p.y, p.x))
+        sector = min(
+            skirt_sector_names,
+            key=lambda name: abs((angle - sector_angles[name] + 180.0) % 360.0 - 180.0),
+        )
+        skirt_total = 0.75 * smoothstep(0.12, 1.0, t)
+        leg_total = 0.25 * smoothstep(0.45, 1.0, t)
+        chain_split = smoothstep(0.35, 1.0, t)
+        side_t = smoothstep(-0.02, 0.02, p.x)
+        return {
+            "Hips": 1.0 - skirt_total - leg_total,
+            f"{sector}_01": skirt_total * (1.0 - chain_split),
+            f"{sector}_02": skirt_total * chain_split,
+            "LeftUpperLeg": leg_total * side_t,
+            "RightUpperLeg": leg_total * (1.0 - side_t),
+        }
 
     def emit(vi: int, weights: dict[str, float]) -> None:
         total = sum(weights.values())
@@ -332,10 +400,10 @@ def assign_weights(obj: bpy.types.Object, arm: bpy.types.Object) -> dict:
             normal = nearest_weights(p, arm_segments, 2)
         shoulder = arm.data.bones[f"{side}Shoulder"].head_local
         distance = (p - shoulder).length
-        if distance >= 0.090:
+        if distance >= 0.110:
             return normal
-        t = smoothstep(0.020, 0.090, distance)
-        anchor = {"UpperChest": 0.25, f"{side}Shoulder": 0.75}
+        t = smoothstep(0.025, 0.110, distance)
+        anchor = {"UpperChest": 0.30, f"{side}Shoulder": 0.70}
         blended = {name: weight * (1.0 - t) for name, weight in anchor.items()}
         for name, weight in normal.items():
             blended[name] = blended.get(name, 0.0) + weight * t
@@ -369,7 +437,7 @@ def assign_weights(obj: bpy.types.Object, arm: bpy.types.Object) -> dict:
         elif name in {"OutfitA_Sleeves", "OutfitB_Gloves"}:
             emit(vi, arm_weights(p, include_fingers=name == "OutfitB_Gloves"))
         elif name in {"OutfitA_Skirt", "OutfitB_Skirt"}:
-            emit(vi, skirt_weights(obj, p, mn, mx))
+            emit(vi, skirt_weights(p))
         elif name in {"OutfitA_Garter", "OutfitB_Garter"}:
             emit(vi, {"LeftUpperLeg" if p.x >= 0.0 else "RightUpperLeg": 1.0})
         elif name in {"OutfitA_Boots", "OutfitB_Boots"}:
@@ -442,7 +510,16 @@ def main() -> None:
         if obj.name not in deform_targets:
             continue
         changed = deform_arms(obj)
+        refine_sleeve_cuffs(obj)
         print(f"[RouteBRig] T-pose deform {obj.name:24s} changed_verts={changed}")
+
+    for name, thickness, target in (
+        ("OutfitA_Sleeves", 0.0018, 6000),
+    ):
+        obj = bpy.data.objects[name]
+        add_solidify(obj, thickness)
+        after = decimate_to(obj, target)
+        print(f"[RouteBRig] Solidify+decimate {name:24s} -> {after} tris")
 
     arm = build_skeleton()
     for side in ("Left", "Right"):

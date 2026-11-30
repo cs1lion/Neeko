@@ -41,6 +41,19 @@ def set_world_rotation(pose_bone, world_rotation: Quaternion) -> None:
     pose_bone.rotation_euler = local_rotation.to_euler("XYZ")
 
 
+def set_world_orientation(pose_bone, desired_world_rotation: Quaternion) -> None:
+    bpy.context.view_layer.update()
+    rest_rotation = pose_bone.bone.matrix_local.to_quaternion()
+    if pose_bone.parent is None:
+        basis_rotation = rest_rotation.inverted() @ desired_world_rotation
+    else:
+        parent_rest = pose_bone.parent.bone.matrix_local.to_quaternion()
+        parent_pose = pose_bone.parent.matrix.to_quaternion()
+        basis_rotation = rest_rotation.inverted() @ parent_rest @ parent_pose.inverted() @ desired_world_rotation
+    pose_bone.rotation_mode = "QUATERNION"
+    pose_bone.rotation_quaternion = basis_rotation
+
+
 def reset_pose(arm: bpy.types.Object) -> None:
     for pose_bone in arm.pose.bones:
         pose_bone.rotation_mode = "XYZ"
@@ -93,7 +106,9 @@ def main() -> None:
             "render": str(path),
             "bbox": evaluated_bbox(meshes),
             "pose": {
-                bone.name: [round(math.degrees(value), 3) for value in bone.rotation_euler]
+                bone.name: [round(math.degrees(value), 3) for value in bone.rotation_quaternion.to_euler()]
+                if bone.rotation_mode == "QUATERNION"
+                else [round(math.degrees(value), 3) for value in bone.rotation_euler]
                 for bone in arm.pose.bones
                 if any(abs(value) > 1e-6 for value in bone.rotation_euler)
             },
@@ -108,15 +123,31 @@ def main() -> None:
         arm.pose.bones["LeftUpperArm"],
         Quaternion((0.0, 1.0, 0.0), math.radians(-100)) @ Quaternion((1.0, 0.0, 0.0), math.radians(20)),
     )
-    set_world_rotation(
+    set_world_orientation(
         arm.pose.bones["RightUpperArm"],
         Quaternion((0.0, 1.0, 0.0), math.radians(100)) @ Quaternion((1.0, 0.0, 0.0), math.radians(-20)),
+    )
+    bpy.context.view_layer.update()
+    set_world_orientation(
+        arm.pose.bones["LeftLowerArm"],
+        Quaternion((0.0, 1.0, 0.0), math.radians(-35)) @ Quaternion((1.0, 0.0, 0.0), math.radians(20)),
+    )
+    set_world_orientation(
+        arm.pose.bones["RightLowerArm"],
+        Quaternion((0.0, 1.0, 0.0), math.radians(35)) @ Quaternion((1.0, 0.0, 0.0), math.radians(-20)),
     )
     render_pose("arms_raised_twist")
 
     reset_pose(arm)
     set_world_rotation(arm.pose.bones["LeftUpperLeg"], Quaternion((1.0, 0.0, 0.0), math.radians(-74)))
     arm.pose.bones["LeftLowerLeg"].rotation_euler = (math.radians(18), 0.0, 0.0)
+    for bone_name, angle in (
+        ("Skirt_Front_L_01", -22.0),
+        ("Skirt_Front_L_02", -18.0),
+        ("Skirt_Side_L_01", -16.0),
+        ("Skirt_Side_L_02", -12.0),
+    ):
+        set_world_rotation(arm.pose.bones[bone_name], Quaternion((1.0, 0.0, 0.0), math.radians(angle)))
     render_pose("high_leg_lift_skirt")
 
     reset_pose(arm)
