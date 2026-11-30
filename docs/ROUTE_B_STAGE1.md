@@ -36,8 +36,8 @@ blender --background --python scripts/blender/route_b_render_verify.py -- \
 | VRoid geometry imported | No |
 | PBR maps | Albedo / ORM / Normal preserved at 2K |
 | Rest pose | Native **A-pose** (see below) |
-| Outfit A triangles | 54,396 |
-| Outfit B triangles | 53,296 |
+| Outfit A triangles | 54,698 |
+| Outfit B triangles | 53,598 |
 | Armature bones | 84 |
 | Unweighted vertices | 0 |
 | Orphaned vertex groups | 0 |
@@ -82,8 +82,14 @@ records the winning set.
 The tail centreline lives once, in `TAIL_CONTROLS` (`route_b_prep.py`), and the
 rig imports it, so skeleton and mesh cannot drift. Its silhouette follows the
 source figure: hangs from the hips, sweeps outward, then hooks up into a single
-soft plume (the source fork is dropped). Tufts come from high-frequency noise
-generated at final density — decimating a denser tube erased the fur.
+soft teardrop plume (the source fork is dropped).
+
+**Fluff is shading, not geometry.** Spiky low-poly tufts read as lumps once the
+material is glossy, so the tube stays round and smooth while the fur comes from
+fine axial strands in the albedo/normal maps plus sheen for the fuzzy rim
+(`build_tail_material`). The tip is closed with a tapered dome; capping a
+uniform tube instead looked like a cut pipe, and tapering too early looked like
+a sausage.
 
 `route_b_measure_tail.py` recovers the source scale: the tail spans z 0.26-0.58,
 y 0.02-0.33, with perpendicular radius 0.019-0.039. The centreline itself is
