@@ -331,21 +331,41 @@ def decimate_to(obj: bpy.types.Object, target: int) -> int:
     return after
 
 
-# Single source of truth for the tail centreline, in Hunyuan source space.
-# route_b_rig.py imports this so the skeleton can never drift from the mesh.
+# Single source of truth for the tail, in Hunyuan source space (z up, +y back).
+# Both the mesh builder and route_b_rig.py read these, so they cannot drift.
+#
+# The centreline is authored, not auto-extracted: the source `part_3` tail is
+# ~1800-vertex fur clumps with an extra fork, so neither a PCA fit nor a
+# skeleton walk recovers a clean axis (both produced a folded, knotted tail).
+# Magnitudes come from route_b_measure_tail.py: the real tail spans z 0.26-0.58
+# and y 0.02-0.33 with a perpendicular radius of 0.019-0.039. The shape keeps
+# one prong and sweeps up into the plume, matching the source figure minus fork.
 TAIL_CONTROLS = [
-    (0.000, 0.020, 0.560),
-    (0.005, 0.100, 0.478),
-    (0.012, 0.205, 0.398),
-    (0.052, 0.285, 0.412),
-    (0.122, 0.325, 0.470),
-    (0.198, 0.300, 0.552),
-    (0.240, 0.250, 0.602),
+    (-0.015, 0.029, 0.554),
+    (0.000, 0.094, 0.482),
+    (0.020, 0.176, 0.412),
+    (0.062, 0.248, 0.348),
+    (0.128, 0.284, 0.306),
+    (0.192, 0.280, 0.312),
+    (0.236, 0.256, 0.362),
+    (0.252, 0.232, 0.428),
 ]
+
+# Slim root, fattest through the outward sweep and the upturned plume, closing
+# at the very tip so it reads as a soft ball rather than a cut tube.
+TAIL_RADII = [0.019, 0.023, 0.028, 0.033, 0.037, 0.038, 0.034, 0.023]
 
 
 def tail_control_vectors() -> list[Vector]:
     return [Vector(point) for point in TAIL_CONTROLS]
+
+
+def tail_radius_at(t: float) -> float:
+    """Linear interpolation over the measured radius profile (source space)."""
+    pos = max(0.0, min(1.0, t)) * (len(TAIL_RADII) - 1)
+    i = min(len(TAIL_RADII) - 2, int(pos))
+    f = pos - i
+    return TAIL_RADII[i] * (1.0 - f) + TAIL_RADII[i + 1] * f
 
 
 def _hash_noise(i: int, j: int) -> float:
@@ -411,11 +431,10 @@ def build_native_pbr_tail(src: bpy.types.Object, col: bpy.types.Collection) -> b
             reference = Vector((0.0, 1.0, 0.0))
         normal = tangent.cross(reference).normalized()
         binormal = tangent.cross(normal).normalized()
-        # Match the source figure's silhouette: a slim root that swells into a
-        # rounded plume near the tip, rather than a uniformly fat tube.
-        radius = 0.020 + 0.034 * smoothstep(0.08, 0.78, t)
-        radius *= 1.0 - 0.72 * smoothstep(0.88, 1.0, t)
-        plume = smoothstep(0.40, 0.90, t)
+        # Measured profile: slim root, fat mid-length bulge, a slight waist,
+        # then a second swell for the tufted tip.
+        radius = tail_radius_at(t)
+        plume = smoothstep(0.55, 0.92, t)
         for j in range(sides):
             angle = 2.0 * math.pi * j / sides
             # A fluffy silhouette needs many small, irregular tufts. A handful of
@@ -429,8 +448,8 @@ def build_native_pbr_tail(src: bpy.types.Object, col: bpy.types.Collection) -> b
                 + 0.55 * _hash_noise(j, i)
                 - 0.20
             )
-            amount = radius * (0.16 + 0.26 * plume) * tuft
-            amount *= 1.0 - smoothstep(0.94, 1.0, t)
+            amount = radius * (0.12 + 0.20 * plume) * tuft
+            amount *= 1.0 - smoothstep(0.95, 1.0, t)
             axial = 0.55 * amount
             radial_dir = normal * math.cos(angle) + binormal * math.sin(angle)
             verts.append(center + radial_dir * (radius + amount) + tangent * axial)

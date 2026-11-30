@@ -80,10 +80,17 @@ records the winning set.
 - `assets/route-b/renders/stage1_back_and_tail_verified.png`
 
 The tail centreline lives once, in `TAIL_CONTROLS` (`route_b_prep.py`), and the
-rig imports it, so the skeleton can never drift from the mesh. Its silhouette
-follows the source figure: slim root, swelling rounded plume, tufted tip built
-from high-frequency tuft noise generated at final density (no decimation, which
-was erasing the fur).
+rig imports it, so skeleton and mesh cannot drift. Its silhouette follows the
+source figure: hangs from the hips, sweeps outward, then hooks up into a single
+soft plume (the source fork is dropped). Tufts come from high-frequency noise
+generated at final density — decimating a denser tube erased the fur.
+
+`route_b_measure_tail.py` recovers the source scale: the tail spans z 0.26-0.58,
+y 0.02-0.33, with perpendicular radius 0.019-0.039. The centreline itself is
+authored rather than auto-extracted, because the source `part_3` tail is ~1800
+fur clumps and both a PCA fit and a skeleton walk produced a folded, knotted
+tail. Compare against the source with the side/back panels of
+`hunyuan_eval_outfitA_1m_4k.png`.
 
 `stage1_render_audit.json` also carries `arm_stretch`, the per-mesh worst
 face-area ratio under the raised-arm stress pose.
