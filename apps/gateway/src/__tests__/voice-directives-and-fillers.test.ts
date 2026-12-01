@@ -303,6 +303,30 @@ describe('Step 5A Phase 1 — DirectiveStreamParser, TtsTextSanitizer, VoiceActi
     ];
     expect(chunks.join('')).toContain('[whispering]');
     expect(chunks).toEqual(['[whispering] 过来一点，我只说一遍哦！']);
+
+    // Markdown links, array indices, and unknown bracket text must survive UI cue stripping
+    const safeStripper = new StreamingBracketCueStripper();
+    const safeStreamed = [
+      safeStripper.push('见 [文档]'),
+      safeStripper.push('(https://x) 以及 数组[0] 与 [sig'),
+      safeStripper.push('h] 呼气 [叹'),
+      safeStripper.push('气]'),
+      safeStripper.flush(),
+    ].join('');
+    expect(safeStreamed).toBe('见 [文档](https://x) 以及 数组[0] 与 呼气 ');
+
+    // A cue word used as a markdown link label split across `]` and `(` must stay intact
+    const linkLabelStripper = new StreamingBracketCueStripper();
+    const linkLabelOut = [
+      linkLabelStripper.push('点[sigh]'),
+      linkLabelStripper.push('(https://x)看看'),
+      linkLabelStripper.flush(),
+    ].join('');
+    expect(linkLabelOut).toBe('点[sigh](https://x)看看');
+
+    expect(sanitizeTtsText('见 [文档](https://x) [sigh] 呼气', { preserveFishEmotionTags: true })).toBe(
+      '见 文档 [sigh] 呼气',
+    );
   });
 
   it('VoiceActionGuard enforces sit posture mutex, off_duty headband mutex, eye-VFX mutex, and 3-turn combo cooldown', () => {

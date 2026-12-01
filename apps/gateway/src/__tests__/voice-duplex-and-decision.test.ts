@@ -15,6 +15,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BrainTransport } from '../brain-transport.js';
 import { VoiceBudgetTracker } from '../voice/budget-tracker.js';
 import {
+  createFastDecisionProviderFromEnv,
   DeterministicFastDecisionFallback,
   HttpFastDecisionProvider,
   QwenAudioJevProvider,
@@ -685,6 +686,8 @@ describe('Phase 3 — VoiceSessionCoordinator Full-Duplex, 250ms Adaptive Filler
       getCalibratedSpeechRateCps('minimax'),
     );
     expect(getCalibratedSpeechRateCps('unknown')).toBe(getCalibratedSpeechRateCps(undefined));
+    expect(getCalibratedSpeechRateCps('toString')).toBe(getCalibratedSpeechRateCps(undefined));
+    expect(getCalibratedSpeechRateCps('constructor')).toBe(getCalibratedSpeechRateCps(undefined));
 
     const clock = createFixedClock('2026-12-01T10:00:00.000Z');
     const asr = createControllableAsr();
@@ -892,5 +895,93 @@ describe('Phase 3 — VoiceSessionCoordinator Full-Duplex, 250ms Adaptive Filler
     expect(decoded.byteLength).toBe(15_360);
     // Tail bytes belong to the second frame (filled with 7)
     expect(decoded[decoded.byteLength - 1]).toBe(7);
+  });
+
+  it('HttpFastDecisionProvider auto-downgrades unsupported response_format and logs fallback diagnostics', async () => {
+    const sentBodies: Array<Record<string, unknown>> = [];
+    const logs: string[] = [];
+    let callIdx = 0;
+
+    const provider = new HttpFastDecisionProvider({
+      endpointUrl: 'https://compat.local/v1/chat/completions',
+      model: 'custom-fast',
+      onLog: (line) => logs.push(line),
+      fetchFn: (async (_url: unknown, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+        sentBodies.push(body);
+        const idx = callIdx++;
+        if (idx === 0) {
+          return new Response(
+            JSON.stringify({ error: { message: 'response_format json_object is not supported' } }),
+            { status: 400 },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    turnAction: 'backchannel_only',
+                    escalateToSlowBrain: false,
+                    confidence: 0.9,
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }) as typeof fetch,
+    });
+
+    const sampleInput: FastDecisionInput = {
+      sessionId: 'vs_compat',
+      inputTurnId: 1,
+      activeOutputTurnId: 1,
+      transcript: '嗯嗯',
+      isFinal: true,
+      assistantBusy: true,
+      playedMs: 300,
+    };
+
+    const first = await provider.decide(sampleInput);
+    expect(first.source).toBe('remote');
+    expect(first.turnAction).toBe('backchannel_only');
+    expect(sentBodies).toHaveLength(2);
+    expect(sentBodies[0]!.response_format).toEqual({ type: 'json_object' });
+    expect(sentBodies[1]!.response_format).toBeUndefined();
+    expect(logs.some((l) => l.includes('downgrading'))).toBe(true);
+
+    // Subsequent call remembers supportsJsonObject = false without wasting a 400 round-trip
+    const second = await provider.decide(sampleInput);
+    expect(second.source).toBe('remote');
+    expect(sentBodies).toHaveLength(3);
+    expect(sentBodies[2]!.response_format).toBeUndefined();
+  });
+
+  it('createFastDecisionProviderFromEnv wires fallback, HttpFastDecisionProvider, and QwenAudioJevProvider from env', () => {
+    const defaultProvider = createFastDecisionProviderFromEnv({});
+    expect(defaultProvider.providerId).toBe('deterministic-fallback');
+
+    const httpProvider = createFastDecisionProviderFromEnv({
+      NEEKO_FAST_DECISION_URL: 'https://llm.local/v1/chat/completions',
+      NEEKO_FAST_DECISION_MODEL: 'qwen-turbo',
+      NEEKO_FAST_DECISION_JSON_MODE: 'prompt_only',
+    });
+    expect(httpProvider.providerId).toBe('http-fast-decision');
+
+    const jevProvider = createFastDecisionProviderFromEnv({
+      NEEKO_FAST_DECISION_PROVIDER: 'qwen-audio-jev',
+      NEEKO_FAST_DECISION_URL: 'https://jev.local/decide',
+      NEEKO_JEV_VARIANT: 'qwen-audio-3.1-jev-tiny',
+    });
+    expect(jevProvider.providerId).toBe('qwen-audio-jev');
+
+    const forcedFallback = createFastDecisionProviderFromEnv({
+      NEEKO_FAST_DECISION_PROVIDER: 'fallback',
+      NEEKO_FAST_DECISION_URL: 'https://jev.local/decide',
+    });
+    expect(forcedFallback.providerId).toBe('deterministic-fallback');
   });
 });

@@ -251,7 +251,7 @@ export const VENDOR_SPEECH_RATES_CPS: Readonly<Record<string, number>> = {
 };
 
 export function getCalibratedSpeechRateCps(vendor?: VoiceTtsVendor | string): number {
-  if (vendor && vendor in VENDOR_SPEECH_RATES_CPS) {
+  if (vendor && Object.hasOwn(VENDOR_SPEECH_RATES_CPS, vendor)) {
     return VENDOR_SPEECH_RATES_CPS[vendor]!;
   }
   return VENDOR_SPEECH_RATES_CPS.default!;

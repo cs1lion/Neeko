@@ -145,6 +145,7 @@ export class DeterministicFastDecisionFallback implements FastDecisionProvider {
 }
 
 export type HttpFastDecisionMode = 'jev' | 'openai_compat';
+export type HttpFastDecisionJsonMode = 'auto' | 'json_object' | 'prompt_only';
 
 export interface HttpFastDecisionProviderOptions {
   /** Jev calibrated JSON decision API URL or OpenAI-compatible chat/completions URL. */
@@ -152,12 +153,26 @@ export interface HttpFastDecisionProviderOptions {
   readonly apiKey?: string;
   readonly model?: string;
   readonly mode?: HttpFastDecisionMode;
+  /** Controls `response_format: { type: 'json_object' }` for `openai_compat` endpoints (default `'auto'`). */
+  readonly jsonMode?: HttpFastDecisionJsonMode;
   readonly headers?: Readonly<Record<string, string>>;
   /** Strict timeout budget in ms (defaults to 220ms). */
   readonly timeoutMs?: number;
   readonly fetchFn?: typeof fetch;
   readonly fallback?: FastDecisionProvider;
   readonly nowMs?: () => number;
+  readonly onLog?: (line: string) => void;
+}
+
+function isUnsupportedJsonObjectError(status: number, bodyText: string): boolean {
+  if (status !== 400 && status !== 422) return false;
+  const lower = bodyText.toLowerCase();
+  return (
+    lower.includes('response_format') ||
+    lower.includes('json_object') ||
+    lower.includes('not supported') ||
+    lower.includes('unsupported')
+  );
 }
 
 function resolveMode(endpointUrl: string, explicit?: HttpFastDecisionMode): HttpFastDecisionMode {
@@ -193,22 +208,27 @@ export class HttpFastDecisionProvider implements FastDecisionProvider {
   private readonly apiKey?: string;
   private readonly model: string;
   private readonly mode: HttpFastDecisionMode;
+  private readonly jsonMode: HttpFastDecisionJsonMode;
   private readonly headers: Readonly<Record<string, string>>;
   private readonly timeoutMs: number;
   private readonly fetchFn: typeof fetch;
   private readonly fallback: FastDecisionProvider;
   private readonly nowMs: () => number;
+  private readonly onLog?: (line: string) => void;
+  private supportsJsonObject = true;
 
   constructor(options: HttpFastDecisionProviderOptions) {
     this.endpointUrl = options.endpointUrl;
     this.apiKey = options.apiKey;
     this.model = options.model ?? 'gpt-4o-mini';
     this.mode = resolveMode(options.endpointUrl, options.mode);
+    this.jsonMode = options.jsonMode ?? 'auto';
     this.headers = options.headers ?? {};
     this.timeoutMs = Math.max(10, options.timeoutMs ?? DEFAULT_FAST_DECISION_TIMEOUT_MS);
     this.fetchFn = options.fetchFn ?? fetch;
     this.fallback = options.fallback ?? new DeterministicFastDecisionFallback();
     this.nowMs = options.nowMs ?? (() => performance.now());
+    this.onLog = options.onLog;
   }
 
   public async decide(
@@ -230,27 +250,54 @@ export class HttpFastDecisionProvider implements FastDecisionProvider {
         headers.Authorization = `Bearer ${this.apiKey}`;
       }
 
-      const body =
-        this.mode === 'openai_compat'
-          ? {
-              model: this.model,
-              temperature: 0,
-              max_tokens: 140,
-              response_format: { type: 'json_object' },
-              messages: [
-                { role: 'system', content: OPENAI_SYSTEM_PROMPT },
-                { role: 'user', content: JSON.stringify(input) },
-              ],
-            }
-          : input;
+      const buildBody = (includeResponseFormat: boolean) => {
+        if (this.mode !== 'openai_compat') {
+          return input;
+        }
+        return {
+          model: this.model,
+          temperature: 0,
+          max_tokens: 140,
+          ...(includeResponseFormat ? { response_format: { type: 'json_object' } } : {}),
+          messages: [
+            { role: 'system', content: OPENAI_SYSTEM_PROMPT },
+            { role: 'user', content: JSON.stringify(input) },
+          ],
+        };
+      };
 
-      const res = await this.fetchFn(this.endpointUrl, {
+      const useJsonFormat =
+        this.mode === 'openai_compat' &&
+        (this.jsonMode === 'json_object' || (this.jsonMode === 'auto' && this.supportsJsonObject));
+
+      let res = await this.fetchFn(this.endpointUrl, {
         method: 'POST',
         headers,
-        body: JSON.stringify(body),
+        body: JSON.stringify(buildBody(useJsonFormat)),
         signal,
       });
+
+      if (!res.ok && useJsonFormat && this.jsonMode === 'auto' && (res.status === 400 || res.status === 422)) {
+        const errText = await res.text().catch(() => '');
+        if (isUnsupportedJsonObjectError(res.status, errText)) {
+          this.supportsJsonObject = false;
+          this.onLog?.(
+            `openai_compat endpoint rejected response_format (${res.status}); downgrading to prompt_only JSON mode.`,
+          );
+          res = await this.fetchFn(this.endpointUrl, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(buildBody(false)),
+            signal,
+          });
+        } else {
+          this.onLog?.(`http decision failed status=${res.status}; falling back.`);
+          return await this.runFallback(input, startedAt);
+        }
+      }
+
       if (!res.ok) {
+        this.onLog?.(`http decision failed status=${res.status}; falling back.`);
         return await this.runFallback(input, startedAt);
       }
 
@@ -269,10 +316,14 @@ export class HttpFastDecisionProvider implements FastDecisionProvider {
 
       const parsed = FastDecisionOutputSchema.safeParse(normalized);
       if (!parsed.success) {
+        this.onLog?.('http decision payload failed schema validation; falling back.');
         return await this.runFallback(input, startedAt);
       }
       return parsed.data;
-    } catch {
+    } catch (err) {
+      this.onLog?.(
+        `http decision error (${err instanceof Error ? err.name : 'unknown'}); falling back.`,
+      );
       return await this.runFallback(input, startedAt);
     }
   }
@@ -302,6 +353,7 @@ export interface QwenAudioJevProviderOptions {
   readonly fetchFn?: typeof fetch;
   readonly fallback?: FastDecisionProvider;
   readonly nowMs?: () => number;
+  readonly onLog?: (line: string) => void;
 }
 
 interface QwenAudioJevRawPayload {
@@ -345,6 +397,7 @@ export class QwenAudioJevProvider implements FastDecisionProvider {
   private readonly fetchFn: typeof fetch;
   private readonly fallback: FastDecisionProvider;
   private readonly nowMs: () => number;
+  private readonly onLog?: (line: string) => void;
 
   constructor(options: QwenAudioJevProviderOptions) {
     this.endpointUrl = options.endpointUrl;
@@ -355,6 +408,7 @@ export class QwenAudioJevProvider implements FastDecisionProvider {
     this.fetchFn = options.fetchFn ?? fetch;
     this.fallback = options.fallback ?? new DeterministicFastDecisionFallback();
     this.nowMs = options.nowMs ?? (() => performance.now());
+    this.onLog = options.onLog;
   }
 
   public async decide(
@@ -392,6 +446,7 @@ export class QwenAudioJevProvider implements FastDecisionProvider {
         signal,
       });
       if (!res.ok) {
+        this.onLog?.(`jev decision failed status=${res.status}; falling back.`);
         return await this.runFallback(input, startedAt);
       }
 
@@ -409,6 +464,7 @@ export class QwenAudioJevProvider implements FastDecisionProvider {
 
       const mappedAction = this.mapJevAction(raw, input);
       if (!mappedAction) {
+        this.onLog?.('jev decision payload missing recognized choice/action; falling back.');
         return await this.runFallback(input, startedAt);
       }
 
@@ -433,8 +489,15 @@ export class QwenAudioJevProvider implements FastDecisionProvider {
         latencyMs: elapsedMs,
         source: 'remote',
       });
-      return parsed.success ? parsed.data : await this.runFallback(input, startedAt);
-    } catch {
+      if (!parsed.success) {
+        this.onLog?.('jev decision output failed schema validation; falling back.');
+        return await this.runFallback(input, startedAt);
+      }
+      return parsed.data;
+    } catch (err) {
+      this.onLog?.(
+        `jev decision error (${err instanceof Error ? err.name : 'unknown'}); falling back.`,
+      );
       return await this.runFallback(input, startedAt);
     }
   }
@@ -447,7 +510,7 @@ export class QwenAudioJevProvider implements FastDecisionProvider {
       return 'ignore_noise';
     }
     const key = (raw.turnAction ?? raw.choice ?? '').trim().toLowerCase();
-    if (key in JEV_CHOICE_TO_ACTION) {
+    if (Object.hasOwn(JEV_CHOICE_TO_ACTION, key)) {
       const mapped = JEV_CHOICE_TO_ACTION[key]!;
       if (!input.assistantBusy && mapped === 'backchannel_only' && input.isFinal) {
         return 'interrupt_and_reply';
@@ -498,4 +561,74 @@ export class QwenAudioJevProvider implements FastDecisionProvider {
       source: 'fallback',
     };
   }
+}
+
+export interface FastDecisionEnvConfigOptions {
+  readonly fetchFn?: typeof fetch;
+  readonly onLog?: (line: string) => void;
+}
+
+/**
+ * Resolves the production `FastDecisionProvider` from Gateway env vars,
+ * defaulting safely to `DeterministicFastDecisionFallback` when unset.
+ */
+export function createFastDecisionProviderFromEnv(
+  env: Readonly<Record<string, string | undefined>>,
+  options: FastDecisionEnvConfigOptions = {},
+): FastDecisionProvider {
+  const providerKind = (env.NEEKO_FAST_DECISION_PROVIDER ?? 'auto').trim().toLowerCase();
+  const endpointUrl =
+    env.NEEKO_FAST_DECISION_URL?.trim() || env.NEEKO_JEV_ENDPOINT_URL?.trim() || '';
+  const fallback = new DeterministicFastDecisionFallback();
+
+  if (providerKind === 'fallback' || !endpointUrl) {
+    if (
+      (providerKind === 'qwen-audio-jev' || providerKind === 'jev' || providerKind === 'http') &&
+      !endpointUrl
+    ) {
+      options.onLog?.(
+        `NEEKO_FAST_DECISION_PROVIDER=${providerKind} set without NEEKO_FAST_DECISION_URL; using deterministic fallback.`,
+      );
+    }
+    return fallback;
+  }
+
+  const rawTimeout = Number(env.NEEKO_FAST_DECISION_TIMEOUT_MS);
+  const timeoutMs =
+    Number.isFinite(rawTimeout) && rawTimeout >= 10 ? rawTimeout : DEFAULT_FAST_DECISION_TIMEOUT_MS;
+  const apiKey = env.NEEKO_FAST_DECISION_API_KEY?.trim() || undefined;
+
+  if (providerKind === 'qwen-audio-jev' || providerKind === 'jev') {
+    const rawVariant = env.NEEKO_JEV_VARIANT?.trim() || env.NEEKO_FAST_DECISION_MODEL?.trim();
+    const variant =
+      rawVariant === 'qwen-audio-3.1-jev' ? 'qwen-audio-3.1-jev' : 'qwen-audio-3.1-jev-tiny';
+    return new QwenAudioJevProvider({
+      endpointUrl,
+      apiKey,
+      variant,
+      timeoutMs,
+      fetchFn: options.fetchFn,
+      fallback,
+      onLog: options.onLog,
+    });
+  }
+
+  const rawMode = env.NEEKO_FAST_DECISION_MODE?.trim().toLowerCase();
+  const mode: HttpFastDecisionMode | undefined =
+    rawMode === 'jev' || rawMode === 'openai_compat' ? rawMode : undefined;
+  const rawJsonMode = env.NEEKO_FAST_DECISION_JSON_MODE?.trim().toLowerCase();
+  const jsonMode: HttpFastDecisionJsonMode =
+    rawJsonMode === 'json_object' || rawJsonMode === 'prompt_only' ? rawJsonMode : 'auto';
+
+  return new HttpFastDecisionProvider({
+    endpointUrl,
+    apiKey,
+    model: env.NEEKO_FAST_DECISION_MODEL?.trim() || undefined,
+    mode,
+    jsonMode,
+    timeoutMs,
+    fetchFn: options.fetchFn,
+    fallback,
+    onLog: options.onLog,
+  });
 }

@@ -29,6 +29,23 @@ const FISH_S2_ALLOWED_TAGS = new Set([
   'playful',
 ]);
 
+const UI_CHINESE_CUE_TAGS = new Set([
+  '叹气',
+  '轻笑',
+  '笑',
+  '偷笑',
+  '吸气',
+  '抽泣',
+  '小声',
+  '害羞',
+  '打哈欠',
+]);
+
+function isUiBracketCue(inner: string): boolean {
+  const normalized = inner.trim().toLowerCase();
+  return FISH_S2_ALLOWED_TAGS.has(normalized) || UI_CHINESE_CUE_TAGS.has(normalized);
+}
+
 /**
  * Final Gateway defense before sending text to Fish Audio / MiniMax TTS:
  * - Strips any accidental `<act ...>` / `</act>` / unclosed `<act...` anywhere in text.
@@ -54,6 +71,7 @@ export function sanitizeTtsText(
     // 2. Strip bracketed stage directions / cues (optionally keeping Fish S2 tags) & Markdown syntax
     .replace(/```[\s\S]*?```/g, '')
     .replace(/`([^`]+)`/g, '$1')
+    .replace(/\[([^\]\n]+)\]\([^)\n]+\)/g, '$1')
     .replace(/\[([^\]\n]{1,24})\]/g, (full, inner: string) => {
       if (!preserveFish) return '';
       const normalized = inner.trim().toLowerCase();
@@ -92,8 +110,10 @@ export function sanitizeTtsText(
 }
 
 /**
- * Streaming filter that strips `[tag]` cues (such as `[sigh]`, `[whispering]`, `[叹气]`)
- * from UI text deltas even if a bracket spans multiple SSE tokens.
+ * Streaming filter that strips known `[tag]` cues (Fish S2 paralanguage tags and
+ * Chinese vocal cues such as `[sigh]`, `[whispering]`, `[叹气]`) from UI text deltas
+ * even if a bracket spans multiple SSE tokens, while preserving non-cue brackets
+ * such as `[0]` or Markdown links `[label](url)`.
  */
 export class StreamingBracketCueStripper {
   private pending = '';
@@ -115,15 +135,26 @@ export class StreamingBracketCueStripper {
       }
       if (ch === '[') {
         const closeIdx = input.indexOf(']', i + 1);
-        if (closeIdx !== -1 && closeIdx - i <= 25 && !input.slice(i + 1, closeIdx).includes('\n')) {
-          i = closeIdx;
-          this.skipNextSpace = true;
-          continue;
-        }
-        const remaining = input.slice(i);
-        if (remaining.length <= 25 && !remaining.includes('\n') && !remaining.includes(']')) {
-          this.pending = remaining;
-          break;
+        if (closeIdx !== -1) {
+          const inner = input.slice(i + 1, closeIdx);
+          if (closeIdx - i <= 25 && !inner.includes('\n') && isUiBracketCue(inner)) {
+            // Wait for one lookahead char if `]` is at chunk end to avoid stripping `[tag](url)`
+            if (closeIdx + 1 >= input.length) {
+              this.pending = input.slice(i);
+              break;
+            }
+            if (input[closeIdx + 1] !== '(') {
+              i = closeIdx;
+              this.skipNextSpace = true;
+              continue;
+            }
+          }
+        } else {
+          const remaining = input.slice(i);
+          if (remaining.length <= 25 && !remaining.includes('\n')) {
+            this.pending = remaining;
+            break;
+          }
         }
       }
       out += ch;
@@ -134,7 +165,15 @@ export class StreamingBracketCueStripper {
   public flush(): string {
     const rest = this.pending;
     this.pending = '';
+    const skipSpace = this.skipNextSpace;
     this.skipNextSpace = false;
-    return rest;
+    if (!rest) return '';
+    if (rest.startsWith('[') && rest.endsWith(']')) {
+      const inner = rest.slice(1, -1);
+      if (rest.length <= 26 && !inner.includes('\n') && isUiBracketCue(inner)) {
+        return '';
+      }
+    }
+    return skipSpace && rest.startsWith(' ') ? rest.slice(1) : rest;
   }
 }
