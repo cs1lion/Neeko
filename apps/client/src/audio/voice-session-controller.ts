@@ -23,6 +23,7 @@ import {
 import {
   VoiceAudioStitcher,
   type FillerPlaybackReason,
+  type SegmentStartDriftSample,
   type WarmupProgress,
   type WarmupState,
 } from './voice-audio-stitcher.js';
@@ -60,6 +61,7 @@ export interface VoiceOrchestrationTelemetry {
   readonly warmupCachedCount: number;
   readonly warmupTotalCount: number;
   readonly warmupState: WarmupState;
+  readonly segmentStartDriftMs: number | null;
 }
 
 export const INITIAL_VOICE_TELEMETRY: VoiceOrchestrationTelemetry = {
@@ -78,6 +80,7 @@ export const INITIAL_VOICE_TELEMETRY: VoiceOrchestrationTelemetry = {
   warmupCachedCount: 0,
   warmupTotalCount: 0,
   warmupState: 'idle',
+  segmentStartDriftMs: null,
 };
 
 export interface VoiceSessionUiState {
@@ -137,6 +140,16 @@ export interface VoiceSessionControllerOptions {
    * forwarded from `VoiceAudioStitcher`. `segmentId` is 0-based within the turn.
    */
   readonly onSegmentStart?: (turnId: number, segmentId: number) => void;
+  /**
+   * Telemetry callback invoked with `actualStartMs - estStartMs` drift when a segment starts.
+   */
+  readonly onSegmentStartDrift?: (sample: SegmentStartDriftSample) => void;
+  /**
+   * When true, local VAD `speech_start` immediately triggers client-side barge-in.
+   * Defaults to false for true full-duplex: uplink streams concurrently while the
+   * gateway FastDecisionProvider arbitrates backchannel vs barge-in.
+   */
+  readonly bargeInOnSpeechStart?: boolean;
 }
 
 const PRE_ROLL_CHUNK_LIMIT = 13; // ~260ms @ 20ms/chunk
@@ -186,6 +199,8 @@ export class VoiceSessionController {
   private readonly onWaitingTtsChange?: (waiting: boolean) => void;
   private readonly onBargeInChoreography?: (nextTurnId: number) => void;
   private readonly onSessionReady?: (activeTurnId: number) => void;
+  private readonly onSegmentStartDrift?: (sample: SegmentStartDriftSample) => void;
+  private readonly bargeInOnSpeechStart: boolean;
 
   private readonly vad = new AdaptiveVadEngine({ profile: 'headset' });
   private readonly playbackSampler = new AudioLipSyncSampler({ noiseFloor: 0.012, gainScale: 5.5 });
@@ -274,6 +289,8 @@ export class VoiceSessionController {
     this.onWaitingTtsChange = options.onWaitingTtsChange;
     this.onBargeInChoreography = options.onBargeInChoreography;
     this.onSessionReady = options.onSessionReady;
+    this.onSegmentStartDrift = options.onSegmentStartDrift;
+    this.bargeInOnSpeechStart = options.bargeInOnSpeechStart ?? false;
     this.turnBus = options.turnBus ?? new DefaultTurnInterruptBus(0);
     this.ownsTurnBus = options.turnBus === undefined;
 
@@ -289,6 +306,15 @@ export class VoiceSessionController {
       onWarmupProgress: (progress) => this.applyWarmupTelemetry(progress),
       turnBus: this.turnBus,
       onSegmentStart: options.onSegmentStart,
+      onSegmentStartDrift: (sample) => {
+        this.updateState({
+          telemetry: {
+            ...this.state.telemetry,
+            segmentStartDriftMs: sample.driftMs,
+          },
+        });
+        this.onSegmentStartDrift?.(sample);
+      },
     });
     this.foleyBank = new FoleySoundBank({
       fetchFn: options.fetchFn,
@@ -878,10 +904,11 @@ export class VoiceSessionController {
       this.vadSpeechStartMs = this.nowMs();
       this.vadQuietMsInTurn = 0;
       if (
-        this.assistantPlaying ||
-        this.state.status === 'speaking' ||
-        this.state.waitingForTts ||
-        this.state.status === 'thinking'
+        this.bargeInOnSpeechStart &&
+        (this.assistantPlaying ||
+          this.state.status === 'speaking' ||
+          this.state.waitingForTts ||
+          this.state.status === 'thinking')
       ) {
         this.triggerBargeIn();
       }
@@ -917,8 +944,12 @@ export class VoiceSessionController {
       this.vadQuietMsInTurn = 0;
       this.currentTurnAnchorMs = this.nowMs();
       this.wsClient.sendControl({ type: 'voice.utterance.end', turnId: this.inputTurnId });
-      this.updateState({ status: 'thinking' });
-      this.scheduleThinkingFoley(this.callSessionId);
+      // Keep uplink independent of downlink playback: if assistant is still speaking,
+      // stay in 'speaking' so backchannels don't flicker UI or fire thinking foley.
+      if (!this.assistantPlaying && this.state.status !== 'speaking') {
+        this.updateState({ status: 'thinking' });
+        this.scheduleThinkingFoley(this.callSessionId);
+      }
     }
   }
 
@@ -994,15 +1025,17 @@ export class VoiceSessionController {
       case 'voice.asr.transcript':
         if (msg.isFinal) {
           if (msg.text.trim().length > 0) {
-            this.currentTurnAnchorMs = this.nowMs();
-            this.captionTurnId = null;
-            this.clearInterruptedFoleyTimer();
-            this.updateState({
-              status: 'thinking',
-              waitingForTts: false,
-              lastCaption: `你: ${msg.text}`,
-            });
-            this.scheduleThinkingFoley(this.callSessionId);
+            if (!this.assistantPlaying && this.state.status !== 'speaking') {
+              this.currentTurnAnchorMs = this.nowMs();
+              this.captionTurnId = null;
+              this.clearInterruptedFoleyTimer();
+              this.updateState({
+                status: 'thinking',
+                waitingForTts: false,
+                lastCaption: `你: ${msg.text}`,
+              });
+              this.scheduleThinkingFoley(this.callSessionId);
+            }
           } else if (this.state.status === 'thinking') {
             this.clearThinkingFoleyTimers();
             this.updateState({ status: 'listening', waitingForTts: false });
@@ -1046,6 +1079,7 @@ export class VoiceSessionController {
             insertedPauseMs: null,
             fillerRouteReason: msg.fillerRouteReason ?? 'emitted',
             fillerPlaybackReason: null,
+            segmentStartDriftMs: null,
           },
         });
 
@@ -1116,6 +1150,7 @@ export class VoiceSessionController {
             warmupCachedCount: prevTel.warmupCachedCount,
             warmupTotalCount: prevTel.warmupTotalCount,
             warmupState: prevTel.warmupState,
+            segmentStartDriftMs: sameTurn ? prevTel.segmentStartDriftMs : null,
           },
         });
         break;

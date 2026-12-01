@@ -371,6 +371,7 @@ describe('Task 4B — VoiceSessionCoordinator (barge-in, 2.5s hot-inject, task q
       await vi.advanceTimersByTimeAsync(10);
       asr.resolveUtterance(1, '听得到吗');
       await endP;
+      await coordinator.waitForIdle();
       expect(spokenPrompts.at(-1)).not.toContain('STALE_FIRST_SESSION_MARKER');
 
       await h2.onClientMessage?.({ type: 'voice.utterance.start', turnId: 2 });
@@ -495,6 +496,7 @@ describe('Task 4B — VoiceSessionCoordinator (barge-in, 2.5s hot-inject, task q
       await new Promise((r) => setTimeout(r, 10));
       asr.resolveUtterance(1, '测试异常');
       await end1;
+      await coordinator.waitForIdle();
 
       expect(abortedTurns).toEqual([1]);
       expect(unhandled).toHaveLength(0);
@@ -513,6 +515,7 @@ describe('Task 4B — VoiceSessionCoordinator (barge-in, 2.5s hot-inject, task q
       await new Promise((r) => setTimeout(r, 10));
       asr.resolveUtterance(2, '现在好了吗');
       await end2;
+      await coordinator.waitForIdle();
       expect(jsonMessages.some((m) => m.type === 'voice.assistant.turn_end' && m.turnId === 2)).toBe(true);
 
       await handle.onClose?.('heartbeat_timeout');
@@ -599,6 +602,7 @@ describe('Task 4B — VoiceSessionCoordinator (barge-in, 2.5s hot-inject, task q
     await new Promise((r) => setTimeout(r, 10));
     asr.resolveUtterance(1, '慢连接测试');
     await endP;
+    await coordinator.waitForIdle();
 
     expect(abortedTurns).toEqual([1]);
   });
@@ -1034,6 +1038,7 @@ describe('Step 5A Review Fix Pass — Gateway & Brain Regressions', () => {
       type: 'voice.utterance.end',
       turnId: 1,
     });
+    await coordinator.waitForIdle();
     expect(createdAsrCount).toBe(1);
     expect(startedAsrCount).toBe(1);
     expect(msgs.some((m) => m.type === 'voice.error' && m.code === 'TTS_STREAM_ERROR')).toBe(true);

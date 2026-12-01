@@ -12,6 +12,7 @@ import type {
   VoiceBodyOutfit,
 } from '@neeko/protocol';
 import type { CameraAwarenessReaction } from './camera-awareness.js';
+import type { CatEarFrameOutput } from './cat-ear-engine.js';
 
 export type CameraPreset = 'bust' | 'closeup' | 'room';
 
@@ -315,6 +316,7 @@ export interface AvatarFrameOutput {
   gaze: GazeFrameOutput;
   breathing: BreathingFrameOutput;
   microLife: FacialMicroLifeFrameOutput;
+  catEar: CatEarFrameOutput;
   bones: BonePoseMap;
   hipsOffsetY: number;
   locomotion: LocomotionFrameOutput;

@@ -144,7 +144,28 @@ export class FillerRouter {
     return this.entries.length;
   }
 
-  public route(userText: string, bodyState: VoiceBodyState): FillerRouteResult {
+  public buildListeningCue(
+    userText: string,
+    bodyState: VoiceBodyState,
+  ): VoiceDirectivePayload {
+    const trimmed = userText.trim();
+    if (NEGATIVE_OR_SERIOUS_RE.test(trimmed)) {
+      return { mood: 'neutral', quietListen: true, gaze: 'camera' };
+    }
+    if (PLAYFUL_RE.test(trimmed)) {
+      return { mood: 'happy', quietListen: true, gaze: 'camera' };
+    }
+    if (bodyState.outfit === 'off_duty') {
+      return { mood: 'relaxed', quietListen: true, gaze: 'camera' };
+    }
+    return { mood: 'neutral', quietListen: true, gaze: 'camera' };
+  }
+
+  public route(
+    userText: string,
+    bodyState: VoiceBodyState,
+    options: { readonly preferredCategory?: FillerCategory } = {},
+  ): FillerRouteResult {
     const trimmed = userText.trim();
 
     // Path C (highest priority): negative/serious emotion keywords
@@ -185,7 +206,11 @@ export class FillerRouter {
       return { path: 'A', filler: null, reason: 'skip_no_manifest' };
     }
 
-    const preferredCategory = this.pickCategory(trimmed, bodyState.outfit, outfitEligible);
+    const preferredCategory =
+      options.preferredCategory &&
+      outfitEligible.some((item) => item.category === options.preferredCategory)
+        ? options.preferredCategory
+        : this.pickCategory(trimmed, bodyState.outfit, outfitEligible);
     const inCategory = outfitEligible.filter((item) => item.category === preferredCategory);
 
     // Apply cooldown first inside preferred category, then across all outfit-eligible entries

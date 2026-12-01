@@ -6,3 +6,5 @@ export * from './providers.js';
 export * from './emotion-engine.js';
 export * from './realtime.js';
 export * from './voice.js';
+export * from './choreography.js';
+export * from './fast-decision.js';

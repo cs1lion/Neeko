@@ -124,6 +124,25 @@ const PEAK_CAP_OVERRIDE_BLEND: Readonly<Record<SpeechConflictEmotionChannel, num
   sad: 0.55,
 };
 
+const PEAK_CAP_EXTRA_BLEND = 0.45;
+
+/**
+ * Total weight ceiling across all `overrideMouth: 'blend' | 'block'` channels during
+ * peak speech. `@pixiv/three-vrm` sums all `blend` emotion weights (`1 - Σw`) to
+ * compute viseme multipliers, so clamping `Σ <= 0.65` guarantees `>= 35%` viseme authority.
+ */
+export const SPEECH_BLEND_SUM_CAP = 0.65;
+
+const BLEND_SUM_CONFLICT_CHANNELS: readonly ExpressionChannel[] = [
+  'happy',
+  'relaxed',
+  'surprised',
+  'angry',
+  'sad',
+  'pout',
+  'smirk',
+];
+
 export interface ResolvedExpressionBindings {
   /** Resolved actual VRM expression key for each logical channel, or null if absent. */
   readonly channels: Readonly<Record<ExpressionChannel, string | null>>;
@@ -363,6 +382,51 @@ export function synthesizeVrmWeightsInPlace(
       const effectiveCap = 1 - speechFactor * (1 - peakCap);
       if (currentWeight > effectiveCap) {
         ch[channel] = effectiveCap;
+      }
+    }
+
+    // Native pout/smirk only participate in speech attenuation when authored with blend/block.
+    if (
+      ch.pout > 0 &&
+      (bindings.overrideMouth.pout === 'blend' || bindings.overrideMouth.pout === 'block')
+    ) {
+      const effectiveCap = 1 - speechFactor * (1 - PEAK_CAP_EXTRA_BLEND);
+      if (ch.pout > effectiveCap) {
+        ch.pout = effectiveCap;
+      }
+    }
+    if (
+      ch.smirk > 0 &&
+      (bindings.overrideMouth.smirk === 'blend' || bindings.overrideMouth.smirk === 'block')
+    ) {
+      const effectiveCap = 1 - speechFactor * (1 - PEAK_CAP_EXTRA_BLEND);
+      if (ch.smirk > effectiveCap) {
+        ch.smirk = effectiveCap;
+      }
+    }
+
+    // Compound sum-clamp across all blend/block channels so multi-emotion frames
+    // cannot sum past 0.65 and lock visemes out of the mouth.
+    let blendSum = 0;
+    for (let i = 0; i < BLEND_SUM_CONFLICT_CHANNELS.length; i++) {
+      const channel = BLEND_SUM_CONFLICT_CHANNELS[i]!;
+      const mode = bindings.overrideMouth[channel];
+      if (mode === 'blend' || mode === 'block') {
+        blendSum += ch[channel];
+      }
+    }
+
+    if (blendSum > SPEECH_BLEND_SUM_CAP) {
+      const effectiveSumCap = blendSum + (SPEECH_BLEND_SUM_CAP - blendSum) * speechFactor;
+      if (blendSum > effectiveSumCap) {
+        const scale = effectiveSumCap / blendSum;
+        for (let i = 0; i < BLEND_SUM_CONFLICT_CHANNELS.length; i++) {
+          const channel = BLEND_SUM_CONFLICT_CHANNELS[i]!;
+          const mode = bindings.overrideMouth[channel];
+          if (mode === 'blend' || mode === 'block') {
+            ch[channel] *= scale;
+          }
+        }
       }
     }
   }

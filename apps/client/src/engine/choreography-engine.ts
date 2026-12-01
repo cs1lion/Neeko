@@ -1,11 +1,22 @@
-import type {
-  AvatarGesture,
-  GazeTarget,
-  VoiceBodyOutfit,
-  VoiceBodyPosture,
-  VoiceBodyState,
-  VoiceDirectivePayload,
+import {
+  EAR_DIRECTIVE_TOKENS,
+  type AvatarGesture,
+  type CoSpeechBeatMode,
+  type EarDirectiveToken,
+  type GazeTarget,
+  type SkeletalChannel,
+  type StructuredDirectiveChannels,
+  type VoiceBodyOutfit,
+  type VoiceBodyPosture,
+  type VoiceBodyState,
+  type VoiceDirectivePayload,
 } from '@neeko/protocol';
+import {
+  createInitialEmbodimentFrameOutput,
+  EmbodimentArbiter,
+  MOTION_SLOT_METADATA,
+  type EmbodimentFrameOutput,
+} from './embodiment-arbiter.js';
 import { createZeroExpressionStateMap } from './expression-mapper.js';
 import { clamp, clampDt } from './math.js';
 import {
@@ -92,6 +103,12 @@ interface ComboPresetSpec {
 const STANDING_ONLY_MOTIONS = new Set<ChoreographyMotionSlot>(['walk', 'trip_recover', 'cheer_jump']);
 const WORK_OUTFIT_ONLY_MOTIONS = new Set<ChoreographyMotionSlot>(['trip_recover']);
 const WORK_OUTFIT_ONLY_COMBOS = new Set<string>(['flustered_intern']);
+const EAR_TOKEN_SET = new Set<string>(EAR_DIRECTIVE_TOKENS);
+
+const LOWER_ONLY_CHANNELS: readonly SkeletalChannel[] = ['lowerBody'];
+const LEFT_ARM_ONLY_CHANNELS: readonly SkeletalChannel[] = ['leftArm'];
+const RIGHT_ARM_ONLY_CHANNELS: readonly SkeletalChannel[] = ['rightArm'];
+const UPPER_CHANNELS_SCRATCH: SkeletalChannel[] = [];
 
 const VOICE_COMBO_PRESETS: Readonly<Record<string, ComboPresetSpec>> = {
   tsundere_retort: {
@@ -133,11 +150,13 @@ const VOICE_COMBO_PRESETS: Readonly<Record<string, ComboPresetSpec>> = {
   },
 };
 
+export type ChoreographyDirectiveInput = VoiceDirectivePayload & Partial<StructuredDirectiveChannels>;
+
 export interface ApplyDirectiveInput {
   readonly turnId: number;
   readonly source: 'filler' | 'llm';
   readonly priority: 1 | 2;
-  readonly directive: VoiceDirectivePayload;
+  readonly directive: ChoreographyDirectiveInput;
   readonly bodyState: VoiceBodyState;
   readonly guardFlags?: readonly string[];
 }
@@ -194,6 +213,14 @@ function isEyeVfx(v?: string): v is EyeVfxChannel {
   return v === 'star_eyes' || v === 'dark_eyes' || v === 'spiral_eyes';
 }
 
+function isEarToken(v?: string): v is EarDirectiveToken {
+  return typeof v === 'string' && EAR_TOKEN_SET.has(v);
+}
+
+function isBeatMode(v?: string): v is CoSpeechBeatMode {
+  return v === 'off' || v === 'subtle' || v === 'auto' || v === 'emphatic';
+}
+
 function isMotionSlot(v?: string): v is ChoreographyMotionSlot {
   return (
     v === 'idle' ||
@@ -231,8 +258,8 @@ export interface ChoreographyTurnBus {
 
 /**
  * Pure TypeScript unified 3D choreography engine driving voice directive priority arbitration,
- * CreatorDrawer manual combo triggers (via `applyDirective()`), silent-thinking fallback,
- * and barge-in blend. Zero heap allocations inside `step()`.
+ * 5-channel `EmbodimentArbiter` locking/preemption, CreatorDrawer manual combo triggers,
+ * silent-thinking fallback, and barge-in blend. Zero heap allocations inside `step()`.
  */
 export class ChoreographyEngine {
   private activeTurnId = 0;
@@ -241,6 +268,11 @@ export class ChoreographyEngine {
   private turnBus: ChoreographyTurnBus | null = null;
   private unsubTurnBus: (() => void) | null = null;
   private unsubTurnReset: (() => void) | null = null;
+
+  private readonly arbiter = new EmbodimentArbiter();
+  private readonly embodimentOut: EmbodimentFrameOutput = createInitialEmbodimentFrameOutput();
+  private lastKnownPosture: VoiceBodyPosture = 'stand';
+  private lastKnownOutfit: VoiceBodyOutfit = 'work';
 
   private hasExpressionOverride = false;
   private readonly expressionOverrides: ExpressionStateMap = createZeroExpressionStateMap();
@@ -276,6 +308,28 @@ export class ChoreographyEngine {
     this.startedSegments.clear();
   }
 
+  public getArbiter(): EmbodimentArbiter {
+    return this.arbiter;
+  }
+
+  public getEmbodimentFrame(): Readonly<EmbodimentFrameOutput> {
+    return this.embodimentOut;
+  }
+
+  public getEarDirective(): EarDirectiveToken | null {
+    return this.arbiter.getEarDirective();
+  }
+
+  public getBeatMode(): CoSpeechBeatMode {
+    return this.arbiter.getBeatMode();
+  }
+
+  public setBaseActivity(clip: ChoreographyMotionSlot, posture: VoiceBodyPosture): void {
+    this.lastKnownPosture = posture;
+    this.arbiter.setBaseActivity(clip, posture);
+    this.arbiter.step(0, posture, this.lastKnownOutfit, this.embodimentOut);
+  }
+
   public getActiveComboId(): ChoreographyPresetId | null {
     return this.activeComboName;
   }
@@ -287,7 +341,18 @@ export class ChoreographyEngine {
   }
 
   public notifyOneShotMotionFinished(): void {
+    if (this.motionSlot) {
+      this.arbiter.releaseClip(this.motionSlot, this.lastKnownPosture);
+    }
     this.motionSlot = null;
+  }
+
+  public notifyChannelClipFinished(clip: ChoreographyMotionSlot, posture?: VoiceBodyPosture): void {
+    const effPosture = posture ?? this.lastKnownPosture;
+    this.arbiter.releaseClip(clip, effPosture);
+    if (this.motionSlot === clip) {
+      this.motionSlot = null;
+    }
   }
 
   public getActiveTurnId(): number {
@@ -335,6 +400,7 @@ export class ChoreographyEngine {
 
   public setOutfitPreset(outfit: VoiceBodyOutfit): void {
     this.outfitPreset = outfit;
+    this.lastKnownOutfit = outfit;
   }
 
   public setWaitingForTts(waiting: boolean): void {
@@ -369,6 +435,45 @@ export class ChoreographyEngine {
     this.activeComboStepIdx = 0;
     this.comboClockSec = 0;
     this.ttlRemainingSec = 0;
+    this.arbiter.releaseAllOverrides(this.lastKnownPosture);
+    this.arbiter.setBeatMode('auto');
+    this.arbiter.step(0, this.lastKnownPosture, this.lastKnownOutfit, this.embodimentOut);
+  }
+
+  private acquireUpperSlot(
+    slot: ChoreographyMotionSlot,
+    turnId: number,
+    owner: 'filler' | 'llm' | 'combo',
+    priority: number,
+    posture: VoiceBodyPosture,
+    outfit: VoiceBodyOutfit,
+    ttlSec: number,
+    clientGuardFlags: string[],
+  ): void {
+    UPPER_CHANNELS_SCRATCH.length = 0;
+    const meta = MOTION_SLOT_METADATA[slot];
+    for (let i = 0; i < meta.channels.length; i++) {
+      const ch = meta.channels[i]!;
+      if (ch !== 'lowerBody') {
+        UPPER_CHANNELS_SCRATCH.push(ch);
+      }
+    }
+    if (UPPER_CHANNELS_SCRATCH.length === 0) {
+      UPPER_CHANNELS_SCRATCH.push('torsoSpine', 'leftArm', 'rightArm');
+    }
+    const res = this.arbiter.acquire({
+      clip: slot,
+      channels: UPPER_CHANNELS_SCRATCH,
+      owner,
+      priority,
+      turnId,
+      posture,
+      outfit,
+      ttlSec,
+    });
+    for (const f of res.guardFlags) {
+      if (!clientGuardFlags.includes(f)) clientGuardFlags.push(f);
+    }
   }
 
   public applyDirective(input: ApplyDirectiveInput): ApplyDirectiveResult {
@@ -379,7 +484,8 @@ export class ChoreographyEngine {
       return { accepted: false, reason: 'stale_turn', clientGuardFlags };
     }
 
-    if (input.turnId > this.activeTurnId) {
+    const isNewTurn = input.turnId > this.activeTurnId;
+    if (isNewTurn) {
       this.activeTurnId = input.turnId;
       this.clearDirectiveState();
     } else if (input.priority < this.activePriority) {
@@ -409,6 +515,7 @@ export class ChoreographyEngine {
     this.activeComboName = null;
     this.activeComboStepIdx = 0;
     this.comboClockSec = 0;
+    this.arbiter.releaseAllOverrides(input.bodyState.posture);
 
     const d = input.directive;
     if (d.outfit) {
@@ -416,8 +523,10 @@ export class ChoreographyEngine {
     }
 
     const effectiveOutfit = d.outfit ?? input.bodyState.outfit;
+    this.lastKnownPosture = input.bodyState.posture;
+    this.lastKnownOutfit = effectiveOutfit;
 
-    // Apply mood + blush expression override
+    // Apply mood + blush expression override (faceUpper/faceLower stay protected)
     if (d.mood) {
       this.applyMoodToken(d.mood);
     }
@@ -431,6 +540,12 @@ export class ChoreographyEngine {
     }
     if (isEyeVfx(d.eye)) {
       this.eyeVfx = d.eye;
+    }
+    if (isEarToken(d.ear)) {
+      this.arbiter.setEarDirective(d.ear);
+    }
+    if (isBeatMode(d.beat)) {
+      this.arbiter.setBeatMode(d.beat);
     }
 
     // Gaze directives
@@ -481,8 +596,95 @@ export class ChoreographyEngine {
       }
     }
 
+    const baseTtl = d.quietListen ? 5.0 : 4.2;
+
     if (requestedMotion) {
       this.motionSlot = requestedMotion;
+      const res = this.arbiter.acquire({
+        clip: requestedMotion,
+        owner: input.source,
+        priority: input.priority,
+        turnId: input.turnId,
+        posture: input.bodyState.posture,
+        outfit: effectiveOutfit,
+        ttlSec: MOTION_SLOT_METADATA[requestedMotion].defaultTtlSec || baseTtl,
+      });
+      for (const f of res.guardFlags) {
+        if (!clientGuardFlags.includes(f)) clientGuardFlags.push(f);
+      }
+    }
+
+    // Structured multi-channel directives (`lower`, `upper`, `leftArm`, `rightArm`)
+    if (isMotionSlot(d.lower)) {
+      const res = this.arbiter.acquire({
+        clip: d.lower,
+        channels: LOWER_ONLY_CHANNELS,
+        owner: input.source,
+        priority: input.priority,
+        turnId: input.turnId,
+        posture: input.bodyState.posture,
+        outfit: effectiveOutfit,
+        ttlSec: MOTION_SLOT_METADATA[d.lower].defaultTtlSec || baseTtl,
+      });
+      for (const f of res.guardFlags) {
+        if (!clientGuardFlags.includes(f)) clientGuardFlags.push(f);
+      }
+    }
+
+    if (isMotionSlot(d.upper)) {
+      if (
+        !(input.bodyState.posture === 'sit' && STANDING_ONLY_MOTIONS.has(d.upper)) &&
+        !(effectiveOutfit === 'off_duty' && WORK_OUTFIT_ONLY_MOTIONS.has(d.upper))
+      ) {
+        this.acquireUpperSlot(
+          d.upper,
+          input.turnId,
+          input.source,
+          input.priority,
+          input.bodyState.posture,
+          effectiveOutfit,
+          MOTION_SLOT_METADATA[d.upper].defaultTtlSec || baseTtl,
+          clientGuardFlags,
+        );
+      } else {
+        clientGuardFlags.push(
+          effectiveOutfit === 'off_duty' && WORK_OUTFIT_ONLY_MOTIONS.has(d.upper)
+            ? 'client_off_duty_mutex'
+            : 'client_sit_posture_mutex',
+        );
+      }
+    }
+
+    if (isMotionSlot(d.leftArm)) {
+      const res = this.arbiter.acquire({
+        clip: d.leftArm,
+        channels: LEFT_ARM_ONLY_CHANNELS,
+        owner: input.source,
+        priority: input.priority,
+        turnId: input.turnId,
+        posture: input.bodyState.posture,
+        outfit: effectiveOutfit,
+        ttlSec: MOTION_SLOT_METADATA[d.leftArm].defaultTtlSec || baseTtl,
+      });
+      for (const f of res.guardFlags) {
+        if (!clientGuardFlags.includes(f)) clientGuardFlags.push(f);
+      }
+    }
+
+    if (isMotionSlot(d.rightArm)) {
+      const res = this.arbiter.acquire({
+        clip: d.rightArm,
+        channels: RIGHT_ARM_ONLY_CHANNELS,
+        owner: input.source,
+        priority: input.priority,
+        turnId: input.turnId,
+        posture: input.bodyState.posture,
+        outfit: effectiveOutfit,
+        ttlSec: MOTION_SLOT_METADATA[d.rightArm].defaultTtlSec || baseTtl,
+      });
+      for (const f of res.guardFlags) {
+        if (!clientGuardFlags.includes(f)) clientGuardFlags.push(f);
+      }
     }
 
     if (requestedCombo) {
@@ -491,11 +693,12 @@ export class ChoreographyEngine {
       this.activeComboStepIdx = 0;
       this.comboClockSec = 0;
       this.ttlRemainingSec = preset.durationSec;
-      this.flushComboStepsUpTo(0, input.bodyState.posture);
+      this.flushComboStepsUpTo(0, input.bodyState.posture, effectiveOutfit);
     } else {
-      this.ttlRemainingSec = d.quietListen ? 5.0 : 4.2;
+      this.ttlRemainingSec = baseTtl;
     }
 
+    this.arbiter.step(0, input.bodyState.posture, effectiveOutfit, this.embodimentOut);
     return { accepted: true, clientGuardFlags };
   }
 
@@ -554,7 +757,11 @@ export class ChoreographyEngine {
     }
   }
 
-  private flushComboStepsUpTo(elapsedMs: number, posture: VoiceBodyPosture): void {
+  private flushComboStepsUpTo(
+    elapsedMs: number,
+    posture: VoiceBodyPosture,
+    outfit: VoiceBodyOutfit,
+  ): void {
     if (!this.activeComboName) return;
     const preset = VOICE_COMBO_PRESETS[this.activeComboName];
     if (!preset) return;
@@ -591,6 +798,15 @@ export class ChoreographyEngine {
       if (step.motion) {
         if (!(posture === 'sit' && STANDING_ONLY_MOTIONS.has(step.motion))) {
           this.motionSlot = step.motion;
+          this.arbiter.acquire({
+            clip: step.motion,
+            owner: 'combo',
+            priority: Math.max(this.activePriority, MOTION_SLOT_METADATA[step.motion].priority),
+            turnId: this.activeTurnId,
+            posture,
+            outfit: step.outfitPreset ?? outfit,
+            ttlSec: preset.durationSec,
+          });
         }
       }
       if (step.gesture) {
@@ -613,7 +829,7 @@ export class ChoreographyEngine {
 
   /**
    * Immediately increments `turnId`, clears active directives/VFX/combos/waiting state,
-   * and lets `MotionTrackEngine` / `VrmAvatar` CrossFade smoothly back to `idle` / `sit_idle`.
+   * and lets `EmbodimentArbiter` / `Inertializer` / `VrmAvatar` smoothly return to `idle` / `sit_idle`.
    */
   public onBargeIn(nextTurnId?: number): number {
     this.activeTurnId = Math.max(this.activeTurnId + 1, nextTurnId ?? this.activeTurnId + 1);
@@ -642,8 +858,6 @@ export class ChoreographyEngine {
     }
 
     if (input.turnId !== this.cueTurnId) {
-      // Newer turn: drop any cues left over from an older one (interrupt pruning is
-      // handled by clearSegmentQueue; this guards against silent turn drift).
       this.clearSegmentQueue();
       this.cueTurnId = input.turnId;
     }
@@ -696,10 +910,14 @@ export class ChoreographyEngine {
     out: ChoreographyFrameOutput,
   ): void {
     const dt = clampDt(rawDtSec);
+    this.lastKnownPosture = posture;
+    const effectiveOutfit = this.ttlRemainingSec > 0 ? this.outfitPreset : baseOutfit;
+    this.lastKnownOutfit = effectiveOutfit;
+
     if (dt > 0 && this.ttlRemainingSec > 0) {
       if (this.activeComboName) {
         this.comboClockSec += dt;
-        this.flushComboStepsUpTo(this.comboClockSec * 1000, posture);
+        this.flushComboStepsUpTo(this.comboClockSec * 1000, posture, effectiveOutfit);
       }
       this.ttlRemainingSec = Math.max(0, this.ttlRemainingSec - dt);
       if (this.ttlRemainingSec === 0) {
@@ -711,6 +929,8 @@ export class ChoreographyEngine {
     if (posture === 'sit' && this.motionSlot && STANDING_ONLY_MOTIONS.has(this.motionSlot)) {
       this.motionSlot = null;
     }
+
+    this.arbiter.step(dt, posture, effectiveOutfit, this.embodimentOut);
 
     out.activeTurnId = this.activeTurnId;
     out.activePriority = this.activePriority;
@@ -737,7 +957,7 @@ export class ChoreographyEngine {
     out.eyeVfx = this.eyeVfx;
     out.headRollRad = this.headRollRad;
     out.headPitchOffsetRad = this.headPitchOffsetRad;
-    out.outfitPreset = this.ttlRemainingSec > 0 ? this.outfitPreset : baseOutfit;
+    out.outfitPreset = effectiveOutfit;
     out.waitingForTts = this.waitingForTts;
 
     if (this.waitingForTts) {
@@ -776,6 +996,7 @@ export class ChoreographyEngine {
       this.ttlRemainingSec > 0 ||
       this.headVfx !== null ||
       this.eyeVfx !== null ||
-      this.motionSlot !== null;
+      this.motionSlot !== null ||
+      this.embodimentOut.anyExplicitLockActive;
   }
 }

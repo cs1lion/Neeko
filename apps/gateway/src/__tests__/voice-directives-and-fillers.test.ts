@@ -472,6 +472,7 @@ describe('Step 5A Phase 1 — DirectiveStreamParser, TtsTextSanitizer, VoiceActi
       budgetTracker: new VoiceBudgetTracker({ clock: createFixedClock('2026-11-26T04:00:00.000Z') }),
       actionGuard: new VoiceActionGuard({ capabilitiesPath: CAPABILITIES_PATH }),
       fillerRouter: new FillerRouter({ entries: SAMPLE_MANIFEST }),
+      fillerDelayGateMs: 0,
     });
 
     const handle = coordinator.onConnect({
@@ -500,6 +501,7 @@ describe('Step 5A Phase 1 — DirectiveStreamParser, TtsTextSanitizer, VoiceActi
     });
     await handle.onClientMessage?.({ type: 'voice.utterance.start', turnId: 1 });
     await handle.onClientMessage?.({ type: 'voice.utterance.end', turnId: 1 });
+    await coordinator.waitForIdle();
 
     expect(capturedPrompt).toContain('posture=sit, outfit=off_duty');
     expect(capturedPrompt).toContain('好嘞，我马上看看……');
@@ -608,6 +610,7 @@ describe('Step 5A Phase 1 — DirectiveStreamParser, TtsTextSanitizer, VoiceActi
       budgetTracker: new VoiceBudgetTracker({ clock: createFixedClock('2026-11-28T04:00:00.000Z') }),
       actionGuard: new VoiceActionGuard({ capabilitiesPath: CAPABILITIES_PATH }),
       fillerRouter: new FillerRouter({ entries: SAMPLE_MANIFEST }),
+      fillerDelayGateMs: 0,
     });
 
     const handle = coordinator.onConnect({
@@ -631,6 +634,7 @@ describe('Step 5A Phase 1 — DirectiveStreamParser, TtsTextSanitizer, VoiceActi
     });
     await handle.onClientMessage?.({ type: 'voice.utterance.start', turnId: 1 });
     await handle.onClientMessage?.({ type: 'voice.utterance.end', turnId: 1 });
+    await coordinator.waitForIdle();
 
     const dirMsg = sentMsgs.find(
       (m) => m.type === 'voice.assistant.directive' && m.source === 'llm',
@@ -710,6 +714,7 @@ describe('Step 5A Phase 1 — DirectiveStreamParser, TtsTextSanitizer, VoiceActi
       budgetTracker: new VoiceBudgetTracker({ clock: createFixedClock('2026-11-26T04:00:00.000Z') }),
       actionGuard: new VoiceActionGuard({ capabilitiesPath: CAPABILITIES_PATH }),
       fillerRouter: new FillerRouter({ entries: SAMPLE_MANIFEST }),
+      fillerDelayGateMs: 0,
     });
 
     const handle = coordinator.onConnect({
@@ -732,6 +737,7 @@ describe('Step 5A Phase 1 — DirectiveStreamParser, TtsTextSanitizer, VoiceActi
     });
     await handle.onClientMessage?.({ type: 'voice.utterance.start', turnId: 1 });
     await handle.onClientMessage?.({ type: 'voice.utterance.end', turnId: 1 });
+    await coordinator.waitForIdle();
 
     expect(capturedPrompt).toContain('[whispering]');
     expect(ttsInputs.join('')).toContain('[tsk]');
