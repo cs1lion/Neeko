@@ -6,9 +6,11 @@ import {
   BrainEventPushBatchSchema,
   ClientToServerMessageSchema,
   EmotionMomentTypeSchema,
+  InboxEventSchema,
   InboxEventSourceSchema,
   OwnerLoginRequestSchema,
   PROTOCOL_VERSION,
+  RemoteTaskEventSchema,
   SimulateEventRequestSchema,
   type BrainDeltaEvent,
   type InboxEvent,
@@ -32,7 +34,7 @@ import type { CronPatrolRequest, CronPatrolResult } from './cron-patrol.js';
 import { OwnerAuthManager } from './owner-auth.js';
 import { tryServeStaticAsset } from './static-assets.js';
 import { VoiceWsServer, type VoiceWsSessionFactory } from './voice/voice-ws-server.js';
-import { verifyEmailWebhookSecret, verifyGitHubSignature256 } from './webhook-verify.js';
+import { verifyEmailWebhookSecret, verifyGitHubSignature256, verifyMcpHostSignature } from './webhook-verify.js';
 
 export interface GatewayServerOptions {
   readonly brainTransport: BrainTransport;
@@ -45,6 +47,9 @@ export interface GatewayServerOptions {
   readonly emailProxy?: EmailProxyService;
   readonly githubWebhookSecret?: string;
   readonly emailWebhookSecret?: string;
+  /** Shared HMAC secret for `POST /api/webhooks/mcp_host` (Phase 3 #37). Unset = route disabled (503). */
+  readonly mcpCallbackSecret?: string;
+  readonly mcpCallbackMaxSkewMs?: number;
   readonly voiceHandler?: VoiceWsSessionFactory;
   readonly voiceHeartbeatIntervalMs?: number;
   readonly onBrainDeltaEvents?: (events: readonly BrainDeltaEvent[]) => void | Promise<void>;
@@ -61,6 +66,7 @@ export interface GatewayServerOptions {
 const ALLOWED_WEBHOOK_SOURCES: ReadonlySet<InboxEventSource> = new Set([
   'github',
   'email',
+  'mcp_host',
 ]);
 
 const DebugEmotionSchema = z.object({
@@ -91,6 +97,8 @@ export class GatewayServer {
   private readonly emailProxy?: EmailProxyService;
   private readonly githubWebhookSecret?: string;
   private readonly emailWebhookSecret?: string;
+  private readonly mcpCallbackSecret?: string;
+  private readonly mcpCallbackMaxSkewMs: number;
   private readonly onBrainDeltaEvents?: (
     events: readonly BrainDeltaEvent[],
   ) => void | Promise<void>;
@@ -124,6 +132,8 @@ export class GatewayServer {
     this.emailProxy = options.emailProxy;
     this.githubWebhookSecret = options.githubWebhookSecret;
     this.emailWebhookSecret = options.emailWebhookSecret;
+    this.mcpCallbackSecret = options.mcpCallbackSecret;
+    this.mcpCallbackMaxSkewMs = options.mcpCallbackMaxSkewMs ?? 300_000;
     this.onBrainDeltaEvents = options.onBrainDeltaEvents;
     this.onCronPatrol = options.onCronPatrol;
     this.onExtraRoute = options.onExtraRoute;
@@ -619,6 +629,46 @@ export class GatewayServer {
           sendJson(res, 403, { error: `Webhook source "${source}" is not allowed` });
           return;
         }
+
+        // mcp_host callbacks (Phase 3 #37): strictly fail-closed — the route is
+        // disabled whenever the shared HMAC secret is not configured, even in
+        // dev, and payloads must validate against RemoteTaskEventSchema.
+        if (source === 'mcp_host') {
+          if (!this.mcpCallbackSecret) {
+            sendJson(res, 503, { error: 'MCP callback secret not configured' });
+            return;
+          }
+          const { rawBuffer, json } = await readRawAndJsonBody(req);
+          if (
+            !verifyMcpHostSignature(
+              rawBuffer,
+              req.headers['x-neeko-mcp-timestamp'],
+              req.headers['x-neeko-mcp-signature'],
+              this.mcpCallbackSecret,
+              { maxSkewMs: this.mcpCallbackMaxSkewMs },
+            )
+          ) {
+            sendJson(res, 401, { error: 'Invalid MCP host webhook signature' });
+            return;
+          }
+          const parsed = RemoteTaskEventSchema.safeParse(json);
+          if (!parsed.success) {
+            sendJson(res, 400, { error: 'Invalid RemoteTaskEvent payload' });
+            return;
+          }
+          const event: InboxEvent = InboxEventSchema.parse({
+            id: `mcp_evt_${parsed.data.eventId}`,
+            source: 'mcp_host',
+            idempotencyKey: `mcp_event:${parsed.data.hostId}:${parsed.data.eventId}`,
+            timestamp: parsed.data.timestamp,
+            trustLevel: 'untrusted',
+            payload: parsed.data,
+          });
+          const result = await this.brainTransport.enqueueEvent(event);
+          sendJson(res, 202, { accepted: true, ...result });
+          return;
+        }
+
         const webhookSecretConfigured =
           source === 'github' ? Boolean(this.githubWebhookSecret) : Boolean(this.emailWebhookSecret);
         if (!webhookSecretConfigured && this.ownerAuth.isProduction) {

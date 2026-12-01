@@ -1,0 +1,176 @@
+# deploy/mcp-host — Neeko remote execution machine (Phase 4, issue #40)
+#
+# Physical dual-domain isolation (Epic #25 core constraint):
+#   * mcp-host        = control plane (MCP server + job manager), holds the
+#                       Bearer auth token and the callback HMAC secret.
+#   * coding-sandbox  = coding execution domain. NO control-plane secrets,
+#                       NO browser profile — only the shared coding workspace.
+#   * browser-runtime = (Phase 5) social browser domain with its OWN persistent
+#                       login volume, isolated network, activated via profile.
+#
+# Red line: coding_net and browser_net never carry each other's volumes or env;
+# the sandbox container must never see NEEKO_MCP_CALLBACK_SECRET / _AUTH_TOKEN.
+#
+# Recommended: run only on the Neeko-dedicated machine and bind mcp-host to a
+# Tailscale/LAN address (127.0.0.1 publish shown) — never expose it to the public.
+
+services:
+  mcp-host:
+    build:
+      context: ../..
+      dockerfile: apps/mcp-host/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${NEEKO_MCP_PUBLISH_IP:-127.0.0.1}:4200:4200" # default loopback; set NEEKO_MCP_PUBLISH_IP to the Tailscale 100.x address for cross-machine access
+    environment:
+      NEEKO_MCP_HOST_ID: ${NEEKO_MCP_HOST_ID:-neeko-pc}
+      NEEKO_MCP_HOST_BIND: 0.0.0.0
+      NEEKO_MCP_HOST_PORT: "4200"
+      # Control-plane secrets — ONLY this service receives them.
+      NEEKO_MCP_HOST_AUTH_TOKEN: ${NEEKO_MCP_HOST_AUTH_TOKEN:?required}
+      NEEKO_MCP_CALLBACK_SECRET: ${NEEKO_MCP_CALLBACK_SECRET:?required}
+      NEEKO_MCP_DEFAULT_CALLBACK_URL: ${NEEKO_MCP_DEFAULT_CALLBACK_URL:-}
+      NEEKO_MCP_STATE_DIR: /data/state
+      NEEKO_MCP_WORKSPACE_DIR: /data/workspace
+      NEEKO_MCP_MAX_CONCURRENT_JOBS: ${NEEKO_MCP_MAX_CONCURRENT_JOBS:-2}
+      NEEKO_MCP_TASK_TTL_MS: ${NEEKO_MCP_TASK_TTL_MS:-1800000}
+      # Coding execution goes to the isolated sandbox worker over coding_net.
+      # The CLI itself is never spawned in this container.
+      NEEKO_MCP_SANDBOX_URL: ${NEEKO_MCP_SANDBOX_URL:-http://coding-sandbox:4210}
+      NEEKO_SANDBOX_WORKER_TOKEN: ${NEEKO_SANDBOX_WORKER_TOKEN:?set NEEKO_SANDBOX_WORKER_TOKEN}
+      # Fallback only (single-box / Docker-less runs); ignored when the sandbox
+      # URL above is set.
+      NEEKO_MCP_CODING_CLI_BIN: ${NEEKO_MCP_CODING_CLI_BIN:-}
+      NEEKO_MCP_CODING_CLI_ARGS_JSON: ${NEEKO_MCP_CODING_CLI_ARGS_JSON:-}
+      NEEKO_MCP_CODING_ENV_ALLOWLIST: ${NEEKO_MCP_CODING_ENV_ALLOWLIST:-}
+      # Phase 5 browser execution domain (optional). Secrets never enter the
+      # browser container itself; the host drives it over private CDP only.
+      NEEKO_MCP_ENABLE_BROWSER: ${NEEKO_MCP_ENABLE_BROWSER:-false}
+      NEEKO_BROWSER_CDP_URL: ${NEEKO_BROWSER_CDP_URL:-http://browser-runtime:9222}
+      NEEKO_BROWSER_ALLOWED_DOMAINS: ${NEEKO_BROWSER_ALLOWED_DOMAINS:-}
+      NEEKO_BROWSER_STEP_TIMEOUT_MS: ${NEEKO_BROWSER_STEP_TIMEOUT_MS:-45000}
+    volumes:
+      - mcp_host_state:/data/state
+      - coding_workspace:/data/workspace
+    networks:
+      - control_net
+      # Dispatch path into BOTH execution domains (sandbox shares coding_net,
+      # browser-runtime shares browser_net; coding_net ↔ browser_net never touch).
+      - coding_net
+      - browser_net
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      coding-sandbox:
+        condition: service_healthy
+
+  # Execution domain for the open-source coding agent (issue #40). Reachable only
+  # over coding_net; it has NO access to control-plane secrets or the browser
+  # profile volume, and shares nothing with browser-runtime.
+  coding-sandbox:
+    build:
+      context: ../..
+      dockerfile: deploy/mcp-host/coding-sandbox.Dockerfile
+      args:
+        # Bake an open-source CLI at build time, e.g. opencode-ai / aider-chat.
+        CODING_CLI_PACKAGE: ${CODING_CLI_PACKAGE:-}
+    restart: unless-stopped
+    # Deliberately: no env_file, no control-plane secrets, no browser profile.
+    # Only the coding workspace is mounted; the CLI's model key (if any) is
+    # injected here as a single explicit variable, never from the host control plane.
+    environment:
+      NEEKO_SANDBOX_WORKER_TOKEN: ${NEEKO_SANDBOX_WORKER_TOKEN:?set NEEKO_SANDBOX_WORKER_TOKEN}
+      NEEKO_SANDBOX_WORKER_PORT: "4210"
+      NEEKO_SANDBOX_WORKSPACE_DIR: /workspace
+      NEEKO_MCP_CODING_CLI_BIN: ${NEEKO_MCP_CODING_CLI_BIN:?set NEEKO_MCP_CODING_CLI_BIN}
+      NEEKO_MCP_CODING_CLI_ARGS_JSON: ${NEEKO_MCP_CODING_CLI_ARGS_JSON:-}
+      NEEKO_MCP_CODING_ENV_ALLOWLIST: ${NEEKO_MCP_CODING_ENV_ALLOWLIST:-}
+      NEEKO_CODING_MODEL_API_KEY: ${NEEKO_CODING_MODEL_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+    volumes:
+      - coding_workspace:/workspace
+    networks:
+      - coding_net
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:4210/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          cpus: "4.0"
+          memory: 6G
+
+  # Phase 5 (#43) — persistent social-login browser domain. Enable with:
+  #   docker compose --profile browser up -d
+  # Owns the ONLY persistent browser profile volume; shares no network path,
+  # volume, or env with coding-sandbox. CDP stays private (no host port map).
+  browser-runtime:
+    build:
+      context: ../..
+      dockerfile: deploy/mcp-host/browser-runtime.Dockerfile
+      target: browser-runtime
+    profiles: ["browser"]
+    restart: unless-stopped
+    volumes:
+      - browser_profile:/data/browser-profile
+    networks:
+      - browser_net
+    shm_size: "2gb"
+    security_opt:
+      - no-new-privileges:true
+
+  # First-time MANUAL social login bootstrap (scan QR / enter password). Run it
+  # ONLY while browser-runtime is stopped (one Chromium per profile volume),
+  # then stop this profile and restart browser-runtime headless — the login
+  # state persists in the shared browser_profile volume for later runs.
+  # noVNC binds loopback-only and the VNC password is enforced in-container.
+  browser-login:
+    build:
+      context: ../..
+      dockerfile: deploy/mcp-host/browser-runtime.Dockerfile
+      target: browser-login
+    profiles: ["browser-login"]
+    # One-shot helper: not restarted, stop it after the manual login session.
+    restart: "no"
+    environment:
+      X11VNC_PASSWORD: ${NEEKO_BROWSER_VNC_PASSWORD:-}
+    ports:
+      - "127.0.0.1:6080:6080" # noVNC — open http://127.0.0.1:6080/vnc.html locally, then stop this profile
+    volumes:
+      - browser_profile:/data/browser-profile
+    networks:
+      - browser_net
+    shm_size: "2gb"
+    security_opt:
+      - no-new-privileges:true
+
+networks:
+  # Three disjoint segments with strict red lines:
+  #   * mcp-host        ∈ {control_net, coding_net, browser_net} — the control
+  #     plane dispatches to BOTH execution domains but coding_net and
+  #     browser_net NEVER intersect each other (no route between the code
+  #     sandbox and the logged-in social browser).
+  #   * coding-sandbox  ∈ {coding_net}  — no browser profile, no secrets.
+  #   * browser-runtime ∈ {browser_net} — persistent social logins only; needs
+  #     public egress for the platforms, so browser_net is NOT internal.
+  control_net:
+  coding_net:
+  browser_net:
+
+volumes:
+  mcp_host_state:
+  coding_workspace:
+  browser_profile:

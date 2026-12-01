@@ -8,10 +8,14 @@ import { BrainHttpServer } from './http-server.js';
 import { resolveInternalToken } from './http-utils.js';
 import { createConfiguredProvidersFromEnv } from './openai-compatible-provider.js';
 import { SerialReversePusher } from './reverse-pusher.js';
+import { RemoteTaskCoordinator } from './remote-task-coordinator.js';
 import { installSqliteWarningFilter } from './sqlite-compat.js';
 import { CompositeActionRegistry } from './tools/composite-registry.js';
+import { RemoteTaskActionPlugin } from './tools/remote-task-plugin.js';
 import { EmailProxyActionPlugin } from './tools/email-proxy-plugin.js';
 import { GitHubActionPlugin } from './tools/github-plugin.js';
+import { StreamableHttpMcpClient } from './tools/mcp-client.js';
+import { McpActionPlugin } from './tools/mcp-plugin.js';
 import { WebWeatherActionPlugin } from './tools/web-weather-plugin.js';
 import { WorkspaceNotesActionPlugin } from './tools/workspace-plugin.js';
 import { loadRepoEnvFileForLocalRun } from './env-file.js';
@@ -94,6 +98,74 @@ async function main(): Promise<void> {
 
   plugins.push(new BuiltinActionRegistry({ memoryStore }));
 
+  // Remote MCP host (issue #27): strictly opt-in. With NEEKO_MCP_HOST_URL unset
+  // nothing below runs, so existing deployments see zero behavior change. The
+  // plugin must initialize BEFORE CompositeActionRegistry snapshots plugin.actions
+  // (offline hosts degrade to a warning instead of blocking Brain startup).
+  let mcpPlugin: McpActionPlugin | null = null;
+  const mcpHostUrl = process.env.NEEKO_MCP_HOST_URL?.trim() ?? '';
+  if (mcpHostUrl.length > 0) {
+    const mcpHostId = process.env.NEEKO_MCP_HOST_ID?.trim() || 'neeko-pc';
+    const mcpToken = process.env.NEEKO_MCP_AUTH_TOKEN?.trim() ?? '';
+    const allowedHostsList = parseCsvList(process.env.NEEKO_MCP_ALLOWED_HOSTS);
+    const allowedToolsList = parseCsvList(process.env.NEEKO_MCP_ALLOWED_TOOLS);
+    const autoApproveList = parseCsvList(process.env.NEEKO_MCP_AUTO_APPROVE_TOOLS);
+
+    const mcpClient = new StreamableHttpMcpClient({
+      endpointUrl: mcpHostUrl,
+      headers: mcpToken ? { Authorization: `Bearer ${mcpToken}` } : undefined,
+      requestTimeoutMs: Number(process.env.NEEKO_MCP_TIMEOUT_MS ?? 15_000),
+      guardOptions: {
+        allowedHosts: allowedHostsList.length > 0 ? new Set(allowedHostsList) : undefined,
+      },
+    });
+
+    mcpPlugin = new McpActionPlugin({
+      hostId: mcpHostId,
+      client: mcpClient,
+      allowedTools: allowedToolsList.length > 0 ? new Set(allowedToolsList) : undefined,
+      autoApproveTools: autoApproveList.length > 0 ? new Set(autoApproveList) : undefined,
+      maxOutputChars: Number(process.env.NEEKO_MCP_MAX_OUTPUT_CHARS ?? 8_000),
+    });
+
+    try {
+      const discovered = await mcpPlugin.initialize();
+      console.log(`[brain] MCP host "${mcpHostId}" connected (${discovered.length} tools)`);
+    } catch (err) {
+      console.warn(
+        `[brain] MCP host "${mcpHostId}" unavailable at startup (continuing without MCP tools):`,
+        err instanceof Error ? err.message : String(err),
+      );
+    }
+    plugins.push(mcpPlugin);
+  }
+
+  // Phase 3 (#37): remote task coordinator is only built when the host really
+  // exposes the `tasks.*` control plane. A public MCP server (Simular Box et al.)
+  // has native tools only — registering the façade there would send the model
+  // after `tasks.submit`, which does not exist on that host.
+  let remoteTaskCoordinator: RemoteTaskCoordinator | null = null;
+  if (mcpPlugin?.hasTool('tasks.submit')) {
+    const mcpHostId = process.env.NEEKO_MCP_HOST_ID?.trim() || 'neeko-pc';
+    const callbackUrl = process.env.NEEKO_MCP_CALLBACK_URL?.trim() || undefined;
+    remoteTaskCoordinator = new RemoteTaskCoordinator({
+      brainStore,
+      mcpPlugin,
+      hostId: mcpHostId,
+      callbackUrl,
+      defaultTtlMs: Number(process.env.NEEKO_MCP_TASK_TTL_MS ?? 30 * 60_000),
+      stalePollAfterMs: Number(process.env.NEEKO_MCP_STALE_POLL_MS ?? 60_000),
+    });
+    // Model-facing façade — the ONLY model-reachable path into the coordinator.
+    // Without it the Reasoning Loop could only call `tasks.submit` through the
+    // transport plugin, which never persisted a `remote_tasks` row.
+    plugins.push(new RemoteTaskActionPlugin({ coordinator: remoteTaskCoordinator, brainStore }));
+  } else if (mcpPlugin) {
+    console.log(
+      '[brain] remote host exposes no tasks.submit; remote_task.* façade disabled (native tools only)',
+    );
+  }
+
   const actionRegistry = new CompositeActionRegistry(plugins, {
     excludeActionNames: githubToken.length > 0 ? new Set(['github.merge_pr']) : undefined,
   });
@@ -109,6 +181,7 @@ async function main(): Promise<void> {
     brainStore,
     memoryStore,
     actionRegistry,
+    remoteTaskCoordinator: remoteTaskCoordinator ?? undefined,
     workerId: `brain-${process.pid}`,
     reasoningProvider: providers.reasoningProvider,
     personaProvider: providers.personaProvider,
@@ -161,15 +234,35 @@ async function main(): Promise<void> {
       }, 2_000);
   tickInterval?.unref?.();
 
+  // Remote MCP task reconciliation runs OUT OF BAND from tick() (P1 hardening).
+  // It is pure network I/O against a possibly unreachable host, so awaiting it
+  // inside BrainCore's serialized tick chain starved flush()/IM processing.
+  // In cloud-sleep / single-box modes tick() itself is off, yet remote tasks
+  // still need expiry and lost-callback settlement — hence a slower timer.
+  const reconcileBaseMs = Number(process.env.NEEKO_MCP_RECONCILE_INTERVAL_MS ?? '') || 60_000;
+  const reconcileIntervalMs = cloudSleepMode ? Math.max(reconcileBaseMs, 300_000) : reconcileBaseMs;
+  const reconcileInterval = remoteTaskCoordinator
+    ? setInterval(() => {
+        void brain.reconcileRemoteTasks().catch((err: unknown) => {
+          console.warn(
+            `[brain] remote task reconcile failed: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        });
+      }, reconcileIntervalMs)
+    : null;
+  reconcileInterval?.unref?.();
+
   const shutdown = async (signal: string) => {
     if (shuttingDown) return;
     shuttingDown = true;
     console.log(`[brain] Received ${signal}, releasing worker lease...`);
     if (tickInterval) clearInterval(tickInterval);
+    if (reconcileInterval) clearInterval(reconcileInterval);
     if (callSweepTimer) clearTimeout(callSweepTimer);
     await httpServer?.stop();
     await brain.stop();
     await pusher.drain();
+    await mcpPlugin?.close().catch(() => undefined);
     process.exit(0);
   };
 

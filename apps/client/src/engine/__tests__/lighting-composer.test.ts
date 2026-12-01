@@ -120,10 +120,10 @@ describe('Cyber-Neon LightingComposer', () => {
   });
 
   it('produces distinct vivid cyber-neon colors for all 4 NEON_THEME_HEX themes and boosts neonIntensity with beatPulse', () => {
-    expect(NEON_THEME_HEX.cream_daily).toBe('#5ce1e6');
-    expect(NEON_THEME_HEX.sakura_glow).toBe('#ff66c4');
-    expect(NEON_THEME_HEX.ice_focus).toBe('#4ff3ff');
-    expect(NEON_THEME_HEX.party_pulse).toBe('#c678ff');
+    expect(NEON_THEME_HEX.cream_daily).toBe('#9b72cb');
+    expect(NEON_THEME_HEX.sakura_glow).toBe('#f472b6');
+    expect(NEON_THEME_HEX.ice_focus).toBe('#4285f4');
+    expect(NEON_THEME_HEX.party_pulse).toBe('#c084fc');
 
     const observedColors: string[] = [];
     for (const theme of ALL_NEON_THEMES) {
