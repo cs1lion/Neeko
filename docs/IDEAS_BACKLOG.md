@@ -26,3 +26,8 @@
 - **[2026-11-26]** `[3d, blender, vrma, arkit]` **Blender ARKit 52 精细头模与上半身 `.vrma` 批产流水线** — 在 Step 5D 主线跑通后，利用 `ExpressionMapper` 预留的 ARKit 52 增强槽位为 `neeko.vrm` 补齐精选不对称眉眼/嘴角形态键，并扩展 `scripts/retarget_mocap_to_vrma.py` 一键批产带肢体占用元数据的上半身手势 `.vrma` 包。
 - **[2026-11-28 → 2026-12-01 DONE]** `[3d, vrm, expression, lipsync]` ~~**VRM `overrideMouth` 复合情绪总量钳制（防求和锁嘴）**~~ — 已于 `feat/actor-pipeline` 闭合：在 `expression-mapper.ts` 中对 `blend`/`block` 冲突通道实施总量钳制（`SPEECH_BLEND_SUM_CAP = 0.65`，保底 35% 口型权威），并将原生 `pout` / `smirk` 纳入清单与单测覆盖。
 - **[2026-11-28 → 2026-12-01 DONE]** `[voice, tts, lipsync, telemetry]` ~~**TTS 分片时间轴按 vendor 校准语速 + 触发偏差埋点**~~ — 已于 `feat/actor-pipeline` 闭合：在 `voice-coordinator.ts` 用 `VENDOR_SPEECH_RATES_CPS`（`minimax` / `fish` / `default`）替代固定 `4.2` 常数，并在 `VoiceAudioStitcher` 与 `VoiceTurnLatencyMetrics` 中落地 `segmentStartDriftMs` 触发偏差遥测。
+
+### 元素猫娘宇宙、声学快裁与 3D 共创（2026-12）
+- **[2026-12-01]** `[characters, element-squad, flow, hunyuan3d]` **惰性气体元素猫娘宇宙与可切换多角色伴侣** — 在 `Ne` (Neeko) 之外延伸元素周期表人设谱系（`He` Helia、`Ar` Aris、`Xe` Xenia、`Kr` Kira），利用 Google Flow + 混元 3D 低模 + Charakuru 流水线打造多性格 3D 客串/换皮伙伴与互动房间小道具。
+- **[2026-12-01]** `[voice, jev, npu, dashscope]` **Jev-Tiny 中文真人数据集调优与未来托管 API / NPU 定长前端导出** — 待采集真实中文“嗯嗯/等一下”打断样本在 Colab 补装 `flash-linear-attention` + `causal-conv1d` 验证精度，并关注阿里云百炼 `qwen-audio-jev` 托管 API 或本机 NPU 定长特征编码探索。
+- **[2026-12-01]** `[3d, rigging, props, vrma]` **桌面交互道具挂接与双向手部对称替换** — 将已产出的 `Prop_CatPawBobaCup.glb`（配 `drink_sip`）与 `Prop_HoloCatHeadset.glb`（配 `sing_sway`）挂接至 Cyber Loft 桌面锚点，并为 `swap_hunyuan_part_stage2.py` 补充单只手套左右镜像配对换件选项。
