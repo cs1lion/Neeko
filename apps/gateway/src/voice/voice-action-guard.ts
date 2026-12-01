@@ -50,7 +50,7 @@ export function defaultCapabilityCandidates(
   ];
 }
 
-const STANDING_ONLY_MOTIONS = new Set(['walk', 'trip_recover']);
+const STANDING_ONLY_MOTIONS = new Set(['walk', 'trip_recover', 'cheer_jump']);
 const WORK_OUTFIT_ONLY_ITEMS = new Set(['trip_recover', 'flustered_intern']);
 const EYE_VFX_SET = new Set(['star_eyes', 'dark_eyes', 'spiral_eyes']);
 const HEAD_VFX_SET = new Set(['vfx_anger', 'vfx_question', 'vfx_bulb']);
@@ -191,16 +191,31 @@ export class VoiceActionGuard {
     const moods = [...this.allowedMoods].join('|');
     const headVfx = [...this.allowedHeadVfx].join('|');
     const eyeVfx = [...this.allowedEyeVfx].join('|');
-    const combos = [...this.allowedCombos].join('|');
+    const motions = [...this.allowedMotions]
+      .filter((m) => {
+        if (bodyState.posture === 'sit' && STANDING_ONLY_MOTIONS.has(m)) return false;
+        if (bodyState.outfit === 'off_duty' && WORK_OUTFIT_ONLY_ITEMS.has(m)) return false;
+        return true;
+      })
+      .join('|');
+    const combos = [...this.allowedCombos]
+      .filter((c) => {
+        if (bodyState.posture === 'sit' && (this.comboUsesStandingMotion.has(c) || WORK_OUTFIT_ONLY_ITEMS.has(c))) {
+          return false;
+        }
+        if (bodyState.outfit === 'off_duty' && WORK_OUTFIT_ONLY_ITEMS.has(c)) return false;
+        return true;
+      })
+      .join('|');
     const constraint =
       bodyState.posture === 'sit' || bodyState.outfit === 'off_duty'
-        ? '禁walk/trip_recover/flustered_intern'
+        ? '禁walk/trip_recover/cheer_jump/flustered_intern'
         : '全动作可用';
 
     return [
       `【3D控制头】posture=${bodyState.posture}, outfit=${bodyState.outfit}(${constraint})。`,
-      `仅需演出变化时在开头输出<act mood="..." vfx="..." eye="..." combo="..." outfit="..."/>并紧接正文，例：<act mood="pout" vfx="vfx_anger" combo="tsundere_retort"/>哼！`,
-      `枚举:mood[${moods}] vfx[${headVfx}] eye[${eyeVfx}] combo[${combos}] outfit[work|off_duty]。禁自造属性或多标签。`,
+      `仅需演出变化时在开头输出<act mood="..." vfx="..." eye="..." motion="..." combo="..." outfit="..."/>并紧接正文，例：<act mood="pout" vfx="vfx_anger" motion="hands_on_hips" combo="tsundere_retort"/>哼！`,
+      `枚举:mood[${moods}] vfx[${headVfx}] eye[${eyeVfx}] motion[${motions}] combo[${combos}] outfit[work|off_duty]。禁自造属性或多标签。`,
     ].join('');
   }
 

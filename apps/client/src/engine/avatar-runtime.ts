@@ -239,6 +239,38 @@ export class AvatarRuntime {
     this.activityDirector.requestOverride(layer, waypointId, motion, focusKind, durationSec);
   }
 
+  /**
+   * Aligns Neeko's room waypoint & posture when manually previewing a motion slot in CreatorDrawer
+   * so seated desk typing sits at the desk chair and standing motions stand cleanly on stage.
+   */
+  public setPreviewMotionPosture(slot: BaseMotionSlot): void {
+    if (slot === 'idle') {
+      this.activityDirector.clearOverride('prop_reaction');
+      return;
+    }
+    if (slot === 'typing_desk') {
+      if (this.frame.locomotion.waypointId !== 'wp_desk_seat') {
+        this.navigator.teleportToWaypoint('wp_desk_seat');
+        this.navigator.step(0, this.frame.locomotion);
+      }
+      this.activityDirector.requestOverride('prop_reaction', 'wp_desk_seat', 'typing_desk', 'monitor', 18);
+      return;
+    }
+    if (slot === 'sit_idle') {
+      if (this.frame.locomotion.posture !== 'sit') {
+        this.navigator.teleportToWaypoint('wp_sofa_seat');
+        this.navigator.step(0, this.frame.locomotion);
+      }
+      this.activityDirector.requestOverride('prop_reaction', this.frame.locomotion.waypointId, 'sit_idle', 'projection', 15);
+      return;
+    }
+    if (this.frame.locomotion.posture === 'sit') {
+      this.navigator.teleportToWaypoint('wp_stage_center');
+      this.navigator.step(0, this.frame.locomotion);
+    }
+    this.activityDirector.requestOverride('prop_reaction', 'wp_stage_center', slot, 'camera', 12);
+  }
+
   public resetAvatarFade(): void {
     this.motionTrackEngine.resetFade();
     this.frame.avatarFadeOpacity = 0;

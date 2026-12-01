@@ -146,10 +146,23 @@ describe('GestureEngine', () => {
 });
 
 describe('MotionTrackEngine & VRMA Loader', () => {
-  it('computes finite joint-limited rotations across all 6 procedural base slots including seated leg swing and walk stride', () => {
+  it('computes finite joint-limited rotations across all procedural base slots including seated leg swing and walk stride', () => {
     const engine = new MotionTrackEngine();
     const bones = createZeroBonePoseMap();
-    const slots = ['idle', 'walk', 'sit_idle', 'wave', 'stretch', 'hands_on_hips'] as const;
+    const slots = [
+      'idle',
+      'walk',
+      'sit_idle',
+      'wave',
+      'stretch',
+      'hands_on_hips',
+      'thinking_chin',
+      'typing_desk',
+      'adjust_glasses',
+      'shy_fidget',
+      'cheer_jump',
+      'sleepy_nod',
+    ] as const;
 
     const snapshots: Record<string, { leftUpperLegX: number; leftLowerLegX: number; rightUpperArmZ: number }> = {};
     let violation: string | null = null;

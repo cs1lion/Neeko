@@ -40,7 +40,60 @@
       "url": "/animations/peek.vrma",
       "loop": false,
       "optional": true
+    },
+    "thinking_chin": {
+      "url": "/animations/thinking_chin.vrma",
+      "loop": true,
+      "optional": true
+    },
+    "typing_desk": {
+      "url": "/animations/typing_desk.vrma",
+      "loop": true,
+      "optional": true
+    },
+    "adjust_glasses": {
+      "url": "/animations/adjust_glasses.vrma",
+      "loop": false,
+      "optional": true
+    },
+    "shy_fidget": {
+      "url": "/animations/shy_fidget.vrma",
+      "loop": true,
+      "optional": true
+    },
+    "cheer_jump": {
+      "url": "/animations/cheer_jump.vrma",
+      "loop": false,
+      "optional": true
+    },
+    "sleepy_nod": {
+      "url": "/animations/sleepy_nod.vrma",
+      "loop": true,
+      "optional": true
+    },
+    "head_pat_happy": {
+      "url": "/animations/head_pat_happy.vrma",
+      "loop": false,
+      "optional": true
+    },
+    "cheek_poke_shy": {
+      "url": "/animations/cheek_poke_shy.vrma",
+      "loop": false,
+      "optional": true
+    },
+    "eureka_point": {
+      "url": "/animations/eureka_point.vrma",
+      "loop": false,
+      "optional": true
+    },
+    "cat_ear_pose": {
+      "url": "/animations/cat_ear_pose.vrma",
+      "loop": true,
+      "optional": true
     }
   },
-  "stagePerformances": []
+  "stagePerformances": [
+    "dance_gokuraku",
+    "dance_wavefile"
+  ]
 }

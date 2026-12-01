@@ -48,7 +48,7 @@ export function resolveInitialLoftSpawn(params: InitialSpawnParams): InitialSpaw
     return {
       waypointId: 'wp_desk_seat',
       zone: 'desk',
-      initialMotion: 'sit_idle',
+      initialMotion: 'typing_desk',
       lifeMode: 'task_focus',
       reunionTriggered: false,
     };
@@ -321,7 +321,7 @@ export class ActivityDirector {
       this.stack.push({
         layer: 'task_focus',
         waypointId: 'wp_desk_seat',
-        motion: 'sit_idle',
+        motion: 'typing_desk',
         focusKind: 'monitor',
       });
     } else if (this.toolCooldownSec > 0 && dt > 0) {

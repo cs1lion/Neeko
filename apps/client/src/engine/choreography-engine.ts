@@ -89,7 +89,7 @@ interface ComboPresetSpec {
   readonly steps: readonly ComboStepSpec[];
 }
 
-const STANDING_ONLY_MOTIONS = new Set<ChoreographyMotionSlot>(['walk', 'trip_recover']);
+const STANDING_ONLY_MOTIONS = new Set<ChoreographyMotionSlot>(['walk', 'trip_recover', 'cheer_jump']);
 const WORK_OUTFIT_ONLY_MOTIONS = new Set<ChoreographyMotionSlot>(['trip_recover']);
 const WORK_OUTFIT_ONLY_COMBOS = new Set<string>(['flustered_intern']);
 
@@ -204,7 +204,17 @@ function isMotionSlot(v?: string): v is ChoreographyMotionSlot {
     v === 'hands_on_hips' ||
     v === 'stage_perform' ||
     v === 'trip_recover' ||
-    v === 'peek'
+    v === 'peek' ||
+    v === 'thinking_chin' ||
+    v === 'typing_desk' ||
+    v === 'adjust_glasses' ||
+    v === 'shy_fidget' ||
+    v === 'cheer_jump' ||
+    v === 'sleepy_nod' ||
+    v === 'head_pat_happy' ||
+    v === 'cheek_poke_shy' ||
+    v === 'eureka_point' ||
+    v === 'cat_ear_pose'
   );
 }
 

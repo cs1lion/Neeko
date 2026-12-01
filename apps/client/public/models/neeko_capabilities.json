@@ -256,6 +256,109 @@
           "happy"
         ],
         "triggerContext": "久未互动、唤醒来电或偷偷探头观察镜头"
+      },
+      "thinking_chin": {
+        "url": "/animations/thinking_chin.vrma",
+        "loop": true,
+        "durationSec": 3.5,
+        "recommendedExpressions": [
+          "neutral",
+          "vfx_question"
+        ],
+        "triggerContext": "单手托腮思考难题、排查代码或斟酌措辞"
+      },
+      "typing_desk": {
+        "url": "/animations/typing_desk.vrma",
+        "loop": true,
+        "durationSec": 3.0,
+        "recommendedExpressions": [
+          "neutral",
+          "smirk"
+        ],
+        "triggerContext": "工位敲键盘巡检仓库、写代码或整理笔记"
+      },
+      "adjust_glasses": {
+        "url": "/animations/adjust_glasses.vrma",
+        "loop": false,
+        "durationSec": 2.2,
+        "recommendedExpressions": [
+          "smirk",
+          "happy"
+        ],
+        "triggerContext": "极客写码态推眼镜耍帅、抢先预判或装作一本正经"
+      },
+      "shy_fidget": {
+        "url": "/animations/shy_fidget.vrma",
+        "loop": true,
+        "durationSec": 3.2,
+        "recommendedExpressions": [
+          "blush",
+          "pout"
+        ],
+        "triggerContext": "被突然夸奖、戳穿心事后害羞晃肩小纠结"
+      },
+      "cheer_jump": {
+        "url": "/animations/cheer_jump.vrma",
+        "loop": false,
+        "durationSec": 2.4,
+        "recommendedExpressions": [
+          "happy",
+          "star_eyes"
+        ],
+        "triggerContext": "测试全绿、上线庆祝或高能量欢呼雀跃"
+      },
+      "sleepy_nod": {
+        "url": "/animations/sleepy_nod.vrma",
+        "loop": true,
+        "durationSec": 4.0,
+        "recommendedExpressions": [
+          "relaxed",
+          "neutral"
+        ],
+        "triggerContext": "深夜陪伴犯困小鸡啄米点头、催主人早点休息"
+      },
+      "head_pat_happy": {
+        "url": "/animations/head_pat_happy.vrma",
+        "loop": false,
+        "durationSec": 2.6,
+        "recommendedExpressions": [
+          "relaxed",
+          "happy",
+          "blush"
+        ],
+        "triggerContext": "被主人温柔摸头时微微歪头迎合、乖巧满足"
+      },
+      "cheek_poke_shy": {
+        "url": "/animations/cheek_poke_shy.vrma",
+        "loop": false,
+        "durationSec": 2.4,
+        "recommendedExpressions": [
+          "blush",
+          "surprised",
+          "pout"
+        ],
+        "triggerContext": "被突然戳脸颊时轻闪偏头、抬手捂脸害羞傲娇"
+      },
+      "eureka_point": {
+        "url": "/animations/eureka_point.vrma",
+        "loop": false,
+        "durationSec": 2.5,
+        "recommendedExpressions": [
+          "star_eyes",
+          "happy",
+          "smirk"
+        ],
+        "triggerContext": "灵光一闪想到好主意、单手叉腰单指指向斜上方定格"
+      },
+      "cat_ear_pose": {
+        "url": "/animations/cat_ear_pose.vrma",
+        "loop": true,
+        "durationSec": 3.2,
+        "recommendedExpressions": [
+          "happy",
+          "blush"
+        ],
+        "triggerContext": "高好感撒娇卖萌或元气猫耳爪爪营业摆拍"
       }
     }
   },

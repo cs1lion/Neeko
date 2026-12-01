@@ -78,6 +78,16 @@ export type BaseMotionSlot =
   | 'hands_on_hips'
   | 'trip_recover'
   | 'peek'
+  | 'thinking_chin'
+  | 'typing_desk'
+  | 'adjust_glasses'
+  | 'shy_fidget'
+  | 'cheer_jump'
+  | 'sleepy_nod'
+  | 'head_pat_happy'
+  | 'cheek_poke_shy'
+  | 'eureka_point'
+  | 'cat_ear_pose'
   | 'stage_perform';
 
 export type ChoreographyMotionSlot = BaseMotionSlot | 'trip_recover' | 'peek';

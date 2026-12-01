@@ -172,6 +172,10 @@ export function App({ onCallAccepted }: AppProps = {}) {
 
   const [vrmAsset, setVrmAsset] = useState<LoadedVrmAsset | null>(null);
   const [vrmaLibrary, setVrmaLibrary] = useState<LoadedVrmaLibrary | null>(null);
+  const vrmaLibraryRef = useRef<LoadedVrmaLibrary | null>(null);
+  vrmaLibraryRef.current = vrmaLibrary;
+  const stageDanceIndexRef = useRef(0);
+  const [activeStageDance, setActiveStageDance] = useState<string | null>(null);
   const [vrmLoading, setVrmLoading] = useState(false);
   const [activeCaption, setActiveCaption] = useState<MomentPresetMeta | null>(null);
   const [liveCaption, setLiveCaption] = useState<LiveCaptionMeta | null>(null);
@@ -616,6 +620,21 @@ export function App({ onCallAccepted }: AppProps = {}) {
           outcome.activityOverride.durationSec,
         );
       }
+      if (propId === 'stage_rug') {
+        if (outcome.stageToggle) {
+          const danceKeys = [...(vrmaLibraryRef.current?.animations.keys() ?? [])].filter((k) =>
+            k.startsWith('dance_'),
+          );
+          if (danceKeys.length > 0) {
+            const picked = danceKeys[stageDanceIndexRef.current % danceKeys.length]!;
+            stageDanceIndexRef.current += 1;
+            bridge.roomInteraction.state.stageClipName = picked;
+            setActiveStageDance(picked);
+          }
+        } else {
+          setActiveStageDance(null);
+        }
+      }
       if (outcome.nextNeonTheme) {
         setNeonTheme(outcome.nextNeonTheme);
       }
@@ -659,6 +678,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
       aggregatorRef.current.recordActivity();
     };
     bridge.onOneShotMotionComplete = () => {
+      bridge.runtime.setPreviewMotionPosture('idle');
       setActiveMotionSlot('idle');
     };
     bridge.onChoreographyActiveChange = (activeId) => {
@@ -1066,8 +1086,32 @@ export function App({ onCallAccepted }: AppProps = {}) {
       bridgeRef.current.runtime.choreography.stop();
       setActiveChoreography(null);
     }
+    if (bridgeRef.current.roomInteraction.state.stageActive) {
+      bridgeRef.current.roomInteraction.stopStagePerformance();
+      setActiveStageDance(null);
+    }
+    bridgeRef.current.runtime.setPreviewMotionPosture(slot);
     bridgeRef.current.scheduler.markActivity(performance.now());
     setActiveMotionSlot(slot);
+  }, []);
+
+  const handleStageDanceChange = useCallback((clipName: string | null) => {
+    if (bridgeRef.current.runtime.frame.choreography.isActive) {
+      bridgeRef.current.runtime.choreography.stop();
+      setActiveChoreography(null);
+    }
+    if (!clipName) {
+      bridgeRef.current.roomInteraction.stopStagePerformance();
+      setActiveStageDance(null);
+      bridgeRef.current.scheduler.markActivity(performance.now());
+      return;
+    }
+    bridgeRef.current.runtime.setPreviewMotionPosture('idle');
+    setActiveMotionSlot('idle');
+    bridgeRef.current.roomInteraction.startStagePerformance(clipName, 16);
+    setActiveStageDance(clipName);
+    setNeonTheme('party_pulse');
+    bridgeRef.current.scheduler.markActivity(performance.now());
   }, []);
 
   const handleTriggerChoreography = useCallback((id: ChoreographyPresetId) => {
@@ -1374,6 +1418,16 @@ export function App({ onCallAccepted }: AppProps = {}) {
         onVfxOverrideChange={handleVfxOverrideChange}
         activeMotionSlot={activeMotionSlot}
         onMotionSlotChange={handleMotionSlotChange}
+        stageDanceOptions={[
+          ...(vrmaLibrary?.animations.has('dance_gokuraku')
+            ? [{ id: 'dance_gokuraku', label: '极乐净土' }]
+            : []),
+          ...(vrmaLibrary?.animations.has('dance_wavefile')
+            ? [{ id: 'dance_wavefile', label: 'WAVEFILE' }]
+            : []),
+        ]}
+        activeStageDance={activeStageDance}
+        onStageDanceChange={handleStageDanceChange}
         activeChoreography={activeChoreography}
         onTriggerChoreography={handleTriggerChoreography}
         onStopChoreography={handleStopChoreography}

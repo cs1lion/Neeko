@@ -58,6 +58,8 @@ const OUTFIT_BURST_SEC = 0.65;
 const OUTFIT_REACTION_SEC = 0.45;
 // Indices into NORMALIZED_BONE_NAMES for spine, chest, upperChest, neck, head, leftShoulder, rightShoulder
 const OVERLAY_BONE_INDICES = [1, 2, 3, 4, 5, 6, 7] as const;
+// Indices into NORMALIZED_BONE_NAMES for left/right UpperLeg, LowerLeg, Foot
+const SEATED_LEG_BONE_INDICES = [12, 13, 14, 15, 16, 17] as const;
 
 const OUTFIT_NODE_RULES: ReadonlyArray<{
   readonly name: string;
@@ -161,7 +163,11 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
   const savedOverlayQuatsRef = useRef<THREE.Quaternion[]>(
     OVERLAY_BONE_INDICES.map(() => new THREE.Quaternion()),
   );
+  const savedLegQuatsRef = useRef<THREE.Quaternion[]>(
+    SEATED_LEG_BONE_INDICES.map(() => new THREE.Quaternion()),
+  );
   const hasOverlayAppliedRef = useRef(false);
+  const hasSeatedLegOverrideRef = useRef(false);
 
   const tempWorldPosRef = useRef(new THREE.Vector3());
   const baseGroundYRef = useRef(asset.vrm.scene.position.y);
@@ -178,9 +184,11 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
 
   useEffect(() => {
     hasOverlayAppliedRef.current = false;
+    hasSeatedLegOverrideRef.current = false;
     lastRequestedClipKeyRef.current = null;
     return () => {
       hasOverlayAppliedRef.current = false;
+      hasSeatedLegOverrideRef.current = false;
       lastRequestedClipKeyRef.current = null;
       boundMixer?.dispose();
     };
@@ -452,7 +460,7 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
         ? 'sit_idle'
         : 'idle';
     const rawClipKey =
-      stageMotion?.active && stageMotion.clipName
+      stageMotion?.active && stageMotion.clipName && !loc.isMoving
         ? stageMotion.clipName
         : loc.isMoving
           ? 'walk'
@@ -462,7 +470,8 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
               ? bridge.inputs.baseMotion
               : baseClipKey;
     const requestedClipKey =
-      loc.posture === 'sit' && (rawClipKey === 'walk' || rawClipKey === 'trip_recover')
+      loc.posture === 'sit' &&
+      (rawClipKey === 'walk' || rawClipKey === 'trip_recover' || rawClipKey === 'cheer_jump')
         ? 'sit_idle'
         : rawClipKey;
 
@@ -477,6 +486,10 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
     if (hasOverlayAppliedRef.current) {
       restoreBoneQuats(cachedBones.nodes, OVERLAY_BONE_INDICES, savedOverlayQuatsRef.current);
       hasOverlayAppliedRef.current = false;
+    }
+    if (hasSeatedLegOverrideRef.current) {
+      restoreBoneQuats(cachedBones.nodes, SEATED_LEG_BONE_INDICES, savedLegQuatsRef.current);
+      hasSeatedLegOverrideRef.current = false;
     }
 
     if (boundMixer && targetAction) {
@@ -527,7 +540,7 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
       overlayIn.choreoHeadRollRad = frame.choreography.headRollRad;
       overlayIn.choreoHeadPitchOffsetRad = frame.choreography.headPitchOffsetRad;
       overlayIn.isIdleClip = currentKey === 'idle' || currentKey === 'sit_idle';
-      overlayIn.isSeated = currentKey === 'sit_idle';
+      overlayIn.isSeated = currentKey === 'sit_idle' || currentKey === 'typing_desk';
 
       const overlayOut = postureOverlayOutRef.current;
       computeEmbodiedPostureOverlayInPlace(overlayIn, overlayOut);
@@ -621,6 +634,24 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
             -0.36,
             0.36,
           );
+        }
+
+        // Preserve seated leg posture when an upper-body standing clip runs while seated (e.g. voice gestures on sofa)
+        if (loc.posture === 'sit' && currentKey !== 'sit_idle' && currentKey !== 'typing_desk') {
+          snapshotBoneQuats(cachedBones.nodes, SEATED_LEG_BONE_INDICES, savedLegQuatsRef.current);
+          hasSeatedLegOverrideRef.current = true;
+          const lThigh = cachedBones.nodes[12];
+          const rThigh = cachedBones.nodes[13];
+          const lShin = cachedBones.nodes[14];
+          const rShin = cachedBones.nodes[15];
+          const lFoot = cachedBones.nodes[16];
+          const rFoot = cachedBones.nodes[17];
+          if (lThigh) lThigh.rotation.set(-1.36, 0.06, 0.08);
+          if (rThigh) rThigh.rotation.set(-1.36, -0.06, -0.08);
+          if (lShin) lShin.rotation.set(1.24, 0, -0.05);
+          if (rShin) rShin.rotation.set(1.24, 0, 0.05);
+          if (lFoot) lFoot.rotation.set(0.18, 0, 0);
+          if (rFoot) rFoot.rotation.set(0.18, 0, 0);
         }
       }
     } else {

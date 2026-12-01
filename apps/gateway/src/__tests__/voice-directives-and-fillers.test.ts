@@ -344,6 +344,32 @@ describe('Step 5A Phase 1 — DirectiveStreamParser, TtsTextSanitizer, VoiceActi
 
     const t5 = guard.guard({ combo: 'tsundere_retort' }, standWork);
     expect(t5.combo).toBe('tsundere_retort');
+
+    // buildCapabilitiesPromptBlock exposes extended motion slots & filters by posture/outfit
+    const standPrompt = guard.buildCapabilitiesPromptBlock(standWork);
+    expect(standPrompt).toContain('motion="');
+    expect(standPrompt).toContain('motion[');
+    expect(standPrompt).toContain('adjust_glasses');
+    expect(standPrompt).toContain('thinking_chin');
+    expect(standPrompt).toContain('walk');
+    expect(standPrompt).toContain('cheer_jump');
+    expect(standPrompt).toContain('flustered_intern');
+
+    const extractMotionList = (prompt: string) => /motion\[([^\]]+)\]/.exec(prompt)?.[1] ?? '';
+
+    const sitPrompt = guard.buildCapabilitiesPromptBlock(sitState);
+    const sitMotions = extractMotionList(sitPrompt);
+    expect(sitMotions).toContain('thinking_chin');
+    expect(sitMotions).not.toContain('walk');
+    expect(sitMotions).not.toContain('cheer_jump');
+    expect(sitMotions).not.toContain('trip_recover');
+    expect(sitPrompt).not.toContain('combo[tsundere_retort|eureka_flash|blank_out|flustered_intern');
+
+    const offDutyPrompt = guard.buildCapabilitiesPromptBlock(offDutyStand);
+    const offDutyMotions = extractMotionList(offDutyPrompt);
+    expect(offDutyMotions).toContain('cat_ear_pose');
+    expect(offDutyMotions).not.toContain('trip_recover');
+    expect(offDutyPrompt).not.toContain('flustered_intern|');
   });
 
   it('FillerRouter routes Path C silent emotions, Path A greetings, and Path B outfit-aware rotation with 6-turn cooldown', () => {

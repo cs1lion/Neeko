@@ -235,6 +235,133 @@ export class MotionTrackEngine {
         break;
       }
 
+      case 'thinking_chin': {
+        const ponder = Math.sin(t * 1.4);
+        out.spine.x = 0.04;
+        out.head.z = 0.12 + ponder * 0.03;
+        out.head.x = 0.06;
+        out.leftUpperArm.z = -0.82;
+        out.leftUpperArm.x = 0.18;
+        out.leftLowerArm.y = -1.15;
+        out.rightUpperArm.z = 0.52;
+        out.rightUpperArm.x = 0.55;
+        out.rightLowerArm.y = 1.52;
+        break;
+      }
+
+      case 'typing_desk': {
+        const tap = Math.sin(t * 9.5);
+        out.spine.x = 0.09;
+        out.head.x = 0.12;
+        out.leftUpperArm.z = -0.78;
+        out.leftUpperArm.x = 0.48 + tap * 0.04;
+        out.leftLowerArm.y = -1.18;
+        out.rightUpperArm.z = 0.78;
+        out.rightUpperArm.x = 0.48 - tap * 0.04;
+        out.rightLowerArm.y = 1.18;
+        break;
+      }
+
+      case 'adjust_glasses': {
+        const lift = Math.sin(Math.min(t, 1.4) * Math.PI * 0.7);
+        out.head.x = -0.05 * lift;
+        out.head.z = -0.06 * lift;
+        out.rightShoulder.z = -0.1 * lift;
+        out.rightUpperArm.z = 0.42 - lift * 0.15;
+        out.rightUpperArm.x = 0.52 + lift * 0.25;
+        out.rightLowerArm.y = 1.48;
+        break;
+      }
+
+      case 'shy_fidget': {
+        const sway = Math.sin(t * 2.6);
+        out.hips.z = sway * 0.03;
+        out.spine.z = -sway * 0.04;
+        out.head.z = 0.11;
+        out.head.x = 0.08;
+        out.leftUpperArm.z = -0.92;
+        out.leftUpperArm.x = 0.28 + sway * 0.04;
+        out.leftLowerArm.y = -1.12;
+        out.rightUpperArm.z = 0.92;
+        out.rightUpperArm.x = 0.28 - sway * 0.04;
+        out.rightLowerArm.y = 1.12;
+        break;
+      }
+
+      case 'cheer_jump': {
+        const hop = Math.abs(Math.sin(t * 4.8));
+        out.hips.y = hop * 0.09;
+        out.spine.x = -0.06 * hop;
+        out.head.x = -0.08 * hop;
+        out.leftShoulder.z = 0.18;
+        out.rightShoulder.z = -0.18;
+        out.leftUpperArm.z = 0.65 + hop * 0.28;
+        out.rightUpperArm.z = -0.65 - hop * 0.28;
+        out.leftLowerArm.y = -0.35;
+        out.rightLowerArm.y = 0.35;
+        break;
+      }
+
+      case 'sleepy_nod': {
+        const nod = Math.max(0, Math.sin(t * 1.1));
+        out.spine.x = 0.05 * nod;
+        out.head.x = 0.16 * nod;
+        out.head.z = Math.sin(t * 0.55) * 0.06;
+        out.leftUpperArm.z = -1.08;
+        out.rightUpperArm.z = 1.08;
+        break;
+      }
+
+      case 'head_pat_happy': {
+        const cozy = Math.sin(Math.min(t, 2.2) * Math.PI * 0.45);
+        out.head.z = 0.16 * cozy;
+        out.head.x = -0.08 * cozy;
+        out.leftUpperArm.z = -0.88;
+        out.leftUpperArm.x = 0.32;
+        out.leftLowerArm.y = -1.25;
+        out.rightUpperArm.z = 0.88;
+        out.rightUpperArm.x = 0.32;
+        out.rightLowerArm.y = 1.25;
+        break;
+      }
+
+      case 'cheek_poke_shy': {
+        const flinch = Math.sin(Math.min(t, 2.0) * Math.PI * 0.5);
+        out.head.y = -0.18 * flinch;
+        out.head.z = 0.18 * flinch;
+        out.rightUpperArm.z = 0.46;
+        out.rightUpperArm.x = 0.56;
+        out.rightLowerArm.y = 1.48;
+        break;
+      }
+
+      case 'eureka_point': {
+        const lift = Math.sin(Math.min(t, 2.2) * Math.PI * 0.45);
+        out.chest.x = -0.06 * lift;
+        out.head.x = -0.06 * lift;
+        out.rightShoulder.z = -0.14 * lift;
+        out.rightUpperArm.z = -0.58 * lift;
+        out.rightUpperArm.x = 0.42 * lift;
+        out.rightLowerArm.y = 0.85 * lift;
+        out.leftUpperArm.z = -0.56;
+        out.leftUpperArm.x = 0.14;
+        out.leftLowerArm.y = -1.24;
+        break;
+      }
+
+      case 'cat_ear_pose': {
+        const sway = Math.sin(t * 2.2);
+        out.hips.z = sway * 0.04;
+        out.head.z = -sway * 0.12;
+        out.leftUpperArm.z = -0.35;
+        out.leftUpperArm.x = 0.48;
+        out.leftLowerArm.y = -1.38;
+        out.rightUpperArm.z = 0.35;
+        out.rightUpperArm.x = 0.48;
+        out.rightLowerArm.y = 1.38;
+        break;
+      }
+
       case 'stage_perform': {
         const groove = Math.sin(t * 4.4);
         const pulse = clamp(beatPulse, 0, 1);
