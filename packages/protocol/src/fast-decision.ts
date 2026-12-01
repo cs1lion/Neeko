@@ -42,6 +42,9 @@ export const FastDecisionInputSchema = z.object({
   vadProfile: VoiceVadProfileSchema.optional(),
   bodyState: VoiceBodyStateSchema.optional(),
   recentHistory: z.array(FastDecisionTurnHistoryEntrySchema).optional(),
+  /** Optional rolling 16kHz PCM16 mono audio slice (base64) for acoustic Jev models. */
+  audioClip16kPcmBase64: z.string().min(1).optional(),
+  audioSampleRateHz: z.number().int().positive().optional(),
 });
 export type FastDecisionInput = z.infer<typeof FastDecisionInputSchema>;
 
@@ -61,5 +64,6 @@ export type FastDecisionOutput = z.infer<typeof FastDecisionOutputSchema>;
  */
 export interface FastDecisionProvider {
   readonly providerId: string;
+  readonly acceptsAudioWindow?: boolean;
   decide(input: FastDecisionInput, signal?: AbortSignal): Promise<FastDecisionOutput>;
 }

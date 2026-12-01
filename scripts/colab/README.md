@@ -1,8 +1,10 @@
-# Neeko Colab Motion Factory
+# Neeko Colab GPU Labs (Motion Factory + Qwen-Audio-3.1-Jev)
 
-Generate custom **Neeko-scaled `.bvh`** clips on Google Colab GPU and bake them locally into **5-channel bone-masked `.vrma`** animations.
+Two Colab GPU notebooks live here for `ego-browser`:
+1. **`neeko_motion_factory.ipynb`** — Generate custom **Neeko-scaled `.bvh`** clips on Google Colab GPU and bake them locally into **5-channel bone-masked `.vrma`** animations.
+2. **`qwen_audio_jev_lab.ipynb`** — Benchmark **`FunAudioLLM/Qwen-Audio-3.1-Jev-Tiny`** (`0.8B` Dense, `160ms` streaming) and optional `Qwen-Audio-3.1-Jev` (`35B-A3B`) on backchannel/barge-in/fatigue audio and optionally expose a `/decide` FastAPI bridge for Neeko's `QwenAudioJevProvider`.
 
-## Pipeline Overview
+## Motion Factory Pipeline Overview
 
 1. **Open [neeko_motion_factory.ipynb](./neeko_motion_factory.ipynb) in Google Colab** (T4 GPU runtime).
 2. Choose your capture/generation track:

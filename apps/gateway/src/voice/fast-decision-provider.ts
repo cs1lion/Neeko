@@ -290,3 +290,212 @@ export class HttpFastDecisionProvider implements FastDecisionProvider {
     };
   }
 }
+
+export interface QwenAudioJevProviderOptions {
+  /** URL of a Qwen-Audio-3.1-Jev(-Tiny) FastAPI / HTTP decision bridge. */
+  readonly endpointUrl: string;
+  readonly apiKey?: string;
+  readonly variant?: 'qwen-audio-3.1-jev-tiny' | 'qwen-audio-3.1-jev';
+  readonly headers?: Readonly<Record<string, string>>;
+  /** Strict timeout budget in ms (defaults to 220ms). */
+  readonly timeoutMs?: number;
+  readonly fetchFn?: typeof fetch;
+  readonly fallback?: FastDecisionProvider;
+  readonly nowMs?: () => number;
+}
+
+interface QwenAudioJevRawPayload {
+  readonly turnAction?: string;
+  readonly choice?: string;
+  readonly confidence?: number;
+  readonly probabilities?: Readonly<Record<string, number>>;
+  readonly noulSpeechPresent?: number;
+  readonly fatigueScore?: number;
+  readonly immediateMood?: string;
+  readonly fastReaction?: FastReaction;
+  readonly escalateToSlowBrain?: boolean;
+}
+
+const JEV_CHOICE_TO_ACTION: Readonly<Record<string, FastDecisionOutput['turnAction']>> = {
+  backchannel: 'backchannel_only',
+  backchannel_only: 'backchannel_only',
+  barge_in: 'interrupt_and_reply',
+  interrupt: 'interrupt_and_reply',
+  interrupt_and_reply: 'interrupt_and_reply',
+  noise: 'ignore_noise',
+  ignore_noise: 'ignore_noise',
+  yield: 'yield_and_listen',
+  yield_and_listen: 'yield_and_listen',
+};
+
+/**
+ * Adapter for `FunAudioLLM/Qwen-Audio-3.1-Jev` & `Qwen-Audio-3.1-Jev-Tiny`:
+ * forwards rolling 16kHz mono PCM slices + transcript context under a strict
+ * `220ms` deadline and maps `CHOICE`/`NOUL`/`SCORE` readouts into `FastDecisionOutput`.
+ */
+export class QwenAudioJevProvider implements FastDecisionProvider {
+  public readonly providerId = 'qwen-audio-jev';
+  public readonly acceptsAudioWindow = true;
+
+  private readonly endpointUrl: string;
+  private readonly apiKey?: string;
+  private readonly variant: 'qwen-audio-3.1-jev-tiny' | 'qwen-audio-3.1-jev';
+  private readonly headers: Readonly<Record<string, string>>;
+  private readonly timeoutMs: number;
+  private readonly fetchFn: typeof fetch;
+  private readonly fallback: FastDecisionProvider;
+  private readonly nowMs: () => number;
+
+  constructor(options: QwenAudioJevProviderOptions) {
+    this.endpointUrl = options.endpointUrl;
+    this.apiKey = options.apiKey;
+    this.variant = options.variant ?? 'qwen-audio-3.1-jev-tiny';
+    this.headers = options.headers ?? {};
+    this.timeoutMs = Math.max(10, options.timeoutMs ?? DEFAULT_FAST_DECISION_TIMEOUT_MS);
+    this.fetchFn = options.fetchFn ?? fetch;
+    this.fallback = options.fallback ?? new DeterministicFastDecisionFallback();
+    this.nowMs = options.nowMs ?? (() => performance.now());
+  }
+
+  public async decide(
+    input: FastDecisionInput,
+    externalSignal?: AbortSignal,
+  ): Promise<FastDecisionOutput> {
+    const startedAt = this.nowMs();
+    const timeoutSignal = AbortSignal.timeout(this.timeoutMs);
+    const signal = externalSignal
+      ? AbortSignal.any([timeoutSignal, externalSignal])
+      : timeoutSignal;
+
+    try {
+      const headers: Record<string, string> = {
+        'content-type': 'application/json',
+        ...this.headers,
+      };
+      if (this.apiKey && !headers.Authorization && !headers.authorization) {
+        headers.Authorization = `Bearer ${this.apiKey}`;
+      }
+
+      const res = await this.fetchFn(this.endpointUrl, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          variant: this.variant,
+          audio_base64: input.audioClip16kPcmBase64 ?? null,
+          sample_rate_hz: input.audioSampleRateHz ?? 16_000,
+          transcript: input.transcript,
+          is_final: input.isFinal,
+          assistant_busy: input.assistantBusy,
+          played_ms: input.playedMs,
+          recent_history: input.recentHistory ?? [],
+        }),
+        signal,
+      });
+      if (!res.ok) {
+        return await this.runFallback(input, startedAt);
+      }
+
+      const raw = (await res.json()) as QwenAudioJevRawPayload;
+      const elapsedMs = Math.max(0, Math.round(this.nowMs() - startedAt));
+
+      const directCheck = FastDecisionOutputSchema.safeParse({
+        ...raw,
+        latencyMs: elapsedMs,
+        source: 'remote',
+      });
+      if (directCheck.success) {
+        return directCheck.data;
+      }
+
+      const mappedAction = this.mapJevAction(raw, input);
+      if (!mappedAction) {
+        return await this.runFallback(input, startedAt);
+      }
+
+      const choiceProb =
+        raw.choice && raw.probabilities && typeof raw.probabilities[raw.choice] === 'number'
+          ? raw.probabilities[raw.choice]!
+          : undefined;
+      const confidence = Math.max(
+        0,
+        Math.min(1, raw.confidence ?? choiceProb ?? 0.85),
+      );
+
+      const fastReaction = this.buildReaction(raw, mappedAction);
+      const parsed = FastDecisionOutputSchema.safeParse({
+        turnAction: mappedAction,
+        ...(fastReaction ? { fastReaction } : {}),
+        escalateToSlowBrain:
+          raw.escalateToSlowBrain ??
+          (mappedAction === 'interrupt_and_reply' ||
+            (!input.assistantBusy && input.isFinal && mappedAction !== 'ignore_noise')),
+        confidence,
+        latencyMs: elapsedMs,
+        source: 'remote',
+      });
+      return parsed.success ? parsed.data : await this.runFallback(input, startedAt);
+    } catch {
+      return await this.runFallback(input, startedAt);
+    }
+  }
+
+  private mapJevAction(
+    raw: QwenAudioJevRawPayload,
+    input: FastDecisionInput,
+  ): FastDecisionOutput['turnAction'] | null {
+    if (typeof raw.noulSpeechPresent === 'number' && raw.noulSpeechPresent < 0.25) {
+      return 'ignore_noise';
+    }
+    const key = (raw.turnAction ?? raw.choice ?? '').trim().toLowerCase();
+    if (key in JEV_CHOICE_TO_ACTION) {
+      const mapped = JEV_CHOICE_TO_ACTION[key]!;
+      if (!input.assistantBusy && mapped === 'backchannel_only' && input.isFinal) {
+        return 'interrupt_and_reply';
+      }
+      return mapped;
+    }
+    return null;
+  }
+
+  private buildReaction(
+    raw: QwenAudioJevRawPayload,
+    action: FastDecisionOutput['turnAction'],
+  ): FastReaction | undefined {
+    if (raw.fastReaction) return raw.fastReaction;
+    const mood =
+      raw.immediateMood ??
+      (typeof raw.fatigueScore === 'number' && raw.fatigueScore >= 3.5
+        ? 'sad'
+        : action === 'backchannel_only'
+          ? 'relaxed'
+          : action === 'interrupt_and_reply'
+            ? 'surprised'
+            : undefined);
+    const foleyCategory =
+      typeof raw.fatigueScore === 'number' && raw.fatigueScore >= 3.5
+        ? 'backchannel_empathy'
+        : action === 'interrupt_and_reply'
+          ? 'interrupted_oh'
+          : undefined;
+
+    if (!mood && !foleyCategory) return undefined;
+    return {
+      ...(mood ? { immediateMood: mood } : {}),
+      ...(foleyCategory ? { foleyCategory } : {}),
+      gazeShift: 'camera',
+    };
+  }
+
+  private async runFallback(
+    input: FastDecisionInput,
+    startedAt: number,
+  ): Promise<FastDecisionOutput> {
+    const fb = await this.fallback.decide(input);
+    const elapsedMs = Math.max(0, Math.round(this.nowMs() - startedAt));
+    return {
+      ...fb,
+      latencyMs: elapsedMs,
+      source: 'fallback',
+    };
+  }
+}

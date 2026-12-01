@@ -17,6 +17,7 @@ import { VoiceBudgetTracker } from '../voice/budget-tracker.js';
 import {
   DeterministicFastDecisionFallback,
   HttpFastDecisionProvider,
+  QwenAudioJevProvider,
 } from '../voice/fast-decision-provider.js';
 import type { FastVoiceLlmClient, VoiceTurnStreamResult } from '../voice/fast-voice-llm.js';
 import { FillerRouter, type VoiceFillerEntry } from '../voice/filler-router.js';
@@ -759,5 +760,137 @@ describe('Phase 3 — VoiceSessionCoordinator Full-Duplex, 250ms Adaptive Filler
 
     expect(metricsList).toHaveLength(1);
     expect(metricsList[0]!.segmentStartDriftMs).toBeTypeOf('number');
+  });
+
+  it('QwenAudioJevProvider maps CHOICE/NOUL/SCORE readouts and receives capped 480ms 16kHz rolling audio from coordinator', async () => {
+    const capturedBodies: Array<Record<string, unknown>> = [];
+    const jevProvider = new QwenAudioJevProvider({
+      endpointUrl: 'https://colab-jev.local/decide',
+      variant: 'qwen-audio-3.1-jev-tiny',
+      fetchFn: (async (_url: unknown, init?: RequestInit) => {
+        capturedBodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+        return new Response(
+          JSON.stringify({
+            choice: 'backchannel',
+            probabilities: { backchannel: 0.91, barge_in: 0.06, noise: 0.03 },
+            noulSpeechPresent: 0.94,
+            fatigueScore: 4.1,
+          }),
+          { status: 200 },
+        );
+      }) as typeof fetch,
+    });
+
+    const direct = await jevProvider.decide({
+      sessionId: 'vs_jev_audio',
+      inputTurnId: 1,
+      activeOutputTurnId: 1,
+      transcript: '还好吧',
+      isFinal: true,
+      assistantBusy: true,
+      playedMs: 420,
+      audioClip16kPcmBase64: Buffer.alloc(640, 1).toString('base64'),
+      audioSampleRateHz: 16_000,
+    });
+    expect(direct.source).toBe('remote');
+    expect(direct.turnAction).toBe('backchannel_only');
+    expect(direct.confidence).toBeCloseTo(0.91, 2);
+    expect(direct.fastReaction?.immediateMood).toBe('sad');
+    expect(direct.fastReaction?.foleyCategory).toBe('backchannel_empathy');
+
+    // Noise gate via Noul speech-presence probability
+    const noiseJev = new QwenAudioJevProvider({
+      endpointUrl: 'https://colab-jev.local/decide',
+      fetchFn: (async () =>
+        new Response(
+          JSON.stringify({
+            choice: 'barge_in',
+            noulSpeechPresent: 0.12,
+          }),
+          { status: 200 },
+        )) as typeof fetch,
+    });
+    const noiseRes = await noiseJev.decide({
+      sessionId: 'vs_jev_noise',
+      inputTurnId: 2,
+      activeOutputTurnId: 1,
+      transcript: '啊',
+      isFinal: true,
+      assistantBusy: true,
+      playedMs: 120,
+    });
+    expect(noiseRes.turnAction).toBe('ignore_noise');
+
+    // Coordinator attaches capped <= 15_360-byte (480ms @ 16kHz) PCM window to acceptsAudioWindow providers
+    const clock = createFixedClock('2026-12-01T10:15:00.000Z');
+    const asr = createControllableAsr();
+    const coordinator = new VoiceSessionCoordinator({
+      brainTransport: createStubTransport(),
+      asrProvider: asr.provider,
+      ttsProvider: {
+        providerId: 'noop-tts',
+        async connect(turnId) {
+          return {
+            turnId,
+            async pushTextDelta() {},
+            async finishText() {},
+            async abort() {},
+            onPcmChunk: () => () => {},
+            onError: () => () => {},
+          };
+        },
+      },
+      llmClient: {
+        async streamTurn({ onTextDelta }) {
+          onTextDelta?.('收到啦。');
+          return { fullText: '收到啦。', toolDispatchRequests: [] };
+        },
+        async summarizeCall() {
+          return { summaryText: 'ok', todos: [] };
+        },
+      },
+      budgetTracker: new VoiceBudgetTracker({ clock }),
+      fastDecisionProvider: jevProvider,
+      fillerDelayGateMs: 0,
+      clock,
+    });
+
+    const { sender } = createFakeSender();
+    const handle = coordinator.onConnect({
+      sessionId: 'vs_jev_coord',
+      replacedPrior: false,
+      socket: sender,
+    });
+    await handle.onClientMessage?.({
+      type: 'voice.hello',
+      protocolVersion: PROTOCOL_VERSION,
+      clientSampleRateHz: 48_000,
+      vadProfile: 'headset',
+      mode: 'vad',
+    });
+    await handle.onClientMessage?.({ type: 'voice.utterance.start', turnId: 1 });
+    // Push 20_000 bytes (> 15_360 cap) across two frames
+    await handle.onBinaryFrame?.({
+      frameType: VOICE_BINARY_FRAME_TYPES.audioUp,
+      turnId: 1,
+      pcmBytes: new Uint8Array(10_000).fill(3),
+    });
+    await handle.onBinaryFrame?.({
+      frameType: VOICE_BINARY_FRAME_TYPES.audioUp,
+      turnId: 1,
+      pcmBytes: new Uint8Array(10_000).fill(7),
+    });
+
+    const endP = handle.onClientMessage?.({ type: 'voice.utterance.end', turnId: 1 });
+    asr.resolveUtterance(1, '帮我看下日志');
+    await endP;
+    await coordinator.waitForIdle();
+
+    const coordCall = capturedBodies[capturedBodies.length - 1]!;
+    expect(typeof coordCall.audio_base64).toBe('string');
+    const decoded = Buffer.from(coordCall.audio_base64 as string, 'base64');
+    expect(decoded.byteLength).toBe(15_360);
+    // Tail bytes belong to the second frame (filled with 7)
+    expect(decoded[decoded.byteLength - 1]).toBe(7);
   });
 });

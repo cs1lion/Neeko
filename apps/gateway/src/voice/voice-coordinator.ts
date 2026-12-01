@@ -226,6 +226,8 @@ interface ActiveSessionState {
   partialDecisionSeq: number;
   partialBackchannelEmittedTurnId: number | null;
   bargeInTriggeredForInputTurnId: number | null;
+  readonly audioWindowChunks: Uint8Array[];
+  audioWindowBytes: number;
   readonly pendingDecisionPromises: Set<Promise<void>>;
   idleTimer: ReturnType<typeof setTimeout> | null;
   closed: boolean;
@@ -235,6 +237,8 @@ interface ActiveSessionState {
 const VISION_MAX_AGE_MS = 8_000;
 const MIN_BARGE_IN_PLAYED_MS = 150;
 const DEFAULT_FILLER_DELAY_GATE_MS = 250;
+/** Rolling 480ms @ 16kHz 16-bit mono PCM window for acoustic Jev decision models. */
+const MAX_JEV_AUDIO_WINDOW_BYTES = 15_360;
 
 /**
  * Vendor-calibrated conservative Chinese speech rates (chars/sec) used to estimate
@@ -409,6 +413,8 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
       partialDecisionSeq: 0,
       partialBackchannelEmittedTurnId: null,
       bargeInTriggeredForInputTurnId: null,
+      audioWindowChunks: [],
+      audioWindowBytes: 0,
       pendingDecisionPromises: new Set(),
       idleTimer: null,
       closed: false,
@@ -563,6 +569,8 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
         state.partialDecisionSeq += 1;
         state.partialBackchannelEmittedTurnId = null;
         state.bargeInTriggeredForInputTurnId = null;
+        state.audioWindowChunks.length = 0;
+        state.audioWindowBytes = 0;
         const inputTurnId = msg.turnId;
 
         if (state.activeAsr) {
@@ -693,6 +701,7 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
         });
 
         const alreadyBargedIn = state.bargeInTriggeredForInputTurnId === inputTurnId;
+        const audioWindowB64 = this.encodeRollingAudioWindow(state);
         const decision = await this.fastDecisionProvider.decide({
           sessionId: state.sessionId,
           inputTurnId,
@@ -705,6 +714,9 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
           vadProfile: state.vadProfile,
           bodyState: state.bodyState,
           recentHistory: state.history.slice(-6),
+          ...(audioWindowB64
+            ? { audioClip16kPcmBase64: audioWindowB64, audioSampleRateHz: 16_000 }
+            : {}),
         });
 
         if (state.closed || state.activeInputTurnId !== inputTurnId) {
@@ -777,6 +789,23 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
 
     if (frame.frameType === 0x01) {
       if (frame.turnId !== state.activeInputTurnId || !state.activeAsr) return;
+      if (this.fastDecisionProvider.acceptsAudioWindow && frame.pcmBytes.byteLength > 0) {
+        const tail =
+          frame.pcmBytes.byteLength > MAX_JEV_AUDIO_WINDOW_BYTES
+            ? frame.pcmBytes.subarray(frame.pcmBytes.byteLength - MAX_JEV_AUDIO_WINDOW_BYTES)
+            : frame.pcmBytes;
+        const copy = new Uint8Array(tail);
+        state.audioWindowChunks.push(copy);
+        state.audioWindowBytes += copy.byteLength;
+        while (
+          state.audioWindowChunks.length > 1 &&
+          state.audioWindowBytes - state.audioWindowChunks[0]!.byteLength >=
+            MAX_JEV_AUDIO_WINDOW_BYTES
+        ) {
+          const dropped = state.audioWindowChunks.shift()!;
+          state.audioWindowBytes -= dropped.byteLength;
+        }
+      }
       await state.activeAsr.pushPcm(frame.pcmBytes);
       return;
     }
@@ -895,6 +924,18 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
     }
   }
 
+  private encodeRollingAudioWindow(state: ActiveSessionState): string | undefined {
+    if (!this.fastDecisionProvider.acceptsAudioWindow || state.audioWindowBytes <= 0) {
+      return undefined;
+    }
+    const merged = Buffer.concat(state.audioWindowChunks);
+    const slice =
+      merged.byteLength > MAX_JEV_AUDIO_WINDOW_BYTES
+        ? merged.subarray(merged.byteLength - MAX_JEV_AUDIO_WINDOW_BYTES)
+        : merged;
+    return slice.toString('base64');
+  }
+
   private async evaluatePartialFastDecision(
     state: ActiveSessionState,
     inputTurnId: number,
@@ -902,6 +943,7 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
     partialText: string,
   ): Promise<void> {
     try {
+      const audioWindowB64 = this.encodeRollingAudioWindow(state);
       const decision = await this.fastDecisionProvider.decide({
         sessionId: state.sessionId,
         inputTurnId,
@@ -914,6 +956,9 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
         vadProfile: state.vadProfile,
         bodyState: state.bodyState,
         recentHistory: state.history.slice(-6),
+        ...(audioWindowB64
+          ? { audioClip16kPcmBase64: audioWindowB64, audioSampleRateHz: 16_000 }
+          : {}),
       });
       if (
         state.closed ||
