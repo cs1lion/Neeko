@@ -179,50 +179,6 @@ MIXAMO_TO_VRM: dict[str, str] = {
     "righthandpinky3": "right_little_distal",
 }
 
-# SMPL / HumanML3D / GVHMR BVH bone names -> VRM 1.0 attribute names
-SMPL_TO_VRM: dict[str, str] = {
-    "pelvis": "hips",
-    "hips": "hips",
-    "root": "hips",
-    "spine1": "spine",
-    "spine2": "chest",
-    "spine3": "upper_chest",
-    "neck": "neck",
-    "head": "head",
-    "leftcollar": "left_shoulder",
-    "lcollar": "left_shoulder",
-    "leftshoulder": "left_upper_arm",
-    "lshoulder": "left_upper_arm",
-    "leftelbow": "left_lower_arm",
-    "lelbow": "left_lower_arm",
-    "leftwrist": "left_hand",
-    "lwrist": "left_hand",
-    "rightcollar": "right_shoulder",
-    "rcollar": "right_shoulder",
-    "rightshoulder": "right_upper_arm",
-    "rshoulder": "right_upper_arm",
-    "rightelbow": "right_lower_arm",
-    "relbow": "right_lower_arm",
-    "rightwrist": "right_hand",
-    "rwrist": "right_hand",
-    "lefthip": "left_upper_leg",
-    "lhip": "left_upper_leg",
-    "leftknee": "left_lower_leg",
-    "lknee": "left_lower_leg",
-    "leftankle": "left_foot",
-    "lankle": "left_foot",
-    "leftfoot": "left_toes",
-    "lfoot": "left_toes",
-    "righthip": "right_upper_leg",
-    "rhip": "right_upper_leg",
-    "rightknee": "right_lower_leg",
-    "rknee": "right_lower_leg",
-    "rightankle": "right_foot",
-    "rankle": "right_foot",
-    "rightfoot": "right_toes",
-    "rfoot": "right_toes",
-}
-
 FINGER_PHALANGES: dict[str, tuple[str, str, str]] = {
     "thumb": ("thumb_metacarpal", "thumb_proximal", "thumb_distal"),
     "index": ("index_proximal", "index_intermediate", "index_distal"),
@@ -283,17 +239,11 @@ def extract_vrm_bone_map(arm: bpy.types.Object) -> dict[str, str]:
     return mapping
 
 
-def map_source_bones(src_arm: bpy.types.Object, bone_map_mode: str = "auto") -> dict[str, str]:
-    keys = {normalize_bone_key(b.name) for b in src_arm.data.bones}
-    use_smpl = bone_map_mode == "smpl" or (
-        bone_map_mode == "auto"
-        and bool(keys & {"leftcollar", "lcollar", "lefthip", "lhip", "leftelbow", "lelbow"})
-    )
-    table = SMPL_TO_VRM if use_smpl else MIXAMO_TO_VRM
+def map_source_bones(src_arm: bpy.types.Object) -> dict[str, str]:
     mapping: dict[str, str] = {}
     for bone in src_arm.data.bones:
         key = normalize_bone_key(bone.name)
-        vrm_attr = table.get(key)
+        vrm_attr = MIXAMO_TO_VRM.get(key)
         if vrm_attr and vrm_attr not in mapping:
             mapping[vrm_attr] = bone.name
     return mapping
@@ -515,27 +465,6 @@ def measure_neeko_mesh_heights(
     return (shoe_min_z, seat_contact_z)
 
 
-def resolve_source_clip_path(
-    clip_cfg: dict[str, Any],
-    global_cfg: dict[str, Any],
-    root_dir: Path,
-) -> Path:
-    inbox_dir = root_dir / global_cfg["inboxDir"]
-    explicit = clip_cfg.get("source") or clip_cfg.get("fbx") or clip_cfg.get("bvh")
-    if explicit:
-        candidate = (inbox_dir / explicit).resolve()
-        if candidate.exists():
-            return candidate
-        alt_bvh = candidate.with_suffix(".bvh")
-        if alt_bvh.exists():
-            return alt_bvh
-        alt_fbx = candidate.with_suffix(".fbx")
-        if alt_fbx.exists():
-            return alt_fbx
-        return candidate
-    raise KeyError("Clip config missing 'source' / 'fbx' / 'bvh' field")
-
-
 def retarget_single_clip(
     clip_key: str,
     clip_cfg: dict[str, Any],
@@ -543,12 +472,11 @@ def retarget_single_clip(
     root_dir: Path,
 ) -> dict[str, Any]:
     vrm_path = str((root_dir / global_cfg["vrmPath"]).resolve())
-    src_path_obj = resolve_source_clip_path(clip_cfg, global_cfg, root_dir)
-    fbx_path = str(src_path_obj)
+    fbx_path = str((root_dir / global_cfg["inboxDir"] / clip_cfg["fbx"]).resolve())
     out_vrma_path = str((root_dir / global_cfg["outputDir"] / clip_cfg["output"]).resolve())
 
     if not os.path.exists(fbx_path):
-        raise FileNotFoundError(f"Missing mocap source for clip '{clip_key}': {fbx_path}")
+        raise FileNotFoundError(f"Missing FBX for clip '{clip_key}': {fbx_path}")
 
     bpy.ops.wm.read_homefile(use_empty=True)
     bpy.ops.import_scene.vrm(filepath=vrm_path)
@@ -573,33 +501,19 @@ def retarget_single_clip(
     ).copy()
     dst_leg_len = compute_leg_length(dst_arm, dst_map)
 
-    scene = bpy.context.scene
-    target_fps = int(global_cfg.get("fps", 30))
-
-    # Import source Mixamo FBX or SMPL/HumanML3D BVH
+    # Import source Mixamo FBX
     before_objs = set(bpy.data.objects.keys())
-    if fbx_path.lower().endswith(".bvh"):
-        scene.render.fps = target_fps
-        scene.render.fps_base = 1.0
-        bpy.ops.import_anim.bvh(
-            filepath=fbx_path,
-            axis_forward="-Z",
-            axis_up="Y",
-            global_scale=float(clip_cfg.get("bvhScale", 1.0)),
-            use_fps_scale=True,
-        )
-    else:
-        bpy.ops.import_scene.fbx(
-            filepath=fbx_path,
-            automatic_bone_orientation=False,
-            use_anim=True,
-        )
+    bpy.ops.import_scene.fbx(
+        filepath=fbx_path,
+        automatic_bone_orientation=False,
+        use_anim=True,
+    )
     imported_objs = [bpy.data.objects[k] for k in bpy.data.objects.keys() if k not in before_objs]
     src_arm_list = [o for o in imported_objs if o.type == "ARMATURE"]
     if not src_arm_list:
-        raise RuntimeError(f"No armature found in mocap source {fbx_path}")
+        raise RuntimeError(f"No armature found in FBX {fbx_path}")
     src_arm = src_arm_list[0]
-    src_map = map_source_bones(src_arm, str(clip_cfg.get("boneMap", "auto")))
+    src_map = map_source_bones(src_arm)
     if "hips" not in src_map:
         raise RuntimeError(f"Could not find Hips bone in {fbx_path}")
 
@@ -618,7 +532,9 @@ def retarget_single_clip(
     src_leg_len = compute_leg_length(src_arm, src_map)
     leg_scale = dst_leg_len / max(1e-4, src_leg_len)
 
+    scene = bpy.context.scene
     src_fps = float(scene.render.fps) / float(scene.render.fps_base or 1.0)
+    target_fps = int(global_cfg.get("fps", 30))
 
     src_action = src_arm.animation_data.action if src_arm.animation_data else None
     if src_action is None:
@@ -887,16 +803,10 @@ def retarget_single_clip(
         for f in range(num_frames):
             hips_world_positions[f].z += z_shift
     else:
-        if clip_cfg.get("preserveAirborneZ", False) and shoe_z_samples:
-            # Uniformly ground the lowest shoe contact across the clip so airborne jump frames stay lifted
-            ground_z = min(shoe_z_samples)
-            for f in range(num_frames):
-                hips_world_positions[f].z -= ground_z
-        else:
-            # Standing: plant lowest shoe sole at Z = 0.0 on every frame
-            for f in range(num_frames):
-                if f < len(shoe_z_samples):
-                    hips_world_positions[f].z -= shoe_z_samples[f]
+        # Standing: plant lowest shoe sole at Z = 0.0 on every frame
+        for f in range(num_frames):
+            if f < len(shoe_z_samples):
+                hips_world_positions[f].z -= shoe_z_samples[f]
 
     # Re-enforce loop closure on hips_world_positions for looping clips
     if is_loop and blend_ratio > 0.0 and num_frames >= 6:
@@ -970,18 +880,12 @@ def update_metadata_files(
         manifest = {"version": 1, "slots": {}, "stagePerformances": []}
 
     slots = manifest.setdefault("slots", {})
-    stage_perfs = manifest.setdefault("stagePerformances", [])
     for clip_key, clip_cfg in global_cfg["clips"].items():
-        if clip_cfg.get("isStagePerformance", False):
-            slots.pop(clip_key, None)
-            if clip_key not in stage_perfs:
-                stage_perfs.append(clip_key)
-        else:
-            slots[clip_key] = {
-                "url": f"/animations/{clip_cfg['output']}",
-                "loop": bool(clip_cfg.get("loop", True)),
-                "optional": True,
-            }
+        slots[clip_key] = {
+            "url": f"/animations/{clip_cfg['output']}",
+            "loop": bool(clip_cfg.get("loop", True)),
+            "optional": True,
+        }
     manifest_path.write_text(
         json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )
@@ -1012,9 +916,9 @@ def main() -> None:
     for clip_key, clip_cfg in cfg["clips"].items():
         if only_keys is not None and clip_key not in only_keys:
             continue
-        src_path = resolve_source_clip_path(clip_cfg, cfg, root_dir)
-        if not src_path.exists() and args.allow_missing:
-            print(f"[retarget] SKIP missing mocap source: {src_path}")
+        fbx_path = root_dir / cfg["inboxDir"] / clip_cfg["fbx"]
+        if not fbx_path.exists() and args.allow_missing:
+            print(f"[retarget] SKIP missing FBX: {fbx_path}")
             continue
         info = retarget_single_clip(clip_key, clip_cfg, cfg, root_dir)
         results.append(info)
