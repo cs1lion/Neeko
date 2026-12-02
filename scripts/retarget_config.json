@@ -91,6 +91,121 @@
       "clearHorizontalDrift": true,
       "loopBlendRatio": 0.0,
       "armSpaceOffsetDeg": 3.0
+    },
+    "thinking_chin": {
+      "source": "thinking_chin.bvh",
+      "output": "thinking_chin.vrma",
+      "loop": true,
+      "groundMode": "standing_ground",
+      "clearHorizontalDrift": true,
+      "loopBlendRatio": 0.12,
+      "armSpaceOffsetDeg": 0.0
+    },
+    "typing_desk": {
+      "source": "typing_desk.bvh",
+      "output": "typing_desk.vrma",
+      "loop": true,
+      "groundMode": "sofa_sit",
+      "clearHorizontalDrift": true,
+      "loopBlendRatio": 0.12,
+      "armSpaceOffsetDeg": 0.0
+    },
+    "adjust_glasses": {
+      "source": "adjust_glasses.bvh",
+      "output": "adjust_glasses.vrma",
+      "loop": false,
+      "groundMode": "standing_ground",
+      "clearHorizontalDrift": true,
+      "loopBlendRatio": 0.0,
+      "armSpaceOffsetDeg": 0.0
+    },
+    "shy_fidget": {
+      "source": "shy_fidget.bvh",
+      "output": "shy_fidget.vrma",
+      "loop": true,
+      "groundMode": "standing_ground",
+      "clearHorizontalDrift": true,
+      "loopBlendRatio": 0.12,
+      "armSpaceOffsetDeg": 0.0
+    },
+    "cheer_jump": {
+      "source": "cheer_jump.bvh",
+      "output": "cheer_jump.vrma",
+      "loop": false,
+      "groundMode": "standing_ground",
+      "preserveAirborneZ": true,
+      "clearHorizontalDrift": true,
+      "loopBlendRatio": 0.0,
+      "armSpaceOffsetDeg": 0.0
+    },
+    "sleepy_nod": {
+      "source": "sleepy_nod.bvh",
+      "output": "sleepy_nod.vrma",
+      "loop": true,
+      "groundMode": "standing_ground",
+      "clearHorizontalDrift": true,
+      "loopBlendRatio": 0.12,
+      "armSpaceOffsetDeg": 0.0
+    },
+    "head_pat_happy": {
+      "source": "head_pat_happy.bvh",
+      "output": "head_pat_happy.vrma",
+      "loop": false,
+      "groundMode": "standing_ground",
+      "clearHorizontalDrift": true,
+      "loopBlendRatio": 0.0,
+      "armSpaceOffsetDeg": 0.0
+    },
+    "cheek_poke_shy": {
+      "source": "cheek_poke_shy.bvh",
+      "output": "cheek_poke_shy.vrma",
+      "loop": false,
+      "groundMode": "standing_ground",
+      "clearHorizontalDrift": true,
+      "loopBlendRatio": 0.0,
+      "armSpaceOffsetDeg": 0.0
+    },
+    "eureka_point": {
+      "source": "eureka_point.bvh",
+      "output": "eureka_point.vrma",
+      "loop": false,
+      "groundMode": "standing_ground",
+      "clearHorizontalDrift": true,
+      "loopBlendRatio": 0.0,
+      "armSpaceOffsetDeg": 0.0
+    },
+    "cat_ear_pose": {
+      "source": "cat_ear_pose.bvh",
+      "output": "cat_ear_pose.vrma",
+      "loop": true,
+      "groundMode": "standing_ground",
+      "clearHorizontalDrift": true,
+      "loopBlendRatio": 0.12,
+      "armSpaceOffsetDeg": 0.0
+    },
+    "dance_gokuraku": {
+      "source": "dance_gokuraku.bvh",
+      "output": "dance_gokuraku.vrma",
+      "loop": true,
+      "isStagePerformance": true,
+      "groundMode": "standing_ground",
+      "preserveAirborneZ": true,
+      "clearHorizontalDrift": false,
+      "centerStartXz": true,
+      "loopBlendRatio": 0.08,
+      "armSpaceOffsetDeg": 3.5
+    },
+    "dance_wavefile": {
+      "source": "dance_wavefile.bvh",
+      "output": "dance_wavefile.vrma",
+      "loop": true,
+      "isStagePerformance": true,
+      "groundMode": "standing_ground",
+      "preserveAirborneZ": true,
+      "clearHorizontalDrift": false,
+      "centerStartXz": true,
+      "loopBlendRatio": 0.08,
+      "armSpaceOffsetDeg": 3.5
     }
   }
 }
