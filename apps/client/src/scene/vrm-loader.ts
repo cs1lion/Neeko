@@ -13,6 +13,10 @@ import {
   type ResolvedExpressionBindings,
   type VrmExpressionMetadata,
 } from './vrm/expression-mapper.js';
+import {
+  patchVrmFaceMaterialsWithSdf,
+  type FaceSdfShaderHandle,
+} from './vrm/face-sdf-shader.js';
 import { createZeroBonePoseMap, writeRelaxedIdlePose } from '../engine/gesture-engine.js';
 import { clamp } from '../engine/math.js';
 import {
@@ -53,6 +57,7 @@ export interface LoadedVrmAsset {
   readonly toggleNodes: ReadonlyMap<OutfitNodeId, THREE.Object3D>;
   readonly accessoryEmissiveMaterial: MToonMaterial | null;
   readonly vfxMorphTargets: ReadonlyMap<VfxHeadExpression, VfxMorphTargetRef>;
+  readonly faceSdfHandles: readonly FaceSdfShaderHandle[];
 }
 
 export function isMToonMaterial(material: THREE.Material): material is MToonMaterial {
@@ -297,6 +302,8 @@ function initializeNormalizedVrm(vrm: VRM, displayName: string): LoadedVrmAsset 
     }
   }
 
+  const faceSdfHandles = patchVrmFaceMaterialsWithSdf(vrm.scene);
+
   return {
     vrm,
     name: displayName,
@@ -307,6 +314,7 @@ function initializeNormalizedVrm(vrm: VRM, displayName: string): LoadedVrmAsset 
     toggleNodes,
     accessoryEmissiveMaterial,
     vfxMorphTargets,
+    faceSdfHandles,
   };
 }
 
@@ -374,6 +382,9 @@ export async function tryLoadDefaultVrm(url = '/models/neeko.vrm'): Promise<Load
  */
 export function disposeLoadedVrm(asset: LoadedVrmAsset | null): void {
   if (!asset) return;
+  for (let i = 0; i < asset.faceSdfHandles.length; i++) {
+    asset.faceSdfHandles[i]?.dispose();
+  }
   try {
     VRMUtils.deepDispose(asset.vrm.scene);
   } catch {

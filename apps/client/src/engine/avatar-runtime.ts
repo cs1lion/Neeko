@@ -12,6 +12,11 @@ import {
   type CameraAwarenessReaction,
 } from './camera-awareness.js';
 import {
+  CatEarEngine,
+  createInitialCatEarFrameOutput,
+  type CatEarStepInput,
+} from './cat-ear-engine.js';
+import {
   ChoreographyEngine,
   createInitialChoreographyFrameOutput,
 } from './choreography-engine.js';
@@ -68,6 +73,7 @@ export class AvatarRuntime {
   private readonly activityDirector: ActivityDirector;
   private readonly cameraAwareness: CameraAwarenessEngine;
   private readonly facialMicroLifeEngine: FacialMicroLifeEngine;
+  private readonly catEarEngine: CatEarEngine;
   private readonly baseBonesScratch: BonePoseMap = createZeroBonePoseMap();
   private readonly defaultStageMotion: StageMotionInput = { active: false, beatPulse: 0 };
   private readonly defaultCameraPosScratch = { x: 0, y: 1.24, z: 1.9 };
@@ -124,6 +130,32 @@ export class AvatarRuntime {
     cameraReflexActive: false,
   };
 
+  private readonly catEarInputScratch: CatEarStepInput = {
+    dt: 0,
+    elapsedSec: 0,
+    breathingPhase: 0,
+    lifeMode: 'quiet_living',
+    eyeYaw: 0,
+    eyePitch: 0,
+    headRollRad: 0,
+    blink: 0,
+    happy: 0,
+    angry: 0,
+    sad: 0,
+    surprised: 0,
+    pout: 0,
+    smirk: 0,
+    blush: 0,
+    headVfx: null,
+    eyeVfx: null,
+    gazeAvoidActive: false,
+    tripRecoverActive: false,
+    eurekaActive: false,
+    badgeThinkingPulse: false,
+    mouseHoverActive: false,
+    earDirective: null,
+  };
+
   private pokeBlushPulse = 0;
   private modelLacksNativeBlush = false;
   private headHeightOffsetM = 1.24;
@@ -147,6 +179,7 @@ export class AvatarRuntime {
     this.activityDirector = new ActivityDirector(rng);
     this.cameraAwareness = new CameraAwarenessEngine();
     this.facialMicroLifeEngine = new FacialMicroLifeEngine(rng);
+    this.catEarEngine = new CatEarEngine(rng);
     this.choreography = new ChoreographyEngine();
 
     this.expressionTargets = createZeroExpressionStateMap();
@@ -181,6 +214,7 @@ export class AvatarRuntime {
         shoulderLift: 0,
       },
       microLife: createInitialFacialMicroLifeFrameOutput(),
+      catEar: createInitialCatEarFrameOutput(),
       bones: initialBones,
       hipsOffsetY: 0,
       locomotion: {
@@ -237,6 +271,38 @@ export class AvatarRuntime {
     durationSec: number,
   ): void {
     this.activityDirector.requestOverride(layer, waypointId, motion, focusKind, durationSec);
+  }
+
+  /**
+   * Aligns Neeko's room waypoint & posture when manually previewing a motion slot in CreatorDrawer
+   * so seated desk typing sits at the desk chair and standing motions stand cleanly on stage.
+   */
+  public setPreviewMotionPosture(slot: BaseMotionSlot): void {
+    if (slot === 'idle') {
+      this.activityDirector.clearOverride('prop_reaction');
+      return;
+    }
+    if (slot === 'typing_desk') {
+      if (this.frame.locomotion.waypointId !== 'wp_desk_seat') {
+        this.navigator.teleportToWaypoint('wp_desk_seat');
+        this.navigator.step(0, this.frame.locomotion);
+      }
+      this.activityDirector.requestOverride('prop_reaction', 'wp_desk_seat', 'typing_desk', 'monitor', 18);
+      return;
+    }
+    if (slot === 'sit_idle') {
+      if (this.frame.locomotion.posture !== 'sit') {
+        this.navigator.teleportToWaypoint('wp_sofa_seat');
+        this.navigator.step(0, this.frame.locomotion);
+      }
+      this.activityDirector.requestOverride('prop_reaction', this.frame.locomotion.waypointId, 'sit_idle', 'projection', 15);
+      return;
+    }
+    if (this.frame.locomotion.posture === 'sit') {
+      this.navigator.teleportToWaypoint('wp_stage_center');
+      this.navigator.step(0, this.frame.locomotion);
+    }
+    this.activityDirector.requestOverride('prop_reaction', 'wp_stage_center', slot, 'camera', 12);
   }
 
   public resetAvatarFade(): void {
@@ -509,6 +575,33 @@ export class AvatarRuntime {
       this.frame.visemes,
       this.frame.microLife,
     );
+
+    // 5d. Cat-ear, ahoge, ear-cuff, and eye highlight saccade micro-jiggle (pure TS, 0 alloc)
+    const ceIn = this.catEarInputScratch;
+    ceIn.dt = dt;
+    ceIn.elapsedSec = this.frame.elapsedSec;
+    ceIn.breathingPhase = this.frame.breathing.phase;
+    ceIn.lifeMode = this.frame.activity.lifeMode;
+    ceIn.eyeYaw = this.frame.gaze.eyeYaw;
+    ceIn.eyePitch = this.frame.gaze.eyePitch;
+    ceIn.headRollRad = this.frame.choreography.headRollRad;
+    ceIn.blink = this.frame.expressions.blink;
+    ceIn.happy = this.frame.expressions.happy;
+    ceIn.angry = this.frame.expressions.angry;
+    ceIn.sad = this.frame.expressions.sad;
+    ceIn.surprised = this.frame.expressions.surprised;
+    ceIn.pout = this.frame.expressions.pout;
+    ceIn.smirk = this.frame.expressions.smirk;
+    ceIn.blush = this.frame.expressions.blush;
+    ceIn.headVfx = this.frame.choreography.headVfx;
+    ceIn.eyeVfx = this.frame.choreography.eyeVfx;
+    ceIn.gazeAvoidActive = effectiveGazeTarget.mode === 'avoid';
+    ceIn.tripRecoverActive = this.frame.choreography.motionSlot === 'trip_recover';
+    ceIn.eurekaActive = this.frame.choreography.activeComboId === 'eureka_flash';
+    ceIn.badgeThinkingPulse = inputs.badgeThinkingPulse === true;
+    ceIn.mouseHoverActive = inputs.mouseHoverActive === true;
+    ceIn.earDirective = this.choreography.getEarDirective();
+    this.catEarEngine.step(ceIn, this.frame.catEar);
 
     // 6. Procedural Humanoid Base Motion + Normalized Bone pose & gesture engine
     const rawBaseMotion: ChoreographyMotionSlot = stageMotion.active

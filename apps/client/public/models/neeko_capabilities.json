@@ -1,6 +1,6 @@
 {
   "$schema": "https://neeko.local/schemas/avatar-capabilities-v1.json",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "model": {
     "name": "Neeko_Cyber_Prodigy",
     "vrmSpec": "1.0",
@@ -181,6 +181,16 @@
         "url": "/animations/idle.vrma",
         "loop": true,
         "durationSec": 2.0,
+        "channels": [
+          "lowerBody",
+          "torsoSpine",
+          "leftArm",
+          "rightArm",
+          "headGaze"
+        ],
+        "postureConstraint": "stand_only",
+        "priority": 0,
+        "interruptible": true,
         "recommendedExpressions": [
           "neutral",
           "relaxed"
@@ -191,6 +201,16 @@
         "url": "/animations/walk.vrma",
         "loop": true,
         "durationSec": 1.17,
+        "channels": [
+          "lowerBody",
+          "torsoSpine",
+          "leftArm",
+          "rightArm",
+          "headGaze"
+        ],
+        "postureConstraint": "stand_only",
+        "priority": 1,
+        "interruptible": true,
         "recommendedExpressions": [
           "neutral",
           "happy"
@@ -201,6 +221,16 @@
         "url": "/animations/sit_idle.vrma",
         "loop": true,
         "durationSec": 4.3,
+        "channels": [
+          "lowerBody",
+          "torsoSpine",
+          "leftArm",
+          "rightArm",
+          "headGaze"
+        ],
+        "postureConstraint": "sit_only",
+        "priority": 0,
+        "interruptible": true,
         "recommendedExpressions": [
           "relaxed",
           "blush"
@@ -211,6 +241,14 @@
         "url": "/animations/wave.vrma",
         "loop": false,
         "durationSec": 7.27,
+        "channels": [
+          "torsoSpine",
+          "rightArm",
+          "headGaze"
+        ],
+        "postureConstraint": "any",
+        "priority": 2,
+        "interruptible": true,
         "recommendedExpressions": [
           "happy"
         ],
@@ -220,6 +258,15 @@
         "url": "/animations/stretch.vrma",
         "loop": false,
         "durationSec": 8.87,
+        "channels": [
+          "torsoSpine",
+          "leftArm",
+          "rightArm",
+          "headGaze"
+        ],
+        "postureConstraint": "any",
+        "priority": 2,
+        "interruptible": true,
         "recommendedExpressions": [
           "relaxed",
           "happy"
@@ -230,6 +277,14 @@
         "url": "/animations/hands_on_hips.vrma",
         "loop": true,
         "durationSec": 19.17,
+        "channels": [
+          "torsoSpine",
+          "leftArm",
+          "rightArm"
+        ],
+        "postureConstraint": "any",
+        "priority": 2,
+        "interruptible": true,
         "recommendedExpressions": [
           "pout",
           "smirk"
@@ -240,6 +295,16 @@
         "url": "/animations/trip_recover.vrma",
         "loop": false,
         "durationSec": 1.53,
+        "channels": [
+          "lowerBody",
+          "torsoSpine",
+          "leftArm",
+          "rightArm",
+          "headGaze"
+        ],
+        "postureConstraint": "stand_only",
+        "priority": 3,
+        "interruptible": false,
         "recommendedExpressions": [
           "surprised",
           "spiral_eyes",
@@ -251,11 +316,207 @@
         "url": "/animations/peek.vrma",
         "loop": false,
         "durationSec": 4.47,
+        "channels": [
+          "torsoSpine",
+          "leftArm",
+          "rightArm",
+          "headGaze"
+        ],
+        "postureConstraint": "any",
+        "priority": 2,
+        "interruptible": true,
         "recommendedExpressions": [
           "vfx_question",
           "happy"
         ],
         "triggerContext": "久未互动、唤醒来电或偷偷探头观察镜头"
+      },
+      "thinking_chin": {
+        "url": "/animations/thinking_chin.vrma",
+        "loop": true,
+        "durationSec": 3.5,
+        "channels": [
+          "torsoSpine",
+          "rightArm",
+          "headGaze"
+        ],
+        "postureConstraint": "any",
+        "priority": 2,
+        "interruptible": true,
+        "recommendedExpressions": [
+          "neutral",
+          "vfx_question"
+        ],
+        "triggerContext": "单手托腮思考难题、排查代码或斟酌措辞"
+      },
+      "typing_desk": {
+        "url": "/animations/typing_desk.vrma",
+        "loop": true,
+        "durationSec": 3.0,
+        "channels": [
+          "lowerBody",
+          "torsoSpine",
+          "leftArm",
+          "rightArm"
+        ],
+        "postureConstraint": "sit_only",
+        "priority": 1,
+        "interruptible": true,
+        "recommendedExpressions": [
+          "neutral",
+          "smirk"
+        ],
+        "triggerContext": "工位敲键盘巡检仓库、写代码或整理笔记"
+      },
+      "adjust_glasses": {
+        "url": "/animations/adjust_glasses.vrma",
+        "loop": false,
+        "durationSec": 2.2,
+        "channels": [
+          "rightArm",
+          "headGaze"
+        ],
+        "postureConstraint": "any",
+        "priority": 2,
+        "interruptible": true,
+        "recommendedExpressions": [
+          "smirk",
+          "happy"
+        ],
+        "triggerContext": "极客写码态推眼镜耍帅、抢先预判或装作一本正经"
+      },
+      "shy_fidget": {
+        "url": "/animations/shy_fidget.vrma",
+        "loop": true,
+        "durationSec": 3.2,
+        "channels": [
+          "torsoSpine",
+          "leftArm",
+          "rightArm",
+          "headGaze"
+        ],
+        "postureConstraint": "any",
+        "priority": 2,
+        "interruptible": true,
+        "recommendedExpressions": [
+          "blush",
+          "pout"
+        ],
+        "triggerContext": "被突然夸奖、戳穿心事后害羞晃肩小纠结"
+      },
+      "cheer_jump": {
+        "url": "/animations/cheer_jump.vrma",
+        "loop": false,
+        "durationSec": 2.4,
+        "channels": [
+          "lowerBody",
+          "torsoSpine",
+          "leftArm",
+          "rightArm",
+          "headGaze"
+        ],
+        "postureConstraint": "stand_only",
+        "priority": 3,
+        "interruptible": false,
+        "recommendedExpressions": [
+          "happy",
+          "star_eyes"
+        ],
+        "triggerContext": "测试全绿、上线庆祝或高能量欢呼雀跃"
+      },
+      "sleepy_nod": {
+        "url": "/animations/sleepy_nod.vrma",
+        "loop": true,
+        "durationSec": 4.0,
+        "channels": [
+          "torsoSpine",
+          "headGaze"
+        ],
+        "postureConstraint": "any",
+        "priority": 1,
+        "interruptible": true,
+        "recommendedExpressions": [
+          "relaxed",
+          "neutral"
+        ],
+        "triggerContext": "深夜陪伴犯困小鸡啄米点头、催主人早点休息"
+      },
+      "head_pat_happy": {
+        "url": "/animations/head_pat_happy.vrma",
+        "loop": false,
+        "durationSec": 2.6,
+        "channels": [
+          "torsoSpine",
+          "headGaze"
+        ],
+        "postureConstraint": "any",
+        "priority": 3,
+        "interruptible": true,
+        "recommendedExpressions": [
+          "relaxed",
+          "happy",
+          "blush"
+        ],
+        "triggerContext": "被主人温柔摸头时微微歪头迎合、乖巧满足"
+      },
+      "cheek_poke_shy": {
+        "url": "/animations/cheek_poke_shy.vrma",
+        "loop": false,
+        "durationSec": 2.4,
+        "channels": [
+          "torsoSpine",
+          "leftArm",
+          "rightArm",
+          "headGaze"
+        ],
+        "postureConstraint": "any",
+        "priority": 3,
+        "interruptible": true,
+        "recommendedExpressions": [
+          "blush",
+          "surprised",
+          "pout"
+        ],
+        "triggerContext": "被突然戳脸颊时轻闪偏头、抬手捂脸害羞傲娇"
+      },
+      "eureka_point": {
+        "url": "/animations/eureka_point.vrma",
+        "loop": false,
+        "durationSec": 2.5,
+        "channels": [
+          "torsoSpine",
+          "leftArm",
+          "rightArm",
+          "headGaze"
+        ],
+        "postureConstraint": "any",
+        "priority": 2,
+        "interruptible": true,
+        "recommendedExpressions": [
+          "star_eyes",
+          "happy",
+          "smirk"
+        ],
+        "triggerContext": "灵光一闪想到好主意、单手叉腰单指指向斜上方定格"
+      },
+      "cat_ear_pose": {
+        "url": "/animations/cat_ear_pose.vrma",
+        "loop": true,
+        "durationSec": 3.2,
+        "channels": [
+          "torsoSpine",
+          "leftArm",
+          "rightArm",
+          "headGaze"
+        ],
+        "postureConstraint": "any",
+        "priority": 2,
+        "interruptible": true,
+        "recommendedExpressions": [
+          "happy",
+          "blush"
+        ],
+        "triggerContext": "高好感撒娇卖萌或元气猫耳爪爪营业摆拍"
       }
     }
   },

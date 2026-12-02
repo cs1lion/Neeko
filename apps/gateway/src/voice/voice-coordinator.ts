@@ -7,6 +7,9 @@ import {
   type BrainDeltaEvent,
   type Clock,
   type DecodedVoiceBinaryFrame,
+  type FastDecisionOutput,
+  type FastDecisionProvider,
+  type FastReaction,
   type FillerRouteReason,
   type InboxEvent,
   type TtsStreamProvider,
@@ -21,14 +24,15 @@ import {
 } from '@neeko/protocol';
 import type { BrainTransport } from '../brain-transport.js';
 import type { VoiceBudgetTracker, VoiceTtsVendor } from './budget-tracker.js';
+import { DeterministicFastDecisionFallback } from './fast-decision-provider.js';
 import {
   buildVoiceSystemPrompt,
   type FastVoiceLlmClient,
   type VoiceHistoryTurn,
 } from './fast-voice-llm.js';
-import { FillerRouter } from './filler-router.js';
+import { FillerRouter, type FillerCategory, type FillerRouteResult } from './filler-router.js';
 import { SentenceChunker, stripSpokenMarkdown } from './sentence-chunker.js';
-import { sanitizeTtsText } from './tts-text-sanitizer.js';
+import { sanitizeTtsText, StreamingBracketCueStripper } from './tts-text-sanitizer.js';
 import { VoiceActionGuard } from './voice-action-guard.js';
 import type {
   VoiceSocketCloseReason,
@@ -49,6 +53,7 @@ export interface VoiceTurnLatencyMetrics {
   readonly ttsFirstChunkMs: number | null;
   readonly ttsConnectMs: number | null;
   readonly totalAfterAsrMs: number | null;
+  readonly segmentStartDriftMs: number | null;
 }
 
 export interface VoiceSessionCoordinatorOptions {
@@ -66,6 +71,9 @@ export interface VoiceSessionCoordinatorOptions {
   readonly clock?: Clock;
   readonly actionGuard?: VoiceActionGuard;
   readonly fillerRouter?: FillerRouter;
+  readonly fastDecisionProvider?: FastDecisionProvider;
+  /** Delay before emitting spoken filler so fast TTS turns skip it (default 250ms). */
+  readonly fillerDelayGateMs?: number;
   readonly onFallbackToIm?: (sessionId: string, text: string) => Promise<void>;
   readonly onTurnLatencyMetrics?: (metrics: VoiceTurnLatencyMetrics) => void;
   readonly onLog?: (line: string) => void;
@@ -78,10 +86,108 @@ interface PendingTaskItem {
   readonly disableTools: boolean;
 }
 
+interface QueuedUserTurn {
+  readonly userText: string;
+  readonly fastReaction?: FastReaction;
+}
+
 interface SentenceAudioWindow {
   readonly text: string;
   readonly startMs: number;
   readonly endMs: number;
+}
+
+export interface DownlinkTurnContext {
+  readonly turnId: number;
+  readonly signal: AbortSignal;
+  setFillerTimer(timer: ReturnType<typeof setTimeout> | null): void;
+  clearFillerTimer(): void;
+}
+
+/**
+ * Independent non-blocking downlink turn runner with per-turn `AbortController`,
+ * monotonic `outputTurnId` fencing, and adaptive filler timer lifecycle.
+ */
+export class DownlinkTurnRunner {
+  private activeTurnId: number | null = null;
+  private activeAbort: AbortController | null = null;
+  private activePromise: Promise<void> | null = null;
+  private fillerTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly idleWaiters = new Set<() => void>();
+
+  public getActiveTurnId(): number | null {
+    return this.activeTurnId;
+  }
+
+  public getActiveAbortController(): AbortController | null {
+    return this.activeAbort;
+  }
+
+  public isActive(): boolean {
+    return this.activePromise !== null;
+  }
+
+  public clearFillerTimer(): void {
+    if (this.fillerTimer !== null) {
+      clearTimeout(this.fillerTimer);
+      this.fillerTimer = null;
+    }
+  }
+
+  public abort(): void {
+    this.clearFillerTimer();
+    this.activeAbort?.abort();
+  }
+
+  public launch(
+    turnId: number,
+    run: (ctx: DownlinkTurnContext) => Promise<void>,
+  ): Promise<void> {
+    this.abort();
+    const abortCtrl = new AbortController();
+    this.activeTurnId = turnId;
+    this.activeAbort = abortCtrl;
+
+    const ctx: DownlinkTurnContext = {
+      turnId,
+      signal: abortCtrl.signal,
+      setFillerTimer: (timer) => {
+        if (this.activeAbort !== abortCtrl) {
+          if (timer !== null) clearTimeout(timer);
+          return;
+        }
+        this.clearFillerTimer();
+        this.fillerTimer = timer;
+      },
+      clearFillerTimer: () => {
+        if (this.activeAbort === abortCtrl) {
+          this.clearFillerTimer();
+        }
+      },
+    };
+
+    const p = run(ctx).finally(() => {
+      if (this.activeAbort === abortCtrl) {
+        this.clearFillerTimer();
+        this.activeTurnId = null;
+        this.activeAbort = null;
+        this.activePromise = null;
+        for (const resolve of [...this.idleWaiters]) {
+          this.idleWaiters.delete(resolve);
+          resolve();
+        }
+      }
+    });
+    this.activePromise = p;
+    return p;
+  }
+
+  public async waitForCurrent(): Promise<void> {
+    while (this.activePromise !== null) {
+      const current = this.activePromise;
+      await current.catch(() => {});
+    }
+  }
 }
 
 interface ActiveSessionState {
@@ -98,12 +204,12 @@ interface ActiveSessionState {
   userSpeaking: boolean;
   asrFinishing: boolean;
   assistantBusy: boolean;
+  readonly downlinkRunner: DownlinkTurnRunner;
   readonly asrProvider: AsrStreamProvider;
   activeAsr: AsrStreamSession | null;
   asrStartedAtMs: number;
   lastAsrTailMs: number | null;
   activeTts: TtsStreamSession | null;
-  activeAbort: AbortController | null;
   inFlightTask: PendingTaskItem | null;
   currentAssistantText: string;
   currentTurnPcmBytes: number;
@@ -115,6 +221,14 @@ interface ActiveSessionState {
   readonly history: VoiceHistoryTurn[];
   readonly transcriptHighlights: string[];
   readonly pendingTaskQueue: PendingTaskItem[];
+  queuedUserTurn: QueuedUserTurn | null;
+  lastPartialDecisionText: string;
+  partialDecisionSeq: number;
+  partialBackchannelEmittedTurnId: number | null;
+  bargeInTriggeredForInputTurnId: number | null;
+  readonly audioWindowChunks: Uint8Array[];
+  audioWindowBytes: number;
+  readonly pendingDecisionPromises: Set<Promise<void>>;
   idleTimer: ReturnType<typeof setTimeout> | null;
   closed: boolean;
   summarized: boolean;
@@ -122,15 +236,26 @@ interface ActiveSessionState {
 
 const VISION_MAX_AGE_MS = 8_000;
 const MIN_BARGE_IN_PLAYED_MS = 150;
+const DEFAULT_FILLER_DELAY_GATE_MS = 250;
+/** Rolling 480ms @ 16kHz 16-bit mono PCM window for acoustic Jev decision models. */
+const MAX_JEV_AUDIO_WINDOW_BYTES = 15_360;
 
 /**
- * Conservative Chinese speech rate used to estimate where a TTS sentence starts
- * inside the turn's audio (issue #31). Deliberately low: the estimate only has to
- * pull the client's trigger point forward from a strict byte lower bound, so an
- * under-estimate (→ trigger later) is safe while an over-estimate would make the
- * face change before the audio.
+ * Vendor-calibrated conservative Chinese speech rates (chars/sec) used to estimate
+ * where each TTS sentence starts on the turn timeline before audio bytes arrive.
  */
-const TTS_EST_CHARS_PER_SEC = 4.2;
+export const VENDOR_SPEECH_RATES_CPS: Readonly<Record<string, number>> = {
+  minimax: 4.6,
+  fish: 5.1,
+  default: 4.4,
+};
+
+export function getCalibratedSpeechRateCps(vendor?: VoiceTtsVendor | string): number {
+  if (vendor && Object.hasOwn(VENDOR_SPEECH_RATES_CPS, vendor)) {
+    return VENDOR_SPEECH_RATES_CPS[vendor]!;
+  }
+  return VENDOR_SPEECH_RATES_CPS.default!;
+}
 
 /**
  * Truncates partially played assistant text using recorded per-sentence audio
@@ -191,6 +316,8 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
   private readonly clock: Clock;
   private readonly actionGuard: VoiceActionGuard;
   private readonly fillerRouter: FillerRouter;
+  private readonly fastDecisionProvider: FastDecisionProvider;
+  private readonly fillerDelayGateMs: number;
   private readonly onFallbackToIm?: (sessionId: string, text: string) => Promise<void>;
   private readonly onTurnLatencyMetrics?: (metrics: VoiceTurnLatencyMetrics) => void;
   private readonly onLog?: (line: string) => void;
@@ -213,6 +340,12 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
     this.clock = options.clock ?? systemClock;
     this.actionGuard = options.actionGuard ?? new VoiceActionGuard();
     this.fillerRouter = options.fillerRouter ?? new FillerRouter();
+    this.fastDecisionProvider =
+      options.fastDecisionProvider ?? new DeterministicFastDecisionFallback();
+    this.fillerDelayGateMs = Math.max(
+      0,
+      options.fillerDelayGateMs ?? DEFAULT_FILLER_DELAY_GATE_MS,
+    );
     this.onFallbackToIm = options.onFallbackToIm;
     this.onTurnLatencyMetrics = options.onTurnLatencyMetrics;
     this.onLog = options.onLog;
@@ -220,6 +353,26 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
       `[filler] manifest entries=${this.fillerRouter.getEntryCount()} ` +
         (this.fillerRouter.getEntryCount() > 0 ? 'loaded' : 'missing'),
     );
+  }
+
+  /**
+   * Deterministic test/shutdown helper: waits until all in-flight fast decisions,
+   * active `DownlinkTurnRunner` turns, and queued background/user turns settle.
+   */
+  public async waitForIdle(): Promise<void> {
+    const state = this.activeSession;
+    if (!state) return;
+    while (
+      state.pendingDecisionPromises.size > 0 ||
+      state.downlinkRunner.isActive()
+    ) {
+      if (state.pendingDecisionPromises.size > 0) {
+        await Promise.all([...state.pendingDecisionPromises]).catch(() => {});
+      }
+      if (state.downlinkRunner.isActive()) {
+        await state.downlinkRunner.waitForCurrent();
+      }
+    }
   }
 
   public onConnect(ctx: VoiceWsConnectContext): VoiceWsConnectionHandle {
@@ -239,12 +392,12 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
       userSpeaking: false,
       asrFinishing: false,
       assistantBusy: false,
+      downlinkRunner: new DownlinkTurnRunner(),
       asrProvider: this.createAsrProvider(),
       activeAsr: null,
       asrStartedAtMs: 0,
       lastAsrTailMs: null,
       activeTts: null,
-      activeAbort: null,
       inFlightTask: null,
       currentAssistantText: '',
       currentTurnPcmBytes: 0,
@@ -255,6 +408,14 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
       history: [],
       transcriptHighlights: [],
       pendingTaskQueue: [],
+      queuedUserTurn: null,
+      lastPartialDecisionText: '',
+      partialDecisionSeq: 0,
+      partialBackchannelEmittedTurnId: null,
+      bargeInTriggeredForInputTurnId: null,
+      audioWindowChunks: [],
+      audioWindowBytes: 0,
+      pendingDecisionPromises: new Set(),
       idleTimer: null,
       closed: false,
       summarized: false,
@@ -298,7 +459,7 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
       fallbackText,
       disableTools: untrusted,
     });
-    await this.drainPendingTaskQueue(state);
+    this.drainPendingTaskQueue(state);
   }
 
   private async dispatchFallbackToIm(sessionId: string, text: string): Promise<void> {
@@ -367,11 +528,14 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
           !this.budgetTracker.isBudgetExceeded()
         ) {
           state.activeOutputTurnId += 1;
-          void this.runAssistantTurn(
-            state,
-            state.activeOutputTurnId,
-            `[你主动给主人打电话，刚接通。来电缘由：${state.inviteReason}。请自然开场打招呼]`,
-            { isSyntheticGreeting: true },
+          const greetingTurnId = state.activeOutputTurnId;
+          void state.downlinkRunner.launch(greetingTurnId, (ctx) =>
+            this.runAssistantTurn(
+              state,
+              ctx,
+              `[你主动给主人打电话，刚接通。来电缘由：${state.inviteReason}。请自然开场打招呼]`,
+              { isSyntheticGreeting: true },
+            ),
           );
         }
         break;
@@ -401,6 +565,12 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
         }
         state.userSpeaking = true;
         state.activeInputTurnId = msg.turnId;
+        state.lastPartialDecisionText = '';
+        state.partialDecisionSeq += 1;
+        state.partialBackchannelEmittedTurnId = null;
+        state.bargeInTriggeredForInputTurnId = null;
+        state.audioWindowChunks.length = 0;
+        state.audioWindowBytes = 0;
         const inputTurnId = msg.turnId;
 
         if (state.activeAsr) {
@@ -416,12 +586,31 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
           }
           state.activeAsr = asr;
           asr.onPartial((text) => {
-            if (!state.closed && state.activeInputTurnId === inputTurnId) {
-              state.socket.sendJson({
-                type: 'voice.asr.transcript',
-                turnId: inputTurnId,
-                text,
-                isFinal: false,
+            if (state.closed || state.activeInputTurnId !== inputTurnId) return;
+            state.socket.sendJson({
+              type: 'voice.asr.transcript',
+              turnId: inputTurnId,
+              text,
+              isFinal: false,
+            });
+            const trimmed = text.trim();
+            if (
+              state.assistantBusy &&
+              trimmed.length > 0 &&
+              trimmed !== state.lastPartialDecisionText &&
+              state.bargeInTriggeredForInputTurnId !== inputTurnId
+            ) {
+              state.lastPartialDecisionText = trimmed;
+              const seq = ++state.partialDecisionSeq;
+              const decisionP = this.evaluatePartialFastDecision(
+                state,
+                inputTurnId,
+                seq,
+                trimmed,
+              );
+              state.pendingDecisionPromises.add(decisionP);
+              void decisionP.finally(() => {
+                state.pendingDecisionPromises.delete(decisionP);
               });
             }
           });
@@ -438,7 +627,7 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
               message: sanitizeDiagnosticError(err),
               recoverable: true,
             });
-            void this.drainPendingTaskQueue(state);
+            this.drainPendingTaskQueue(state);
           });
         } catch (err) {
           state.userSpeaking = false;
@@ -489,7 +678,7 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
         }
 
         if (asrFailed || state.closed || state.activeInputTurnId !== inputTurnId) {
-          await this.drainPendingTaskQueue(state);
+          this.drainPendingTaskQueue(state);
           return;
         }
 
@@ -500,7 +689,7 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
             text: '',
             isFinal: true,
           });
-          await this.drainPendingTaskQueue(state);
+          this.drainPendingTaskQueue(state);
           return;
         }
 
@@ -511,45 +700,56 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
           isFinal: true,
         });
 
-        state.activeOutputTurnId += 1;
-        const outputTurnId = state.activeOutputTurnId;
-        const route = this.fillerRouter.route(finishedText, state.bodyState);
-        let fillerText: string | undefined;
+        const alreadyBargedIn = state.bargeInTriggeredForInputTurnId === inputTurnId;
+        const audioWindowB64 = this.encodeRollingAudioWindow(state);
+        const decision = await this.fastDecisionProvider.decide({
+          sessionId: state.sessionId,
+          inputTurnId,
+          activeOutputTurnId: state.activeOutputTurnId,
+          transcript: finishedText,
+          isFinal: true,
+          assistantBusy: alreadyBargedIn ? false : state.assistantBusy,
+          playedMs: state.latestPlayedMs,
+          assistantTextSoFar: state.currentAssistantText || undefined,
+          vadProfile: state.vadProfile,
+          bodyState: state.bodyState,
+          recentHistory: state.history.slice(-6),
+          ...(audioWindowB64
+            ? { audioClip16kPcmBase64: audioWindowB64, audioSampleRateHz: 16_000 }
+            : {}),
+        });
 
-        if (route.path === 'C') {
-          state.socket.sendJson({
-            type: 'voice.assistant.directive',
-            turnId: outputTurnId,
-            source: 'filler',
-            priority: 1,
-            directive: route.quietDirective,
-          });
-        } else if (route.path === 'B') {
-          const guardedFillerDir = this.actionGuard.guard(route.directive, state.bodyState, {
-            recordCombo: false,
-          });
-          fillerText = route.filler.text;
-          state.socket.sendJson({
-            type: 'voice.assistant.filler',
-            turnId: outputTurnId,
-            fillerId: route.filler.id,
-            text: route.filler.text,
-            directive: guardedFillerDir,
-            audioUrl: route.filler.audioUrl,
-            fillerRouteReason: route.reason,
-          });
+        if (state.closed || state.activeInputTurnId !== inputTurnId) {
+          return;
         }
 
-        this.onLog?.(
-          `[filler] route=${route.path} reason=${route.reason} ` +
-            `id=${route.path === 'B' ? route.filler.id : '-'} textLen=${finishedText.length}`,
-        );
+        if (state.assistantBusy && !alreadyBargedIn) {
+          if (decision.turnAction === 'backchannel_only') {
+            if (state.partialBackchannelEmittedTurnId !== inputTurnId) {
+              state.partialBackchannelEmittedTurnId = inputTurnId;
+              this.emitBackchannelMicroAck(state, state.activeOutputTurnId, decision);
+            }
+            return;
+          }
+          if (decision.turnAction === 'ignore_noise') {
+            return;
+          }
+          if (decision.turnAction === 'yield_and_listen') {
+            // Overlap near turn end: queue next user turn without aborting or blocking inbound frames.
+            state.queuedUserTurn = {
+              userText: finishedText,
+              fastReaction: decision.fastReaction,
+            };
+            return;
+          }
+          // interrupt_and_reply: abort active downlink immediately with zero stall
+          await this.handleBargeIn(state, state.activeOutputTurnId, state.latestPlayedMs);
+        } else if (decision.turnAction === 'ignore_noise' && !alreadyBargedIn) {
+          this.drainPendingTaskQueue(state);
+          return;
+        }
 
-        await this.runAssistantTurn(state, outputTurnId, finishedText, {
-          fillerText,
-          routePath: route.path,
-          routeReason: route.reason,
-        });
+        this.launchUserTurn(state, finishedText, decision.fastReaction);
         break;
       }
 
@@ -589,6 +789,23 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
 
     if (frame.frameType === 0x01) {
       if (frame.turnId !== state.activeInputTurnId || !state.activeAsr) return;
+      if (this.fastDecisionProvider.acceptsAudioWindow && frame.pcmBytes.byteLength > 0) {
+        const tail =
+          frame.pcmBytes.byteLength > MAX_JEV_AUDIO_WINDOW_BYTES
+            ? frame.pcmBytes.subarray(frame.pcmBytes.byteLength - MAX_JEV_AUDIO_WINDOW_BYTES)
+            : frame.pcmBytes;
+        const copy = new Uint8Array(tail);
+        state.audioWindowChunks.push(copy);
+        state.audioWindowBytes += copy.byteLength;
+        while (
+          state.audioWindowChunks.length > 1 &&
+          state.audioWindowBytes - state.audioWindowChunks[0]!.byteLength >=
+            MAX_JEV_AUDIO_WINDOW_BYTES
+        ) {
+          const dropped = state.audioWindowChunks.shift()!;
+          state.audioWindowBytes -= dropped.byteLength;
+        }
+      }
       await state.activeAsr.pushPcm(frame.pcmBytes);
       return;
     }
@@ -707,6 +924,164 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
     }
   }
 
+  private encodeRollingAudioWindow(state: ActiveSessionState): string | undefined {
+    if (!this.fastDecisionProvider.acceptsAudioWindow || state.audioWindowBytes <= 0) {
+      return undefined;
+    }
+    const merged = Buffer.concat(state.audioWindowChunks);
+    const slice =
+      merged.byteLength > MAX_JEV_AUDIO_WINDOW_BYTES
+        ? merged.subarray(merged.byteLength - MAX_JEV_AUDIO_WINDOW_BYTES)
+        : merged;
+    return slice.toString('base64');
+  }
+
+  private async evaluatePartialFastDecision(
+    state: ActiveSessionState,
+    inputTurnId: number,
+    seq: number,
+    partialText: string,
+  ): Promise<void> {
+    try {
+      const audioWindowB64 = this.encodeRollingAudioWindow(state);
+      const decision = await this.fastDecisionProvider.decide({
+        sessionId: state.sessionId,
+        inputTurnId,
+        activeOutputTurnId: state.activeOutputTurnId,
+        transcript: partialText,
+        isFinal: false,
+        assistantBusy: state.assistantBusy,
+        playedMs: state.latestPlayedMs,
+        assistantTextSoFar: state.currentAssistantText || undefined,
+        vadProfile: state.vadProfile,
+        bodyState: state.bodyState,
+        recentHistory: state.history.slice(-6),
+        ...(audioWindowB64
+          ? { audioClip16kPcmBase64: audioWindowB64, audioSampleRateHz: 16_000 }
+          : {}),
+      });
+      if (
+        state.closed ||
+        !state.userSpeaking ||
+        state.activeInputTurnId !== inputTurnId ||
+        seq !== state.partialDecisionSeq ||
+        !state.assistantBusy
+      ) {
+        return;
+      }
+      if (decision.turnAction === 'interrupt_and_reply') {
+        state.bargeInTriggeredForInputTurnId = inputTurnId;
+        await this.handleBargeIn(state, state.activeOutputTurnId, state.latestPlayedMs);
+      } else if (
+        decision.turnAction === 'backchannel_only' &&
+        state.partialBackchannelEmittedTurnId !== inputTurnId
+      ) {
+        state.partialBackchannelEmittedTurnId = inputTurnId;
+        this.emitBackchannelMicroAck(state, state.activeOutputTurnId, decision);
+      }
+    } catch {
+      // Partial fast decision failures are non-fatal; final utterance.end still runs.
+    }
+  }
+
+  private emitBackchannelMicroAck(
+    state: ActiveSessionState,
+    outputTurnId: number,
+    decision: FastDecisionOutput,
+  ): void {
+    if (state.closed || outputTurnId <= 0) return;
+    const rawCue: Record<string, unknown> = {
+      mood: decision.fastReaction?.immediateMood ?? 'happy',
+      quietListen: true,
+      gaze: decision.fastReaction?.gazeShift ?? 'camera',
+    };
+    const guarded = this.actionGuard.guard(rawCue, state.bodyState, { recordCombo: false });
+    if (Object.keys(guarded).length === 0) return;
+    state.socket.sendJson({
+      type: 'voice.assistant.directive',
+      turnId: outputTurnId,
+      source: 'filler',
+      priority: 1,
+      directive: guarded,
+    });
+  }
+
+  private launchUserTurn(
+    state: ActiveSessionState,
+    userText: string,
+    fastReaction?: FastReaction,
+  ): void {
+    if (state.closed) return;
+    state.activeOutputTurnId += 1;
+    const outputTurnId = state.activeOutputTurnId;
+    const route = this.fillerRouter.route(userText, state.bodyState, {
+      preferredCategory: fastReaction?.fillerCategory as FillerCategory | undefined,
+    });
+
+    let immediateFillerText: string | undefined;
+
+    if (this.fillerDelayGateMs <= 0) {
+      if (route.path === 'C') {
+        state.socket.sendJson({
+          type: 'voice.assistant.directive',
+          turnId: outputTurnId,
+          source: 'filler',
+          priority: 1,
+          directive: route.quietDirective,
+        });
+      } else if (route.path === 'B') {
+        const guardedFillerDir = this.actionGuard.guard(route.directive, state.bodyState, {
+          recordCombo: false,
+        });
+        immediateFillerText = route.filler.text;
+        state.socket.sendJson({
+          type: 'voice.assistant.filler',
+          turnId: outputTurnId,
+          fillerId: route.filler.id,
+          text: route.filler.text,
+          directive: guardedFillerDir,
+          audioUrl: route.filler.audioUrl,
+          fillerRouteReason: route.reason,
+        });
+      }
+    } else {
+      // Adaptive Filler Gate: emit immediate t=0 lightweight visual/listening cue;
+      // defer spoken filler by `fillerDelayGateMs` (cancelled if TTS beats the gate).
+      const cue =
+        route.path === 'C'
+          ? route.quietDirective
+          : {
+              ...this.fillerRouter.buildListeningCue(userText, state.bodyState),
+              ...(fastReaction?.immediateMood ? { mood: fastReaction.immediateMood } : {}),
+              ...(fastReaction?.gazeShift ? { gaze: fastReaction.gazeShift } : {}),
+            };
+      const guardedCue = this.actionGuard.guard(cue, state.bodyState, { recordCombo: false });
+      if (Object.keys(guardedCue).length > 0) {
+        state.socket.sendJson({
+          type: 'voice.assistant.directive',
+          turnId: outputTurnId,
+          source: 'filler',
+          priority: 1,
+          directive: guardedCue,
+        });
+      }
+    }
+
+    this.onLog?.(
+      `[filler] route=${route.path} reason=${route.reason} gateMs=${this.fillerDelayGateMs} ` +
+        `id=${route.path === 'B' ? route.filler.id : '-'} textLen=${userText.length}`,
+    );
+
+    void state.downlinkRunner.launch(outputTurnId, (ctx) =>
+      this.runAssistantTurn(state, ctx, userText, {
+        fillerText: immediateFillerText,
+        delayedFillerRoute: this.fillerDelayGateMs > 0 ? route : undefined,
+        routePath: route.path,
+        routeReason: route.reason,
+      }),
+    );
+  }
+
   private async handleBargeIn(
     state: ActiveSessionState,
     interruptedTurnId: number,
@@ -720,8 +1095,7 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
     // Fence: advance activeOutputTurnId immediately so any in-flight chunks are dropped
     state.activeOutputTurnId += 1;
     state.assistantBusy = false;
-    state.activeAbort?.abort();
-    state.activeAbort = null;
+    state.downlinkRunner.abort();
 
     if (state.activeTts) {
       await state.activeTts.abort();
@@ -759,17 +1133,20 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
 
   private async runAssistantTurn(
     state: ActiveSessionState,
-    turnId: number,
+    turnCtx: DownlinkTurnContext,
     userText: string,
     options: {
       isSyntheticGreeting?: boolean;
       isBackgroundTask?: boolean;
       disableTools?: boolean;
       fillerText?: string;
+      delayedFillerRoute?: FillerRouteResult;
       routePath?: 'A' | 'B' | 'C';
       routeReason?: FillerRouteReason;
     } = {},
   ): Promise<void> {
+    const turnId = turnCtx.turnId;
+    const abortCtrl = turnCtx.signal;
     if (state.closed || turnId !== state.activeOutputTurnId) return;
     if (this.budgetTracker.isBudgetExceeded()) {
       state.socket.sendJson({
@@ -780,9 +1157,7 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
       return;
     }
 
-    if (state.assistantBusy || state.activeAbort || state.activeTts) {
-      state.activeAbort?.abort();
-      state.activeAbort = null;
+    if (state.assistantBusy || state.activeTts) {
       if (state.activeTts) {
         await state.activeTts.abort().catch(() => {});
         state.activeTts = null;
@@ -794,9 +1169,6 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
     state.currentTurnPcmBytes = 0;
     state.latestPlayedMs = 0;
     state.sentenceWindows.length = 0;
-
-    const abortCtrl = new AbortController();
-    state.activeAbort = abortCtrl;
 
     if (!options.isSyntheticGreeting && !options.isBackgroundTask) {
       state.validTurnCount += 1;
@@ -813,16 +1185,20 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
       options.isSyntheticGreeting || options.isBackgroundTask ? null : state.lastAsrTailMs;
     state.lastAsrTailMs = null;
 
-    const chunker = new SentenceChunker();
+    const useFishTags = this.ttsVendor === 'fish';
+    const speechRateCps = getCalibratedSpeechRateCps(this.ttsVendor);
+    const chunker = new SentenceChunker({ preserveFishEmotionTags: useFishTags });
+    const uiCueStripper = new StreamingBracketCueStripper();
     // Timeline-aligned emotion cues (issue #31): each TTS sentence gets a segment id
     // plus two anchors for the client's playback clock. `startByte` is a strict lower
     // bound (vendors synthesize sentences sequentially over one stream, so sentence
     // N's audio cannot start before every byte emitted before its text was pushed);
-    // `estStartMs` is a text-share estimate that pulls the trigger toward the real
-    // position. The client triggers at max(byteMs, ttsStart + est) — never early,
-    // bounded late, and vendor-agnostic (works for fire-and-forget Fish WSS too).
+    // `estStartMs` is a vendor-calibrated text-share estimate that pulls the trigger
+    // toward the real position.
     let enqueuedSegmentCount = 0;
     const segmentCharCounts: number[] = [];
+    const segmentEstStartMs: number[] = [];
+    const segmentStartDriftsMs: number[] = [];
     const ttsHolder: { session: TtsStreamSession | null } = { session: null };
     let downSeq = 0;
     let llmSeq = 0;
@@ -840,6 +1216,50 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
     let firstPcmAtMs: number | null = null;
     let ttsConnectMs: number | null = null;
 
+    // 250ms Adaptive Filler Delay Gate: defer spoken filler until `fillerDelayGateMs`;
+    // cancelled immediately if TTS first audio chunk arrives before the timer fires.
+    if (
+      this.fillerDelayGateMs > 0 &&
+      options.delayedFillerRoute?.path === 'B'
+    ) {
+      const delayedRoute = options.delayedFillerRoute;
+      const timer = setTimeout(() => {
+        if (
+          turnEnded ||
+          state.closed ||
+          turnId !== state.activeOutputTurnId ||
+          abortCtrl.aborted ||
+          firstPcmAtMs !== null
+        ) {
+          return;
+        }
+        const guardedFillerDir = this.actionGuard.guard(
+          delayedRoute.directive,
+          state.bodyState,
+          { recordCombo: false },
+        );
+        state.socket.sendJson({
+          type: 'voice.assistant.filler',
+          turnId,
+          fillerId: delayedRoute.filler.id,
+          text: delayedRoute.filler.text,
+          directive: guardedFillerDir,
+          audioUrl: delayedRoute.filler.audioUrl,
+          fillerRouteReason: delayedRoute.reason,
+        });
+      }, this.fillerDelayGateMs);
+      timer.unref?.();
+      turnCtx.setFillerTimer(timer);
+    }
+
+    const internalAbortCtrl = new AbortController();
+    const onExternalAbort = () => internalAbortCtrl.abort(abortCtrl.reason);
+    if (abortCtrl.aborted) {
+      internalAbortCtrl.abort(abortCtrl.reason);
+    } else {
+      abortCtrl.addEventListener('abort', onExternalAbort, { once: true });
+    }
+
     // Parallelize TTS WebSocket handshake with FastVoiceLlm streamTurn so Fish WS RTT overlaps LLM TTFT
     const ttsConnectPromise = this.ttsProvider
       .connect(turnId, {
@@ -849,7 +1269,7 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
       })
       .then(async (connected) => {
         ttsConnectMs = Math.max(0, Math.round(this.clock.nowMs() - llmStartAtMs));
-        if (turnEnded || state.closed || turnId !== state.activeOutputTurnId) {
+        if (turnEnded || state.closed || turnId !== state.activeOutputTurnId || internalAbortCtrl.signal.aborted) {
           await connected.abort().catch(() => {});
           return null;
         }
@@ -859,6 +1279,7 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
           if (turnEnded || state.closed || turnId !== state.activeOutputTurnId) return;
           if (firstPcmAtMs === null) {
             firstPcmAtMs = this.clock.nowMs();
+            turnCtx.clearFillerTimer();
           }
           state.currentTurnPcmBytes += pcm.byteLength;
           state.socket.sendBinary(encodeVoiceAudioDownFrame(turnId, downSeq++, pcm));
@@ -867,7 +1288,8 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
           if (turnEnded || state.closed || turnId !== state.activeOutputTurnId) return;
           ttsUnavailable = true;
           ttsStreamError = err;
-          abortCtrl.abort(err);
+          turnCtx.clearFillerTimer();
+          internalAbortCtrl.abort(err);
         });
         return connected;
       })
@@ -875,7 +1297,8 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
         const errorObj = err instanceof Error ? err : new Error(String(err));
         ttsUnavailable = true;
         ttsStreamError = errorObj;
-        abortCtrl.abort(errorObj);
+        turnCtx.clearFillerTimer();
+        internalAbortCtrl.abort(errorObj);
         return null;
       });
 
@@ -904,14 +1327,18 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
         bodyState: state.bodyState,
         capabilitiesBlock: this.actionGuard.buildCapabilitiesPromptBlock(state.bodyState),
         fillerText: options.fillerText,
+        enableFishEmotionTags: useFishTags,
       });
 
       const enqueueTtsSentence = (rawSentence: string) => {
-        const sentence = sanitizeTtsText(rawSentence);
+        const sentence = sanitizeTtsText(rawSentence, { preserveFishEmotionTags: useFishTags });
         if (!sentence || turnEnded || state.closed || turnId !== state.activeOutputTurnId) return;
+        const cleanSpokenSentence = useFishTags
+          ? sanitizeTtsText(rawSentence, { preserveFishEmotionTags: false })
+          : sentence;
         this.budgetTracker.recordTtsText(sentence, this.ttsVendor, this.ttsModel);
         const segmentId = enqueuedSegmentCount++;
-        segmentCharCounts.push(sentence.length);
+        segmentCharCounts.push((cleanSpokenSentence || sentence).length);
         ttsSendChain = ttsSendChain.then(async () => {
           const activeTts = ttsHolder.session;
           if (turnEnded || !activeTts || state.closed || turnId !== state.activeOutputTurnId) return;
@@ -926,7 +1353,8 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
           const charsBefore = segmentCharCounts
             .slice(0, segmentId)
             .reduce((a, c) => a + c, 0);
-          const estStartMs = Math.round((charsBefore / TTS_EST_CHARS_PER_SEC) * 1000);
+          const estStartMs = Math.round((charsBefore / speechRateCps) * 1000);
+          segmentEstStartMs[segmentId] = estStartMs;
           state.socket.sendJson({
             type: 'voice.assistant.segment_boundary',
             turnId,
@@ -937,7 +1365,14 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
           const startMs = Math.round((state.currentTurnPcmBytes / (24_000 * 2)) * 1000);
           await activeTts.pushTextDelta(sentence);
           const endMs = Math.round((state.currentTurnPcmBytes / (24_000 * 2)) * 1000);
-          state.sentenceWindows.push({ text: sentence, startMs, endMs: Math.max(startMs, endMs) });
+          if (endMs > startMs) {
+            segmentStartDriftsMs.push(startMs - estStartMs);
+          }
+          state.sentenceWindows.push({
+            text: cleanSpokenSentence || sentence,
+            startMs,
+            endMs: Math.max(startMs, endMs),
+          });
         });
         // Prevent unhandledRejection if streamTurn throws before ttsSendChain is awaited
         ttsSendChain.catch(() => {});
@@ -949,7 +1384,7 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
         userText,
         visionJpegBase64,
         disableTools: options.disableTools,
-        signal: abortCtrl.signal,
+        signal: internalAbortCtrl.signal,
         onDirective: (rawAttrs) => {
           if (state.closed || turnId !== state.activeOutputTurnId) return;
           const { directive: guarded, guardFlags } = this.actionGuard.guardWithReport(
@@ -975,13 +1410,16 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
           if (firstBodyTokenAtMs === null && delta.length > 0) {
             firstBodyTokenAtMs = this.clock.nowMs();
           }
-          state.currentAssistantText += delta;
-          state.socket.sendJson({
-            type: 'voice.assistant.text_delta',
-            turnId,
-            seq: llmSeq++,
-            textDelta: delta,
-          });
+          const uiDelta = uiCueStripper.push(delta);
+          if (uiDelta.length > 0) {
+            state.currentAssistantText += uiDelta;
+            state.socket.sendJson({
+              type: 'voice.assistant.text_delta',
+              turnId,
+              seq: llmSeq++,
+              textDelta: uiDelta,
+            });
+          }
           for (const sentence of chunker.push(delta)) {
             enqueueTtsSentence(sentence);
           }
@@ -995,6 +1433,17 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
       if (state.closed || turnId !== state.activeOutputTurnId) {
         await ttsConnectPromise;
         return;
+      }
+
+      const tailUiDelta = uiCueStripper.flush();
+      if (tailUiDelta.length > 0) {
+        state.currentAssistantText += tailUiDelta;
+        state.socket.sendJson({
+          type: 'voice.assistant.text_delta',
+          turnId,
+          seq: llmSeq++,
+          textDelta: tailUiDelta,
+        });
       }
 
       for (const rest of chunker.flush()) {
@@ -1029,6 +1478,12 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
           : null;
       const totalAfterAsrMs =
         firstPcmAtMs !== null ? Math.max(0, Math.round(firstPcmAtMs - llmStartAtMs)) : null;
+      const nonZeroDrifts =
+        segmentStartDriftsMs.length > 1 ? segmentStartDriftsMs.slice(1) : segmentStartDriftsMs;
+      const segmentStartDriftMs =
+        nonZeroDrifts.length > 0
+          ? Math.round(nonZeroDrifts.reduce((a, b) => a + b, 0) / nonZeroDrifts.length)
+          : null;
 
       const latencyMetrics: VoiceTurnLatencyMetrics = {
         sessionId: state.sessionId,
@@ -1040,10 +1495,11 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
         ttsFirstChunkMs,
         ttsConnectMs,
         totalAfterAsrMs,
+        segmentStartDriftMs,
       };
       this.onTurnLatencyMetrics?.(latencyMetrics);
       this.onLog?.(
-        `[latency] turn=${turnId} path=${routePath} asrTailMs=${asrTailMs ?? '-'} llmTtftMs=${llmTtftMs ?? '-'} firstSentenceMs=${firstSentenceMs ?? '-'} ttsFirstChunkMs=${ttsFirstChunkMs ?? '-'} ttsConnectMs=${ttsConnectMs ?? '-'} totalAfterAsrMs=${totalAfterAsrMs ?? '-'}`,
+        `[latency] turn=${turnId} path=${routePath} asrTailMs=${asrTailMs ?? '-'} llmTtftMs=${llmTtftMs ?? '-'} firstSentenceMs=${firstSentenceMs ?? '-'} ttsFirstChunkMs=${ttsFirstChunkMs ?? '-'} ttsConnectMs=${ttsConnectMs ?? '-'} totalAfterAsrMs=${totalAfterAsrMs ?? '-'} segmentStartDriftMs=${segmentStartDriftMs ?? '-'}`,
       );
 
       const cleanSpoken = stripSpokenMarkdown(streamRes.fullText);
@@ -1102,7 +1558,7 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
       } else if (options.isBackgroundTask) {
         state.inFlightTask = null;
       }
-      if (ttsStreamError || (!abortCtrl.signal.aborted && !state.closed && turnId === state.activeOutputTurnId)) {
+      if (ttsStreamError || (!internalAbortCtrl.signal.aborted && !state.closed && turnId === state.activeOutputTurnId)) {
         const errorCode = ttsStreamError ? 'TTS_STREAM_ERROR' : 'VOICE_TURN_ERROR';
         const sanitizedMessage = sanitizeDiagnosticError(ttsStreamError ?? err);
         this.onLog?.(`[voice] turn=${turnId} ${errorCode}: ${sanitizedMessage}`);
@@ -1115,6 +1571,8 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
       }
     } finally {
       turnEnded = true;
+      turnCtx.clearFillerTimer();
+      abortCtrl.removeEventListener('abort', onExternalAbort);
       if (!turnCompletedCleanly && ttsHolder.session && !state.closed && state.activeOutputTurnId === turnId) {
         await ttsHolder.session.abort().catch(() => {});
       }
@@ -1122,20 +1580,26 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
       if (state.activeOutputTurnId === turnId) {
         state.assistantBusy = false;
         state.activeTts = null;
-        state.activeAbort = null;
         state.currentAssistantText = '';
         state.sentenceWindows.length = 0;
       }
-      await this.drainPendingTaskQueue(state);
+      if (!state.closed && state.queuedUserTurn && !state.userSpeaking && !state.asrFinishing) {
+        const nextUser = state.queuedUserTurn;
+        state.queuedUserTurn = null;
+        this.launchUserTurn(state, nextUser.userText, nextUser.fastReaction);
+      } else {
+        this.drainPendingTaskQueue(state);
+      }
     }
   }
 
-  private async drainPendingTaskQueue(state: ActiveSessionState): Promise<void> {
+  private drainPendingTaskQueue(state: ActiveSessionState): void {
     if (
       state.closed ||
       state.userSpeaking ||
       state.asrFinishing ||
       state.assistantBusy ||
+      state.queuedUserTurn !== null ||
       state.pendingTaskQueue.length === 0
     ) {
       return;
@@ -1144,10 +1608,13 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
     if (!nextTask) return;
     state.inFlightTask = nextTask;
     state.activeOutputTurnId += 1;
-    await this.runAssistantTurn(state, state.activeOutputTurnId, nextTask.spokenPromptText, {
-      isBackgroundTask: true,
-      disableTools: nextTask.disableTools,
-    });
+    const taskTurnId = state.activeOutputTurnId;
+    void state.downlinkRunner.launch(taskTurnId, (ctx) =>
+      this.runAssistantTurn(state, ctx, nextTask.spokenPromptText, {
+        isBackgroundTask: true,
+        disableTools: nextTask.disableTools,
+      }),
+    );
   }
 
   /**
@@ -1191,7 +1658,8 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
       state.idleTimer = null;
     }
 
-    state.activeAbort?.abort();
+    state.queuedUserTurn = null;
+    state.downlinkRunner.abort();
     if (state.activeTts) {
       await state.activeTts.abort().catch(() => {});
     }

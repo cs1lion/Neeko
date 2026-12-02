@@ -1,25 +1,42 @@
 import { clamp } from '../engine/math.js';
-import type { VowelViseme } from '../engine/types.js';
+import type { VisemeWeightMap, VowelViseme } from '../engine/types.js';
+import { MfccLipSyncAnalyzer, type MfccLipSyncOptions } from './mfcc-lipsync.js';
 
 export interface LipSyncSampleMutable {
   amplitude: number;
   viseme: VowelViseme;
+  weights?: VisemeWeightMap;
+}
+
+export interface AudioLipSyncSamplerOptions {
+  readonly noiseFloor?: number;
+  readonly gainScale?: number;
+  readonly sampleRateHz?: number;
+  readonly mfccOptions?: MfccLipSyncOptions;
 }
 
 /**
  * Shared zero-allocation WebAudio `AnalyserNode` lip-sync sampler used by both
  * microphone testing (`MicLipSyncAnalyzer`) and live TTS playback (`VoiceSessionController`).
+ * Delegates spectral vowel classification to `MfccLipSyncAnalyzer` (Mel-filterbank + DCT).
  */
 export class AudioLipSyncSampler {
   private analyser: AnalyserNode | null = null;
   private timeData: Uint8Array<ArrayBuffer> | null = null;
-  private freqData: Uint8Array<ArrayBuffer> | null = null;
+  private floatTimeData: Float32Array<ArrayBuffer> | null = null;
+  private byteFreqData: Uint8Array<ArrayBuffer> | null = null;
+  private floatFreqData: Float32Array<ArrayBuffer> | null = null;
   private readonly noiseFloor: number;
   private readonly gainScale: number;
+  private readonly defaultSampleRateHz: number;
+  private readonly mfccAnalyzer: MfccLipSyncAnalyzer;
+  private readonly scratchWeights: VisemeWeightMap = { aa: 0, ih: 0, ou: 0, ee: 0, oh: 0 };
 
-  constructor(options: { noiseFloor?: number; gainScale?: number } = {}) {
+  constructor(options: AudioLipSyncSamplerOptions = {}) {
     this.noiseFloor = options.noiseFloor ?? 0.015;
     this.gainScale = options.gainScale ?? 5.2;
+    this.defaultSampleRateHz = options.sampleRateHz ?? 48_000;
+    this.mfccAnalyzer = new MfccLipSyncAnalyzer(options.mfccOptions);
   }
 
   public isAttached(): boolean {
@@ -28,61 +45,115 @@ export class AudioLipSyncSampler {
 
   public attach(analyser: AnalyserNode): void {
     this.analyser = analyser;
-    this.timeData = new Uint8Array(new ArrayBuffer(analyser.fftSize));
-    this.freqData = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
+    const fftSize = Math.max(32, analyser.fftSize || 256);
+    const bins = Math.max(16, analyser.frequencyBinCount || fftSize / 2);
+    this.timeData = new Uint8Array(new ArrayBuffer(fftSize));
+    this.floatTimeData = new Float32Array(new ArrayBuffer(fftSize * 4));
+    this.byteFreqData = new Uint8Array(new ArrayBuffer(bins));
+    this.floatFreqData = new Float32Array(new ArrayBuffer(bins * 4));
+
+    const ctxRate = (analyser as { context?: { sampleRate?: number } }).context?.sampleRate;
+    const sampleRateHz =
+      typeof ctxRate === 'number' && Number.isFinite(ctxRate) && ctxRate > 0
+        ? ctxRate
+        : this.defaultSampleRateHz;
+    this.mfccAnalyzer.configure(bins, sampleRateHz);
   }
 
   public detach(): void {
     this.analyser = null;
     this.timeData = null;
-    this.freqData = null;
+    this.floatTimeData = null;
+    this.byteFreqData = null;
+    this.floatFreqData = null;
+    this.mfccAnalyzer.reset();
+  }
+
+  public getMfccAnalyzer(): MfccLipSyncAnalyzer {
+    return this.mfccAnalyzer;
   }
 
   public sampleInto(out: LipSyncSampleMutable): void {
-    if (!this.analyser || !this.timeData || !this.freqData) {
+    if (!this.analyser || !this.timeData || !this.floatTimeData || !this.byteFreqData || !this.floatFreqData) {
       out.amplitude = 0;
       out.viseme = 'aa';
+      if (out.weights) {
+        out.weights.aa = 0;
+        out.weights.ih = 0;
+        out.weights.ou = 0;
+        out.weights.ee = 0;
+        out.weights.oh = 0;
+      }
       return;
     }
 
-    this.analyser.getByteTimeDomainData(this.timeData);
-    let sumSq = 0;
-    const len = this.timeData.length;
-    for (let i = 0; i < len; i += 1) {
-      const centered = (this.timeData[i]! - 128) / 128;
-      sumSq += centered * centered;
-    }
-    const rms = Math.sqrt(sumSq / len);
+    const rms = this.computeTimeDomainRms();
     const gated = rms < this.noiseFloor ? 0 : clamp((rms - this.noiseFloor) * this.gainScale, 0, 1);
     out.amplitude = gated;
 
     if (gated <= 0.01) {
+      if (out.weights) {
+        out.weights.aa = 0;
+        out.weights.ih = 0;
+        out.weights.ou = 0;
+        out.weights.ee = 0;
+        out.weights.oh = 0;
+      }
       return;
     }
 
-    this.analyser.getByteFrequencyData(this.freqData);
-    let low = 0;
-    let mid = 0;
-    let high = 0;
-    const bins = this.freqData.length;
-    const lowEnd = Math.min(8, bins);
-    const midEnd = Math.min(24, bins);
-    const highEnd = Math.min(56, bins);
+    this.readFrequencyDbInto(this.floatFreqData);
+    const targetWeights = out.weights ?? this.scratchWeights;
+    out.viseme = this.mfccAnalyzer.processFloatFrequencyData(
+      this.floatFreqData,
+      targetWeights,
+      gated,
+    );
+  }
 
-    for (let i = 2; i < lowEnd; i += 1) low += this.freqData[i]!;
-    for (let i = lowEnd; i < midEnd; i += 1) mid += this.freqData[i]!;
-    for (let i = midEnd; i < highEnd; i += 1) high += this.freqData[i]!;
-
-    low /= Math.max(1, lowEnd - 2);
-    mid /= Math.max(1, midEnd - lowEnd);
-    high /= Math.max(1, highEnd - midEnd);
-
-    if (high > mid * 0.95 && high > low * 0.75) {
-      out.viseme = gated > 0.5 ? 'ee' : 'ih';
-    } else if (low > mid * 1.15) {
-      out.viseme = gated > 0.45 ? 'oh' : 'ou';
-    } else {
-      out.viseme = 'aa';
+  private computeTimeDomainRms(): number {
+    const analyser = this.analyser!;
+    if (typeof analyser.getFloatTimeDomainData === 'function' && this.floatTimeData) {
+      analyser.getFloatTimeDomainData(this.floatTimeData);
+      let sumSq = 0;
+      const len = this.floatTimeData.length;
+      for (let i = 0; i < len; i += 1) {
+        const s = this.floatTimeData[i]!;
+        sumSq += s * s;
+      }
+      return Math.sqrt(sumSq / Math.max(1, len));
     }
+
+    if (typeof analyser.getByteTimeDomainData === 'function' && this.timeData) {
+      analyser.getByteTimeDomainData(this.timeData);
+      let sumSq = 0;
+      const len = this.timeData.length;
+      for (let i = 0; i < len; i += 1) {
+        const centered = (this.timeData[i]! - 128) / 128;
+        sumSq += centered * centered;
+      }
+      return Math.sqrt(sumSq / Math.max(1, len));
+    }
+
+    return 0;
+  }
+
+  private readFrequencyDbInto(outDb: Float32Array<ArrayBuffer>): void {
+    const analyser = this.analyser!;
+    if (typeof analyser.getFloatFrequencyData === 'function') {
+      analyser.getFloatFrequencyData(outDb);
+      return;
+    }
+    if (typeof analyser.getByteFrequencyData === 'function' && this.byteFreqData) {
+      analyser.getByteFrequencyData(this.byteFreqData);
+      const minDb = typeof analyser.minDecibels === 'number' ? analyser.minDecibels : -100;
+      const maxDb = typeof analyser.maxDecibels === 'number' ? analyser.maxDecibels : -30;
+      const span = Math.max(1, maxDb - minDb);
+      for (let i = 0; i < outDb.length; i += 1) {
+        outDb[i] = minDb + (this.byteFreqData[i]! / 255) * span;
+      }
+      return;
+    }
+    outDb.fill(-100);
   }
 }

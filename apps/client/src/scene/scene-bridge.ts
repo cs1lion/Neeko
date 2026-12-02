@@ -13,6 +13,7 @@ import type { VoiceSessionController } from '../audio/voice-session-controller.j
 import { AvatarRuntime } from '../engine/avatar-runtime.js';
 import type { CameraAwarenessReaction } from '../engine/camera-awareness.js';
 import { CameraDirector } from '../engine/camera-framing.js';
+import { FrameProfiler } from '../engine/frame-profiler.js';
 import { FrameScheduler, type FrameRateMode } from '../engine/frame-scheduler.js';
 import {
   createDefaultLookDevQaState,
@@ -54,6 +55,7 @@ export interface OrbitTransitionState {
 export interface SceneBridge {
   readonly runtime: AvatarRuntime;
   readonly scheduler: FrameScheduler;
+  readonly frameProfiler: FrameProfiler;
   readonly cameraDirector: CameraDirector;
   readonly roomInteraction: RoomInteractionEngine;
   readonly touchTracker: TouchGestureTracker;
@@ -105,6 +107,7 @@ export function createSceneBridge(
   return {
     runtime: new AvatarRuntime(),
     scheduler: new FrameScheduler(typeof performance !== 'undefined' ? performance.now() : 0),
+    frameProfiler: new FrameProfiler(),
     cameraDirector: new CameraDirector(DEFAULT_CYBER_CREAM_LOFT_BLUEPRINT),
     roomInteraction: new RoomInteractionEngine(),
     touchTracker: new TouchGestureTracker(),

@@ -10,17 +10,49 @@ export interface DirectiveStreamParserOptions {
 
 type ParserState = 'INIT_WS' | 'CHECK_PREFIX' | 'BUFFER_TAG' | 'SKIP_BROKEN_TAG' | 'PASSTHROUGH';
 
-const DEFAULT_MAX_TAG_LENGTH = 180;
+const DEFAULT_MAX_TAG_LENGTH = 240;
+const LEGACY_NON_ASCII_SPILL_THRESHOLD = 180;
+
+export const LEGACY_ACT_ATTRIBUTES = [
+  'mood',
+  'vfx',
+  'eye',
+  'motion',
+  'combo',
+  'outfit',
+  'gaze',
+  'blush',
+] as const;
+
+export const STRUCTURED_ACT_ATTRIBUTES = [
+  'upper',
+  'leftArm',
+  'rightArm',
+  'lower',
+  'ear',
+  'beat',
+] as const;
+
+const ACT_ATTR_KEY_ALIASES: Readonly<Record<string, string>> = {
+  left_arm: 'leftArm',
+  leftarm: 'leftArm',
+  right_arm: 'rightArm',
+  rightarm: 'rightArm',
+  quiet_listen: 'quietListen',
+  quietlisten: 'quietListen',
+};
 
 /**
- * Extracts `key="value"` / `key='value'` attributes from a closed `<act .../>` header.
+ * Extracts `key="value"` / `key='value'` attributes from a closed `<act .../>` header,
+ * normalizing snake_case/lowercase multi-channel aliases (`left_arm` -> `leftArm`, etc.).
  */
 export function parseActAttributes(rawTag: string): Record<string, string> {
   const attrs: Record<string, string> = {};
   const attrRegex = /([A-Za-z_][A-Za-z0-9_-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
   let match: RegExpExecArray | null;
   while ((match = attrRegex.exec(rawTag)) !== null) {
-    const key = match[1]!.trim();
+    const rawKey = match[1]!.trim();
+    const key = ACT_ATTR_KEY_ALIASES[rawKey.toLowerCase()] ?? rawKey;
     const val = (match[2] ?? match[3] ?? '').trim();
     if (key && val) {
       attrs[key] = val;
@@ -152,6 +184,13 @@ export class DirectiveStreamParser {
       }
 
       if (this.state === 'BUFFER_TAG') {
+        if (this.tagBuf.length >= LEGACY_NON_ASCII_SPILL_THRESHOLD && ch.charCodeAt(0) > 0x7f) {
+          // Oversized unclosed ASCII `<act...` spilled into non-ASCII body text: drop tag and emit body
+          this.tagBuf = '';
+          this.state = 'PASSTHROUGH';
+          emitBody(chunk.slice(i));
+          break;
+        }
         this.tagBuf += ch;
         if (ch === '>') {
           const attrs = parseActAttributes(this.tagBuf);

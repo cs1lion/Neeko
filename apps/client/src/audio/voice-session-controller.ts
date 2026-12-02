@@ -12,6 +12,7 @@ import {
 import { buildRelativeWsUrl } from '../live/gateway-client.js';
 import { VoiceWsClient, type BinarySocketLike } from '../live/voice-ws-client.js';
 import { AudioLipSyncSampler, type LipSyncSampleMutable } from './audio-lipsync.js';
+import { FoleySoundBank, type FoleyCategory } from './foley-bank.js';
 import {
   captureVisionFrameDetailed,
   describeCameraError,
@@ -22,6 +23,7 @@ import {
 import {
   VoiceAudioStitcher,
   type FillerPlaybackReason,
+  type SegmentStartDriftSample,
   type WarmupProgress,
   type WarmupState,
 } from './voice-audio-stitcher.js';
@@ -59,6 +61,7 @@ export interface VoiceOrchestrationTelemetry {
   readonly warmupCachedCount: number;
   readonly warmupTotalCount: number;
   readonly warmupState: WarmupState;
+  readonly segmentStartDriftMs: number | null;
 }
 
 export const INITIAL_VOICE_TELEMETRY: VoiceOrchestrationTelemetry = {
@@ -77,6 +80,7 @@ export const INITIAL_VOICE_TELEMETRY: VoiceOrchestrationTelemetry = {
   warmupCachedCount: 0,
   warmupTotalCount: 0,
   warmupState: 'idle',
+  segmentStartDriftMs: null,
 };
 
 export interface VoiceSessionUiState {
@@ -136,6 +140,16 @@ export interface VoiceSessionControllerOptions {
    * forwarded from `VoiceAudioStitcher`. `segmentId` is 0-based within the turn.
    */
   readonly onSegmentStart?: (turnId: number, segmentId: number) => void;
+  /**
+   * Telemetry callback invoked with `actualStartMs - estStartMs` drift when a segment starts.
+   */
+  readonly onSegmentStartDrift?: (sample: SegmentStartDriftSample) => void;
+  /**
+   * When true, local VAD `speech_start` immediately triggers client-side barge-in.
+   * Defaults to false for true full-duplex: uplink streams concurrently while the
+   * gateway FastDecisionProvider arbitrates backchannel vs barge-in.
+   */
+  readonly bargeInOnSpeechStart?: boolean;
 }
 
 const PRE_ROLL_CHUNK_LIMIT = 13; // ~260ms @ 20ms/chunk
@@ -185,10 +199,13 @@ export class VoiceSessionController {
   private readonly onWaitingTtsChange?: (waiting: boolean) => void;
   private readonly onBargeInChoreography?: (nextTurnId: number) => void;
   private readonly onSessionReady?: (activeTurnId: number) => void;
+  private readonly onSegmentStartDrift?: (sample: SegmentStartDriftSample) => void;
+  private readonly bargeInOnSpeechStart: boolean;
 
   private readonly vad = new AdaptiveVadEngine({ profile: 'headset' });
   private readonly playbackSampler = new AudioLipSyncSampler({ noiseFloor: 0.012, gainScale: 5.5 });
   public readonly stitcher: VoiceAudioStitcher;
+  public readonly foleyBank: FoleySoundBank;
   /**
    * Single source of truth for assistant turn fencing. The client never guesses a
    * next turnId: local interrupts only seal the live turn, and `currentTurnId`
@@ -229,6 +246,14 @@ export class VoiceSessionController {
   private pttPressed = false;
   private readonly preRollChunks: Uint8Array[] = [];
   private readyWaiter: ((res: { ok: boolean; error?: string }) => void) | null = null;
+  private thinkingFoleyTimer: ReturnType<typeof setTimeout> | null = null;
+  private thinkingHumTimer: ReturnType<typeof setTimeout> | null = null;
+  private interruptedFoleyTimer: ReturnType<typeof setTimeout> | null = null;
+  private offDutyIdleTimer: ReturnType<typeof setInterval> | null = null;
+  private offDutyFoleyAlternate = false;
+  private vadSpeechStartMs: number | null = null;
+  private vadQuietMsInTurn = 0;
+  private pendingToolAha = false;
 
   private state: VoiceSessionUiState = {
     status: 'idle',
@@ -264,6 +289,8 @@ export class VoiceSessionController {
     this.onWaitingTtsChange = options.onWaitingTtsChange;
     this.onBargeInChoreography = options.onBargeInChoreography;
     this.onSessionReady = options.onSessionReady;
+    this.onSegmentStartDrift = options.onSegmentStartDrift;
+    this.bargeInOnSpeechStart = options.bargeInOnSpeechStart ?? false;
     this.turnBus = options.turnBus ?? new DefaultTurnInterruptBus(0);
     this.ownsTurnBus = options.turnBus === undefined;
 
@@ -279,7 +306,135 @@ export class VoiceSessionController {
       onWarmupProgress: (progress) => this.applyWarmupTelemetry(progress),
       turnBus: this.turnBus,
       onSegmentStart: options.onSegmentStart,
+      onSegmentStartDrift: (sample) => {
+        this.updateState({
+          telemetry: {
+            ...this.state.telemetry,
+            segmentStartDriftMs: sample.driftMs,
+          },
+        });
+        this.onSegmentStartDrift?.(sample);
+      },
     });
+    this.foleyBank = new FoleySoundBank({
+      fetchFn: options.fetchFn,
+      nowMs: this.nowMs,
+      cooldownMs: 2_500,
+    });
+  }
+
+  public async playFoley(
+    category: FoleyCategory,
+    outfit?: VoiceBodyOutfit,
+    options: { readonly cooldownMs?: number } = {},
+  ): Promise<boolean> {
+    if (this.assistantPlaying || this.stitcher.getTurnPhase() !== 'idle') {
+      return false;
+    }
+    return this.foleyBank.playCategory(
+      category,
+      this.audioContext,
+      outfit ?? this.getCurrentBodyState().outfit,
+      options.cooldownMs,
+    );
+  }
+
+  private clearThinkingFoleyTimers(): void {
+    if (this.thinkingFoleyTimer !== null) {
+      clearTimeout(this.thinkingFoleyTimer);
+      this.thinkingFoleyTimer = null;
+    }
+    if (this.thinkingHumTimer !== null) {
+      clearTimeout(this.thinkingHumTimer);
+      this.thinkingHumTimer = null;
+    }
+  }
+
+  private clearInterruptedFoleyTimer(): void {
+    if (this.interruptedFoleyTimer !== null) {
+      clearTimeout(this.interruptedFoleyTimer);
+      this.interruptedFoleyTimer = null;
+    }
+  }
+
+  private clearAllFoleyTimers(): void {
+    this.clearThinkingFoleyTimers();
+    this.clearInterruptedFoleyTimer();
+    if (this.offDutyIdleTimer !== null) {
+      clearInterval(this.offDutyIdleTimer);
+      this.offDutyIdleTimer = null;
+    }
+  }
+
+  private scheduleThinkingFoley(expectedSessionId: number): void {
+    this.clearThinkingFoleyTimers();
+    this.thinkingFoleyTimer = setTimeout(() => {
+      this.thinkingFoleyTimer = null;
+      if (
+        expectedSessionId !== this.callSessionId ||
+        this.state.status !== 'thinking' ||
+        this.assistantPlaying
+      ) {
+        return;
+      }
+      void this.playFoley('breath_inhale', undefined, { cooldownMs: 7_000 });
+    }, 220);
+
+    this.thinkingHumTimer = setTimeout(() => {
+      this.thinkingHumTimer = null;
+      if (
+        expectedSessionId !== this.callSessionId ||
+        this.state.status !== 'thinking' ||
+        this.assistantPlaying
+      ) {
+        return;
+      }
+      void this.playFoley('thinking_hum', undefined, { cooldownMs: 8_000 });
+    }, 1_100);
+  }
+
+  private scheduleInterruptedFoley(expectedSessionId: number): void {
+    this.clearInterruptedFoleyTimer();
+    this.interruptedFoleyTimer = setTimeout(() => {
+      this.interruptedFoleyTimer = null;
+      if (
+        expectedSessionId !== this.callSessionId ||
+        this.assistantPlaying ||
+        this.vad.isSpeaking() ||
+        this.pttPressed ||
+        this.state.status === 'idle' ||
+        this.state.status === 'error'
+      ) {
+        return;
+      }
+      void this.playFoley('interrupted_oh', undefined, { cooldownMs: 7_000 });
+    }, 240);
+  }
+
+  private startOffDutyIdleMonitor(expectedSessionId: number): void {
+    if (this.offDutyIdleTimer !== null) {
+      clearInterval(this.offDutyIdleTimer);
+    }
+    this.offDutyIdleTimer = setInterval(() => {
+      if (
+        expectedSessionId !== this.callSessionId ||
+        this.state.status !== 'listening' ||
+        this.assistantPlaying ||
+        this.vad.isSpeaking() ||
+        this.pttPressed
+      ) {
+        return;
+      }
+      const body = this.getCurrentBodyState();
+      if (body.outfit !== 'off_duty' || body.lastInteractionSec < 25) {
+        return;
+      }
+      const category: FoleyCategory = this.offDutyFoleyAlternate
+        ? 'off_duty_whisper'
+        : 'off_duty_yawn';
+      this.offDutyFoleyAlternate = !this.offDutyFoleyAlternate;
+      void this.playFoley(category, body.outfit, { cooldownMs: 35_000 });
+    }, 15_000);
   }
 
   /**
@@ -705,10 +860,14 @@ export class VoiceSessionController {
     }
 
     if (this.turnEndPendingDrain) {
+      const longTurnMs = this.currentPlayedMs;
       this.turnEndPendingDrain = false;
       this.stitcher.completeTurn(turnId);
       if (this.state.status === 'speaking' || this.state.waitingForTts) {
         this.updateState({ status: 'listening', waitingForTts: false });
+      }
+      if (longTurnMs >= 4_500) {
+        void this.playFoley('breath_exhale', undefined, { cooldownMs: 9_000 });
       }
       return;
     }
@@ -741,11 +900,15 @@ export class VoiceSessionController {
     });
 
     if (transition === 'speech_start') {
+      this.clearInterruptedFoleyTimer();
+      this.vadSpeechStartMs = this.nowMs();
+      this.vadQuietMsInTurn = 0;
       if (
-        this.assistantPlaying ||
-        this.state.status === 'speaking' ||
-        this.state.waitingForTts ||
-        this.state.status === 'thinking'
+        this.bargeInOnSpeechStart &&
+        (this.assistantPlaying ||
+          this.state.status === 'speaking' ||
+          this.state.waitingForTts ||
+          this.state.status === 'thinking')
       ) {
         this.triggerBargeIn();
       }
@@ -760,18 +923,41 @@ export class VoiceSessionController {
 
     if (this.vad.isSpeaking() && this.inputTurnId > 0) {
       this.wsClient.sendAudioUp(this.inputTurnId, pcm16Bytes);
+      if (rms < 0.015) {
+        this.vadQuietMsInTurn += durationMs;
+        if (
+          !this.assistantPlaying &&
+          this.vadSpeechStartMs !== null &&
+          this.nowMs() - this.vadSpeechStartMs >= 3_200 &&
+          this.vadQuietMsInTurn >= 380
+        ) {
+          this.vadQuietMsInTurn = 0;
+          void this.playFoley('backchannel_uhhuh', undefined, { cooldownMs: 10_000 });
+        }
+      } else {
+        this.vadQuietMsInTurn = 0;
+      }
     }
 
     if (transition === 'speech_end' && this.inputTurnId > 0) {
+      this.vadSpeechStartMs = null;
+      this.vadQuietMsInTurn = 0;
       this.currentTurnAnchorMs = this.nowMs();
       this.wsClient.sendControl({ type: 'voice.utterance.end', turnId: this.inputTurnId });
-      this.updateState({ status: 'thinking' });
+      // Keep uplink independent of downlink playback: if assistant is still speaking,
+      // stay in 'speaking' so backchannels don't flicker UI or fire thinking foley.
+      if (!this.assistantPlaying && this.state.status !== 'speaking') {
+        this.updateState({ status: 'thinking' });
+        this.scheduleThinkingFoley(this.callSessionId);
+      }
     }
   }
 
   private handleDownlinkAudio(turnId: number, pcm24Le: Uint8Array): void {
     if (!this.playbackNode) return;
     if (!this.acceptIncomingTurn(turnId)) return;
+    this.clearThinkingFoleyTimers();
+    this.clearInterruptedFoleyTimer();
 
     const res = this.stitcher.handleDownlinkTtsPcm(turnId, pcm24Le);
     if (!res.accepted) return;
@@ -816,6 +1002,8 @@ export class VoiceSessionController {
         this.assistantPlaying = false;
         this.turnEndPendingDrain = false;
         void this.stitcher.prefetchManifest();
+        void this.foleyBank.prefetchManifest();
+        this.startOffDutyIdleMonitor(this.callSessionId);
         this.stitcher.startIdleWarmup(
           this.getCurrentBodyState().outfit,
           () =>
@@ -837,14 +1025,19 @@ export class VoiceSessionController {
       case 'voice.asr.transcript':
         if (msg.isFinal) {
           if (msg.text.trim().length > 0) {
-            this.currentTurnAnchorMs = this.nowMs();
-            this.captionTurnId = null;
-            this.updateState({
-              status: 'thinking',
-              waitingForTts: false,
-              lastCaption: `你: ${msg.text}`,
-            });
+            if (!this.assistantPlaying && this.state.status !== 'speaking') {
+              this.currentTurnAnchorMs = this.nowMs();
+              this.captionTurnId = null;
+              this.clearInterruptedFoleyTimer();
+              this.updateState({
+                status: 'thinking',
+                waitingForTts: false,
+                lastCaption: `你: ${msg.text}`,
+              });
+              this.scheduleThinkingFoley(this.callSessionId);
+            }
           } else if (this.state.status === 'thinking') {
+            this.clearThinkingFoleyTimers();
             this.updateState({ status: 'listening', waitingForTts: false });
           }
         }
@@ -852,6 +1045,8 @@ export class VoiceSessionController {
 
       case 'voice.assistant.filler': {
         if (!this.acceptIncomingTurn(msg.turnId, false)) break;
+        this.clearThinkingFoleyTimers();
+        this.clearInterruptedFoleyTimer();
         this.turnEndPendingDrain = false;
         this.currentTurnFillerText = msg.text;
         this.captionTurnId = msg.turnId;
@@ -884,6 +1079,7 @@ export class VoiceSessionController {
             insertedPauseMs: null,
             fillerRouteReason: msg.fillerRouteReason ?? 'emitted',
             fillerPlaybackReason: null,
+            segmentStartDriftMs: null,
           },
         });
 
@@ -923,6 +1119,18 @@ export class VoiceSessionController {
           bodyState,
           ...(msg.segmentId !== undefined ? { segmentId: msg.segmentId } : {}),
         });
+        if (!this.assistantPlaying && this.stitcher.getTurnPhase() === 'idle') {
+          if (this.pendingToolAha && (msg.directive.vfx === 'vfx_bulb' || msg.source === 'llm')) {
+            this.pendingToolAha = false;
+            void this.playFoley('aha_found', bodyState.outfit, { cooldownMs: 4_000 });
+          } else if (msg.directive.mood === 'surprised') {
+            void this.playFoley('emotion_gasp', bodyState.outfit, { cooldownMs: 6_000 });
+          } else if (msg.directive.mood === 'pout') {
+            void this.playFoley('emotion_pout', bodyState.outfit, { cooldownMs: 6_000 });
+          } else if (msg.directive.blush === true) {
+            void this.playFoley('emotion_shy', bodyState.outfit, { cooldownMs: 6_000 });
+          }
+        }
         const prevTel = this.state.telemetry;
         const sameTurn = prevTel.turnId === msg.turnId;
         this.updateState({
@@ -942,6 +1150,7 @@ export class VoiceSessionController {
             warmupCachedCount: prevTel.warmupCachedCount,
             warmupTotalCount: prevTel.warmupTotalCount,
             warmupState: prevTel.warmupState,
+            segmentStartDriftMs: sameTurn ? prevTel.segmentStartDriftMs : null,
           },
         });
         break;
@@ -1033,7 +1242,9 @@ export class VoiceSessionController {
         break;
 
       case 'voice.tool.queued':
+        this.pendingToolAha = true;
         this.updateState({ activeToolLabel: msg.label });
+        void this.playFoley('work_mutter', undefined, { cooldownMs: 4_000 });
         break;
 
       case 'voice.error': {
@@ -1081,6 +1292,8 @@ export class VoiceSessionController {
   public triggerBargeIn(): void {
     const interrupted = this.turnBus.getCurrentTurnId();
     const playedMs = this.currentPlayedMs;
+    const wasActivelySpeaking = this.assistantPlaying && playedMs >= 300;
+    this.clearThinkingFoleyTimers();
     // Seal-only: never bump `currentTurnId` locally, so rapid consecutive barge-ins
     // cannot fence away the gateway's next legitimate turn.
     this.abortCurrentTurnInternal('barge_in', { markFillerAborted: true });
@@ -1089,6 +1302,9 @@ export class VoiceSessionController {
       interruptedTurnId: interrupted,
       playedMs,
     });
+    if (wasActivelySpeaking) {
+      this.scheduleInterruptedFoley(this.callSessionId);
+    }
   }
 
   public setMuted(muted: boolean): void {
@@ -1140,6 +1356,9 @@ export class VoiceSessionController {
       inputMode: 'vad',
       status: connected ? 'thinking' : this.state.status === 'idle' ? 'idle' : 'listening',
     });
+    if (connected && this.inputTurnId > 0) {
+      this.scheduleThinkingFoley(this.callSessionId);
+    }
     this.wsClient?.sendControl({ type: 'voice.mode.update', mode: 'vad' });
   }
 
@@ -1447,6 +1666,10 @@ export class VoiceSessionController {
     this.callSessionId += 1;
     this.playbackEpoch += 1;
     this.captionTurnId = null;
+    this.clearAllFoleyTimers();
+    this.vadSpeechStartMs = null;
+    this.vadQuietMsInTurn = 0;
+    this.pendingToolAha = false;
     this.resolveReadyWaiter({ ok: false, error: options.reasonText ?? '通话已取消' });
     this.stopCamera();
     this.vad.reset();

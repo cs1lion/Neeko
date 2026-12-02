@@ -99,6 +99,9 @@ interface CreatorDrawerProps {
   onVfxOverrideChange?: (next: VfxOverrideState) => void;
   activeMotionSlot?: BaseMotionSlot;
   onMotionSlotChange?: (slot: BaseMotionSlot) => void;
+  stageDanceOptions?: ReadonlyArray<{ id: string; label: string }>;
+  activeStageDance?: string | null;
+  onStageDanceChange?: (clipName: string | null) => void;
   activeChoreography?: ChoreographyPresetId | null;
   onTriggerChoreography?: (id: ChoreographyPresetId) => void;
   onStopChoreography?: () => void;
@@ -214,6 +217,16 @@ const MOTION_PREVIEW_ITEMS: ReadonlyArray<{ id: BaseMotionSlot; label: string }>
   { id: 'hands_on_hips', label: '叉腰' },
   { id: 'trip_recover', label: '绊倒扶箍' },
   { id: 'peek', label: '探头偷看' },
+  { id: 'thinking_chin', label: '托腮思考' },
+  { id: 'typing_desk', label: '工位敲码' },
+  { id: 'adjust_glasses', label: '推眼镜' },
+  { id: 'shy_fidget', label: '害羞晃肩' },
+  { id: 'cheer_jump', label: '欢呼雀跃' },
+  { id: 'sleepy_nod', label: '犯困点头' },
+  { id: 'head_pat_happy', label: '摸头迎合' },
+  { id: 'cheek_poke_shy', label: '戳脸害羞' },
+  { id: 'eureka_point', label: '灵光指点' },
+  { id: 'cat_ear_pose', label: '猫爪营业' },
 ];
 
 function MoodBar({
@@ -303,6 +316,9 @@ export function CreatorDrawer({
   onVfxOverrideChange,
   activeMotionSlot = 'idle',
   onMotionSlotChange,
+  stageDanceOptions = [],
+  activeStageDance = null,
+  onStageDanceChange,
   activeChoreography = null,
   onTriggerChoreography,
   onStopChoreography,
@@ -905,6 +921,42 @@ export function CreatorDrawer({
                     </div>
                   </div>
                 )}
+
+                {onStageDanceChange && stageDanceOptions.length > 0 && (
+                  <div className="space-y-1.5 pt-1 border-t border-white/10">
+                    <div className="flex items-center justify-between text-[11px] text-slate-300">
+                      <span>中央舞台经典舞蹈（`.vmd` 转制）</span>
+                      {activeStageDance && (
+                        <button
+                          type="button"
+                          onClick={() => onStageDanceChange(null)}
+                          className="text-[10px] text-rose-300 hover:text-rose-200"
+                        >
+                          停止舞台
+                        </button>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-3 gap-1">
+                      {stageDanceOptions.map((item) => {
+                        const active = activeStageDance === item.id;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => onStageDanceChange(active ? null : item.id)}
+                            className={`rounded-xl border py-1 text-[10px] font-medium transition-colors ${
+                              active
+                                ? 'border-fuchsia-300/70 bg-fuchsia-500/30 text-white'
+                                : 'border-white/10 bg-white/5 text-slate-300'
+                            }`}
+                          >
+                            {item.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
@@ -1224,6 +1276,42 @@ export function CreatorDrawer({
                           重置验收
                         </button>
                       )}
+                    </div>
+                  </div>
+                )}
+
+                {onStageDanceChange && stageDanceOptions.length > 0 && (
+                  <div className="space-y-1.5 pt-1 border-t border-white/10">
+                    <div className="flex items-center justify-between text-[11px] text-slate-300">
+                      <span>中央舞台经典舞蹈（`.vmd` 转制）</span>
+                      {activeStageDance && (
+                        <button
+                          type="button"
+                          onClick={() => onStageDanceChange(null)}
+                          className="text-[10px] text-rose-300 hover:text-rose-200"
+                        >
+                          停止舞台
+                        </button>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-3 gap-1">
+                      {stageDanceOptions.map((item) => {
+                        const active = activeStageDance === item.id;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => onStageDanceChange(active ? null : item.id)}
+                            className={`rounded-xl border py-1 text-[10px] font-medium transition-colors ${
+                              active
+                                ? 'border-fuchsia-300/70 bg-fuchsia-500/30 text-white'
+                                : 'border-white/10 bg-white/5 text-slate-300'
+                            }`}
+                          >
+                            {item.label}
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
                 )}

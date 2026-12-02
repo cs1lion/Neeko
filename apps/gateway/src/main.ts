@@ -18,6 +18,7 @@ import { GatewayPatrolScheduler } from './patrol-scheduler.js';
 import { createProxyAwareFetch } from './proxy-fetch.js';
 import { AliyunParaformerAsrAdapter } from './voice/asr-paraformer.js';
 import { VoiceBudgetTracker } from './voice/budget-tracker.js';
+import { createFastDecisionProviderFromEnv } from './voice/fast-decision-provider.js';
 import { OpenAiFastVoiceLlmClient } from './voice/fast-voice-llm.js';
 import { FishAudioTtsStreamProvider, DEFAULT_FISH_SPEED } from './voice/tts-fish.js';
 import { MiniMaxTtsStreamProvider } from './voice/tts-minimax.js';
@@ -324,12 +325,18 @@ async function main(): Promise<void> {
       onLog: (line) => console.log(`[gateway][voice][llm] ${line}`),
     });
 
+    const fastDecisionProvider = createFastDecisionProviderFromEnv(process.env, {
+      fetchFn: proxyFetch,
+      onLog: (line) => console.log(`[gateway][voice][fast-decision] ${line}`),
+    });
+
     voiceCoordinator = new VoiceSessionCoordinator({
       brainTransport: transport,
       asrProvider: createAsrProvider,
       ttsProvider,
       llmClient,
       budgetTracker,
+      fastDecisionProvider,
       ttsVendor,
       ttsVoiceId: process.env.NEEKO_TTS_VOICE_ID?.trim() || 'female-shaonv',
       ttsModel:

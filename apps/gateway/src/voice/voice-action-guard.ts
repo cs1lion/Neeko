@@ -1,18 +1,42 @@
 import fsSync from 'node:fs';
 import path from 'node:path';
-import type { VoiceBodyOutfit, VoiceBodyState, VoiceDirectivePayload } from '@neeko/protocol';
+import {
+  EAR_DIRECTIVE_TOKENS,
+  type CoSpeechBeatMode,
+  type EarDirectiveToken,
+  type PostureConstraint,
+  type SkeletalChannel,
+  type StructuredVoiceDirectivePayload,
+  type VoiceBodyOutfit,
+  type VoiceBodyState,
+  type VoiceDirectivePayload,
+} from '@neeko/protocol';
+
+export interface CapabilityAnimationSlot {
+  readonly url?: string;
+  readonly loop?: boolean;
+  readonly durationSec?: number;
+  readonly channels?: readonly SkeletalChannel[];
+  readonly postureConstraint?: PostureConstraint;
+  readonly priority?: number;
+  readonly interruptible?: boolean;
+  readonly triggerContext?: string;
+  readonly recommendedExpressions?: readonly string[];
+}
 
 export interface NeekoCapabilitiesManifest {
   readonly version: string;
   readonly expressions: {
     readonly presets: readonly string[];
-    readonly custom: Readonly<Record<string, { readonly description?: string; readonly mutuallyExclusiveWith?: readonly string[] }>>;
+    readonly custom: Readonly<
+      Record<string, { readonly description?: string; readonly mutuallyExclusiveWith?: readonly string[] }>
+    >;
   };
   readonly outfitAndAccessories?: {
     readonly presets?: Readonly<Record<string, unknown>>;
   };
   readonly animations: {
-    readonly slots: Readonly<Record<string, { readonly triggerContext?: string; readonly recommendedExpressions?: readonly string[] }>>;
+    readonly slots: Readonly<Record<string, CapabilityAnimationSlot>>;
   };
   readonly choreographies: Readonly<
     Record<
@@ -29,6 +53,8 @@ export interface NeekoCapabilitiesManifest {
     >
   >;
 }
+
+export type GuardedVoiceDirectivePayload = VoiceDirectivePayload & StructuredVoiceDirectivePayload;
 
 const CAPABILITIES_RELATIVE_PATH = 'models/neeko_capabilities.json';
 
@@ -50,10 +76,12 @@ export function defaultCapabilityCandidates(
   ];
 }
 
-const STANDING_ONLY_MOTIONS = new Set(['walk', 'trip_recover']);
+const STANDING_ONLY_MOTIONS = new Set(['walk', 'trip_recover', 'cheer_jump']);
+const SIT_ONLY_MOTIONS = new Set(['sit_idle', 'typing_desk']);
 const WORK_OUTFIT_ONLY_ITEMS = new Set(['trip_recover', 'flustered_intern']);
 const EYE_VFX_SET = new Set(['star_eyes', 'dark_eyes', 'spiral_eyes']);
 const HEAD_VFX_SET = new Set(['vfx_anger', 'vfx_question', 'vfx_bulb']);
+const ALLOWED_EAR_SET = new Set<string>(EAR_DIRECTIVE_TOKENS);
 
 const MOOD_SYNONYMS: Readonly<Record<string, string>> = {
   joy: 'happy',
@@ -102,6 +130,44 @@ const EYE_SYNONYMS: Readonly<Record<string, string>> = {
   dizzy: 'spiral_eyes',
 };
 
+const EAR_SYNONYMS: Readonly<Record<string, EarDirectiveToken>> = {
+  flick: 'happy_flick',
+  happy: 'happy_flick',
+  focus: 'task_focus',
+  quiver: 'airplane',
+  flat: 'airplane',
+  pout: 'airplane',
+  anger: 'airplane',
+  angry: 'airplane',
+  sad: 'droop',
+  dark: 'droop',
+  alert: 'perk',
+  surprise: 'perk',
+  surprised: 'perk',
+  shy: 'flutter',
+  tearful: 'flutter',
+  idle: 'neutral',
+};
+
+const BEAT_SYNONYMS: Readonly<Record<string, CoSpeechBeatMode>> = {
+  off: 'off',
+  false: 'off',
+  none: 'off',
+  '0': 'off',
+  no: 'off',
+  subtle: 'subtle',
+  low: 'subtle',
+  light: 'subtle',
+  auto: 'auto',
+  true: 'auto',
+  on: 'auto',
+  '1': 'auto',
+  yes: 'auto',
+  emphatic: 'emphatic',
+  high: 'emphatic',
+  strong: 'emphatic',
+};
+
 const COMBO_FALLBACK_MOOD: Readonly<Record<string, string>> = {
   tsundere_retort: 'pout',
   eureka_flash: 'happy',
@@ -128,10 +194,23 @@ export function loadNeekoCapabilities(explicitPath?: string): NeekoCapabilitiesM
   );
 }
 
+function slotHasAnyChannel(
+  slot: CapabilityAnimationSlot,
+  targets: readonly SkeletalChannel[],
+): boolean {
+  if (!slot.channels || slot.channels.length === 0) return true;
+  for (const ch of targets) {
+    if (slot.channels.includes(ch)) return true;
+  }
+  return false;
+}
+
 /**
  * Deterministic safety & consistency guard for avatar directives parsed from LLMs or fillers:
  * - Strict whitelist loaded from `neeko_capabilities.json` (plus safe synonym mapping).
- * - Posture mutex: `sit` blocks standing motions (`walk`, `trip_recover`, `flustered_intern`).
+ * - Multi-channel structured validation for `upper`, `leftArm`, `rightArm`, `lower`, `ear`, `beat`.
+ * - Posture mutex: `sit` blocks standing motions (`walk`, `trip_recover`, `cheer_jump`, `flustered_intern`)
+ *   while allowing compatible upper/arm channels (`adjust_glasses`, `thinking_chin`, `wave`) alongside `sit_idle` / `typing_desk`.
  * - Outfit mutex: `off_duty` blocks headband/apron motions (`trip_recover`, `flustered_intern`).
  * - Eye VFX mutex: `star_eyes` / `dark_eyes` / `spiral_eyes` keep only the first valid token.
  * - 3-turn combo cooldown: repeating a combo within 3 turns degrades cleanly to mood + light expression.
@@ -142,6 +221,12 @@ export class VoiceActionGuard {
   private readonly allowedHeadVfx: Set<string>;
   private readonly allowedEyeVfx: Set<string>;
   private readonly allowedMotions: Set<string>;
+  private readonly allowedUpperMotions: Set<string>;
+  private readonly allowedLeftArmMotions: Set<string>;
+  private readonly allowedRightArmMotions: Set<string>;
+  private readonly allowedLowerMotions: Set<string>;
+  private readonly standingOnlyMotions = new Set<string>(STANDING_ONLY_MOTIONS);
+  private readonly sitOnlyMotions = new Set<string>(SIT_ONLY_MOTIONS);
   private readonly allowedCombos: Set<string>;
   private readonly allowedOutfits: Set<VoiceBodyOutfit>;
   private readonly comboUsesStandingMotion = new Set<string>();
@@ -169,13 +254,40 @@ export class VoiceActionGuard {
       (k) => !this.allowedHeadVfx.has(k) && !this.allowedEyeVfx.has(k),
     );
     this.allowedMoods = new Set([...presetMoods, ...customMoods]);
-    this.allowedMotions = new Set(Object.keys(this.capabilities.animations.slots ?? {}));
+
+    const slots = this.capabilities.animations.slots ?? {};
+    this.allowedMotions = new Set(Object.keys(slots));
+    this.allowedUpperMotions = new Set<string>();
+    this.allowedLeftArmMotions = new Set<string>();
+    this.allowedRightArmMotions = new Set<string>();
+    this.allowedLowerMotions = new Set<string>();
+
+    for (const [slotName, slot] of Object.entries(slots)) {
+      if (slot.postureConstraint === 'stand_only' && slotName !== 'idle') {
+        this.standingOnlyMotions.add(slotName);
+      } else if (slot.postureConstraint === 'sit_only') {
+        this.sitOnlyMotions.add(slotName);
+      }
+      if (slotHasAnyChannel(slot, ['torsoSpine', 'leftArm', 'rightArm'])) {
+        this.allowedUpperMotions.add(slotName);
+      }
+      if (slotHasAnyChannel(slot, ['leftArm'])) {
+        this.allowedLeftArmMotions.add(slotName);
+      }
+      if (slotHasAnyChannel(slot, ['rightArm'])) {
+        this.allowedRightArmMotions.add(slotName);
+      }
+      if (slotHasAnyChannel(slot, ['lowerBody'])) {
+        this.allowedLowerMotions.add(slotName);
+      }
+    }
+
     this.allowedCombos = new Set(Object.keys(this.capabilities.choreographies ?? {}));
     this.allowedOutfits = new Set(['work', 'off_duty']);
 
     for (const [comboName, def] of Object.entries(this.capabilities.choreographies ?? {})) {
       const touchesStanding = (def.timeline ?? []).some(
-        (step) => step.motion && STANDING_ONLY_MOTIONS.has(step.motion),
+        (step) => step.motion && this.standingOnlyMotions.has(step.motion),
       );
       if (touchesStanding) {
         this.comboUsesStandingMotion.add(comboName);
@@ -187,52 +299,110 @@ export class VoiceActionGuard {
     this.recentComboWindow.length = 0;
   }
 
+  private filterMotionsForBodyState(
+    pool: ReadonlySet<string>,
+    bodyState: VoiceBodyState,
+    options: { readonly allowSitStandOnlyLowerFallback?: boolean } = {},
+  ): string[] {
+    return [...pool].filter((m) => {
+      if (bodyState.posture === 'sit') {
+        if (this.standingOnlyMotions.has(m)) return false;
+        if (!options.allowSitStandOnlyLowerFallback && m === 'idle') {
+          const slot = this.capabilities.animations.slots[m];
+          if (slot?.postureConstraint === 'stand_only') return false;
+        }
+      } else if (bodyState.posture === 'stand' && this.sitOnlyMotions.has(m)) {
+        return false;
+      }
+      if (bodyState.outfit === 'off_duty' && WORK_OUTFIT_ONLY_ITEMS.has(m)) return false;
+      return true;
+    });
+  }
+
   public buildCapabilitiesPromptBlock(bodyState: VoiceBodyState): string {
     const moods = [...this.allowedMoods].join('|');
     const headVfx = [...this.allowedHeadVfx].join('|');
     const eyeVfx = [...this.allowedEyeVfx].join('|');
-    const combos = [...this.allowedCombos].join('|');
+    const motions = [...this.allowedMotions]
+      .filter((m) => {
+        if (bodyState.posture === 'sit' && this.standingOnlyMotions.has(m)) return false;
+        if (bodyState.outfit === 'off_duty' && WORK_OUTFIT_ONLY_ITEMS.has(m)) return false;
+        return true;
+      })
+      .join('|');
+    const upperMotions = this.filterMotionsForBodyState(this.allowedUpperMotions, bodyState).join('|');
+    const leftArmMotions = this.filterMotionsForBodyState(this.allowedLeftArmMotions, bodyState).join('|');
+    const rightArmMotions = this.filterMotionsForBodyState(this.allowedRightArmMotions, bodyState).join('|');
+    const lowerMotions = this.filterMotionsForBodyState(this.allowedLowerMotions, bodyState).join('|');
+    const ears = EAR_DIRECTIVE_TOKENS.join('|');
+    const combos = [...this.allowedCombos]
+      .filter((c) => {
+        if (bodyState.posture === 'sit' && (this.comboUsesStandingMotion.has(c) || WORK_OUTFIT_ONLY_ITEMS.has(c))) {
+          return false;
+        }
+        if (bodyState.outfit === 'off_duty' && WORK_OUTFIT_ONLY_ITEMS.has(c)) return false;
+        return true;
+      })
+      .join('|');
     const constraint =
       bodyState.posture === 'sit' || bodyState.outfit === 'off_duty'
-        ? '禁walk/trip_recover/flustered_intern'
+        ? '禁walk/trip_recover/cheer_jump/flustered_intern'
         : '全动作可用';
 
     return [
       `【3D控制头】posture=${bodyState.posture}, outfit=${bodyState.outfit}(${constraint})。`,
-      `仅需演出变化时在开头输出<act mood="..." vfx="..." eye="..." combo="..." outfit="..."/>并紧接正文，例：<act mood="pout" vfx="vfx_anger" combo="tsundere_retort"/>哼！`,
-      `枚举:mood[${moods}] vfx[${headVfx}] eye[${eyeVfx}] combo[${combos}] outfit[work|off_duty]。禁自造属性或多标签。`,
+      `仅需演出变化时在开头输出<act mood="..." vfx="..." eye="..." motion="..." combo="..." outfit="..." upper="..." leftArm="..." rightArm="..." lower="..." ear="..." beat="..."/>并紧接正文，例：<act mood="pout" vfx="vfx_anger" motion="hands_on_hips" combo="tsundere_retort"/>哼！`,
+      `枚举:mood[${moods}] vfx[${headVfx}] eye[${eyeVfx}] motion[${motions}] upper[${upperMotions}] leftArm[${leftArmMotions}] rightArm[${rightArmMotions}] lower[${lowerMotions}] ear[${ears}] beat[off|subtle|auto|emphatic] combo[${combos}] outfit[work|off_duty]。禁自造属性或多标签。`,
     ].join('');
   }
 
   public guard(
-    raw: Record<string, unknown> | VoiceDirectivePayload,
+    raw: Record<string, unknown> | GuardedVoiceDirectivePayload,
     bodyState: VoiceBodyState,
     options: { readonly recordCombo?: boolean } = {},
-  ): VoiceDirectivePayload {
+  ): GuardedVoiceDirectivePayload {
     return this.guardWithReport(raw, bodyState, options).directive;
   }
 
   public guardWithReport(
-    raw: Record<string, unknown> | VoiceDirectivePayload,
+    raw: Record<string, unknown> | GuardedVoiceDirectivePayload,
     bodyState: VoiceBodyState,
     options: { readonly recordCombo?: boolean } = {},
-  ): { readonly directive: VoiceDirectivePayload; readonly guardFlags: readonly string[] } {
+  ): { readonly directive: GuardedVoiceDirectivePayload; readonly guardFlags: readonly string[] } {
     const guardFlags: string[] = [];
-    const rawMood = typeof raw.mood === 'string' ? raw.mood.trim().toLowerCase() : undefined;
-    const rawVfx = typeof raw.vfx === 'string' ? raw.vfx.trim().toLowerCase() : undefined;
-    const rawEye = typeof raw.eye === 'string' ? raw.eye.trim().toLowerCase() : undefined;
-    const rawMotion = typeof raw.motion === 'string' ? raw.motion.trim().toLowerCase() : undefined;
-    const rawCombo = typeof raw.combo === 'string' ? raw.combo.trim().toLowerCase() : undefined;
-    const rawOutfit = typeof raw.outfit === 'string' ? raw.outfit.trim().toLowerCase() : undefined;
-    const rawGaze = typeof raw.gaze === 'string' ? raw.gaze.trim() : undefined;
-    const rawBlush = raw.blush === true || raw.blush === 'true';
-    const rawQuietListen = raw.quietListen === true || raw.quietListen === 'true';
+    const rawRec = raw as Record<string, unknown>;
+    const readStr = (key: string): string | undefined => {
+      const val = rawRec[key];
+      return typeof val === 'string' && val.trim().length > 0 ? val.trim().toLowerCase() : undefined;
+    };
+
+    const rawMood = readStr('mood');
+    const rawVfx = readStr('vfx');
+    const rawEye = readStr('eye');
+    const rawMotion = readStr('motion');
+    const rawCombo = readStr('combo');
+    const rawOutfit = readStr('outfit');
+    const rawGaze = typeof rawRec.gaze === 'string' && rawRec.gaze.trim().length > 0 ? rawRec.gaze.trim() : undefined;
+    const rawBlush = rawRec.blush === true || rawRec.blush === 'true';
+    const rawQuietListen = rawRec.quietListen === true || rawRec.quietListen === 'true';
+
+    const rawUpper = readStr('upper');
+    const rawLeftArm = readStr('leftArm') ?? readStr('left_arm');
+    const rawRightArm = readStr('rightArm') ?? readStr('right_arm');
+    const rawLower = readStr('lower');
+    const rawEar = readStr('ear');
+    const rawBeat =
+      typeof rawRec.beat === 'boolean'
+        ? rawRec.beat
+          ? 'auto'
+          : 'off'
+        : readStr('beat');
 
     let mood = this.resolveMood(rawMood);
     let blush = rawBlush || rawMood === 'blush' || mood === 'blush';
-    let vfx = this.resolveHeadVfx(rawVfx);
+    const vfx = this.resolveHeadVfx(rawVfx);
     const eyeResult = this.resolveFirstEyeWithReport([rawEye, rawVfx, rawMood]);
-    let eye = eyeResult.eye;
+    const eye = eyeResult.eye;
     if (eyeResult.deduped) {
       guardFlags.push('eye_vfx_mutex');
     }
@@ -249,11 +419,59 @@ export class VoiceActionGuard {
         ? (rawOutfit as VoiceBodyOutfit)
         : undefined;
 
-    // Rule 1: Posture mutex — `sit` blocks standing motions (`walk`, `trip_recover`, `flustered_intern`)
+    let upper = rawUpper && this.allowedUpperMotions.has(rawUpper) ? rawUpper : undefined;
+    if (rawUpper && !upper) {
+      guardFlags.push('unknown_upper_dropped');
+    }
+    let leftArm = rawLeftArm && this.allowedLeftArmMotions.has(rawLeftArm) ? rawLeftArm : undefined;
+    if (rawLeftArm && !leftArm) {
+      guardFlags.push('unknown_left_arm_dropped');
+    }
+    let rightArm =
+      rawRightArm && this.allowedRightArmMotions.has(rawRightArm) ? rawRightArm : undefined;
+    if (rawRightArm && !rightArm) {
+      guardFlags.push('unknown_right_arm_dropped');
+    }
+    let lower = rawLower && this.allowedLowerMotions.has(rawLower) ? rawLower : undefined;
+    if (rawLower && !lower) {
+      guardFlags.push('unknown_lower_dropped');
+    }
+    const ear = this.resolveEar(rawEar);
+    if (rawEar && !ear) {
+      guardFlags.push('unknown_ear_dropped');
+    }
+    const beat = this.resolveBeat(rawBeat);
+    if (rawBeat && !beat) {
+      guardFlags.push('unknown_beat_dropped');
+    }
+
+    const pushFlag = (flag: string) => {
+      if (!guardFlags.includes(flag)) {
+        guardFlags.push(flag);
+      }
+    };
+
+    // Rule 1: Posture mutex — `sit` blocks standing motions (`walk`, `trip_recover`, `cheer_jump`, `flustered_intern`)
     if (bodyState.posture === 'sit') {
       let degraded = false;
-      if (motion && STANDING_ONLY_MOTIONS.has(motion)) {
+      if (motion && this.standingOnlyMotions.has(motion)) {
         motion = undefined;
+        degraded = true;
+      }
+      if (upper && this.standingOnlyMotions.has(upper)) {
+        upper = undefined;
+        degraded = true;
+      }
+      if (leftArm && this.standingOnlyMotions.has(leftArm)) {
+        leftArm = undefined;
+        degraded = true;
+      }
+      if (rightArm && this.standingOnlyMotions.has(rightArm)) {
+        rightArm = undefined;
+        degraded = true;
+      }
+      if (lower && (this.standingOnlyMotions.has(lower) || lower === 'idle')) {
+        lower = lower === 'idle' ? 'sit_idle' : undefined;
         degraded = true;
       }
       if (combo && (this.comboUsesStandingMotion.has(combo) || WORK_OUTFIT_ONLY_ITEMS.has(combo))) {
@@ -263,7 +481,28 @@ export class VoiceActionGuard {
       if (degraded) {
         mood = mood && mood !== 'neutral' ? mood : 'surprised';
         blush = true;
-        guardFlags.push('sit_posture_mutex');
+        pushFlag('sit_posture_mutex');
+      }
+    } else if (bodyState.posture === 'stand') {
+      let degraded = false;
+      if (upper && this.sitOnlyMotions.has(upper)) {
+        upper = undefined;
+        degraded = true;
+      }
+      if (leftArm && this.sitOnlyMotions.has(leftArm)) {
+        leftArm = undefined;
+        degraded = true;
+      }
+      if (rightArm && this.sitOnlyMotions.has(rightArm)) {
+        rightArm = undefined;
+        degraded = true;
+      }
+      if (lower && this.sitOnlyMotions.has(lower)) {
+        lower = 'idle';
+        degraded = true;
+      }
+      if (degraded) {
+        pushFlag('stand_posture_mutex');
       }
     }
 
@@ -274,6 +513,22 @@ export class VoiceActionGuard {
         motion = undefined;
         degraded = true;
       }
+      if (upper && WORK_OUTFIT_ONLY_ITEMS.has(upper)) {
+        upper = undefined;
+        degraded = true;
+      }
+      if (leftArm && WORK_OUTFIT_ONLY_ITEMS.has(leftArm)) {
+        leftArm = undefined;
+        degraded = true;
+      }
+      if (rightArm && WORK_OUTFIT_ONLY_ITEMS.has(rightArm)) {
+        rightArm = undefined;
+        degraded = true;
+      }
+      if (lower && WORK_OUTFIT_ONLY_ITEMS.has(lower)) {
+        lower = undefined;
+        degraded = true;
+      }
       if (combo && WORK_OUTFIT_ONLY_ITEMS.has(combo)) {
         combo = undefined;
         degraded = true;
@@ -281,7 +536,7 @@ export class VoiceActionGuard {
       if (degraded) {
         blush = true;
         mood = mood ?? 'blush';
-        guardFlags.push('off_duty_outfit_mutex');
+        pushFlag('off_duty_outfit_mutex');
       }
     }
 
@@ -295,7 +550,7 @@ export class VoiceActionGuard {
           blush = true;
         }
         combo = undefined;
-        guardFlags.push('combo_cooldown_degraded');
+        pushFlag('combo_cooldown_degraded');
       } else {
         triggeredCombo = combo;
       }
@@ -318,6 +573,12 @@ export class VoiceActionGuard {
       gaze?: string;
       blush?: boolean;
       quietListen?: boolean;
+      upper?: string;
+      leftArm?: string;
+      rightArm?: string;
+      lower?: string;
+      ear?: EarDirectiveToken;
+      beat?: CoSpeechBeatMode;
     } = {};
 
     if (mood) out.mood = mood;
@@ -329,6 +590,12 @@ export class VoiceActionGuard {
     if (rawGaze) out.gaze = rawGaze;
     if (blush) out.blush = true;
     if (rawQuietListen) out.quietListen = true;
+    if (upper) out.upper = upper;
+    if (leftArm) out.leftArm = leftArm;
+    if (rightArm) out.rightArm = rightArm;
+    if (lower) out.lower = lower;
+    if (ear) out.ear = ear;
+    if (beat) out.beat = beat;
 
     return { directive: out, guardFlags };
   }
@@ -338,6 +605,17 @@ export class VoiceActionGuard {
     if (this.allowedMoods.has(raw)) return raw;
     const mapped = MOOD_SYNONYMS[raw];
     return mapped && this.allowedMoods.has(mapped) ? mapped : undefined;
+  }
+
+  private resolveEar(raw?: string): EarDirectiveToken | undefined {
+    if (!raw) return undefined;
+    if (ALLOWED_EAR_SET.has(raw)) return raw as EarDirectiveToken;
+    return EAR_SYNONYMS[raw];
+  }
+
+  private resolveBeat(raw?: string): CoSpeechBeatMode | undefined {
+    if (!raw) return undefined;
+    return BEAT_SYNONYMS[raw];
   }
 
   private resolveHeadVfx(raw?: string): string | undefined {

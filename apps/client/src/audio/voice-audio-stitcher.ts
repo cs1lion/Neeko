@@ -1,9 +1,18 @@
 import type { VoiceBodyOutfit } from '@neeko/protocol';
 import type { TurnInterruptBus } from './turn-interrupt-bus.js';
 
+export type VoiceFillerCategory =
+  | 'curious'
+  | 'playful'
+  | 'confirm'
+  | 'off_duty_chill'
+  | 'tsundere'
+  | 'late_night_soft'
+  | 'eureka';
+
 export interface VoiceFillerManifestEntry {
   readonly id: string;
-  readonly category: 'curious' | 'playful' | 'confirm' | 'off_duty_chill';
+  readonly category: VoiceFillerCategory;
   readonly text: string;
   readonly durationMs: number;
   readonly mood: string;
@@ -43,6 +52,14 @@ export interface WarmupProgress {
   readonly lastFillerId: string | null;
 }
 
+export interface SegmentStartDriftSample {
+  readonly turnId: number;
+  readonly segmentId: number;
+  readonly estStartMs: number;
+  readonly actualStartMs: number;
+  readonly driftMs: number;
+}
+
 export interface VoiceAudioStitcherOptions {
   readonly manifestUrl?: string;
   readonly sampleRateHz?: number;
@@ -68,6 +85,10 @@ export interface VoiceAudioStitcherOptions {
    * the speaker clock (Actor-Pipeline #31). One shot per (turnId, segmentId).
    */
   readonly onSegmentStart?: (turnId: number, segmentId: number) => void;
+  /**
+   * Telemetry hook reporting `actualStartMs - estStartMs` drift when a segment triggers.
+   */
+  readonly onSegmentStartDrift?: (sample: SegmentStartDriftSample) => void;
 }
 
 /** One pending segment_boundary cue on the stitcher's speaker timeline (#31). */
@@ -135,6 +156,8 @@ export class VoiceAudioStitcher {
   private unsubTurnBus: (() => void) | null = null;
   private unsubTurnReset: (() => void) | null = null;
   private readonly onSegmentStart?: (turnId: number, segmentId: number) => void;
+  private readonly onSegmentStartDrift?: (sample: SegmentStartDriftSample) => void;
+  private lastSegmentStartDriftMs: number | null = null;
   /**
    * Playback timeline clocks for #31: byte-accurate position of everything queued to
    * the worklet for the live turn (filler + breath silence + TTS), and the speaker-time
@@ -185,6 +208,7 @@ export class VoiceAudioStitcher {
     this.onWaitingTtsChange = options.onWaitingTtsChange;
     this.turnBus = options.turnBus;
     this.onSegmentStart = options.onSegmentStart;
+    this.onSegmentStartDrift = options.onSegmentStartDrift;
     if (this.turnBus) {
       this.unsubTurnBus = this.turnBus.subscribe((ev) => {
         this.abortFillerFetch();
@@ -610,11 +634,29 @@ export class VoiceAudioStitcher {
     if (resolved) this.flushDueSegments(turnId);
   }
 
+  public getLastSegmentStartDriftMs(): number | null {
+    return this.lastSegmentStartDriftMs;
+  }
+
   private flushDueSegments(turnId: number): void {
+    const ttsBaseMs =
+      this.turnQueuedBytesAtFirstTts !== null
+        ? this.bytesToPlayedMs(this.turnQueuedBytesAtFirstTts)
+        : 0;
     for (const b of this.segmentBoundaries) {
       if (b.fired || b.triggerPlayedMs === null) continue;
       if (this.lastObservedPlayedMs >= b.triggerPlayedMs) {
         b.fired = true;
+        const actualStartMs = Math.max(0, Math.round(this.lastObservedPlayedMs - ttsBaseMs));
+        const driftMs = actualStartMs - b.estStartMs;
+        this.lastSegmentStartDriftMs = driftMs;
+        this.onSegmentStartDrift?.({
+          turnId,
+          segmentId: b.segmentId,
+          estStartMs: b.estStartMs,
+          actualStartMs,
+          driftMs,
+        });
         this.onSegmentStart?.(turnId, b.segmentId);
       }
     }

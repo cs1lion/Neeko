@@ -109,6 +109,7 @@ export function NeekoCanvas({
           bridge.runtime.triggerPoke(zone);
           bridge.scheduler.markActivity(performance.now());
           bridge.onPokeVisualCallback?.(zone);
+          void bridge.voiceController?.playFoley(zone === 'head' ? 'emotion_shy' : 'emotion_giggle');
           return;
         }
         const propId = hitObj.userData?.propId;

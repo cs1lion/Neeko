@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ToolFactSchema } from './always-on.js';
+import { StructuredDirectiveChannelsSchema } from './choreography.js';
 import { EmotionStateSchema } from './emotion.js';
 
 /**
@@ -38,18 +39,22 @@ export const VoiceBodyStateSchema = z.object({
 });
 export type VoiceBodyState = z.infer<typeof VoiceBodyStateSchema>;
 
-export const VoiceDirectivePayloadSchema = z.object({
-  mood: z.string().min(1).optional(),
-  vfx: z.string().min(1).optional(),
-  eye: z.string().min(1).optional(),
-  motion: z.string().min(1).optional(),
-  combo: z.string().min(1).optional(),
-  outfit: VoiceBodyOutfitSchema.optional(),
-  gaze: z.string().min(1).optional(),
-  blush: z.boolean().optional(),
-  quietListen: z.boolean().optional(),
-});
+export const VoiceDirectivePayloadSchema = z
+  .object({
+    mood: z.string().min(1).optional(),
+    vfx: z.string().min(1).optional(),
+    eye: z.string().min(1).optional(),
+    motion: z.string().min(1).optional(),
+    combo: z.string().min(1).optional(),
+    outfit: VoiceBodyOutfitSchema.optional(),
+    gaze: z.string().min(1).optional(),
+    blush: z.boolean().optional(),
+    quietListen: z.boolean().optional(),
+  })
+  .merge(StructuredDirectiveChannelsSchema);
 export type VoiceDirectivePayload = z.infer<typeof VoiceDirectivePayloadSchema>;
+export const StructuredVoiceDirectivePayloadSchema = VoiceDirectivePayloadSchema;
+export type StructuredVoiceDirectivePayload = VoiceDirectivePayload;
 
 export const VoiceClientMessageSchema = z.discriminatedUnion('type', [
   z.object({

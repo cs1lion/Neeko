@@ -20,7 +20,8 @@ import {
   loadFillerManifest,
   type VoiceFillerEntry,
 } from '../voice/filler-router.js';
-import { sanitizeTtsText } from '../voice/tts-text-sanitizer.js';
+import { SentenceChunker } from '../voice/sentence-chunker.js';
+import { sanitizeTtsText, StreamingBracketCueStripper } from '../voice/tts-text-sanitizer.js';
 import {
   defaultCapabilityCandidates,
   loadNeekoCapabilities,
@@ -276,6 +277,58 @@ describe('Step 5A Phase 1 — DirectiveStreamParser, TtsTextSanitizer, VoiceActi
     expect(sanitizeTtsText('<act mood="neutral"/>*微笑*（点头）✨……！？')).toBe('');
   });
 
+  it('TtsTextSanitizer, StreamingBracketCueStripper, and SentenceChunker preserve whitelisted Fish S2 tags for TTS only', () => {
+    expect(
+      sanitizeTtsText('[tsk] [whispering] 笨蛋，别看这里。[叹气][madeup_cue]', {
+        preserveFishEmotionTags: true,
+      }),
+    ).toBe('[tsk] [whispering] 笨蛋，别看这里。');
+
+    const stripper = new StreamingBracketCueStripper();
+    const uiParts = [
+      stripper.push('[ts'),
+      stripper.push('k] 哼，才不是'),
+      stripper.push('[whisp'),
+      stripper.push('ering]专门等你的！'),
+      stripper.flush(),
+    ];
+    expect(uiParts.join('')).toBe('哼，才不是专门等你的！');
+
+    const chunker = new SentenceChunker({ preserveFishEmotionTags: true });
+    const chunks = [
+      ...chunker.push('[whisper'),
+      ...chunker.push('ing] 过来一点，'),
+      ...chunker.push('我只说一遍哦！'),
+      ...chunker.flush(),
+    ];
+    expect(chunks.join('')).toContain('[whispering]');
+    expect(chunks).toEqual(['[whispering] 过来一点，我只说一遍哦！']);
+
+    // Markdown links, array indices, and unknown bracket text must survive UI cue stripping
+    const safeStripper = new StreamingBracketCueStripper();
+    const safeStreamed = [
+      safeStripper.push('见 [文档]'),
+      safeStripper.push('(https://x) 以及 数组[0] 与 [sig'),
+      safeStripper.push('h] 呼气 [叹'),
+      safeStripper.push('气]'),
+      safeStripper.flush(),
+    ].join('');
+    expect(safeStreamed).toBe('见 [文档](https://x) 以及 数组[0] 与 呼气 ');
+
+    // A cue word used as a markdown link label split across `]` and `(` must stay intact
+    const linkLabelStripper = new StreamingBracketCueStripper();
+    const linkLabelOut = [
+      linkLabelStripper.push('点[sigh]'),
+      linkLabelStripper.push('(https://x)看看'),
+      linkLabelStripper.flush(),
+    ].join('');
+    expect(linkLabelOut).toBe('点[sigh](https://x)看看');
+
+    expect(sanitizeTtsText('见 [文档](https://x) [sigh] 呼气', { preserveFishEmotionTags: true })).toBe(
+      '见 文档 [sigh] 呼气',
+    );
+  });
+
   it('VoiceActionGuard enforces sit posture mutex, off_duty headband mutex, eye-VFX mutex, and 3-turn combo cooldown', () => {
     const guard = new VoiceActionGuard({ capabilitiesPath: CAPABILITIES_PATH });
 
@@ -315,6 +368,32 @@ describe('Step 5A Phase 1 — DirectiveStreamParser, TtsTextSanitizer, VoiceActi
 
     const t5 = guard.guard({ combo: 'tsundere_retort' }, standWork);
     expect(t5.combo).toBe('tsundere_retort');
+
+    // buildCapabilitiesPromptBlock exposes extended motion slots & filters by posture/outfit
+    const standPrompt = guard.buildCapabilitiesPromptBlock(standWork);
+    expect(standPrompt).toContain('motion="');
+    expect(standPrompt).toContain('motion[');
+    expect(standPrompt).toContain('adjust_glasses');
+    expect(standPrompt).toContain('thinking_chin');
+    expect(standPrompt).toContain('walk');
+    expect(standPrompt).toContain('cheer_jump');
+    expect(standPrompt).toContain('flustered_intern');
+
+    const extractMotionList = (prompt: string) => /motion\[([^\]]+)\]/.exec(prompt)?.[1] ?? '';
+
+    const sitPrompt = guard.buildCapabilitiesPromptBlock(sitState);
+    const sitMotions = extractMotionList(sitPrompt);
+    expect(sitMotions).toContain('thinking_chin');
+    expect(sitMotions).not.toContain('walk');
+    expect(sitMotions).not.toContain('cheer_jump');
+    expect(sitMotions).not.toContain('trip_recover');
+    expect(sitPrompt).not.toContain('combo[tsundere_retort|eureka_flash|blank_out|flustered_intern');
+
+    const offDutyPrompt = guard.buildCapabilitiesPromptBlock(offDutyStand);
+    const offDutyMotions = extractMotionList(offDutyPrompt);
+    expect(offDutyMotions).toContain('cat_ear_pose');
+    expect(offDutyMotions).not.toContain('trip_recover');
+    expect(offDutyPrompt).not.toContain('flustered_intern|');
   });
 
   it('FillerRouter routes Path C silent emotions, Path A greetings, and Path B outfit-aware rotation with 6-turn cooldown', () => {
@@ -417,6 +496,7 @@ describe('Step 5A Phase 1 — DirectiveStreamParser, TtsTextSanitizer, VoiceActi
       budgetTracker: new VoiceBudgetTracker({ clock: createFixedClock('2026-11-26T04:00:00.000Z') }),
       actionGuard: new VoiceActionGuard({ capabilitiesPath: CAPABILITIES_PATH }),
       fillerRouter: new FillerRouter({ entries: SAMPLE_MANIFEST }),
+      fillerDelayGateMs: 0,
     });
 
     const handle = coordinator.onConnect({
@@ -445,6 +525,7 @@ describe('Step 5A Phase 1 — DirectiveStreamParser, TtsTextSanitizer, VoiceActi
     });
     await handle.onClientMessage?.({ type: 'voice.utterance.start', turnId: 1 });
     await handle.onClientMessage?.({ type: 'voice.utterance.end', turnId: 1 });
+    await coordinator.waitForIdle();
 
     expect(capturedPrompt).toContain('posture=sit, outfit=off_duty');
     expect(capturedPrompt).toContain('好嘞，我马上看看……');
@@ -553,6 +634,7 @@ describe('Step 5A Phase 1 — DirectiveStreamParser, TtsTextSanitizer, VoiceActi
       budgetTracker: new VoiceBudgetTracker({ clock: createFixedClock('2026-11-28T04:00:00.000Z') }),
       actionGuard: new VoiceActionGuard({ capabilitiesPath: CAPABILITIES_PATH }),
       fillerRouter: new FillerRouter({ entries: SAMPLE_MANIFEST }),
+      fillerDelayGateMs: 0,
     });
 
     const handle = coordinator.onConnect({
@@ -576,6 +658,7 @@ describe('Step 5A Phase 1 — DirectiveStreamParser, TtsTextSanitizer, VoiceActi
     });
     await handle.onClientMessage?.({ type: 'voice.utterance.start', turnId: 1 });
     await handle.onClientMessage?.({ type: 'voice.utterance.end', turnId: 1 });
+    await coordinator.waitForIdle();
 
     const dirMsg = sentMsgs.find(
       (m) => m.type === 'voice.assistant.directive' && m.source === 'llm',
@@ -587,5 +670,108 @@ describe('Step 5A Phase 1 — DirectiveStreamParser, TtsTextSanitizer, VoiceActi
     }
     // No TTS session → no segment anchors at all.
     expect(sentMsgs.some((m) => m.type === 'voice.assistant.segment_boundary')).toBe(false);
+  });
+
+  it('VoiceSessionCoordinator forwards Fish S2 tags to TTS while stripping them from subtitles when ttsVendor=fish', async () => {
+    const sentMsgs: VoiceServerMessage[] = [];
+    const ttsInputs: string[] = [];
+    let capturedPrompt = '';
+
+    const coordinator = new VoiceSessionCoordinator({
+      ttsVendor: 'fish',
+      ttsVoiceId: 'test_voice_id',
+      brainTransport: {
+        healthCheck: async () => true,
+        getSnapshot: async () => {
+          throw new Error('x');
+        },
+        enqueueEvent: async () => ({ inserted: true }),
+        simulate: async () => ({ eventId: '1', inserted: true }),
+        debugEmotion: async () => ({}),
+        debugDreaming: async () => ({}),
+      },
+      asrProvider: {
+        providerId: 'fake',
+        async startUtterance(turnId) {
+          return {
+            turnId,
+            async pushPcm() {},
+            async finishUtterance() {
+              return 'Neeko 怎么啦';
+            },
+            async abort() {},
+            onPartial: () => () => {},
+            onFinal: () => () => {},
+            onError: () => () => {},
+          };
+        },
+      },
+      ttsProvider: {
+        providerId: 'fake-fish',
+        async connect(turnId) {
+          return {
+            turnId,
+            async pushTextDelta(text) {
+              ttsInputs.push(text);
+            },
+            async finishText() {},
+            async abort() {},
+            onPcmChunk: () => () => {},
+            onError: () => () => {},
+          };
+        },
+      },
+      llmClient: {
+        async streamTurn({ systemPrompt, onDirective, onTextDelta }) {
+          capturedPrompt = systemPrompt;
+          const p = new DirectiveStreamParser({ onDirective, onText: onTextDelta });
+          p.push('<act mood="pout"/>[tsk] ');
+          p.push('哼，才不是[whisper');
+          p.push('ing]在等你呢！');
+          p.finish();
+          return { fullText: p.getBodyText(), toolDispatchRequests: [] };
+        },
+        async summarizeCall() {
+          return { summaryText: 'ok', todos: [] };
+        },
+      },
+      budgetTracker: new VoiceBudgetTracker({ clock: createFixedClock('2026-11-26T04:00:00.000Z') }),
+      actionGuard: new VoiceActionGuard({ capabilitiesPath: CAPABILITIES_PATH }),
+      fillerRouter: new FillerRouter({ entries: SAMPLE_MANIFEST }),
+      fillerDelayGateMs: 0,
+    });
+
+    const handle = coordinator.onConnect({
+      sessionId: 'vs_fish_tags',
+      replacedPrior: false,
+      socket: {
+        sendJson: (m) => sentMsgs.push(m),
+        sendBinary: () => {},
+        close: () => {},
+        isOpen: () => true,
+      },
+    });
+
+    await handle.onClientMessage?.({
+      type: 'voice.hello',
+      protocolVersion: PROTOCOL_VERSION,
+      clientSampleRateHz: 48_000,
+      vadProfile: 'headset',
+      mode: 'vad',
+    });
+    await handle.onClientMessage?.({ type: 'voice.utterance.start', turnId: 1 });
+    await handle.onClientMessage?.({ type: 'voice.utterance.end', turnId: 1 });
+    await coordinator.waitForIdle();
+
+    expect(capturedPrompt).toContain('[whispering]');
+    expect(ttsInputs.join('')).toContain('[tsk]');
+    expect(ttsInputs.join('')).toContain('[whispering]');
+
+    const subtitleText = sentMsgs
+      .filter((m): m is Extract<VoiceServerMessage, { type: 'voice.assistant.text_delta' }> => m.type === 'voice.assistant.text_delta')
+      .map((m) => m.textDelta)
+      .join('');
+    expect(subtitleText).toBe('哼，才不是在等你呢！');
+    expect(subtitleText).not.toContain('[');
   });
 });

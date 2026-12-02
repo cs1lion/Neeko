@@ -614,6 +614,7 @@ describe('Voice Latency Instrumentation, ASR Reuse, Parallel TTS & Qwen enable_t
     for (const turnId of [1, 2]) {
       await handle.onClientMessage?.({ type: 'voice.utterance.start', turnId });
       await handle.onClientMessage?.({ type: 'voice.utterance.end', turnId });
+      await coordinator.waitForIdle();
     }
     expect(createdProviders).toBe(1);
     expect(ttsConnectStartedAt).toBe(llmStreamStartedAt);

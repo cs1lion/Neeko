@@ -1,3 +1,4 @@
+import { SKELETAL_CHANNELS, type SkeletalChannel } from '@neeko/protocol';
 import type { VRM } from '@pixiv/three-vrm';
 import {
   createVRMAnimationClip,
@@ -6,7 +7,7 @@ import {
 } from '@pixiv/three-vrm-animation';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import type { BaseMotionSlot } from '../engine/types.js';
+import type { BaseMotionSlot, NormalizedBoneName } from '../engine/types.js';
 import { hasGlbMagicHeader } from './vrm-loader.js';
 
 export { hasGlbMagicHeader } from './vrm-loader.js';
@@ -28,6 +29,90 @@ export interface LoadedVrmaLibrary {
   readonly loopByKey: ReadonlyMap<string, boolean>;
 }
 
+/**
+ * Canonical mapping from the 18 runtime normalized bones to the 5 disjoint skeletal channels.
+ */
+export const NORMALIZED_BONE_TO_CHANNEL: Readonly<Record<NormalizedBoneName, SkeletalChannel>> = {
+  hips: 'lowerBody',
+  spine: 'torsoSpine',
+  chest: 'torsoSpine',
+  upperChest: 'torsoSpine',
+  neck: 'headGaze',
+  head: 'headGaze',
+  leftShoulder: 'leftArm',
+  rightShoulder: 'rightArm',
+  leftUpperArm: 'leftArm',
+  rightUpperArm: 'rightArm',
+  leftLowerArm: 'leftArm',
+  rightLowerArm: 'rightArm',
+  leftUpperLeg: 'lowerBody',
+  rightUpperLeg: 'lowerBody',
+  leftLowerLeg: 'lowerBody',
+  rightLowerLeg: 'lowerBody',
+  leftFoot: 'lowerBody',
+  rightFoot: 'lowerBody',
+};
+
+const LOWER_BODY_VRM_BONES = [
+  'hips',
+  'leftUpperLeg',
+  'rightUpperLeg',
+  'leftLowerLeg',
+  'rightLowerLeg',
+  'leftFoot',
+  'rightFoot',
+  'leftToes',
+  'rightToes',
+] as const;
+
+const TORSO_SPINE_VRM_BONES = ['spine', 'chest', 'upperChest'] as const;
+
+const LEFT_ARM_VRM_BONES = [
+  'leftShoulder',
+  'leftUpperArm',
+  'leftLowerArm',
+  'leftHand',
+  'leftThumbMetacarpal',
+  'leftThumbProximal',
+  'leftThumbDistal',
+  'leftIndexProximal',
+  'leftIndexIntermediate',
+  'leftIndexDistal',
+  'leftMiddleProximal',
+  'leftMiddleIntermediate',
+  'leftMiddleDistal',
+  'leftRingProximal',
+  'leftRingIntermediate',
+  'leftRingDistal',
+  'leftLittleProximal',
+  'leftLittleIntermediate',
+  'leftLittleDistal',
+] as const;
+
+const RIGHT_ARM_VRM_BONES = [
+  'rightShoulder',
+  'rightUpperArm',
+  'rightLowerArm',
+  'rightHand',
+  'rightThumbMetacarpal',
+  'rightThumbProximal',
+  'rightThumbDistal',
+  'rightIndexProximal',
+  'rightIndexIntermediate',
+  'rightIndexDistal',
+  'rightMiddleProximal',
+  'rightMiddleIntermediate',
+  'rightMiddleDistal',
+  'rightRingProximal',
+  'rightRingIntermediate',
+  'rightRingDistal',
+  'rightLittleProximal',
+  'rightLittleIntermediate',
+  'rightLittleDistal',
+] as const;
+
+const HEAD_GAZE_VRM_BONES = ['neck', 'head'] as const;
+
 export function parseVrmaManifest(raw: unknown): VrmaManifest {
   if (typeof raw !== 'object' || raw === null) {
     return { version: 1, slots: {}, stagePerformances: [] };
@@ -48,6 +133,16 @@ export function parseVrmaManifest(raw: unknown): VrmaManifest {
     'hands_on_hips',
     'trip_recover',
     'peek',
+    'thinking_chin',
+    'typing_desk',
+    'adjust_glasses',
+    'shy_fidget',
+    'cheer_jump',
+    'sleepy_nod',
+    'head_pat_happy',
+    'cheek_poke_shy',
+    'eureka_point',
+    'cat_ear_pose',
     'stage_perform',
   ];
   for (const key of allowedKeys) {
@@ -304,6 +399,237 @@ export function bindVrmaClipsToVrm(vrm: VRM, library: LoadedVrmaLibrary): BoundV
         action.stop();
       }
       mixer.stopAllAction();
+    },
+  };
+}
+
+export interface MultiChannelVrmaMixer {
+  readonly mixers: Readonly<Record<SkeletalChannel, THREE.AnimationMixer>>;
+  readonly loopByKey: ReadonlyMap<string, boolean>;
+  readonly durationByKey: ReadonlyMap<string, number>;
+  hasChannelClip(channel: SkeletalChannel, key: string): boolean;
+  /**
+   * Ensures `channel` is playing `key` (or `fallbackKey` if `key` has no tracks on `channel`).
+   * Returns `'switched'` when the active clip changed (trigger inertialization), `'unchanged'`
+   * when already running that clip, or `'missing'` when neither clip exists for `channel`.
+   */
+  playChannelClip(
+    channel: SkeletalChannel,
+    key: string,
+    fallbackKey?: string,
+  ): 'switched' | 'unchanged' | 'missing';
+  setChannelTime(channel: SkeletalChannel, timeSec: number): void;
+  update(dt: number): void;
+  getChannelActiveKey(channel: SkeletalChannel): string | null;
+  getChannelOneShotRemainingSec(channel: SkeletalChannel): number | null;
+  isChannelRunning(channel: SkeletalChannel): boolean;
+  isAnyRunning(): boolean;
+  stopAll(): void;
+  dispose(): void;
+}
+
+function buildNodeNameToChannelMap(vrm: VRM): Map<string, SkeletalChannel> {
+  const map = new Map<string, SkeletalChannel>();
+  const registerBoneList = (bones: readonly string[], channel: SkeletalChannel) => {
+    for (let i = 0; i < bones.length; i++) {
+      const boneName = bones[i]!;
+      // Always register canonical bone name for mock/test VRMs
+      map.set(boneName, channel);
+      const normalized = vrm.humanoid?.getNormalizedBoneNode(boneName as never);
+      if (normalized?.name) {
+        map.set(normalized.name, channel);
+      }
+      const raw = vrm.humanoid?.getRawBoneNode(boneName as never);
+      if (raw?.name) {
+        map.set(raw.name, channel);
+      }
+    }
+  };
+
+  registerBoneList(LOWER_BODY_VRM_BONES, 'lowerBody');
+  registerBoneList(TORSO_SPINE_VRM_BONES, 'torsoSpine');
+  registerBoneList(LEFT_ARM_VRM_BONES, 'leftArm');
+  registerBoneList(RIGHT_ARM_VRM_BONES, 'rightArm');
+  registerBoneList(HEAD_GAZE_VRM_BONES, 'headGaze');
+  return map;
+}
+
+function extractTrackTargetNodeName(trackName: string): string {
+  const dotIdx = trackName.indexOf('.');
+  return dotIdx > 0 ? trackName.slice(0, dotIdx) : trackName;
+}
+
+/**
+ * Binds `.vrma` clips across 5 disjoint bone-masked `AnimationMixer` instances
+ * (`lowerBody | torsoSpine | leftArm | rightArm | headGaze`) so independent channels
+ * compose cleanly without single-mixer whole-body hijacking.
+ * Facial bones (`leftEye`, `rightEye`, `jaw`) are excluded to protect `faceUpper`/`faceLower`.
+ */
+export function bindMultiChannelVrmaClipsToVrm(
+  vrm: VRM,
+  library: LoadedVrmaLibrary,
+): MultiChannelVrmaMixer | null {
+  if (library.animations.size === 0) return null;
+
+  const nodeToChannel = buildNodeNameToChannelMap(vrm);
+  const mixers: Record<SkeletalChannel, THREE.AnimationMixer> = {
+    lowerBody: new THREE.AnimationMixer(vrm.scene),
+    torsoSpine: new THREE.AnimationMixer(vrm.scene),
+    leftArm: new THREE.AnimationMixer(vrm.scene),
+    rightArm: new THREE.AnimationMixer(vrm.scene),
+    headGaze: new THREE.AnimationMixer(vrm.scene),
+  };
+
+  const actionsByChannel: Record<SkeletalChannel, Map<string, THREE.AnimationAction>> = {
+    lowerBody: new Map(),
+    torsoSpine: new Map(),
+    leftArm: new Map(),
+    rightArm: new Map(),
+    headGaze: new Map(),
+  };
+  const activeKeyByChannel: Record<SkeletalChannel, string | null> = {
+    lowerBody: null,
+    torsoSpine: null,
+    leftArm: null,
+    rightArm: null,
+    headGaze: null,
+  };
+  const durationByKey = new Map<string, number>();
+
+  for (const [key, anim] of library.animations.entries()) {
+    const fullClip = createVRMAnimationClip(anim, vrm);
+    const shouldLoop = library.loopByKey.get(key) ?? true;
+    durationByKey.set(key, fullClip.duration);
+
+    const tracksByChannel: Record<SkeletalChannel, THREE.KeyframeTrack[]> = {
+      lowerBody: [],
+      torsoSpine: [],
+      leftArm: [],
+      rightArm: [],
+      headGaze: [],
+    };
+
+    for (let i = 0; i < fullClip.tracks.length; i++) {
+      const track = fullClip.tracks[i]!;
+      const nodeName = extractTrackTargetNodeName(track.name);
+      const ch = nodeToChannel.get(nodeName);
+      if (!ch) continue;
+      tracksByChannel[ch].push(track);
+    }
+
+    for (let i = 0; i < SKELETAL_CHANNELS.length; i++) {
+      const ch = SKELETAL_CHANNELS[i]!;
+      const chTracks = tracksByChannel[ch];
+      if (chTracks.length === 0) continue;
+      const maskedClip = new THREE.AnimationClip(`${key}::${ch}`, fullClip.duration, chTracks);
+      const action = mixers[ch].clipAction(maskedClip);
+      action.setLoop(shouldLoop ? THREE.LoopRepeat : THREE.LoopOnce, shouldLoop ? Infinity : 1);
+      action.clampWhenFinished = !shouldLoop;
+      actionsByChannel[ch].set(key, action);
+    }
+  }
+
+  return {
+    mixers,
+    loopByKey: library.loopByKey,
+    durationByKey,
+    hasChannelClip(channel: SkeletalChannel, key: string): boolean {
+      return actionsByChannel[channel].has(key);
+    },
+    playChannelClip(
+      channel: SkeletalChannel,
+      key: string,
+      fallbackKey?: string,
+    ): 'switched' | 'unchanged' | 'missing' {
+      const chActions = actionsByChannel[channel];
+      const resolvedKey = chActions.has(key)
+        ? key
+        : fallbackKey && chActions.has(fallbackKey)
+          ? fallbackKey
+          : null;
+      if (!resolvedKey) return 'missing';
+
+      const nextAction = chActions.get(resolvedKey)!;
+      const prevKey = activeKeyByChannel[channel];
+      if (prevKey === resolvedKey && nextAction.isRunning()) {
+        return 'unchanged';
+      }
+
+      for (const [k, act] of chActions.entries()) {
+        if (k !== resolvedKey && act.isRunning()) {
+          act.stopFading();
+          act.stopWarping();
+          act.stop();
+        }
+      }
+
+      nextAction.stopFading();
+      nextAction.stopWarping();
+      nextAction.reset();
+      nextAction.enabled = true;
+      nextAction.setEffectiveTimeScale(1);
+      nextAction.setEffectiveWeight(1);
+      nextAction.play();
+
+      activeKeyByChannel[channel] = resolvedKey;
+      return 'switched';
+    },
+    setChannelTime(channel: SkeletalChannel, timeSec: number): void {
+      const activeKey = activeKeyByChannel[channel];
+      if (!activeKey) return;
+      const act = actionsByChannel[channel].get(activeKey);
+      if (act) {
+        act.time = timeSec;
+      }
+    },
+    update(dt: number): void {
+      for (let i = 0; i < SKELETAL_CHANNELS.length; i++) {
+        const ch = SKELETAL_CHANNELS[i]!;
+        mixers[ch].update(dt);
+      }
+    },
+    getChannelActiveKey(channel: SkeletalChannel): string | null {
+      return activeKeyByChannel[channel];
+    },
+    getChannelOneShotRemainingSec(channel: SkeletalChannel): number | null {
+      const activeKey = activeKeyByChannel[channel];
+      if (!activeKey) return null;
+      const shouldLoop = library.loopByKey.get(activeKey) ?? true;
+      if (shouldLoop) return null;
+      const action = actionsByChannel[channel].get(activeKey);
+      const duration = durationByKey.get(activeKey) ?? action?.getClip().duration ?? 0;
+      if (!action || duration <= 0) return null;
+      return Math.max(0, duration - action.time);
+    },
+    isChannelRunning(channel: SkeletalChannel): boolean {
+      const activeKey = activeKeyByChannel[channel];
+      if (!activeKey) return false;
+      return Boolean(actionsByChannel[channel].get(activeKey)?.isRunning());
+    },
+    isAnyRunning(): boolean {
+      for (let i = 0; i < SKELETAL_CHANNELS.length; i++) {
+        const ch = SKELETAL_CHANNELS[i]!;
+        const activeKey = activeKeyByChannel[ch];
+        if (activeKey && actionsByChannel[ch].get(activeKey)?.isRunning()) {
+          return true;
+        }
+      }
+      return false;
+    },
+    stopAll(): void {
+      for (let i = 0; i < SKELETAL_CHANNELS.length; i++) {
+        const ch = SKELETAL_CHANNELS[i]!;
+        activeKeyByChannel[ch] = null;
+        for (const act of actionsByChannel[ch].values()) {
+          act.stopFading();
+          act.stopWarping();
+          act.stop();
+        }
+        mixers[ch].stopAllAction();
+      }
+    },
+    dispose(): void {
+      this.stopAll();
     },
   };
 }

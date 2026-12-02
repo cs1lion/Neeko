@@ -11,7 +11,7 @@ const SPEAKING_VISEMES = { aa: 0.72, ih: 0.1, ou: 0, ee: 0, oh: 0.15 };
 
 /** Bindings where every mouth-affecting channel is native, so no fallback synthesis runs. */
 function nativeBindings(
-  overrides: Partial<Record<'happy' | 'relaxed' | 'surprised', 'none' | 'blend' | 'block'>> = {},
+  overrides: Partial<Record<'happy' | 'relaxed' | 'surprised' | 'pout' | 'smirk', 'none' | 'blend' | 'block'>> = {},
 ) {
   return resolveVrmExpressionBindings([
     { name: 'happy', overrideMouth: overrides.happy ?? 'none' },
@@ -20,8 +20,8 @@ function nativeBindings(
     { name: 'angry', overrideMouth: overrides.happy ?? 'none' },
     { name: 'sad', overrideMouth: overrides.happy ?? 'none' },
     { name: 'blush' },
-    { name: 'pout' },
-    { name: 'smirk' },
+    { name: 'pout', overrideMouth: overrides.pout ?? 'none' },
+    { name: 'smirk', overrideMouth: overrides.smirk ?? 'none' },
     { name: 'aa' },
   ]);
 }
@@ -85,8 +85,17 @@ describe('VRM speech vs emotion-mouth attenuation (#30)', () => {
     expect(out.visemes.oh).toBeCloseTo(0.15, 5);
   });
 
-  it('applies the tighter ceiling when overrideMouth is blend or block', () => {
+  it('applies the tighter ceiling when overrideMouth is blend or block and sum-clamps multi-channel blend/block <= 0.65', () => {
     const bindings = nativeBindings({ happy: 'block', relaxed: 'blend', surprised: 'none' });
+
+    // Single-channel blend/block uses the per-channel ceiling (0.45 <= 0.65)
+    const singleLogical = createZeroExpressionStateMap();
+    singleLogical.happy = 0.95;
+    const singleOut = createSynthesizedVrmWeights();
+    synthesizeVrmWeightsInPlace(singleLogical, SPEAKING_VISEMES, 0.5, bindings, singleOut);
+    expect(singleOut.channels.happy).toBeCloseTo(0.45, 5);
+
+    // Multi-channel blend/block scales proportionally so Σ <= 0.65 (>= 35% viseme authority)
     const logical = createZeroExpressionStateMap();
     logical.happy = 0.95;
     logical.relaxed = 0.9;
@@ -98,9 +107,47 @@ describe('VRM speech vs emotion-mouth attenuation (#30)', () => {
     // Loader downgrades the runtime override, but bindings keep the authored metadata.
     expect(bindings.overrideMouth.happy).toBe('block');
     expect(bindings.overrideMouth.relaxed).toBe('blend');
-    expect(out.channels.happy).toBeCloseTo(0.45, 5);
-    expect(out.channels.relaxed).toBeCloseTo(0.5, 5);
+    const blendSum = out.channels.happy + out.channels.relaxed;
+    expect(blendSum).toBeCloseTo(0.65, 5);
+    expect(out.channels.happy / out.channels.relaxed).toBeCloseTo(0.45 / 0.5, 5);
     expect(out.channels.surprised).toBeCloseTo(0.5, 5);
+  });
+
+  it('sum-clamps compound fallback emotions (pout/blush) and native pout/smirk with blend/block', () => {
+    // Fallback pout on a model where sad & angry carry overrideMouth='blend'
+    const fallbackBindings = resolveVrmExpressionBindings([
+      { name: 'happy', overrideMouth: 'blend' },
+      { name: 'relaxed', overrideMouth: 'blend' },
+      { name: 'sad', overrideMouth: 'blend' },
+      { name: 'angry', overrideMouth: 'blend' },
+      { name: 'aa' },
+    ]);
+    const logicalFallback = createZeroExpressionStateMap();
+    logicalFallback.sad = 0.4;
+    logicalFallback.angry = 0.4;
+    logicalFallback.pout = 0.9; // adds +0.252 sad, +0.198 angry -> would exceed 0.65 without sum-clamp
+    const outFb = createSynthesizedVrmWeights();
+    synthesizeVrmWeightsInPlace(logicalFallback, SPEAKING_VISEMES, 0.5, fallbackBindings, outFb);
+    expect(outFb.channels.sad + outFb.channels.angry).toBeCloseTo(0.65, 5);
+
+    // Native pout & smirk with overrideMouth='blend' | 'block' are capped & sum-clamped,
+    // while overrideMouth='none' remains untouched.
+    const nativeBlend = nativeBindings({ happy: 'blend', pout: 'blend', smirk: 'block' });
+    const logicalNative = createZeroExpressionStateMap();
+    logicalNative.happy = 0.8;
+    logicalNative.pout = 0.9;
+    logicalNative.smirk = 0.9;
+    const outNative = createSynthesizedVrmWeights();
+    synthesizeVrmWeightsInPlace(logicalNative, SPEAKING_VISEMES, 0.5, nativeBlend, outNative);
+    const totalBlend = outNative.channels.happy + outNative.channels.pout + outNative.channels.smirk;
+    expect(totalBlend).toBeCloseTo(0.65, 5);
+    expect(outNative.channels.pout).toBeCloseTo(outNative.channels.smirk, 5);
+
+    const nativeNone = nativeBindings({ pout: 'none', smirk: 'none' });
+    const outNone = createSynthesizedVrmWeights();
+    synthesizeVrmWeightsInPlace(logicalNative, SPEAKING_VISEMES, 0.5, nativeNone, outNone);
+    expect(outNone.channels.pout).toBeCloseTo(0.9, 5);
+    expect(outNone.channels.smirk).toBeCloseTo(0.9, 5);
   });
 
   it('ramps smoothly between silent and peak speech (no hard clamp jump)', () => {

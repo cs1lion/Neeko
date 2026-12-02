@@ -1,13 +1,23 @@
-import type { VoiceBodyOutfit } from '@neeko/protocol';
+import { SKELETAL_CHANNELS, type SkeletalChannel, type VoiceBodyOutfit } from '@neeko/protocol';
 import { useFrame } from '@react-three/fiber';
 import type { VRMHumanBoneName } from '@pixiv/three-vrm';
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import {
+  CoSpeechBeatEngine,
+  createInitialCoSpeechBeatInput,
+  createInitialCoSpeechBeatOutput,
+} from '../engine/co-speech-beat.js';
+import {
+  BoneInertializerBank,
+  createIdentityQuatTuple,
+} from '../engine/inertialization.js';
+import {
   createSynthesizedVrmWeights,
   synthesizeVrmWeightsInPlace,
 } from './vrm/expression-mapper.js';
-import { clamp, damp } from '../engine/math.js';
+import { syncFaceSdfFromHeadObject } from './vrm/face-sdf-shader.js';
+import { clamp, clampDt, damp } from '../engine/math.js';
 import {
   computeEmbodiedPostureOverlayInPlace,
   createInitialEmbodiedPostureOverlayOutput,
@@ -22,6 +32,7 @@ import {
   VFX_EYE_EXPRESSIONS,
   VFX_HEAD_EXPRESSIONS,
   VOWEL_VISEMES,
+  type ChoreographyMotionSlot,
   type ExpressionChannel,
   type OutfitVisibilityMap,
   type VfxEyeExpression,
@@ -38,11 +49,12 @@ import {
 import type { LookDevViewMode } from '../engine/lookdev-qa.js';
 import { applyLookTuningToMToonSnapshots, type LoadedVrmAsset } from './vrm-loader.js';
 import {
-  bindVrmaClipsToVrm,
+  bindMultiChannelVrmaClipsToVrm,
+  NORMALIZED_BONE_TO_CHANNEL,
   restoreBoneQuats,
   snapshotBoneQuats,
-  type BoundVrmaMixer,
   type LoadedVrmaLibrary,
+  type MultiChannelVrmaMixer,
 } from './vrma-loader.js';
 
 interface VrmAvatarProps {
@@ -52,12 +64,19 @@ interface VrmAvatarProps {
 }
 
 const RAD_TO_DEG = 180 / Math.PI;
-const CROSSFADE_SEC = 0.4;
+const INERTIALIZE_BLEND_SEC = 0.28;
+const INERTIALIZE_BARGE_IN_SEC = 0.22;
+const ONESHOT_EARLY_RETURN_SEC = 0.16;
 const SPARKLE_COUNT = 20;
 const OUTFIT_BURST_SEC = 0.65;
 const OUTFIT_REACTION_SEC = 0.45;
-// Indices into NORMALIZED_BONE_NAMES for spine, chest, upperChest, neck, head, leftShoulder, rightShoulder
-const OVERLAY_BONE_INDICES = [1, 2, 3, 4, 5, 6, 7] as const;
+// All 18 indices into NORMALIZED_BONE_NAMES
+const ALL_NORMALIZED_BONE_INDICES: readonly number[] = NORMALIZED_BONE_NAMES.map((_, i) => i);
+const NORMALIZED_BONE_CHANNELS: readonly SkeletalChannel[] = NORMALIZED_BONE_NAMES.map(
+  (name) => NORMALIZED_BONE_TO_CHANNEL[name],
+);
+// Indices into NORMALIZED_BONE_NAMES for left/right UpperLeg, LowerLeg, Foot (used only when sit_idle.vrma is absent)
+const SEATED_LEG_BONE_INDICES = [12, 13, 14, 15, 16, 17] as const;
 
 const OUTFIT_NODE_RULES: ReadonlyArray<{
   readonly name: string;
@@ -158,33 +177,54 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
   const lastOutfitSeqRef = useRef(bridge.outfitTransitionSeq);
   const outfitBurstRemainingRef = useRef(0);
   const outfitReactionRemainingRef = useRef(0);
-  const savedOverlayQuatsRef = useRef<THREE.Quaternion[]>(
-    OVERLAY_BONE_INDICES.map(() => new THREE.Quaternion()),
+  const savedMixerQuatsRef = useRef<THREE.Quaternion[]>(
+    NORMALIZED_BONE_NAMES.map(() => new THREE.Quaternion()),
   );
-  const hasOverlayAppliedRef = useRef(false);
+  const savedLegQuatsRef = useRef<THREE.Quaternion[]>(
+    SEATED_LEG_BONE_INDICES.map(() => new THREE.Quaternion()),
+  );
+  const hasMixerOverlayAppliedRef = useRef(false);
+  const hasSeatedLegOverrideRef = useRef(false);
+
+  const inertializerBankRef = useRef(new BoneInertializerBank(NORMALIZED_BONE_NAMES.length));
+  const tempTargetQuatRef = useRef(createIdentityQuatTuple());
+  const tempOutQuatRef = useRef(createIdentityQuatTuple());
+  const coSpeechBeatRef = useRef(new CoSpeechBeatEngine());
+  const beatInputRef = useRef(createInitialCoSpeechBeatInput());
+  const beatOutRef = useRef(createInitialCoSpeechBeatOutput());
+  const channelSwitchedRef = useRef<Record<SkeletalChannel, boolean>>({
+    lowerBody: false,
+    torsoSpine: false,
+    leftArm: false,
+    rightArm: false,
+    headGaze: false,
+  });
 
   const tempWorldPosRef = useRef(new THREE.Vector3());
   const baseGroundYRef = useRef(asset.vrm.scene.position.y);
   const qaCacheRef = useRef<AvatarQaMaterialCache | null>(null);
   const appliedViewModeRef = useRef<LookDevViewMode>('normal');
   const appliedFaceShadowRef = useRef(false);
-  const lastRequestedClipKeyRef = useRef<string | null>(null);
   const lastChoreoTurnIdRef = useRef<number>(0);
 
-  const boundMixer = useMemo<BoundVrmaMixer | null>(() => {
+  const multiMixer = useMemo<MultiChannelVrmaMixer | null>(() => {
     if (!vrmaLibrary || vrmaLibrary.animations.size === 0) return null;
-    return bindVrmaClipsToVrm(asset.vrm, vrmaLibrary);
+    return bindMultiChannelVrmaClipsToVrm(asset.vrm, vrmaLibrary);
   }, [asset, vrmaLibrary]);
 
   useEffect(() => {
-    hasOverlayAppliedRef.current = false;
-    lastRequestedClipKeyRef.current = null;
+    hasMixerOverlayAppliedRef.current = false;
+    hasSeatedLegOverrideRef.current = false;
+    inertializerBankRef.current.resetAll();
+    coSpeechBeatRef.current.reset();
     return () => {
-      hasOverlayAppliedRef.current = false;
-      lastRequestedClipKeyRef.current = null;
-      boundMixer?.dispose();
+      hasMixerOverlayAppliedRef.current = false;
+      hasSeatedLegOverrideRef.current = false;
+      inertializerBankRef.current.resetAll();
+      coSpeechBeatRef.current.reset();
+      multiMixer?.dispose();
     };
-  }, [boundMixer]);
+  }, [multiMixer]);
 
   // Pre-allocated 20-particle sparkle burst geometry & material (0 DC while hidden)
   const sparkleResources = useMemo(() => {
@@ -246,7 +286,58 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
       humanoid?.getRawBoneNode('spine') ??
       null;
 
-    return { nodes, headTrackingNode, chestTrackingNode };
+    const findFirstNode = (names: readonly string[]) => {
+      for (let i = 0; i < names.length; i++) {
+        const found = asset.vrm.scene.getObjectByName(names[i]!);
+        if (found) {
+          return {
+            node: found,
+            restX: found.rotation.x,
+            restY: found.rotation.y,
+            restZ: found.rotation.z,
+          };
+        }
+      }
+      return null;
+    };
+
+    const leftCatEar = findFirstNode(['LeftCatEar_Base', 'J_Sec_CatEar_L_01']);
+    const rightCatEar = findFirstNode(['RightCatEar_Base', 'J_Sec_CatEar_R_01']);
+    const ahoge = findFirstNode(['Ahoge_01', 'J_Sec_Ahoge_01']);
+    const earCuff = findFirstNode(['J_Sec_EarCuff_01']);
+
+    const highlightMaps: Array<{ map: THREE.Texture; restX: number; restY: number }> = [];
+    const seenHlMaps = new Set<THREE.Texture>();
+    asset.vrm.scene.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (let i = 0; i < mats.length; i++) {
+        const mat = mats[i] as (THREE.Material & { map?: THREE.Texture | null }) | undefined;
+        if (!mat) continue;
+        const isHl =
+          mat.name.toLowerCase().includes('eyehighlight') ||
+          obj.name.toLowerCase().includes('eyehighlight');
+        if (isHl && mat.map && !seenHlMaps.has(mat.map)) {
+          seenHlMaps.add(mat.map);
+          highlightMaps.push({
+            map: mat.map,
+            restX: mat.map.offset.x,
+            restY: mat.map.offset.y,
+          });
+        }
+      }
+    });
+
+    return {
+      nodes,
+      headTrackingNode,
+      chestTrackingNode,
+      leftCatEar,
+      rightCatEar,
+      ahoge,
+      earCuff,
+      highlightMaps,
+    };
   }, [asset]);
 
   const accessoryBindings = useMemo(() => {
@@ -298,8 +389,9 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
 
   useEffect(() => {
     lastOutfitRef.current = null;
-    lastRequestedClipKeyRef.current = null;
     lastChoreoTurnIdRef.current = 0;
+    inertializerBankRef.current.resetAll();
+    coSpeechBeatRef.current.reset();
     baseGroundYRef.current = asset.vrm.scene.position.y;
     bridge.runtime.setModelLacksNativeBlush(!asset.expressionBindings.hasNativeBlush);
     bridge.runtime.setHeadHeightOffsetM(asset.metrics.headY);
@@ -341,9 +433,12 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
   }, [asset, bridge]);
 
   useFrame(() => {
+    const profiler = bridge.frameProfiler;
+    profiler.beginFrame();
+
     const vrm = asset.vrm;
     const frame = bridge.runtime.frame;
-    const dt = bridge.scaledFrameDeltaSec;
+    const dt = clampDt(bridge.scaledFrameDeltaSec);
 
     // 0. Sync outfit visibility diffs & voice choreography outfitPreset + burst/nod reaction
     const outfitVis = bridge.inputs.outfitVisibility;
@@ -444,117 +539,188 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
     // Keep internal VRM ground alignment clean inside rootRef
     vrm.scene.position.y = baseGroundYRef.current;
 
-    // 2. Dual-track motion with single-mixer crossFadeTo(0.4s) & one-shot auto-return
+    // 2. 5-Channel bone-masked .vrma compositor + Bollo quintic inertialization + 83% Co-Speech Beat layer
     const stageMotion = bridge.inputs.stageMotion;
-    const baseClipKey = loc.isMoving
+    const baseClipKey: ChoreographyMotionSlot = loc.isMoving
       ? 'walk'
       : frame.activity.recommendedMotion === 'sit_idle' || loc.posture === 'sit'
         ? 'sit_idle'
         : 'idle';
-    const rawClipKey =
-      stageMotion?.active && stageMotion.clipName
-        ? stageMotion.clipName
-        : loc.isMoving
-          ? 'walk'
-          : frame.choreography.motionSlot
-            ? frame.choreography.motionSlot
-            : bridge.inputs.baseMotion && bridge.inputs.baseMotion !== 'idle'
-              ? bridge.inputs.baseMotion
-              : baseClipKey;
-    const requestedClipKey =
-      loc.posture === 'sit' && (rawClipKey === 'walk' || rawClipKey === 'trip_recover')
-        ? 'sit_idle'
-        : rawClipKey;
+    const activityBaseline: ChoreographyMotionSlot = loc.isMoving
+      ? 'walk'
+      : frame.activity.recommendedMotion;
 
-    if (frame.choreography.activeTurnId !== lastChoreoTurnIdRef.current) {
+    bridge.runtime.choreography.setBaseActivity(activityBaseline, loc.posture);
+    const embodiment = bridge.runtime.choreography.getEmbodimentFrame();
+
+    const turnChanged = frame.choreography.activeTurnId !== lastChoreoTurnIdRef.current;
+    if (turnChanged) {
       lastChoreoTurnIdRef.current = frame.choreography.activeTurnId;
-      lastRequestedClipKeyRef.current = null;
+    }
+    const inertializeBlendSec = turnChanged ? INERTIALIZE_BARGE_IN_SEC : INERTIALIZE_BLEND_SEC;
+
+    // Restore raw mixer bone quaternions before updating mixers so PropertyMixer constant tracks never accumulate overlays
+    if (hasMixerOverlayAppliedRef.current) {
+      restoreBoneQuats(cachedBones.nodes, ALL_NORMALIZED_BONE_INDICES, savedMixerQuatsRef.current);
+      hasMixerOverlayAppliedRef.current = false;
+    }
+    if (hasSeatedLegOverrideRef.current) {
+      restoreBoneQuats(cachedBones.nodes, SEATED_LEG_BONE_INDICES, savedLegQuatsRef.current);
+      hasSeatedLegOverrideRef.current = false;
     }
 
-    const targetAction = boundMixer?.actions.get(requestedClipKey) ?? null;
+    const canRunBaseClip = Boolean(
+      multiMixer &&
+        (multiMixer.hasChannelClip('lowerBody', baseClipKey) ||
+          multiMixer.hasChannelClip('torsoSpine', baseClipKey) ||
+          (stageMotion?.active && stageMotion.clipName && multiMixer.hasChannelClip('lowerBody', stageMotion.clipName))),
+    );
 
-    // Restore base mixer bone quaternions before updating mixer so constant tracks never accumulate additive overlays
-    if (hasOverlayAppliedRef.current) {
-      restoreBoneQuats(cachedBones.nodes, OVERLAY_BONE_INDICES, savedOverlayQuatsRef.current);
-      hasOverlayAppliedRef.current = false;
-    }
+    if (multiMixer && canRunBaseClip) {
+      const switched = channelSwitchedRef.current;
+      const manualBaseMotion =
+        bridge.inputs.baseMotion && bridge.inputs.baseMotion !== 'idle'
+          ? bridge.inputs.baseMotion
+          : null;
 
-    if (boundMixer && targetAction) {
-      if (lastRequestedClipKeyRef.current !== requestedClipKey) {
-        lastRequestedClipKeyRef.current = requestedClipKey;
-        if (boundMixer.getActiveKey() !== requestedClipKey) {
-          boundMixer.playClip(requestedClipKey, CROSSFADE_SEC);
+      for (let i = 0; i < SKELETAL_CHANNELS.length; i++) {
+        const ch = SKELETAL_CHANNELS[i]!;
+        const chView = embodiment.channels[ch];
+        let desiredClip: string =
+          stageMotion?.active && stageMotion.clipName && !loc.isMoving
+            ? stageMotion.clipName
+            : loc.isMoving
+              ? 'walk'
+              : chView.isExplicitLock
+                ? chView.clip
+                : manualBaseMotion ?? chView.clip;
+
+        if (
+          loc.posture === 'sit' &&
+          (desiredClip === 'walk' || desiredClip === 'trip_recover' || desiredClip === 'cheer_jump')
+        ) {
+          desiredClip = 'sit_idle';
+        }
+
+        const playRes = multiMixer.playChannelClip(ch, desiredClip, baseClipKey);
+        switched[ch] = playRes === 'switched';
+        if (stageMotion?.active && stageMotion.audioTimeSec !== undefined) {
+          multiMixer.setChannelTime(ch, stageMotion.audioTimeSec);
         }
       }
 
-      if (stageMotion?.active && stageMotion.audioTimeSec !== undefined) {
-        targetAction.time = stageMotion.audioTimeSec;
-      }
-      boundMixer.update(dt);
+      profiler.beginSubsystem('mixer');
+      multiMixer.update(dt);
+      profiler.endSubsystem('mixer');
 
-      // Smoothly crossfade one-shot clips back to idle / sit_idle 0.4s before ending
-      const remainingOneShotSec = boundMixer.getActiveOneShotRemainingSec();
-      const activeKey = boundMixer.getActiveKey();
-      if (
-        remainingOneShotSec !== null &&
-        remainingOneShotSec <= CROSSFADE_SEC &&
-        activeKey !== baseClipKey &&
-        !(stageMotion?.active && stageMotion.clipName === activeKey)
-      ) {
-        boundMixer.playClip(baseClipKey, CROSSFADE_SEC);
-        if (bridge.inputs.baseMotion && bridge.inputs.baseMotion !== 'idle') {
-          bridge.inputs.baseMotion = 'idle';
-          bridge.onOneShotMotionComplete?.();
-        }
-        if (frame.choreography.motionSlot === activeKey) {
-          bridge.runtime.choreography.notifyOneShotMotionFinished();
-        }
-      }
-
-      const activeActionNow = boundMixer.getActiveAction();
-      const running = Boolean(activeActionNow?.isRunning());
-      const currentKey = boundMixer.getActiveKey();
-      const overlayIn = postureOverlayInputRef.current;
-      overlayIn.elapsedSec = frame.elapsedSec;
-      overlayIn.breathingPhase = frame.breathing.phase;
-      overlayIn.chestLift = frame.breathing.chestLift;
-      overlayIn.shoulderLift = frame.breathing.shoulderLift;
-      overlayIn.headYaw = frame.gaze.headYaw;
-      overlayIn.headPitch = frame.gaze.headPitch;
-      overlayIn.eyeYaw = frame.gaze.eyeYaw;
-      overlayIn.torsoYaw = frame.gaze.torsoYaw;
-      overlayIn.lipSyncAmplitude = frame.lipSyncAmplitude;
-      overlayIn.choreoHeadRollRad = frame.choreography.headRollRad;
-      overlayIn.choreoHeadPitchOffsetRad = frame.choreography.headPitchOffsetRad;
-      overlayIn.isIdleClip = currentKey === 'idle' || currentKey === 'sit_idle';
-      overlayIn.isSeated = currentKey === 'sit_idle';
-
-      const overlayOut = postureOverlayOutRef.current;
-      computeEmbodiedPostureOverlayInPlace(overlayIn, overlayOut);
-
-      // Smooth-damp choreography + curious head roll and speech cadence micro-nods
-      smoothedHeadRollRef.current = damp(
-        smoothedHeadRollRef.current,
-        overlayOut.targetHeadRollRad,
-        10,
-        dt,
-      );
-      smoothedHeadPitchOffsetRef.current = damp(
-        smoothedHeadPitchOffsetRef.current,
-        overlayOut.targetHeadPitchOffsetRad,
-        10,
-        dt,
-      );
-
-      // Additive embodied micro-life layer on top of .vrma: torso cascade + breathing + sway + gaze + speech micro-nods
+      const running = multiMixer.isAnyRunning();
       if (running) {
-        snapshotBoneQuats(cachedBones.nodes, OVERLAY_BONE_INDICES, savedOverlayQuatsRef.current);
-        hasOverlayAppliedRef.current = true;
+        profiler.beginSubsystem('compositor');
+        snapshotBoneQuats(cachedBones.nodes, ALL_NORMALIZED_BONE_INDICES, savedMixerQuatsRef.current);
+        hasMixerOverlayAppliedRef.current = true;
+
+        // Quintic Bollo inertialization across any channel that switched clips this frame
+        const bank = inertializerBankRef.current;
+        const targetQ = tempTargetQuatRef.current;
+        const outQ = tempOutQuatRef.current;
+        for (let i = 0; i < NORMALIZED_BONE_NAMES.length; i++) {
+          const node = cachedBones.nodes[i];
+          if (!node) continue;
+          const q = node.quaternion;
+          targetQ.x = q.x;
+          targetQ.y = q.y;
+          targetQ.z = q.z;
+          targetQ.w = q.w;
+          const boneCh = NORMALIZED_BONE_CHANNELS[i]!;
+          if (switched[boneCh]) {
+            bank.triggerBone(i, targetQ, inertializeBlendSec);
+          }
+          bank.stepBone(i, dt, targetQ, outQ);
+          node.quaternion.set(outQ.x, outQ.y, outQ.z, outQ.w);
+        }
+
+        // One-shot auto-return per channel (releases arbiter lock cleanly before clip ends)
+        for (let i = 0; i < SKELETAL_CHANNELS.length; i++) {
+          const ch = SKELETAL_CHANNELS[i]!;
+          const rem = multiMixer.getChannelOneShotRemainingSec(ch);
+          const activeKey = multiMixer.getChannelActiveKey(ch);
+          if (
+            rem !== null &&
+            rem <= ONESHOT_EARLY_RETURN_SEC &&
+            activeKey !== null &&
+            activeKey !== baseClipKey &&
+            !(stageMotion?.active && stageMotion.clipName === activeKey)
+          ) {
+            bridge.runtime.choreography.notifyChannelClipFinished(
+              activeKey as ChoreographyMotionSlot,
+              loc.posture,
+            );
+            if (bridge.inputs.baseMotion && bridge.inputs.baseMotion === activeKey) {
+              bridge.inputs.baseMotion = 'idle';
+              bridge.onOneShotMotionComplete?.();
+            }
+          }
+        }
+
+        // Embodied posture overlay + BEAT 83% non-semantic co-speech prosody beats
+        const lowerKey = multiMixer.getChannelActiveKey('lowerBody');
+        const torsoKey = multiMixer.getChannelActiveKey('torsoSpine');
+        const overlayIn = postureOverlayInputRef.current;
+        overlayIn.elapsedSec = frame.elapsedSec;
+        overlayIn.breathingPhase = frame.breathing.phase;
+        overlayIn.chestLift = frame.breathing.chestLift;
+        overlayIn.shoulderLift = frame.breathing.shoulderLift;
+        overlayIn.headYaw = frame.gaze.headYaw;
+        overlayIn.headPitch = frame.gaze.headPitch;
+        overlayIn.eyeYaw = frame.gaze.eyeYaw;
+        overlayIn.torsoYaw = frame.gaze.torsoYaw;
+        overlayIn.lipSyncAmplitude = frame.lipSyncAmplitude;
+        overlayIn.choreoHeadRollRad = frame.choreography.headRollRad;
+        overlayIn.choreoHeadPitchOffsetRad = frame.choreography.headPitchOffsetRad;
+        overlayIn.isIdleClip = torsoKey === 'idle' || torsoKey === 'sit_idle';
+        overlayIn.isSeated = lowerKey === 'sit_idle' || lowerKey === 'typing_desk';
+
+        const overlayOut = postureOverlayOutRef.current;
+        computeEmbodiedPostureOverlayInPlace(overlayIn, overlayOut);
+
+        smoothedHeadRollRef.current = damp(
+          smoothedHeadRollRef.current,
+          overlayOut.targetHeadRollRad,
+          10,
+          dt,
+        );
+        smoothedHeadPitchOffsetRef.current = damp(
+          smoothedHeadPitchOffsetRef.current,
+          overlayOut.targetHeadPitchOffsetRad,
+          10,
+          dt,
+        );
+
+        const beatIn = beatInputRef.current;
+        beatIn.elapsedSec = frame.elapsedSec;
+        beatIn.isSpeaking = frame.activeLipSyncSource !== 'idle' || frame.lipSyncAmplitude > 0.03;
+        beatIn.lipSyncAmplitude = frame.lipSyncAmplitude;
+        beatIn.arousal = bridge.inputs.arousal;
+        beatIn.beatMode = embodiment.beatMode;
+        beatIn.torsoOwnedByExplicitClip = embodiment.channels.torsoSpine.isExplicitLock;
+        beatIn.leftArmOwnedByExplicitClip = embodiment.channels.leftArm.isExplicitLock;
+        beatIn.rightArmOwnedByExplicitClip = embodiment.channels.rightArm.isExplicitLock;
+        beatIn.headOwnedByExplicitClip = embodiment.channels.headGaze.isExplicitLock;
+
+        const beatOut = beatOutRef.current;
+        coSpeechBeatRef.current.step(dt, beatIn, beatOut);
+
         const spineNode = cachedBones.nodes[1];
         const chestNode = cachedBones.nodes[2];
         const upperChestNode = cachedBones.nodes[3];
+        const neckNode = cachedBones.nodes[4];
+        const headNode = cachedBones.nodes[5];
         const leftShoulderNode = cachedBones.nodes[6];
         const rightShoulderNode = cachedBones.nodes[7];
+        const leftUpperArmNode = cachedBones.nodes[8];
+        const rightUpperArmNode = cachedBones.nodes[9];
+        const leftLowerArmNode = cachedBones.nodes[10];
+        const rightLowerArmNode = cachedBones.nodes[11];
 
         if (spineNode) {
           spineNode.rotation.x = clamp(spineNode.rotation.x + overlayOut.spinePitch, -0.35, 0.35);
@@ -562,8 +728,16 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
           spineNode.rotation.z = clamp(spineNode.rotation.z + overlayOut.spineRoll, -0.25, 0.25);
         }
         if (chestNode) {
-          chestNode.rotation.x = clamp(chestNode.rotation.x + overlayOut.chestPitch, -0.4, 0.4);
-          chestNode.rotation.y = clamp(chestNode.rotation.y + overlayOut.chestYaw, -0.35, 0.35);
+          chestNode.rotation.x = clamp(
+            chestNode.rotation.x + overlayOut.chestPitch + beatOut.chestPitchRad,
+            -0.4,
+            0.4,
+          );
+          chestNode.rotation.y = clamp(
+            chestNode.rotation.y + overlayOut.chestYaw + beatOut.chestYawRad,
+            -0.35,
+            0.35,
+          );
           chestNode.rotation.z = clamp(chestNode.rotation.z + overlayOut.chestRoll, -0.25, 0.25);
         }
         if (upperChestNode && overlayOut.upperChestPitch !== 0) {
@@ -573,35 +747,62 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
             0.4,
           );
         }
-        if (leftShoulderNode && overlayOut.leftShoulderRoll !== 0) {
-          leftShoulderNode.rotation.z = clamp(
-            leftShoulderNode.rotation.z + overlayOut.leftShoulderRoll,
-            -0.35,
-            0.35,
+        if (leftShoulderNode) {
+          const addL = overlayOut.leftShoulderRoll + beatOut.leftShoulderRollRad;
+          if (addL !== 0) {
+            leftShoulderNode.rotation.z = clamp(leftShoulderNode.rotation.z + addL, -0.35, 0.35);
+          }
+        }
+        if (rightShoulderNode) {
+          const addR = overlayOut.rightShoulderRoll + beatOut.rightShoulderRollRad;
+          if (addR !== 0) {
+            rightShoulderNode.rotation.z = clamp(rightShoulderNode.rotation.z + addR, -0.35, 0.35);
+          }
+        }
+        if (leftUpperArmNode && beatOut.leftUpperArmPitchRad !== 0) {
+          leftUpperArmNode.rotation.x = clamp(
+            leftUpperArmNode.rotation.x + beatOut.leftUpperArmPitchRad,
+            -0.65,
+            0.85,
           );
         }
-        if (rightShoulderNode && overlayOut.rightShoulderRoll !== 0) {
-          rightShoulderNode.rotation.z = clamp(
-            rightShoulderNode.rotation.z + overlayOut.rightShoulderRoll,
-            -0.35,
-            0.35,
+        if (leftLowerArmNode && beatOut.leftLowerArmBendRad !== 0) {
+          leftLowerArmNode.rotation.y = clamp(
+            leftLowerArmNode.rotation.y + beatOut.leftLowerArmBendRad,
+            -1.75,
+            0.08,
           );
         }
-
-        const neckNode = cachedBones.nodes[4];
-        const headNode = cachedBones.nodes[5];
+        if (rightUpperArmNode && beatOut.rightUpperArmPitchRad !== 0) {
+          rightUpperArmNode.rotation.x = clamp(
+            rightUpperArmNode.rotation.x + beatOut.rightUpperArmPitchRad,
+            -0.65,
+            0.85,
+          );
+        }
+        if (rightLowerArmNode && beatOut.rightLowerArmBendRad !== 0) {
+          rightLowerArmNode.rotation.y = clamp(
+            rightLowerArmNode.rotation.y + beatOut.rightLowerArmBendRad,
+            -0.08,
+            1.75,
+          );
+        }
         if (neckNode) {
           neckNode.rotation.y = clamp(neckNode.rotation.y + frame.gaze.headYaw * 0.22, -0.45, 0.45);
           neckNode.rotation.x = clamp(
             neckNode.rotation.x +
               frame.gaze.headPitch * 0.2 +
               smoothedHeadPitchOffsetRef.current * 0.25 +
+              beatOut.headNodRad * 0.35 +
               outfitNodRad * 0.45,
             -0.42,
             0.52,
           );
           neckNode.rotation.z = clamp(
-            neckNode.rotation.z + smoothedHeadRollRef.current * 0.35 + outfitSwayRad * 0.45,
+            neckNode.rotation.z +
+              smoothedHeadRollRef.current * 0.35 +
+              beatOut.headTiltRad * 0.35 +
+              outfitSwayRad * 0.45,
             -0.32,
             0.32,
           );
@@ -612,20 +813,61 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
             headNode.rotation.x +
               frame.gaze.headPitch * 0.35 +
               smoothedHeadPitchOffsetRef.current * 0.75 +
+              beatOut.headNodRad * 0.65 +
               outfitNodRad * 0.55,
             -0.45,
             0.45,
           );
           headNode.rotation.z = clamp(
-            headNode.rotation.z + smoothedHeadRollRef.current * 0.65 + outfitSwayRad * 0.55,
+            headNode.rotation.z +
+              smoothedHeadRollRef.current * 0.65 +
+              beatOut.headTiltRad * 0.65 +
+              outfitSwayRad * 0.55,
             -0.36,
             0.36,
           );
         }
+
+        // Only fall back to hardcoded seated leg pose if `sit_idle.vrma` is unavailable
+        if (
+          loc.posture === 'sit' &&
+          lowerKey !== 'sit_idle' &&
+          lowerKey !== 'typing_desk'
+        ) {
+          snapshotBoneQuats(cachedBones.nodes, SEATED_LEG_BONE_INDICES, savedLegQuatsRef.current);
+          hasSeatedLegOverrideRef.current = true;
+          const lThigh = cachedBones.nodes[12];
+          const rThigh = cachedBones.nodes[13];
+          const lShin = cachedBones.nodes[14];
+          const rShin = cachedBones.nodes[15];
+          const lFoot = cachedBones.nodes[16];
+          const rFoot = cachedBones.nodes[17];
+          if (lThigh) lThigh.rotation.set(-1.36, 0.06, 0.08);
+          if (rThigh) rThigh.rotation.set(-1.36, -0.06, -0.08);
+          if (lShin) lShin.rotation.set(1.24, 0, -0.05);
+          if (rShin) rShin.rotation.set(1.24, 0, 0.05);
+          if (lFoot) lFoot.rotation.set(0.18, 0, 0);
+          if (rFoot) rFoot.rotation.set(0.18, 0, 0);
+        }
+
+        // Record final displayed bone quaternions for next frame's C1 velocity-continuous inertialization
+        for (let i = 0; i < NORMALIZED_BONE_NAMES.length; i++) {
+          const node = cachedBones.nodes[i];
+          if (!node) continue;
+          const q = node.quaternion;
+          outQ.x = q.x;
+          outQ.y = q.y;
+          outQ.z = q.z;
+          outQ.w = q.w;
+          bank.recordDisplayedBone(i, outQ);
+        }
+        bank.commitFrameDt(dt);
+        profiler.endSubsystem('compositor');
       }
     } else {
-      if (boundMixer && boundMixer.getActiveKey() !== null) {
-        boundMixer.mixer.stopAllAction();
+      profiler.beginSubsystem('compositor');
+      if (multiMixer && multiMixer.isAnyRunning()) {
+        multiMixer.stopAll();
       }
       // Drive VRM Normalized Bones uniformly from Layer 1 procedural fallback
       for (let i = 0; i < NORMALIZED_BONE_NAMES.length; i++) {
@@ -635,9 +877,11 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
         const euler = frame.bones[boneName];
         node.rotation.set(euler.x, euler.y, euler.z);
       }
+      profiler.endSubsystem('compositor');
     }
 
     // 3. Smooth-damped expressions (~0.20s lerp/damp), comic VFX easeOutBack, and lip-sync visemes
+    profiler.beginSubsystem('expressions');
     const exprManager = vrm.expressionManager;
     const headVfxWeights = headVfxWeightsRef.current;
     headVfxWeights.vfx_anger = 0;
@@ -751,6 +995,7 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
         }
       }
     }
+    profiler.endSubsystem('expressions');
 
     // 3b. InternBadge emissive pulse across shared Accessory Emission Mask & badge materials
     let badgeIntensity = 1.42;
@@ -772,11 +1017,57 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
       accessoryBindings.badgeMaterials[i]!.emissiveIntensity = badgeIntensity;
     }
 
-    // 4. Drive VRM eye LookAt in degrees
+    // 4. Drive VRM eye LookAt in degrees + cat-ear/ahoge & highlight saccade micro-jiggle
+    profiler.beginSubsystem('lookAt');
     if (vrm.lookAt) {
       vrm.lookAt.yaw = frame.gaze.eyeYaw * RAD_TO_DEG;
       vrm.lookAt.pitch = frame.gaze.eyePitch * RAD_TO_DEG;
     }
+    if (cachedBones.leftCatEar) {
+      const b = cachedBones.leftCatEar;
+      b.node.rotation.set(
+        b.restX + frame.catEar.leftEar.x,
+        b.restY + frame.catEar.leftEar.y,
+        b.restZ + frame.catEar.leftEar.z,
+      );
+    }
+    if (cachedBones.rightCatEar) {
+      const b = cachedBones.rightCatEar;
+      b.node.rotation.set(
+        b.restX + frame.catEar.rightEar.x,
+        b.restY + frame.catEar.rightEar.y,
+        b.restZ + frame.catEar.rightEar.z,
+      );
+    }
+    if (cachedBones.ahoge) {
+      const b = cachedBones.ahoge;
+      b.node.rotation.set(
+        b.restX + frame.catEar.ahoge.x,
+        b.restY + frame.catEar.ahoge.y,
+        b.restZ + frame.catEar.ahoge.z,
+      );
+    }
+    if (cachedBones.earCuff) {
+      const b = cachedBones.earCuff;
+      b.node.rotation.set(
+        b.restX + frame.catEar.earCuff.x,
+        b.restY + frame.catEar.earCuff.y,
+        b.restZ + frame.catEar.earCuff.z,
+      );
+    }
+    for (let i = 0; i < cachedBones.highlightMaps.length; i++) {
+      const hm = cachedBones.highlightMaps[i]!;
+      hm.map.offset.set(
+        hm.restX + frame.catEar.highlightUvOffsetX,
+        hm.restY + frame.catEar.highlightUvOffsetY,
+      );
+    }
+    if (asset.faceSdfHandles.length > 0 && cachedBones.headTrackingNode) {
+      for (let i = 0; i < asset.faceSdfHandles.length; i++) {
+        syncFaceSdfFromHeadObject(asset.faceSdfHandles[i]!, cachedBones.headTrackingNode);
+      }
+    }
+    profiler.endSubsystem('lookAt');
 
     // 5. Non-destructive MToon shader tuning + LookDev QA viewMode / shadow mask overrides
     const qa = bridge.lookDevQa;
@@ -797,7 +1088,9 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
     }
 
     // 6. Step VRM internal humanoid, expressions, LookAt, and SpringBone physics
+    profiler.beginSubsystem('springBones');
     vrm.update(dt);
+    profiler.endSubsystem('springBones');
 
     // 6b. Apply unclamped easeOutBack (>1.0 overshoot) & ongoing float/pulse to VFX morph targets
     if (asset.vfxMorphTargets.size > 0) {
@@ -829,6 +1122,7 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
         chestProxyRef.current.position.set(0, asset.metrics.chestY, 0);
       }
     }
+    profiler.endFrame();
   });
 
   const headRadius = Math.max(0.12, asset.metrics.height * 0.095);
