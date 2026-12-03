@@ -57,9 +57,10 @@ export function ensureAsyncContextManager(): void {
 
 /**
  * Wraps an OTLP SpanExporter so an unreachable local Arize Phoenix instance
- * never crashes or blocks primary IM/Voice turns.
+ * never crashes or blocks primary IM/Voice turns. Failures are surfaced through
+ * a rate-limited warning instead of an unbounded log stream.
  */
-class SilentFallbackExporter implements SpanExporter {
+class NonFatalOtlpExporter implements SpanExporter {
   constructor(
     private readonly inner: SpanExporter,
     private readonly onError?: (error: Error) => void,
@@ -74,7 +75,9 @@ class SilentFallbackExporter implements SpanExporter {
         if (result.code !== ExportResultCode.SUCCESS && result.error) {
           this.onError?.(result.error);
         }
-        // Always report success upstream so BatchSpanProcessor degrades silently.
+        // Always report success upstream so the JSONL sink and turn path stay
+        // healthy; the failure has already been surfaced by the rate-limited
+        // onError hook above.
         resultCallback({ code: ExportResultCode.SUCCESS });
       });
     } catch (err) {
@@ -153,7 +156,8 @@ export function createRateLimitedOtlpErrorLogger(
  *   `AsyncLocalStorageContextManager` once for in-process multi-service tests.
  * - Local JSONL exporter is ALWAYS active (zero external services required).
  * - Setting `OTEL_EXPORTER_OTLP_ENDPOINT` attaches an additional OTLP HTTP
- *   exporter (dual-write to local Arize Phoenix) with silent offline fallback.
+ *   exporter (dual-write to local Arize Phoenix) with a non-fatal,
+ *   rate-limited offline warning.
  */
 export function initTelemetry(options: TelemetryOptions): TelemetryHandle {
   const env = options.env ?? process.env;
@@ -187,7 +191,7 @@ export function initTelemetry(options: TelemetryOptions): TelemetryHandle {
       );
     spanProcessors.push(
       new BatchSpanProcessor(
-        new SilentFallbackExporter(otlpExporter, onOtlpError),
+        new NonFatalOtlpExporter(otlpExporter, onOtlpError),
         {
           scheduledDelayMillis: 500,
           exportTimeoutMillis: 2000,

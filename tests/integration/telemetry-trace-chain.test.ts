@@ -78,7 +78,7 @@ describe('Wave 1.1 cross-process trace chain', () => {
     }
   });
 
-  it('keeps one trace_id from client -> gateway -> brain -> mcp-host (async Link)', async () => {
+  it('keeps one trace_id across client -> gateway -> brain and links the async mcp-host root back', async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'neeko-trace-chain-'));
     tempDirs.push(root);
     const traceDir = path.join(root, 'traces');
