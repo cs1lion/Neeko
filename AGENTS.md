@@ -4,7 +4,7 @@ Neeko is an always-on 3D digital lifeform living inside `instabox.sh` (or locall
 
 ## Canonical Documentation & Cross-Session Continuity
 - [docs/CURRENT_STATE.md](docs/CURRENT_STATE.md) — **Read FIRST on every new session** (≤80-line live progress snapshot, latest Eval scorecard, active worktrees, and exact next 30-min step).
-- [docs/ROADMAP.md](docs/ROADMAP.md) — Wave 0–4 engineering roadmap, locked architectural decisions, 10–100× multiplier targets, and `deepresearch/` anchors (tracked via [Project #1](https://github.com/users/cs1lion/projects/1) + Issues `#62`–`#74`).
+- [docs/ROADMAP.md](docs/ROADMAP.md) — Wave 0–4 engineering roadmap, locked architectural decisions, 10–100× multiplier targets, and `deepresearch/` anchors (tracked via [Project #1](https://github.com/users/cs1lion/projects/1) + Issues `#62`–`#75`).
 - **Session Lifecycle (Start & Wrap-up)**:
   - *Start*: Read `docs/CURRENT_STATE.md` + check `gh project item-list 1 --owner cs1lion` / `gh issue list --label ready-for-agent` + inspect the slice's `deepresearch/` anchor before designing or coding; move the active card to `In Progress`.
   - *Wrap-up (15-min handoff)*: Update `docs/CURRENT_STATE.md` (≤80 lines, exact progress & next 30-min entry point), update Issue checklist / link PR (`Closes #XX`) or Project #1 status, remove merged `git worktree`s, and run `pnpm typecheck && pnpm test`.

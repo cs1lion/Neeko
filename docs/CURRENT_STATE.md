@@ -11,12 +11,12 @@
 ## 1. Completed in Wave 0
 - **P0 Security & Harness Fixes**: [governed-brain.ts](../apps/brain/src/governed-brain.ts#L1660-L1767) now scans/wraps `mcp.*` & `remote_task.*` as `untrusted` (`source: 'mcp_host'`, blocks injection writes) and preserves `toolObservation` as `tool_brain_observation` when `facts.length > 0`; +2 unit tests in [dual-brain-budget.test.ts](../apps/brain/src/__tests__/dual-brain-budget.test.ts#L345-L570).
 - **Cross-Session Continuity Docs**: Added [ROADMAP.md](ROADMAP.md), `CURRENT_STATE.md`, updated [AGENTS.md](../AGENTS.md) & [ARCHITECTURE.md](ARCHITECTURE.md) (Epic #25 marked `Done`).
-- **Workspace & GitHub Hygiene**: Removed `.worktrees/` & `.cindy-worktrees/`; renamed `deepreserch/` -> `deepresearch/` (tracked in Git, includes MindMem analysis); closed `#15`/`#16`; created Wave 0–4 Milestones, labels, Issues `#62`–`#74`, and Project #1.
+- **Workspace & GitHub Hygiene**: Removed `.worktrees/` & `.cindy-worktrees/`; renamed `deepreserch/` -> `deepresearch/` (tracked in Git, includes full-paper MindMem × Mem0 blueprint); closed `#15`/`#16`; created Wave 0–4 Milestones, labels, Issues `#62`–`#75`, and Project #1.
 
 ## 2. Locked Decisions & 10–100× Multiplier Targets
 - **Board**: Pure GitHub Projects v2 + Issues (`cs1lion/Neeko`), no Notion board sync (`devlog/` keeps `pnpm devlog:sync`).
 - **Eval / Obs**: Standard OTel + W3C `traceparent` + local JSONL/SQLite + CLI Diff (`Pass^3`, DQA vs SMR, FDB-v3, Roark) + local single-container **Arize Phoenix** (`OTLP`).
-- **Memory V2**: Local-First **Mem0 infra** (`episodes` + `Intl.Segmenter` FTS5 BM25 `<10ms`) × **MindMem cognitive** (`MentalStateSnapshot` + `MindPlan`), `character_id` reserved (`'neeko'`).
+- **Memory V2**: Local-First **Mem0 infra** (multimodal `episodes` + `Intl.Segmenter` FTS5 BM25 `<10ms`, `character_id` + `visibility_scope`) × **MindMem cognitive** (~20-dim `MentalStateSnapshot` + `silent_inform` Membrane + **0ms Dual-Clock Speculative Voice Mind** + Pre-Verbal Somatic Priming, `#66`–`#68`, `#75`).
 - **Persona & Foley**: 5-layer believability + `FoleyDirector` Step A/B + non-call lazy `AudioContext` Foley unlock.
 - **Agentic & Jev**: Custom neuro-symbolic Harness + SQLite Step Checkpointer + 80/20 Jev router + `Jev-Tiny`/`JEV-VAD`.
 
