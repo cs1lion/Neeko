@@ -2,7 +2,7 @@
 
 Neeko is an always-on 3D digital lifeform running in a cloud microVM (`instabox.sh`) or local host, interacting with a single owner across a mobile-first 3D Web/PWA Cyber-Cream Loft and asynchronous IM channels (Feishu primary, Telegram & Bark supported).
 
-> **Related Docs**: [AGENTS.md](../AGENTS.md) · [ASSET_GUIDE.md](ASSET_GUIDE.md) · [CLOUD_SETUP_GUIDE.md](CLOUD_SETUP_GUIDE.md) · [IDEAS_BACKLOG.md](IDEAS_BACKLOG.md)
+> **Related Docs**: [AGENTS.md](../AGENTS.md) · [CURRENT_STATE.md](CURRENT_STATE.md) · [ROADMAP.md](ROADMAP.md) · [ASSET_GUIDE.md](ASSET_GUIDE.md) · [CLOUD_SETUP_GUIDE.md](CLOUD_SETUP_GUIDE.md) · [IDEAS_BACKLOG.md](IDEAS_BACKLOG.md)
 
 ---
 
@@ -18,7 +18,7 @@ Neeko is an always-on 3D digital lifeform running in a cloud microVM (`instabox.
 | **Step 5B (Living Loft)** | Cyber-Cream 4-zone loft, `RoomBlueprint`, dual-track `.vrma`, 5-camera director, camera awareness, `silent_remember` + Dreaming loop | **Done** |
 | **Step 5C (LookDev V2)** | Anime MToon grading, shape-key-safe face normals, 3-material outlines, `AgX` + Bloom `1.35`, 9-in-1 QA suite | **Done** |
 | **Step 5A (Realtime Voice)** | Modular voice pipeline (`Paraformer` ASR + `FastVoiceLLM` + `MiniMax/Fish` TTS), `AudioWorklet`s, `turn_id` barge-in fence, `<act/>` + `FillerRouter`, ≤1fps vision | **Done** |
-| **Epic #25 (Remote MCP Host)** | `apps/mcp-host` subsystem (its own Phases 1–5): remote-task protocol + `remote_tasks` store, Brain MCP client adapter, Gateway signed callbacks + coordinator/tick reconciliation, host MVP with coding runner, 3-tier browser governance + dual-domain compose. PR #45 review hardening: host-issued `approvalId` round-trip, control-plane decoupled from actions, coding CLI moved into `coding-sandbox`, browser request guard, reconcile off the tick chain, 3 real cross-app integration suites (`tests/integration/`) | **Done** (integration branch `feat/mcp-host`, pending final merge to `main`) |
+| **Epic #25 (Remote MCP Host)** | `apps/mcp-host` subsystem (its own Phases 1–5): remote-task protocol + `remote_tasks` store, Brain MCP client adapter, Gateway signed callbacks + coordinator/tick reconciliation, host MVP with coding runner, 3-tier browser governance + dual-domain compose. PR #45 review hardening: host-issued `approvalId` round-trip, control-plane decoupled from actions, coding CLI moved into `coding-sandbox`, browser request guard, reconcile off the tick chain, 3 real cross-app integration suites (`tests/integration/`) | **Done** |
 | **Future Ideas** | Owner-paced enhancements (micro-expressions, Desktop Peek, `ActionPlugin` games, CallKit, etc.) | **Backlog** → [IDEAS_BACKLOG.md](IDEAS_BACKLOG.md) |
 
 ---

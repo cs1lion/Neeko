@@ -12,6 +12,7 @@ import {
   type BrainDeltaEvent,
   type DeferredApproval,
   type InboxEvent,
+  type InboxEventSource,
   type OutboxMessage,
   type ReasoningMessage,
   type RoomAmbientState,
@@ -1660,20 +1661,25 @@ export class GovernedBrain extends AlwaysOnBrain {
           const isExternal =
             tc.name.startsWith('github.') ||
             tc.name.startsWith('email.') ||
-            tc.name.startsWith('web.');
+            tc.name.startsWith('web.') ||
+            tc.name.startsWith('mcp.') ||
+            tc.name.startsWith('remote_task.');
 
           if (isExternal) {
+            const factSource: InboxEventSource = tc.name.startsWith('github.')
+              ? 'github'
+              : tc.name.startsWith('email.')
+                ? 'email'
+                : tc.name.startsWith('mcp.') || tc.name.startsWith('remote_task.')
+                  ? 'mcp_host'
+                  : 'website';
             const scan = scanPromptInjection(execRes.data ?? execRes.error ?? {});
             const wrapped = wrapUntrustedData(execRes.data ?? { error: execRes.error });
             if (scan.suspected) {
               injectionSuspectedInTurn = true;
               facts.push({
                 factId: `fact_inj_${event.id}_${tc.id}`,
-                source: tc.name.startsWith('github.')
-                  ? 'github'
-                  : tc.name.startsWith('email.')
-                    ? 'email'
-                    : 'website',
+                source: factSource,
                 category: 'security_injection_blocked',
                 summary: `工具 ${tc.name} 读回的外部内容触发注入检测（${scan.matchedRules.join(', ')}），已锁定写操作提案`,
                 severity: 'critical',
@@ -1692,13 +1698,11 @@ export class GovernedBrain extends AlwaysOnBrain {
 
             facts.push({
               factId: `fact_tool_${event.id}_${tc.id}`,
-              source: tc.name.startsWith('github.')
-                ? 'github'
-                : tc.name.startsWith('email.')
-                  ? 'email'
-                  : 'website',
+              source: factSource,
               category: tc.name,
-              summary: String(execRes.data?.summary ?? `已读取 ${tc.name} 结构化结果`),
+              summary: String(
+                execRes.data?.summary ?? execRes.data?.note ?? `已读取 ${tc.name} 结构化结果`,
+              ),
               severity: execRes.success ? 'info' : 'warning',
               details: execRes.data ?? { error: execRes.error },
               untrusted: true,
@@ -1744,6 +1748,21 @@ export class GovernedBrain extends AlwaysOnBrain {
           ...(toolObservation ? { toolObservation } : {}),
         },
         untrusted: false,
+        injectionSuspected: false,
+        timestamp: nowIso,
+      });
+    } else if (toolObservation && !facts.some((f) => f.injectionSuspected)) {
+      facts.push({
+        factId: `fact_obs_${event.id}`,
+        source: 'user_im',
+        category: 'tool_brain_observation',
+        summary: toolObservation,
+        severity: 'info',
+        details: {
+          userMessage: userText,
+          toolObservation,
+        },
+        untrusted: facts.some((f) => f.untrusted),
         injectionSuspected: false,
         timestamp: nowIso,
       });

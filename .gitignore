@@ -42,3 +42,6 @@ apps/client/assets/mocap_inbox/*.fbx
 # Local art source & Python caches (kept off Git, synced manually)
 assets/
 **/__pycache__/
+
+# Local research papers & notes (kept off Git)
+deepresearch/
