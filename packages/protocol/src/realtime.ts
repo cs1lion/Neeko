@@ -8,6 +8,7 @@ import {
   OutboxMessageSchema,
 } from './always-on.js';
 import { AvatarCommandSchema, RoomAmbientStateSchema } from './avatar.js';
+import { TraceparentSchema } from './traceparent.js';
 import { EmotionStateSchema } from './emotion.js';
 import { RoomInteractionPayloadSchema, RoomWeatherStateSchema } from './room.js';
 import { VoiceTaskCompletedDeltaSchema } from './voice.js';
@@ -100,7 +101,7 @@ export const ClientToServerMessageSchema = z.discriminatedUnion('type', [
     approvalId: z.string().min(1),
     decision: ApprovalDecisionSchema,
     clientRequestId: z.string().min(1),
-    traceparent: z.string().min(1).optional(),
+    traceparent: TraceparentSchema.optional(),
   }),
   z.object({
     protocolVersion: z.literal(PROTOCOL_VERSION),
@@ -108,13 +109,13 @@ export const ClientToServerMessageSchema = z.discriminatedUnion('type', [
     callId: z.string().min(1),
     outcome: z.enum(['accepted', 'declined']),
     voiceTakeover: z.boolean().optional(),
-    traceparent: z.string().min(1).optional(),
+    traceparent: TraceparentSchema.optional(),
   }),
   z.object({
     protocolVersion: z.literal(PROTOCOL_VERSION),
     type: z.literal('room.interaction'),
     interaction: RoomInteractionPayloadSchema,
-    traceparent: z.string().min(1).optional(),
+    traceparent: TraceparentSchema.optional(),
   }),
   z.object({
     protocolVersion: z.literal(PROTOCOL_VERSION),

@@ -15,6 +15,7 @@ import {
   type ServerToClientMessage,
   type SessionSnapshot,
 } from '@neeko/protocol';
+import { createW3CTraceparent } from './traceparent.js';
 
 export type ConnectionMode = 'offline' | 'connecting' | 'online' | 'reconnecting';
 
@@ -280,6 +281,7 @@ export class LiveConnectionMachine {
       approvalId,
       decision,
       clientRequestId,
+      traceparent: createW3CTraceparent(),
     });
     if (!sent) {
       const rollback = new Set(this.state.submittingApprovalIds);
@@ -300,6 +302,7 @@ export class LiveConnectionMachine {
       type: 'call.response',
       callId,
       outcome,
+      traceparent: createW3CTraceparent(),
       ...(options?.voiceTakeover !== undefined ? { voiceTakeover: options.voiceTakeover } : {}),
     });
   }
@@ -310,6 +313,7 @@ export class LiveConnectionMachine {
       protocolVersion: PROTOCOL_VERSION,
       type: 'room.interaction',
       interaction,
+      traceparent: createW3CTraceparent(),
     });
   }
 

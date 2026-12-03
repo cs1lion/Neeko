@@ -188,6 +188,7 @@ async function main(): Promise<void> {
     remoteTaskCoordinator: remoteTaskCoordinator ?? undefined,
     workerId: `brain-${process.pid}`,
     reasoningProvider: providers.reasoningProvider,
+    modelId: process.env.NEEKO_LLM_MODEL?.trim() || undefined,
     personaProvider: providers.personaProvider,
     timezone,
     dailyTokenBudget,

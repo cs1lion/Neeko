@@ -1495,6 +1495,7 @@ export class GovernedBrain extends AlwaysOnBrain {
                 kind: SpanKind.CLIENT,
                 attributes: {
                   [ATTR.GEN_AI_SYSTEM]: this.reasoningProvider.providerId,
+                  ...(this.modelId ? { [ATTR.GEN_AI_REQUEST_MODEL]: this.modelId } : {}),
                   [ATTR.NEEKO_TURN_ID]: event.id,
                   [ATTR.NEEKO_PROMPT_HASH]: hashContent(promptText),
                   [ATTR.NEEKO_SOUL_HASH]: hashContent(this.soulState.content),

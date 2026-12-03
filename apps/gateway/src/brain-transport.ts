@@ -116,15 +116,20 @@ export class HttpBrainTransport implements BrainTransport {
       event.source === 'voice_call_summary' ||
       event.payload.channelId === 'voice' ||
       event.payload.channelId === 'voice_fallback';
+    const isClient =
+      event.source === 'approval_decision' ||
+      event.source === 'call_response' ||
+      event.source === 'room_interaction';
+    const isSystem = event.source === 'timer' || event.source === 'system';
     const spanName = isMcpCallback
       ? SPAN_NAMES.MCP_CALLBACK
       : isVoice
         ? SPAN_NAMES.VOICE_TURN
-        : event.source === 'approval_decision' ||
-            event.source === 'call_response' ||
-            event.source === 'room_interaction'
+        : isClient
           ? SPAN_NAMES.CLIENT_TURN
-          : SPAN_NAMES.IM_TURN;
+          : isSystem
+            ? SPAN_NAMES.SYSTEM_TURN
+            : SPAN_NAMES.IM_TURN;
     const parentContext = isMcpCallback
       ? context.active()
       : event.traceparent
@@ -137,7 +142,7 @@ export class HttpBrainTransport implements BrainTransport {
         kind: SpanKind.SERVER,
         ...(isMcpCallback ? { root: true } : {}),
         attributes: {
-          [ATTR.NEEKO_CHANNEL]: isVoice ? 'voice' : 'im',
+          [ATTR.NEEKO_CHANNEL]: isVoice ? 'voice' : isSystem ? 'system' : 'im',
           'neeko.inbox.source': event.source,
           'neeko.inbox.event_id': event.id,
         },

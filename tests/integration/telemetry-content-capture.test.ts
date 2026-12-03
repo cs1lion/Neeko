@@ -78,6 +78,7 @@ describe('NEEKO_TRACE_CAPTURE_CONTENT gate (real GovernedBrain turn)', () => {
         workerId: 'it-capture',
         maxToolTurns: 1,
         tracer: telemetry.tracer,
+        modelId: 'it-capture-model',
         reasoningProvider: {
           providerId: 'it-capture-provider',
           async generateStructured() {
@@ -114,6 +115,8 @@ describe('NEEKO_TRACE_CAPTURE_CONTENT gate (real GovernedBrain turn)', () => {
       expect(offChat).toBeDefined();
       expect(offChat?.attributes[ATTR.NEEKO_PROMPT_HASH]).toMatch(/^[0-9a-f]{12}$/);
       expect(offChat?.attributes[ATTR.NEEKO_SOUL_HASH]).toMatch(/^[0-9a-f]{12}$/);
+      expect(offChat?.attributes[ATTR.GEN_AI_REQUEST_MODEL]).toBe('it-capture-model');
+      expect(offChat?.attributes[ATTR.GEN_AI_USAGE_CACHE_READ_INPUT_TOKENS]).toBe(3);
       expect(offChat?.attributes[ATTR.NEEKO_PROMPT_CONTENT]).toBeUndefined();
       expect(offChat?.attributes[ATTR.NEEKO_COMPLETION_CONTENT]).toBeUndefined();
 

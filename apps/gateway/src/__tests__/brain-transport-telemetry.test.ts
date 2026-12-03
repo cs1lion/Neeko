@@ -107,6 +107,16 @@ describe('HttpBrainTransport telemetry propagation', () => {
       ORIGINAL_TRACEPARENT.split('-')[1],
     );
 
+    const timerEvent: InboxEvent = {
+      id: 'evt_timer',
+      source: 'timer',
+      idempotencyKey: 'evt_timer',
+      timestamp: '2026-12-03T12:02:00.000Z',
+      trustLevel: 'trusted',
+      payload: { timerId: 'tmr_test' },
+    };
+    await transport.enqueueEvent(timerEvent);
+
     await telemetry.forceFlush();
     const spans = readSpans(traceDir);
     const turnSpan = spans.find((span) => span.name === SPAN_NAMES.VOICE_TURN);
@@ -114,5 +124,7 @@ describe('HttpBrainTransport telemetry propagation', () => {
     const callbackSpan = spans.find((span) => span.name === SPAN_NAMES.MCP_CALLBACK);
     expect(callbackSpan?.links[0]?.trace_id).toBe(ORIGINAL_TRACEPARENT.split('-')[1]);
     expect(callbackSpan?.attributes[ATTR.NEEKO_REMOTE_TASK_ID]).toBe('job-1');
+    const systemSpan = spans.find((span) => span.name === SPAN_NAMES.SYSTEM_TURN);
+    expect(systemSpan?.attributes[ATTR.NEEKO_CHANNEL]).toBe('system');
   });
 });

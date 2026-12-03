@@ -646,6 +646,9 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
 
       case 'voice.utterance.end': {
         this.resetIdleTimer(state);
+        // The start boundary normally wins; keep the end traceparent as a
+        // fallback for clients that reconnect mid-utterance.
+        state.turnTraceparent ??= msg.traceparent;
         state.userSpeaking = false;
         const asr = state.activeAsr;
         const inputTurnId = state.activeInputTurnId;

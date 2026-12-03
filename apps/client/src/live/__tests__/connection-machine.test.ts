@@ -193,6 +193,31 @@ describe('LiveConnectionMachine (headless dual-mode)', () => {
     machine.submitApprovalDecision('appr_1', 'approved', 'req_1');
     expect(machine.getState().submittingApprovalIds.has('appr_1')).toBe(true);
 
+    const wireMessages = (): Array<{ type?: string; traceparent?: string }> =>
+      s1.sent.map((raw) => JSON.parse(raw) as { type?: string; traceparent?: string });
+    const traceparentPattern = /^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$/;
+    expect(wireMessages().find((msg) => msg.type === 'approval.decide')?.traceparent).toMatch(
+      traceparentPattern,
+    );
+
+    machine.sendCallResponse('call_1', 'accepted');
+    expect(wireMessages().find((msg) => msg.type === 'call.response')?.traceparent).toMatch(
+      traceparentPattern,
+    );
+
+    machine.sendRoomInteraction({
+      clientEventId: 'evt_room_trace',
+      interactionKind: 'poke',
+      zone: 'desk',
+      escalationLevel: 0,
+      count: 1,
+      deliveryMode: 'silent_remember',
+      summary: 'tap',
+    });
+    expect(wireMessages().find((msg) => msg.type === 'room.interaction')?.traceparent).toMatch(
+      traceparentPattern,
+    );
+
     s1.simulateMessage({
       type: 'ambient.updated',
       protocolVersion: PROTOCOL_VERSION,

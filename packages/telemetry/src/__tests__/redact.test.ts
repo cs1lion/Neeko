@@ -12,11 +12,19 @@ describe('Telemetry redaction, hashing, and truncation', () => {
     const shared = { id: 'item-1', token: 'secret-token' };
     const cyclic: Record<string, unknown> = {
       apiKey: 'sk-live-123',
+      accessToken: 'access-token-value',
+      refreshToken: 'refresh-token-value',
+      clientSecret: 'client-secret-value',
+      secretAccessKey: 'aws-secret-value',
+      bearerToken: 'bearer-value',
+      openaiApiKey: 'openai-key-value',
       first: shared,
       second: shared,
       note: 'using Bearer eyJhbGciOi.payload.sig for request',
       skNote: 'key sk-live-1234567890 leaked',
       ghpNote: 'token ghp_abcdefghijklmnopqrstuvwxyz0123456789 leaked',
+      miscNotes:
+        'github_pat_abcdefgh12345678 xoxb-1234567890-abcdef AKIAABCDEFGHIJKLMNOP eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature1234567890',
       usage: { input_tokens: 12, output_tokens: 4, max_tokens: 1024 },
       nested: {
         authorization: 'Bearer abc',
@@ -29,9 +37,18 @@ describe('Telemetry redaction, hashing, and truncation', () => {
 
     const result = redactValue(cyclic) as Record<string, unknown>;
     expect(result.apiKey).toBe('[REDACTED]');
+    expect(result.accessToken).toBe('[REDACTED]');
+    expect(result.refreshToken).toBe('[REDACTED]');
+    expect(result.clientSecret).toBe('[REDACTED]');
+    expect(result.secretAccessKey).toBe('[REDACTED]');
+    expect(result.bearerToken).toBe('[REDACTED]');
+    expect(result.openaiApiKey).toBe('[REDACTED]');
     expect(result.note).toBe('using Bearer [REDACTED] for request');
     expect(result.skNote).toBe('key [REDACTED] leaked');
     expect(result.ghpNote).toBe('token [REDACTED] leaked');
+    expect(result.miscNotes).toBe(
+      '[REDACTED] [REDACTED] [REDACTED] [REDACTED]',
+    );
     expect(result.usage).toEqual({
       input_tokens: 12,
       output_tokens: 4,

@@ -11,6 +11,7 @@ import {
   RemoteTaskSteerInputSchema,
   RemoteTaskStatusInputSchema,
   RemoteTaskSubmitInputSchema,
+  TraceparentSchema,
 } from '@neeko/protocol';
 import { z } from 'zod';
 import { verifyHostBearer } from './auth.js';
@@ -59,7 +60,7 @@ export function buildHostMcpServer(jobManager: JobManager): McpServer {
         arguments: z.record(z.string(), z.unknown()).optional(),
         callbackUrl: z.string().url().optional(),
         ttlMs: z.number().int().positive().optional(),
-        traceparent: z.string().min(1).optional(),
+        traceparent: TraceparentSchema.optional(),
       },
       annotations: { readOnlyHint: false, destructiveHint: false },
     },

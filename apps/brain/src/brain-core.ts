@@ -61,6 +61,8 @@ export interface AlwaysOnBrainOptions {
   readonly clock?: Clock;
   readonly personaProvider?: PersonaExpressionProvider;
   readonly reasoningProvider?: ReasoningModelProvider;
+  /** Provider model identifier surfaced on `gen_ai.chat` spans. */
+  readonly modelId?: string;
   readonly workerId?: string;
   readonly leaseTtlMs?: number;
   readonly coalesceWindowMs?: number;
@@ -108,6 +110,7 @@ export class AlwaysOnBrain {
   protected readonly clock: Clock;
   protected readonly personaProvider: PersonaExpressionProvider;
   protected readonly reasoningProvider: ReasoningModelProvider;
+  protected readonly modelId?: string;
   protected readonly workerId: string;
   protected readonly leaseTtlMs: number;
   protected readonly coalesceWindowMs: number;
@@ -145,6 +148,7 @@ export class AlwaysOnBrain {
     this.clock = options.clock ?? systemClock;
     this.personaProvider = options.personaProvider ?? new StubPersonaProvider();
     this.reasoningProvider = options.reasoningProvider ?? new StubReasoningProvider();
+    this.modelId = options.modelId?.trim() || undefined;
     this.workerId = options.workerId ?? `pid-${process.pid}`;
     this.leaseTtlMs = options.leaseTtlMs ?? 30_000;
     this.coalesceWindowMs = options.coalesceWindowMs ?? 350;
@@ -463,11 +467,20 @@ export class AlwaysOnBrain {
       event.source === 'voice_call_summary' ||
       event.payload.channelId === 'voice' ||
       event.payload.channelId === 'voice_fallback';
+    const isClient =
+      event.source === 'approval_decision' ||
+      event.source === 'call_response' ||
+      event.source === 'room_interaction';
+    const isSystem = event.source === 'timer' || event.source === 'system';
     const spanName = isMcpCallback
       ? SPAN_NAMES.MCP_CALLBACK
       : isVoice
         ? SPAN_NAMES.VOICE_TURN
-        : SPAN_NAMES.IM_TURN;
+        : isClient
+          ? SPAN_NAMES.CLIENT_TURN
+          : isSystem
+            ? SPAN_NAMES.SYSTEM_TURN
+            : SPAN_NAMES.IM_TURN;
     const parentContext = isMcpCallback
       ? context.active()
       : event.traceparent
@@ -487,7 +500,7 @@ export class AlwaysOnBrain {
         ...(isMcpCallback ? { root: true } : {}),
         ...(callbackLink ? { links: [callbackLink] } : {}),
         attributes: {
-          [ATTR.NEEKO_CHANNEL]: isVoice ? 'voice' : 'im',
+          [ATTR.NEEKO_CHANNEL]: isVoice ? 'voice' : isSystem ? 'system' : 'im',
           'neeko.inbox.source': event.source,
           'neeko.inbox.event_id': event.id,
         },

@@ -108,6 +108,41 @@ function normalizeOtlpUrl(rawEndpoint: string): string {
   return `${trimmed}/v1/traces`;
 }
 
+export interface RateLimitedOtlpErrorLoggerOptions {
+  readonly intervalMs?: number;
+  readonly now?: () => number;
+  readonly warn?: (message: string) => void;
+}
+
+/**
+ * Rate-limited warning for OTLP export failures. The primary JSONL sink keeps
+ * working when Phoenix is down, but operators still need one actionable signal
+ * instead of a totally silent trace gap.
+ */
+export function createRateLimitedOtlpErrorLogger(
+  prefix: string,
+  options: RateLimitedOtlpErrorLoggerOptions = {},
+): (error: Error) => void {
+  const intervalMs = options.intervalMs ?? 60_000;
+  const now = options.now ?? Date.now;
+  const warn = options.warn ?? ((message: string) => console.warn(message));
+  let lastLoggedAt: number | null = null;
+  let suppressed = 0;
+
+  return (error: Error): void => {
+    const at = now();
+    if (lastLoggedAt !== null && at - lastLoggedAt < intervalMs) {
+      suppressed += 1;
+      return;
+    }
+    const detail = error.message.replace(/\s+/g, ' ').slice(0, 300);
+    const suffix = suppressed > 0 ? ` (${suppressed} similar errors suppressed)` : '';
+    warn(`[neeko-telemetry] ${prefix}: ${detail}${suffix}`);
+    lastLoggedAt = at;
+    suppressed = 0;
+  };
+}
+
 /**
  * Initializes OpenTelemetry for a Neeko Node service (`neeko-gateway`,
  * `neeko-brain`, `neeko-mcp-host`).
@@ -145,9 +180,14 @@ export function initTelemetry(options: TelemetryOptions): TelemetryHandle {
       url: otlpEndpoint,
       timeoutMillis: 2000,
     });
+    const onOtlpError =
+      options.onOtlpError ??
+      createRateLimitedOtlpErrorLogger(
+        `OTLP export failed for ${options.serviceName}`,
+      );
     spanProcessors.push(
       new BatchSpanProcessor(
-        new SilentFallbackExporter(otlpExporter, options.onOtlpError),
+        new SilentFallbackExporter(otlpExporter, onOtlpError),
         {
           scheduledDelayMillis: 500,
           exportTimeoutMillis: 2000,

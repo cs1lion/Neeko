@@ -84,6 +84,7 @@ describe('initTelemetry & cross-process trace continuity', () => {
       traceDir,
       env: { OTEL_EXPORTER_OTLP_ENDPOINT: 'http://127.0.0.1:19999' },
       registerGlobal: false,
+      onOtlpError: () => undefined,
     });
     handles.push(dual);
     expect(dual.mode).toBe('dual-jsonl-otlp');
@@ -97,7 +98,7 @@ describe('initTelemetry & cross-process trace continuity', () => {
     expect(records.some((r) => r.name === SPAN_NAMES.IM_TURN)).toBe(true);
   });
 
-  it('connects client -> gateway -> brain -> async mcp-host under one W3C trace_id', async () => {
+  it('keeps one trace_id across sync hops and links the async mcp-host root span back', async () => {
     const traceDir = mkdtempSync(path.join(os.tmpdir(), 'neeko-e2e-'));
     tempDirs.push(traceDir);
 
@@ -157,12 +158,10 @@ describe('initTelemetry & cross-process trace continuity', () => {
     // 4. Async MCP Host picks up remote_task with Span Link back to Brain span
     const link = createSpanLinkFromTraceparent(persistedTaskTp);
     expect(link).toBeDefined();
-    const mcpParentCtx = extractContextFromTraceparent(persistedTaskTp);
-    const mcpSpan = mcpHost.tracer.startSpan(
-      SPAN_NAMES.MCP_EXECUTE,
-      { links: link ? [link] : [] },
-      mcpParentCtx,
-    );
+    const mcpSpan = mcpHost.tracer.startSpan(SPAN_NAMES.MCP_EXECUTE, {
+      links: link ? [link] : [],
+      root: true,
+    });
     mcpSpan.end();
 
     await Promise.all([
@@ -173,11 +172,12 @@ describe('initTelemetry & cross-process trace continuity', () => {
 
     const records = readAllSpans(traceDir);
     expect(records).toHaveLength(3);
-    for (const rec of records) {
+    for (const rec of records.filter((r) => r.service !== 'neeko-mcp-host')) {
       expect(rec.trace_id).toBe(expectedTraceId);
     }
 
     const mcpRecord = records.find((r) => r.service === 'neeko-mcp-host');
+    expect(mcpRecord?.trace_id).not.toBe(expectedTraceId);
     expect(mcpRecord?.links).toHaveLength(1);
     const firstLink = mcpRecord?.links[0];
     expect(firstLink?.trace_id).toBe(expectedTraceId);

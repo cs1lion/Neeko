@@ -15,7 +15,7 @@ pnpm --filter @neeko/telemetry test
 
 - `NEEKO_TRACE_DIR`: Explicit directory for daily JSONL trace files (highest priority; relative paths resolve from the monorepo root containing `pnpm-workspace.yaml`).
 - `NEEKO_DATA_DIR`: Shared data root; if `NEEKO_TRACE_DIR` is unset, resolves to `<NEEKO_DATA_DIR>/traces` (relative paths also resolve from the monorepo root so `gateway`, `brain`, and `mcp-host` write to a single sink).
-- `OTEL_EXPORTER_OTLP_ENDPOINT`: Optional OTLP HTTP trace endpoint (e.g. `http://localhost:6006/v1/traces` for local Arize Phoenix). Enables dual-write alongside JSONL and degrades silently if unreachable.
+- `OTEL_EXPORTER_OTLP_ENDPOINT`: Optional OTLP HTTP trace endpoint (e.g. `http://localhost:6006/v1/traces` for local Arize Phoenix). Enables dual-write alongside JSONL; unreachable endpoints fall back to JSONL-only with a rate-limited `console.warn` instead of failing a turn.
 - `NEEKO_TRACE_CAPTURE_CONTENT`: Set to `1` to record raw prompt/completion content; otherwise only 12-char SHA-256 hashes (`neeko.prompt_hash`, `neeko.soul_hash`) are recorded.
 
 ## Local JSONL Sink
@@ -27,11 +27,12 @@ pnpm --filter @neeko/telemetry test
 ## Cross-Process Correlation
 
 - Gateway creates the turn span (`neeko.im.turn` / `neeko.voice.turn` / `neeko.client.turn`) and forwards its W3C `traceparent` inside the `InboxEvent`.
-- Brain persists that value in SQLite (migration v4) and starts `neeko.im.turn` as a child; `gen_ai.chat` / `gen_ai.tool.call` nest under it.
-- `apps/client` stays SDK-free: `createW3CTraceparent()` is a ~40-line zero-dependency generator, so a browser voice turn still joins the same trace in the Gateway.
+- Brain persists that value in SQLite (migration v4) and starts the matching `neeko.im.turn` / `neeko.voice.turn` / `neeko.client.turn` / `neeko.system.turn` child; `gen_ai.chat` / `gen_ai.tool.call` nest under it.
+- `apps/client` stays SDK-free: `createW3CTraceparent()` is a ~40-line zero-dependency generator, so voice + approval/call/room turns still join the same trace in the Gateway.
 - Remote tasks are asynchronous, so `apps/mcp-host` starts `neeko.mcp.execute` on a fresh trace and attaches a **Span Link** back to the submitting Brain span instead of pretending to be its child.
 
 ## Redaction
 
-- Sensitive keys are matched segment-wise (`access_token`, `apiKey`, `Authorization`, `private-key`), while metrics such as `input_tokens` / `output_tokens` / `max_tokens` are left intact.
-- `Bearer …`, bare `sk-…`, and `ghp_…` credentials are replaced with `[REDACTED]`; `neeko.tool.args` / `neeko.tool.result` are re-parsed (when JSON-shaped), redacted recursively, and truncated again by the JSONL formatter as a defensive backstop.
+- Sensitive keys are matched case-insensitively on token/secret segments (`access_token`, `apiKey`, `accessToken`, `clientSecret`, `Authorization`, `private-key`), while metrics such as `input_tokens` / `output_tokens` / `max_tokens` are left intact.
+- `Bearer …`, bare `sk-…` / `ghp_…` / `github_pat_…` / `xoxb-…` / `AKIA…` / JWTs, and camelCase keys such as `accessToken` / `clientSecret` are replaced with `[REDACTED]`; `neeko.tool.args` / `neeko.tool.result` are re-parsed (when JSON-shaped), redacted recursively, and truncated again by the JSONL formatter as a defensive backstop.
+- Tool args/results are capped at 4 KB and redacted by default but are **not** gated by `NEEKO_TRACE_CAPTURE_CONTENT` (the eval trajectory needs them); treat untrusted external payloads accordingly.

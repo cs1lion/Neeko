@@ -1,6 +1,7 @@
 export const SPAN_NAMES = {
   CLIENT_TURN: 'neeko.client.turn',
   IM_TURN: 'neeko.im.turn',
+  SYSTEM_TURN: 'neeko.system.turn',
   VOICE_TURN: 'neeko.voice.turn',
   GEN_AI_CHAT: 'gen_ai.chat',
   GEN_AI_TOOL_CALL: 'gen_ai.tool.call',

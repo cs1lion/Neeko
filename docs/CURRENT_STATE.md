@@ -6,7 +6,7 @@
 - **Active Wave**: **Wave 1 — OTel Trajectory & Independent Eval** (`Wave 0` `#62` done; `Wave 1.1` `#63` in PR)
 - **Project Board (SSOT)**: [Neeko Evolution Board #1](https://github.com/users/cs1lion/projects/1) (`gh project item-list 1 --owner cs1lion`)
 - **Next Ready Slices**: `#64` (`[Wave 1.2] Voice FDB-v3 & Roark`) · `#65` (`[Wave 1.3] Eval Pass^3 & CLI Diff`)
-- **Green Gate Baseline**: `pnpm typecheck && pnpm test` — `77` test files / `527` tests passing
+- **Green Gate Baseline**: `pnpm typecheck && pnpm test` — `79` test files / `531` tests passing
 
 ## 1. Completed in Wave 1.1 (#63)
 - **`@neeko/telemetry` package**: `initTelemetry()` boots `NodeTracerProvider` + `BatchSpanProcessor` + async per-service JSONL (`YYYY-MM-DD-<service>.jsonl`), optional dual-write `OTEL_EXPORTER_OTLP_ENDPOINT` (local Arize Phoenix), and rate-limited offline OTLP warnings.
@@ -22,7 +22,7 @@
 - **Locked Decisions**: Standard OTel + W3C `traceparent` + local JSONL/SQLite + CLI Diff (`Pass^3`, DQA vs SMR, FDB-v3, Roark); local single-container Phoenix via OTLP; Memory V2 local-first Mem0 (`episodes` + FTS5 BM25, `character_id` + `visibility_scope`) × MindMem (`MentalStateSnapshot`, `silent_inform`, 0ms Dual-Clock Speculative Voice Mind, `#66`–`#68`, `#75`); persona/Foley 5-layer stack.
 
 ## 3. Eval Scorecard Baseline (Wave 1 Will Populate Live Numbers)
-- Unit/Integration Gate: `77` files / `527` tests green | Eval `Pass^3` / DQA / SMR / TTFA: *Pending Wave 1 (`#64`–`#65`)*
+- Unit/Integration Gate: `79` files / `531` tests green | Eval `Pass^3` / DQA / SMR / TTFA: *Pending Wave 1 (`#64`–`#65`)*
 
 ## 4. Next Concrete 30-Min Step (For Next Session)
 1. **Start `#64` (`[Wave 1.2]`)**: read `gh issue view 64` and `deepresearch/语音助手Eval与轨迹评测调研.pdf` (§1.2, §5.2); add the three-stage Voice latency breakdown (`ASR final -> LLM first token -> TTS first audio`) to the existing `neeko.voice.turn` span.
