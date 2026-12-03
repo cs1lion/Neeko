@@ -10,6 +10,8 @@
   "dependencies": {
     "@larksuiteoapi/node-sdk": "^1.76.0",
     "@neeko/protocol": "workspace:*",
+    "@neeko/telemetry": "workspace:*",
+    "@opentelemetry/api": "1.9.0",
     "imapflow": "^2.12.2",
     "nodemailer": "^10.6.1",
     "undici": "^8.13.1",

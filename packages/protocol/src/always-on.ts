@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { EmotionMomentTypeSchema } from './emotion.js';
+import { TraceparentSchema } from './traceparent.js';
 
 export const InboxEventSourceSchema = z.enum([
   'user_im',
@@ -26,6 +27,8 @@ export const InboxEventSchema = z.object({
   timestamp: z.string().datetime(),
   trustLevel: TrustLevelSchema,
   payload: z.record(z.string(), z.unknown()),
+  /** W3C trace context propagating the originating turn across processes. */
+  traceparent: TraceparentSchema.optional(),
 });
 export type InboxEvent = z.infer<typeof InboxEventSchema>;
 

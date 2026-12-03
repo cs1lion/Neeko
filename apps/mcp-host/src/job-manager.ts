@@ -1,6 +1,13 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { SpanKind, SpanStatusCode, type Tracer } from '@opentelemetry/api';
+import {
+  ATTR,
+  SPAN_NAMES,
+  createSpanLinkFromTraceparent,
+  getTracer,
+} from '@neeko/telemetry';
 import {
   canTransitionRemoteTaskStatus,
   isTerminalRemoteTaskStatus,
@@ -45,6 +52,8 @@ export interface HostJob {
   updatedAt: string;
   expiresAt: string;
   approvalId: string | null;
+  /** W3C trace context of the originating Brain turn. */
+  readonly traceparent?: string;
 }
 
 export interface PendingApprovalRequest {
@@ -77,6 +86,8 @@ export interface JobManagerOptions {
    */
   readonly workspaceDir?: string;
   readonly onLog?: (line: string) => void;
+  /** Optional explicit tracer; falls back to the global provider's tracer. */
+  readonly tracer?: Tracer;
 }
 
 interface PendingApproval {
@@ -107,6 +118,7 @@ export class JobManager {
   private readonly stateDir?: string;
   private readonly workspaceDir?: string;
   private readonly onLog: (line: string) => void;
+  private readonly tracer?: Tracer;
 
   private readonly jobs = new Map<string, HostJob>();
   private readonly jobsByRequestId = new Map<string, string>();
@@ -129,6 +141,7 @@ export class JobManager {
     this.stateDir = options.stateDir;
     this.workspaceDir = options.workspaceDir;
     this.onLog = options.onLog ?? (() => undefined);
+    this.tracer = options.tracer;
 
     if (this.stateDir) {
       fs.mkdirSync(path.join(this.stateDir, 'logs'), { recursive: true });
@@ -154,6 +167,7 @@ export class JobManager {
     arguments: Record<string, unknown>;
     callbackUrl?: string;
     ttlMs?: number;
+    traceparent?: string;
   }): { jobId: string; requestId: string; status: RemoteTaskStatus; acceptedAt: string; created: boolean } {
     // Phase 5 (#43) fail-closed domain routing: a `browser` job must never
     // silently fall back to the coding runner (wrong creds/tooling/egress
@@ -196,6 +210,7 @@ export class JobManager {
       updatedAt: nowIsoFrom(this.clock, nowMs),
       expiresAt: nowIsoFrom(this.clock, nowMs + ttlMs),
       approvalId: null,
+      traceparent: params.traceparent,
     };
 
     this.jobs.set(jobId, job);
@@ -238,6 +253,7 @@ export class JobManager {
       updatedAt: job.updatedAt,
       expiresAt: job.expiresAt,
       approvalId: job.approvalId,
+      traceparent: job.traceparent,
     };
   }
 
@@ -348,6 +364,40 @@ export class JobManager {
   }
 
   private async runJob(job: HostJob): Promise<void> {
+    const tracer = this.tracer ?? getTracer('neeko-mcp-host');
+    const link = createSpanLinkFromTraceparent(job.traceparent, {
+      [ATTR.NEEKO_REMOTE_TASK_ID]: job.jobId,
+    });
+    await tracer.startActiveSpan(
+      SPAN_NAMES.MCP_EXECUTE,
+      {
+        kind: SpanKind.SERVER,
+        root: true,
+        // Async queue handoff: the submit trace is preserved as a Link, not a
+        // parent, so a delayed job keeps its own trace while staying causally
+        // connected to the Gateway/Brain turn that submitted it.
+        links: link ? [link] : [],
+        attributes: {
+          [ATTR.GEN_AI_TOOL_NAME]: job.toolName,
+          [ATTR.NEEKO_REMOTE_TASK_ID]: job.jobId,
+          'neeko.remote_task.domain': job.domain,
+        },
+      },
+      async (span) => {
+        try {
+          await this.runJobInner(job);
+        } catch (err) {
+          span.recordException(err instanceof Error ? err : new Error(String(err)));
+          span.setStatus({ code: SpanStatusCode.ERROR });
+          throw err;
+        } finally {
+          span.end();
+        }
+      },
+    );
+  }
+
+  private async runJobInner(job: HostJob): Promise<void> {
     const abortController = new AbortController();
     this.abortControllers.set(job.jobId, abortController);
 
@@ -518,6 +568,7 @@ export class JobManager {
       requestId: job.requestId,
       hostId: this.hostId,
       timestamp: this.clock.nowIso(),
+      traceparent: job.traceparent,
       ...fields,
     } as unknown as RemoteTaskEvent;
 

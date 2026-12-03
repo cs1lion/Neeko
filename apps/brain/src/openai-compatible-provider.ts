@@ -11,6 +11,7 @@ import {
   type ReasoningToolCall,
   type ReasoningToolRequest,
   type ReasoningToolResponse,
+  type ReasoningUsage,
 } from '@neeko/protocol';
 import { StubPersonaProvider } from './persona.js';
 
@@ -26,11 +27,8 @@ export interface OpenAICompatibleProviderOptions {
   readonly jsonMode?: LlmJsonMode;
   readonly timeoutMs?: number;
   readonly fetchFn?: typeof fetch;
-  readonly onUsage?: (usage: { readonly inputTokens: number; readonly outputTokens: number }) => void;
-  readonly onStructuredUsage?: (usage: {
-    readonly inputTokens: number;
-    readonly outputTokens: number;
-  }) => void;
+  readonly onUsage?: (usage: ReasoningUsage) => void;
+  readonly onStructuredUsage?: (usage: ReasoningUsage) => void;
 }
 
 interface ChatCompletionApiResponse {
@@ -51,6 +49,10 @@ interface ChatCompletionApiResponse {
   readonly usage?: {
     readonly prompt_tokens?: number;
     readonly completion_tokens?: number;
+    readonly prompt_tokens_details?: {
+      readonly cached_tokens?: number;
+    };
+    readonly prompt_cache_hit_tokens?: number;
   };
   readonly error?: {
     readonly message?: string;
@@ -59,6 +61,21 @@ interface ChatCompletionApiResponse {
 
 function normalizeBaseUrl(raw: string): string {
   return raw.replace(/\/+$/, '');
+}
+
+function readReasoningUsage(
+  usage: ChatCompletionApiResponse['usage'],
+): ReasoningUsage {
+  const cached =
+    usage?.prompt_tokens_details?.cached_tokens ??
+    usage?.prompt_cache_hit_tokens;
+  return {
+    inputTokens: Number(usage?.prompt_tokens ?? 0),
+    outputTokens: Number(usage?.completion_tokens ?? 0),
+    ...(typeof cached === 'number' && Number.isFinite(cached)
+      ? { cachedInputTokens: cached }
+      : {}),
+  };
 }
 
 /**
@@ -175,14 +192,8 @@ export class OpenAICompatibleProvider
   private readonly jsonMode: LlmJsonMode;
   private readonly timeoutMs: number;
   private readonly fetchFn: typeof fetch;
-  private readonly onUsage?: (usage: {
-    readonly inputTokens: number;
-    readonly outputTokens: number;
-  }) => void;
-  private readonly onStructuredUsage?: (usage: {
-    readonly inputTokens: number;
-    readonly outputTokens: number;
-  }) => void;
+  private readonly onUsage?: (usage: ReasoningUsage) => void;
+  private readonly onStructuredUsage?: (usage: ReasoningUsage) => void;
 
   private supportsJsonObject = true;
 
@@ -203,7 +214,7 @@ export class OpenAICompatibleProvider
   private async postChatCompletion(
     endpoint: { baseUrl: string; apiKey: string; model: string },
     payload: Record<string, unknown>,
-  ): Promise<{ response: ChatCompletionApiResponse; usage: { inputTokens: number; outputTokens: number } }> {
+  ): Promise<{ response: ChatCompletionApiResponse; usage: ReasoningUsage }> {
     const signal = AbortSignal.timeout(this.timeoutMs);
     const res = await this.fetchFn(`${endpoint.baseUrl}/chat/completions`, {
       method: 'POST',
@@ -230,10 +241,7 @@ export class OpenAICompatibleProvider
     }
 
     const json = (await res.json()) as ChatCompletionApiResponse;
-    const usage = {
-      inputTokens: Number(json.usage?.prompt_tokens ?? 0),
-      outputTokens: Number(json.usage?.completion_tokens ?? 0),
-    };
+    const usage = readReasoningUsage(json.usage);
     if (usage.inputTokens > 0 || usage.outputTokens > 0) {
       this.onUsage?.(usage);
     }
@@ -255,7 +263,14 @@ export class OpenAICompatibleProvider
       request.messages,
     );
 
-    const totalUsage = { inputTokens: 0, outputTokens: 0 };
+    const totalUsage: {
+      inputTokens: number;
+      outputTokens: number;
+      cachedInputTokens?: number;
+    } = {
+      inputTokens: 0,
+      outputTokens: 0,
+    };
     const messages = [...baseMessages];
     let lastValidationError: string | null = null;
 
@@ -278,7 +293,7 @@ export class OpenAICompatibleProvider
 
       let completion: {
         response: ChatCompletionApiResponse;
-        usage: { inputTokens: number; outputTokens: number };
+        usage: ReasoningUsage;
       };
 
       try {
@@ -303,6 +318,10 @@ export class OpenAICompatibleProvider
 
       totalUsage.inputTokens += completion.usage.inputTokens;
       totalUsage.outputTokens += completion.usage.outputTokens;
+      if (typeof completion.usage.cachedInputTokens === 'number') {
+        totalUsage.cachedInputTokens =
+          (totalUsage.cachedInputTokens ?? 0) + completion.usage.cachedInputTokens;
+      }
       if (completion.usage.inputTokens > 0 || completion.usage.outputTokens > 0) {
         this.onStructuredUsage?.(completion.usage);
       }
@@ -445,11 +464,8 @@ export function createConfiguredProvidersFromEnv(
   env: Record<string, string | undefined>,
   options: {
     readonly fetchFn?: typeof fetch;
-    readonly onUsage?: (usage: { readonly inputTokens: number; readonly outputTokens: number }) => void;
-    readonly onStructuredUsage?: (usage: {
-      readonly inputTokens: number;
-      readonly outputTokens: number;
-    }) => void;
+    readonly onUsage?: (usage: ReasoningUsage) => void;
+    readonly onStructuredUsage?: (usage: ReasoningUsage) => void;
   } = {},
 ): ConfiguredProviders {
   const apiKey = env.NEEKO_LLM_API_KEY?.trim() ?? '';

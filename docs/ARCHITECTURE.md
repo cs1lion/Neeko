@@ -23,7 +23,7 @@ Neeko is an always-on 3D digital lifeform running in a cloud microVM (`instabox.
 
 ---
 
-## 2. Monorepo Boundaries (5 Packages)
+## 2. Monorepo Boundaries (STRICT)
 
 Node 22+ `pnpm` workspace with TypeScript `strict: true`:
 
@@ -31,6 +31,7 @@ Node 22+ `pnpm` workspace with TypeScript `strict: true`:
 | :--- | :--- | :--- |
 | `packages/protocol` | Single source of truth for Zod schemas (`avatar`, `emotion`, `always-on`, `providers`, `realtime`, `remote-task`, `room`, `voice`), deterministic `emotion-engine.ts`, and provider/adapter/plugin interfaces | **Zero** network I/O, **zero** AI vendor SDK imports |
 | `packages/memory` | Markdown + YAML frontmatter durable memory (`memory-store.ts`, `dreaming.ts`, `atomic-fs.ts`) and structured JSON mood/task state | 100% unit-testable offline without LLMs |
+| `packages/telemetry` | OTel Node tracer bootstrap (`init.ts`), async per-service JSONL (`jsonl-exporter.ts`), optional Phoenix OTLP dual-write, W3C `traceparent` helpers, and record redaction | Zero AI vendor SDK imports; consumed by Gateway/Brain/MCP Host only. `apps/client` stays zero-OTel-SDK with its local `createW3CTraceparent()` |
 | `apps/client` | Mobile-first (iOS Safari/PWA) 3D VRM room: headless `src/engine/` (`AvatarRuntime`), R3F adapter `src/scene/`, WebAudio/Worklets `src/audio/`, HUD `src/components/` | **Never** import AI vendor SDKs or store secrets; follow [apps/client/AGENTS.md](../apps/client/AGENTS.md) |
 | `apps/gateway` | Always-online public edge server: owner auth/CSRF, static asset streaming, IM adapters (`ChannelHub`), `/ws` & `/ws/voice` bridges, `VoiceSessionCoordinator`, email proxy, InstaBox wake & cron patrol | Stateless edge; holds Tier 2 credentials; follow [apps/gateway/AGENTS.md](../apps/gateway/AGENTS.md) |
 | `apps/brain` | Always-on core inside `instabox.sh` (or local): `node:sqlite` Inbox/Timers/Outbox/Approvals/RemoteTasks (`brain-core.ts`, `governed-brain.ts`), OpenAI-Compatible dual brain, SSRF-pinned tools, nightly Dreaming | **Never** stores raw long-lived third-party keys on disk; follow [apps/brain/AGENTS.md](../apps/brain/AGENTS.md) |

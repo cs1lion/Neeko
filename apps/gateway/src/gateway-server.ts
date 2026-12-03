@@ -404,6 +404,7 @@ export class GatewayServer {
               decision: parsed.decision,
               clientRequestId: parsed.clientRequestId,
             },
+            ...(parsed.traceparent ? { traceparent: parsed.traceparent } : {}),
           };
           await this.brainTransport.enqueueEvent(event);
           break;
@@ -422,6 +423,7 @@ export class GatewayServer {
                 ? { voiceTakeover: parsed.voiceTakeover }
                 : {}),
             },
+            ...(parsed.traceparent ? { traceparent: parsed.traceparent } : {}),
           };
           await this.brainTransport.enqueueEvent(event);
           break;
@@ -434,6 +436,7 @@ export class GatewayServer {
             timestamp: nowIso,
             trustLevel: 'trusted',
             payload: parsed.interaction,
+            ...(parsed.traceparent ? { traceparent: parsed.traceparent } : {}),
           };
           await this.brainTransport.enqueueEvent(event);
           break;
@@ -663,6 +666,9 @@ export class GatewayServer {
             timestamp: parsed.data.timestamp,
             trustLevel: 'untrusted',
             payload: parsed.data,
+            ...(parsed.data.traceparent
+              ? { traceparent: parsed.data.traceparent }
+              : {}),
           });
           const result = await this.brainTransport.enqueueEvent(event);
           sendJson(res, 202, { accepted: true, ...result });

@@ -201,6 +201,8 @@ interface ActiveSessionState {
   context: VoiceContextSnapshot | null;
   activeInputTurnId: number;
   activeOutputTurnId: number;
+  /** Per-turn W3C traceparent supplied by the zero-SDK browser client. */
+  turnTraceparent?: string;
   userSpeaking: boolean;
   asrFinishing: boolean;
   assistantBusy: boolean;
@@ -565,6 +567,7 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
         }
         state.userSpeaking = true;
         state.activeInputTurnId = msg.turnId;
+        state.turnTraceparent = msg.traceparent;
         state.lastPartialDecisionText = '';
         state.partialDecisionSeq += 1;
         state.partialBackchannelEmittedTurnId = null;
@@ -643,6 +646,9 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
 
       case 'voice.utterance.end': {
         this.resetIdleTimer(state);
+        // The start boundary normally wins; keep the end traceparent as a
+        // fallback for clients that reconnect mid-utterance.
+        state.turnTraceparent ??= msg.traceparent;
         state.userSpeaking = false;
         const asr = state.activeAsr;
         const inputTurnId = state.activeInputTurnId;
@@ -1527,6 +1533,9 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
             callScoped: true,
             voiceSessionId: state.sessionId,
           },
+          ...(state.turnTraceparent
+            ? { traceparent: state.turnTraceparent }
+            : {}),
         };
         void this.brainTransport.enqueueEvent(inboxEvent).catch((err) => {
           this.onLog?.(`Failed to dispatch voice tool: ${sanitizeDiagnosticError(err)}`);
@@ -1737,6 +1746,7 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
       timestamp: endedAtIso,
       trustLevel: 'trusted',
       payload: summaryPayload,
+      ...(state.turnTraceparent ? { traceparent: state.turnTraceparent } : {}),
     };
 
     await this.brainTransport.enqueueEvent(event).catch((err) => {

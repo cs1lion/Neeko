@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ApprovalRiskLevelSchema } from './always-on.js';
+import { TraceparentSchema } from './traceparent.js';
 
 /**
  * Phase 1 (#26) — Remote task protocol between Neeko's always-on Brain and the
@@ -74,6 +75,8 @@ export const RemoteTaskSchema = z.object({
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
   expiresAt: z.string().datetime().nullable().optional(),
+  /** W3C trace context of the originating Brain turn (async correlation). */
+  traceparent: TraceparentSchema.optional(),
 });
 export type RemoteTask = z.infer<typeof RemoteTaskSchema>;
 
@@ -92,6 +95,8 @@ const BaseRemoteTaskEventFields = {
   requestId: z.string().min(1),
   hostId: z.string().min(1),
   timestamp: z.string().datetime(),
+  /** Echoed from the originating remote_task so callbacks can Span Link back. */
+  traceparent: TraceparentSchema.optional(),
 };
 
 export const RemoteTaskProgressEventSchema = z.object({
@@ -178,6 +183,8 @@ export const RemoteTaskSubmitInputSchema = z.object({
   arguments: z.record(z.string(), z.unknown()).default({}),
   callbackUrl: z.string().url().optional(),
   ttlMs: z.number().int().positive().optional(),
+  /** W3C trace context of the Brain turn that submitted this task. */
+  traceparent: TraceparentSchema.optional(),
 });
 export type RemoteTaskSubmitInput = z.infer<typeof RemoteTaskSubmitInputSchema>;
 

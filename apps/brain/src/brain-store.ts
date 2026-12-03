@@ -330,6 +330,18 @@ export class SqliteBrainStore implements BrainStore {
         COMMIT;
       `);
     }
+
+    if (currentVersion < 4) {
+      db.exec(`
+        BEGIN;
+
+        ALTER TABLE inbox_events ADD COLUMN traceparent TEXT;
+        ALTER TABLE remote_tasks ADD COLUMN traceparent TEXT;
+
+        PRAGMA user_version = 4;
+        COMMIT;
+      `);
+    }
   }
 
   public inspectPragmas(): SqlitePragmaInfo {
@@ -446,8 +458,9 @@ export class SqliteBrainStore implements BrainStore {
       .prepare(
         `INSERT INTO inbox_events (
           id, source, idempotency_key, timestamp, trust_level, payload_json,
-          status, lease_id, attempts, last_error, available_at, created_at, processed_at
-        ) VALUES (?, ?, ?, ?, ?, ?, 'pending', NULL, 0, NULL, ?, ?, NULL)
+          status, lease_id, attempts, last_error, available_at, created_at, processed_at,
+          traceparent
+        ) VALUES (?, ?, ?, ?, ?, ?, 'pending', NULL, 0, NULL, ?, ?, NULL, ?)
         ON CONFLICT(idempotency_key) DO NOTHING`,
       )
       .run(
@@ -459,6 +472,7 @@ export class SqliteBrainStore implements BrainStore {
         JSON.stringify(validated.payload),
         availableAt,
         nowIso,
+        validated.traceparent ?? null,
       );
 
     return { inserted: Number(res.changes) === 1 };
@@ -502,7 +516,7 @@ export class SqliteBrainStore implements BrainStore {
       const rows = db
         .prepare(
           `SELECT id, source, idempotency_key, timestamp, trust_level, payload_json,
-                  status, lease_id, attempts, last_error, available_at
+                  status, lease_id, attempts, last_error, available_at, traceparent
            FROM inbox_events
            WHERE status = 'pending' AND available_at <= ?
            ORDER BY
@@ -528,6 +542,7 @@ export class SqliteBrainStore implements BrainStore {
         attempts: number;
         last_error: string | null;
         available_at: string;
+        traceparent: string | null;
       }>;
 
       const claimStmt = db.prepare(
@@ -552,6 +567,7 @@ export class SqliteBrainStore implements BrainStore {
             attempts: row.attempts,
             lastError: row.last_error,
             availableAt: row.available_at,
+            traceparent: row.traceparent ?? undefined,
           });
         }
       }
@@ -664,7 +680,7 @@ export class SqliteBrainStore implements BrainStore {
     const rows = db
       .prepare(
         `SELECT id, source, idempotency_key, timestamp, trust_level, payload_json,
-                status, lease_id, attempts, last_error, available_at
+                status, lease_id, attempts, last_error, available_at, traceparent
          FROM inbox_events
          WHERE status = 'completed'
          ORDER BY created_at DESC, rowid DESC
@@ -682,6 +698,7 @@ export class SqliteBrainStore implements BrainStore {
       attempts: number;
       last_error: string | null;
       available_at: string;
+      traceparent: string | null;
     }>;
 
     const filtered: StoredInboxEvent[] = [];
@@ -702,6 +719,7 @@ export class SqliteBrainStore implements BrainStore {
         attempts: row.attempts,
         lastError: row.last_error,
         availableAt: row.available_at,
+        traceparent: row.traceparent ?? undefined,
       });
     }
     return filtered;
@@ -829,8 +847,9 @@ export class SqliteBrainStore implements BrainStore {
       const insertInbox = db.prepare(
         `INSERT INTO inbox_events (
           id, source, idempotency_key, timestamp, trust_level, payload_json,
-          status, lease_id, attempts, last_error, available_at, created_at, processed_at
-        ) VALUES (?, 'timer', ?, ?, 'trusted', ?, 'pending', NULL, 0, NULL, ?, ?, NULL)
+          status, lease_id, attempts, last_error, available_at, created_at, processed_at,
+          traceparent
+        ) VALUES (?, 'timer', ?, ?, 'trusted', ?, 'pending', NULL, 0, NULL, ?, ?, NULL, ?)
         ON CONFLICT(idempotency_key) DO NOTHING`,
       );
 
@@ -863,6 +882,7 @@ export class SqliteBrainStore implements BrainStore {
           JSON.stringify(inboxEvent.payload),
           nowIso,
           nowIso,
+          inboxEvent.traceparent ?? null,
         );
 
         if (timer.kind === 'follow_up') {
@@ -1086,8 +1106,9 @@ export class SqliteBrainStore implements BrainStore {
       db.prepare(
         `INSERT INTO remote_tasks (
           job_id, request_id, host_id, tool_name, domain, status, summary,
-          artifact_refs_json, approval_id, error_message, created_at, updated_at, expires_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          artifact_refs_json, approval_id, error_message, created_at, updated_at, expires_at,
+          traceparent
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
         validated.jobId,
         validated.requestId,
@@ -1102,6 +1123,7 @@ export class SqliteBrainStore implements BrainStore {
         validated.createdAt,
         validated.updatedAt,
         validated.expiresAt ?? null,
+        validated.traceparent ?? null,
       );
 
       return { task: validated, created: true };
@@ -1113,7 +1135,7 @@ export class SqliteBrainStore implements BrainStore {
     const row = db
       .prepare(
         `SELECT job_id, request_id, host_id, tool_name, domain, status, summary,
-                artifact_refs_json, approval_id, error_message, created_at, updated_at, expires_at
+                artifact_refs_json, approval_id, error_message, created_at, updated_at, expires_at, traceparent
          FROM remote_tasks WHERE job_id = ?`,
       )
       .get(jobId) as Parameters<SqliteBrainStore['mapRemoteTaskRow']>[0] | undefined;
@@ -1142,7 +1164,7 @@ export class SqliteBrainStore implements BrainStore {
       const row = db
         .prepare(
           `SELECT job_id, request_id, host_id, tool_name, domain, status, summary,
-                  artifact_refs_json, approval_id, error_message, created_at, updated_at, expires_at
+                  artifact_refs_json, approval_id, error_message, created_at, updated_at, expires_at, traceparent
            FROM remote_tasks WHERE job_id = ?`,
         )
         .get(jobId) as Parameters<SqliteBrainStore['mapRemoteTaskRow']>[0] | undefined;
@@ -1196,7 +1218,7 @@ export class SqliteBrainStore implements BrainStore {
     const rows = db
       .prepare(
         `SELECT job_id, request_id, host_id, tool_name, domain, status, summary,
-                artifact_refs_json, approval_id, error_message, created_at, updated_at, expires_at
+                artifact_refs_json, approval_id, error_message, created_at, updated_at, expires_at, traceparent
          FROM remote_tasks
          WHERE status IN ('queued', 'running', 'waiting_approval')
          ORDER BY updated_at ASC, rowid ASC`,
@@ -1216,7 +1238,7 @@ export class SqliteBrainStore implements BrainStore {
       const rows = db
         .prepare(
           `SELECT job_id, request_id, host_id, tool_name, domain, status, summary,
-                  artifact_refs_json, approval_id, error_message, created_at, updated_at, expires_at
+                  artifact_refs_json, approval_id, error_message, created_at, updated_at, expires_at, traceparent
            FROM remote_tasks
            WHERE status IN ('queued', 'running', 'waiting_approval')
              AND expires_at IS NOT NULL
@@ -1251,7 +1273,7 @@ export class SqliteBrainStore implements BrainStore {
     const row = db
       .prepare(
         `SELECT job_id, request_id, host_id, tool_name, domain, status, summary,
-                artifact_refs_json, approval_id, error_message, created_at, updated_at, expires_at
+                artifact_refs_json, approval_id, error_message, created_at, updated_at, expires_at, traceparent
          FROM remote_tasks WHERE request_id = ?`,
       )
       .get(requestId) as Parameters<SqliteBrainStore['mapRemoteTaskRow']>[0] | undefined;
@@ -1272,6 +1294,7 @@ export class SqliteBrainStore implements BrainStore {
     created_at: string;
     updated_at: string;
     expires_at: string | null;
+    traceparent: string | null;
   }): RemoteTask {
     return RemoteTaskSchema.parse({
       jobId: row.job_id,
@@ -1287,6 +1310,7 @@ export class SqliteBrainStore implements BrainStore {
       createdAt: row.created_at,
       updatedAt: row.updated_at,
       expiresAt: row.expires_at,
+      traceparent: row.traceparent ?? undefined,
     });
   }
 

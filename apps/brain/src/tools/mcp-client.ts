@@ -41,7 +41,7 @@ export interface McpRpcClient {
   callTool(
     name: string,
     args: Record<string, unknown>,
-    options?: { readonly timeoutMs?: number },
+    options?: { readonly timeoutMs?: number; readonly traceparent?: string },
   ): Promise<McpToolCallResult>;
 }
 
@@ -141,12 +141,18 @@ export class StreamableHttpMcpClient implements McpRpcClient {
   public async callTool(
     name: string,
     args: Record<string, unknown>,
-    options?: { readonly timeoutMs?: number },
+    options?: { readonly timeoutMs?: number; readonly traceparent?: string },
   ): Promise<McpToolCallResult> {
     const timeout = options?.timeoutMs ?? this.requestTimeoutMs;
     return this.withReconnect(async (client) => {
       const res = await client.callTool(
-        { name, arguments: args },
+        {
+          name,
+          arguments: args,
+          ...(options?.traceparent
+            ? { _meta: { traceparent: options.traceparent } }
+            : {}),
+        },
         undefined,
         { timeout },
       );

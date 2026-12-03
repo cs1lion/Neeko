@@ -53,6 +53,7 @@ export interface SubmitRemoteTaskParams {
   readonly domain: RemoteTask['domain'];
   readonly arguments?: Record<string, unknown>;
   readonly ttlMs?: number;
+  readonly traceparent?: string;
 }
 
 export interface SubmitRemoteTaskResult {
@@ -109,6 +110,7 @@ export class RemoteTaskCoordinator {
       arguments: params.arguments ?? {},
       ...(this.callbackUrl ? { callbackUrl: this.callbackUrl } : {}),
       ttlMs: params.ttlMs ?? this.defaultTtlMs,
+      ...(params.traceparent ? { traceparent: params.traceparent } : {}),
     });
 
     if (!this.mcpPlugin) {
@@ -121,6 +123,9 @@ export class RemoteTaskCoordinator {
       arguments: input.arguments,
       ttlMs: input.ttlMs,
       ...(input.callbackUrl ? { callbackUrl: input.callbackUrl } : {}),
+      ...(input.traceparent ? { traceparent: input.traceparent } : {}),
+    }, {
+      ...(input.traceparent ? { traceparent: input.traceparent } : {}),
     });
     if (exec.isError) {
       throw new Error(exec.text || 'Remote host rejected tasks.submit');
@@ -142,6 +147,7 @@ export class RemoteTaskCoordinator {
       createdAt: nowIso,
       updatedAt: nowIso,
       expiresAt: new Date(this.clock.nowMs() + (input.ttlMs ?? this.defaultTtlMs)).toISOString(),
+      traceparent: input.traceparent,
     });
     // Idempotency: a retried submit for the same requestId keeps the FIRST
     // persisted job (host-side dedup may return a different jobId string).

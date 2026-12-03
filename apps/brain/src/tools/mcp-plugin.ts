@@ -1,4 +1,12 @@
 import crypto from 'node:crypto';
+import { SpanKind, SpanStatusCode, type Tracer } from '@opentelemetry/api';
+import {
+  ATTR,
+  SPAN_NAMES,
+  getTracer,
+  injectTraceparent,
+  serializeAndTruncate,
+} from '@neeko/telemetry';
 import {
   ToolFactSchema,
   systemClock,
@@ -59,6 +67,7 @@ export interface McpActionPluginOptions {
   readonly maxOutputChars?: number;
   readonly callTimeoutMs?: number;
   readonly clock?: Clock;
+  readonly tracer?: Tracer;
 }
 
 export class McpActionPlugin implements ActionPlugin {
@@ -70,6 +79,7 @@ export class McpActionPlugin implements ActionPlugin {
   private readonly maxOutputChars: number;
   private readonly callTimeoutMs?: number;
   private readonly clock: Clock;
+  private readonly tracer?: Tracer;
   private discoveredActions: ActionDescriptor[] = [];
   private remoteToolNames: ReadonlySet<string> = new Set();
   private readonly actionNameToRemoteTool = new Map<string, McpRemoteToolDefinition>();
@@ -82,6 +92,7 @@ export class McpActionPlugin implements ActionPlugin {
     this.maxOutputChars = options.maxOutputChars ?? 8_000;
     this.callTimeoutMs = options.callTimeoutMs;
     this.clock = options.clock ?? systemClock;
+    this.tracer = options.tracer;
   }
 
   public get actions(): readonly ActionDescriptor[] {
@@ -157,19 +168,55 @@ export class McpActionPlugin implements ActionPlugin {
   public async invokeControlTool(
     toolName: McpControlPlaneTool,
     args: Record<string, unknown>,
-    options: { readonly timeoutMs?: number } = {},
+    options: { readonly timeoutMs?: number; readonly traceparent?: string } = {},
   ): Promise<McpControlToolResult> {
     if (!MCP_CONTROL_PLANE_TOOLS.has(toolName)) {
       throw new Error(`${toolName} is not an MCP control-plane tool`);
     }
-    const result = await this.options.client.callTool(toolName, args, {
-      timeoutMs: options.timeoutMs ?? this.callTimeoutMs,
-    });
-    return {
-      text: flattenContent(result.content),
-      ...(result.structuredContent ? { structured: result.structuredContent } : {}),
-      isError: result.isError === true,
-    };
+    const tracer = this.tracer ?? getTracer('neeko-brain');
+    const serializedArgs = serializeAndTruncate(args);
+    return tracer.startActiveSpan(
+      SPAN_NAMES.GEN_AI_TOOL_CALL,
+      {
+        kind: SpanKind.CLIENT,
+        attributes: {
+          [ATTR.GEN_AI_TOOL_NAME]: toolName,
+          [ATTR.NEEKO_TOOL_ARGS]: serializedArgs.serialized,
+          [ATTR.NEEKO_TOOL_ARGS_ORIGINAL_BYTES]: serializedArgs.originalBytes,
+          'neeko.mcp.control_plane': true,
+          'neeko.mcp.host_id': this.options.hostId,
+        },
+      },
+      async (span) => {
+        try {
+          const result = await this.options.client.callTool(toolName, args, {
+            timeoutMs: options.timeoutMs ?? this.callTimeoutMs,
+            traceparent: options.traceparent ?? injectTraceparent(),
+          });
+          const output: McpControlToolResult = {
+            text: flattenContent(result.content),
+            ...(result.structuredContent ? { structured: result.structuredContent } : {}),
+            isError: result.isError === true,
+          };
+          const serializedResult = serializeAndTruncate(output);
+          span.setAttribute(ATTR.NEEKO_TOOL_RESULT, serializedResult.serialized);
+          span.setAttribute(ATTR.NEEKO_TOOL_RESULT_ORIGINAL_BYTES, serializedResult.originalBytes);
+          if (output.isError) {
+            span.setStatus({
+              code: SpanStatusCode.ERROR,
+              message: 'MCP control-plane tool returned an error',
+            });
+          }
+          return output;
+        } catch (err) {
+          span.recordException(err instanceof Error ? err : new Error(String(err)));
+          span.setStatus({ code: SpanStatusCode.ERROR });
+          throw err;
+        } finally {
+          span.end();
+        }
+      },
+    );
   }
 
   public async execute(invocation: ActionInvocation): Promise<ActionExecutionResult> {
@@ -192,6 +239,7 @@ export class McpActionPlugin implements ActionPlugin {
     try {
       const result = await this.options.client.callTool(remoteTool.name, invocation.arguments, {
         timeoutMs: this.callTimeoutMs,
+        traceparent: injectTraceparent(),
       });
 
       const rawText = flattenContent(result.content);

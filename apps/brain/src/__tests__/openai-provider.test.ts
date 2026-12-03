@@ -123,6 +123,59 @@ describe('OpenAICompatibleProvider (Step 4 T2)', () => {
     expect(srv.requests[2]?.body.response_format).toBeUndefined();
   });
 
+  it('extracts prompt-cache hit tokens from both OpenAI-compatible usage shapes', async () => {
+    const usages: Array<{ inputTokens: number; outputTokens: number; cachedInputTokens?: number }> =
+      [];
+    const srv = await startFakeOpenAiServer((_req, res, index) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          choices: [{ message: { role: 'assistant', content: '{"answer":"ok"}' } }],
+          usage:
+            index === 0
+              ? {
+                  prompt_tokens: 100,
+                  completion_tokens: 10,
+                  prompt_tokens_details: { cached_tokens: 64 },
+                }
+              : {
+                  prompt_tokens: 100,
+                  completion_tokens: 10,
+                  prompt_cache_hit_tokens: 32,
+                },
+        }),
+      );
+    });
+    closers.push(srv.close);
+
+    const provider = new OpenAICompatibleProvider({
+      baseUrl: srv.baseUrl,
+      apiKey: 'ibsec_placeholder',
+      model: 'test-model',
+      jsonMode: 'prompt_only',
+      onUsage: (u) => usages.push(u),
+    });
+    const Schema = z.object({ answer: z.string() });
+
+    const first = await provider.generateStructured({
+      systemPrompt: 'JSON',
+      messages: [{ role: 'user', content: 'first' }],
+      outputSchema: Schema,
+    });
+    const second = await provider.generateStructured({
+      systemPrompt: 'JSON',
+      messages: [{ role: 'user', content: 'second' }],
+      outputSchema: Schema,
+    });
+
+    expect(first.usage).toEqual({ inputTokens: 100, outputTokens: 10, cachedInputTokens: 64 });
+    expect(second.usage).toEqual({ inputTokens: 100, outputTokens: 10, cachedInputTokens: 32 });
+    expect(usages).toEqual([
+      { inputTokens: 100, outputTokens: 10, cachedInputTokens: 64 },
+      { inputTokens: 100, outputTokens: 10, cachedInputTokens: 32 },
+    ]);
+  });
+
   it('retries exactly once on Zod/JSON failure and throws cleanly if the repair attempt also fails', async () => {
     const srv = await startFakeOpenAiServer((_req, res, index) => {
       res.writeHead(200, { 'content-type': 'application/json' });
