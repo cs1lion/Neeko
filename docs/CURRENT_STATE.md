@@ -11,7 +11,7 @@
 ## 1. Completed in Wave 0
 - **P0 Security & Harness Fixes**: [governed-brain.ts](../apps/brain/src/governed-brain.ts#L1660-L1767) now scans/wraps `mcp.*` & `remote_task.*` as `untrusted` (`source: 'mcp_host'`, blocks injection writes) and preserves `toolObservation` as `tool_brain_observation` when `facts.length > 0`; +2 unit tests in [dual-brain-budget.test.ts](../apps/brain/src/__tests__/dual-brain-budget.test.ts#L345-L570).
 - **Cross-Session Continuity Docs**: Added [ROADMAP.md](ROADMAP.md), `CURRENT_STATE.md`, updated [AGENTS.md](../AGENTS.md) & [ARCHITECTURE.md](ARCHITECTURE.md) (Epic #25 marked `Done`).
-- **Workspace & GitHub Hygiene**: Removed `.worktrees/` & `.cindy-worktrees/`; renamed `deepreserch/` -> `deepresearch/` (local-only in `.gitignore`, includes MindMem analysis); closed `#15`/`#16`; created Wave 0–4 Milestones, labels, Issues `#62`–`#74`, and Project #1.
+- **Workspace & GitHub Hygiene**: Removed `.worktrees/` & `.cindy-worktrees/`; renamed `deepreserch/` -> `deepresearch/` (tracked in Git, includes MindMem analysis); closed `#15`/`#16`; created Wave 0–4 Milestones, labels, Issues `#62`–`#74`, and Project #1.
 
 ## 2. Locked Decisions & 10–100× Multiplier Targets
 - **Board**: Pure GitHub Projects v2 + Issues (`cs1lion/Neeko`), no Notion board sync (`devlog/` keeps `pnpm devlog:sync`).
