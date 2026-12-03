@@ -24,5 +24,5 @@
 - Unit/Integration Gate: `67` files / `500` tests green | Eval `Pass^3` / DQA / SMR / TTFA: *Pending Wave 1 (`#63`–`#65`)*
 
 ## 4. Next Concrete 30-Min Step (For Next Session)
-1. **Start `#63` (`[Wave 1.1]`)**: move `#63` to `In Progress` on Project #1, read `gh issue view 63` and `deepresearch/语音助手Eval与轨迹评测调研.pdf` (§1.2, §5.2).
-2. **Implement OTel + W3C `traceparent` Spine**: wire `@opentelemetry/api` + `@opentelemetry/sdk-node` across `Gateway -> Brain -> MCP Host` (`gen_ai.*` + `neeko.*`), defaulting to local JSONL trajectory sink with env toggle to local Arize Phoenix OTLP.
+1. **Start `#63` (`[Wave 1.1]`)**: read `gh issue view 63` and `deepresearch/语音助手Eval与轨迹评测调研.pdf` (§1.2, §5.2).
+2. **Implement OTel + W3C `traceparent` Spine**: wire `@opentelemetry/api` + `@opentelemetry/sdk-node` across the 3 Node services (`Gateway -> Brain -> MCP Host`, `gen_ai.*` + `neeko.*`), defaulting to local JSONL trajectory sink with env toggle to local Arize Phoenix OTLP; keep `apps/client` zero-OTel-SDK (`src/engine/` untouched, only lightweight `traceparent` string pass-through at discrete WS/audio boundaries).
