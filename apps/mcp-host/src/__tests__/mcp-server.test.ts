@@ -12,6 +12,7 @@ import { verifyHostBearer } from '../auth.js';
 
 const AUTH_TOKEN = 'host-bearer-token-abcdef-0123456789';
 const CALLBACK_SECRET = 'host-callback-secret-0123456789';
+const SUBMIT_TRACEPARENT = '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01';
 
 describe('mcp-host auth (fail-closed Bearer)', () => {
   it('rejects missing, malformed, and wrong tokens; accepts exact token', () => {
@@ -174,6 +175,7 @@ describe('apps/mcp-host end-to-end (real MCP wire ↔ signed Gateway callbacks)'
         domain: 'coding',
         arguments: { prompt: 'fix flaky lighting test' },
       },
+      _meta: { traceparent: SUBMIT_TRACEPARENT },
     });
     const submitOut = submitted.structuredContent as {
       jobId: string;
@@ -182,6 +184,7 @@ describe('apps/mcp-host end-to-end (real MCP wire ↔ signed Gateway callbacks)'
     };
     expect(submitOut.status).toBe('queued');
     const jobId = submitOut.jobId;
+    expect(jobManager.getStatus(jobId)?.traceparent).toBe(SUBMIT_TRACEPARENT);
 
     // Idempotent retry returns the same job without relaunching.
     const retry = await client.callTool({
@@ -239,6 +242,7 @@ describe('apps/mcp-host end-to-end (real MCP wire ↔ signed Gateway callbacks)'
     expect(completed.artifactRefs.some((a) => a.kind === 'pr')).toBe(true);
     // Log artifact always accompanies completion.
     expect(completed.artifactRefs.some((a) => a.kind === 'log')).toBe(true);
+    expect(completed.traceparent).toBe(SUBMIT_TRACEPARENT);
 
     // --- stateless transport reuse: many sequential calls must not error ---
     for (let i = 0; i < 3; i += 1) {

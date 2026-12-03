@@ -11,6 +11,8 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@neeko/protocol": "workspace:*",
+    "@neeko/telemetry": "workspace:*",
+    "@opentelemetry/api": "1.9.0",
     "playwright-core": "1.52.0",
     "zod": "^3.25.76"
   }

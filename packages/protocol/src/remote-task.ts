@@ -74,6 +74,8 @@ export const RemoteTaskSchema = z.object({
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
   expiresAt: z.string().datetime().nullable().optional(),
+  /** W3C trace context of the originating Brain turn (async correlation). */
+  traceparent: z.string().min(1).optional(),
 });
 export type RemoteTask = z.infer<typeof RemoteTaskSchema>;
 
@@ -92,6 +94,8 @@ const BaseRemoteTaskEventFields = {
   requestId: z.string().min(1),
   hostId: z.string().min(1),
   timestamp: z.string().datetime(),
+  /** Echoed from the originating remote_task so callbacks can Span Link back. */
+  traceparent: z.string().min(1).optional(),
 };
 
 export const RemoteTaskProgressEventSchema = z.object({
@@ -178,6 +182,8 @@ export const RemoteTaskSubmitInputSchema = z.object({
   arguments: z.record(z.string(), z.unknown()).default({}),
   callbackUrl: z.string().url().optional(),
   ttlMs: z.number().int().positive().optional(),
+  /** W3C trace context of the Brain turn that submitted this task. */
+  traceparent: z.string().min(1).optional(),
 });
 export type RemoteTaskSubmitInput = z.infer<typeof RemoteTaskSubmitInputSchema>;
 

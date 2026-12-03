@@ -1,10 +1,20 @@
 import crypto from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { systemClock, type BrainDeltaEvent } from '../../packages/protocol/src/index.js';
+import {
+  ATTR,
+  SPAN_NAMES,
+  createSpanLinkFromTraceparent,
+  initTelemetry,
+  injectTraceparent,
+  type JsonlSpanRecord,
+  type TelemetryHandle,
+} from '../../packages/telemetry/src/index.js';
 import { FileMemoryStore, removeTreeRobust } from '../../packages/memory/src/index.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
@@ -141,6 +151,18 @@ async function waitFor<T>(probe: () => Promise<T | null>, timeoutMs: number): Pr
   }
 }
 
+function readSpans(traceDir: string, service: string): JsonlSpanRecord[] {
+  return readdirSync(traceDir)
+    .filter((file) => file.endsWith(`-${service}.jsonl`))
+    .flatMap((file) =>
+      readFileSync(path.join(traceDir, file), 'utf8')
+        .trim()
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as JsonlSpanRecord),
+    );
+}
+
 describe('remote task end-to-end (real MCP server + real HMAC callbacks)', () => {
   const cleanups: Array<() => Promise<void>> = [];
 
@@ -157,6 +179,35 @@ describe('remote task end-to-end (real MCP server + real HMAC callbacks)', () =>
       const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'neeko-it-rt-'));
       cleanups.push(() => removeTreeRobust(tmpDir));
 
+      const traceDir = path.join(tmpDir, 'traces');
+      const gatewayTelemetry = initTelemetry({
+        serviceName: 'neeko-gateway',
+        traceDir,
+        env: {},
+        registerGlobal: false,
+      });
+      const brainTelemetry = initTelemetry({
+        serviceName: 'neeko-brain',
+        traceDir,
+        env: {},
+        registerGlobal: false,
+      });
+      const mcpHostTelemetry = initTelemetry({
+        serviceName: 'neeko-mcp-host',
+        traceDir,
+        env: {},
+        registerGlobal: false,
+      });
+      const telemetryHandles: TelemetryHandle[] = [
+        gatewayTelemetry,
+        brainTelemetry,
+        mcpHostTelemetry,
+      ];
+      cleanups.push(async () => {
+        await Promise.all(telemetryHandles.map((handle) => handle.forceFlush()));
+        await Promise.all(telemetryHandles.map((handle) => handle.shutdown()));
+      });
+
       const clock = systemClock;
       const memoryStore = new FileMemoryStore({ rootDir: path.join(tmpDir, 'memory'), clock });
       const brainStore = new SqliteBrainStore({ dbPath: path.join(tmpDir, 'brain.sqlite'), clock });
@@ -167,15 +218,41 @@ describe('remote task end-to-end (real MCP server + real HMAC callbacks)', () =>
       const receiver = await startGatewayReceiver({
         secret: CALLBACK_SECRET,
         onEvent: async (event) => {
-          const eventId = (event as { eventId: string }).eventId;
-          await brain?.enqueueEvent({
-            id: eventId,
-            source: 'mcp_host',
-            idempotencyKey: `mcp_event:${HOST_ID}:${eventId}`,
-            timestamp: new Date().toISOString(),
-            trustLevel: 'trusted', // gateway claim; zero-trust must downgrade
-            payload: event as Record<string, unknown>,
-          });
+          const payload = event as {
+            eventId: string;
+            traceparent?: string;
+            jobId?: string;
+          };
+          const link = createSpanLinkFromTraceparent(
+            payload.traceparent,
+            payload.jobId ? { [ATTR.NEEKO_REMOTE_TASK_ID]: payload.jobId } : undefined,
+          );
+          await gatewayTelemetry.tracer.startActiveSpan(
+            SPAN_NAMES.MCP_CALLBACK,
+            {
+              root: true,
+              ...(link ? { links: [link] } : {}),
+              attributes: {
+                'neeko.inbox.source': 'mcp_host',
+                ...(payload.jobId
+                  ? { [ATTR.NEEKO_REMOTE_TASK_ID]: payload.jobId }
+                  : {}),
+              },
+            },
+            async (span) => {
+              const traceparent = injectTraceparent();
+              await brain?.enqueueEvent({
+                id: payload.eventId,
+                source: 'mcp_host',
+                idempotencyKey: `mcp_event:${HOST_ID}:${payload.eventId}`,
+                timestamp: new Date().toISOString(),
+                trustLevel: 'trusted', // gateway claim; zero-trust must downgrade
+                payload: event as Record<string, unknown>,
+                ...(traceparent ? { traceparent } : {}),
+              });
+              span.end();
+            },
+          );
         },
       });
       cleanups.push(() => receiver.close());
@@ -189,6 +266,7 @@ describe('remote task end-to-end (real MCP server + real HMAC callbacks)', () =>
         stateDir: path.join(tmpDir, 'host-state'),
         workspaceDir: path.join(tmpDir, 'host-workspace'),
         maxConcurrentJobs: 2,
+        tracer: mcpHostTelemetry.tracer,
       });
       const host = await startHostHttpServer({ jobManager, port: 0, authToken: HOST_TOKEN });
       cleanups.push(() => host.close());
@@ -200,7 +278,11 @@ describe('remote task end-to-end (real MCP server + real HMAC callbacks)', () =>
         requestTimeoutMs: 10_000,
         maxRetries: 1,
       });
-      const mcpPlugin = new McpActionPlugin({ hostId: HOST_ID, client });
+      const mcpPlugin = new McpActionPlugin({
+        hostId: HOST_ID,
+        client,
+        tracer: brainTelemetry.tracer,
+      });
       await mcpPlugin.initialize();
       cleanups.push(() => mcpPlugin.close());
 
@@ -219,14 +301,18 @@ describe('remote task end-to-end (real MCP server + real HMAC callbacks)', () =>
         clock,
         workerId: 'it-remote-task',
         remoteTaskCoordinator: coordinator,
+        tracer: brainTelemetry.tracer,
       });
       await brain.start();
       cleanups.push(async () => brain?.stop());
 
-      const registry = new CompositeActionRegistry([
-        new RemoteTaskActionPlugin({ coordinator, brainStore }),
-        mcpPlugin,
-      ]);
+      const registry = new CompositeActionRegistry(
+        [
+          new RemoteTaskActionPlugin({ coordinator, brainStore }),
+          mcpPlugin,
+        ],
+        { tracer: brainTelemetry.tracer },
+      );
 
       // P1-2/P1-3: the control plane is not a model-facing action. The host
       // publishes ONLY tasks.* tools, so the MCP plugin contributes zero
@@ -245,15 +331,30 @@ describe('remote task end-to-end (real MCP server + real HMAC callbacks)', () =>
         deltas.push(...events);
       });
 
-      // 1. Production submit entry point (P0-2).
-      const submitted = await registry.execute({
-        actionName: 'remote_task.submit',
-        arguments: { prompt: '修复 flaky 测试并提交 PR', domain: 'coding' },
-      });
-      expect(submitted.success).toBe(true);
-      const jobId = String((submitted.data as { jobId: string }).jobId);
+      // 1. Production submit entry point (P0-2), inside a simulated Gateway turn
+      // span so the remote task persists the turn's W3C trace context.
+      const submitted = await gatewayTelemetry.tracer.startActiveSpan(
+        SPAN_NAMES.VOICE_TURN,
+        async (span) => {
+          try {
+            return {
+              traceId: span.spanContext().traceId,
+              result: await registry.execute({
+                actionName: 'remote_task.submit',
+                arguments: { prompt: '修复 flaky 测试并提交 PR', domain: 'coding' },
+              }),
+            };
+          } finally {
+            span.end();
+          }
+        },
+      );
+      expect(submitted.result.success).toBe(true);
+      const jobId = String((submitted.result.data as { jobId: string }).jobId);
+      const clientTraceId = submitted.traceId;
       expect(jobId.length).toBeGreaterThan(0);
       expect(brainStore.getRemoteTask(jobId)?.status).toBe('queued');
+      expect(brainStore.getRemoteTask(jobId)?.traceparent?.split('-')[1]).toBe(clientTraceId);
 
       // 2. Signed need_approval reaches the Brain and mints a DeferredApproval.
       const approval = await waitFor<StoredApprovalRecord>(async () => {
@@ -301,6 +402,52 @@ describe('remote task end-to-end (real MCP server + real HMAC callbacks)', () =>
       expect(
         deltas.some((d) => d.kind === 'outbox.message' && d.message.content.includes('pull/100')),
       ).toBe(true);
+
+      // 6. Telemetry: the real submit path shares one turn trace, while the
+      // asynchronous host execution starts a fresh trace linked back to it.
+      await Promise.all(telemetryHandles.map((handle) => handle.forceFlush()));
+      const gatewaySpans = readSpans(traceDir, 'neeko-gateway');
+      const brainSpans = readSpans(traceDir, 'neeko-brain');
+      const mcpHostSpans = readSpans(traceDir, 'neeko-mcp-host');
+
+      expect(
+        gatewaySpans.some(
+          (span) => span.name === SPAN_NAMES.VOICE_TURN && span.trace_id === clientTraceId,
+        ),
+      ).toBe(true);
+      expect(
+        brainSpans.some(
+          (span) =>
+            span.name === SPAN_NAMES.GEN_AI_TOOL_CALL && span.trace_id === clientTraceId,
+        ),
+      ).toBe(true);
+      expect(
+        brainSpans.some(
+          (span) =>
+            span.name === SPAN_NAMES.GEN_AI_TOOL_CALL &&
+            span.attributes['neeko.mcp.control_plane'] === true,
+        ),
+      ).toBe(true);
+      expect(
+        gatewaySpans.some(
+          (span) =>
+            span.name === SPAN_NAMES.MCP_CALLBACK &&
+            span.links.some((link) => link.trace_id === clientTraceId),
+        ),
+      ).toBe(true);
+      expect(
+        brainSpans.some((span) => span.name === SPAN_NAMES.MCP_CALLBACK),
+      ).toBe(true);
+
+      const mcpExecute = mcpHostSpans.find(
+        (span) => span.name === SPAN_NAMES.MCP_EXECUTE,
+      );
+      expect(mcpExecute).toBeDefined();
+      expect(mcpExecute?.trace_id).not.toBe(clientTraceId);
+      expect(
+        mcpExecute?.links.some((link) => link.trace_id === clientTraceId),
+      ).toBe(true);
+      expect(mcpExecute?.links[0]?.attributes?.[ATTR.NEEKO_REMOTE_TASK_ID]).toBe(jobId);
     },
     60_000,
   );

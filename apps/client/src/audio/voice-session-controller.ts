@@ -10,6 +10,7 @@ import {
   type VoiceVadProfile,
 } from '@neeko/protocol';
 import { buildRelativeWsUrl } from '../live/gateway-client.js';
+import { createW3CTraceparent } from '../live/traceparent.js';
 import { VoiceWsClient, type BinarySocketLike } from '../live/voice-ws-client.js';
 import { AudioLipSyncSampler, type LipSyncSampleMutable } from './audio-lipsync.js';
 import { FoleySoundBank, type FoleyCategory } from './foley-bank.js';
@@ -237,6 +238,7 @@ export class VoiceSessionController {
   private captionTurnId: number | null = null;
 
   private inputTurnId = 0;
+  private inputTurnTraceparent: string | undefined;
   private assistantPlaying = false;
   private turnEndPendingDrain = false;
   private currentPlayedMs = 0;
@@ -913,7 +915,12 @@ export class VoiceSessionController {
         this.triggerBargeIn();
       }
       this.inputTurnId += 1;
-      this.wsClient.sendControl({ type: 'voice.utterance.start', turnId: this.inputTurnId });
+      this.inputTurnTraceparent = createW3CTraceparent();
+      this.wsClient.sendControl({
+        type: 'voice.utterance.start',
+        turnId: this.inputTurnId,
+        traceparent: this.inputTurnTraceparent,
+      });
       for (const chunk of this.preRollChunks) {
         this.wsClient.sendAudioUp(this.inputTurnId, chunk);
       }
@@ -943,7 +950,13 @@ export class VoiceSessionController {
       this.vadSpeechStartMs = null;
       this.vadQuietMsInTurn = 0;
       this.currentTurnAnchorMs = this.nowMs();
-      this.wsClient.sendControl({ type: 'voice.utterance.end', turnId: this.inputTurnId });
+      this.wsClient.sendControl({
+        type: 'voice.utterance.end',
+        turnId: this.inputTurnId,
+        ...(this.inputTurnTraceparent
+          ? { traceparent: createW3CTraceparent(this.inputTurnTraceparent) }
+          : {}),
+      });
       // Keep uplink independent of downlink playback: if assistant is still speaking,
       // stay in 'speaking' so backchannels don't flicker UI or fire thinking foley.
       if (!this.assistantPlaying && this.state.status !== 'speaking') {
@@ -1313,7 +1326,13 @@ export class VoiceSessionController {
       this.pttPressed = false;
       this.preRollChunks.length = 0;
       this.currentTurnAnchorMs = this.nowMs();
-      this.wsClient?.sendControl({ type: 'voice.utterance.end', turnId: this.inputTurnId });
+      this.wsClient?.sendControl({
+        type: 'voice.utterance.end',
+        turnId: this.inputTurnId,
+        ...(this.inputTurnTraceparent
+          ? { traceparent: createW3CTraceparent(this.inputTurnTraceparent) }
+          : {}),
+      });
       this.updateState({ muted, status: 'thinking', inputMode: 'vad' });
     } else {
       this.updateState({ muted });
@@ -1341,7 +1360,12 @@ export class VoiceSessionController {
     this.inputTurnId += 1;
     this.updateState({ inputMode: 'ptt' });
     this.wsClient?.sendControl({ type: 'voice.mode.update', mode: 'ptt' });
-    this.wsClient?.sendControl({ type: 'voice.utterance.start', turnId: this.inputTurnId });
+    this.inputTurnTraceparent = createW3CTraceparent();
+    this.wsClient?.sendControl({
+      type: 'voice.utterance.start',
+      turnId: this.inputTurnId,
+      traceparent: this.inputTurnTraceparent,
+    });
   }
 
   public stopPtt(): void {
@@ -1350,7 +1374,13 @@ export class VoiceSessionController {
     const connected = Boolean(this.wsClient?.isConnected());
     if (connected && this.inputTurnId > 0) {
       this.currentTurnAnchorMs = this.nowMs();
-      this.wsClient?.sendControl({ type: 'voice.utterance.end', turnId: this.inputTurnId });
+      this.wsClient?.sendControl({
+        type: 'voice.utterance.end',
+        turnId: this.inputTurnId,
+        ...(this.inputTurnTraceparent
+          ? { traceparent: createW3CTraceparent(this.inputTurnTraceparent) }
+          : {}),
+      });
     }
     this.updateState({
       inputMode: 'vad',

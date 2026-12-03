@@ -26,6 +26,8 @@ export const InboxEventSchema = z.object({
   timestamp: z.string().datetime(),
   trustLevel: TrustLevelSchema,
   payload: z.record(z.string(), z.unknown()),
+  /** W3C trace context propagating the originating turn across processes. */
+  traceparent: z.string().min(1).optional(),
 });
 export type InboxEvent = z.infer<typeof InboxEventSchema>;
 

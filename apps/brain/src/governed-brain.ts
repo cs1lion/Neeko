@@ -1,4 +1,12 @@
 import crypto from 'node:crypto';
+import { SpanKind, SpanStatusCode } from '@opentelemetry/api';
+import {
+  ATTR,
+  SPAN_NAMES,
+  hashContent,
+  serializeAndTruncate,
+  shouldCaptureContent,
+} from '@neeko/telemetry';
 import {
   ApprovalDecisionSchema,
   createIdleAmbientState,
@@ -1469,12 +1477,72 @@ export class GovernedBrain extends AlwaysOnBrain {
           break;
         }
 
-        const res = await this.reasoningProvider.generateWithTools({
-          systemPrompt: toolSystemParts.join('\n\n'),
+        const systemPrompt = toolSystemParts.join('\n\n');
+        const promptText = `${systemPrompt}\n\n${messages
+          .map((message) => `${message.role}: ${message.content}`)
+          .join('\n')}`;
+        const captureContent = shouldCaptureContent(process.env);
+        const generateRequest = {
+          systemPrompt,
           messages,
           tools: toolDefs,
           temperature: 0.2,
-        });
+        };
+        const res = this.tracer
+          ? await this.tracer.startActiveSpan(
+              SPAN_NAMES.GEN_AI_CHAT,
+              {
+                kind: SpanKind.CLIENT,
+                attributes: {
+                  [ATTR.GEN_AI_SYSTEM]: this.reasoningProvider.providerId,
+                  [ATTR.NEEKO_TURN_ID]: event.id,
+                  [ATTR.NEEKO_PROMPT_HASH]: hashContent(promptText),
+                  [ATTR.NEEKO_SOUL_HASH]: hashContent(this.soulState.content),
+                  ...(captureContent
+                    ? {
+                        [ATTR.NEEKO_PROMPT_CONTENT]:
+                          serializeAndTruncate(promptText).serialized,
+                      }
+                    : {}),
+                },
+              },
+              async (span) => {
+                try {
+                  const response = await this.reasoningProvider.generateWithTools(generateRequest);
+                  if (response.usage) {
+                    span.setAttribute(ATTR.GEN_AI_USAGE_INPUT_TOKENS, response.usage.inputTokens);
+                    span.setAttribute(
+                      ATTR.GEN_AI_USAGE_OUTPUT_TOKENS,
+                      response.usage.outputTokens,
+                    );
+                    if (typeof response.usage.cachedInputTokens === 'number') {
+                      span.setAttribute(
+                        ATTR.GEN_AI_USAGE_CACHE_READ_INPUT_TOKENS,
+                        response.usage.cachedInputTokens,
+                      );
+                    }
+                  }
+                  if (
+                    captureContent &&
+                    typeof response.text === 'string' &&
+                    response.text.length > 0
+                  ) {
+                    span.setAttribute(
+                      ATTR.NEEKO_COMPLETION_CONTENT,
+                      serializeAndTruncate(response.text).serialized,
+                    );
+                  }
+                  return response;
+                } catch (err) {
+                  span.recordException(err instanceof Error ? err : new Error(String(err)));
+                  span.setStatus({ code: SpanStatusCode.ERROR });
+                  throw err;
+                } finally {
+                  span.end();
+                }
+              },
+            )
+          : await this.reasoningProvider.generateWithTools(generateRequest);
         if (res.usage) {
           this.recordTokenUsage(res.usage.inputTokens, res.usage.outputTokens);
         }

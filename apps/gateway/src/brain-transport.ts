@@ -1,4 +1,17 @@
 import {
+  context,
+  SpanKind,
+  SpanStatusCode,
+  type Tracer,
+} from '@opentelemetry/api';
+import {
+  ATTR,
+  SPAN_NAMES,
+  createSpanLinkFromTraceparent,
+  extractContextFromTraceparent,
+  injectTraceparent,
+} from '@neeko/telemetry';
+import {
   DeskBriefResponseSchema,
   SessionSnapshotSchema,
   VoiceContextSnapshotSchema,
@@ -30,17 +43,20 @@ export interface HttpBrainTransportOptions {
   readonly brainBaseUrl: string | (() => string);
   readonly internalToken: string;
   readonly wakeController?: BrainWakeController;
+  readonly tracer?: Tracer;
 }
 
 export class HttpBrainTransport implements BrainTransport {
   private readonly brainBaseUrl: string | (() => string);
   private readonly internalToken: string;
   private readonly wakeController: BrainWakeController;
+  private readonly tracer?: Tracer;
 
   constructor(options: HttpBrainTransportOptions) {
     this.brainBaseUrl = options.brainBaseUrl;
     this.internalToken = options.internalToken;
     this.wakeController = options.wakeController ?? new LocalWakeController();
+    this.tracer = options.tracer;
   }
 
   private getBaseUrl(): string {
@@ -91,6 +107,81 @@ export class HttpBrainTransport implements BrainTransport {
   }
 
   public async enqueueEvent(event: InboxEvent): Promise<{ inserted: boolean }> {
+    if (!this.tracer) {
+      return this.postInboxEvent(event);
+    }
+
+    const isMcpCallback = event.source === 'mcp_host';
+    const isVoice =
+      event.source === 'voice_call_summary' ||
+      event.payload.channelId === 'voice' ||
+      event.payload.channelId === 'voice_fallback';
+    const spanName = isMcpCallback
+      ? SPAN_NAMES.MCP_CALLBACK
+      : isVoice
+        ? SPAN_NAMES.VOICE_TURN
+        : event.source === 'approval_decision' ||
+            event.source === 'call_response' ||
+            event.source === 'room_interaction'
+          ? SPAN_NAMES.CLIENT_TURN
+          : SPAN_NAMES.IM_TURN;
+    const parentContext = isMcpCallback
+      ? context.active()
+      : event.traceparent
+        ? extractContextFromTraceparent(event.traceparent)
+        : context.active();
+
+    return this.tracer.startActiveSpan(
+      spanName,
+      {
+        kind: SpanKind.SERVER,
+        ...(isMcpCallback ? { root: true } : {}),
+        attributes: {
+          [ATTR.NEEKO_CHANNEL]: isVoice ? 'voice' : 'im',
+          'neeko.inbox.source': event.source,
+          'neeko.inbox.event_id': event.id,
+        },
+      },
+      parentContext,
+      async (span) => {
+        if (isMcpCallback) {
+          const payload = event.payload as Record<string, unknown>;
+          if (typeof payload.jobId === 'string') {
+            span.setAttribute(ATTR.NEEKO_REMOTE_TASK_ID, payload.jobId);
+          }
+          const link = createSpanLinkFromTraceparent(event.traceparent, {
+            ...(typeof payload.jobId === 'string'
+              ? { 'neeko.remote_task_id': payload.jobId }
+              : {}),
+          });
+          if (link) {
+            span.addLink(link);
+          }
+        }
+
+        try {
+          const traceparent = injectTraceparent();
+          const forwarded: InboxEvent = traceparent
+            ? { ...event, traceparent }
+            : event;
+          const result = await this.postInboxEvent(forwarded);
+          span.setStatus({ code: SpanStatusCode.OK });
+          return result;
+        } catch (err) {
+          span.recordException(err instanceof Error ? err : new Error(String(err)));
+          span.setStatus({
+            code: SpanStatusCode.ERROR,
+            message: err instanceof Error ? err.message : String(err),
+          });
+          throw err;
+        } finally {
+          span.end();
+        }
+      },
+    );
+  }
+
+  private async postInboxEvent(event: InboxEvent): Promise<{ inserted: boolean }> {
     const data = (await this.requestJson('/internal/inbox', {
       method: 'POST',
       body: JSON.stringify(event),

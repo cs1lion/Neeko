@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { initTelemetry } from '@neeko/telemetry';
 import type { BrainWakeController } from '@neeko/protocol';
 import { HttpBrainTransport, type BrainTransport } from './brain-transport.js';
 import { BarkChannelAdapter } from './channels/bark-adapter.js';
@@ -74,6 +75,7 @@ function createEmailProxyFromEnv(): EmailProxyService | undefined {
 }
 
 async function main(): Promise<void> {
+  const telemetry = initTelemetry({ serviceName: 'neeko-gateway' });
   const port = parsePositiveNumberEnv(
     process.env.PORT?.trim() || process.env.NEEKO_GATEWAY_PORT,
     4100,
@@ -128,6 +130,7 @@ async function main(): Promise<void> {
     brainBaseUrl: brainUrl,
     internalToken,
     wakeController,
+    tracer: telemetry.tracer,
   });
 
   const publicOrigin = process.env.NEEKO_PUBLIC_ORIGIN?.trim() || undefined;
@@ -436,6 +439,7 @@ async function main(): Promise<void> {
     patrolScheduler?.stop();
     await channelHub.stop();
     await server.stop();
+    await telemetry.shutdown().catch(() => undefined);
     process.exit(0);
   };
 

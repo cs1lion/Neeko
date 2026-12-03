@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { initTelemetry } from '@neeko/telemetry';
 import { PlaywrightBrowserRunner } from './browser-runner.js';
 import { CallbackClient } from './callback-client.js';
 import { MockCodingRunner, SubprocessCliCodingRunner, type CodingRunnerAdapter } from './coding-runner.js';
@@ -143,6 +144,8 @@ function loadEnv(): HostEnv {
 
 async function main(): Promise<void> {
   const env = loadEnv();
+  const telemetry = initTelemetry({ serviceName: 'neeko-mcp-host' });
+  console.log(`[mcp-host] telemetry mode=${telemetry.mode} traceDir=${telemetry.traceDir}`);
 
   if (!env.authToken && !env.allowUnauthenticated) {
     console.error(
@@ -173,6 +176,7 @@ async function main(): Promise<void> {
     defaultTtlMs: env.defaultTtlMs,
     stateDir: env.stateDir,
     workspaceDir: env.workspaceDir,
+    tracer: telemetry.tracer,
     onLog: (line) => console.log(`[mcp-host] ${line}`),
   });
 
@@ -186,15 +190,16 @@ async function main(): Promise<void> {
   console.log(`[mcp-host] listening on ${server.url} (host=${env.hostId}, runner=${env.runner.runnerId})`);
 
   let shuttingDown = false;
-  const shutdown = (signal: string) => {
+  const shutdown = async (signal: string) => {
     if (shuttingDown) return;
     shuttingDown = true;
     console.log(`[mcp-host] received ${signal}, aborting jobs and closing...`);
     jobManager.abortAll('host_shutdown');
+    await telemetry.shutdown().catch(() => undefined);
     void server.close().finally(() => process.exit(0));
   };
-  process.on('SIGINT', () => shutdown('SIGINT'));
-  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => void shutdown('SIGINT'));
+  process.on('SIGTERM', () => void shutdown('SIGTERM'));
 }
 
 void main().catch((err) => {

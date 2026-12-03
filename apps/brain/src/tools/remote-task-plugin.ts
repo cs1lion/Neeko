@@ -5,6 +5,7 @@ import type {
   ActionPlugin,
   RemoteTask,
 } from '@neeko/protocol';
+import { injectTraceparent } from '@neeko/telemetry';
 import type { SqliteBrainStore } from '../brain-store.js';
 import type { RemoteTaskCoordinator } from '../remote-task-coordinator.js';
 
@@ -170,12 +171,14 @@ export class RemoteTaskActionPlugin implements ActionPlugin {
     const ttlMs =
       typeof rawTtl === 'number' && Number.isFinite(rawTtl) && rawTtl > 0 ? Math.floor(rawTtl) : undefined;
 
+    const traceparent = injectTraceparent();
     const result = await this.coordinator.submitTask({
       toolName,
       domain,
       arguments: { prompt },
       ...(requestId ? { requestId } : {}),
       ...(ttlMs ? { ttlMs } : {}),
+      ...(traceparent ? { traceparent } : {}),
     });
 
     return {

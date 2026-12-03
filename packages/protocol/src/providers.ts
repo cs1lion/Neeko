@@ -86,12 +86,16 @@ export interface ReasoningStructuredRequest<TOutput> {
   readonly maxTokens?: number;
 }
 
+export interface ReasoningUsage {
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  /** Prompt-cache hit tokens when the provider reports them. */
+  readonly cachedInputTokens?: number;
+}
+
 export interface ReasoningStructuredResponse<TOutput> {
   readonly data: TOutput;
-  readonly usage?: {
-    readonly inputTokens: number;
-    readonly outputTokens: number;
-  };
+  readonly usage?: ReasoningUsage;
 }
 
 export interface ReasoningToolRequest {
@@ -105,10 +109,7 @@ export interface ReasoningToolRequest {
 export interface ReasoningToolResponse {
   readonly text: string | null;
   readonly toolCalls: readonly ReasoningToolCall[];
-  readonly usage?: {
-    readonly inputTokens: number;
-    readonly outputTokens: number;
-  };
+  readonly usage?: ReasoningUsage;
 }
 
 /**

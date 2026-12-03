@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { FileMemoryStore } from '@neeko/memory';
+import { initTelemetry } from '@neeko/telemetry';
 import type { ActionPlugin } from '@neeko/protocol';
 import { BuiltinActionRegistry } from './actions.js';
 import { SqliteBrainStore } from './brain-store.js';
@@ -35,6 +36,7 @@ function parseCsvList(raw: string | undefined): string[] {
 }
 
 async function main(): Promise<void> {
+  const telemetry = initTelemetry({ serviceName: 'neeko-brain' });
   const dataRoot = path.resolve(process.env.NEEKO_DATA_DIR ?? path.join(process.cwd(), 'data'));
   const port = Number(process.env.NEEKO_BRAIN_PORT ?? 4101);
   const host = process.env.NEEKO_BRAIN_HOST ?? '127.0.0.1';
@@ -126,6 +128,7 @@ async function main(): Promise<void> {
       allowedTools: allowedToolsList.length > 0 ? new Set(allowedToolsList) : undefined,
       autoApproveTools: autoApproveList.length > 0 ? new Set(autoApproveList) : undefined,
       maxOutputChars: Number(process.env.NEEKO_MCP_MAX_OUTPUT_CHARS ?? 8_000),
+      tracer: telemetry.tracer,
     });
 
     try {
@@ -168,6 +171,7 @@ async function main(): Promise<void> {
 
   const actionRegistry = new CompositeActionRegistry(plugins, {
     excludeActionNames: githubToken.length > 0 ? new Set(['github.merge_pr']) : undefined,
+    tracer: telemetry.tracer,
   });
 
   let brainRef: GovernedBrain | null = null;
@@ -190,6 +194,7 @@ async function main(): Promise<void> {
     dreamingTimeoutMs: Number(process.env.NEEKO_DREAMING_TIMEOUT_MS ?? 25_000),
     maxToolTurns,
     dataDir: dataRoot,
+    tracer: telemetry.tracer,
     envReadyOverrides: {
       llmKeyPresent: providers.llmKeyPresent,
       githubTokenPresent: githubToken.length > 0,
@@ -263,6 +268,7 @@ async function main(): Promise<void> {
     await brain.stop();
     await pusher.drain();
     await mcpPlugin?.close().catch(() => undefined);
+    await telemetry.shutdown().catch(() => undefined);
     process.exit(0);
   };
 

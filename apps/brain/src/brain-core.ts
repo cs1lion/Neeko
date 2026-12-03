@@ -1,6 +1,18 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import {
+  context,
+  SpanKind,
+  SpanStatusCode,
+  type Tracer,
+} from '@opentelemetry/api';
+import {
+  ATTR,
+  SPAN_NAMES,
+  createSpanLinkFromTraceparent,
+  extractContextFromTraceparent,
+} from '@neeko/telemetry';
+import {
   FileMemoryStore,
   parseFrontmatterDocument,
   runNightlyDreaming,
@@ -62,6 +74,8 @@ export interface AlwaysOnBrainOptions {
   readonly soulLoader?: () => Promise<SoulLoadResult>;
   readonly dataDir?: string;
   readonly envReadyOverrides?: Partial<Pick<BrainEnvReady, 'llmKeyPresent' | 'githubTokenPresent'>>;
+  /** Optional OTel tracer; production main wires @neeko/telemetry. */
+  readonly tracer?: Tracer;
 }
 
 export type BrainDeltaListener = (events: readonly BrainDeltaEvent[]) => void | Promise<void>;
@@ -103,7 +117,8 @@ export class AlwaysOnBrain {
   protected readonly dailyTokenBudget: number;
   private readonly dreamingTimeoutMs: number;
   private readonly soulLoaderFn: () => Promise<SoulLoadResult>;
-  private readonly dataDir?: string;
+  protected readonly dataDir?: string;
+  protected readonly tracer?: Tracer;
   private readonly envReadyOverrides: Partial<
     Pick<BrainEnvReady, 'llmKeyPresent' | 'githubTokenPresent'>
   >;
@@ -140,6 +155,7 @@ export class AlwaysOnBrain {
     this.dreamingTimeoutMs = Math.max(1_000, options.dreamingTimeoutMs ?? 25_000);
     this.soulLoaderFn = options.soulLoader ?? (() => loadSoulDocument(options.soulPath));
     this.dataDir = options.dataDir;
+    this.tracer = options.tracer;
     this.envReadyOverrides = options.envReadyOverrides ?? {};
   }
 
@@ -434,12 +450,74 @@ export class AlwaysOnBrain {
     this.leaseGuardTimer = null;
   }
 
+  private async withEventSpan<T>(
+    event: StoredInboxEvent,
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    if (!this.tracer) {
+      return fn();
+    }
+
+    const isMcpCallback = event.source === 'mcp_host';
+    const isVoice =
+      event.source === 'voice_call_summary' ||
+      event.payload.channelId === 'voice' ||
+      event.payload.channelId === 'voice_fallback';
+    const spanName = isMcpCallback
+      ? SPAN_NAMES.MCP_CALLBACK
+      : isVoice
+        ? SPAN_NAMES.VOICE_TURN
+        : SPAN_NAMES.IM_TURN;
+    const parentContext = isMcpCallback
+      ? context.active()
+      : event.traceparent
+        ? extractContextFromTraceparent(event.traceparent)
+        : context.active();
+    // Async host callbacks are not causally children of the submitting turn:
+    // they arrive minutes later through a fresh HTTP request. Keep a fresh root
+    // span and link back to the propagated parent instead of faking a child.
+    const callbackLink = isMcpCallback
+      ? createSpanLinkFromTraceparent(event.traceparent)
+      : undefined;
+
+    return this.tracer.startActiveSpan(
+      spanName,
+      {
+        kind: SpanKind.CONSUMER,
+        ...(isMcpCallback ? { root: true } : {}),
+        ...(callbackLink ? { links: [callbackLink] } : {}),
+        attributes: {
+          [ATTR.NEEKO_CHANNEL]: isVoice ? 'voice' : 'im',
+          'neeko.inbox.source': event.source,
+          'neeko.inbox.event_id': event.id,
+        },
+      },
+      parentContext,
+      async (span) => {
+        try {
+          const result = await fn();
+          span.setStatus({ code: SpanStatusCode.OK });
+          return result;
+        } catch (err) {
+          span.recordException(err instanceof Error ? err : new Error(String(err)));
+          span.setStatus({
+            code: SpanStatusCode.ERROR,
+            message: err instanceof Error ? err.message : String(err),
+          });
+          throw err;
+        } finally {
+          span.end();
+        }
+      },
+    );
+  }
+
   private async processSingleEventSafely(event: StoredInboxEvent): Promise<void> {
     const leaseId = this.leaseId;
     if (!leaseId) return;
     let deltas: BrainDeltaEvent[] = [];
     try {
-      deltas = await this.handleEvent(event);
+      deltas = await this.withEventSpan(event, () => this.handleEvent(event));
       if (!this.brainStore.renewLease(leaseId, this.leaseTtlMs)) {
         throw new LeaseLostError(`Lease expired before committing event ${event.id}`);
       }

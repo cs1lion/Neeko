@@ -59,10 +59,20 @@ export function buildHostMcpServer(jobManager: JobManager): McpServer {
         arguments: z.record(z.string(), z.unknown()).optional(),
         callbackUrl: z.string().url().optional(),
         ttlMs: z.number().int().positive().optional(),
+        traceparent: z.string().min(1).optional(),
       },
       annotations: { readOnlyHint: false, destructiveHint: false },
     },
-    async (raw: Record<string, unknown>) => {
+    async (raw: Record<string, unknown>, extra) => {
+      const headerTraceparent = extra.requestInfo?.headers['traceparent'];
+      const metaTraceparent = (
+        extra._meta as Record<string, unknown> | undefined
+      )?.['traceparent'];
+      const traceparent = Array.isArray(headerTraceparent)
+        ? headerTraceparent[0]
+        : headerTraceparent ??
+          (typeof metaTraceparent === 'string' ? metaTraceparent : undefined) ??
+          (typeof raw.traceparent === 'string' ? raw.traceparent : undefined);
       const input = RemoteTaskSubmitInputSchema.parse({
         requestId: raw.requestId,
         toolName: raw.toolName,
@@ -70,6 +80,7 @@ export function buildHostMcpServer(jobManager: JobManager): McpServer {
         arguments: raw.arguments ?? {},
         ...(typeof raw.callbackUrl === 'string' ? { callbackUrl: raw.callbackUrl } : {}),
         ...(typeof raw.ttlMs === 'number' ? { ttlMs: raw.ttlMs } : {}),
+        ...(traceparent ? { traceparent } : {}),
       });
       const accepted = jobManager.submit({
         requestId: input.requestId,
@@ -78,6 +89,7 @@ export function buildHostMcpServer(jobManager: JobManager): McpServer {
         arguments: input.arguments,
         callbackUrl: input.callbackUrl,
         ttlMs: input.ttlMs,
+        traceparent: input.traceparent,
       });
       return jsonResult({
         jobId: accepted.jobId,

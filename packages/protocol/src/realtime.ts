@@ -100,6 +100,7 @@ export const ClientToServerMessageSchema = z.discriminatedUnion('type', [
     approvalId: z.string().min(1),
     decision: ApprovalDecisionSchema,
     clientRequestId: z.string().min(1),
+    traceparent: z.string().min(1).optional(),
   }),
   z.object({
     protocolVersion: z.literal(PROTOCOL_VERSION),
@@ -107,11 +108,13 @@ export const ClientToServerMessageSchema = z.discriminatedUnion('type', [
     callId: z.string().min(1),
     outcome: z.enum(['accepted', 'declined']),
     voiceTakeover: z.boolean().optional(),
+    traceparent: z.string().min(1).optional(),
   }),
   z.object({
     protocolVersion: z.literal(PROTOCOL_VERSION),
     type: z.literal('room.interaction'),
     interaction: RoomInteractionPayloadSchema,
+    traceparent: z.string().min(1).optional(),
   }),
   z.object({
     protocolVersion: z.literal(PROTOCOL_VERSION),
