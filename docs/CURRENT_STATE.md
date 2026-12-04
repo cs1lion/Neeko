@@ -2,33 +2,34 @@
 
 > **Rule**: Strictly ≤80 lines. Update at the end of every session/PR so any new session recovers exact progress in <2 minutes.
 
-- **Last Updated**: 2026-12-03 (Wave 1.1 implemented on `feat/wave-1-1-otel-spine`; [PR #76](https://github.com/cs1lion/Neeko/pull/76) `Closes #63`)
-- **Active Wave**: **Wave 1 — OTel Trajectory & Independent Eval** (`Wave 0` `#62` done; `Wave 1.1` `#63` in PR)
+- **Last Updated**: 2026-12-04 (PR `#76` / `#63` merged; full 5-PDF Project `#1` roadmap hardening synced — added `#77` Wave 1.1b & `#78` 3D LookDev V3)
+- **Active Wave**: **Wave 1 — OTel Trajectory & Independent Eval** (`Wave 0` `#62` Done; `Wave 1.1` `#63` Done; **`#77` Wave 1.1b P0 hardening next** before `#64`)
 - **Project Board (SSOT)**: [Neeko Evolution Board #1](https://github.com/users/cs1lion/projects/1) (`gh project item-list 1 --owner cs1lion`)
-- **Next Ready Slices**: `#64` (`[Wave 1.2] Voice FDB-v3 & Roark`) · `#65` (`[Wave 1.3] Eval Pass^3 & CLI Diff`)
+- **Next Ready Slices**: **`#77`** (`[Wave 1.1b]` OTel P0 Hardening) → **`#64`** (`[Wave 1.2]` Voice FDB-v3 & Roark) · `#65` (`[Wave 1.3]` Eval Firewall & `Pass^3`) · `#78` *(Parallel 3D LookDev V3)*
 - **Green Gate Baseline**: `pnpm typecheck && pnpm test` — `79` test files / `531` tests passing
 
-## 1. Completed in Wave 1.1 (#63)
-- **`@neeko/telemetry` package**: `initTelemetry()` boots `NodeTracerProvider` + `BatchSpanProcessor` + async per-service JSONL (`YYYY-MM-DD-<service>.jsonl`), optional dual-write `OTEL_EXPORTER_OTLP_ENDPOINT` (local Arize Phoenix), and rate-limited offline OTLP warnings.
-- **W3C `traceparent` spine**: Gateway `enqueueEvent` -> Brain `withEventSpan` -> `governed-brain` `gen_ai.chat` -> tool calls -> MCP Host `neeko.mcp.execute`; async host callbacks use fresh root spans + Span Links (same `trace_id` only where causally synchronous).
-- **Brain SQLite v4**: `inbox_events.traceparent` and `remote_tasks.traceparent` migrated in place with all explicit-column queries updated; remote-task callbacks echo `traceparent` back to the Gateway/Brain.
-- **MCP control plane**: `tasks.submit/status/cancel/steer/approve` emit `gen_ai.tool.call` spans; `_meta.traceparent` crosses the MCP wire and survives `jobs.json` / host restart.
-- **Client zero-SDK boundary**: `apps/client` uses a ~40-line `createW3CTraceparent()`; production bundle test asserts no `@opentelemetry/*` module, while voice + approval/call/room turns still join the Gateway trace.
-- **Redaction & content gate**: `Bearer`, bare `sk-…` / `ghp_…` / `github_pat_…` / `xoxb-…` / `AKIA…` / JWT, camelCase sensitive keys (`accessToken`, `refreshToken`, `clientSecret`), plus `*_tokens` metrics preserved; `neeko.tool.args/result` JSON payloads are re-parsed and redacted; raw prompt/completion is opt-in via `NEEKO_TRACE_CAPTURE_CONTENT=1`, hashes by default.
+## 1. Completed in Wave 1.1 (#63 / PR #76) & Tracked Gaps (#77)
+- **Shipped in `#63`**: `@neeko/telemetry` (`NodeTracerProvider` + `BatchSpanProcessor` + per-service JSONL + non-fatal OTLP), W3C `traceparent` across synchronous Gateway→Brain→MCP submit + Span Link on async MCP callbacks, Brain SQLite v4 (`traceparent` columns), zero-SDK `apps/client` `createW3CTraceparent()` (`no-otel.test.ts` enforced), token/key redaction + `NEEKO_TRACE_CAPTURE_CONTENT=1` opt-in.
+- **P0/P1 Gaps Exposed in Post-Merge Audit (Tracked in `#77` Wave 1.1b)**:
+  1. Voice turns emit **0 spans** (`VoiceSessionCoordinator` not instrumented; `neeko.voice.turn` only fired on Brain hops).
+  2. `JsonlSpanExporter` drops `span.events` (losing all `recordException` stacks).
+  3. OTLP exporter bypasses redaction; `status.message` unredacted; zero PII regexes (email/phone/CN ID/card).
+  4. 3 of 4 LLM paths dark (Stage B Persona Brain, Dreaming, Voice Fast LLM, FastDecision); missing OpenInference attrs, `prompt_template_hash`/`soul_hash` inversion, approval/injection spans, `VoiceTaskCompletedDelta.traceparent`, and JSONL 50MB/14d rotation.
 
-## 2. Wave 0 Baseline (Still True)
-- **P0 Security & Harness Fixes**: `governed-brain.ts` scans/wraps `mcp.*` & `remote_task.*` as `untrusted` and preserves `toolObservation` as `tool_brain_observation`.
-- **Board & Docs**: GitHub Projects v2 + Issues (`cs1lion/Neeko`), Wave 0–4 issues `#62`–`#75`; `docs/ROADMAP.md`, `docs/ARCHITECTURE.md`, `docs/ASSET_GUIDE.md`, `docs/CLOUD_SETUP_GUIDE.md` are canonical.
-- **Locked Decisions**: Standard OTel + W3C `traceparent` + local JSONL/SQLite + CLI Diff (`Pass^3`, DQA vs SMR, FDB-v3, Roark); local single-container Phoenix via OTLP; Memory V2 local-first Mem0 (`episodes` + FTS5 BM25, `character_id` + `visibility_scope`) × MindMem (`MentalStateSnapshot`, `silent_inform`, 0ms Dual-Clock Speculative Voice Mind, `#66`–`#68`, `#75`); persona/Foley 5-layer stack.
+## 2. Roadmap Hardening Baseline (2026-12-04 5-PDF Deep Audit)
+- **Wave 1 (`#77`, `#64`, `#65`)**: `#64` fixes real 3-level Voice OTel tree, FDB-v3 (`dispatch_brain_task` blocking TTS + `fillerTimer` `userSpeaking` race), Roark 5 metrics & `voice.turn.client_metrics`; `#65` enforces Deterministic-vs-LLM Firewall, Coval calibration (`Catch Rate >= 0.90`, `κ >= 0.70`), `X-Teaming`, DFS loop check, and 3-way alignment.
+- **Wave 2 (`#66`–`#68`, `#75`)**: Step 0 fixes live `decayMood()` + `isMomentExpired()`, provider `AbortSignal`, and single-box `fireDueTimers()`; dual-column CJK bigram FTS5; full 3-channel `TMA-NM`; `HaluMem`/`llm-dream` quote gate; `HERMES`-safe `imHotContext` vs `<=450`-tok Voice + Gateway `VoiceMiniIndex`.
+- **Wave 3 (`#69`–`#71`, `#78`)**: Iceberg `soul/` + Tool-Brain `soul/ops/tool-routing.md` + multi-turn IM + cache-stable Voice; `AsapRealizer` selective interrupts + 4-stem Foley + MFCC 5-vowel + `overrideBlink` + `combineMorphs`; Storylets + zero-wake Deco; parallel `#78` (`neeko.vrm` `176.5 MB -> <=25 MB` KTX2, Face SDF XZ fix).
+- **Wave 4 (`#72`–`#74`)**: Fused System-1.5 Router/Mind + `LLM-Modulo` verifier + 3-table Checkpointer; `SayPlan` + 6-rule `COAST` breaker + Voice `cancel`/`supersede`; acoustic 160ms Jev/JEV-VAD + 35B anti-bias + License Firewall.
 
 ## 3. Eval Scorecard Baseline (Wave 1 Will Populate Live Numbers)
-- Unit/Integration Gate: `79` files / `531` tests green | Eval `Pass^3` / DQA / SMR / TTFA: *Pending Wave 1 (`#64`–`#65`)*
+- Unit/Integration Gate: `79` files / `531` tests green | Eval `Pass^3` / DQA / SMR / TTFA: *Pending Wave 1 (`#77`, `#64`, `#65`)*
 
 ## 4. Next Concrete 30-Min Step (For Next Session)
-1. **Start `#64` (`[Wave 1.2]`)**: read `gh issue view 64` and `deepresearch/语音助手Eval与轨迹评测调研.pdf` (§1.2, §5.2); add the three-stage Voice latency breakdown (`ASR final -> LLM first token -> TTS first audio`) to the existing `neeko.voice.turn` span.
-2. **Run the Wave 1.1 PR CI**: verify `pnpm typecheck && pnpm test`, the client production-bundle zero-OTel assertion, and the v3→v4 migration test; then move Project #1 card to `Done` and link the PR.
-3. **Deployment note**: `apps/mcp-host` does not load the root `.env`; containers must explicitly inject `NEEKO_TRACE_DIR`, `NEEKO_DATA_DIR`, and `OTEL_EXPORTER_OTLP_ENDPOINT` or JSONL falls back to the container cwd and OTLP stays disabled.
+1. **Start `#77` (`[Wave 1.1b]`)**: `gh issue view 77` — implement `RedactingSpanProcessor` (+ PII + `span.events`), OpenInference attrs, Stage B / Dreaming / Voice LLM / FastDecision spans, approval/injection spans, `VoiceTaskCompletedDelta.traceparent`, and JSONL 50MB/14d rotation.
+2. **Proceed to `#64` (`[Wave 1.2]`)**: `gh issue view 64` — build real 3-level Voice OTel tree inside `VoiceSessionCoordinator`, FDB-v3 3-stage + Roark 5-metric alignment, `voice.turn.client_metrics`, and fix `fillerTimer` / `dispatch_brain_task` blocking bugs.
+3. **Deployment & Parallel 3D Note**: `apps/mcp-host` does not load root `.env` (containers must inject `NEEKO_TRACE_DIR`, `NEEKO_DATA_DIR`, `OTEL_EXPORTER_OTLP_ENDPOINT`); Blender/KTX2/Face SDF asset work tracks independently in `#78`.
 
 ## 5. Reserved Span Inventory
-- Emitted now: `neeko.client.turn`, `neeko.im.turn`, `neeko.system.turn`, `neeko.voice.turn`, `gen_ai.chat`, `gen_ai.tool.call`, `neeko.mcp.execute`, `neeko.mcp.callback`.
-- Reserved constants for later slices: `neeko.memory.retrieve`, `neeko.memory.consolidate`, `neeko.jev.route`, `neeko.embodiment.act` (wire when each domain gets a single choke point).
+- Emitted now: `neeko.client.turn`, `neeko.im.turn`, `neeko.system.turn`, `neeko.voice.turn` *(Brain hops only until `#64`)*, `gen_ai.chat` *(Tool Brain only until `#77`)*, `gen_ai.tool.call`, `neeko.mcp.execute`, `neeko.mcp.callback`.
+- Reserved / Wave 1.1b+: `neeko.voice.call`, `neeko.memory.retrieve`, `neeko.memory.consolidate`, `neeko.jev.route`, `neeko.embodiment.act`, `neeko.mcp.webhook_dispatch`, `evaluation.assertion_check`.
