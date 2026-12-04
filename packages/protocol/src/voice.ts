@@ -432,6 +432,12 @@ export const VoiceTaskCompletedDeltaSchema = z.object({
   fact: ToolFactSchema,
   suggestedUtterance: z.string().min(1).optional(),
   timestamp: z.string().datetime(),
+  /**
+   * Optional W3C traceparent of the voice turn that queued this background
+   * task. Purely additive (fully backward compatible): reserved for the #65
+   * guardrail / callback-chaining work, not consumed yet.
+   */
+  traceparent: z.string().min(1).optional(),
 });
 export type VoiceTaskCompletedDelta = z.infer<typeof VoiceTaskCompletedDeltaSchema>;
 

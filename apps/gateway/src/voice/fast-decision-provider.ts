@@ -1,3 +1,5 @@
+import { SpanKind, SpanStatusCode, trace, type Span, type Tracer } from '@opentelemetry/api';
+import { ATTR, SPAN_NAMES } from '@neeko/telemetry';
 import {
   FastDecisionOutputSchema,
   type FastDecisionInput,
@@ -5,8 +7,42 @@ import {
   type FastDecisionProvider,
   type FastReaction,
 } from '@neeko/protocol';
+import { recordChatUsage } from './fast-voice-llm.js';
 
 export const DEFAULT_FAST_DECISION_TIMEOUT_MS = 220;
+
+/**
+ * Lightweight `gen_ai.chat` span for the sub-220ms decision calls (#77).
+ * Parent comes from the active OTel context so `neeko.voice.turn` can adopt it.
+ */
+async function withDecisionSpan<T>(
+  tracer: Tracer,
+  attributes: Record<string, string | number | boolean>,
+  run: (span: Span) => Promise<T>,
+): Promise<T> {
+  const span = tracer.startSpan(SPAN_NAMES.GEN_AI_CHAT, {
+    kind: SpanKind.CLIENT,
+    attributes,
+  });
+  try {
+    return await run(span);
+  } finally {
+    try {
+      span.end();
+    } catch {
+      // Telemetry must never break the decision path.
+    }
+  }
+}
+
+function recordDecisionFailure(span: Span, err: unknown): void {
+  try {
+    span.recordException(err instanceof Error ? err : new Error(String(err)));
+    span.setStatus({ code: SpanStatusCode.ERROR });
+  } catch {
+    // non-fatal
+  }
+}
 
 const PUNCTUATION_STRIP_RE = /[\s。！？!?，,、；;：:~…．.·'"“”‘’（）()]+/g;
 
@@ -162,6 +198,8 @@ export interface HttpFastDecisionProviderOptions {
   readonly fallback?: FastDecisionProvider;
   readonly nowMs?: () => number;
   readonly onLog?: (line: string) => void;
+  /** Optional OTel tracer for the `gen_ai.chat` dark-zone span (#77). */
+  readonly tracer?: Tracer;
 }
 
 function isUnsupportedJsonObjectError(status: number, bodyText: string): boolean {
@@ -215,6 +253,7 @@ export class HttpFastDecisionProvider implements FastDecisionProvider {
   private readonly fallback: FastDecisionProvider;
   private readonly nowMs: () => number;
   private readonly onLog?: (line: string) => void;
+  private readonly tracer: Tracer;
   private supportsJsonObject = true;
 
   constructor(options: HttpFastDecisionProviderOptions) {
@@ -229,11 +268,28 @@ export class HttpFastDecisionProvider implements FastDecisionProvider {
     this.fallback = options.fallback ?? new DeterministicFastDecisionFallback();
     this.nowMs = options.nowMs ?? (() => performance.now());
     this.onLog = options.onLog;
+    this.tracer = options.tracer ?? trace.getTracer('@neeko/gateway');
   }
 
   public async decide(
     input: FastDecisionInput,
     externalSignal?: AbortSignal,
+  ): Promise<FastDecisionOutput> {
+    return withDecisionSpan(
+      this.tracer,
+      {
+        [ATTR.GEN_AI_SYSTEM]: this.providerId,
+        [ATTR.GEN_AI_REQUEST_MODEL]: this.model,
+        'neeko.fast_decision.mode': this.mode,
+      },
+      (span) => this.decideWithSpan(input, externalSignal, span),
+    );
+  }
+
+  private async decideWithSpan(
+    input: FastDecisionInput,
+    externalSignal: AbortSignal | undefined,
+    span: Span,
   ): Promise<FastDecisionOutput> {
     const startedAt = this.nowMs();
     const timeoutSignal = AbortSignal.timeout(this.timeoutMs);
@@ -302,6 +358,11 @@ export class HttpFastDecisionProvider implements FastDecisionProvider {
       }
 
       const rawJson = (await res.json()) as unknown;
+      try {
+        recordChatUsage(span, (rawJson as { usage?: never } | null)?.usage);
+      } catch {
+        // token attribution is best-effort
+      }
       const candidate = parseDecisionPayload(rawJson, this.mode);
       const elapsedMs = Math.max(0, Math.round(this.nowMs() - startedAt));
 
@@ -321,6 +382,7 @@ export class HttpFastDecisionProvider implements FastDecisionProvider {
       }
       return parsed.data;
     } catch (err) {
+      recordDecisionFailure(span, err);
       this.onLog?.(
         `http decision error (${err instanceof Error ? err.name : 'unknown'}); falling back.`,
       );
@@ -354,6 +416,8 @@ export interface QwenAudioJevProviderOptions {
   readonly fallback?: FastDecisionProvider;
   readonly nowMs?: () => number;
   readonly onLog?: (line: string) => void;
+  /** Optional OTel tracer for the `gen_ai.chat` dark-zone span (#77). */
+  readonly tracer?: Tracer;
 }
 
 interface QwenAudioJevRawPayload {
@@ -398,6 +462,7 @@ export class QwenAudioJevProvider implements FastDecisionProvider {
   private readonly fallback: FastDecisionProvider;
   private readonly nowMs: () => number;
   private readonly onLog?: (line: string) => void;
+  private readonly tracer: Tracer;
 
   constructor(options: QwenAudioJevProviderOptions) {
     this.endpointUrl = options.endpointUrl;
@@ -409,11 +474,28 @@ export class QwenAudioJevProvider implements FastDecisionProvider {
     this.fallback = options.fallback ?? new DeterministicFastDecisionFallback();
     this.nowMs = options.nowMs ?? (() => performance.now());
     this.onLog = options.onLog;
+    this.tracer = options.tracer ?? trace.getTracer('@neeko/gateway');
   }
 
   public async decide(
     input: FastDecisionInput,
     externalSignal?: AbortSignal,
+  ): Promise<FastDecisionOutput> {
+    return withDecisionSpan(
+      this.tracer,
+      {
+        [ATTR.GEN_AI_SYSTEM]: this.providerId,
+        [ATTR.GEN_AI_REQUEST_MODEL]: this.variant,
+        'neeko.fast_decision.mode': 'jev',
+      },
+      (span) => this.decideWithSpan(input, externalSignal, span),
+    );
+  }
+
+  private async decideWithSpan(
+    input: FastDecisionInput,
+    externalSignal: AbortSignal | undefined,
+    span: Span,
   ): Promise<FastDecisionOutput> {
     const startedAt = this.nowMs();
     const timeoutSignal = AbortSignal.timeout(this.timeoutMs);
@@ -495,6 +577,7 @@ export class QwenAudioJevProvider implements FastDecisionProvider {
       }
       return parsed.data;
     } catch (err) {
+      recordDecisionFailure(span, err);
       this.onLog?.(
         `jev decision error (${err instanceof Error ? err.name : 'unknown'}); falling back.`,
       );
@@ -566,6 +649,7 @@ export class QwenAudioJevProvider implements FastDecisionProvider {
 export interface FastDecisionEnvConfigOptions {
   readonly fetchFn?: typeof fetch;
   readonly onLog?: (line: string) => void;
+  readonly tracer?: Tracer;
 }
 
 /**
@@ -610,6 +694,7 @@ export function createFastDecisionProviderFromEnv(
       fetchFn: options.fetchFn,
       fallback,
       onLog: options.onLog,
+      tracer: options.tracer,
     });
   }
 
@@ -630,5 +715,6 @@ export function createFastDecisionProviderFromEnv(
     fetchFn: options.fetchFn,
     fallback,
     onLog: options.onLog,
+    tracer: options.tracer,
   });
 }
