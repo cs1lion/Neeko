@@ -38,3 +38,8 @@ Node 22+ `pnpm` TypeScript monorepo (`strict: true`, avoid `any`):
    - Define cross-boundary payloads with Zod in `packages/protocol`, cover pure logic with `vitest` unit tests, and ensure `pnpm typecheck && pnpm test` pass with zero errors before reporting completion.
    - Cross-app chains (Brain → MCP client → MCP server → HMAC callback) are tested against real servers/clients in `tests/integration/`; never "prove" a cross-process contract with a mock of your own code.
    - `devlog/` entries are optional milestone notes synced to Notion via `pnpm devlog:sync`.
+6. **防过度设计铁律（严格遵守）**:
+   - **最小可用优先**：优先给出最简单、改动面最小、今天就能跑通的方案。除非当前方案已出现明确实测瓶颈，否则禁止提前做抽象分层、插件化或防御性架构（写基础版时只注意预留干净接口、不把架构写死）。
+   - **论文不等于需求**：调研资料仅用于启发，禁止把论文里的全部机制默认塞进 Issue；每个方案必须明确区分「P0 必做（修现网真问题）」与「暂缓项 / 进阶增强（条件触发，暂不排期）」。
+   - **单任务单目标**：严禁在一个 PR 或 Issue 中捆绑修 Bug 与大规模重构。
+   - **先讲人话再讲技术**：提出任何架构调整前，必须先用不超过 5 行大白话说明「解决什么真实痛点、不做会怎样、为什么不能用更简单的办法」，细节放在后面。
