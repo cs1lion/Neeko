@@ -151,6 +151,11 @@ export interface VoiceSessionControllerOptions {
    * gateway FastDecisionProvider arbitrates backchannel vs barge-in.
    */
   readonly bargeInOnSpeechStart?: boolean;
+  /**
+   * Optional VAD silence hangover duration (ms) before emitting `speech_end`.
+   * Passed through to `AdaptiveVadEngine` (defaults to 550ms).
+   */
+  readonly vadHangoverMs?: number;
 }
 
 const PRE_ROLL_CHUNK_LIMIT = 13; // ~260ms @ 20ms/chunk
@@ -203,7 +208,7 @@ export class VoiceSessionController {
   private readonly onSegmentStartDrift?: (sample: SegmentStartDriftSample) => void;
   private readonly bargeInOnSpeechStart: boolean;
 
-  private readonly vad = new AdaptiveVadEngine({ profile: 'headset' });
+  private readonly vad: AdaptiveVadEngine;
   private readonly playbackSampler = new AudioLipSyncSampler({ noiseFloor: 0.012, gainScale: 5.5 });
   public readonly stitcher: VoiceAudioStitcher;
   public readonly foleyBank: FoleySoundBank;
@@ -293,6 +298,10 @@ export class VoiceSessionController {
     this.onSessionReady = options.onSessionReady;
     this.onSegmentStartDrift = options.onSegmentStartDrift;
     this.bargeInOnSpeechStart = options.bargeInOnSpeechStart ?? false;
+    this.vad = new AdaptiveVadEngine({
+      profile: 'headset',
+      ...(options.vadHangoverMs !== undefined ? { hangoverMs: options.vadHangoverMs } : {}),
+    });
     this.turnBus = options.turnBus ?? new DefaultTurnInterruptBus(0);
     this.ownsTurnBus = options.turnBus === undefined;
 

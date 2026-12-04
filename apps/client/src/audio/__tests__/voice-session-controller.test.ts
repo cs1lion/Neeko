@@ -1099,4 +1099,27 @@ describe('VoiceSessionController — Lifecycle, Races, Barge-In, Epoch & Turn Co
     expect(parsed.callId).toBe('call_99');
     expect(parsed.voiceTakeover).toBe(true);
   });
+
+  it('forwards optional vadHangoverMs to AdaptiveVadEngine', () => {
+    const controller = new VoiceSessionController({
+      wsUrl: 'wss://neeko.example.com/ws/voice',
+      vadHangoverMs: 200,
+    });
+    const internal = controller as unknown as {
+      vad: {
+        step: (rms: number, frameMs: number, ctx: { assistantPlaying: boolean }) => string | null;
+        isSpeaking: () => boolean;
+      };
+    };
+    for (let i = 0; i < 10; i += 1) {
+      internal.vad.step(0.04, 20, { assistantPlaying: false });
+    }
+    expect(internal.vad.isSpeaking()).toBe(true);
+    for (let i = 0; i < 9; i += 1) {
+      expect(internal.vad.step(0.001, 20, { assistantPlaying: false })).toBeNull();
+    }
+    expect(internal.vad.step(0.001, 20, { assistantPlaying: false })).toBe('speech_end');
+    expect(internal.vad.isSpeaking()).toBe(false);
+    controller.dispose();
+  });
 });

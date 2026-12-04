@@ -168,7 +168,8 @@ describe('Task 3 — Brain Voice Context, voice_call_summary & callScoped reflow
     });
     await brain.start();
 
-    // 1) callScoped task emits voice.task_completed and suppresses IM outbox
+    // 1) callScoped task emits voice.task_completed (with traceparent passthrough) and suppresses IM outbox
+    const sampleTraceparent = '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01';
     await brain.enqueueEvent(
       {
         id: 'evt_call_task_1',
@@ -176,6 +177,7 @@ describe('Task 3 — Brain Voice Context, voice_call_summary & callScoped reflow
         idempotencyKey: 'voice_task:vs_99:t1',
         timestamp: clock.nowIso(),
         trustLevel: 'trusted',
+        traceparent: sampleTraceparent,
         payload: {
           text: '帮我查一下上海天气',
           channelId: 'voice',
@@ -192,6 +194,7 @@ describe('Task 3 — Brain Voice Context, voice_call_summary & callScoped reflow
     if (completed && completed.kind === 'voice.task_completed') {
       expect(completed.voiceSessionId).toBe('vs_99');
       expect(completed.suggestedUtterance).toBeTruthy();
+      expect(completed.traceparent).toBe(sampleTraceparent);
     }
     expect(emitted.some((d) => d.kind === 'outbox.message')).toBe(false);
 

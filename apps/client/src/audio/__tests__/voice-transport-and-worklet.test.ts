@@ -171,6 +171,32 @@ describe('Adaptive VAD & VoiceWsClient Transport', () => {
     expect(strongTriggers).toBe(1);
   });
 
+  it('supports configurable hangoverMs on AdaptiveVadEngine while defaulting to 550ms', () => {
+    const defaultVad = new AdaptiveVadEngine({ profile: 'headset' });
+    for (let i = 0; i < 10; i += 1) {
+      defaultVad.step(0.04, 20, { assistantPlaying: false });
+    }
+    expect(defaultVad.isSpeaking()).toBe(true);
+    // 540ms of silence should still hold speaking=true under default 550ms hangover
+    for (let i = 0; i < 27; i += 1) {
+      expect(defaultVad.step(0.001, 20, { assistantPlaying: false })).toBeNull();
+    }
+    expect(defaultVad.isSpeaking()).toBe(true);
+    expect(defaultVad.step(0.001, 20, { assistantPlaying: false })).toBe('speech_end');
+    expect(defaultVad.isSpeaking()).toBe(false);
+
+    const customVad = new AdaptiveVadEngine({ profile: 'headset', hangoverMs: 200 });
+    for (let i = 0; i < 10; i += 1) {
+      customVad.step(0.04, 20, { assistantPlaying: false });
+    }
+    expect(customVad.isSpeaking()).toBe(true);
+    for (let i = 0; i < 9; i += 1) {
+      expect(customVad.step(0.001, 20, { assistantPlaying: false })).toBeNull();
+    }
+    expect(customVad.step(0.001, 20, { assistantPlaying: false })).toBe('speech_end');
+    expect(customVad.isSpeaking()).toBe(false);
+  });
+
   it('VoiceWsClient forwards binary frames, notifies onReconnectExhausted, and never auto-reconnects on 4009', () => {
     vi.useFakeTimers();
     try {
