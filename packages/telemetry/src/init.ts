@@ -1,4 +1,4 @@
-import { context, trace, type Tracer } from '@opentelemetry/api';
+import { context, trace, type Attributes, type Context, type Tracer } from '@opentelemetry/api';
 import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
 import {
   ExportResultCode,
@@ -17,6 +17,7 @@ import { NodeTracerProvider } from '@opentelemetry/sdk-trace-node';
 import { ATTR_SERVICE_NAME } from '@opentelemetry/semantic-conventions';
 import { ENV_KEYS } from './constants.js';
 import { JsonlSpanExporter, resolveTraceDir } from './jsonl-exporter.js';
+import { redactSpanAttributes, redactString } from './redact.js';
 
 export interface TelemetryOptions {
   serviceName: string;
@@ -111,6 +112,90 @@ function normalizeOtlpUrl(rawEndpoint: string): string {
   return `${trimmed}/v1/traces`;
 }
 
+/**
+ * Returns a read-only shallow clone of `span` whose `attributes`,
+ * `status.message`, `events[].attributes` (incl. `exception.message` /
+ * `exception.stacktrace`) and `links[].attributes` are redacted.
+ *
+ * The OTel `ReadableSpan` is never mutated in place: the clone inherits every
+ * other field/method through the prototype chain, so exporters (JSONL and
+ * OTLP) keep working while both sinks see exactly the same scrubbed data.
+ */
+export function redactReadableSpan(span: ReadableSpan): ReadableSpan {
+  const attributes = redactSpanAttributes(span.attributes as Attributes);
+  const events = (span.events ?? []).map((event) => ({
+    ...event,
+    attributes: redactSpanAttributes(event.attributes as Attributes),
+  }));
+  const links = (span.links ?? []).map((link) => ({
+    ...link,
+    ...(link.attributes
+      ? { attributes: redactSpanAttributes(link.attributes as Attributes) }
+      : {}),
+  }));
+  const status =
+    span.status && typeof span.status.message === 'string' && span.status.message.length > 0
+      ? { code: span.status.code, message: redactString(span.status.message) }
+      : span.status;
+
+  return Object.create(span, {
+    attributes: { value: attributes, enumerable: true, configurable: true },
+    events: { value: events, enumerable: true, configurable: true },
+    links: { value: links, enumerable: true, configurable: true },
+    status: { value: status, enumerable: true, configurable: true },
+  }) as ReadableSpan;
+}
+
+/**
+ * Wraps a downstream `SpanProcessor` so every span reaching it is redacted
+ * first. Mounted upstream of BOTH the JSONL and the OTLP `BatchSpanProcessor`,
+ * which is what removes the "OTLP bypasses redaction" hole left by #63.
+ *
+ * Non-fatal by construction: any redaction failure falls back to the original
+ * span and never propagates into the business turn.
+ */
+export class RedactingSpanProcessor implements SpanProcessor {
+  constructor(private readonly inner: SpanProcessor) {}
+
+  onStart(span: Parameters<SpanProcessor['onStart']>[0], parentContext: Context): void {
+    try {
+      this.inner.onStart(span, parentContext);
+    } catch {
+      // Telemetry must never break the instrumented call path.
+    }
+  }
+
+  onEnd(span: ReadableSpan): void {
+    let safeSpan = span;
+    try {
+      safeSpan = redactReadableSpan(span);
+    } catch {
+      safeSpan = span;
+    }
+    try {
+      this.inner.onEnd(safeSpan);
+    } catch {
+      // Exporter/processor failures stay off the hot path.
+    }
+  }
+
+  async forceFlush(): Promise<void> {
+    try {
+      await this.inner.forceFlush();
+    } catch {
+      // ignore
+    }
+  }
+
+  async shutdown(): Promise<void> {
+    try {
+      await this.inner.shutdown();
+    } catch {
+      // ignore
+    }
+  }
+}
+
 export interface RateLimitedOtlpErrorLoggerOptions {
   readonly intervalMs?: number;
   readonly now?: () => number;
@@ -168,14 +253,16 @@ export function initTelemetry(options: TelemetryOptions): TelemetryHandle {
     rawOtlp && rawOtlp.trim().length > 0 ? normalizeOtlpUrl(rawOtlp) : undefined;
 
   const spanProcessors: SpanProcessor[] = [
-    new BatchSpanProcessor(
-      new JsonlSpanExporter({ traceDir, env, cwd: options.cwd }),
-      {
-        scheduledDelayMillis: 200,
-        exportTimeoutMillis: 2000,
-        maxExportBatchSize: 64,
-        maxQueueSize: 2048,
-      },
+    new RedactingSpanProcessor(
+      new BatchSpanProcessor(
+        new JsonlSpanExporter({ traceDir, env, cwd: options.cwd }),
+        {
+          scheduledDelayMillis: 200,
+          exportTimeoutMillis: 2000,
+          maxExportBatchSize: 64,
+          maxQueueSize: 2048,
+        },
+      ),
     ),
   ];
 
@@ -190,12 +277,14 @@ export function initTelemetry(options: TelemetryOptions): TelemetryHandle {
         `OTLP export failed for ${options.serviceName}`,
       );
     spanProcessors.push(
-      new BatchSpanProcessor(
-        new NonFatalOtlpExporter(otlpExporter, onOtlpError),
-        {
-          scheduledDelayMillis: 500,
-          exportTimeoutMillis: 2000,
-        },
+      new RedactingSpanProcessor(
+        new BatchSpanProcessor(
+          new NonFatalOtlpExporter(otlpExporter, onOtlpError),
+          {
+            scheduledDelayMillis: 500,
+            exportTimeoutMillis: 2000,
+          },
+        ),
       ),
     );
   }

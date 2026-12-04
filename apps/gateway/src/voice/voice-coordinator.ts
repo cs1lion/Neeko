@@ -1,5 +1,20 @@
 import crypto from 'node:crypto';
 import {
+  context,
+  SpanKind,
+  SpanStatusCode,
+  trace,
+  type Context,
+  type Span,
+  type Tracer,
+} from '@opentelemetry/api';
+import {
+  ATTR,
+  SPAN_NAMES,
+  extractContextFromTraceparent,
+  injectTraceparent,
+} from '@neeko/telemetry';
+import {
   encodeVoiceAudioDownFrame,
   systemClock,
   type AsrStreamProvider,
@@ -77,6 +92,8 @@ export interface VoiceSessionCoordinatorOptions {
   readonly onFallbackToIm?: (sessionId: string, text: string) => Promise<void>;
   readonly onTurnLatencyMetrics?: (metrics: VoiceTurnLatencyMetrics) => void;
   readonly onLog?: (line: string) => void;
+  /** Optional OTel tracer; enables the `neeko.voice.turn` span (#77). */
+  readonly tracer?: Tracer;
 }
 
 interface PendingTaskItem {
@@ -102,6 +119,23 @@ export interface DownlinkTurnContext {
   readonly signal: AbortSignal;
   setFillerTimer(timer: ReturnType<typeof setTimeout> | null): void;
   clearFillerTimer(): void;
+}
+
+/** Attribute holding why a `neeko.voice.turn` span was closed. */
+export const VOICE_TURN_END_REASON_ATTR = 'neeko.voice.turn.end_reason';
+
+/**
+ * Per-turn tracing handle (#77). `traceparent` is captured once when the turn
+ * starts and never re-read from session state, so a barge-in that overwrites
+ * `state.turnTraceparent` can no longer hijack an in-flight turn's downstream
+ * trace context.
+ */
+export interface VoiceTurnTrace {
+  readonly span: Span;
+  readonly ctx: Context;
+  readonly traceparent?: string;
+  /** Idempotent: closes the span exactly once with an explicit end reason. */
+  end(reason: string, error?: unknown): void;
 }
 
 /**
@@ -323,6 +357,7 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
   private readonly onFallbackToIm?: (sessionId: string, text: string) => Promise<void>;
   private readonly onTurnLatencyMetrics?: (metrics: VoiceTurnLatencyMetrics) => void;
   private readonly onLog?: (line: string) => void;
+  private readonly tracer?: Tracer;
 
   private activeSession: ActiveSessionState | null = null;
 
@@ -351,10 +386,64 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
     this.onFallbackToIm = options.onFallbackToIm;
     this.onTurnLatencyMetrics = options.onTurnLatencyMetrics;
     this.onLog = options.onLog;
+    this.tracer = options.tracer;
     this.onLog?.(
       `[filler] manifest entries=${this.fillerRouter.getEntryCount()} ` +
         (this.fillerRouter.getEntryCount() > 0 ? 'loaded' : 'missing'),
     );
+  }
+
+  /**
+   * Opens the `neeko.voice.turn` span for one voice turn. The client-supplied
+   * W3C traceparent (zero-SDK browser) becomes the parent, which is what closes
+   * the cross-process chain for voice turns. Returns null when no tracer is
+   * wired or tracing fails — the turn then runs exactly as before.
+   */
+  private startTurnTrace(
+    state: ActiveSessionState,
+    inputTurnId: number,
+  ): VoiceTurnTrace | null {
+    const tracer = this.tracer;
+    if (!tracer) return null;
+    try {
+      const parentCtx = extractContextFromTraceparent(state.turnTraceparent, context.active());
+      const span = tracer.startSpan(
+        SPAN_NAMES.VOICE_TURN,
+        {
+          kind: SpanKind.INTERNAL,
+          attributes: {
+            [ATTR.NEEKO_SESSION_ID]: state.sessionId,
+            [ATTR.NEEKO_TURN_ID]: inputTurnId,
+            [ATTR.NEEKO_CHANNEL]: 'voice',
+          },
+        },
+        parentCtx,
+      );
+      const ctx = trace.setSpan(parentCtx, span);
+      const traceparent = injectTraceparent(ctx);
+      let closed = false;
+      return {
+        span,
+        ctx,
+        traceparent,
+        end: (reason: string, error?: unknown) => {
+          if (closed) return;
+          closed = true;
+          try {
+            span.setAttribute(VOICE_TURN_END_REASON_ATTR, reason);
+            if (error !== undefined) {
+              span.recordException(error instanceof Error ? error : new Error(String(error)));
+              span.setStatus({ code: SpanStatusCode.ERROR });
+            }
+            span.end();
+          } catch {
+            // Telemetry must never break the voice turn.
+          }
+        },
+      };
+    } catch {
+      return null;
+    }
   }
 
   /**
@@ -653,109 +742,135 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
         const asr = state.activeAsr;
         const inputTurnId = state.activeInputTurnId;
         state.activeAsr = null;
-        if (!asr) return;
-
-        state.asrFinishing = true;
-        const utteranceEndAtMs = this.clock.nowMs();
-        let finishedText = '';
-        let asrFailed = false;
+        const turnTrace = this.startTurnTrace(state, inputTurnId);
+        let turnHandedOff = false;
         try {
-          const elapsedSec = Math.max(0.2, (utteranceEndAtMs - state.asrStartedAtMs) / 1000);
-          finishedText = (await asr.finishUtterance()).trim();
-          state.lastAsrTailMs = Math.max(0, Math.round(this.clock.nowMs() - utteranceEndAtMs));
-          this.budgetTracker.recordAsrSeconds(elapsedSec);
-          // Hot path stays fire-and-forget on purpose (awaiting here would add a
-          // disk round-trip to ASR-finish latency). The write is still drained by
-          // `drainBudgetFlushes` on every teardown path, and skipped outright once
-          // the session is closing so no flush can start after teardown has drained.
-          if (!state.closed) {
-            void this.budgetTracker.flushToDisk(false).catch(() => {});
+          if (!asr) {
+            turnTrace?.end('no_asr');
+            return;
           }
-        } catch (err) {
-          asrFailed = true;
-          state.socket.sendJson({
-            type: 'voice.error',
-            code: 'ASR_FINISH_FAILED',
-            message: sanitizeDiagnosticError(err),
-            recoverable: true,
-          });
-        } finally {
-          state.asrFinishing = false;
-        }
 
-        if (asrFailed || state.closed || state.activeInputTurnId !== inputTurnId) {
-          this.drainPendingTaskQueue(state);
-          return;
-        }
+          state.asrFinishing = true;
+          const utteranceEndAtMs = this.clock.nowMs();
+          let finishedText = '';
+          let asrFailed = false;
+          try {
+            const elapsedSec = Math.max(0.2, (utteranceEndAtMs - state.asrStartedAtMs) / 1000);
+            finishedText = (await asr.finishUtterance()).trim();
+            state.lastAsrTailMs = Math.max(0, Math.round(this.clock.nowMs() - utteranceEndAtMs));
+            this.budgetTracker.recordAsrSeconds(elapsedSec);
+            // Hot path stays fire-and-forget on purpose (awaiting here would add a
+            // disk round-trip to ASR-finish latency). The write is still drained by
+            // `drainBudgetFlushes` on every teardown path, and skipped outright once
+            // the session is closing so no flush can start after teardown has drained.
+            if (!state.closed) {
+              void this.budgetTracker.flushToDisk(false).catch(() => {});
+            }
+          } catch (err) {
+            asrFailed = true;
+            state.socket.sendJson({
+              type: 'voice.error',
+              code: 'ASR_FINISH_FAILED',
+              message: sanitizeDiagnosticError(err),
+              recoverable: true,
+            });
+          } finally {
+            state.asrFinishing = false;
+          }
 
-        if (!finishedText) {
+          if (asrFailed || state.closed || state.activeInputTurnId !== inputTurnId) {
+            turnTrace?.end(asrFailed ? 'asr_failed' : 'superseded');
+            this.drainPendingTaskQueue(state);
+            return;
+          }
+
+          if (!finishedText) {
+            state.socket.sendJson({
+              type: 'voice.asr.transcript',
+              turnId: inputTurnId,
+              text: '',
+              isFinal: true,
+            });
+            turnTrace?.end('empty_asr');
+            this.drainPendingTaskQueue(state);
+            return;
+          }
+
           state.socket.sendJson({
             type: 'voice.asr.transcript',
             turnId: inputTurnId,
-            text: '',
+            text: finishedText,
             isFinal: true,
           });
-          this.drainPendingTaskQueue(state);
-          return;
-        }
 
-        state.socket.sendJson({
-          type: 'voice.asr.transcript',
-          turnId: inputTurnId,
-          text: finishedText,
-          isFinal: true,
-        });
+          const alreadyBargedIn = state.bargeInTriggeredForInputTurnId === inputTurnId;
+          const audioWindowB64 = this.encodeRollingAudioWindow(state);
+          const decide = () =>
+            this.fastDecisionProvider.decide({
+              sessionId: state.sessionId,
+              inputTurnId,
+              activeOutputTurnId: state.activeOutputTurnId,
+              transcript: finishedText,
+              isFinal: true,
+              assistantBusy: alreadyBargedIn ? false : state.assistantBusy,
+              playedMs: state.latestPlayedMs,
+              assistantTextSoFar: state.currentAssistantText || undefined,
+              vadProfile: state.vadProfile,
+              bodyState: state.bodyState,
+              recentHistory: state.history.slice(-6),
+              ...(audioWindowB64
+                ? { audioClip16kPcmBase64: audioWindowB64, audioSampleRateHz: 16_000 }
+                : {}),
+            });
+          // FastDecision runs under the voice-turn span so its `gen_ai.chat`
+          // child never becomes an orphan root span.
+          const decision = turnTrace ? await context.with(turnTrace.ctx, decide) : await decide();
 
-        const alreadyBargedIn = state.bargeInTriggeredForInputTurnId === inputTurnId;
-        const audioWindowB64 = this.encodeRollingAudioWindow(state);
-        const decision = await this.fastDecisionProvider.decide({
-          sessionId: state.sessionId,
-          inputTurnId,
-          activeOutputTurnId: state.activeOutputTurnId,
-          transcript: finishedText,
-          isFinal: true,
-          assistantBusy: alreadyBargedIn ? false : state.assistantBusy,
-          playedMs: state.latestPlayedMs,
-          assistantTextSoFar: state.currentAssistantText || undefined,
-          vadProfile: state.vadProfile,
-          bodyState: state.bodyState,
-          recentHistory: state.history.slice(-6),
-          ...(audioWindowB64
-            ? { audioClip16kPcmBase64: audioWindowB64, audioSampleRateHz: 16_000 }
-            : {}),
-        });
+          if (state.closed || state.activeInputTurnId !== inputTurnId) {
+            turnTrace?.end('superseded');
+            return;
+          }
 
-        if (state.closed || state.activeInputTurnId !== inputTurnId) {
-          return;
-        }
-
-        if (state.assistantBusy && !alreadyBargedIn) {
-          if (decision.turnAction === 'backchannel_only') {
-            if (state.partialBackchannelEmittedTurnId !== inputTurnId) {
-              state.partialBackchannelEmittedTurnId = inputTurnId;
-              this.emitBackchannelMicroAck(state, state.activeOutputTurnId, decision);
+          if (state.assistantBusy && !alreadyBargedIn) {
+            if (decision.turnAction === 'backchannel_only') {
+              if (state.partialBackchannelEmittedTurnId !== inputTurnId) {
+                state.partialBackchannelEmittedTurnId = inputTurnId;
+                this.emitBackchannelMicroAck(state, state.activeOutputTurnId, decision);
+              }
+              turnTrace?.end('backchannel_only');
+              return;
             }
+            if (decision.turnAction === 'ignore_noise') {
+              turnTrace?.end('ignore_noise');
+              return;
+            }
+            if (decision.turnAction === 'yield_and_listen') {
+              // Overlap near turn end: queue next user turn without aborting or blocking inbound frames.
+              state.queuedUserTurn = {
+                userText: finishedText,
+                fastReaction: decision.fastReaction,
+              };
+              turnTrace?.end('yield_and_listen');
+              return;
+            }
+            // interrupt_and_reply: abort active downlink immediately with zero stall
+            await this.handleBargeIn(state, state.activeOutputTurnId, state.latestPlayedMs);
+          } else if (decision.turnAction === 'ignore_noise' && !alreadyBargedIn) {
+            turnTrace?.end('ignore_noise');
+            this.drainPendingTaskQueue(state);
             return;
           }
-          if (decision.turnAction === 'ignore_noise') {
-            return;
-          }
-          if (decision.turnAction === 'yield_and_listen') {
-            // Overlap near turn end: queue next user turn without aborting or blocking inbound frames.
-            state.queuedUserTurn = {
-              userText: finishedText,
-              fastReaction: decision.fastReaction,
-            };
-            return;
-          }
-          // interrupt_and_reply: abort active downlink immediately with zero stall
-          await this.handleBargeIn(state, state.activeOutputTurnId, state.latestPlayedMs);
-        } else if (decision.turnAction === 'ignore_noise' && !alreadyBargedIn) {
-          this.drainPendingTaskQueue(state);
-          return;
-        }
 
-        this.launchUserTurn(state, finishedText, decision.fastReaction);
+          // Ownership of the span moves to `launchUserTurn` → `runAssistantTurn`'s
+          // finally block, which closes it unconditionally.
+          turnHandedOff = true;
+          this.launchUserTurn(state, finishedText, decision.fastReaction, turnTrace);
+        } catch (err) {
+          if (!turnHandedOff) {
+            turnTrace?.end('error', err);
+          }
+          throw err;
+        }
         break;
       }
 
@@ -1016,8 +1131,12 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
     state: ActiveSessionState,
     userText: string,
     fastReaction?: FastReaction,
+    turnTrace?: VoiceTurnTrace | null,
   ): void {
-    if (state.closed) return;
+    if (state.closed) {
+      turnTrace?.end('session_closed');
+      return;
+    }
     state.activeOutputTurnId += 1;
     const outputTurnId = state.activeOutputTurnId;
     const route = this.fillerRouter.route(userText, state.bodyState, {
@@ -1084,6 +1203,7 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
         delayedFillerRoute: this.fillerDelayGateMs > 0 ? route : undefined,
         routePath: route.path,
         routeReason: route.reason,
+        turnTrace: turnTrace ?? null,
       }),
     );
   }
@@ -1149,12 +1269,47 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
       delayedFillerRoute?: FillerRouteResult;
       routePath?: 'A' | 'B' | 'C';
       routeReason?: FillerRouteReason;
+      turnTrace?: VoiceTurnTrace | null;
     } = {},
+  ): Promise<void> {
+    const turnTrace = options.turnTrace ?? null;
+    const outcome: { reason: string; error?: unknown } = { reason: 'superseded' };
+    try {
+      await this.runAssistantTurnInner(state, turnCtx, userText, options, outcome);
+    } catch (err) {
+      outcome.reason = 'error';
+      outcome.error = err;
+      throw err;
+    } finally {
+      // Unconditional close: the span was handed over by `launchUserTurn`.
+      turnTrace?.end(outcome.reason, outcome.error);
+    }
+  }
+
+  private async runAssistantTurnInner(
+    state: ActiveSessionState,
+    turnCtx: DownlinkTurnContext,
+    userText: string,
+    options: {
+      isSyntheticGreeting?: boolean;
+      isBackgroundTask?: boolean;
+      disableTools?: boolean;
+      fillerText?: string;
+      delayedFillerRoute?: FillerRouteResult;
+      routePath?: 'A' | 'B' | 'C';
+      routeReason?: FillerRouteReason;
+      turnTrace?: VoiceTurnTrace | null;
+    },
+    outcome: { reason: string; error?: unknown },
   ): Promise<void> {
     const turnId = turnCtx.turnId;
     const abortCtrl = turnCtx.signal;
-    if (state.closed || turnId !== state.activeOutputTurnId) return;
+    if (state.closed || turnId !== state.activeOutputTurnId) {
+      outcome.reason = state.closed ? 'session_closed' : 'superseded';
+      return;
+    }
     if (this.budgetTracker.isBudgetExceeded()) {
+      outcome.reason = 'budget_limit';
       state.socket.sendJson({
         type: 'voice.turn_aborted',
         turnId,
@@ -1384,59 +1539,66 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
         ttsSendChain.catch(() => {});
       };
 
-      const streamRes = await this.llmClient.streamTurn({
-        systemPrompt,
-        history: state.history,
-        userText,
-        visionJpegBase64,
-        disableTools: options.disableTools,
-        signal: internalAbortCtrl.signal,
-        onDirective: (rawAttrs) => {
-          if (state.closed || turnId !== state.activeOutputTurnId) return;
-          const { directive: guarded, guardFlags } = this.actionGuard.guardWithReport(
-            rawAttrs,
-            state.bodyState,
-          );
-          if (Object.keys(guarded).length > 0 || guardFlags.length > 0) {
-            state.socket.sendJson({
-              type: 'voice.assistant.directive',
-              turnId,
-              // Text-only fallback: without a TTS session there is no segment to anchor
-              // to, so let the client apply the mood immediately (same as pre-#31).
-              ...(ttsUnavailable ? {} : { segmentId: enqueuedSegmentCount }),
-              source: 'llm',
-              priority: 2,
-              directive: guarded,
-              ...(guardFlags.length > 0 ? { guardFlags: [...guardFlags] } : {}),
-            });
-          }
-        },
-        onTextDelta: (delta) => {
-          if (state.closed || turnId !== state.activeOutputTurnId) return;
-          if (firstBodyTokenAtMs === null && delta.length > 0) {
-            firstBodyTokenAtMs = this.clock.nowMs();
-          }
-          const uiDelta = uiCueStripper.push(delta);
-          if (uiDelta.length > 0) {
-            state.currentAssistantText += uiDelta;
-            state.socket.sendJson({
-              type: 'voice.assistant.text_delta',
-              turnId,
-              seq: llmSeq++,
-              textDelta: uiDelta,
-            });
-          }
-          for (const sentence of chunker.push(delta)) {
-            enqueueTtsSentence(sentence);
-          }
-        },
-      });
+      const runStreamTurn = () =>
+        this.llmClient.streamTurn({
+          systemPrompt,
+          history: state.history,
+          userText,
+          visionJpegBase64,
+          disableTools: options.disableTools,
+          signal: internalAbortCtrl.signal,
+          onDirective: (rawAttrs) => {
+            if (state.closed || turnId !== state.activeOutputTurnId) return;
+            const { directive: guarded, guardFlags } = this.actionGuard.guardWithReport(
+              rawAttrs,
+              state.bodyState,
+            );
+            if (Object.keys(guarded).length > 0 || guardFlags.length > 0) {
+              state.socket.sendJson({
+                type: 'voice.assistant.directive',
+                turnId,
+                // Text-only fallback: without a TTS session there is no segment to anchor
+                // to, so let the client apply the mood immediately (same as pre-#31).
+                ...(ttsUnavailable ? {} : { segmentId: enqueuedSegmentCount }),
+                source: 'llm',
+                priority: 2,
+                directive: guarded,
+                ...(guardFlags.length > 0 ? { guardFlags: [...guardFlags] } : {}),
+              });
+            }
+          },
+          onTextDelta: (delta) => {
+            if (state.closed || turnId !== state.activeOutputTurnId) return;
+            if (firstBodyTokenAtMs === null && delta.length > 0) {
+              firstBodyTokenAtMs = this.clock.nowMs();
+            }
+            const uiDelta = uiCueStripper.push(delta);
+            if (uiDelta.length > 0) {
+              state.currentAssistantText += uiDelta;
+              state.socket.sendJson({
+                type: 'voice.assistant.text_delta',
+                turnId,
+                seq: llmSeq++,
+                textDelta: uiDelta,
+              });
+            }
+            for (const sentence of chunker.push(delta)) {
+              enqueueTtsSentence(sentence);
+            }
+          },
+        });
+      // Fast LLM runs under the voice-turn span so its `gen_ai.chat` child is
+      // never an orphan root span.
+      const streamRes = options.turnTrace
+        ? await context.with(options.turnTrace.ctx, runStreamTurn)
+        : await runStreamTurn();
 
       if (ttsStreamError) {
         throw ttsStreamError;
       }
 
       if (state.closed || turnId !== state.activeOutputTurnId) {
+        outcome.reason = state.closed ? 'session_closed' : 'barge_in';
         await ttsConnectPromise;
         return;
       }
@@ -1468,9 +1630,11 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
       }
 
       if (state.closed || turnId !== state.activeOutputTurnId) {
+        outcome.reason = state.closed ? 'session_closed' : 'barge_in';
         return;
       }
       turnCompletedCleanly = true;
+      outcome.reason = 'completed';
 
       const llmTtftMs =
         firstBodyTokenAtMs !== null ? Math.max(0, Math.round(firstBodyTokenAtMs - llmStartAtMs)) : null;
@@ -1514,6 +1678,9 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
         state.transcriptHighlights.push(`Neeko: ${cleanSpoken}`);
       }
 
+      // Immutable per-turn traceparent: a barge-in may already have overwritten
+      // `state.turnTraceparent`, but this turn's Brain hop must stay on its own span.
+      const turnTraceparent = options.turnTrace?.traceparent ?? state.turnTraceparent;
       for (const toolReq of streamRes.toolDispatchRequests) {
         state.socket.sendJson({
           type: 'voice.tool.queued',
@@ -1533,9 +1700,7 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
             callScoped: true,
             voiceSessionId: state.sessionId,
           },
-          ...(state.turnTraceparent
-            ? { traceparent: state.turnTraceparent }
-            : {}),
+          ...(turnTraceparent ? { traceparent: turnTraceparent } : {}),
         };
         void this.brainTransport.enqueueEvent(inboxEvent).catch((err) => {
           this.onLog?.(`Failed to dispatch voice tool: ${sanitizeDiagnosticError(err)}`);
@@ -1560,6 +1725,12 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
         ...(options.routeReason ? { fillerRouteReason: options.routeReason } : {}),
       });
     } catch (err) {
+      outcome.reason = state.closed
+        ? 'session_closed'
+        : abortCtrl.aborted || turnId !== state.activeOutputTurnId
+          ? 'barge_in'
+          : 'error';
+      outcome.error = err;
       if (options.isBackgroundTask && state.inFlightTask && state.latestPlayedMs < MIN_BARGE_IN_PLAYED_MS) {
         const failedTask = state.inFlightTask;
         state.inFlightTask = null;

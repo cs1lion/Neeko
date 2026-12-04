@@ -1,3 +1,5 @@
+import { SpanKind, SpanStatusCode, trace, type Span, type Tracer } from '@opentelemetry/api';
+import { ATTR, SPAN_NAMES } from '@neeko/telemetry';
 import type { VoiceBodyState, VoiceCallTodo, VoiceContextSnapshot } from '@neeko/protocol';
 import { DirectiveStreamParser } from './directive-stream-parser.js';
 import { sanitizeDiagnosticError } from './ws-proxy.js';
@@ -59,6 +61,30 @@ export interface OpenAiFastVoiceLlmOptions {
   readonly maxReplyChars?: number;
   readonly fetchFn?: typeof fetch;
   readonly onLog?: (line: string) => void;
+  /** Optional OTel tracer for the `gen_ai.chat` dark-zone spans (#77). */
+  readonly tracer?: Tracer;
+}
+
+/** OpenAI-compatible `usage` block (streaming tail chunk or non-stream body). */
+interface ChatCompletionUsage {
+  readonly prompt_tokens?: number;
+  readonly completion_tokens?: number;
+  readonly prompt_tokens_details?: { readonly cached_tokens?: number };
+  readonly prompt_cache_hit_tokens?: number;
+}
+
+/**
+ * Records model + token usage on a `gen_ai.chat` span. `cachedInputTokens` is
+ * reported as its own attribute and never folded into `inputTokens`.
+ */
+export function recordChatUsage(span: Span, usage: ChatCompletionUsage | undefined): void {
+  if (!usage) return;
+  span.setAttribute(ATTR.GEN_AI_USAGE_INPUT_TOKENS, Number(usage.prompt_tokens ?? 0));
+  span.setAttribute(ATTR.GEN_AI_USAGE_OUTPUT_TOKENS, Number(usage.completion_tokens ?? 0));
+  const cached = usage.prompt_tokens_details?.cached_tokens ?? usage.prompt_cache_hit_tokens;
+  if (typeof cached === 'number' && Number.isFinite(cached)) {
+    span.setAttribute(ATTR.GEN_AI_USAGE_CACHE_READ_INPUT_TOKENS, cached);
+  }
 }
 
 export function buildVoiceSystemPrompt(
@@ -165,6 +191,7 @@ export class OpenAiFastVoiceLlmClient implements FastVoiceLlmClient {
   private readonly maxReplyChars: number;
   private readonly fetchFn: typeof fetch;
   private readonly onLog?: (line: string) => void;
+  private readonly tracer: Tracer;
 
   private visionInFlight = false;
   private visionCooldownUntilMs = 0;
@@ -190,6 +217,44 @@ export class OpenAiFastVoiceLlmClient implements FastVoiceLlmClient {
     this.maxReplyChars = options.maxReplyChars ?? 120;
     this.fetchFn = options.fetchFn ?? fetch;
     this.onLog = options.onLog;
+    this.tracer = options.tracer ?? trace.getTracer('@neeko/gateway');
+  }
+
+  /**
+   * Lightweight `gen_ai.chat` span (model + duration + tokens + error only).
+   * The parent comes from the active OTel context, so `neeko.voice.turn` can
+   * adopt these calls as children via `context.with(...)`.
+   */
+  private async withChatSpan<T>(
+    call: 'turn' | 'summary',
+    model: string,
+    run: (span: Span) => Promise<T>,
+  ): Promise<T> {
+    const span = this.tracer.startSpan(SPAN_NAMES.GEN_AI_CHAT, {
+      kind: SpanKind.CLIENT,
+      attributes: {
+        [ATTR.GEN_AI_SYSTEM]: 'openai-compatible',
+        [ATTR.GEN_AI_REQUEST_MODEL]: model,
+        'neeko.voice.llm.call': call,
+      },
+    });
+    try {
+      return await run(span);
+    } catch (err) {
+      try {
+        span.recordException(err instanceof Error ? err : new Error(String(err)));
+        span.setStatus({ code: SpanStatusCode.ERROR });
+      } catch {
+        // Telemetry must never break the voice turn.
+      }
+      throw err;
+    } finally {
+      try {
+        span.end();
+      } catch {
+        // ignore
+      }
+    }
   }
 
   public async streamTurn(input: VoiceTurnStreamInput): Promise<VoiceTurnStreamResult> {
@@ -222,6 +287,17 @@ export class OpenAiFastVoiceLlmClient implements FastVoiceLlmClient {
   private async executeStreamTurn(
     input: VoiceTurnStreamInput,
     useVision: boolean,
+  ): Promise<VoiceTurnStreamResult> {
+    const model = useVision ? this.visionModel : this.textModel;
+    return this.withChatSpan('turn', model, (span) =>
+      this.runStreamTurn(input, useVision, span),
+    );
+  }
+
+  private async runStreamTurn(
+    input: VoiceTurnStreamInput,
+    useVision: boolean,
+    span: Span,
   ): Promise<VoiceTurnStreamResult> {
     const baseUrl = useVision ? this.visionBaseUrl : this.textBaseUrl;
     const apiKey = useVision ? this.visionApiKey : this.textApiKey;
@@ -268,6 +344,9 @@ export class OpenAiFastVoiceLlmClient implements FastVoiceLlmClient {
       body: JSON.stringify({
         model,
         stream: true,
+        // #77: ask OpenAI-compatible upstreams for the tail `usage` chunk so
+        // token cost is attributable; upstreams that ignore it simply omit it.
+        stream_options: { include_usage: true },
         temperature: 0.7,
         max_tokens: 260,
         messages,
@@ -317,6 +396,7 @@ export class OpenAiFastVoiceLlmClient implements FastVoiceLlmClient {
       { maxBodyChars: this.maxReplyChars },
     );
     const toolAcc = new Map<number, { name: string; args: string }>();
+    let streamUsage: ChatCompletionUsage | undefined;
 
     while (!input.signal.aborted) {
       const { done, value } = await reader.read();
@@ -341,7 +421,11 @@ export class OpenAiFastVoiceLlmClient implements FastVoiceLlmClient {
                 }>;
               };
             }>;
+            usage?: ChatCompletionUsage;
           };
+          if (parsed.usage) {
+            streamUsage = parsed.usage;
+          }
           const delta = parsed.choices?.[0]?.delta;
           if (delta?.content) {
             parser.push(delta.content);
@@ -364,6 +448,11 @@ export class OpenAiFastVoiceLlmClient implements FastVoiceLlmClient {
       parser.finish();
     }
     const fullText = parser.getBodyText();
+    try {
+      recordChatUsage(span, streamUsage);
+    } catch {
+      // usage attribution is best-effort; never break the turn
+    }
 
     const toolDispatchRequests: VoiceToolDispatchRequest[] = [];
     for (const tc of toolAcc.values()) {
@@ -386,6 +475,15 @@ export class OpenAiFastVoiceLlmClient implements FastVoiceLlmClient {
   }
 
   public async summarizeCall(input: VoiceSummarizeInput): Promise<VoiceSummarizeResult> {
+    return this.withChatSpan('summary', this.textModel, (span) =>
+      this.runSummarizeCall(input, span),
+    );
+  }
+
+  private async runSummarizeCall(
+    input: VoiceSummarizeInput,
+    span: Span,
+  ): Promise<VoiceSummarizeResult> {
     const res = await this.fetchFn(`${this.textBaseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
@@ -416,7 +514,13 @@ export class OpenAiFastVoiceLlmClient implements FastVoiceLlmClient {
     }
     const body = (await res.json()) as {
       choices?: Array<{ message?: { content?: string } }>;
+      usage?: ChatCompletionUsage;
     };
+    try {
+      recordChatUsage(span, body.usage);
+    } catch {
+      // best-effort
+    }
     const raw = body.choices?.[0]?.message?.content?.trim() ?? '';
     const match = raw.match(/\{[\s\S]*\}/);
     const parsed = JSON.parse(match ? match[0] : raw) as {

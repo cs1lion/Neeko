@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { appendFile, mkdir } from 'node:fs/promises';
+import { appendFile, mkdir, readdir, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { SpanKind, SpanStatusCode } from '@opentelemetry/api';
 import {
@@ -9,8 +9,14 @@ import {
 } from '@opentelemetry/core';
 import type { ReadableSpan, SpanExporter } from '@opentelemetry/sdk-trace-base';
 import { ATTR_SERVICE_NAME } from '@opentelemetry/semantic-conventions';
-import { ATTR, ENV_KEYS } from './constants.js';
-import { redactValue } from './redact.js';
+import { ENV_KEYS } from './constants.js';
+import { redactSpanAttributes, redactString } from './redact.js';
+
+export interface JsonlSpanEventRecord {
+  name: string;
+  time_ns: string;
+  attributes: Record<string, unknown>;
+}
 
 export interface JsonlSpanRecord {
   trace_id: string;
@@ -32,6 +38,8 @@ export interface JsonlSpanRecord {
     message: string;
   };
   attributes: Record<string, unknown>;
+  /** Verbatim span events (recordException stacks + custom events) — #77. */
+  events: JsonlSpanEventRecord[];
 }
 
 export interface JsonlSpanExporterOptions {
@@ -39,7 +47,17 @@ export interface JsonlSpanExporterOptions {
   env?: NodeJS.ProcessEnv;
   cwd?: string;
   dateProvider?: () => string;
+  /** Rotate the active per-service file once it reaches this size (default 50MB). */
+  maxFileBytes?: number;
+  /** Delete `.jsonl` files whose mtime is older than this many days (default 14). */
+  retentionDays?: number;
+  nowMs?: () => number;
+  warn?: (line: string) => void;
 }
+
+export const DEFAULT_MAX_FILE_BYTES = 50 * 1024 * 1024;
+export const DEFAULT_RETENTION_DAYS = 14;
+const MAX_ROTATION_SEQUENCE = 10_000;
 
 const SPAN_KIND_LABELS: Record<SpanKind, string> = {
   [SpanKind.INTERNAL]: 'INTERNAL',
@@ -54,42 +72,6 @@ const STATUS_CODE_LABELS: Record<SpanStatusCode, string> = {
   [SpanStatusCode.OK]: 'OK',
   [SpanStatusCode.ERROR]: 'ERROR',
 };
-
-/**
- * Tool payloads are serialized strings at the span boundary. Parse JSON-shaped
- * payloads back into objects before redacting so nested `token` / `apiKey`
- * fields are caught too, then re-serialize to preserve the attribute contract.
- */
-function redactToolPayload(value: unknown): unknown {
-  if (typeof value !== 'string') {
-    return redactValue(value);
-  }
-  const trimmed = value.trim();
-  const isJsonShaped =
-    (trimmed.startsWith('{') && trimmed.endsWith('}')) ||
-    (trimmed.startsWith('[') && trimmed.endsWith(']'));
-  if (!isJsonShaped) {
-    return redactValue(value);
-  }
-  try {
-    return JSON.stringify(redactValue(JSON.parse(trimmed)));
-  } catch {
-    return redactValue(value);
-  }
-}
-
-function redactSpanAttributes(
-  attributes: ReadableSpan['attributes'],
-): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(attributes)) {
-    out[key] =
-      key === ATTR.NEEKO_TOOL_ARGS || key === ATTR.NEEKO_TOOL_RESULT
-        ? redactToolPayload(value)
-        : redactValue(value);
-  }
-  return out;
-}
 
 function defaultDateString(): string {
   return new Date().toISOString().slice(0, 10);
@@ -158,7 +140,7 @@ export function formatSpanAsJsonlRecord(span: ReadableSpan): JsonlSpanRecord {
       trace_id: link.context.traceId,
       span_id: link.context.spanId,
       ...(link.attributes && Object.keys(link.attributes).length > 0
-        ? { attributes: { ...link.attributes } }
+        ? { attributes: redactSpanAttributes(link.attributes) }
         : {}),
     })),
     service: typeof serviceAttr === 'string' ? serviceAttr : 'unknown',
@@ -169,11 +151,19 @@ export function formatSpanAsJsonlRecord(span: ReadableSpan): JsonlSpanRecord {
     duration_ms: durationMs,
     status: {
       code: STATUS_CODE_LABELS[span.status.code] ?? 'UNSET',
-      message: span.status.message ?? '',
+      message: redactString(span.status.message ?? ''),
     },
     // Defensive redaction: call sites should already use serializeAndTruncate(),
-    // but this keeps secrets out of the local sink if one forgets.
+    // but this keeps secrets out of the local sink if one forgets. The upstream
+    // RedactingSpanProcessor already scrubbed everything; this is idempotent.
     attributes: redactSpanAttributes(span.attributes),
+    // #77: exception stacks (recordException) and custom events used to be
+    // dropped entirely, which made local traces unusable for debugging.
+    events: (span.events ?? []).map((event) => ({
+      name: event.name,
+      time_ns: String(Math.trunc(hrTimeToNanoseconds(event.time))),
+      attributes: redactSpanAttributes(event.attributes),
+    })),
   };
 }
 
@@ -195,13 +185,30 @@ function serviceFilePart(service: string): string {
 export class JsonlSpanExporter implements SpanExporter {
   private readonly traceDir: string;
   private readonly dateProvider: () => string;
+  private readonly maxFileBytes: number;
+  private readonly retentionDays: number;
+  private readonly nowMs: () => number;
+  private readonly warn: (line: string) => void;
   private dirEnsured = false;
+  private pruneDone = false;
+  /** Per base file name rotation sequence; only advanced inside `writeChain`. */
+  private readonly rotationSeq = new Map<string, number>();
   /** Serializes async appends so multi-service batches never interleave. */
   private writeChain: Promise<void> = Promise.resolve();
 
   constructor(options: JsonlSpanExporterOptions = {}) {
     this.traceDir = resolveTraceDir(options.traceDir, options.env, options.cwd);
     this.dateProvider = options.dateProvider ?? defaultDateString;
+    this.maxFileBytes = Math.max(
+      1,
+      options.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES,
+    );
+    this.retentionDays = Math.max(
+      0,
+      options.retentionDays ?? DEFAULT_RETENTION_DAYS,
+    );
+    this.nowMs = options.nowMs ?? Date.now;
+    this.warn = options.warn ?? ((line: string) => console.warn(line));
   }
 
   getTraceDir(): string {
@@ -209,10 +216,11 @@ export class JsonlSpanExporter implements SpanExporter {
   }
 
   getCurrentFilePath(service = 'unknown'): string {
-    return path.join(
-      this.traceDir,
-      `${this.dateProvider()}-${serviceFilePart(service)}.jsonl`,
-    );
+    return path.join(this.traceDir, this.baseFileName(service));
+  }
+
+  private baseFileName(service: string): string {
+    return `${this.dateProvider()}-${serviceFilePart(service)}.jsonl`;
   }
 
   export(
@@ -243,6 +251,10 @@ export class JsonlSpanExporter implements SpanExporter {
       await mkdir(this.traceDir, { recursive: true });
       this.dirEnsured = true;
     }
+    if (!this.pruneDone) {
+      this.pruneDone = true;
+      await this.pruneExpiredFiles();
+    }
 
     const recordsByService = new Map<string, JsonlSpanRecord[]>();
     for (const span of spans) {
@@ -256,7 +268,81 @@ export class JsonlSpanExporter implements SpanExporter {
     // serializes batches; per-service files remain append-only NDJSON.
     for (const [service, records] of recordsByService) {
       const payload = `${records.map((record) => JSON.stringify(record)).join('\n')}\n`;
-      await appendFile(this.getCurrentFilePath(service), payload, 'utf8');
+      const target = await this.resolveWritableFilePath(service);
+      await appendFile(target, payload, 'utf8');
+    }
+  }
+
+  /**
+   * Returns the file this batch must be appended to, rolling over to
+   * `YYYY-MM-DD-<service>.<seq>.jsonl` once the active file reaches
+   * `maxFileBytes`. Runs inside `writeChain`, so concurrent batches can never
+   * pick the same sequence twice.
+   */
+  private async resolveWritableFilePath(service: string): Promise<string> {
+    const base = this.baseFileName(service);
+    const stem = base.slice(0, -'.jsonl'.length);
+    let seq = this.rotationSeq.get(base) ?? 0;
+
+    for (; seq <= MAX_ROTATION_SEQUENCE; seq += 1) {
+      const candidate = path.join(
+        this.traceDir,
+        seq === 0 ? base : `${stem}.${seq}.jsonl`,
+      );
+      const size = await this.fileSize(candidate);
+      if (size < this.maxFileBytes) {
+        this.rotationSeq.set(base, seq);
+        return candidate;
+      }
+      if (seq === 0) {
+        // A rollover just happened: re-run retention so archived files from
+        // previous days do not pile up behind the new segment.
+        await this.pruneExpiredFiles();
+      }
+      this.rotationSeq.set(base, seq + 1);
+    }
+
+    return path.join(this.traceDir, `${stem}.${MAX_ROTATION_SEQUENCE}.jsonl`);
+  }
+
+  private async fileSize(filePath: string): Promise<number> {
+    try {
+      const stats = await stat(filePath);
+      return stats.size;
+    } catch {
+      return 0;
+    }
+  }
+
+  /**
+   * Deletes `.jsonl` files (base + rotated segments) whose last-modified time is
+   * older than `retentionDays`. Failures only warn: retention must never block
+   * or crash the write path.
+   */
+  private async pruneExpiredFiles(): Promise<void> {
+    const cutoffMs = this.nowMs() - this.retentionDays * 24 * 60 * 60_000;
+    let names: string[] = [];
+    try {
+      names = await readdir(this.traceDir);
+    } catch {
+      return;
+    }
+
+    for (const name of names) {
+      if (!name.endsWith('.jsonl')) continue;
+      const fullPath = path.join(this.traceDir, name);
+      try {
+        const stats = await stat(fullPath);
+        if (stats.mtimeMs < cutoffMs) {
+          await unlink(fullPath);
+        }
+      } catch (err) {
+        this.warn(
+          `[neeko-telemetry] failed to prune ${name}: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+      }
     }
   }
 

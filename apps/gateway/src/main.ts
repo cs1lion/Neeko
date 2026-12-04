@@ -325,11 +325,13 @@ async function main(): Promise<void> {
           : undefined,
       maxReplyChars,
       fetchFn: proxyFetch,
+      tracer: telemetry.tracer,
       onLog: (line) => console.log(`[gateway][voice][llm] ${line}`),
     });
 
     const fastDecisionProvider = createFastDecisionProviderFromEnv(process.env, {
       fetchFn: proxyFetch,
+      tracer: telemetry.tracer,
       onLog: (line) => console.log(`[gateway][voice][fast-decision] ${line}`),
     });
 
@@ -340,6 +342,7 @@ async function main(): Promise<void> {
       llmClient,
       budgetTracker,
       fastDecisionProvider,
+      tracer: telemetry.tracer,
       ttsVendor,
       ttsVoiceId: process.env.NEEKO_TTS_VOICE_ID?.trim() || 'female-shaonv',
       ttsModel:

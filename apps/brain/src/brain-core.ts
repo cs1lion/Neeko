@@ -666,6 +666,8 @@ export class AlwaysOnBrain {
               title: n.title,
               tags: n.tags,
             })),
+            // #77: light up the Nightly Dreaming dark zone when a tracer is wired.
+            ...(this.tracer ? { tracer: this.tracer } : {}),
           }),
           this.dreamingTimeoutMs,
           `nightly_dreaming timed out after ${this.dreamingTimeoutMs}ms`,

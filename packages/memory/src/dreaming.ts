@@ -90,6 +90,35 @@ export interface ExistingNoteSummary {
   readonly tags: readonly string[];
 }
 
+/**
+ * Minimal, dependency-free span surface (#77). `@neeko/memory` must stay
+ * offline-testable and must not depend on `@neeko/telemetry` / OTel, so the
+ * caller injects an OTel-compatible tracer and this module only touches the
+ * tiny subset it needs.
+ */
+export interface DreamingSpanLike {
+  setAttribute(key: string, value: string | number | boolean): void;
+  recordException(error: Error): void;
+  setStatus(status: { code: number }): void;
+  end(): void;
+}
+
+export interface DreamingTracerLike {
+  startActiveSpan<T>(
+    name: string,
+    options: {
+      kind?: number;
+      attributes?: Record<string, string | number | boolean>;
+    },
+    fn: (span: DreamingSpanLike) => Promise<T>,
+  ): Promise<T>;
+}
+
+/** `SpanStatusCode.ERROR` without importing OTel into `@neeko/memory`. */
+const SPAN_STATUS_ERROR = 2;
+/** `SpanKind.CLIENT` without importing OTel into `@neeko/memory`. */
+const SPAN_KIND_CLIENT = 3;
+
 export interface RunNightlyDreamingOptions {
   readonly memoryStore: FileMemoryStore;
   readonly reasoningProvider: ReasoningModelProvider;
@@ -98,6 +127,11 @@ export interface RunNightlyDreamingOptions {
   readonly diaryDate?: string;
   readonly soulExcerpt?: string;
   readonly existingNoteSummaries?: readonly ExistingNoteSummary[];
+  /**
+   * Optional OTel-compatible tracer. When provided, the single Dreaming LLM
+   * call is wrapped in a `gen_ai.chat` span with model + token usage (#77).
+   */
+  readonly tracer?: DreamingTracerLike;
 }
 
 export interface NightlyDreamingResult {
@@ -107,6 +141,70 @@ export interface NightlyDreamingResult {
   readonly digestedCount: number;
   readonly updatedNoteSlugs: readonly string[];
   readonly compactedPastMessages: number;
+}
+
+/**
+ * Wraps the single Dreaming LLM call in a lightweight `gen_ai.chat` span
+ * (model + duration + input/output/cached tokens + error). Attribute keys
+ * mirror `@neeko/telemetry` ATTR values without importing that package.
+ * Never throws on telemetry failure: the Dreaming pipeline keeps running.
+ */
+async function withDreamingChatSpan(
+  tracer: DreamingTracerLike,
+  providerId: string,
+  run: () => Promise<ReasoningStructuredResponse<DreamingDigestOutput>>,
+): Promise<ReasoningStructuredResponse<DreamingDigestOutput>> {
+  let started = false;
+  try {
+    return await tracer.startActiveSpan(
+      'gen_ai.chat',
+      {
+        kind: SPAN_KIND_CLIENT,
+        attributes: {
+          'gen_ai.system': providerId,
+          'neeko.brain.stage': 'dreaming',
+        },
+      },
+      async (span) => {
+        started = true;
+        try {
+          const response = await run();
+          const usage = response.usage;
+          if (usage) {
+            // cachedInputTokens stays separate; never folded into inputTokens.
+            span.setAttribute('gen_ai.usage.input_tokens', usage.inputTokens);
+            span.setAttribute('gen_ai.usage.output_tokens', usage.outputTokens);
+            if (typeof usage.cachedInputTokens === 'number') {
+              span.setAttribute(
+                'gen_ai.usage.cache_read_input_tokens',
+                usage.cachedInputTokens,
+              );
+            }
+          }
+          return response;
+        } catch (err) {
+          try {
+            span.recordException(err instanceof Error ? err : new Error(String(err)));
+            span.setStatus({ code: SPAN_STATUS_ERROR });
+          } catch {
+            // non-fatal
+          }
+          throw err;
+        } finally {
+          try {
+            span.end();
+          } catch {
+            // non-fatal
+          }
+        }
+      },
+    );
+  } catch (err) {
+    // Tracer blew up before running the call: degrade to an untraced call.
+    // If `run()` itself threw, `started` is true and the error must propagate.
+    if (started) throw err;
+    return run();
+  }
 }
 
 /**
@@ -169,17 +267,22 @@ export async function runNightlyDreaming(
       : 'No new events today.',
   );
 
-  const response = await options.reasoningProvider.generateStructured({
-    systemPrompt: systemParts.join('\n\n'),
-    messages: [
-      {
-        role: 'user',
-        content: userParts.join('\n\n'),
-      },
-    ],
-    outputSchema: DreamingDigestOutputSchema,
-    temperature: 0.2,
-  });
+  const runDigest = async (): Promise<ReasoningStructuredResponse<DreamingDigestOutput>> =>
+    options.reasoningProvider.generateStructured({
+      systemPrompt: systemParts.join('\n\n'),
+      messages: [
+        {
+          role: 'user',
+          content: userParts.join('\n\n'),
+        },
+      ],
+      outputSchema: DreamingDigestOutputSchema,
+      temperature: 0.2,
+    });
+
+  const response = options.tracer
+    ? await withDreamingChatSpan(options.tracer, options.reasoningProvider.providerId, runDigest)
+    : await runDigest();
 
   const digest = response.data;
   const moodAnchorIso = dreamState.lastMoodDecayAt ?? moodFile.state.updatedAt;

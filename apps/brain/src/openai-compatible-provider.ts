@@ -1,4 +1,6 @@
+import { SpanKind, SpanStatusCode, trace, type Tracer } from '@opentelemetry/api';
 import { StubReasoningProvider } from '@neeko/memory';
+import { ATTR, SPAN_NAMES } from '@neeko/telemetry';
 import {
   PersonaExpressionOutputSchema,
   type PersonaExpressionInput,
@@ -29,6 +31,8 @@ export interface OpenAICompatibleProviderOptions {
   readonly fetchFn?: typeof fetch;
   readonly onUsage?: (usage: ReasoningUsage) => void;
   readonly onStructuredUsage?: (usage: ReasoningUsage) => void;
+  /** Optional OTel tracer for the Stage B `gen_ai.chat` span (#77). */
+  readonly tracer?: Tracer;
 }
 
 interface ChatCompletionApiResponse {
@@ -194,6 +198,7 @@ export class OpenAICompatibleProvider
   private readonly fetchFn: typeof fetch;
   private readonly onUsage?: (usage: ReasoningUsage) => void;
   private readonly onStructuredUsage?: (usage: ReasoningUsage) => void;
+  private readonly tracer: Tracer;
 
   private supportsJsonObject = true;
 
@@ -209,6 +214,7 @@ export class OpenAICompatibleProvider
     this.fetchFn = options.fetchFn ?? fetch;
     this.onUsage = options.onUsage;
     this.onStructuredUsage = options.onStructuredUsage;
+    this.tracer = options.tracer ?? trace.getTracer('@neeko/brain');
   }
 
   private async postChatCompletion(
@@ -419,7 +425,22 @@ export class OpenAICompatibleProvider
     };
   }
 
+  /**
+   * Stage B Persona Brain. This is one of the #77 dark zones: it used to drop
+   * `result.usage` entirely (callback only). The lightweight `gen_ai.chat` span
+   * is opened HERE — never in `postChatCompletion` — so the governed-brain main
+   * loop (`generateWithTools`, already wrapped) can never double-count.
+   */
   public async express(input: PersonaExpressionInput): Promise<PersonaExpressionOutput> {
+    const span = this.tracer.startSpan(SPAN_NAMES.GEN_AI_CHAT, {
+      kind: SpanKind.CLIENT,
+      attributes: {
+        [ATTR.GEN_AI_SYSTEM]: this.providerId,
+        [ATTR.GEN_AI_REQUEST_MODEL]: this.personaModel,
+        'neeko.brain.stage': 'persona',
+      },
+    });
+
     const systemPrompt = [
       'You are Neeko. Express the given calm structured facts in Neeko’s authentic voice according to SOUL.md.',
       'NEVER use robotic customer-service phrases ("好的，我明白了", "请问还有什么可以帮您", "非常抱歉给您带来不便", "感谢您的耐心等待", "为您查询到").',
@@ -435,21 +456,47 @@ export class OpenAICompatibleProvider
       facts: input.facts,
     });
 
-    const result = await this.generateStructuredWithEndpoint(
-      {
-        baseUrl: this.personaBaseUrl,
-        apiKey: this.personaApiKey,
-        model: this.personaModel,
-      },
-      {
-        systemPrompt,
-        messages: [{ role: 'user', content: userContent }],
-        outputSchema: PersonaExpressionOutputSchema,
-        temperature: 0.65,
-      },
-    );
+    try {
+      const result = await this.generateStructuredWithEndpoint(
+        {
+          baseUrl: this.personaBaseUrl,
+          apiKey: this.personaApiKey,
+          model: this.personaModel,
+        },
+        {
+          systemPrompt,
+          messages: [{ role: 'user', content: userContent }],
+          outputSchema: PersonaExpressionOutputSchema,
+          temperature: 0.65,
+        },
+      );
 
-    return result.data;
+      const usage = result.usage;
+      if (usage) {
+        // cachedInputTokens stays its own attribute; it is never folded into inputTokens.
+        span.setAttribute(ATTR.GEN_AI_USAGE_INPUT_TOKENS, usage.inputTokens);
+        span.setAttribute(ATTR.GEN_AI_USAGE_OUTPUT_TOKENS, usage.outputTokens);
+        if (typeof usage.cachedInputTokens === 'number') {
+          span.setAttribute(ATTR.GEN_AI_USAGE_CACHE_READ_INPUT_TOKENS, usage.cachedInputTokens);
+        }
+      }
+
+      return result.data;
+    } catch (err) {
+      try {
+        span.recordException(err instanceof Error ? err : new Error(String(err)));
+        span.setStatus({ code: SpanStatusCode.ERROR });
+      } catch {
+        // Telemetry must never break the persona path.
+      }
+      throw err;
+    } finally {
+      try {
+        span.end();
+      } catch {
+        // ignore
+      }
+    }
   }
 }
 
@@ -466,6 +513,7 @@ export function createConfiguredProvidersFromEnv(
     readonly fetchFn?: typeof fetch;
     readonly onUsage?: (usage: ReasoningUsage) => void;
     readonly onStructuredUsage?: (usage: ReasoningUsage) => void;
+    readonly tracer?: Tracer;
   } = {},
 ): ConfiguredProviders {
   const apiKey = env.NEEKO_LLM_API_KEY?.trim() ?? '';
@@ -514,6 +562,7 @@ export function createConfiguredProvidersFromEnv(
     fetchFn: options.fetchFn,
     onUsage: options.onUsage,
     onStructuredUsage: options.onStructuredUsage,
+    tracer: options.tracer,
   });
 
   return {

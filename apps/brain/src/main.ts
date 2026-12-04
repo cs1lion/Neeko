@@ -176,6 +176,7 @@ async function main(): Promise<void> {
 
   let brainRef: GovernedBrain | null = null;
   const providers = createConfiguredProvidersFromEnv(process.env, {
+    tracer: telemetry.tracer,
     onStructuredUsage: (usage) => {
       brainRef?.recordTokenUsage(usage.inputTokens, usage.outputTokens);
     },
