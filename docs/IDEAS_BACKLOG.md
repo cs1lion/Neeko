@@ -33,3 +33,20 @@
 - **[2026-12-01]** `[characters, element-squad, flow, hunyuan3d]` **惰性气体元素猫娘宇宙与可切换多角色伴侣** — 在 `Ne` (Neeko) 之外延伸元素周期表人设谱系（`He` Helia、`Ar` Aris、`Xe` Xenia、`Kr` Kira），利用 Google Flow + 混元 3D 低模 + Charakuru 流水线打造多性格 3D 客串/换皮伙伴与互动房间小道具。
 - **[2026-12-01]** `[voice, jev, npu, dashscope]` **Jev-Tiny 中文真人数据集调优与未来托管 API / NPU 定长前端导出** — 待采集真实中文“嗯嗯/等一下”打断样本在 Colab 补装 `flash-linear-attention` + `causal-conv1d` 验证精度，并关注阿里云百炼 `qwen-audio-jev` 托管 API 或本机 NPU 定长特征编码探索。
 - **[2026-12-01]** `[3d, rigging, props, vrma]` **桌面交互道具挂接与双向手部对称替换** — 将已产出的 `Prop_CatPawBobaCup.glb`（配 `drink_sip`）与 `Prop_HoloCatHeadset.glb`（配 `sing_sway`）挂接至 Cyber Loft 桌面锚点，并为 `swap_hunyuan_part_stage2.py` 补充单只手套左右镜像配对换件选项。
+
+---
+
+## Project #1 条件触发 / 暂不排期研究储备（2026-12-04 审校分级）
+
+> **治理原则**：以下项均已在各对应 Issue 的「进阶规格 / 条件触发」中保留架构接口，**当前不排期、不阻塞主线**，仅当明确命中下方触发条件时才独立立项（遵循 `AGENTS.md` 第 6 条「防过度设计铁律」）。
+
+| 储备项 | 原属切片 | 保留的接口/文档锚点 | 触发立项条件 |
+| :--- | :---: | :--- | :--- |
+| **Arize Phoenix / OpenInference 属性桥接 & SQLite Trace 索引** | Wave 1 (`#77`/`#65`) | 标准 `gen_ai.*` 属性名、JSONL 按日分服务结构 | 长期启用 Phoenix 面板且确有缺字段，或文本检索定位单条 Trace 成为明显性能瓶颈时 |
+| **LLM 裁判校准门禁、`Pass^k` 统计置信区间、5–8 轮 `X-Teaming` 红队 & 3-Way 具身审计** | Wave 1 (`#64`/`#65`) | `packages/eval` `EvalCase` 接口、`VoiceTurnTelemetry` | 团队扩充或准备大规模公测、必须输出可审计量化质量报告时 |
+| **法律级 `PRAGMA secure_delete` + 跨 8 表物理销毁金丝雀** | Wave 2 (`#66`/`#68`) | `episodes` + `provenance_episode_ids` | 准备面向公开 C 端用户上线、面临 GDPR / 数据合规审查前 |
+| **Colab L4 压测 `Jev-Tiny` / `JEV-VAD`、3.2s 滑窗重置、35B 音频裁判反偏置、微调 0.8B–2B Mind Selector + FSM 语法解码** | Wave 4 (`#74`) | `FastDecisionProvider`、Wave 1 OTel 轨迹 | 商业云 API 延迟或成本实在无法承受，且决心专职投入端侧小模型研发时 |
+| **Deco 离线好奇心抓取、CRT 桌面简报、Storylets 复杂 DSL 引擎与静默凝视触发器** | Wave 3 (`#71`) | `neeko_experience` 分区与冷却结构 | 语音、记忆、人设、3D 全线稳定无卡顿，准备专做低频情感彩蛋时 |
+| **SillyTavern 6 层约束、Homeostasis 计数器、防「夺舍」风格不变性专项套件** | Wave 3 (`#69`) | `soul/lore/` 目录与情绪导演提示接口 | 真实聊天中频繁出现死板迎合/人设崩塌且调 Prompt 无法解决时 |
+| **4 干音分离总线、`OralAudioArbiter` 上下脸分治、Sims 4 6D 约束、14 T1 微通道、Face SDF 昼夜光照与 Stencil 透眉、Element Squad 双人同框** | Wave 3 (`#70`/`#78`) | `EmbodimentArbiter`、`VoiceAudioStitcher` 时钟、`disposeLoadedVrm` | 基础穿模和显存（`<=30MB`）压完后，专门排期做「视觉精修月」时 |
+| **System-1.5 独立路由小模型、3 表 Checkpointer 反事实分叉、`SayPlan` 3 层工具披露** | Wave 4 (`#72`/`#73`) | 单轮上下文与事件运行边界 | 工具总数超过 30 个放不下，或出现必须离线断点复现的复杂长链路任务时 |
