@@ -29,9 +29,16 @@ import {
   OpenAiFastVoiceLlmClient,
   type FastVoiceLlmClient,
 } from '../voice/fast-voice-llm.js';
+import { FillerRouter, type VoiceFillerEntry } from '../voice/filler-router.js';
 import {
+  detectNarratedFalseDone,
   VoiceSessionCoordinator,
   VOICE_TURN_END_REASON_ATTR,
+  VOICE_TURN_FIRST_RESPONSE_LATENCY_MS_ATTR,
+  VOICE_TURN_NARRATED_FALSE_DONE_ATTR,
+  VOICE_TURN_TASK_COMPLETION_LATENCY_MS_ATTR,
+  VOICE_TURN_TOOL_CALL_LATENCY_MS_ATTR,
+  type VoiceTurnTelemetry,
 } from '../voice/voice-coordinator.js';
 import type { VoiceSocketSender } from '../voice/voice-ws-server.js';
 
@@ -541,5 +548,471 @@ describe('neeko.voice.turn — full-path span coverage (#77)', () => {
     const turns = await waitForTurnSpans(traceDir, telemetry, 1);
     expect(turns).toHaveLength(1);
     expect(turns[0]?.attributes[VOICE_TURN_END_REASON_ATTR]).toBe('ignore_noise');
+  });
+});
+
+describe('#64 Wave 1.2 — non-blocking tool dispatch, filler speech guard, FDB-v3 telemetry & narratedFalseDone', () => {
+  const tempDirs: string[] = [];
+  const shutdowns: Array<() => Promise<void>> = [];
+
+  afterEach(async () => {
+    while (shutdowns.length > 0) {
+      const fn = shutdowns.pop();
+      if (fn) await fn();
+    }
+    for (const dir of tempDirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  function createTelemetry() {
+    const traceDir = mkdtempSync(path.join(os.tmpdir(), 'neeko-voice-64-'));
+    tempDirs.push(traceDir);
+    const telemetry = initTelemetry({
+      serviceName: 'neeko-gateway-64-test',
+      traceDir,
+      env: {},
+      registerGlobal: false,
+    });
+    shutdowns.push(() => telemetry.shutdown());
+    return { telemetry, traceDir };
+  }
+
+  async function waitForTurnSpans(
+    traceDir: string,
+    telemetry: TelemetryHandle,
+    count: number,
+    timeoutMs = 3000,
+  ): Promise<JsonlSpanRecord[]> {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      await telemetry.forceFlush();
+      const turns = readRecords(traceDir).filter((r) => r.name === SPAN_NAMES.VOICE_TURN);
+      if (turns.length >= count || Date.now() > deadline) return turns;
+      await sleep(25);
+    }
+  }
+
+  it('dispatches toolDispatchRequests before slow TTS finishText completes and stays non-fatal on enqueue error', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'neeko-64-tool-'));
+    tempDirs.push(tmpDir);
+    const { telemetry, traceDir } = createTelemetry();
+
+    const eventsOrder: string[] = [];
+    let enqueueAtMs = 0;
+    let finishTextResolvedAtMs = 0;
+
+    const ttsProvider: TtsStreamProvider = {
+      providerId: 'slow-tts',
+      async connect(turnId): Promise<TtsStreamSession> {
+        const chunkCbs: Array<(pcm: Uint8Array, seq: number) => void> = [];
+        return {
+          turnId,
+          async pushTextDelta() {
+            const bytes = new Uint8Array(4800);
+            for (const cb of chunkCbs) cb(bytes, 0);
+          },
+          async finishText() {
+            await sleep(240);
+            finishTextResolvedAtMs = Date.now();
+            eventsOrder.push('tts_finish_text_done');
+          },
+          async abort() {},
+          onPcmChunk(cb) {
+            chunkCbs.push(cb);
+            return () => {};
+          },
+          onError: () => () => {},
+        };
+      },
+    };
+
+    const enqueued: InboxEvent[] = [];
+    const baseTransport = createTransport(enqueued);
+    const transport: BrainTransport = {
+      ...baseTransport,
+      enqueueEvent: async (ev) => {
+        enqueueAtMs = Date.now();
+        eventsOrder.push('enqueue_event');
+        enqueued.push(ev);
+        if (enqueued.length === 2) {
+          throw new Error('brain queue down');
+        }
+        return { inserted: true };
+      },
+    };
+
+    const llm: FastVoiceLlmClient = {
+      async streamTurn({ onTextDelta }) {
+        onTextDelta('我帮你看看。');
+        return {
+          fullText: '我帮你看看。',
+          toolDispatchRequests: [
+            { toolName: 'web.search', query: '上海天气', label: '查天气' },
+            { toolName: 'github.status', query: 'CI状态', label: '查CI' },
+          ],
+        };
+      },
+      async summarizeCall() {
+        return { summaryText: 'ok', todos: [] };
+      },
+    };
+
+    const budget = new VoiceBudgetTracker({
+      usageFilePath: path.join(tmpDir, 'usage.json'),
+      monthlyBudgetCny: 50,
+    });
+    await budget.init();
+    const asr = createFakeAsr();
+    const telemetrySamples: VoiceTurnTelemetry[] = [];
+    const coordinator = new VoiceSessionCoordinator({
+      brainTransport: transport,
+      asrProvider: asr.provider,
+      ttsProvider,
+      llmClient: llm,
+      budgetTracker: budget,
+      fastDecisionProvider: stubDecision('yield_and_listen'),
+      tracer: telemetry.tracer,
+      onTurnTelemetry: (t) => telemetrySamples.push(t),
+    });
+
+    const { sender, jsonMessages } = createFakeSender();
+    const handle = coordinator.onConnect({
+      sessionId: 'vs_64_tool',
+      replacedPrior: false,
+      socket: sender,
+    });
+    await handle.onClientMessage?.({
+      type: 'voice.hello',
+      protocolVersion: PROTOCOL_VERSION,
+      clientSampleRateHz: 48_000,
+      vadProfile: 'headset',
+      mode: 'vad',
+    });
+
+    await handle.onClientMessage?.({
+      type: 'voice.utterance.start',
+      turnId: 1,
+      traceparent: CLIENT_TRACEPARENT,
+    });
+    const endP = handle.onClientMessage?.({ type: 'voice.utterance.end', turnId: 1 });
+    await sleep(10);
+    asr.resolveUtterance(1, '帮我查天气和CI');
+    await endP;
+
+    // Immediately after endP (before 240ms TTS finishText settles), enqueueEvent has already fired
+    expect(enqueued).toHaveLength(2);
+    expect(finishTextResolvedAtMs).toBe(0);
+
+    await coordinator.waitForIdle();
+
+    expect(eventsOrder[0]).toBe('enqueue_event');
+    expect(finishTextResolvedAtMs).toBeGreaterThan(0);
+    expect(enqueueAtMs).toBeLessThan(finishTextResolvedAtMs);
+    // Even though second enqueueEvent rejected, turn completed and emitted turn_end cleanly
+    expect(jsonMessages.some((m) => m.type === 'voice.assistant.turn_end')).toBe(true);
+    expect(jsonMessages.some((m) => m.type === 'voice.error')).toBe(false);
+
+    const turns = await waitForTurnSpans(traceDir, telemetry, 1);
+    const toolLatency = turns[0]?.attributes[VOICE_TURN_TOOL_CALL_LATENCY_MS_ATTR] as number;
+    expect(typeof toolLatency).toBe('number');
+    expect(toolLatency).toBeLessThan(150);
+    expect(telemetrySamples).toHaveLength(1);
+    expect(telemetrySamples[0]?.toolCallLatencyMs).toBeLessThan(150);
+  });
+
+  it('cancels delayed filler 100% when state.userSpeaking becomes true inside fillerDelayGateMs window', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'neeko-64-filler-'));
+    tempDirs.push(tmpDir);
+
+    const fillerEntries: VoiceFillerEntry[] = [
+      {
+        id: 'confirm_01',
+        category: 'confirm',
+        text: '好嘞，我马上看看……',
+        durationMs: 900,
+        mood: 'happy',
+        vfx: null,
+        outfitFilter: null,
+        audioUrl: '/audio/fillers/confirm_01.pcm',
+        byteLength: 43_200,
+      },
+    ];
+
+    const ttsProvider: TtsStreamProvider = {
+      providerId: 'slow-first-pcm-tts',
+      async connect(turnId): Promise<TtsStreamSession> {
+        const chunkCbs: Array<(pcm: Uint8Array, seq: number) => void> = [];
+        return {
+          turnId,
+          async pushTextDelta() {
+            // Delay first PCM past fillerDelayGateMs (120ms) so only userSpeaking guards the filler
+            await sleep(220);
+            for (const cb of chunkCbs) cb(new Uint8Array(4800), 0);
+          },
+          async finishText() {},
+          async abort() {},
+          onPcmChunk(cb) {
+            chunkCbs.push(cb);
+            return () => {};
+          },
+          onError: () => () => {},
+        };
+      },
+    };
+
+    const llm: FastVoiceLlmClient = {
+      async streamTurn({ onTextDelta }) {
+        onTextDelta('好的，马上就好。');
+        return { fullText: '好的，马上就好。', toolDispatchRequests: [] };
+      },
+      async summarizeCall() {
+        return { summaryText: 'ok', todos: [] };
+      },
+    };
+
+    const budget = new VoiceBudgetTracker({
+      usageFilePath: path.join(tmpDir, 'usage.json'),
+      monthlyBudgetCny: 50,
+    });
+    await budget.init();
+    const asr = createFakeAsr();
+    const coordinator = new VoiceSessionCoordinator({
+      brainTransport: createTransport([]),
+      asrProvider: asr.provider,
+      ttsProvider,
+      llmClient: llm,
+      budgetTracker: budget,
+      fillerRouter: new FillerRouter({ entries: fillerEntries }),
+      fillerDelayGateMs: 120,
+      fastDecisionProvider: stubDecision('yield_and_listen'),
+    });
+
+    const { sender, jsonMessages } = createFakeSender();
+    const handle = coordinator.onConnect({
+      sessionId: 'vs_64_filler',
+      replacedPrior: false,
+      socket: sender,
+    });
+    await handle.onClientMessage?.({
+      type: 'voice.hello',
+      protocolVersion: PROTOCOL_VERSION,
+      clientSampleRateHz: 48_000,
+      vadProfile: 'headset',
+      mode: 'vad',
+    });
+
+    await handle.onClientMessage?.({ type: 'voice.utterance.start', turnId: 1 });
+    const endP = handle.onClientMessage?.({ type: 'voice.utterance.end', turnId: 1 });
+    await sleep(10);
+    asr.resolveUtterance(1, '帮我看看这个问题怎么回事');
+
+    // Inside the 120ms fillerDelayGateMs window, user resumes speaking
+    await sleep(40);
+    await handle.onClientMessage?.({ type: 'voice.utterance.start', turnId: 2 });
+
+    await sleep(140);
+    expect(jsonMessages.some((m) => m.type === 'voice.assistant.filler')).toBe(false);
+
+    // Finish turn 2 cleanly
+    const end2P = handle.onClientMessage?.({ type: 'voice.utterance.end', turnId: 2 });
+    await sleep(10);
+    asr.resolveUtterance(2, '补充一句');
+    await Promise.all([endP, end2P]);
+    await coordinator.waitForIdle();
+    expect(jsonMessages.some((m) => m.type === 'voice.assistant.filler')).toBe(false);
+  });
+
+  it('detectNarratedFalseDone catches premature completion claims without false positives', () => {
+    expect(detectNarratedFalseDone('已经搞定了', true)).toBe(true);
+    expect(detectNarratedFalseDone('已经查好了，今天晴天', true)).toBe(true);
+    expect(detectNarratedFalseDone('已经帮你弄好了', true)).toBe(true);
+    expect(detectNarratedFalseDone('已经办好了！', true)).toBe(true);
+    expect(detectNarratedFalseDone('查好了', true)).toBe(true);
+
+    expect(detectNarratedFalseDone('正在帮你查，请稍等', true)).toBe(false);
+    expect(detectNarratedFalseDone('马上帮你查一下', true)).toBe(false);
+    expect(detectNarratedFalseDone('还没查好呢，正在查', true)).toBe(false);
+    expect(detectNarratedFalseDone('还没有搞定，再等等', true)).toBe(false);
+    expect(detectNarratedFalseDone('等查好了告诉你', true)).toBe(false);
+    expect(detectNarratedFalseDone('已经搞定了', false)).toBe(false);
+  });
+
+  it('records 3-stage latencies, narratedFalseDone, and closes traceparent callback loop', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'neeko-64-fdb3-'));
+    tempDirs.push(tmpDir);
+    const { telemetry, traceDir } = createTelemetry();
+
+    const scriptedReplies = [
+      {
+        text: '已经搞定了，放心吧！',
+        tools: [{ toolName: 'web.search', query: '查部署', label: '查部署' }],
+      },
+      {
+        text: '正在帮你查，稍等一下。',
+        tools: [{ toolName: 'web.search', query: '查日志', label: '查日志' }],
+      },
+      {
+        text: '搞定了，部署全部成功！',
+        tools: [],
+      },
+      {
+        text: '   ',
+        tools: [],
+      },
+    ];
+    let replyIdx = 0;
+
+    const llm: FastVoiceLlmClient = {
+      async streamTurn({ onTextDelta }) {
+        const current = scriptedReplies[replyIdx++]!;
+        if (current.text.trim()) {
+          onTextDelta(current.text);
+        }
+        return {
+          fullText: current.text,
+          toolDispatchRequests: current.tools,
+        };
+      },
+      async summarizeCall() {
+        return { summaryText: 'ok', todos: [] };
+      },
+    };
+
+    const budget = new VoiceBudgetTracker({
+      usageFilePath: path.join(tmpDir, 'usage.json'),
+      monthlyBudgetCny: 50,
+    });
+    await budget.init();
+    const enqueued: InboxEvent[] = [];
+    const asr = createFakeAsr();
+    const telemetrySamples: VoiceTurnTelemetry[] = [];
+    const coordinator = new VoiceSessionCoordinator({
+      brainTransport: createTransport(enqueued),
+      asrProvider: asr.provider,
+      ttsProvider: createFakeTts(),
+      llmClient: llm,
+      budgetTracker: budget,
+      fastDecisionProvider: stubDecision('yield_and_listen'),
+      tracer: telemetry.tracer,
+      onTurnTelemetry: (t) => telemetrySamples.push(t),
+    });
+
+    const { sender, jsonMessages } = createFakeSender();
+    const handle = coordinator.onConnect({
+      sessionId: 'vs_64_fdb3',
+      replacedPrior: false,
+      socket: sender,
+    });
+    await handle.onClientMessage?.({
+      type: 'voice.hello',
+      protocolVersion: PROTOCOL_VERSION,
+      clientSampleRateHz: 48_000,
+      vadProfile: 'headset',
+      mode: 'vad',
+    });
+
+    // Turn 1: dispatches tool AND prematurely says "已经搞定了" → narratedFalseDone = true
+    await handle.onClientMessage?.({
+      type: 'voice.utterance.start',
+      turnId: 1,
+      traceparent: CLIENT_TRACEPARENT,
+    });
+    const end1 = handle.onClientMessage?.({ type: 'voice.utterance.end', turnId: 1 });
+    await sleep(10);
+    asr.resolveUtterance(1, '帮我查部署');
+    await end1;
+    await coordinator.waitForIdle();
+
+    // Turn 2: dispatches tool AND says "正在帮你查" → narratedFalseDone = false
+    await handle.onClientMessage?.({
+      type: 'voice.utterance.start',
+      turnId: 2,
+      traceparent: CLIENT_TRACEPARENT_2,
+    });
+    const end2 = handle.onClientMessage?.({ type: 'voice.utterance.end', turnId: 2 });
+    await sleep(10);
+    asr.resolveUtterance(2, '帮我查日志');
+    await end2;
+    await coordinator.waitForIdle();
+
+    expect(enqueued).toHaveLength(2);
+
+    // Deliver completion for task 1 (with Brain-supplied traceparent) and task 2 (without delta.traceparent → fallback to local)
+    await coordinator.handleBrainDeltaEvents([
+      {
+        kind: 'voice.task_completed',
+        voiceSessionId: 'vs_64_fdb3',
+        taskId: enqueued[0]!.id,
+        fact: {
+          factId: 'f1',
+          source: 'website',
+          category: 'deploy',
+          summary: '部署成功',
+          severity: 'info',
+          details: {},
+          untrusted: false,
+          injectionSuspected: false,
+          timestamp: '2026-12-03T12:00:05.000Z',
+        },
+        suggestedUtterance: '搞定了，部署成功！',
+        timestamp: '2026-12-03T12:00:05.000Z',
+        traceparent: enqueued[0]!.traceparent,
+      },
+      {
+        kind: 'voice.task_completed',
+        voiceSessionId: 'vs_64_fdb3',
+        taskId: enqueued[1]!.id,
+        fact: {
+          factId: 'f2',
+          source: 'website',
+          category: 'logs',
+          summary: '无报错',
+          severity: 'info',
+          details: {},
+          untrusted: false,
+          injectionSuspected: false,
+          timestamp: '2026-12-03T12:00:06.000Z',
+        },
+        timestamp: '2026-12-03T12:00:06.000Z',
+      },
+    ]);
+    await coordinator.waitForIdle();
+
+    // Playback was not blocked even when narratedFalseDone = true
+    expect(
+      jsonMessages.filter((m) => m.type === 'voice.assistant.turn_end').length,
+    ).toBeGreaterThanOrEqual(4);
+
+    const spans = await waitForTurnSpans(traceDir, telemetry, 4);
+    expect(spans).toHaveLength(4);
+
+    const turn1Span = spans[0]!;
+    const turn2Span = spans[1]!;
+    const callback1Span = spans[2]!;
+    const callback2Span = spans[3]!;
+
+    expect(turn1Span.attributes[VOICE_TURN_FIRST_RESPONSE_LATENCY_MS_ATTR]).toBeTypeOf('number');
+    expect(turn1Span.attributes[VOICE_TURN_TOOL_CALL_LATENCY_MS_ATTR]).toBeTypeOf('number');
+    expect(turn1Span.attributes[VOICE_TURN_NARRATED_FALSE_DONE_ATTR]).toBe(true);
+
+    expect(turn2Span.attributes[VOICE_TURN_NARRATED_FALSE_DONE_ATTR]).toBeUndefined();
+
+    // Callback 1 (substantive result "搞定了，部署全部成功！") has taskCompletionLatencyMs and no false-done
+    expect(callback1Span.trace_id).toBe(turn1Span.trace_id);
+    expect(callback1Span.parent_span_id).toBe(turn1Span.span_id);
+    expect(callback1Span.attributes[VOICE_TURN_TASK_COMPLETION_LATENCY_MS_ATTR]).toBeTypeOf('number');
+    expect(callback1Span.attributes[VOICE_TURN_NARRATED_FALSE_DONE_ATTR]).toBeUndefined();
+
+    // Callback 2 (empty output '   ') links back via local traceparent fallback and skips taskCompletionLatencyMs
+    expect(callback2Span.trace_id).toBe(turn2Span.trace_id);
+    expect(callback2Span.parent_span_id).toBe(turn2Span.span_id);
+    expect(callback2Span.attributes[VOICE_TURN_TASK_COMPLETION_LATENCY_MS_ATTR]).toBeUndefined();
+
+    expect(telemetrySamples[0]?.narratedFalseDone).toBe(true);
+    expect(telemetrySamples[1]?.narratedFalseDone).toBe(false);
+    expect(telemetrySamples[2]?.narratedFalseDone).toBe(false);
+    expect(telemetrySamples[2]?.taskCompletionLatencyMs).toBeTypeOf('number');
+    expect(telemetrySamples[3]?.taskCompletionLatencyMs).toBeNull();
   });
 });

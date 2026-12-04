@@ -1930,6 +1930,7 @@ export class GovernedBrain extends AlwaysOnBrain {
         fact: facts[0]!,
         suggestedUtterance: personaOut.utterance,
         timestamp: nowIso,
+        ...(event.traceparent ? { traceparent: event.traceparent } : {}),
       });
     } else {
       const outMsg = await this.outboxDispatcher.dispatch({
