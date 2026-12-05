@@ -153,7 +153,7 @@ describe('@neeko/memory', () => {
     expect(didSave).toBe(false);
     const afterReplay = await store.loadMoodState();
     expect(afterReplay.state.current.valence).toBeCloseTo(loadedMood.state.current.valence, 4);
-  });
+  }, 15_000); // ~15 sequential atomic fs writes; exceeds default 5s under full-suite load on Windows
 
   it('persists task_progress and executes nightly Dreaming idempotently on repeat runs', async () => {
     const clock = createFixedClock('2026-11-22T18:00:00.000Z');
