@@ -180,3 +180,36 @@ export const MindPersonaGuidanceSchema = z.object({
   recencyOverrideNote: z.string().optional(),
 });
 export type MindPersonaGuidance = z.infer<typeof MindPersonaGuidanceSchema>;
+
+// =============================================================================
+// Dual-Clock Speculative Working Self & Pre-Verbal Somatic Priming (#75)
+// =============================================================================
+
+export const AnticipatoryTriggerCardSchema = z.object({
+  cardId: z.string().min(1),
+  slotKey: z.string().min(1),
+  title: z.string().min(1),
+  situationCues: z.array(z.string().min(1)).max(12),
+  timeWindowHours: z
+    .object({
+      start: z.number().int().min(0).max(23),
+      end: z.number().int().min(0).max(23),
+    })
+    .optional(),
+  evidenceSummary: z.string().min(1),
+  directorNote: z.string().min(1),
+  discretion: MemoryDiscretionSchema,
+  somaticHint: z.string().optional(),
+  provenanceEpisodeIds: z.array(z.string().min(1)).default([]),
+});
+export type AnticipatoryTriggerCard = z.infer<typeof AnticipatoryTriggerCardSchema>;
+
+export const PreVerbalSomaticPrimingSchema = z.object({
+  emotionalResidue: z.string(),
+  topOpenLoop: z.string().nullable(),
+  openingPostureHint: z.enum(['relaxed', 'attentive', 'pout_avoid', 'warm_lean']),
+  openingExpressionHint: z.string().min(1),
+  foleyCueHint: z.string().optional(),
+  generatedAt: z.string().datetime(),
+});
+export type PreVerbalSomaticPriming = z.infer<typeof PreVerbalSomaticPrimingSchema>;

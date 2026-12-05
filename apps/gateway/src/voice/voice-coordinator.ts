@@ -39,6 +39,7 @@ import {
   type VoiceVadProfile,
 } from '@neeko/protocol';
 import type { BrainTransport } from '../brain-transport.js';
+import { matchAnticipatoryCards } from './anticipatory-card-matcher.js';
 import type { VoiceBudgetTracker, VoiceTtsVendor } from './budget-tracker.js';
 import { DeterministicFastDecisionFallback } from './fast-decision-provider.js';
 import {
@@ -288,6 +289,7 @@ interface ActiveSessionState {
   validTurnCount: number;
   readonly history: VoiceHistoryTurn[];
   readonly transcriptHighlights: string[];
+  readonly firedCardIds: Set<string>;
   readonly pendingTaskQueue: PendingTaskItem[];
   readonly pendingTaskTelemetry: Map<string, PendingTaskTelemetryEntry>;
   queuedUserTurn: QueuedUserTurn | null;
@@ -581,6 +583,7 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
       validTurnCount: 0,
       history: [],
       transcriptHighlights: [],
+      firedCardIds: new Set<string>(),
       pendingTaskQueue: [],
       pendingTaskTelemetry: new Map(),
       queuedUserTurn: null,
@@ -1089,6 +1092,7 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
           budgetRemainingCny: this.budgetTracker.getRemainingCny(),
           vadProfile: state.vadProfile,
           contextStatus: 'loaded',
+          ...(ctx.somaticPriming !== undefined ? { somaticPriming: ctx.somaticPriming } : {}),
         });
         return;
       }
@@ -1654,6 +1658,16 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
         }
       }
 
+      const matchedCards =
+        !options.isSyntheticGreeting && !options.isBackgroundTask
+          ? matchAnticipatoryCards({
+              cards: state.context?.anticipatoryCards,
+              firedCardIds: state.firedCardIds,
+              userText,
+              localHour: this.clock.now().getHours(),
+            })
+          : [];
+
       const systemPrompt = buildVoiceSystemPrompt(state.context, {
         maxReplyChars: this.maxReplyChars,
         inviteReason: options.isSyntheticGreeting ? state.inviteReason : undefined,
@@ -1661,6 +1675,7 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
         capabilitiesBlock: this.actionGuard.buildCapabilitiesPromptBlock(state.bodyState),
         fillerText: options.fillerText,
         enableFishEmotionTags: useFishTags,
+        ...(matchedCards.length > 0 ? { matchedCards } : {}),
       });
 
       const enqueueTtsSentence = (rawSentence: string) => {
