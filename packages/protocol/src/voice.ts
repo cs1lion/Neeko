@@ -388,11 +388,15 @@ export type VoiceToolDescriptor = z.infer<typeof VoiceToolDescriptorSchema>;
 
 export const VoiceContextSnapshotSchema = z.object({
   soulExcerpt: z.string().min(1),
+  userRulesExcerpt: z.string().optional(),
   emotionState: EmotionStateSchema,
+  activeMomentSummary: z.string().nullable().optional(),
   recentDiarySummary: z.string(),
   recentTurnHighlights: z.array(z.string()),
   pendingApprovalsSummary: z.array(z.string()),
   availableTools: z.array(VoiceToolDescriptorSchema),
+  voiceMemoryContext: z.string().optional(),
+  voiceMemoryTokensEst: z.number().int().nonnegative().optional(),
 });
 export type VoiceContextSnapshot = z.infer<typeof VoiceContextSnapshotSchema>;
 

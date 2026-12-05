@@ -7,6 +7,8 @@ import {
   DeferredApprovalSchema,
   EpisodeRecordSchema,
   InboxEventSchema,
+  MENTAL_SLOT_CATALOG,
+  MentalStateSlotRecordSchema,
   OutboxMessageSchema,
   RemoteTaskSchema,
   RoomAmbientStateSchema,
@@ -17,12 +19,18 @@ import {
   type ApprovalStatus,
   type Clock,
   type DeferredApproval,
+  type EpistemicKind,
   type EpisodeModality,
   type EpisodeOrigin,
   type EpisodeRecord,
   type EpisodeRole,
   type InboxEvent,
   type MemoryModeAffinity,
+  type MentalSlotFamily,
+  type MentalSlotFormat,
+  type MentalSlotItem,
+  type MentalStateSlotRecord,
+  type MentalStateSnapshot,
   type OutboxChannel,
   type OutboxMessage,
   type OutboxPriority,
@@ -84,6 +92,22 @@ export interface UserNoteFtsHit {
   readonly title: string;
   readonly summary: string;
   readonly tags: string[];
+}
+
+export interface UpsertMentalStateSlotInput {
+  readonly slotKey: string;
+  readonly family?: MentalSlotFamily;
+  readonly format?: MentalSlotFormat;
+  readonly summaryText: string;
+  readonly items?: readonly MentalSlotItem[];
+  readonly epistemicKind?: EpistemicKind;
+  readonly confidence?: number;
+  readonly evidenceSessionCount?: number;
+  readonly modeAffinity?: MemoryModeAffinity;
+  readonly characterId?: string;
+  readonly visibilityScope?: string;
+  readonly provenanceEpisodeIds?: readonly string[];
+  readonly updatedAt?: string;
 }
 
 export interface StoredApprovalRecord extends DeferredApproval {
@@ -200,6 +224,11 @@ export interface BrainStore {
     readonly content: string;
   }): void;
   searchUserNotesFts(query: string, limit?: number): UserNoteFtsHit[];
+  upsertMentalStateSlot(input: UpsertMentalStateSlotInput): MentalStateSlotRecord;
+  listMentalStateSlots(characterId?: string): MentalStateSlotRecord[];
+  getMentalStateSlotById(slotId: number): MentalStateSlotRecord | null;
+  getMentalStateSnapshot(characterId?: string): MentalStateSnapshot;
+  decayHypothesisConfidenceBySlot(slotId: number, nextConfidence?: number): MentalStateSlotRecord | null;
 }
 
 export interface SqliteBrainStoreOptions {
@@ -453,6 +482,36 @@ export class SqliteBrainStore implements BrainStore {
         );
 
         PRAGMA user_version = 5;
+        COMMIT;
+      `);
+    }
+
+    if (currentVersion < 6) {
+      db.exec(`
+        BEGIN;
+
+        CREATE TABLE IF NOT EXISTS mental_state_slots (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          slot_key TEXT NOT NULL,
+          family TEXT NOT NULL,
+          format TEXT NOT NULL,
+          summary_text TEXT NOT NULL DEFAULT '',
+          items_json TEXT NOT NULL DEFAULT '[]',
+          epistemic_kind TEXT NOT NULL DEFAULT 'observation',
+          confidence REAL NOT NULL DEFAULT 0.8,
+          evidence_session_count INTEGER NOT NULL DEFAULT 1,
+          mode_affinity TEXT NOT NULL DEFAULT 'companion',
+          character_id TEXT NOT NULL DEFAULT 'neeko',
+          visibility_scope TEXT NOT NULL DEFAULT 'private:neeko',
+          provenance_episode_ids_json TEXT NOT NULL DEFAULT '[]',
+          updated_at TEXT NOT NULL,
+          UNIQUE(character_id, slot_key)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_mental_slots_char_family
+          ON mental_state_slots(character_id, family, slot_key);
+
+        PRAGMA user_version = 6;
         COMMIT;
       `);
     }
@@ -1918,5 +1977,190 @@ export class SqliteBrainStore implements BrainStore {
       summary: r.summary,
       tags: JSON.parse(r.tags_json) as string[],
     }));
+  }
+
+  // ---------------------------------------------------------------------------
+  // MindMem Mental State Slots (#67)
+  // ---------------------------------------------------------------------------
+
+  private mapMentalSlotRow(row: {
+    id: number;
+    slot_key: string;
+    family: string;
+    format: string;
+    summary_text: string;
+    items_json: string;
+    epistemic_kind: string;
+    confidence: number;
+    evidence_session_count: number;
+    mode_affinity: string;
+    character_id: string;
+    visibility_scope: string;
+    provenance_episode_ids_json: string;
+    updated_at: string;
+  }): MentalStateSlotRecord {
+    return MentalStateSlotRecordSchema.parse({
+      id: row.id,
+      slotKey: row.slot_key,
+      family: row.family,
+      format: row.format,
+      summaryText: row.summary_text,
+      items: JSON.parse(row.items_json) as MentalSlotItem[],
+      epistemicKind: row.epistemic_kind,
+      confidence: row.confidence,
+      evidenceSessionCount: row.evidence_session_count,
+      modeAffinity: row.mode_affinity,
+      characterId: row.character_id,
+      visibilityScope: row.visibility_scope,
+      provenanceEpisodeIds: JSON.parse(row.provenance_episode_ids_json) as string[],
+      updatedAt: row.updated_at,
+    });
+  }
+
+  public upsertMentalStateSlot(input: UpsertMentalStateSlotInput): MentalStateSlotRecord {
+    const catalogMeta = MENTAL_SLOT_CATALOG.find((c) => c.slotKey === input.slotKey);
+    const family: MentalSlotFamily =
+      input.family ??
+      catalogMeta?.family ??
+      (input.slotKey.startsWith('role.')
+        ? 'role'
+        : input.slotKey.startsWith('relationship.')
+          ? 'relationship'
+          : input.slotKey.startsWith('shared.')
+            ? 'shared'
+            : 'user');
+    const format: MentalSlotFormat = input.format ?? catalogMeta?.format ?? 'text';
+    const modeAffinity: MemoryModeAffinity =
+      input.modeAffinity ?? catalogMeta?.defaultModeAffinity ?? 'companion';
+    const characterId = input.characterId ?? 'neeko';
+    const visibilityScope = input.visibilityScope ?? `private:${characterId}`;
+    const epistemicKind: EpistemicKind = input.epistemicKind ?? 'observation';
+    const confidence = Math.max(0, Math.min(1, input.confidence ?? 0.85));
+    const evidenceSessionCount = Math.max(0, Math.floor(input.evidenceSessionCount ?? 1));
+    const updatedAt = input.updatedAt ?? this.clock.nowIso();
+
+    return this.runInTransaction((db) => {
+      const existingRow = db
+        .prepare('SELECT * FROM mental_state_slots WHERE character_id = ? AND slot_key = ?')
+        .get(characterId, input.slotKey) as
+        | Parameters<SqliteBrainStore['mapMentalSlotRow']>[0]
+        | undefined;
+
+      const existingProvenance = existingRow
+        ? (JSON.parse(existingRow.provenance_episode_ids_json) as string[])
+        : [];
+      const mergedProvenance = Array.from(
+        new Set([...existingProvenance, ...(input.provenanceEpisodeIds ?? [])]),
+      );
+
+      const items = input.items ? [...input.items] : existingRow ? (JSON.parse(existingRow.items_json) as MentalSlotItem[]) : [];
+
+      db.prepare(
+        `INSERT INTO mental_state_slots (
+          slot_key, family, format, summary_text, items_json,
+          epistemic_kind, confidence, evidence_session_count,
+          mode_affinity, character_id, visibility_scope,
+          provenance_episode_ids_json, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(character_id, slot_key) DO UPDATE SET
+          family = excluded.family,
+          format = excluded.format,
+          summary_text = excluded.summary_text,
+          items_json = excluded.items_json,
+          epistemic_kind = excluded.epistemic_kind,
+          confidence = excluded.confidence,
+          evidence_session_count = MAX(mental_state_slots.evidence_session_count, excluded.evidence_session_count),
+          mode_affinity = excluded.mode_affinity,
+          visibility_scope = excluded.visibility_scope,
+          provenance_episode_ids_json = excluded.provenance_episode_ids_json,
+          updated_at = excluded.updated_at`,
+      ).run(
+        input.slotKey,
+        family,
+        format,
+        input.summaryText,
+        JSON.stringify(items),
+        epistemicKind,
+        confidence,
+        evidenceSessionCount,
+        modeAffinity,
+        characterId,
+        visibilityScope,
+        JSON.stringify(mergedProvenance),
+        updatedAt,
+      );
+
+      const saved = db
+        .prepare('SELECT * FROM mental_state_slots WHERE character_id = ? AND slot_key = ?')
+        .get(characterId, input.slotKey) as Parameters<SqliteBrainStore['mapMentalSlotRow']>[0];
+      return this.mapMentalSlotRow(saved);
+    });
+  }
+
+  public listMentalStateSlots(characterId = 'neeko'): MentalStateSlotRecord[] {
+    const db = this.getDb();
+    const rows = db
+      .prepare(
+        `SELECT * FROM mental_state_slots
+         WHERE character_id = ?
+         ORDER BY family ASC, slot_key ASC, id ASC`,
+      )
+      .all(characterId) as Array<Parameters<SqliteBrainStore['mapMentalSlotRow']>[0]>;
+    return rows.map((row) => this.mapMentalSlotRow(row));
+  }
+
+  public getMentalStateSlotById(slotId: number): MentalStateSlotRecord | null {
+    const db = this.getDb();
+    const row = db
+      .prepare('SELECT * FROM mental_state_slots WHERE id = ?')
+      .get(slotId) as Parameters<SqliteBrainStore['mapMentalSlotRow']>[0] | undefined;
+    return row ? this.mapMentalSlotRow(row) : null;
+  }
+
+  public getMentalStateSnapshot(characterId = 'neeko'): MentalStateSnapshot {
+    return {
+      characterId,
+      alreadyInjectedKernel: ['CORE.md', 'user_rules.md'],
+      transientMoodDecoupled: true,
+      slots: this.listMentalStateSlots(characterId),
+      generatedAt: this.clock.nowIso(),
+    };
+  }
+
+  public decayHypothesisConfidenceBySlot(
+    slotId: number,
+    nextConfidence = 0.2,
+  ): MentalStateSlotRecord | null {
+    const nowIso = this.clock.nowIso();
+    return this.runInTransaction((db) => {
+      const row = db
+        .prepare('SELECT * FROM mental_state_slots WHERE id = ?')
+        .get(slotId) as Parameters<SqliteBrainStore['mapMentalSlotRow']>[0] | undefined;
+      if (!row) return null;
+
+      const clamped = Math.max(0.05, Math.min(1, nextConfidence));
+      const existingItems = JSON.parse(row.items_json) as MentalSlotItem[];
+      const decayedItems = existingItems.map((item) =>
+        item.epistemicKind === 'hypothesis'
+          ? { ...item, confidence: Math.min(item.confidence, clamped), updatedAt: nowIso }
+          : item,
+      );
+
+      db.prepare(
+        `UPDATE mental_state_slots
+         SET confidence = ?, items_json = ?, updated_at = ?
+         WHERE id = ?`,
+      ).run(
+        row.epistemic_kind === 'hypothesis' ? Math.min(row.confidence, clamped) : row.confidence,
+        JSON.stringify(decayedItems),
+        nowIso,
+        slotId,
+      );
+
+      const updated = db
+        .prepare('SELECT * FROM mental_state_slots WHERE id = ?')
+        .get(slotId) as Parameters<SqliteBrainStore['mapMentalSlotRow']>[0];
+      return this.mapMentalSlotRow(updated);
+    });
   }
 }

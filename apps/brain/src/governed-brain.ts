@@ -39,6 +39,13 @@ import { OutboxDispatcher } from './outbox.js';
 import { expressWithGuardrails, StubPersonaProvider } from './persona.js';
 import { RemoteTaskCoordinator } from './remote-task-coordinator.js';
 import {
+  buildImHotContext,
+  buildVoiceCompactMemoryContext,
+  detectRecencyCorrection,
+  formatActiveMomentSummary,
+  formatCleanRecentTurns,
+} from './memory-context.js';
+import {
   enforceEventTrustLevel,
   scanPromptInjection,
   wrapUntrustedData,
@@ -151,26 +158,35 @@ export class GovernedBrain extends AlwaysOnBrain {
   }
 
   public async getVoiceContext(): Promise<VoiceContextSnapshot> {
-    const [soulExcerpt, moodFile, deskBrief, pendingRaw] = await Promise.all([
+    const [soulExcerpt, userRulesExcerpt, moodFile, deskBrief, pendingRaw] = await Promise.all([
       this.getCombinedSoulExcerpt(),
+      this.memoryStore.readUserRules(),
       this.memoryStore.loadLiveMoodState(this.clock),
       this.getDeskBrief(),
       Promise.resolve(this.brainStore.listPendingApprovals()),
     ]);
 
-    const recentTurns = this.brainStore
-      .listRecentConversationTurns(8)
-      .map((t) => `${t.role === 'user' ? '主人' : 'Neeko'}: ${t.content}`);
+    const recentTurns = formatCleanRecentTurns(this.brainStore.listRecentConversationTurns(8), 6);
 
     const recentDiarySummary = deskBrief.diaries
       .slice(0, 2)
       .map((d) => `[${d.date}] ${d.title}: ${d.excerpt}`)
       .join('\n')
-      .slice(0, 900);
+      .slice(0, 320);
+
+    const slots = this.brainStore.listMentalStateSlots('neeko');
+    const compactMemory = buildVoiceCompactMemoryContext({
+      slots,
+      emotionState: moodFile.state,
+      recentDiarySummary,
+      recentTurns,
+    });
 
     return VoiceContextSnapshotSchema.parse({
-      soulExcerpt: soulExcerpt.slice(0, 1200),
+      soulExcerpt,
+      userRulesExcerpt,
       emotionState: moodFile.state,
+      activeMomentSummary: formatActiveMomentSummary(moodFile.state),
       recentDiarySummary,
       recentTurnHighlights: recentTurns,
       pendingApprovalsSummary: pendingRaw
@@ -181,6 +197,8 @@ export class GovernedBrain extends AlwaysOnBrain {
         description: a.description,
         requiresApproval: a.requiresApproval,
       })),
+      voiceMemoryContext: compactMemory.text,
+      voiceMemoryTokensEst: compactMemory.tokensEst,
     });
   }
 
@@ -1410,12 +1428,6 @@ export class GovernedBrain extends AlwaysOnBrain {
         topicKey: `voice_fallback:${event.id}`,
         dedupKey: `voice_fallback:${event.idempotencyKey}`,
       });
-      await this.memoryStore.recordPastMessage({
-        id: `voice_fb_${event.id}`,
-        channel: 'im',
-        topicKey: 'voice_fallback',
-        content: fallbackText,
-      });
       if (outMsg) {
         deltas.push({ kind: 'outbox.message', message: outMsg, timestamp: nowIso });
       }
@@ -1501,12 +1513,6 @@ export class GovernedBrain extends AlwaysOnBrain {
         allowQuietHoursBypass: true,
       });
       if (outMsg) {
-        await this.memoryStore.recordPastMessage({
-          id: outMsg.id,
-          channel: outMsg.channel,
-          topicKey: 'budget_exhausted',
-          content: outMsg.content,
-        });
         deltas.push({ kind: 'outbox.message', message: outMsg, timestamp: nowIso });
       }
       deltas.push({
@@ -1520,6 +1526,9 @@ export class GovernedBrain extends AlwaysOnBrain {
 
     // Stage A: Tool Brain (ADR-005: calm structured facts only, never speaks directly to user)
     let toolObservation = '';
+    const rawRecentTurns = this.brainStore.listRecentConversationTurns(12);
+    const recencyCorrection = detectRecencyCorrection(rawRecentTurns);
+
     if (this.reasoningProvider.providerId !== 'stub-deterministic-reasoning') {
       const userRules = await this.memoryStore.readUserRules();
       const noteIndex = await this.memoryStore.listUserNoteIndex();
@@ -1532,12 +1541,24 @@ export class GovernedBrain extends AlwaysOnBrain {
       const ftsHits = this.brainStore.searchUserNotesFts(userText, 3);
       const matchedNotes =
         ftsHits.length > 0 ? ftsHits : await this.memoryStore.searchUserNotes(userText, 3);
-      const historyTurns = this.brainStore.listRecentConversationTurns(12);
+      const historyTurns = rawRecentTurns;
+
+      const imHotContext = buildImHotContext({
+        slots: this.brainStore.listMentalStateSlots('neeko'),
+      });
 
       const toolSystemParts = [
         TOOL_BRAIN_STATIC_SYSTEM_PROMPT,
         `User Rules:\n${userRules}`,
       ];
+      if (imHotContext) {
+        toolSystemParts.push(imHotContext);
+      }
+      if (recencyCorrection) {
+        toolSystemParts.push(
+          `Recency Override (highest authority over older hypotheses): ${recencyCorrection}`,
+        );
+      }
       if (matchedNotes.length > 0) {
         toolSystemParts.push(
           `Relevant Memory Notes:\n${matchedNotes.map((n) => `- ${n.title}: ${n.summary}`).join('\n')}`,
@@ -1960,16 +1981,16 @@ export class GovernedBrain extends AlwaysOnBrain {
       ? new StubPersonaProvider()
       : this.personaProvider;
 
-    const recentTurns = this.brainStore
-      .listRecentConversationTurns(6)
-      .map((t) => `${t.role === 'user' ? '主人' : 'Neeko'}: ${t.content}`);
-    const recentPast = (await this.memoryStore.listPastMessages()).slice(-4).map((m) => m.snippet);
+    const cleanRecentMessages = formatCleanRecentTurns(
+      this.brainStore.listRecentConversationTurns(10),
+      8,
+    );
 
     const personaOut = await expressWithGuardrails(personaProviderToUse, {
       facts,
       soulExcerpt: await this.getCombinedSoulExcerpt(),
       emotionState: moodState,
-      recentMessages: [...recentTurns, ...recentPast].slice(-8),
+      recentMessages: cleanRecentMessages,
       pendingApproval: latestPendingApproval,
       nowIso,
     });
@@ -2038,12 +2059,6 @@ export class GovernedBrain extends AlwaysOnBrain {
           `[brain] user_im outbox id=${outMsg.id} channel=${outMsg.channel} ` +
             `priority=${outMsg.priority} chars=${outMsg.content.length}`,
         );
-        await this.memoryStore.recordPastMessage({
-          id: outMsg.id,
-          channel: outMsg.channel,
-          topicKey: facts[0]?.category ?? 'user_im',
-          content: outMsg.content,
-        });
         deltas.push({ kind: 'outbox.message', message: outMsg, timestamp: nowIso });
       } else {
         console.log(
@@ -2214,12 +2229,6 @@ export class GovernedBrain extends AlwaysOnBrain {
       allowQuietHoursBypass: hasCritical,
     });
     if (outMsg) {
-      await this.memoryStore.recordPastMessage({
-        id: outMsg.id,
-        channel: outMsg.channel,
-        topicKey: alertFacts[0]?.category ?? 'patrol',
-        content: outMsg.content,
-      });
       deltas.push({ kind: 'outbox.message', message: outMsg, timestamp: nowIso });
     }
     deltas.push({

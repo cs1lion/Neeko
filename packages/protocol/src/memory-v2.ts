@@ -47,3 +47,101 @@ export const EpisodeRecordSchema = z.object({
   createdAt: z.string().datetime(),
 });
 export type EpisodeRecord = z.infer<typeof EpisodeRecordSchema>;
+
+// =============================================================================
+// MindMem ~21-Slot Mental State Layer (#67)
+// =============================================================================
+
+export const MentalSlotFamilySchema = z.enum([
+  'user',
+  'role',
+  'relationship',
+  'shared',
+]);
+export type MentalSlotFamily = z.infer<typeof MentalSlotFamilySchema>;
+
+export const MentalSlotFormatSchema = z.enum(['text', 'structured']);
+export type MentalSlotFormat = z.infer<typeof MentalSlotFormatSchema>;
+
+export const EpistemicKindSchema = z.enum(['observation', 'hypothesis']);
+export type EpistemicKind = z.infer<typeof EpistemicKindSchema>;
+
+export interface MentalSlotCatalogEntry {
+  readonly slotKey: string;
+  readonly family: MentalSlotFamily;
+  readonly format: MentalSlotFormat;
+  readonly defaultModeAffinity: MemoryModeAffinity;
+  readonly description: string;
+}
+
+/**
+ * 21 Neeko-tailored MindMem slots (7 User incl. somatic_trace, 5 Role,
+ * 6 Relationship incl. gift/emotional_residue/open_loop, 3 Shared).
+ */
+export const MENTAL_SLOT_CATALOG: readonly MentalSlotCatalogEntry[] = [
+  // User (7)
+  { slotKey: 'user.reality_context', family: 'user', format: 'text', defaultModeAffinity: 'bridge', description: 'Owner real-life work/study context & active environment' },
+  { slotKey: 'user.preference_life', family: 'user', format: 'structured', defaultModeAffinity: 'companion', description: 'Daily life habits, tastes, schedule preferences' },
+  { slotKey: 'user.goal', family: 'user', format: 'structured', defaultModeAffinity: 'bridge', description: 'Short & mid-term goals, commitments, personal aspirations' },
+  { slotKey: 'user.preference_interaction', family: 'user', format: 'structured', defaultModeAffinity: 'bridge', description: 'How the owner prefers Neeko to communicate & collaborate' },
+  { slotKey: 'user.psychology_pattern', family: 'user', format: 'text', defaultModeAffinity: 'companion', description: 'Emotional rhythms, stress triggers, coping tendencies' },
+  { slotKey: 'user.support_pattern', family: 'user', format: 'text', defaultModeAffinity: 'companion', description: 'What kind of encouragement or nudging works best' },
+  { slotKey: 'user.somatic_trace', family: 'user', format: 'structured', defaultModeAffinity: 'companion', description: '3D room interaction habits & non-verbal somatic cues' },
+
+  // Role (5)
+  { slotKey: 'role.values_principles', family: 'role', format: 'structured', defaultModeAffinity: 'bridge', description: 'Neeko evolved behavioral principles & boundaries' },
+  { slotKey: 'role.inner_landscape', family: 'role', format: 'text', defaultModeAffinity: 'companion', description: 'Neeko internal thoughts, moods, and ongoing reflections' },
+  { slotKey: 'role.goal', family: 'role', format: 'structured', defaultModeAffinity: 'bridge', description: 'What Neeko wants to look after or follow through on' },
+  { slotKey: 'role.life_pattern', family: 'role', format: 'text', defaultModeAffinity: 'companion', description: 'Neeko loft daily routines and autonomous habits' },
+  { slotKey: 'role.affection_style', family: 'role', format: 'text', defaultModeAffinity: 'companion', description: 'How Neeko balances tsundere teasing with genuine care' },
+
+  // Relationship (6)
+  { slotKey: 'relationship.stage', family: 'relationship', format: 'text', defaultModeAffinity: 'companion', description: 'Current closeness & trust baseline between owner and Neeko' },
+  { slotKey: 'relationship.framework', family: 'relationship', format: 'structured', defaultModeAffinity: 'bridge', description: 'Shared agreements, norms, and unspoken rules' },
+  { slotKey: 'relationship.turning_point', family: 'relationship', format: 'structured', defaultModeAffinity: 'companion', description: 'Key shared milestones & turning-point moments' },
+  { slotKey: 'relationship.gift', family: 'relationship', format: 'structured', defaultModeAffinity: 'companion', description: 'Shared objects, promises, or keepsakes given/kept' },
+  { slotKey: 'relationship.emotional_residue', family: 'relationship', format: 'text', defaultModeAffinity: 'companion', description: 'Lingering emotional afterglow or tension from recent interactions' },
+  { slotKey: 'relationship.open_loop', family: 'relationship', format: 'structured', defaultModeAffinity: 'bridge', description: 'Pending commitments, promises, and unfinished follow-ups' },
+
+  // Shared (3)
+  { slotKey: 'shared.emotional_event', family: 'shared', format: 'structured', defaultModeAffinity: 'companion', description: 'High-contrast emotional events anchored to episodes' },
+  { slotKey: 'shared.storyworld_state', family: 'shared', format: 'text', defaultModeAffinity: 'companion', description: 'Current Cyber-Cream Loft state & shared world details' },
+  { slotKey: 'shared.storyworld_open_loop', family: 'shared', format: 'structured', defaultModeAffinity: 'companion', description: 'Ongoing loft threads & multi-character world hooks' },
+] as const;
+
+export const MentalSlotItemSchema = z.object({
+  text: z.string().min(1),
+  epistemicKind: EpistemicKindSchema.default('observation'),
+  confidence: z.number().min(0).max(1).default(0.8),
+  episodeIds: z.array(z.string().min(1)).default([]),
+  resolved: z.boolean().optional(),
+  updatedAt: z.string().datetime(),
+});
+export type MentalSlotItem = z.infer<typeof MentalSlotItemSchema>;
+
+export const MentalStateSlotRecordSchema = z.object({
+  id: z.number().int().positive(),
+  slotKey: z.string().min(1),
+  family: MentalSlotFamilySchema,
+  format: MentalSlotFormatSchema,
+  summaryText: z.string(),
+  items: z.array(MentalSlotItemSchema),
+  epistemicKind: EpistemicKindSchema,
+  confidence: z.number().min(0).max(1),
+  evidenceSessionCount: z.number().int().nonnegative(),
+  modeAffinity: MemoryModeAffinitySchema,
+  characterId: z.string().min(1).default('neeko'),
+  visibilityScope: z.string().min(1).default('private:neeko'),
+  provenanceEpisodeIds: z.array(z.string().min(1)),
+  updatedAt: z.string().datetime(),
+});
+export type MentalStateSlotRecord = z.infer<typeof MentalStateSlotRecordSchema>;
+
+export const MentalStateSnapshotSchema = z.object({
+  characterId: z.string().min(1),
+  alreadyInjectedKernel: z.array(z.string()),
+  transientMoodDecoupled: z.literal(true),
+  slots: z.array(MentalStateSlotRecordSchema),
+  generatedAt: z.string().datetime(),
+});
+export type MentalStateSnapshot = z.infer<typeof MentalStateSnapshotSchema>;

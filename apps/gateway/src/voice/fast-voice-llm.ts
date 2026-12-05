@@ -121,14 +121,28 @@ export function buildVoiceSystemPrompt(
 
   if (context) {
     parts.push(`灵魂与准则：\n${context.soulExcerpt}`);
+    if (
+      context.userRulesExcerpt &&
+      context.userRulesExcerpt.trim().length > 0 &&
+      !context.soulExcerpt.includes(context.userRulesExcerpt.trim())
+    ) {
+      parts.push(`不可违背规则：\n${context.userRulesExcerpt.trim()}`);
+    }
     parts.push(
       `当前情绪：valence=${context.emotionState.current.valence.toFixed(2)}, arousal=${context.emotionState.current.arousal.toFixed(2)}, affection=${context.emotionState.current.affection.toFixed(2)}`,
     );
-    if (context.recentDiarySummary) {
-      parts.push(`近期观察日记：\n${context.recentDiarySummary}`);
+    if (context.activeMomentSummary) {
+      parts.push(`当前情绪时刻：${context.activeMomentSummary}`);
     }
-    if (context.recentTurnHighlights.length > 0) {
-      parts.push(`最近记忆对话：\n${context.recentTurnHighlights.join('\n')}`);
+    if (context.voiceMemoryContext && context.voiceMemoryContext.trim().length > 0) {
+      parts.push(`记忆要点（精简语音视图）：\n${context.voiceMemoryContext}`);
+    } else {
+      if (context.recentDiarySummary) {
+        parts.push(`近期观察日记：\n${context.recentDiarySummary}`);
+      }
+      if (context.recentTurnHighlights.length > 0) {
+        parts.push(`最近记忆对话：\n${context.recentTurnHighlights.join('\n')}`);
+      }
     }
     if (context.pendingApprovalsSummary.length > 0) {
       parts.push(`待审批事项：\n${context.pendingApprovalsSummary.join('\n')}`);
