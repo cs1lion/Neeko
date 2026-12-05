@@ -35,8 +35,12 @@ const SECRETS = {
   phone: '13800138000',
   idCard: '11010519900307887X',
   bankCard: '4111111111111111',
+  unionPayCard: '6222021234567894',
 };
 const SNOWFLAKE_ID = '1858829401928374650';
+const KNOWN_IIN_NON_LUHN = '6222021234567890';
+const UNKNOWN_IIN_VALID_LUHN = '7100000000000004';
+const UNIX_MS_TIMESTAMP = '1733356800000';
 
 describe('RedactingSpanProcessor — single redaction gate for JSONL + OTLP (#77)', () => {
   const tempDirs: string[] = [];
@@ -69,8 +73,17 @@ describe('RedactingSpanProcessor — single redaction gate for JSONL + OTLP (#77
         'neeko.test.phone': SECRETS.phone,
         'neeko.test.id_card': SECRETS.idCard,
         'neeko.test.bank_card': SECRETS.bankCard,
+        'neeko.test.unionpay_card': SECRETS.unionPayCard,
         'neeko.test.snowflake_id': SNOWFLAKE_ID,
+        'neeko.test.known_iin_non_luhn': KNOWN_IIN_NON_LUHN,
+        'neeko.test.unknown_iin_luhn': UNKNOWN_IIN_VALID_LUHN,
+        'neeko.test.unix_ms': UNIX_MS_TIMESTAMP,
         [ATTR.NEEKO_TOOL_ARGS]: JSON.stringify({ token: 'secret-token', note: SECRETS.email }),
+        [ATTR.NEEKO_TOOL_RESULT]: JSON.stringify({
+          contact: SECRETS.email,
+          card: SECRETS.unionPayCard,
+          ok: true,
+        }),
       },
       links: [
         {
@@ -94,24 +107,36 @@ describe('RedactingSpanProcessor — single redaction gate for JSONL + OTLP (#77
     await provider.shutdown();
 
     // --- JSONL sink -----------------------------------------------------------
-    const lines = readFileSync(path.join(traceDir, '2026-12-03-neeko-brain.jsonl'), 'utf8')
-      .trim()
-      .split('\n');
+    const rawJsonl = readFileSync(path.join(traceDir, '2026-12-03-neeko-brain.jsonl'), 'utf8');
+    const lines = rawJsonl.trim().split('\n');
     expect(lines).toHaveLength(1);
     const record = JSON.parse(lines[0] ?? '') as JsonlSpanRecord;
 
+    for (const secret of Object.values(SECRETS)) {
+      expect(rawJsonl).not.toContain(secret);
+    }
     expect(record.attributes['neeko.test.api_key']).toBe('[REDACTED]');
     expect(record.attributes['neeko.test.email']).toBe('[REDACTED_EMAIL]');
     expect(record.attributes['neeko.test.phone']).toBe('[REDACTED_PHONE]');
     expect(record.attributes['neeko.test.id_card']).toBe('[REDACTED_ID_CARD]');
     expect(record.attributes['neeko.test.bank_card']).toBe('[REDACTED_BANK_CARD]');
+    expect(record.attributes['neeko.test.unionpay_card']).toBe('[REDACTED_BANK_CARD]');
     expect(record.attributes['neeko.test.snowflake_id']).toBe(SNOWFLAKE_ID);
+    expect(record.attributes['neeko.test.known_iin_non_luhn']).toBe(KNOWN_IIN_NON_LUHN);
+    expect(record.attributes['neeko.test.unknown_iin_luhn']).toBe(UNKNOWN_IIN_VALID_LUHN);
+    expect(record.attributes['neeko.test.unix_ms']).toBe(UNIX_MS_TIMESTAMP);
     expect(String(record.attributes[ATTR.NEEKO_TOOL_ARGS])).toContain('[REDACTED]');
     expect(String(record.attributes[ATTR.NEEKO_TOOL_ARGS])).not.toContain(SECRETS.email);
+    expect(String(record.attributes[ATTR.NEEKO_TOOL_RESULT])).toContain('[REDACTED_EMAIL]');
+    expect(String(record.attributes[ATTR.NEEKO_TOOL_RESULT])).toContain('[REDACTED_BANK_CARD]');
     expect(record.status.message).toBe('failed for [REDACTED_EMAIL]');
     expect(record.links[0]?.attributes?.['neeko.link.email']).toBe('[REDACTED_EMAIL]');
     expect(record.events.map((e) => e.name)).toEqual(['exception', 'neeko.approval.proposed']);
     expect(String(record.events[0]?.attributes['exception.message'])).toContain('[REDACTED_PHONE]');
+    expect(String(record.events[0]?.attributes['exception.stacktrace'])).toContain('Error:');
+    expect(String(record.events[0]?.attributes['exception.stacktrace'])).toContain(
+      'redacting-span-processor.test.ts',
+    );
     expect(String(record.events[0]?.attributes['exception.stacktrace'])).not.toContain(
       SECRETS.phone,
     );
@@ -130,7 +155,11 @@ describe('RedactingSpanProcessor — single redaction gate for JSONL + OTLP (#77
       expect(serialized).not.toContain(secret);
     }
     expect(serialized).toContain('[REDACTED_EMAIL]');
+    expect(serialized).toContain('[REDACTED_BANK_CARD]');
     expect(exported?.attributes['neeko.test.snowflake_id']).toBe(SNOWFLAKE_ID);
+    expect(exported?.attributes['neeko.test.known_iin_non_luhn']).toBe(KNOWN_IIN_NON_LUHN);
+    expect(exported?.attributes['neeko.test.unknown_iin_luhn']).toBe(UNKNOWN_IIN_VALID_LUHN);
+    expect(exported?.attributes['neeko.test.unix_ms']).toBe(UNIX_MS_TIMESTAMP);
     expect(exported?.spanContext().traceId).toMatch(/^[0-9a-f]{32}$/);
   });
 });

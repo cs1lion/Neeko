@@ -7,13 +7,22 @@ import {
   type ToolFact,
 } from '@neeko/protocol';
 
-const BANNED_CUSTOMER_SERVICE_PATTERNS: readonly RegExp[] = [
+export const BANNED_CUSTOMER_SERVICE_PATTERNS: readonly RegExp[] = [
   /好的，?我明白了/,
   /请问还有什么可以帮您/,
   /非常抱歉给您带来不便/,
   /感谢您的耐心等待/,
   /为您查询到/,
+  /很高兴为您服务/,
+  /作为(?:一个|一名)?(?:AI|人工智能)(?:助手|模型)?/,
+  /如有(?:任何)?问题(?:，|,)?请随时联系/,
+  /为您效劳/,
+  /祝您生活愉快/,
 ];
+
+export function containsBannedCustomerServiceTone(text: string): boolean {
+  return BANNED_CUSTOMER_SERVICE_PATTERNS.some((re) => re.test(text));
+}
 
 function buildSafeFallbackUtterance(facts: readonly ToolFact[]): string {
   const first = facts[0];
@@ -241,9 +250,7 @@ export async function expressWithGuardrails(
     const raw = await provider.express(input);
     const parsed = PersonaExpressionOutputSchema.parse(raw);
 
-    const hasBannedPhrase = BANNED_CUSTOMER_SERVICE_PATTERNS.some((re) =>
-      re.test(parsed.utterance),
-    );
+    const hasBannedPhrase = containsBannedCustomerServiceTone(parsed.utterance);
     if (hasBannedPhrase) {
       return {
         utterance: buildSafeFallbackUtterance(input.facts),

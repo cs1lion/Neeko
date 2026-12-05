@@ -10,6 +10,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   AlwaysOnBrain,
+  containsBannedCustomerServiceTone,
   expressWithGuardrails,
   LeaseLostError,
   SqliteBrainStore,
@@ -210,16 +211,70 @@ describe('@neeko/brain core loop', () => {
     expect(safeOut.utterance).not.toContain('请问还有什么可以帮您');
     expect(safeOut.utterance).toContain('CI failed on main');
 
-    // StubPersonaProvider produces SOUL.md tone
-    const stubOut = await expressWithGuardrails(new StubPersonaProvider(), {
-      facts: [fact],
-      soulExcerpt: '',
-      emotionState: (await memoryStore.loadMoodState()).state,
-      recentMessages: [],
-      nowIso: clock.nowIso(),
-    });
-    expect(stubOut.utterance.length).toBeGreaterThan(0);
-    expect(stubOut.utterance).not.toContain('请问还有什么可以帮您');
+    // StubPersonaProvider produces SOUL.md tone across core ToolFact categories
+    const stubProvider = new StubPersonaProvider();
+    const coreFacts: ToolFact[] = [
+      fact,
+      {
+        factId: 'f_inj',
+        source: 'website',
+        category: 'security_injection_blocked',
+        summary: 'blocked suspicious instruction',
+        severity: 'critical',
+        details: {},
+        untrusted: true,
+        injectionSuspected: true,
+        timestamp: clock.nowIso(),
+      },
+      {
+        factId: 'f_night',
+        source: 'system',
+        category: 'late_night_commit',
+        summary: 'late night coding',
+        severity: 'info',
+        details: {},
+        untrusted: false,
+        injectionSuspected: false,
+        timestamp: clock.nowIso(),
+      },
+      {
+        factId: 'f_chat',
+        source: 'user_im',
+        category: 'user_chat',
+        summary: '早点休息哦',
+        severity: 'info',
+        details: {},
+        untrusted: false,
+        injectionSuspected: false,
+        timestamp: clock.nowIso(),
+      },
+    ];
+    for (const f of coreFacts) {
+      const stubOut = await expressWithGuardrails(stubProvider, {
+        facts: [f],
+        soulExcerpt: '',
+        emotionState: (await memoryStore.loadMoodState()).state,
+        recentMessages: [],
+        nowIso: clock.nowIso(),
+      });
+      expect(stubOut.utterance.length).toBeGreaterThan(0);
+      expect(containsBannedCustomerServiceTone(stubOut.utterance)).toBe(false);
+    }
+
+    // Positive & negative checks for the single-source customer-service detector
+    for (const banned of [
+      '很高兴为您服务，请问还有什么可以帮您？',
+      '作为一名AI助手，感谢您的耐心等待。',
+      '如有任何问题，请随时联系，祝您生活愉快！',
+    ]) {
+      expect(containsBannedCustomerServiceTone(banned)).toBe(true);
+    }
+    for (const natural of [
+      '好呀，等我一下，马上帮你看。',
+      '没问题，刚才顺手帮你把日志翻完了。',
+    ]) {
+      expect(containsBannedCustomerServiceTone(natural)).toBe(false);
+    }
 
     await brain.stop();
   });
