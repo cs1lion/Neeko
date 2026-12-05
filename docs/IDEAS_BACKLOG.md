@@ -50,3 +50,4 @@
 | **SillyTavern 6 层约束、Homeostasis 计数器、防「夺舍」风格不变性专项套件** | Wave 3 (`#69`) | `soul/lore/` 目录与情绪导演提示接口 | 真实聊天中频繁出现死板迎合/人设崩塌且调 Prompt 无法解决时 |
 | **4 干音分离总线、`OralAudioArbiter` 上下脸分治、Sims 4 6D 约束、14 T1 微通道、Face SDF 昼夜光照与 Stencil 透眉、Element Squad 双人同框** | Wave 3 (`#70`/`#78`) | `EmbodimentArbiter`、`VoiceAudioStitcher` 时钟、`disposeLoadedVrm` | 基础穿模和显存（`<=30MB`）压完后，专门排期做「视觉精修月」时 |
 | **System-1.5 独立路由小模型、3 表 Checkpointer 反事实分叉、`SayPlan` 3 层工具披露** | Wave 4 (`#72`/`#73`) | 单轮上下文与事件运行边界 | 工具总数超过 30 个放不下，或出现必须离线断点复现的复杂长链路任务时 |
+| **LLM Wiki Flash 预筛（记忆索引目录初筛 & 外部大工具输出降噪预审）** | Wave 2 / 4 (`#66`/`#68`/`#73`) | `user_notes/_index.json` + `links?: string[]`、`memory.read_note(slug)`、`Mind Reasoner` | 笔记索引过大 / FTS5 近义词漏召回成高频痛点，或网页/PR/邮件原始返回频繁撑爆 Tool Brain 上下文时（安全铁律：原文先做注入检测、输出保持 `untrusted`、仅返回指针/原文摘录不改写，严禁进语音热路径） |
