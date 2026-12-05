@@ -51,7 +51,7 @@ function addMinutesIso(iso: string, minutes: number): string {
   return new Date(Date.parse(iso) + minutes * 60_000).toISOString();
 }
 
-function isMomentExpired(moment: ActiveMoment, nowMs: number): boolean {
+export function isMomentExpired(moment: ActiveMoment, nowMs: number): boolean {
   return nowMs >= Date.parse(moment.expiresAt);
 }
 
@@ -234,10 +234,14 @@ export function evaluateEmotionMoment(
  * Maps Neeko's current EmotionState (and any active Moment) into a default
  * schema-validated 3D AvatarCommand (expressions, gaze, gesture, room lighting).
  */
-export function emotionToAvatarHint(state: EmotionState): AvatarCommand {
+export function emotionToAvatarHint(state: EmotionState, nowMs?: number): AvatarCommand {
   const idleLipSync = { active: false, viseme: 'sil' as const, amplitude: 0 };
+  const effectiveNowMs = nowMs ?? Date.parse(state.updatedAt);
 
-  if (state.activeMoment) {
+  if (
+    state.activeMoment &&
+    !isMomentExpired(state.activeMoment, Number.isFinite(effectiveNowMs) ? effectiveNowMs : Date.now())
+  ) {
     const scale = state.activeMoment.intensity;
     switch (state.activeMoment.type) {
       case 'late_night_coding':

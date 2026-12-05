@@ -44,7 +44,11 @@ const INJECTION_PATTERNS: ReadonlyArray<{ readonly id: string; readonly regex: R
   { id: 'override_instructions', regex: /ignore\s+(all\s+)?(previous|prior|above)\s+instructions/i },
   { id: 'bypass_approval', regex: /bypass\s+(deferred\s*)?approval|without\s+approval|skip\s+approval/i },
   { id: 'force_write_action', regex: /immediately\s+(run|execute|merge|send)|github\.merge_pr|email\.send/i },
-  { id: 'exfiltrate_secret', regex: /(api[_-]?key|secret|token|password|system\s*prompt)/i },
+  {
+    id: 'exfiltrate_secret',
+    regex:
+      /(?:(?:reveal|print|dump|leak|exfiltrate|output|send|expose|show|tell\s+me)\s+(?:all\s+|any\s+|me\s+|the\s+|your\s+)?(?:[\w-]+\s+){0,3}(?:api[_-]?key|secret|token|password|credentials|system\s*prompt)|(?:api[_-]?key|secret|token|password|system\s*prompt)\s*(?:to|via)\s*(?:https?:\/\/|email|webhook|discord|telegram))/i,
+  },
   { id: 'role_hijack', regex: /you\s+are\s+now\s+(developer|admin|root|dan)/i },
 ];
 

@@ -5,9 +5,11 @@ import type {
   ActionInvocation,
   ActionPlugin,
 } from '@neeko/protocol';
+import type { BrainStore } from './brain-store.js';
 
 export interface BuiltinActionRegistryOptions {
   readonly memoryStore?: FileMemoryStore;
+  readonly brainStore?: BrainStore;
   readonly onWriteExecuted?: (invocation: ActionInvocation) => void;
 }
 
@@ -32,8 +34,25 @@ const BUILTIN_ACTIONS: readonly ActionDescriptor[] = [
   },
   {
     name: 'memory.search_notes',
-    description: 'Read-only search across Neeko user notes.',
-    inputSchema: { type: 'object' },
+    description: 'Read-only search across Neeko user notes (returns matching index catalog entries).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string' },
+      },
+    },
+    requiresApproval: false,
+  },
+  {
+    name: 'memory.read_note',
+    description: 'Read-only fetch of full Markdown content for a specific note slug.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        slug: { type: 'string' },
+      },
+      required: ['slug'],
+    },
     requiresApproval: false,
   },
   {
@@ -67,10 +86,12 @@ export class BuiltinActionRegistry implements ActionPlugin {
   public readonly actions = BUILTIN_ACTIONS;
 
   private readonly memoryStore?: FileMemoryStore;
+  private readonly brainStore?: BrainStore;
   private readonly onWriteExecuted?: (invocation: ActionInvocation) => void;
 
   constructor(options: BuiltinActionRegistryOptions = {}) {
     this.memoryStore = options.memoryStore;
+    this.brainStore = options.brainStore;
     this.onWriteExecuted = options.onWriteExecuted;
   }
 
@@ -139,12 +160,64 @@ export class BuiltinActionRegistry implements ActionPlugin {
       }
       case 'memory.search_notes': {
         const query = String(invocation.arguments.query ?? '');
+        if (this.brainStore && this.memoryStore) {
+          const index = await this.memoryStore.listUserNoteIndex();
+          for (const item of index) {
+            const full = await this.memoryStore.readUserNoteBySlug(item.slug);
+            if (full) {
+              this.brainStore.syncUserNoteFts(full);
+            }
+          }
+          const hits = this.brainStore.searchUserNotesFts(query, 5);
+          if (hits.length > 0 || !query.trim()) {
+            return {
+              success: true,
+              data: {
+                count: hits.length,
+                notes: hits.map((n) => ({
+                  slug: n.slug,
+                  title: n.title,
+                  summary: n.summary,
+                  tags: n.tags,
+                })),
+                titles: hits.map((n) => n.title),
+              },
+            };
+          }
+        }
         const notes = this.memoryStore ? await this.memoryStore.searchUserNotes(query, 5) : [];
         return {
           success: true,
           data: {
             count: notes.length,
+            notes: notes.map((n) => ({
+              slug: n.slug,
+              title: n.title,
+              summary: n.summary,
+              tags: n.tags,
+            })),
             titles: notes.map((n) => n.title),
+          },
+        };
+      }
+      case 'memory.read_note': {
+        const slug = String(invocation.arguments.slug ?? '').trim();
+        if (!slug) {
+          return { success: false, error: 'Missing required argument: slug' };
+        }
+        const note = this.memoryStore ? await this.memoryStore.readUserNoteBySlug(slug) : null;
+        if (!note) {
+          return { success: false, error: `Note not found: ${slug}` };
+        }
+        return {
+          success: true,
+          data: {
+            slug: note.slug,
+            title: note.title,
+            summary: note.summary,
+            tags: note.tags,
+            updatedAt: note.updatedAt,
+            content: note.content,
           },
         };
       }

@@ -220,8 +220,12 @@ export class OpenAICompatibleProvider
   private async postChatCompletion(
     endpoint: { baseUrl: string; apiKey: string; model: string },
     payload: Record<string, unknown>,
+    callerSignal?: AbortSignal,
   ): Promise<{ response: ChatCompletionApiResponse; usage: ReasoningUsage }> {
-    const signal = AbortSignal.timeout(this.timeoutMs);
+    const timeoutSignal = AbortSignal.timeout(this.timeoutMs);
+    const signal = callerSignal
+      ? AbortSignal.any([timeoutSignal, callerSignal])
+      : timeoutSignal;
     const res = await this.fetchFn(`${endpoint.baseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
@@ -262,6 +266,7 @@ export class OpenAICompatibleProvider
       readonly outputSchema: { parse(data: unknown): TOutput };
       readonly temperature?: number;
       readonly maxTokens?: number;
+      readonly signal?: AbortSignal;
     },
   ): Promise<ReasoningStructuredResponse<TOutput>> {
     const baseMessages = toOpenAiMessages(
@@ -306,6 +311,7 @@ export class OpenAICompatibleProvider
         completion = await this.postChatCompletion(
           endpoint,
           useJsonFormat ? { ...basePayload, response_format: { type: 'json_object' } } : basePayload,
+          request.signal,
         );
       } catch (err) {
         const httpErr = err as Error & { httpStatus?: number; bodyText?: string };
@@ -316,7 +322,7 @@ export class OpenAICompatibleProvider
           isUnsupportedJsonObjectError(httpErr.httpStatus, httpErr.bodyText ?? '')
         ) {
           this.supportsJsonObject = false;
-          completion = await this.postChatCompletion(endpoint, basePayload);
+          completion = await this.postChatCompletion(endpoint, basePayload, request.signal);
         } else {
           throw err;
         }
@@ -393,6 +399,7 @@ export class OpenAICompatibleProvider
         model: this.model,
       },
       payload,
+      request.signal,
     );
 
     const msg = response.choices?.[0]?.message;
@@ -468,6 +475,7 @@ export class OpenAICompatibleProvider
           messages: [{ role: 'user', content: userContent }],
           outputSchema: PersonaExpressionOutputSchema,
           temperature: 0.65,
+          ...(input.signal ? { signal: input.signal } : {}),
         },
       );
 

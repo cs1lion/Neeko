@@ -98,7 +98,7 @@ async function main(): Promise<void> {
     }),
   );
 
-  plugins.push(new BuiltinActionRegistry({ memoryStore }));
+  plugins.push(new BuiltinActionRegistry({ memoryStore, brainStore }));
 
   // Remote MCP host (issue #27): strictly opt-in. With NEEKO_MCP_HOST_URL unset
   // nothing below runs, so existing deployments see zero behavior change. The

@@ -5,6 +5,7 @@ import {
   ActiveCallInviteSchema,
   ApprovalStatusSchema,
   DeferredApprovalSchema,
+  EpisodeRecordSchema,
   InboxEventSchema,
   OutboxMessageSchema,
   RemoteTaskSchema,
@@ -16,7 +17,12 @@ import {
   type ApprovalStatus,
   type Clock,
   type DeferredApproval,
+  type EpisodeModality,
+  type EpisodeOrigin,
+  type EpisodeRecord,
+  type EpisodeRole,
   type InboxEvent,
+  type MemoryModeAffinity,
   type OutboxChannel,
   type OutboxMessage,
   type OutboxPriority,
@@ -27,6 +33,7 @@ import {
   type Timer,
 } from '@neeko/protocol';
 import { computeNextCronFireAt } from './cron.js';
+import { buildFtsMatchQuery, tokenizeForFtsIndex } from './fts-tokenizer.js';
 import { openDatabaseSync, type NodeSqlite } from './sqlite-compat.js';
 
 export class LeaseLostError extends Error {
@@ -44,6 +51,39 @@ export interface StoredInboxEvent extends InboxEvent {
   readonly attempts: number;
   readonly lastError: string | null;
   readonly availableAt: string;
+  readonly tainted?: boolean;
+}
+
+export interface AppendEpisodeInput {
+  readonly id?: string;
+  readonly modality: EpisodeModality;
+  readonly source: string;
+  readonly role: EpisodeRole;
+  readonly channel: string;
+  readonly summary: string;
+  readonly content: string;
+  readonly origin: EpisodeOrigin;
+  readonly tainted?: boolean;
+  readonly modeAffinity?: MemoryModeAffinity;
+  readonly characterId?: string;
+  readonly visibilityScope?: string;
+  readonly sourceEventId?: string | null;
+  readonly metadata?: Record<string, unknown>;
+  readonly createdAt?: string;
+}
+
+export interface EpisodeQueryOptions {
+  readonly limit?: number;
+  readonly excludeTainted?: boolean;
+  readonly excludeExternalUntrusted?: boolean;
+  readonly characterId?: string;
+}
+
+export interface UserNoteFtsHit {
+  readonly slug: string;
+  readonly title: string;
+  readonly summary: string;
+  readonly tags: string[];
 }
 
 export interface StoredApprovalRecord extends DeferredApproval {
@@ -140,6 +180,26 @@ export interface BrainStore {
   listRecentConversationTurns(limit: number): ConversationTurn[];
   getDailyTokenUsage(dateStr: string): DailyTokenUsage;
   addDailyTokenUsage(dateStr: string, inputTokens: number, outputTokens: number): DailyTokenUsage;
+  markInboxEventTainted(eventId: string): void;
+  appendEpisode(input: AppendEpisodeInput): EpisodeRecord;
+  listEpisodesAfterSeq(afterSeq: number, options?: EpisodeQueryOptions): EpisodeRecord[];
+  getEpisodesByIds(
+    ids: readonly string[],
+    options?: Pick<EpisodeQueryOptions, 'excludeTainted' | 'excludeExternalUntrusted'>,
+  ): EpisodeRecord[];
+  searchEpisodesFts(
+    query: string,
+    limit?: number,
+    options?: Omit<EpisodeQueryOptions, 'limit'>,
+  ): EpisodeRecord[];
+  syncUserNoteFts(note: {
+    readonly slug: string;
+    readonly title: string;
+    readonly summary: string;
+    readonly tags: readonly string[];
+    readonly content: string;
+  }): void;
+  searchUserNotesFts(query: string, limit?: number): UserNoteFtsHit[];
 }
 
 export interface SqliteBrainStoreOptions {
@@ -342,6 +402,60 @@ export class SqliteBrainStore implements BrainStore {
         COMMIT;
       `);
     }
+
+    if (currentVersion < 5) {
+      db.exec(`
+        BEGIN;
+
+        ALTER TABLE inbox_events ADD COLUMN tainted INTEGER NOT NULL DEFAULT 0;
+
+        CREATE TABLE IF NOT EXISTS episodes (
+          seq INTEGER PRIMARY KEY AUTOINCREMENT,
+          id TEXT NOT NULL UNIQUE,
+          modality TEXT NOT NULL,
+          source TEXT NOT NULL,
+          role TEXT NOT NULL,
+          channel TEXT NOT NULL,
+          summary TEXT NOT NULL,
+          content TEXT NOT NULL,
+          origin TEXT NOT NULL,
+          tainted INTEGER NOT NULL DEFAULT 0,
+          mode_affinity TEXT NOT NULL DEFAULT 'companion',
+          character_id TEXT NOT NULL DEFAULT 'neeko',
+          visibility_scope TEXT NOT NULL DEFAULT 'private:neeko',
+          source_event_id TEXT,
+          metadata_json TEXT NOT NULL DEFAULT '{}',
+          created_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_episodes_created
+          ON episodes(created_at);
+
+        CREATE INDEX IF NOT EXISTS idx_episodes_tainted_seq
+          ON episodes(tainted, origin, seq);
+
+        CREATE INDEX IF NOT EXISTS idx_episodes_char_seq
+          ON episodes(character_id, seq);
+
+        CREATE VIRTUAL TABLE IF NOT EXISTS episodes_fts USING fts5(
+          episode_id UNINDEXED,
+          search_tokens,
+          tokenize = 'unicode61 remove_diacritics 0'
+        );
+
+        CREATE VIRTUAL TABLE IF NOT EXISTS user_notes_fts USING fts5(
+          slug UNINDEXED,
+          title UNINDEXED,
+          summary UNINDEXED,
+          tags_json UNINDEXED,
+          search_tokens,
+          tokenize = 'unicode61 remove_diacritics 0'
+        );
+
+        PRAGMA user_version = 5;
+        COMMIT;
+      `);
+    }
   }
 
   public inspectPragmas(): SqlitePragmaInfo {
@@ -516,7 +630,7 @@ export class SqliteBrainStore implements BrainStore {
       const rows = db
         .prepare(
           `SELECT id, source, idempotency_key, timestamp, trust_level, payload_json,
-                  status, lease_id, attempts, last_error, available_at, traceparent
+                  status, lease_id, attempts, last_error, available_at, traceparent, tainted
            FROM inbox_events
            WHERE status = 'pending' AND available_at <= ?
            ORDER BY
@@ -543,6 +657,7 @@ export class SqliteBrainStore implements BrainStore {
         last_error: string | null;
         available_at: string;
         traceparent: string | null;
+        tainted: number;
       }>;
 
       const claimStmt = db.prepare(
@@ -568,6 +683,7 @@ export class SqliteBrainStore implements BrainStore {
             lastError: row.last_error,
             availableAt: row.available_at,
             traceparent: row.traceparent ?? undefined,
+            tainted: row.tainted === 1,
           });
         }
       }
@@ -680,9 +796,9 @@ export class SqliteBrainStore implements BrainStore {
     const rows = db
       .prepare(
         `SELECT id, source, idempotency_key, timestamp, trust_level, payload_json,
-                status, lease_id, attempts, last_error, available_at, traceparent
+                status, lease_id, attempts, last_error, available_at, traceparent, tainted
          FROM inbox_events
-         WHERE status = 'completed'
+         WHERE status = 'completed' AND tainted = 0
          ORDER BY created_at DESC, rowid DESC
          LIMIT ?`,
       )
@@ -699,6 +815,7 @@ export class SqliteBrainStore implements BrainStore {
       last_error: string | null;
       available_at: string;
       traceparent: string | null;
+      tainted: number;
     }>;
 
     const filtered: StoredInboxEvent[] = [];
@@ -720,6 +837,7 @@ export class SqliteBrainStore implements BrainStore {
         lastError: row.last_error,
         availableAt: row.available_at,
         traceparent: row.traceparent ?? undefined,
+        tainted: row.tainted === 1,
       });
     }
     return filtered;
@@ -1541,5 +1659,264 @@ export class SqliteBrainStore implements BrainStore {
 
       return next;
     });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Multimodal Episodes & Native CJK 2-gram FTS5 (#66)
+  // ---------------------------------------------------------------------------
+
+  public markInboxEventTainted(eventId: string): void {
+    const db = this.getDb();
+    db.prepare('UPDATE inbox_events SET tainted = 1 WHERE id = ?').run(eventId);
+  }
+
+  private mapEpisodeRow(row: {
+    seq: number;
+    id: string;
+    modality: string;
+    source: string;
+    role: string;
+    channel: string;
+    summary: string;
+    content: string;
+    origin: string;
+    tainted: number;
+    mode_affinity: string;
+    character_id: string;
+    visibility_scope: string;
+    source_event_id: string | null;
+    metadata_json: string;
+    created_at: string;
+  }): EpisodeRecord {
+    return EpisodeRecordSchema.parse({
+      seq: row.seq,
+      id: row.id,
+      modality: row.modality,
+      source: row.source,
+      role: row.role,
+      channel: row.channel,
+      summary: row.summary,
+      content: row.content,
+      origin: row.origin,
+      tainted: row.tainted === 1,
+      modeAffinity: row.mode_affinity,
+      characterId: row.character_id,
+      visibilityScope: row.visibility_scope,
+      sourceEventId: row.source_event_id,
+      metadata: JSON.parse(row.metadata_json) as Record<string, unknown>,
+      createdAt: row.created_at,
+    });
+  }
+
+  public appendEpisode(input: AppendEpisodeInput): EpisodeRecord {
+    const id = input.id ?? `ep_${crypto.randomUUID()}`;
+    const createdAt = input.createdAt ?? this.clock.nowIso();
+    const taintedInt = input.tainted ? 1 : 0;
+    const modeAffinity = input.modeAffinity ?? 'companion';
+    const characterId = input.characterId ?? 'neeko';
+    const visibilityScope = input.visibilityScope ?? `private:${characterId}`;
+    const metadataJson = JSON.stringify(input.metadata ?? {});
+    const searchTokens = tokenizeForFtsIndex(`${input.summary}\n${input.content}\n${createdAt}`);
+
+    return this.runInTransaction((db) => {
+      const existing = db
+        .prepare('SELECT * FROM episodes WHERE id = ?')
+        .get(id) as Parameters<SqliteBrainStore['mapEpisodeRow']>[0] | undefined;
+      if (existing) {
+        return this.mapEpisodeRow(existing);
+      }
+
+      db.prepare(
+        `INSERT INTO episodes (
+          id, modality, source, role, channel, summary, content,
+          origin, tainted, mode_affinity, character_id, visibility_scope,
+          source_event_id, metadata_json, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(
+        id,
+        input.modality,
+        input.source,
+        input.role,
+        input.channel,
+        input.summary,
+        input.content,
+        input.origin,
+        taintedInt,
+        modeAffinity,
+        characterId,
+        visibilityScope,
+        input.sourceEventId ?? null,
+        metadataJson,
+        createdAt,
+      );
+
+      db.prepare(
+        `INSERT INTO episodes_fts (episode_id, search_tokens) VALUES (?, ?)`,
+      ).run(id, searchTokens);
+
+      const inserted = db
+        .prepare('SELECT * FROM episodes WHERE id = ?')
+        .get(id) as Parameters<SqliteBrainStore['mapEpisodeRow']>[0];
+      return this.mapEpisodeRow(inserted);
+    });
+  }
+
+  public listEpisodesAfterSeq(
+    afterSeq: number,
+    options: EpisodeQueryOptions = {},
+  ): EpisodeRecord[] {
+    const db = this.getDb();
+    const clauses: string[] = ['seq > ?'];
+    const params: Array<string | number> = [Math.max(0, afterSeq)];
+
+    if (options.excludeTainted) {
+      clauses.push('tainted = 0');
+    }
+    if (options.excludeExternalUntrusted) {
+      clauses.push("origin != 'external_untrusted'");
+    }
+    if (options.characterId) {
+      clauses.push('character_id = ?');
+      params.push(options.characterId);
+    }
+
+    const limit = Math.max(1, options.limit ?? 100);
+    params.push(limit);
+
+    const rows = db
+      .prepare(
+        `SELECT * FROM episodes
+         WHERE ${clauses.join(' AND ')}
+         ORDER BY seq ASC
+         LIMIT ?`,
+      )
+      .all(...params) as Array<Parameters<SqliteBrainStore['mapEpisodeRow']>[0]>;
+
+    return rows.map((row) => this.mapEpisodeRow(row));
+  }
+
+  public getEpisodesByIds(
+    ids: readonly string[],
+    options: Pick<EpisodeQueryOptions, 'excludeTainted' | 'excludeExternalUntrusted'> = {},
+  ): EpisodeRecord[] {
+    if (ids.length === 0) return [];
+    const db = this.getDb();
+    const placeholders = ids.map(() => '?').join(', ');
+    const clauses: string[] = [`id IN (${placeholders})`];
+    if (options.excludeTainted) {
+      clauses.push('tainted = 0');
+    }
+    if (options.excludeExternalUntrusted) {
+      clauses.push("origin != 'external_untrusted'");
+    }
+    const rows = db
+      .prepare(`SELECT * FROM episodes WHERE ${clauses.join(' AND ')} ORDER BY seq ASC`)
+      .all(...ids) as Array<Parameters<SqliteBrainStore['mapEpisodeRow']>[0]>;
+    return rows.map((row) => this.mapEpisodeRow(row));
+  }
+
+  public searchEpisodesFts(
+    query: string,
+    limit = 10,
+    options: Omit<EpisodeQueryOptions, 'limit'> = {},
+  ): EpisodeRecord[] {
+    if (limit <= 0) return [];
+    const matchExpr = buildFtsMatchQuery(query);
+    if (!matchExpr) return [];
+
+    const db = this.getDb();
+    const clauses: string[] = ['episodes_fts MATCH ?'];
+    const params: Array<string | number> = [matchExpr];
+
+    if (options.excludeTainted) {
+      clauses.push('e.tainted = 0');
+    }
+    if (options.excludeExternalUntrusted) {
+      clauses.push("e.origin != 'external_untrusted'");
+    }
+    if (options.characterId) {
+      clauses.push('e.character_id = ?');
+      params.push(options.characterId);
+    }
+    params.push(limit);
+
+    const rows = db
+      .prepare(
+        `SELECT e.*
+         FROM episodes_fts
+         JOIN episodes e ON e.id = episodes_fts.episode_id
+         WHERE ${clauses.join(' AND ')}
+         ORDER BY bm25(episodes_fts) ASC, e.seq DESC
+         LIMIT ?`,
+      )
+      .all(...params) as Array<Parameters<SqliteBrainStore['mapEpisodeRow']>[0]>;
+
+    return rows.map((row) => this.mapEpisodeRow(row));
+  }
+
+  public syncUserNoteFts(note: {
+    readonly slug: string;
+    readonly title: string;
+    readonly summary: string;
+    readonly tags: readonly string[];
+    readonly content: string;
+  }): void {
+    const tokens = tokenizeForFtsIndex(
+      `${note.title}\n${note.summary}\n${note.tags.join(' ')}\n${note.content}`,
+    );
+    this.runInTransaction((db) => {
+      db.prepare('DELETE FROM user_notes_fts WHERE slug = ?').run(note.slug);
+      db.prepare(
+        `INSERT INTO user_notes_fts (slug, title, summary, tags_json, search_tokens)
+         VALUES (?, ?, ?, ?, ?)`,
+      ).run(note.slug, note.title, note.summary, JSON.stringify(note.tags), tokens);
+    });
+  }
+
+  public searchUserNotesFts(query: string, limit = 5): UserNoteFtsHit[] {
+    if (limit <= 0) return [];
+    const db = this.getDb();
+    const trimmed = query.trim();
+    if (!trimmed) {
+      const rows = db
+        .prepare('SELECT slug, title, summary, tags_json FROM user_notes_fts LIMIT ?')
+        .all(limit) as Array<{
+        slug: string;
+        title: string;
+        summary: string;
+        tags_json: string;
+      }>;
+      return rows.map((r) => ({
+        slug: r.slug,
+        title: r.title,
+        summary: r.summary,
+        tags: JSON.parse(r.tags_json) as string[],
+      }));
+    }
+
+    const matchExpr = buildFtsMatchQuery(trimmed);
+    if (!matchExpr) return [];
+
+    const rows = db
+      .prepare(
+        `SELECT slug, title, summary, tags_json
+         FROM user_notes_fts
+         WHERE user_notes_fts MATCH ?
+         ORDER BY bm25(user_notes_fts) ASC
+         LIMIT ?`,
+      )
+      .all(matchExpr, limit) as Array<{
+      slug: string;
+      title: string;
+      summary: string;
+      tags_json: string;
+    }>;
+
+    return rows.map((r) => ({
+      slug: r.slug,
+      title: r.title,
+      summary: r.summary,
+      tags: JSON.parse(r.tags_json) as string[],
+    }));
   }
 }

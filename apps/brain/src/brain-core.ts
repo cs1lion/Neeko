@@ -138,6 +138,7 @@ export class AlwaysOnBrain {
   private started = false;
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
   private leaseGuardTimer: ReturnType<typeof setInterval> | null = null;
+  private timersFiredDuringFlush = false;
   private operationChain: Promise<void> = Promise.resolve();
   private readonly deltaListeners = new Set<BrainDeltaListener>();
   private signalHandlers: Array<{ signal: NodeJS.Signals; handler: () => void }> = [];
@@ -400,6 +401,10 @@ export class AlwaysOnBrain {
     });
   }
 
+  protected markTimersFiredDuringFlush(): void {
+    this.timersFiredDuringFlush = true;
+  }
+
   protected async onTickSweep(): Promise<void> {
     // Extended in T4 for approval expiry and persistent call_invite timeout
   }
@@ -421,11 +426,17 @@ export class AlwaysOnBrain {
       this.startLeaseGuard();
       let processedCount = 0;
       try {
-        const batch = this.brainStore.claimPendingEvents(this.leaseId, this.maxBatchSize);
-        for (const item of batch) {
-          if (!this.leaseId) break;
-          await this.processSingleEventSafely(item);
-          processedCount += 1;
+        for (let pass = 0; pass < 2; pass += 1) {
+          this.timersFiredDuringFlush = false;
+          const batch = this.brainStore.claimPendingEvents(this.leaseId, this.maxBatchSize);
+          for (const item of batch) {
+            if (!this.leaseId) break;
+            await this.processSingleEventSafely(item);
+            processedCount += 1;
+          }
+          if (!this.timersFiredDuringFlush) {
+            break;
+          }
         }
       } finally {
         this.stopLeaseGuard();
@@ -598,7 +609,7 @@ export class AlwaysOnBrain {
 
     const deltas: BrainDeltaEvent[] = [];
     const nowIso = this.clock.nowIso();
-    const moodFile = await this.memoryStore.loadMoodState();
+    const moodFile = await this.memoryStore.loadLiveMoodState(this.clock);
     let nextMood = moodFile.state;
 
     const kind = typeof event.payload.kind === 'string' ? event.payload.kind : '';
@@ -631,25 +642,64 @@ export class AlwaysOnBrain {
         timestamp: nowIso,
       });
     } else if (kind === 'nightly_dreaming') {
+      const cleanEpisodes = this.brainStore.listEpisodesAfterSeq(0, {
+        limit: 200,
+        excludeTainted: true,
+        excludeExternalUntrusted: true,
+      });
       const completedEvents = this.brainStore.listCompletedNonDreamingEvents(200);
-      const dreamEvents: DreamingEventInput[] = completedEvents.map((ce) => ({
-        id: ce.id,
-        source: ce.source,
-        summary:
-          typeof ce.payload.summary === 'string'
-            ? ce.payload.summary
-            : typeof ce.payload.subject === 'string'
-              ? ce.payload.subject
-              : typeof ce.payload.scenario === 'string'
-                ? ce.payload.scenario
-                : typeof ce.payload.kind === 'string'
-                  ? ce.payload.kind
-                  : `来自 ${ce.source} 的事件`,
-        timestamp: ce.timestamp,
-        tags: [ce.source],
-      }));
+      const episodeSourceIds = new Set(
+        cleanEpisodes.map((ep) => ep.sourceEventId).filter((v): v is string => Boolean(v)),
+      );
+      const dreamEvents: DreamingEventInput[] = [
+        ...cleanEpisodes.map((ep) => ({
+          id: ep.id,
+          source: ep.source,
+          summary: ep.summary,
+          timestamp: ep.createdAt,
+          tags: [ep.modality, ep.source],
+          tainted: ep.tainted,
+          origin: ep.origin,
+          modality: ep.modality,
+          episodeSeq: ep.seq,
+        })),
+        ...completedEvents
+          .filter((ce) => !episodeSourceIds.has(ce.id) && ce.tainted !== true)
+          .map((ce) => ({
+            id: ce.id,
+            source: ce.source,
+            summary:
+              typeof ce.payload.summary === 'string'
+                ? ce.payload.summary
+                : typeof ce.payload.subject === 'string'
+                  ? ce.payload.subject
+                  : typeof ce.payload.text === 'string'
+                    ? ce.payload.text
+                    : typeof ce.payload.summaryText === 'string'
+                      ? ce.payload.summaryText
+                      : typeof ce.payload.scenario === 'string'
+                        ? ce.payload.scenario
+                        : typeof ce.payload.kind === 'string'
+                          ? ce.payload.kind
+                          : `来自 ${ce.source} 的事件`,
+            timestamp: ce.timestamp,
+            tags: [ce.source],
+            tainted: ce.tainted === true,
+            origin:
+              ce.trustLevel === 'untrusted'
+                ? ('external_untrusted' as const)
+                : ('owner_trusted' as const),
+          })),
+      ];
       const existingNotes = await this.memoryStore.listUserNoteIndex();
       let dreamResult: Awaited<ReturnType<typeof runNightlyDreaming>> | null = null;
+      const dreamingAbort = new AbortController();
+      const dreamingTimer = setTimeout(() => {
+        dreamingAbort.abort(
+          new Error(`nightly_dreaming timed out after ${this.dreamingTimeoutMs}ms`),
+        );
+      }, this.dreamingTimeoutMs);
+      dreamingTimer.unref?.();
       try {
         const dreamingReasoningProvider = this.isDailyBudgetExhausted()
           ? new StubReasoningProvider()
@@ -666,6 +716,7 @@ export class AlwaysOnBrain {
               title: n.title,
               tags: n.tags,
             })),
+            signal: dreamingAbort.signal,
             // #77: light up the Nightly Dreaming dark zone when a tracer is wired.
             ...(this.tracer ? { tracer: this.tracer } : {}),
           }),
@@ -673,6 +724,9 @@ export class AlwaysOnBrain {
           `nightly_dreaming timed out after ${this.dreamingTimeoutMs}ms`,
         );
       } catch (err) {
+        if (!dreamingAbort.signal.aborted) {
+          dreamingAbort.abort(err instanceof Error ? err : new Error(String(err)));
+        }
         const message = err instanceof Error ? err.message : String(err);
         console.warn(
           `[brain] nightly_dreaming failed: ${message} (single attempt; will not retry or block user_im)`,
@@ -697,10 +751,12 @@ export class AlwaysOnBrain {
         };
         this.brainStore.setAmbientState(ambient);
         deltas.push({ kind: 'ambient.updated', ambientState: ambient, timestamp: nowIso });
+      } finally {
+        clearTimeout(dreamingTimer);
       }
 
       if (dreamResult) {
-        const reloadedMood = await this.memoryStore.loadMoodState();
+        const reloadedMood = await this.memoryStore.loadLiveMoodState(this.clock);
         nextMood = reloadedMood.state;
 
         facts.push({
@@ -789,7 +845,7 @@ export class AlwaysOnBrain {
       deltas.push({ kind: 'outbox.message', message: outMsg, timestamp: nowIso });
     }
 
-    const avatarCmd = personaOut.avatarCommand ?? emotionToAvatarHint(nextMood);
+    const avatarCmd = personaOut.avatarCommand ?? emotionToAvatarHint(nextMood, this.clock.nowMs());
     deltas.push({ kind: 'emotion.updated', emotionState: nextMood, timestamp: nowIso });
     deltas.push({ kind: 'avatar.command', avatarCommand: avatarCmd, timestamp: nowIso });
     deltas.push({
@@ -826,7 +882,7 @@ export class AlwaysOnBrain {
   }): Promise<{ emotionState: EmotionState; avatarCommand: AvatarCommand }> {
     return this.runSerialized(async () => {
       const nowIso = this.clock.nowIso();
-      const current = (await this.memoryStore.loadMoodState()).state;
+      const current = (await this.memoryStore.loadLiveMoodState(this.clock)).state;
       let next: EmotionState;
 
       if (action.action === 'reset') {
@@ -871,7 +927,7 @@ export class AlwaysOnBrain {
       }
 
       await this.memoryStore.saveMoodState(next);
-      const avatarCommand = emotionToAvatarHint(next);
+      const avatarCommand = emotionToAvatarHint(next, this.clock.nowMs());
       try {
         await this.emitDeltas([
           { kind: 'emotion.updated', emotionState: next, timestamp: nowIso },
@@ -890,7 +946,7 @@ export class AlwaysOnBrain {
 
   public async getSnapshot(): Promise<SessionSnapshot> {
     await this.refreshWeatherStateIfStale();
-    const moodState = (await this.memoryStore.loadMoodState()).state;
+    const moodState = (await this.memoryStore.loadLiveMoodState(this.clock)).state;
     const pendingRaw = this.brainStore.listPendingApprovals();
     const pendingApprovals: DeferredApproval[] = pendingRaw.map(
       ({ actionInvocation: _a, taskProgressId: _t, sourceEventId: _s, ...pub }) => pub,
@@ -905,7 +961,7 @@ export class AlwaysOnBrain {
 
     return {
       emotionState: moodState,
-      avatarCommand: emotionToAvatarHint(moodState),
+      avatarCommand: emotionToAvatarHint(moodState, this.clock.nowMs()),
       ambientState,
       weatherState: this.cachedWeatherState,
       pendingApprovals,

@@ -154,7 +154,7 @@ describe('SqliteBrainStore migration v4 (traceparent)', () => {
       clock: createFixedClock('2026-12-03T00:00:00.000Z'),
     });
     store.init();
-    expect(store.inspectPragmas().userVersion).toBe(4);
+    expect(store.inspectPragmas().userVersion).toBeGreaterThanOrEqual(4);
 
     const leaseId = store.acquireLease('migration-test', 60_000);
     expect(leaseId).not.toBeNull();

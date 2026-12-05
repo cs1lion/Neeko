@@ -84,6 +84,7 @@ export interface ReasoningStructuredRequest<TOutput> {
   readonly outputSchema: z.ZodType<TOutput>;
   readonly temperature?: number;
   readonly maxTokens?: number;
+  readonly signal?: AbortSignal;
 }
 
 export interface ReasoningUsage {
@@ -104,6 +105,7 @@ export interface ReasoningToolRequest {
   readonly tools: readonly ReasoningToolDefinition[];
   readonly temperature?: number;
   readonly maxTokens?: number;
+  readonly signal?: AbortSignal;
 }
 
 export interface ReasoningToolResponse {
@@ -257,6 +259,7 @@ export interface PersonaExpressionInput {
   readonly recentMessages: readonly string[];
   readonly pendingApproval?: DeferredApproval | null;
   readonly nowIso: string;
+  readonly signal?: AbortSignal;
 }
 
 /**

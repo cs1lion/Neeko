@@ -1,4 +1,9 @@
-import { EmotionStateSchema, OutboxChannelSchema } from '@neeko/protocol';
+import {
+  EmotionStateSchema,
+  EpisodeModalitySchema,
+  EpisodeOriginSchema,
+  OutboxChannelSchema,
+} from '@neeko/protocol';
 import { z } from 'zod';
 
 export const UserNoteIndexEntrySchema = z.object({
@@ -8,6 +13,8 @@ export const UserNoteIndexEntrySchema = z.object({
   tags: z.array(z.string()),
   summary: z.string(),
   updatedAt: z.string().datetime(),
+  links: z.array(z.string()).optional(),
+  provenanceEpisodeIds: z.array(z.string()).optional(),
 });
 export type UserNoteIndexEntry = z.infer<typeof UserNoteIndexEntrySchema>;
 
@@ -72,6 +79,7 @@ export const DreamingStateSchema = z.object({
   lastDiaryDate: z.string().nullable(),
   lastMoodDecayAt: z.string().datetime().nullable(),
   digestedEventIds: z.array(z.string().min(1)),
+  lastDigestedEpisodeSeq: z.number().int().nonnegative().default(0),
 });
 export type DreamingState = z.infer<typeof DreamingStateSchema>;
 
@@ -81,6 +89,10 @@ export const DreamingEventInputSchema = z.object({
   summary: z.string().min(1),
   timestamp: z.string().datetime(),
   tags: z.array(z.string()).default([]),
+  tainted: z.boolean().optional(),
+  origin: EpisodeOriginSchema.optional(),
+  modality: EpisodeModalitySchema.optional(),
+  episodeSeq: z.number().int().positive().optional(),
 });
 export type DreamingEventInput = z.infer<typeof DreamingEventInputSchema>;
 
@@ -95,6 +107,8 @@ export const DreamingDigestOutputSchema = z.object({
       tags: z.array(z.string()),
       summary: z.string().min(1),
       content: z.string().min(1),
+      links: z.array(z.string()).optional(),
+      provenanceEpisodeIds: z.array(z.string()).optional(),
     }),
   ),
 });
