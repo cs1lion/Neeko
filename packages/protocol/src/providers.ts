@@ -11,6 +11,7 @@ import {
 } from './always-on.js';
 import { AvatarCommandSchema } from './avatar.js';
 import { EmotionMomentTypeSchema, type EmotionState } from './emotion.js';
+import type { MindPersonaGuidance } from './memory-v2.js';
 
 // =============================================================================
 // 0. Clock — Deterministic injectable time abstraction
@@ -81,7 +82,7 @@ export interface ReasoningToolCall {
 export interface ReasoningStructuredRequest<TOutput> {
   readonly systemPrompt: string;
   readonly messages: readonly ReasoningMessage[];
-  readonly outputSchema: z.ZodType<TOutput>;
+  readonly outputSchema: z.ZodType<TOutput, z.ZodTypeDef, unknown>;
   readonly temperature?: number;
   readonly maxTokens?: number;
   readonly signal?: AbortSignal;
@@ -260,6 +261,7 @@ export interface PersonaExpressionInput {
   readonly pendingApproval?: DeferredApproval | null;
   readonly nowIso: string;
   readonly signal?: AbortSignal;
+  readonly mindGuidance?: MindPersonaGuidance;
 }
 
 /**

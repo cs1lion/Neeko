@@ -45,6 +45,7 @@ import {
   formatActiveMomentSummary,
   formatCleanRecentTurns,
 } from './memory-context.js';
+import { runImMindReasoner } from './mind-reasoner.js';
 import {
   enforceEventTrustLevel,
   scanPromptInjection,
@@ -1524,10 +1525,18 @@ export class GovernedBrain extends AlwaysOnBrain {
       return deltas;
     }
 
-    // Stage A: Tool Brain (ADR-005: calm structured facts only, never speaks directly to user)
+    // Stage A-0: Conway / MindMem Think-Before-Search Mind Reasoner (#68)
     let toolObservation = '';
     const rawRecentTurns = this.brainStore.listRecentConversationTurns(12);
     const recencyCorrection = detectRecencyCorrection(rawRecentTurns);
+    const mindGuidance = await runImMindReasoner({
+      brainStore: this.brainStore,
+      reasoningProvider: this.reasoningProvider,
+      userText,
+      recentTurns: rawRecentTurns,
+      dailyBudgetExhausted: this.isDailyBudgetExhausted(),
+      tracer: this.tracer,
+    });
 
     if (this.reasoningProvider.providerId !== 'stub-deterministic-reasoning') {
       const userRules = await this.memoryStore.readUserRules();
@@ -1553,6 +1562,13 @@ export class GovernedBrain extends AlwaysOnBrain {
       ];
       if (imHotContext) {
         toolSystemParts.push(imHotContext);
+      }
+      if (mindGuidance && mindGuidance.explicitMemories.length > 0) {
+        toolSystemParts.push(
+          `Mind-Activated Linked Evidence:\n${mindGuidance.explicitMemories
+            .map((m) => `- [${m.slotKey}] ${m.summary} ${m.linkedExcerpts.join(' | ')}`)
+            .join('\n')}`,
+        );
       }
       if (recencyCorrection) {
         toolSystemParts.push(
@@ -1993,6 +2009,7 @@ export class GovernedBrain extends AlwaysOnBrain {
       recentMessages: cleanRecentMessages,
       pendingApproval: latestPendingApproval,
       nowIso,
+      ...(mindGuidance ? { mindGuidance } : {}),
     });
 
     const callScoped =

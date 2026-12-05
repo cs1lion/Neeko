@@ -145,3 +145,38 @@ export const MentalStateSnapshotSchema = z.object({
   generatedAt: z.string().datetime(),
 });
 export type MentalStateSnapshot = z.infer<typeof MentalStateSnapshotSchema>;
+
+// =============================================================================
+// Think-Before-Search IM Mind Reasoner & Contextual Membrane (#68)
+// =============================================================================
+
+export const MindSelectionSchema = z.object({
+  id: z.number().int().positive(),
+  c: z.array(z.number().int().nonnegative()).optional(),
+  discretion: MemoryDiscretionSchema.default('explicit_mention'),
+});
+export type MindSelection = z.infer<typeof MindSelectionSchema>;
+
+export const MindReasonerOutputSchema = z.object({
+  thinking: z.string().min(1),
+  interactionMode: MemoryModeAffinitySchema,
+  selectedSlots: z.array(MindSelectionSchema).default([]),
+  ftsHints: z.array(z.string().min(1)).max(5).optional(),
+});
+export type MindReasonerOutput = z.infer<typeof MindReasonerOutputSchema>;
+
+export const MindExplicitMemorySchema = z.object({
+  slotKey: z.string().min(1),
+  summary: z.string(),
+  linkedExcerpts: z.array(z.string()),
+});
+export type MindExplicitMemory = z.infer<typeof MindExplicitMemorySchema>;
+
+export const MindPersonaGuidanceSchema = z.object({
+  interactionMode: MemoryModeAffinitySchema,
+  directorNote: z.string().min(1),
+  explicitMemories: z.array(MindExplicitMemorySchema),
+  silentInformCues: z.array(z.string()),
+  recencyOverrideNote: z.string().optional(),
+});
+export type MindPersonaGuidance = z.infer<typeof MindPersonaGuidanceSchema>;

@@ -15,10 +15,10 @@ import {
 import {
   FileMemoryStore,
   parseFrontmatterDocument,
-  runNightlyDreaming,
   StubReasoningProvider,
   type DreamingEventInput,
 } from '@neeko/memory';
+import { runChunkedDreamingV2, type ChunkedDreamingV2Result } from './dreaming-v2.js';
 import {
   BrainHealthStatusSchema,
   createIdleAmbientState,
@@ -409,6 +409,10 @@ export class AlwaysOnBrain {
     // Extended in T4 for approval expiry and persistent call_invite timeout
   }
 
+  protected async onDreamingCompleted(_result: ChunkedDreamingV2Result): Promise<void> {
+    // Hook for downstream speculative working self recompilation (#75)
+  }
+
   /**
    * Deterministic step entrypoint to claim and process pending inbox events serially.
    */
@@ -642,57 +646,35 @@ export class AlwaysOnBrain {
         timestamp: nowIso,
       });
     } else if (kind === 'nightly_dreaming') {
-      const cleanEpisodes = this.brainStore.listEpisodesAfterSeq(0, {
-        limit: 200,
-        excludeTainted: true,
-        excludeExternalUntrusted: true,
-      });
       const completedEvents = this.brainStore.listCompletedNonDreamingEvents(200);
-      const episodeSourceIds = new Set(
-        cleanEpisodes.map((ep) => ep.sourceEventId).filter((v): v is string => Boolean(v)),
-      );
-      const dreamEvents: DreamingEventInput[] = [
-        ...cleanEpisodes.map((ep) => ({
-          id: ep.id,
-          source: ep.source,
-          summary: ep.summary,
-          timestamp: ep.createdAt,
-          tags: [ep.modality, ep.source],
-          tainted: ep.tainted,
-          origin: ep.origin,
-          modality: ep.modality,
-          episodeSeq: ep.seq,
-        })),
-        ...completedEvents
-          .filter((ce) => !episodeSourceIds.has(ce.id) && ce.tainted !== true)
-          .map((ce) => ({
-            id: ce.id,
-            source: ce.source,
-            summary:
-              typeof ce.payload.summary === 'string'
-                ? ce.payload.summary
-                : typeof ce.payload.subject === 'string'
-                  ? ce.payload.subject
-                  : typeof ce.payload.text === 'string'
-                    ? ce.payload.text
-                    : typeof ce.payload.summaryText === 'string'
-                      ? ce.payload.summaryText
-                      : typeof ce.payload.scenario === 'string'
-                        ? ce.payload.scenario
-                        : typeof ce.payload.kind === 'string'
-                          ? ce.payload.kind
-                          : `来自 ${ce.source} 的事件`,
-            timestamp: ce.timestamp,
-            tags: [ce.source],
-            tainted: ce.tainted === true,
-            origin:
-              ce.trustLevel === 'untrusted'
-                ? ('external_untrusted' as const)
-                : ('owner_trusted' as const),
-          })),
-      ];
-      const existingNotes = await this.memoryStore.listUserNoteIndex();
-      let dreamResult: Awaited<ReturnType<typeof runNightlyDreaming>> | null = null;
+      const legacyEvents: DreamingEventInput[] = completedEvents
+        .filter((ce) => ce.tainted !== true)
+        .map((ce) => ({
+          id: ce.id,
+          source: ce.source,
+          summary:
+            typeof ce.payload.summary === 'string'
+              ? ce.payload.summary
+              : typeof ce.payload.subject === 'string'
+                ? ce.payload.subject
+                : typeof ce.payload.text === 'string'
+                  ? ce.payload.text
+                  : typeof ce.payload.summaryText === 'string'
+                    ? ce.payload.summaryText
+                    : typeof ce.payload.scenario === 'string'
+                      ? ce.payload.scenario
+                      : typeof ce.payload.kind === 'string'
+                        ? ce.payload.kind
+                        : `来自 ${ce.source} 的事件`,
+          timestamp: ce.timestamp,
+          tags: [ce.source],
+          tainted: ce.tainted === true,
+          origin:
+            ce.trustLevel === 'untrusted'
+              ? ('external_untrusted' as const)
+              : ('owner_trusted' as const),
+        }));
+      let dreamResult: ChunkedDreamingV2Result | null = null;
       const dreamingAbort = new AbortController();
       const dreamingTimer = setTimeout(() => {
         dreamingAbort.abort(
@@ -705,18 +687,16 @@ export class AlwaysOnBrain {
           ? new StubReasoningProvider()
           : this.reasoningProvider;
         dreamResult = await this.withTimeout(
-          runNightlyDreaming({
+          runChunkedDreamingV2({
+            brainStore: this.brainStore,
             memoryStore: this.memoryStore,
             reasoningProvider: dreamingReasoningProvider,
-            events: dreamEvents,
             clock: this.clock,
             soulExcerpt: this.soulState.content,
-            existingNoteSummaries: existingNotes.map((n) => ({
-              slug: n.slug,
-              title: n.title,
-              tags: n.tags,
-            })),
+            dailyTokenBudget: this.dailyTokenBudget,
+            batchTimeoutMs: Math.min(18_000, this.dreamingTimeoutMs),
             signal: dreamingAbort.signal,
+            legacyCompletedEvents: legacyEvents,
             // #77: light up the Nightly Dreaming dark zone when a tracer is wired.
             ...(this.tracer ? { tracer: this.tracer } : {}),
           }),
@@ -756,6 +736,7 @@ export class AlwaysOnBrain {
       }
 
       if (dreamResult) {
+        await this.onDreamingCompleted(dreamResult);
         const reloadedMood = await this.memoryStore.loadLiveMoodState(this.clock);
         nextMood = reloadedMood.state;
 
