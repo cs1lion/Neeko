@@ -6,6 +6,7 @@ import {
   type PreVerbalSomaticPriming,
   type VoiceBodyOutfit,
   type VoiceBodyState,
+  type VoiceClientMessage,
   type VoiceDirectivePayload,
   type VoiceInputMode,
   type VoiceServerMessage,
@@ -267,6 +268,12 @@ export class VoiceSessionController {
   private vadSpeechStartMs: number | null = null;
   private vadQuietMsInTurn = 0;
   private pendingToolAha = false;
+  private segmentFoleyTurnId = -1;
+  private readonly pendingSegmentFoley = new Map<
+    number,
+    { readonly category: FoleyCategory; readonly outfit: VoiceBodyOutfit; readonly cooldownMs?: number }
+  >();
+  private readonly startedSegmentFoleyIds = new Set<number>();
 
   private state: VoiceSessionUiState = {
     status: 'idle',
@@ -323,7 +330,10 @@ export class VoiceSessionController {
       },
       onWarmupProgress: (progress) => this.applyWarmupTelemetry(progress),
       turnBus: this.turnBus,
-      onSegmentStart: options.onSegmentStart,
+      onSegmentStart: (turnId, segmentId) => {
+        options.onSegmentStart?.(turnId, segmentId);
+        this.handleSegmentStartFoley(turnId, segmentId);
+      },
       onSegmentStartDrift: (sample) => {
         this.updateState({
           telemetry: {
@@ -332,6 +342,12 @@ export class VoiceSessionController {
           },
         });
         this.onSegmentStartDrift?.(sample);
+        this.reportClientTelemetry({
+          turnId: sample.turnId,
+          eventKind: 'segment_drift',
+          segmentId: sample.segmentId,
+          segmentStartDriftMs: sample.driftMs,
+        });
       },
     });
     this.foleyBank = new FoleySoundBank({
@@ -348,16 +364,111 @@ export class VoiceSessionController {
     });
   }
 
+  public reportClientTelemetry(
+    payload: Omit<Extract<VoiceClientMessage, { type: 'voice.client_telemetry' }>, 'type'>,
+  ): void {
+    try {
+      this.wsClient?.sendControl({
+        type: 'voice.client_telemetry',
+        ...payload,
+      });
+    } catch {
+      // Telemetry forwarding is strictly non-fatal
+    }
+  }
+
   public async playFoley(
     category: FoleyCategory,
     outfit?: VoiceBodyOutfit,
-    options: { readonly cooldownMs?: number; readonly bypassGlobalCooldown?: boolean } = {},
+    options: {
+      readonly cooldownMs?: number;
+      readonly bypassGlobalCooldown?: boolean;
+      readonly allowDuringTts?: boolean;
+    } = {},
   ): Promise<boolean> {
-    return this.foleyDirector.trigger(category, {
+    const ctx = this.unlockAudioContextOnGesture();
+    if (ctx && ctx.state === 'suspended') {
+      await ctx.resume().catch(() => {});
+    }
+    const played = await this.foleyDirector.trigger(category, {
       outfit: outfit ?? this.getCurrentBodyState().outfit,
       categoryCooldownMs: options.cooldownMs,
       bypassGlobalCooldown: options.bypassGlobalCooldown,
+      allowDuringTts: options.allowDuringTts,
+      audioContext: ctx,
     });
+    this.reportClientTelemetry({
+      turnId: this.turnBus.getCurrentTurnId(),
+      eventKind: 'foley_outcome',
+      foleyCategory: category,
+      foleyPlayed: played,
+      foleyReason: played ? 'played' : 'skipped_or_blocked',
+    });
+    return played;
+  }
+
+  private clearSegmentFoleyState(): void {
+    this.segmentFoleyTurnId = -1;
+    this.pendingSegmentFoley.clear();
+    this.startedSegmentFoleyIds.clear();
+  }
+
+  private ensureSegmentFoleyTurn(turnId: number): void {
+    if (this.segmentFoleyTurnId !== turnId) {
+      this.clearSegmentFoleyState();
+      this.segmentFoleyTurnId = turnId;
+    }
+  }
+
+  private handleSegmentStartFoley(turnId: number, segmentId: number): void {
+    if (this.turnBus.isStale(turnId)) return;
+    this.ensureSegmentFoleyTurn(turnId);
+    this.startedSegmentFoleyIds.add(segmentId);
+
+    const queued = this.pendingSegmentFoley.get(segmentId);
+    if (queued) {
+      this.pendingSegmentFoley.delete(segmentId);
+      void this.playFoley(queued.category, queued.outfit, {
+        cooldownMs: queued.cooldownMs,
+        allowDuringTts: true,
+      });
+      return;
+    }
+
+    // Gentle breath cadence on multi-sentence turns (>= segment 2) when no explicit foley queued
+    if (segmentId >= 2 && segmentId % 2 === 0) {
+      void this.playFoley('breath_inhale', this.getCurrentBodyState().outfit, {
+        cooldownMs: 8_000,
+        allowDuringTts: true,
+      });
+    }
+  }
+
+  private resolveDirectiveFoleyCandidate(
+    msg: Extract<VoiceServerEnvelope, { type: 'voice.assistant.directive' }>,
+    outfit: VoiceBodyOutfit,
+  ): { readonly category: FoleyCategory; readonly outfit: VoiceBodyOutfit; readonly cooldownMs?: number } | null {
+    const reactionFoley =
+      msg.fastReaction?.foleyCategory ??
+      msg.foleyCategory ??
+      (msg.directive as { foleyCategory?: string }).foleyCategory;
+    if (isFoleyCategory(reactionFoley)) {
+      return { category: reactionFoley, outfit };
+    }
+    if (this.pendingToolAha && (msg.directive.vfx === 'vfx_bulb' || msg.source === 'llm')) {
+      this.pendingToolAha = false;
+      return { category: 'aha_found', outfit, cooldownMs: 4_000 };
+    }
+    if (msg.directive.mood === 'surprised') {
+      return { category: 'emotion_gasp', outfit, cooldownMs: 6_000 };
+    }
+    if (msg.directive.mood === 'pout') {
+      return { category: 'emotion_pout', outfit, cooldownMs: 6_000 };
+    }
+    if (msg.directive.blush === true) {
+      return { category: 'emotion_shy', outfit, cooldownMs: 6_000 };
+    }
+    return null;
   }
 
   private clearThinkingFoleyTimers(): void {
@@ -486,6 +597,7 @@ export class VoiceSessionController {
     this.currentTurnFillerText = '';
     this.currentTurnAnchorMs = null;
     this.currentPlayedMs = 0;
+    this.clearSegmentFoleyState();
     if (!preserveCaption) {
       this.captionTurnId = null;
     }
@@ -1017,7 +1129,9 @@ export class VoiceSessionController {
     if (!this.acceptIncomingTurn(turnId)) return;
     this.clearThinkingFoleyTimers();
     this.clearInterruptedFoleyTimer();
-    this.foleyDirector.onTtsSpeechStart();
+    if (!this.assistantPlaying) {
+      this.foleyDirector.onTtsSpeechStart();
+    }
 
     const res = this.stitcher.handleDownlinkTtsPcm(turnId, pcm24Le);
     if (!res.accepted) return;
@@ -1188,23 +1302,26 @@ export class VoiceSessionController {
           bodyState,
           ...(msg.segmentId !== undefined ? { segmentId: msg.segmentId } : {}),
         });
-        if (!this.assistantPlaying && this.stitcher.getTurnPhase() === 'idle') {
-          const envelope = msg as VoiceServerEnvelope;
-          const reactionFoley =
-            envelope.fastReaction?.foleyCategory ??
-            envelope.foleyCategory ??
-            (msg.directive as { foleyCategory?: string }).foleyCategory;
-          if (isFoleyCategory(reactionFoley)) {
-            void this.playFoley(reactionFoley, bodyState.outfit);
-          } else if (this.pendingToolAha && (msg.directive.vfx === 'vfx_bulb' || msg.source === 'llm')) {
-            this.pendingToolAha = false;
-            void this.playFoley('aha_found', bodyState.outfit, { cooldownMs: 4_000 });
-          } else if (msg.directive.mood === 'surprised') {
-            void this.playFoley('emotion_gasp', bodyState.outfit, { cooldownMs: 6_000 });
-          } else if (msg.directive.mood === 'pout') {
-            void this.playFoley('emotion_pout', bodyState.outfit, { cooldownMs: 6_000 });
-          } else if (msg.directive.blush === true) {
-            void this.playFoley('emotion_shy', bodyState.outfit, { cooldownMs: 6_000 });
+        const candidate = this.resolveDirectiveFoleyCandidate(msg, bodyState.outfit);
+        if (candidate) {
+          if (msg.segmentId !== undefined) {
+            this.ensureSegmentFoleyTurn(msg.turnId);
+            if (this.startedSegmentFoleyIds.has(msg.segmentId)) {
+              void this.playFoley(candidate.category, candidate.outfit, {
+                ...(candidate.cooldownMs !== undefined ? { cooldownMs: candidate.cooldownMs } : {}),
+                allowDuringTts: true,
+              });
+            } else {
+              this.pendingSegmentFoley.set(msg.segmentId, candidate);
+            }
+          } else if (!this.assistantPlaying && this.stitcher.getTurnPhase() === 'idle') {
+            if (candidate.cooldownMs !== undefined) {
+              void this.playFoley(candidate.category, candidate.outfit, {
+                cooldownMs: candidate.cooldownMs,
+              });
+            } else {
+              void this.playFoley(candidate.category, candidate.outfit);
+            }
           }
         }
         const prevTel = this.state.telemetry;

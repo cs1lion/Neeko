@@ -132,8 +132,6 @@ export class FoleySoundBank {
       try {
         const res = await this.fetchFn(this.manifestUrl);
         if (!res.ok) {
-          this.manifestLoaded = true;
-          this.entries = [];
           return [];
         }
         const raw = (await res.json()) as FoleyManifestEntry[];
@@ -150,9 +148,9 @@ export class FoleySoundBank {
         this.manifestLoaded = true;
         return this.entries;
       } catch {
-        this.manifestLoaded = true;
-        this.entries = [];
         return [];
+      } finally {
+        this.manifestPromise = null;
       }
     })();
 

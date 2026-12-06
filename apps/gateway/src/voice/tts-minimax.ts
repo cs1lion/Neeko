@@ -21,6 +21,25 @@ export interface MiniMaxTtsOptions {
 const DEFAULT_MINIMAX_WS_URL = 'wss://api.minimaxi.com/ws/v1/t2a_v2';
 const DEFAULT_MINIMAX_HTTP_URL = 'https://api.minimaxi.com/v1/t2a_v2';
 
+const MINIMAX_EMOTIONS = new Set([
+  'happy',
+  'sad',
+  'angry',
+  'fearful',
+  'disgusted',
+  'surprised',
+  'neutral',
+]);
+
+export function resolveMiniMaxEmotion(raw?: string): string | undefined {
+  if (!raw) return undefined;
+  const normalized = raw.trim().toLowerCase();
+  if (MINIMAX_EMOTIONS.has(normalized)) return normalized;
+  if (normalized === 'relaxed' || normalized === 'calm' || normalized === 'blush') return 'happy';
+  if (normalized === 'pout') return 'angry';
+  return undefined;
+}
+
 function decodeHexToUint8Array(hex: string): Uint8Array {
   const clean = hex.trim();
   if (!clean) return new Uint8Array(0);
@@ -89,6 +108,9 @@ export class MiniMaxTtsStreamProvider implements TtsStreamProvider {
             voice_setting: {
               voice_id: config.voiceId,
               speed: config.speed ?? 1,
+              ...(resolveMiniMaxEmotion(config.emotion)
+                ? { emotion: resolveMiniMaxEmotion(config.emotion) }
+                : {}),
             },
             audio_setting: {
               sample_rate: sampleRate,
@@ -308,6 +330,9 @@ export class MiniMaxTtsStreamProvider implements TtsStreamProvider {
         voice_setting: {
           voice_id: config.voiceId,
           speed: config.speed ?? 1,
+          ...(resolveMiniMaxEmotion(config.emotion)
+            ? { emotion: resolveMiniMaxEmotion(config.emotion) }
+            : {}),
         },
         audio_setting: {
           sample_rate: sampleRate,

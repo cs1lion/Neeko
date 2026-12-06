@@ -108,9 +108,16 @@ export function NeekoCanvas({
         const hitObj = hits[0]!.object;
         if (hitObj === bridge.proxyColliders.head || hitObj === bridge.proxyColliders.chest) {
           const zone = hitObj === bridge.proxyColliders.head ? 'head' : 'body';
+          const bodyState = bridge.voiceController?.getCurrentBodyState() ?? {
+            posture: bridge.runtime.frame.locomotion.posture,
+            outfit: bridge.inputs.outfit ?? bridge.runtime.choreography.getOutfitPreset() ?? 'work',
+            lastInteractionSec: 0,
+          };
           bridge.runtime.triggerPoke(zone);
+          bridge.runtime.choreography.triggerPokeReaction(zone, bodyState);
           bridge.scheduler.markActivity(performance.now());
           bridge.onPokeVisualCallback?.(zone);
+          bridge.voiceController?.unlockAudioContextOnGesture();
           void bridge.voiceController?.playFoley(zone === 'head' ? 'emotion_shy' : 'emotion_giggle');
           return;
         }

@@ -37,6 +37,22 @@ export interface FoleyTriggerOptions {
   readonly categoryCooldownMs?: number;
   readonly bypassGlobalCooldown?: boolean;
   readonly audioContext?: AudioContext | null;
+  readonly allowDuringTts?: boolean;
+}
+
+const SOMATIC_FOLEY_ALIAS_MAP: Readonly<Record<string, FoleyCategory>> = {
+  soft_tsk: 'sigh_pout',
+  light_chuckle: 'emotion_giggle',
+  gentle_sigh: 'sigh_warm',
+};
+
+export function resolveSomaticFoleyCategory(hint: string | null | undefined): FoleyCategory | null {
+  if (!hint) return null;
+  const trimmed = hint.trim();
+  if (isFoleyCategory(trimmed)) {
+    return trimmed;
+  }
+  return SOMATIC_FOLEY_ALIAS_MAP[trimmed] ?? null;
 }
 
 /**
@@ -60,6 +76,7 @@ export class FoleyDirector {
 
   private lastPlayedAtMs: number | null = null;
   private foleyGuardUntilMs = 0;
+  private activeAllowsDuringTts = false;
 
   constructor(options: FoleyDirectorOptions) {
     this.bank = options.bank;
@@ -107,7 +124,8 @@ export class FoleyDirector {
     category: FoleyCategory,
     options: FoleyTriggerOptions = {},
   ): Promise<boolean> {
-    if (this.isTtsSpeaking()) {
+    const allowDuringTts = options.allowDuringTts === true;
+    if (!allowDuringTts && this.isTtsSpeaking()) {
       this.stop();
       return false;
     }
@@ -137,11 +155,12 @@ export class FoleyDirector {
     }
 
     // Re-check TTS exclusion after async fetch/decode: if TTS started while fetching, fade out immediately
-    if (this.isTtsSpeaking()) {
+    if (!allowDuringTts && this.isTtsSpeaking()) {
       this.stop();
       return false;
     }
 
+    this.activeAllowsDuringTts = allowDuringTts;
     const startedAt = this.nowMs();
     this.lastPlayedAtMs = startedAt;
     const clipMs = res.durationMs > 0 ? res.durationMs : this.defaultClipDurationMs;
@@ -173,7 +192,7 @@ export class FoleyDirector {
   }
 
   public onTtsSpeechStart(): void {
-    if (this.bank.isPlaying()) {
+    if (this.bank.isPlaying() && !this.activeAllowsDuringTts) {
       this.stop();
     }
   }
@@ -184,16 +203,18 @@ export class FoleyDirector {
   ): Promise<boolean> {
     if (!priming) return false;
     this.clockExtension?.onSomaticPrimingConsumed?.(priming);
-    if (!isFoleyCategory(priming.foleyCueHint)) {
+    const category = resolveSomaticFoleyCategory(priming.foleyCueHint);
+    if (!category) {
       return false;
     }
-    return this.trigger(priming.foleyCueHint, {
+    return this.trigger(category, {
       outfit,
       categoryCooldownMs: 6_000,
     });
   }
 
   public stop(): void {
+    this.activeAllowsDuringTts = false;
     if (this.bank.isPlaying()) {
       this.bank.stop();
       const now = this.nowMs();
@@ -203,6 +224,7 @@ export class FoleyDirector {
   }
 
   public reset(): void {
+    this.activeAllowsDuringTts = false;
     this.bank.stop(0);
     this.lastPlayedAtMs = null;
     this.foleyGuardUntilMs = 0;

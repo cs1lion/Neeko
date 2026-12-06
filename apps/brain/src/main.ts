@@ -19,7 +19,12 @@ import { StreamableHttpMcpClient } from './tools/mcp-client.js';
 import { McpActionPlugin } from './tools/mcp-plugin.js';
 import { WebWeatherActionPlugin } from './tools/web-weather-plugin.js';
 import { WorkspaceNotesActionPlugin } from './tools/workspace-plugin.js';
-import { loadRepoEnvFileForLocalRun } from './env-file.js';
+import {
+  loadRepoEnvFileForLocalRun,
+  repoRootFromModule,
+  resolveRepoDataDir,
+} from './env-file.js';
+import { seedDefaultMindMemSlotsIfEmpty } from './mindmem-seed.js';
 
 // Local runs: load repository-root `.env` before any env read (existing env wins,
 // production is skipped). Secrets are never printed — only the applied key count.
@@ -37,7 +42,10 @@ function parseCsvList(raw: string | undefined): string[] {
 
 async function main(): Promise<void> {
   const telemetry = initTelemetry({ serviceName: 'neeko-brain' });
-  const dataRoot = path.resolve(process.env.NEEKO_DATA_DIR ?? path.join(process.cwd(), 'data'));
+  const dataRoot = resolveRepoDataDir(
+    process.env.NEEKO_DATA_DIR,
+    repoRootFromModule(import.meta.url),
+  );
   const port = Number(process.env.NEEKO_BRAIN_PORT ?? 4101);
   const host = process.env.NEEKO_BRAIN_HOST ?? '127.0.0.1';
   const gatewayUrl = (process.env.NEEKO_GATEWAY_URL ?? 'http://127.0.0.1:4100').replace(/\/$/, '');
@@ -217,6 +225,15 @@ async function main(): Promise<void> {
   brain.onDelta((events) => pusher.push(events));
 
   await brain.start();
+
+  if (process.env.NODE_ENV !== 'production' && process.env.NEEKO_MINDMEM_SEED_ON_EMPTY !== 'false') {
+    const seedRes = seedDefaultMindMemSlotsIfEmpty(brainStore);
+    if (seedRes.seeded) {
+      console.log(
+        `[brain] seeded ${seedRes.slotCount} cold-start MindMem v2 slots into ${path.join(dataRoot, 'brain', 'brain.sqlite')}`,
+      );
+    }
+  }
 
   let shuttingDown = false;
   let httpServer: BrainHttpServer | null = null;

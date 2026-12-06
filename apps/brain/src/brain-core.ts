@@ -752,7 +752,7 @@ export class AlwaysOnBrain {
             clock: this.clock,
             soulExcerpt: this.soulState.content,
             dailyTokenBudget: this.dailyTokenBudget,
-            batchTimeoutMs: Math.min(18_000, this.dreamingTimeoutMs),
+            batchTimeoutMs: this.dreamingTimeoutMs,
             signal: dreamingAbort.signal,
             legacyCompletedEvents: legacyEvents,
             // #77: light up the Nightly Dreaming dark zone when a tracer is wired.

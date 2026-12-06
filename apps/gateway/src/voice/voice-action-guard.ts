@@ -78,7 +78,7 @@ export function defaultCapabilityCandidates(
 
 const STANDING_ONLY_MOTIONS = new Set(['walk', 'trip_recover', 'cheer_jump']);
 const SIT_ONLY_MOTIONS = new Set(['sit_idle', 'typing_desk']);
-const WORK_OUTFIT_ONLY_ITEMS = new Set(['trip_recover', 'flustered_intern']);
+const WORK_OUTFIT_ONLY_ITEMS = new Set(['trip_recover', 'flustered_intern', 'adjust_glasses']);
 const EYE_VFX_SET = new Set(['star_eyes', 'dark_eyes', 'spiral_eyes']);
 const HEAD_VFX_SET = new Set(['vfx_anger', 'vfx_question', 'vfx_bulb']);
 const ALLOWED_EAR_SET = new Set<string>(EAR_DIRECTIVE_TOKENS);
@@ -325,7 +325,8 @@ export class VoiceActionGuard {
     const eyeVfx = [...this.allowedEyeVfx].join('|');
     const motions = [...this.allowedMotions]
       .filter((m) => {
-        if (bodyState.posture === 'sit' && this.standingOnlyMotions.has(m)) return false;
+        if (bodyState.posture === 'sit' && (this.standingOnlyMotions.has(m) || m === 'idle')) return false;
+        if (bodyState.posture === 'stand' && this.sitOnlyMotions.has(m)) return false;
         if (bodyState.outfit === 'off_duty' && WORK_OUTFIT_ONLY_ITEMS.has(m)) return false;
         return true;
       })
@@ -337,17 +338,23 @@ export class VoiceActionGuard {
     const ears = EAR_DIRECTIVE_TOKENS.join('|');
     const combos = [...this.allowedCombos]
       .filter((c) => {
-        if (bodyState.posture === 'sit' && (this.comboUsesStandingMotion.has(c) || WORK_OUTFIT_ONLY_ITEMS.has(c))) {
+        if (bodyState.posture === 'sit' && this.comboUsesStandingMotion.has(c)) {
           return false;
         }
         if (bodyState.outfit === 'off_duty' && WORK_OUTFIT_ONLY_ITEMS.has(c)) return false;
         return true;
       })
       .join('|');
-    const constraint =
-      bodyState.posture === 'sit' || bodyState.outfit === 'off_duty'
-        ? '禁walk/trip_recover/cheer_jump/flustered_intern'
-        : '全动作可用';
+    const constraints: string[] = [];
+    if (bodyState.posture === 'sit') {
+      constraints.push('坐姿禁walk/trip_recover/cheer_jump/flustered_intern');
+    } else {
+      constraints.push('站姿禁sit_idle/typing_desk');
+    }
+    if (bodyState.outfit === 'off_duty') {
+      constraints.push('休闲装禁trip_recover/flustered_intern/adjust_glasses');
+    }
+    const constraint = constraints.join('；');
 
     return [
       `【3D控制头】posture=${bodyState.posture}, outfit=${bodyState.outfit}(${constraint})。`,
@@ -391,6 +398,7 @@ export class VoiceActionGuard {
     const rawRightArm = readStr('rightArm') ?? readStr('right_arm');
     const rawLower = readStr('lower');
     const rawEar = readStr('ear');
+    const rawFoleyCategory = readStr('foleyCategory') ?? readStr('foley_category');
     const rawBeat =
       typeof rawRec.beat === 'boolean'
         ? rawRec.beat
@@ -454,8 +462,8 @@ export class VoiceActionGuard {
     // Rule 1: Posture mutex — `sit` blocks standing motions (`walk`, `trip_recover`, `cheer_jump`, `flustered_intern`)
     if (bodyState.posture === 'sit') {
       let degraded = false;
-      if (motion && this.standingOnlyMotions.has(motion)) {
-        motion = undefined;
+      if (motion && (this.standingOnlyMotions.has(motion) || motion === 'idle')) {
+        motion = motion === 'idle' ? 'sit_idle' : undefined;
         degraded = true;
       }
       if (upper && this.standingOnlyMotions.has(upper)) {
@@ -474,7 +482,7 @@ export class VoiceActionGuard {
         lower = lower === 'idle' ? 'sit_idle' : undefined;
         degraded = true;
       }
-      if (combo && (this.comboUsesStandingMotion.has(combo) || WORK_OUTFIT_ONLY_ITEMS.has(combo))) {
+      if (combo && this.comboUsesStandingMotion.has(combo)) {
         combo = undefined;
         degraded = true;
       }
@@ -485,6 +493,10 @@ export class VoiceActionGuard {
       }
     } else if (bodyState.posture === 'stand') {
       let degraded = false;
+      if (motion && this.sitOnlyMotions.has(motion)) {
+        motion = 'idle';
+        degraded = true;
+      }
       if (upper && this.sitOnlyMotions.has(upper)) {
         upper = undefined;
         degraded = true;
@@ -579,6 +591,7 @@ export class VoiceActionGuard {
       lower?: string;
       ear?: EarDirectiveToken;
       beat?: CoSpeechBeatMode;
+      foleyCategory?: string;
     } = {};
 
     if (mood) out.mood = mood;
@@ -596,6 +609,7 @@ export class VoiceActionGuard {
     if (lower) out.lower = lower;
     if (ear) out.ear = ear;
     if (beat) out.beat = beat;
+    if (rawFoleyCategory) out.foleyCategory = rawFoleyCategory;
 
     return { directive: out, guardFlags };
   }

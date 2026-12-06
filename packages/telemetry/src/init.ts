@@ -5,7 +5,7 @@ import {
   W3CTraceContextPropagator,
   type ExportResult,
 } from '@opentelemetry/core';
-import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
+import { ProtobufTraceSerializer } from '@opentelemetry/otlp-transformer';
 import { Resource } from '@opentelemetry/resources';
 import {
   BatchSpanProcessor,
@@ -54,6 +54,79 @@ export function ensureAsyncContextManager(): void {
   const manager = new AsyncLocalStorageContextManager().enable();
   const registered = context.setGlobalContextManager(manager);
   asyncContextManagerRegistered = registered;
+}
+
+/**
+ * Sends OTLP/HTTP `application/x-protobuf` trace batches so both Arize Phoenix
+ * (`/v1/traces`, which rejects `application/json` with 415) and standard OTel
+ * Collectors ingest spans cleanly.
+ */
+class ProtobufOtlpHttpExporter implements SpanExporter {
+  private readonly pending = new Set<Promise<void>>();
+  private stopped = false;
+
+  constructor(
+    private readonly url: string,
+    private readonly timeoutMillis = 2000,
+  ) {}
+
+  export(
+    spans: ReadableSpan[],
+    resultCallback: (result: ExportResult) => void,
+  ): void {
+    if (this.stopped || spans.length === 0) {
+      resultCallback({ code: ExportResultCode.SUCCESS });
+      return;
+    }
+    const serialized = ProtobufTraceSerializer.serializeRequest(spans);
+    if (!serialized || serialized.byteLength === 0) {
+      resultCallback({ code: ExportResultCode.SUCCESS });
+      return;
+    }
+
+    const reqPromise = (async () => {
+      try {
+        const res = await fetch(this.url, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/x-protobuf',
+          },
+          body: Buffer.from(serialized),
+          signal: AbortSignal.timeout(this.timeoutMillis),
+        });
+        if (!res.ok) {
+          const text = await res.text().catch(() => res.statusText);
+          resultCallback({
+            code: ExportResultCode.FAILED,
+            error: new Error(`OTLP HTTP ${res.status}: ${text || res.statusText}`),
+          });
+          return;
+        }
+        resultCallback({ code: ExportResultCode.SUCCESS });
+      } catch (err) {
+        resultCallback({
+          code: ExportResultCode.FAILED,
+          error: err instanceof Error ? err : new Error(String(err)),
+        });
+      }
+    })();
+
+    this.pending.add(reqPromise);
+    void reqPromise.finally(() => {
+      this.pending.delete(reqPromise);
+    });
+  }
+
+  async forceFlush(): Promise<void> {
+    if (this.pending.size > 0) {
+      await Promise.allSettled([...this.pending]);
+    }
+  }
+
+  async shutdown(): Promise<void> {
+    this.stopped = true;
+    await this.forceFlush();
+  }
 }
 
 /**
@@ -267,10 +340,7 @@ export function initTelemetry(options: TelemetryOptions): TelemetryHandle {
   ];
 
   if (otlpEndpoint) {
-    const otlpExporter = new OTLPTraceExporter({
-      url: otlpEndpoint,
-      timeoutMillis: 2000,
-    });
+    const otlpExporter = new ProtobufOtlpHttpExporter(otlpEndpoint, 2000);
     const onOtlpError =
       options.onOtlpError ??
       createRateLimitedOtlpErrorLogger(

@@ -30,6 +30,7 @@ import {
   type EyeVfxChannel,
   type HeadVfxChannel,
   type InternBadgeState,
+  type PokeZone,
 } from './types.js';
 
 export interface ChoreographyPresetMeta {
@@ -103,7 +104,7 @@ interface ComboPresetSpec {
 }
 
 const STANDING_ONLY_MOTIONS = new Set<ChoreographyMotionSlot>(['walk', 'trip_recover', 'cheer_jump']);
-const WORK_OUTFIT_ONLY_MOTIONS = new Set<ChoreographyMotionSlot>(['trip_recover']);
+const WORK_OUTFIT_ONLY_MOTIONS = new Set<ChoreographyMotionSlot>(['trip_recover', 'adjust_glasses']);
 const WORK_OUTFIT_ONLY_COMBOS = new Set<string>(['flustered_intern']);
 const EAR_TOKEN_SET = new Set<string>(EAR_DIRECTIVE_TOKENS);
 
@@ -800,6 +801,22 @@ export class ChoreographyEngine {
       case 'blush':
         this.expressionOverrides.blush = 0.85;
         break;
+      case 'pout_blush':
+        this.expressionOverrides.pout = 0.88;
+        this.expressionOverrides.blush = 0.85;
+        break;
+      case 'happy_bright':
+        this.expressionOverrides.happy = 0.85;
+        break;
+      case 'gentle_curious':
+        this.expressionOverrides.relaxed = 0.45;
+        this.expressionOverrides.surprised = 0.22;
+        break;
+      case 'neutral_warm':
+        this.expressionOverrides.neutral = 0.35;
+        this.expressionOverrides.happy = 0.3;
+        this.expressionOverrides.relaxed = 0.35;
+        break;
       case 'neutral':
       default:
         this.expressionOverrides.neutral = 0.55;
@@ -953,18 +970,70 @@ export class ChoreographyEngine {
       exprHint === 'pout' ||
       exprHint === 'smirk' ||
       exprHint === 'blush' ||
-      exprHint === 'neutral'
+      exprHint === 'neutral' ||
+      exprHint === 'pout_blush' ||
+      exprHint === 'happy_bright' ||
+      exprHint === 'gentle_curious' ||
+      exprHint === 'neutral_warm'
     ) {
       directive.mood = exprHint;
+      if (exprHint === 'pout_blush' || exprHint === 'blush') {
+        directive.blush = true;
+      }
     }
 
-    return this.applyDirective({
+    const result = this.applyDirective({
       turnId,
       source: 'filler',
       priority: 1,
       directive,
       bodyState,
     });
+    if (result.accepted && exprHint === 'gentle_curious') {
+      this.hasGazeOverride = true;
+      this.headRollRad = 0.11;
+      this.headPitchOffsetRad = -0.04;
+    }
+    return result;
+  }
+
+  public triggerPokeReaction(zone: PokeZone, bodyState: VoiceBodyState): void {
+    this.lastKnownPosture = bodyState.posture;
+    this.lastKnownOutfit = bodyState.outfit;
+    const clip: ChoreographyMotionSlot = zone === 'head' ? 'head_pat_happy' : 'cheek_poke_shy';
+    const ttlSec = this.resolveClipTtlSec(clip, zone === 'head' ? 2.8 : 2.6);
+    const prevMotionSlot = this.motionSlot;
+    if (this.motionSlot && this.motionSlot !== clip) {
+      this.arbiter.releaseClip(this.motionSlot, bodyState.posture);
+    }
+    this.motionSlot = clip;
+    this.arbiter.acquire({
+      clip,
+      owner: 'user_override',
+      priority: 3,
+      turnId: this.activeTurnId,
+      posture: bodyState.posture,
+      outfit: bodyState.outfit,
+      ttlSec,
+      forcePreempt: true,
+    });
+    const prevWasPoke = prevMotionSlot === 'head_pat_happy' || prevMotionSlot === 'cheek_poke_shy';
+    if (!this.hasExpressionOverride || this.activePriority <= 1 || prevWasPoke) {
+      this.hasExpressionOverride = true;
+      clearExpressionMapInPlace(this.expressionOverrides);
+      if (zone === 'head') {
+        this.expressionOverrides.happy = 0.62;
+        this.expressionOverrides.relaxed = 0.35;
+        this.expressionOverrides.blush = 0.45;
+      } else {
+        this.expressionOverrides.surprised = 0.35;
+        this.expressionOverrides.blush = 0.72;
+      }
+      this.expressionTtlSec = Math.min(ttlSec, 2.4);
+    }
+    this.arbiter.setEarDirective(zone === 'head' ? 'happy_flick' : 'airplane');
+    this.earTtlSec = Math.min(ttlSec, 2.2);
+    this.arbiter.step(0, bodyState.posture, bodyState.outfit, this.embodimentOut);
   }
 
   /**

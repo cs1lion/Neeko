@@ -56,6 +56,18 @@ export function repoRootFromModule(moduleUrl: string): string {
 }
 
 /**
+ * Resolves `NEEKO_DATA_DIR` relative to the monorepo root so Brain and Gateway
+ * always share one unified SQLite/memory/traces folder regardless of child `cwd`.
+ */
+export function resolveRepoDataDir(raw: string | undefined, repoRoot: string): string {
+  const trimmed = raw?.trim();
+  if (!trimmed) {
+    return path.join(repoRoot, 'data');
+  }
+  return path.isAbsolute(trimmed) ? path.normalize(trimmed) : path.resolve(repoRoot, trimmed);
+}
+
+/**
  * Load the repo `.env` unless running in production, logging only the path and
  * the number of newly applied keys (never values).
  */

@@ -264,13 +264,15 @@ export class GovernedBrain extends AlwaysOnBrain {
       description: a.description,
       requiresApproval: a.requiresApproval,
     }));
+    const maxToolsShown = 32;
     const shownTools = availableTools
-      .slice(0, 12)
+      .slice(0, maxToolsShown)
       .map((t) => `${t.name}${t.requiresApproval ? '(需审批)' : ''}`);
     const availableToolsSummary =
       availableTools.length > 0
-        ? `可用后台工具（通过 dispatch_brain_task 调用）：${shownTools.join('、')}${availableTools.length > 12 ? ` 等${availableTools.length}项` : ''}`
+        ? `可用后台工具（通过 dispatch_brain_task 调用）：${shownTools.join('、')}${availableTools.length > maxToolsShown ? ` 等${availableTools.length}项` : ''}`
         : '';
+    const ambientState = this.brainStore.getAmbientState() ?? undefined;
 
     return VoiceContextSnapshotSchema.parse({
       soulExcerpt,
@@ -288,6 +290,7 @@ export class GovernedBrain extends AlwaysOnBrain {
       voiceMemoryTokensEst: combinedTokens,
       anticipatoryCards: [...speculative.anticipatoryCards],
       somaticPriming: speculative.somaticPriming,
+      ...(ambientState ? { ambientState } : {}),
     });
   }
 
@@ -1468,6 +1471,50 @@ export class GovernedBrain extends AlwaysOnBrain {
         },
       });
     });
+
+    if (summary.todos.length > 0) {
+      const existingOpenLoop = this.brainStore
+        .listMentalStateSlots('neeko')
+        .find((s) => s.slotKey === 'relationship.open_loop');
+      const mergedItems = [...(existingOpenLoop?.items ?? [])];
+      const seenLabels = new Set(
+        mergedItems
+          .filter((item) => item.resolved !== true)
+          .map((item) => item.text.trim().toLowerCase()),
+      );
+      for (const todo of summary.todos) {
+        const cleanLabel = todo.label.trim();
+        if (!cleanLabel) continue;
+        const key = cleanLabel.toLowerCase();
+        if (seenLabels.has(key)) continue;
+        seenLabels.add(key);
+        mergedItems.push({
+          text: cleanLabel,
+          epistemicKind: 'observation',
+          confidence: 0.88,
+          episodeIds: [`ep_voice_${summary.callSessionId}`],
+          resolved: false,
+          updatedAt: nowIso,
+        });
+      }
+      const boundedItems = mergedItems.slice(-12);
+      const activeLabels = boundedItems
+        .filter((item) => item.resolved !== true)
+        .map((item) => item.text);
+      this.brainStore.upsertMentalStateSlot({
+        slotKey: 'relationship.open_loop',
+        summaryText:
+          activeLabels.length > 0
+            ? `未完待办：${activeLabels.slice(0, 4).join('；')}`
+            : existingOpenLoop?.summaryText ?? '',
+        items: boundedItems,
+        epistemicKind: existingOpenLoop?.epistemicKind ?? 'observation',
+        confidence: Math.max(existingOpenLoop?.confidence ?? 0.85, 0.88),
+        modeAffinity: existingOpenLoop?.modeAffinity ?? 'companion',
+        provenanceEpisodeIds: [`ep_voice_${summary.callSessionId}`],
+        updatedAt: nowIso,
+      });
+    }
 
     const moodFile = await this.memoryStore.loadLiveMoodState(this.clock);
     const cur = moodFile.state.current;

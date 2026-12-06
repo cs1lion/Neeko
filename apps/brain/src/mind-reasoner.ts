@@ -11,7 +11,7 @@ import {
   type MindSelection,
   type ReasoningModelProvider,
 } from '@neeko/protocol';
-import { ATTR, SPAN_NAMES } from '@neeko/telemetry';
+import { ATTR, hashContent, serializeAndTruncate, shouldCaptureContent, SPAN_NAMES } from '@neeko/telemetry';
 import type { BrainStore, ConversationTurn } from './brain-store.js';
 import { detectRecencyCorrection } from './memory-context.js';
 
@@ -285,28 +285,28 @@ export async function runImMindReasoner(
       ? AbortSignal.any([timeoutSignal, options.signal])
       : timeoutSignal;
 
-    const invokeLlm = async (): Promise<MindReasonerOutput> => {
-      const res = await options.reasoningProvider.generateStructured({
+    const userPrompt = [
+      `Detected Mode: ${detectedMode}`,
+      `Mental State Slots:\n${slotMenu}`,
+      recentText ? `Recent Dialogue:\n${recentText}` : '',
+      `Current Owner Message:\n${options.userText}`,
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    const invokeLlm = async () =>
+      options.reasoningProvider.generateStructured({
         systemPrompt,
         messages: [
           {
             role: 'user',
-            content: [
-              `Detected Mode: ${detectedMode}`,
-              `Mental State Slots:\n${slotMenu}`,
-              recentText ? `Recent Dialogue:\n${recentText}` : '',
-              `Current Owner Message:\n${options.userText}`,
-            ]
-              .filter(Boolean)
-              .join('\n\n'),
+            content: userPrompt,
           },
         ],
         outputSchema: MindReasonerOutputSchema,
         temperature: 0.2,
         signal: combinedSignal,
       });
-      return res.data;
-    };
 
     try {
       if (options.tracer) {
@@ -316,14 +316,33 @@ export async function runImMindReasoner(
             kind: SpanKind.CLIENT,
             attributes: {
               [ATTR.GEN_AI_SYSTEM]: options.reasoningProvider.providerId,
+              [ATTR.NEEKO_PROMPT_HASH]: hashContent(systemPrompt),
               'neeko.brain.stage': 'mind_reasoner',
             },
           },
           async (span) => {
             try {
-              const out = await invokeLlm();
+              if (shouldCaptureContent()) {
+                const { serialized } = serializeAndTruncate({ systemPrompt, userPrompt });
+                span.setAttribute(ATTR.NEEKO_PROMPT_CONTENT, serialized);
+              }
+              const res = await invokeLlm();
+              if (res.usage) {
+                span.setAttribute(ATTR.GEN_AI_USAGE_INPUT_TOKENS, res.usage.inputTokens);
+                span.setAttribute(ATTR.GEN_AI_USAGE_OUTPUT_TOKENS, res.usage.outputTokens);
+                if (typeof res.usage.cachedInputTokens === 'number') {
+                  span.setAttribute(
+                    ATTR.GEN_AI_USAGE_CACHE_READ_INPUT_TOKENS,
+                    res.usage.cachedInputTokens,
+                  );
+                }
+              }
+              if (shouldCaptureContent()) {
+                const { serialized } = serializeAndTruncate(res.data);
+                span.setAttribute(ATTR.NEEKO_COMPLETION_CONTENT, serialized);
+              }
               span.end();
-              return out;
+              return res.data;
             } catch (err) {
               try {
                 span.recordException(err instanceof Error ? err : new Error(String(err)));
@@ -337,7 +356,7 @@ export async function runImMindReasoner(
           },
         );
       } else {
-        reasonerOutput = await invokeLlm();
+        reasonerOutput = (await invokeLlm()).data;
       }
     } catch {
       reasonerOutput = null;
@@ -355,100 +374,142 @@ export async function runImMindReasoner(
   const interactionMode: MemoryModeAffinity =
     detectedMode === 'work' ? 'work' : reasonerOutput.interactionMode;
 
-  // Post-thinking FTS5 supplemental retrieval (strictly non-tainted)
-  const ftsSupplemental: EpisodeRecord[] = [];
-  for (const hint of reasonerOutput.ftsHints ?? []) {
-    const hits = options.brainStore.searchEpisodesFts(hint, 3, {
-      excludeTainted: true,
-      excludeExternalUntrusted: true,
-      characterId: options.characterId ?? 'neeko',
-    });
-    ftsSupplemental.push(...hits);
-  }
-
-  const recencyCorrection = detectRecencyCorrection(options.recentTurns);
-  const explicitMemories: MindExplicitMemory[] = [];
-  const silentInformCues: string[] = [];
-  let totalEvidenceCount = 0;
-
-  for (const sel of reasonerOutput.selectedSlots) {
-    const slot = slotById.get(sel.id);
-    if (!slot) continue;
-
-    // Recency Override: live owner correction decays stale hypothesis confidence
-    if (recencyCorrection && slot.epistemicKind === 'hypothesis') {
-      options.brainStore.decayHypothesisConfidenceBySlot(slot.id, 0.25);
+  const retrieveEvidence = (): MindPersonaGuidance => {
+    // Post-thinking FTS5 supplemental retrieval (strictly non-tainted)
+    const ftsSupplemental: EpisodeRecord[] = [];
+    for (const hint of reasonerOutput!.ftsHints ?? []) {
+      const hits = options.brainStore.searchEpisodesFts(hint, 3, {
+        excludeTainted: true,
+        excludeExternalUntrusted: true,
+        characterId: options.characterId ?? 'neeko',
+      });
+      ftsSupplemental.push(...hits);
     }
 
-    const finalDiscretion = enforceContextualMembrane(
-      slot,
-      sel.discretion,
-      interactionMode,
-      options.userText,
-    );
+    const recencyCorrection = detectRecencyCorrection(options.recentTurns);
+    const explicitMemories: MindExplicitMemory[] = [];
+    const silentInformCues: string[] = [];
+    let totalEvidenceCount = 0;
 
-    if (finalDiscretion === 'retain') {
-      continue;
-    }
+    for (const sel of reasonerOutput!.selectedSlots) {
+      const slot = slotById.get(sel.id);
+      if (!slot) continue;
 
-    if (finalDiscretion === 'silent_inform') {
-      const cueSummary =
+      // Recency Override: live owner correction decays stale hypothesis confidence
+      if (recencyCorrection && slot.epistemicKind === 'hypothesis') {
+        options.brainStore.decayHypothesisConfidenceBySlot(slot.id, 0.25);
+      }
+
+      const finalDiscretion = enforceContextualMembrane(
+        slot,
+        sel.discretion,
+        interactionMode,
+        options.userText,
+      );
+
+      if (finalDiscretion === 'retain') {
+        continue;
+      }
+
+      if (finalDiscretion === 'silent_inform') {
+        const cueSummary =
+          slot.summaryText.trim() ||
+          slot.items
+            .slice(0, 2)
+            .map((i) => i.text)
+            .join('; ');
+        if (cueSummary) {
+          silentInformCues.push(`[${slot.slotKey}] ${cueSummary.slice(0, 140)}`);
+        }
+        continue;
+      }
+
+      const remainingBudget = Math.max(0, MAX_LINKED_EVIDENCE - totalEvidenceCount);
+      const excerpts =
+        remainingBudget > 0
+          ? resolveLinkedExcerpts({
+              brainStore: options.brainStore,
+              slot,
+              selection: sel,
+              ftsSupplemental,
+            }).slice(0, remainingBudget)
+          : [];
+      totalEvidenceCount += excerpts.length;
+
+      const summary =
         slot.summaryText.trim() ||
         slot.items
-          .slice(0, 2)
+          .slice(0, 3)
           .map((i) => i.text)
           .join('; ');
-      if (cueSummary) {
-        silentInformCues.push(`[${slot.slotKey}] ${cueSummary.slice(0, 140)}`);
-      }
-      continue;
+
+      explicitMemories.push({
+        slotKey: slot.slotKey,
+        summary,
+        linkedExcerpts: excerpts,
+      });
     }
 
-    const remainingBudget = Math.max(0, MAX_LINKED_EVIDENCE - totalEvidenceCount);
-    const excerpts =
-      remainingBudget > 0
-        ? resolveLinkedExcerpts({
-            brainStore: options.brainStore,
-            slot,
-            selection: sel,
-            ftsSupplemental,
-          }).slice(0, remainingBudget)
-        : [];
-    totalEvidenceCount += excerpts.length;
-
-    const summary =
-      slot.summaryText.trim() ||
-      slot.items
-        .slice(0, 3)
-        .map((i) => i.text)
-        .join('; ');
-
-    explicitMemories.push({
-      slotKey: slot.slotKey,
-      summary,
-      linkedExcerpts: excerpts,
-    });
-  }
-
-  // Enforce Contextual Membrane even if LLM neglected to select private slots in work mode
-  if (interactionMode === 'work') {
-    for (const slot of snapshot.slots) {
-      if (
-        PRIVATE_COMPANION_SLOTS.has(slot.slotKey) &&
-        slot.summaryText.trim().length > 0 &&
-        !slotExplicitlyReferencedInText(options.userText, slot) &&
-        !silentInformCues.some((c) => c.startsWith(`[${slot.slotKey}]`))
-      ) {
-        silentInformCues.push(`[${slot.slotKey}] ${slot.summaryText.slice(0, 140)}`);
+    // Enforce Contextual Membrane even if LLM neglected to select private slots in work mode
+    if (interactionMode === 'work') {
+      for (const slot of snapshot.slots) {
+        if (
+          PRIVATE_COMPANION_SLOTS.has(slot.slotKey) &&
+          slot.summaryText.trim().length > 0 &&
+          !slotExplicitlyReferencedInText(options.userText, slot) &&
+          !silentInformCues.some((c) => c.startsWith(`[${slot.slotKey}]`))
+        ) {
+          silentInformCues.push(`[${slot.slotKey}] ${slot.summaryText.slice(0, 140)}`);
+        }
       }
     }
-  }
 
-  return {
-    interactionMode,
-    directorNote: reasonerOutput.thinking,
-    explicitMemories,
-    silentInformCues: silentInformCues.slice(0, 4),
-    ...(recencyCorrection ? { recencyOverrideNote: recencyCorrection } : {}),
+    return {
+      interactionMode,
+      directorNote: reasonerOutput!.thinking,
+      explicitMemories,
+      silentInformCues: silentInformCues.slice(0, 4),
+      ...(recencyCorrection ? { recencyOverrideNote: recencyCorrection } : {}),
+    };
   };
+
+  if (!options.tracer) {
+    return retrieveEvidence();
+  }
+
+  return options.tracer.startActiveSpan(
+    SPAN_NAMES.MEMORY_RETRIEVE,
+    {
+      kind: SpanKind.INTERNAL,
+      attributes: {
+        'neeko.memory.mode': interactionMode,
+        'neeko.memory.slots_total': snapshot.slots.length,
+        'neeko.memory.selected_count': reasonerOutput.selectedSlots.length,
+      },
+    },
+    (span) => {
+      try {
+        const result = retrieveEvidence();
+        const totalEvidence = result.explicitMemories.reduce(
+          (sum, m) => sum + m.linkedExcerpts.length,
+          0,
+        );
+        span.setAttribute('neeko.memory.explicit_count', result.explicitMemories.length);
+        span.setAttribute('neeko.memory.silent_inform_count', result.silentInformCues.length);
+        span.setAttribute('neeko.memory.linked_evidence_count', totalEvidence);
+        span.setAttribute('neeko.memory.has_recency_override', Boolean(result.recencyOverrideNote));
+        span.end();
+        return result;
+      } catch (err) {
+        try {
+          span.recordException(err instanceof Error ? err : new Error(String(err)));
+          span.setStatus({ code: SpanStatusCode.ERROR });
+        } catch {
+          // ignore
+        }
+        span.end();
+        throw err;
+      }
+    },
+  );
 }

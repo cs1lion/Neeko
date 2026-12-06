@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ToolFactSchema } from './always-on.js';
+import { RoomAmbientStateSchema } from './avatar.js';
 import { StructuredDirectiveChannelsSchema } from './choreography.js';
 import { EmotionStateSchema } from './emotion.js';
 import {
@@ -7,6 +8,14 @@ import {
   PreVerbalSomaticPrimingSchema,
 } from './memory-v2.js';
 import { TraceparentSchema } from './traceparent.js';
+
+export const FastReactionSchema = z.object({
+  foleyCategory: z.string().min(1).optional(),
+  fillerCategory: z.string().min(1).optional(),
+  immediateMood: z.string().min(1).optional(),
+  gazeShift: z.string().min(1).optional(),
+});
+export type FastReaction = z.infer<typeof FastReactionSchema>;
 
 /**
  * WebSocket close code sent to a prior owner voice connection when a new
@@ -55,6 +64,7 @@ export const VoiceDirectivePayloadSchema = z
     gaze: z.string().min(1).optional(),
     blush: z.boolean().optional(),
     quietListen: z.boolean().optional(),
+    foleyCategory: z.string().min(1).optional(),
   })
   .merge(StructuredDirectiveChannelsSchema);
 export type VoiceDirectivePayload = z.infer<typeof VoiceDirectivePayloadSchema>;
@@ -117,6 +127,20 @@ export const VoiceClientMessageSchema = z.discriminatedUnion('type', [
     type: z.literal('voice.tool.cancel'),
     taskId: z.string().min(1).optional(),
   }),
+  z.object({
+    type: z.literal('voice.client_telemetry'),
+    turnId: z.number().int().nonnegative(),
+    eventKind: z.enum(['directive_applied', 'foley_outcome', 'segment_drift', 'arbiter_downgrade']),
+    segmentId: z.number().int().nonnegative().optional(),
+    segmentStartDriftMs: z.number().optional(),
+    guardFlags: z.array(z.string()).optional(),
+    foleyCategory: z.string().min(1).optional(),
+    foleyPlayed: z.boolean().optional(),
+    foleyReason: z.string().min(1).optional(),
+    arbiterFlags: z.array(z.string()).optional(),
+    motionSlot: z.string().min(1).optional(),
+    traceparent: TraceparentSchema.optional(),
+  }),
 ]);
 export type VoiceClientMessage = z.infer<typeof VoiceClientMessageSchema>;
 
@@ -176,6 +200,8 @@ export const VoiceServerMessageSchema = z.discriminatedUnion('type', [
     priority: z.union([z.literal(1), z.literal(2)]),
     directive: VoiceDirectivePayloadSchema,
     guardFlags: z.array(z.string()).optional(),
+    foleyCategory: z.string().min(1).optional(),
+    fastReaction: FastReactionSchema.optional(),
   }),
   z.object({
     type: z.literal('voice.assistant.segment_boundary'),
@@ -410,6 +436,7 @@ export const VoiceContextSnapshotSchema = z.object({
   voiceMemoryTokensEst: z.number().int().nonnegative().optional(),
   anticipatoryCards: z.array(AnticipatoryTriggerCardSchema).max(5).optional(),
   somaticPriming: PreVerbalSomaticPrimingSchema.nullable().optional(),
+  ambientState: RoomAmbientStateSchema.optional(),
 });
 export type VoiceContextSnapshot = z.infer<typeof VoiceContextSnapshotSchema>;
 
@@ -484,6 +511,7 @@ export interface TtsVoiceConfig {
   readonly model?: string;
   readonly sampleRateHz?: 16_000 | 24_000;
   readonly speed?: number;
+  readonly emotion?: string;
 }
 
 export interface TtsStreamSession {

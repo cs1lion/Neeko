@@ -219,6 +219,7 @@ export class AvatarRuntime {
       microLife: createInitialFacialMicroLifeFrameOutput(),
       catEar: createInitialCatEarFrameOutput(),
       bones: initialBones,
+      gestureDeltas: createZeroBonePoseMap(),
       hipsOffsetY: 0,
       locomotion: {
         x: 0,
@@ -654,6 +655,7 @@ export class AvatarRuntime {
       shyBodyBoost,
       this.frame.bones,
       useBaseTrack ? this.baseBonesScratch : null,
+      this.frame.gestureDeltas,
     );
 
     // 6b. Avatar async fade-in progression (0.45s)

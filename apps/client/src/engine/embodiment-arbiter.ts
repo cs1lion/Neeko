@@ -119,6 +119,7 @@ export const MOTION_SLOT_METADATA: Readonly<Record<ChoreographyMotionSlot, Motio
     interruptible: true,
     loop: false,
     defaultTtlSec: 2.4,
+    workOutfitOnly: true,
   },
   shy_fidget: {
     channels: ['torsoSpine', 'leftArm', 'rightArm', 'headGaze'],

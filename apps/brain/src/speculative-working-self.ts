@@ -194,15 +194,15 @@ export function compileSpeculativeWorkingSelf(options: {
   if (activeMoment?.type === 'long_time_no_see' || activeMoment?.type === 'caught_bluffing') {
     openingPostureHint = 'pout_avoid';
     openingExpressionHint = 'pout_blush';
-    foleyCueHint = 'soft_tsk';
+    foleyCueHint = 'sigh_pout';
   } else if (activeMoment?.type === 'milestone_celebration' || moodState.current.valence > 0.55) {
     openingPostureHint = 'warm_lean';
     openingExpressionHint = 'happy_bright';
-    foleyCueHint = 'light_chuckle';
+    foleyCueHint = 'emotion_giggle';
   } else if (openLoopSlot || activeMoment?.type === 'late_night_coding') {
     openingPostureHint = 'attentive';
     openingExpressionHint = 'gentle_curious';
-    foleyCueHint = 'gentle_sigh';
+    foleyCueHint = 'sigh_warm';
   }
 
   const topOpenLoopItem = openLoopSlot?.items.find((i) => i.resolved !== true)?.text ?? null;
