@@ -2,6 +2,7 @@ import { VRMExpression, VRMExpressionMorphTargetBind, type VRM } from '@pixiv/th
 import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
 import { createVrmGltfLoader, initializeNormalizedVrm } from '../vrm-loader.js';
+import { disposeKtx2Loader } from '../vrm/ktx2-loader.js';
 
 function createSkinnedMeshWithBones(
   name: string,
@@ -126,10 +127,21 @@ describe('VRM Loader Optimization — combineSkeletons, combineMorphs & renderer
   });
 
   it('accepts optional WebGLRenderer parameter on createVrmGltfLoader for #78 KTX2 integration', () => {
-    const fakeRenderer = {} as THREE.WebGLRenderer;
-    const loaderWithRenderer = createVrmGltfLoader(fakeRenderer);
-    const loaderWithoutRenderer = createVrmGltfLoader();
-    expect(loaderWithRenderer).toBeDefined();
-    expect(loaderWithoutRenderer).toBeDefined();
+    const fakeRenderer = {
+      isWebGLRenderer: true,
+      extensions: {
+        has: () => false,
+        get: () => ({ getSupportedProfiles: () => [] }),
+      },
+    } as unknown as THREE.WebGLRenderer;
+    try {
+      const loaderWithoutRenderer = createVrmGltfLoader();
+      expect(loaderWithoutRenderer.ktx2Loader).toBeNull();
+      const loaderWithRenderer = createVrmGltfLoader(fakeRenderer);
+      expect(loaderWithRenderer).toBeDefined();
+      expect(loaderWithRenderer.ktx2Loader).not.toBeNull();
+    } finally {
+      disposeKtx2Loader();
+    }
   });
 });
