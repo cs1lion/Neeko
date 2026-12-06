@@ -158,7 +158,7 @@ function runFallbackMindSelection(options: {
   }
 
   const thinking =
-    isFatigueOrPostpone && selections.some((s) => !seenIds || s.discretion === 'explicit_mention')
+    isFatigueOrPostpone && selections.some((s) => s.discretion === 'explicit_mention')
       ? '先共情主人的疲惫，不要机械顺着劝躺平，也不要生硬说教；用嘴硬心软的朋友口吻轻轻点出之前的约定，提议先试着做一小步。'
       : interactionMode === 'work'
         ? '当前处于工作模式：优先干练准确地协助解决代码/PR/事务，私人情绪或作息状态保持 silent_inform，只体现在体贴与节奏控制上，绝不突兀点破。'

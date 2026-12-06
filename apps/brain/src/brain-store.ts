@@ -222,7 +222,9 @@ export interface BrainStore {
     readonly summary: string;
     readonly tags: readonly string[];
     readonly content: string;
+    readonly updatedAt?: string;
   }): void;
+  deleteUserNoteFts(slug: string): void;
   searchUserNotesFts(query: string, limit?: number): UserNoteFtsHit[];
   upsertMentalStateSlot(input: UpsertMentalStateSlotInput): MentalStateSlotRecord;
   listMentalStateSlots(characterId?: string): MentalStateSlotRecord[];
@@ -1919,6 +1921,7 @@ export class SqliteBrainStore implements BrainStore {
     readonly summary: string;
     readonly tags: readonly string[];
     readonly content: string;
+    readonly updatedAt?: string;
   }): void {
     const tokens = tokenizeForFtsIndex(
       `${note.title}\n${note.summary}\n${note.tags.join(' ')}\n${note.content}`,
@@ -1929,6 +1932,39 @@ export class SqliteBrainStore implements BrainStore {
         `INSERT INTO user_notes_fts (slug, title, summary, tags_json, search_tokens)
          VALUES (?, ?, ?, ?, ?)`,
       ).run(note.slug, note.title, note.summary, JSON.stringify(note.tags), tokens);
+
+      if (note.updatedAt) {
+        const row = db
+          .prepare('SELECT value_json FROM system_state WHERE key = ?')
+          .get('user_notes_fts_versions') as { value_json: string } | undefined;
+        const versions = row ? (JSON.parse(row.value_json) as Record<string, string>) : {};
+        versions[note.slug] = note.updatedAt;
+        db.prepare(
+          `INSERT INTO system_state (key, value_json, updated_at)
+           VALUES (?, ?, ?)
+           ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
+        ).run('user_notes_fts_versions', JSON.stringify(versions), this.clock.nowIso());
+      }
+    });
+  }
+
+  public deleteUserNoteFts(slug: string): void {
+    this.runInTransaction((db) => {
+      db.prepare('DELETE FROM user_notes_fts WHERE slug = ?').run(slug);
+      const row = db
+        .prepare('SELECT value_json FROM system_state WHERE key = ?')
+        .get('user_notes_fts_versions') as { value_json: string } | undefined;
+      if (row) {
+        const versions = JSON.parse(row.value_json) as Record<string, string>;
+        if (slug in versions) {
+          delete versions[slug];
+          db.prepare(
+            `INSERT INTO system_state (key, value_json, updated_at)
+             VALUES (?, ?, ?)
+             ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
+          ).run('user_notes_fts_versions', JSON.stringify(versions), this.clock.nowIso());
+        }
+      }
     });
   }
 

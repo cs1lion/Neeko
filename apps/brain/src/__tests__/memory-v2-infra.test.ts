@@ -17,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { BuiltinActionRegistry } from '../actions.js';
 import { SqliteBrainStore } from '../brain-store.js';
 import { GovernedBrain } from '../governed-brain.js';
+import { syncChangedUserNotesFts } from '../memory-context.js';
 import { OpenAICompatibleProvider } from '../openai-compatible-provider.js';
 import { scanPromptInjection } from '../security.js';
 
@@ -351,6 +352,19 @@ describe('Wave 2.1 (#66): Mem0 infra, live mood decay, AbortSignal, CJK FTS5 & s
     });
     expect(readRes.success).toBe(true);
     expect(String(readRes.data?.content)).toContain('C++ 模板报错');
+
+    // Incremental FTS sync: 0 notes synced on repeated unchanged calls, only 1 synced when 1 changes
+    expect(await syncChangedUserNotesFts(brainStore, memoryStore)).toBe(0);
+    clock.advanceMs(5_000);
+    await memoryStore.upsertUserNote({
+      slug: 'cat-ears-cpp',
+      title: '2026-12-03 小房间随记',
+      tags: ['cpp', 'neko'],
+      summary: '关于猫耳发箍与 C++ 编译器的讨论（更新）',
+      content: '别再提上次在 2026-12-03 调试 C++ 模板报错和戴猫耳发箍的事啦！补充：用 Clang 也过了。',
+    });
+    expect(await syncChangedUserNotesFts(brainStore, memoryStore)).toBe(1);
+    expect(await syncChangedUserNotesFts(brainStore, memoryStore)).toBe(0);
   });
 
   it('does not false-positive on normal code/PR discussion mentioning token/secret while blocking real exfiltration', () => {

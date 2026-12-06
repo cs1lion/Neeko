@@ -183,6 +183,17 @@ describe('Wave 2.2 (#67): MentalStateSnapshot, Recency Override & IM/Voice conte
     ]);
     expect(correction).toContain('改喝热乌龙茶');
 
+    // Negative / boundary cases: "是不是" / "不用谢" MUST NOT false-trigger Recency Override
+    expect(
+      detectRecencyCorrection([
+        { role: 'user', content: '你是不是在忙？' },
+        { role: 'user', content: '是不是搞错了什么，不用谢哦' },
+      ]),
+    ).toBeNull();
+    expect(
+      detectRecencyCorrection([{ role: 'user', content: '不是黑咖啡，而是热乌龙茶' }]),
+    ).toContain('热乌龙茶');
+
     const decayed = brainStore.decayHypothesisConfidenceBySlot(slot.id, 0.2);
     expect(decayed?.confidence).toBeLessThanOrEqual(0.2);
 

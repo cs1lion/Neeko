@@ -334,23 +334,51 @@ export class FileMemoryStore {
 
     const queryTokens = extractSearchTokens(q);
     const scored: Array<{ doc: UserNoteDocument; score: number }> = [];
+    const deferredEntries: UserNoteIndexEntry[] = [];
 
     for (const entry of index) {
-      const doc = await this.readUserNoteBySlug(entry.slug);
-      if (!doc) continue;
-      const haystack = `${entry.title}\n${entry.summary}\n${entry.tags.join(' ')}\n${doc.content}`.toLowerCase();
-      if (haystack.includes(q)) {
-        scored.push({ doc, score: 100 });
-        continue;
-      }
-      let overlap = 0;
-      for (const tok of queryTokens) {
-        if (haystack.includes(tok)) {
-          overlap += tok.length >= 2 ? 2 : 1;
+      const metaText = `${entry.title}\n${entry.summary}\n${entry.tags.join(' ')}`.toLowerCase();
+      let metaScore = 0;
+      if (metaText.includes(q)) {
+        metaScore = 100;
+      } else {
+        for (const tok of queryTokens) {
+          if (metaText.includes(tok)) {
+            metaScore += tok.length >= 2 ? 2 : 1;
+          }
         }
       }
-      if (overlap > 0) {
-        scored.push({ doc, score: overlap });
+
+      if (metaScore > 0) {
+        const doc = await this.readUserNoteBySlug(entry.slug);
+        if (doc) {
+          const full = `${metaText}\n${doc.content}`.toLowerCase();
+          const finalScore = full.includes(q) ? Math.max(metaScore, 100) : metaScore;
+          scored.push({ doc, score: finalScore });
+        }
+      } else {
+        deferredEntries.push(entry);
+      }
+    }
+
+    if (scored.length < limit) {
+      for (const entry of deferredEntries) {
+        const doc = await this.readUserNoteBySlug(entry.slug);
+        if (!doc) continue;
+        const bodyLower = doc.content.toLowerCase();
+        if (bodyLower.includes(q)) {
+          scored.push({ doc, score: 80 });
+          continue;
+        }
+        let overlap = 0;
+        for (const tok of queryTokens) {
+          if (bodyLower.includes(tok)) {
+            overlap += tok.length >= 2 ? 2 : 1;
+          }
+        }
+        if (overlap > 0) {
+          scored.push({ doc, score: overlap });
+        }
       }
     }
 

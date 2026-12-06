@@ -6,6 +6,7 @@ import type {
   ActionPlugin,
 } from '@neeko/protocol';
 import type { BrainStore } from './brain-store.js';
+import { syncChangedUserNotesFts } from './memory-context.js';
 
 export interface BuiltinActionRegistryOptions {
   readonly memoryStore?: FileMemoryStore;
@@ -161,13 +162,7 @@ export class BuiltinActionRegistry implements ActionPlugin {
       case 'memory.search_notes': {
         const query = String(invocation.arguments.query ?? '');
         if (this.brainStore && this.memoryStore) {
-          const index = await this.memoryStore.listUserNoteIndex();
-          for (const item of index) {
-            const full = await this.memoryStore.readUserNoteBySlug(item.slug);
-            if (full) {
-              this.brainStore.syncUserNoteFts(full);
-            }
-          }
+          await syncChangedUserNotesFts(this.brainStore, this.memoryStore);
           const hits = this.brainStore.searchUserNotesFts(query, 5);
           if (hits.length > 0 || !query.trim()) {
             return {

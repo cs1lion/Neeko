@@ -44,6 +44,7 @@ import {
   detectRecencyCorrection,
   formatActiveMomentSummary,
   formatCleanRecentTurns,
+  syncChangedUserNotesFts,
 } from './memory-context.js';
 import { runImMindReasoner } from './mind-reasoner.js';
 import {
@@ -1580,13 +1581,7 @@ export class GovernedBrain extends AlwaysOnBrain {
 
     if (this.reasoningProvider.providerId !== 'stub-deterministic-reasoning') {
       const userRules = await this.memoryStore.readUserRules();
-      const noteIndex = await this.memoryStore.listUserNoteIndex();
-      for (const item of noteIndex) {
-        const doc = await this.memoryStore.readUserNoteBySlug(item.slug);
-        if (doc) {
-          this.brainStore.syncUserNoteFts(doc);
-        }
-      }
+      await syncChangedUserNotesFts(this.brainStore, this.memoryStore);
       const ftsHits = this.brainStore.searchUserNotesFts(userText, 3);
       const matchedNotes =
         ftsHits.length > 0 ? ftsHits : await this.memoryStore.searchUserNotes(userText, 3);

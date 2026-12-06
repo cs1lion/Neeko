@@ -1,8 +1,47 @@
+import type { FileMemoryStore } from '@neeko/memory';
 import type {
   EmotionState,
   MentalStateSlotRecord,
 } from '@neeko/protocol';
-import type { ConversationTurn } from './brain-store.js';
+import type { BrainStore, ConversationTurn } from './brain-store.js';
+
+export const USER_NOTES_FTS_VERSIONS_KEY = 'user_notes_fts_versions' as const;
+
+/**
+ * Incrementally synchronizes `user_notes_fts` against `_index.json` using
+ * `updatedAt` timestamps so unchanged notes incur zero Markdown disk reads and
+ * zero SQLite FTS writes. Returns the number of added/updated/deleted entries.
+ */
+export async function syncChangedUserNotesFts(
+  brainStore: BrainStore,
+  memoryStore: FileMemoryStore,
+): Promise<number> {
+  const index = await memoryStore.listUserNoteIndex();
+  const known = brainStore.getSystemState<Record<string, string>>(USER_NOTES_FTS_VERSIONS_KEY) ?? {};
+  const indexSlugs = new Set(index.map((item) => item.slug));
+
+  let changedCount = 0;
+
+  for (const existingSlug of Object.keys(known)) {
+    if (!indexSlugs.has(existingSlug)) {
+      brainStore.deleteUserNoteFts(existingSlug);
+      changedCount += 1;
+    }
+  }
+
+  for (const item of index) {
+    if (known[item.slug] === item.updatedAt) {
+      continue;
+    }
+    const full = await memoryStore.readUserNoteBySlug(item.slug);
+    if (full) {
+      brainStore.syncUserNoteFts(full);
+      changedCount += 1;
+    }
+  }
+
+  return changedCount;
+}
 
 export const MAX_VOICE_MEMORY_TOKENS = 450;
 export const TARGET_IM_HOT_CONTEXT_MAX_TOKENS = 1400;
@@ -51,7 +90,8 @@ export function truncateToTokenBudget(text: string, maxTokens: number): string {
 }
 
 const RECENCY_CORRECTION_PATTERNS: readonly RegExp[] = [
-  /(?:其实|不是|别再|不用|改了|换成|现在改|不再|取消|我刚刚说|我刚才说|刚改|更正|澄清|以后别)/,
+  /(?:其实|别再|不用(?:再|提醒|了)|改了|换成|现在改|不再|取消|我刚刚说|我刚才说|刚改|更正|澄清|以后别|说错了)/,
+  /(?<!是)不是[^？?\n]{1,20}(?:而是|，\s*是|，\s*改)|(?:^|[，,。！\s])不是(?:的|这个|那个)[，,。\s]/,
   /(?:actually|never mind|stop reminding|cancel that|i changed my mind|correction)/i,
 ];
 
