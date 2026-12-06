@@ -96,6 +96,48 @@ function categorizeToolName(toolName: string): ToolActivityCategory {
   return 'custom';
 }
 
+const GREETING_PUNCT_STRIP_RE = /[\s。！？!?，,、；;：:~…．.·'"“”‘’（）()]+/g;
+const PURE_GREETING_RE =
+  /^(?:(?:neeko|尼可))?(?:早|早安|早呀|早上好|午安|中午好|下午好|晚安|晚安呀|晚上好|你好|你好呀|嗨|哈喽|在吗|在不在|睡了吗|醒了吗|嗯|嗯嗯|嗯哼|哦|哦哦|好|好的|好呀|好哒|好嘞|收到|谢谢|多谢|辛苦了|摸摸|抱抱|贴贴|hi|hey|hello|morning|goodmorning|goodafternoon|goodevening|goodnight|gn|ok|okay|thanks|thankyou|thx|yep|yeah|yes|sure|ping)(?:(?:neeko|尼可))?$/i;
+
+/**
+ * Deterministic 0ms pre-filter for Stage A Tool Brain (#72):
+ * Pure greetings / short acks with zero tool intent skip `generateWithTools()`,
+ * while still allowing MindReasoner + Stage B Persona to produce memory-aware replies.
+ */
+export function isPureGreetingWithoutToolIntent(userText: string): boolean {
+  const trimmed = userText.trim();
+  if (trimmed.length === 0 || trimmed.length > 24) return false;
+  const compact = trimmed.replace(GREETING_PUNCT_STRIP_RE, '');
+  if (compact.length === 0 || compact.length > 20) return false;
+  return PURE_GREETING_RE.test(compact);
+}
+
+function canonicalizeJsonValue(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item) => canonicalizeJsonValue(item));
+  }
+  if (value !== null && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    const sorted: Record<string, unknown> = {};
+    for (const key of Object.keys(record).sort()) {
+      sorted[key] = canonicalizeJsonValue(record[key]);
+    }
+    return sorted;
+  }
+  return value;
+}
+
+/**
+ * Deterministic key for single-turn approval deduplication (#72).
+ */
+export function buildCanonicalApprovalKey(
+  actionName: string,
+  args: Record<string, unknown>,
+): string {
+  return `${actionName}:${hashContent(JSON.stringify(canonicalizeJsonValue(args)))}`;
+}
+
 function toPublicApproval(record: StoredApprovalRecord): DeferredApproval {
   const { actionInvocation: _a, taskProgressId: _t, sourceEventId: _s, ...pub } = record;
   return DeferredApprovalSchema.parse(pub);
@@ -1602,7 +1644,14 @@ export class GovernedBrain extends AlwaysOnBrain {
       tracer: this.tracer,
     });
 
-    if (this.reasoningProvider.providerId !== 'stub-deterministic-reasoning') {
+    const isCallScopedVoiceTask =
+      event.payload.callScoped === true &&
+      typeof event.payload.voiceSessionId === 'string' &&
+      event.payload.voiceSessionId.trim().length > 0;
+    const skipStageAToolBrain =
+      !isCallScopedVoiceTask && isPureGreetingWithoutToolIntent(userText);
+
+    if (!skipStageAToolBrain && this.reasoningProvider.providerId !== 'stub-deterministic-reasoning') {
       const userRules = await this.memoryStore.readUserRules();
       await syncChangedUserNotesFts(this.brainStore, this.memoryStore);
       const ftsHits = this.brainStore.searchUserNotesFts(userText, 3);
@@ -1661,6 +1710,7 @@ export class GovernedBrain extends AlwaysOnBrain {
       const promptSignature = `${TOOL_BRAIN_STATIC_SYSTEM_PROMPT}\n\n${this.toolRoutingState.content}\n\n${JSON.stringify(toolDefs)}`;
 
       let injectionSuspectedInTurn = false;
+      const proposedApprovalKeys = new Map<string, string>();
 
       for (let turn = 0; turn < this.maxToolTurns; turn += 1) {
         if (this.isDailyBudgetExhausted()) {
@@ -1809,7 +1859,24 @@ export class GovernedBrain extends AlwaysOnBrain {
               continue;
             }
 
+            const approvalKey = buildCanonicalApprovalKey(tc.name, tc.arguments);
+            const existingApprovalId = proposedApprovalKeys.get(approvalKey);
+            if (existingApprovalId) {
+              messages.push({
+                role: 'tool',
+                toolCallId: tc.id,
+                content: JSON.stringify({
+                  approvalRequested: true,
+                  approvalId: existingApprovalId,
+                  deduplicated: true,
+                  status: 'pending',
+                }),
+              });
+              continue;
+            }
+
             const approvalId = `appr_${crypto.randomUUID()}`;
+            proposedApprovalKeys.set(approvalKey, approvalId);
             const taskId = `task_im_${approvalId.slice(-8)}`;
             const target =
               typeof tc.arguments.repo === 'string'

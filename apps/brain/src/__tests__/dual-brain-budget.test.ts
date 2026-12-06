@@ -285,7 +285,7 @@ describe('Dual-Brain ADR-005 Pipeline, Dynamic SOUL.md & Token Budget (Step 4 T2
           channelId: 'feishu',
           externalUserId: 'ou_1',
           externalMessageId: 'om_b1',
-          text: '早安',
+          text: '帮我看看今天有什么待办',
         },
       });
       await brain.flush();
