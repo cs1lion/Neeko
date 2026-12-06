@@ -171,6 +171,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
   const lastInteractionAtMsRef = useRef<number>(Date.now());
 
   const [vrmAsset, setVrmAsset] = useState<LoadedVrmAsset | null>(null);
+  const [rendererReady, setRendererReady] = useState<boolean>(false);
   const [vrmaLibrary, setVrmaLibrary] = useState<LoadedVrmaLibrary | null>(null);
   const vrmaLibraryRef = useRef<LoadedVrmaLibrary | null>(null);
   vrmaLibraryRef.current = vrmaLibrary;
@@ -808,11 +809,14 @@ export function App({ onCallAccepted }: AppProps = {}) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Attempt loading optional default `/models/neeko.vrm` and `/animations/manifest.json` asynchronously on boot
+  // Attempt loading optional default `/models/neeko.vrm` and `/animations/manifest.json` once WebGLRenderer is ready (required for KTX2Loader GPU support detection)
   useEffect(() => {
+    if (!rendererReady) return;
+    const renderer = bridgeRef.current.glRenderer;
+    if (!renderer) return;
     let cancelled = false;
     void Promise.all([
-      tryLoadDefaultVrm('/models/neeko.vrm', bridgeRef.current.glRenderer ?? undefined),
+      tryLoadDefaultVrm('/models/neeko.vrm', renderer),
       loadVrmaLibrary('/animations/manifest.json'),
     ]).then(([loaded, library]) => {
       if (cancelled) {
@@ -833,7 +837,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [rendererReady]);
 
   // Cleanup on unmount
   useEffect(() => {
@@ -845,6 +849,10 @@ export function App({ onCallAccepted }: AppProps = {}) {
       if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
       if (captionTimerRef.current !== null) window.clearTimeout(captionTimerRef.current);
     };
+  }, []);
+
+  const handleRendererReady = useCallback(() => {
+    setRendererReady(true);
   }, []);
 
   const handleTriggerMoment = useCallback(
@@ -1238,6 +1246,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
         grayscale={lookDevQa.grayscale}
         onContextLost={handleContextLost}
         onContextRestored={handleContextRestored}
+        onRendererReady={handleRendererReady}
       />
 
       {/* Top-left throttled Telemetry Pill (mounted only when toggled on) */}

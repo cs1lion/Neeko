@@ -1,5 +1,5 @@
 import { SKELETAL_CHANNELS, type SkeletalChannel, type VoiceBodyOutfit } from '@neeko/protocol';
-import { useFrame, useThree } from '@react-three/fiber';
+import { useFrame } from '@react-three/fiber';
 import type { VRMHumanBoneName } from '@pixiv/three-vrm';
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
@@ -140,7 +140,6 @@ function isOutlineMesh(mesh: THREE.Mesh): boolean {
  * - Eyes-first -> delayed head mouse/touch gaze tracking
  */
 export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
-  const { gl } = useThree();
   const rootRef = useRef<THREE.Group>(null);
   const headProxyRef = useRef<THREE.Mesh>(null);
   const chestProxyRef = useRef<THREE.Mesh>(null);
@@ -215,15 +214,6 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
     if (!vrmaLibrary || vrmaLibrary.animations.size === 0) return null;
     return bindMultiChannelVrmaClipsToVrm(asset.vrm, vrmaLibrary);
   }, [asset, vrmaLibrary]);
-
-  useEffect(() => {
-    bridge.glRenderer = gl;
-    return () => {
-      if (bridge.glRenderer === gl) {
-        bridge.glRenderer = null;
-      }
-    };
-  }, [bridge, gl]);
 
   useEffect(() => {
     hasMixerOverlayAppliedRef.current = false;
