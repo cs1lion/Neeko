@@ -157,6 +157,7 @@ export interface BrainStore {
   enqueueEvent(event: InboxEvent, availableAtIso?: string): { inserted: boolean };
   claimPendingEvents(leaseId: string, limit: number): StoredInboxEvent[];
   completeEvent(eventId: string, leaseId: string): void;
+  cancelPendingEvent?(eventId: string): boolean;
   requeueEventAfterLeaseLoss(eventId: string, leaseId: string, errorMessage: string): boolean;
   retryOrDeadLetterEvent(
     eventId: string,
@@ -777,6 +778,19 @@ export class SqliteBrainStore implements BrainStore {
    * `processing` under the given lease, so returning it to `pending` is safe and
    * prevents it from being stuck forever (which would silently drop its outbox).
    */
+  public cancelPendingEvent(eventId: string): boolean {
+    const db = this.getDb();
+    const nowIso = this.clock.nowIso();
+    const res = db
+      .prepare(
+        `UPDATE inbox_events
+         SET status = 'completed', processed_at = ?, last_error = 'cancelled_by_caller'
+         WHERE id = ? AND status = 'pending'`,
+      )
+      .run(nowIso, eventId);
+    return Number(res.changes) === 1;
+  }
+
   public requeueEventAfterLeaseLoss(
     eventId: string,
     leaseId: string,

@@ -293,6 +293,7 @@ interface ActiveSessionState {
   readonly firedCardIds: Set<string>;
   readonly pendingTaskQueue: PendingTaskItem[];
   readonly pendingTaskTelemetry: Map<string, PendingTaskTelemetryEntry>;
+  readonly activeVoiceToolTaskIds: Set<string>;
   queuedUserTurn: QueuedUserTurn | null;
   lastPartialDecisionText: string;
   partialDecisionSeq: number;
@@ -312,8 +313,11 @@ const VISION_MAX_AGE_MS = 8_000;
 const MIN_BARGE_IN_PLAYED_MS = 150;
 const DEFAULT_FILLER_DELAY_GATE_MS = 250;
 const MAX_PENDING_TASK_TELEMETRY = 64;
+const MAX_CANCELLED_TASK_IDS = 256;
 /** Rolling 480ms @ 16kHz 16-bit mono PCM window for acoustic Jev decision models. */
 const MAX_JEV_AUDIO_WINDOW_BYTES = 15_360;
+const VOICE_TASK_CANCEL_RE =
+  /(?:算了|不用查了|别查了|不用找了|别找了|别管了|不要查了|取消(?:任务|查询)?|never\s*mind|cancel(?:\s+(?:that|it|task))?)/i;
 
 const FALSE_DONE_CLAIM_RE =
   /(?:已经|都)?(?:帮你|替你|给你)?(?:查好了|查完了|查到了|搞定了|弄好了|办好了|处理好了|处理完了|完成了|做好了|改好了|发好了|记好了|确认好了|已经查好|已经查完|已经查到|已经搞定|已经弄好|已经办好|已经处理好|已经完成)/;
@@ -456,6 +460,7 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
   private readonly tracer?: Tracer;
 
   private activeSession: ActiveSessionState | null = null;
+  private readonly cancelledTaskIds = new Set<string>();
 
   constructor(options: VoiceSessionCoordinatorOptions) {
     this.brainTransport = options.brainTransport;
@@ -609,6 +614,7 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
       firedCardIds: new Set<string>(),
       pendingTaskQueue: [],
       pendingTaskTelemetry: new Map(),
+      activeVoiceToolTaskIds: new Set<string>(),
       queuedUserTurn: null,
       lastPartialDecisionText: '',
       partialDecisionSeq: 0,
@@ -639,11 +645,50 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
     }
   }
 
+  private recordCancelledTaskId(taskId: string): void {
+    if (this.cancelledTaskIds.size >= MAX_CANCELLED_TASK_IDS) {
+      const oldest = this.cancelledTaskIds.values().next().value;
+      if (oldest !== undefined) this.cancelledTaskIds.delete(oldest);
+    }
+    this.cancelledTaskIds.add(taskId);
+  }
+
+  private cancelVoiceToolTasks(state: ActiveSessionState, targetTaskId?: string): void {
+    const idsToCancel = targetTaskId
+      ? [targetTaskId]
+      : [...new Set([...state.activeVoiceToolTaskIds, ...state.pendingTaskQueue.map((item) => item.taskId)])];
+
+    for (const id of idsToCancel) {
+      this.recordCancelledTaskId(id);
+      state.activeVoiceToolTaskIds.delete(id);
+      state.pendingTaskTelemetry.delete(id);
+      void Promise.resolve(this.brainTransport.cancelEvent?.(id)).catch(() => {
+        // Best-effort server cancel; cancelledTaskIds still drops late results cleanly
+      });
+    }
+
+    if (state.pendingTaskQueue.length > 0) {
+      const cancelSet = new Set(idsToCancel);
+      for (let i = state.pendingTaskQueue.length - 1; i >= 0; i -= 1) {
+        if (cancelSet.has(state.pendingTaskQueue[i]!.taskId)) {
+          state.pendingTaskQueue.splice(i, 1);
+        }
+      }
+    }
+  }
+
   private async handleVoiceTaskCompleted(delta: VoiceTaskCompletedDelta): Promise<void> {
+    const state = this.activeSession;
+    state?.activeVoiceToolTaskIds.delete(delta.taskId);
+
+    if (this.cancelledTaskIds.has(delta.taskId)) {
+      state?.pendingTaskTelemetry.delete(delta.taskId);
+      return;
+    }
+
     const untrusted = Boolean(delta.fact.untrusted || delta.fact.injectionSuspected);
     const fallbackText =
       delta.suggestedUtterance || `刚帮你处理完后台任务：${delta.fact.summary}`;
-    const state = this.activeSession;
 
     if (!state || state.closed || state.sessionId !== delta.voiceSessionId) {
       await this.dispatchFallbackToIm(delta.voiceSessionId, fallbackText);
@@ -921,6 +966,13 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
             isFinal: true,
           });
 
+          if (
+            (state.activeVoiceToolTaskIds.size > 0 || state.pendingTaskQueue.length > 0) &&
+            VOICE_TASK_CANCEL_RE.test(finishedText)
+          ) {
+            this.cancelVoiceToolTasks(state);
+          }
+
           const alreadyBargedIn = state.bargeInTriggeredForInputTurnId === inputTurnId;
           const audioWindowB64 = this.encodeRollingAudioWindow(state);
           const decisionInput: FastDecisionInput = {
@@ -1066,6 +1118,12 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
         this.resetIdleTimer(state);
         state.socket.close(1000, 'user_hangup');
         await this.finalizeSession(state, 'user_hangup');
+        break;
+      }
+
+      case 'voice.tool.cancel': {
+        this.resetIdleTimer(state);
+        this.cancelVoiceToolTasks(state, msg.taskId);
         break;
       }
 
@@ -1892,10 +1950,12 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
           firstToolEnqueuedAtMs = this.clock.nowMs();
         }
         const taskId = `evt_vtool_${crypto.randomUUID()}`;
+        state.activeVoiceToolTaskIds.add(taskId);
         try {
           state.socket.sendJson({
             type: 'voice.tool.queued',
             turnId,
+            taskId,
             toolName: toolReq.toolName,
             label: toolReq.label,
           });
@@ -2172,6 +2232,7 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
     // Fall back any unspoken queued background task results to Feishu IM
     while (state.pendingTaskQueue.length > 0) {
       const pending = state.pendingTaskQueue.shift()!;
+      if (this.cancelledTaskIds.has(pending.taskId)) continue;
       await this.dispatchFallbackToIm(state.sessionId, pending.fallbackText).catch((err) => {
         this.onLog?.(`Fallback IM push failed: ${sanitizeDiagnosticError(err)}`);
       });

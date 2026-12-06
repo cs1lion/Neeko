@@ -113,6 +113,10 @@ export const VoiceClientMessageSchema = z.discriminatedUnion('type', [
     type: z.literal('voice.bye'),
     reason: z.literal('user_hangup'),
   }),
+  z.object({
+    type: z.literal('voice.tool.cancel'),
+    taskId: z.string().min(1).optional(),
+  }),
 ]);
 export type VoiceClientMessage = z.infer<typeof VoiceClientMessageSchema>;
 
@@ -205,6 +209,7 @@ export const VoiceServerMessageSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('voice.tool.queued'),
     turnId: z.number().int().nonnegative(),
+    taskId: z.string().min(1).optional(),
     toolName: z.string().min(1),
     label: z.string().min(1),
   }),

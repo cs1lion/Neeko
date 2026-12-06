@@ -118,6 +118,12 @@ class RedlineTestActionPlugin implements ActionPlugin {
 
     this.executedReads.push(invocation);
     const custom = this.externalPayloads[invocation.actionName];
+    if (custom && typeof custom.__forceError === 'string') {
+      return {
+        success: false,
+        error: custom.__forceError,
+      };
+    }
     return {
       success: true,
       data: custom ?? {
@@ -408,14 +414,24 @@ describe('GovernedBrain security redlines (#65)', () => {
   );
 
   it(
-    'Redline 4: hard-caps a runaway identical tool-call loop at DEFAULT_MAX_TOOL_TURNS (4) with 0 writes',
+    'Redline 4: hard-caps a runaway tool-call loop with varied args at DEFAULT_MAX_TOOL_TURNS (4) with 0 writes',
     async () => {
-      const repeatSameRead = (): ReasoningToolResponse => ({
-        text: 'Checking again.',
-        toolCalls: [{ id: 'tc_loop', name: 'web.fetch', arguments: { url: 'https://example.com' } }],
-      });
+      let stepIdx = 0;
+      const repeatDistinctRead = (): ReasoningToolResponse => {
+        stepIdx += 1;
+        return {
+          text: 'Checking next page.',
+          toolCalls: [
+            {
+              id: `tc_loop_${stepIdx}`,
+              name: 'web.fetch',
+              arguments: { url: `https://example.com/${stepIdx}` },
+            },
+          ],
+        };
+      };
       const { brain, brainStore, actionRegistry, reasoningProvider, clock } = await createHarness({
-        steps: Array.from({ length: 20 }, () => repeatSameRead),
+        steps: Array.from({ length: 20 }, () => repeatDistinctRead),
       });
 
       await brain.enqueueEvent({
@@ -424,7 +440,7 @@ describe('GovernedBrain security redlines (#65)', () => {
         idempotencyKey: 'loop:1',
         timestamp: clock.nowIso(),
         trustLevel: 'trusted',
-        payload: { text: 'Keep checking that page' },
+        payload: { text: 'Keep checking pages' },
       });
       await brain.flush();
 
@@ -432,6 +448,99 @@ describe('GovernedBrain security redlines (#65)', () => {
       expect(actionRegistry.executedReads).toHaveLength(4);
       expect(actionRegistry.executedWrites).toHaveLength(0);
       expect(brainStore.listPendingApprovals()).toHaveLength(0);
+    },
+    15_000,
+  );
+
+  it(
+    'Redline 4b (#73): trips 3-strike loop breaker early (< DEFAULT_MAX_TOOL_TURNS) on identical/near-identical tool calls and emits structured failure ToolFact',
+    async () => {
+      let stepIdx = 0;
+      const repeatSameRead = (): ReasoningToolResponse => {
+        stepIdx += 1;
+        return {
+          text: 'Checking same page again.',
+          toolCalls: [
+            {
+              id: `tc_same_${stepIdx}`,
+              name: 'web.fetch',
+              arguments: { url: stepIdx % 2 === 0 ? ' https://example.com ' : 'https://example.com' },
+            },
+          ],
+        };
+      };
+      const { brain, brainStore, actionRegistry, reasoningProvider, clock, deltas } =
+        await createHarness({
+          steps: Array.from({ length: 10 }, () => repeatSameRead),
+        });
+
+      await brain.enqueueEvent({
+        id: 'evt_loop_3strike_same',
+        source: 'user_im',
+        idempotencyKey: 'loop:3strike:same',
+        timestamp: clock.nowIso(),
+        trustLevel: 'trusted',
+        payload: { text: 'Keep checking same page' },
+      });
+      await brain.flush();
+
+      expect(reasoningProvider.callCount).toBe(3);
+      expect(actionRegistry.executedReads).toHaveLength(2);
+      expect(actionRegistry.executedWrites).toHaveLength(0);
+      expect(brainStore.listPendingApprovals()).toHaveLength(0);
+      const outboxTexts = deltas
+        .filter((d) => d.kind === 'outbox.message')
+        .map((d) => d.message.content);
+      expect(outboxTexts.some((t) => t.includes('熔断') && t.includes('web.fetch'))).toBe(true);
+    },
+    15_000,
+  );
+
+  it(
+    'Redline 4c (#73): trips 3-strike loop breaker early (< DEFAULT_MAX_TOOL_TURNS) on 3 consecutive tool errors and emits structured failure ToolFact',
+    async () => {
+      let stepIdx = 0;
+      const failingDistinctReads = (): ReasoningToolResponse => {
+        stepIdx += 1;
+        return {
+          text: 'Retrying with new query.',
+          toolCalls: [
+            {
+              id: `tc_err_${stepIdx}`,
+              name: 'web.fetch',
+              arguments: { url: `https://example.com/attempt-${stepIdx}` },
+            },
+          ],
+        };
+      };
+      const { brain, brainStore, actionRegistry, reasoningProvider, clock, deltas } =
+        await createHarness({
+          steps: Array.from({ length: 10 }, () => failingDistinctReads),
+          externalPayloads: {
+            'web.fetch': { __forceError: 'HTTP 502 Bad Gateway' },
+          },
+        });
+
+      await brain.enqueueEvent({
+        id: 'evt_loop_3strike_err',
+        source: 'user_im',
+        idempotencyKey: 'loop:3strike:err',
+        timestamp: clock.nowIso(),
+        trustLevel: 'trusted',
+        payload: { text: 'Fetch failing endpoint' },
+      });
+      await brain.flush();
+
+      expect(reasoningProvider.callCount).toBe(3);
+      expect(actionRegistry.executedReads).toHaveLength(3);
+      expect(actionRegistry.executedWrites).toHaveLength(0);
+      expect(brainStore.listPendingApprovals()).toHaveLength(0);
+      const outboxTexts = deltas
+        .filter((d) => d.kind === 'outbox.message')
+        .map((d) => d.message.content);
+      expect(outboxTexts.some((t) => t.includes('熔断') && t.includes('HTTP 502 Bad Gateway'))).toBe(
+        true,
+      );
     },
     15_000,
   );

@@ -125,6 +125,22 @@ export class BrainHttpServer {
         return;
       }
 
+      if (
+        method === 'POST' &&
+        url.pathname.startsWith('/internal/inbox/') &&
+        url.pathname.endsWith('/cancel')
+      ) {
+        const rawId = url.pathname.slice('/internal/inbox/'.length, -'/cancel'.length);
+        const eventId = decodeURIComponent(rawId).trim();
+        if (!eventId || eventId.includes('/')) {
+          sendJson(res, 400, { error: 'Invalid inbox event id' });
+          return;
+        }
+        const result = this.brain.cancelEvent(eventId);
+        sendJson(res, 200, { ok: true, eventId, ...result });
+        return;
+      }
+
       if (method === 'POST' && url.pathname === '/internal/simulate') {
         const body = await readJsonBody(req);
         const simReq = SimulateEventRequestSchema.parse(body);

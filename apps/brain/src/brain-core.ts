@@ -141,6 +141,9 @@ export class AlwaysOnBrain {
   private timersFiredDuringFlush = false;
   private operationChain: Promise<void> = Promise.resolve();
   private readonly deltaListeners = new Set<BrainDeltaListener>();
+  private readonly cancelledEventIds = new Set<string>();
+  private activeEventAbort: { readonly eventId: string; readonly controller: AbortController } | null =
+    null;
   private signalHandlers: Array<{ signal: NodeJS.Signals; handler: () => void }> = [];
 
   constructor(options: AlwaysOnBrainOptions) {
@@ -220,6 +223,21 @@ export class AlwaysOnBrain {
       budgetExhausted: usage.totalTokens >= this.dailyTokenBudget,
       envReady,
     });
+  }
+
+  public cancelEvent(eventId: string): { cancelledPending: boolean; abortedInFlight: boolean } {
+    if (this.cancelledEventIds.size >= 256) {
+      const oldest = this.cancelledEventIds.values().next().value;
+      if (oldest !== undefined) this.cancelledEventIds.delete(oldest);
+    }
+    this.cancelledEventIds.add(eventId);
+    const cancelledPending = this.brainStore.cancelPendingEvent?.(eventId) ?? false;
+    let abortedInFlight = false;
+    if (this.activeEventAbort?.eventId === eventId) {
+      this.activeEventAbort.controller.abort(new Error(`Inbox event ${eventId} cancelled by caller`));
+      abortedInFlight = true;
+    }
+    return { cancelledPending, abortedInFlight };
   }
 
   public onDelta(listener: BrainDeltaListener): () => void {
@@ -543,15 +561,44 @@ export class AlwaysOnBrain {
   private async processSingleEventSafely(event: StoredInboxEvent): Promise<void> {
     const leaseId = this.leaseId;
     if (!leaseId) return;
+    if (this.cancelledEventIds.has(event.id)) {
+      try {
+        if (this.brainStore.renewLease(leaseId, this.leaseTtlMs)) {
+          this.brainStore.completeEvent(event.id, leaseId);
+        }
+      } catch {
+        // Best-effort skip for pre-cancelled event
+      }
+      return;
+    }
+
+    const abortController = new AbortController();
+    this.activeEventAbort = { eventId: event.id, controller: abortController };
     let deltas: BrainDeltaEvent[] = [];
     try {
-      deltas = await this.withEventSpan(event, () => this.handleEvent(event));
+      deltas = await this.withEventSpan(event, () =>
+        this.handleEvent(event, abortController.signal),
+      );
       if (!this.brainStore.renewLease(leaseId, this.leaseTtlMs)) {
         throw new LeaseLostError(`Lease expired before committing event ${event.id}`);
+      }
+      if (abortController.signal.aborted || this.cancelledEventIds.has(event.id)) {
+        this.brainStore.completeEvent(event.id, leaseId);
+        return;
       }
       // Commit fenced completion AFTER idempotent memory writes succeeded
       this.brainStore.completeEvent(event.id, leaseId);
     } catch (err) {
+      if (abortController.signal.aborted || this.cancelledEventIds.has(event.id)) {
+        try {
+          if (this.brainStore.renewLease(leaseId, this.leaseTtlMs)) {
+            this.brainStore.completeEvent(event.id, leaseId);
+          }
+        } catch {
+          // Ignore lease error while finalizing aborted task
+        }
+        return;
+      }
       const message = err instanceof Error ? err.message : String(err);
       try {
         const result = this.brainStore.retryOrDeadLetterEvent(
@@ -593,6 +640,14 @@ export class AlwaysOnBrain {
         this.leaseId = null;
         return;
       }
+    } finally {
+      if (this.activeEventAbort?.eventId === event.id) {
+        this.activeEventAbort = null;
+      }
+    }
+
+    if (abortController.signal.aborted || this.cancelledEventIds.has(event.id)) {
+      return;
     }
 
     try {
@@ -606,7 +661,10 @@ export class AlwaysOnBrain {
     }
   }
 
-  protected async handleEvent(event: StoredInboxEvent): Promise<BrainDeltaEvent[]> {
+  protected async handleEvent(
+    event: StoredInboxEvent,
+    _signal?: AbortSignal,
+  ): Promise<BrainDeltaEvent[]> {
     if (event.payload.__forceThrow === true) {
       throw new Error('Simulated poison-pill failure');
     }

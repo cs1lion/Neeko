@@ -70,7 +70,7 @@ describe('Dual-Brain ADR-005 Pipeline, Dynamic SOUL.md & Token Budget (Step 4 T2
             {
               id: `tc_${toolCallRound}`,
               name: 'github.inspect_ci',
-              arguments: { repo: 'cs1lion/Neeko', branch: 'main' },
+              arguments: { repo: 'cs1lion/Neeko', branch: `main-${toolCallRound}` },
             },
           ],
           usage: { inputTokens: 100, outputTokens: 25 },

@@ -12,6 +12,32 @@ export interface BuiltinActionRegistryOptions {
   readonly memoryStore?: FileMemoryStore;
   readonly brainStore?: BrainStore;
   readonly onWriteExecuted?: (invocation: ActionInvocation) => void;
+  readonly excludeActionNames?: ReadonlySet<string>;
+}
+
+/**
+ * Computes which built-in stub tools must be hidden when real domain plugins
+ * are active so the Tool Brain never sees duplicate stub/real twins (#73).
+ */
+export function resolveExcludedBuiltinStubNames(options: {
+  readonly githubEnabled: boolean;
+  readonly emailEnabled: boolean;
+  readonly webWeatherEnabled: boolean;
+}): Set<string> {
+  const excluded = new Set<string>();
+  if (options.githubEnabled) {
+    excluded.add('github.inspect_ci');
+    excluded.add('github.read_pr');
+    excluded.add('github.merge_pr');
+  }
+  if (options.emailEnabled) {
+    excluded.add('email.read_summary');
+    excluded.add('email.send');
+  }
+  if (options.webWeatherEnabled) {
+    excluded.add('website.update_page');
+  }
+  return excluded;
 }
 
 const BUILTIN_ACTIONS: readonly ActionDescriptor[] = [
@@ -84,7 +110,7 @@ export class BuiltinActionRegistry implements ActionPlugin {
   public readonly pluginId = 'neeko-builtin-actions';
   public readonly name = 'Neeko Built-in Actions';
   public readonly description = 'Deterministic offline read/write tools with strict approval boundaries.';
-  public readonly actions = BUILTIN_ACTIONS;
+  public readonly actions: readonly ActionDescriptor[];
 
   private readonly memoryStore?: FileMemoryStore;
   private readonly brainStore?: BrainStore;
@@ -94,6 +120,9 @@ export class BuiltinActionRegistry implements ActionPlugin {
     this.memoryStore = options.memoryStore;
     this.brainStore = options.brainStore;
     this.onWriteExecuted = options.onWriteExecuted;
+    this.actions = options.excludeActionNames
+      ? BUILTIN_ACTIONS.filter((a) => !options.excludeActionNames!.has(a.name))
+      : BUILTIN_ACTIONS;
   }
 
   public getDescriptor(actionName: string): ActionDescriptor | undefined {

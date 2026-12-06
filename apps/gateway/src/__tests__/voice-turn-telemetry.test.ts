@@ -224,6 +224,10 @@ describe('neeko.voice.turn — full-path span coverage (#77)', () => {
       replacedPrior: false,
       socket: sender,
     });
+    shutdowns.push(async () => {
+      await coordinator.waitForIdle();
+      await handle.onClose?.('client_close');
+    });
     await handle.onClientMessage?.({
       type: 'voice.hello',
       protocolVersion: PROTOCOL_VERSION,

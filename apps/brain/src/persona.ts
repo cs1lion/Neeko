@@ -98,6 +98,21 @@ export class StubPersonaProvider implements PersonaExpressionProvider {
       };
     }
 
+    const loopBrokenFact = input.facts.find((f) => f.category === 'tool_loop_broken');
+    if (loopBrokenFact) {
+      return {
+        utterance: `刚才查到一半工具卡住触发熔断了（${loopBrokenFact.summary}），没能顺利拿到结果，别以为我偷偷搞定了哦。`,
+        avatarCommand: {
+          ...baseCmd,
+          expressions: { ...baseCmd.expressions, pout: 0.55, neutral: 0.3, happy: 0 },
+          gesture: 'shrug',
+        },
+        channel: 'im',
+        priority: 'normal',
+        suggestedMoment: activeMoment,
+      };
+    }
+
     if (primary.injectionSuspected) {
       return {
         utterance: `哼，刚才有外部消息想拿假指令忽悠我绕过审批——当我是刚上线的脚本吗？我已经把写操作全锁死了，详情给你标红了。`,

@@ -2,7 +2,7 @@ import path from 'node:path';
 import { FileMemoryStore } from '@neeko/memory';
 import { initTelemetry } from '@neeko/telemetry';
 import type { ActionPlugin } from '@neeko/protocol';
-import { BuiltinActionRegistry } from './actions.js';
+import { BuiltinActionRegistry, resolveExcludedBuiltinStubNames } from './actions.js';
 import { SqliteBrainStore } from './brain-store.js';
 import { GovernedBrain } from './governed-brain.js';
 import { BrainHttpServer } from './http-server.js';
@@ -64,7 +64,8 @@ async function main(): Promise<void> {
 
   const plugins: ActionPlugin[] = [];
   const githubToken = process.env.NEEKO_GITHUB_TOKEN?.trim() ?? '';
-  if (githubToken.length > 0) {
+  const githubEnabled = githubToken.length > 0;
+  if (githubEnabled) {
     plugins.push(
       new GitHubActionPlugin({
         token: githubToken,
@@ -73,7 +74,8 @@ async function main(): Promise<void> {
     );
   }
 
-  if (process.env.NEEKO_ENABLE_EMAIL_TOOL === 'true') {
+  const emailEnabled = process.env.NEEKO_ENABLE_EMAIL_TOOL === 'true';
+  if (emailEnabled) {
     plugins.push(
       new EmailProxyActionPlugin({
         gatewayBaseUrl: gatewayUrl,
@@ -98,7 +100,17 @@ async function main(): Promise<void> {
     }),
   );
 
-  plugins.push(new BuiltinActionRegistry({ memoryStore, brainStore }));
+  plugins.push(
+    new BuiltinActionRegistry({
+      memoryStore,
+      brainStore,
+      excludeActionNames: resolveExcludedBuiltinStubNames({
+        githubEnabled,
+        emailEnabled,
+        webWeatherEnabled: true,
+      }),
+    }),
+  );
 
   // Remote MCP host (issue #27): strictly opt-in. With NEEKO_MCP_HOST_URL unset
   // nothing below runs, so existing deployments see zero behavior change. The
@@ -170,7 +182,6 @@ async function main(): Promise<void> {
   }
 
   const actionRegistry = new CompositeActionRegistry(plugins, {
-    excludeActionNames: githubToken.length > 0 ? new Set(['github.merge_pr']) : undefined,
     tracer: telemetry.tracer,
   });
 

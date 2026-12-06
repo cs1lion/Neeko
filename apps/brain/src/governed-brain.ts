@@ -72,6 +72,7 @@ export interface GovernedBrainOptions extends AlwaysOnBrainOptions {
 
 const DEFAULT_APPROVAL_TTL_MS = 24 * 60 * 60_000;
 const DEFAULT_MAX_TOOL_TURNS = 4;
+const LOOP_BREAKER_STRIKE_LIMIT = 3;
 const WEATHER_CACHE_TTL_MS = 45 * 60_000;
 
 /**
@@ -113,15 +114,18 @@ export function isPureGreetingWithoutToolIntent(userText: string): boolean {
   return PURE_GREETING_RE.test(compact);
 }
 
-function canonicalizeJsonValue(value: unknown): unknown {
+function canonicalizeJsonValue(value: unknown, trimStrings = false): unknown {
+  if (typeof value === 'string') {
+    return trimStrings ? value.trim() : value;
+  }
   if (Array.isArray(value)) {
-    return value.map((item) => canonicalizeJsonValue(item));
+    return value.map((item) => canonicalizeJsonValue(item, trimStrings));
   }
   if (value !== null && typeof value === 'object') {
     const record = value as Record<string, unknown>;
     const sorted: Record<string, unknown> = {};
     for (const key of Object.keys(record).sort()) {
-      sorted[key] = canonicalizeJsonValue(record[key]);
+      sorted[key] = canonicalizeJsonValue(record[key], trimStrings);
     }
     return sorted;
   }
@@ -136,6 +140,10 @@ export function buildCanonicalApprovalKey(
   args: Record<string, unknown>,
 ): string {
   return `${actionName}:${hashContent(JSON.stringify(canonicalizeJsonValue(args)))}`;
+}
+
+function buildToolCallLoopKey(actionName: string, args: Record<string, unknown>): string {
+  return `${actionName}:${hashContent(JSON.stringify(canonicalizeJsonValue(args, true)))}`;
 }
 
 function toPublicApproval(record: StoredApprovalRecord): DeferredApproval {
@@ -634,7 +642,10 @@ export class GovernedBrain extends AlwaysOnBrain {
     });
   }
 
-  protected override async handleEvent(event: StoredInboxEvent): Promise<BrainDeltaEvent[]> {
+  protected override async handleEvent(
+    event: StoredInboxEvent,
+    signal?: AbortSignal,
+  ): Promise<BrainDeltaEvent[]> {
     if (event.payload.__forceThrow === true) {
       throw new Error('Simulated poison-pill failure');
     }
@@ -652,7 +663,7 @@ export class GovernedBrain extends AlwaysOnBrain {
     }
 
     if (event.source === 'user_im') {
-      return this.handleUserImEvent(event);
+      return this.handleUserImEvent(event, signal);
     }
 
     if (event.source === 'voice_call_summary') {
@@ -1517,7 +1528,13 @@ export class GovernedBrain extends AlwaysOnBrain {
     ];
   }
 
-  private async handleUserImEvent(event: StoredInboxEvent): Promise<BrainDeltaEvent[]> {
+  private async handleUserImEvent(
+    event: StoredInboxEvent,
+    signal?: AbortSignal,
+  ): Promise<BrainDeltaEvent[]> {
+    if (signal?.aborted) {
+      return [];
+    }
     const nowIso = this.clock.nowIso();
 
     if (
@@ -1642,7 +1659,11 @@ export class GovernedBrain extends AlwaysOnBrain {
       recentTurns: rawRecentTurns,
       dailyBudgetExhausted: this.isDailyBudgetExhausted(),
       tracer: this.tracer,
+      ...(signal ? { signal } : {}),
     });
+    if (signal?.aborted) {
+      return [];
+    }
 
     const isCallScopedVoiceTask =
       event.payload.callScoped === true &&
@@ -1711,8 +1732,14 @@ export class GovernedBrain extends AlwaysOnBrain {
 
       let injectionSuspectedInTurn = false;
       const proposedApprovalKeys = new Map<string, string>();
+      const sameCallCounts = new Map<string, number>();
+      const consecutiveToolErrors = new Map<string, number>();
+      let loopBreakerReason: string | null = null;
 
       for (let turn = 0; turn < this.maxToolTurns; turn += 1) {
+        if (signal?.aborted) {
+          return [];
+        }
         if (this.isDailyBudgetExhausted()) {
           facts.push({
             factId: `fact_budget_mid_${event.id}_${turn}`,
@@ -1738,6 +1765,7 @@ export class GovernedBrain extends AlwaysOnBrain {
           messages,
           tools: toolDefs,
           temperature: 0.2,
+          ...(signal ? { signal } : {}),
         };
         const res = this.tracer
           ? await this.tracer.startActiveSpan(
@@ -1812,14 +1840,63 @@ export class GovernedBrain extends AlwaysOnBrain {
         });
 
         for (const tc of res.toolCalls) {
+          if (signal?.aborted) {
+            return [];
+          }
           const descriptor = this.actionRegistry.actions.find((a) => a.name === tc.name);
           if (!descriptor) {
+            const unknownCount = (consecutiveToolErrors.get(tc.name) ?? 0) + 1;
+            consecutiveToolErrors.set(tc.name, unknownCount);
+            if (unknownCount >= LOOP_BREAKER_STRIKE_LIMIT) {
+              loopBreakerReason = `工具 ${tc.name} 连续不存在或报错达 ${LOOP_BREAKER_STRIKE_LIMIT} 次`;
+              facts.push({
+                factId: `fact_loop_break_${event.id}_${tc.id}`,
+                source: 'user_im',
+                category: 'tool_loop_broken',
+                summary: `${loopBreakerReason}，已强制熔断终止工具循环，请如实告知主人操作失败。`,
+                severity: 'warning',
+                details: {
+                  toolName: tc.name,
+                  reason: 'consecutive_errors',
+                  strikes: LOOP_BREAKER_STRIKE_LIMIT,
+                },
+                untrusted: false,
+                injectionSuspected: false,
+                timestamp: nowIso,
+              });
+              break;
+            }
             messages.push({
               role: 'tool',
               toolCallId: tc.id,
               content: JSON.stringify({ error: `Unknown tool: ${tc.name}` }),
             });
             continue;
+          }
+
+          if (!descriptor.requiresApproval) {
+            const loopKey = buildToolCallLoopKey(tc.name, tc.arguments);
+            const nextSameCallCount = (sameCallCounts.get(loopKey) ?? 0) + 1;
+            sameCallCounts.set(loopKey, nextSameCallCount);
+            if (nextSameCallCount >= LOOP_BREAKER_STRIKE_LIMIT) {
+              loopBreakerReason = `工具 ${tc.name} 连续以相同参数重复调用达 ${LOOP_BREAKER_STRIKE_LIMIT} 次`;
+              facts.push({
+                factId: `fact_loop_break_${event.id}_${tc.id}`,
+                source: 'user_im',
+                category: 'tool_loop_broken',
+                summary: `${loopBreakerReason}，已强制熔断终止工具循环，请如实告知主人任务未完成。`,
+                severity: 'warning',
+                details: {
+                  toolName: tc.name,
+                  reason: 'repeated_identical_call',
+                  strikes: LOOP_BREAKER_STRIKE_LIMIT,
+                },
+                untrusted: false,
+                injectionSuspected: false,
+                timestamp: nowIso,
+              });
+              break;
+            }
           }
 
           if (descriptor.requiresApproval) {
@@ -2084,8 +2161,41 @@ export class GovernedBrain extends AlwaysOnBrain {
               content: JSON.stringify(execRes),
             });
           }
+
+          if (!execRes.success) {
+            const errCount = (consecutiveToolErrors.get(tc.name) ?? 0) + 1;
+            consecutiveToolErrors.set(tc.name, errCount);
+            if (errCount >= LOOP_BREAKER_STRIKE_LIMIT) {
+              loopBreakerReason = `工具 ${tc.name} 连续报错达 ${LOOP_BREAKER_STRIKE_LIMIT} 次（最后错误：${execRes.error ?? 'unknown'}）`;
+              facts.push({
+                factId: `fact_loop_break_${event.id}_${tc.id}`,
+                source: 'user_im',
+                category: 'tool_loop_broken',
+                summary: `${loopBreakerReason}，已强制熔断终止工具循环，请如实告知主人操作失败。`,
+                severity: 'warning',
+                details: {
+                  toolName: tc.name,
+                  reason: 'consecutive_errors',
+                  strikes: LOOP_BREAKER_STRIKE_LIMIT,
+                  lastError: execRes.error ?? null,
+                },
+                untrusted: false,
+                injectionSuspected: false,
+                timestamp: nowIso,
+              });
+              break;
+            }
+          } else {
+            consecutiveToolErrors.set(tc.name, 0);
+          }
+        }
+        if (loopBreakerReason !== null || signal?.aborted) {
+          break;
         }
       }
+    }
+    if (signal?.aborted) {
+      return [];
     }
 
     if (facts.length === 0) {
@@ -2139,6 +2249,9 @@ export class GovernedBrain extends AlwaysOnBrain {
       nowIso,
       ...(mindGuidance ? { mindGuidance } : {}),
     });
+    if (signal?.aborted) {
+      return [];
+    }
 
     const callScoped =
       event.payload.callScoped === true &&

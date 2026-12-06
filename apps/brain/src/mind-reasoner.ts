@@ -218,6 +218,7 @@ export interface RunImMindReasonerOptions {
   readonly dailyBudgetExhausted?: boolean;
   readonly timeoutMs?: number;
   readonly tracer?: Tracer;
+  readonly signal?: AbortSignal;
   readonly characterId?: string;
 }
 
@@ -231,6 +232,9 @@ export interface RunImMindReasonerOptions {
 export async function runImMindReasoner(
   options: RunImMindReasonerOptions,
 ): Promise<MindPersonaGuidance | null> {
+  if (options.signal?.aborted) {
+    return null;
+  }
   const snapshot = options.brainStore.getMentalStateSnapshot(options.characterId ?? 'neeko');
   if (snapshot.slots.length === 0) {
     return null;
@@ -277,6 +281,9 @@ export async function runImMindReasoner(
     const timeoutSignal = AbortSignal.timeout(
       options.timeoutMs ?? DEFAULT_MIND_REASONER_TIMEOUT_MS,
     );
+    const combinedSignal = options.signal
+      ? AbortSignal.any([timeoutSignal, options.signal])
+      : timeoutSignal;
 
     const invokeLlm = async (): Promise<MindReasonerOutput> => {
       const res = await options.reasoningProvider.generateStructured({
@@ -296,7 +303,7 @@ export async function runImMindReasoner(
         ],
         outputSchema: MindReasonerOutputSchema,
         temperature: 0.2,
-        signal: timeoutSignal,
+        signal: combinedSignal,
       });
       return res.data;
     };

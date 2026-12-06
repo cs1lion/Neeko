@@ -31,6 +31,7 @@ export interface BrainTransport {
   getDeskBrief?(): Promise<DeskBriefResponse>;
   getVoiceContext?(): Promise<VoiceContextSnapshot>;
   enqueueEvent(event: InboxEvent): Promise<{ inserted: boolean }>;
+  cancelEvent?(eventId: string): Promise<{ cancelledPending: boolean; abortedInFlight: boolean }>;
   simulate(req: SimulateEventRequest): Promise<{ eventId: string; inserted: boolean }>;
   debugEmotion(payload: {
     action: 'trigger_moment' | 'fast_forward_decay' | 'reset';
@@ -192,6 +193,22 @@ export class HttpBrainTransport implements BrainTransport {
       body: JSON.stringify(event),
     })) as { inserted: boolean };
     return { inserted: Boolean(data.inserted) };
+  }
+
+  public async cancelEvent(
+    eventId: string,
+  ): Promise<{ cancelledPending: boolean; abortedInFlight: boolean }> {
+    const data = (await this.requestJson(
+      `/internal/inbox/${encodeURIComponent(eventId)}/cancel`,
+      {
+        method: 'POST',
+        body: JSON.stringify({}),
+      },
+    )) as { cancelledPending?: boolean; abortedInFlight?: boolean };
+    return {
+      cancelledPending: Boolean(data.cancelledPending),
+      abortedInFlight: Boolean(data.abortedInFlight),
+    };
   }
 
   public async simulate(req: SimulateEventRequest): Promise<{ eventId: string; inserted: boolean }> {

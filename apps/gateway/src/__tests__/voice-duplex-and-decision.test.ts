@@ -1099,4 +1099,155 @@ describe('Phase 3 — VoiceSessionCoordinator Full-Duplex, 250ms Adaptive Filler
       expect(turn2Cue.directive.mood).toBe('sad');
     }
   });
+
+  it('#73: spoken/protocol voice task cancel calls Brain cancelEvent and drops late results without TTS or Feishu fallback', async () => {
+    const asr = createControllableAsr();
+    const cancelledEventIds: string[] = [];
+    const fallbackTexts: string[] = [];
+    const spokenUserTexts: string[] = [];
+
+    const stubTransport: BrainTransport = {
+      ...createStubTransport(),
+      async cancelEvent(eventId: string) {
+        cancelledEventIds.push(eventId);
+        return { cancelledPending: false, abortedInFlight: true };
+      },
+    };
+
+    const clock = createFixedClock('2026-12-06T12:30:00.000Z');
+    const coordinator = new VoiceSessionCoordinator({
+      brainTransport: stubTransport,
+      asrProvider: asr.provider,
+      ttsProvider: {
+        providerId: 'fake-tts',
+        async connect(turnId) {
+          return {
+            turnId,
+            async pushTextDelta() {},
+            async finishText() {},
+            async abort() {},
+            onPcmChunk: () => () => {},
+            onError: () => () => {},
+          };
+        },
+      },
+      llmClient: {
+        async streamTurn({ userText, onTextDelta }) {
+          spokenUserTexts.push(userText);
+          if (userText.includes('查下日志')) {
+            onTextDelta('我帮你去看看日志。');
+            return {
+              fullText: '我帮你去看看日志。',
+              toolDispatchRequests: [
+                {
+                  toolName: 'github.inspect_ci',
+                  label: '查看 CI 日志',
+                  query: '帮我查一下最近的 CI 日志',
+                },
+              ],
+            };
+          }
+          onTextDelta('好呀，那就不查了。');
+          return { fullText: '好呀，那就不查了。', toolDispatchRequests: [] };
+        },
+        async summarizeCall() {
+          return { summaryText: 'ok', todos: [] };
+        },
+      },
+      budgetTracker: new VoiceBudgetTracker({ clock }),
+      onFallbackToIm: async (_sessionId, text) => {
+        fallbackTexts.push(text);
+      },
+      fillerDelayGateMs: 0,
+      clock,
+    });
+
+    const { sender, jsonMessages } = createFakeSender();
+    const handle = coordinator.onConnect({
+      sessionId: 'vs_73_cancel',
+      replacedPrior: false,
+      socket: sender,
+    });
+    await handle.onClientMessage?.({
+      type: 'voice.hello',
+      protocolVersion: PROTOCOL_VERSION,
+      clientSampleRateHz: 48_000,
+      vadProfile: 'headset',
+      mode: 'vad',
+    });
+
+    // Turn 1 queues a background task
+    await handle.onClientMessage?.({ type: 'voice.utterance.start', turnId: 1 });
+    const end1 = handle.onClientMessage?.({ type: 'voice.utterance.end', turnId: 1 });
+    await new Promise((r) => setTimeout(r, 5));
+    asr.resolveUtterance(1, '帮我查下日志');
+    await end1;
+    await coordinator.waitForIdle();
+
+    const queuedMsg = jsonMessages.find((m) => m.type === 'voice.tool.queued');
+    expect(queuedMsg).toBeDefined();
+    const taskId =
+      queuedMsg && queuedMsg.type === 'voice.tool.queued' ? queuedMsg.taskId : undefined;
+    expect(typeof taskId).toBe('string');
+
+    // Turn 2: owner says "算了不用查了" -> triggers Brain cancel
+    await handle.onClientMessage?.({ type: 'voice.utterance.start', turnId: 2 });
+    const end2 = handle.onClientMessage?.({ type: 'voice.utterance.end', turnId: 2 });
+    await new Promise((r) => setTimeout(r, 5));
+    asr.resolveUtterance(2, '算了不用查了');
+    await end2;
+    await coordinator.waitForIdle();
+
+    expect(cancelledEventIds).toEqual([taskId!]);
+
+    // Late completion delta from Brain while still connected -> silently dropped (no TTS playback)
+    const turnsBeforeLateDelta = spokenUserTexts.length;
+    await coordinator.handleBrainDeltaEvents([
+      {
+        kind: 'voice.task_completed',
+        voiceSessionId: 'vs_73_cancel',
+        taskId: taskId!,
+        fact: {
+          factId: 'f_late_1',
+          source: 'github',
+          category: 'github.inspect_ci',
+          summary: 'CI failed on step 3',
+          severity: 'warning',
+          details: {},
+          untrusted: false,
+          injectionSuspected: false,
+          timestamp: clock.nowIso(),
+        },
+        suggestedUtterance: '查好啦，第三步报错了',
+        timestamp: clock.nowIso(),
+      },
+    ]);
+    await coordinator.waitForIdle();
+    expect(spokenUserTexts).toHaveLength(turnsBeforeLateDelta);
+    expect(fallbackTexts).toHaveLength(0);
+
+    // Hang up, then simulate an even later Brain delta -> still zero Feishu IM fallback spam
+    await handle.onClientMessage?.({ type: 'voice.bye', reason: 'user_hangup' });
+    await coordinator.handleBrainDeltaEvents([
+      {
+        kind: 'voice.task_completed',
+        voiceSessionId: 'vs_73_cancel',
+        taskId: taskId!,
+        fact: {
+          factId: 'f_late_2',
+          source: 'github',
+          category: 'github.inspect_ci',
+          summary: 'Late CI result after hangup',
+          severity: 'info',
+          details: {},
+          untrusted: false,
+          injectionSuspected: false,
+          timestamp: clock.nowIso(),
+        },
+        suggestedUtterance: '挂断后迟到的结果',
+        timestamp: clock.nowIso(),
+      },
+    ]);
+    expect(fallbackTexts).toHaveLength(0);
+  });
 });
