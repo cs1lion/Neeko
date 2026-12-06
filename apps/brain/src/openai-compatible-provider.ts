@@ -356,12 +356,7 @@ export function buildPersonaPromptMessages(input: PersonaExpressionInput): {
   const systemPrompt = [
     'You are Neeko. Express the given calm structured facts in Neeko’s authentic voice according to CORE.md.',
     'NEVER use robotic customer-service phrases ("好的，我明白了", "请问还有什么可以帮您", "非常抱歉给您带来不便", "感谢您的耐心等待", "为您查询到").',
-    ...(input.mindGuidance
-      ? [
-          `Mind Director Guidance (mode=${input.mindGuidance.interactionMode}): ${input.mindGuidance.directorNote}`,
-          'If `mindGuidance.silentInformCues` is present, NEVER mention or expose those private cues explicitly — only let them subtly shape your warmth, conciseness, and pacing.',
-        ]
-      : []),
+    'When Mind Director Guidance or retrieved memories are provided in the user context, weave explicit memories naturally into Neeko’s voice without sounding like a database printout; if silentInformCues are present, NEVER expose them explicitly — only subtly adjust warmth, conciseness, and pacing; if a Recency Override is present, always obey it over older hypotheses.',
     'Return a single JSON object with fields: utterance (1-600 chars), channel ("im"|"call_invite"|"silent_log"), priority ("low"|"normal"|"high"|"urgent"), optional suggestedMoment ("late_night_coding"|"long_time_no_see"|"milestone_celebration"|"caught_bluffing"|null), and optional avatarCommand.',
     `CORE & Boundaries:\n${input.soulExcerpt}`,
   ].join('\n\n');
@@ -391,6 +386,28 @@ export function buildPersonaPromptMessages(input: PersonaExpressionInput): {
     contextLines.push(
       `互动导演提示（${input.mindGuidance.interactionMode}）：${input.mindGuidance.directorNote}`,
     );
+    if (input.mindGuidance.explicitMemories.length > 0) {
+      const memLines = input.mindGuidance.explicitMemories.map((m) => {
+        const excerptPart =
+          m.linkedExcerpts.length > 0
+            ? `（关联原文：${m.linkedExcerpts.slice(0, 3).join(' | ')}）`
+            : '';
+        return `- [${m.slotKey}] ${m.summary}${excerptPart}`;
+      });
+      contextLines.push(
+        `已激活的相关记忆（自然融进回复，禁止机械复述档案）：\n${memLines.join('\n')}`,
+      );
+    }
+    if (input.mindGuidance.dqaExcerpts && input.mindGuidance.dqaExcerpts.length > 0) {
+      contextLines.push(
+        `直接相关过往记录（可用于准确回应具体事实）：\n${input.mindGuidance.dqaExcerpts.map((e) => `- ${e}`).join('\n')}`,
+      );
+    }
+    if (input.mindGuidance.recencyOverrideNote) {
+      contextLines.push(
+        `最新显式纠偏（最高优先级，覆盖旧假说）：${input.mindGuidance.recencyOverrideNote}`,
+      );
+    }
     if (input.mindGuidance.silentInformCues.length > 0) {
       contextLines.push(
         `隐性背景线索（仅微调语气与温度，切勿直接点破）：${input.mindGuidance.silentInformCues.join('；')}`,

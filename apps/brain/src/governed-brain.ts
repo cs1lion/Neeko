@@ -14,6 +14,7 @@ import {
   emotionToAvatarHint,
   evaluateEmotionMoment,
   mapWmoCodeToWeatherCondition,
+  MindReasonerStrategySchema,
   RoomInteractionPayloadSchema,
   SimulateEventRequestSchema,
   type ActionPlugin,
@@ -21,6 +22,7 @@ import {
   type DeferredApproval,
   type InboxEvent,
   type InboxEventSource,
+  type MindReasonerStrategy,
   type OutboxMessage,
   type ReasoningMessage,
   type RoomAmbientState,
@@ -68,6 +70,7 @@ export interface GovernedBrainOptions extends AlwaysOnBrainOptions {
   /** Tool-Brain-only routing doc override (`soul/ops/tool-routing.md` by default). */
   readonly toolRoutingPath?: string;
   readonly toolRoutingLoader?: () => Promise<SoulLoadResult>;
+  readonly mindStrategy?: MindReasonerStrategy;
 }
 
 const DEFAULT_APPROVAL_TTL_MS = 24 * 60 * 60_000;
@@ -171,6 +174,7 @@ export class GovernedBrain extends AlwaysOnBrain {
   };
   private readonly approvalTtlMs: number;
   private readonly maxToolTurns: number;
+  private readonly mindStrategy: MindReasonerStrategy;
   private lastRoomReplyAtMs: number | null = null;
   /** Single-flight guard for the out-of-band remote-task reconciler. */
   private remoteReconcileInFlight = false;
@@ -194,6 +198,9 @@ export class GovernedBrain extends AlwaysOnBrain {
     });
     this.approvalTtlMs = options.approvalTtlMs ?? DEFAULT_APPROVAL_TTL_MS;
     this.maxToolTurns = Math.max(1, options.maxToolTurns ?? DEFAULT_MAX_TOOL_TURNS);
+    const parsedEnvStrategy = MindReasonerStrategySchema.safeParse(process.env.NEEKO_MIND_STRATEGY);
+    this.mindStrategy =
+      options.mindStrategy ?? (parsedEnvStrategy.success ? parsedEnvStrategy.data : 'fast_first');
   }
 
   private getPersonaProviderForTurn() {
@@ -1659,6 +1666,8 @@ export class GovernedBrain extends AlwaysOnBrain {
       recentTurns: rawRecentTurns,
       dailyBudgetExhausted: this.isDailyBudgetExhausted(),
       tracer: this.tracer,
+      strategy: this.mindStrategy,
+      excludeEpisodeIds: [`ep_u_${event.id}`],
       ...(signal ? { signal } : {}),
     });
     if (signal?.aborted) {
@@ -1699,6 +1708,11 @@ export class GovernedBrain extends AlwaysOnBrain {
           `Mind-Activated Linked Evidence:\n${mindGuidance.explicitMemories
             .map((m) => `- [${m.slotKey}] ${m.summary} ${m.linkedExcerpts.join(' | ')}`)
             .join('\n')}`,
+        );
+      }
+      if (mindGuidance?.dqaExcerpts && mindGuidance.dqaExcerpts.length > 0) {
+        toolSystemParts.push(
+          `Direct Episodic Recall (DQA):\n${mindGuidance.dqaExcerpts.map((e) => `- ${e}`).join('\n')}`,
         );
       }
       if (recencyCorrection) {

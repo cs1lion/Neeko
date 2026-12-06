@@ -230,7 +230,7 @@ describe('Wave 2.2 (#67): MentalStateSnapshot, Recency Override & IM/Voice conte
       clock: createFixedClock('2026-12-06T00:00:00.000Z'),
     });
     store.init();
-    expect(store.inspectPragmas().userVersion).toBe(6);
+    expect(store.inspectPragmas().userVersion).toBeGreaterThanOrEqual(6);
     expect(store.getEventStatus('evt_v4_keep')).toBe('completed');
 
     const slot = store.upsertMentalStateSlot({

@@ -30,6 +30,13 @@ const SLOT_PRIORITY_ORDER: readonly string[] = [
 
 function extractSituationalCues(slot: MentalStateSlotRecord): string[] {
   const cues = new Set<string>();
+  for (const compiledCue of slot.triggerCues ?? []) {
+    const trimmed = compiledCue.trim();
+    if (trimmed) {
+      cues.add(trimmed);
+    }
+    if (cues.size >= 8) break;
+  }
   const combined = `${slot.summaryText} ${slot.items.map((i) => i.text).join(' ')}`;
 
   // Extract 2-3 char CJK chunks & alphanumeric terms from slot summary

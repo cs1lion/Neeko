@@ -132,6 +132,7 @@ export const MentalStateSlotRecordSchema = z.object({
   modeAffinity: MemoryModeAffinitySchema,
   characterId: z.string().min(1).default('neeko'),
   visibilityScope: z.string().min(1).default('private:neeko'),
+  triggerCues: z.array(z.string().min(1)).max(24).default([]),
   provenanceEpisodeIds: z.array(z.string().min(1)),
   updatedAt: z.string().datetime(),
 });
@@ -172,12 +173,26 @@ export const MindExplicitMemorySchema = z.object({
 });
 export type MindExplicitMemory = z.infer<typeof MindExplicitMemorySchema>;
 
+export const MindReasonerStrategySchema = z.enum([
+  'fast_first',
+  'llm_preferred',
+  'fast_only',
+]);
+export type MindReasonerStrategy = z.infer<typeof MindReasonerStrategySchema>;
+
+export const MindReasonerEngineSchema = z.enum(['fast_clock', 'llm_escalated']);
+export type MindReasonerEngine = z.infer<typeof MindReasonerEngineSchema>;
+
 export const MindPersonaGuidanceSchema = z.object({
   interactionMode: MemoryModeAffinitySchema,
   directorNote: z.string().min(1),
   explicitMemories: z.array(MindExplicitMemorySchema),
   silentInformCues: z.array(z.string()),
   recencyOverrideNote: z.string().optional(),
+  dqaExcerpts: z.array(z.string()).optional(),
+  engine: MindReasonerEngineSchema.optional(),
+  latencyMs: z.number().nonnegative().optional(),
+  confidence: z.number().min(0).max(1).optional(),
 });
 export type MindPersonaGuidance = z.infer<typeof MindPersonaGuidanceSchema>;
 

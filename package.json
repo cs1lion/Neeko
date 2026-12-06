@@ -15,6 +15,7 @@
     "typecheck": "pnpm -r typecheck && tsc -p tsconfig.scripts.json --noEmit && tsc -p tsconfig.tests.json --noEmit",
     "test": "vitest run",
     "eval:unit": "vitest run packages/telemetry/src/__tests__/redacting-span-processor.test.ts apps/brain/src/__tests__/brain-core.test.ts apps/brain/src/__tests__/governed-brain-redlines.test.ts",
+    "eval:memory": "vitest run apps/brain/src/__tests__/memreal-bench-eval.test.ts && tsx scripts/bench-mindmem.ts",
     "test:watch": "vitest",
     "devlog:sync": "tsx scripts/sync-notion.ts",
     "deploy:brain": "tsx scripts/deploy-instabox.ts",

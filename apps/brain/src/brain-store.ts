@@ -85,6 +85,7 @@ export interface EpisodeQueryOptions {
   readonly excludeTainted?: boolean;
   readonly excludeExternalUntrusted?: boolean;
   readonly characterId?: string;
+  readonly allowedVisibilityScopes?: readonly string[];
 }
 
 export interface UserNoteFtsHit {
@@ -106,6 +107,7 @@ export interface UpsertMentalStateSlotInput {
   readonly modeAffinity?: MemoryModeAffinity;
   readonly characterId?: string;
   readonly visibilityScope?: string;
+  readonly triggerCues?: readonly string[];
   readonly provenanceEpisodeIds?: readonly string[];
   readonly updatedAt?: string;
 }
@@ -210,7 +212,10 @@ export interface BrainStore {
   listEpisodesAfterSeq(afterSeq: number, options?: EpisodeQueryOptions): EpisodeRecord[];
   getEpisodesByIds(
     ids: readonly string[],
-    options?: Pick<EpisodeQueryOptions, 'excludeTainted' | 'excludeExternalUntrusted'>,
+    options?: Pick<
+      EpisodeQueryOptions,
+      'excludeTainted' | 'excludeExternalUntrusted' | 'allowedVisibilityScopes'
+    >,
   ): EpisodeRecord[];
   searchEpisodesFts(
     query: string,
@@ -228,10 +233,17 @@ export interface BrainStore {
   deleteUserNoteFts(slug: string): void;
   searchUserNotesFts(query: string, limit?: number): UserNoteFtsHit[];
   upsertMentalStateSlot(input: UpsertMentalStateSlotInput): MentalStateSlotRecord;
-  listMentalStateSlots(characterId?: string): MentalStateSlotRecord[];
+  listMentalStateSlots(
+    characterId?: string,
+    options?: { readonly allowedVisibilityScopes?: readonly string[] },
+  ): MentalStateSlotRecord[];
   getMentalStateSlotById(slotId: number): MentalStateSlotRecord | null;
-  getMentalStateSnapshot(characterId?: string): MentalStateSnapshot;
+  getMentalStateSnapshot(
+    characterId?: string,
+    options?: { readonly allowedVisibilityScopes?: readonly string[] },
+  ): MentalStateSnapshot;
   decayHypothesisConfidenceBySlot(slotId: number, nextConfidence?: number): MentalStateSlotRecord | null;
+  getMentalSlotsRevision?(): number;
 }
 
 export interface SqliteBrainStoreOptions {
@@ -243,6 +255,8 @@ export class SqliteBrainStore implements BrainStore {
   private readonly dbPath: string;
   private readonly clock: Clock;
   private db: NodeSqlite.DatabaseSync | null = null;
+  private readonly stmtCache = new Map<string, NodeSqlite.StatementSync>();
+  private mentalSlotsRevision = 0;
 
   constructor(options: SqliteBrainStoreOptions) {
     this.dbPath = options.dbPath;
@@ -254,6 +268,19 @@ export class SqliteBrainStore implements BrainStore {
       throw new Error('SqliteBrainStore has not been initialized');
     }
     return this.db;
+  }
+
+  private prepareCached(sql: string): NodeSqlite.StatementSync {
+    let stmt = this.stmtCache.get(sql);
+    if (!stmt) {
+      stmt = this.getDb().prepare(sql);
+      this.stmtCache.set(sql, stmt);
+    }
+    return stmt;
+  }
+
+  public getMentalSlotsRevision(): number {
+    return this.mentalSlotsRevision;
   }
 
   public init(): void {
@@ -518,6 +545,20 @@ export class SqliteBrainStore implements BrainStore {
         COMMIT;
       `);
     }
+
+    if (currentVersion < 7) {
+      db.exec(`
+        BEGIN;
+
+        ALTER TABLE mental_state_slots ADD COLUMN trigger_cues_json TEXT NOT NULL DEFAULT '[]';
+
+        CREATE INDEX IF NOT EXISTS idx_episodes_char_vis_seq
+          ON episodes(character_id, visibility_scope, seq);
+
+        PRAGMA user_version = 7;
+        COMMIT;
+      `);
+    }
   }
 
   public inspectPragmas(): SqlitePragmaInfo {
@@ -538,6 +579,7 @@ export class SqliteBrainStore implements BrainStore {
   }
 
   public close(): void {
+    this.stmtCache.clear();
     if (this.db) {
       this.db.close();
       this.db = null;
@@ -1840,7 +1882,6 @@ export class SqliteBrainStore implements BrainStore {
     afterSeq: number,
     options: EpisodeQueryOptions = {},
   ): EpisodeRecord[] {
-    const db = this.getDb();
     const clauses: string[] = ['seq > ?'];
     const params: Array<string | number> = [Math.max(0, afterSeq)];
 
@@ -1854,39 +1895,51 @@ export class SqliteBrainStore implements BrainStore {
       clauses.push('character_id = ?');
       params.push(options.characterId);
     }
+    if (options.allowedVisibilityScopes) {
+      if (options.allowedVisibilityScopes.length === 0) return [];
+      clauses.push('visibility_scope IN (SELECT value FROM json_each(?))');
+      params.push(JSON.stringify(options.allowedVisibilityScopes));
+    }
 
     const limit = Math.max(1, options.limit ?? 100);
     params.push(limit);
 
-    const rows = db
-      .prepare(
-        `SELECT * FROM episodes
-         WHERE ${clauses.join(' AND ')}
-         ORDER BY seq ASC
-         LIMIT ?`,
-      )
-      .all(...params) as Array<Parameters<SqliteBrainStore['mapEpisodeRow']>[0]>;
+    const rows = this.prepareCached(
+      `SELECT * FROM episodes
+       WHERE ${clauses.join(' AND ')}
+       ORDER BY seq ASC
+       LIMIT ?`,
+    ).all(...params) as Array<Parameters<SqliteBrainStore['mapEpisodeRow']>[0]>;
 
     return rows.map((row) => this.mapEpisodeRow(row));
   }
 
   public getEpisodesByIds(
     ids: readonly string[],
-    options: Pick<EpisodeQueryOptions, 'excludeTainted' | 'excludeExternalUntrusted'> = {},
+    options: Pick<
+      EpisodeQueryOptions,
+      'excludeTainted' | 'excludeExternalUntrusted' | 'allowedVisibilityScopes'
+    > = {},
   ): EpisodeRecord[] {
     if (ids.length === 0) return [];
-    const db = this.getDb();
-    const placeholders = ids.map(() => '?').join(', ');
-    const clauses: string[] = [`id IN (${placeholders})`];
+    if (options.allowedVisibilityScopes && options.allowedVisibilityScopes.length === 0) {
+      return [];
+    }
+    const clauses: string[] = ['id IN (SELECT value FROM json_each(?))'];
+    const params: Array<string | number> = [JSON.stringify(ids)];
     if (options.excludeTainted) {
       clauses.push('tainted = 0');
     }
     if (options.excludeExternalUntrusted) {
       clauses.push("origin != 'external_untrusted'");
     }
-    const rows = db
-      .prepare(`SELECT * FROM episodes WHERE ${clauses.join(' AND ')} ORDER BY seq ASC`)
-      .all(...ids) as Array<Parameters<SqliteBrainStore['mapEpisodeRow']>[0]>;
+    if (options.allowedVisibilityScopes) {
+      clauses.push('visibility_scope IN (SELECT value FROM json_each(?))');
+      params.push(JSON.stringify(options.allowedVisibilityScopes));
+    }
+    const rows = this.prepareCached(
+      `SELECT * FROM episodes WHERE ${clauses.join(' AND ')} ORDER BY seq ASC`,
+    ).all(...params) as Array<Parameters<SqliteBrainStore['mapEpisodeRow']>[0]>;
     return rows.map((row) => this.mapEpisodeRow(row));
   }
 
@@ -1896,10 +1949,12 @@ export class SqliteBrainStore implements BrainStore {
     options: Omit<EpisodeQueryOptions, 'limit'> = {},
   ): EpisodeRecord[] {
     if (limit <= 0) return [];
+    if (options.allowedVisibilityScopes && options.allowedVisibilityScopes.length === 0) {
+      return [];
+    }
     const matchExpr = buildFtsMatchQuery(query);
     if (!matchExpr) return [];
 
-    const db = this.getDb();
     const clauses: string[] = ['episodes_fts MATCH ?'];
     const params: Array<string | number> = [matchExpr];
 
@@ -1913,18 +1968,20 @@ export class SqliteBrainStore implements BrainStore {
       clauses.push('e.character_id = ?');
       params.push(options.characterId);
     }
+    if (options.allowedVisibilityScopes) {
+      clauses.push('e.visibility_scope IN (SELECT value FROM json_each(?))');
+      params.push(JSON.stringify(options.allowedVisibilityScopes));
+    }
     params.push(limit);
 
-    const rows = db
-      .prepare(
-        `SELECT e.*
-         FROM episodes_fts
-         JOIN episodes e ON e.id = episodes_fts.episode_id
-         WHERE ${clauses.join(' AND ')}
-         ORDER BY bm25(episodes_fts) ASC, e.seq DESC
-         LIMIT ?`,
-      )
-      .all(...params) as Array<Parameters<SqliteBrainStore['mapEpisodeRow']>[0]>;
+    const rows = this.prepareCached(
+      `SELECT e.*
+       FROM episodes_fts
+       JOIN episodes e ON e.id = episodes_fts.episode_id
+       WHERE ${clauses.join(' AND ')}
+       ORDER BY bm25(episodes_fts) ASC, e.seq DESC
+       LIMIT ?`,
+    ).all(...params) as Array<Parameters<SqliteBrainStore['mapEpisodeRow']>[0]>;
 
     return rows.map((row) => this.mapEpisodeRow(row));
   }
@@ -1984,12 +2041,11 @@ export class SqliteBrainStore implements BrainStore {
 
   public searchUserNotesFts(query: string, limit = 5): UserNoteFtsHit[] {
     if (limit <= 0) return [];
-    const db = this.getDb();
     const trimmed = query.trim();
     if (!trimmed) {
-      const rows = db
-        .prepare('SELECT slug, title, summary, tags_json FROM user_notes_fts LIMIT ?')
-        .all(limit) as Array<{
+      const rows = this.prepareCached(
+        'SELECT slug, title, summary, tags_json FROM user_notes_fts LIMIT ?',
+      ).all(limit) as Array<{
         slug: string;
         title: string;
         summary: string;
@@ -2006,15 +2062,13 @@ export class SqliteBrainStore implements BrainStore {
     const matchExpr = buildFtsMatchQuery(trimmed);
     if (!matchExpr) return [];
 
-    const rows = db
-      .prepare(
-        `SELECT slug, title, summary, tags_json
-         FROM user_notes_fts
-         WHERE user_notes_fts MATCH ?
-         ORDER BY bm25(user_notes_fts) ASC
-         LIMIT ?`,
-      )
-      .all(matchExpr, limit) as Array<{
+    const rows = this.prepareCached(
+      `SELECT slug, title, summary, tags_json
+       FROM user_notes_fts
+       WHERE user_notes_fts MATCH ?
+       ORDER BY bm25(user_notes_fts) ASC
+       LIMIT ?`,
+    ).all(matchExpr, limit) as Array<{
       slug: string;
       title: string;
       summary: string;
@@ -2046,6 +2100,7 @@ export class SqliteBrainStore implements BrainStore {
     mode_affinity: string;
     character_id: string;
     visibility_scope: string;
+    trigger_cues_json?: string;
     provenance_episode_ids_json: string;
     updated_at: string;
   }): MentalStateSlotRecord {
@@ -2062,6 +2117,9 @@ export class SqliteBrainStore implements BrainStore {
       modeAffinity: row.mode_affinity,
       characterId: row.character_id,
       visibilityScope: row.visibility_scope,
+      triggerCues: row.trigger_cues_json
+        ? (JSON.parse(row.trigger_cues_json) as string[])
+        : [],
       provenanceEpisodeIds: JSON.parse(row.provenance_episode_ids_json) as string[],
       updatedAt: row.updated_at,
     });
@@ -2089,10 +2147,10 @@ export class SqliteBrainStore implements BrainStore {
     const evidenceSessionCount = Math.max(0, Math.floor(input.evidenceSessionCount ?? 1));
     const updatedAt = input.updatedAt ?? this.clock.nowIso();
 
-    return this.runInTransaction((db) => {
-      const existingRow = db
-        .prepare('SELECT * FROM mental_state_slots WHERE character_id = ? AND slot_key = ?')
-        .get(characterId, input.slotKey) as
+    return this.runInTransaction(() => {
+      const existingRow = this.prepareCached(
+        'SELECT * FROM mental_state_slots WHERE character_id = ? AND slot_key = ?',
+      ).get(characterId, input.slotKey) as
         | Parameters<SqliteBrainStore['mapMentalSlotRow']>[0]
         | undefined;
 
@@ -2103,15 +2161,30 @@ export class SqliteBrainStore implements BrainStore {
         new Set([...existingProvenance, ...(input.provenanceEpisodeIds ?? [])]),
       );
 
-      const items = input.items ? [...input.items] : existingRow ? (JSON.parse(existingRow.items_json) as MentalSlotItem[]) : [];
+      const existingTriggerCues = existingRow?.trigger_cues_json
+        ? (JSON.parse(existingRow.trigger_cues_json) as string[])
+        : [];
+      const mergedTriggerCues = Array.from(
+        new Set(
+          [...existingTriggerCues, ...(input.triggerCues ?? [])]
+            .map((c) => c.trim())
+            .filter((c) => c.length > 0),
+        ),
+      ).slice(0, 24);
 
-      db.prepare(
+      const items = input.items
+        ? [...input.items]
+        : existingRow
+          ? (JSON.parse(existingRow.items_json) as MentalSlotItem[])
+          : [];
+
+      this.prepareCached(
         `INSERT INTO mental_state_slots (
           slot_key, family, format, summary_text, items_json,
           epistemic_kind, confidence, evidence_session_count,
-          mode_affinity, character_id, visibility_scope,
+          mode_affinity, character_id, visibility_scope, trigger_cues_json,
           provenance_episode_ids_json, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(character_id, slot_key) DO UPDATE SET
           family = excluded.family,
           format = excluded.format,
@@ -2122,6 +2195,7 @@ export class SqliteBrainStore implements BrainStore {
           evidence_session_count = MAX(mental_state_slots.evidence_session_count, excluded.evidence_session_count),
           mode_affinity = excluded.mode_affinity,
           visibility_scope = excluded.visibility_scope,
+          trigger_cues_json = excluded.trigger_cues_json,
           provenance_episode_ids_json = excluded.provenance_episode_ids_json,
           updated_at = excluded.updated_at`,
       ).run(
@@ -2136,43 +2210,61 @@ export class SqliteBrainStore implements BrainStore {
         modeAffinity,
         characterId,
         visibilityScope,
+        JSON.stringify(mergedTriggerCues),
         JSON.stringify(mergedProvenance),
         updatedAt,
       );
 
-      const saved = db
-        .prepare('SELECT * FROM mental_state_slots WHERE character_id = ? AND slot_key = ?')
-        .get(characterId, input.slotKey) as Parameters<SqliteBrainStore['mapMentalSlotRow']>[0];
+      this.mentalSlotsRevision += 1;
+
+      const saved = this.prepareCached(
+        'SELECT * FROM mental_state_slots WHERE character_id = ? AND slot_key = ?',
+      ).get(characterId, input.slotKey) as Parameters<SqliteBrainStore['mapMentalSlotRow']>[0];
       return this.mapMentalSlotRow(saved);
     });
   }
 
-  public listMentalStateSlots(characterId = 'neeko'): MentalStateSlotRecord[] {
-    const db = this.getDb();
-    const rows = db
-      .prepare(
+  public listMentalStateSlots(
+    characterId = 'neeko',
+    options?: { readonly allowedVisibilityScopes?: readonly string[] },
+  ): MentalStateSlotRecord[] {
+    if (options?.allowedVisibilityScopes) {
+      if (options.allowedVisibilityScopes.length === 0) return [];
+      const rows = this.prepareCached(
         `SELECT * FROM mental_state_slots
          WHERE character_id = ?
+           AND visibility_scope IN (SELECT value FROM json_each(?))
          ORDER BY family ASC, slot_key ASC, id ASC`,
-      )
-      .all(characterId) as Array<Parameters<SqliteBrainStore['mapMentalSlotRow']>[0]>;
+      ).all(characterId, JSON.stringify(options.allowedVisibilityScopes)) as Array<
+        Parameters<SqliteBrainStore['mapMentalSlotRow']>[0]
+      >;
+      return rows.map((row) => this.mapMentalSlotRow(row));
+    }
+
+    const rows = this.prepareCached(
+      `SELECT * FROM mental_state_slots
+       WHERE character_id = ?
+       ORDER BY family ASC, slot_key ASC, id ASC`,
+    ).all(characterId) as Array<Parameters<SqliteBrainStore['mapMentalSlotRow']>[0]>;
     return rows.map((row) => this.mapMentalSlotRow(row));
   }
 
   public getMentalStateSlotById(slotId: number): MentalStateSlotRecord | null {
-    const db = this.getDb();
-    const row = db
-      .prepare('SELECT * FROM mental_state_slots WHERE id = ?')
-      .get(slotId) as Parameters<SqliteBrainStore['mapMentalSlotRow']>[0] | undefined;
+    const row = this.prepareCached('SELECT * FROM mental_state_slots WHERE id = ?').get(
+      slotId,
+    ) as Parameters<SqliteBrainStore['mapMentalSlotRow']>[0] | undefined;
     return row ? this.mapMentalSlotRow(row) : null;
   }
 
-  public getMentalStateSnapshot(characterId = 'neeko'): MentalStateSnapshot {
+  public getMentalStateSnapshot(
+    characterId = 'neeko',
+    options?: { readonly allowedVisibilityScopes?: readonly string[] },
+  ): MentalStateSnapshot {
     return {
       characterId,
       alreadyInjectedKernel: ['CORE.md', 'user_rules.md'],
       transientMoodDecoupled: true,
-      slots: this.listMentalStateSlots(characterId),
+      slots: this.listMentalStateSlots(characterId, options),
       generatedAt: this.clock.nowIso(),
     };
   }
@@ -2183,9 +2275,9 @@ export class SqliteBrainStore implements BrainStore {
   ): MentalStateSlotRecord | null {
     const nowIso = this.clock.nowIso();
     return this.runInTransaction((db) => {
-      const row = db
-        .prepare('SELECT * FROM mental_state_slots WHERE id = ?')
-        .get(slotId) as Parameters<SqliteBrainStore['mapMentalSlotRow']>[0] | undefined;
+      const row = this.prepareCached('SELECT * FROM mental_state_slots WHERE id = ?').get(
+        slotId,
+      ) as Parameters<SqliteBrainStore['mapMentalSlotRow']>[0] | undefined;
       if (!row) return null;
 
       const clamped = Math.max(0.05, Math.min(1, nextConfidence));
@@ -2207,9 +2299,11 @@ export class SqliteBrainStore implements BrainStore {
         slotId,
       );
 
-      const updated = db
-        .prepare('SELECT * FROM mental_state_slots WHERE id = ?')
-        .get(slotId) as Parameters<SqliteBrainStore['mapMentalSlotRow']>[0];
+      this.mentalSlotsRevision += 1;
+
+      const updated = this.prepareCached('SELECT * FROM mental_state_slots WHERE id = ?').get(
+        slotId,
+      ) as Parameters<SqliteBrainStore['mapMentalSlotRow']>[0];
       return this.mapMentalSlotRow(updated);
     });
   }

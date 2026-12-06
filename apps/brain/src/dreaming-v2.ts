@@ -40,6 +40,7 @@ export const DreamingV2SlotUpdateSchema = z.object({
   epistemicKind: EpistemicKindSchema.default('observation'),
   confidence: z.number().min(0).max(1).default(0.8),
   modeAffinity: MemoryModeAffinitySchema.optional(),
+  triggerCues: z.array(z.string().min(1)).max(12).default([]),
   provenanceEpisodeIds: z.array(z.string().min(1)).default([]),
 });
 
@@ -225,6 +226,7 @@ export async function runChunkedDreamingV2(
 
     const systemParts = [
       'Distill clean owner-trusted episodes into Neeko diary highlights, Wiki-hygiene user notes (reuse existing slugs and merge incrementally), and MindMem mental-state slot updates (commitments/open_loops, goals, turning points, somatic traces, relationship residue, role stance).',
+      'For each updated slot, include 3-8 short situational/semantic `triggerCues` (including indirect mood or context paraphrases that should recall this slot at 0ms online latency).',
       'Always attach valid `provenanceEpisodeIds` from the episode IDs provided in this batch.',
     ];
     if (options.soulExcerpt?.trim()) {
@@ -386,6 +388,7 @@ export async function runChunkedDreamingV2(
         epistemicKind: slotUpd.epistemicKind,
         confidence: slotUpd.confidence,
         modeAffinity: slotUpd.modeAffinity,
+        triggerCues: slotUpd.triggerCues,
         provenanceEpisodeIds: fallbackProv,
         updatedAt: batchNowIso,
       });
