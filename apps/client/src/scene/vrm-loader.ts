@@ -17,6 +17,7 @@ import {
   patchVrmFaceMaterialsWithSdf,
   type FaceSdfShaderHandle,
 } from './vrm/face-sdf-shader.js';
+import { attachKtx2Loader } from './vrm/ktx2-loader.js';
 import { createZeroBonePoseMap, writeRelaxedIdlePose } from '../engine/gesture-engine.js';
 import { clamp } from '../engine/math.js';
 import {
@@ -356,8 +357,7 @@ export function initializeNormalizedVrm(vrm: VRM, displayName: string): LoadedVr
 export function createVrmGltfLoader(renderer?: THREE.WebGLRenderer): GLTFLoader {
   const loader = new GLTFLoader();
   loader.register((parser) => new VRMLoaderPlugin(parser));
-  // Optional renderer parameter reserved for #78 KTX2Loader hook (`attachKtx2Loader(loader, renderer)`).
-  void renderer;
+  attachKtx2Loader(loader, renderer);
   return loader;
 }
 
