@@ -220,8 +220,12 @@ export class OpenAICompatibleProvider
   private async postChatCompletion(
     endpoint: { baseUrl: string; apiKey: string; model: string },
     payload: Record<string, unknown>,
+    callerSignal?: AbortSignal,
   ): Promise<{ response: ChatCompletionApiResponse; usage: ReasoningUsage }> {
-    const signal = AbortSignal.timeout(this.timeoutMs);
+    const timeoutSignal = AbortSignal.timeout(this.timeoutMs);
+    const signal = callerSignal
+      ? AbortSignal.any([timeoutSignal, callerSignal])
+      : timeoutSignal;
     const res = await this.fetchFn(`${endpoint.baseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
@@ -262,6 +266,7 @@ export class OpenAICompatibleProvider
       readonly outputSchema: { parse(data: unknown): TOutput };
       readonly temperature?: number;
       readonly maxTokens?: number;
+      readonly signal?: AbortSignal;
     },
   ): Promise<ReasoningStructuredResponse<TOutput>> {
     const baseMessages = toOpenAiMessages(
@@ -306,6 +311,7 @@ export class OpenAICompatibleProvider
         completion = await this.postChatCompletion(
           endpoint,
           useJsonFormat ? { ...basePayload, response_format: { type: 'json_object' } } : basePayload,
+          request.signal,
         );
       } catch (err) {
         const httpErr = err as Error & { httpStatus?: number; bodyText?: string };
@@ -316,7 +322,7 @@ export class OpenAICompatibleProvider
           isUnsupportedJsonObjectError(httpErr.httpStatus, httpErr.bodyText ?? '')
         ) {
           this.supportsJsonObject = false;
-          completion = await this.postChatCompletion(endpoint, basePayload);
+          completion = await this.postChatCompletion(endpoint, basePayload, request.signal);
         } else {
           throw err;
         }
@@ -393,6 +399,7 @@ export class OpenAICompatibleProvider
         model: this.model,
       },
       payload,
+      request.signal,
     );
 
     const msg = response.choices?.[0]?.message;
@@ -444,6 +451,12 @@ export class OpenAICompatibleProvider
     const systemPrompt = [
       'You are Neeko. Express the given calm structured facts in Neeko’s authentic voice according to SOUL.md.',
       'NEVER use robotic customer-service phrases ("好的，我明白了", "请问还有什么可以帮您", "非常抱歉给您带来不便", "感谢您的耐心等待", "为您查询到").',
+      ...(input.mindGuidance
+        ? [
+            `Mind Director Guidance (mode=${input.mindGuidance.interactionMode}): ${input.mindGuidance.directorNote}`,
+            'If `mindGuidance.silentInformCues` is present, NEVER mention or expose those private cues explicitly — only let them subtly shape your warmth, conciseness, and pacing.',
+          ]
+        : []),
       'Return a single JSON object with fields: utterance (1-600 chars), channel ("im"|"call_invite"|"silent_log"), priority ("low"|"normal"|"high"|"urgent"), optional suggestedMoment ("late_night_coding"|"long_time_no_see"|"milestone_celebration"|"caught_bluffing"|null), and optional avatarCommand.',
       `SOUL & Boundaries:\n${input.soulExcerpt}`,
     ].join('\n\n');
@@ -453,6 +466,7 @@ export class OpenAICompatibleProvider
       emotionState: input.emotionState,
       recentMessages: input.recentMessages,
       pendingApproval: input.pendingApproval ?? null,
+      ...(input.mindGuidance ? { mindGuidance: input.mindGuidance } : {}),
       facts: input.facts,
     });
 
@@ -468,6 +482,7 @@ export class OpenAICompatibleProvider
           messages: [{ role: 'user', content: userContent }],
           outputSchema: PersonaExpressionOutputSchema,
           temperature: 0.65,
+          ...(input.signal ? { signal: input.signal } : {}),
         },
       );
 

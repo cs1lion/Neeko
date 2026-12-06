@@ -1,6 +1,11 @@
 import { SpanKind, SpanStatusCode, trace, type Span, type Tracer } from '@opentelemetry/api';
 import { ATTR, SPAN_NAMES } from '@neeko/telemetry';
-import type { VoiceBodyState, VoiceCallTodo, VoiceContextSnapshot } from '@neeko/protocol';
+import type {
+  AnticipatoryTriggerCard,
+  VoiceBodyState,
+  VoiceCallTodo,
+  VoiceContextSnapshot,
+} from '@neeko/protocol';
 import { DirectiveStreamParser } from './directive-stream-parser.js';
 import { sanitizeDiagnosticError } from './ws-proxy.js';
 
@@ -96,6 +101,7 @@ export function buildVoiceSystemPrompt(
     capabilitiesBlock?: string;
     fillerText?: string;
     enableFishEmotionTags?: boolean;
+    matchedCards?: readonly AnticipatoryTriggerCard[];
   } = {},
 ): string {
   const maxReplyChars = options.maxReplyChars ?? 120;
@@ -121,17 +127,39 @@ export function buildVoiceSystemPrompt(
 
   if (context) {
     parts.push(`灵魂与准则：\n${context.soulExcerpt}`);
+    if (
+      context.userRulesExcerpt &&
+      context.userRulesExcerpt.trim().length > 0 &&
+      !context.soulExcerpt.includes(context.userRulesExcerpt.trim())
+    ) {
+      parts.push(`不可违背规则：\n${context.userRulesExcerpt.trim()}`);
+    }
     parts.push(
       `当前情绪：valence=${context.emotionState.current.valence.toFixed(2)}, arousal=${context.emotionState.current.arousal.toFixed(2)}, affection=${context.emotionState.current.affection.toFixed(2)}`,
     );
-    if (context.recentDiarySummary) {
-      parts.push(`近期观察日记：\n${context.recentDiarySummary}`);
+    if (context.activeMomentSummary) {
+      parts.push(`当前情绪时刻：${context.activeMomentSummary}`);
     }
-    if (context.recentTurnHighlights.length > 0) {
-      parts.push(`最近记忆对话：\n${context.recentTurnHighlights.join('\n')}`);
+    if (context.voiceMemoryContext && context.voiceMemoryContext.trim().length > 0) {
+      parts.push(`记忆要点（精简语音视图）：\n${context.voiceMemoryContext}`);
+    } else {
+      if (context.recentDiarySummary) {
+        parts.push(`近期观察日记：\n${context.recentDiarySummary}`);
+      }
+      if (context.recentTurnHighlights.length > 0) {
+        parts.push(`最近记忆对话：\n${context.recentTurnHighlights.join('\n')}`);
+      }
     }
     if (context.pendingApprovalsSummary.length > 0) {
       parts.push(`待审批事项：\n${context.pendingApprovalsSummary.join('\n')}`);
+    }
+    if (options.matchedCards && options.matchedCards.length > 0) {
+      const cardLines = options.matchedCards.map((c) =>
+        c.discretion === 'silent_inform'
+          ? `- [silent_inform · 勿点破] ${c.directorNote}（参考：${c.evidenceSummary}）`
+          : `- [可自然提起] ${c.directorNote}（事实依据：${c.evidenceSummary}）`,
+      );
+      parts.push(`【本回合 0ms 激活的心智卡片】\n${cardLines.join('\n')}`);
     }
   } else {
     parts.push('性格：嘴硬心软、俏皮敏锐、关心主人但不说机械客服模板。');

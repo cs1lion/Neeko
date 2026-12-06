@@ -2,6 +2,10 @@ import { z } from 'zod';
 import { ToolFactSchema } from './always-on.js';
 import { StructuredDirectiveChannelsSchema } from './choreography.js';
 import { EmotionStateSchema } from './emotion.js';
+import {
+  AnticipatoryTriggerCardSchema,
+  PreVerbalSomaticPrimingSchema,
+} from './memory-v2.js';
 import { TraceparentSchema } from './traceparent.js';
 
 /**
@@ -131,6 +135,7 @@ export const VoiceServerMessageSchema = z.discriminatedUnion('type', [
     budgetRemainingCny: z.number().nonnegative(),
     vadProfile: VoiceVadProfileSchema,
     contextStatus: z.enum(['loaded', 'degraded']),
+    somaticPriming: PreVerbalSomaticPrimingSchema.nullable().optional(),
   }),
   z.object({
     type: z.literal('voice.asr.transcript'),
@@ -388,11 +393,17 @@ export type VoiceToolDescriptor = z.infer<typeof VoiceToolDescriptorSchema>;
 
 export const VoiceContextSnapshotSchema = z.object({
   soulExcerpt: z.string().min(1),
+  userRulesExcerpt: z.string().optional(),
   emotionState: EmotionStateSchema,
+  activeMomentSummary: z.string().nullable().optional(),
   recentDiarySummary: z.string(),
   recentTurnHighlights: z.array(z.string()),
   pendingApprovalsSummary: z.array(z.string()),
   availableTools: z.array(VoiceToolDescriptorSchema),
+  voiceMemoryContext: z.string().optional(),
+  voiceMemoryTokensEst: z.number().int().nonnegative().optional(),
+  anticipatoryCards: z.array(AnticipatoryTriggerCardSchema).max(5).optional(),
+  somaticPriming: PreVerbalSomaticPrimingSchema.nullable().optional(),
 });
 export type VoiceContextSnapshot = z.infer<typeof VoiceContextSnapshotSchema>;
 

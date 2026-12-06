@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
   createInitialEmotionState,
+  decayMood,
   systemClock,
   type Clock,
   type EmotionState,
@@ -42,6 +43,8 @@ export interface UpsertUserNoteInput {
   readonly tags?: readonly string[];
   readonly summary: string;
   readonly content: string;
+  readonly links?: readonly string[];
+  readonly provenanceEpisodeIds?: readonly string[];
 }
 
 export interface RecordPastMessageInput {
@@ -81,6 +84,28 @@ async function readFileIfExists(filePath: string): Promise<string | null> {
     }
     throw err;
   }
+}
+
+function extractSearchTokens(rawQuery: string): string[] {
+  const lower = rawQuery.trim().toLowerCase();
+  if (!lower) return [];
+  const tokens = new Set<string>();
+  const wordRe = /[a-z0-9_+#.-]+/g;
+  for (const m of lower.matchAll(wordRe)) {
+    if (m[0].length > 0) tokens.add(m[0]);
+  }
+  const cjkRe = /[\u4e00-\u9fff\u3400-\u4dbf]+/g;
+  for (const m of lower.matchAll(cjkRe)) {
+    const run = m[0];
+    if (run.length === 1) {
+      tokens.add(run);
+    } else {
+      for (let i = 0; i < run.length - 1; i += 1) {
+        tokens.add(run.slice(i, i + 2));
+      }
+    }
+  }
+  return Array.from(tokens);
 }
 
 export function sanitizeNoteSlug(rawSlug: string): string {
@@ -176,6 +201,7 @@ export class FileMemoryStore {
         lastDiaryDate: null,
         lastMoodDecayAt: null,
         digestedEventIds: [],
+        lastDigestedEpisodeSeq: 0,
       } satisfies DreamingState);
     }
   }
@@ -240,6 +266,17 @@ export class FileMemoryStore {
     const tags = [...(input.tags ?? [])];
     const index = await this.listUserNoteIndex();
     const existing = index.find((item) => item.slug === safeSlug);
+    const links = input.links
+      ? Array.from(new Set(input.links.map((s) => s.trim()).filter((s) => s.length > 0)))
+      : existing?.links;
+    const provenanceEpisodeIds = input.provenanceEpisodeIds
+      ? Array.from(
+          new Set([
+            ...(existing?.provenanceEpisodeIds ?? []),
+            ...input.provenanceEpisodeIds.map((s) => s.trim()).filter((s) => s.length > 0),
+          ]),
+        )
+      : existing?.provenanceEpisodeIds;
 
     const entry: UserNoteIndexEntry = {
       id: input.id ?? existing?.id ?? `note_${safeSlug}`,
@@ -248,6 +285,10 @@ export class FileMemoryStore {
       tags,
       summary: input.summary,
       updatedAt: nowIso,
+      ...(links && links.length > 0 ? { links } : {}),
+      ...(provenanceEpisodeIds && provenanceEpisodeIds.length > 0
+        ? { provenanceEpisodeIds }
+        : {}),
     };
 
     const markdown = serializeFrontmatterDocument(
@@ -258,6 +299,10 @@ export class FileMemoryStore {
         tags,
         summary: entry.summary,
         updatedAt: entry.updatedAt,
+        ...(entry.links ? { links: entry.links } : {}),
+        ...(entry.provenanceEpisodeIds
+          ? { provenanceEpisodeIds: entry.provenanceEpisodeIds }
+          : {}),
       },
       input.content,
     );
@@ -277,25 +322,68 @@ export class FileMemoryStore {
   public async searchUserNotes(query: string, limit = 5): Promise<UserNoteDocument[]> {
     const q = query.trim().toLowerCase();
     const index = await this.listUserNoteIndex();
-    const matchedEntries = index
-      .filter((entry) => {
-        if (!q) return true;
-        return (
-          entry.title.toLowerCase().includes(q) ||
-          entry.summary.toLowerCase().includes(q) ||
-          entry.tags.some((t) => t.toLowerCase().includes(q))
-        );
-      })
-      .slice(0, Math.max(0, limit));
+    if (limit <= 0) return [];
+    if (!q) {
+      const docs: UserNoteDocument[] = [];
+      for (const entry of index.slice(0, limit)) {
+        const doc = await this.readUserNoteBySlug(entry.slug);
+        if (doc) docs.push(doc);
+      }
+      return docs;
+    }
 
-    const docs: UserNoteDocument[] = [];
-    for (const entry of matchedEntries) {
-      const doc = await this.readUserNoteBySlug(entry.slug);
-      if (doc) {
-        docs.push(doc);
+    const queryTokens = extractSearchTokens(q);
+    const scored: Array<{ doc: UserNoteDocument; score: number }> = [];
+    const deferredEntries: UserNoteIndexEntry[] = [];
+
+    for (const entry of index) {
+      const metaText = `${entry.title}\n${entry.summary}\n${entry.tags.join(' ')}`.toLowerCase();
+      let metaScore = 0;
+      if (metaText.includes(q)) {
+        metaScore = 100;
+      } else {
+        for (const tok of queryTokens) {
+          if (metaText.includes(tok)) {
+            metaScore += tok.length >= 2 ? 2 : 1;
+          }
+        }
+      }
+
+      if (metaScore > 0) {
+        const doc = await this.readUserNoteBySlug(entry.slug);
+        if (doc) {
+          const full = `${metaText}\n${doc.content}`.toLowerCase();
+          const finalScore = full.includes(q) ? Math.max(metaScore, 100) : metaScore;
+          scored.push({ doc, score: finalScore });
+        }
+      } else {
+        deferredEntries.push(entry);
       }
     }
-    return docs;
+
+    if (scored.length < limit) {
+      for (const entry of deferredEntries) {
+        const doc = await this.readUserNoteBySlug(entry.slug);
+        if (!doc) continue;
+        const bodyLower = doc.content.toLowerCase();
+        if (bodyLower.includes(q)) {
+          scored.push({ doc, score: 80 });
+          continue;
+        }
+        let overlap = 0;
+        for (const tok of queryTokens) {
+          if (bodyLower.includes(tok)) {
+            overlap += tok.length >= 2 ? 2 : 1;
+          }
+        }
+        if (overlap > 0) {
+          scored.push({ doc, score: overlap });
+        }
+      }
+    }
+
+    scored.sort((a, b) => b.score - a.score);
+    return scored.slice(0, limit).map((item) => item.doc);
   }
 
   // ---------------------------------------------------------------------------
@@ -410,6 +498,23 @@ export class FileMemoryStore {
   }
 
   /**
+   * Read-time decay projection: returns the live EmotionState decayed from
+   * `state.updatedAt` up to `clock.nowMs()`, automatically clearing expired
+   * ActiveMoments without mutating `mood_state.json`.
+   */
+  public async loadLiveMoodState(clock: Clock = this.clock): Promise<PersistedMoodFile> {
+    const persisted = await this.loadMoodState();
+    const anchorMs = Date.parse(persisted.state.updatedAt);
+    const elapsedMinutes = Number.isFinite(anchorMs)
+      ? Math.max(0, (clock.nowMs() - anchorMs) / 60_000)
+      : 0;
+    return {
+      ...persisted,
+      state: decayMood(persisted.state, elapsedMinutes),
+    };
+  }
+
+  /**
    * Persists `EmotionState`. If `appliedEventId` is already present in the bounded
    * `lastAppliedEventIds` window, skips writing and returns `false` for crash-replay idempotency.
    */
@@ -446,14 +551,16 @@ export class FileMemoryStore {
         lastDiaryDate: null,
         lastMoodDecayAt: null,
         digestedEventIds: [],
+        lastDigestedEpisodeSeq: 0,
       };
     }
     return DreamingStateSchema.parse(JSON.parse(raw));
   }
 
   public async saveDreamingState(
-    next: Omit<DreamingState, 'version' | 'digestedEventIds'> & {
+    next: Omit<DreamingState, 'version' | 'digestedEventIds' | 'lastDigestedEpisodeSeq'> & {
       readonly newDigestedIds: readonly string[];
+      readonly lastDigestedEpisodeSeq?: number;
     },
   ): Promise<DreamingState> {
     const current = await this.loadDreamingState();
@@ -469,6 +576,7 @@ export class FileMemoryStore {
       lastDiaryDate: next.lastDiaryDate,
       lastMoodDecayAt: next.lastMoodDecayAt,
       digestedEventIds: rolled,
+      lastDigestedEpisodeSeq: next.lastDigestedEpisodeSeq ?? current.lastDigestedEpisodeSeq ?? 0,
     };
     await atomicWriteJson(this.dreamingStatePath, updated);
     return updated;

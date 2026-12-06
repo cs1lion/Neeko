@@ -119,6 +119,38 @@ const SPAN_STATUS_ERROR = 2;
 /** `SpanKind.CLIENT` without importing OTel into `@neeko/memory`. */
 const SPAN_KIND_CLIENT = 3;
 
+/**
+ * Incrementally merges newly distilled note content into an existing note without
+ * blind-overwriting prior knowledge or duplicating identical lines.
+ */
+export function mergeUserNoteContent(existingContent: string, incomingContent: string): string {
+  const existingTrimmed = existingContent.trim();
+  const incomingTrimmed = incomingContent.trim();
+  if (!existingTrimmed) return incomingTrimmed;
+  if (!incomingTrimmed) return existingTrimmed;
+  if (incomingTrimmed.includes(existingTrimmed)) return incomingTrimmed;
+  if (existingTrimmed.includes(incomingTrimmed)) return existingTrimmed;
+
+  const existingLines = new Set(
+    existingTrimmed
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => l.length > 0),
+  );
+  const novelLines = incomingTrimmed
+    .split('\n')
+    .filter((line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return false;
+      return !existingLines.has(trimmed);
+    });
+
+  if (novelLines.length === 0) {
+    return existingTrimmed;
+  }
+  return `${existingTrimmed}\n\n${novelLines.join('\n')}`;
+}
+
 export interface RunNightlyDreamingOptions {
   readonly memoryStore: FileMemoryStore;
   readonly reasoningProvider: ReasoningModelProvider;
@@ -132,6 +164,8 @@ export interface RunNightlyDreamingOptions {
    * call is wrapped in a `gen_ai.chat` span with model + token usage (#77).
    */
   readonly tracer?: DreamingTracerLike;
+  /** Hard AbortSignal to cancel the underlying LLM call and prevent zombie writes on timeout (#66). */
+  readonly signal?: AbortSignal;
 }
 
 export interface NightlyDreamingResult {
@@ -227,7 +261,12 @@ export async function runNightlyDreaming(
   ]);
 
   const digestedSet = new Set(dreamState.digestedEventIds);
-  const incrementalEvents = options.events.filter((evt) => !digestedSet.has(evt.id));
+  const incrementalEvents = options.events.filter(
+    (evt) =>
+      !digestedSet.has(evt.id) &&
+      evt.tainted !== true &&
+      evt.origin !== 'external_untrusted',
+  );
 
   // Strict same-day idempotency: if already digested today and no new events exist, no-op
   if (dreamState.lastDiaryDate === diaryDate && incrementalEvents.length === 0) {
@@ -241,12 +280,18 @@ export async function runNightlyDreaming(
     };
   }
 
+  if (options.signal?.aborted) {
+    throw options.signal.reason instanceof Error
+      ? options.signal.reason
+      : new Error('Nightly dreaming aborted before execution');
+  }
+
   const eventLines = incrementalEvents.map(
     (evt) => `- [${evt.source}] ${evt.summary} (${evt.timestamp})`,
   );
 
   const systemParts = [
-    'Distill today events into Neeko diary highlights, brief reflection, and optional user notes. Preserve any [room_interaction] highlights in the diary and distill recurring room habits into a "room-habits" note.',
+    'Distill today events into Neeko diary highlights, brief reflection, and optional user notes. Preserve any [room_interaction] highlights in the diary and distill recurring room habits into a "room-habits" note. When updating an existing user note, preserve valid historical entries and merge incrementally rather than overwriting.',
   ];
   if (options.soulExcerpt && options.soulExcerpt.trim().length > 0) {
     systemParts.push(`Persona voice & style guidance:\n${options.soulExcerpt.trim()}`);
@@ -254,11 +299,15 @@ export async function runNightlyDreaming(
 
   const userParts: string[] = [`Date: ${diaryDate}`];
   if (options.existingNoteSummaries && options.existingNoteSummaries.length > 0) {
-    const noteLines = options.existingNoteSummaries.map(
-      (n) => `* [${n.slug}] ${n.title} (tags: ${n.tags.join(', ')})`,
+    const loadedNotes = await Promise.all(
+      options.existingNoteSummaries.slice(0, 12).map(async (n) => {
+        const doc = await options.memoryStore.readUserNoteBySlug(n.slug).catch(() => null);
+        const excerpt = doc?.content ? ` — ${doc.content.replace(/\s+/g, ' ').slice(0, 140)}` : '';
+        return `* [${n.slug}] ${n.title} (tags: ${n.tags.join(', ')})${excerpt}`;
+      }),
     );
     userParts.push(
-      `Existing user_notes index (prefer reusing existing slugs when updating topics):\n${noteLines.join('\n')}`,
+      `Existing user_notes index (read-before-write; reuse existing slugs and merge incrementally):\n${loadedNotes.join('\n')}`,
     );
   }
   userParts.push(
@@ -278,11 +327,19 @@ export async function runNightlyDreaming(
       ],
       outputSchema: DreamingDigestOutputSchema,
       temperature: 0.2,
+      ...(options.signal ? { signal: options.signal } : {}),
     });
 
   const response = options.tracer
     ? await withDreamingChatSpan(options.tracer, options.reasoningProvider.providerId, runDigest)
     : await runDigest();
+
+  // Guard against zombie disk writes if timeout/abort fired while response was in flight (#66)
+  if (options.signal?.aborted) {
+    throw options.signal.reason instanceof Error
+      ? options.signal.reason
+      : new Error('Nightly dreaming aborted before persisting memory');
+  }
 
   const digest = response.data;
   const moodAnchorIso = dreamState.lastMoodDecayAt ?? moodFile.state.updatedAt;
@@ -307,10 +364,20 @@ export async function runNightlyDreaming(
     sectionBody: sectionLines.join('\n'),
   });
 
-  // Step 2: Update user_notes/ + _index.json
+  // Step 2: Incrementally merge & update user_notes/ + _index.json (never blind-overwrite)
   const updatedNoteSlugs: string[] = [];
   for (const note of digest.noteUpdates) {
-    const saved = await options.memoryStore.upsertUserNote(note);
+    const existingDoc = await options.memoryStore.readUserNoteBySlug(note.slug).catch(() => null);
+    const mergedContent = existingDoc
+      ? mergeUserNoteContent(existingDoc.content, note.content)
+      : note.content;
+    const saved = await options.memoryStore.upsertUserNote({
+      ...note,
+      tags: existingDoc
+        ? Array.from(new Set([...existingDoc.tags, ...note.tags]))
+        : note.tags,
+      content: mergedContent,
+    });
     updatedNoteSlugs.push(saved.slug);
   }
 

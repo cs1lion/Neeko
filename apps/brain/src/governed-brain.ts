@@ -39,6 +39,20 @@ import { OutboxDispatcher } from './outbox.js';
 import { expressWithGuardrails, StubPersonaProvider } from './persona.js';
 import { RemoteTaskCoordinator } from './remote-task-coordinator.js';
 import {
+  buildImHotContext,
+  buildVoiceCompactMemoryContext,
+  detectRecencyCorrection,
+  formatActiveMomentSummary,
+  formatCleanRecentTurns,
+  syncChangedUserNotesFts,
+} from './memory-context.js';
+import { runImMindReasoner } from './mind-reasoner.js';
+import {
+  cancelResolvedOpenLoopsFromText,
+  computeNextMorningResumeIso,
+} from './open-loop-engine.js';
+import { compileSpeculativeWorkingSelf } from './speculative-working-self.js';
+import {
   enforceEventTrustLevel,
   scanPromptInjection,
   wrapUntrustedData,
@@ -107,7 +121,8 @@ export class GovernedBrain extends AlwaysOnBrain {
   constructor(options: GovernedBrainOptions) {
     super(options);
     this.actionRegistry =
-      options.actionRegistry ?? new BuiltinActionRegistry({ memoryStore: this.memoryStore });
+      options.actionRegistry ??
+      new BuiltinActionRegistry({ memoryStore: this.memoryStore, brainStore: this.brainStore });
     this.remoteTasks = options.remoteTaskCoordinator ?? null;
     this.outboxDispatcher = new OutboxDispatcher({
       brainStore: this.brainStore,
@@ -150,26 +165,43 @@ export class GovernedBrain extends AlwaysOnBrain {
   }
 
   public async getVoiceContext(): Promise<VoiceContextSnapshot> {
-    const [soulExcerpt, moodFile, deskBrief, pendingRaw] = await Promise.all([
+    const [soulExcerpt, userRulesExcerpt, moodFile, deskBrief, pendingRaw] = await Promise.all([
       this.getCombinedSoulExcerpt(),
-      this.memoryStore.loadMoodState(),
+      this.memoryStore.readUserRules(),
+      this.memoryStore.loadLiveMoodState(this.clock),
       this.getDeskBrief(),
       Promise.resolve(this.brainStore.listPendingApprovals()),
     ]);
 
-    const recentTurns = this.brainStore
-      .listRecentConversationTurns(8)
-      .map((t) => `${t.role === 'user' ? '主人' : 'Neeko'}: ${t.content}`);
+    const recentTurns = formatCleanRecentTurns(this.brainStore.listRecentConversationTurns(8), 6);
 
     const recentDiarySummary = deskBrief.diaries
       .slice(0, 2)
       .map((d) => `[${d.date}] ${d.title}: ${d.excerpt}`)
       .join('\n')
-      .slice(0, 900);
+      .slice(0, 320);
+
+    const slots = this.brainStore.listMentalStateSlots('neeko');
+    const compactMemory = buildVoiceCompactMemoryContext({
+      slots,
+      emotionState: moodFile.state,
+      recentDiarySummary,
+      recentTurns,
+      maxTokens: slots.length > 0 ? 300 : 450,
+    });
+    const speculative = compileSpeculativeWorkingSelf({
+      brainStore: this.brainStore,
+      moodState: moodFile.state,
+      clock: this.clock,
+      voiceMemoryTokensUsed: compactMemory.tokensEst,
+    });
+    const combinedTokens = compactMemory.tokensEst + speculative.cardsTokensEst;
 
     return VoiceContextSnapshotSchema.parse({
-      soulExcerpt: soulExcerpt.slice(0, 1200),
+      soulExcerpt,
+      userRulesExcerpt,
       emotionState: moodFile.state,
+      activeMomentSummary: formatActiveMomentSummary(moodFile.state),
       recentDiarySummary,
       recentTurnHighlights: recentTurns,
       pendingApprovalsSummary: pendingRaw
@@ -180,6 +212,10 @@ export class GovernedBrain extends AlwaysOnBrain {
         description: a.description,
         requiresApproval: a.requiresApproval,
       })),
+      voiceMemoryContext: compactMemory.text,
+      voiceMemoryTokensEst: combinedTokens,
+      anticipatoryCards: [...speculative.anticipatoryCards],
+      somaticPriming: speculative.somaticPriming,
     });
   }
 
@@ -327,6 +363,15 @@ export class GovernedBrain extends AlwaysOnBrain {
     if (deltas.length > 0) {
       await this.emitDeltas(deltas);
     }
+  }
+
+  protected override async onDreamingCompleted(): Promise<void> {
+    const moodState = (await this.memoryStore.loadLiveMoodState(this.clock)).state;
+    compileSpeculativeWorkingSelf({
+      brainStore: this.brainStore,
+      moodState,
+      clock: this.clock,
+    });
   }
 
   /**
@@ -557,14 +602,38 @@ export class GovernedBrain extends AlwaysOnBrain {
       return this.handleGatewayPatrolEvent(event);
     }
 
+    if (event.source === 'timer' && event.payload.kind === 'open_loop_followup') {
+      return this.handleOpenLoopFollowUpEvent(event);
+    }
+
     const nowIso = this.clock.nowIso();
 
     // Zero-trust prompt-injection check on all untrusted payloads
     if (event.trustLevel === 'untrusted') {
       const wrapped = wrapUntrustedData(event.payload);
       const scan = scanPromptInjection(event.payload);
+      this.brainStore.markInboxEventTainted(event.id);
+      this.brainStore.appendEpisode({
+        id: `ep_ext_${event.id}`,
+        modality: 'agency_event',
+        source: event.source,
+        role: 'external',
+        channel: event.source,
+        summary:
+          typeof event.payload.subject === 'string'
+            ? event.payload.subject
+            : typeof event.payload.summary === 'string'
+              ? event.payload.summary
+              : `External ${event.source} payload`,
+        content: wrapped.slice(0, 1500),
+        origin: 'external_untrusted',
+        tainted: true,
+        modeAffinity: 'work',
+        sourceEventId: event.id,
+        createdAt: nowIso,
+      });
       if (scan.suspected || event.payload.scenario === 'prompt_injection') {
-        const moodState = (await this.memoryStore.loadMoodState()).state;
+        const moodState = (await this.memoryStore.loadLiveMoodState(this.clock)).state;
         const fact: ToolFact = {
           factId: `fact_${event.id}`,
           source: event.source,
@@ -610,7 +679,8 @@ export class GovernedBrain extends AlwaysOnBrain {
         }
         deltas.push({
           kind: 'avatar.command',
-          avatarCommand: personaOut.avatarCommand ?? emotionToAvatarHint(moodState),
+          avatarCommand:
+            personaOut.avatarCommand ?? emotionToAvatarHint(moodState, this.clock.nowMs()),
           timestamp: nowIso,
         });
         return deltas;
@@ -686,7 +756,7 @@ export class GovernedBrain extends AlwaysOnBrain {
     };
     this.brainStore.setAmbientState(ambient);
 
-    const moodState = (await this.memoryStore.loadMoodState()).state;
+    const moodState = (await this.memoryStore.loadLiveMoodState(this.clock)).state;
     const fact: ToolFact = {
       factId: `fact_${event.id}`,
       source: event.source,
@@ -712,7 +782,8 @@ export class GovernedBrain extends AlwaysOnBrain {
       { kind: 'approval.updated', approval: toPublicApproval(approvalRecord), timestamp: nowIso },
       {
         kind: 'avatar.command',
-        avatarCommand: personaOut.avatarCommand ?? emotionToAvatarHint(moodState),
+        avatarCommand:
+          personaOut.avatarCommand ?? emotionToAvatarHint(moodState, this.clock.nowMs()),
         timestamp: nowIso,
       },
       {
@@ -789,7 +860,7 @@ export class GovernedBrain extends AlwaysOnBrain {
     };
     this.brainStore.setAmbientState(ambient);
 
-    const moodState = (await this.memoryStore.loadMoodState()).state;
+    const moodState = (await this.memoryStore.loadLiveMoodState(this.clock)).state;
     const fact: ToolFact = {
       factId: `fact_${event.id}`,
       source: event.source,
@@ -815,7 +886,8 @@ export class GovernedBrain extends AlwaysOnBrain {
       { kind: 'approval.updated', approval: toPublicApproval(approvalRecord), timestamp: nowIso },
       {
         kind: 'avatar.command',
-        avatarCommand: personaOut.avatarCommand ?? emotionToAvatarHint(moodState),
+        avatarCommand:
+          personaOut.avatarCommand ?? emotionToAvatarHint(moodState, this.clock.nowMs()),
         timestamp: nowIso,
       },
       {
@@ -844,7 +916,7 @@ export class GovernedBrain extends AlwaysOnBrain {
   private async handleProactiveCallScenario(event: StoredInboxEvent): Promise<BrainDeltaEvent[]> {
     const nowIso = this.clock.nowIso();
     const bypassCooldown = event.payload.bypassCooldown === true;
-    const moodState = (await this.memoryStore.loadMoodState()).state;
+    const moodState = (await this.memoryStore.loadLiveMoodState(this.clock)).state;
 
     const callRes = await this.outboxDispatcher.issueCallInvite({
       reason: 'proactive_check_in',
@@ -937,7 +1009,7 @@ export class GovernedBrain extends AlwaysOnBrain {
     }
 
     const deltas: BrainDeltaEvent[] = [];
-    const moodState = (await this.memoryStore.loadMoodState()).state;
+    const moodState = (await this.memoryStore.loadLiveMoodState(this.clock)).state;
 
     if (decision === 'rejected') {
       const rejectedOk = this.brainStore.rejectApprovalIfPending(approvalId, nowIso);
@@ -1014,7 +1086,8 @@ export class GovernedBrain extends AlwaysOnBrain {
       }
       deltas.push({
         kind: 'avatar.command',
-        avatarCommand: personaOut.avatarCommand ?? emotionToAvatarHint(moodState),
+        avatarCommand:
+          personaOut.avatarCommand ?? emotionToAvatarHint(moodState, this.clock.nowMs()),
         timestamp: nowIso,
       });
     } else {
@@ -1131,7 +1204,8 @@ export class GovernedBrain extends AlwaysOnBrain {
         }
         deltas.push({
           kind: 'avatar.command',
-          avatarCommand: personaOut.avatarCommand ?? emotionToAvatarHint(moodState),
+          avatarCommand:
+            personaOut.avatarCommand ?? emotionToAvatarHint(moodState, this.clock.nowMs()),
           timestamp: finishedIso,
         });
       } else {
@@ -1200,7 +1274,7 @@ export class GovernedBrain extends AlwaysOnBrain {
       { kind: 'call.resolved', callId, outcome, timestamp: nowIso },
     ];
 
-    const moodState = (await this.memoryStore.loadMoodState()).state;
+    const moodState = (await this.memoryStore.loadLiveMoodState(this.clock)).state;
 
     if (outcome === 'declined') {
       this.outboxDispatcher.setCallCooldown();
@@ -1236,7 +1310,8 @@ export class GovernedBrain extends AlwaysOnBrain {
       }
       deltas.push({
         kind: 'avatar.command',
-        avatarCommand: personaOut.avatarCommand ?? emotionToAvatarHint(moodState),
+        avatarCommand:
+          personaOut.avatarCommand ?? emotionToAvatarHint(moodState, this.clock.nowMs()),
         timestamp: nowIso,
       });
     } else {
@@ -1265,7 +1340,7 @@ export class GovernedBrain extends AlwaysOnBrain {
       deltas.push({ kind: 'emotion.updated', emotionState: nextMood, timestamp: nowIso });
       deltas.push({
         kind: 'avatar.command',
-        avatarCommand: emotionToAvatarHint(nextMood),
+        avatarCommand: emotionToAvatarHint(nextMood, this.clock.nowMs()),
         timestamp: nowIso,
       });
     }
@@ -1296,6 +1371,11 @@ export class GovernedBrain extends AlwaysOnBrain {
     });
 
     const defaultFireAtIso = new Date(this.clock.nowMs() + 30 * 60_000).toISOString();
+    cancelResolvedOpenLoopsFromText(
+      this.brainStore,
+      [summary.summaryText, ...summary.transcriptHighlights].join('\n'),
+      nowIso,
+    );
     summary.todos.forEach((todo, idx) => {
       this.brainStore.upsertTimer({
         id: `timer_voice_${summary.callSessionId}_${idx}`,
@@ -1305,14 +1385,15 @@ export class GovernedBrain extends AlwaysOnBrain {
         createdAt: nowIso,
         fireAt: todo.fireAtIso ?? defaultFireAtIso,
         payload: {
-          kind: 'follow_up_check',
+          kind: 'open_loop_followup',
+          openLoopId: `${summary.callSessionId}_${idx}`,
           note: todo.label,
           callSessionId: summary.callSessionId,
         },
       });
     });
 
-    const moodFile = await this.memoryStore.loadMoodState();
+    const moodFile = await this.memoryStore.loadLiveMoodState(this.clock);
     const cur = moodFile.state.current;
     const clampUnit = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
     const nextMood = {
@@ -1325,8 +1406,35 @@ export class GovernedBrain extends AlwaysOnBrain {
       updatedAt: nowIso,
     };
     await this.memoryStore.saveMoodState(nextMood, event.id);
+    this.brainStore.appendEpisode({
+      id: `ep_voice_${summary.callSessionId}`,
+      modality: 'voice_prosody',
+      source: 'voice_call_summary',
+      role: 'user',
+      channel: 'voice',
+      summary: summary.summaryText.slice(0, 240),
+      content: [
+        summary.summaryText,
+        ...summary.transcriptHighlights.slice(-8),
+      ].join('\n'),
+      origin: 'owner_trusted',
+      tainted: false,
+      modeAffinity: 'companion',
+      sourceEventId: event.id,
+      metadata: {
+        callSessionId: summary.callSessionId,
+        durationSec: summary.durationSec,
+        validTurnCount: summary.validTurnCount,
+      },
+      createdAt: summary.endedAt,
+    });
 
     const pendingCount = this.brainStore.listPendingApprovals().length;
+    compileSpeculativeWorkingSelf({
+      brainStore: this.brainStore,
+      moodState: nextMood,
+      clock: this.clock,
+    });
     const baseSummary = await this.memoryStore.getMemorySummary(pendingCount);
     const usage = this.brainStore.getDailyTokenUsage(this.getLocalDateStr());
 
@@ -1361,12 +1469,6 @@ export class GovernedBrain extends AlwaysOnBrain {
         topicKey: `voice_fallback:${event.id}`,
         dedupKey: `voice_fallback:${event.idempotencyKey}`,
       });
-      await this.memoryStore.recordPastMessage({
-        id: `voice_fb_${event.id}`,
-        channel: 'im',
-        topicKey: 'voice_fallback',
-        content: fallbackText,
-      });
       if (outMsg) {
         deltas.push({ kind: 'outbox.message', message: outMsg, timestamp: nowIso });
       }
@@ -1393,8 +1495,23 @@ export class GovernedBrain extends AlwaysOnBrain {
       content: userText,
       createdAt: nowIso,
     });
+    this.brainStore.appendEpisode({
+      id: `ep_u_${event.id}`,
+      modality: 'dialogue',
+      source: 'user_im',
+      role: 'user',
+      channel: channelId,
+      summary: userText.slice(0, 200),
+      content: userText,
+      origin: 'owner_trusted',
+      tainted: false,
+      modeAffinity: 'companion',
+      sourceEventId: event.id,
+      createdAt: nowIso,
+    });
+    cancelResolvedOpenLoopsFromText(this.brainStore, userText, nowIso);
 
-    const moodState = (await this.memoryStore.loadMoodState()).state;
+    const moodState = (await this.memoryStore.loadLiveMoodState(this.clock)).state;
     const deltas: BrainDeltaEvent[] = [];
     const facts: ToolFact[] = [];
     let latestPendingApproval: DeferredApproval | null = null;
@@ -1438,33 +1555,61 @@ export class GovernedBrain extends AlwaysOnBrain {
         allowQuietHoursBypass: true,
       });
       if (outMsg) {
-        await this.memoryStore.recordPastMessage({
-          id: outMsg.id,
-          channel: outMsg.channel,
-          topicKey: 'budget_exhausted',
-          content: outMsg.content,
-        });
         deltas.push({ kind: 'outbox.message', message: outMsg, timestamp: nowIso });
       }
       deltas.push({
         kind: 'avatar.command',
-        avatarCommand: personaOut.avatarCommand ?? emotionToAvatarHint(moodState),
+        avatarCommand:
+          personaOut.avatarCommand ?? emotionToAvatarHint(moodState, this.clock.nowMs()),
         timestamp: nowIso,
       });
       return deltas;
     }
 
-    // Stage A: Tool Brain (ADR-005: calm structured facts only, never speaks directly to user)
+    // Stage A-0: Conway / MindMem Think-Before-Search Mind Reasoner (#68)
     let toolObservation = '';
+    const rawRecentTurns = this.brainStore.listRecentConversationTurns(12);
+    const recencyCorrection = detectRecencyCorrection(rawRecentTurns);
+    const mindGuidance = await runImMindReasoner({
+      brainStore: this.brainStore,
+      reasoningProvider: this.reasoningProvider,
+      userText,
+      recentTurns: rawRecentTurns,
+      dailyBudgetExhausted: this.isDailyBudgetExhausted(),
+      tracer: this.tracer,
+    });
+
     if (this.reasoningProvider.providerId !== 'stub-deterministic-reasoning') {
       const userRules = await this.memoryStore.readUserRules();
-      const matchedNotes = await this.memoryStore.searchUserNotes(userText, 3);
-      const historyTurns = this.brainStore.listRecentConversationTurns(12);
+      await syncChangedUserNotesFts(this.brainStore, this.memoryStore);
+      const ftsHits = this.brainStore.searchUserNotesFts(userText, 3);
+      const matchedNotes =
+        ftsHits.length > 0 ? ftsHits : await this.memoryStore.searchUserNotes(userText, 3);
+      const historyTurns = rawRecentTurns;
+
+      const imHotContext = buildImHotContext({
+        slots: this.brainStore.listMentalStateSlots('neeko'),
+      });
 
       const toolSystemParts = [
         TOOL_BRAIN_STATIC_SYSTEM_PROMPT,
         `User Rules:\n${userRules}`,
       ];
+      if (imHotContext) {
+        toolSystemParts.push(imHotContext);
+      }
+      if (mindGuidance && mindGuidance.explicitMemories.length > 0) {
+        toolSystemParts.push(
+          `Mind-Activated Linked Evidence:\n${mindGuidance.explicitMemories
+            .map((m) => `- [${m.slotKey}] ${m.summary} ${m.linkedExcerpts.join(' | ')}`)
+            .join('\n')}`,
+        );
+      }
+      if (recencyCorrection) {
+        toolSystemParts.push(
+          `Recency Override (highest authority over older hypotheses): ${recencyCorrection}`,
+        );
+      }
       if (matchedNotes.length > 0) {
         toolSystemParts.push(
           `Relevant Memory Notes:\n${matchedNotes.map((n) => `- ${n.title}: ${n.summary}`).join('\n')}`,
@@ -1887,18 +2032,19 @@ export class GovernedBrain extends AlwaysOnBrain {
       ? new StubPersonaProvider()
       : this.personaProvider;
 
-    const recentTurns = this.brainStore
-      .listRecentConversationTurns(6)
-      .map((t) => `${t.role === 'user' ? '主人' : 'Neeko'}: ${t.content}`);
-    const recentPast = (await this.memoryStore.listPastMessages()).slice(-4).map((m) => m.snippet);
+    const cleanRecentMessages = formatCleanRecentTurns(
+      this.brainStore.listRecentConversationTurns(10),
+      8,
+    );
 
     const personaOut = await expressWithGuardrails(personaProviderToUse, {
       facts,
       soulExcerpt: await this.getCombinedSoulExcerpt(),
       emotionState: moodState,
-      recentMessages: [...recentTurns, ...recentPast].slice(-8),
+      recentMessages: cleanRecentMessages,
       pendingApproval: latestPendingApproval,
       nowIso,
+      ...(mindGuidance ? { mindGuidance } : {}),
     });
 
     const callScoped =
@@ -1908,11 +2054,29 @@ export class GovernedBrain extends AlwaysOnBrain {
     const voiceSessionId = callScoped ? (event.payload.voiceSessionId as string).trim() : '';
 
     this.assertActiveLeaseForOutbox();
+    const turnTainted = facts.some((f) => f.untrusted || f.injectionSuspected);
+    if (turnTainted) {
+      this.brainStore.markInboxEventTainted(event.id);
+    }
     this.brainStore.appendConversationTurn({
       id: `turn_a_${event.id}`,
       role: 'assistant',
       channel: callScoped ? 'voice' : channelId,
       content: personaOut.utterance,
+      createdAt: nowIso,
+    });
+    this.brainStore.appendEpisode({
+      id: `ep_a_${event.id}`,
+      modality: 'dialogue',
+      source: 'user_im',
+      role: 'assistant',
+      channel: callScoped ? 'voice' : channelId,
+      summary: personaOut.utterance.slice(0, 200),
+      content: personaOut.utterance,
+      origin: turnTainted ? 'agent_inferred' : 'owner_trusted',
+      tainted: turnTainted,
+      modeAffinity: 'companion',
+      sourceEventId: event.id,
       createdAt: nowIso,
     });
 
@@ -1947,12 +2111,6 @@ export class GovernedBrain extends AlwaysOnBrain {
           `[brain] user_im outbox id=${outMsg.id} channel=${outMsg.channel} ` +
             `priority=${outMsg.priority} chars=${outMsg.content.length}`,
         );
-        await this.memoryStore.recordPastMessage({
-          id: outMsg.id,
-          channel: outMsg.channel,
-          topicKey: facts[0]?.category ?? 'user_im',
-          content: outMsg.content,
-        });
         deltas.push({ kind: 'outbox.message', message: outMsg, timestamp: nowIso });
       } else {
         console.log(
@@ -1965,7 +2123,8 @@ export class GovernedBrain extends AlwaysOnBrain {
     deltas.push({ kind: 'emotion.updated', emotionState: moodState, timestamp: nowIso });
     deltas.push({
       kind: 'avatar.command',
-      avatarCommand: personaOut.avatarCommand ?? emotionToAvatarHint(moodState),
+      avatarCommand:
+        personaOut.avatarCommand ?? emotionToAvatarHint(moodState, this.clock.nowMs()),
       timestamp: nowIso,
     });
     deltas.push({
@@ -1979,7 +2138,92 @@ export class GovernedBrain extends AlwaysOnBrain {
     return deltas;
   }
 
+  private async handleOpenLoopFollowUpEvent(event: StoredInboxEvent): Promise<BrainDeltaEvent[]> {
+    const nowIso = this.clock.nowIso();
+    const note =
+      typeof event.payload.note === 'string' && event.payload.note.trim().length > 0
+        ? event.payload.note.trim()
+        : typeof event.payload.label === 'string'
+          ? event.payload.label
+          : '约定的待跟进事项';
+    const openLoopId =
+      typeof event.payload.openLoopId === 'string' && event.payload.openLoopId.trim().length > 0
+        ? event.payload.openLoopId.trim()
+        : event.id;
+
+    // Respect 00:00-07:00 CST quiet hours (#75): defer silently to 07:05 local time
+    if (this.outboxDispatcher.isQuietHours()) {
+      const nextFireIso = computeNextMorningResumeIso(this.clock, this.timezone);
+      this.brainStore.upsertTimer({
+        id: `timer_openloop_${openLoopId}_deferred`,
+        kind: 'follow_up',
+        label: note,
+        status: 'pending',
+        createdAt: nowIso,
+        fireAt: nextFireIso,
+        payload: {
+          ...event.payload,
+          kind: 'open_loop_followup',
+          openLoopId,
+          note,
+          deferredFromQuietHours: true,
+        },
+      });
+      return [];
+    }
+
+    const moodState = (await this.memoryStore.loadLiveMoodState(this.clock)).state;
+    const fact: ToolFact = {
+      factId: `fact_${event.id}`,
+      source: 'timer',
+      category: 'open_loop_followup',
+      summary: `轻声跟进主人之前约定的事项：${note}`,
+      severity: 'info',
+      details: event.payload,
+      untrusted: false,
+      injectionSuspected: false,
+      timestamp: nowIso,
+    };
+
+    const personaOut = await expressWithGuardrails(this.getPersonaProviderForTurn(), {
+      facts: [fact],
+      soulExcerpt: await this.getCombinedSoulExcerpt(),
+      emotionState: moodState,
+      recentMessages: formatCleanRecentTurns(this.brainStore.listRecentConversationTurns(6), 4),
+      nowIso,
+    });
+
+    const outMsg = await this.outboxDispatcher.dispatch({
+      channel: 'im',
+      priority: 'normal',
+      content: personaOut.utterance,
+      topicKey: `open_loop:${openLoopId}`,
+      dedupKey: `open_loop:${event.idempotencyKey}`,
+      suggestedMoment: personaOut.suggestedMoment ?? null,
+    });
+
+    const deltas: BrainDeltaEvent[] = [];
+    if (outMsg) {
+      deltas.push({ kind: 'outbox.message', message: outMsg, timestamp: nowIso });
+    }
+    deltas.push({
+      kind: 'avatar.command',
+      avatarCommand:
+        personaOut.avatarCommand ?? emotionToAvatarHint(moodState, this.clock.nowMs()),
+      timestamp: nowIso,
+    });
+    return deltas;
+  }
+
   private async handleGatewayPatrolEvent(event: StoredInboxEvent): Promise<BrainDeltaEvent[]> {
+    // #66: In single-box / cloud-sleep mode, tickInterval is disabled, so gateway
+    // patrol webhooks must opportunistically fire due timers & sweep expired items.
+    const firedTimers = this.brainStore.fireDueTimers();
+    if (firedTimers.length > 0) {
+      this.markTimersFiredDuringFlush();
+    }
+    await this.onTickSweep();
+
     const nowIso = this.clock.nowIso();
     const rawScopes = Array.isArray(event.payload.scopes)
       ? event.payload.scopes.map((s) => String(s))
@@ -2069,7 +2313,7 @@ export class GovernedBrain extends AlwaysOnBrain {
       return [{ kind: 'outbox.message', message: silentMsg, timestamp: nowIso }];
     }
 
-    const moodState = (await this.memoryStore.loadMoodState()).state;
+    const moodState = (await this.memoryStore.loadLiveMoodState(this.clock)).state;
     const hasCritical = alertFacts.some((f) => f.severity === 'critical' || f.injectionSuspected);
     const hasEmailAlert = alertFacts.some((f) => f.source === 'email');
 
@@ -2114,17 +2358,12 @@ export class GovernedBrain extends AlwaysOnBrain {
       allowQuietHoursBypass: hasCritical,
     });
     if (outMsg) {
-      await this.memoryStore.recordPastMessage({
-        id: outMsg.id,
-        channel: outMsg.channel,
-        topicKey: alertFacts[0]?.category ?? 'patrol',
-        content: outMsg.content,
-      });
       deltas.push({ kind: 'outbox.message', message: outMsg, timestamp: nowIso });
     }
     deltas.push({
       kind: 'avatar.command',
-      avatarCommand: personaOut.avatarCommand ?? emotionToAvatarHint(moodState),
+      avatarCommand:
+        personaOut.avatarCommand ?? emotionToAvatarHint(moodState, this.clock.nowMs()),
       timestamp: nowIso,
     });
     return deltas;
@@ -2133,7 +2372,7 @@ export class GovernedBrain extends AlwaysOnBrain {
   private async handleRoomInteractionEvent(event: StoredInboxEvent): Promise<BrainDeltaEvent[]> {
     const interaction = RoomInteractionPayloadSchema.parse(event.payload);
     const nowIso = this.clock.nowIso();
-    const moodFile = await this.memoryStore.loadMoodState();
+    const moodFile = await this.memoryStore.loadLiveMoodState(this.clock);
     const cur = moodFile.state.current;
 
     let dValence = 0;
@@ -2166,7 +2405,27 @@ export class GovernedBrain extends AlwaysOnBrain {
     };
 
     await this.memoryStore.saveMoodState(nextMood, event.id);
-    const avatarCommand = emotionToAvatarHint(nextMood);
+    this.brainStore.appendEpisode({
+      id: `ep_room_${event.id}`,
+      modality: 'room_somatic',
+      source: 'room_interaction',
+      role: 'user',
+      channel: 'room',
+      summary: interaction.summary.slice(0, 200),
+      content: `${interaction.interactionKind} (${interaction.zone}): ${interaction.summary}`,
+      origin: 'owner_trusted',
+      tainted: false,
+      modeAffinity: 'companion',
+      sourceEventId: event.id,
+      metadata: {
+        interactionKind: interaction.interactionKind,
+        zone: interaction.zone,
+        propId: interaction.propId ?? null,
+        escalationLevel: interaction.escalationLevel,
+      },
+      createdAt: nowIso,
+    });
+    const avatarCommand = emotionToAvatarHint(nextMood, this.clock.nowMs());
 
     const deltas: BrainDeltaEvent[] = [
       { kind: 'emotion.updated', emotionState: nextMood, timestamp: nowIso },
