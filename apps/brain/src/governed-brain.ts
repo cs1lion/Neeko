@@ -2351,7 +2351,7 @@ export class GovernedBrain extends AlwaysOnBrain {
       });
     } else {
       const outMsg = await this.outboxDispatcher.dispatch({
-        channel: personaOut.channel,
+        channel: personaOut.channel === 'silent_log' ? 'im' : personaOut.channel,
         priority: personaOut.priority,
         content: personaOut.utterance,
         topicKey: `user_im:${event.id}`,

@@ -2,14 +2,21 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SqliteBrainStore } from '../apps/brain/src/brain-store.js';
 import {
-  loadRepoEnvFileForLocalRun,
+  loadRepoEnvFile,
   resolveRepoDataDir,
 } from '../apps/brain/src/env-file.js';
 import { seedDefaultMindMemSlotsIfEmpty } from '../apps/brain/src/mindmem-seed.js';
 
-loadRepoEnvFileForLocalRun(import.meta.url, (line) => console.log(`[seed-mindmem] ${line}`));
-
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+if (process.env.NODE_ENV !== 'production') {
+  const envResult = loadRepoEnvFile(repoRoot);
+  if (envResult.found) {
+    console.log(
+      `[seed-mindmem] loaded ${envResult.envPath} (${envResult.appliedKeys} new vars; existing environment preserved)`,
+    );
+  }
+}
+
 const dataRoot = resolveRepoDataDir(process.env.NEEKO_DATA_DIR, repoRoot);
 const dbPath = path.join(dataRoot, 'brain', 'brain.sqlite');
 
