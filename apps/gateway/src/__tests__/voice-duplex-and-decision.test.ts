@@ -984,4 +984,119 @@ describe('Phase 3 — VoiceSessionCoordinator Full-Duplex, 250ms Adaptive Filler
     });
     expect(forcedFallback.providerId).toBe('deterministic-fallback');
   });
+
+  it('#74: skips synchronous 220ms FastDecision wait on idle turns, runs async update for next turn, and survives provider errors', async () => {
+    const asr = createControllableAsr();
+    let decideCalls = 0;
+    let resolveSlowDecision: (() => void) | null = null;
+    let shouldThrowNext = false;
+    const llmStartedAt: number[] = [];
+
+    const slowJevProvider: FastDecisionProvider = {
+      providerId: 'slow-jev-test',
+      async decide() {
+        decideCalls += 1;
+        if (shouldThrowNext) {
+          throw new Error('Jev endpoint 503');
+        }
+        await new Promise<void>((resolve) => {
+          resolveSlowDecision = resolve;
+          setTimeout(resolve, 250);
+        });
+        return {
+          turnAction: 'interrupt_and_reply',
+          fastReaction: {
+            immediateMood: 'sad',
+            gazeShift: 'camera',
+          },
+          escalateToSlowBrain: true,
+          confidence: 0.91,
+          latencyMs: 250,
+          source: 'remote',
+        };
+      },
+    };
+
+    const clock = createFixedClock('2026-12-06T12:00:00.000Z');
+    const coordinator = new VoiceSessionCoordinator({
+      brainTransport: createStubTransport(),
+      asrProvider: asr.provider,
+      ttsProvider: {
+        providerId: 'fake-tts',
+        async connect(turnId) {
+          return {
+            turnId,
+            async pushTextDelta() {},
+            async finishText() {},
+            async abort() {},
+            onPcmChunk: () => () => {},
+            onError: () => () => {},
+          };
+        },
+      },
+      llmClient: {
+        async streamTurn({ onTextDelta }) {
+          llmStartedAt.push(Date.now());
+          onTextDelta?.('收到啦。');
+          return { fullText: '收到啦。', toolDispatchRequests: [] };
+        },
+        async summarizeCall() {
+          return { summaryText: 'ok', todos: [] };
+        },
+      },
+      budgetTracker: new VoiceBudgetTracker({ clock }),
+      fastDecisionProvider: slowJevProvider,
+      clock,
+    });
+
+    const { sender, jsonMessages } = createFakeSender();
+    const handle = coordinator.onConnect({
+      sessionId: 'vs_74_idle',
+      replacedPrior: false,
+      socket: sender,
+    });
+    await handle.onClientMessage?.({
+      type: 'voice.hello',
+      protocolVersion: PROTOCOL_VERSION,
+      clientSampleRateHz: 48_000,
+      vadProfile: 'headset',
+      mode: 'vad',
+    });
+
+    // Turn 1 (idle): must launch LLM immediately without waiting 250ms on slowJevProvider
+    const t0 = Date.now();
+    await handle.onClientMessage?.({ type: 'voice.utterance.start', turnId: 1 });
+    const end1 = handle.onClientMessage?.({ type: 'voice.utterance.end', turnId: 1 });
+    await new Promise((r) => setTimeout(r, 5));
+    asr.resolveUtterance(1, '今天天气怎么样');
+    await end1;
+    await new Promise((r) => setTimeout(r, 15));
+    const elapsedBeforeDecision = Date.now() - t0;
+    expect(elapsedBeforeDecision).toBeLessThan(120);
+    expect(llmStartedAt).toHaveLength(1);
+
+    // Background decision is still pending and settles cleanly via waitForIdle()
+    expect(decideCalls).toBe(1);
+    (resolveSlowDecision as (() => void) | null)?.();
+    await coordinator.waitForIdle();
+
+    // Turn 2 (idle): picks up async mood ('concerned') from Turn 1 and survives a background error
+    shouldThrowNext = true;
+    await handle.onClientMessage?.({ type: 'voice.utterance.start', turnId: 2 });
+    const end2 = handle.onClientMessage?.({ type: 'voice.utterance.end', turnId: 2 });
+    await new Promise((r) => setTimeout(r, 5));
+    asr.resolveUtterance(2, '有点累了');
+    await end2;
+    await coordinator.waitForIdle();
+
+    expect(decideCalls).toBe(2);
+    expect(llmStartedAt).toHaveLength(2);
+    const turn2Cue = jsonMessages.find(
+      (m) => m.type === 'voice.assistant.directive' && m.turnId === 2 && m.source === 'filler',
+    );
+    expect(turn2Cue).toBeDefined();
+    if (turn2Cue && turn2Cue.type === 'voice.assistant.directive') {
+      expect(turn2Cue.directive.mood).toBe('sad');
+    }
+  });
 });

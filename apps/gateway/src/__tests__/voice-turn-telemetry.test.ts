@@ -542,7 +542,7 @@ describe('neeko.voice.turn — full-path span coverage (#77)', () => {
     await handle.onClientMessage?.({ type: 'voice.utterance.start', turnId: 1 });
     const endP = handle.onClientMessage?.({ type: 'voice.utterance.end', turnId: 1 });
     await sleep(10);
-    asr.resolveUtterance(1, '嗯');
+    asr.resolveUtterance(1, '。');
     await endP;
 
     const turns = await waitForTurnSpans(traceDir, telemetry, 1);

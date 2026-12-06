@@ -23,6 +23,7 @@ import {
   type BrainDeltaEvent,
   type Clock,
   type DecodedVoiceBinaryFrame,
+  type FastDecisionInput,
   type FastDecisionOutput,
   type FastDecisionProvider,
   type FastReaction,
@@ -300,6 +301,8 @@ interface ActiveSessionState {
   readonly audioWindowChunks: Uint8Array[];
   audioWindowBytes: number;
   readonly pendingDecisionPromises: Set<Promise<void>>;
+  /** Background Jev reaction from prior idle turn, applied on next turn without blocking (#74). */
+  latestAsyncFastReaction?: FastReaction;
   idleTimer: ReturnType<typeof setTimeout> | null;
   closed: boolean;
   summarized: boolean;
@@ -346,6 +349,25 @@ export function detectNarratedFalseDone(
     return true;
   }
   return false;
+}
+
+/**
+ * Merges the 0ms local idle reaction with any async Jev/fast-decision reaction
+ * captured from the previous idle turn without blocking the current turn (#74).
+ */
+function mergeIdleFastReaction(
+  localReaction: FastReaction | undefined,
+  priorAsyncReaction: FastReaction | undefined,
+): FastReaction | undefined {
+  if (!priorAsyncReaction) return localReaction;
+  if (!localReaction) return priorAsyncReaction;
+  return {
+    ...priorAsyncReaction,
+    ...localReaction,
+    ...(localReaction.immediateMood === 'neutral' && priorAsyncReaction.immediateMood
+      ? { immediateMood: priorAsyncReaction.immediateMood }
+      : {}),
+  };
 }
 
 /**
@@ -425,6 +447,7 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
   private readonly actionGuard: VoiceActionGuard;
   private readonly fillerRouter: FillerRouter;
   private readonly fastDecisionProvider: FastDecisionProvider;
+  private readonly localFallbackDecisionProvider = new DeterministicFastDecisionFallback();
   private readonly fillerDelayGateMs: number;
   private readonly onFallbackToIm?: (sessionId: string, text: string) => Promise<void>;
   private readonly onTurnLatencyMetrics?: (metrics: VoiceTurnLatencyMetrics) => void;
@@ -900,33 +923,34 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
 
           const alreadyBargedIn = state.bargeInTriggeredForInputTurnId === inputTurnId;
           const audioWindowB64 = this.encodeRollingAudioWindow(state);
-          const decide = () =>
-            this.fastDecisionProvider.decide({
-              sessionId: state.sessionId,
-              inputTurnId,
-              activeOutputTurnId: state.activeOutputTurnId,
-              transcript: finishedText,
-              isFinal: true,
-              assistantBusy: alreadyBargedIn ? false : state.assistantBusy,
-              playedMs: state.latestPlayedMs,
-              assistantTextSoFar: state.currentAssistantText || undefined,
-              vadProfile: state.vadProfile,
-              bodyState: state.bodyState,
-              recentHistory: state.history.slice(-6),
-              ...(audioWindowB64
-                ? { audioClip16kPcmBase64: audioWindowB64, audioSampleRateHz: 16_000 }
-                : {}),
-            });
-          // FastDecision runs under the voice-turn span so its `gen_ai.chat`
-          // child never becomes an orphan root span.
-          const decision = turnTrace ? await context.with(turnTrace.ctx, decide) : await decide();
-
-          if (state.closed || state.activeInputTurnId !== inputTurnId) {
-            turnTrace?.end('superseded');
-            return;
-          }
+          const decisionInput: FastDecisionInput = {
+            sessionId: state.sessionId,
+            inputTurnId,
+            activeOutputTurnId: state.activeOutputTurnId,
+            transcript: finishedText,
+            isFinal: true,
+            assistantBusy: alreadyBargedIn ? false : state.assistantBusy,
+            playedMs: state.latestPlayedMs,
+            assistantTextSoFar: state.currentAssistantText || undefined,
+            vadProfile: state.vadProfile,
+            bodyState: state.bodyState,
+            recentHistory: state.history.slice(-6),
+            ...(audioWindowB64
+              ? { audioClip16kPcmBase64: audioWindowB64, audioSampleRateHz: 16_000 }
+              : {}),
+          };
 
           if (state.assistantBusy && !alreadyBargedIn) {
+            // FastDecision runs under the voice-turn span so its `gen_ai.chat`
+            // child never becomes an orphan root span.
+            const decide = () => this.fastDecisionProvider.decide(decisionInput);
+            const decision = turnTrace ? await context.with(turnTrace.ctx, decide) : await decide();
+
+            if (state.closed || state.activeInputTurnId !== inputTurnId) {
+              turnTrace?.end('superseded');
+              return;
+            }
+
             if (decision.turnAction === 'backchannel_only') {
               if (state.partialBackchannelEmittedTurnId !== inputTurnId) {
                 state.partialBackchannelEmittedTurnId = inputTurnId;
@@ -951,22 +975,70 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
             }
             // interrupt_and_reply: abort active downlink immediately with zero stall
             await this.handleBargeIn(state, state.activeOutputTurnId, state.latestPlayedMs);
-          } else if (decision.turnAction === 'ignore_noise' && !alreadyBargedIn) {
-            turnTrace?.end('ignore_noise');
-            this.drainPendingTaskQueue(state);
-            return;
-          }
 
-          // Ownership of the span moves to `launchUserTurn` → `runAssistantTurn`'s
-          // finally block, which closes it unconditionally.
-          turnHandedOff = true;
-          this.launchUserTurn(
-            state,
-            finishedText,
-            decision.fastReaction,
-            turnTrace,
-            utteranceEndAtMs,
-          );
+            // Ownership of the span moves to `launchUserTurn` → `runAssistantTurn`'s
+            // `finally` block, which closes it unconditionally.
+            turnHandedOff = true;
+            this.launchUserTurn(
+              state,
+              finishedText,
+              decision.fastReaction,
+              turnTrace,
+              utteranceEndAtMs,
+            );
+          } else {
+            // #74: On idle turns (!assistantBusy or already barged in), never block
+            // waiting 220ms on remote Jev/FastDecision. Use 0ms local fallback now
+            // and run remote scoring asynchronously to refresh next-turn state.
+            const localDecision = await this.localFallbackDecisionProvider.decide(decisionInput);
+            const priorAsyncReaction = state.latestAsyncFastReaction;
+            state.latestAsyncFastReaction = undefined;
+            const mergedReaction = mergeIdleFastReaction(
+              localDecision.fastReaction,
+              priorAsyncReaction,
+            );
+
+            if (this.fastDecisionProvider.providerId !== this.localFallbackDecisionProvider.providerId) {
+              const invokeBgDecision = () => this.fastDecisionProvider.decide(decisionInput);
+              const bgPromise = (
+                turnTrace ? context.with(turnTrace.ctx, invokeBgDecision) : invokeBgDecision()
+              )
+                .then((asyncDecision) => {
+                  if (!state.closed && asyncDecision.fastReaction) {
+                    state.latestAsyncFastReaction = asyncDecision.fastReaction;
+                  }
+                })
+                .catch(() => {
+                  // #74: background Jev scoring errors must never disrupt the main dialogue
+                });
+              state.pendingDecisionPromises.add(bgPromise);
+              void bgPromise.finally(() => {
+                state.pendingDecisionPromises.delete(bgPromise);
+              });
+            }
+
+            if (state.closed || state.activeInputTurnId !== inputTurnId) {
+              turnTrace?.end('superseded');
+              return;
+            }
+
+            if (localDecision.turnAction === 'ignore_noise' && !alreadyBargedIn) {
+              turnTrace?.end('ignore_noise');
+              this.drainPendingTaskQueue(state);
+              return;
+            }
+
+            // Ownership of the span moves to `launchUserTurn` → `runAssistantTurn`'s
+            // `finally` block, which closes it unconditionally.
+            turnHandedOff = true;
+            this.launchUserTurn(
+              state,
+              finishedText,
+              mergedReaction,
+              turnTrace,
+              utteranceEndAtMs,
+            );
+          }
         } catch (err) {
           if (!turnHandedOff) {
             turnTrace?.end('error', err);
