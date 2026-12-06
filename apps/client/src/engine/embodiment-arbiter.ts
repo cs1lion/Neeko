@@ -7,6 +7,7 @@ import {
   type SkeletalChannel,
   type VoiceBodyOutfit,
   type VoiceBodyPosture,
+  type PreVerbalSomaticPriming,
 } from '@neeko/protocol';
 import { clampDt } from './math.js';
 import type { ChoreographyMotionSlot } from './types.js';
@@ -239,6 +240,15 @@ export interface ChannelAcquireResult {
 
 export interface EmbodimentArbiterOptions {
   readonly maxLockSec?: number;
+  readonly somaticPrimingHook?: ArbiterSomaticPrimingHook;
+}
+
+/**
+ * Clean extension interface reserved for pre-verbal somatic priming hints (#75)
+ * and future arbiter hooks without baking heavy state machines into the core.
+ */
+export interface ArbiterSomaticPrimingHook {
+  onSomaticPriming?(priming: PreVerbalSomaticPriming): void;
 }
 
 const DEFAULT_MAX_LOCK_SEC = 12.0;
@@ -304,6 +314,7 @@ export function createInitialEmbodimentFrameOutput(): EmbodimentFrameOutput {
  */
 export class EmbodimentArbiter {
   private readonly maxLockSec: number;
+  private readonly somaticPrimingHook?: ArbiterSomaticPrimingHook;
   private readonly locks: Record<SkeletalChannel, ChannelLockRecord>;
   private readonly baseActivityClips: Record<SkeletalChannel, ChoreographyMotionSlot>;
   private baseActivityPosture: VoiceBodyPosture = 'stand';
@@ -313,6 +324,7 @@ export class EmbodimentArbiter {
 
   constructor(options: EmbodimentArbiterOptions = {}) {
     this.maxLockSec = Math.max(1.0, options.maxLockSec ?? DEFAULT_MAX_LOCK_SEC);
+    this.somaticPrimingHook = options.somaticPrimingHook;
     this.locks = {
       lowerBody: makeInitialLock('lowerBody'),
       torsoSpine: makeInitialLock('torsoSpine'),
@@ -478,6 +490,20 @@ export class EmbodimentArbiter {
         this.releaseChannel(ch, posture);
       }
     }
+  }
+
+  public releaseByOwner(owner: ChannelOwnerKind, posture: VoiceBodyPosture): void {
+    for (let i = 0; i < SKELETAL_CHANNELS.length; i++) {
+      const ch = SKELETAL_CHANNELS[i]!;
+      const lock = this.locks[ch];
+      if (lock.owner === owner) {
+        this.releaseChannel(ch, posture);
+      }
+    }
+  }
+
+  public notifySomaticPriming(priming: PreVerbalSomaticPriming): void {
+    this.somaticPrimingHook?.onSomaticPriming?.(priming);
   }
 
   public releaseAllOverrides(posture: VoiceBodyPosture): void {

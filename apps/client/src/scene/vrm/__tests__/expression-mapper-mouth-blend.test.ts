@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createZeroExpressionStateMap } from '../../../engine/expression-mapper.js';
 import {
+  applyOverrideBlinkGuardInPlace,
   createSynthesizedVrmWeights,
   resolveVrmExpressionBindings,
   synthesizeVrmWeightsInPlace,
@@ -320,6 +321,73 @@ describe('VRM speech vs emotion-mouth attenuation (#30)', () => {
       synthesizeVrmWeightsInPlace(logical, ZERO_VISEMES, 0, bindings, out);
       expect(out.speechEnvelope).toBe(0);
       expect(out.channels.happy).toBeCloseTo(1, 5);
+    });
+  });
+
+  describe('overrideBlink runtime guard (#70)', () => {
+    it('extracts overrideBlink metadata and suppresses blink when eye-shaping expressions or eyeVfx are active', () => {
+      const bindings = resolveVrmExpressionBindings([
+        { name: 'happy', overrideMouth: 'none', overrideBlink: 'block' },
+        { name: 'surprised', overrideMouth: 'none', overrideBlink: 'blend' },
+        { name: 'relaxed', overrideMouth: 'none', overrideBlink: 'none' },
+        { name: 'blink' },
+        { name: 'blinkLeft' },
+        { name: 'blinkRight' },
+        { name: 'star_eyes', overrideBlink: 'none' },
+        { name: 'spiral_eyes', overrideBlink: 'none' },
+        { name: 'aa' },
+      ]);
+
+      expect(bindings.overrideBlink.happy).toBe('block');
+      expect(bindings.overrideBlink.surprised).toBe('blend');
+      expect(bindings.overrideBlinkEyeVfx.star_eyes).toBe('none');
+
+      // 1. overrideBlink: 'block' on happy suppresses blink & bilateral droop
+      const logical = createZeroExpressionStateMap();
+      logical.happy = 0.7;
+      logical.blink = 0.85;
+      logical.blinkLeft = 0.1;
+      logical.blinkRight = 0.1;
+      const out = createSynthesizedVrmWeights();
+      synthesizeVrmWeightsInPlace(logical, ZERO_VISEMES, 0, bindings, out);
+      expect(out.channels.blink).toBe(0);
+      expect(out.channels.blinkLeft).toBe(0);
+      expect(out.channels.blinkRight).toBe(0);
+
+      // 2. star_eyes / spiral_eyes even with overrideBlink='none' suppress blink via guard
+      const eyeLogical = createZeroExpressionStateMap();
+      eyeLogical.blink = 0.9;
+      eyeLogical.blinkLeft = 0.15;
+      eyeLogical.blinkRight = 0.15;
+      const eyeOut = createSynthesizedVrmWeights();
+      synthesizeVrmWeightsInPlace(eyeLogical, ZERO_VISEMES, 0, bindings, eyeOut, undefined, {
+        star_eyes: 0.9,
+      });
+      expect(eyeOut.channels.blink).toBe(0);
+      expect(eyeOut.channels.blinkLeft).toBe(0);
+      expect(eyeOut.channels.blinkRight).toBe(0);
+
+      // 3. Single-eye wink preserves the wink channel while suppressing full blink
+      const winkLogical = createZeroExpressionStateMap();
+      winkLogical.blink = 0.7;
+      winkLogical.blinkLeft = 0.95;
+      winkLogical.blinkRight = 0;
+      const winkOut = createSynthesizedVrmWeights();
+      synthesizeVrmWeightsInPlace(winkLogical, ZERO_VISEMES, 0, bindings, winkOut);
+      applyOverrideBlinkGuardInPlace(winkOut, bindings, undefined, true);
+      expect(winkOut.channels.blink).toBe(0);
+      expect(winkOut.channels.blinkLeft).toBeCloseTo(0.95, 5);
+      expect(winkOut.channels.blinkRight).toBe(0);
+
+      // 4. Threshold heuristic suppresses blink when happy >= 0.55 even if VRM authored overrideBlink='none'
+      const noneBindings = nativeBindings();
+      const heuristicLogical = createZeroExpressionStateMap();
+      heuristicLogical.happy = 0.8;
+      heuristicLogical.blink = 0.75;
+      const heuristicOut = createSynthesizedVrmWeights();
+      synthesizeVrmWeightsInPlace(heuristicLogical, ZERO_VISEMES, 0, noneBindings, heuristicOut);
+      applyOverrideBlinkGuardInPlace(heuristicOut, noneBindings, undefined, true);
+      expect(heuristicOut.channels.blink).toBe(0);
     });
   });
 });

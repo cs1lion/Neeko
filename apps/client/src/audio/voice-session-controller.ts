@@ -1,7 +1,9 @@
 import {
   PROTOCOL_VERSION,
   VOICE_CLOSE_CODE_REPLACED,
+  type FastReaction,
   type FillerRouteReason,
+  type PreVerbalSomaticPriming,
   type VoiceBodyOutfit,
   type VoiceBodyState,
   type VoiceDirectivePayload,
@@ -11,9 +13,10 @@ import {
 } from '@neeko/protocol';
 import { buildRelativeWsUrl } from '../live/gateway-client.js';
 import { createW3CTraceparent } from '../live/traceparent.js';
-import { VoiceWsClient, type BinarySocketLike } from '../live/voice-ws-client.js';
+import { VoiceWsClient, type BinarySocketLike, type VoiceServerEnvelope } from '../live/voice-ws-client.js';
 import { AudioLipSyncSampler, type LipSyncSampleMutable } from './audio-lipsync.js';
-import { FoleySoundBank, type FoleyCategory } from './foley-bank.js';
+import { FoleySoundBank, isFoleyCategory, type FoleyCategory } from './foley-bank.js';
+import { FoleyDirector } from './foley-director.js';
 import {
   captureVisionFrameDetailed,
   describeCameraError,
@@ -130,6 +133,7 @@ export interface VoiceSessionControllerOptions {
   readonly onWaitingTtsChange?: (waiting: boolean) => void;
   readonly onBargeInChoreography?: (nextTurnId: number) => void;
   readonly onSessionReady?: (activeTurnId: number) => void;
+  readonly onSomaticPriming?: (priming: PreVerbalSomaticPriming) => void;
   /**
    * Optional shared turn fence. Defaults to a controller-owned
    * `DefaultTurnInterruptBus`; inject in tests or when several subsystems must
@@ -205,6 +209,7 @@ export class VoiceSessionController {
   private readonly onWaitingTtsChange?: (waiting: boolean) => void;
   private readonly onBargeInChoreography?: (nextTurnId: number) => void;
   private readonly onSessionReady?: (activeTurnId: number) => void;
+  private readonly onSomaticPriming?: (priming: PreVerbalSomaticPriming) => void;
   private readonly onSegmentStartDrift?: (sample: SegmentStartDriftSample) => void;
   private readonly bargeInOnSpeechStart: boolean;
 
@@ -212,6 +217,7 @@ export class VoiceSessionController {
   private readonly playbackSampler = new AudioLipSyncSampler({ noiseFloor: 0.012, gainScale: 5.5 });
   public readonly stitcher: VoiceAudioStitcher;
   public readonly foleyBank: FoleySoundBank;
+  public readonly foleyDirector: FoleyDirector;
   /**
    * Single source of truth for assistant turn fencing. The client never guesses a
    * next turnId: local interrupts only seal the live turn, and `currentTurnId`
@@ -296,6 +302,7 @@ export class VoiceSessionController {
     this.onWaitingTtsChange = options.onWaitingTtsChange;
     this.onBargeInChoreography = options.onBargeInChoreography;
     this.onSessionReady = options.onSessionReady;
+    this.onSomaticPriming = options.onSomaticPriming;
     this.onSegmentStartDrift = options.onSegmentStartDrift;
     this.bargeInOnSpeechStart = options.bargeInOnSpeechStart ?? false;
     this.vad = new AdaptiveVadEngine({
@@ -332,22 +339,25 @@ export class VoiceSessionController {
       nowMs: this.nowMs,
       cooldownMs: 2_500,
     });
+    this.foleyDirector = new FoleyDirector({
+      bank: this.foleyBank,
+      nowMs: this.nowMs,
+      isTtsSpeaking: () => this.assistantPlaying || this.stitcher.getTurnPhase() !== 'idle',
+      getAudioContext: () => this.audioContext,
+      getOutfit: () => this.getCurrentBodyState().outfit,
+    });
   }
 
   public async playFoley(
     category: FoleyCategory,
     outfit?: VoiceBodyOutfit,
-    options: { readonly cooldownMs?: number } = {},
+    options: { readonly cooldownMs?: number; readonly bypassGlobalCooldown?: boolean } = {},
   ): Promise<boolean> {
-    if (this.assistantPlaying || this.stitcher.getTurnPhase() !== 'idle') {
-      return false;
-    }
-    return this.foleyBank.playCategory(
-      category,
-      this.audioContext,
-      outfit ?? this.getCurrentBodyState().outfit,
-      options.cooldownMs,
-    );
+    return this.foleyDirector.trigger(category, {
+      outfit: outfit ?? this.getCurrentBodyState().outfit,
+      categoryCooldownMs: options.cooldownMs,
+      bypassGlobalCooldown: options.bypassGlobalCooldown,
+    });
   }
 
   private clearThinkingFoleyTimers(): void {
@@ -533,6 +543,13 @@ export class VoiceSessionController {
     if (!this.isPlaybackLipSyncActive()) {
       out.amplitude = 0;
       out.viseme = 'aa';
+      if (out.weights) {
+        out.weights.aa = 0;
+        out.weights.ih = 0;
+        out.weights.ou = 0;
+        out.weights.ee = 0;
+        out.weights.oh = 0;
+      }
       return;
     }
     this.playbackSampler.sampleInto(out);
@@ -602,6 +619,18 @@ export class VoiceSessionController {
       void this.audioContext.resume().catch(() => {});
     }
     return this.audioContext;
+  }
+
+  /**
+   * Lazy AudioContext unlock for non-call user tap/click interactions (e.g. pokes, props,
+   * creator drawer triggers), warming foley manifest in the background.
+   */
+  public unlockAudioContextOnGesture(): AudioContext | null {
+    const ctx = this.unlockAudioContextSync();
+    if (ctx) {
+      void this.foleyBank.prefetchManifest();
+    }
+    return ctx;
   }
 
   public async startCall(options: { callId?: string; inviteReason?: string } = {}): Promise<{
@@ -690,7 +719,7 @@ export class VoiceSessionController {
       captureNode = new AudioWorkletNode(ctx, 'voice-capture-processor');
       playbackNode = new AudioWorkletNode(ctx, 'voice-playback-processor');
       playbackAnalyser = ctx.createAnalyser();
-      playbackAnalyser.fftSize = 256;
+      playbackAnalyser.fftSize = 512;
       playbackAnalyser.smoothingTimeConstant = 0.65;
 
       micSource = ctx.createMediaStreamSource(stream);
@@ -906,8 +935,16 @@ export class VoiceSessionController {
       this.preRollChunks.shift();
     }
 
-    const transition = this.vad.step(rms, durationMs, {
-      assistantPlaying: this.assistantPlaying || this.state.status === 'speaking',
+    const foleyGuardActive = this.foleyDirector.shouldSuppressVad(
+      this.state.vadProfile,
+      this.vad.isSpeaking(),
+    );
+    const effectiveRms = foleyGuardActive ? 0 : rms;
+    const transition = this.vad.step(effectiveRms, durationMs, {
+      assistantPlaying:
+        this.assistantPlaying ||
+        this.state.status === 'speaking' ||
+        this.foleyDirector.isVadGuardActive(),
     });
 
     if (transition === 'speech_start') {
@@ -980,6 +1017,7 @@ export class VoiceSessionController {
     if (!this.acceptIncomingTurn(turnId)) return;
     this.clearThinkingFoleyTimers();
     this.clearInterruptedFoleyTimer();
+    this.foleyDirector.onTtsSpeechStart();
 
     const res = this.stitcher.handleDownlinkTtsPcm(turnId, pcm24Le);
     if (!res.accepted) return;
@@ -1009,7 +1047,7 @@ export class VoiceSessionController {
     });
   }
 
-  private handleServerMessage(msg: VoiceServerMessage): void {
+  private handleServerMessage(msg: VoiceServerEnvelope | VoiceServerMessage): void {
     switch (msg.type) {
       case 'voice.ready':
         this.playbackEpoch += 1;
@@ -1017,6 +1055,7 @@ export class VoiceSessionController {
         this.clearPlaybackRing(0);
         // Broadcasts the reset to stitcher (and any attached choreography) subscribers.
         this.turnBus.resetSessionTurn(msg.activeTurnId);
+        this.foleyDirector.reset();
         this.inputTurnId = 0;
         this.currentPlayedMs = 0;
         this.currentTurnFillerText = '';
@@ -1033,6 +1072,13 @@ export class VoiceSessionController {
             !this.assistantPlaying &&
             !this.vad.isSpeaking(),
         );
+        if (msg.somaticPriming) {
+          this.onSomaticPriming?.(msg.somaticPriming);
+          void this.foleyDirector.applySomaticPriming(
+            msg.somaticPriming,
+            this.getCurrentBodyState().outfit,
+          );
+        }
         this.onSessionReady?.(msg.activeTurnId);
         this.updateState({
           status: 'listening',
@@ -1069,6 +1115,7 @@ export class VoiceSessionController {
         if (!this.acceptIncomingTurn(msg.turnId, false)) break;
         this.clearThinkingFoleyTimers();
         this.clearInterruptedFoleyTimer();
+        this.foleyDirector.onTtsSpeechStart();
         this.turnEndPendingDrain = false;
         this.currentTurnFillerText = msg.text;
         this.captionTurnId = msg.turnId;
@@ -1142,7 +1189,14 @@ export class VoiceSessionController {
           ...(msg.segmentId !== undefined ? { segmentId: msg.segmentId } : {}),
         });
         if (!this.assistantPlaying && this.stitcher.getTurnPhase() === 'idle') {
-          if (this.pendingToolAha && (msg.directive.vfx === 'vfx_bulb' || msg.source === 'llm')) {
+          const envelope = msg as VoiceServerEnvelope;
+          const reactionFoley =
+            envelope.fastReaction?.foleyCategory ??
+            envelope.foleyCategory ??
+            (msg.directive as { foleyCategory?: string }).foleyCategory;
+          if (isFoleyCategory(reactionFoley)) {
+            void this.playFoley(reactionFoley, bodyState.outfit);
+          } else if (this.pendingToolAha && (msg.directive.vfx === 'vfx_bulb' || msg.source === 'llm')) {
             this.pendingToolAha = false;
             void this.playFoley('aha_found', bodyState.outfit, { cooldownMs: 4_000 });
           } else if (msg.directive.mood === 'surprised') {
@@ -1239,11 +1293,15 @@ export class VoiceSessionController {
           // Already locally aborted via triggerBargeIn() or stale abort from an earlier turn.
           break;
         }
+        const shouldScheduleInterruptedOh = this.foleyDirector.handleTurnAborted(msg.reason);
         // Gateway is authoritative here: seal `msg.turnId` and adopt turn `msg.turnId + 1`.
         this.abortCurrentTurnInternal('server_aborted', {
           nextTurnId: msg.turnId + 1,
           markFillerAborted: true,
         });
+        if (shouldScheduleInterruptedOh) {
+          this.scheduleInterruptedFoley(this.callSessionId);
+        }
         break;
       }
 
@@ -1706,6 +1764,7 @@ export class VoiceSessionController {
     this.playbackEpoch += 1;
     this.captionTurnId = null;
     this.clearAllFoleyTimers();
+    this.foleyDirector.reset();
     this.vadSpeechStartMs = null;
     this.vadQuietMsInTurn = 0;
     this.pendingToolAha = false;

@@ -83,6 +83,7 @@ export interface SceneBridge {
   };
   propColliders: Partial<Record<InteractiveTargetId, THREE.Object3D | null>>;
   activeCamera: THREE.Camera | null;
+  glRenderer: THREE.WebGLRenderer | null;
 
   onPokeVisualCallback: ((zone: PokeZone) => void) | null;
   onPropTapCallback: ((propId: InteractiveTargetId) => void) | null;
@@ -112,7 +113,11 @@ export function createSceneBridge(
     roomInteraction: new RoomInteractionEngine(),
     touchTracker: new TouchGestureTracker(),
     micAnalyzer: new MicLipSyncAnalyzer(),
-    micSampleScratch: { amplitude: 0, viseme: 'aa' },
+    micSampleScratch: {
+      amplitude: 0,
+      viseme: 'aa',
+      weights: { aa: 0, ih: 0, ou: 0, ee: 0, oh: 0 },
+    },
     inputs: {
       command: initialCommand,
       arousal: initialArousal,
@@ -129,6 +134,7 @@ export function createSceneBridge(
       micActive: false,
       micAmplitude: 0,
       micViseme: 'aa',
+      micWeights: { aa: 0, ih: 0, ou: 0, ee: 0, oh: 0 },
       simulatedSpeechActive: false,
       baseMotion: 'idle',
       stageMotion: { active: false, beatPulse: 0 },
@@ -164,6 +170,7 @@ export function createSceneBridge(
     },
     propColliders: {},
     activeCamera: null,
+    glRenderer: null,
     onPokeVisualCallback: null,
     onPropTapCallback: null,
     onUserActivityCallback: null,
@@ -177,16 +184,43 @@ export function createSceneBridge(
   };
 }
 
+function zeroVisemeWeights(weights: { aa: number; ih: number; ou: number; ee: number; oh: number } | undefined): void {
+  if (!weights) return;
+  weights.aa = 0;
+  weights.ih = 0;
+  weights.ou = 0;
+  weights.ee = 0;
+  weights.oh = 0;
+}
+
+function copyVisemeWeights(
+  src: { aa: number; ih: number; ou: number; ee: number; oh: number } | undefined,
+  dst: { aa: number; ih: number; ou: number; ee: number; oh: number } | undefined,
+): void {
+  if (!dst) return;
+  if (!src) {
+    zeroVisemeWeights(dst);
+    return;
+  }
+  dst.aa = src.aa;
+  dst.ih = src.ih;
+  dst.ou = src.ou;
+  dst.ee = src.ee;
+  dst.oh = src.oh;
+}
+
 /**
- * Feeds live lip-sync amplitude & viseme into `bridge.inputs`, preferring active
- * voice playback (`AudioWorklet -> AnalyserNode`) over standalone mic testing.
+ * Feeds live lip-sync amplitude & 5-vowel viseme weights into `bridge.inputs`, preferring
+ * active voice playback (`AudioWorklet -> AnalyserNode`) over standalone mic testing.
  */
 export function syncVoiceLipSyncInputs(bridge: SceneBridge): void {
+  zeroVisemeWeights(bridge.micSampleScratch.weights);
   if (bridge.voiceController?.isPlaybackLipSyncActive()) {
     bridge.voiceController.samplePlaybackLipSyncInto(bridge.micSampleScratch);
     bridge.inputs.micActive = true;
     bridge.inputs.micAmplitude = bridge.micSampleScratch.amplitude;
     bridge.inputs.micViseme = bridge.micSampleScratch.viseme;
+    copyVisemeWeights(bridge.micSampleScratch.weights, bridge.inputs.micWeights);
     return;
   }
   if (bridge.micAnalyzer.isActive()) {
@@ -194,8 +228,11 @@ export function syncVoiceLipSyncInputs(bridge: SceneBridge): void {
     bridge.inputs.micActive = true;
     bridge.inputs.micAmplitude = bridge.micSampleScratch.amplitude;
     bridge.inputs.micViseme = bridge.micSampleScratch.viseme;
+    copyVisemeWeights(bridge.micSampleScratch.weights, bridge.inputs.micWeights);
     return;
   }
   bridge.inputs.micActive = false;
   bridge.inputs.micAmplitude = 0;
+  bridge.inputs.micViseme = 'aa';
+  zeroVisemeWeights(bridge.inputs.micWeights);
 }

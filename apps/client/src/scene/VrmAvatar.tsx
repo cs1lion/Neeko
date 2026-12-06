@@ -1,5 +1,5 @@
 import { SKELETAL_CHANNELS, type SkeletalChannel, type VoiceBodyOutfit } from '@neeko/protocol';
-import { useFrame } from '@react-three/fiber';
+import { useFrame, useThree } from '@react-three/fiber';
 import type { VRMHumanBoneName } from '@pixiv/three-vrm';
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
@@ -13,6 +13,7 @@ import {
   createIdentityQuatTuple,
 } from '../engine/inertialization.js';
 import {
+  applyOverrideBlinkGuardInPlace,
   createSynthesizedVrmWeights,
   synthesizeVrmWeightsInPlace,
 } from './vrm/expression-mapper.js';
@@ -139,6 +140,7 @@ function isOutlineMesh(mesh: THREE.Mesh): boolean {
  * - Eyes-first -> delayed head mouse/touch gaze tracking
  */
 export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
+  const { gl } = useThree();
   const rootRef = useRef<THREE.Group>(null);
   const headProxyRef = useRef<THREE.Mesh>(null);
   const chestProxyRef = useRef<THREE.Mesh>(null);
@@ -185,6 +187,8 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
   );
   const hasMixerOverlayAppliedRef = useRef(false);
   const hasSeatedLegOverrideRef = useRef(false);
+  const wasUsingMultiMixerRef = useRef(false);
+  const wasSeatedLegFallbackRef = useRef(false);
 
   const inertializerBankRef = useRef(new BoneInertializerBank(NORMALIZED_BONE_NAMES.length));
   const tempTargetQuatRef = useRef(createIdentityQuatTuple());
@@ -213,18 +217,36 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
   }, [asset, vrmaLibrary]);
 
   useEffect(() => {
+    bridge.glRenderer = gl;
+    return () => {
+      if (bridge.glRenderer === gl) {
+        bridge.glRenderer = null;
+      }
+    };
+  }, [bridge, gl]);
+
+  useEffect(() => {
     hasMixerOverlayAppliedRef.current = false;
     hasSeatedLegOverrideRef.current = false;
+    wasUsingMultiMixerRef.current = false;
+    wasSeatedLegFallbackRef.current = false;
     inertializerBankRef.current.resetAll();
     coSpeechBeatRef.current.reset();
+    if (multiMixer) {
+      for (const [key, durationSec] of multiMixer.durationByKey.entries()) {
+        bridge.runtime.choreography.setClipDuration(key as ChoreographyMotionSlot, durationSec);
+      }
+    }
     return () => {
       hasMixerOverlayAppliedRef.current = false;
       hasSeatedLegOverrideRef.current = false;
+      wasUsingMultiMixerRef.current = false;
+      wasSeatedLegFallbackRef.current = false;
       inertializerBankRef.current.resetAll();
       coSpeechBeatRef.current.reset();
       multiMixer?.dispose();
     };
-  }, [multiMixer]);
+  }, [bridge, multiMixer]);
 
   // Pre-allocated 20-particle sparkle burst geometry & material (0 DC while hidden)
   const sparkleResources = useMemo(() => {
@@ -577,6 +599,8 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
     );
 
     if (multiMixer && canRunBaseClip) {
+      const switchedFromProcedural = !wasUsingMultiMixerRef.current;
+      wasUsingMultiMixerRef.current = true;
       const switched = channelSwitchedRef.current;
       const manualBaseMotion =
         bridge.inputs.baseMotion && bridge.inputs.baseMotion !== 'idle'
@@ -603,7 +627,7 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
         }
 
         const playRes = multiMixer.playChannelClip(ch, desiredClip, baseClipKey);
-        switched[ch] = playRes === 'switched';
+        switched[ch] = switchedFromProcedural || playRes === 'switched';
         if (stageMotion?.active && stageMotion.audioTimeSec !== undefined) {
           multiMixer.setChannelTime(ch, stageMotion.audioTimeSec);
         }
@@ -619,6 +643,33 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
         snapshotBoneQuats(cachedBones.nodes, ALL_NORMALIZED_BONE_INDICES, savedMixerQuatsRef.current);
         hasMixerOverlayAppliedRef.current = true;
 
+        const lowerKey = multiMixer.getChannelActiveKey('lowerBody');
+        const torsoKey = multiMixer.getChannelActiveKey('torsoSpine');
+        const useSeatedLegFallback =
+          loc.posture === 'sit' &&
+          lowerKey !== 'sit_idle' &&
+          lowerKey !== 'typing_desk';
+        const seatedLegFallbackSwitched = useSeatedLegFallback !== wasSeatedLegFallbackRef.current;
+        wasSeatedLegFallbackRef.current = useSeatedLegFallback;
+
+        // Only fall back to hardcoded seated leg pose if `sit_idle.vrma` is unavailable
+        if (useSeatedLegFallback) {
+          snapshotBoneQuats(cachedBones.nodes, SEATED_LEG_BONE_INDICES, savedLegQuatsRef.current);
+          hasSeatedLegOverrideRef.current = true;
+          const lThigh = cachedBones.nodes[12];
+          const rThigh = cachedBones.nodes[13];
+          const lShin = cachedBones.nodes[14];
+          const rShin = cachedBones.nodes[15];
+          const lFoot = cachedBones.nodes[16];
+          const rFoot = cachedBones.nodes[17];
+          if (lThigh) lThigh.rotation.set(-1.36, 0.06, 0.08);
+          if (rThigh) rThigh.rotation.set(-1.36, -0.06, -0.08);
+          if (lShin) lShin.rotation.set(1.24, 0, -0.05);
+          if (rShin) rShin.rotation.set(1.24, 0, 0.05);
+          if (lFoot) lFoot.rotation.set(0.18, 0, 0);
+          if (rFoot) rFoot.rotation.set(0.18, 0, 0);
+        }
+
         // Quintic Bollo inertialization across any channel that switched clips this frame
         const bank = inertializerBankRef.current;
         const targetQ = tempTargetQuatRef.current;
@@ -632,7 +683,7 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
           targetQ.z = q.z;
           targetQ.w = q.w;
           const boneCh = NORMALIZED_BONE_CHANNELS[i]!;
-          if (switched[boneCh]) {
+          if (switched[boneCh] || (seatedLegFallbackSwitched && i >= 12)) {
             bank.triggerBone(i, targetQ, inertializeBlendSec);
           }
           bank.stepBone(i, dt, targetQ, outQ);
@@ -663,8 +714,8 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
         }
 
         // Embodied posture overlay + BEAT 83% non-semantic co-speech prosody beats
-        const lowerKey = multiMixer.getChannelActiveKey('lowerBody');
-        const torsoKey = multiMixer.getChannelActiveKey('torsoSpine');
+        // Zero `lipSyncAmplitude` here because CoSpeechBeatEngine owns speaking head nods,
+        // preventing double-nod stacking while speaking.
         const overlayIn = postureOverlayInputRef.current;
         overlayIn.elapsedSec = frame.elapsedSec;
         overlayIn.breathingPhase = frame.breathing.phase;
@@ -674,7 +725,7 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
         overlayIn.headPitch = frame.gaze.headPitch;
         overlayIn.eyeYaw = frame.gaze.eyeYaw;
         overlayIn.torsoYaw = frame.gaze.torsoYaw;
-        overlayIn.lipSyncAmplitude = frame.lipSyncAmplitude;
+        overlayIn.lipSyncAmplitude = 0;
         overlayIn.choreoHeadRollRad = frame.choreography.headRollRad;
         overlayIn.choreoHeadPitchOffsetRad = frame.choreography.headPitchOffsetRad;
         overlayIn.isIdleClip = torsoKey === 'idle' || torsoKey === 'sit_idle';
@@ -705,7 +756,9 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
         beatIn.torsoOwnedByExplicitClip = embodiment.channels.torsoSpine.isExplicitLock;
         beatIn.leftArmOwnedByExplicitClip = embodiment.channels.leftArm.isExplicitLock;
         beatIn.rightArmOwnedByExplicitClip = embodiment.channels.rightArm.isExplicitLock;
-        beatIn.headOwnedByExplicitClip = embodiment.channels.headGaze.isExplicitLock;
+        beatIn.headOwnedByExplicitClip =
+          embodiment.channels.headGaze.isExplicitLock ||
+          frame.choreography.gestureOverride === 'nod';
 
         const beatOut = beatOutRef.current;
         coSpeechBeatRef.current.step(dt, beatIn, beatOut);
@@ -723,22 +776,28 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
         const rightLowerArmNode = cachedBones.nodes[11];
 
         if (spineNode) {
-          spineNode.rotation.x = clamp(spineNode.rotation.x + overlayOut.spinePitch, -0.35, 0.35);
-          spineNode.rotation.y = clamp(spineNode.rotation.y + overlayOut.spineYaw, -0.35, 0.35);
-          spineNode.rotation.z = clamp(spineNode.rotation.z + overlayOut.spineRoll, -0.25, 0.25);
+          if (overlayOut.spinePitch !== 0) {
+            spineNode.rotation.x = clamp(spineNode.rotation.x + overlayOut.spinePitch, -0.35, 0.35);
+          }
+          if (overlayOut.spineYaw !== 0) {
+            spineNode.rotation.y = clamp(spineNode.rotation.y + overlayOut.spineYaw, -0.35, 0.35);
+          }
+          if (overlayOut.spineRoll !== 0) {
+            spineNode.rotation.z = clamp(spineNode.rotation.z + overlayOut.spineRoll, -0.25, 0.25);
+          }
         }
         if (chestNode) {
-          chestNode.rotation.x = clamp(
-            chestNode.rotation.x + overlayOut.chestPitch + beatOut.chestPitchRad,
-            -0.4,
-            0.4,
-          );
-          chestNode.rotation.y = clamp(
-            chestNode.rotation.y + overlayOut.chestYaw + beatOut.chestYawRad,
-            -0.35,
-            0.35,
-          );
-          chestNode.rotation.z = clamp(chestNode.rotation.z + overlayOut.chestRoll, -0.25, 0.25);
+          const chestAddX = overlayOut.chestPitch + beatOut.chestPitchRad;
+          const chestAddY = overlayOut.chestYaw + beatOut.chestYawRad;
+          if (chestAddX !== 0) {
+            chestNode.rotation.x = clamp(chestNode.rotation.x + chestAddX, -0.4, 0.4);
+          }
+          if (chestAddY !== 0) {
+            chestNode.rotation.y = clamp(chestNode.rotation.y + chestAddY, -0.35, 0.35);
+          }
+          if (overlayOut.chestRoll !== 0) {
+            chestNode.rotation.z = clamp(chestNode.rotation.z + overlayOut.chestRoll, -0.25, 0.25);
+          }
         }
         if (upperChestNode && overlayOut.upperChestPitch !== 0) {
           upperChestNode.rotation.x = clamp(
@@ -788,66 +847,46 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
           );
         }
         if (neckNode) {
-          neckNode.rotation.y = clamp(neckNode.rotation.y + frame.gaze.headYaw * 0.22, -0.45, 0.45);
-          neckNode.rotation.x = clamp(
-            neckNode.rotation.x +
-              frame.gaze.headPitch * 0.2 +
-              smoothedHeadPitchOffsetRef.current * 0.25 +
-              beatOut.headNodRad * 0.35 +
-              outfitNodRad * 0.45,
-            -0.42,
-            0.52,
-          );
-          neckNode.rotation.z = clamp(
-            neckNode.rotation.z +
-              smoothedHeadRollRef.current * 0.35 +
-              beatOut.headTiltRad * 0.35 +
-              outfitSwayRad * 0.45,
-            -0.32,
-            0.32,
-          );
+          const neckAddY = frame.gaze.headYaw * 0.22;
+          const neckAddX =
+            frame.gaze.headPitch * 0.2 +
+            smoothedHeadPitchOffsetRef.current * 0.25 +
+            beatOut.headNodRad * 0.35 +
+            outfitNodRad * 0.45;
+          const neckAddZ =
+            smoothedHeadRollRef.current * 0.35 +
+            beatOut.headTiltRad * 0.35 +
+            outfitSwayRad * 0.45;
+          if (neckAddY !== 0) {
+            neckNode.rotation.y = clamp(neckNode.rotation.y + neckAddY, -0.45, 0.45);
+          }
+          if (neckAddX !== 0) {
+            neckNode.rotation.x = clamp(neckNode.rotation.x + neckAddX, -0.42, 0.52);
+          }
+          if (neckAddZ !== 0) {
+            neckNode.rotation.z = clamp(neckNode.rotation.z + neckAddZ, -0.32, 0.32);
+          }
         }
         if (headNode) {
-          headNode.rotation.y = clamp(headNode.rotation.y + frame.gaze.headYaw * 0.4, -0.65, 0.65);
-          headNode.rotation.x = clamp(
-            headNode.rotation.x +
-              frame.gaze.headPitch * 0.35 +
-              smoothedHeadPitchOffsetRef.current * 0.75 +
-              beatOut.headNodRad * 0.65 +
-              outfitNodRad * 0.55,
-            -0.45,
-            0.45,
-          );
-          headNode.rotation.z = clamp(
-            headNode.rotation.z +
-              smoothedHeadRollRef.current * 0.65 +
-              beatOut.headTiltRad * 0.65 +
-              outfitSwayRad * 0.55,
-            -0.36,
-            0.36,
-          );
-        }
-
-        // Only fall back to hardcoded seated leg pose if `sit_idle.vrma` is unavailable
-        if (
-          loc.posture === 'sit' &&
-          lowerKey !== 'sit_idle' &&
-          lowerKey !== 'typing_desk'
-        ) {
-          snapshotBoneQuats(cachedBones.nodes, SEATED_LEG_BONE_INDICES, savedLegQuatsRef.current);
-          hasSeatedLegOverrideRef.current = true;
-          const lThigh = cachedBones.nodes[12];
-          const rThigh = cachedBones.nodes[13];
-          const lShin = cachedBones.nodes[14];
-          const rShin = cachedBones.nodes[15];
-          const lFoot = cachedBones.nodes[16];
-          const rFoot = cachedBones.nodes[17];
-          if (lThigh) lThigh.rotation.set(-1.36, 0.06, 0.08);
-          if (rThigh) rThigh.rotation.set(-1.36, -0.06, -0.08);
-          if (lShin) lShin.rotation.set(1.24, 0, -0.05);
-          if (rShin) rShin.rotation.set(1.24, 0, 0.05);
-          if (lFoot) lFoot.rotation.set(0.18, 0, 0);
-          if (rFoot) rFoot.rotation.set(0.18, 0, 0);
+          const headAddY = frame.gaze.headYaw * 0.4;
+          const headAddX =
+            frame.gaze.headPitch * 0.35 +
+            smoothedHeadPitchOffsetRef.current * 0.75 +
+            beatOut.headNodRad * 0.65 +
+            outfitNodRad * 0.55;
+          const headAddZ =
+            smoothedHeadRollRef.current * 0.65 +
+            beatOut.headTiltRad * 0.65 +
+            outfitSwayRad * 0.55;
+          if (headAddY !== 0) {
+            headNode.rotation.y = clamp(headNode.rotation.y + headAddY, -0.65, 0.65);
+          }
+          if (headAddX !== 0) {
+            headNode.rotation.x = clamp(headNode.rotation.x + headAddX, -0.45, 0.45);
+          }
+          if (headAddZ !== 0) {
+            headNode.rotation.z = clamp(headNode.rotation.z + headAddZ, -0.36, 0.36);
+          }
         }
 
         // Record final displayed bone quaternions for next frame's C1 velocity-continuous inertialization
@@ -866,17 +905,36 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
       }
     } else {
       profiler.beginSubsystem('compositor');
+      const justSwitchedToProcedural = wasUsingMultiMixerRef.current;
+      wasUsingMultiMixerRef.current = false;
+      wasSeatedLegFallbackRef.current = false;
       if (multiMixer && multiMixer.isAnyRunning()) {
         multiMixer.stopAll();
       }
-      // Drive VRM Normalized Bones uniformly from Layer 1 procedural fallback
+      // Drive VRM Normalized Bones from Layer 1 procedural fallback through the
+      // inertializer bank so clip <-> procedural transitions never snap.
+      const bank = inertializerBankRef.current;
+      const targetQ = tempTargetQuatRef.current;
+      const outQ = tempOutQuatRef.current;
       for (let i = 0; i < NORMALIZED_BONE_NAMES.length; i++) {
         const node = cachedBones.nodes[i];
         if (!node) continue;
         const boneName = NORMALIZED_BONE_NAMES[i]!;
         const euler = frame.bones[boneName];
         node.rotation.set(euler.x, euler.y, euler.z);
+        const q = node.quaternion;
+        targetQ.x = q.x;
+        targetQ.y = q.y;
+        targetQ.z = q.z;
+        targetQ.w = q.w;
+        if (justSwitchedToProcedural) {
+          bank.triggerBone(i, targetQ, inertializeBlendSec);
+        }
+        bank.stepBone(i, dt, targetQ, outQ);
+        node.quaternion.set(outQ.x, outQ.y, outQ.z, outQ.w);
+        bank.recordDisplayedBone(i, outQ);
       }
+      bank.commitFrameDt(dt);
       profiler.endSubsystem('compositor');
     }
 
@@ -889,6 +947,21 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
     headVfxWeights.vfx_bulb = 0;
 
     if (exprManager) {
+      const vfx = bridge.inputs.vfxOverride;
+      const activeEyeVfx = frame.choreography.eyeVfx ?? vfx?.eye ?? null;
+      const smoothedEyes = smoothedEyeVfxRef.current;
+      for (let i = 0; i < VFX_EYE_EXPRESSIONS.length; i++) {
+        const eyeKey = VFX_EYE_EXPRESSIONS[i]!;
+        const vrmKey =
+          asset.expressionBindings.eyeVfx[eyeKey] ??
+          (exprManager.getExpression(eyeKey) ? eyeKey : null);
+        if (!vrmKey) continue;
+        const target = activeEyeVfx === eyeKey ? 1 : 0;
+        smoothedEyes[eyeKey] = dt > 0 ? damp(smoothedEyes[eyeKey], target, 14, dt) : target;
+        if (smoothedEyes[eyeKey] < 0.002 && target === 0) smoothedEyes[eyeKey] = 0;
+        exprManager.setValue(vrmKey, smoothedEyes[eyeKey]);
+      }
+
       const synth = synthWeightsRef.current;
       synthesizeVrmWeightsInPlace(
         frame.expressions,
@@ -897,9 +970,10 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
         asset.expressionBindings,
         synth,
         dt,
+        smoothedEyes,
       );
+      applyOverrideBlinkGuardInPlace(synth, asset.expressionBindings, smoothedEyes, true);
 
-      const vfx = bridge.inputs.vfxOverride;
       const smoothedCh = smoothedChannelsRef.current;
       const choreoSuppressesBaseline =
         (frame.choreography.hasExpressionOverride &&
@@ -936,20 +1010,6 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
           if (smoothedCh[ch] < 0.002 && target === 0) smoothedCh[ch] = 0;
         }
         exprManager.setValue(vrmKey, smoothedCh[ch]);
-      }
-
-      const activeEyeVfx = frame.choreography.eyeVfx ?? vfx?.eye ?? null;
-      const smoothedEyes = smoothedEyeVfxRef.current;
-      for (let i = 0; i < VFX_EYE_EXPRESSIONS.length; i++) {
-        const eyeKey = VFX_EYE_EXPRESSIONS[i]!;
-        const vrmKey =
-          asset.expressionBindings.eyeVfx[eyeKey] ??
-          (exprManager.getExpression(eyeKey) ? eyeKey : null);
-        if (!vrmKey) continue;
-        const target = activeEyeVfx === eyeKey ? 1 : 0;
-        smoothedEyes[eyeKey] = dt > 0 ? damp(smoothedEyes[eyeKey], target, 14, dt) : target;
-        if (smoothedEyes[eyeKey] < 0.002 && target === 0) smoothedEyes[eyeKey] = 0;
-        exprManager.setValue(vrmKey, smoothedEyes[eyeKey]);
       }
 
       const activeHeadVfx = frame.choreography.headVfx ?? vfx?.head ?? null;

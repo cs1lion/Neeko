@@ -107,6 +107,7 @@ export class AvatarRuntime {
     micActive: false,
     micAmplitude: 0,
     micViseme: 'aa',
+    micWeights: null,
     simulatedSpeechActive: false,
   };
 
@@ -128,6 +129,8 @@ export class AvatarRuntime {
     isMoving: false,
     stageActive: false,
     cameraReflexActive: false,
+    eyeVfx: null,
+    overrideBlinkActive: false,
   };
 
   private readonly catEarInputScratch: CatEarStepInput = {
@@ -423,19 +426,24 @@ export class AvatarRuntime {
       }
     }
 
-    // 2. Poisson blinking composed non-destructively over protocol blink (suppressed during happy/squint)
+    // 2. Poisson blinking composed non-destructively over protocol blink (suppressed during eye-shaping expressions / eyeVfx / wink)
+    const eyeVfxActive = this.frame.choreography.eyeVfx !== null;
+    const winkActive = Math.abs(this.frame.expressions.blinkLeft - this.frame.expressions.blinkRight) >= 0.3;
     const blinkSuppressedBy = Math.max(
       this.frame.expressions.happy,
+      this.frame.expressions.surprised >= 0.45 ? this.frame.expressions.surprised : 0,
+      this.frame.expressions.relaxed >= 0.55 ? this.frame.expressions.relaxed : 0,
       this.frame.expressions.blinkLeft,
       this.frame.expressions.blinkRight,
       this.expressionTargets.blink,
+      eyeVfxActive ? 1 : 0,
+      winkActive ? 1 : 0,
     );
     const proceduralBlink = this.blinkEngine.step(dt, blinkSuppressedBy);
-    this.frame.expressions.blink = clamp(
-      Math.max(this.expressionTargets.blink, proceduralBlink),
-      0,
-      1,
-    );
+    this.frame.expressions.blink =
+      eyeVfxActive || winkActive
+        ? 0
+        : clamp(Math.max(this.expressionTargets.blink, proceduralBlink), 0, 1);
 
     // 3. Breathing oscillator
     this.breathingEngine.step(dt, inputs.arousal, this.frame.breathing);
@@ -544,6 +552,7 @@ export class AvatarRuntime {
     this.lipSyncInputScratch.micActive = inputs.micActive;
     this.lipSyncInputScratch.micAmplitude = inputs.micAmplitude;
     this.lipSyncInputScratch.micViseme = inputs.micViseme;
+    this.lipSyncInputScratch.micWeights = inputs.micWeights ?? null;
     this.lipSyncInputScratch.simulatedSpeechActive = inputs.simulatedSpeechActive;
 
     this.lipSyncEngine.step(
@@ -568,6 +577,12 @@ export class AvatarRuntime {
     this.microLifeInputScratch.isMoving = this.frame.locomotion.isMoving;
     this.microLifeInputScratch.stageActive = stageMotion.active;
     this.microLifeInputScratch.cameraReflexActive = this.cameraReflexRemainingSec > 0;
+    this.microLifeInputScratch.eyeVfx = this.frame.choreography.eyeVfx;
+    this.microLifeInputScratch.overrideBlinkActive =
+      eyeVfxActive ||
+      winkActive ||
+      this.frame.expressions.happy >= 0.35 ||
+      this.frame.expressions.surprised >= 0.45;
 
     this.facialMicroLifeEngine.step(
       this.microLifeInputScratch,

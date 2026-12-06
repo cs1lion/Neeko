@@ -372,6 +372,38 @@ describe('FacialMicroLifeEngine', () => {
     );
     expect(angryExpr.smirk).toBe(0);
   });
+
+  it('suppresses gazeEyelidDroop and blink when eye-shaping expressions (happy/star_eyes/wink/overrideBlink) are active', () => {
+    const engine = new FacialMicroLifeEngine(createSeededRng(707));
+    const out = createInitialFacialMicroLifeFrameOutput();
+
+    // Downward gaze with happy >= 0.35 -> gazeEyelidDroop must be 0
+    const happyExpr = createZeroExpressionStateMap();
+    happyExpr.happy = 0.65;
+    engine.step(makeMicroInput({ dt: 0, eyePitch: -0.2 }), happyExpr, makeVisemes(), out);
+    expect(out.gazeEyelidDroop).toBe(0);
+
+    // Downward gaze with star_eyes -> both blink & gazeEyelidDroop suppressed to 0
+    const starExpr = createZeroExpressionStateMap();
+    starExpr.blink = 0.5;
+    engine.step(
+      makeMicroInput({ dt: 0, eyePitch: -0.2, eyeVfx: 'star_eyes' }),
+      starExpr,
+      makeVisemes(),
+      out,
+    );
+    expect(out.gazeEyelidDroop).toBe(0);
+    expect(starExpr.blink).toBe(0);
+
+    // Downward gaze with single-eye wink -> blink suppressed to 0 while blinkLeft remains intact
+    const winkExpr = createZeroExpressionStateMap();
+    winkExpr.blink = 0.4;
+    winkExpr.blinkLeft = 0.9;
+    engine.step(makeMicroInput({ dt: 0, eyePitch: -0.2 }), winkExpr, makeVisemes(), out);
+    expect(out.gazeEyelidDroop).toBe(0);
+    expect(winkExpr.blink).toBe(0);
+    expect(winkExpr.blinkLeft).toBeGreaterThanOrEqual(0.9);
+  });
 });
 
 describe('AvatarRuntime + FacialMicroLife integration', () => {

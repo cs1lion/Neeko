@@ -355,6 +355,7 @@ export interface AvatarRuntimeInputs {
   micActive: boolean;
   micAmplitude: number;
   micViseme: VowelViseme;
+  micWeights?: VisemeWeightMap;
   simulatedSpeechActive: boolean;
   baseMotion?: BaseMotionSlot;
   stageMotion?: StageMotionInput;

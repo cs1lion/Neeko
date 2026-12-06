@@ -60,6 +60,11 @@ export interface SegmentStartDriftSample {
   readonly driftMs: number;
 }
 
+export interface PlaybackClockExtension {
+  onPlaybackClockAdvance?(turnId: number, playedMs: number): void;
+  onTurnCompleted?(turnId: number): void;
+}
+
 export interface VoiceAudioStitcherOptions {
   readonly manifestUrl?: string;
   readonly sampleRateHz?: number;
@@ -89,6 +94,11 @@ export interface VoiceAudioStitcherOptions {
    * Telemetry hook reporting `actualStartMs - estStartMs` drift when a segment triggers.
    */
   readonly onSegmentStartDrift?: (sample: SegmentStartDriftSample) => void;
+  /**
+   * Clean extension interface reserved on the playback clock for future timeline listeners
+   * without adding multi-stem audio buses.
+   */
+  readonly playbackClockExtension?: PlaybackClockExtension;
 }
 
 /** One pending segment_boundary cue on the stitcher's speaker timeline (#31). */
@@ -157,6 +167,7 @@ export class VoiceAudioStitcher {
   private unsubTurnReset: (() => void) | null = null;
   private readonly onSegmentStart?: (turnId: number, segmentId: number) => void;
   private readonly onSegmentStartDrift?: (sample: SegmentStartDriftSample) => void;
+  private readonly playbackClockExtension?: PlaybackClockExtension;
   private lastSegmentStartDriftMs: number | null = null;
   /**
    * Playback timeline clocks for #31: byte-accurate position of everything queued to
@@ -209,6 +220,7 @@ export class VoiceAudioStitcher {
     this.turnBus = options.turnBus;
     this.onSegmentStart = options.onSegmentStart;
     this.onSegmentStartDrift = options.onSegmentStartDrift;
+    this.playbackClockExtension = options.playbackClockExtension;
     if (this.turnBus) {
       this.unsubTurnBus = this.turnBus.subscribe((ev) => {
         this.abortFillerFetch();
@@ -695,6 +707,7 @@ export class VoiceAudioStitcher {
     if (this.disposed || this.isTurnStale(turnId)) return;
     if (playedMs <= this.lastObservedPlayedMs) return;
     this.lastObservedPlayedMs = playedMs;
+    this.playbackClockExtension?.onPlaybackClockAdvance?.(turnId, playedMs);
     this.flushDueSegments(turnId);
   }
 
@@ -873,6 +886,7 @@ export class VoiceAudioStitcher {
     if (wasWaiting) {
       this.onWaitingTtsChange?.(false);
     }
+    this.playbackClockExtension?.onTurnCompleted?.(turnId);
     if (!this.disposed && this.warmupStarted && this.hasUncachedWarmupTargets()) {
       // Turn finished: resume the paused idle prefetch wave.
       this.logger?.('warmup resumed_after_turn');

@@ -12,6 +12,7 @@ export interface LipSyncStepInput {
   micActive: boolean;
   micAmplitude: number;
   micViseme: VowelViseme;
+  micWeights?: Readonly<VisemeWeightMap> | null;
   simulatedSpeechActive: boolean;
 }
 
@@ -163,6 +164,15 @@ export class LipSyncEngine {
       targetAmplitude = 0;
     }
 
+    let hasMicWeights = false;
+    if (activeSource === 'mic' && input.micWeights) {
+      const mw = input.micWeights;
+      const weightSum = mw.aa + mw.ih + mw.ou + mw.ee + mw.oh;
+      if (Number.isFinite(weightSum) && weightSum > 0.001) {
+        hasMicWeights = true;
+      }
+    }
+
     // Crisp spring response for lively lip-sync without mechanical snapping
     const omega = activeSource === 'manual' ? 28 : 24;
     const zeta = 0.92;
@@ -170,7 +180,11 @@ export class LipSyncEngine {
     let maxWeight = 0;
     for (let i = 0; i < VOWEL_VISEMES.length; i++) {
       const vowel = VOWEL_VISEMES[i]!;
-      const target = targetVowel === vowel ? targetAmplitude : 0;
+      const target = hasMicWeights
+        ? clamp(input.micWeights![vowel], 0, 1)
+        : targetVowel === vowel
+          ? targetAmplitude
+          : 0;
       const w = clamp(this.visemeSprings[vowel].step(target, dt, omega, zeta), 0, 1);
       outVisemes[vowel] = w < 0.003 ? 0 : w;
       if (outVisemes[vowel] > maxWeight) {
@@ -179,6 +193,8 @@ export class LipSyncEngine {
     }
 
     outResult.activeSource = activeSource;
-    outResult.amplitude = maxWeight;
+    outResult.amplitude = hasMicWeights
+      ? Math.max(maxWeight, targetAmplitude > 0.01 ? targetAmplitude : 0)
+      : maxWeight;
   }
 }

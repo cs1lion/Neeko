@@ -141,9 +141,43 @@ export function applyLookTuningToMToonSnapshots(
   }
 }
 
-function initializeNormalizedVrm(vrm: VRM, displayName: string): LoadedVrmAsset {
+function canCombineSkeletonsSafely(root: THREE.Object3D): boolean {
+  let skinnedCount = 0;
+  let valid = true;
+  root.traverse((obj) => {
+    if (!(obj instanceof THREE.SkinnedMesh)) return;
+    skinnedCount += 1;
+    const geom = obj.geometry;
+    if (
+      !obj.skeleton ||
+      !geom ||
+      !geom.getAttribute('skinIndex') ||
+      !geom.getAttribute('skinWeight')
+    ) {
+      valid = false;
+    }
+  });
+  return valid && skinnedCount > 1;
+}
+
+export function initializeNormalizedVrm(vrm: VRM, displayName: string): LoadedVrmAsset {
   // Normalize VRM 0.x facing direction to +Z (safe no-op for VRM 1.0)
   VRMUtils.rotateVRM0(vrm);
+
+  // Merge duplicate skeletons & morph target binds cleanly before posing, grounding,
+  // SpringBone reset, or binding expression / VFX morph target lookups.
+  if (canCombineSkeletonsSafely(vrm.scene)) {
+    try {
+      VRMUtils.combineSkeletons(vrm.scene);
+    } catch {
+      // Non-fatal fallback for custom/non-standard skinned meshes
+    }
+  }
+  try {
+    VRMUtils.combineMorphs(vrm);
+  } catch {
+    // Non-fatal fallback if a custom mesh has malformed morph attributes
+  }
 
   // Prevent frustum-cull pop-out on closeups for animated skinned meshes
   vrm.scene.traverse((obj) => {
@@ -225,6 +259,7 @@ function initializeNormalizedVrm(vrm: VRM, displayName: string): LoadedVrmAsset 
     ? Object.entries(expressionManager.expressionMap).map(([name, expr]) => ({
         name,
         overrideMouth: expr.overrideMouth,
+        overrideBlink: expr.overrideBlink,
       }))
     : [];
   const expressionBindings = resolveVrmExpressionBindings(expressionMeta);
@@ -318,9 +353,11 @@ function initializeNormalizedVrm(vrm: VRM, displayName: string): LoadedVrmAsset 
   };
 }
 
-function createVrmGltfLoader(): GLTFLoader {
+export function createVrmGltfLoader(renderer?: THREE.WebGLRenderer): GLTFLoader {
   const loader = new GLTFLoader();
   loader.register((parser) => new VRMLoaderPlugin(parser));
+  // Optional renderer parameter reserved for #78 KTX2Loader hook (`attachKtx2Loader(loader, renderer)`).
+  void renderer;
   return loader;
 }
 
@@ -328,7 +365,10 @@ function createVrmGltfLoader(): GLTFLoader {
  * Loads and validates a user-selected local `.vrm` file atomically.
  * Always revokes the temporary `ObjectURL` in `finally` to avoid Safari memory leaks.
  */
-export async function loadVrmFromFile(file: File): Promise<LoadedVrmAsset> {
+export async function loadVrmFromFile(
+  file: File,
+  renderer?: THREE.WebGLRenderer,
+): Promise<LoadedVrmAsset> {
   const headerSlice = await file.slice(0, 12).arrayBuffer();
   if (!hasGlbMagicHeader(headerSlice)) {
     throw new Error('该文件不是有效的 VRM/GLB 二进制模型（缺少 glTF 文件头）。');
@@ -336,7 +376,7 @@ export async function loadVrmFromFile(file: File): Promise<LoadedVrmAsset> {
 
   const blobUrl = URL.createObjectURL(file);
   try {
-    const loader = createVrmGltfLoader();
+    const loader = createVrmGltfLoader(renderer);
     const gltf = await loader.loadAsync(blobUrl);
     const vrm = (gltf.userData as { vrm?: VRM }).vrm;
     if (!vrm) {
@@ -352,7 +392,10 @@ export async function loadVrmFromFile(file: File): Promise<LoadedVrmAsset> {
  * Attempts to load the default `/models/neeko.vrm` asset if present.
  * Returns `null` silently if missing (even when Vite dev server returns SPA HTML 200 fallback).
  */
-export async function tryLoadDefaultVrm(url = '/models/neeko.vrm'): Promise<LoadedVrmAsset | null> {
+export async function tryLoadDefaultVrm(
+  url = '/models/neeko.vrm',
+  renderer?: THREE.WebGLRenderer,
+): Promise<LoadedVrmAsset | null> {
   try {
     const response = await fetch(url, { cache: 'no-cache' });
     if (!response.ok) return null;
@@ -364,7 +407,7 @@ export async function tryLoadDefaultVrm(url = '/models/neeko.vrm'): Promise<Load
 
     const blobUrl = URL.createObjectURL(new Blob([buffer], { type: 'model/gltf-binary' }));
     try {
-      const loader = createVrmGltfLoader();
+      const loader = createVrmGltfLoader(renderer);
       const gltf = await loader.loadAsync(blobUrl);
       const vrm = (gltf.userData as { vrm?: VRM }).vrm;
       if (!vrm) return null;

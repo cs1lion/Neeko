@@ -126,6 +126,81 @@ describe('FoleySoundBank', () => {
     expect(await bank.playCategory('emotion_giggle', fakeCtx, 'work', 0)).toBe(true);
     expect(startSpy).toHaveBeenCalledTimes(2);
   });
+
+  it('connects GainNode with 25-30ms fade-out on interrupt/stop and records cooldown ONLY after playback starts', async () => {
+    let clock = 10_000;
+    let shouldFailAudioFetch = true;
+    const pcmBytes = new Uint8Array([0x00, 0x20, 0x00, 0x40, 0x00, 0x10, 0x00, 0x30]);
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/manifest.json')) {
+        return new Response(JSON.stringify(SAMPLE_MANIFEST), { status: 200 });
+      }
+      if (shouldFailAudioFetch) {
+        return new Response(null, { status: 404 });
+      }
+      return new Response(pcmBytes, { status: 200 });
+    });
+
+    const bank = new FoleySoundBank({
+      fetchFn: fetchMock as unknown as typeof fetch,
+      nowMs: () => clock,
+      cooldownMs: 3_000,
+    });
+
+    const linearRampSpy = vi.fn();
+    const setValueSpy = vi.fn();
+    const cancelSpy = vi.fn();
+    const sourceStopSpy = vi.fn();
+    const sourceStartSpy = vi.fn();
+    const gainNode = {
+      gain: {
+        value: 1,
+        setValueAtTime: setValueSpy,
+        cancelScheduledValues: cancelSpy,
+        linearRampToValueAtTime: linearRampSpy,
+      },
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+    };
+    const fakeCtx = {
+      state: 'running',
+      currentTime: 2.5,
+      destination: {},
+      createGain: () => gainNode,
+      createBuffer: () => ({ getChannelData: () => new Float32Array(4) }),
+      createBufferSource: () => ({
+        buffer: null,
+        connect: vi.fn(),
+        disconnect: vi.fn(),
+        start: sourceStartSpy,
+        stop: sourceStopSpy,
+        onended: null as (() => void) | null,
+      }),
+    } as unknown as AudioContext;
+
+    // 1. Failed fetch must NOT burn category cooldown
+    expect(await bank.playCategory('emotion_giggle', fakeCtx, 'work')).toBe(false);
+    expect(bank.getLastPlayedAtMs('emotion_giggle')).toBeUndefined();
+
+    // 2. Immediate retry after fetch recovers MUST succeed at the exact same timestamp
+    shouldFailAudioFetch = false;
+    expect(await bank.playCategory('emotion_giggle', fakeCtx, 'work')).toBe(true);
+    expect(sourceStartSpy).toHaveBeenCalledTimes(1);
+    expect(bank.getLastPlayedAtMs('emotion_giggle')).toBe(10_000);
+    expect(bank.isPlaying()).toBe(true);
+
+    // 3. Interrupt / stop triggers 25-30ms smooth GainNode fade-out
+    bank.stop(28);
+    expect(cancelSpy).toHaveBeenCalledWith(2.5);
+    expect(setValueSpy).toHaveBeenCalled();
+    expect(linearRampSpy).toHaveBeenCalledWith(0, 2.528);
+    expect(sourceStopSpy).toHaveBeenCalledWith(2.53);
+    expect(bank.isPlaying()).toBe(false);
+
+    // 4. Subsequent trigger within cooldown still respects recorded cooldown
+    clock += 1_000;
+    expect(await bank.playCategory('emotion_giggle', fakeCtx, 'work')).toBe(false);
+  });
 });
 
 describe('VoiceSessionController Foley triggers across all 6 scenario groups', () => {
