@@ -11,8 +11,6 @@ import {
 function createMockRenderer(supportedExtensions: readonly string[] = [
   'WEBGL_compressed_texture_astc',
   'WEBGL_compressed_texture_etc',
-  'EXT_texture_compression_bptc',
-  'WEBGL_compressed_texture_s3tc',
 ]): THREE.WebGLRenderer {
   const extSet = new Set(supportedExtensions);
   return {
@@ -48,8 +46,8 @@ describe('ktx2-loader', () => {
     expect(ktxA!.workerConfig).toMatchObject({
       astcSupported: true,
       etc2Supported: true,
-      bptcSupported: true,
-      dxtSupported: true,
+      bptcSupported: false,
+      dxtSupported: false,
     });
     expect(loaderA.ktx2Loader).toBe(ktxA);
 
