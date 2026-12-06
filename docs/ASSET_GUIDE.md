@@ -8,7 +8,27 @@ Canonical reference for Neeko's VRM 1.0 character look-dev (`LookDev V2`), Blend
 
 ## 1. LookDev V2 Character & Shader Craft
 
-Source baseline: `neeko_lookdev_v2.blend` → `apps/client/public/models/neeko.vrm` (`~9.82 MB`, `36,454` mesh tris, `59` relative morph targets / `60` shape keys, `3` outline materials).
+Source baseline: `neeko_lookdev_v2.blend` → `apps/client/public/models/neeko.vrm` (`9.44 MB` GLB after KTX2 slimming, `22.29 MB` decoded GPU VRAM vs `176.54 MB` pre-slim baseline, `36,454` mesh tris, `59` Face relative morph targets / `66` total morph targets, `3` outline materials).
+
+### 1.0 KTX2 GPU Texture Compression & `<= 30 MB` VRAM Budget Guard
+
+To keep mobile WebGL memory safe without blurring Face/Eyes/Hair/Primary Outfit details, `neeko.vrm` encodes 24 textures via `KHR_texture_basisu` (Basis Universal UASTC+Zstd / ETC1S with full mip chains) and resizes the VRM thumbnail (`2048×2048 → 256×256` PNG):
+
+| Texture Tier | Count | Policy | Decoded GPU VRAM |
+| :--- | :---: | :--- | :---: |
+| **VRM Thumbnail** (`Thumbnail`) | 1 | `2048×2048 → 256×256` PNG (lossless `VRMMetaLoaderPlugin` compat) | `0.33 MB` *(was `21.33 MB`)* |
+| **Utility / MatCap / Masks** (`<= 256px`) | 7 | Kept lossless PNG (`OutlineMask`, `Blush`, `MatCap`, `8×8` fallbacks) | `0.54 MB` |
+| **Primary Outfit / Face / Eyes / Hair** | 17 | Full native resolution KTX2 **UASTC + Zstd** (`1 byte/texel × 4/3`) | `15.00 MB` |
+| **Body Skin / Secondary Cloth / Normals** | 4 | `2048×2048 → 1024×1024` Lanczos3 + KTX2 **UASTC + Zstd** | `5.33 MB` |
+| **Emissive Masks & Flat Face Normal** | 3 | KTX2 **ETC1S** (`_05` flat normal `1024→256`, emissive masks native) | `1.08 MB` |
+| **Total (32 Embedded Images)** | **32** | **Conservative GPU VRAM (`<= 30 MB` CI budget guard)** | **`22.29 MB`** *(was `176.54 MB`, **-87.4%**)* |
+
+- **Runtime Transcoder**: `apps/client/public/basis/{basis_transcoder.js,basis_transcoder.wasm}` (copied from `three/examples/jsm/libs/basis/`) loaded via `attachKtx2Loader(loader, renderer)` in `apps/client/src/scene/vrm/ktx2-loader.ts`.
+- **Reproducible Slimming**:
+  ```bash
+  node scripts/slim-neeko-vrm.mjs
+  ```
+  Supports `--input <path>`, `--output <path>`, and `--dry-run`. Automated header/VRAM/morph-target verification lives in `apps/client/src/scene/__tests__/public-assets-integrity.test.ts`.
 
 ### 1.1 Shape-Key-Safe Face Normal Transfer (Blender 5.3)
 

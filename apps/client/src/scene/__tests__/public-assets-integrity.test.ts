@@ -8,6 +8,9 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PUBLIC_DIR = path.resolve(__dirname, '../../../public');
 const ANIMATIONS_DIR = path.join(PUBLIC_DIR, 'animations');
+const BASIS_DIR = path.join(PUBLIC_DIR, 'basis');
+const MODELS_DIR = path.join(PUBLIC_DIR, 'models');
+const NEEKO_VRM_PATH = path.join(MODELS_DIR, 'neeko.vrm');
 const ANIMATIONS_MANIFEST_PATH = path.join(ANIMATIONS_DIR, 'manifest.json');
 const FILLERS_MANIFEST_PATH = path.join(PUBLIC_DIR, 'audio/fillers/manifest.json');
 const FOLEY_MANIFEST_PATH = path.join(PUBLIC_DIR, 'audio/foley/manifest.json');
@@ -15,6 +18,11 @@ const FOLEY_MANIFEST_PATH = path.join(PUBLIC_DIR, 'audio/foley/manifest.json');
 const GLB_MAGIC = 0x46546c67; // 'glTF'
 const JSON_CHUNK_TYPE = 0x4e4f534a; // 'JSON'
 const BIN_CHUNK_TYPE = 0x004e4942; // 'BIN\0'
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const KTX2_IDENTIFIER = Buffer.from([0xab, 0x4b, 0x54, 0x58, 0x20, 0x32, 0x30, 0xbb, 0x0d, 0x0a, 0x1a, 0x0a]);
+const VRM_GPU_VRAM_BUDGET_BYTES = 30 * 1024 * 1024;
+const MIN_FACE_MORPH_TARGETS = 59;
+const MIN_TOTAL_MORPH_TARGETS = 66;
 
 const SECONDARY_BONE_PATTERN = /(J_Sec_|CoatSkirt|SpringBone|Hair\d|Bust|Skirt|Ribbon)/i;
 const REQUIRED_HUMANOID_BONES = ['hips', 'spine', 'head'] as const;
@@ -45,11 +53,42 @@ interface GlbBufferView {
   byteStride?: number;
 }
 
+interface GlbImage {
+  name?: string;
+  mimeType?: string;
+  bufferView?: number;
+}
+
+interface GlbMesh {
+  name?: string;
+  primitives?: Array<{
+    targets?: unknown[];
+  }>;
+}
+
 interface GlbJson {
   asset?: { version?: string };
   nodes?: Array<{ name?: string }>;
+  meshes?: GlbMesh[];
+  images?: GlbImage[];
+  textures?: Array<{
+    source?: number;
+    extensions?: {
+      KHR_texture_basisu?: { source?: number };
+    };
+  }>;
   extensionsUsed?: string[];
+  extensionsRequired?: string[];
   extensions?: {
+    VRMC_vrm?: {
+      specVersion?: string;
+      meta?: { thumbnailImage?: number };
+      expressions?: {
+        preset?: Record<string, unknown>;
+        custom?: Record<string, unknown>;
+      };
+    };
+    VRMC_springBone?: unknown;
     VRMC_vrm_animation?: {
       specVersion?: string;
       humanoid?: {
@@ -70,6 +109,38 @@ interface GlbJson {
       interpolation?: string;
     }>;
   }>;
+}
+
+interface ParsedImageHeader {
+  format: 'png' | 'ktx2';
+  width: number;
+  height: number;
+  levelCount: number;
+}
+
+function parseImageHeader(bytes: Buffer): ParsedImageHeader {
+  if (bytes.byteLength >= 24 && bytes.subarray(0, 8).equals(PNG_SIGNATURE)) {
+    return {
+      format: 'png',
+      width: bytes.readUInt32BE(16),
+      height: bytes.readUInt32BE(20),
+      levelCount: 1,
+    };
+  }
+  if (bytes.byteLength >= 48 && bytes.subarray(0, 12).equals(KTX2_IDENTIFIER)) {
+    return {
+      format: 'ktx2',
+      width: bytes.readUInt32LE(20),
+      height: bytes.readUInt32LE(24),
+      levelCount: Math.max(1, bytes.readUInt32LE(40)),
+    };
+  }
+  throw new Error(`Unsupported embedded image header (magic=${bytes.subarray(0, 8).toString('hex')})`);
+}
+
+function estimateImageGpuVramBytes(header: ParsedImageHeader): number {
+  const bytesPerTexel = header.format === 'ktx2' ? 1 : 4;
+  return Math.round(header.width * header.height * bytesPerTexel * (4 / 3));
 }
 
 interface ParsedGlb {
@@ -293,4 +364,94 @@ describe('VRMA purity and loop integrity', () => {
       });
     }
   }
+});
+
+describe('VRM KTX2 runtime & GPU VRAM budget guard', () => {
+  it('ships BasisU transcoder assets under public/basis/ for KTX2Loader', () => {
+    const jsPath = path.join(BASIS_DIR, 'basis_transcoder.js');
+    const wasmPath = path.join(BASIS_DIR, 'basis_transcoder.wasm');
+    expect(fs.existsSync(jsPath)).toBe(true);
+    expect(fs.existsSync(wasmPath)).toBe(true);
+    expect(fs.statSync(jsPath).size).toBeGreaterThan(10_000);
+    expect(fs.statSync(wasmPath).size).toBeGreaterThan(100_000);
+  });
+
+  it('parses both PNG and KTX2 headers and computes deterministic GPU VRAM', () => {
+    const fakePng = Buffer.alloc(32);
+    PNG_SIGNATURE.copy(fakePng, 0);
+    fakePng.writeUInt32BE(256, 16);
+    fakePng.writeUInt32BE(256, 20);
+    const pngHdr = parseImageHeader(fakePng);
+    expect(pngHdr).toEqual({ format: 'png', width: 256, height: 256, levelCount: 1 });
+    expect(estimateImageGpuVramBytes(pngHdr)).toBe(Math.round(256 * 256 * 4 * (4 / 3)));
+
+    const fakeKtx2 = Buffer.alloc(48);
+    KTX2_IDENTIFIER.copy(fakeKtx2, 0);
+    fakeKtx2.writeUInt32LE(1024, 20);
+    fakeKtx2.writeUInt32LE(512, 24);
+    fakeKtx2.writeUInt32LE(11, 40);
+    const ktxHdr = parseImageHeader(fakeKtx2);
+    expect(ktxHdr).toEqual({ format: 'ktx2', width: 1024, height: 512, levelCount: 11 });
+    expect(estimateImageGpuVramBytes(ktxHdr)).toBe(Math.round(1024 * 512 * 1 * (4 / 3)));
+  });
+
+  it('enforces <= 30 MB GPU VRAM, VRM 1.0 extensions, and morph target non-regression on neeko.vrm', () => {
+    if (!fs.existsSync(NEEKO_VRM_PATH)) return;
+
+    const parsed = parseGlb(NEEKO_VRM_PATH);
+    const extensionsUsed = parsed.json.extensionsUsed ?? [];
+    expect(extensionsUsed).toContain('VRMC_vrm');
+    expect(extensionsUsed).toContain('VRMC_materials_mtoon');
+    expect(extensionsUsed).toContain('VRMC_springBone');
+    expect(parsed.json.extensions?.VRMC_vrm?.specVersion).toBe('1.0');
+    expect(parsed.json.extensions?.VRMC_springBone).toBeDefined();
+
+    const images = parsed.json.images ?? [];
+    expect(images.length).toBeGreaterThanOrEqual(30);
+
+    let totalVramBytes = 0;
+    let ktx2Count = 0;
+    for (let i = 0; i < images.length; i++) {
+      const img = images[i]!;
+      const bv = parsed.json.bufferViews?.[img.bufferView ?? -1];
+      expect(bv).toBeDefined();
+      const start = bv!.byteOffset ?? 0;
+      const bytes = parsed.bin.subarray(start, start + bv!.byteLength);
+      const header = parseImageHeader(bytes);
+      expect(header.width).toBeGreaterThan(0);
+      expect(header.height).toBeGreaterThan(0);
+
+      if (header.format === 'ktx2') {
+        ktx2Count++;
+        expect(img.mimeType).toBe('image/ktx2');
+        expect(header.levelCount).toBeGreaterThanOrEqual(1);
+      } else {
+        expect(img.mimeType).toBe('image/png');
+      }
+
+      if (i === parsed.json.extensions?.VRMC_vrm?.meta?.thumbnailImage) {
+        expect(header.width).toBeLessThanOrEqual(256);
+        expect(header.height).toBeLessThanOrEqual(256);
+      }
+
+      totalVramBytes += estimateImageGpuVramBytes(header);
+    }
+
+    expect(ktx2Count).toBeGreaterThan(0);
+    expect(extensionsUsed).toContain('KHR_texture_basisu');
+    expect(totalVramBytes).toBeLessThanOrEqual(VRM_GPU_VRAM_BUDGET_BYTES);
+
+    const meshes = parsed.json.meshes ?? [];
+    let totalMorphTargets = 0;
+    let maxFaceMorphTargets = 0;
+    for (const mesh of meshes) {
+      const count = mesh.primitives?.[0]?.targets?.length ?? 0;
+      totalMorphTargets += count;
+      if ((mesh.name ?? '').includes('Face')) {
+        maxFaceMorphTargets = Math.max(maxFaceMorphTargets, count);
+      }
+    }
+    expect(maxFaceMorphTargets).toBeGreaterThanOrEqual(MIN_FACE_MORPH_TARGETS);
+    expect(totalMorphTargets).toBeGreaterThanOrEqual(MIN_TOTAL_MORPH_TARGETS);
+  });
 });
