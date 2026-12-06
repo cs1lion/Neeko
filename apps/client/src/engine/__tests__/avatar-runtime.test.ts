@@ -356,4 +356,24 @@ describe('AvatarRuntime end-to-end integration with @neeko/protocol', () => {
     // 1.16m head looks slightly higher up at a 1.28m camera than a 1.24m head
     expect(runtime.frame.gaze.eyePitch).toBeGreaterThan(cameraRuntimeDefault.frame.gaze.eyePitch);
   });
+
+  it('suppresses BlinkEngine and gazeEyelidDroop when eyeVfx (star_eyes) is active on AvatarRuntime', () => {
+    const runtime = new AvatarRuntime({ rng: createSeededRng(555) });
+    const inputs = makeInputs();
+
+    // Activate star_eyes via choreography directive and trigger a blink
+    runtime.choreography.applyDirective({
+      turnId: 1,
+      source: 'llm',
+      priority: 2,
+      directive: { eye: 'star_eyes' },
+      bodyState: { posture: 'stand', outfit: 'work', lastInteractionSec: 0 },
+    });
+    runtime.triggerBlink();
+    runtime.step(1 / 60, inputs);
+
+    expect(runtime.frame.choreography.eyeVfx).toBe('star_eyes');
+    expect(runtime.frame.expressions.blink).toBe(0);
+    expect(runtime.frame.microLife.gazeEyelidDroop).toBe(0);
+  });
 });

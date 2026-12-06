@@ -25,6 +25,7 @@ interface RenderControllerProps {
   bridge: SceneBridge;
   onContextLost: () => void;
   onContextRestored: () => void;
+  onRendererReady?: (renderer: THREE.WebGLRenderer) => void;
 }
 
 /**
@@ -39,8 +40,11 @@ export function RenderController({
   bridge,
   onContextLost,
   onContextRestored,
+  onRendererReady,
 }: RenderControllerProps) {
   const { gl, invalidate } = useThree();
+  const onRendererReadyRef = useRef(onRendererReady);
+  onRendererReadyRef.current = onRendererReady;
 
   const rafIdRef = useRef<number | null>(null);
   const contextLostRef = useRef(false);
@@ -158,6 +162,17 @@ export function RenderController({
       }
     }
   }, -1);
+
+  // Publish WebGLRenderer as soon as Canvas mounts (before VrmAvatar loads) so KTX2Loader can detect GPU support
+  useEffect(() => {
+    bridge.glRenderer = gl;
+    onRendererReadyRef.current?.(gl);
+    return () => {
+      if (bridge.glRenderer === gl) {
+        bridge.glRenderer = null;
+      }
+    };
+  }, [bridge, gl]);
 
   useEffect(() => {
     let disposed = false;

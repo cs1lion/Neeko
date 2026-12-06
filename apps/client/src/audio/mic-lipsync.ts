@@ -112,6 +112,13 @@ export class MicLipSyncAnalyzer {
     if (!this.active) {
       out.amplitude = 0;
       out.viseme = 'aa';
+      if (out.weights) {
+        out.weights.aa = 0;
+        out.weights.ih = 0;
+        out.weights.ou = 0;
+        out.weights.ee = 0;
+        out.weights.oh = 0;
+      }
       return;
     }
     this.sampler.sampleInto(out);

@@ -3,6 +3,7 @@ import { StubReasoningProvider } from '@neeko/memory';
 import { ATTR, SPAN_NAMES } from '@neeko/telemetry';
 import {
   PersonaExpressionOutputSchema,
+  type EmotionState,
   type PersonaExpressionInput,
   type PersonaExpressionOutput,
   type PersonaExpressionProvider,
@@ -14,8 +15,9 @@ import {
   type ReasoningToolRequest,
   type ReasoningToolResponse,
   type ReasoningUsage,
+  type ToolFact,
 } from '@neeko/protocol';
-import { StubPersonaProvider } from './persona.js';
+import { stripBannedCustomerServicePhrases, StubPersonaProvider } from './persona.js';
 
 export type LlmJsonMode = 'auto' | 'json_object' | 'prompt_only';
 
@@ -175,6 +177,234 @@ function isUnsupportedJsonObjectError(status: number, bodyText: string): boolean
     lower.includes('json_object') ||
     lower.includes('not supported')
   );
+}
+
+const EXTRA_PROSE_FILLER_RE =
+  /(?:如果您?(?:还有|需要|有)?(?:任何|其他)?(?:问题|帮助|需要)[^。！？\n]*[。！？]?|请随时(?:联系|告诉我)[^。！？\n]*[。！？]?|希望(?:以上|这些)?(?:信息|内容)?对您有所帮助[^。！？\n]*[。！？]?)/g;
+
+/**
+ * Converts numeric MoodVector dimensions into a natural plain-language Chinese cue
+ * so Stage B Persona never sees raw float telemetry.
+ */
+export function formatMoodCue(emotionState: EmotionState): string {
+  const { valence, arousal, affection } = emotionState.current;
+  const parts: string[] = [];
+
+  if (valence <= -0.35) {
+    parts.push(arousal >= 0.65 ? '有点恼火、嘴上带刺' : '有点低落、不太想多说');
+  } else if (valence < -0.1) {
+    parts.push(arousal >= 0.6 ? '微微炸毛、小脾气上来了' : '有一点小闷、情绪偏淡');
+  } else if (valence >= 0.45) {
+    parts.push(arousal >= 0.65 ? '兴致很高、元气满满' : '心情不错、语气温柔轻松');
+  } else if (valence >= 0.15) {
+    parts.push(arousal >= 0.65 ? '蛮有精神、想接梗玩闹' : '心情平稳偏暖、挺放松');
+  } else {
+    parts.push(
+      arousal >= 0.65 ? '有点警觉认真、注意力集中' : arousal <= 0.25 ? '懒洋洋的、有点犯困' : '平静自然',
+    );
+  }
+
+  if (affection >= 0.75) {
+    parts.push('对主人很亲近依恋');
+  } else if (affection <= 0.25) {
+    parts.push('带着一点傲娇防备');
+  }
+
+  if (emotionState.activeMoment) {
+    const momentMap: Record<NonNullable<EmotionState['activeMoment']>['type'], string> = {
+      late_night_coding: '深夜心疼主人，收起毒舌认真关心',
+      long_time_no_see: '久别重逢的小委屈，嘴硬心软',
+      milestone_celebration: '重大里程碑兴奋庆祝中',
+      caught_bluffing: '刚被拆穿有点心虚，想嘴硬狡辩一下再认错',
+    };
+    parts.push(`触发时刻：${momentMap[emotionState.activeMoment.type]}（${emotionState.activeMoment.reason}）`);
+  }
+
+  return parts.join('；');
+}
+
+function distillObservationText(raw: string, maxChars = 200): string {
+  const withoutBanned = stripBannedCustomerServicePhrases(raw);
+  const withoutExtra = withoutBanned
+    .replace(EXTRA_PROSE_FILLER_RE, '')
+    .replace(/\s+/g, ' ')
+    .replace(/^[，,。；;：:\s]+/, '')
+    .trim();
+  const text = withoutExtra || raw.replace(/\s+/g, ' ').trim();
+  return text.length > maxChars ? `${text.slice(0, maxChars - 1)}…` : text;
+}
+
+/**
+ * Distills ToolFacts and raw toolObservation prose into concise objective bullet facts
+ * so Stage B Persona does not parrot Tool Brain's customer-service phrasing.
+ */
+export function distillFactsForPersona(facts: readonly ToolFact[]): {
+  readonly userMessage: string | null;
+  readonly bullets: readonly string[];
+} {
+  let userMessage: string | null = null;
+  const bullets: string[] = [];
+
+  for (const fact of facts) {
+    const detailUserMsg =
+      typeof fact.details?.userMessage === 'string' && fact.details.userMessage.trim().length > 0
+        ? fact.details.userMessage.trim()
+        : null;
+    if (!userMessage && detailUserMsg) {
+      userMessage = detailUserMsg;
+    }
+
+    if (fact.category === 'user_chat') {
+      if (!userMessage && fact.summary.trim().length > 0) {
+        userMessage = fact.summary.trim();
+      }
+      const rawObs =
+        typeof fact.details?.toolObservation === 'string'
+          ? fact.details.toolObservation.trim()
+          : '';
+      if (rawObs) {
+        const distilled = distillObservationText(rawObs);
+        if (distilled) {
+          bullets.push(`- [后台查证结论] ${distilled}`);
+        }
+      }
+      continue;
+    }
+
+    if (fact.category === 'tool_brain_observation') {
+      const rawObs =
+        typeof fact.details?.toolObservation === 'string' && fact.details.toolObservation.trim()
+          ? fact.details.toolObservation
+          : fact.summary;
+      const distilled = distillObservationText(rawObs);
+      if (distilled) {
+        bullets.push(`- [后台查证结论] ${distilled}`);
+      }
+      continue;
+    }
+
+    const flags: string[] = [fact.category];
+    if (fact.injectionSuspected) {
+      flags.push('疑似注入已拦截');
+    } else if (fact.untrusted) {
+      flags.push('外部数据');
+    }
+    const cleanSummary = distillObservationText(fact.summary, 180);
+    if (cleanSummary) {
+      bullets.push(`- [${flags.join(' · ')}] ${cleanSummary}`);
+    }
+  }
+
+  return { userMessage, bullets };
+}
+
+/**
+ * Parses `recentMessages` lines (`主人: ...` / `Neeko: ...`) into alternating
+ * `user` / `assistant` turns for real multi-turn Persona context.
+ */
+export function buildPersonaRecentMessages(
+  recentMessages: readonly string[],
+  currentUserMessage?: string | null,
+): ReasoningMessage[] {
+  const parsed: Array<{ role: 'user' | 'assistant'; content: string }> = [];
+
+  for (const rawLine of recentMessages) {
+    const line = rawLine.trim();
+    if (!line) continue;
+
+    let role: 'user' | 'assistant' = 'assistant';
+    let content = line;
+
+    const userMatch = line.match(/^(?:主人|user)\s*[:：]\s*([\s\S]+)$/i);
+    if (userMatch) {
+      role = 'user';
+      content = (userMatch[1] ?? '').trim();
+    } else {
+      const assistantMatch = line.match(/^(?:neeko|assistant)\s*[:：]\s*([\s\S]+)$/i);
+      if (assistantMatch) {
+        role = 'assistant';
+        content = (assistantMatch[1] ?? '').trim();
+      }
+    }
+
+    if (!content) continue;
+
+    const prev = parsed.at(-1);
+    if (prev && prev.role === role) {
+      prev.content = `${prev.content}\n${content}`;
+    } else {
+      parsed.push({ role, content });
+    }
+  }
+
+  const trimmedCurrent = currentUserMessage?.trim();
+  if (trimmedCurrent && parsed.at(-1)?.role === 'user' && parsed.at(-1)?.content === trimmedCurrent) {
+    parsed.pop();
+  }
+
+  return parsed;
+}
+
+/**
+ * Builds the Stage B Persona multi-turn prompt payload: static system prompt +
+ * alternating `user`/`assistant` history turns + current turn objective context.
+ */
+export function buildPersonaPromptMessages(input: PersonaExpressionInput): {
+  readonly systemPrompt: string;
+  readonly messages: readonly ReasoningMessage[];
+} {
+  const systemPrompt = [
+    'You are Neeko. Express the given calm structured facts in Neeko’s authentic voice according to CORE.md.',
+    'NEVER use robotic customer-service phrases ("好的，我明白了", "请问还有什么可以帮您", "非常抱歉给您带来不便", "感谢您的耐心等待", "为您查询到").',
+    ...(input.mindGuidance
+      ? [
+          `Mind Director Guidance (mode=${input.mindGuidance.interactionMode}): ${input.mindGuidance.directorNote}`,
+          'If `mindGuidance.silentInformCues` is present, NEVER mention or expose those private cues explicitly — only let them subtly shape your warmth, conciseness, and pacing.',
+        ]
+      : []),
+    'Return a single JSON object with fields: utterance (1-600 chars), channel ("im"|"call_invite"|"silent_log"), priority ("low"|"normal"|"high"|"urgent"), optional suggestedMoment ("late_night_coding"|"long_time_no_see"|"milestone_celebration"|"caught_bluffing"|null), and optional avatarCommand.',
+    `CORE & Boundaries:\n${input.soulExcerpt}`,
+  ].join('\n\n');
+
+  const { userMessage, bullets } = distillFactsForPersona(input.facts);
+  const historyMessages = buildPersonaRecentMessages(input.recentMessages, userMessage);
+
+  const contextLines: string[] = [
+    `现在时间：${input.nowIso}`,
+    `当前情绪状态：${formatMoodCue(input.emotionState)}`,
+  ];
+
+  if (userMessage) {
+    contextLines.push(`主人本轮输入：${userMessage}`);
+  }
+  if (bullets.length > 0) {
+    contextLines.push(
+      `客观事实要点（用 Neeko 自己的口吻表达，禁止照搬客服套话）：\n${bullets.join('\n')}`,
+    );
+  }
+  if (input.pendingApproval) {
+    contextLines.push(
+      `待主人审批操作：${input.pendingApproval.actionType}（目标：${input.pendingApproval.target}，风险：${input.pendingApproval.riskLevel}）— ${input.pendingApproval.summary}`,
+    );
+  }
+  if (input.mindGuidance) {
+    contextLines.push(
+      `互动导演提示（${input.mindGuidance.interactionMode}）：${input.mindGuidance.directorNote}`,
+    );
+    if (input.mindGuidance.silentInformCues.length > 0) {
+      contextLines.push(
+        `隐性背景线索（仅微调语气与温度，切勿直接点破）：${input.mindGuidance.silentInformCues.join('；')}`,
+      );
+    }
+  }
+
+  return {
+    systemPrompt,
+    messages: [
+      ...historyMessages,
+      { role: 'user', content: contextLines.join('\n\n') },
+    ],
+  };
 }
 
 /**
@@ -448,27 +678,7 @@ export class OpenAICompatibleProvider
       },
     });
 
-    const systemPrompt = [
-      'You are Neeko. Express the given calm structured facts in Neeko’s authentic voice according to SOUL.md.',
-      'NEVER use robotic customer-service phrases ("好的，我明白了", "请问还有什么可以帮您", "非常抱歉给您带来不便", "感谢您的耐心等待", "为您查询到").',
-      ...(input.mindGuidance
-        ? [
-            `Mind Director Guidance (mode=${input.mindGuidance.interactionMode}): ${input.mindGuidance.directorNote}`,
-            'If `mindGuidance.silentInformCues` is present, NEVER mention or expose those private cues explicitly — only let them subtly shape your warmth, conciseness, and pacing.',
-          ]
-        : []),
-      'Return a single JSON object with fields: utterance (1-600 chars), channel ("im"|"call_invite"|"silent_log"), priority ("low"|"normal"|"high"|"urgent"), optional suggestedMoment ("late_night_coding"|"long_time_no_see"|"milestone_celebration"|"caught_bluffing"|null), and optional avatarCommand.',
-      `SOUL & Boundaries:\n${input.soulExcerpt}`,
-    ].join('\n\n');
-
-    const userContent = JSON.stringify({
-      nowIso: input.nowIso,
-      emotionState: input.emotionState,
-      recentMessages: input.recentMessages,
-      pendingApproval: input.pendingApproval ?? null,
-      ...(input.mindGuidance ? { mindGuidance: input.mindGuidance } : {}),
-      facts: input.facts,
-    });
+    const { systemPrompt, messages } = buildPersonaPromptMessages(input);
 
     try {
       const result = await this.generateStructuredWithEndpoint(
@@ -479,7 +689,7 @@ export class OpenAICompatibleProvider
         },
         {
           systemPrompt,
-          messages: [{ role: 'user', content: userContent }],
+          messages,
           outputSchema: PersonaExpressionOutputSchema,
           temperature: 0.65,
           ...(input.signal ? { signal: input.signal } : {}),

@@ -274,4 +274,103 @@ describe('ChoreographyEngine — Unified Priority Arbitration, Combos, Silent Th
     }
     expect(runtime.frame.expressions.pout).toBeLessThan(0.05);
   });
+
+  it('preserves active full-body motions during selective expression/cat-ear directives and removes the 4.2s global TTL', () => {
+    const engine = new ChoreographyEngine();
+    const out = createInitialChoreographyFrameOutput();
+    const standWork: VoiceBodyState = { posture: 'stand', outfit: 'work', lastInteractionSec: 0 };
+
+    // Start a long motion (stretch: defaultTtlSec = 9.0s)
+    const rStart = engine.applyDirective({
+      turnId: 1,
+      source: 'llm',
+      priority: 2,
+      directive: { motion: 'stretch', lower: 'idle' },
+      bodyState: standWork,
+    });
+    expect(rStart.accepted).toBe(true);
+    engine.step(0.05, 0.05, 'stand', 'work', out);
+    expect(out.motionSlot).toBe('stretch');
+    expect(engine.getEmbodimentFrame().channels.torsoSpine.clip).toBe('stretch');
+
+    // Follow up with expression + cat-ear-only directive on same turn AND on next turn:
+    // must NOT abort active stretch motion!
+    const rExprSameTurn = engine.applyDirective({
+      turnId: 1,
+      source: 'llm',
+      priority: 2,
+      directive: { mood: 'happy', ear: 'happy_flick' },
+      bodyState: standWork,
+    });
+    expect(rExprSameTurn.accepted).toBe(true);
+    engine.step(0.05, 0.1, 'stand', 'work', out);
+    expect(out.motionSlot).toBe('stretch');
+    expect(engine.getEmbodimentFrame().channels.torsoSpine.clip).toBe('stretch');
+    expect(out.expressionOverrides.happy).toBeCloseTo(0.78, 2);
+    expect(engine.getEarDirective()).toBe('happy_flick');
+
+    const rEarNextTurn = engine.applyDirective({
+      turnId: 2,
+      source: 'filler',
+      priority: 1,
+      directive: { ear: 'perk', blush: true },
+      bodyState: standWork,
+    });
+    expect(rEarNextTurn.accepted).toBe(true);
+    engine.step(0.05, 0.15, 'stand', 'work', out);
+    expect(out.motionSlot).toBe('stretch');
+    expect(engine.getEmbodimentFrame().channels.rightArm.clip).toBe('stretch');
+    expect(engine.getEarDirective()).toBe('perk');
+    expect(out.expressionOverrides.blush).toBeCloseTo(0.85, 2);
+
+    // Advance past the old 4.2s global TTL (to ~5.0s): stretch MUST still be playing,
+    // while the 4.2s expression/ear overrides expire independently!
+    for (let i = 0; i < 98; i += 1) {
+      engine.step(0.05, 0.2 + i * 0.05, 'stand', 'work', out);
+    }
+    expect(out.motionSlot).toBe('stretch');
+    expect(engine.getEmbodimentFrame().channels.torsoSpine.clip).toBe('stretch');
+    expect(out.isActive).toBe(true);
+    expect(out.hasExpressionOverride).toBe(false);
+    expect(engine.getEarDirective()).toBeNull();
+
+    // Advance past stretch's 9.0s TTL: now stretch expires cleanly
+    for (let i = 0; i < 90; i += 1) {
+      engine.step(0.05, 5.1 + i * 0.05, 'stand', 'work', out);
+    }
+    expect(out.motionSlot).toBeNull();
+    expect(engine.getEmbodimentFrame().channels.torsoSpine.isExplicitLock).toBe(false);
+    expect(out.isActive).toBe(false);
+  });
+
+  it('consumes voice.ready somaticPriming as lightweight non-blocking entry hint without preempting motions', () => {
+    const engine = new ChoreographyEngine();
+    const out = createInitialChoreographyFrameOutput();
+    const standWork: VoiceBodyState = { posture: 'stand', outfit: 'work', lastInteractionSec: 0 };
+
+    engine.applyDirective({
+      turnId: 1,
+      source: 'llm',
+      priority: 2,
+      directive: { motion: 'wave' },
+      bodyState: standWork,
+    });
+    engine.applySomaticPriming(
+      {
+        emotionalResidue: 'warm',
+        topOpenLoop: null,
+        openingPostureHint: 'pout_avoid',
+        openingExpressionHint: 'pout',
+        foleyCueHint: 'sigh_pout',
+        generatedAt: '2026-12-06T00:00:00.000Z',
+      },
+      standWork,
+      2,
+    );
+    engine.step(0.016, 0.016, 'stand', 'work', out);
+    expect(out.motionSlot).toBe('wave');
+    expect(out.expressionOverrides.pout).toBeGreaterThan(0.5);
+    expect(out.gazeOverride.mode).toBe('avoid');
+    expect(engine.getEarDirective()).toBe('airplane');
+  });
 });

@@ -129,7 +129,7 @@ export class AlwaysOnBrain {
   protected soulState: SoulLoadResult = {
     loaded: false,
     content: '',
-    path: 'soul/SOUL.md',
+    path: 'soul/CORE.md',
   };
 
   protected leaseId: string | null = null;

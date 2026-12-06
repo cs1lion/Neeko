@@ -2,6 +2,7 @@ import { clamp, damp, lerp, smoothstep } from './math.js';
 import type {
   ExpressionChannel,
   ExpressionStateMap,
+  EyeVfxChannel,
   FacialMicroLifeFrameOutput,
   FacialMicroLifeRippleKind,
   LipSyncSource,
@@ -48,6 +49,8 @@ export interface FacialMicroLifeStepInput {
   isMoving: boolean;
   stageActive: boolean;
   cameraReflexActive: boolean;
+  eyeVfx?: EyeVfxChannel | null;
+  overrideBlinkActive?: boolean;
 }
 
 export function createInitialFacialMicroLifeFrameOutput(): FacialMicroLifeFrameOutput {
@@ -144,6 +147,17 @@ export class FacialMicroLifeEngine {
     const baseSmirk = expressions.smirk;
     const baseBlink = expressions.blink;
 
+    const hasEyeVfx = input.eyeVfx !== null && input.eyeVfx !== undefined;
+    const hasWink = Math.abs(expressions.blinkLeft - expressions.blinkRight) >= 0.3;
+    const eyeShapingActive =
+      input.overrideBlinkActive === true ||
+      hasEyeVfx ||
+      hasWink ||
+      baseHappy >= 0.35 ||
+      baseSurprised >= 0.35 ||
+      baseRelaxed >= 0.55;
+    const hardBlinkSuppress = input.overrideBlinkActive === true || hasEyeVfx || hasWink;
+
     const canSigh = input.activeLipSyncSource === 'idle' && input.lipSyncAmplitude < 0.02;
     const isCalmIdle =
       !input.isMoving &&
@@ -234,16 +248,20 @@ export class FacialMicroLifeEngine {
     }
 
     // 3. Eyelid-Gaze Coupling (downward droop 0.10–0.22 merged via Math.max; upward eye-open/brow-lift)
+    // Suppressed whenever eye-shaping expressions (happy, star_eyes, spiral_eyes, wink, overrideBlink)
+    // are active above threshold so upper eyelids never double-clip.
     const eyePitch = Number.isFinite(input.eyePitch) ? input.eyePitch : 0;
     let gazeEyelidDroop = 0;
     let upwardEyeBrighten = 0;
 
-    if (eyePitch < 0) {
+    if (eyePitch < 0 && !eyeShapingActive) {
       const downRatio = clamp(-eyePitch / MAX_EYE_PITCH_RAD, 0, 1);
       gazeEyelidDroop =
         lerp(0.1, 0.22, smoothstep(0.2, 1.0, downRatio)) * smoothstep(0, 0.25, downRatio);
     }
-    expressions.blink = clamp(Math.max(baseBlink, gazeEyelidDroop), 0, 1);
+    expressions.blink = hardBlinkSuppress
+      ? 0
+      : clamp(Math.max(baseBlink, gazeEyelidDroop), 0, 1);
 
     if (eyePitch > 0) {
       const upRatio = clamp(eyePitch / MAX_EYE_PITCH_RAD, 0, 1);
@@ -278,15 +296,17 @@ export class FacialMicroLifeEngine {
         0,
         1,
       );
-      const maxExtraLeft = Math.max(0, 1 - expressions.blink);
-      expressions.blinkLeft = clamp(
-        Math.max(
-          expressions.blinkLeft,
-          Math.min(0.045 * proximityWeight * proxYield * proxBlinkYield, maxExtraLeft),
-        ),
-        0,
-        1,
-      );
+      if (!eyeShapingActive) {
+        const maxExtraLeft = Math.max(0, 1 - expressions.blink);
+        expressions.blinkLeft = clamp(
+          Math.max(
+            expressions.blinkLeft,
+            Math.min(0.045 * proximityWeight * proxYield * proxBlinkYield, maxExtraLeft),
+          ),
+          0,
+          1,
+        );
+      }
     }
     if (this.hoverCuriosityBlend > 0.002) {
       const hoverLift = this.hoverCuriosityBlend * proxYield * smirkYield;
@@ -301,18 +321,20 @@ export class FacialMicroLifeEngine {
       idleRippleWeight = Math.sin(Math.PI * u);
       switch (this.activeRippleKind) {
         case 'squint': {
-          const squintYield = 1 - smoothstep(0.1, 0.4, expressions.blink);
-          const maxExtra = Math.max(0, 1 - expressions.blink);
-          expressions.blinkLeft = clamp(
-            Math.max(expressions.blinkLeft, Math.min(0.16 * idleRippleWeight * squintYield, maxExtra)),
-            0,
-            1,
-          );
-          expressions.blinkRight = clamp(
-            Math.max(expressions.blinkRight, Math.min(0.09 * idleRippleWeight * squintYield, maxExtra)),
-            0,
-            1,
-          );
+          if (!eyeShapingActive) {
+            const squintYield = 1 - smoothstep(0.1, 0.4, expressions.blink);
+            const maxExtra = Math.max(0, 1 - expressions.blink);
+            expressions.blinkLeft = clamp(
+              Math.max(expressions.blinkLeft, Math.min(0.16 * idleRippleWeight * squintYield, maxExtra)),
+              0,
+              1,
+            );
+            expressions.blinkRight = clamp(
+              Math.max(expressions.blinkRight, Math.min(0.09 * idleRippleWeight * squintYield, maxExtra)),
+              0,
+              1,
+            );
+          }
           expressions.relaxed = clamp(expressions.relaxed + 0.04 * idleRippleWeight, 0, 1);
           expressions.smirk = clamp(expressions.smirk + 0.055 * idleRippleWeight * smirkYield, 0, 1);
           break;
@@ -335,10 +357,10 @@ export class FacialMicroLifeEngine {
       }
     }
 
-    // 6. Subtle phase-shifted eyelid asymmetry (yielded during blink or wide-eyed surprise)
+    // 6. Subtle phase-shifted eyelid asymmetry (yielded during blink, eye-VFX, wink, or wide-eyed surprise)
     const openEyeGate = 1 - smoothstep(0.05, 0.4, expressions.blink);
     const surpriseGate = 1 - smoothstep(0.2, 0.55, baseSurprised);
-    const asymGate = openEyeGate * surpriseGate;
+    const asymGate = hardBlinkSuppress ? 0 : openEyeGate * surpriseGate;
     const asymAmp =
       (0.014 + 0.012 * Math.max(expressions.happy, expressions.relaxed, expressions.smirk)) *
       asymGate;

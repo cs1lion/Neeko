@@ -4,9 +4,15 @@ import {
   encodeVoiceVisionUpFrame,
   VOICE_CLOSE_CODE_REPLACED,
   VoiceServerMessageSchema,
+  type FastReaction,
   type VoiceClientMessage,
   type VoiceServerMessage,
 } from '@neeko/protocol';
+
+export type VoiceServerEnvelope = VoiceServerMessage & {
+  readonly fastReaction?: FastReaction;
+  readonly foleyCategory?: string;
+};
 
 export interface BinarySocketLike {
   readonly readyState: number;
@@ -23,7 +29,7 @@ export interface VoiceWsClientOptions {
   readonly wsUrl: string;
   readonly createSocket?: (url: string) => BinarySocketLike;
   readonly getHelloPayload?: () => Extract<VoiceClientMessage, { type: 'voice.hello' }>;
-  readonly onServerMessage?: (msg: VoiceServerMessage) => void;
+  readonly onServerMessage?: (msg: VoiceServerEnvelope) => void;
   readonly onAudioDown?: (turnId: number, seq: number, pcm24Le: Uint8Array) => void;
   readonly onOpen?: () => void;
   readonly onClose?: (code: number, reason: string) => void;
@@ -68,7 +74,7 @@ export class VoiceWsClient {
   private readonly wsUrl: string;
   private readonly createSocket: (url: string) => BinarySocketLike;
   private readonly getHelloPayload?: () => Extract<VoiceClientMessage, { type: 'voice.hello' }>;
-  private readonly onServerMessage?: (msg: VoiceServerMessage) => void;
+  private readonly onServerMessage?: (msg: VoiceServerEnvelope) => void;
   private readonly onAudioDown?: (turnId: number, seq: number, pcm24Le: Uint8Array) => void;
   private readonly onOpen?: () => void;
   private readonly onClose?: (code: number, reason: string) => void;
@@ -123,8 +129,27 @@ export class VoiceWsClient {
       if (this.socket !== sock) return;
       if (typeof ev.data === 'string') {
         try {
-          const parsed = VoiceServerMessageSchema.parse(JSON.parse(ev.data));
-          this.onServerMessage?.(parsed);
+          const raw = JSON.parse(ev.data) as Record<string, unknown>;
+          const parsed = VoiceServerMessageSchema.parse(raw) as VoiceServerEnvelope;
+          const rawFastReaction =
+            typeof raw?.fastReaction === 'object' && raw.fastReaction !== null
+              ? (raw.fastReaction as FastReaction)
+              : undefined;
+          const rawFoleyCategory =
+            typeof raw?.foleyCategory === 'string' && raw.foleyCategory.length > 0
+              ? raw.foleyCategory
+              : typeof (raw?.directive as Record<string, unknown> | undefined)?.foleyCategory === 'string'
+                ? ((raw.directive as Record<string, unknown>).foleyCategory as string)
+                : undefined;
+          if (rawFastReaction || rawFoleyCategory) {
+            this.onServerMessage?.({
+              ...parsed,
+              ...(rawFastReaction ? { fastReaction: rawFastReaction } : {}),
+              ...(rawFoleyCategory ? { foleyCategory: rawFoleyCategory } : {}),
+            });
+          } else {
+            this.onServerMessage?.(parsed);
+          }
         } catch {
           // ignore malformed message
         }

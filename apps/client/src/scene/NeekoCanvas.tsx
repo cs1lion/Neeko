@@ -25,6 +25,7 @@ interface NeekoCanvasProps {
   grayscale?: boolean;
   onContextLost: () => void;
   onContextRestored: () => void;
+  onRendererReady?: (renderer: THREE.WebGLRenderer) => void;
 }
 
 /**
@@ -45,6 +46,7 @@ export function NeekoCanvas({
   grayscale = false,
   onContextLost,
   onContextRestored,
+  onRendererReady,
 }: NeekoCanvasProps) {
   const maxDpr = qualityTier === 'eco' ? 1.25 : qualityTier === 'ultra' ? 2 : 1.75;
   const containerRef = useRef<HTMLDivElement>(null);
@@ -291,11 +293,16 @@ export function NeekoCanvas({
           toneMapping: THREE.AgXToneMapping,
           toneMappingExposure: TONE_MAPPING_EXPOSURE.AgX,
         }}
+        onCreated={({ gl }) => {
+          bridge.glRenderer = gl;
+          onRendererReady?.(gl);
+        }}
       >
         <RenderController
           bridge={bridge}
           onContextLost={onContextLost}
           onContextRestored={onContextRestored}
+          onRendererReady={onRendererReady}
         />
         <CyberCreamLoft
           bridge={bridge}

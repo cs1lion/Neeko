@@ -171,6 +171,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
   const lastInteractionAtMsRef = useRef<number>(Date.now());
 
   const [vrmAsset, setVrmAsset] = useState<LoadedVrmAsset | null>(null);
+  const [rendererReady, setRendererReady] = useState<boolean>(false);
   const [vrmaLibrary, setVrmaLibrary] = useState<LoadedVrmaLibrary | null>(null);
   const vrmaLibraryRef = useRef<LoadedVrmaLibrary | null>(null);
   vrmaLibraryRef.current = vrmaLibrary;
@@ -364,6 +365,15 @@ export function App({ onCallAccepted }: AppProps = {}) {
       },
       onWaitingTtsChange: (waiting) => {
         bridgeRef.current.runtime.choreography.setWaitingForTts(waiting);
+        bridgeRef.current.scheduler.markActivity(performance.now());
+      },
+      onSomaticPriming: (priming) => {
+        const runtime = bridgeRef.current.runtime;
+        runtime.choreography.applySomaticPriming(priming, {
+          posture: runtime.frame.locomotion.posture,
+          outfit: outfitRef.current,
+          lastInteractionSec: 0,
+        });
         bridgeRef.current.scheduler.markActivity(performance.now());
       },
       onStateChange: (next) => {
@@ -603,6 +613,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
       showQuickQuip('Neeko · 桌面台灯', quipText, '#f59e0b');
     };
     bridge.onPropTapCallback = (propId) => {
+      voiceControllerRef.current?.unlockAudioContextOnGesture();
       lastInteractionAtMsRef.current = Date.now();
       aggregatorRef.current.recordActivity();
       const outcome = bridge.roomInteraction.handlePropTap(propId, {
@@ -664,6 +675,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
       );
     };
     bridge.onPokeVisualCallback = (zone) => {
+      voiceControllerRef.current?.unlockAudioContextOnGesture();
       lastInteractionAtMsRef.current = Date.now();
       aggregatorRef.current.enqueue({
         interactionKind: 'poke',
@@ -797,11 +809,14 @@ export function App({ onCallAccepted }: AppProps = {}) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Attempt loading optional default `/models/neeko.vrm` and `/animations/manifest.json` asynchronously on boot
+  // Attempt loading optional default `/models/neeko.vrm` and `/animations/manifest.json` once WebGLRenderer is ready (required for KTX2Loader GPU support detection)
   useEffect(() => {
+    if (!rendererReady) return;
+    const renderer = bridgeRef.current.glRenderer;
+    if (!renderer) return;
     let cancelled = false;
     void Promise.all([
-      tryLoadDefaultVrm('/models/neeko.vrm'),
+      tryLoadDefaultVrm('/models/neeko.vrm', renderer),
       loadVrmaLibrary('/animations/manifest.json'),
     ]).then(([loaded, library]) => {
       if (cancelled) {
@@ -822,7 +837,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [rendererReady]);
 
   // Cleanup on unmount
   useEffect(() => {
@@ -834,6 +849,10 @@ export function App({ onCallAccepted }: AppProps = {}) {
       if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
       if (captionTimerRef.current !== null) window.clearTimeout(captionTimerRef.current);
     };
+  }, []);
+
+  const handleRendererReady = useCallback(() => {
+    setRendererReady(true);
   }, []);
 
   const handleTriggerMoment = useCallback(
@@ -1016,7 +1035,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
     async (file: File) => {
       setVrmLoading(true);
       try {
-        const nextAsset = await loadVrmFromFile(file);
+        const nextAsset = await loadVrmFromFile(file, bridgeRef.current.glRenderer ?? undefined);
         const previous = vrmAssetRef.current;
         vrmAssetRef.current = nextAsset;
         bridgeRef.current.modelMetrics = nextAsset.metrics;
@@ -1207,6 +1226,9 @@ export function App({ onCallAccepted }: AppProps = {}) {
   return (
     <main
       className="relative h-[100dvh] w-full overflow-hidden bg-[#111524]"
+      onPointerDownCapture={() => {
+        voiceControllerRef.current?.unlockAudioContextOnGesture();
+      }}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
@@ -1224,6 +1246,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
         grayscale={lookDevQa.grayscale}
         onContextLost={handleContextLost}
         onContextRestored={handleContextRestored}
+        onRendererReady={handleRendererReady}
       />
 
       {/* Top-left throttled Telemetry Pill (mounted only when toggled on) */}

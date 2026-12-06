@@ -24,6 +24,8 @@ export interface VoiceTurnStreamInput {
   readonly systemPrompt: string;
   readonly history: readonly VoiceHistoryTurn[];
   readonly userText: string;
+  /** Non-user system notification (e.g. completed background task) injected as `role: 'system'`. */
+  readonly backgroundTaskContext?: string;
   readonly visionJpegBase64?: string;
   readonly disableTools?: boolean;
   readonly signal: AbortSignal;
@@ -92,6 +94,18 @@ export function recordChatUsage(span: Span, usage: ChatCompletionUsage | undefin
   }
 }
 
+function formatVoiceAvailableToolsSummary(context: VoiceContextSnapshot): string {
+  if (context.availableToolsSummary && context.availableToolsSummary.trim().length > 0) {
+    return context.availableToolsSummary.trim();
+  }
+  if (context.availableTools.length === 0) return '';
+  const shown = context.availableTools
+    .slice(0, 12)
+    .map((t) => `${t.name}${t.requiresApproval ? '(需审批)' : ''}`);
+  const suffix = context.availableTools.length > 12 ? ` 等${context.availableTools.length}项` : '';
+  return `可用后台工具（通过 dispatch_brain_task 调用）：${shown.join('、')}${suffix}`;
+}
+
 export function buildVoiceSystemPrompt(
   context: VoiceContextSnapshot | null,
   options: {
@@ -117,14 +131,8 @@ export function buildVoiceSystemPrompt(
     '如果主人让你查 GitHub、邮件、天气或记事等需要后台检索的任务，先用简短自然的口吻接话，同时调用 dispatch_brain_task 交给后台处理，切勿编造结果或变成客服腔。',
   ];
 
-  if (options.capabilitiesBlock) {
-    parts.push(options.capabilitiesBlock);
-  } else if (options.bodyState) {
-    parts.push(
-      `当前身体状态：posture=${options.bodyState.posture}, outfit=${options.bodyState.outfit}。`,
-    );
-  }
-
+  // Static session prefix FIRST (soulExcerpt + userRulesExcerpt + availableTools)
+  // so dynamic posture/outfit/filler changes never bust the LLM prompt prefix cache.
   if (context) {
     parts.push(`灵魂与准则：\n${context.soulExcerpt}`);
     if (
@@ -134,11 +142,34 @@ export function buildVoiceSystemPrompt(
     ) {
       parts.push(`不可违背规则：\n${context.userRulesExcerpt.trim()}`);
     }
+    const toolsSummary = formatVoiceAvailableToolsSummary(context);
+    if (toolsSummary) {
+      parts.push(toolsSummary);
+    }
+  } else {
+    parts.push('性格：嘴硬心软、俏皮敏锐、关心主人但不说机械客服模板。');
+  }
+
+  // Dynamic per-turn / body-state blocks AFTER static prefix
+  if (options.capabilitiesBlock) {
+    parts.push(options.capabilitiesBlock);
+  } else if (options.bodyState) {
+    parts.push(
+      `当前身体状态：posture=${options.bodyState.posture}, outfit=${options.bodyState.outfit}。`,
+    );
+  }
+
+  if (context) {
     parts.push(
       `当前情绪：valence=${context.emotionState.current.valence.toFixed(2)}, arousal=${context.emotionState.current.arousal.toFixed(2)}, affection=${context.emotionState.current.affection.toFixed(2)}`,
     );
-    if (context.activeMomentSummary) {
-      parts.push(`当前情绪时刻：${context.activeMomentSummary}`);
+    const activeMomentText =
+      context.activeMomentSummary?.trim() ||
+      (context.emotionState.activeMoment
+        ? `${context.emotionState.activeMoment.type} (intensity=${context.emotionState.activeMoment.intensity.toFixed(2)}): ${context.emotionState.activeMoment.reason}`
+        : '');
+    if (activeMomentText) {
+      parts.push(`当前情绪时刻：${activeMomentText}`);
     }
     if (context.voiceMemoryContext && context.voiceMemoryContext.trim().length > 0) {
       parts.push(`记忆要点（精简语音视图）：\n${context.voiceMemoryContext}`);
@@ -161,8 +192,6 @@ export function buildVoiceSystemPrompt(
       );
       parts.push(`【本回合 0ms 激活的心智卡片】\n${cardLines.join('\n')}`);
     }
-  } else {
-    parts.push('性格：嘴硬心软、俏皮敏锐、关心主人但不说机械客服模板。');
   }
 
   if (options.inviteReason) {
@@ -339,6 +368,10 @@ export class OpenAiFastVoiceLlmClient implements FastVoiceLlmClient {
       })),
     ];
 
+    if (input.backgroundTaskContext && input.backgroundTaskContext.trim().length > 0) {
+      messages.push({ role: 'system', content: input.backgroundTaskContext.trim() });
+    }
+
     if (useVision && input.visionJpegBase64) {
       messages.push({
         role: 'user',
@@ -350,7 +383,7 @@ export class OpenAiFastVoiceLlmClient implements FastVoiceLlmClient {
           },
         ],
       });
-    } else {
+    } else if (input.userText.trim().length > 0 || !input.backgroundTaskContext) {
       messages.push({ role: 'user', content: input.userText });
     }
 

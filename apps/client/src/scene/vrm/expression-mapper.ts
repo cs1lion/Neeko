@@ -14,10 +14,11 @@ import {
 /** VRM 1.0 expression override mode for the mouth group (`aa`/`ee`/`ih`/`oh`/`ou`). */
 export type VrmOverrideType = 'none' | 'block' | 'blend';
 
-/** Expression name plus the optional `overrideMouth` metadata read off the loaded asset. */
+/** Expression name plus optional `overrideMouth` / `overrideBlink` metadata read off the loaded asset. */
 export interface VrmExpressionMetadata {
   readonly name: string;
   readonly overrideMouth?: VrmOverrideType;
+  readonly overrideBlink?: VrmOverrideType;
 }
 
 /**
@@ -154,6 +155,10 @@ export interface ResolvedExpressionBindings {
   readonly eyeVfx: Readonly<Record<EyeVfxChannel, string | null>>;
   /** Detected `overrideMouth` per logical channel (`'none'` when unbound, custom, or VRM 0.x). */
   readonly overrideMouth: Readonly<Record<ExpressionChannel, VrmOverrideType>>;
+  /** Detected `overrideBlink` per logical channel (`'none'` when unbound or VRM 0.x). */
+  readonly overrideBlink: Readonly<Record<ExpressionChannel, VrmOverrideType>>;
+  /** Detected `overrideBlink` per eye-VFX channel (`star_eyes`, `dark_eyes`, `spiral_eyes`). */
+  readonly overrideBlinkEyeVfx: Readonly<Record<EyeVfxChannel, VrmOverrideType>>;
   readonly hasNativeBlush: boolean;
   readonly hasNativePout: boolean;
   readonly hasNativeSmirk: boolean;
@@ -206,21 +211,25 @@ export function resolveVrmExpressionBindings(
   availableExpressions: readonly (string | VrmExpressionMetadata)[],
 ): ResolvedExpressionBindings {
   const availableNames: string[] = new Array(availableExpressions.length);
-  const overrideByName = new Map<string, VrmOverrideType>();
+  const overrideMouthByName = new Map<string, VrmOverrideType>();
+  const overrideBlinkByName = new Map<string, VrmOverrideType>();
 
   for (let i = 0; i < availableExpressions.length; i++) {
     const entry = availableExpressions[i]!;
     if (typeof entry === 'string') {
       availableNames[i] = entry;
-      overrideByName.set(entry, 'none');
+      overrideMouthByName.set(entry, 'none');
+      overrideBlinkByName.set(entry, 'none');
     } else {
       availableNames[i] = entry.name;
-      overrideByName.set(entry.name, normalizeOverrideType(entry.overrideMouth));
+      overrideMouthByName.set(entry.name, normalizeOverrideType(entry.overrideMouth));
+      overrideBlinkByName.set(entry.name, normalizeOverrideType(entry.overrideBlink));
     }
   }
 
   const channels = {} as Record<ExpressionChannel, string | null>;
   const overrideMouth = {} as Record<ExpressionChannel, VrmOverrideType>;
+  const overrideBlink = {} as Record<ExpressionChannel, VrmOverrideType>;
   for (let i = 0; i < EXPRESSION_CHANNELS.length; i++) {
     const ch = EXPRESSION_CHANNELS[i]!;
     const isCustomStylized = ch === 'blush' || ch === 'pout' || ch === 'smirk';
@@ -230,7 +239,8 @@ export function resolveVrmExpressionBindings(
       isCustomStylized,
     );
     channels[ch] = matchedKey;
-    overrideMouth[ch] = matchedKey !== null ? overrideByName.get(matchedKey) ?? 'none' : 'none';
+    overrideMouth[ch] = matchedKey !== null ? overrideMouthByName.get(matchedKey) ?? 'none' : 'none';
+    overrideBlink[ch] = matchedKey !== null ? overrideBlinkByName.get(matchedKey) ?? 'none' : 'none';
   }
 
   const visemes = {} as Record<VowelViseme, string | null>;
@@ -251,12 +261,20 @@ export function resolveVrmExpressionBindings(
     spiral_eyes: findMatchingExpressionKey(availableNames, ['spiral_eyes'], false),
   };
 
+  const overrideBlinkEyeVfx: Record<EyeVfxChannel, VrmOverrideType> = {
+    star_eyes: eyeVfx.star_eyes ? overrideBlinkByName.get(eyeVfx.star_eyes) ?? 'none' : 'none',
+    dark_eyes: eyeVfx.dark_eyes ? overrideBlinkByName.get(eyeVfx.dark_eyes) ?? 'none' : 'none',
+    spiral_eyes: eyeVfx.spiral_eyes ? overrideBlinkByName.get(eyeVfx.spiral_eyes) ?? 'none' : 'none',
+  };
+
   return {
     channels,
     visemes,
     headVfx,
     eyeVfx,
     overrideMouth,
+    overrideBlink,
+    overrideBlinkEyeVfx,
     hasNativeBlush: channels.blush !== null,
     hasNativePout: channels.pout !== null,
     hasNativeSmirk: channels.smirk !== null,
@@ -296,6 +314,89 @@ export function createSynthesizedVrmWeights(): SynthesizedVrmWeights {
  * @param dtSeconds frame delta for the speech-envelope follower. Omit for the
  *                  instantaneous (unsmoothed) ramp, e.g. in single-shot unit tests.
  */
+const EYE_VFX_CHANNELS: readonly EyeVfxChannel[] = ['star_eyes', 'dark_eyes', 'spiral_eyes'];
+const BLINK_OVERRIDE_EMOTION_CHANNELS: readonly ExpressionChannel[] = [
+  'happy',
+  'relaxed',
+  'surprised',
+  'angry',
+  'sad',
+  'pout',
+  'smirk',
+];
+
+/**
+ * Runtime `overrideBlink` guard: suppresses `blink` (and bilateral micro-blink droop)
+ * whenever VRM `overrideBlink` metadata or eye-shaping expressions (`happy`, `star_eyes`,
+ * `spiral_eyes`, `dark_eyes`, `surprised`, `wink`) are active above threshold so eyelids
+ * never double-clip. Preserves intentional asymmetric single-eye winks.
+ */
+export function applyOverrideBlinkGuardInPlace(
+  out: SynthesizedVrmWeights,
+  bindings: ResolvedExpressionBindings,
+  eyeVfxWeights?: Readonly<Partial<Record<EyeVfxChannel, number>>>,
+  includeThresholdHeuristics = true,
+): void {
+  const ch = out.channels;
+  let bilateralSuppression = 0;
+
+  for (let i = 0; i < BLINK_OVERRIDE_EMOTION_CHANNELS.length; i++) {
+    const name = BLINK_OVERRIDE_EMOTION_CHANNELS[i]!;
+    const w = ch[name];
+    if (w <= 0.01) continue;
+    const mode = bindings.overrideBlink[name];
+    if (mode === 'block') {
+      bilateralSuppression = 1;
+      break;
+    }
+    if (mode === 'blend') {
+      bilateralSuppression = Math.max(bilateralSuppression, w);
+    }
+  }
+
+  if (eyeVfxWeights) {
+    for (let i = 0; i < EYE_VFX_CHANNELS.length; i++) {
+      const eyeKey = EYE_VFX_CHANNELS[i]!;
+      const w = eyeVfxWeights[eyeKey] ?? 0;
+      if (w <= 0.01) continue;
+      const mode = bindings.overrideBlinkEyeVfx[eyeKey];
+      if (mode === 'block' || w >= 0.25) {
+        bilateralSuppression = 1;
+        break;
+      }
+      if (mode === 'blend') {
+        bilateralSuppression = Math.max(bilateralSuppression, w);
+      }
+    }
+  }
+
+  if (includeThresholdHeuristics && bilateralSuppression < 1) {
+    if (ch.happy >= 0.35) {
+      bilateralSuppression = Math.max(bilateralSuppression, smoothstep(0.35, 0.55, ch.happy));
+    }
+    if (ch.surprised >= 0.45) {
+      bilateralSuppression = Math.max(bilateralSuppression, smoothstep(0.45, 0.65, ch.surprised));
+    }
+    if (ch.relaxed >= 0.65) {
+      bilateralSuppression = Math.max(bilateralSuppression, smoothstep(0.65, 0.85, ch.relaxed));
+    }
+  }
+
+  const isSingleEyeWink = Math.abs(ch.blinkLeft - ch.blinkRight) >= 0.3;
+  if (includeThresholdHeuristics && isSingleEyeWink) {
+    ch.blink = 0;
+  }
+
+  if (bilateralSuppression > 0) {
+    const keepScale = clamp(1 - bilateralSuppression, 0, 1);
+    ch.blink *= keepScale;
+    if (!isSingleEyeWink) {
+      ch.blinkLeft *= keepScale;
+      ch.blinkRight *= keepScale;
+    }
+  }
+}
+
 export function synthesizeVrmWeightsInPlace(
   logical: Readonly<ExpressionStateMap>,
   visemes: Readonly<VisemeWeightMap>,
@@ -303,6 +404,7 @@ export function synthesizeVrmWeightsInPlace(
   bindings: ResolvedExpressionBindings,
   out: SynthesizedVrmWeights,
   dtSeconds?: number,
+  eyeVfxWeights?: Readonly<Partial<Record<EyeVfxChannel, number>>>,
 ): void {
   const ch = out.channels;
   ch.happy = logical.happy;
@@ -430,4 +532,8 @@ export function synthesizeVrmWeightsInPlace(
       }
     }
   }
+
+  // Respect authored VRM `overrideBlink` metadata & active eyeVfx without altering
+  // legacy `overrideBlink: 'none'` single-shot mouth-blend callers.
+  applyOverrideBlinkGuardInPlace(out, bindings, eyeVfxWeights, false);
 }

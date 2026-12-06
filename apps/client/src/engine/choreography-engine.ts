@@ -1,9 +1,11 @@
 import {
   EAR_DIRECTIVE_TOKENS,
+  SKELETAL_CHANNELS,
   type AvatarGesture,
   type CoSpeechBeatMode,
   type EarDirectiveToken,
   type GazeTarget,
+  type PreVerbalSomaticPriming,
   type SkeletalChannel,
   type StructuredDirectiveChannels,
   type VoiceBodyOutfit,
@@ -104,6 +106,9 @@ const STANDING_ONLY_MOTIONS = new Set<ChoreographyMotionSlot>(['walk', 'trip_rec
 const WORK_OUTFIT_ONLY_MOTIONS = new Set<ChoreographyMotionSlot>(['trip_recover']);
 const WORK_OUTFIT_ONLY_COMBOS = new Set<string>(['flustered_intern']);
 const EAR_TOKEN_SET = new Set<string>(EAR_DIRECTIVE_TOKENS);
+
+const DEFAULT_CHANNEL_TTL_SEC = 4.2;
+const QUIET_LISTEN_TTL_SEC = 5.0;
 
 const LOWER_ONLY_CHANNELS: readonly SkeletalChannel[] = ['lowerBody'];
 const LEFT_ARM_ONLY_CHANNELS: readonly SkeletalChannel[] = ['leftArm'];
@@ -290,7 +295,16 @@ export class ChoreographyEngine {
   private activeComboName: ChoreographyPresetId | null = null;
   private activeComboStepIdx = 0;
   private comboClockSec = 0;
-  private ttlRemainingSec = 0;
+  private comboRemainingSec = 0;
+  private expressionTtlSec = 0;
+  private gazeTtlSec = 0;
+  private gestureTtlSec = 0;
+  private headVfxTtlSec = 0;
+  private eyeVfxTtlSec = 0;
+  private earTtlSec = 0;
+  private badgeTtlSec = 0;
+  private outfitTtlSec = 0;
+  private readonly clipDurationsSec = new Map<ChoreographyMotionSlot, number>();
   private waitingForTts = false;
   /**
    * Timeline-aligned emotion cues (Actor-Pipeline #31) keyed by segmentId for the
@@ -328,6 +342,25 @@ export class ChoreographyEngine {
     this.lastKnownPosture = posture;
     this.arbiter.setBaseActivity(clip, posture);
     this.arbiter.step(0, posture, this.lastKnownOutfit, this.embodimentOut);
+  }
+
+  /**
+   * Registers an observed `.vrma` clip duration so non-looping motion slots
+   * respect the real clip length instead of being cut short prematurely.
+   */
+  public setClipDuration(clip: ChoreographyMotionSlot, durationSec: number): void {
+    if (Number.isFinite(durationSec) && durationSec > 0) {
+      this.clipDurationsSec.set(clip, durationSec);
+    }
+  }
+
+  private resolveClipTtlSec(slot: ChoreographyMotionSlot, fallbackSec: number): number {
+    const meta = MOTION_SLOT_METADATA[slot];
+    const clipSec = this.clipDurationsSec.get(slot);
+    if (!meta.loop && clipSec !== undefined && clipSec > 0) {
+      return Math.max(meta.defaultTtlSec, clipSec);
+    }
+    return meta.defaultTtlSec > 0 ? meta.defaultTtlSec : fallbackSec;
   }
 
   public getActiveComboId(): ChoreographyPresetId | null {
@@ -434,7 +467,15 @@ export class ChoreographyEngine {
     this.activeComboName = null;
     this.activeComboStepIdx = 0;
     this.comboClockSec = 0;
-    this.ttlRemainingSec = 0;
+    this.comboRemainingSec = 0;
+    this.expressionTtlSec = 0;
+    this.gazeTtlSec = 0;
+    this.gestureTtlSec = 0;
+    this.headVfxTtlSec = 0;
+    this.eyeVfxTtlSec = 0;
+    this.earTtlSec = 0;
+    this.badgeTtlSec = 0;
+    this.outfitTtlSec = 0;
     this.arbiter.releaseAllOverrides(this.lastKnownPosture);
     this.arbiter.setBeatMode('auto');
     this.arbiter.step(0, this.lastKnownPosture, this.lastKnownOutfit, this.embodimentOut);
@@ -487,62 +528,91 @@ export class ChoreographyEngine {
     const isNewTurn = input.turnId > this.activeTurnId;
     if (isNewTurn) {
       this.activeTurnId = input.turnId;
-      this.clearDirectiveState();
+      this.activePriority = 0;
+      this.activeSource = null;
     } else if (input.priority < this.activePriority) {
       clientGuardFlags.push('lower_priority_dropped');
       return { accepted: false, reason: 'lower_priority', clientGuardFlags };
     }
 
-    // Priority >= current for this turn: smooth takeover (e.g. llm priority 2 overrides filler priority 1)
+    // Priority >= current for this turn: channel-selective takeover so expression/cat-ear
+    // updates never abort active full-body gestures/postures on unrelated channels.
     this.activePriority = input.priority;
     this.activeSource = input.source;
 
-    // Reset transient layer targets before applying the winning priority directive
-    this.hasExpressionOverride = false;
-    clearExpressionMapInPlace(this.expressionOverrides);
-    this.hasGazeOverride = false;
-    this.gazeOverride.mode = 'camera';
-    this.gazeOverride.x = 0;
-    this.gazeOverride.y = 0;
-    this.gazeOverride.z = 1;
-    this.gestureOverride = null;
-    this.motionSlot = null;
-    this.headVfx = null;
-    this.eyeVfx = null;
-    this.headRollRad = 0;
-    this.headPitchOffsetRad = 0;
-    this.directiveBadgeState = 'idle';
-    this.activeComboName = null;
-    this.activeComboStepIdx = 0;
-    this.comboClockSec = 0;
-    this.arbiter.releaseAllOverrides(input.bodyState.posture);
-
     const d = input.directive;
+    const rawMotion = isMotionSlot(d.motion) ? d.motion : undefined;
+    const rawCombo =
+      d.combo && d.combo in VOICE_COMBO_PRESETS ? (d.combo as ChoreographyPresetId) : undefined;
+    let requestedMotion = rawMotion;
+    let requestedCombo = rawCombo;
+
+    const baseChannelTtl = d.quietListen ? QUIET_LISTEN_TTL_SEC : DEFAULT_CHANNEL_TTL_SEC;
+
     if (d.outfit) {
       this.outfitPreset = d.outfit;
+      this.outfitTtlSec = baseChannelTtl;
     }
 
     const effectiveOutfit = d.outfit ?? input.bodyState.outfit;
     this.lastKnownPosture = input.bodyState.posture;
     this.lastKnownOutfit = effectiveOutfit;
 
-    // Apply mood + blush expression override (faceUpper/faceLower stay protected)
-    if (d.mood) {
-      this.applyMoodToken(d.mood);
+    // Starting a new combo resets previous combo-scoped transient layers cleanly
+    // without touching unrelated skeletal locks unless the combo's own steps preempt them.
+    if (requestedCombo) {
+      this.arbiter.releaseByOwner('combo', input.bodyState.posture);
+      if (this.activeComboName !== null) {
+        this.motionSlot = null;
+      }
+      this.hasExpressionOverride = false;
+      clearExpressionMapInPlace(this.expressionOverrides);
+      this.expressionTtlSec = 0;
+      this.hasGazeOverride = false;
+      this.gazeOverride.mode = 'camera';
+      this.gazeOverride.x = 0;
+      this.gazeOverride.y = 0;
+      this.gazeOverride.z = 1;
+      this.headRollRad = 0;
+      this.headPitchOffsetRad = 0;
+      this.gazeTtlSec = 0;
+      this.gestureOverride = null;
+      this.gestureTtlSec = 0;
+      this.headVfx = null;
+      this.headVfxTtlSec = 0;
+      this.eyeVfx = null;
+      this.eyeVfxTtlSec = 0;
+      this.directiveBadgeState = 'idle';
+      this.badgeTtlSec = 0;
     }
-    if (d.blush) {
-      this.hasExpressionOverride = true;
-      this.expressionOverrides.blush = Math.max(this.expressionOverrides.blush, 0.85);
+
+    // Apply mood + blush expression override selectively (faceUpper/faceLower stay protected)
+    if (d.mood !== undefined || d.blush !== undefined || d.quietListen === true) {
+      if (d.mood !== undefined || d.quietListen === true) {
+        this.hasExpressionOverride = false;
+        clearExpressionMapInPlace(this.expressionOverrides);
+      }
+      if (d.mood) {
+        this.applyMoodToken(d.mood);
+      }
+      if (d.blush) {
+        this.hasExpressionOverride = true;
+        this.expressionOverrides.blush = Math.max(this.expressionOverrides.blush, 0.85);
+      }
+      this.expressionTtlSec = baseChannelTtl;
     }
 
     if (isHeadVfx(d.vfx)) {
       this.headVfx = d.vfx;
+      this.headVfxTtlSec = baseChannelTtl;
     }
     if (isEyeVfx(d.eye)) {
       this.eyeVfx = d.eye;
+      this.eyeVfxTtlSec = baseChannelTtl;
     }
     if (isEarToken(d.ear)) {
       this.arbiter.setEarDirective(d.ear);
+      this.earTtlSec = baseChannelTtl;
     }
     if (isBeatMode(d.beat)) {
       this.arbiter.setBeatMode(d.beat);
@@ -553,23 +623,25 @@ export class ChoreographyEngine {
       this.hasExpressionOverride = true;
       this.expressionOverrides.neutral = Math.max(this.expressionOverrides.neutral, 0.45);
       this.expressionOverrides.relaxed = Math.max(this.expressionOverrides.relaxed, 0.35);
+      this.expressionTtlSec = baseChannelTtl;
       this.hasGazeOverride = true;
       this.gazeOverride.mode = 'camera';
       this.gazeOverride.x = 0;
       this.gazeOverride.y = 0.04;
       this.gazeOverride.z = 1;
+      this.headRollRad = 0;
+      this.headPitchOffsetRad = 0;
+      this.gazeTtlSec = baseChannelTtl;
       this.gestureOverride = 'nod';
+      this.gestureTtlSec = baseChannelTtl;
     } else if (d.gaze) {
       this.applyGazeToken(d.gaze);
+      this.headRollRad = 0;
+      this.headPitchOffsetRad = 0;
+      this.gazeTtlSec = baseChannelTtl;
     }
 
     // Client-side posture & outfit safety mutexes (defense-in-depth)
-    const rawMotion = isMotionSlot(d.motion) ? d.motion : undefined;
-    const rawCombo =
-      d.combo && d.combo in VOICE_COMBO_PRESETS ? (d.combo as ChoreographyPresetId) : undefined;
-    let requestedMotion = rawMotion;
-    let requestedCombo = rawCombo;
-
     if (input.bodyState.posture === 'sit') {
       if (rawMotion && STANDING_ONLY_MOTIONS.has(rawMotion)) {
         requestedMotion = undefined;
@@ -596,9 +668,10 @@ export class ChoreographyEngine {
       }
     }
 
-    const baseTtl = d.quietListen ? 5.0 : 4.2;
-
     if (requestedMotion) {
+      if (this.motionSlot && this.motionSlot !== requestedMotion) {
+        this.arbiter.releaseClip(this.motionSlot, input.bodyState.posture);
+      }
       this.motionSlot = requestedMotion;
       const res = this.arbiter.acquire({
         clip: requestedMotion,
@@ -607,7 +680,7 @@ export class ChoreographyEngine {
         turnId: input.turnId,
         posture: input.bodyState.posture,
         outfit: effectiveOutfit,
-        ttlSec: MOTION_SLOT_METADATA[requestedMotion].defaultTtlSec || baseTtl,
+        ttlSec: this.resolveClipTtlSec(requestedMotion, baseChannelTtl),
       });
       for (const f of res.guardFlags) {
         if (!clientGuardFlags.includes(f)) clientGuardFlags.push(f);
@@ -624,7 +697,7 @@ export class ChoreographyEngine {
         turnId: input.turnId,
         posture: input.bodyState.posture,
         outfit: effectiveOutfit,
-        ttlSec: MOTION_SLOT_METADATA[d.lower].defaultTtlSec || baseTtl,
+        ttlSec: this.resolveClipTtlSec(d.lower, baseChannelTtl),
       });
       for (const f of res.guardFlags) {
         if (!clientGuardFlags.includes(f)) clientGuardFlags.push(f);
@@ -643,7 +716,7 @@ export class ChoreographyEngine {
           input.priority,
           input.bodyState.posture,
           effectiveOutfit,
-          MOTION_SLOT_METADATA[d.upper].defaultTtlSec || baseTtl,
+          this.resolveClipTtlSec(d.upper, baseChannelTtl),
           clientGuardFlags,
         );
       } else {
@@ -664,7 +737,7 @@ export class ChoreographyEngine {
         turnId: input.turnId,
         posture: input.bodyState.posture,
         outfit: effectiveOutfit,
-        ttlSec: MOTION_SLOT_METADATA[d.leftArm].defaultTtlSec || baseTtl,
+        ttlSec: this.resolveClipTtlSec(d.leftArm, baseChannelTtl),
       });
       for (const f of res.guardFlags) {
         if (!clientGuardFlags.includes(f)) clientGuardFlags.push(f);
@@ -680,7 +753,7 @@ export class ChoreographyEngine {
         turnId: input.turnId,
         posture: input.bodyState.posture,
         outfit: effectiveOutfit,
-        ttlSec: MOTION_SLOT_METADATA[d.rightArm].defaultTtlSec || baseTtl,
+        ttlSec: this.resolveClipTtlSec(d.rightArm, baseChannelTtl),
       });
       for (const f of res.guardFlags) {
         if (!clientGuardFlags.includes(f)) clientGuardFlags.push(f);
@@ -692,10 +765,8 @@ export class ChoreographyEngine {
       this.activeComboName = requestedCombo;
       this.activeComboStepIdx = 0;
       this.comboClockSec = 0;
-      this.ttlRemainingSec = preset.durationSec;
+      this.comboRemainingSec = preset.durationSec;
       this.flushComboStepsUpTo(0, input.bodyState.posture, effectiveOutfit);
-    } else {
-      this.ttlRemainingSec = baseTtl;
     }
 
     this.arbiter.step(0, input.bodyState.posture, effectiveOutfit, this.embodimentOut);
@@ -765,6 +836,7 @@ export class ChoreographyEngine {
     if (!this.activeComboName) return;
     const preset = VOICE_COMBO_PRESETS[this.activeComboName];
     if (!preset) return;
+    const remainingSec = Math.max(0.2, this.comboRemainingSec > 0 ? this.comboRemainingSec : preset.durationSec);
 
     while (this.activeComboStepIdx < preset.steps.length) {
       const step = preset.steps[this.activeComboStepIdx]!;
@@ -777,6 +849,7 @@ export class ChoreographyEngine {
         this.gazeOverride.x = step.gazeAversion.x;
         this.gazeOverride.y = step.gazeAversion.y;
         this.gazeOverride.z = 1;
+        this.gazeTtlSec = remainingSec;
       }
       if (step.headTilt) {
         this.hasGazeOverride = true;
@@ -786,6 +859,7 @@ export class ChoreographyEngine {
         this.gazeOverride.z = 1;
         this.headRollRad = step.headTilt.x;
         this.headPitchOffsetRad = step.headTilt.y;
+        this.gazeTtlSec = remainingSec;
       }
       if (step.expressions) {
         this.hasExpressionOverride = true;
@@ -794,6 +868,7 @@ export class ChoreographyEngine {
             this.expressionOverrides[k as ExpressionChannel] = clamp(v, 0, 1);
           }
         }
+        this.expressionTtlSec = remainingSec;
       }
       if (step.motion) {
         if (!(posture === 'sit' && STANDING_ONLY_MOTIONS.has(step.motion))) {
@@ -805,26 +880,91 @@ export class ChoreographyEngine {
             turnId: this.activeTurnId,
             posture,
             outfit: step.outfitPreset ?? outfit,
-            ttlSec: preset.durationSec,
+            ttlSec: remainingSec,
           });
         }
       }
       if (step.gesture) {
         this.gestureOverride = step.gesture;
+        this.gestureTtlSec = remainingSec;
       }
       if (step.headVfx) {
         this.headVfx = step.headVfx;
+        this.headVfxTtlSec = remainingSec;
       }
       if (step.eyeVfx) {
         this.eyeVfx = step.eyeVfx;
+        this.eyeVfxTtlSec = remainingSec;
       }
       if (step.badgeState) {
         this.directiveBadgeState = step.badgeState;
+        this.badgeTtlSec = remainingSec;
       }
       if (step.outfitPreset) {
         this.outfitPreset = step.outfitPreset;
+        this.outfitTtlSec = remainingSec;
       }
     }
+  }
+
+  /**
+   * Lightweight consumption of Wave 2 #75 `voice.ready` `somaticPriming` entry hint.
+   * Sets non-blocking initial expression/gaze/ear priming without preempting active motions.
+   */
+  public applySomaticPriming(
+    priming: PreVerbalSomaticPriming | null | undefined,
+    bodyState: VoiceBodyState,
+    turnId = this.activeTurnId,
+  ): ApplyDirectiveResult | null {
+    if (!priming) return null;
+    this.arbiter.notifySomaticPriming(priming);
+
+    const directive: ChoreographyDirectiveInput = {};
+    switch (priming.openingPostureHint) {
+      case 'pout_avoid':
+        directive.mood = 'pout';
+        directive.gaze = 'avoid';
+        directive.ear = 'airplane';
+        break;
+      case 'warm_lean':
+        directive.mood = 'happy';
+        directive.gaze = 'camera';
+        directive.ear = 'happy_flick';
+        break;
+      case 'attentive':
+        directive.mood = 'neutral';
+        directive.gaze = 'camera';
+        directive.ear = 'perk';
+        break;
+      case 'relaxed':
+      default:
+        directive.mood = 'relaxed';
+        directive.gaze = 'camera';
+        directive.ear = 'neutral';
+        break;
+    }
+    const exprHint = priming.openingExpressionHint.trim().toLowerCase();
+    if (
+      exprHint === 'happy' ||
+      exprHint === 'angry' ||
+      exprHint === 'sad' ||
+      exprHint === 'relaxed' ||
+      exprHint === 'surprised' ||
+      exprHint === 'pout' ||
+      exprHint === 'smirk' ||
+      exprHint === 'blush' ||
+      exprHint === 'neutral'
+    ) {
+      directive.mood = exprHint;
+    }
+
+    return this.applyDirective({
+      turnId,
+      source: 'filler',
+      priority: 1,
+      directive,
+      bodyState,
+    });
   }
 
   /**
@@ -911,17 +1051,71 @@ export class ChoreographyEngine {
   ): void {
     const dt = clampDt(rawDtSec);
     this.lastKnownPosture = posture;
-    const effectiveOutfit = this.ttlRemainingSec > 0 ? this.outfitPreset : baseOutfit;
+    if (dt > 0 && this.outfitTtlSec > 0) {
+      this.outfitTtlSec = Math.max(0, this.outfitTtlSec - dt);
+    }
+    const effectiveOutfit = this.outfitTtlSec > 0 ? this.outfitPreset : baseOutfit;
     this.lastKnownOutfit = effectiveOutfit;
 
-    if (dt > 0 && this.ttlRemainingSec > 0) {
-      if (this.activeComboName) {
+    if (dt > 0) {
+      if (this.activeComboName && this.comboRemainingSec > 0) {
         this.comboClockSec += dt;
         this.flushComboStepsUpTo(this.comboClockSec * 1000, posture, effectiveOutfit);
+        this.comboRemainingSec = Math.max(0, this.comboRemainingSec - dt);
+        if (this.comboRemainingSec === 0) {
+          this.activeComboName = null;
+          this.activeComboStepIdx = 0;
+          this.comboClockSec = 0;
+        }
       }
-      this.ttlRemainingSec = Math.max(0, this.ttlRemainingSec - dt);
-      if (this.ttlRemainingSec === 0) {
-        this.clearDirectiveState();
+      if (this.expressionTtlSec > 0) {
+        this.expressionTtlSec = Math.max(0, this.expressionTtlSec - dt);
+        if (this.expressionTtlSec === 0) {
+          this.hasExpressionOverride = false;
+          clearExpressionMapInPlace(this.expressionOverrides);
+        }
+      }
+      if (this.gazeTtlSec > 0) {
+        this.gazeTtlSec = Math.max(0, this.gazeTtlSec - dt);
+        if (this.gazeTtlSec === 0) {
+          this.hasGazeOverride = false;
+          this.gazeOverride.mode = 'camera';
+          this.gazeOverride.x = 0;
+          this.gazeOverride.y = 0;
+          this.gazeOverride.z = 1;
+          this.headRollRad = 0;
+          this.headPitchOffsetRad = 0;
+        }
+      }
+      if (this.gestureTtlSec > 0) {
+        this.gestureTtlSec = Math.max(0, this.gestureTtlSec - dt);
+        if (this.gestureTtlSec === 0) {
+          this.gestureOverride = null;
+        }
+      }
+      if (this.headVfxTtlSec > 0) {
+        this.headVfxTtlSec = Math.max(0, this.headVfxTtlSec - dt);
+        if (this.headVfxTtlSec === 0) {
+          this.headVfx = null;
+        }
+      }
+      if (this.eyeVfxTtlSec > 0) {
+        this.eyeVfxTtlSec = Math.max(0, this.eyeVfxTtlSec - dt);
+        if (this.eyeVfxTtlSec === 0) {
+          this.eyeVfx = null;
+        }
+      }
+      if (this.earTtlSec > 0) {
+        this.earTtlSec = Math.max(0, this.earTtlSec - dt);
+        if (this.earTtlSec === 0) {
+          this.arbiter.setEarDirective(null);
+        }
+      }
+      if (this.badgeTtlSec > 0) {
+        this.badgeTtlSec = Math.max(0, this.badgeTtlSec - dt);
+        if (this.badgeTtlSec === 0) {
+          this.directiveBadgeState = 'idle';
+        }
       }
     }
 
@@ -931,6 +1125,21 @@ export class ChoreographyEngine {
     }
 
     this.arbiter.step(dt, posture, effectiveOutfit, this.embodimentOut);
+
+    // Clear motionSlot only once all of its arbiter channel locks have expired or been preempted
+    if (this.motionSlot !== null) {
+      let motionStillLocked = false;
+      for (let i = 0; i < SKELETAL_CHANNELS.length; i++) {
+        const view = this.embodimentOut.channels[SKELETAL_CHANNELS[i]!];
+        if (view.isExplicitLock && view.clip === this.motionSlot) {
+          motionStillLocked = true;
+          break;
+        }
+      }
+      if (!motionStillLocked) {
+        this.motionSlot = null;
+      }
+    }
 
     out.activeTurnId = this.activeTurnId;
     out.activePriority = this.activePriority;
@@ -993,10 +1202,14 @@ export class ChoreographyEngine {
 
     out.isActive =
       this.waitingForTts ||
-      this.ttlRemainingSec > 0 ||
+      this.activeComboName !== null ||
+      this.hasExpressionOverride ||
+      this.hasGazeOverride ||
+      this.gestureOverride !== null ||
       this.headVfx !== null ||
       this.eyeVfx !== null ||
       this.motionSlot !== null ||
+      this.arbiter.getEarDirective() !== null ||
       this.embodimentOut.anyExplicitLockActive;
   }
 }

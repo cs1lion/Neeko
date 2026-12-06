@@ -400,6 +400,7 @@ export const VoiceContextSnapshotSchema = z.object({
   recentTurnHighlights: z.array(z.string()),
   pendingApprovalsSummary: z.array(z.string()),
   availableTools: z.array(VoiceToolDescriptorSchema),
+  availableToolsSummary: z.string().optional(),
   voiceMemoryContext: z.string().optional(),
   voiceMemoryTokensEst: z.number().int().nonnegative().optional(),
   anticipatoryCards: z.array(AnticipatoryTriggerCardSchema).max(5).optional(),
