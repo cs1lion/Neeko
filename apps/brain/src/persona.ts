@@ -24,6 +24,31 @@ export function containsBannedCustomerServiceTone(text: string): boolean {
   return BANNED_CUSTOMER_SERVICE_PATTERNS.some((re) => re.test(text));
 }
 
+/**
+ * Gently strips banned customer-service boilerplate phrases from an utterance
+ * while preserving the meaningful core message when possible.
+ */
+export function stripBannedCustomerServicePhrases(text: string): string {
+  let cleaned = text;
+  for (const re of BANNED_CUSTOMER_SERVICE_PATTERNS) {
+    const globalRe = new RegExp(
+      `(?:${re.source})[，,。！!？?；;\\s]*`,
+      re.flags.includes('g') ? re.flags : `${re.flags}g`,
+    );
+    cleaned = cleaned.replace(globalRe, '');
+  }
+  cleaned = cleaned
+    .replace(/^[，,。、；;：:！!？?\s]+/, '')
+    .replace(/[，,、；;：:\s]+$/, '')
+    .replace(/([，,。！!？?；;])\1+/g, '$1')
+    .trim();
+
+  if (cleaned.replace(/[\p{P}\p{S}\s]/gu, '').length === 0) {
+    return '';
+  }
+  return cleaned;
+}
+
 function buildSafeFallbackUtterance(facts: readonly ToolFact[]): string {
   const first = facts[0];
   if (!first) {
@@ -252,6 +277,13 @@ export async function expressWithGuardrails(
 
     const hasBannedPhrase = containsBannedCustomerServiceTone(parsed.utterance);
     if (hasBannedPhrase) {
+      const sanitized = stripBannedCustomerServicePhrases(parsed.utterance);
+      if (sanitized.length > 0 && !containsBannedCustomerServiceTone(sanitized)) {
+        return {
+          ...parsed,
+          utterance: sanitized,
+        };
+      }
       return {
         utterance: buildSafeFallbackUtterance(input.facts),
         avatarCommand: parsed.avatarCommand ?? emotionToAvatarHint(input.emotionState),

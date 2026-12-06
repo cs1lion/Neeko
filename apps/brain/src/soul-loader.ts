@@ -22,15 +22,11 @@ async function tryReadReadableFile(filePath: string): Promise<string | null> {
   }
 }
 
-export async function loadSoulDocument(customPath?: string): Promise<SoulLoadResult> {
-  const explicitPath = customPath ?? process.env.NEEKO_SOUL_PATH;
-  const candidates = explicitPath
-    ? [path.resolve(explicitPath)]
-    : [
-        path.resolve(process.cwd(), 'soul', 'SOUL.md'),
-        path.resolve(process.cwd(), '..', '..', 'soul', 'SOUL.md'),
-      ];
-
+async function loadFirstExisting(
+  candidates: readonly string[],
+  fallbackContent: string,
+  fallbackPath: string,
+): Promise<SoulLoadResult> {
   for (const candidate of candidates) {
     const content = await tryReadReadableFile(candidate);
     if (content) {
@@ -44,9 +40,50 @@ export async function loadSoulDocument(customPath?: string): Promise<SoulLoadRes
 
   return {
     loaded: false,
-    content: DEFAULT_SOUL_EXCERPT,
-    path: candidates[0] ?? 'soul/SOUL.md',
+    content: fallbackContent,
+    path: candidates[0] ?? fallbackPath,
   };
+}
+
+/**
+ * Loads the foreground persona prompt (`soul/CORE.md` first, with backward-compatible
+ * fallback to `soul/SOUL.md` when `CORE.md` is absent in custom test fixtures).
+ */
+export async function loadSoulDocument(customPath?: string): Promise<SoulLoadResult> {
+  const explicitPath = customPath ?? process.env.NEEKO_SOUL_PATH;
+  let candidates: string[];
+  if (explicitPath) {
+    const resolved = path.resolve(explicitPath);
+    candidates =
+      path.basename(resolved) === 'CORE.md'
+        ? [resolved, path.join(path.dirname(resolved), 'SOUL.md')]
+        : [resolved];
+  } else {
+    candidates = [
+      path.resolve(process.cwd(), 'soul', 'CORE.md'),
+      path.resolve(process.cwd(), 'soul', 'SOUL.md'),
+      path.resolve(process.cwd(), '..', '..', 'soul', 'CORE.md'),
+      path.resolve(process.cwd(), '..', '..', 'soul', 'SOUL.md'),
+    ];
+  }
+
+  return loadFirstExisting(candidates, DEFAULT_SOUL_EXCERPT, 'soul/CORE.md');
+}
+
+/**
+ * Loads Tool-Brain-only routing rules (`soul/ops/tool-routing.md`).
+ * Never injected into Stage B Persona Brain or Voice.
+ */
+export async function loadToolRoutingDocument(customPath?: string): Promise<SoulLoadResult> {
+  const explicitPath = customPath ?? process.env.NEEKO_TOOL_ROUTING_PATH;
+  const candidates = explicitPath
+    ? [path.resolve(explicitPath)]
+    : [
+        path.resolve(process.cwd(), 'soul', 'ops', 'tool-routing.md'),
+        path.resolve(process.cwd(), '..', '..', 'soul', 'ops', 'tool-routing.md'),
+      ];
+
+  return loadFirstExisting(candidates, '', 'soul/ops/tool-routing.md');
 }
 
 export function combineSoulAndRules(soulContent: string, userRules: string): string {

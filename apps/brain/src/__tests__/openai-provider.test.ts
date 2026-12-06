@@ -4,7 +4,9 @@ import { createInitialEmotionState } from '@neeko/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import {
+  buildPersonaPromptMessages,
   createConfiguredProvidersFromEnv,
+  formatMoodCue,
   OpenAICompatibleProvider,
 } from '../openai-compatible-provider.js';
 
@@ -434,5 +436,115 @@ describe('OpenAICompatibleProvider (Step 4 T2)', () => {
       tool_call_id: 'call_1',
       content: '{"count":1}',
     });
+  });
+
+  it('sends multi-turn user/assistant messages, plain-language Chinese mood cue, and distilled objective facts in express()', async () => {
+    const srv = await startFakeOpenAiServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                role: 'assistant',
+                content: JSON.stringify({
+                  utterance: '日志我看完啦，lint 缺了个分号，顺手修一下就好。',
+                  channel: 'im',
+                  priority: 'normal',
+                  suggestedMoment: null,
+                }),
+              },
+            },
+          ],
+          usage: { prompt_tokens: 80, completion_tokens: 20 },
+        }),
+      );
+    });
+    closers.push(srv.close);
+
+    const provider = new OpenAICompatibleProvider({
+      baseUrl: srv.baseUrl,
+      apiKey: 'ibsec_placeholder',
+      model: 'test-model',
+      jsonMode: 'prompt_only',
+    });
+
+    const lowMood = createInitialEmotionState('2026-12-06T20:00:00.000Z');
+    lowMood.current.valence = -0.45;
+    lowMood.current.arousal = 0.3;
+    lowMood.current.affection = 0.85;
+
+    const cue = formatMoodCue(lowMood);
+    expect(cue).toContain('有点低落、不太想多说');
+    expect(cue).not.toMatch(/valence|arousal|affection|-0\.45/);
+
+    await provider.express({
+      facts: [
+        {
+          factId: 'fact_ci',
+          source: 'github',
+          category: 'github.inspect_ci',
+          summary: 'PR #42 failed at lint step',
+          severity: 'warning',
+          details: {},
+          untrusted: true,
+          injectionSuspected: false,
+          timestamp: '2026-12-06T20:00:00.000Z',
+        },
+        {
+          factId: 'fact_obs',
+          source: 'user_im',
+          category: 'tool_brain_observation',
+          summary: '好的，我明白了。为您查询到 PR #42 的 lint 失败原因是缺少分号。请问还有什么可以帮您？',
+          severity: 'info',
+          details: {
+            userMessage: '帮我看下 CI 怎么挂了',
+            toolObservation:
+              '好的，我明白了。为您查询到 PR #42 的 lint 失败原因是缺少分号。请问还有什么可以帮您？',
+          },
+          untrusted: true,
+          injectionSuspected: false,
+          timestamp: '2026-12-06T20:00:00.000Z',
+        },
+      ],
+      soulExcerpt: 'CORE_PERSONA_MARKER',
+      emotionState: lowMood,
+      recentMessages: [
+        '主人: 今晚打算把 PR #42 合掉',
+        'Neeko: 行呀，先跑一遍 CI 看看稳不稳',
+        '主人: 帮我看下 CI 怎么挂了',
+      ],
+      nowIso: '2026-12-06T20:00:00.000Z',
+    });
+
+    const sentMessages = srv.requests[0]?.body.messages as Array<{ role: string; content: string }>;
+    expect(sentMessages).toHaveLength(4);
+    expect(sentMessages[0]?.role).toBe('system');
+    expect(sentMessages[0]?.content).toContain('CORE_PERSONA_MARKER');
+    expect(sentMessages[1]).toEqual({ role: 'user', content: '今晚打算把 PR #42 合掉' });
+    expect(sentMessages[2]).toEqual({ role: 'assistant', content: '行呀，先跑一遍 CI 看看稳不稳' });
+
+    const finalUser = sentMessages[3]!;
+    expect(finalUser.role).toBe('user');
+    // No single JSON blob dump of emotionState/recentMessages/facts
+    expect(finalUser.content).not.toContain('"emotionState"');
+    expect(finalUser.content).not.toMatch(/valence=|arousal=|affection=/);
+    expect(finalUser.content).toContain('有点低落、不太想多说');
+    expect(finalUser.content).toContain('主人本轮输入：帮我看下 CI 怎么挂了');
+    expect(finalUser.content).toContain('- [github.inspect_ci · 外部数据] PR #42 failed at lint step');
+    expect(finalUser.content).toContain('- [后台查证结论] PR #42 的 lint 失败原因是缺少分号。');
+    expect(finalUser.content).not.toContain('好的，我明白了');
+    expect(finalUser.content).not.toContain('为您查询到');
+    expect(finalUser.content).not.toContain('请问还有什么可以帮您');
+
+    // Pure helper check for non-duplicated recentMessages
+    const built = buildPersonaPromptMessages({
+      facts: [],
+      soulExcerpt: 'CORE',
+      emotionState: lowMood,
+      recentMessages: ['主人: A', 'Neeko: B'],
+      nowIso: '2026-12-06T20:00:00.000Z',
+    });
+    expect(built.messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user']);
   });
 });

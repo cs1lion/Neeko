@@ -38,6 +38,7 @@ import { LeaseLostError, type StoredApprovalRecord, type StoredInboxEvent } from
 import { OutboxDispatcher } from './outbox.js';
 import { expressWithGuardrails, StubPersonaProvider } from './persona.js';
 import { RemoteTaskCoordinator } from './remote-task-coordinator.js';
+import { loadToolRoutingDocument, type SoulLoadResult } from './soul-loader.js';
 import {
   buildImHotContext,
   buildVoiceCompactMemoryContext,
@@ -64,6 +65,9 @@ export interface GovernedBrainOptions extends AlwaysOnBrainOptions {
   readonly maxToolTurns?: number;
   /** Phase 3 (#37): absent = remote MCP host disabled; zero behavior change. */
   readonly remoteTaskCoordinator?: RemoteTaskCoordinator;
+  /** Tool-Brain-only routing doc override (`soul/ops/tool-routing.md` by default). */
+  readonly toolRoutingPath?: string;
+  readonly toolRoutingLoader?: () => Promise<SoulLoadResult>;
 }
 
 const DEFAULT_APPROVAL_TTL_MS = 24 * 60 * 60_000;
@@ -109,6 +113,12 @@ export class GovernedBrain extends AlwaysOnBrain {
   protected readonly actionRegistry: ActionPlugin;
   protected readonly outboxDispatcher: OutboxDispatcher;
   protected readonly remoteTasks: RemoteTaskCoordinator | null;
+  private readonly toolRoutingLoaderFn: () => Promise<SoulLoadResult>;
+  protected toolRoutingState: SoulLoadResult = {
+    loaded: false,
+    content: '',
+    path: 'soul/ops/tool-routing.md',
+  };
   private readonly approvalTtlMs: number;
   private readonly maxToolTurns: number;
   private lastRoomReplyAtMs: number | null = null;
@@ -124,6 +134,8 @@ export class GovernedBrain extends AlwaysOnBrain {
       options.actionRegistry ??
       new BuiltinActionRegistry({ memoryStore: this.memoryStore, brainStore: this.brainStore });
     this.remoteTasks = options.remoteTaskCoordinator ?? null;
+    this.toolRoutingLoaderFn =
+      options.toolRoutingLoader ?? (() => loadToolRoutingDocument(options.toolRoutingPath));
     this.outboxDispatcher = new OutboxDispatcher({
       brainStore: this.brainStore,
       memoryStore: this.memoryStore,
@@ -197,6 +209,19 @@ export class GovernedBrain extends AlwaysOnBrain {
     });
     const combinedTokens = compactMemory.tokensEst + speculative.cardsTokensEst;
 
+    const availableTools = this.actionRegistry.actions.map((a) => ({
+      name: a.name,
+      description: a.description,
+      requiresApproval: a.requiresApproval,
+    }));
+    const shownTools = availableTools
+      .slice(0, 12)
+      .map((t) => `${t.name}${t.requiresApproval ? '(需审批)' : ''}`);
+    const availableToolsSummary =
+      availableTools.length > 0
+        ? `可用后台工具（通过 dispatch_brain_task 调用）：${shownTools.join('、')}${availableTools.length > 12 ? ` 等${availableTools.length}项` : ''}`
+        : '';
+
     return VoiceContextSnapshotSchema.parse({
       soulExcerpt,
       userRulesExcerpt,
@@ -207,11 +232,8 @@ export class GovernedBrain extends AlwaysOnBrain {
       pendingApprovalsSummary: pendingRaw
         .slice(0, 5)
         .map((p) => `${p.actionType} (${p.target}): ${p.summary}`),
-      availableTools: this.actionRegistry.actions.map((a) => ({
-        name: a.name,
-        description: a.description,
-        requiresApproval: a.requiresApproval,
-      })),
+      availableTools,
+      ...(availableToolsSummary ? { availableToolsSummary } : {}),
       voiceMemoryContext: compactMemory.text,
       voiceMemoryTokensEst: combinedTokens,
       anticipatoryCards: [...speculative.anticipatoryCards],
@@ -289,6 +311,7 @@ export class GovernedBrain extends AlwaysOnBrain {
    * external write side effects — mark it `failed` (`interrupted_during_execution`) immediately.
    */
   protected override async onStartupRecovery(): Promise<void> {
+    this.toolRoutingState = await this.toolRoutingLoaderFn();
     const stuck = this.brainStore.listExecutingApprovals();
     if (stuck.length === 0) return;
 
@@ -1593,6 +1616,9 @@ export class GovernedBrain extends AlwaysOnBrain {
 
       const toolSystemParts = [
         TOOL_BRAIN_STATIC_SYSTEM_PROMPT,
+        ...(this.toolRoutingState.content.trim().length > 0
+          ? [`Tool Routing Policy:\n${this.toolRoutingState.content.trim()}`]
+          : []),
         `User Rules:\n${userRules}`,
       ];
       if (imHotContext) {
@@ -1632,7 +1658,7 @@ export class GovernedBrain extends AlwaysOnBrain {
       // #77: version-stable prompt signature (static template + tool definitions).
       // Dynamic per-turn inputs (messages, user rules, memory notes, time) are
       // deliberately excluded so the same prompt version hashes identically.
-      const promptSignature = `${TOOL_BRAIN_STATIC_SYSTEM_PROMPT}\n\n${JSON.stringify(toolDefs)}`;
+      const promptSignature = `${TOOL_BRAIN_STATIC_SYSTEM_PROMPT}\n\n${this.toolRoutingState.content}\n\n${JSON.stringify(toolDefs)}`;
 
       let injectionSuspectedInTurn = false;
 
