@@ -1058,7 +1058,7 @@ export class SqliteBrainStore implements BrainStore {
     const rows = db
       .prepare(
         `SELECT id, kind, label, status, fire_at, cron, timezone, next_fire_at, payload_json, created_at
-         FROM timers ORDER BY created_at ASC`,
+         FROM timers ORDER BY created_at ASC, rowid ASC`,
       )
       .all() as Array<Parameters<SqliteBrainStore['mapTimerRow']>[0]>;
     return rows.map((row) => this.mapTimerRow(row));
@@ -1074,7 +1074,7 @@ export class SqliteBrainStore implements BrainStore {
           `SELECT id, kind, label, status, fire_at, cron, timezone, next_fire_at, payload_json, created_at
            FROM timers
            WHERE status = 'pending' AND next_fire_at IS NOT NULL AND next_fire_at <= ?
-           ORDER BY next_fire_at ASC`,
+           ORDER BY next_fire_at ASC, rowid ASC`,
         )
         .all(nowIso) as Array<Parameters<SqliteBrainStore['mapTimerRow']>[0]>;
 

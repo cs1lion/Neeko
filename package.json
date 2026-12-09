@@ -13,6 +13,7 @@
     "dev:mcp-host": "pnpm --filter @neeko/mcp-host dev",
     "dev:live": "tsx scripts/dev-live.ts",
     "typecheck": "pnpm -r typecheck && tsc -p tsconfig.scripts.json --noEmit && tsc -p tsconfig.tests.json --noEmit",
+    "lint:arch": "vitest run tests/architecture/invariants.test.ts",
     "test": "vitest run",
     "eval:unit": "vitest run packages/telemetry/src/__tests__/redacting-span-processor.test.ts apps/brain/src/__tests__/brain-core.test.ts apps/brain/src/__tests__/governed-brain-redlines.test.ts",
     "eval:memory": "vitest run apps/brain/src/__tests__/memreal-bench-eval.test.ts && tsx scripts/bench-mindmem.ts",

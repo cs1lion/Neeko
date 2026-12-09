@@ -22,7 +22,7 @@ Scope：`apps/gateway` 是唯一面向公网的单主人边缘服务（鉴权、
 
 ## 4. 安全回归测试习惯
 
-- 每条信任边界规则都要有真实回环 HTTP/WS（端口 `0`）+ 内存 `GovernedBrain` + stub transport 的回归用例；参考 `src/__tests__/hardening.test.ts`。
+- 每条信任边界规则都要有真实回环 HTTP/WS（端口 `0`）+ 内存 `GovernedBrain` + stub transport 的回归用例；参考 `src/__tests__/gateway-security-and-http.test.ts`。
 
 ## 5. 静态 3D 二进制托管与流式传输
 
