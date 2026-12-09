@@ -1,5 +1,12 @@
 import { z } from 'zod';
-import { VoiceBodyStateSchema, VoiceVadProfileSchema } from './voice.js';
+import {
+  FastReactionSchema,
+  VoiceBodyStateSchema,
+  VoiceVadProfileSchema,
+  type FastReaction,
+} from './voice.js';
+
+export { FastReactionSchema, type FastReaction };
 
 /**
  * Turn-level duplex action decided by the Jev-class fast decision layer while
@@ -15,14 +22,6 @@ export type FastTurnAction = z.infer<typeof FastTurnActionSchema>;
 
 export const FastDecisionSourceSchema = z.enum(['remote', 'fallback']);
 export type FastDecisionSource = z.infer<typeof FastDecisionSourceSchema>;
-
-export const FastReactionSchema = z.object({
-  foleyCategory: z.string().min(1).optional(),
-  fillerCategory: z.string().min(1).optional(),
-  immediateMood: z.string().min(1).optional(),
-  gazeShift: z.string().min(1).optional(),
-});
-export type FastReaction = z.infer<typeof FastReactionSchema>;
 
 export const FastDecisionTurnHistoryEntrySchema = z.object({
   role: z.enum(['user', 'assistant']),

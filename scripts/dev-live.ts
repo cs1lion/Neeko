@@ -54,6 +54,14 @@ const brainPort = Number(process.env.NEEKO_BRAIN_PORT ?? 4101);
 const children: ManagedChild[] = [];
 let shuttingDown = false;
 
+function resolveUnifiedDataDir(): string {
+  const raw = process.env.NEEKO_DATA_DIR?.trim();
+  if (!raw) return path.join(repoRoot, 'data');
+  return path.isAbsolute(raw) ? path.normalize(raw) : path.resolve(repoRoot, raw);
+}
+
+const unifiedDataDir = resolveUnifiedDataDir();
+
 function spawnNodeService(
   name: string,
   nodeArgs: string[],
@@ -63,7 +71,7 @@ function spawnNodeService(
     cwd,
     env: {
       ...process.env,
-      NEEKO_DATA_DIR: process.env.NEEKO_DATA_DIR ?? path.join(repoRoot, 'data'),
+      NEEKO_DATA_DIR: unifiedDataDir,
       NEEKO_INTERNAL_TOKEN: internalToken,
     },
     stdio: 'inherit',

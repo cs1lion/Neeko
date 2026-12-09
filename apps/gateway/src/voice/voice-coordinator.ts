@@ -23,6 +23,7 @@ import {
   type BrainDeltaEvent,
   type Clock,
   type DecodedVoiceBinaryFrame,
+  type EmotionState,
   type FastDecisionInput,
   type FastDecisionOutput,
   type FastDecisionProvider,
@@ -145,6 +146,42 @@ export interface DownlinkTurnContext {
   readonly signal: AbortSignal;
   setFillerTimer(timer: ReturnType<typeof setTimeout> | null): void;
   clearFillerTimer(): void;
+}
+
+function clampSpeed(value: number): number {
+  return Math.round(Math.min(1.28, Math.max(0.85, value)) * 100) / 100;
+}
+
+export function resolveDynamicTtsProsody(
+  emotionState: EmotionState | undefined,
+  bodyState: VoiceBodyState,
+): { readonly speed?: number; readonly emotion?: string } {
+  if (!emotionState) return {};
+  const { valence, arousal } = emotionState.current;
+  let speed = 1.06;
+  if (arousal >= 0.68 && valence >= -0.1) {
+    speed = 1.16;
+  } else if (valence <= -0.35 && arousal < 0.5) {
+    speed = 0.92;
+  } else if (arousal <= 0.35) {
+    speed = 0.96;
+  }
+  if (bodyState.outfit === 'off_duty') {
+    speed -= 0.04;
+  }
+
+  let emotion = 'neutral';
+  if (valence >= 0.32 && arousal >= 0.4) {
+    emotion = 'happy';
+  } else if (valence <= -0.35 && arousal >= 0.58) {
+    emotion = 'angry';
+  } else if (valence <= -0.32) {
+    emotion = 'sad';
+  } else if (arousal >= 0.76) {
+    emotion = 'surprised';
+  }
+
+  return { speed: clampSpeed(speed), emotion };
 }
 
 /** Attribute holding why a `neeko.voice.turn` span was closed. */
@@ -559,6 +596,117 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
     }
   }
 
+  private recordJevRouteSpan(
+    state: ActiveSessionState,
+    opts: {
+      readonly turnId: number;
+      readonly turnAction?: string;
+      readonly source?: string;
+      readonly confidence?: number;
+      readonly latencyMs?: number;
+      readonly fillerPath?: string;
+      readonly fillerReason?: string;
+      readonly hasFastReaction?: boolean;
+      readonly parentCtx?: Context;
+    },
+  ): void {
+    const tracer = this.tracer;
+    if (!tracer) return;
+    try {
+      const parentCtx =
+        opts.parentCtx ?? extractContextFromTraceparent(state.turnTraceparent, context.active());
+      const span = tracer.startSpan(
+        SPAN_NAMES.JEV_ROUTE,
+        {
+          kind: SpanKind.INTERNAL,
+          attributes: {
+            [ATTR.NEEKO_SESSION_ID]: state.sessionId,
+            [ATTR.NEEKO_TURN_ID]: opts.turnId,
+            [ATTR.NEEKO_CHANNEL]: 'voice',
+            ...(opts.turnAction ? { 'neeko.jev.turn_action': opts.turnAction } : {}),
+            ...(opts.source ? { 'neeko.jev.source': opts.source } : {}),
+            ...(opts.confidence !== undefined ? { 'neeko.jev.confidence': opts.confidence } : {}),
+            ...(opts.latencyMs !== undefined ? { 'neeko.jev.latency_ms': opts.latencyMs } : {}),
+            ...(opts.fillerPath ? { 'neeko.jev.filler_path': opts.fillerPath } : {}),
+            ...(opts.fillerReason ? { 'neeko.jev.filler_reason': opts.fillerReason } : {}),
+            ...(opts.hasFastReaction !== undefined
+              ? { 'neeko.jev.has_fast_reaction': opts.hasFastReaction }
+              : {}),
+          },
+        },
+        parentCtx,
+      );
+      span.end();
+    } catch {
+      // Telemetry must never disrupt voice routing.
+    }
+  }
+
+  private recordEmbodimentActSpan(
+    state: ActiveSessionState,
+    opts: {
+      readonly turnId: number;
+      readonly eventKind: string;
+      readonly source?: string;
+      readonly segmentId?: number;
+      readonly segmentStartDriftMs?: number;
+      readonly guardFlags?: readonly string[];
+      readonly foleyCategory?: string;
+      readonly foleyPlayed?: boolean;
+      readonly foleyReason?: string;
+      readonly arbiterFlags?: readonly string[];
+      readonly motionSlot?: string;
+      readonly mood?: string;
+      readonly parentCtx?: Context;
+      readonly traceparentOverride?: string;
+    },
+  ): void {
+    const tracer = this.tracer;
+    if (!tracer) return;
+    try {
+      const parentCtx =
+        opts.parentCtx ??
+        extractContextFromTraceparent(
+          opts.traceparentOverride ?? state.turnTraceparent,
+          context.active(),
+        );
+      const span = tracer.startSpan(
+        SPAN_NAMES.EMBODIMENT_ACT,
+        {
+          kind: SpanKind.INTERNAL,
+          attributes: {
+            [ATTR.NEEKO_SESSION_ID]: state.sessionId,
+            [ATTR.NEEKO_TURN_ID]: opts.turnId,
+            [ATTR.NEEKO_CHANNEL]: 'voice',
+            'neeko.embodiment.event_kind': opts.eventKind,
+            ...(opts.source ? { 'neeko.embodiment.source': opts.source } : {}),
+            ...(opts.segmentId !== undefined ? { 'neeko.embodiment.segment_id': opts.segmentId } : {}),
+            ...(opts.segmentStartDriftMs !== undefined
+              ? { 'neeko.embodiment.segment_start_drift_ms': opts.segmentStartDriftMs }
+              : {}),
+            ...(opts.guardFlags && opts.guardFlags.length > 0
+              ? { 'neeko.embodiment.guard_flags': opts.guardFlags.join(',') }
+              : {}),
+            ...(opts.foleyCategory ? { 'neeko.embodiment.foley_category': opts.foleyCategory } : {}),
+            ...(opts.foleyPlayed !== undefined
+              ? { 'neeko.embodiment.foley_played': opts.foleyPlayed }
+              : {}),
+            ...(opts.foleyReason ? { 'neeko.embodiment.foley_reason': opts.foleyReason } : {}),
+            ...(opts.arbiterFlags && opts.arbiterFlags.length > 0
+              ? { 'neeko.embodiment.arbiter_flags': opts.arbiterFlags.join(',') }
+              : {}),
+            ...(opts.motionSlot ? { 'neeko.embodiment.motion_slot': opts.motionSlot } : {}),
+            ...(opts.mood ? { 'neeko.embodiment.mood': opts.mood } : {}),
+          },
+        },
+        parentCtx,
+      );
+      span.end();
+    } catch {
+      // Telemetry must never disrupt embodiment.
+    }
+  }
+
   /**
    * Deterministic test/shutdown helper: waits until all in-flight fast decisions,
    * active `DownlinkTurnRunner` turns, and queued background/user turns settle.
@@ -639,9 +787,55 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
   }
 
   public async handleBrainDeltaEvents(events: readonly BrainDeltaEvent[]): Promise<void> {
+    const state = this.activeSession;
     for (const delta of events) {
-      if (delta.kind !== 'voice.task_completed') continue;
-      await this.handleVoiceTaskCompleted(delta);
+      if (delta.kind === 'voice.task_completed') {
+        await this.handleVoiceTaskCompleted(delta);
+        continue;
+      }
+      if (!state || state.closed || !state.context) continue;
+
+      if (delta.kind === 'emotion.updated') {
+        const activeMoment = delta.emotionState.activeMoment;
+        state.context = {
+          ...state.context,
+          emotionState: delta.emotionState,
+          activeMomentSummary: activeMoment
+            ? `${activeMoment.type}: ${activeMoment.reason}`
+            : null,
+        };
+      } else if (delta.kind === 'ambient.updated') {
+        state.context = {
+          ...state.context,
+          ambientState: delta.ambientState,
+        };
+      } else if (delta.kind === 'approval.updated') {
+        const prefix = `${delta.approval.actionType} (${delta.approval.target}):`;
+        const filtered = state.context.pendingApprovalsSummary.filter(
+          (item) => !item.startsWith(prefix),
+        );
+        if (delta.approval.status === 'pending') {
+          filtered.unshift(`${prefix} ${delta.approval.summary}`);
+        }
+        state.context = {
+          ...state.context,
+          pendingApprovalsSummary: filtered.slice(0, 5),
+        };
+      } else if (delta.kind === 'memory.updated') {
+        const getCtx = this.brainTransport.getVoiceContext;
+        if (getCtx) {
+          const capturedSessionId = state.sessionId;
+          void getCtx()
+            .then((freshCtx) => {
+              if (!state.closed && this.activeSession?.sessionId === capturedSessionId) {
+                state.context = freshCtx;
+              }
+            })
+            .catch(() => {
+              // Best-effort live memory refresh; keep existing snapshot on error
+            });
+        }
+      }
     }
   }
 
@@ -997,6 +1191,15 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
             // child never becomes an orphan root span.
             const decide = () => this.fastDecisionProvider.decide(decisionInput);
             const decision = turnTrace ? await context.with(turnTrace.ctx, decide) : await decide();
+            this.recordJevRouteSpan(state, {
+              turnId: inputTurnId,
+              turnAction: decision.turnAction,
+              source: decision.source,
+              confidence: decision.confidence,
+              latencyMs: decision.latencyMs,
+              hasFastReaction: Boolean(decision.fastReaction),
+              parentCtx: turnTrace?.ctx,
+            });
 
             if (state.closed || state.activeInputTurnId !== inputTurnId) {
               turnTrace?.end('superseded');
@@ -1043,6 +1246,15 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
             // waiting 220ms on remote Jev/FastDecision. Use 0ms local fallback now
             // and run remote scoring asynchronously to refresh next-turn state.
             const localDecision = await this.localFallbackDecisionProvider.decide(decisionInput);
+            this.recordJevRouteSpan(state, {
+              turnId: inputTurnId,
+              turnAction: localDecision.turnAction,
+              source: localDecision.source,
+              confidence: localDecision.confidence,
+              latencyMs: localDecision.latencyMs,
+              hasFastReaction: Boolean(localDecision.fastReaction),
+              parentCtx: turnTrace?.ctx,
+            });
             const priorAsyncReaction = state.latestAsyncFastReaction;
             state.latestAsyncFastReaction = undefined;
             const mergedReaction = mergeIdleFastReaction(
@@ -1130,6 +1342,25 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
       case 'voice.ping':
         // Deliberately do NOT reset idleTimer on keepalive ping
         break;
+
+      case 'voice.client_telemetry': {
+        this.recordEmbodimentActSpan(state, {
+          turnId: msg.turnId,
+          eventKind: msg.eventKind,
+          ...(msg.segmentId !== undefined ? { segmentId: msg.segmentId } : {}),
+          ...(msg.segmentStartDriftMs !== undefined
+            ? { segmentStartDriftMs: msg.segmentStartDriftMs }
+            : {}),
+          ...(msg.guardFlags ? { guardFlags: msg.guardFlags } : {}),
+          ...(msg.foleyCategory ? { foleyCategory: msg.foleyCategory } : {}),
+          ...(msg.foleyPlayed !== undefined ? { foleyPlayed: msg.foleyPlayed } : {}),
+          ...(msg.foleyReason ? { foleyReason: msg.foleyReason } : {}),
+          ...(msg.arbiterFlags ? { arbiterFlags: msg.arbiterFlags } : {}),
+          ...(msg.motionSlot ? { motionSlot: msg.motionSlot } : {}),
+          traceparentOverride: msg.traceparent,
+        });
+        break;
+      }
     }
   }
 
@@ -1351,12 +1582,25 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
     };
     const guarded = this.actionGuard.guard(rawCue, state.bodyState, { recordCombo: false });
     if (Object.keys(guarded).length === 0) return;
+    this.recordEmbodimentActSpan(state, {
+      turnId: outputTurnId,
+      eventKind: 'server_directive',
+      source: 'filler',
+      mood: typeof guarded.mood === 'string' ? guarded.mood : undefined,
+      motionSlot: typeof guarded.motion === 'string' ? guarded.motion : undefined,
+      foleyCategory: decision.fastReaction?.foleyCategory,
+      parentCtx: extractContextFromTraceparent(state.turnTraceparent, context.active()),
+    });
     state.socket.sendJson({
       type: 'voice.assistant.directive',
       turnId: outputTurnId,
       source: 'filler',
       priority: 1,
       directive: guarded,
+      ...(decision.fastReaction?.foleyCategory
+        ? { foleyCategory: decision.fastReaction.foleyCategory }
+        : {}),
+      ...(decision.fastReaction ? { fastReaction: decision.fastReaction } : {}),
     });
   }
 
@@ -1376,17 +1620,34 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
     const route = this.fillerRouter.route(userText, state.bodyState, {
       preferredCategory: fastReaction?.fillerCategory as FillerCategory | undefined,
     });
+    this.recordJevRouteSpan(state, {
+      turnId: outputTurnId,
+      fillerPath: route.path,
+      fillerReason: route.reason,
+      hasFastReaction: Boolean(fastReaction),
+      parentCtx: turnTrace?.ctx,
+    });
 
     let immediateFillerText: string | undefined;
 
     if (this.fillerDelayGateMs <= 0) {
       if (route.path === 'C') {
+        this.recordEmbodimentActSpan(state, {
+          turnId: outputTurnId,
+          eventKind: 'server_directive',
+          source: 'filler',
+          mood: typeof route.quietDirective.mood === 'string' ? route.quietDirective.mood : undefined,
+          foleyCategory: fastReaction?.foleyCategory,
+          parentCtx: turnTrace?.ctx,
+        });
         state.socket.sendJson({
           type: 'voice.assistant.directive',
           turnId: outputTurnId,
           source: 'filler',
           priority: 1,
           directive: route.quietDirective,
+          ...(fastReaction?.foleyCategory ? { foleyCategory: fastReaction.foleyCategory } : {}),
+          ...(fastReaction ? { fastReaction } : {}),
         });
       } else if (route.path === 'B') {
         const guardedFillerDir = this.actionGuard.guard(route.directive, state.bodyState, {
@@ -1415,13 +1676,24 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
               ...(fastReaction?.gazeShift ? { gaze: fastReaction.gazeShift } : {}),
             };
       const guardedCue = this.actionGuard.guard(cue, state.bodyState, { recordCombo: false });
-      if (Object.keys(guardedCue).length > 0) {
+      if (Object.keys(guardedCue).length > 0 || fastReaction?.foleyCategory) {
+        this.recordEmbodimentActSpan(state, {
+          turnId: outputTurnId,
+          eventKind: 'server_directive',
+          source: 'filler',
+          mood: typeof guardedCue.mood === 'string' ? guardedCue.mood : undefined,
+          motionSlot: typeof guardedCue.motion === 'string' ? guardedCue.motion : undefined,
+          foleyCategory: fastReaction?.foleyCategory,
+          parentCtx: turnTrace?.ctx,
+        });
         state.socket.sendJson({
           type: 'voice.assistant.directive',
           turnId: outputTurnId,
           source: 'filler',
           priority: 1,
           directive: guardedCue,
+          ...(fastReaction?.foleyCategory ? { foleyCategory: fastReaction.foleyCategory } : {}),
+          ...(fastReaction ? { fastReaction } : {}),
         });
       }
     }
@@ -1729,12 +2001,15 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
       abortCtrl.addEventListener('abort', onExternalAbort, { once: true });
     }
 
+    const prosody = resolveDynamicTtsProsody(state.context?.emotionState, state.bodyState);
     // Parallelize TTS WebSocket handshake with FastVoiceLlm streamTurn so Fish WS RTT overlaps LLM TTFT
     const ttsConnectPromise = this.ttsProvider
       .connect(turnId, {
         voiceId: this.ttsVoiceId,
         model: this.ttsModel,
         sampleRateHz: 24_000,
+        ...(prosody.speed !== undefined ? { speed: prosody.speed } : {}),
+        ...(prosody.emotion !== undefined ? { emotion: prosody.emotion } : {}),
       })
       .then(async (connected) => {
         ttsConnectMs = Math.max(0, Math.round(this.clock.nowMs() - llmStartAtMs));
@@ -1876,6 +2151,18 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
               state.bodyState,
             );
             if (Object.keys(guarded).length > 0 || guardFlags.length > 0) {
+              this.recordEmbodimentActSpan(state, {
+                turnId,
+                eventKind: 'server_directive',
+                source: 'llm',
+                segmentId: ttsUnavailable ? undefined : enqueuedSegmentCount,
+                guardFlags,
+                mood: typeof guarded.mood === 'string' ? guarded.mood : undefined,
+                motionSlot: typeof guarded.motion === 'string' ? guarded.motion : undefined,
+                foleyCategory:
+                  typeof guarded.foleyCategory === 'string' ? guarded.foleyCategory : undefined,
+                parentCtx: options.turnTrace?.ctx,
+              });
               state.socket.sendJson({
                 type: 'voice.assistant.directive',
                 turnId,

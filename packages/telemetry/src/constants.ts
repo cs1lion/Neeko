@@ -8,7 +8,6 @@ export const SPAN_NAMES = {
   MEMORY_RETRIEVE: 'neeko.memory.retrieve',
   MEMORY_CONSOLIDATE: 'neeko.memory.consolidate',
   JEV_ROUTE: 'neeko.jev.route',
-  // Reserved constant (TODO: wire once directive application has a single choke point)
   EMBODIMENT_ACT: 'neeko.embodiment.act',
   MCP_EXECUTE: 'neeko.mcp.execute',
   MCP_CALLBACK: 'neeko.mcp.callback',

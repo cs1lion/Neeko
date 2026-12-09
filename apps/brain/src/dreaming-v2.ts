@@ -14,12 +14,12 @@ import {
   type EpisodeRecord,
   type ReasoningModelProvider,
 } from '@neeko/protocol';
-import { ATTR, SPAN_NAMES } from '@neeko/telemetry';
+import { ATTR, hashContent, serializeAndTruncate, shouldCaptureContent, SPAN_NAMES } from '@neeko/telemetry';
 import { z } from 'zod';
 import type { BrainStore } from './brain-store.js';
 
 export const DREAMING_V2_BATCH_SIZE = 40;
-export const DREAMING_V2_BATCH_TIMEOUT_MS = 18_000;
+export const DREAMING_V2_BATCH_TIMEOUT_MS = 25_000;
 export const DREAMING_V2_MAX_BATCHES_PER_NIGHT = 3;
 export const DREAMING_V2_BUDGET_RATIO = 0.10;
 
@@ -100,7 +100,7 @@ export async function runChunkedDreamingV2(
   const diaryDate = options.diaryDate ?? nowIso.slice(0, 10);
   const batchSize = Math.max(1, Math.min(DREAMING_V2_BATCH_SIZE, options.batchSize ?? DREAMING_V2_BATCH_SIZE));
   const maxBatches = Math.max(1, options.maxBatchesPerNight ?? DREAMING_V2_MAX_BATCHES_PER_NIGHT);
-  const batchTimeoutMs = Math.max(50, Math.min(DREAMING_V2_BATCH_TIMEOUT_MS, options.batchTimeoutMs ?? DREAMING_V2_BATCH_TIMEOUT_MS));
+  const batchTimeoutMs = Math.max(50, Math.min(60_000, options.batchTimeoutMs ?? DREAMING_V2_BATCH_TIMEOUT_MS));
 
   const [dreamState, moodFile, existingNotes] = await Promise.all([
     options.memoryStore.loadDreamingState(),
@@ -200,6 +200,7 @@ export async function runChunkedDreamingV2(
     }),
   );
 
+  const runConsolidation = async (): Promise<ChunkedDreamingV2Result> => {
   for (let bIdx = 0; bIdx < batches.length; bIdx += 1) {
     if (options.signal?.aborted) {
       if (batchesExecuted === 0) {
@@ -247,11 +248,13 @@ export async function runChunkedDreamingV2(
       eventLines.length > 0 ? `Clean episodes:\n${eventLines.join('\n')}` : 'No new events today.',
     );
 
+    const systemPrompt = systemParts.join('\n\n');
+    const userPrompt = userParts.join('\n\n');
     const invokeBatchLlm = async () => {
       const runCall = () =>
         options.reasoningProvider.generateStructured({
-          systemPrompt: systemParts.join('\n\n'),
-          messages: [{ role: 'user', content: userParts.join('\n\n') }],
+          systemPrompt,
+          messages: [{ role: 'user', content: userPrompt }],
           outputSchema: DreamingV2BatchOutputSchema,
           temperature: 0.2,
           signal: combinedSignal,
@@ -268,16 +271,31 @@ export async function runChunkedDreamingV2(
             kind: SpanKind.CLIENT,
             attributes: {
               [ATTR.GEN_AI_SYSTEM]: options.reasoningProvider.providerId,
+              [ATTR.NEEKO_PROMPT_HASH]: hashContent(systemPrompt),
               'neeko.brain.stage': 'dreaming',
             },
           },
           async (span) => {
             started = true;
             try {
+              if (shouldCaptureContent()) {
+                const { serialized } = serializeAndTruncate({ systemPrompt, userPrompt });
+                span.setAttribute(ATTR.NEEKO_PROMPT_CONTENT, serialized);
+              }
               const res = await runCall();
               if (res.usage) {
                 span.setAttribute(ATTR.GEN_AI_USAGE_INPUT_TOKENS, res.usage.inputTokens);
                 span.setAttribute(ATTR.GEN_AI_USAGE_OUTPUT_TOKENS, res.usage.outputTokens);
+                if (typeof res.usage.cachedInputTokens === 'number') {
+                  span.setAttribute(
+                    ATTR.GEN_AI_USAGE_CACHE_READ_INPUT_TOKENS,
+                    res.usage.cachedInputTokens,
+                  );
+                }
+              }
+              if (shouldCaptureContent()) {
+                const { serialized } = serializeAndTruncate(res.data);
+                span.setAttribute(ATTR.NEEKO_COMPLETION_CONTENT, serialized);
               }
               return res;
             } catch (err) {
@@ -431,4 +449,42 @@ export async function runChunkedDreamingV2(
     updatedSlotKeys: Array.from(updatedSlotKeys),
     compactedPastMessages,
   };
+  };
+
+  if (!options.tracer) {
+    return runConsolidation();
+  }
+
+  return options.tracer.startActiveSpan(
+    SPAN_NAMES.MEMORY_CONSOLIDATE,
+    {
+      kind: SpanKind.INTERNAL,
+      attributes: {
+        'neeko.dreaming.diary_date': diaryDate,
+        'neeko.dreaming.candidate_episodes': cleanEpisodes.length,
+        'neeko.dreaming.batches_planned': batches.length,
+      },
+    },
+    async (span) => {
+      try {
+        const result = await runConsolidation();
+        span.setAttribute('neeko.dreaming.batches_executed', result.batchesExecuted);
+        span.setAttribute('neeko.dreaming.digested_count', result.digestedCount);
+        span.setAttribute('neeko.dreaming.slots_updated', result.updatedSlotKeys.length);
+        span.setAttribute('neeko.dreaming.notes_updated', result.updatedNoteSlugs.length);
+        span.setAttribute('neeko.dreaming.compacted_past_messages', result.compactedPastMessages);
+        span.end();
+        return result;
+      } catch (err) {
+        try {
+          span.recordException(err instanceof Error ? err : new Error(String(err)));
+          span.setStatus({ code: SpanStatusCode.ERROR });
+        } catch {
+          // ignore
+        }
+        span.end();
+        throw err;
+      }
+    },
+  );
 }

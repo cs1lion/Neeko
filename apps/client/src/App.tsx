@@ -352,15 +352,39 @@ export function App({ onCallAccepted }: AppProps = {}) {
       onDirective: (ev) => {
         // Timeline-aligned cues (segmentId present) queue until their sentence audio
         // starts playing; legacy immediate directives keep the old path.
-        if (ev.segmentId !== undefined) {
-          bridgeRef.current.runtime.choreography.queueDirectiveForSegment(ev, ev.segmentId);
-        } else {
-          bridgeRef.current.runtime.choreography.applyDirective(ev);
+        const res =
+          ev.segmentId !== undefined
+            ? bridgeRef.current.runtime.choreography.queueDirectiveForSegment(ev, ev.segmentId)
+            : bridgeRef.current.runtime.choreography.applyDirective(ev);
+        if (res.clientGuardFlags.length > 0 || !res.accepted) {
+          const arbiterFlags = res.clientGuardFlags.filter(
+            (f) => f.includes('arbiter_') || f.includes('mutex') || f.includes('dropped'),
+          );
+          controller.reportClientTelemetry({
+            turnId: ev.turnId,
+            eventKind: arbiterFlags.length > 0 ? 'arbiter_downgrade' : 'directive_applied',
+            ...(ev.segmentId !== undefined ? { segmentId: ev.segmentId } : {}),
+            guardFlags: [...res.clientGuardFlags],
+            ...(arbiterFlags.length > 0 ? { arbiterFlags } : {}),
+            ...(ev.directive.motion ? { motionSlot: ev.directive.motion } : {}),
+          });
         }
         bridgeRef.current.scheduler.markActivity(performance.now());
       },
       onSegmentStart: (turnId, segmentId) => {
-        bridgeRef.current.runtime.choreography.onSegmentStart(turnId, segmentId);
+        const res = bridgeRef.current.runtime.choreography.onSegmentStart(turnId, segmentId);
+        if (res && (res.clientGuardFlags.length > 0 || !res.accepted)) {
+          const arbiterFlags = res.clientGuardFlags.filter(
+            (f) => f.includes('arbiter_') || f.includes('mutex') || f.includes('dropped'),
+          );
+          controller.reportClientTelemetry({
+            turnId,
+            eventKind: arbiterFlags.length > 0 ? 'arbiter_downgrade' : 'directive_applied',
+            segmentId,
+            guardFlags: [...res.clientGuardFlags],
+            ...(arbiterFlags.length > 0 ? { arbiterFlags } : {}),
+          });
+        }
         bridgeRef.current.scheduler.markActivity(performance.now());
       },
       onWaitingTtsChange: (waiting) => {

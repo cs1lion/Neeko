@@ -8,7 +8,7 @@
     "hipsY": 0.7915,
     "headY": 1.2209,
     "modelPath": "/models/neeko.vrm",
-    "fileSizeBytes": 14440048,
+    "fileSizeBytes": 9894216,
     "triangles": 38527,
     "budget": {
       "maxRoomTriangles": 65000,
@@ -377,13 +377,14 @@
           "headGaze"
         ],
         "postureConstraint": "any",
+        "outfitConstraint": "work_only",
         "priority": 2,
         "interruptible": true,
         "recommendedExpressions": [
           "smirk",
           "happy"
         ],
-        "triggerContext": "极客写码态推眼镜耍帅、抢先预判或装作一本正经"
+        "triggerContext": "极客写码态推眼镜耍帅、抢先预判或装作一本正经（仅work套装戴眼镜时可用）"
       },
       "shy_fidget": {
         "url": "/animations/shy_fidget.vrma",

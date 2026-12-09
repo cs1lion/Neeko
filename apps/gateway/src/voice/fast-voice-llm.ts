@@ -1,10 +1,11 @@
 import { SpanKind, SpanStatusCode, trace, type Span, type Tracer } from '@opentelemetry/api';
 import { ATTR, SPAN_NAMES } from '@neeko/telemetry';
-import type {
-  AnticipatoryTriggerCard,
-  VoiceBodyState,
-  VoiceCallTodo,
-  VoiceContextSnapshot,
+import {
+  formatMoodCue,
+  type AnticipatoryTriggerCard,
+  type VoiceBodyState,
+  type VoiceCallTodo,
+  type VoiceContextSnapshot,
 } from '@neeko/protocol';
 import { DirectiveStreamParser } from './directive-stream-parser.js';
 import { sanitizeDiagnosticError } from './ws-proxy.js';
@@ -99,10 +100,12 @@ function formatVoiceAvailableToolsSummary(context: VoiceContextSnapshot): string
     return context.availableToolsSummary.trim();
   }
   if (context.availableTools.length === 0) return '';
+  const maxShown = 32;
   const shown = context.availableTools
-    .slice(0, 12)
+    .slice(0, maxShown)
     .map((t) => `${t.name}${t.requiresApproval ? '(需审批)' : ''}`);
-  const suffix = context.availableTools.length > 12 ? ` 等${context.availableTools.length}项` : '';
+  const suffix =
+    context.availableTools.length > maxShown ? ` 等${context.availableTools.length}项` : '';
   return `可用后台工具（通过 dispatch_brain_task 调用）：${shown.join('、')}${suffix}`;
 }
 
@@ -158,18 +161,28 @@ export function buildVoiceSystemPrompt(
       `当前身体状态：posture=${options.bodyState.posture}, outfit=${options.bodyState.outfit}。`,
     );
   }
+  if (options.bodyState && options.bodyState.lastInteractionSec >= 25) {
+    parts.push(`距离上次互动已约 ${Math.round(options.bodyState.lastInteractionSec)} 秒。`);
+  }
 
   if (context) {
-    parts.push(
-      `当前情绪：valence=${context.emotionState.current.valence.toFixed(2)}, arousal=${context.emotionState.current.arousal.toFixed(2)}, affection=${context.emotionState.current.affection.toFixed(2)}`,
-    );
-    const activeMomentText =
+    parts.push(`当前情绪与内心状态：${formatMoodCue(context.emotionState)}`);
+    const rawActiveMoment =
       context.activeMomentSummary?.trim() ||
       (context.emotionState.activeMoment
-        ? `${context.emotionState.activeMoment.type} (intensity=${context.emotionState.activeMoment.intensity.toFixed(2)}): ${context.emotionState.activeMoment.reason}`
+        ? `${context.emotionState.activeMoment.type}: ${context.emotionState.activeMoment.reason}`
         : '');
+    const activeMomentText = rawActiveMoment.replace(/\s*\(intensity=[^)]+\)/g, '').trim();
     if (activeMomentText) {
       parts.push(`当前情绪时刻：${activeMomentText}`);
+    }
+    if (context.ambientState) {
+      const toolText = context.ambientState.activeTool
+        ? `（后台运行：${context.ambientState.activeTool.label}/${context.ambientState.activeTool.status}）`
+        : '';
+      parts.push(
+        `当前房间环境：monitor=${context.ambientState.monitorMode}(${context.ambientState.label})${toolText}`,
+      );
     }
     if (context.voiceMemoryContext && context.voiceMemoryContext.trim().length > 0) {
       parts.push(`记忆要点（精简语音视图）：\n${context.voiceMemoryContext}`);

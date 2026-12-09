@@ -18,6 +18,7 @@ import {
   synthesizeVrmWeightsInPlace,
 } from './vrm/expression-mapper.js';
 import { syncFaceSdfFromHeadObject } from './vrm/face-sdf-shader.js';
+import { BONE_LIMITS } from '../engine/gesture-engine.js';
 import { clamp, clampDt, damp } from '../engine/math.js';
 import {
   computeEmbodiedPostureOverlayInPlace,
@@ -877,6 +878,22 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
           if (headAddZ !== 0) {
             headNode.rotation.z = clamp(headNode.rotation.z + headAddZ, -0.36, 0.36);
           }
+        }
+
+        // Apply procedural GestureEngine deltas (camera reflexes, pokes, non-VRMA gestures)
+        // selectively onto unlocked upper-body bones so explicit VRMA locks are never overwritten.
+        for (let i = 1; i <= 11; i++) {
+          const node = cachedBones.nodes[i];
+          if (!node) continue;
+          const boneName = NORMALIZED_BONE_NAMES[i]!;
+          const ch = NORMALIZED_BONE_TO_CHANNEL[boneName];
+          if (embodiment.channels[ch].isExplicitLock) continue;
+          const delta = frame.gestureDeltas[boneName];
+          if (delta.x === 0 && delta.y === 0 && delta.z === 0) continue;
+          const lim = BONE_LIMITS[boneName];
+          node.rotation.x = clamp(node.rotation.x + delta.x, lim.minX, lim.maxX);
+          node.rotation.y = clamp(node.rotation.y + delta.y, lim.minY, lim.maxY);
+          node.rotation.z = clamp(node.rotation.z + delta.z, lim.minZ, lim.maxZ);
         }
 
         // Record final displayed bone quaternions for next frame's C1 velocity-continuous inertialization

@@ -447,7 +447,10 @@ export class FishAudioTtsStreamProvider implements TtsStreamProvider {
           sample_rate: config.sampleRateHz ?? 24_000,
           chunk_length: 200,
           latency: 'balanced',
-          prosody: { speed: this.speed, volume: 0 },
+          prosody: {
+            speed: config.speed !== undefined ? resolveFishSpeechSpeed(config.speed) : this.speed,
+            volume: 0,
+          },
         },
       }),
     );

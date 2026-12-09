@@ -2,6 +2,7 @@ import { SpanKind, SpanStatusCode, trace, type Tracer } from '@opentelemetry/api
 import { StubReasoningProvider } from '@neeko/memory';
 import { ATTR, SPAN_NAMES } from '@neeko/telemetry';
 import {
+  formatMoodCue,
   PersonaExpressionOutputSchema,
   type EmotionState,
   type PersonaExpressionInput,
@@ -183,45 +184,9 @@ const EXTRA_PROSE_FILLER_RE =
   /(?:如果您?(?:还有|需要|有)?(?:任何|其他)?(?:问题|帮助|需要)[^。！？\n]*[。！？]?|请随时(?:联系|告诉我)[^。！？\n]*[。！？]?|希望(?:以上|这些)?(?:信息|内容)?对您有所帮助[^。！？\n]*[。！？]?)/g;
 
 /**
- * Converts numeric MoodVector dimensions into a natural plain-language Chinese cue
- * so Stage B Persona never sees raw float telemetry.
+ * Re-exported from `@neeko/protocol` so Brain Stage B and Voice share one SSOT.
  */
-export function formatMoodCue(emotionState: EmotionState): string {
-  const { valence, arousal, affection } = emotionState.current;
-  const parts: string[] = [];
-
-  if (valence <= -0.35) {
-    parts.push(arousal >= 0.65 ? '有点恼火、嘴上带刺' : '有点低落、不太想多说');
-  } else if (valence < -0.1) {
-    parts.push(arousal >= 0.6 ? '微微炸毛、小脾气上来了' : '有一点小闷、情绪偏淡');
-  } else if (valence >= 0.45) {
-    parts.push(arousal >= 0.65 ? '兴致很高、元气满满' : '心情不错、语气温柔轻松');
-  } else if (valence >= 0.15) {
-    parts.push(arousal >= 0.65 ? '蛮有精神、想接梗玩闹' : '心情平稳偏暖、挺放松');
-  } else {
-    parts.push(
-      arousal >= 0.65 ? '有点警觉认真、注意力集中' : arousal <= 0.25 ? '懒洋洋的、有点犯困' : '平静自然',
-    );
-  }
-
-  if (affection >= 0.75) {
-    parts.push('对主人很亲近依恋');
-  } else if (affection <= 0.25) {
-    parts.push('带着一点傲娇防备');
-  }
-
-  if (emotionState.activeMoment) {
-    const momentMap: Record<NonNullable<EmotionState['activeMoment']>['type'], string> = {
-      late_night_coding: '深夜心疼主人，收起毒舌认真关心',
-      long_time_no_see: '久别重逢的小委屈，嘴硬心软',
-      milestone_celebration: '重大里程碑兴奋庆祝中',
-      caught_bluffing: '刚被拆穿有点心虚，想嘴硬狡辩一下再认错',
-    };
-    parts.push(`触发时刻：${momentMap[emotionState.activeMoment.type]}（${emotionState.activeMoment.reason}）`);
-  }
-
-  return parts.join('；');
-}
+export { formatMoodCue };
 
 function distillObservationText(raw: string, maxChars = 200): string {
   const withoutBanned = stripBannedCustomerServicePhrases(raw);
@@ -353,11 +318,13 @@ export function buildPersonaPromptMessages(input: PersonaExpressionInput): {
   readonly systemPrompt: string;
   readonly messages: readonly ReasoningMessage[];
 } {
+  const isDirectUserIm = input.facts.some((f) => f.source === 'user_im');
+  const channelOptions = isDirectUserIm ? '"im"|"call_invite"' : '"im"|"call_invite"|"silent_log"';
   const systemPrompt = [
     'You are Neeko. Express the given calm structured facts in Neeko’s authentic voice according to CORE.md.',
     'NEVER use robotic customer-service phrases ("好的，我明白了", "请问还有什么可以帮您", "非常抱歉给您带来不便", "感谢您的耐心等待", "为您查询到").',
     'When Mind Director Guidance or retrieved memories are provided in the user context, weave explicit memories naturally into Neeko’s voice without sounding like a database printout; if silentInformCues are present, NEVER expose them explicitly — only subtly adjust warmth, conciseness, and pacing; if a Recency Override is present, always obey it over older hypotheses.',
-    'Return a single JSON object with fields: utterance (1-600 chars), channel ("im"|"call_invite"|"silent_log"), priority ("low"|"normal"|"high"|"urgent"), optional suggestedMoment ("late_night_coding"|"long_time_no_see"|"milestone_celebration"|"caught_bluffing"|null), and optional avatarCommand.',
+    `Return a single JSON object with fields: utterance (1-600 chars), channel (${channelOptions}), priority ("low"|"normal"|"high"|"urgent"), and optional suggestedMoment ("late_night_coding"|"long_time_no_see"|"milestone_celebration"|"caught_bluffing"|null). Omit avatarCommand.`,
     `CORE & Boundaries:\n${input.soulExcerpt}`,
   ].join('\n\n');
 

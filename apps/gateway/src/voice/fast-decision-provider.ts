@@ -53,7 +53,7 @@ const INLINE_BARGE_IN_RE =
   /(?:等等|等一下|停一下|别说了|先别说|打住|不对|不是这样|换一个|重新说|闭嘴)/;
 
 const BACKCHANNEL_RE =
-  /^(?:嗯+|嗯哼|嗯嗯|哦+|噢+|啊+|呀|对|对对|对呀|对的|是的|没错|是吗|真的吗|原来如此|哈哈+|嘿嘿+|呵呵+|好|好呀|好的|好嘞|行|可以|继续|接着说|你继续|然后呢|我在听|听着呢|收到|了解|明白|懂了|ok|okay|yeah|yep|yes|right|mhm|uhhuh|uh-huh|aha|cool|nice|gotcha|sure)+$/i;
+  /^(?:嗯+|嗯哼|嗯嗯|哦+|噢+|啊+|呀|对|对对|对对对|对呀|对的|是的|没错|是吗|真的吗|原来如此|哈哈+|嘿嘿+|呵呵+|好|好呀|好的|好嘞|行|可以|继续|继续说|接着说|你继续|说下去|然后呢|我在听|听着呢|收到|了解|明白|懂了|ok|okay|yeah|yep|yes|right|mhm|uhhuh|uh-huh|aha|cool|nice|gotcha|sure)+$/i;
 
 const LAUGH_RE = /(?:哈哈|嘿嘿|呵呵|lol|haha)/i;
 

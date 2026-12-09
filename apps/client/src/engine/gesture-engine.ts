@@ -125,7 +125,9 @@ interface BoneSpringTriple {
  */
 export class GestureEngine {
   private readonly springs: Record<NormalizedBoneName, BoneSpringTriple>;
+  private readonly deltaSprings: Record<NormalizedBoneName, BoneSpringTriple>;
   private readonly targets: BonePoseMap;
+  private readonly baselineScratch: BonePoseMap;
 
   private activeGesture: AvatarGesture = 'idle';
   private gestureClockSec = 0;
@@ -139,9 +141,11 @@ export class GestureEngine {
 
   constructor() {
     this.targets = createZeroBonePoseMap();
+    this.baselineScratch = createZeroBonePoseMap();
     writeRelaxedIdlePose(this.targets);
 
     const springRecord = {} as Record<NormalizedBoneName, BoneSpringTriple>;
+    const deltaSpringRecord = {} as Record<NormalizedBoneName, BoneSpringTriple>;
     for (let i = 0; i < NORMALIZED_BONE_NAMES.length; i++) {
       const name = NORMALIZED_BONE_NAMES[i]!;
       const init = this.targets[name];
@@ -150,8 +154,14 @@ export class GestureEngine {
         y: new SpringScalar(init.y),
         z: new SpringScalar(init.z),
       };
+      deltaSpringRecord[name] = {
+        x: new SpringScalar(0),
+        y: new SpringScalar(0),
+        z: new SpringScalar(0),
+      };
     }
     this.springs = springRecord;
+    this.deltaSprings = deltaSpringRecord;
   }
 
   public setGesture(gesture: AvatarGesture): void {
@@ -179,6 +189,7 @@ export class GestureEngine {
     shyBodyBoost: number,
     outBones: BonePoseMap,
     basePoseOverride?: BonePoseMap | null,
+    outGestureDeltas?: BonePoseMap,
   ): number {
     this.setGesture(gesture);
 
@@ -219,6 +230,17 @@ export class GestureEngine {
     this.targets.rightShoulder.z -= breathing.shoulderLift * 0.032;
     this.targets.leftUpperArm.z += breathing.chestLift * 0.02;
     this.targets.rightUpperArm.z -= breathing.chestLift * 0.02;
+
+    if (outGestureDeltas) {
+      for (let i = 0; i < NORMALIZED_BONE_NAMES.length; i++) {
+        const name = NORMALIZED_BONE_NAMES[i]!;
+        const t = this.targets[name];
+        const b = this.baselineScratch[name];
+        b.x = t.x;
+        b.y = t.y;
+        b.z = t.z;
+      }
+    }
 
     // 3. Apply procedural gesture choreography
     const t = this.gestureClockSec;
@@ -345,15 +367,7 @@ export class GestureEngine {
       this.targets.head.z -= shy * 0.07;
     }
 
-    // 5. Compose Gaze head/neck/torso biomechanical chain on top (spine+chest lead body slightly behind head)
-    this.targets.spine.y += gaze.torsoYaw * 0.55;
-    this.targets.chest.y += gaze.torsoYaw * 0.45;
-    this.targets.neck.y += gaze.headYaw * 0.35;
-    this.targets.neck.x += gaze.headPitch * 0.35;
-    this.targets.head.y += gaze.headYaw * 0.65;
-    this.targets.head.x += gaze.headPitch * 0.65;
-
-    // 6. Apply Tap-to-Poke micro-reactions
+    // 5. Apply Tap-to-Poke micro-reactions (before gaze so gestureDeltas excludes gaze)
     if (this.pokeTimerSec > 0 && this.pokeZone !== null) {
       if (this.pokeZone === 'head') {
         const pulse = Math.sin((this.pokeTimerSec / 0.95) * Math.PI);
@@ -369,10 +383,32 @@ export class GestureEngine {
       }
     }
 
-    // 7. Clamp every bone target and step second-order springs into pre-allocated outBones
     const boneOmega = this.activeGesture === 'flustered' || this.activeGesture === 'cheer' ? 14 : 9.5;
     const boneZeta = 0.86;
 
+    if (outGestureDeltas) {
+      for (let i = 0; i < NORMALIZED_BONE_NAMES.length; i++) {
+        const name = NORMALIZED_BONE_NAMES[i]!;
+        const rawDeltaX = this.targets[name].x - this.baselineScratch[name].x;
+        const rawDeltaY = this.targets[name].y - this.baselineScratch[name].y;
+        const rawDeltaZ = this.targets[name].z - this.baselineScratch[name].z;
+        const dSpring = this.deltaSprings[name];
+        const dOut = outGestureDeltas[name];
+        dOut.x = dSpring.x.step(rawDeltaX, dt, boneOmega, boneZeta);
+        dOut.y = dSpring.y.step(rawDeltaY, dt, boneOmega, boneZeta);
+        dOut.z = dSpring.z.step(rawDeltaZ, dt, boneOmega, boneZeta);
+      }
+    }
+
+    // 6. Compose Gaze head/neck/torso biomechanical chain on top (spine+chest lead body slightly behind head)
+    this.targets.spine.y += gaze.torsoYaw * 0.55;
+    this.targets.chest.y += gaze.torsoYaw * 0.45;
+    this.targets.neck.y += gaze.headYaw * 0.35;
+    this.targets.neck.x += gaze.headPitch * 0.35;
+    this.targets.head.y += gaze.headYaw * 0.65;
+    this.targets.head.x += gaze.headPitch * 0.65;
+
+    // 7. Clamp every bone target and step second-order springs into pre-allocated outBones
     for (let i = 0; i < NORMALIZED_BONE_NAMES.length; i++) {
       const name = NORMALIZED_BONE_NAMES[i]!;
       const target = this.targets[name];

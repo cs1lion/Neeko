@@ -12,7 +12,7 @@ import {
   type MindSelection,
   type ReasoningModelProvider,
 } from '@neeko/protocol';
-import { ATTR, SPAN_NAMES } from '@neeko/telemetry';
+import { ATTR, hashContent, serializeAndTruncate, shouldCaptureContent, SPAN_NAMES } from '@neeko/telemetry';
 import type { BrainStore, ConversationTurn } from './brain-store.js';
 import {
   MAX_LINKED_EVIDENCE,
@@ -135,28 +135,28 @@ async function runImMindReasonerInner(
     ? AbortSignal.any([timeoutSignal, options.signal])
     : timeoutSignal;
 
-  const invokeLlm = async (): Promise<MindReasonerOutput> => {
-    const res = await options.reasoningProvider.generateStructured({
+  const userPrompt = [
+    `Detected Mode: ${detectedMode}`,
+    `Mental State Slots:\n${slotMenu}`,
+    recentText ? `Recent Dialogue:\n${recentText}` : '',
+    `Current Owner Message:\n${options.userText}`,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  const invokeLlm = async () =>
+    options.reasoningProvider.generateStructured({
       systemPrompt,
       messages: [
         {
           role: 'user',
-          content: [
-            `Detected Mode: ${detectedMode}`,
-            `Mental State Slots:\n${slotMenu}`,
-            recentText ? `Recent Dialogue:\n${recentText}` : '',
-            `Current Owner Message:\n${options.userText}`,
-          ]
-            .filter(Boolean)
-            .join('\n\n'),
+          content: userPrompt,
         },
       ],
       outputSchema: MindReasonerOutputSchema,
       temperature: 0.2,
       signal: combinedSignal,
     });
-    return res.data;
-  };
 
   let reasonerOutput: MindReasonerOutput | null = null;
   try {
@@ -167,14 +167,33 @@ async function runImMindReasonerInner(
           kind: SpanKind.CLIENT,
           attributes: {
             [ATTR.GEN_AI_SYSTEM]: options.reasoningProvider.providerId,
+            [ATTR.NEEKO_PROMPT_HASH]: hashContent(systemPrompt),
             'neeko.brain.stage': 'mind_reasoner',
           },
         },
         async (span) => {
           try {
-            const out = await invokeLlm();
+            if (shouldCaptureContent()) {
+              const { serialized } = serializeAndTruncate({ systemPrompt, userPrompt });
+              span.setAttribute(ATTR.NEEKO_PROMPT_CONTENT, serialized);
+            }
+            const res = await invokeLlm();
+            if (res.usage) {
+              span.setAttribute(ATTR.GEN_AI_USAGE_INPUT_TOKENS, res.usage.inputTokens);
+              span.setAttribute(ATTR.GEN_AI_USAGE_OUTPUT_TOKENS, res.usage.outputTokens);
+              if (typeof res.usage.cachedInputTokens === 'number') {
+                span.setAttribute(
+                  ATTR.GEN_AI_USAGE_CACHE_READ_INPUT_TOKENS,
+                  res.usage.cachedInputTokens,
+                );
+              }
+            }
+            if (shouldCaptureContent()) {
+              const { serialized } = serializeAndTruncate(res.data);
+              span.setAttribute(ATTR.NEEKO_COMPLETION_CONTENT, serialized);
+            }
             span.end();
-            return out;
+            return res.data;
           } catch (err) {
             try {
               span.recordException(err instanceof Error ? err : new Error(String(err)));
@@ -188,7 +207,7 @@ async function runImMindReasonerInner(
         },
       );
     } else {
-      reasonerOutput = await invokeLlm();
+      reasonerOutput = (await invokeLlm()).data;
     }
   } catch {
     reasonerOutput = null;

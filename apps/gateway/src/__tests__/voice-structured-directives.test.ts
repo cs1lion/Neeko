@@ -116,16 +116,19 @@ describe('Phase 2 Structured Multi-Channel Tag DSL — DirectiveStreamParser & V
     expect(badStand.directive.beat).toBe('emphatic');
     expect(badStand.guardFlags).toContain('stand_posture_mutex');
 
-    // 4. Off-duty outfit mutex blocks work-only trip_recover on upper/arms
+    // 4. Off-duty outfit mutex blocks work-only trip_recover & adjust_glasses (no glasses worn off-duty) while preserving shy_fidget
     const badOffDuty = guard.guardWithReport(
       {
         upper: 'trip_recover',
         rightArm: 'adjust_glasses',
+        leftArm: 'shy_fidget',
       },
       sitOffDuty,
     );
     expect(badOffDuty.directive.upper).toBeUndefined();
-    expect(badOffDuty.directive.rightArm).toBe('adjust_glasses');
+    expect(badOffDuty.directive.rightArm).toBeUndefined();
+    expect(badOffDuty.directive.leftArm).toBe('shy_fidget');
+    expect(badOffDuty.guardFlags).toContain('off_duty_outfit_mutex');
 
     // 5. Capabilities prompt exposes structured multi-channel enums
     const prompt = guard.buildCapabilitiesPromptBlock(sitWork);

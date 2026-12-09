@@ -25,7 +25,11 @@ import { FishAudioTtsStreamProvider, DEFAULT_FISH_SPEED } from './voice/tts-fish
 import { MiniMaxTtsStreamProvider } from './voice/tts-minimax.js';
 import { VoiceSessionCoordinator } from './voice/voice-coordinator.js';
 import { InstaBoxWakeController, LocalWakeController } from './wake-controller.js';
-import { loadRepoEnvFileForLocalRun } from './env-file.js';
+import {
+  loadRepoEnvFileForLocalRun,
+  repoRootFromModule,
+  resolveRepoDataDir,
+} from './env-file.js';
 import { parsePositiveNumberEnv } from './env-parse.js';
 
 export { parsePositiveNumberEnv };
@@ -266,7 +270,10 @@ async function main(): Promise<void> {
     '';
 
   if (voiceEnabled && asrApiKey && ttsApiKey && voiceLlmApiKey) {
-    const dataDir = process.env.NEEKO_DATA_DIR?.trim() || './data/neeko';
+    const dataDir = resolveRepoDataDir(
+      process.env.NEEKO_DATA_DIR,
+      repoRootFromModule(import.meta.url),
+    );
     const usagePath =
       process.env.NEEKO_VOICE_USAGE_PATH?.trim() || path.join(dataDir, 'voice-usage.json');
     const budgetTracker = new VoiceBudgetTracker({

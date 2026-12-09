@@ -318,6 +318,7 @@ export interface AvatarFrameOutput {
   microLife: FacialMicroLifeFrameOutput;
   catEar: CatEarFrameOutput;
   bones: BonePoseMap;
+  gestureDeltas: BonePoseMap;
   hipsOffsetY: number;
   locomotion: LocomotionFrameOutput;
   activity: ActivityFrameOutput;
