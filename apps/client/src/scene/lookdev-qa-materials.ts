@@ -39,7 +39,7 @@ export function createAvatarQaMaterialCache(root: THREE.Object3D): AvatarQaMater
     const mesh = obj as THREE.Mesh;
     if (!mesh.isMesh) return;
     originals.set(mesh, mesh.material);
-    if (mesh.name === 'Face' || mesh.name.startsWith('Face_')) {
+    if (/^(Face|Head|head_)/.test(mesh.name)) {
       faceOriginalReceiveShadow.set(mesh, mesh.receiveShadow);
     }
   });

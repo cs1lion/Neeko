@@ -421,7 +421,8 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
       const isTransparentEffect =
         mesh.name.includes('Neeko_VFX') || mesh.name.includes('Neeko_Blush');
       mesh.castShadow =
-        (mesh.name === 'Body' || mesh.name.startsWith('Body')) && !outline;
+        (mesh.name === 'Body' || mesh.name.startsWith('Body') || mesh.name.startsWith('body_')) &&
+        !outline;
       mesh.receiveShadow = !isTransparentEffect && !outline;
     });
     const qaCache = createAvatarQaMaterialCache(asset.vrm.scene);

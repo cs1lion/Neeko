@@ -38,7 +38,16 @@ export const BLUSH_ALIAS_CANDIDATES: readonly string[] = [
 
 export const POUT_ALIAS_CANDIDATES: readonly string[] = ['pout', 'pouting', 'fukure', 'ぷく', 'むっ'];
 
-export const SMIRK_ALIAS_CANDIDATES: readonly string[] = ['smirk', 'smug', 'grin', 'ニヤリ', 'ドヤ'];
+export const SMIRK_ALIAS_CANDIDATES: readonly string[] = [
+  'smirk',
+  'DevilSmirk',
+  'smug',
+  'grin',
+  'ニヤリ',
+  'ドヤ',
+];
+
+export const DARK_EYES_ALIAS_CANDIDATES: readonly string[] = ['dark_eyes', 'EyeDarken'];
 
 const STANDARD_CHANNEL_ALIASES: Readonly<Record<ExpressionChannel, readonly string[]>> = {
   happy: ['happy', 'joy'],
@@ -257,7 +266,7 @@ export function resolveVrmExpressionBindings(
 
   const eyeVfx: Record<EyeVfxChannel, string | null> = {
     star_eyes: findMatchingExpressionKey(availableNames, ['star_eyes'], false),
-    dark_eyes: findMatchingExpressionKey(availableNames, ['dark_eyes'], false),
+    dark_eyes: findMatchingExpressionKey(availableNames, DARK_EYES_ALIAS_CANDIDATES, false),
     spiral_eyes: findMatchingExpressionKey(availableNames, ['spiral_eyes'], false),
   };
 

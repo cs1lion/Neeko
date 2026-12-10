@@ -389,5 +389,12 @@ describe('VRM speech vs emotion-mouth attenuation (#30)', () => {
       applyOverrideBlinkGuardInPlace(heuristicOut, noneBindings, undefined, true);
       expect(heuristicOut.channels.blink).toBe(0);
     });
+
+    it('resolves DevilSmirk -> smirk and EyeDarken -> dark_eyes aliases', () => {
+      const bindings = resolveVrmExpressionBindings(['happy', 'DevilSmirk', 'EyeDarken', 'aa']);
+      expect(bindings.channels.smirk).toBe('DevilSmirk');
+      expect(bindings.hasNativeSmirk).toBe(true);
+      expect(bindings.eyeVfx.dark_eyes).toBe('EyeDarken');
+    });
   });
 });

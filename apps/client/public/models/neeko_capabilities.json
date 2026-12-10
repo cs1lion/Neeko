@@ -1,17 +1,17 @@
 {
   "$schema": "https://neeko.local/schemas/avatar-capabilities-v1.json",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "model": {
-    "name": "Neeko_Cyber_Prodigy",
+    "name": "Neeko_Devil_Catgirl",
     "vrmSpec": "1.0",
-    "heightMeters": 1.4313,
-    "hipsY": 0.7915,
-    "headY": 1.2209,
+    "heightMeters": 1.6691,
+    "hipsY": 0.9813,
+    "headY": 1.4377,
     "modelPath": "/models/neeko.vrm",
-    "fileSizeBytes": 9894216,
-    "triangles": 38527,
+    "fileSizeBytes": 9540940,
+    "triangles": 83959,
     "budget": {
-      "maxRoomTriangles": 65000,
+      "maxRoomTriangles": 110000,
       "maxRoomDrawCalls": 90
     }
   },
@@ -109,70 +109,66 @@
           "vfx_question"
         ],
         "triggerContext": "想到绝妙主意、工具执行突然打通、主动提醒灵感"
+      },
+      "CatSmile": {
+        "description": "猫嘴 ω 俏皮微笑",
+        "combinableWith": [
+          "blush",
+          "happy"
+        ],
+        "triggerContext": "卖萌撒娇、猫耳营业或轻松调皮时刻"
+      },
+      "WinkTongue": {
+        "description": "单眼眨眼吐舌俏皮鬼脸",
+        "combinableWith": [
+          "blush"
+        ],
+        "triggerContext": "恶作剧成功、调侃主人或俏皮敷衍"
+      },
+      "TongueOut": {
+        "description": "吐舌搞怪表情",
+        "combinableWith": [
+          "blush"
+        ],
+        "triggerContext": "做鬼脸、俏皮吐槽或轻松玩闹"
+      },
+      "EyeDilate": {
+        "description": "瞳孔放大期待/专注眼神",
+        "mutuallyExclusiveWith": [
+          "EyeShrink",
+          "dark_eyes"
+        ],
+        "triggerContext": "极度感兴趣、盯住好玩的事物或收到惊喜"
+      },
+      "EyeShrink": {
+        "description": "瞳孔缩小震惊/警惕眼神",
+        "mutuallyExclusiveWith": [
+          "EyeDilate",
+          "star_eyes"
+        ],
+        "triggerContext": "突然受惊、看到离谱代码或警惕戒备"
+      },
+      "EyeSquint": {
+        "description": "半眯眼怀疑/嫌弃眼神",
+        "combinableWith": [
+          "smirk",
+          "pout"
+        ],
+        "triggerContext": "半信半疑、默默吐槽或看穿主人小心思"
+      },
+      "EyeCross": {
+        "description": "斗鸡眼/晕眩搞笑眼神",
+        "mutuallyExclusiveWith": [
+          "star_eyes",
+          "dark_eyes"
+        ],
+        "triggerContext": "被绕晕、犯迷糊或故意搞怪"
       }
     }
   },
   "outfitAndAccessories": {
-    "presets": {
-      "work": {
-        "label": "极客写码态",
-        "nodes": {
-          "Accessory_Glasses": true,
-          "Accessory_Headphones": false,
-          "Accessory_Hairpin": true,
-          "Accessory_InternBadge": true
-        }
-      },
-      "off_duty": {
-        "label": "电竞休闲态",
-        "nodes": {
-          "Accessory_Glasses": false,
-          "Accessory_Headphones": true,
-          "Accessory_Hairpin": true,
-          "Accessory_InternBadge": true
-        }
-      }
-    },
-    "nodes": {
-      "Accessory_Glasses": {
-        "bone": "J_Bip_C_Head",
-        "defaultVisible": true,
-        "role": "轻量化赛博细框防蓝光编码眼镜（12面薄镜片）"
-      },
-      "Accessory_Headphones": {
-        "bone": "J_Bip_C_Head",
-        "defaultVisible": false,
-        "role": "奶油炭黑紧凑电竞耳机（青柠LED光环）"
-      },
-      "Accessory_Hairpin": {
-        "bone": "J_Bip_C_Head",
-        "defaultVisible": true,
-        "role": "左前刘海珊瑚十字键 + 青柠 </> 像素发卡"
-      },
-      "Accessory_InternBadge": {
-        "bone": "J_Bip_C_UpperChest",
-        "defaultVisible": true,
-        "role": "左胸卫衣翻领发光 >_ 极客终端挂件（兼容呼吸与顿悟HDR脉冲）"
-      }
-    },
-    "badgeEmissionInterface": {
-      "materialName": "Neeko_Accessories_MToon",
-      "emissiveMask": "Neeko_Acc_Emissive",
-      "states": {
-        "idle": {
-          "emissiveIntensity": 0.72,
-          "behavior": "steady_subtle_glow"
-        },
-        "thinking": {
-          "emissiveIntensity": "0.92 + 0.48 * sin(elapsedSec * 4.2)",
-          "behavior": "breathe_pulse"
-        },
-        "alert": {
-          "emissiveIntensity": 1.45,
-          "behavior": "bright_highlight"
-        }
-      }
-    }
+    "presets": {},
+    "nodes": {}
   },
   "animations": {
     "manifestPath": "/animations/manifest.json",
@@ -180,7 +176,7 @@
       "idle": {
         "url": "/animations/idle.vrma",
         "loop": true,
-        "durationSec": 2.0,
+        "durationSec": 2,
         "channels": [
           "lowerBody",
           "torsoSpine",
@@ -352,7 +348,7 @@
       "typing_desk": {
         "url": "/animations/typing_desk.vrma",
         "loop": true,
-        "durationSec": 3.0,
+        "durationSec": 3,
         "channels": [
           "lowerBody",
           "torsoSpine",
@@ -428,7 +424,7 @@
       "sleepy_nod": {
         "url": "/animations/sleepy_nod.vrma",
         "loop": true,
-        "durationSec": 4.0,
+        "durationSec": 4,
         "channels": [
           "torsoSpine",
           "headGaze"
@@ -536,7 +532,7 @@
         {
           "atMs": 80,
           "expressions": {
-            "pout": 1.0,
+            "pout": 1,
             "blush": 0.9
           }
         },
