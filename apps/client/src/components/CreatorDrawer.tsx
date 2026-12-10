@@ -780,7 +780,8 @@ export function CreatorDrawer({
                     </button>
                   </div>
                 </div>
-                <div className="grid grid-cols-4 gap-1">
+                {!vrmAsset || vrmAsset.toggleNodes.size > 0 ? (
+                  <div className="grid grid-cols-4 gap-1">
                   {OUTFIT_NODE_LABELS.map((item) => {
                     const active = outfitVisibility[item.id];
                     return (
@@ -817,6 +818,11 @@ export function CreatorDrawer({
                     </button>
                   )}
                 </div>
+                ) : (
+                  <p className="text-[10px] text-slate-400">
+                    当前模型未配置独立饰品或工牌开关节点
+                  </p>
+                )}
 
                 {vfxOverride && onVfxOverrideChange && (
                   <div className="space-y-1.5 pt-1 border-t border-white/10">
