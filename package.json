@@ -11,6 +11,7 @@
     "dev:brain": "pnpm --filter @neeko/brain dev",
     "dev:gateway": "pnpm --filter @neeko/gateway dev",
     "dev:mcp-host": "pnpm --filter @neeko/mcp-host dev",
+    "dev:showcase": "pnpm --filter @neeko/showcase dev",
     "dev:live": "tsx scripts/dev-live.ts",
     "typecheck": "pnpm -r typecheck && tsc -p tsconfig.scripts.json --noEmit && tsc -p tsconfig.tests.json --noEmit",
     "lint:arch": "vitest run tests/architecture/invariants.test.ts",
