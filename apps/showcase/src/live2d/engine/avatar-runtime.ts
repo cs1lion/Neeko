@@ -1,0 +1,441 @@
+import { NeekoMeshDeformer } from "./deformer";
+import { MicroLifeController } from "./micro-life";
+import { solveMouthPose } from "./mouth-solver";
+import { PendulumPhysicsEngine } from "./pendulum-physics";
+import type {
+  CompiledPartMesh,
+  EngineSettings,
+  ExpressionId,
+  FrameSnapshot,
+  GestureId,
+  LiveSignalFrame,
+  RigManifest,
+  RigParameters,
+  StudioMeshBundle,
+  VowelWeights,
+} from "./types";
+
+function clamp(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+function lerpExp(cur: number, target: number, rate: number, dt: number): number {
+  const k = 1 - Math.exp(-rate * Math.max(0, dt));
+  return cur + (target - cur) * k;
+}
+
+interface SpringState {
+  value: number;
+  velocity: number;
+}
+
+function stepCriticalSpring(
+  state: SpringState,
+  target: number,
+  omega: number,
+  dt: number,
+): number {
+  if (dt <= 0) return state.value;
+  const x0 = state.value - target;
+  const v0 = state.velocity;
+  const exp = Math.exp(-omega * dt);
+  const c1 = x0;
+  const c2 = v0 + omega * x0;
+  state.value = target + (c1 + c2 * dt) * exp;
+  state.velocity = (v0 - omega * c2 * dt) * exp;
+  return state.value;
+}
+
+interface ActiveGesture {
+  id: GestureId;
+  elapsed: number;
+  duration: number;
+}
+
+export function compileMeshBundle(bundle: StudioMeshBundle): Map<string, CompiledPartMesh> {
+  const map = new Map<string, CompiledPartMesh>();
+  for (const [id, raw] of Object.entries(bundle.meshes)) {
+    map.set(id, {
+      id,
+      vertexCount: raw.vertex_count,
+      triangleCount: raw.triangle_count,
+      basePos: new Float32Array(raw.pos),
+      uv: new Float32Array(raw.uv),
+      chainT: new Float32Array(raw.t),
+      lateral: new Float32Array(raw.side),
+      indices: new Uint16Array(raw.indices),
+    });
+  }
+  return map;
+}
+
+export function createDefaultSettings(): EngineSettings {
+  return {
+    autoIdle: true,
+    autoBlink: true,
+    gazeFollow: true,
+    physicsStrength: 1.0,
+    physicsHairScale: 1.0,
+    physicsClothScale: 1.0,
+    physicsAccScale: 1.0,
+    holoEnabled: true,
+    holoStrength: 0.72,
+    depthShadingEnabled: true,
+    depthShadingStrength: 0.6,
+    bangShadowEnabled: true,
+    bangShadowOpacity: 0.28,
+    lipSyncGain: 1.0,
+    hiddenPartIds: [],
+  };
+}
+
+export function createDefaultSignal(): LiveSignalFrame {
+  return {
+    pointerX: 0,
+    pointerY: 0,
+    pointerActive: false,
+    speaking: false,
+    mouthOpenY: 0,
+    mouthForm: 0.2,
+    vowels: { a: 0, e: 0, i: 0, u: 0, o: 0 },
+    expression: "neutral",
+    turnId: 0,
+    overrides: {},
+    impulseX: 0,
+    impulseY: 0,
+  };
+}
+
+/**
+ * Pure headless Live2D Runtime (zero DOM, zero WebGL).
+ * Uses critically-damped 2nd-order springs for silky head/body/gaze turns,
+ * lively coupled upper-body sway, asymmetric attack/release lip-sync, and one-shot gestures.
+ */
+export class NeekoLive2DRuntime {
+  readonly manifest: RigManifest;
+  readonly meshes: Map<string, CompiledPartMesh>;
+  readonly settings: EngineSettings;
+
+  private readonly physics = new PendulumPhysicsEngine();
+  private readonly microLife: MicroLifeController;
+  private readonly deformer: NeekoMeshDeformer;
+
+  private timeSec = 0;
+  private activeTurnId = 0;
+  private activeGestures: ActiveGesture[] = [];
+
+  private springs = {
+    angleX: { value: 0, velocity: 0 },
+    angleY: { value: 0, velocity: 0 },
+    angleZ: { value: 0, velocity: 0 },
+    bodyX: { value: 0, velocity: 0 },
+    bodyY: { value: 0, velocity: 0 },
+    bodyZ: { value: 0, velocity: 0 },
+    eyeBallX: { value: 0, velocity: 0 },
+    eyeBallY: { value: 0, velocity: 0 },
+  };
+
+  private params: RigParameters = {
+    angleX: 0,
+    angleY: 0,
+    angleZ: 0,
+    bodyX: 0,
+    bodyY: 0,
+    bodyZ: 0,
+    eyeBallX: 0,
+    eyeBallY: 0,
+    eyeOpenR: 1,
+    eyeOpenL: 1,
+    eyeSmile: 0,
+    browY: 0,
+    mouthOpenY: 0,
+    mouthForm: 0.2,
+    breath: 0.5,
+    tailWag: 0,
+    armLiftR: 0,
+    armLiftL: 0,
+    handWaveR: 0,
+    handWaveL: 0,
+    armPoseWaveL: 0,
+    armPosePeaceL: 0,
+    armPoseKissR: 0,
+  };
+
+  private exprWeights: Record<ExpressionId, number> = {
+    neutral: 1,
+    happy: 0,
+    surprised: 0,
+    shy: 0,
+  };
+
+  private smoothVowels: VowelWeights = { a: 0, e: 0, i: 0, u: 0, o: 0 };
+
+  constructor(
+    manifest: RigManifest,
+    meshBundle: StudioMeshBundle,
+    initialSettings?: Partial<EngineSettings>,
+    seed = 20261211,
+  ) {
+    this.manifest = manifest;
+    this.meshes = compileMeshBundle(meshBundle);
+    this.settings = { ...createDefaultSettings(), ...initialSettings };
+    this.microLife = new MicroLifeController(seed);
+    this.deformer = new NeekoMeshDeformer(manifest, this.meshes);
+  }
+
+  triggerGesture(id: GestureId): void {
+    const durations: Record<GestureId, number> = {
+      blink: 0.21,
+      nod: 0.72,
+      shake: 0.85,
+      earTwitch: 0.34,
+      tailSwish: 1.65,
+    };
+    this.activeGestures = this.activeGestures.filter((g) => g.id !== id);
+    this.activeGestures.push({ id, elapsed: 0, duration: durations[id] });
+  }
+
+  interruptTurn(newTurnId: number): void {
+    if (newTurnId >= this.activeTurnId) {
+      this.activeTurnId = newTurnId;
+      this.params.mouthOpenY = 0;
+      this.smoothVowels = { a: 0, e: 0, i: 0, u: 0, o: 0 };
+    }
+  }
+
+  reset(): void {
+    this.timeSec = 0;
+    this.activeGestures = [];
+    this.physics.reset();
+    this.microLife.reset();
+    this.exprWeights = { neutral: 1, happy: 0, surprised: 0, shy: 0 };
+    this.smoothVowels = { a: 0, e: 0, i: 0, u: 0, o: 0 };
+    for (const s of Object.values(this.springs)) {
+      s.value = 0;
+      s.velocity = 0;
+    }
+    this.params = {
+      angleX: 0,
+      angleY: 0,
+      angleZ: 0,
+      bodyX: 0,
+      bodyY: 0,
+      bodyZ: 0,
+      eyeBallX: 0,
+      eyeBallY: 0,
+      eyeOpenR: 1,
+      eyeOpenL: 1,
+      eyeSmile: 0,
+      browY: 0,
+      mouthOpenY: 0,
+      mouthForm: 0.2,
+      breath: 0.5,
+      tailWag: 0,
+      armLiftR: 0,
+      armLiftL: 0,
+      handWaveR: 0,
+      handWaveL: 0,
+      armPoseWaveL: 0,
+      armPosePeaceL: 0,
+      armPoseKissR: 0,
+    };
+  }
+
+  step(dt: number, signal: LiveSignalFrame): FrameSnapshot {
+    const safeDt = clamp(Number.isFinite(dt) ? dt : 0, 0, 0.1);
+    this.timeSec += safeDt;
+
+    const staleTurn = signal.turnId < this.activeTurnId;
+    if (signal.turnId > this.activeTurnId) {
+      this.activeTurnId = signal.turnId;
+    }
+
+    const exprIds: ExpressionId[] = ["neutral", "happy", "surprised", "shy"];
+    for (const eid of exprIds) {
+      const target = signal.expression === eid ? 1 : 0;
+      this.exprWeights[eid] = lerpExp(this.exprWeights[eid], target, 9.0, safeDt);
+    }
+
+    const micro = this.microLife.step(
+      safeDt,
+      this.settings.autoIdle,
+      this.settings.autoBlink,
+      this.exprWeights.happy > 0.3,
+    );
+
+    let gAngleX = 0;
+    let gAngleY = 0;
+    let gAngleZ = 0;
+    let gBodyX = 0;
+    let gBodyY = 0;
+    let gBodyZ = 0;
+    let gTail = 0;
+    let gBlinkMul = 1;
+    let gEarTwitch = 0;
+
+    for (let i = this.activeGestures.length - 1; i >= 0; i--) {
+      const g = this.activeGestures[i];
+      if (!g) continue;
+      g.elapsed += safeDt;
+      if (g.elapsed >= g.duration) {
+        this.activeGestures.splice(i, 1);
+        continue;
+      }
+      const u = g.elapsed / g.duration;
+      const env = Math.sin(u * Math.PI);
+      if (g.id === "blink") {
+        gBlinkMul = Math.min(gBlinkMul, 1.0 - Math.pow(env, 1.4));
+      } else if (g.id === "nod") {
+        const wave = -Math.sin(u * Math.PI * 2.0) * env;
+        gAngleY += wave * 18.0;
+        gBodyY += wave * 4.5;
+      } else if (g.id === "shake") {
+        const wave = Math.sin(u * Math.PI * 3.0) * env;
+        gAngleX += wave * 20.0;
+        gAngleZ += -wave * 7.5;
+        gBodyX += wave * 4.0;
+        gBodyZ += -wave * 3.5;
+      } else if (g.id === "earTwitch") {
+        gEarTwitch += Math.sin(u * Math.PI * 2.0) * env * 1.35;
+      } else if (g.id === "tailSwish") {
+        // Two full resonant feline sweeps matching tail pendulum natural frequency
+        gTail += Math.sin(u * Math.PI * 4.0) * env * 1.35;
+      }
+    }
+
+    const combinedMicro =
+      gEarTwitch !== 0
+        ? {
+            ...micro,
+            earTwitchR: micro.earTwitchR + gEarTwitch,
+            earTwitchL: micro.earTwitchL + gEarTwitch * 0.9,
+          }
+        : micro;
+
+    const ov = signal.overrides;
+    const gazeScale = this.settings.gazeFollow ? 1 : 0;
+    const px = clamp(signal.pointerX * gazeScale, -1, 1);
+    const py = clamp(signal.pointerY * gazeScale, -1, 1);
+
+    const targetAngleX = ov.angleX ?? clamp(px * 27.0 + micro.idleAngleX + gAngleX, -30, 30);
+    const targetAngleY = ov.angleY ?? clamp(py * 22.0 + micro.idleAngleY + gAngleY, -30, 30);
+    const targetAngleZ =
+      ov.angleZ ?? clamp(px * -11.5 + py * px * -4.5 + micro.idleAngleZ + gAngleZ, -30, 30);
+
+    // Lively upper-body follow-through coupled to pointer & idle weight shift
+    const targetBodyX = ov.bodyX ?? clamp(px * 9.0 + micro.idleBodyX + gBodyX, -10, 10);
+    const targetBodyY = ov.bodyY ?? clamp(py * 6.5 + micro.idleBodyY + gBodyY, -10, 10);
+    const targetBodyZ = ov.bodyZ ?? clamp(px * -7.2 + micro.idleBodyZ + gBodyZ, -10, 10);
+
+    const targetEyeX = ov.eyeBallX ?? clamp(px * 0.92 + micro.saccadeX, -1, 1);
+    const targetEyeY = ov.eyeBallY ?? clamp(py * 0.85 + micro.saccadeY, -1, 1);
+
+    const targetEyeOpenR = ov.eyeOpenR ?? micro.blinkOpenR * gBlinkMul;
+    const targetEyeOpenL = ov.eyeOpenL ?? micro.blinkOpenL * gBlinkMul;
+    const targetEyeSmile = ov.eyeSmile ?? this.exprWeights.happy;
+    const targetBrowY = ov.browY ?? clamp(py * 0.3, -1, 1);
+
+    const lipGain = clamp(this.settings.lipSyncGain, 0.4, 1.8);
+    const rawSpeechOpen = signal.speaking ? clamp(signal.mouthOpenY * lipGain, 0, 1) : 0;
+    const targetMouthOpen = staleTurn ? 0 : (ov.mouthOpenY ?? rawSpeechOpen);
+    const targetMouthForm = staleTurn ? 0.2 : (ov.mouthForm ?? signal.mouthForm);
+    const targetTailWag =
+      ov.tailWag ??
+      clamp(
+        micro.idleTailWag + this.exprWeights.happy * 0.45 * Math.sin(this.timeSec * 4.5) + gTail,
+        -1.4,
+        1.4,
+      );
+
+    this.params.angleX = stepCriticalSpring(this.springs.angleX, targetAngleX, 9.8, safeDt);
+    this.params.angleY = stepCriticalSpring(this.springs.angleY, targetAngleY, 9.8, safeDt);
+    this.params.angleZ = stepCriticalSpring(this.springs.angleZ, targetAngleZ, 8.8, safeDt);
+    this.params.bodyX = stepCriticalSpring(this.springs.bodyX, targetBodyX, 6.5, safeDt);
+    this.params.bodyY = stepCriticalSpring(this.springs.bodyY, targetBodyY, 6.5, safeDt);
+    this.params.bodyZ = stepCriticalSpring(this.springs.bodyZ, targetBodyZ, 6.2, safeDt);
+    this.params.eyeBallX = stepCriticalSpring(this.springs.eyeBallX, targetEyeX, 22.0, safeDt);
+    this.params.eyeBallY = stepCriticalSpring(this.springs.eyeBallY, targetEyeY, 22.0, safeDt);
+
+    this.params.eyeOpenR = ov.eyeOpenR !== undefined ? ov.eyeOpenR : targetEyeOpenR;
+    this.params.eyeOpenL = ov.eyeOpenL !== undefined ? ov.eyeOpenL : targetEyeOpenL;
+    this.params.eyeSmile = lerpExp(this.params.eyeSmile, targetEyeSmile, 10.0, safeDt);
+    this.params.browY = lerpExp(this.params.browY, targetBrowY, 10.0, safeDt);
+
+    const clampedMouthTarget = clamp(targetMouthOpen, 0, 1);
+    const mouthRate = clampedMouthTarget > this.params.mouthOpenY ? 26.0 : 14.0;
+    this.params.mouthOpenY = lerpExp(this.params.mouthOpenY, clampedMouthTarget, mouthRate, safeDt);
+    this.params.mouthForm = lerpExp(this.params.mouthForm, clamp(targetMouthForm, -1, 1), 12.0, safeDt);
+    this.params.breath = ov.breath ?? micro.breath;
+    this.params.tailWag = lerpExp(this.params.tailWag, targetTailWag, 12.0, safeDt);
+    this.params.armLiftR = lerpExp(this.params.armLiftR, clamp(ov.armLiftR ?? 0, 0, 1), 10.5, safeDt);
+    this.params.armLiftL = lerpExp(this.params.armLiftL, clamp(ov.armLiftL ?? 0, 0, 1), 10.5, safeDt);
+    this.params.handWaveR = lerpExp(this.params.handWaveR, clamp(ov.handWaveR ?? 0, -1, 1), 15.0, safeDt);
+    this.params.handWaveL = lerpExp(this.params.handWaveL, clamp(ov.handWaveL ?? 0, -1, 1), 15.0, safeDt);
+    this.params.armPoseWaveL = lerpExp(this.params.armPoseWaveL, clamp(ov.armPoseWaveL ?? 0, 0, 1), 14.0, safeDt);
+    this.params.armPosePeaceL = lerpExp(this.params.armPosePeaceL, clamp(ov.armPosePeaceL ?? 0, 0, 1), 14.0, safeDt);
+    this.params.armPoseKissR = lerpExp(this.params.armPoseKissR, clamp(ov.armPoseKissR ?? 0, 0, 1), 14.0, safeDt);
+
+    const vIn = staleTurn ? { a: 0, e: 0, i: 0, u: 0, o: 0 } : signal.vowels;
+    this.smoothVowels.a = lerpExp(this.smoothVowels.a, vIn.a, 15.0, safeDt);
+    this.smoothVowels.e = lerpExp(this.smoothVowels.e, vIn.e, 15.0, safeDt);
+    this.smoothVowels.i = lerpExp(this.smoothVowels.i, vIn.i, 15.0, safeDt);
+    this.smoothVowels.u = lerpExp(this.smoothVowels.u, vIn.u, 15.0, safeDt);
+    this.smoothVowels.o = lerpExp(this.smoothVowels.o, vIn.o, 15.0, safeDt);
+
+    const physMap = this.physics.step(
+      safeDt,
+      this.params,
+      this.settings.physicsStrength,
+      signal.impulseX,
+      signal.impulseY,
+      {
+        hair: this.settings.physicsHairScale,
+        cloth: this.settings.physicsClothScale,
+        acc: this.settings.physicsAccScale,
+      },
+    );
+
+    const mouthPose = solveMouthPose(
+      this.params.mouthOpenY,
+      this.params.mouthForm,
+      this.smoothVowels,
+      this.exprWeights,
+      !staleTurn && signal.speaking,
+    );
+
+    const parts = this.deformer.deformAll(
+      this.params,
+      physMap,
+      mouthPose,
+      this.exprWeights,
+      combinedMicro,
+      this.settings,
+      this.timeSec,
+    );
+
+    const skirtInnerPhy = physMap["skirt_inner"];
+
+    return {
+      timeSec: this.timeSec,
+      turnId: this.activeTurnId,
+      params: { ...this.params },
+      expressionWeights: { ...this.exprWeights },
+      vowels: { ...this.smoothVowels },
+      parts,
+      holoUniforms: {
+        enabled: this.settings.holoEnabled,
+        strength: this.settings.holoStrength,
+        viewAngleX: this.params.angleX / 30 + this.params.bodyX / 15,
+        viewAngleY: this.params.angleY / 30 + this.params.bodyY / 15,
+        skirtPhase: skirtInnerPhy ? skirtInnerPhy.seg[0] * 0.6 + skirtInnerPhy.seg[1] * 0.4 : 0,
+        timeSec: this.timeSec,
+      },
+      shadingUniforms: {
+        enabled: this.settings.depthShadingEnabled,
+        strength: this.settings.depthShadingStrength,
+        yaw: clamp(this.params.angleX / 30, -1, 1),
+        pitch: clamp(this.params.angleY / 30, -1, 1),
+      },
+    };
+  }
+}
