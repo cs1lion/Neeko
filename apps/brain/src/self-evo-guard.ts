@@ -19,30 +19,56 @@ function exactPathMatcher(target: string): (normalizedPath: string) => boolean {
   return (normalizedPath: string) => normalizedPath.toLowerCase() === expected;
 }
 
-function prefixPathMatcher(prefix: string): (normalizedPath: string) => boolean {
-  const expected = prefix.toLowerCase();
-  return (normalizedPath: string) => normalizedPath.toLowerCase().startsWith(expected);
-}
-
 export const IMMUTABLE_SECURITY_CORE_RULES: readonly ImmutableSecurityCoreRule[] = [
-  // Auth / CSRF / Webhook verification
+  // Auth / CSRF / Webhook verification / Internal tokens / MCP & remote-task guards.
+  // Every rule must name a real file on disk (enforced by AST Rule 12).
   {
-    id: 'gateway-auth',
+    id: 'gateway-owner-auth',
     category: 'auth-csrf',
-    pattern: 'apps/gateway/src/auth*',
-    matches: prefixPathMatcher('apps/gateway/src/auth'),
+    pattern: 'apps/gateway/src/owner-auth.ts',
+    matches: exactPathMatcher('apps/gateway/src/owner-auth.ts'),
   },
   {
-    id: 'gateway-csrf',
+    id: 'gateway-feishu-webhook',
     category: 'auth-csrf',
-    pattern: 'apps/gateway/src/csrf*',
-    matches: prefixPathMatcher('apps/gateway/src/csrf'),
+    pattern: 'apps/gateway/src/feishu-webhook.ts',
+    matches: exactPathMatcher('apps/gateway/src/feishu-webhook.ts'),
   },
   {
     id: 'gateway-webhook-verify',
     category: 'auth-csrf',
     pattern: 'apps/gateway/src/webhook-verify.ts',
     matches: exactPathMatcher('apps/gateway/src/webhook-verify.ts'),
+  },
+  {
+    id: 'gateway-http-utils',
+    category: 'auth-csrf',
+    pattern: 'apps/gateway/src/http-utils.ts',
+    matches: exactPathMatcher('apps/gateway/src/http-utils.ts'),
+  },
+  {
+    id: 'brain-http-utils',
+    category: 'auth-csrf',
+    pattern: 'apps/brain/src/http-utils.ts',
+    matches: exactPathMatcher('apps/brain/src/http-utils.ts'),
+  },
+  {
+    id: 'brain-mcp-endpoint-guard',
+    category: 'auth-csrf',
+    pattern: 'apps/brain/src/tools/mcp-endpoint-guard.ts',
+    matches: exactPathMatcher('apps/brain/src/tools/mcp-endpoint-guard.ts'),
+  },
+  {
+    id: 'brain-mcp-plugin',
+    category: 'auth-csrf',
+    pattern: 'apps/brain/src/tools/mcp-plugin.ts',
+    matches: exactPathMatcher('apps/brain/src/tools/mcp-plugin.ts'),
+  },
+  {
+    id: 'brain-remote-task-plugin',
+    category: 'auth-csrf',
+    pattern: 'apps/brain/src/tools/remote-task-plugin.ts',
+    matches: exactPathMatcher('apps/brain/src/tools/remote-task-plugin.ts'),
   },
 
   // SSRF guard

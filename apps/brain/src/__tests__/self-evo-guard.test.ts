@@ -287,11 +287,14 @@ describe('Wave 3 · Slice 3A — Path Normalization & Traversal Protection', () 
 
 describe('Wave 3 · Slice 3A — Immutable Security Core & L1-L4 Classification', () => {
   const securityCoreSamples = [
-    'apps/gateway/src/auth.ts',
-    'apps/gateway/src/auth-session.ts',
-    'apps/gateway/src/csrf.ts',
-    'apps/gateway/src/csrf-token.ts',
+    'apps/gateway/src/owner-auth.ts',
+    'apps/gateway/src/feishu-webhook.ts',
     'apps/gateway/src/webhook-verify.ts',
+    'apps/gateway/src/http-utils.ts',
+    'apps/brain/src/http-utils.ts',
+    'apps/brain/src/tools/mcp-endpoint-guard.ts',
+    'apps/brain/src/tools/mcp-plugin.ts',
+    'apps/brain/src/tools/remote-task-plugin.ts',
     'apps/brain/src/tools/ssrf-guard.ts',
     'apps/mcp-host/src/browser-policy.ts',
     'apps/mcp-host/src/browser-runner.ts',

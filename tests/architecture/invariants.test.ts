@@ -4,6 +4,11 @@ import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import { parseFrontmatter } from '../../scripts/sync-notion.js';
+import {
+  IMMUTABLE_SECURITY_CORE_RULES,
+  classifySelfEvoTier,
+  findProtectedSecurityCoreHits,
+} from '../../apps/brain/src/self-evo-guard.js';
 
 const REPO_ROOT = path.resolve(fileURLToPath(new URL('../..', import.meta.url)));
 
@@ -591,5 +596,55 @@ describe('Monorepo architecture invariants', () => {
     };
     visit(sf);
     expect(violations).toEqual([]);
+  });
+
+  it('Rule 12: every Immutable Security Core rule names a real file on disk (no dangling auth*/csrf* vacuum)', () => {
+    const dangling: string[] = [];
+    const missing: string[] = [];
+    const matcherViolations: string[] = [];
+
+    for (const rule of IMMUTABLE_SECURITY_CORE_RULES) {
+      if (/[*?]/.test(rule.pattern)) {
+        dangling.push(`${rule.id}: wildcard pattern "${rule.pattern}" is forbidden`);
+        continue;
+      }
+      if (rule.pattern.includes('\\') || rule.pattern.startsWith('./')) {
+        dangling.push(`${rule.id}: non-canonical pattern "${rule.pattern}"`);
+      }
+      const absolute = path.join(REPO_ROOT, rule.pattern);
+      if (!fs.existsSync(absolute) || !fs.statSync(absolute).isFile()) {
+        missing.push(`${rule.id}: ${rule.pattern}`);
+      }
+      if (!rule.matches(rule.pattern)) {
+        matcherViolations.push(`${rule.id}: matcher does not match its own pattern`);
+      }
+      if (findProtectedSecurityCoreHits([rule.pattern]).length !== 1) {
+        matcherViolations.push(`${rule.id}: protected-hit lookup failed for "${rule.pattern}"`);
+      }
+      if (classifySelfEvoTier([rule.pattern]) !== 'L4') {
+        matcherViolations.push(`${rule.id}: tier classification is not L4 for "${rule.pattern}"`);
+      }
+    }
+
+    const mustProtect = [
+      'apps/gateway/src/owner-auth.ts',
+      'apps/gateway/src/feishu-webhook.ts',
+      'apps/gateway/src/http-utils.ts',
+      'apps/brain/src/http-utils.ts',
+      'apps/brain/src/tools/mcp-endpoint-guard.ts',
+      'apps/brain/src/tools/mcp-plugin.ts',
+      'apps/brain/src/tools/remote-task-plugin.ts',
+      'apps/brain/src/tools/ssrf-guard.ts',
+      'apps/brain/src/self-evo-guard.ts',
+      'tests/architecture/invariants.test.ts',
+    ];
+    const protectedPatterns = new Set(IMMUTABLE_SECURITY_CORE_RULES.map((rule) => rule.pattern));
+    const missingCritical = mustProtect.filter((p) => !protectedPatterns.has(p));
+
+    expect(dangling).toEqual([]);
+    expect(missing).toEqual([]);
+    expect(matcherViolations).toEqual([]);
+    expect(missingCritical).toEqual([]);
+    expect(protectedPatterns.size).toBeGreaterThanOrEqual(23);
   });
 });
