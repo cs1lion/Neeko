@@ -12,10 +12,10 @@
 ## 0. 实时指针（Live Pointer）
 
 - **最后更新**：2026-12-14
-- **当前阶段**：`M6 · 全生命闭环验收与真容器烟测`（并行收尾：M4.3/M4.4、M3.5 L1、独立 memory.sqlite 生产接线）
-- **下一执行切片**：`M6.1` 6 幕端到端验收（待并行分支合入后执行）
-- **主干基线**：`D:\Neeko-project` (`main` @ `1f717d0` + M4/M5/M6.2 合并提交)
-- **已采纳决策**：`Q1` 独立 `data/memory/memory.sqlite`（混合存储接线中）；`Q2` `D:\Neeko-Mem\docs\` 已归档至 `docs/memory/`；`Q3` 按 `M0 → M1 → M2 → M3 → M4 → M5 → M6` 推进（M3/M4/M5 部分切片并行工作组）；`Q4` 本文件 + `CURRENT_STATE.md` 高频账本、里程碑级同步 GitHub Project #1。
+- **当前阶段**：`M6 · 全生命闭环验收与真容器烟测`（M0–M5 与 M6.1 均已收口；仅剩 M6.2 当前代码真容器重建受外网下载限速阻塞）
+- **下一执行切片**：网络条件允许后补跑 `M6.2` 当前代码镜像构建与 `compose up`（不阻塞本地确定性闭环）
+- **主干基线**：`D:\Neeko-project` (`main` @ `fd4bbb3` + 本轮文档提交)
+- **已采纳决策**：`Q1` 独立 `data/memory/memory.sqlite`（生产已接线）；`Q2` `D:\Neeko-Mem\docs\` 已归档至 `docs/memory/`；`Q3` 按 `M0 → M1 → M2 → M3 → M4 → M5 → M6` 推进（M3/M4/M5 部分切片并行工作组）；`Q4` 本文件 + `CURRENT_STATE.md` 高频账本、里程碑级同步 GitHub Project #1。
 - **工作树快照**：
   - `D:\Neeko-project` (`main`) — 实施主工作树，全部工作树已收口合入
   - `D:\Neeko-agent-base` (`feat/agent-base-v2` @ `c5be89f`) — 已合入（`fa17d97`）
@@ -30,10 +30,10 @@
 | **M0** | 工作树收口、提交保护与安全核堵漏 | 3 | `[x] DONE` |
 | **M1** | 原语 1：统一投影脊柱生产接线 | 3 | `[x] DONE` |
 | **M2** | 原语 2：分层情绪评估闭环 | 2 | `[x] DONE` |
-| **M3** | 原语 3：MindMem × `@neeko/memory` 净核与快慢双脑 | 5 | `[~] IN_PROGRESS`（M3.1-3.4 完成；M3.5 L1 收尾 / memory.sqlite 生产接线并行中） |
-| **M4** | 原语 4：SAIBA Performance IR、7 新表情与多躯体 | 4 | `[~] IN_PROGRESS`（M4.1/M4.2 完成；M4.3/M4.4 并行中） |
-| **M5** | 原语 5：遥测离线自校准闭环 | 2 | `[x] DONE`（合并 `3985c20`） |
-| **M6** | 全生命闭环验收与真容器烟测 | 2 | `[~] IN_PROGRESS`（M6.2 真容器构建受网络限速阻塞；M6.1 待并行分支合入） |
+| **M3** | 原语 3：MindMem × `@neeko/memory` 净核与快慢双脑 | 5 | `[x] DONE`（生产 split memory.sqlite `3541485`；M3.5 L1 `308a7d7`） |
+| **M4** | 原语 4：SAIBA Performance IR、7 新表情与多躯体 | 4 | `[x] DONE`（M4.3/M4.4 `44e4771`） |
+| **M5** | 原语 5：遥测离线自校准闭环 | 2 | `[x] DONE`（合并 `3985c20`；生产 attrs 接线 `fd4bbb3`） |
+| **M6** | 全生命闭环验收与真容器烟测 | 2 | `[~] IN_PROGRESS`（M6.1 DONE `c72d511`；仅 M6.2 当前代码镜像重建受网络限速阻塞） |
 
 ---
 
@@ -171,7 +171,7 @@
   - 扩展 Rule 7 扫描 `packages/memory/src/storage/sqlite-repo.ts` 的 `ORDER BY` 决胜键；新增 AST Rule 13（`packages/memory/src` 禁止反向导入 `apps/*`、`@neeko/brain|gateway|client|mcp-host`）。
   - 新增 `apps/brain/src/memory-adapter.ts` 薄适配层；修改 `tests/architecture/invariants.test.ts`。
 - **门禁**：`pnpm typecheck && pnpm lint:arch`（13/13）+ 现有 `14/14` MemReal-Bench 与 `pnpm verify:memory` 100% 回归通过。
-- **完成证据**：`3358e76` + merge `669b49c`（`packages/memory` 6 方法净核/5 端口/预设词库；独立 `data/memory/memory.sqlite` + 首启幂等迁移与 `memory_meta.migrated_from_brain_v7`；Brain 薄适配 `memory-adapter.ts` 与 shims；Rule 7 扩展 + Rule 13 13/13 PASS；MemReal 14/14、`verify:memory` EVAL PASS；生产 main 独立库接线并行进行中）。
+- **完成证据**：`3358e76` + merge `669b49c`（`packages/memory` 6 方法净核/5 端口/预设词库；独立 `data/memory/memory.sqlite` + 首启幂等迁移与 `memory_meta.migrated_from_brain_v7`；Brain 薄适配 `memory-adapter.ts` 与 shims；Rule 7 扩展 + Rule 13 13/13 PASS；MemReal 14/14、`verify:memory` EVAL PASS）；生产 split store 接线 `3541485`（`SplitBrainStore` 核心/控制面留 `brain.sqlite`、记忆表路由至独立 `memory.sqlite`，`split-brain-store.test.ts` 验证一次性迁移/幂等重开/核心与记忆隔离）。
 
 #### `[x] M3.2` · 根治 4 大 MindMem 源码缺陷（HaluMem / evidenceSessionCount / 混合 FTS5+ / Open-Loop）
 - **依赖**：M3.1
@@ -205,7 +205,7 @@
 - **门禁**：真实回环集成测试验证 (1) 命中 20 天前冷门旧事；(2) Brain 慢响应 100ms 时 25ms 熔断无报错且不抬高 TTFA；(3) 连麦摸头下一轮 Prompt 立即可见且不误打断；`pnpm test`。
 - **完成证据**：`f37bb9d`（`POST /internal/mind/fast-recall` token 鉴权 + 证据门控 + 强制 fast_only 0 LLM；Gateway 每轮 25ms AbortSignal 硬熔断 + 动态尾段注入；`voice.somatic_event` 协议/客户端 4 秒同类合并/coordinator 非打断下轮注记；`fast-recall.test.ts`、`fast-recall-somatic.test.ts` PASS）。
 
-#### `[~] M3.5` · 落地 Neeko-Mem 三层评测体系（L1 红线 / L2 30 天冻结基线 / L3 Realization A/B）
+#### `[x] M3.5` · 落地 Neeko-Mem 三层评测体系（L1 红线 / L2 30 天冻结基线 / L3 Realization A/B）
 - **依赖**：M3.3、M3.4
 - **改动**：
   - 新增 `tests/eval/datasets/{timeline-30d-v1,queries-v1}.jsonl`、`scripts/inspect-memory.ts`、`scripts/eval-memory-l3.ts`。
@@ -213,7 +213,7 @@
   - 新增 `pnpm eval:memory:l3`（`controlled_live` ≤ $1.00，`temp=0` 二值检查表对比 NoMem / Naive-RAG / `@neeko/memory`）。
   - **预置（2026-12-14，数据集 commit `25f5e9f` + 接线）**：`tests/eval/datasets/{timeline-30d-v1,queries-v1}.jsonl` 与缓存回放词典 `memory-l2-replay-v1.json` 已冻结（297 轮 / 70 查询 = 42 dev + 28 holdout / 24 tainted，W01–W10 与 R01–R10 全量双分片独立故事线）；`scripts/validate-memory-dataset.ts` 导出 `validateMemoryDataset()`，`scripts/eval-memory-l2.ts` 导出 `runMemoryL2Evaluation()` 并以 FixedClock 逐查询回放 30 天时间线 + 活跃槽位生命周期（改口/消解/冷却/膜/污点/可见域），接入 `memory-suite.ts` 静态与动态 case/metric、`pnpm validate:memory-dataset`、`pnpm eval:l2`、`pnpm eval:memory`、CI `Validate memory L2 dataset` + `Memory L2 30-day replay`、`memory-dataset-contract.test.ts` / `memory-l2-replay.test.ts`；`baselines/main.json` 记录 L2 基线（Recall@K 0.9571 / Noise 0 / Supersede 1.0 / Compliance 1.0 / mean 179.2 tokens / Prefix 1.0）。L1/L3 controlled_live 运行器与 M3.3/M3.4 引擎能力仍按后续切片补齐。
 - **门禁**：`pnpm verify:memory` 0-LLM 全绿并锁定新基线；可选 L3 controlled_live 报告。
-- **完成证据**：数据冻结 `25f5e9f`；静态契约接线 `66ab116`；L2 FixedClock 回放接线 `97e88f5`（dev/holdout 全指标并入 verify:memory 基线）；L2/L3 脚本与 prompt 改进 `e40b255`（L3 Candidate 165/186 胜 Naive-RAG 154/186 与 No-Mem 124/186）；L1 红线/5k 延迟/Prefix 门禁工作组进行中，合入后回填最终证据。
+- **完成证据**：数据冻结 `25f5e9f`；静态契约接线 `66ab116`；L2 FixedClock 回放接线 `97e88f5`（dev/holdout 全指标并入 verify:memory 基线）；L2/L3 脚本与 prompt 改进 `e40b255`（L3 Candidate 165/186 胜 Naive-RAG 154/186 与 No-Mem 124/186）；L1 红线与规模门禁 `308a7d7`（`scripts/eval-memory-l1.ts` 接入 `memory-suite.ts` / baseline / `pnpm eval:l1` / CI：taint 0、scope 0、provenance 0、CJK/特殊符号 1.0、5k fast_only p95 ≈1.5–2.5ms ≤10ms、prefix SHA-256 稳定 1.0；`verify:memory` 27/27、30/30 gates）。
 
 ---
 
@@ -239,7 +239,7 @@
 - **门禁**：零分配回归单测 + 7 新通道权重/互斥组/口型让步/眨眼防穿模验证；`pnpm typecheck && pnpm lint:arch && pnpm test`。
 - **完成证据**：`7dab007` + merge `d417f13`（ExpressionWeightsSchema.custom；VoiceActionGuard 大小写/眼部属性/互斥清理；客户端 Float32Array 槽位/弹簧/整型互斥邻接表 + 零分配 useFrame；CatSmile/WinkTongue/TongueOut 纳入 0.65 口型钳制、Eye* 纳入眨眼守护、7 新表情激活；`m4-expression-pipeline.test.ts` 10 tests PASS）。
 
-#### `[~] M4.3` · 统一 SAIBA `PerformanceScore` IR + 无头 `ClientSessionOrchestrator`
+#### `[x] M4.3` · 统一 SAIBA `PerformanceScore` IR + 无头 `ClientSessionOrchestrator`
 - **依赖**：M4.2、M1.2、M2.2
 - **改动**：
   - 新增 `packages/protocol/src/performance.ts`：收敛语音 `<seg/>`、IM Stage B、主动来电与 `somaticPriming` 为共享 `PerformanceCue` / `PerformanceScore` IR（向后兼容旧类型）；允许 IM Stage B 输出极简可选 `performanceCue` 经 `VoiceActionGuard` 校验驱动 5 通道编排与 Foley。
@@ -247,15 +247,15 @@
   - 扩展 AST Rule 5b（禁止 `engine/` 反向导入 `session/`）；`sync-suite.ts` 激活 `text_voice_action_sync_skew_ms <= 120`。
   - 修改 `providers.ts`、`openai-compatible-provider.ts`、`governed-brain.ts`、`App.tsx`、`invariants.test.ts`。
 - **门禁**：`pnpm typecheck && pnpm lint:arch && pnpm test && pnpm verify:sync`。
-- **完成证据**：`(pending)`
+- **完成证据**：`44e4771`（合并 `c9a77bf` + 收尾；`performance.ts` PerformanceCue/PerformanceScore IR + 4 源转换 + 共享语义 guard；IM Stage B 可选 `performanceCue` 在宽松边界经 guard 清洗后入 outbox metadata，畸形 token 不丢弃整句；`ClientSessionOrchestrator`/SceneBridge port 收编双 WS 独立连接、room-entry priming/bias、IM cue -> realizer；AST Rule 5b 扩展至 `session/`；`sync-suite.ts` 激活 `text_voice_action_sync_skew_ms <= 120` 实测 6ms；`performance-ir.test.ts`、`performance-cue-wiring.test.ts`、`m4-session-orchestrator.test.ts` PASS；`verify:sync` 32/32、11/11 gates）。
 
-#### `[~] M4.4` · 可插拔 `BodyRealizer` 多躯体统一 + `SomaticBiasProfile` 体态微习惯漂移
+#### `[x] M4.4` · 可插拔 `BodyRealizer` 多躯体统一 + `SomaticBiasProfile` 体态微习惯漂移
 - **依赖**：M4.3、M3.3
 - **改动**：
   - 定义窄接口 `BodyRealizer`（`applyPerformanceCue` / `applySomaticBias` / `applyLipSync`）；新增 `apps/client/src/session/body-realizer.ts`、`vrm-body-realizer.ts`、`apps/showcase/src/adapters/live2d-body-realizer.ts`；重构 `apps/showcase/src/adapters/showcase-sync.ts` 削减逆向 3D→2D 翻译胶水。
   - `AvatarRuntime` 消费 `SessionSnapshot.somaticBias`，温和调制 `GazeEngine` 停留、`CameraAwarenessEngine` 0.78m 凑近防备半径、摸头害羞增益与 `FacialMicroLifeEngine` 微笑基线（全量硬钳制、零 GC）。
 - **门禁**：3D VRM 与 `apps/showcase` 2D Live2D 同源 `PerformanceCue` 一致性单测 + `SomaticBias` 物理包络钳制单测全绿；`pnpm typecheck && pnpm lint:arch && pnpm test`。
-- **完成证据**：`(pending)`
+- **完成证据**：`44e4771`（`BodyRealizer` 窄接口 + `VrmBodyRealizer` + `Live2DBodyRealizer` + `showcase-sync.ts` 共享 3D→2D 口型翻译；VRM/Live2D 同一 `PerformanceCue` 一致性/同一 Foley/同一钳制 `SomaticBiasProfile` 单测 `m4-body-realizer-consistency.test.ts`；`AvatarRuntime` 以预分配标量消费 6 维 bias 调制 gaze dwell / 0.78m 凑近防备半径 / 摸头害羞增益 / 微笑基线 / 语速口型 / 手势节奏，全量硬钳制且零帧分配；`m4-somatic-bias.test.ts` 验证包络与极端/NaN 钳制；全量 149 文件 / 853 测试 PASS）。
 
 ---
 
@@ -268,7 +268,7 @@
   - 样本量门控 `N >= 30` 且越容差才建议：按 TTS 厂商统计 `segment_start_drift_ms` 中位数/P90 校准 `VENDOR_SPEECH_RATES_CPS`（minimax 4.6 / fish 5.1 / default 4.4）；按 `neeko.memory.retrieve` 置信度分桶校准 `DEFAULT_FAST_CONFIDENCE_THRESHOLD`（0.72）；汇总 `guard_flags`、`arbiter_flags`、`narrated_false_done` Top 列表。
   - 新增 `tests/eval/telemetry-digestor.test.ts`、`package.json` 增 `telemetry:digest`。
 - **门禁**：含伪造敏感原文的 JSONL 夹具证实产出零原文泄露、统计数值精确；`pnpm typecheck && pnpm test`。
-- **完成证据**：`b6fc107` + merge `3985c20`（流式 7 天窗口、入口白名单数值聚合零原文泄露、N≥30 + 容差门控、TTS 厂商 CPS / memory 阈值 / guard·arbiter·narrated_false_done Top 列表、原子写 `data/telemetry-digest/YYYY-MM-DD.json`、`pnpm telemetry:digest`；`tests/eval/telemetry-digestor.test.ts` 7/7 PASS）。
+- **完成证据**：`b6fc107` + merge `3985c20`（流式 7 天窗口、入口白名单数值聚合零原文泄露、N≥30 + 容差门控、TTS 厂商 CPS / memory 阈值 / guard·arbiter·narrated_false_done Top 列表、原子写 `data/telemetry-digest/YYYY-MM-DD.json`、`pnpm telemetry:digest`；`tests/eval/telemetry-digestor.test.ts` 7/7 PASS）；生产 span attrs 接线 `fd4bbb3`（Gateway `voice.turn.tts_vendor` + `embodiment.tts_vendor/segment_text_chars`，协议/客户端 stitcher/controller 透传 `textChars`；Memory `RecallTrace.fastConfidence` + `neeko.memory.fast_confidence/escalated` 实发；`slice2-voice-telemetry`、`slice2-telemetry-seed`、`mfcc-lipsync` PASS）。
 
 #### `[x] M5.2` · 合法桥接 `SelfEvoOrchestrator` 污点防火墙入口
 - **依赖**：M5.1
@@ -283,7 +283,7 @@
 
 ### M6 · 全生命闭环验收与真容器烟测
 
-#### `[ ] M6.1` · 6 幕端到端生命闭环剧本验收（本地 0-Docker + 真模型/真麦）
+#### `[x] M6.1` · 6 幕端到端生命闭环剧本验收（本地 0-Docker + 真模型/真麦）
 - **依赖**：M1–M5 全绿
 - **验收**：
   1. 上午 IM 改口「戒冰美式改喝热大麦茶」+ 派发远端任务 → 白昼微巩固即时生效 + 3D 工位坐下打字 + `MoodVector` 真实波动 + IM `PerformanceCue` 表情/Foley。
@@ -293,7 +293,7 @@
   5. 30 分钟空闲 → 零空转流量与零 `SessionMonitor` 定时器唤醒。
   6. 执行 `pnpm telemetry:digest` 与全套确定性门禁。
 - **门禁**：`pnpm typecheck && pnpm lint:arch`（13/13）+ `pnpm test` + `pnpm eval:golden` + `pnpm eval:orchestration` + `pnpm verify:all`（5/5）全绿；窄屏 `390×844` 视觉巡检无穿模与字幕遮挡。
-- **完成证据**：`(pending)`
+- **完成证据**：`c72d511`（新增 `scripts/verify-closure.ts` + `pnpm verify:closure`，对真实 `SplitBrainStore`/GovernedBrain/RemoteTaskCoordinator/SessionMonitor/ClientSessionOrchestrator/VoiceSessionCoordinator/ChoreographyEngine/VoiceAudioStitcher/TelemetryDigest 执行 6 幕确定性回环，6/6 幕、73/73 checks PASS：Act1 改口即时 supersede、MoodVector valence +0.0225、IM cue happy/wave/emotion_giggle、工位 task_focus/typing_desk；Act2 snapshot priming 0.95ms 应用到场景、somaticBias 钳制、活跃 HUD；Act3 fast-recall 命中热大麦茶+绝版旧书 2.5–3.6ms、TTFA 7.8–14ms、voice.somatic_event 进 prompt、CatSmile+EyeDilate、100ms 前摇+breath_inhale、timeScale 1.35；Act4 审批/终态人格化播报、协作记忆情节、valence 0.2725→0.3453 milestone_celebration；Act5 30min 空闲零 outbox/MCP/delta 且 SessionMonitor 已停；Act6 digest 1 span 零原文泄露）；`fd4bbb3` 生产遥测 attrs；终验 `pnpm typecheck` PASS、`pnpm lint:arch` 13/13、`pnpm test` 149 files/853 tests PASS、`pnpm eval:golden` 29/29、`pnpm eval:orchestration` PASS、`pnpm verify:all` 5/5（memory 27/27·30 gates、sync 32/32·11 gates、chaos 6/6、agent 6/6、self_evo 4/4）、`pnpm eval:l1` 6/6、`pnpm eval:memory` 14/14 PASS、`pnpm telemetry:digest` CLI smoke PASS；`390×844` 窄屏 Vite 真机预览巡检：3D 房间/角色正常渲染、顶部状态与底部 5 控件均在视口内（控件 x30–378/y17–830，无溢出），离线预览无实时字幕/Gateway 连接，字幕遮挡未在真实连麦态下实机验证；真实商业 LLM 与真麦克风未在本机执行（确定性回环覆盖对应链路）。
 
 #### `[~] M6.2` · SimulatorBox Docker Desktop 真容器烟测
 - **依赖**：M0.2（可随时并行）
@@ -320,5 +320,5 @@
 
 - 待决/阻塞：
   - M6.2 当前镜像 `docker compose build` 受外网下载限速（apt/npm ~30–100 KB/s）多次超时，尚未完成当前代码真容器 `compose up`；网络条件允许后执行 `docker compose -f deploy/mcp-host/docker-compose.yml build && up -d` 并复核重启恢复。
-  - M6.1 真实商业 LLM/真麦/窄屏视觉巡检为本地外部依赖；将提供确定性 6 幕回环验收脚本并如实标注未执行的真实外部段。
-  - 外部依赖：真实商业 LLM / 真麦语音 / Docker Desktop 真容器（M6）若本地不可用，将以确定性回环与夹具验收并在证据栏如实标注，不用 mock 冒充真实容器。
+  - M6.1 已用确定性 6 幕回环脚本验收通过；真实商业 LLM / 真麦克风 / 真实连麦字幕叠加态未在本机执行（外部依赖，不用 mock 冒充）。
+  - 外部依赖：真实商业 LLM / 真麦语音 / Docker Desktop 真容器（M6.2）若本地不可用，将以确定性回环与夹具验收并在证据栏如实标注，不用 mock 冒充真实容器。
