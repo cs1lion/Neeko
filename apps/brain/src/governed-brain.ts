@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { SpanKind, SpanStatusCode, trace } from '@opentelemetry/api';
+import type { MemoryEngine } from '@neeko/memory';
 import {
   ATTR,
   SPAN_NAMES,
@@ -48,6 +49,7 @@ import {
 } from '@neeko/protocol';
 import { BuiltinActionRegistry } from './actions.js';
 import { AlwaysOnBrain, type AlwaysOnBrainOptions } from './brain-core.js';
+import { createBrainMemoryAdapter } from './memory-adapter.js';
 import { LeaseLostError, type ConversationTurn, type StoredApprovalRecord, type StoredInboxEvent } from './brain-store.js';
 import { OutboxDispatcher } from './outbox.js';
 import { expressWithGuardrails, StubPersonaProvider } from './persona.js';
@@ -215,6 +217,7 @@ export class GovernedBrain extends AlwaysOnBrain {
   protected readonly outboxDispatcher: OutboxDispatcher;
   protected readonly remoteTasks: RemoteTaskCoordinator | null;
   private readonly milestoneQueue: MilestoneNarrationQueue;
+  private readonly memoryEngine: MemoryEngine;
   private readonly toolRoutingLoaderFn: () => Promise<SoulLoadResult>;
   protected toolRoutingState: SoulLoadResult = {
     loaded: false,
@@ -265,6 +268,13 @@ export class GovernedBrain extends AlwaysOnBrain {
       },
       onLog: (line) => console.warn(`[brain][milestone] ${line}`),
     });
+    this.memoryEngine = createBrainMemoryAdapter({
+      brainStore: this.brainStore,
+      memoryStore: this.memoryStore,
+      clock: this.clock,
+      reasoningProvider: this.reasoningProvider,
+      characterId: 'neeko',
+    }).engine;
     this.approvalTtlMs = options.approvalTtlMs ?? DEFAULT_APPROVAL_TTL_MS;
     this.maxToolTurns = Math.max(1, options.maxToolTurns ?? DEFAULT_MAX_TOOL_TURNS);
     const parsedEnvStrategy = MindReasonerStrategySchema.safeParse(process.env.NEEKO_MIND_STRATEGY);
@@ -278,6 +288,52 @@ export class GovernedBrain extends AlwaysOnBrain {
         : null;
     this.projectionBus = options.projectionBus ?? null;
     this.sessionMonitor = options.sessionMonitor ?? null;
+  }
+
+  private applyLiveDeltaSafely(input: {
+    readonly userText: string;
+    readonly episodeId: string;
+    readonly moodState: EmotionState;
+    readonly nowIso: string;
+  }): boolean {
+    try {
+      const result = this.memoryEngine.applyLiveDelta({
+        userText: input.userText,
+        episodeId: input.episodeId,
+        recentTurns: this.brainStore.listRecentConversationTurns(8).map((turn) => ({
+          role: turn.role,
+          content: turn.content,
+        })),
+        nowIso: input.nowIso,
+        moodState: input.moodState,
+        emitMemoryUpdated: true,
+      });
+      return result.applied;
+    } catch (err: unknown) {
+      console.warn(
+        `[brain][memory] applyLiveDelta failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return false;
+    }
+  }
+
+  private recordMentionsFromReply(utterance: string): void {
+    try {
+      for (const slot of this.brainStore.listMentalStateSlots('neeko')) {
+        for (let idx = 0; idx < slot.items.length; idx += 1) {
+          const item = slot.items[idx]!;
+          if (item.superseded === true) continue;
+          const probe = item.text.trim();
+          if (probe.length >= 2 && utterance.includes(probe)) {
+            this.memoryEngine.recordMention({ slotId: slot.id, itemIndex: idx });
+          }
+        }
+      }
+    } catch (err: unknown) {
+      console.warn(
+        `[brain][memory] recordMention failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
   }
 
   private applyAffectDelta(
@@ -2181,6 +2237,12 @@ export class GovernedBrain extends AlwaysOnBrain {
       nextMood = { ...barged, updatedAt: nowIso };
     }
     await this.memoryStore.saveMoodState(nextMood, event.id);
+    this.applyLiveDeltaSafely({
+      userText: summary.summaryText,
+      episodeId: `ep_voice_${summary.callSessionId}`,
+      moodState: nextMood,
+      nowIso,
+    });
     this.persistAffectiveResidue(
       moodBeforeVoice,
       nextMood,
@@ -2307,6 +2369,15 @@ export class GovernedBrain extends AlwaysOnBrain {
     const facts: ToolFact[] = [];
     let latestPendingApproval: DeferredApproval | null = null;
     let ambientUpdated: RoomAmbientState | null = null;
+
+    // M3.3 white-day micro consolidation: instant commitments / W02 reversal
+    // supersede / W05 open-loop resolution + immediate working-self recompile.
+    this.applyLiveDeltaSafely({
+      userText,
+      episodeId: `ep_u_${event.id}`,
+      moodState,
+      nowIso,
+    });
 
     if (this.isDailyBudgetExhausted()) {
       facts.push({
@@ -3017,6 +3088,7 @@ export class GovernedBrain extends AlwaysOnBrain {
       moodState = { ...appraised, updatedAt: nowIso };
     }
     this.persistAffectiveResidue(moodBeforeTurn, moodState, 'user_im', event.id, nowIso);
+    this.recordMentionsFromReply(personaOut.utterance);
     if (turnTainted) {
       this.brainStore.markInboxEventTainted(event.id);
     }
