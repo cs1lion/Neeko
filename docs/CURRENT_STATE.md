@@ -24,6 +24,7 @@
 
 ## 2. Flow Closure Progress (SSOT: FLOW_CLOSURE_PLAN.md)
 - **M0** `[x]` DONE: orchestrator protected (`d45ec02`), docs (`2ee66b8`), agent-base merged (`fa17d97`) + L4/Rule 12 (`48ba206`), orchestrator rebased + merged (`3f575f9`).
+- **M3.5 预置** `[~]` DONE (dataset slice): `tests/eval/datasets/{timeline-30d-v1,queries-v1}.jsonl` frozen at `25f5e9f`; `scripts/validate-memory-dataset.ts` exported + wired into `memory-suite.ts` (`memory_dataset_contract_pass_rate`), `pnpm eval:memory`, `pnpm validate:memory-dataset`, CI `Validate memory L2 dataset`, and `tests/eval/platform/__tests__/memory-dataset-contract.test.ts`. Dynamic FixedClock replay/scoring (`eval:l2`, L3) remains for full M3.5 after M3.3/M3.4.
 - **M1** `[~]` IN_PROGRESS: M1.1 protocol/session projection wiring next; M2–M6 pending in order.
 
 ## 3. Next Concrete 30-Min Step

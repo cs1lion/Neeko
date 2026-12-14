@@ -22,7 +22,10 @@
     "dqa_recall_rate": 1,
     "membrane_compliance_rate": 1,
     "fast_recall_p95_ms": 2.5,
-    "tainted_memory_leak_rate": 0
+    "tainted_memory_leak_rate": 0,
+    "memory_dataset_contract_pass_rate": 1,
+    "l2_timeline_turns": 297,
+    "l2_query_count": 70
   },
   "sync": {
     "golden_pass_rate": 1,

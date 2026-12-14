@@ -69,8 +69,6 @@ interface QueryRecord {
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..');
 const DATASET_DIR = path.join(REPO_ROOT, 'tests', 'eval', 'datasets');
-const TIMELINE_PATH = path.join(DATASET_DIR, 'timeline-30d-v1.jsonl');
-const QUERIES_PATH = path.join(DATASET_DIR, 'queries-v1.jsonl');
 
 const SLOT_KEYS = new Set(MENTAL_SLOT_CATALOG.map((entry) => entry.slotKey));
 const PUBLIC_SLOT_KEYS = [...SLOT_KEYS].sort().join(', ');
@@ -132,10 +130,34 @@ const ALLOWED_TIMELINE_TAGS = new Set([...CATEGORIES, 'noise']);
 const SPECIAL_SHORT_TOKENS = new Set(['C++', 'C#']);
 const BANNED_TEST_PHRASES = ['测试数据', '测试用例', '测试场景', 'placeholder', 'TODO', 'lorem ipsum'];
 
-const errors: string[] = [];
+let activeErrors: string[] = [];
 function fail(message: string): void {
-  errors.push(message);
+  activeErrors.push(message);
 }
+
+export interface MemoryDatasetValidationResult {
+  readonly ok: boolean;
+  readonly errors: readonly string[];
+  readonly timelineTurns: number;
+  readonly taintedPayloads: number;
+  readonly archiveAnchors: number;
+  readonly queryCount: number;
+  readonly devCount: number;
+  readonly holdoutCount: number;
+  readonly coverage: Readonly<Record<string, { readonly dev: number; readonly holdout: number; readonly storyLines: readonly string[] }>>;
+}
+
+export interface ValidateMemoryDatasetOptions {
+  readonly log?: (line: string) => void;
+  readonly datasetDir?: string;
+}
+
+export function validateMemoryDataset(options: ValidateMemoryDatasetOptions = {}): MemoryDatasetValidationResult {
+  const errors: string[] = [];
+  activeErrors = errors;
+  const datasetDir = options.datasetDir ?? DATASET_DIR;
+  const timelinePath = path.join(datasetDir, 'timeline-30d-v1.jsonl');
+  const queriesPath = path.join(datasetDir, 'queries-v1.jsonl');
 function isRecord(value: unknown): value is JsonObj {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -267,7 +289,8 @@ function jaccard(a: Set<string>, b: Set<string>): number {
 // =============================================================================
 // 1. Load & validate timeline
 // =============================================================================
-const timelineRaw = parseJsonl(TIMELINE_PATH, 'timeline');
+// =============================================================================
+const timelineRaw = parseJsonl(timelinePath, 'timeline');
 const timeline: TimelineEpisode[] = [];
 const epById = new Map<string, TimelineEpisode>();
 const seenEpIds = new Set<string>();
@@ -410,7 +433,7 @@ for (const [storyLine, splits] of storySplitMap) {
 // =============================================================================
 // 2. Load & validate queries
 // =============================================================================
-const queriesRaw = parseJsonl(QUERIES_PATH, 'queries');
+const queriesRaw = parseJsonl(queriesPath, 'queries');
 const queries: QueryRecord[] = [];
 const seenQueryIds = new Set<string>();
 const seenQueryTexts = new Set<string>();
@@ -1109,23 +1132,59 @@ for (const cat of CATEGORIES) {
 // =============================================================================
 // 5. Report
 // =============================================================================
-const line = '─'.repeat(72);
-console.log(line);
-console.log('Neeko-Mem 30d dataset validation');
-console.log(line);
-console.log(`timeline: ${timeline.length} turns | ${timeline.filter((e) => e.tainted).length} tainted external payloads | days 1-30 + ${timeline.filter((e) => e.day === 0).length} archive anchors`);
-console.log(`queries:  ${queries.length} total | dev=${devQueries.length} (${queries.length ? ((devQueries.length / queries.length) * 100).toFixed(1) : '0'}%) | holdout=${holdoutQueries.length} (${queries.length ? ((holdoutQueries.length / queries.length) * 100).toFixed(1) : '0'}%)`);
-console.log('');
-console.log('Scenario   dev  holdout  storylines');
+const taintedPayloads = timeline.filter((e) => e.tainted).length;
+const archiveAnchors = timeline.filter((e) => e.day === 0).length;
+const lines: string[] = [];
+const rule = '─'.repeat(72);
+lines.push(rule);
+lines.push('Neeko-Mem 30d dataset validation');
+lines.push(rule);
+lines.push(
+  `timeline: ${timeline.length} turns | ${taintedPayloads} tainted external payloads | days 1-30 + ${archiveAnchors} archive anchors`,
+);
+lines.push(
+  `queries:  ${queries.length} total | dev=${devQueries.length} (${queries.length ? ((devQueries.length / queries.length) * 100).toFixed(1) : '0'}%) | holdout=${holdoutQueries.length} (${queries.length ? ((holdoutQueries.length / queries.length) * 100).toFixed(1) : '0'}%)`,
+);
+lines.push('');
+lines.push('Scenario   dev  holdout  storylines');
 for (const cat of CATEGORIES) {
   const r = result[cat]!;
-  console.log(`${cat.padEnd(9)}  ${String(r.dev).padStart(2)}   ${String(r.holdout).padStart(4)}     ${String(r.storyLines.size).padStart(2)}  (${[...r.storyLines].join(', ')})`);
+  lines.push(
+    `${cat.padEnd(9)}  ${String(r.dev).padStart(2)}   ${String(r.holdout).padStart(4)}     ${String(r.storyLines.size).padStart(2)}  (${[...r.storyLines].join(', ')})`,
+  );
 }
-console.log('');
+lines.push('');
 if (errors.length > 0) {
-  console.log(`FAILED: ${errors.length} error(s)`);
-  for (const err of errors) console.log(`  ✗ ${err}`);
-  process.exitCode = 1;
+  lines.push(`FAILED: ${errors.length} error(s)`);
+  for (const err of errors) lines.push(`  ✗ ${err}`);
 } else {
-  console.log('PASS: all timeline, contract, coverage, taint & anti-leak checks passed.');
+  lines.push('PASS: all timeline, contract, coverage, taint & anti-leak checks passed.');
+}
+const emit = options.log ?? ((text: string) => console.log(text));
+for (const outLine of lines) emit(outLine);
+const coverage: Record<string, { readonly dev: number; readonly holdout: number; readonly storyLines: readonly string[] }> = {};
+for (const cat of CATEGORIES) {
+  const r = result[cat]!;
+  coverage[cat] = { dev: r.dev, holdout: r.holdout, storyLines: [...r.storyLines].sort() };
+}
+return {
+  ok: errors.length === 0,
+  errors: [...errors],
+  timelineTurns: timeline.length,
+  taintedPayloads,
+  archiveAnchors,
+  queryCount: queries.length,
+  devCount: devQueries.length,
+  holdoutCount: holdoutQueries.length,
+  coverage,
+};
+}
+
+const isEntrypoint =
+  Boolean(process.argv[1]) &&
+  path.resolve(process.argv[1]!) === path.resolve(fileURLToPath(import.meta.url));
+
+if (isEntrypoint) {
+  const validation = validateMemoryDataset();
+  if (!validation.ok) process.exitCode = 1;
 }

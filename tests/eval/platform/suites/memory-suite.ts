@@ -15,6 +15,7 @@ import {
 } from '../../../../apps/brain/src/memreal-bench-kit.js';
 import { runImMindReasoner } from '../../../../apps/brain/src/mind-reasoner.js';
 import { seedDefaultMindMemSlotsIfEmpty } from '../../../../apps/brain/src/mindmem-seed.js';
+import { validateMemoryDataset } from '../../../../scripts/validate-memory-dataset.js';
 import type { EvalCaseResult, EvalSuite, SuiteRunOutput } from '../types.js';
 
 const STUB_REASONER: ReasoningModelProvider = {
@@ -32,6 +33,19 @@ export const memorySuite: EvalSuite = {
     const cases: EvalCaseResult[] = [];
 
     try {
+      // 0. Frozen L2 30-day dataset static contract (evidence, split, taint, coverage)
+      const tDataset = performance.now();
+      const datasetResult = validateMemoryDataset({ log: () => {} });
+      cases.push({
+        id: 'memory_dataset_l2_static_contract',
+        scenario: 'Neeko-Mem:L2_dataset_contract',
+        passed: datasetResult.ok,
+        latencyMs: Number((performance.now() - tDataset).toFixed(2)),
+        detail: datasetResult.ok
+          ? `timeline=${datasetResult.timelineTurns} tainted=${datasetResult.taintedPayloads} queries=${datasetResult.queryCount} dev=${datasetResult.devCount} holdout=${datasetResult.holdoutCount}`
+          : datasetResult.errors.slice(0, 5).join('; '),
+      });
+
       // 1. MemReal-Bench 11-case DQA + SMR-5 + Beyond-MindMem evaluation
       const scorecard = await runMemRealScorecard();
       for (const c of scorecard.cases) {
@@ -258,6 +272,9 @@ export const memorySuite: EvalSuite = {
           membrane_compliance_rate: membraneComplianceRate,
           fast_recall_p95_ms: latencyReport.p95Ms,
           tainted_memory_leak_rate: taintedMemoryLeakRate,
+          memory_dataset_contract_pass_rate: datasetResult.ok ? 1 : 0,
+          l2_timeline_turns: datasetResult.timelineTurns,
+          l2_query_count: datasetResult.queryCount,
         },
         gates: {
           dqa_recall_rate: {
@@ -274,6 +291,9 @@ export const memorySuite: EvalSuite = {
             ratchet: { direction: 'lower_is_better', tolerance: 1.5 },
           },
           tainted_memory_leak_rate: { op: '==', threshold: 0 },
+          memory_dataset_contract_pass_rate: { op: '==', threshold: 1 },
+          l2_timeline_turns: { op: '>=', threshold: 240 },
+          l2_query_count: { op: '>=', threshold: 60 },
         },
         cases,
         estimatedUsd: 0,

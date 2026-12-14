@@ -41,6 +41,9 @@ jobs:
       - name: Architecture lint
         run: pnpm lint:arch
 
+      - name: Validate memory L2 dataset
+        run: pnpm validate:memory-dataset
+
       - name: Test
         run: pnpm test
 
