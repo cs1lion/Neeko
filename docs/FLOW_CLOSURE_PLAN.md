@@ -12,30 +12,28 @@
 ## 0. 实时指针（Live Pointer）
 
 - **最后更新**：2026-12-14
-- **当前阶段**：`M1 · 原语 1 · 统一生命事件与确定性投影脊柱`
-- **下一执行切片**：`M1.1`（协议收敛 + `submitTask` 建档 `agent_sessions` + 按需 `SessionMonitor`）
-- **主干基线**：`D:\Neeko-project` (`main` @ `3f575f9`)
-- **已完成保护提交**：`D:\Neeko-orchestrator` `feat/performance-orchestrator` → `d45ec02`（保护提交）→ rebase 后 `3f575f9` 已 fast-forward 合入 `main`
-- **已采纳决策**：`Q1` 独立 `data/memory/memory.sqlite`；`Q2` 吸收 `D:\Neeko-Mem\docs\` 至 `docs/memory/` 后归档冻结；`Q3` 按 `M0 → M1 → M2 → M3 → M4 → M5 → M6` 稳推；`Q4` 以本文件 + `CURRENT_STATE.md` 为高频账本、里程碑级同步 GitHub Project #1。
+- **当前阶段**：`M6 · 全生命闭环验收与真容器烟测`（并行收尾：M4.3/M4.4、M3.5 L1、独立 memory.sqlite 生产接线）
+- **下一执行切片**：`M6.1` 6 幕端到端验收（待并行分支合入后执行）
+- **主干基线**：`D:\Neeko-project` (`main` @ `1f717d0` + M4/M5/M6.2 合并提交)
+- **已采纳决策**：`Q1` 独立 `data/memory/memory.sqlite`（混合存储接线中）；`Q2` `D:\Neeko-Mem\docs\` 已归档至 `docs/memory/`；`Q3` 按 `M0 → M1 → M2 → M3 → M4 → M5 → M6` 推进（M3/M4/M5 部分切片并行工作组）；`Q4` 本文件 + `CURRENT_STATE.md` 高频账本、里程碑级同步 GitHub Project #1。
 - **工作树快照**：
-  - `D:\Neeko-project` (`main`) — 实施主工作树
-  - `D:\Neeko-agent-base` (`feat/agent-base-v2` @ `c5be89f`) — 干净，待 M0.2 合入
-  - `D:\Neeko-orchestrator` (`feat/performance-orchestrator` @ `d45ec02`) — 干净，待 M0.3 合入
-  - `D:\Neeko-Mem` — 仅 3 份设计/评测文档，零 `src/`，待 M3.1 吸收后归档
-  - `D:\Neeko-lookdev` — 已不存在；核查无未纳管独有增量
-  - `D:\Neeko-rendering-lab` (`feat/character-rendering-lab` @ `652f46e`) — 既有工作树，本方案不改动
+  - `D:\Neeko-project` (`main`) — 实施主工作树，全部工作树已收口合入
+  - `D:\Neeko-agent-base` (`feat/agent-base-v2` @ `c5be89f`) — 已合入（`fa17d97`）
+  - `D:\Neeko-orchestrator` (`feat/performance-orchestrator` @ `3f575f9`) — 已合入
+  - `D:\Neeko-Mem` — 文档已吸收至 `docs/memory/`，归档冻结
+  - `D:\Neeko-lookdev` — 已不存在；`D:\Neeko-rendering-lab` 未改动
 
 ### 全局进度总览
 
 | 阶段 | 目标 | 切片 | 状态 |
 | :--- | :--- | :---: | :--- |
-| **M0** | 工作树收口、提交保护与安全核堵漏 | 3 | `[x] DONE (2ee66b8, fa17d97, 48ba206, 3f575f9)` |
-| **M1** | 原语 1：统一投影脊柱生产接线 | 3 | `[~] IN_PROGRESS` |
-| **M2** | 原语 2：分层情绪评估闭环 | 2 | `[ ] TODO` |
-| **M3** | 原语 3：MindMem × `@neeko/memory` 净核与快慢双脑 | 5 | `[ ] TODO` |
-| **M4** | 原语 4：SAIBA Performance IR、7 新表情与多躯体 | 4 | `[ ] TODO` |
-| **M5** | 原语 5：遥测离线自校准闭环 | 2 | `[ ] TODO` |
-| **M6** | 全生命闭环验收与真容器烟测 | 2 | `[ ] TODO` |
+| **M0** | 工作树收口、提交保护与安全核堵漏 | 3 | `[x] DONE` |
+| **M1** | 原语 1：统一投影脊柱生产接线 | 3 | `[x] DONE` |
+| **M2** | 原语 2：分层情绪评估闭环 | 2 | `[x] DONE` |
+| **M3** | 原语 3：MindMem × `@neeko/memory` 净核与快慢双脑 | 5 | `[~] IN_PROGRESS`（M3.1-3.4 完成；M3.5 L1 收尾 / memory.sqlite 生产接线并行中） |
+| **M4** | 原语 4：SAIBA Performance IR、7 新表情与多躯体 | 4 | `[~] IN_PROGRESS`（M4.1/M4.2 完成；M4.3/M4.4 并行中） |
+| **M5** | 原语 5：遥测离线自校准闭环 | 2 | `[x] DONE`（合并 `3985c20`） |
+| **M6** | 全生命闭环验收与真容器烟测 | 2 | `[~] IN_PROGRESS`（M6.2 真容器构建受网络限速阻塞；M6.1 待并行分支合入） |
 
 ---
 
@@ -91,7 +89,7 @@
 
 ### M1 · 原语 1 · 统一生命事件与确定性投影脊柱
 
-#### `[ ] M1.1` · 协议收敛 + `submitTask` 建档 `agent_sessions` + 按需 `SessionMonitor`
+#### `[x] M1.1` · 协议收敛 + `submitTask` 建档 `agent_sessions` + 按需 `SessionMonitor`
 - **依赖**：M0.3
 - **改动**：
   - `packages/protocol/src/realtime.ts`：`SessionSnapshotSchema` 增可选 `activeAgentSessions`、`somaticPriming`、`somaticBias`；`BrainDeltaEventSchema` 与 `ServerToClientMessageSchema` 增 `session.projected`。
@@ -99,9 +97,9 @@
   - `apps/brain/src/session-monitor.ts`：仅存在活跃会话时轮询，活跃归零自动 `stop()`。
   - `apps/brain/src/brain-core.ts`、`main.ts`：快照携带新字段；SessionMonitor 按需启停，`shutdown()` 优雅停止。
 - **门禁**：集成测试验证 `remote_task.submit` 自动建档并在 `<2ms` 发射 `session.started`，0 活跃会话时 `sessionMonitor.isRunning() === false`；`pnpm typecheck && pnpm test`。
-- **完成证据**：`(pending)`
+- **完成证据**：`dea2fbd`（`session.projected` 协议/网关映射、`submitTask` 自动 upsert `sess_<jobId>` + `<2ms` session.started、按需 SessionMonitor、快照 activeAgentSessions + somaticPriming、客户端状态机）；`72ff230` 消除 submit 热路径冗余 SELECT；`8a03e35` 真实 MCP/HMAC 回环断言（建档/时刻/自动 stop）；typecheck/test PASS（120 文件 / 743 用例）。
 
-#### `[ ] M1.2` · 独立投影订阅者挂载（工位 + HUD + 协作记忆）
+#### `[x] M1.2` · 独立投影订阅者挂载（工位 + HUD + 协作记忆）
 - **依赖**：M1.1
 - **改动**：
   - 新增 `apps/brain/src/projection-subscribers.ts`，统一挂载三类单向幂等、故障隔离订阅者：
@@ -110,22 +108,22 @@
     3. `CollaborativeMemorySubscriber`：审批决策写入 `origin: 'owner_trusted', tainted: false, modeAffinity: 'work'` 情节；远端任务终态脱敏摘要写入工作情节流；外部原始载荷保持 `external_untrusted + tainted: true`（AST Rule 11）。
   - 修改 `apps/brain/src/governed-brain.ts`、`apps/gateway/src/gateway-server.ts`、`apps/client/src/live/connection-machine.ts`、`tests/eval/baselines/main.json`。
 - **门禁**：`pnpm verify:sync && pnpm verify:chaos && pnpm lint:arch && pnpm test`。
-- **完成证据**：`(pending)`
+- **完成证据**：`1c009d2` + `4aaebd7`（RoomAmbient/HudBridge/CollaborativeMemory + 网关双 WS 扇出 + sync-suite `session_hud_consistency_rate == 1`）；原始 mcp_host 载荷保持 `external_untrusted + tainted: true`，终态摘要 `tainted: true` 防 R01；`verify:sync` 10/10、`verify:chaos` 7/7、`lint:arch` 12/12 PASS。
 
-#### `[ ] M1.3` · 高信号里程碑 Deferred Stage B 人格化与通话间隙口播
+#### `[x] M1.3` · 高信号里程碑 Deferred Stage B 人格化与通话间隙口播
 - **依赖**：M1.2
 - **改动**：
   - 终态 / `waiting_approval` / `budget_exceeded` 里程碑以 `${sessionId}:${kind}:${approvalId ?? status}` 幂等去重；组装 `ToolFact` 交 `expressWithGuardrails()` 生成 Neeko 口吻，淘汰 `buildTerminalNotification()` 机械模板。
   - 通话活跃期间交 `VoiceSessionCoordinator` 排入 `pendingTaskQueue` 空闲间隙口播；挂断/无通话降级 IM。
   - 修改 `projection-subscribers.ts`、`remote-task-coordinator.ts`、`apps/gateway/src/voice/voice-coordinator.ts`。
 - **门禁**：真实回环集成测试覆盖「通话中口播 / 无通话发 IM / Webhook 与 Monitor 并发不重复播报 / untrusted 禁调用工具」；`pnpm test && pnpm verify:agent`。
-- **完成证据**：`(pending)`
+- **完成证据**：`f6d4d13`（MilestoneNarrationQueue 持久化幂等键 `${sessionId}:${kind}:${approvalId ?? status}`、Deferred Stage B ToolFact 人格化、结构化 Coordinator 通知淘汰机械模板、`session.milestone` 增量、Gateway 活跃通话 `pendingTaskQueue` 空闲口播 / 无通话 IM 降级、SessionMonitor.onMilestone 接线；含 untrusted/injection 标记与 3 项集成测试）。`verify:agent` 6/6 PASS。
 
 ---
 
 ### M2 · 原语 2 · 分层情绪评估闭环
 
-#### `[ ] M2.1` · 纯协议 `AffectiveAppraisalEngine` + 主/次双评估闭环
+#### `[x] M2.1` · 纯协议 `AffectiveAppraisalEngine` + 主/次双评估闭环
 - **依赖**：M1.2
 - **改动**：
   - `packages/protocol/src/emotion-engine.ts`：新增 `AffectStimulusSchema` 与非线性边界阻尼纯函数 `applyAffectiveAppraisal(state, stimulus)`：
@@ -148,22 +146,22 @@
   - 次级语义评估搭便车：`PersonaExpressionOutputSchema`（IM Stage B）与 `VoiceSummarizeResult` 增可选 `affectDelta?: { dValence, dArousal, dAffection }`（硬钳 `[-0.2, +0.2]`）；`turnTainted === true` 时强制 `dAffection ≤ 0` 且 `dValence ≥ -0.05`；替换 `handleUserImEvent` 原样写回与挂断硬编码 `+0.03/+0.04`。
   - 修改 `packages/protocol/src/providers.ts`、`voice.ts`、`apps/brain/src/openai-compatible-provider.ts`、`governed-brain.ts`、`apps/gateway/src/voice/fast-voice-llm.ts`、`voice-coordinator.ts`。
 - **门禁**：离线单测覆盖边界阻尼单调性、48h 久别、污点防情绪操纵、多轮 IM 真实波动；`pnpm typecheck && pnpm lint:arch && pnpm test`。
-- **完成证据**：`(pending)`
+- **完成证据**：`4aaebd7`（AffectStimulus/AffectDelta + 边界阻尼 `applyAffectiveAppraisal` + 污点防火墙）、`f6d4d13`/`8ace5a1`（9 类 0ms 主评估全接线：48h owner_reunion、tool_loop_broken→caught_bluffing、远端成功/失败/预算熔断 AffectiveProjectionSubscriber、approval_rejected、call_declined、security_injection_blocked、rapid barge-in（60s≥3 统计）、room_interaction；Stage B/voice summary 搭便车 affectDelta 硬钳 + 挂断硬编码移除）；`affective-closure.test.ts`、`redteam-r05` 7/7 PASS。
 
-#### `[ ] M2.2` · 跨尺度情绪余韵沉淀 + 不开麦入房 0ms `somaticPriming`
+#### `[x] M2.2` · 跨尺度情绪余韵沉淀 + 不开麦入房 0ms `somaticPriming`
 - **依赖**：M2.1
 - **改动**：
   - 触发 `ActiveMoment` 或 `|Δvalence| ≥ 0.15` 时，向 `@neeko/memory` 追加带情绪标签的内部事件（`origin: 'agent_inferred', tainted: false`），供 `relationship.emotional_residue` 沉淀。
   - `/ws` `session.snapshot` 下发 `somaticPriming`（及 `somaticBias` / `activeAgentSessions`）；客户端 `connection-machine.ts` + `App.tsx` 收到后立即调用 `runtime.choreography.applySomaticPriming()`，不开麦进房 0ms 触发开场神态。
   - 修改 `apps/brain/src/governed-brain.ts`、`brain-core.ts`、`apps/client/src/live/connection-machine.ts`、`App.tsx`。
 - **门禁**：客户端集成测试验证不开麦进房 0ms 开场神态 + 余韵事件沉淀；`pnpm typecheck && pnpm test`。
-- **完成证据**：`(pending)`
+- **完成证据**：`8ace5a1`（`appendAffectiveResidueEpisode` 对 fresh ActiveMoment 或 |Δvalence|≥0.15 写入 `origin: agent_inferred, tainted: false` 内部事件；客户端 `room-entry-priming.ts` 在收到 `/ws session.snapshot.somaticPriming` 时 0ms 调用 `applySomaticPriming` 并按 generatedAt 去重；`room-entry-priming.test.ts` + `affective-closure.test.ts` PASS）。
 
 ---
 
 ### M3 · 原语 3 · MindMem × `@neeko/memory` 净核与快慢双脑热通道
 
-#### `[ ] M3.1` · `@neeko/memory` 净核提取 + `memory.sqlite` 独立落盘 + AST Rule 13
+#### `[x] M3.1` · `@neeko/memory` 净核提取 + `memory.sqlite` 独立落盘 + AST Rule 13
 - **依赖**：M0.3（与 M1/M2 解耦）
 - **改动**：
   - 归档 `D:\Neeko-Mem\docs\*` 至 `docs/memory/`。
@@ -173,9 +171,9 @@
   - 扩展 Rule 7 扫描 `packages/memory/src/storage/sqlite-repo.ts` 的 `ORDER BY` 决胜键；新增 AST Rule 13（`packages/memory/src` 禁止反向导入 `apps/*`、`@neeko/brain|gateway|client|mcp-host`）。
   - 新增 `apps/brain/src/memory-adapter.ts` 薄适配层；修改 `tests/architecture/invariants.test.ts`。
 - **门禁**：`pnpm typecheck && pnpm lint:arch`（13/13）+ 现有 `14/14` MemReal-Bench 与 `pnpm verify:memory` 100% 回归通过。
-- **完成证据**：`(pending)`
+- **完成证据**：`3358e76` + merge `669b49c`（`packages/memory` 6 方法净核/5 端口/预设词库；独立 `data/memory/memory.sqlite` + 首启幂等迁移与 `memory_meta.migrated_from_brain_v7`；Brain 薄适配 `memory-adapter.ts` 与 shims；Rule 7 扩展 + Rule 13 13/13 PASS；MemReal 14/14、`verify:memory` EVAL PASS；生产 main 独立库接线并行进行中）。
 
-#### `[ ] M3.2` · 根治 4 大 MindMem 源码缺陷（HaluMem / evidenceSessionCount / 混合 FTS5+ / Open-Loop）
+#### `[x] M3.2` · 根治 4 大 MindMem 源码缺陷（HaluMem / evidenceSessionCount / 混合 FTS5+ / Open-Loop）
 - **依赖**：M3.1
 - **改动**：
   - `dreaming-v2.ts`：删除 `fallbackProv` 伪造；严格拦截无合法 `provenanceEpisodeIds` 的更新（R02）并审计记录。
@@ -184,9 +182,9 @@
   - `open-loop.ts`：`cancelResolvedOpenLoopsFromText` 解耦 `cancelledIds.length > 0` 限制，独立消解槽位项（W05）。
   - 修改 `packages/protocol/src/memory-v2.ts`。
 - **门禁**：确定性单测逐项锁死 R02/R06/W05 及「好累 + Keychron 键盘」混合检索场景；`pnpm test && pnpm verify:memory`。
-- **完成证据**：`(pending)`
+- **完成证据**：`3358e76` + `669b49c`（R02 provenance 门禁/审计、R06 真实跨会话计数与 ≥2 晋升、混合实体强制 FTS5 + Top-8 候选/selectedEpisodeIds/LinkedEvidence 去重上限 16、W05 与 timer 解耦；`mindmem-engine.test.ts` + `memory-adapter.test.ts` PASS；`verify:memory` 4/4 gates）。
 
-#### `[ ] M3.3` · 白昼微巩固器 + W02 `superseded` + W08 FadeMem + W09 提及冷却 + `SomaticBiasProfile`
+#### `[x] M3.3` · 白昼微巩固器 + W02 `superseded` + W08 FadeMem + W09 提及冷却 + `SomaticBiasProfile`
 - **依赖**：M3.2
 - **改动**：
   - 扩展 `MentalSlotItemSchema`（`situationalScope`、`superseded`、`supersededBy`、`validFrom`、`validUntil`、`lastMentionedAt`、`mentionCount`、`salience`、`decayHalfLifeDays`）与 SQLite schema（向后兼容）。
@@ -196,18 +194,18 @@
   - `compileWorkingSelf()` 输出 6–8 维硬钳制 `SomaticBiasProfile`（纯语义、无 3D 依赖）。
   - 修改 `packages/protocol/src/memory-v2.ts`、`packages/memory/src/engine/{live-delta,fast-clock,dreaming-v2,working-self}.ts`、`apps/brain/src/governed-brain.ts`。
 - **门禁**：单测覆盖 W02（冰美式→热大麦茶即时生效）、W08（2 个月里程碑抗衰减）、W09（连续两轮提及降权）、情境共存、字节稳定 Prefix Cache（R10）；`pnpm test`。
-- **完成证据**：`(pending)`
+- **完成证据**：`3358e76` + `1f717d0`（MentalSlot 扩展字段 + W02/W05/W08/W09 + 6 维硬钳制 `SomaticBiasProfile`；GovernedBrain `applyLiveDelta` 接入 user_im / voice_call_summary、回复后 `recordMention`、快照下发 somaticBias；`memory-live-delta-wiring.test.ts` 验证冰美式→热大麦茶即时 supersede、无 timer 刹车 open-loop 消解与 somaticBias 钳制）。
 
-#### `[ ] M3.4` · `<25ms` 硬熔断语音热召回微接口 + 通话期 `voice.somatic_event` 直通
+#### `[x] M3.4` · `<25ms` 硬熔断语音热召回微接口 + 通话期 `voice.somatic_event` 直通
 - **依赖**：M3.1、M1.1（完整改口依赖 M3.3）
 - **改动**：
   - Brain 新增 `POST /internal/mind/fast-recall`（`x-neeko-internal-token` 保护，强制 `strategy: 'fast_only'`，0 LLM，`<5ms`）。
   - Gateway 语音热路径（`brain-transport.ts`、`voice-coordinator.ts`、`fast-voice-llm.ts`）：开场 3–5 张前瞻卡 0ms 匹配；未命中或工作/回顾信号时并行调用 fast-recall 并挂 `25ms AbortSignal` 硬熔断（超时无感降级、不抬高 TTFA），结果 ≤180 tokens 注入 `buildVoiceSystemPrompt` 动态尾段保 Prefix Cache。
   - `packages/protocol/src/voice.ts`：`VoiceClientMessageSchema` 增 `voice.somatic_event`（`kind: head_pat | cheek_poke | prop_toggle | camera_reflex`、`zone`、`summary`、`escalationLevel`）；客户端 `voice-session-controller.ts` 通话期触碰/道具/镜头事件 4 秒同类型合并发送，作为非打断系统注记注入下一轮语音上下文。
 - **门禁**：真实回环集成测试验证 (1) 命中 20 天前冷门旧事；(2) Brain 慢响应 100ms 时 25ms 熔断无报错且不抬高 TTFA；(3) 连麦摸头下一轮 Prompt 立即可见且不误打断；`pnpm test`。
-- **完成证据**：`(pending)`
+- **完成证据**：`f37bb9d`（`POST /internal/mind/fast-recall` token 鉴权 + 证据门控 + 强制 fast_only 0 LLM；Gateway 每轮 25ms AbortSignal 硬熔断 + 动态尾段注入；`voice.somatic_event` 协议/客户端 4 秒同类合并/coordinator 非打断下轮注记；`fast-recall.test.ts`、`fast-recall-somatic.test.ts` PASS）。
 
-#### `[ ] M3.5` · 落地 Neeko-Mem 三层评测体系（L1 红线 / L2 30 天冻结基线 / L3 Realization A/B）
+#### `[~] M3.5` · 落地 Neeko-Mem 三层评测体系（L1 红线 / L2 30 天冻结基线 / L3 Realization A/B）
 - **依赖**：M3.3、M3.4
 - **改动**：
   - 新增 `tests/eval/datasets/{timeline-30d-v1,queries-v1}.jsonl`、`scripts/inspect-memory.ts`、`scripts/eval-memory-l3.ts`。
@@ -215,13 +213,13 @@
   - 新增 `pnpm eval:memory:l3`（`controlled_live` ≤ $1.00，`temp=0` 二值检查表对比 NoMem / Naive-RAG / `@neeko/memory`）。
   - **预置（2026-12-14，数据集 commit `25f5e9f` + 接线）**：`tests/eval/datasets/{timeline-30d-v1,queries-v1}.jsonl` 与缓存回放词典 `memory-l2-replay-v1.json` 已冻结（297 轮 / 70 查询 = 42 dev + 28 holdout / 24 tainted，W01–W10 与 R01–R10 全量双分片独立故事线）；`scripts/validate-memory-dataset.ts` 导出 `validateMemoryDataset()`，`scripts/eval-memory-l2.ts` 导出 `runMemoryL2Evaluation()` 并以 FixedClock 逐查询回放 30 天时间线 + 活跃槽位生命周期（改口/消解/冷却/膜/污点/可见域），接入 `memory-suite.ts` 静态与动态 case/metric、`pnpm validate:memory-dataset`、`pnpm eval:l2`、`pnpm eval:memory`、CI `Validate memory L2 dataset` + `Memory L2 30-day replay`、`memory-dataset-contract.test.ts` / `memory-l2-replay.test.ts`；`baselines/main.json` 记录 L2 基线（Recall@K 0.9571 / Noise 0 / Supersede 1.0 / Compliance 1.0 / mean 179.2 tokens / Prefix 1.0）。L1/L3 controlled_live 运行器与 M3.3/M3.4 引擎能力仍按后续切片补齐。
 - **门禁**：`pnpm verify:memory` 0-LLM 全绿并锁定新基线；可选 L3 controlled_live 报告。
-- **完成证据**：`(pending)`（L2 静态契约 + 30 天 FixedClock 动态回放已 0-LLM 接线并通过；L1/L3 与 M3.3/M3.4 引擎能力待后续）
+- **完成证据**：数据冻结 `25f5e9f`；静态契约接线 `66ab116`；L2 FixedClock 回放接线 `97e88f5`（dev/holdout 全指标并入 verify:memory 基线）；L2/L3 脚本与 prompt 改进 `e40b255`（L3 Candidate 165/186 胜 Naive-RAG 154/186 与 No-Mem 124/186）；L1 红线/5k 延迟/Prefix 门禁工作组进行中，合入后回填最终证据。
 
 ---
 
 ### M4 · 原语 4 · SAIBA Performance IR、7 新表情与多躯体统一
 
-#### `[ ] M4.1` · 彻底修补 performance-orchestrator 4 处半接线裂纹
+#### `[x] M4.1` · 彻底修补 performance-orchestrator 4 处半接线裂纹
 - **依赖**：M0.3
 - **改动**：
   - 扩展 `TtsStreamSession.pushTextDelta(text, segmentProsody?)`：MiniMax HTTPS 逐句覆写 `voice_setting.emotion / speed`；Fish WS 将合法 `voiceEmotion` 映射为白名单 `[tag]` 前缀（`FISH_S2_ALLOWED_TAGS` 严格过滤，严禁透传未校验文本）。
@@ -230,18 +228,18 @@
   - `ChoreographyEngine` 新增 `applySegmentAnticipation()`：开口前 100ms 微偏视线/轻动猫耳/微吸气 Foley，不抢占上一段未释放骨骼锁；`onSegmentAnticipation` 驱动之。
   - 修改 `voice.ts`、`apps/gateway/src/voice/{tts-minimax,tts-fish,voice-coordinator}.ts`、`apps/client/src/audio/{voice-audio-stitcher,voice-session-controller}.ts`、`apps/client/src/engine/choreography-engine.ts`、`App.tsx`。
 - **门禁**：`pnpm eval:orchestration && pnpm eval:golden && pnpm test` 全绿；WSS 回放单测证实 `segment_timing` 100% 发射且 `clipDurationMs` 命中真实 VRMA 时长。
-- **完成证据**：`(pending)`
+- **完成证据**：`7dab007` + merge `d417f13`（MiniMax 逐句 prosody / Fish 白名单 tag、WSS 真实 PCM 字节与字数权重 100% segment_timing 发射、stitcher 透传时长 + VRMA 真实 clip 时长、applySegmentAnticipation 100ms 前摇；`voice-m4-closure.test.ts`、`m4-orchestration-timing.test.ts` PASS；`eval:orchestration` PASS、`eval:golden` 19/19）。
 
-#### `[ ] M4.2` · 数据驱动 25 通道表情管线（点亮 7 个新表情 + 口型/眨眼守护）
+#### `[x] M4.2` · 数据驱动 25 通道表情管线（点亮 7 个新表情 + 口型/眨眼守护）
 - **依赖**：M4.1
 - **改动**：
   - `packages/protocol/src/avatar.ts`：`ExpressionWeightsSchema` 增 `custom?: Record<string, number>`。
   - `apps/gateway/src/voice/voice-action-guard.ts`：保留大小写规范化；允许 `EyeDilate`、`EyeShrink`、`EyeSquint`、`EyeCross` 走 `mood` 或 `eye` 属性，并按 capabilities `mutuallyExclusiveWith` 互斥清零。
   - 客户端 `apps/client/src/engine/{types,expression-mapper,choreography-engine,avatar-runtime}.ts` 与 `scene/VrmAvatar.tsx`：加载 VRM + `neeko_capabilities.json` v2.4.0 时一次性预分配 `Float32Array` 自定义槽位、弹簧状态与整型互斥邻接表；`useFrame` 严格零分配；`ChoreographyEngine.applyMoodToken()` 消除旧 12 键硬编码回退；自定义口部通道（`CatSmile`、`WinkTongue`、`TongueOut`）纳入 `SPEECH_BLEND_SUM_CAP = 0.65` 总量钳制；自定义眼部通道纳入 `applyOverrideBlinkGuardInPlace` 眨眼防穿模。
 - **门禁**：零分配回归单测 + 7 新通道权重/互斥组/口型让步/眨眼防穿模验证；`pnpm typecheck && pnpm lint:arch && pnpm test`。
-- **完成证据**：`(pending)`
+- **完成证据**：`7dab007` + merge `d417f13`（ExpressionWeightsSchema.custom；VoiceActionGuard 大小写/眼部属性/互斥清理；客户端 Float32Array 槽位/弹簧/整型互斥邻接表 + 零分配 useFrame；CatSmile/WinkTongue/TongueOut 纳入 0.65 口型钳制、Eye* 纳入眨眼守护、7 新表情激活；`m4-expression-pipeline.test.ts` 10 tests PASS）。
 
-#### `[ ] M4.3` · 统一 SAIBA `PerformanceScore` IR + 无头 `ClientSessionOrchestrator`
+#### `[~] M4.3` · 统一 SAIBA `PerformanceScore` IR + 无头 `ClientSessionOrchestrator`
 - **依赖**：M4.2、M1.2、M2.2
 - **改动**：
   - 新增 `packages/protocol/src/performance.ts`：收敛语音 `<seg/>`、IM Stage B、主动来电与 `somaticPriming` 为共享 `PerformanceCue` / `PerformanceScore` IR（向后兼容旧类型）；允许 IM Stage B 输出极简可选 `performanceCue` 经 `VoiceActionGuard` 校验驱动 5 通道编排与 Foley。
@@ -251,7 +249,7 @@
 - **门禁**：`pnpm typecheck && pnpm lint:arch && pnpm test && pnpm verify:sync`。
 - **完成证据**：`(pending)`
 
-#### `[ ] M4.4` · 可插拔 `BodyRealizer` 多躯体统一 + `SomaticBiasProfile` 体态微习惯漂移
+#### `[~] M4.4` · 可插拔 `BodyRealizer` 多躯体统一 + `SomaticBiasProfile` 体态微习惯漂移
 - **依赖**：M4.3、M3.3
 - **改动**：
   - 定义窄接口 `BodyRealizer`（`applyPerformanceCue` / `applySomaticBias` / `applyLipSync`）；新增 `apps/client/src/session/body-realizer.ts`、`vrm-body-realizer.ts`、`apps/showcase/src/adapters/live2d-body-realizer.ts`；重构 `apps/showcase/src/adapters/showcase-sync.ts` 削减逆向 3D→2D 翻译胶水。
@@ -263,23 +261,23 @@
 
 ### M5 · 原语 5 · 遥测到离线自校准闭环桥
 
-#### `[ ] M5.1` · 离线 `TelemetryDigestor`（零热路径侵入）
+#### `[x] M5.1` · 离线 `TelemetryDigestor`（零热路径侵入）
 - **依赖**：M0.2、M4.1
 - **改动**：
   - 新增 `scripts/digest-telemetry.ts`：流式读取 `data/traces/YYYY-MM-DD-*.jsonl`（默认 7 天），读取 `neeko.embodiment.act`、`neeko.voice.turn`、`neeko.memory.retrieve`、`gen_ai.chat` span；入口强制丢弃 `prompt.content`、`completion.content` 与一切非数值自由文本，仅产出纯数值聚合 `data/telemetry-digest/YYYY-MM-DD.json`。
   - 样本量门控 `N >= 30` 且越容差才建议：按 TTS 厂商统计 `segment_start_drift_ms` 中位数/P90 校准 `VENDOR_SPEECH_RATES_CPS`（minimax 4.6 / fish 5.1 / default 4.4）；按 `neeko.memory.retrieve` 置信度分桶校准 `DEFAULT_FAST_CONFIDENCE_THRESHOLD`（0.72）；汇总 `guard_flags`、`arbiter_flags`、`narrated_false_done` Top 列表。
   - 新增 `tests/eval/telemetry-digestor.test.ts`、`package.json` 增 `telemetry:digest`。
 - **门禁**：含伪造敏感原文的 JSONL 夹具证实产出零原文泄露、统计数值精确；`pnpm typecheck && pnpm test`。
-- **完成证据**：`(pending)`
+- **完成证据**：`b6fc107` + merge `3985c20`（流式 7 天窗口、入口白名单数值聚合零原文泄露、N≥30 + 容差门控、TTS 厂商 CPS / memory 阈值 / guard·arbiter·narrated_false_done Top 列表、原子写 `data/telemetry-digest/YYYY-MM-DD.json`、`pnpm telemetry:digest`；`tests/eval/telemetry-digestor.test.ts` 7/7 PASS）。
 
-#### `[ ] M5.2` · 合法桥接 `SelfEvoOrchestrator` 污点防火墙入口
+#### `[x] M5.2` · 合法桥接 `SelfEvoOrchestrator` 污点防火墙入口
 - **依赖**：M5.1
 - **改动**：
   - 越 `tests/eval/baselines/main.json` 棘轮容差的聚合指标封装为合法 `SelfEvoTriggerInput`（`source: 'telemetry_aggregate'`，`trustLevel: 'system_aggregate'`，`tainted: false`，`anonymized: true`），仅通过显式 `--propose` 提交至 `POST /internal/self-evo/propose`。
   - 验证 L1 隔离 worktree + 5/5 门禁开 PR、L3 停 `DeferredApproval`、L4（含 `owner-auth.ts`）硬拦截；沙箱自动 git push / 异步完成监听维持条件触发，当前保留显式 owner `/open-pr` 回执。
   - 修改 `scripts/digest-telemetry.ts`、`apps/brain/src/__tests__/self-evo-orchestrator.test.ts`、`tests/eval/platform/suites/self-evo-suite.ts`。
 - **门禁**：`pnpm verify:self-evo && pnpm verify:all`（5/5 支柱全绿）。
-- **完成证据**：`(pending)`
+- **完成证据**：`b6fc107` + merge `3985c20`（越阈聚合封装 `telemetry_aggregate/system_aggregate/tainted:false/anonymized:true`，仅 `--propose` 提交 `/internal/self-evo/propose`，客户端+服务端污点拒绝，L1 隔离 worktree + 5/5 门禁、L3 DeferredApproval、L4 owner-auth 硬阻断；`verify:self-evo` 4/4 PASS、`verify:all` 5/5 PASS；`eval:golden` 19/19）。
 
 ---
 
@@ -297,11 +295,11 @@
 - **门禁**：`pnpm typecheck && pnpm lint:arch`（13/13）+ `pnpm test` + `pnpm eval:golden` + `pnpm eval:orchestration` + `pnpm verify:all`（5/5）全绿；窄屏 `390×844` 视觉巡检无穿模与字幕遮挡。
 - **完成证据**：`(pending)`
 
-#### `[ ] M6.2` · SimulatorBox Docker Desktop 真容器烟测
+#### `[~] M6.2` · SimulatorBox Docker Desktop 真容器烟测
 - **依赖**：M0.2（可随时并行）
 - **验收**：启动 Docker Desktop，锁定 `deploy/mcp-host/agentgateway` 镜像固定 tag/digest，实测 `coding_net` (`internal: true`) 经 `egress-proxy /openai/v1 backendAuth` 凭证注入、`coding-sandbox` 零明文密钥、`browser-runtime --no-webmcp` 与 `durable_sleep` 双端重启恢复；补充 `apps/mcp-host` 本地开发加载根 `.env` 说明。
 - **门禁**：真容器 `docker compose up` 全绿；`coding-sandbox` 无法直连外网且 env 零敏感密钥；审批挂起跨容器重启零重复副作用。
-- **完成证据**：`(pending)`
+- **完成证据**：`439b58f` + merge `91cd2c0`（锁定 `agentgateway:v1.8.1@sha256:d629…b695`，修正旧 0.4.24 与配置不兼容；`docker compose config` 校验通过；实启 agentgateway 1.8.1 配置校验通过；真容器验证 `coding_net internal:true` 无法直连外网 + `/openai/v1` 剥离客户端伪造 Authorization 并由 egress-proxy backendAuth 注入；`coding-sandbox` 渲染 env 零模型/控制面密钥；`--no-webmcp` 代码/测试 fail-closed；mcp-host 65 测试含 `durable_sleep` 双端恢复通过；补充本地 `.env` 加载说明。未完成项：当前 Dockerfile 镜像重建受外网下载限速超时阻塞，未跑通 `compose up` 当前代码真容器；已有旧镜像过期未冒充通过，Docker Desktop 保持运行供重试）。
 
 ---
 
@@ -320,5 +318,7 @@
 
 ## 4. 阻塞与待决问题（Open Questions）
 
-- 暂无阻塞；四项拍板已按推荐采纳写入决策日志。
-- 外部依赖：真实商业 LLM / 真麦语音 / Docker Desktop 真容器（M6）若本地不可用，将以确定性回环与夹具验收并在证据栏如实标注，不用 mock 冒充真实容器。
+- 待决/阻塞：
+  - M6.2 当前镜像 `docker compose build` 受外网下载限速（apt/npm ~30–100 KB/s）多次超时，尚未完成当前代码真容器 `compose up`；网络条件允许后执行 `docker compose -f deploy/mcp-host/docker-compose.yml build && up -d` 并复核重启恢复。
+  - M6.1 真实商业 LLM/真麦/窄屏视觉巡检为本地外部依赖；将提供确定性 6 幕回环验收脚本并如实标注未执行的真实外部段。
+  - 外部依赖：真实商业 LLM / 真麦语音 / Docker Desktop 真容器（M6）若本地不可用，将以确定性回环与夹具验收并在证据栏如实标注，不用 mock 冒充真实容器。

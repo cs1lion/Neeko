@@ -2,36 +2,31 @@
 
 > **Rule**: Strictly ≤80 lines. Update at the end of every session/PR so any new session recovers exact progress in <2 minutes.
 
-- **Last Updated**: 2026-12-14 (M0 complete @ `3f575f9`: agent-base-v2 substrate + rebased performance orchestrator merged on `main`)
+- **Last Updated**: 2026-12-14 (M0–M2 complete; M3.1–M3.4, M4.1–M4.2, M5 merged on `main`; M3.5-L1, M4.3–M4.4, split-memory.sqlite wiring & M6.1 closure in final parallel pass)
 - **Active Plan**: [docs/FLOW_CLOSURE_PLAN.md](FLOW_CLOSURE_PLAN.md) — 21 atomic slices (M0–M6) for 6 flow closures, 5 primitives & MindMem (arXiv:2611.16223v1); Wave 0–4 + MindMem+ Fast-Clock + Bionic Closure previously merged.
-- **Current Slice**: **M1.1** — protocol `session.projected` + snapshot fields, `submitTask` `agent_sessions` creation, on-demand `SessionMonitor`.
+- **Current Slice**: **M6.1** closure + final merges (M4.3/M4.4, M3.5 L1, memory.sqlite split store, voice stress golden).
 - **Project Board (SSOT)**: [Neeko Evolution Board #1](https://github.com/users/cs1lion/projects/1) (sync at M-stage milestones per D-07)
-- **Green Gate Baseline**: `pnpm typecheck` PASS; `pnpm lint:arch` 12/12; `pnpm test` 119 files / 740 tests PASS; `pnpm eval:golden` 18/18; `pnpm eval:orchestration` PASS; `pnpm verify:all` 5/5 pillars PASS.
+- **Green Gate Baseline**: `pnpm typecheck` PASS; `pnpm lint:arch` 13/13; `pnpm eval:golden` 19/19; `pnpm eval:orchestration` PASS; `pnpm verify:self-evo` 4/4; `pnpm verify:all` 5/5 PASS. Full `pnpm test` grows past 130 files / 790 tests; isolated timing flakes under heavy parallel load (must rerun final green after all merges).
 - **Workspace Snapshot**:
-  - `D:\Neeko-project` (`main` @ `3f575f9`) — active implementation tree
-  - `D:\Neeko-agent-base` (`feat/agent-base-v2` @ `c5be89f`) — merged via `fa17d97`
-  - `D:\Neeko-orchestrator` (`feat/performance-orchestrator` @ `3f575f9`) — merged fast-forward
-  - `D:\Neeko-Mem` — docs-only (3 files), zero `src/`, pending M3.1 absorption/archive
-  - `D:\Neeko-lookdev` — absent (verified); `D:\Neeko-rendering-lab` untouched
+  - `D:\Neeko-project` (`main`) — integration tree; HEAD `1f717d0` + M4/M5/M6.2 merges
+  - `D:\Neeko-agent-base` (`feat/agent-base-v2` @ `c5be89f`) — merged (`fa17d97`)
+  - `D:\Neeko-orchestrator` (`feat/performance-orchestrator` @ `3f575f9`) — merged
+  - `D:\Neeko-Mem` — docs archived to `docs/memory/`; `D:\Neeko-lookdev` absent; `D:\Neeko-rendering-lab` untouched
 
-## 1. Completed on `main` (pre-flow-closure baseline)
-- **Wave 1–2 (`#63/#66/#67/#68/#75/#77`)**: telemetry redaction/W3C, single-box patrol, MindMem 21 slots + byte-stable IM/voice contexts, Conway MindReasoner, chunked Dreaming v2, anticipatory cards/open-loop engine.
-- **Wave 3 (`#69/#70/#78`)**: persona/prompt cache split, ChannelSelective choreography + Foley, 5-vowel MFCC lipsync, VRM KTX2 slimming (~9.44 MB).
-- **Wave 4 P0 (`#72/#73/#74`)**: async idle FastDecision, greeting skip + approval dedup, stub cleanup + 3-strike breaker + voice task cancel.
-- **MindMem+ Fast-Clock (`9ba0b7b`)**: compiled dual-clock recall, SQLite v7 `trigger_cues_json`, MemReal-Bench `14/14` (DQA 4 + SMR-5 5 + Beyond-MindMem 5).
-- **Bionic Closure/Phoenix/Eval (`5e13bb7`)**: 7 AV disconnections closed, Protobuf OTLP to Phoenix, `seed:mindmem`, `eval:golden` `14/14`.
-- **Post-wave merges (`5dee2a1`, `ee77919`, `2cf8fa6`, `652f46e`)**: 11 AST invariants + timer FIFO tie-breakers; Live2D/VRM showcase comparison; desktop cel-shading pipeline; natural stance + LookDev QA switches.
+## 1. Completed Flow-Closure Slices
+- **M0** `[x]`: orchestrator checkpoint `d45ec02`, docs `2ee66b8`, agent-base merge `fa17d97`, L4 security paths + Rule 12 `48ba206`, orchestrator rebase `3f575f9`.
+- **M1** `[x]`: `dea2fbd` + `72ff230` + `8a03e35` (session.projected, submitTask agent_sessions + <2ms, on-demand SessionMonitor, snapshot fields); `1c009d2` + `4aaebd7` (RoomAmbient/HudBridge/CollaborativeMemory, dual-WS fan-out, `session_hud_consistency_rate == 1`); `f6d4d13` (Deferred Stage B milestone narration, structured coordinator notify, voice gap queue / IM fallback, persisted idempotency).
+- **M2** `[x]`: `4aaebd7` + `8ace5a1` (nonlinear boundary-damped AffectStimulus/AffectDelta, 9 primary 0ms stimuli, Stage B/voice summary affectDelta + taint firewall, emotional residue episodes, 0ms room-entry somaticPriming).
+- **M3** `[~]`: `3358e76` + `669b49c` (@neeko/memory 6-method engine + 5 ports, standalone `memory.sqlite` + idempotent v7 migration, Rule 13, R02/R06/W05/混合 FTS5+ / Top-8); `1f717d0` (live-delta W02/W05/W09 + SomaticBias snapshot wired); `f37bb9d` (M3.4 fast-recall endpoint + 25ms fuse + voice.somatic_event); M3.5 L2 datasets/replay `25f5e9f`/`66ab116`/`97e88f5` + L3 `e40b255`; L1 redlines and production split-store wiring in parallel.
+- **M4** `[~]`: M4.1/M4.2 `7dab007` + merge `d417f13` (TTS prosody, WSS segment_timing, VRMA clip duration, 100ms anticipation, 25-channel data-driven expressions + 7 new expressions + mouth/blink guards); M4.3/M4.4 in parallel.
+- **M5** `[x]`: `b6fc107` + merge `3985c20` (numeric-only TelemetryDigestor, N>=30 tolerance gating, legal `telemetry_aggregate` SelfEvo bridge, zero prose leakage, verify:self-evo/all).
+- **M6** `[~]`: M6.2 `439b58f` + merge `91cd2c0` (agentgateway v1.8.1 digest pin, compose config validated, live internal coding_net + backendAuth injection, zero-secret sandbox env, durable restart tests; current-code image rebuild blocked by slow external downloads); M6.1 closure pending.
 
-## 2. Flow Closure Progress (SSOT: FLOW_CLOSURE_PLAN.md)
-- **M0** `[x]` DONE: orchestrator protected (`d45ec02`), docs (`2ee66b8`), agent-base merged (`fa17d97`) + L4/Rule 12 (`48ba206`), orchestrator rebased + merged (`3f575f9`).
-- **M3.5 预置** `[~]` DONE (L2 slice): `tests/eval/datasets/{timeline-30d-v1,queries-v1}.jsonl` + `memory-l2-replay-v1.json` frozen; `scripts/validate-memory-dataset.ts` + `scripts/eval-memory-l2.ts` wired into `memory-suite.ts` (static contract + 30-day FixedClock replay metrics/gates), `pnpm eval:l2`, `pnpm validate:memory-dataset`, `pnpm eval:memory`, CI `Validate memory L2 dataset` + `Memory L2 30-day replay`, contract/replay tests and `baselines/main.json`. Replay baseline: overall Recall@K 0.9571 / Noise 0 / Supersede 1.0 / Compliance 1.0 / mean 179.2 tokens; L1/L3 & M3.3/M3.4 engine features remain.
-- **M1** `[~]` IN_PROGRESS: M1.1 protocol/session projection wiring next; M2–M6 pending in order.
+## 2. Next Concrete Step
+1. Merge final parallel branches (M4.3/M4.4, M3.5 L1, split memory.sqlite production store, voice stress golden) and resolve conflicts.
+2. Run deterministic 6-act M6.1 closure verification + final full gates: `pnpm typecheck && pnpm lint:arch && pnpm test && pnpm eval:golden && pnpm eval:orchestration && pnpm verify:all`.
+3. Update FLOW_CLOSURE_PLAN/CURRENT_STATE evidence; document external-dependency limits (real LLM/mic, Docker image download).
 
-## 3. Next Concrete 30-Min Step
-1. Execute **M1.1**: add `session.projected` + snapshot fields (`activeAgentSessions`, `somaticPriming`, `somaticBias`); auto-create `agent_sessions` in `RemoteTaskCoordinator.submitTask()`; on-demand `SessionMonitor` start/stop.
-2. Then **M1.2** projection subscribers (`RoomAmbient` / `HudBridge` / `CollaborativeMemory`) and **M1.3** milestone narration.
-3. Then **M2** affective appraisal + somatic priming.
-
-## 4. Reserved Span Inventory
+## 3. Reserved Span Inventory
 - Emitted now: `neeko.client.turn`, `neeko.im.turn`, `neeko.system.turn`, `neeko.voice.turn`, `gen_ai.chat`, `gen_ai.tool.call`, `neeko.mcp.execute`, `neeko.mcp.callback`, `neeko.memory.retrieve`, `neeko.memory.consolidate`, `neeko.jev.route`, `neeko.embodiment.act`.
 - Reserved: `(none)`.
