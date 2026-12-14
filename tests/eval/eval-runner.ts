@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { FileMemoryStore, removeTreeRobust } from '../../packages/memory/src/index.js';
 import {
   createFixedClock,
@@ -60,6 +61,7 @@ export interface BionicEvalReport {
   readonly p95SegmentEndOverflowMs: number;
   readonly timeWarpSafetyRate: number;
   readonly orchestrationBargeInCleanRate: number;
+  readonly orchestrationLiveBoundaryCleanRate: number;
   readonly results: readonly GoldenCaseResult[];
 }
 
@@ -497,6 +499,8 @@ export async function runBionicGoldenEval(): Promise<BionicEvalReport> {
     let s6BargeClean = 0;
     const s6StartDriftsMs: number[] = [];
     const s6EndOverflowsMs: number[] = [];
+    let s6LiveBoundaryTotal = 0;
+    let s6LiveBoundaryClean = 0;
 
     for (const tc of S6_ORCHESTRATION_GOLDEN_CASES) {
       const t0 = performance.now();
@@ -667,6 +671,108 @@ export async function runBionicGoldenEval(): Promise<BionicEvalReport> {
           latencyMs: Math.round((performance.now() - t0) * 100) / 100,
           detail: `slowScale=${plan.timeScale} fastScale=${fastPlan.timeScale} holdActive=${plan.holdActive} holdMs=${plan.holdDurationMs}`,
         });
+      } else if (tc.kind === 'live_boundary_full_chain') {
+        s6LiveBoundaryTotal += 1;
+        s6ParseTotal += 1;
+        const script = tc.streamScript ?? '';
+        const parsedSegments: Array<{
+          attrs: Record<string, string>;
+          text: string;
+          hadDirective: boolean;
+        }> = [];
+        let currentAttrs: Record<string, string> | null = null;
+        let currentText = '';
+        let spoken = '';
+        const flush = () => {
+          if (currentAttrs !== null || currentText.length > 0) {
+            parsedSegments.push({
+              attrs: currentAttrs ?? {},
+              text: currentText,
+              hadDirective: currentAttrs !== null,
+            });
+          }
+          currentAttrs = null;
+          currentText = '';
+        };
+        const parser = new DirectiveStreamParser(
+          {
+            onDirective: (attrs) => {
+              if (currentAttrs !== null || currentText.length > 0) flush();
+              currentAttrs = attrs;
+            },
+            onText: (text) => {
+              currentText += text;
+              spoken += text;
+            },
+          },
+          { allowMultiSegment: true, maxSegments: 4, maxBodyChars: 120 },
+        );
+        const pattern = tc.chunkPattern && tc.chunkPattern.length > 0 ? tc.chunkPattern : [tc.chunkSize ?? 2];
+        let cursor = 0;
+        let patternIndex = 0;
+        while (cursor < script.length) {
+          const size = Math.max(1, pattern[patternIndex % pattern.length] ?? 2);
+          parser.push(script.slice(cursor, cursor + size));
+          cursor += size;
+          patternIndex += 1;
+        }
+        parser.finish();
+        flush();
+
+        const hasRawLeak = /<(seg|act)\b|\/?>/i.test(spoken);
+        const expectedSegments = tc.expectedSegments ?? [];
+        const bodyState = tc.bodyState ?? { posture: 'sit', outfit: 'work', lastInteractionSec: 0 };
+        let segmentsOk = parsedSegments.length === (tc.expectedSegmentCount ?? expectedSegments.length);
+        segmentsOk = segmentsOk && spoken === (tc.expectedSpokenText ?? '');
+        const mismatches: string[] = [];
+        if (!segmentsOk) {
+          mismatches.push(`segments=${parsedSegments.length}/${tc.expectedSegmentCount ?? expectedSegments.length}`);
+        }
+        if (spoken !== (tc.expectedSpokenText ?? '')) {
+          mismatches.push(`spokenLen=${spoken.length}/${(tc.expectedSpokenText ?? '').length}`);
+        }
+        if (segmentsOk) {
+          guard.resetCooldowns();
+          for (let i = 0; i < expectedSegments.length; i += 1) {
+            const actual = parsedSegments[i]!;
+            const expected = expectedSegments[i]!;
+            if (
+              actual.text !== expected.text ||
+              actual.hadDirective !== expected.hadDirective ||
+              !isDeepStrictEqual(actual.attrs, expected.attrs)
+            ) {
+              segmentsOk = false;
+              mismatches.push(`seg${i}:parse`);
+              continue;
+            }
+            const split = extractDualTrackSegment(actual.attrs);
+            const report = guard.guardWithReport(split.avatarRawAttrs, bodyState);
+            if (!isDeepStrictEqual(split.audio, expected.audio)) {
+              segmentsOk = false;
+              mismatches.push(`seg${i}:audio`);
+            }
+            if (!isDeepStrictEqual(report.guardFlags, expected.guardFlags)) {
+              segmentsOk = false;
+              mismatches.push(`seg${i}:flags=${report.guardFlags.join(',')}`);
+            }
+            if (!isDeepStrictEqual(report.directive, expected.directive)) {
+              segmentsOk = false;
+              mismatches.push(`seg${i}:directive`);
+            }
+          }
+        }
+        const passed = !hasRawLeak && segmentsOk;
+        if (passed) {
+          s6ParseClean += 1;
+          s6LiveBoundaryClean += 1;
+        }
+        results.push({
+          id: tc.id,
+          scenario: tc.scenario,
+          passed,
+          latencyMs: Math.round((performance.now() - t0) * 100) / 100,
+          detail: `segments=${parsedSegments.length} rawLeak=${hasRawLeak}${mismatches.length > 0 ? ` mismatches=[${mismatches.join(',')}]` : ''}`,
+        });
       } else if (tc.kind === 'barge_in_cancel') {
         s6BargeTotal += 1;
         const bus = new DefaultTurnInterruptBus();
@@ -757,6 +863,8 @@ export async function runBionicGoldenEval(): Promise<BionicEvalReport> {
       p95SegmentEndOverflowMs: percentile95(s6EndOverflowsMs),
       timeWarpSafetyRate: s6WarpTotal > 0 ? s6WarpSafe / s6WarpTotal : 1,
       orchestrationBargeInCleanRate: s6BargeTotal > 0 ? s6BargeClean / s6BargeTotal : 1,
+      orchestrationLiveBoundaryCleanRate:
+        s6LiveBoundaryTotal > 0 ? s6LiveBoundaryClean / s6LiveBoundaryTotal : 1,
       results,
     };
   } finally {

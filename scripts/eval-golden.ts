@@ -20,6 +20,7 @@ console.log(
       p95SegmentEndOverflowMs: report.p95SegmentEndOverflowMs,
       timeWarpSafetyRate: report.timeWarpSafetyRate,
       orchestrationBargeInCleanRate: report.orchestrationBargeInCleanRate,
+      orchestrationLiveBoundaryCleanRate: report.orchestrationLiveBoundaryCleanRate,
     },
     null,
     2,
