@@ -116,6 +116,19 @@ export const MentalSlotItemSchema = z.object({
   episodeIds: z.array(z.string().min(1)).default([]),
   resolved: z.boolean().optional(),
   updatedAt: z.string().datetime(),
+  /** Optional context in which this item applies (allows situational coexistence). */
+  situationalScope: z.string().min(1).optional(),
+  /** True when a newer owner statement/consolidation superseded this item (W02). */
+  superseded: z.boolean().optional(),
+  supersededBy: z.string().min(1).optional(),
+  validFrom: z.string().datetime().optional(),
+  validUntil: z.string().datetime().optional(),
+  lastMentionedAt: z.string().datetime().optional(),
+  mentionCount: z.number().int().nonnegative().optional(),
+  /** FadeMem semantic salience in [0, 1]. */
+  salience: z.number().min(0).max(1).optional(),
+  /** FadeMem differential half-life in days (milestone ~180d vs trivia ~21d, W08). */
+  decayHalfLifeDays: z.number().positive().optional(),
 });
 export type MentalSlotItem = z.infer<typeof MentalSlotItemSchema>;
 
@@ -163,6 +176,8 @@ export const MindReasonerOutputSchema = z.object({
   interactionMode: MemoryModeAffinitySchema,
   selectedSlots: z.array(MindSelectionSchema).default([]),
   ftsHints: z.array(z.string().min(1)).max(5).optional(),
+  /** LLM-picked episode IDs from the Top-8 compact FTS candidates (merged & capped at 16). */
+  selectedEpisodeIds: z.array(z.string().min(1)).default([]),
 });
 export type MindReasonerOutput = z.infer<typeof MindReasonerOutputSchema>;
 
@@ -172,6 +187,13 @@ export const MindExplicitMemorySchema = z.object({
   linkedExcerpts: z.array(z.string()),
 });
 export type MindExplicitMemory = z.infer<typeof MindExplicitMemorySchema>;
+
+export const MindLinkedEvidenceSchema = z.object({
+  episodeId: z.string().min(1),
+  slotKey: z.string().min(1).optional(),
+  excerpt: z.string(),
+});
+export type MindLinkedEvidence = z.infer<typeof MindLinkedEvidenceSchema>;
 
 export const MindReasonerStrategySchema = z.enum([
   'fast_first',
@@ -190,6 +212,8 @@ export const MindPersonaGuidanceSchema = z.object({
   silentInformCues: z.array(z.string()),
   recencyOverrideNote: z.string().optional(),
   dqaExcerpts: z.array(z.string()).optional(),
+  selectedEpisodeIds: z.array(z.string().min(1)).max(16).optional(),
+  linkedEvidence: z.array(MindLinkedEvidenceSchema).max(16).optional(),
   engine: MindReasonerEngineSchema.optional(),
   latencyMs: z.number().nonnegative().optional(),
   confidence: z.number().min(0).max(1).optional(),

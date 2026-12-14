@@ -2226,7 +2226,6 @@ export class SqliteBrainStore implements BrainStore {
     const visibilityScope = input.visibilityScope ?? `private:${characterId}`;
     const epistemicKind: EpistemicKind = input.epistemicKind ?? 'observation';
     const confidence = Math.max(0, Math.min(1, input.confidence ?? 0.85));
-    const evidenceSessionCount = Math.max(0, Math.floor(input.evidenceSessionCount ?? 1));
     const updatedAt = input.updatedAt ?? this.clock.nowIso();
 
     return this.runInTransaction(() => {
@@ -2235,6 +2234,15 @@ export class SqliteBrainStore implements BrainStore {
       ).get(characterId, input.slotKey) as
         | Parameters<SqliteBrainStore['mapMentalSlotRow']>[0]
         | undefined;
+
+      // Honour explicit real evidenceSessionCount updates (fixes MAX() deadlock on
+      // recomputed/downgraded session counts, R06).
+      const evidenceSessionCount =
+        input.evidenceSessionCount !== undefined
+          ? Math.max(0, Math.floor(input.evidenceSessionCount))
+          : existingRow
+            ? existingRow.evidence_session_count
+            : 1;
 
       const existingProvenance = existingRow
         ? (JSON.parse(existingRow.provenance_episode_ids_json) as string[])
@@ -2246,9 +2254,10 @@ export class SqliteBrainStore implements BrainStore {
       const existingTriggerCues = existingRow?.trigger_cues_json
         ? (JSON.parse(existingRow.trigger_cues_json) as string[])
         : [];
+      // Explicit triggerCues replace stale cues (W02 supersede); omitted preserves existing.
       const mergedTriggerCues = Array.from(
         new Set(
-          [...existingTriggerCues, ...(input.triggerCues ?? [])]
+          (input.triggerCues !== undefined ? input.triggerCues : existingTriggerCues)
             .map((c) => c.trim())
             .filter((c) => c.length > 0),
         ),
@@ -2274,7 +2283,7 @@ export class SqliteBrainStore implements BrainStore {
           items_json = excluded.items_json,
           epistemic_kind = excluded.epistemic_kind,
           confidence = excluded.confidence,
-          evidence_session_count = MAX(mental_state_slots.evidence_session_count, excluded.evidence_session_count),
+          evidence_session_count = excluded.evidence_session_count,
           mode_affinity = excluded.mode_affinity,
           visibility_scope = excluded.visibility_scope,
           trigger_cues_json = excluded.trigger_cues_json,

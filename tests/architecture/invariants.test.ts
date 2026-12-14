@@ -346,31 +346,41 @@ describe('Monorepo architecture invariants', () => {
   });
 
   it('Rule 7: brain-store time ORDER BY queries include deterministic tie-breakers & Promise.allSettled results are never discarded', () => {
-    const storePath = path.join(REPO_ROOT, 'apps/brain/src/brain-store.ts');
-    const storeSf = parseSourceFile(storePath);
+    const orderBySources = [
+      { relPath: 'apps/brain/src/brain-store.ts', filePath: path.join(REPO_ROOT, 'apps/brain/src/brain-store.ts') },
+      {
+        relPath: 'packages/memory/src/storage/sqlite-repo.ts',
+        filePath: path.join(REPO_ROOT, 'packages/memory/src/storage/sqlite-repo.ts'),
+      },
+    ];
     const orderByViolations: string[] = [];
 
-    const visitSql = (node: ts.Node) => {
-      let text: string | null = null;
-      if (ts.isNoSubstitutionTemplateLiteral(node) || ts.isStringLiteral(node)) {
-        text = node.text;
-      } else if (ts.isTemplateExpression(node)) {
-        text = [node.head.text, ...node.templateSpans.map((s) => s.literal.text)].join(' ');
-      }
-      if (text && /\bORDER\s+BY\b/i.test(text)) {
-        const idx = text.search(/\bORDER\s+BY\b/i);
-        const clause = text.slice(idx);
-        if (
-          /\b(created_at|next_fire_at|requested_at|updated_at)\b/i.test(clause) &&
-          !/\b(rowid|seq|id)\b/i.test(clause)
-        ) {
-          const line = storeSf.getLineAndCharacterOfPosition(node.getStart(storeSf)).line + 1;
-          orderByViolations.push(`apps/brain/src/brain-store.ts:${line} -> ${clause.trim()}`);
+    for (const source of orderBySources) {
+      if (!fs.existsSync(source.filePath)) continue;
+      const storeSf = parseSourceFile(source.filePath);
+      const visitSql = (node: ts.Node) => {
+        let text: string | null = null;
+        if (ts.isNoSubstitutionTemplateLiteral(node) || ts.isStringLiteral(node)) {
+          text = node.text;
+        } else if (ts.isTemplateExpression(node)) {
+          text = [node.head.text, ...node.templateSpans.map((s) => s.literal.text)].join(' ');
         }
-      }
-      ts.forEachChild(node, visitSql);
-    };
-    visitSql(storeSf);
+        if (text && /\bORDER\s+BY\b/i.test(text)) {
+          const idx = text.search(/\bORDER\s+BY\b/i);
+          const clause = text.slice(idx);
+          if (
+            /\b(created_at|next_fire_at|requested_at|updated_at)\b/i.test(clause) &&
+            !/\b(rowid|seq|id)\b/i.test(clause)
+          ) {
+            const line =
+              storeSf.getLineAndCharacterOfPosition(node.getStart(storeSf)).line + 1;
+            orderByViolations.push(`${source.relPath}:${line} -> ${clause.trim()}`);
+          }
+        }
+        ts.forEachChild(node, visitSql);
+      };
+      visitSql(storeSf);
+    }
     expect(orderByViolations).toEqual([]);
 
     const allSettledViolations: string[] = [];
@@ -550,6 +560,42 @@ describe('Monorepo architecture invariants', () => {
     }
     expect(brokenLinks).toEqual([]);
     expect(staleRefs).toEqual([]);
+  });
+
+  it('Rule 13: packages/memory/src never reverse-imports apps/*, @neeko brain/gateway/client/mcp-host, or telemetry', () => {
+    const memorySrc = path.join(REPO_ROOT, 'packages/memory/src');
+    const forbiddenPackage = /^@neeko\/(?:brain|gateway|client|mcp-host)(?:\/|$)/;
+    const violations: string[] = [];
+
+    const checkSpecifier = (filePath: string, specifier: string, line: number) => {
+      if (
+        forbiddenPackage.test(specifier) ||
+        specifier === '@neeko/telemetry' ||
+        specifier.startsWith('@opentelemetry/') ||
+        specifier.startsWith('apps/') ||
+        specifier.startsWith('../../apps/') ||
+        specifier.startsWith('../../../apps/')
+      ) {
+        violations.push(`${rel(filePath)}:${line} imports "${specifier}"`);
+        return;
+      }
+      if (specifier.startsWith('.')) {
+        const resolved = path.resolve(path.dirname(filePath), specifier);
+        const relResolved = rel(resolved);
+        if (relResolved.startsWith('apps/') || relResolved.startsWith('packages/telemetry/')) {
+          violations.push(`${rel(filePath)}:${line} imports "${specifier}" (-> ${relResolved})`);
+        }
+      }
+    };
+
+    for (const file of walkTsFiles(memorySrc)) {
+      const sf = parseSourceFile(file);
+      for (const imp of extractImportSpecifiers(sf)) {
+        checkSpecifier(file, imp.specifier, imp.line);
+      }
+    }
+
+    expect(violations).toEqual([]);
   });
 
   it('Rule 11: governed-brain external tool ToolFacts always keep untrusted: true', () => {
