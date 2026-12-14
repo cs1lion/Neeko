@@ -114,6 +114,7 @@ export class SessionMonitor {
 
   private timer: ReturnType<typeof setInterval> | null = null;
   private polling = false;
+  private unsubscribeProjectionBus: (() => void) | null = null;
 
   constructor(options: SessionMonitorOptions) {
     this.brainStore = options.brainStore;
@@ -131,6 +132,15 @@ export class SessionMonitor {
       options.getLocalDateStr ?? (() => this.clock.nowIso().slice(0, 10));
     this.onMilestone = options.onMilestone;
     this.onLog = options.onLog;
+
+    // On-demand polling: any projection event re-evaluates whether active
+    // sessions exist, so `session.started` wakes the monitor and terminal
+    // events / drained polls put it back to sleep (InstaBox 30-min idle safe).
+    if (this.projectionBus) {
+      this.unsubscribeProjectionBus = this.projectionBus.subscribe(() => {
+        this.syncRunningState();
+      });
+    }
   }
 
   public start(): void {
@@ -149,6 +159,28 @@ export class SessionMonitor {
 
   public isRunning(): boolean {
     return this.timer !== null;
+  }
+
+  /** Start polling only when at least one non-terminal session exists; stop when drained. */
+  public syncRunningState(): boolean {
+    const hasActiveSessions =
+      this.brainStore.listAgentSessions({
+        statuses: ACTIVE_SESSION_STATUSES,
+        limit: 1,
+      }).length > 0;
+    if (hasActiveSessions) {
+      this.start();
+    } else {
+      this.stop();
+    }
+    return this.timer !== null;
+  }
+
+  /** Stop timer and detach bus subscription (process shutdown / test teardown). */
+  public dispose(): void {
+    this.stop();
+    this.unsubscribeProjectionBus?.();
+    this.unsubscribeProjectionBus = null;
   }
 
   public async pollOnce(): Promise<SessionPollResult> {
@@ -347,6 +379,17 @@ export class SessionMonitor {
       return { polled, updated, fuseTripped };
     } finally {
       this.polling = false;
+      // If polling was running and the last active session just settled,
+      // stop the timer even without a projection-bus subscriber.
+      if (
+        this.timer !== null &&
+        this.brainStore.listAgentSessions({
+          statuses: ACTIVE_SESSION_STATUSES,
+          limit: 1,
+        }).length === 0
+      ) {
+        this.stop();
+      }
     }
   }
 

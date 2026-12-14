@@ -29,6 +29,7 @@ import {
   evaluateEmotionMoment,
   systemClock,
   type AvatarCommand,
+  type AgentSessionStatus,
   type BrainDeltaEvent,
   type BrainEnvReady,
   type BrainHealthStatus,
@@ -50,10 +51,18 @@ import type { BrainStore, StoredInboxEvent } from './brain-store.js';
 import { LeaseLostError } from './brain-store.js';
 import { getLocalDateParts } from './cron.js';
 import { expressWithGuardrails, StubPersonaProvider } from './persona.js';
+import { compileSpeculativeWorkingSelf } from './speculative-working-self.js';
 import { combineSoulAndRules, loadSoulDocument, type SoulLoadResult } from './soul-loader.js';
 
 export const DEFAULT_NIGHTLY_DREAMING_TIMER_ID = 'tmr_nightly_dreaming' as const;
 export const DEFAULT_DAILY_TOKEN_BUDGET = 2_000_000 as const;
+
+const ACTIVE_AGENT_SESSION_STATUSES: readonly AgentSessionStatus[] = [
+  'queued',
+  'running',
+  'durable_sleep',
+  'waiting_approval',
+];
 
 export interface AlwaysOnBrainOptions {
   readonly brainStore: BrainStore;
@@ -997,6 +1006,16 @@ export class AlwaysOnBrain {
     const recentOutbox = this.brainStore.listRecentOutbox(20);
     const baseSummary = await this.memoryStore.getMemorySummary(pendingApprovals.length);
     const usage = this.brainStore.getDailyTokenUsage(this.getLocalDateStr());
+    const activeAgentSessions = this.brainStore.listAgentSessions({
+      statuses: ACTIVE_AGENT_SESSION_STATUSES,
+      limit: 20,
+    });
+    const speculative = compileSpeculativeWorkingSelf({
+      brainStore: this.brainStore,
+      moodState,
+      clock: this.clock,
+      voiceMemoryTokensUsed: 0,
+    });
 
     return {
       emotionState: moodState,
@@ -1011,6 +1030,8 @@ export class AlwaysOnBrain {
         dailyTokenUsage: usage.totalTokens,
         dailyTokenBudget: this.dailyTokenBudget,
       },
+      activeAgentSessions,
+      somaticPriming: speculative.somaticPriming,
     };
   }
 

@@ -1,7 +1,9 @@
 import {
   PROTOCOL_VERSION,
   ServerToClientMessageSchema,
+  isTerminalAgentSessionStatus,
   type ActiveCallInvite,
+  type AgentSessionRecord,
   type ApprovalDecision,
   type AvatarCommand,
   type ClientToServerMessage,
@@ -9,11 +11,14 @@ import {
   type EmotionState,
   type MemorySummary,
   type OutboxMessage,
+  type PreVerbalSomaticPriming,
+  type ProjectionEvent,
   type RoomAmbientState,
   type RoomInteractionPayload,
   type RoomWeatherState,
   type ServerToClientMessage,
   type SessionSnapshot,
+  type SomaticBiasProfile,
 } from '@neeko/protocol';
 import { createW3CTraceparent } from './traceparent.js';
 
@@ -48,6 +53,10 @@ export interface LiveConnectionState {
   readonly recentOutbox: readonly OutboxMessage[];
   readonly memorySummary: MemorySummary | null;
   readonly lastOutboxMessage: OutboxMessage | null;
+  readonly activeAgentSessions: readonly AgentSessionRecord[];
+  readonly somaticPriming: PreVerbalSomaticPriming | null;
+  readonly somaticBias: SomaticBiasProfile | null;
+  readonly latestProjectionEvent: ProjectionEvent | null;
 }
 
 export interface LiveConnectionMachineOptions {
@@ -75,6 +84,53 @@ function upsertPendingApproval(
     filtered.push(updated);
   }
   return filtered;
+}
+
+function applyProjectionToActiveSessions(
+  current: readonly AgentSessionRecord[],
+  event: ProjectionEvent,
+): readonly AgentSessionRecord[] {
+  if (isTerminalAgentSessionStatus(event.status)) {
+    return current.filter((session) => session.sessionId !== event.sessionId);
+  }
+  const existing = current.find((session) => session.sessionId === event.sessionId);
+  if (existing) {
+    return current.map((session) =>
+      session.sessionId === event.sessionId
+        ? {
+            ...session,
+            mode: event.mode,
+            status: event.status,
+            summary: event.summary,
+            costUsdMicros: event.costUsdMicros,
+            approvalId: event.approvalId ?? null,
+            updatedAt: event.timestamp,
+          }
+        : session,
+    );
+  }
+  const synthetic: AgentSessionRecord = {
+    sessionId: event.sessionId,
+    jobId: null,
+    requestId: '',
+    hostId: '',
+    mode: event.mode,
+    status: event.status,
+    title: event.summary.slice(0, 80) || event.sessionId,
+    summary: event.summary,
+    worktreePath: null,
+    approvalId: event.approvalId ?? null,
+    costUsdMicros: event.costUsdMicros,
+    budgetUsdMicros: null,
+    inputTokens: 0,
+    outputTokens: 0,
+    artifactRefs: [],
+    errorMessage: null,
+    createdAt: event.timestamp,
+    updatedAt: event.timestamp,
+    endedAt: null,
+  };
+  return [synthetic, ...current].slice(0, 20);
 }
 
 /**
@@ -107,6 +163,10 @@ export class LiveConnectionMachine {
     recentOutbox: [],
     memorySummary: null,
     lastOutboxMessage: null,
+    activeAgentSessions: [],
+    somaticPriming: null,
+    somaticBias: null,
+    latestProjectionEvent: null,
   };
 
   private readonly listeners = new Set<(state: LiveConnectionState) => void>();
@@ -391,6 +451,16 @@ export class LiveConnectionMachine {
       case 'weather.updated':
         this.setState({ ...baseUpdate, weatherState: msg.weatherState });
         break;
+      case 'session.projected':
+        this.setState({
+          ...baseUpdate,
+          latestProjectionEvent: msg.projection,
+          activeAgentSessions: applyProjectionToActiveSessions(
+            this.state.activeAgentSessions,
+            msg.projection,
+          ),
+        });
+        break;
     }
   }
 
@@ -414,6 +484,9 @@ export class LiveConnectionMachine {
       activeCallInvite: snapshot.activeCallInvite,
       recentOutbox: snapshot.recentOutbox,
       memorySummary: snapshot.memorySummary,
+      activeAgentSessions: snapshot.activeAgentSessions ?? [],
+      somaticPriming: snapshot.somaticPriming ?? null,
+      somaticBias: snapshot.somaticBias ?? null,
     });
   }
 }

@@ -487,6 +487,8 @@ export class GatewayServer {
         return { ...base, type: 'memory.updated', memorySummary: delta.memorySummary };
       case 'weather.updated':
         return { ...base, type: 'weather.updated', weatherState: delta.weatherState };
+      case 'session.projected':
+        return { ...base, type: 'session.projected', projection: delta.projection };
       case 'voice.task_completed':
         return null;
     }

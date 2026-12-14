@@ -228,3 +228,54 @@ export const PreVerbalSomaticPrimingSchema = z.object({
   generatedAt: z.string().datetime(),
 });
 export type PreVerbalSomaticPriming = z.infer<typeof PreVerbalSomaticPrimingSchema>;
+
+/**
+ * Pure semantic embodied-habit bias compiled from durable memory slots
+ * (no 3D/DOM dependencies). Every dimension is hard-clamped to [-1, 1].
+ */
+export const SOMATIC_BIAS_DIMENSIONS = [
+  'gazeDwellBias',
+  'closenessBias',
+  'blushSensitivity',
+  'smileBaseline',
+  'gestureTempoBias',
+  'voiceSoftnessBias',
+] as const;
+export type SomaticBiasDimension = (typeof SOMATIC_BIAS_DIMENSIONS)[number];
+
+export const SomaticBiasProfileSchema = z.object({
+  gazeDwellBias: z.number().min(-1).max(1),
+  closenessBias: z.number().min(-1).max(1),
+  blushSensitivity: z.number().min(-1).max(1),
+  smileBaseline: z.number().min(-1).max(1),
+  gestureTempoBias: z.number().min(-1).max(1),
+  voiceSoftnessBias: z.number().min(-1).max(1),
+});
+export type SomaticBiasProfile = z.infer<typeof SomaticBiasProfileSchema>;
+
+export const DEFAULT_SOMATIC_BIAS_PROFILE: SomaticBiasProfile = {
+  gazeDwellBias: 0,
+  closenessBias: 0,
+  blushSensitivity: 0,
+  smileBaseline: 0,
+  gestureTempoBias: 0,
+  voiceSoftnessBias: 0,
+};
+
+/** Clamp a partial/raw bias profile into the physical [-1, 1] envelope. */
+export function clampSomaticBiasProfile(
+  input: Partial<Record<SomaticBiasDimension, number>>,
+): SomaticBiasProfile {
+  const clamp = (value: number | undefined): number => {
+    if (value === undefined || !Number.isFinite(value)) return 0;
+    return Math.round(Math.max(-1, Math.min(1, value)) * 1000) / 1000;
+  };
+  return {
+    gazeDwellBias: clamp(input.gazeDwellBias),
+    closenessBias: clamp(input.closenessBias),
+    blushSensitivity: clamp(input.blushSensitivity),
+    smileBaseline: clamp(input.smileBaseline),
+    gestureTempoBias: clamp(input.gestureTempoBias),
+    voiceSoftnessBias: clamp(input.voiceSoftnessBias),
+  };
+}

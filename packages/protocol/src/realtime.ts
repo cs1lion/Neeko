@@ -12,6 +12,11 @@ import { TraceparentSchema } from './traceparent.js';
 import { EmotionStateSchema } from './emotion.js';
 import { RoomInteractionPayloadSchema, RoomWeatherStateSchema } from './room.js';
 import { VoiceTaskCompletedDeltaSchema } from './voice.js';
+import { AgentSessionRecordSchema, ProjectionEventSchema } from './agent-session.js';
+import {
+  PreVerbalSomaticPrimingSchema,
+  SomaticBiasProfileSchema,
+} from './memory-v2.js';
 
 export const PROTOCOL_VERSION = 1 as const;
 
@@ -24,6 +29,9 @@ export const SessionSnapshotSchema = z.object({
   activeCallInvite: ActiveCallInviteSchema.nullable(),
   recentOutbox: z.array(OutboxMessageSchema),
   memorySummary: MemorySummarySchema,
+  activeAgentSessions: z.array(AgentSessionRecordSchema).optional(),
+  somaticPriming: PreVerbalSomaticPrimingSchema.optional(),
+  somaticBias: SomaticBiasProfileSchema.optional(),
 });
 export type SessionSnapshot = z.infer<typeof SessionSnapshotSchema>;
 
@@ -85,6 +93,11 @@ export const ServerToClientMessageSchema = z.discriminatedUnion('type', [
     ...BaseServerEnvelopeFields,
     type: z.literal('weather.updated'),
     weatherState: RoomWeatherStateSchema,
+  }),
+  z.object({
+    ...BaseServerEnvelopeFields,
+    type: z.literal('session.projected'),
+    projection: ProjectionEventSchema,
   }),
   z.object({
     ...BaseServerEnvelopeFields,
@@ -174,6 +187,11 @@ export const BrainDeltaEventSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('weather.updated'),
     weatherState: RoomWeatherStateSchema,
+    timestamp: z.string().datetime(),
+  }),
+  z.object({
+    kind: z.literal('session.projected'),
+    projection: ProjectionEventSchema,
     timestamp: z.string().datetime(),
   }),
   VoiceTaskCompletedDeltaSchema,

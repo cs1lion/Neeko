@@ -13,10 +13,13 @@ import {
   RemoteTaskSubmitOutputSchema,
   ToolFactSchema,
   systemClock,
+  type AgentSessionMode,
+  type AgentSessionRecord,
   type Clock,
   type RemoteTask,
   type RemoteTaskEvent,
   type ToolFact,
+  type UnifiedProjectionBusPort,
 } from '@neeko/protocol';
 import type { SqliteBrainStore, StoredApprovalRecord } from './brain-store.js';
 import type { McpActionPlugin } from './tools/mcp-plugin.js';
@@ -37,7 +40,7 @@ import type { McpActionPlugin } from './tools/mcp-plugin.js';
 
 export interface RemoteTaskCoordinatorOptions {
   readonly brainStore: SqliteBrainStore;
-  readonly mcpPlugin: McpActionPlugin | null;
+  readonly mcpPlugin: McpActionCaller | null;
   readonly clock?: Clock;
   readonly hostId: string;
   readonly callbackUrl?: string;
@@ -45,6 +48,8 @@ export interface RemoteTaskCoordinatorOptions {
   readonly stalePollAfterMs?: number;
   /** Progress notifications are throttled to at most one Outbox message per interval. */
   readonly progressNotifyIntervalMs?: number;
+  /** Optional unified projection bus; `submitTask()` emits `session.started` into it. */
+  readonly projectionBus?: UnifiedProjectionBusPort;
 }
 
 export interface SubmitRemoteTaskParams {
@@ -80,6 +85,7 @@ export class RemoteTaskCoordinator {
   private readonly defaultTtlMs: number;
   private readonly stalePollAfterMs: number;
   private readonly progressNotifyIntervalMs: number;
+  private readonly projectionBus: UnifiedProjectionBusPort | null;
   private lastProgressNotifyAtMs = new Map<string, number>();
 
   constructor(options: RemoteTaskCoordinatorOptions) {
@@ -91,6 +97,7 @@ export class RemoteTaskCoordinator {
     this.defaultTtlMs = options.defaultTtlMs ?? 30 * 60_000;
     this.stalePollAfterMs = options.stalePollAfterMs ?? 60_000;
     this.progressNotifyIntervalMs = options.progressNotifyIntervalMs ?? 120_000;
+    this.projectionBus = options.projectionBus ?? null;
   }
 
   // ---------------------------------------------------------------------------
@@ -152,6 +159,7 @@ export class RemoteTaskCoordinator {
     // Idempotency: a retried submit for the same requestId keeps the FIRST
     // persisted job (host-side dedup may return a different jobId string).
     const { task: persisted, created } = this.brainStore.createRemoteTaskIdempotent(task);
+    this.ensureAgentSession(persisted, input.arguments, created);
 
     return {
       jobId: persisted.jobId,
@@ -160,6 +168,65 @@ export class RemoteTaskCoordinator {
       summary: persisted.summary,
       created,
     };
+  }
+
+  /**
+   * Every persisted remote task gets a 1:1 `agent_sessions` row so callbacks,
+   * SessionMonitor polling and HUD projection can resolve it by `jobId`.
+   * Emits `session.started` synchronously (<2ms) so SessionMonitor can wake
+   * on demand and the 3D desk reflects the running task.
+   */
+  private ensureAgentSession(
+    task: RemoteTask,
+    args: Record<string, unknown>,
+    created: boolean,
+  ): AgentSessionRecord {
+    const existing = this.brainStore.getAgentSessionByJobId(task.jobId);
+    if (existing && !created) {
+      return existing;
+    }
+
+    const nowIso = this.clock.nowIso();
+    const sessionId = existing?.sessionId ?? `sess_${task.jobId}`;
+    const rawBudget = args.budgetUsd;
+    const budgetUsdMicros =
+      typeof rawBudget === 'number' && Number.isFinite(rawBudget) && rawBudget >= 0
+        ? Math.floor(rawBudget * 1_000_000)
+        : null;
+    const session: AgentSessionRecord = this.brainStore.upsertAgentSession({
+      sessionId,
+      jobId: task.jobId,
+      requestId: task.requestId,
+      hostId: task.hostId,
+      mode: mapRemoteDomainToSessionMode(task.domain),
+      status: task.status,
+      title: task.toolName,
+      summary: task.summary,
+      worktreePath: existing?.worktreePath ?? null,
+      approvalId: task.approvalId ?? null,
+      costUsdMicros: existing?.costUsdMicros ?? 0,
+      budgetUsdMicros: existing?.budgetUsdMicros ?? budgetUsdMicros,
+      inputTokens: existing?.inputTokens ?? 0,
+      outputTokens: existing?.outputTokens ?? 0,
+      artifactRefs: task.artifactRefs,
+      errorMessage: task.errorMessage ?? null,
+      createdAt: existing?.createdAt ?? task.createdAt,
+      updatedAt: nowIso,
+      endedAt: existing?.endedAt ?? null,
+    });
+
+    this.projectionBus?.emit({
+      kind: 'session.started',
+      sessionId: session.sessionId,
+      mode: session.mode,
+      status: session.status,
+      summary: session.summary.length > 0 ? session.summary : `${session.title} 已提交`,
+      costUsdMicros: session.costUsdMicros,
+      approvalId: session.approvalId,
+      timestamp: nowIso,
+    });
+
+    return session;
   }
 
   // ---------------------------------------------------------------------------
@@ -589,6 +656,17 @@ function parseControlPayload(result: {
     throw new Error('Remote MCP host returned a non-object payload');
   }
   return parsed as Record<string, unknown>;
+}
+
+function mapRemoteDomainToSessionMode(domain: RemoteTask['domain']): AgentSessionMode {
+  switch (domain) {
+    case 'coding':
+      return 'coding';
+    case 'browser':
+      return 'browser';
+    case 'general':
+      return 'research';
+  }
 }
 
 function statusToEventKind(

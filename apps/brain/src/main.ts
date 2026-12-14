@@ -175,6 +175,10 @@ async function main(): Promise<void> {
     plugins.push(mcpPlugin);
   }
 
+  // Unified projection bus is created before the remote-task coordinator so
+  // submitTask() can auto-create agent_sessions and emit `session.started`.
+  const projectionBus = new UnifiedProjectionBus({ maxHistory: 500 });
+
   // Phase 3 (#37): remote task coordinator is only built when the host really
   // exposes the `tasks.*` control plane. A public MCP server (Simular Box et al.)
   // has native tools only — registering the façade there would send the model
@@ -190,6 +194,7 @@ async function main(): Promise<void> {
       callbackUrl,
       defaultTtlMs: Number(process.env.NEEKO_MCP_TASK_TTL_MS ?? 30 * 60_000),
       stalePollAfterMs: Number(process.env.NEEKO_MCP_STALE_POLL_MS ?? 60_000),
+      projectionBus,
     });
     // Model-facing façade — the ONLY model-reachable path into the coordinator.
     // Without it the Reasoning Loop could only call `tasks.submit` through the
@@ -205,7 +210,6 @@ async function main(): Promise<void> {
     tracer: telemetry.tracer,
   });
 
-  const projectionBus = new UnifiedProjectionBus({ maxHistory: 500 });
   const dailyUsdBudgetMicros = parseNonNegativeInt(
     process.env.NEEKO_DAILY_USD_BUDGET_MICROS,
     0,
@@ -321,9 +325,9 @@ async function main(): Promise<void> {
   brain.onDelta((events) => pusher.push(events));
 
   await brain.start();
-  if (remoteTaskCoordinator) {
-    sessionMonitor.start();
-  }
+  // Poll only when non-terminal sessions already exist (crash recovery);
+  // thereafter SessionMonitor auto-starts/stops from projection bus events.
+  sessionMonitor.syncRunningState();
 
   if (process.env.NODE_ENV !== 'production' && process.env.NEEKO_MINDMEM_SEED_ON_EMPTY !== 'false') {
     const seedRes = seedDefaultMindMemSlotsIfEmpty(brainStore);
@@ -393,7 +397,7 @@ async function main(): Promise<void> {
     if (tickInterval) clearInterval(tickInterval);
     if (reconcileInterval) clearInterval(reconcileInterval);
     if (callSweepTimer) clearTimeout(callSweepTimer);
-    sessionMonitor.stop();
+    sessionMonitor.dispose();
     await httpServer?.stop();
     await brain.stop();
     await pusher.drain();
