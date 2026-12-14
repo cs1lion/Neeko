@@ -125,7 +125,8 @@ services:
   # injects real model/GitHub credentials outside the sandbox, and default-denies
   # unknown hosts.
   egress-proxy:
-    image: ghcr.io/agentgateway/agentgateway:latest
+    # Pinned tag + digest (v1.8.1) so credential-injection behavior cannot drift.
+    image: ghcr.io/agentgateway/agentgateway:v1.8.1@sha256:d6298255637ec9712b02287d7eb097dc419dd2093b0946567714b51838b9b695
     command: ["-f", "/config/agentgateway.yaml"]
     restart: unless-stopped
     volumes:
