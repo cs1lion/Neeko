@@ -146,6 +146,7 @@ export function createSceneBridge(
       outfitVisibility: { ...DEFAULT_WORK_OUTFIT },
       badgeThinkingPulse: false,
       vfxOverride: { eye: null, head: null, forceBlushPout: false },
+      somaticBias: null,
     },
     cameraPreset: initialPreset,
     cameraMode: initialCameraMode,

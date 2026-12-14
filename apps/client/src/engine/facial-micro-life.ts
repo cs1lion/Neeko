@@ -51,6 +51,8 @@ export interface FacialMicroLifeStepInput {
   cameraReflexActive: boolean;
   eyeVfx?: EyeVfxChannel | null;
   overrideBlinkActive?: boolean;
+  /** M4.4 habit drift: gentle smile baseline bias in [-1, 1]. */
+  smileBaseline?: number;
 }
 
 export function createInitialFacialMicroLifeFrameOutput(): FacialMicroLifeFrameOutput {
@@ -226,8 +228,14 @@ export class FacialMicroLifeEngine {
     const opposingYield = 1 - smoothstep(0.05, 0.3, opposingExpr);
     const warmYield = 1 - smoothstep(0.08, 0.38, explicitWarm);
     const baselineFactor = opposingYield * warmYield;
-    const baselineRelaxed = BASE_WARM_RELAXED * baselineFactor;
-    const baselineHappy = BASE_WARM_HAPPY * baselineFactor;
+    const smileBaselineBias =
+      typeof input.smileBaseline === 'number' && Number.isFinite(input.smileBaseline)
+        ? clamp(input.smileBaseline, -1, 1)
+        : 0;
+    const relaxedBaselineGain = clamp(1 + 0.25 * smileBaselineBias, 0.75, 1.25);
+    const happyBaselineGain = clamp(1 + 0.75 * smileBaselineBias, 0.25, 1.75);
+    const baselineRelaxed = BASE_WARM_RELAXED * relaxedBaselineGain * baselineFactor;
+    const baselineHappy = BASE_WARM_HAPPY * happyBaselineGain * baselineFactor;
 
     expressions.relaxed = clamp(expressions.relaxed + baselineRelaxed, 0, 1);
     expressions.happy = clamp(expressions.happy + baselineHappy, 0, 1);

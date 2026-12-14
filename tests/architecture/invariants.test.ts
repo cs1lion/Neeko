@@ -268,10 +268,10 @@ describe('Monorepo architecture invariants', () => {
       };
       visitEnv(sf);
 
-      // 5b. engine/ must not depend on scene/, audio/, components/, or live/
+      // 5b. engine/ must not depend on scene/, audio/, components/, live/, or session/
       if (file.startsWith(engineDir + path.sep)) {
         for (const imp of extractImportSpecifiers(sf)) {
-          if (/^\.\.\/(scene|audio|components|live)(\/|$)/.test(imp.specifier)) {
+          if (/^\.\.\/(scene|audio|components|live|session)(\/|$)/.test(imp.specifier)) {
             violations.push(`${rel(file)}:${imp.line} engine reverse-imports "${imp.specifier}"`);
           }
         }

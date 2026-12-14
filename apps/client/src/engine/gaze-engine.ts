@@ -29,6 +29,8 @@ export interface AttentionContext {
   cameraX?: number;
   cameraY?: number;
   cameraZ?: number;
+  /** M4.4 habit drift: gentle gaze dwell modulation in [-1, 1] (clamped). */
+  gazeDwellBias?: number;
 }
 
 export interface MouseGazeContext {
@@ -103,6 +105,14 @@ export class GazeEngine {
     mouseContext?: MouseGazeContext,
   ): void {
     if (dt > 0) {
+      const rawDwellBias = attentionContext?.gazeDwellBias;
+      const dwellBias =
+        typeof rawDwellBias === 'number' && Number.isFinite(rawDwellBias)
+          ? clamp(rawDwellBias, -1, 1)
+          : 0;
+      const wanderDwellScale = clamp(1 + 0.35 * dwellBias, 0.65, 1.35);
+      const glanceOccupancyScale = clamp(1 + 0.25 * dwellBias, 0.75, 1.25);
+
       // Micro-saccades keep eyes alive even during static gazes
       this.saccadeTimerSec -= dt;
       if (this.saccadeTimerSec <= 0) {
@@ -114,7 +124,7 @@ export class GazeEngine {
       if (gazeTarget.mode === 'wander') {
         this.wanderTimerSec -= dt;
         if (this.wanderTimerSec <= 0) {
-          this.wanderTimerSec = 1.6 + this.rng() * 2.4;
+          this.wanderTimerSec = (1.6 + this.rng() * 2.4) * wanderDwellScale;
           this.wanderX = (this.rng() * 2 - 1) * 0.65;
           this.wanderY = (this.rng() * 2 - 1) * 0.35;
         }
@@ -130,7 +140,7 @@ export class GazeEngine {
         } else {
           this.cameraGlanceCooldownSec -= dt;
           if (this.cameraGlanceCooldownSec <= 0) {
-            this.cameraGlanceActiveSec = 2.2;
+            this.cameraGlanceActiveSec = 2.2 * glanceOccupancyScale;
             this.cameraGlanceCooldownSec = 12 + this.rng() * 6;
           }
         }

@@ -253,6 +253,13 @@ export const PersonaExpressionOutputSchema = z.object({
   suggestedMoment: EmotionMomentTypeSchema.nullable().optional(),
   /** Optional secondary semantic affect appraisal; hard-clamped by Brain. */
   affectDelta: AffectDeltaSchema.optional(),
+  /**
+   * Optional minimal SAIBA performance cue (mood/gaze/gesture/foley/fit) for the
+   * IM Stage B -> client 5-channel orchestration + Foley path. Kept loose at the
+   * persona boundary so one malformed token never discards the whole utterance;
+   * GovernedBrain sanitizes it through the shared guard before use.
+   */
+  performanceCue: z.unknown().optional(),
 });
 export type PersonaExpressionOutput = z.infer<typeof PersonaExpressionOutputSchema>;
 

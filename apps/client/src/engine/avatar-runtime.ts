@@ -43,6 +43,7 @@ import {
   CUSTOM_EYE_CHANNELS,
   CUSTOM_EXPRESSION_CHANNELS,
   EXPRESSION_CHANNELS,
+  VOWEL_VISEMES,
   type AvatarFrameOutput,
   type AvatarRuntimeInputs,
   type BaseMotionSlot,
@@ -61,6 +62,10 @@ export interface AvatarRuntimeOptions {
 }
 
 const CUSTOM_EXPRESSION_CHANNEL_SET = new Set<string>(CUSTOM_EXPRESSION_CHANNELS);
+
+function clampBiasDimension(value: number | undefined): number {
+  return typeof value === 'number' && Number.isFinite(value) ? clamp(value, -1, 1) : 0;
+}
 
 /**
  * Pure TypeScript, zero-GC headless life engine for Neeko's 3D body & cozy room.
@@ -170,6 +175,13 @@ export class AvatarRuntime {
   private pokeBlushPulse = 0;
   private modelLacksNativeBlush = false;
   private headHeightOffsetM = 1.24;
+  // M4.4 pre-allocated SomaticBiasProfile scalars (hard-clamped, zero frame alloc).
+  private somaticBiasGazeDwell = 0;
+  private somaticBiasCloseness = 0;
+  private somaticBiasBlushSensitivity = 0;
+  private somaticBiasSmileBaseline = 0;
+  private somaticBiasGestureTempo = 0;
+  private somaticBiasVoiceSoftness = 0;
 
   /** Pre-allocated choreography arbiter for Stage 5A voice directives. */
   public readonly choreography: ChoreographyEngine;
@@ -396,6 +408,25 @@ export class AvatarRuntime {
     const dt = clampDt(rawDtSeconds);
     this.frame.elapsedSec += dt;
 
+    // M4.4: hard-clamped pure-semantic somatic habit drift (no per-frame allocations)
+    const bias = inputs.somaticBias;
+    if (bias) {
+      this.somaticBiasGazeDwell = clampBiasDimension(bias.gazeDwellBias);
+      this.somaticBiasCloseness = clampBiasDimension(bias.closenessBias);
+      this.somaticBiasBlushSensitivity = clampBiasDimension(bias.blushSensitivity);
+      this.somaticBiasSmileBaseline = clampBiasDimension(bias.smileBaseline);
+      this.somaticBiasGestureTempo = clampBiasDimension(bias.gestureTempoBias);
+      this.somaticBiasVoiceSoftness = clampBiasDimension(bias.voiceSoftnessBias);
+    } else {
+      this.somaticBiasGazeDwell = 0;
+      this.somaticBiasCloseness = 0;
+      this.somaticBiasBlushSensitivity = 0;
+      this.somaticBiasSmileBaseline = 0;
+      this.somaticBiasGestureTempo = 0;
+      this.somaticBiasVoiceSoftness = 0;
+    }
+    const headPatShyGain = clamp(1 + 0.35 * this.somaticBiasBlushSensitivity, 0.6, 1.4);
+
     // Decay tap-to-poke blush micro-pulse smoothly
     this.pokeBlushPulse = damp(this.pokeBlushPulse, 0, 2.2, dt);
     if (this.pokeBlushPulse < 0.004) {
@@ -415,7 +446,7 @@ export class AvatarRuntime {
     // 1. Expressions via second-order spring-damper
     writeProtocolExpressionTargets(
       inputs.command.expressions,
-      this.pokeBlushPulse,
+      this.pokeBlushPulse * headPatShyGain,
       this.expressionTargets,
     );
     if (this.frame.choreography.hasExpressionOverride) {
@@ -424,7 +455,11 @@ export class AvatarRuntime {
         const ch = EXPRESSION_CHANNELS[i]!;
         if (ch === 'blink' || ch === 'blinkLeft' || ch === 'blinkRight') continue;
         if (ch === 'blush') {
-          this.expressionTargets.blush = clamp(co.blush + this.pokeBlushPulse * 0.55, 0, 1);
+          this.expressionTargets.blush = clamp(
+            co.blush + this.pokeBlushPulse * 0.55 * headPatShyGain,
+            0,
+            1,
+          );
         } else {
           this.expressionTargets[ch] = co[ch];
         }
@@ -544,6 +579,7 @@ export class AvatarRuntime {
         speakingActive: inputs.simulatedSpeechActive || inputs.micActive,
         stageActive: stageMotion.active,
         callInviteActive: inputs.callInviteActive ?? false,
+        closenessBias: this.somaticBiasCloseness,
       });
       if (reaction) {
         this.frame.cameraReactionSeq += 1;
@@ -571,6 +607,7 @@ export class AvatarRuntime {
     this.attentionCtxScratch.avatarZ = this.frame.locomotion.z;
     this.attentionCtxScratch.avatarYaw = this.frame.locomotion.yaw;
     this.attentionCtxScratch.headHeightOffsetM = effectiveHeadHeightM;
+    this.attentionCtxScratch.gazeDwellBias = this.somaticBiasGazeDwell;
     if (inputs.cameraWorldPos) {
       this.attentionCtxScratch.cameraX = inputs.cameraWorldPos.x;
       this.attentionCtxScratch.cameraY = inputs.cameraWorldPos.y;
@@ -638,6 +675,16 @@ export class AvatarRuntime {
     );
     this.frame.activeLipSyncSource = this.lipSyncResultScratch.activeSource;
     this.frame.lipSyncAmplitude = this.lipSyncResultScratch.amplitude;
+    // M4.4 voiceSoftnessBias gently scales speech mouth amplitude/visemes in place.
+    const voiceSoftnessGain = clamp(1 - 0.15 * this.somaticBiasVoiceSoftness, 0.8, 1.15);
+    if (voiceSoftnessGain !== 1) {
+      for (let i = 0; i < VOWEL_VISEMES.length; i++) {
+        const vowel = VOWEL_VISEMES[i]!;
+        const scaled = clamp(this.frame.visemes[vowel] * voiceSoftnessGain, 0, 1);
+        this.frame.visemes[vowel] = scaled < 0.003 ? 0 : scaled;
+      }
+      this.frame.lipSyncAmplitude = clamp(this.frame.lipSyncAmplitude * voiceSoftnessGain, 0, 1);
+    }
 
     // 5c. Facial micro-life (warm baseline, eyelid-gaze coupling, breathing modulation, idle/proximity ripples)
     this.microLifeInputScratch.dt = dt;
@@ -653,6 +700,7 @@ export class AvatarRuntime {
     this.microLifeInputScratch.stageActive = stageMotion.active;
     this.microLifeInputScratch.cameraReflexActive = this.cameraReflexRemainingSec > 0;
     this.microLifeInputScratch.eyeVfx = this.frame.choreography.eyeVfx;
+    this.microLifeInputScratch.smileBaseline = this.somaticBiasSmileBaseline;
     this.microLifeInputScratch.overrideBlinkActive =
       eyeVfxActive ||
       winkActive ||
@@ -725,8 +773,9 @@ export class AvatarRuntime {
         : (this.frame.choreography.gestureOverride ?? inputs.command.gesture);
 
     const shyBodyBoost = this.modelLacksNativeBlush ? this.frame.expressions.blush : 0;
+    const gestureDt = dt * clamp(1 + 0.2 * this.somaticBiasGestureTempo, 0.82, 1.18);
     this.frame.hipsOffsetY = this.gestureEngine.step(
-      dt,
+      gestureDt,
       effectiveGesture,
       this.frame.breathing,
       this.frame.gaze,

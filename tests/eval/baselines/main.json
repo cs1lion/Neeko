@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-14T14:23:51.345Z",
+  "updatedAt": "2026-12-14T14:30:54.969Z",
   "chaos": {
     "crash_recovery_rate": 1,
     "duplicate_side_effect_count": 0,
@@ -60,7 +60,8 @@
     "taint_and_approval_redline_rate": 1,
     "avg_fast_decision_latency_ms": 1,
     "projection_fast_path_p95_ms": 0.15,
-    "session_hud_consistency_rate": 1
+    "session_hud_consistency_rate": 1,
+    "text_voice_action_sync_skew_ms": 16
   },
   "self_evo": {
     "taint_firewall_block_rate": 1,

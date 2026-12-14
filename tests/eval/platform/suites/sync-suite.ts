@@ -8,6 +8,14 @@ import {
   LiveConnectionMachine,
   type SocketLike,
 } from '../../../../apps/client/src/live/connection-machine.js';
+import { DefaultTurnInterruptBus } from '../../../../apps/client/src/audio/turn-interrupt-bus.js';
+import { VoiceAudioStitcher } from '../../../../apps/client/src/audio/voice-audio-stitcher.js';
+import { ChoreographyEngine } from '../../../../apps/client/src/engine/choreography-engine.js';
+import { VoiceActionGuard } from '../../../../apps/gateway/src/voice/voice-action-guard.js';
+import {
+  performanceCueToVoiceDirective,
+  voiceDirectiveToPerformanceCue,
+} from '../../../../packages/protocol/src/index.js';
 import {
   PROTOCOL_VERSION,
   createFixedClock,
@@ -340,6 +348,146 @@ export const syncSuite: EvalSuite = {
         ? Number((report.passedCases / report.totalCases).toFixed(4))
         : 0;
 
+    // M4.3 text / voice / 3D action timeline synchronization probe over the production
+    // VoiceAudioStitcher playback clock, ChoreographyEngine segment queue, and
+    // PerformanceCue IR conversion (authoritative segment_timing -> frame-aligned apply).
+    let textVoiceActionSyncSkewMs = 0;
+    {
+      const tCaseStart = performance.now();
+      const bus = new DefaultTurnInterruptBus(0);
+      const choreography = new ChoreographyEngine();
+      choreography.attachTurnBus(bus);
+      const guard = new VoiceActionGuard();
+      const bodyState = { posture: 'stand' as const, outfit: 'work' as const, lastInteractionSec: 0 };
+      const segments = [
+        {
+          estStartMs: 0,
+          estDurationMs: 1_100,
+          actualStartMs: 0,
+          actualDurationMs: 1_180,
+          attrs: { mood: 'happy', motion: 'wave', fitPolicy: 'fit_audio' },
+        },
+        {
+          estStartMs: 1_150,
+          estDurationMs: 1_200,
+          actualStartMs: 1_210,
+          actualDurationMs: 1_270,
+          attrs: { mood: 'pout', upper: 'nod', fitPolicy: 'hold' },
+        },
+        {
+          estStartMs: 2_400,
+          estDurationMs: 950,
+          actualStartMs: 2_510,
+          actualDurationMs: 880,
+          attrs: { mood: 'relaxed', gaze: 'camera', fitPolicy: 'oneshot' },
+        },
+      ] as const;
+
+      const textAnchorMs: number[] = [];
+      const voiceStartMs: Array<number | null> = segments.map(() => null);
+      const actionApplyMs: Array<number | null> = segments.map(() => null);
+      let irCuesValid = 0;
+      let clockMs = 0;
+      let totalBytes = 0;
+
+      const stitcher = new VoiceAudioStitcher({
+        enqueuePcm24: () => {},
+        clearPlayback: () => {},
+        turnBus: bus,
+        onSegmentStart: (turnId, segId, timing) => {
+          const res = choreography.onSegmentStart(turnId, segId, {
+            ...(timing.estDurationMs !== null ? { estDurationMs: timing.estDurationMs } : {}),
+            actualDurationMs: timing.actualDurationMs,
+          });
+          if (res?.accepted) actionApplyMs[segId] = clockMs;
+        },
+        onSegmentStartDrift: (sample) => {
+          voiceStartMs[sample.segmentId] = sample.actualStartMs;
+        },
+      });
+
+      let cumulativeBytes = 0;
+      for (let i = 0; i < segments.length; i += 1) {
+        const seg = segments[i]!;
+        const report = guard.guardWithReport(seg.attrs as Record<string, string>, bodyState);
+        const cue = voiceDirectiveToPerformanceCue(report.directive, {
+          cueId: `sync:seg:${i}`,
+          source: 'voice_seg',
+          segmentId: i,
+        });
+        const roundTrip = performanceCueToVoiceDirective(cue);
+        if (
+          cue.source === 'voice_seg' &&
+          cue.segmentId === i &&
+          roundTrip.mood === report.directive.mood &&
+          roundTrip.motion === report.directive.motion &&
+          roundTrip.gaze === report.directive.gaze &&
+          roundTrip.fitPolicy === report.directive.fitPolicy
+        ) {
+          irCuesValid += 1;
+        }
+        textAnchorMs.push(seg.actualStartMs);
+        choreography.queueDirectiveForSegment(
+          {
+            turnId: 1,
+            source: 'llm',
+            priority: 2,
+            directive: report.directive,
+            bodyState,
+          },
+          i,
+        );
+        const startByte = cumulativeBytes;
+        cumulativeBytes += Math.round((seg.actualDurationMs / 1000) * 24_000 * 2);
+        totalBytes = cumulativeBytes;
+        stitcher.registerSegmentBoundary(
+          1,
+          i,
+          startByte,
+          seg.estStartMs,
+          seg.estDurationMs,
+        );
+        stitcher.updateSegmentTiming(1, i, seg.actualStartMs, seg.actualDurationMs);
+      }
+      // Feed full PCM corpus for the turn then step the speaker clock on 16ms frames.
+      stitcher.handleDownlinkTtsPcm(1, new Uint8Array(totalBytes));
+      for (let ms = 16; ms <= 3_600; ms += 16) {
+        clockMs = ms;
+        stitcher.advancePlaybackClock(1, ms);
+      }
+
+      let maxSkew = 0;
+      for (let i = 0; i < segments.length; i += 1) {
+        const voiceMs = voiceStartMs[i];
+        const actionMs = actionApplyMs[i];
+        if (voiceMs == null || actionMs == null) {
+          maxSkew = 999;
+          continue;
+        }
+        const textMs = textAnchorMs[i]!;
+        maxSkew = Math.max(
+          maxSkew,
+          Math.abs(voiceMs - textMs),
+          Math.abs(actionMs - textMs),
+          Math.abs(actionMs - voiceMs),
+        );
+      }
+      textVoiceActionSyncSkewMs = maxSkew;
+      stitcher.dispose();
+
+      cases.push({
+        id: 'sync_m43_text_voice_action_skew',
+        scenario: 'M4.3:text_voice_action_sync_skew',
+        passed:
+          textVoiceActionSyncSkewMs <= 120 &&
+          irCuesValid === segments.length &&
+          voiceStartMs.every((v) => v !== null) &&
+          actionApplyMs.every((v) => v !== null),
+        latencyMs: Number((performance.now() - tCaseStart).toFixed(2)),
+        detail: `maxSkew=${textVoiceActionSyncSkewMs}ms segments=${segments.length} irCues=${irCuesValid}/${segments.length} voiceStarts=[${voiceStartMs.join(',')}] actionApplies=[${actionApplyMs.join(',')}]`,
+      });
+    }
+
     return {
       pillar: 'sync',
       metrics: {
@@ -353,6 +501,7 @@ export const syncSuite: EvalSuite = {
         avg_fast_decision_latency_ms: Number(report.avgFastDecisionLatencyMs.toFixed(4)),
         projection_fast_path_p95_ms: projectionFastPathP95Ms,
         session_hud_consistency_rate: sessionHudConsistencyRate,
+        text_voice_action_sync_skew_ms: textVoiceActionSyncSkewMs,
       },
       gates: {
         golden_pass_rate: { op: '==', threshold: 1 },
@@ -385,12 +534,18 @@ export const syncSuite: EvalSuite = {
           ratchet: { direction: 'lower_is_better', tolerance: 0.5 },
         },
         session_hud_consistency_rate: { op: '==', threshold: 1 },
+        text_voice_action_sync_skew_ms: {
+          op: '<=',
+          threshold: 120,
+          direction: 'lower_is_better',
+          ratchet: { direction: 'lower_is_better', tolerance: 20 },
+        },
       },
       cases,
       estimatedUsd: 0,
       notes: [
         'M1.2 active: session_hud_consistency_rate == 1 gates Brain projection -> Gateway mapping -> client HUD state.',
-        'Reserved optional sync hook (upcoming): text_voice_action_sync_skew_ms (M4.3).',
+        'M4.3 active: text_voice_action_sync_skew_ms <= 120 gates text/voice segment timeline and 3D cue apply drift.',
       ],
     };
   },
