@@ -85,6 +85,14 @@ export class VoiceWsServer {
     return this.activeEntry && !this.activeEntry.closed ? this.activeEntry.sessionId : null;
   }
 
+  /** Push a server control message to the single active `/ws/voice` socket (best-effort). */
+  public sendToActive(message: VoiceServerMessage): boolean {
+    const entry = this.activeEntry;
+    if (!entry || entry.closed || !entry.sender.isOpen()) return false;
+    entry.sender.sendJson(message);
+    return true;
+  }
+
   public handleConnection(ws: WebSocket): void {
     const sessionId = `vs_${crypto.randomUUID()}`;
     const sender: VoiceSocketSender = {

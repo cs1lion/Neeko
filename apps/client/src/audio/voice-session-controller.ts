@@ -4,6 +4,7 @@ import {
   type FastReaction,
   type FillerRouteReason,
   type PreVerbalSomaticPriming,
+  type ProjectionEvent,
   type VoiceBodyOutfit,
   type VoiceBodyState,
   type VoiceClientMessage,
@@ -135,6 +136,8 @@ export interface VoiceSessionControllerOptions {
   readonly onBargeInChoreography?: (nextTurnId: number) => void;
   readonly onSessionReady?: (activeTurnId: number) => void;
   readonly onSomaticPriming?: (priming: PreVerbalSomaticPriming) => void;
+  /** Fired when the gateway relays an active work-session projection on `/ws/voice`. */
+  readonly onSessionProjected?: (projection: ProjectionEvent) => void;
   /**
    * Optional shared turn fence. Defaults to a controller-owned
    * `DefaultTurnInterruptBus`; inject in tests or when several subsystems must
@@ -221,6 +224,8 @@ export class VoiceSessionController {
   private readonly onBargeInChoreography?: (nextTurnId: number) => void;
   private readonly onSessionReady?: (activeTurnId: number) => void;
   private readonly onSomaticPriming?: (priming: PreVerbalSomaticPriming) => void;
+  private readonly onSessionProjected?: (projection: ProjectionEvent) => void;
+  private latestProjectionEvent: ProjectionEvent | null = null;
   private readonly onSegmentStartDrift?: (sample: SegmentStartDriftSample) => void;
   private readonly onSegmentTimingUpdate?: (
     turnId: number,
@@ -325,6 +330,7 @@ export class VoiceSessionController {
     this.onBargeInChoreography = options.onBargeInChoreography;
     this.onSessionReady = options.onSessionReady;
     this.onSomaticPriming = options.onSomaticPriming;
+    this.onSessionProjected = options.onSessionProjected;
     this.onSegmentStartDrift = options.onSegmentStartDrift;
     this.onSegmentTimingUpdate = options.onSegmentTimingUpdate;
     this.bargeInOnSpeechStart = options.bargeInOnSpeechStart ?? false;
@@ -1515,9 +1521,19 @@ export class VoiceSessionController {
         break;
       }
 
+      case 'voice.session_projected':
+        this.latestProjectionEvent = msg.projection;
+        this.onSessionProjected?.(msg.projection);
+        break;
+
       case 'voice.pong':
         break;
     }
+  }
+
+  /** Latest projection event received on `/ws/voice` (read-only view). */
+  public getLatestProjectionEvent(): ProjectionEvent | null {
+    return this.latestProjectionEvent;
   }
 
   public triggerBargeIn(): void {

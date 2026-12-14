@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { FileMemoryStore } from '@neeko/memory';
 import { initTelemetry } from '@neeko/telemetry';
-import type { ActionPlugin } from '@neeko/protocol';
+import { systemClock, type ActionPlugin } from '@neeko/protocol';
 import { BuiltinActionRegistry, resolveExcludedBuiltinStubNames } from './actions.js';
 import { SqliteBrainStore } from './brain-store.js';
 import { GovernedBrain } from './governed-brain.js';
@@ -11,6 +11,7 @@ import { createConfiguredProvidersFromEnv } from './openai-compatible-provider.j
 import { SerialReversePusher } from './reverse-pusher.js';
 import { RemoteTaskCoordinator } from './remote-task-coordinator.js';
 import { UnifiedProjectionBus } from './projection-bus.js';
+import { attachProjectionSubscribers } from './projection-subscribers.js';
 import {
   GitHubPullRequestPort,
   McpSelfDevExecutionPort,
@@ -324,6 +325,16 @@ async function main(): Promise<void> {
   brainRef = brain;
   brain.onDelta((events) => pusher.push(events));
 
+  // M1.2 production read-side subscribers: workstation ambient focus, HUD
+  // session.projected bridge, and collaborative memory episodes.
+  const projectionSubscribers = attachProjectionSubscribers({
+    brainStore,
+    projectionBus,
+    publishDeltas: (events) => brain.publishSystemDeltas(events),
+    clock: systemClock,
+    onLog: (line) => console.warn(`[brain][projection] ${line}`),
+  });
+
   await brain.start();
   // Poll only when non-terminal sessions already exist (crash recovery);
   // thereafter SessionMonitor auto-starts/stops from projection bus events.
@@ -397,6 +408,7 @@ async function main(): Promise<void> {
     if (tickInterval) clearInterval(tickInterval);
     if (reconcileInterval) clearInterval(reconcileInterval);
     if (callSweepTimer) clearTimeout(callSweepTimer);
+    projectionSubscribers.dispose();
     sessionMonitor.dispose();
     await httpServer?.stop();
     await brain.stop();

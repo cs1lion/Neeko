@@ -263,6 +263,15 @@ export class AlwaysOnBrain {
     }
   }
 
+  /**
+   * Public fan-out for out-of-band read-side projection subscribers (ambient
+   * workstation focus, HUD session.projected bridge). Serialized through the
+   * same delta listeners as inbox-driven events.
+   */
+  public async publishSystemDeltas(events: readonly BrainDeltaEvent[]): Promise<void> {
+    await this.emitDeltas(events);
+  }
+
   public async start(options: { registerSignalHandlers?: boolean } = {}): Promise<void> {
     if (this.started) return;
 
