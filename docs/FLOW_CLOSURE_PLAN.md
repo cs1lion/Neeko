@@ -12,10 +12,10 @@
 ## 0. 实时指针（Live Pointer）
 
 - **最后更新**：2026-12-14
-- **当前阶段**：`M0 · 工作树收口、提交保护与安全核堵漏`
-- **下一执行切片**：`M0.2`（补漏 L4 安全核 + AST Rule 12 + 合入 `feat/agent-base-v2`）
-- **主干基线**：`D:\Neeko-project` (`main`，起点 `652f46e`)
-- **已完成保护提交**：`D:\Neeko-orchestrator` `feat/performance-orchestrator` → `d45ec02`（23 处未提交改动已安全落盘）
+- **当前阶段**：`M1 · 原语 1 · 统一生命事件与确定性投影脊柱`
+- **下一执行切片**：`M1.1`（协议收敛 + `submitTask` 建档 `agent_sessions` + 按需 `SessionMonitor`）
+- **主干基线**：`D:\Neeko-project` (`main` @ `3f575f9`)
+- **已完成保护提交**：`D:\Neeko-orchestrator` `feat/performance-orchestrator` → `d45ec02`（保护提交）→ rebase 后 `3f575f9` 已 fast-forward 合入 `main`
 - **已采纳决策**：`Q1` 独立 `data/memory/memory.sqlite`；`Q2` 吸收 `D:\Neeko-Mem\docs\` 至 `docs/memory/` 后归档冻结；`Q3` 按 `M0 → M1 → M2 → M3 → M4 → M5 → M6` 稳推；`Q4` 以本文件 + `CURRENT_STATE.md` 为高频账本、里程碑级同步 GitHub Project #1。
 - **工作树快照**：
   - `D:\Neeko-project` (`main`) — 实施主工作树
@@ -29,8 +29,8 @@
 
 | 阶段 | 目标 | 切片 | 状态 |
 | :--- | :--- | :---: | :--- |
-| **M0** | 工作树收口、提交保护与安全核堵漏 | 3 | `[~] IN_PROGRESS` |
-| **M1** | 原语 1：统一投影脊柱生产接线 | 3 | `[ ] TODO` |
+| **M0** | 工作树收口、提交保护与安全核堵漏 | 3 | `[x] DONE (2ee66b8, fa17d97, 48ba206, 3f575f9)` |
+| **M1** | 原语 1：统一投影脊柱生产接线 | 3 | `[~] IN_PROGRESS` |
 | **M2** | 原语 2：分层情绪评估闭环 | 2 | `[ ] TODO` |
 | **M3** | 原语 3：MindMem × `@neeko/memory` 净核与快慢双脑 | 5 | `[ ] TODO` |
 | **M4** | 原语 4：SAIBA Performance IR、7 新表情与多躯体 | 4 | `[ ] TODO` |
@@ -59,16 +59,16 @@
 
 ### M0 · 工作树收口、提交保护与安全核堵漏
 
-#### `[~] M0.1` · 冻结保护 orchestrator 并刷新主干账本
+#### `[x] M0.1` · 冻结保护 orchestrator 并刷新主干账本
 - **依赖**：无
 - **改动**：
   - `D:\Neeko-orchestrator` 显式暂存并提交 23 处未提交改动（21 修改 + 2 新增），临时目录不入库。
   - 核查 `D:\Neeko-lookdev` 磁盘残留；已确认不存在。
   - 将定稿计划写入 `docs/FLOW_CLOSURE_PLAN.md`，更新 `docs/CURRENT_STATE.md` 至 `652f46e` 现状（≤80 行）。
 - **门禁**：三棵注册工作树 `git status --short` 干净；`pnpm lint:arch` 在 `main` 11/11 全绿。
-- **完成证据**：orchestrator 保护提交 `d45ec02`；main 文档提交待落盘。
+- **完成证据**：orchestrator 保护提交 `d45ec02`；main 文档提交 `2ee66b8`；三树干净；`pnpm lint:arch` 11/11 PASS。
 
-#### `[ ] M0.2` · 补漏 L4 安全核 + AST Rule 12 + 合入 `feat/agent-base-v2`
+#### `[x] M0.2` · 补漏 L4 安全核 + AST Rule 12 + 合入 `feat/agent-base-v2`
 - **依赖**：M0.1
 - **改动**：
   - `apps/brain/src/self-evo-guard.ts`：`IMMUTABLE_SECURITY_CORE_RULES` 补齐真实存在的 `apps/gateway/src/owner-auth.ts`、`apps/gateway/src/feishu-webhook.ts`、`apps/gateway/src/http-utils.ts`、`apps/brain/src/http-utils.ts`、`apps/brain/src/tools/mcp-endpoint-guard.ts`、`apps/brain/src/tools/mcp-plugin.ts`、`apps/brain/src/tools/remote-task-plugin.ts`；移除悬空 `auth*` / `csrf*` 前缀规则。
@@ -76,16 +76,16 @@
   - `apps/brain/src/__tests__/self-evo-guard.test.ts`：补齐 `owner-auth.ts` 等真实路径 L4 拦截单测。
   - 将 `feat/agent-base-v2`（`c5be89f`）合入 `main`。
 - **门禁**：`pnpm typecheck && pnpm lint:arch && pnpm test && pnpm verify:all` 全绿（12/12 不变量 + 5/5 支柱）。
-- **完成证据**：`(pending)`
+- **完成证据**：合并 `fa17d97`；安全核与 Rule 12 修复 `48ba206`；`typecheck` PASS、`lint:arch` 12/12 PASS、`test` 119 文件 / 740 用例 PASS、`verify:all` 5/5 PASS。
 
-#### `[ ] M0.3` · 精准汇流 `feat/performance-orchestrator` 到 `main`
+#### `[x] M0.3` · 精准汇流 `feat/performance-orchestrator` 到 `main`
 - **依赖**：M0.2
 - **改动**：
   - 将 `feat/performance-orchestrator`（`d45ec02`）rebase/merge 至含 `652f46e` 与 `agent-base-v2` 的新 `main`。
   - 冲突热点：`apps/client/src/App.tsx`、`VrmAvatar.tsx`、`NeekoCanvas.tsx`、`package.json`、`packages/protocol/src/{voice,choreography}.ts`。
   - 逐行核验：`VrmAvatar.tsx` 同时保留 `syncDesktopCelLighting` / `lookDevQa` 与 `activeSegmentTimeScale`；`App.tsx` 同时保留 LookDev 调试开关与渐进式 VRMA 加载 / 分片回调；`package.json` 同时保留 `verify:*` 与 `eval:orchestration`。
 - **门禁**：`pnpm typecheck && pnpm lint:arch && pnpm test && pnpm eval:golden && pnpm eval:orchestration && pnpm verify:all` 全绿。
-- **完成证据**：`(pending)`
+- **完成证据**：rebase 后 `3f575f9`（fast-forward 至 `main`）；`App.tsx` 同时保留 `?model=` 默认模型回退 + 渐进式 VRMA 回调，`VrmAvatar.tsx` 同时保留 `syncDesktopCelLighting`/`lookDevQa` 与 `activeSegmentTimeScale`，`package.json` 同时保留 `verify:*` 与 `eval:orchestration`；`typecheck` PASS、`lint:arch` 12/12、`test` 119/740、`eval:golden` 18/18、`eval:orchestration` PASS、`verify:all` 5/5 PASS。
 
 ---
 

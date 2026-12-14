@@ -2,15 +2,15 @@
 
 > **Rule**: Strictly ≤80 lines. Update at the end of every session/PR so any new session recovers exact progress in <2 minutes.
 
-- **Last Updated**: 2026-12-14 (Baseline `main` @ `652f46e`: desktop cel pipeline + natural stance/LookDev switches merged)
+- **Last Updated**: 2026-12-14 (M0 complete @ `3f575f9`: agent-base-v2 substrate + rebased performance orchestrator merged on `main`)
 - **Active Plan**: [docs/FLOW_CLOSURE_PLAN.md](FLOW_CLOSURE_PLAN.md) — 21 atomic slices (M0–M6) for 6 flow closures, 5 primitives & MindMem (arXiv:2611.16223v1); Wave 0–4 + MindMem+ Fast-Clock + Bionic Closure previously merged.
-- **Current Slice**: **M0.2** — fix L4 security core paths, add AST Rule 12, merge `feat/agent-base-v2` (`c5be89f`); next M0.3 merge `feat/performance-orchestrator` (`d45ec02`).
+- **Current Slice**: **M1.1** — protocol `session.projected` + snapshot fields, `submitTask` `agent_sessions` creation, on-demand `SessionMonitor`.
 - **Project Board (SSOT)**: [Neeko Evolution Board #1](https://github.com/users/cs1lion/projects/1) (sync at M-stage milestones per D-07)
-- **Green Gate Baseline**: `pnpm typecheck && pnpm lint:arch && pnpm test && pnpm verify:all` (11→13 AST invariants, 5 pillars); full counts refreshed after M0.3.
+- **Green Gate Baseline**: `pnpm typecheck` PASS; `pnpm lint:arch` 12/12; `pnpm test` 119 files / 740 tests PASS; `pnpm eval:golden` 18/18; `pnpm eval:orchestration` PASS; `pnpm verify:all` 5/5 pillars PASS.
 - **Workspace Snapshot**:
-  - `D:\Neeko-project` (`main` @ `652f46e` + docs) — active implementation tree
-  - `D:\Neeko-agent-base` (`feat/agent-base-v2` @ `c5be89f`) — clean, pending M0.2 merge
-  - `D:\Neeko-orchestrator` (`feat/performance-orchestrator` @ `d45ec02`) — clean, pending M0.3 merge
+  - `D:\Neeko-project` (`main` @ `3f575f9`) — active implementation tree
+  - `D:\Neeko-agent-base` (`feat/agent-base-v2` @ `c5be89f`) — merged via `fa17d97`
+  - `D:\Neeko-orchestrator` (`feat/performance-orchestrator` @ `3f575f9`) — merged fast-forward
   - `D:\Neeko-Mem` — docs-only (3 files), zero `src/`, pending M3.1 absorption/archive
   - `D:\Neeko-lookdev` — absent (verified); `D:\Neeko-rendering-lab` untouched
 
@@ -23,13 +23,13 @@
 - **Post-wave merges (`5dee2a1`, `ee77919`, `2cf8fa6`, `652f46e`)**: 11 AST invariants + timer FIFO tie-breakers; Live2D/VRM showcase comparison; desktop cel-shading pipeline; natural stance + LookDev QA switches.
 
 ## 2. Flow Closure Progress (SSOT: FLOW_CLOSURE_PLAN.md)
-- **M0** `[~]` M0.1 done: orchestrator protected (`d45ec02`), docs refreshed; M0.2/M0.3 pending.
-- **M1–M6** `[ ]` Pending in order: projection spine → affective appraisal → `@neeko/memory` + MindMem → SAIBA/7 expressions/BodyRealizer → telemetry digestor → live closure & Docker smoke.
+- **M0** `[x]` DONE: orchestrator protected (`d45ec02`), docs (`2ee66b8`), agent-base merged (`fa17d97`) + L4/Rule 12 (`48ba206`), orchestrator rebased + merged (`3f575f9`).
+- **M1** `[~]` IN_PROGRESS: M1.1 protocol/session projection wiring next; M2–M6 pending in order.
 
 ## 3. Next Concrete 30-Min Step
-1. Execute **M0.2**: add real L4 paths (`owner-auth.ts`, `feishu-webhook.ts`, both `http-utils.ts`, MCP guards) + Rule 12 + tests; merge `feat/agent-base-v2`.
-2. Execute **M0.3**: merge `feat/performance-orchestrator` (`d45ec02`) resolving client/protocol/package conflicts; verify all gates.
-3. Then start **M1.1** protocol/session projection wiring.
+1. Execute **M1.1**: add `session.projected` + snapshot fields (`activeAgentSessions`, `somaticPriming`, `somaticBias`); auto-create `agent_sessions` in `RemoteTaskCoordinator.submitTask()`; on-demand `SessionMonitor` start/stop.
+2. Then **M1.2** projection subscribers (`RoomAmbient` / `HudBridge` / `CollaborativeMemory`) and **M1.3** milestone narration.
+3. Then **M2** affective appraisal + somatic priming.
 
 ## 4. Reserved Span Inventory
 - Emitted now: `neeko.client.turn`, `neeko.im.turn`, `neeko.system.turn`, `neeko.voice.turn`, `gen_ai.chat`, `gen_ai.tool.call`, `neeko.mcp.execute`, `neeko.mcp.callback`, `neeko.memory.retrieve`, `neeko.memory.consolidate`, `neeko.jev.route`, `neeko.embodiment.act`.
