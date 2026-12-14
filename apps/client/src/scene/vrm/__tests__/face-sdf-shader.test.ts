@@ -102,4 +102,24 @@ describe('face-sdf-shader', () => {
     expect(handles[0]!.uniforms.uHeadRight.value.z).toBeCloseTo(-1, 4);
     expect(handles[0]!.uniforms.uSdfLightDir.value.length()).toBeCloseTo(1, 5);
   });
+
+  it('supports dualChannel SDF mode for asymmetric/packed face UV islands', () => {
+    const sdfTex = new THREE.DataTexture(new Uint8Array([200, 100, 128, 255]), 1, 1);
+    const mat = new MToonMaterial({ name: 'Neeko_Face_00_SKIN' });
+    const handle = patchMToonFaceSdfShader(mat, { sdfTexture: sdfTex, dualChannel: true })!;
+    expect(handle.uniforms.uHasFaceSdfMap.value).toBe(1);
+    expect(handle.uniforms.uSdfDualChannel.value).toBe(1);
+
+    const shaderParams = {
+      vertexShader: mat.vertexShader,
+      fragmentShader: mat.fragmentShader,
+      uniforms: THREE.UniformsUtils.clone(mat.uniforms),
+      defines: {},
+    } as unknown as THREE.WebGLProgramParametersWithUniforms;
+    mat.onBeforeCompile(shaderParams, {} as THREE.WebGLRenderer);
+
+    expect(shaderParams.fragmentShader).toContain('uSdfDualChannel');
+    expect(shaderParams.fragmentShader).toContain('sdfSample.g');
+    sdfTex.dispose();
+  });
 });

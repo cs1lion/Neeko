@@ -2,6 +2,7 @@ import type { RoomQualityTier, RoomWeatherCondition } from '@neeko/protocol';
 import { useFrame, useThree } from '@react-three/fiber';
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { computeTurntableLightPosition } from '../engine/lookdev-qa.js';
 import {
   buildCyberLoftGeometries,
@@ -43,10 +44,10 @@ const WEATHER_LABELS: Readonly<Record<RoomWeatherCondition, string>> = {
   storm: '雷雨夜色',
 };
 
-const HDR_SIGN_TINT = new THREE.Color(1.42, 1.42, 1.42);
-const HDR_ASTRAL_BLUE = new THREE.Color(0.26 * 1.65, 0.52 * 1.65, 0.96 * 1.65);
-const HDR_ASTRAL_VIOLET = new THREE.Color(0.61 * 1.55, 0.45 * 1.55, 0.8 * 1.55);
-const HDR_ASTRAL_PINK = new THREE.Color(0.96 * 1.5, 0.45 * 1.5, 0.71 * 1.5);
+const HDR_SIGN_TINT = new THREE.Color(2.05, 2.05, 2.05);
+const HDR_ASTRAL_BLUE = new THREE.Color(0.26 * 2.15, 0.52 * 2.15, 0.96 * 2.15);
+const HDR_ASTRAL_VIOLET = new THREE.Color(0.61 * 2.05, 0.45 * 2.05, 0.8 * 2.05);
+const HDR_ASTRAL_PINK = new THREE.Color(0.96 * 2.0, 0.45 * 2.0, 0.71 * 2.0);
 const PC_FAN_Y: readonly [number, number, number] = [0.86, 0.97, 1.08];
 const PC_FAN_DIR: readonly [number, number, number] = [1, -0.9, 1.1];
 
@@ -71,7 +72,7 @@ export function CyberCreamLoft({
   moodLabel,
   pendingApprovalCount,
 }: CyberCreamLoftProps) {
-  const { scene } = useThree();
+  const { scene, gl } = useThree();
 
   const keyLightRef = useRef<THREE.DirectionalLight>(null);
   const rimLightRef = useRef<THREE.DirectionalLight>(null);
@@ -285,6 +286,43 @@ export function CyberCreamLoft({
     return arr;
   }, []);
 
+  // Procedural Studio/Room IBL Environment via PMREMGenerator for metallic, crystal & glass reflections
+  useEffect(() => {
+    let disposed = false;
+    const prevEnv = scene.environment;
+    const prevEnvIntensity = scene.environmentIntensity;
+    const pmrem = new THREE.PMREMGenerator(gl);
+    const roomEnv = new RoomEnvironment();
+    const envTarget = pmrem.fromScene(roomEnv, 0.04);
+    roomEnv.dispose();
+    pmrem.dispose();
+    if (!disposed) {
+      scene.environment = envTarget.texture;
+      scene.environmentIntensity = qualityTier === 'eco' ? 0.22 : 0.28;
+    } else {
+      envTarget.dispose();
+    }
+    return () => {
+      disposed = true;
+      if (scene.environment === envTarget.texture) {
+        scene.environment = prevEnv;
+        scene.environmentIntensity = prevEnvIntensity;
+      }
+      envTarget.dispose();
+    };
+  }, [gl, scene, qualityTier]);
+
+  useEffect(() => {
+    const maxAniso = gl.capabilities?.getMaxAnisotropy?.() ?? 0;
+    if (maxAniso <= 1) return;
+    const targetAniso = Math.min(8, maxAniso);
+    for (const tex of Object.values(textures)) {
+      if (tex instanceof THREE.Texture) {
+        tex.anisotropy = targetAniso;
+        tex.needsUpdate = true;
+      }
+    }
+  }, [gl, textures]);
   // Populate 1-Draw-Call fairy star string lights InstancedMesh once
   useEffect(() => {
     const inst = fairyInstancedRef.current;
@@ -300,7 +338,7 @@ export function CyberCreamLoft({
       dummy.updateMatrix();
       inst.setMatrixAt(i, dummy.matrix);
       color.set(i % 3 === 0 ? '#7cc4fa' : i % 3 === 1 ? '#f472b6' : '#ffe8a3');
-      color.multiplyScalar(1.55);
+      color.multiplyScalar(2.15);
       inst.setColorAt(i, color);
     }
     inst.instanceMatrix.needsUpdate = true;
@@ -308,6 +346,7 @@ export function CyberCreamLoft({
   }, [mergedGeos]);
 
   // Populate 1-Draw-Call PC `✦` fan colors once
+  // Populate 1-Draw-Call fairy star string lights InstancedMesh once
   useEffect(() => {
     const fans = pcFansInstancedRef.current;
     if (!fans) return;
@@ -328,6 +367,7 @@ export function CyberCreamLoft({
     if (fans.instanceColor) fans.instanceColor.needsUpdate = true;
   }, []);
 
+  // Populate 1-Draw-Call fairy star string lights InstancedMesh once
   useEffect(() => {
     scene.background = bgColorRef.current;
     return () => {
@@ -352,6 +392,7 @@ export function CyberCreamLoft({
     };
   }, [scene, textures]);
 
+  // Populate 1-Draw-Call fairy star string lights InstancedMesh once
   useEffect(() => {
     return () => {
       mergedGeos.dispose();
@@ -374,6 +415,7 @@ export function CyberCreamLoft({
     };
   }, [mergedGeos, sharedMats, starGeometry]);
 
+  // Populate 1-Draw-Call fairy star string lights InstancedMesh once
   useEffect(() => {
     bridge.propColliders.desk_lamp = lampProxyRef.current;
     bridge.propColliders.retro_monitor = monitorProxyRef.current;
@@ -453,9 +495,9 @@ export function CyberCreamLoft({
       bounceLightRef.current.intensity = cinemaActive ? 1.25 : 0.65;
     }
 
-    // 4. HDR Bloom Sources (> 1.35 RGB with toneMapped={false} -> Selective Bloom ONLY)
+    // 4. HDR Bloom Sources (> 1.80 RGB with toneMapped={false} -> Selective Bloom ONLY)
     const lampRatio = Math.min(1, lighting.lampIntensity / 0.38);
-    const hdrGain = 0.35 + 1.48 * lampRatio;
+    const hdrGain = 0.45 + 1.85 * lampRatio;
     if (lampBulbMatRef.current) {
       lampBulbMatRef.current.color.setRGB(
         lighting.lampColorRgb[0] * hdrGain,
@@ -464,7 +506,7 @@ export function CyberCreamLoft({
       );
     }
     if (neonMatRef.current) {
-      const neonBoost = 1.55 * lighting.neonIntensity;
+      const neonBoost = 2.05 * lighting.neonIntensity;
       neonMatRef.current.color.setRGB(
         lighting.neonColorRgb[0] * neonBoost,
         lighting.neonColorRgb[1] * neonBoost,
@@ -568,15 +610,15 @@ export function CyberCreamLoft({
         position={[1.9, 2.7, 2.3]}
         intensity={1.15}
         castShadow={qualityTier !== 'eco'}
-        shadow-mapSize={[1024, 1024]}
-        shadow-bias={-0.0004}
-        shadow-normalBias={0.025}
-        shadow-camera-left={-2.2}
-        shadow-camera-right={2.2}
-        shadow-camera-top={2.4}
-        shadow-camera-bottom={-0.8}
+        shadow-mapSize={qualityTier === 'eco' ? [1024, 1024] : [4096, 4096]}
+        shadow-bias={-0.00018}
+        shadow-normalBias={0.012}
+        shadow-camera-left={-1.25}
+        shadow-camera-right={1.25}
+        shadow-camera-top={2.0}
+        shadow-camera-bottom={-0.2}
         shadow-camera-near={0.4}
-        shadow-camera-far={9.5}
+        shadow-camera-far={8.5}
       />
       <directionalLight ref={rimLightRef} position={[-2.0, 2.2, -1.8]} intensity={1.1} />
       <pointLight ref={lampLightRef} position={[-0.36, 1.02, -1.26]} distance={4.8} decay={2} intensity={0.95} />

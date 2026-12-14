@@ -17,6 +17,7 @@ import {
   createSynthesizedVrmWeights,
   synthesizeVrmWeightsInPlace,
 } from './vrm/expression-mapper.js';
+import { syncDesktopCelLighting } from './vrm/desktop-cel-shader.js';
 import { syncFaceSdfFromHeadObject } from './vrm/face-sdf-shader.js';
 import { BONE_LIMITS } from '../engine/gesture-engine.js';
 import { clamp, clampDt, damp } from '../engine/math.js';
@@ -48,7 +49,7 @@ import {
   disposeAvatarQaMaterialCache,
   type AvatarQaMaterialCache,
 } from './lookdev-qa-materials.js';
-import type { LookDevViewMode } from '../engine/lookdev-qa.js';
+import { computeTurntableLightPosition, type LookDevViewMode } from '../engine/lookdev-qa.js';
 import { applyLookTuningToMToonSnapshots, type LoadedVrmAsset } from './vrm-loader.js';
 import {
   bindMultiChannelVrmaClipsToVrm,
@@ -205,6 +206,7 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
   });
 
   const tempWorldPosRef = useRef(new THREE.Vector3());
+  const sdfLightDirScratchRef = useRef(new THREE.Vector3(0.35, 0.45, 0.82));
   const baseGroundYRef = useRef(asset.vrm.scene.position.y);
   const qaCacheRef = useRef<AvatarQaMaterialCache | null>(null);
   const appliedViewModeRef = useRef<LookDevViewMode>('normal');
@@ -413,16 +415,14 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
     bridge.proxyColliders.head = headProxyRef.current;
     bridge.proxyColliders.chest = chestProxyRef.current;
 
-    // Cast shadows strictly from main non-outline Body mesh to keep room TRI <= 65k
+    // Desktop-tier real-time shadows: Head, Hair, Body, and Spring accessories all cast clean shadows
     asset.vrm.scene.traverse((obj) => {
       const mesh = obj as THREE.Mesh;
       if (!mesh.isMesh) return;
       const outline = isOutlineMesh(mesh);
       const isTransparentEffect =
         mesh.name.includes('Neeko_VFX') || mesh.name.includes('Neeko_Blush');
-      mesh.castShadow =
-        (mesh.name === 'Body' || mesh.name.startsWith('Body') || mesh.name.startsWith('body_')) &&
-        !outline;
+      mesh.castShadow = !outline && !isTransparentEffect;
       mesh.receiveShadow = !isTransparentEffect && !outline;
     });
     const qaCache = createAvatarQaMaterialCache(asset.vrm.scene);
@@ -1130,9 +1130,21 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
         hm.restY + frame.catEar.highlightUvOffsetY,
       );
     }
-    if (asset.faceSdfHandles.length > 0 && cachedBones.headTrackingNode) {
-      for (let i = 0; i < asset.faceSdfHandles.length; i++) {
-        syncFaceSdfFromHeadObject(asset.faceSdfHandles[i]!, cachedBones.headTrackingNode);
+    if (asset.desktopCelHandles.length > 0 || (asset.faceSdfHandles.length > 0 && cachedBones.headTrackingNode)) {
+      const [kx, ky, kz] = computeTurntableLightPosition(
+        bridge.lookDevQa.turntableAzimuthDeg,
+        bridge.lookDevQa.turntableElevationDeg,
+        3.4,
+        1.1,
+      );
+      const keyLightDir = sdfLightDirScratchRef.current.set(kx, ky - 1.45, kz).normalize();
+      if (asset.desktopCelHandles.length > 0) {
+        syncDesktopCelLighting(asset.desktopCelHandles, keyLightDir, cachedBones.headTrackingNode);
+      }
+      if (asset.faceSdfHandles.length > 0 && cachedBones.headTrackingNode) {
+        for (let i = 0; i < asset.faceSdfHandles.length; i++) {
+          syncFaceSdfFromHeadObject(asset.faceSdfHandles[i]!, cachedBones.headTrackingNode, keyLightDir);
+        }
       }
     }
     profiler.endSubsystem('lookAt');

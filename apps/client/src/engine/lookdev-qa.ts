@@ -26,7 +26,7 @@ export const DEFAULT_LOOKDEV_QA_STATE: LookDevQaState = {
   fovOverride: null,
   viewMode: 'normal',
   grayscale: false,
-  faceReceiveShadow: false,
+  faceReceiveShadow: true,
   bloomGuard: false,
   timeScale: 1,
 };
@@ -52,15 +52,15 @@ export const LOOKDEV_LIGHTING_MATRIX: Record<
   studio: {
     label: '棚拍三点光',
     keyColorHex: 0xfff8f1,
-    keyIntensity: 1.24,
+    keyIntensity: 1.12,
     rimColorHex: 0xc2d8ff,
-    rimIntensity: 1.18,
+    rimIntensity: 0.96,
     hemiSkyHex: 0xf4f3ff,
     hemiGroundHex: 0x4c415e,
-    hemiIntensity: 0.6,
+    hemiIntensity: 0.48,
     bgColorHex: 0x1a1728,
     floorTintHex: 0xd8d2e2,
-    ambientBoost: 0.14,
+    ambientBoost: 0.08,
   },
   sunset_room: {
     label: '日落房间',
@@ -91,9 +91,9 @@ export const LOOKDEV_LIGHTING_MATRIX: Record<
 };
 
 export const TONE_MAPPING_EXPOSURE: Record<LookDevToneMappingMode, number> = {
-  AgX: 1.02,
-  Neutral: 1.04,
-  ACES: 0.96,
+  AgX: 0.98,
+  Neutral: 1.0,
+  ACES: 0.94,
 };
 
 export const PORTRAIT_BASE_FOV_DEG = 34;

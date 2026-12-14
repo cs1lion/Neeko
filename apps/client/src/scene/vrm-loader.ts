@@ -14,6 +14,10 @@ import {
   type VrmExpressionMetadata,
 } from './vrm/expression-mapper.js';
 import {
+  patchVrmDesktopCelMaterials,
+  type DesktopCelShaderHandle,
+} from './vrm/desktop-cel-shader.js';
+import {
   patchVrmFaceMaterialsWithSdf,
   type FaceSdfShaderHandle,
 } from './vrm/face-sdf-shader.js';
@@ -59,6 +63,9 @@ export interface LoadedVrmAsset {
   readonly accessoryEmissiveMaterial: MToonMaterial | null;
   readonly vfxMorphTargets: ReadonlyMap<VfxHeadExpression, VfxMorphTargetRef>;
   readonly faceSdfHandles: readonly FaceSdfShaderHandle[];
+  readonly faceSdfTexture?: THREE.Texture | null;
+  readonly desktopCelHandles: readonly DesktopCelShaderHandle[];
+  readonly hairSpecMaskTexture?: THREE.Texture | null;
 }
 
 export function isMToonMaterial(material: THREE.Material): material is MToonMaterial {
@@ -161,7 +168,65 @@ function canCombineSkeletonsSafely(root: THREE.Object3D): boolean {
   return valid && skinnedCount > 1;
 }
 
-export function initializeNormalizedVrm(vrm: VRM, displayName: string): LoadedVrmAsset {
+function applyVrmTextureAnisotropy(
+  root: THREE.Object3D,
+  renderer?: THREE.WebGLRenderer,
+): void {
+  const maxAniso = renderer?.capabilities?.getMaxAnisotropy?.() ?? 0;
+  if (maxAniso <= 1) return;
+  const targetAniso = Math.min(8, maxAniso);
+  const seen = new Set<THREE.Texture>();
+  root.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (let i = 0; i < mats.length; i++) {
+      const mat = mats[i] as unknown as Record<string, unknown> | undefined;
+      if (!mat) continue;
+      for (const key of ['map', 'normalMap', 'matcapTexture', 'shadeMultiplyTexture', 'emissiveMap']) {
+        const tex = mat[key];
+        if (tex instanceof THREE.Texture && !seen.has(tex)) {
+          seen.add(tex);
+          tex.anisotropy = targetAniso;
+          tex.needsUpdate = true;
+        }
+      }
+    }
+  });
+}
+
+async function tryLoadNoColorTexture(
+  url: string,
+): Promise<THREE.Texture | null> {
+  if (typeof document === 'undefined' || typeof fetch === 'undefined') return null;
+  try {
+    const res = await fetch(url, { cache: 'no-cache' });
+    if (!res.ok) return null;
+    const contentType = res.headers.get('content-type') ?? '';
+    if (!contentType.startsWith('image/')) return null;
+    const blob = await res.blob();
+    const bitmap = await createImageBitmap(blob, { imageOrientation: 'none' });
+    const tex = new THREE.Texture(bitmap);
+    tex.colorSpace = THREE.NoColorSpace;
+    tex.flipY = false;
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.generateMipmaps = true;
+    tex.needsUpdate = true;
+    return tex;
+  } catch {
+    return null;
+  }
+}
+
+export function initializeNormalizedVrm(
+  vrm: VRM,
+  displayName: string,
+  renderer?: THREE.WebGLRenderer,
+  faceSdfTexture: THREE.Texture | null = null,
+  hairSpecMaskTexture: THREE.Texture | null = null,
+): LoadedVrmAsset {
   // Normalize VRM 0.x facing direction to +Z (safe no-op for VRM 1.0)
   VRMUtils.rotateVRM0(vrm);
 
@@ -338,7 +403,17 @@ export function initializeNormalizedVrm(vrm: VRM, displayName: string): LoadedVr
     }
   }
 
-  const faceSdfHandles = patchVrmFaceMaterialsWithSdf(vrm.scene);
+  applyVrmTextureAnisotropy(vrm.scene, renderer);
+
+  const desktopCelHandles = patchVrmDesktopCelMaterials(vrm.scene, hairSpecMaskTexture);
+
+  const faceSdfHandles = patchVrmFaceMaterialsWithSdf(vrm.scene, {
+    sdfTexture: faceSdfTexture,
+    dualChannel: faceSdfTexture !== null,
+    softness: 0.075,
+    sssIntensity: 0.16,
+    shadowStrength: 0.85,
+  });
 
   return {
     vrm,
@@ -351,6 +426,9 @@ export function initializeNormalizedVrm(vrm: VRM, displayName: string): LoadedVr
     accessoryEmissiveMaterial,
     vfxMorphTargets,
     faceSdfHandles,
+    faceSdfTexture,
+    desktopCelHandles,
+    hairSpecMaskTexture,
   };
 }
 
@@ -382,7 +460,7 @@ export async function loadVrmFromFile(
     if (!vrm) {
       throw new Error('模型已读取，但不包含合法的 VRM 0.x / 1.0 人形扩展数据。');
     }
-    return initializeNormalizedVrm(vrm, file.name);
+    return initializeNormalizedVrm(vrm, file.name, renderer);
   } finally {
     URL.revokeObjectURL(blobUrl);
   }
@@ -408,10 +486,18 @@ export async function tryLoadDefaultVrm(
     const blobUrl = URL.createObjectURL(new Blob([buffer], { type: 'model/gltf-binary' }));
     try {
       const loader = createVrmGltfLoader(renderer);
-      const gltf = await loader.loadAsync(blobUrl);
+      const [gltf, faceSdfTex, hairSpecMaskTex] = await Promise.all([
+        loader.loadAsync(blobUrl),
+        tryLoadNoColorTexture('/models/neeko_face_sdf.png'),
+        tryLoadNoColorTexture('/models/neeko_hair_spec_mask.png'),
+      ]);
       const vrm = (gltf.userData as { vrm?: VRM }).vrm;
-      if (!vrm) return null;
-      return initializeNormalizedVrm(vrm, 'neeko.vrm');
+      if (!vrm) {
+        faceSdfTex?.dispose();
+        hairSpecMaskTex?.dispose();
+        return null;
+      }
+      return initializeNormalizedVrm(vrm, 'neeko.vrm', renderer, faceSdfTex, hairSpecMaskTex);
     } finally {
       URL.revokeObjectURL(blobUrl);
     }
@@ -428,6 +514,11 @@ export function disposeLoadedVrm(asset: LoadedVrmAsset | null): void {
   for (let i = 0; i < asset.faceSdfHandles.length; i++) {
     asset.faceSdfHandles[i]?.dispose();
   }
+  for (let i = 0; i < asset.desktopCelHandles.length; i++) {
+    asset.desktopCelHandles[i]?.dispose();
+  }
+  asset.faceSdfTexture?.dispose();
+  asset.hairSpecMaskTexture?.dispose();
   try {
     VRMUtils.deepDispose(asset.vrm.scene);
   } catch {

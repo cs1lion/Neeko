@@ -7,6 +7,7 @@ export const DEFAULT_FACE_SDF_SSS_INNER_HEX = '#F26B8A'; // Rosy inner penumbra
 export interface FaceSdfUniforms {
   uFaceSdfMap: { value: THREE.Texture | null };
   uHasFaceSdfMap: { value: number };
+  uSdfDualChannel: { value: number };
   uHeadForward: { value: THREE.Vector3 };
   uHeadRight: { value: THREE.Vector3 };
   uSdfLightDir: { value: THREE.Vector3 };
@@ -20,6 +21,8 @@ export interface FaceSdfUniforms {
 export interface FaceSdfShaderOptions {
   /** Optional Face Shadow SDF threshold texture (null = graceful no-op until bound). */
   sdfTexture?: THREE.Texture | null;
+  /** When true, sample R for right-side light and G for left-side light at vFaceSdfUv directly (for asymmetric/packed UV islands). */
+  dualChannel?: boolean;
   /** Penumbra softness width around SDF threshold (default 0.06). */
   softness?: number;
   /** Warm amber outer penumbra SSS tint. */
@@ -64,6 +67,7 @@ const FACE_SDF_VERT_BODY = /* glsl */ `
 const FACE_SDF_FRAG_DECL = /* glsl */ `
 uniform sampler2D uFaceSdfMap;
 uniform float uHasFaceSdfMap;
+uniform float uSdfDualChannel;
 uniform vec3 uHeadForward;
 uniform vec3 uHeadRight;
 uniform vec3 uSdfLightDir;
@@ -84,8 +88,9 @@ void computeFaceSdfShading(
   vec3 lDir = normalize( uSdfLightDir );
   float frontDot = dot( fwd, lDir );
   float rightDot = dot( rgt, lDir );
-  vec2 sdfUv = rightDot >= 0.0 ? vFaceSdfUv : vec2( 1.0 - vFaceSdfUv.x, vFaceSdfUv.y );
-  float sdfVal = texture2D( uFaceSdfMap, sdfUv ).r;
+  vec2 sdfUv = ( uSdfDualChannel < 0.5 && rightDot < 0.0 ) ? vec2( 1.0 - vFaceSdfUv.x, vFaceSdfUv.y ) : vFaceSdfUv;
+  vec4 sdfSample = texture2D( uFaceSdfMap, sdfUv );
+  float sdfVal = ( uSdfDualChannel > 0.5 && rightDot < 0.0 ) ? sdfSample.g : sdfSample.r;
   float angleThreshold = acos( clamp( frontDot, -1.0, 1.0 ) ) / 3.14159265;
   float soft = max( 0.005, uSdfSoftness );
   float lit = smoothstep( angleThreshold - soft, angleThreshold + soft, sdfVal ) * shadow;
@@ -204,7 +209,9 @@ export function patchMToonFaceSdfShader(
   const existing = patchedMaterials.get(material);
   if (existing) {
     if (options.sdfTexture !== undefined) {
-      setFaceSdfTexture(existing, options.sdfTexture);
+      setFaceSdfTexture(existing, options.sdfTexture, options.dualChannel);
+    } else if (options.dualChannel !== undefined) {
+      existing.uniforms.uSdfDualChannel.value = options.dualChannel ? 1 : 0;
     }
     if (options.softness !== undefined) {
       existing.uniforms.uSdfSoftness.value = options.softness;
@@ -231,6 +238,7 @@ export function patchMToonFaceSdfShader(
   const uniforms: FaceSdfUniforms = {
     uFaceSdfMap: { value: sdfTexture },
     uHasFaceSdfMap: { value: sdfTexture ? 1 : 0 },
+    uSdfDualChannel: { value: options.dualChannel ? 1 : 0 },
     uHeadForward: { value: new THREE.Vector3(0, 0, 1) },
     uHeadRight: { value: new THREE.Vector3(1, 0, 0) },
     uSdfLightDir: {
@@ -247,6 +255,7 @@ export function patchMToonFaceSdfShader(
   const matUniforms = material.uniforms as Record<string, { value: unknown }>;
   matUniforms.uFaceSdfMap = uniforms.uFaceSdfMap;
   matUniforms.uHasFaceSdfMap = uniforms.uHasFaceSdfMap;
+  matUniforms.uSdfDualChannel = uniforms.uSdfDualChannel;
   matUniforms.uHeadForward = uniforms.uHeadForward;
   matUniforms.uHeadRight = uniforms.uHeadRight;
   matUniforms.uSdfLightDir = uniforms.uSdfLightDir;
@@ -275,6 +284,7 @@ export function patchMToonFaceSdfShader(
 
     shader.uniforms.uFaceSdfMap = uniforms.uFaceSdfMap;
     shader.uniforms.uHasFaceSdfMap = uniforms.uHasFaceSdfMap;
+    shader.uniforms.uSdfDualChannel = uniforms.uSdfDualChannel;
     shader.uniforms.uHeadForward = uniforms.uHeadForward;
     shader.uniforms.uHeadRight = uniforms.uHeadRight;
     shader.uniforms.uSdfLightDir = uniforms.uSdfLightDir;
@@ -308,9 +318,13 @@ export function patchMToonFaceSdfShader(
 export function setFaceSdfTexture(
   handle: FaceSdfShaderHandle,
   texture: THREE.Texture | null,
+  dualChannel?: boolean,
 ): void {
   handle.uniforms.uFaceSdfMap.value = texture;
   handle.uniforms.uHasFaceSdfMap.value = texture ? 1 : 0;
+  if (dualChannel !== undefined) {
+    handle.uniforms.uSdfDualChannel.value = dualChannel ? 1 : 0;
+  }
 }
 
 /**
