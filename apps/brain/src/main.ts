@@ -3,7 +3,8 @@ import { FileMemoryStore } from '@neeko/memory';
 import { initTelemetry } from '@neeko/telemetry';
 import { systemClock, type ActionPlugin } from '@neeko/protocol';
 import { BuiltinActionRegistry, resolveExcludedBuiltinStubNames } from './actions.js';
-import { SqliteBrainStore } from './brain-store.js';
+import type { SqliteBrainStore } from './brain-store.js';
+import { SplitBrainStore } from './split-brain-store.js';
 import { GovernedBrain } from './governed-brain.js';
 import { BrainHttpServer } from './http-server.js';
 import { resolveInternalToken } from './http-utils.js';
@@ -76,7 +77,12 @@ async function main(): Promise<void> {
   }
 
   const memoryStore = new FileMemoryStore({ rootDir: path.join(dataRoot, 'memory') });
-  const brainStore = new SqliteBrainStore({ dbPath: path.join(dataRoot, 'brain', 'brain.sqlite') });
+  const brainDbPath = path.join(dataRoot, 'brain', 'brain.sqlite');
+  const memoryDbPath = path.join(dataRoot, 'memory', 'memory.sqlite');
+  const splitBrainStore = new SplitBrainStore({ brainDbPath, memoryDbPath });
+  // Core runtime components are still typed against the concrete SqliteBrainStore
+  // class; SplitBrainStore delegates its entire control-plane/remote-task surface.
+  const brainStore = splitBrainStore as unknown as SqliteBrainStore;
   const pusher = new SerialReversePusher({
     gatewayEventsUrl: `${gatewayUrl}/internal/brain-events`,
     internalToken,
@@ -344,6 +350,15 @@ async function main(): Promise<void> {
   });
 
   await brain.start();
+  const migration = splitBrainStore.getMigrationResult();
+  if (migration?.migrated) {
+    console.log(
+      `[brain] migrated legacy brain.sqlite memory into ${memoryDbPath} ` +
+        `(episodes=${migration.episodesCopied}, slots=${migration.slotsCopied}, ` +
+        `notes_fts=${migration.userNotesFtsCopied}, cursors=${migration.cursorsCopied}, ` +
+        `fts_rebuilt=${migration.ftsRebuilt})`,
+    );
+  }
   // Poll only when non-terminal sessions already exist (crash recovery);
   // thereafter SessionMonitor auto-starts/stops from projection bus events.
   sessionMonitor.syncRunningState();
@@ -352,7 +367,7 @@ async function main(): Promise<void> {
     const seedRes = seedDefaultMindMemSlotsIfEmpty(brainStore);
     if (seedRes.seeded) {
       console.log(
-        `[brain] seeded ${seedRes.slotCount} cold-start MindMem v2 slots into ${path.join(dataRoot, 'brain', 'brain.sqlite')}`,
+        `[brain] seeded ${seedRes.slotCount} cold-start MindMem v2 slots into ${memoryDbPath}`,
       );
     }
   }
@@ -420,7 +435,11 @@ async function main(): Promise<void> {
     sessionMonitor.dispose();
     await httpServer?.stop();
     await brain.flushMilestoneNarrations().catch(() => undefined);
-    await brain.stop();
+    try {
+      await brain.stop();
+    } finally {
+      splitBrainStore.close();
+    }
     await pusher.drain();
     await mcpPlugin?.close().catch(() => undefined);
     await telemetry.shutdown().catch(() => undefined);
