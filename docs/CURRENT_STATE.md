@@ -24,7 +24,7 @@
 
 ## 2. Flow Closure Progress (SSOT: FLOW_CLOSURE_PLAN.md)
 - **M0** `[x]` DONE: orchestrator protected (`d45ec02`), docs (`2ee66b8`), agent-base merged (`fa17d97`) + L4/Rule 12 (`48ba206`), orchestrator rebased + merged (`3f575f9`).
-- **M3.5 预置** `[~]` DONE (dataset slice): `tests/eval/datasets/{timeline-30d-v1,queries-v1}.jsonl` frozen at `25f5e9f`; `scripts/validate-memory-dataset.ts` exported + wired into `memory-suite.ts` (`memory_dataset_contract_pass_rate`), `pnpm eval:memory`, `pnpm validate:memory-dataset`, CI `Validate memory L2 dataset`, and `tests/eval/platform/__tests__/memory-dataset-contract.test.ts`. Dynamic FixedClock replay/scoring (`eval:l2`, L3) remains for full M3.5 after M3.3/M3.4.
+- **M3.5 预置** `[~]` DONE (L2 slice): `tests/eval/datasets/{timeline-30d-v1,queries-v1}.jsonl` + `memory-l2-replay-v1.json` frozen; `scripts/validate-memory-dataset.ts` + `scripts/eval-memory-l2.ts` wired into `memory-suite.ts` (static contract + 30-day FixedClock replay metrics/gates), `pnpm eval:l2`, `pnpm validate:memory-dataset`, `pnpm eval:memory`, CI `Validate memory L2 dataset` + `Memory L2 30-day replay`, contract/replay tests and `baselines/main.json`. Replay baseline: overall Recall@K 0.9571 / Noise 0 / Supersede 1.0 / Compliance 1.0 / mean 179.2 tokens; L1/L3 & M3.3/M3.4 engine features remain.
 - **M1** `[~]` IN_PROGRESS: M1.1 protocol/session projection wiring next; M2–M6 pending in order.
 
 ## 3. Next Concrete 30-Min Step

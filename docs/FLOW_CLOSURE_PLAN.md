@@ -213,9 +213,9 @@
   - 新增 `tests/eval/datasets/{timeline-30d-v1,queries-v1}.jsonl`、`scripts/inspect-memory.ts`、`scripts/eval-memory-l3.ts`。
   - 扩展 `tests/eval/platform/suites/memory-suite.ts`、`tests/eval/baselines/main.json`：并入 L1（0 污点、0 越权、0 孤儿溯源、CJK/特殊符号 100%、5k 情节 `fast_only` p95 ≤10ms、Prefix SHA-256 稳定）与冻结 30 天虚拟时钟 L2（~240 轮，60/40 dev/holdout 分报：Recall@K ≥90%、Noise ≤15%、Supersede ≥95%、Membrane/Cooldown ==100%）。
   - 新增 `pnpm eval:memory:l3`（`controlled_live` ≤ $1.00，`temp=0` 二值检查表对比 NoMem / Naive-RAG / `@neeko/memory`）。
-  - **预置（2026-12-14，数据集 commit `25f5e9f` + 接线）**：`tests/eval/datasets/{timeline-30d-v1,queries-v1}.jsonl` 已冻结（297 轮 / 70 查询 = 42 dev + 28 holdout / 24 tainted，W01–W10 与 R01–R10 全量双分片独立故事线）；`scripts/validate-memory-dataset.ts` 已导出 `validateMemoryDataset()` 并接入 `memory-suite.ts` 静态契约 case（`memory_dataset_contract_pass_rate`、`l2_timeline_turns`、`l2_query_count`）、`pnpm validate:memory-dataset`、`pnpm eval:memory`、CI `Validate memory L2 dataset` 与 `tests/eval/platform/__tests__/memory-dataset-contract.test.ts`；`baselines/main.json` 已记录基线。动态 FixedClock 回放评分、L1/L3 运行器仍需在 M3.1–M3.4 完成后接入本切片。
+  - **预置（2026-12-14，数据集 commit `25f5e9f` + 接线）**：`tests/eval/datasets/{timeline-30d-v1,queries-v1}.jsonl` 与缓存回放词典 `memory-l2-replay-v1.json` 已冻结（297 轮 / 70 查询 = 42 dev + 28 holdout / 24 tainted，W01–W10 与 R01–R10 全量双分片独立故事线）；`scripts/validate-memory-dataset.ts` 导出 `validateMemoryDataset()`，`scripts/eval-memory-l2.ts` 导出 `runMemoryL2Evaluation()` 并以 FixedClock 逐查询回放 30 天时间线 + 活跃槽位生命周期（改口/消解/冷却/膜/污点/可见域），接入 `memory-suite.ts` 静态与动态 case/metric、`pnpm validate:memory-dataset`、`pnpm eval:l2`、`pnpm eval:memory`、CI `Validate memory L2 dataset` + `Memory L2 30-day replay`、`memory-dataset-contract.test.ts` / `memory-l2-replay.test.ts`；`baselines/main.json` 记录 L2 基线（Recall@K 0.9571 / Noise 0 / Supersede 1.0 / Compliance 1.0 / mean 179.2 tokens / Prefix 1.0）。L1/L3 controlled_live 运行器与 M3.3/M3.4 引擎能力仍按后续切片补齐。
 - **门禁**：`pnpm verify:memory` 0-LLM 全绿并锁定新基线；可选 L3 controlled_live 报告。
-- **完成证据**：`(pending)`（数据集与静态契约校验已接线；动态 L2 回放/L1/L3 待 M3.3/M3.4）
+- **完成证据**：`(pending)`（L2 静态契约 + 30 天 FixedClock 动态回放已 0-LLM 接线并通过；L1/L3 与 M3.3/M3.4 引擎能力待后续）
 
 ---
 

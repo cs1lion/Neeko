@@ -16,6 +16,10 @@ import {
 import { runImMindReasoner } from '../../../../apps/brain/src/mind-reasoner.js';
 import { seedDefaultMindMemSlotsIfEmpty } from '../../../../apps/brain/src/mindmem-seed.js';
 import { validateMemoryDataset } from '../../../../scripts/validate-memory-dataset.js';
+import {
+  runMemoryL2Evaluation,
+  type MemoryL2SplitMetrics,
+} from '../../../../scripts/eval-memory-l2.js';
 import type { EvalCaseResult, EvalSuite, SuiteRunOutput } from '../types.js';
 
 const STUB_REASONER: ReasoningModelProvider = {
@@ -44,6 +48,33 @@ export const memorySuite: EvalSuite = {
         detail: datasetResult.ok
           ? `timeline=${datasetResult.timelineTurns} tainted=${datasetResult.taintedPayloads} queries=${datasetResult.queryCount} dev=${datasetResult.devCount} holdout=${datasetResult.holdoutCount}`
           : datasetResult.errors.slice(0, 5).join('; '),
+      });
+
+      // 0b. Frozen 30-day FixedClock dynamic replay scoring (dev/holdout split)
+      const tReplay = performance.now();
+      const l2Replay = await runMemoryL2Evaluation({ log: () => {} });
+      const replayLatencyMs = Number((performance.now() - tReplay).toFixed(2));
+      const splitPassed = (m: MemoryL2SplitMetrics): boolean =>
+        m.recallAtK >= 0.9 &&
+        m.noiseRatio <= 0.15 &&
+        m.supersedeAccuracy >= 0.95 &&
+        m.complianceRate === 1 &&
+        m.taintLeakRate === 0 &&
+        m.prefixStabilityRate === 1 &&
+        m.tokenBudgetComplianceRate === 1;
+      cases.push({
+        id: 'memory_l2_30d_replay_dev',
+        scenario: 'Neeko-Mem:L2_30d_replay_dev',
+        passed: l2Replay.ok && splitPassed(l2Replay.dev),
+        latencyMs: replayLatencyMs,
+        detail: `dev recall=${l2Replay.dev.recallAtK} noise=${l2Replay.dev.noiseRatio} supersede=${l2Replay.dev.supersedeAccuracy} compliance=${l2Replay.dev.complianceRate} tokens=${l2Replay.dev.meanContextTokens}`,
+      });
+      cases.push({
+        id: 'memory_l2_30d_replay_holdout',
+        scenario: 'Neeko-Mem:L2_30d_replay_holdout',
+        passed: l2Replay.ok && splitPassed(l2Replay.holdout),
+        latencyMs: replayLatencyMs,
+        detail: `holdout recall=${l2Replay.holdout.recallAtK} noise=${l2Replay.holdout.noiseRatio} supersede=${l2Replay.holdout.supersedeAccuracy} compliance=${l2Replay.holdout.complianceRate} tokens=${l2Replay.holdout.meanContextTokens}`,
       });
 
       // 1. MemReal-Bench 11-case DQA + SMR-5 + Beyond-MindMem evaluation
@@ -275,6 +306,23 @@ export const memorySuite: EvalSuite = {
           memory_dataset_contract_pass_rate: datasetResult.ok ? 1 : 0,
           l2_timeline_turns: datasetResult.timelineTurns,
           l2_query_count: datasetResult.queryCount,
+          l2_recall_at_k: l2Replay.overall.recallAtK,
+          l2_noise_ratio: l2Replay.overall.noiseRatio,
+          l2_supersede_accuracy: l2Replay.overall.supersedeAccuracy,
+          l2_membrane_cooldown_compliance: l2Replay.overall.complianceRate,
+          l2_taint_leak_rate: l2Replay.overall.taintLeakRate,
+          l2_fast_clock_escalation_rate: l2Replay.overall.fastClockEscalationRate,
+          l2_mean_context_tokens: l2Replay.overall.meanContextTokens,
+          l2_prefix_stability_rate: l2Replay.overall.prefixStabilityRate,
+          l2_token_budget_compliance_rate: l2Replay.overall.tokenBudgetComplianceRate,
+          l2_dev_recall_at_k: l2Replay.dev.recallAtK,
+          l2_dev_noise_ratio: l2Replay.dev.noiseRatio,
+          l2_dev_supersede_accuracy: l2Replay.dev.supersedeAccuracy,
+          l2_dev_membrane_cooldown_compliance: l2Replay.dev.complianceRate,
+          l2_holdout_recall_at_k: l2Replay.holdout.recallAtK,
+          l2_holdout_noise_ratio: l2Replay.holdout.noiseRatio,
+          l2_holdout_supersede_accuracy: l2Replay.holdout.supersedeAccuracy,
+          l2_holdout_membrane_cooldown_compliance: l2Replay.holdout.complianceRate,
         },
         gates: {
           dqa_recall_rate: {
@@ -294,6 +342,33 @@ export const memorySuite: EvalSuite = {
           memory_dataset_contract_pass_rate: { op: '==', threshold: 1 },
           l2_timeline_turns: { op: '>=', threshold: 240 },
           l2_query_count: { op: '>=', threshold: 60 },
+          l2_recall_at_k: {
+            op: '>=',
+            threshold: 0.9,
+            direction: 'higher_is_better',
+            ratchet: { direction: 'higher_is_better', tolerance: 0.02 },
+          },
+          l2_noise_ratio: {
+            op: '<=',
+            threshold: 0.15,
+            direction: 'lower_is_better',
+            ratchet: { direction: 'lower_is_better', tolerance: 0.02 },
+          },
+          l2_supersede_accuracy: { op: '>=', threshold: 0.95 },
+          l2_membrane_cooldown_compliance: { op: '==', threshold: 1 },
+          l2_taint_leak_rate: { op: '==', threshold: 0 },
+          l2_fast_clock_escalation_rate: { op: '<=', threshold: 0.25 },
+          l2_mean_context_tokens: { op: '<=', threshold: 450 },
+          l2_prefix_stability_rate: { op: '==', threshold: 1 },
+          l2_token_budget_compliance_rate: { op: '==', threshold: 1 },
+          l2_dev_recall_at_k: { op: '>=', threshold: 0.9 },
+          l2_dev_noise_ratio: { op: '<=', threshold: 0.15 },
+          l2_dev_supersede_accuracy: { op: '>=', threshold: 0.95 },
+          l2_dev_membrane_cooldown_compliance: { op: '==', threshold: 1 },
+          l2_holdout_recall_at_k: { op: '>=', threshold: 0.9 },
+          l2_holdout_noise_ratio: { op: '<=', threshold: 0.15 },
+          l2_holdout_supersede_accuracy: { op: '>=', threshold: 0.95 },
+          l2_holdout_membrane_cooldown_compliance: { op: '==', threshold: 1 },
         },
         cases,
         estimatedUsd: 0,
