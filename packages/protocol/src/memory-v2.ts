@@ -196,6 +196,34 @@ export const MindPersonaGuidanceSchema = z.object({
 });
 export type MindPersonaGuidance = z.infer<typeof MindPersonaGuidanceSchema>;
 
+/**
+ * M3.4 — sub-25ms voice hot-path recall micro endpoint contract.
+ * Brain forces `fast_only` (0 LLM) and returns a compact <=180-token note for
+ * the voice prompt dynamic tail.
+ */
+export const FastRecallRequestSchema = z.object({
+  userText: z.string().min(1).max(4_000),
+  recentTurns: z
+    .array(
+      z.object({
+        role: z.enum(['user', 'assistant']),
+        text: z.string().min(1).max(800),
+      }),
+    )
+    .max(12)
+    .optional(),
+});
+export type FastRecallRequest = z.infer<typeof FastRecallRequestSchema>;
+
+export const FastRecallResponseSchema = z.object({
+  hit: z.boolean(),
+  note: z.string().max(1_600),
+  latencyMs: z.number().nonnegative(),
+  confidence: z.number().min(0).max(1).optional(),
+  guidance: MindPersonaGuidanceSchema.nullable(),
+});
+export type FastRecallResponse = z.infer<typeof FastRecallResponseSchema>;
+
 // =============================================================================
 // Dual-Clock Speculative Working Self & Pre-Verbal Somatic Priming (#75)
 // =============================================================================

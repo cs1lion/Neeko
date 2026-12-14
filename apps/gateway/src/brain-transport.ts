@@ -13,11 +13,14 @@ import {
 } from '@neeko/telemetry';
 import {
   DeskBriefResponseSchema,
+  FastRecallResponseSchema,
   SessionSnapshotSchema,
   VoiceContextSnapshotSchema,
   type BrainWakeController,
   type DeskBriefResponse,
   type EmotionMomentType,
+  type FastRecallRequest,
+  type FastRecallResponse,
   type InboxEvent,
   type SessionSnapshot,
   type SimulateEventRequest,
@@ -30,6 +33,7 @@ export interface BrainTransport {
   getSnapshot(): Promise<SessionSnapshot>;
   getDeskBrief?(): Promise<DeskBriefResponse>;
   getVoiceContext?(): Promise<VoiceContextSnapshot>;
+  fastRecall?(input: FastRecallRequest, options?: { readonly signal?: AbortSignal }): Promise<FastRecallResponse>;
   enqueueEvent(event: InboxEvent): Promise<{ inserted: boolean }>;
   cancelEvent?(eventId: string): Promise<{ cancelledPending: boolean; abortedInFlight: boolean }>;
   simulate(req: SimulateEventRequest): Promise<{ eventId: string; inserted: boolean }>;
@@ -105,6 +109,18 @@ export class HttpBrainTransport implements BrainTransport {
   public async getVoiceContext(): Promise<VoiceContextSnapshot> {
     const data = await this.requestJson('/internal/voice/context', { method: 'GET' });
     return VoiceContextSnapshotSchema.parse(data);
+  }
+
+  public async fastRecall(
+    input: FastRecallRequest,
+    options?: { readonly signal?: AbortSignal },
+  ): Promise<FastRecallResponse> {
+    const data = await this.requestJson('/internal/mind/fast-recall', {
+      method: 'POST',
+      body: JSON.stringify(input),
+      ...(options?.signal ? { signal: options.signal } : {}),
+    });
+    return FastRecallResponseSchema.parse(data);
   }
 
   public async enqueueEvent(event: InboxEvent): Promise<{ inserted: boolean }> {

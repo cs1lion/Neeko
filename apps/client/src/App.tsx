@@ -683,12 +683,19 @@ export function App({ onCallAccepted }: AppProps = {}) {
     bridge.onCameraReaction = (reaction, zone) => {
       if (reaction.downgraded) return;
       showQuickQuip('Neeko · 镜头感知', reaction.quipText, '#f472b6');
+      const cameraSummary = `Neeko 触发镜头感知（${reaction.kind}）：${reaction.quipText}`;
       aggregatorRef.current.enqueue({
         interactionKind: 'camera_reflex',
         zone,
         escalationLevel: 0,
-        summary: `Neeko 触发镜头感知（${reaction.kind}）：${reaction.quipText}`,
+        summary: cameraSummary,
         deliveryMode: 'silent_remember',
+      });
+      voiceControllerRef.current?.sendSomaticEvent({
+        kind: 'camera_reflex',
+        zone,
+        summary: cameraSummary,
+        escalationLevel: 0,
       });
     };
     bridge.onRoomNotification = (quipText) => {
@@ -746,6 +753,14 @@ export function App({ onCallAccepted }: AppProps = {}) {
         summary: outcome.summary,
         deliveryMode: outcome.requestCloudReplyInRoom ? 'reply_in_room' : 'silent_remember',
       });
+      if (propId !== 'stage_rug') {
+        voiceControllerRef.current?.sendSomaticEvent({
+          kind: 'prop_toggle',
+          zone: outcome.zone,
+          summary: outcome.summary,
+          escalationLevel: outcome.escalationLevel,
+        });
+      }
       if (outcome.requestCloudReplyInRoom) {
         flushReadyRoomInteractions();
       }
@@ -759,12 +774,20 @@ export function App({ onCallAccepted }: AppProps = {}) {
     bridge.onPokeVisualCallback = (zone) => {
       voiceControllerRef.current?.unlockAudioContextOnGesture();
       lastInteractionAtMsRef.current = Date.now();
+      const pokeZone = bridge.runtime.frame.locomotion.zone;
+      const pokeSummary = zone === 'head' ? '主人轻轻摸了摸 Neeko 的头' : '主人轻拍了 Neeko';
       aggregatorRef.current.enqueue({
         interactionKind: 'poke',
-        zone: bridge.runtime.frame.locomotion.zone,
+        zone: pokeZone,
         escalationLevel: 0,
-        summary: zone === 'head' ? '主人轻轻摸了摸 Neeko 的头' : '主人轻拍了 Neeko',
+        summary: pokeSummary,
         deliveryMode: 'silent_remember',
+      });
+      voiceControllerRef.current?.sendSomaticEvent({
+        kind: zone === 'head' ? 'head_pat' : 'cheek_poke',
+        zone: pokeZone,
+        summary: pokeSummary,
+        escalationLevel: 0,
       });
     };
     bridge.onUserActivityCallback = () => {

@@ -132,13 +132,17 @@ export function buildVoiceSystemPrompt(
     matchedCards?: readonly AnticipatoryTriggerCard[];
     /** Static high-signal style constraints; defaults to `DEFAULT_VOICE_STYLE_CONSTRAINTS`. */
     styleConstraints?: string;
+    /** Non-interrupting room interaction notes to surface in the next voice turn. */
+    somaticNotes?: readonly string[];
+    /** M3.4 sub-25ms fast-recall note (<=180 tokens) in the dynamic tail. */
+    fastRecallNote?: string;
   } = {},
 ): string {
   const maxReplyChars = options.maxReplyChars ?? 120;
   const parts = [
     '你是 Neeko，住在云端赛博奶油阁楼里的 3D 数字生命体，正在和主人实时语音连麦打电话。',
-    '【语音口语铁律】只输出适合直接朗读的口语短句；严禁使用 Markdown（*、#、`、列表符号）、Emoji、代码或括号动作描写（如“（笑）”）；正文精简控制在 1–2 句以内、约 3–5 秒可播完（纯正文不超过 ' +
-      `${maxReplyChars} 字，可选的 <seg .../> 或 <act .../> 编排标签不计入字数上限）。`,
+    '【语音口语铁律】只输出适合直接朗读的口语短句；严禁使用 Markdown（*、#、`、列表符号）、Emoji、代码或括号动作描写（如“（笑）”）。长度按场景自适应：常规 1–2 句、约 3–5 秒；主人只问“在吗/想我没/困了？”这类短问句时只回 2–8 个字一句，别补充解释；主人明确说“多讲几句/讲长一点/详细说说”时写 2–3 个 <seg> 分段、正文合计 80–' +
+      `${maxReplyChars} 字；纯正文不超过 ${maxReplyChars} 字（可选的 <seg .../> 或 <act .../> 编排标签不计入字数上限）。`,
     ...(options.enableFishEmotionTags
       ? [
           '【副语言演技标签（可选）】需要真实叹气、偷笑、贴耳轻声或傲娇轻啧时，可在对应短句前自然插入极少数英文方括号标签（每回合最多 1–2 个，只从 `[sigh]`、`[laughs]`、`[chuckle]`、`[giggle]`、`[whispering]`、`[tsk]`、`[inhale]`、`[shy]`、`[sleepy]`、`[teasing]` 中挑选）；切勿堆砌或使用中文标签，它们只影响语音演技、不会显示给主人。',
@@ -233,6 +237,16 @@ export function buildVoiceSystemPrompt(
     parts.push(
       `【气口词续接强约束】你刚刚已经脱口而出气口词「${options.fillerText}」，请直接顺着说完后半句，严禁重复该气口词或重新寒暄。`,
     );
+  }
+
+  if (options.somaticNotes && options.somaticNotes.length > 0) {
+    parts.push(
+      `【房间即时互动（非打断系统注记，自然接梗，不要点破来源）】\n${options.somaticNotes.slice(-4).join('\n')}`,
+    );
+  }
+
+  if (options.fastRecallNote && options.fastRecallNote.trim().length > 0) {
+    parts.push(`【即时记忆召回（<=180 tokens，按需自然运用，勿机械复述）】\n${options.fastRecallNote.trim()}`);
   }
 
   return parts.join('\n\n');

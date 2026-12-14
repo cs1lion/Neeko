@@ -14,6 +14,7 @@ import {
   DeferredApprovalSchema,
   emotionToAvatarHint,
   evaluateEmotionMoment,
+  FastRecallRequestSchema,
   isTerminalRemoteTaskStatus,
   mapWmoCodeToWeatherCondition,
   MindReasonerStrategySchema,
@@ -24,6 +25,9 @@ import {
   type BrainDeltaEvent,
   type DeferredApproval,
   type EmotionState,
+  type FastRecallRequest,
+  type FastRecallResponse,
+  type MindPersonaGuidance,
   type InboxEvent,
   type InboxEventSource,
   type MindReasonerStrategy,
@@ -44,7 +48,7 @@ import {
 } from '@neeko/protocol';
 import { BuiltinActionRegistry } from './actions.js';
 import { AlwaysOnBrain, type AlwaysOnBrainOptions } from './brain-core.js';
-import { LeaseLostError, type StoredApprovalRecord, type StoredInboxEvent } from './brain-store.js';
+import { LeaseLostError, type ConversationTurn, type StoredApprovalRecord, type StoredInboxEvent } from './brain-store.js';
 import { OutboxDispatcher } from './outbox.js';
 import { expressWithGuardrails, StubPersonaProvider } from './persona.js';
 import { projectSessionUpdate } from './projection-bus.js';
@@ -63,6 +67,7 @@ import {
   buildImHotContext,
   buildVoiceCompactMemoryContext,
   detectRecencyCorrection,
+  estimateTokens,
   formatActiveMomentSummary,
   formatCleanRecentTurns,
   syncChangedUserNotesFts,
@@ -372,6 +377,80 @@ export class GovernedBrain extends AlwaysOnBrain {
       untrusted: true,
       timestamp: this.clock.nowIso(),
     });
+  }
+
+  /**
+   * M3.4 — voice hot-path recall micro endpoint: strictly `fast_only` (0 LLM),
+   * returns a <=180-token compact note for the voice prompt dynamic tail.
+   */
+  public async fastRecall(request: FastRecallRequest): Promise<FastRecallResponse> {
+    const parsed = FastRecallRequestSchema.parse(request);
+    const startedMs = performance.now();
+    const nowIso = this.clock.nowIso();
+    const recentTurns: ConversationTurn[] = parsed.recentTurns
+      ? parsed.recentTurns.map((turn, idx) => ({
+          id: `fast_turn_${idx}`,
+          role: turn.role,
+          channel: 'voice',
+          content: turn.text,
+          createdAt: nowIso,
+        }))
+      : this.brainStore.listRecentConversationTurns(6);
+    const guidance = await runImMindReasoner({
+      brainStore: this.brainStore,
+      reasoningProvider: this.reasoningProvider,
+      userText: parsed.userText,
+      recentTurns,
+      strategy: 'fast_only',
+      ...(this.tracer ? { tracer: this.tracer } : {}),
+    });
+    const latencyMs = Number((performance.now() - startedMs).toFixed(3));
+    if (!guidance) {
+      return { hit: false, note: '', latencyMs, guidance: null };
+    }
+    const hasEvidence =
+      guidance.explicitMemories.length > 0 ||
+      (guidance.dqaExcerpts?.length ?? 0) > 0 ||
+      guidance.silentInformCues.length > 0 ||
+      Boolean(guidance.recencyOverrideNote);
+    if (!hasEvidence) {
+      return { hit: false, note: '', latencyMs, guidance: null };
+    }
+    const note = this.buildFastRecallNote(guidance);
+    return {
+      hit: true,
+      note,
+      latencyMs,
+      ...(guidance.confidence !== undefined ? { confidence: guidance.confidence } : {}),
+      guidance,
+    };
+  }
+
+  private buildFastRecallNote(guidance: MindPersonaGuidance): string {
+    const parts: string[] = [];
+    if (guidance.directorNote.trim().length > 0) {
+      parts.push(guidance.directorNote.trim());
+    }
+    for (const memory of guidance.explicitMemories.slice(0, 4)) {
+      const excerpt = memory.linkedExcerpts?.[0];
+      parts.push(
+        `${memory.slotKey}: ${memory.summary}${excerpt ? `（${excerpt.slice(0, 80)}）` : ''}`,
+      );
+    }
+    for (const excerpt of (guidance.dqaExcerpts ?? []).slice(0, 3)) {
+      parts.push(`回忆: ${excerpt.slice(0, 120)}`);
+    }
+    if (guidance.silentInformCues.length > 0) {
+      parts.push(`语气提示(勿明说): ${guidance.silentInformCues.slice(0, 4).join('；')}`);
+    }
+    if (guidance.recencyOverrideNote) {
+      parts.push(`最新更正优先: ${guidance.recencyOverrideNote.slice(0, 120)}`);
+    }
+    let note = parts.join('\n');
+    while (note.length > 0 && estimateTokens(note) > 180) {
+      note = note.slice(0, Math.floor(note.length * 0.85)).trimEnd();
+    }
+    return note;
   }
 
   public async flushMilestoneNarrations(): Promise<void> {

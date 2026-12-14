@@ -264,6 +264,7 @@ export class VoiceSessionController {
   private pagehideListener: (() => void) | null = null;
 
   private callSessionId = 0;
+  private readonly lastSomaticEventAtMs = new Map<string, number>();
   private cameraOpId = 0;
   private cameraStarting = false;
   private playbackEpoch = 0;
@@ -1534,6 +1535,34 @@ export class VoiceSessionController {
   /** Latest projection event received on `/ws/voice` (read-only view). */
   public getLatestProjectionEvent(): ProjectionEvent | null {
     return this.latestProjectionEvent;
+  }
+
+  /**
+   * M3.4 — relay an in-call room/physical interaction onto `/ws/voice` as a
+   * non-interrupting system note. Same-kind events are coalesced for 4 seconds.
+   */
+  public sendSomaticEvent(event: {
+    readonly kind: 'head_pat' | 'cheek_poke' | 'prop_toggle' | 'camera_reflex';
+    readonly zone: string;
+    readonly summary: string;
+    readonly escalationLevel?: number;
+  }): boolean {
+    if (!this.wsClient) return false;
+    const now = this.nowMs();
+    const last = this.lastSomaticEventAtMs.get(event.kind) ?? -Infinity;
+    if (now - last < 4_000) return false;
+    this.lastSomaticEventAtMs.set(event.kind, now);
+    this.wsClient.sendControl({
+      type: 'voice.somatic_event',
+      kind: event.kind,
+      zone: event.zone,
+      summary: event.summary,
+      ...(event.escalationLevel !== undefined
+        ? { escalationLevel: event.escalationLevel }
+        : {}),
+      timestampMs: Math.round(now),
+    });
+    return true;
   }
 
   public triggerBargeIn(): void {

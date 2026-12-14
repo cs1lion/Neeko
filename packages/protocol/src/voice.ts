@@ -135,6 +135,14 @@ export const VoiceClientMessageSchema = z.discriminatedUnion('type', [
     taskId: z.string().min(1).optional(),
   }),
   z.object({
+    type: z.literal('voice.somatic_event'),
+    kind: z.enum(['head_pat', 'cheek_poke', 'prop_toggle', 'camera_reflex']),
+    zone: z.string().min(1).max(80),
+    summary: z.string().min(1).max(280),
+    escalationLevel: z.number().int().min(0).max(5).optional(),
+    timestampMs: z.number().int().nonnegative().optional(),
+  }),
+  z.object({
     type: z.literal('voice.client_telemetry'),
     turnId: z.number().int().nonnegative(),
     eventKind: z.enum([

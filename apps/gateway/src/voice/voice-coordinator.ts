@@ -340,6 +340,9 @@ interface ActiveSessionState {
   bargeInTriggeredForInputTurnId: number | null;
   /** Epoch-ms timestamps of barge-ins in this call (rapid barge-in stimulus input). */
   readonly bargeInTimestampsMs: number[];
+  /** Non-interrupting room somatic notes to inject into the next voice turn. */
+  readonly recentSomaticNotes: string[];
+  readonly somaticEventLastAtMs: Map<string, number>;
   readonly audioWindowChunks: Uint8Array[];
   audioWindowBytes: number;
   readonly pendingDecisionPromises: Set<Promise<void>>;
@@ -355,6 +358,9 @@ const MIN_BARGE_IN_PLAYED_MS = 150;
 const DEFAULT_FILLER_DELAY_GATE_MS = 250;
 const MAX_PENDING_TASK_TELEMETRY = 64;
 const MAX_CANCELLED_TASK_IDS = 256;
+const FAST_RECALL_TIMEOUT_MS = 25;
+const FAST_RECALL_WORK_REVIEW_RE =
+  /报错|错误|代码|仓库|PR|CI|分支|提交|上次|之前|记得|那个|回顾|工作|error|bug|script|commit|deploy/i;
 /** Rolling 480ms @ 16kHz 16-bit mono PCM window for acoustic Jev decision models. */
 const MAX_JEV_AUDIO_WINDOW_BYTES = 15_360;
 const VOICE_TASK_CANCEL_RE =
@@ -774,6 +780,8 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
       partialBackchannelEmittedTurnId: null,
       bargeInTriggeredForInputTurnId: null,
       bargeInTimestampsMs: [],
+      recentSomaticNotes: [],
+      somaticEventLastAtMs: new Map(),
       audioWindowChunks: [],
       audioWindowBytes: 0,
       pendingDecisionPromises: new Set(),
@@ -1381,6 +1389,28 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
         // Deliberately do NOT reset idleTimer on passive playback progress ticks
         if (msg.turnId === state.activeOutputTurnId) {
           state.latestPlayedMs = Math.max(state.latestPlayedMs, msg.playedMs);
+        }
+        break;
+      }
+
+      case 'voice.somatic_event': {
+        // M3.4: non-interrupting room interaction → next-turn system note.
+        // 4s same-kind throttle here as a server-side backstop to the client.
+        const nowMs = this.clock.nowMs();
+        const lastAt = state.somaticEventLastAtMs.get(msg.kind) ?? -Infinity;
+        if (nowMs - lastAt >= 4_000) {
+          state.somaticEventLastAtMs.set(msg.kind, nowMs);
+          const escalation =
+            msg.escalationLevel !== undefined && msg.escalationLevel >= 3
+              ? '（反应比较强烈）'
+              : '';
+          state.recentSomaticNotes.push(
+            `[${msg.kind}] ${msg.zone}: ${msg.summary}${escalation}`,
+          );
+          if (state.recentSomaticNotes.length > 6) {
+            state.recentSomaticNotes.splice(0, state.recentSomaticNotes.length - 6);
+          }
+          this.resetIdleTimer(state);
         }
         break;
       }
@@ -2148,6 +2178,41 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
             })
           : [];
 
+      let fastRecallNote = '';
+      const shouldFastRecall =
+        !options.isSyntheticGreeting &&
+        !options.isBackgroundTask &&
+        typeof this.brainTransport.fastRecall === 'function' &&
+        (matchedCards.length === 0 || FAST_RECALL_WORK_REVIEW_RE.test(userText));
+      if (shouldFastRecall && this.brainTransport.fastRecall) {
+        const recallAbort = new AbortController();
+        const recallTimer = setTimeout(
+          () => recallAbort.abort(new Error('fast_recall_timeout')),
+          FAST_RECALL_TIMEOUT_MS,
+        );
+        recallTimer.unref?.();
+        try {
+          const recall = await this.brainTransport.fastRecall(
+            {
+              userText,
+              recentTurns: state.history.slice(-6).map((turn) => ({
+                role: turn.role,
+                text: turn.text,
+              })),
+            },
+            { signal: recallAbort.signal },
+          );
+          if (!recallAbort.signal.aborted && recall.hit && recall.note.trim().length > 0) {
+            fastRecallNote = recall.note.trim().slice(0, 800);
+          }
+        } catch {
+          // 25ms hard fuse: silently degrade, never raise TTFA.
+        } finally {
+          clearTimeout(recallTimer);
+        }
+      }
+
+      const somaticNotes = state.recentSomaticNotes.splice(0);
       const systemPrompt = buildVoiceSystemPrompt(state.context, {
         maxReplyChars: this.maxReplyChars,
         inviteReason: options.isSyntheticGreeting ? state.inviteReason : undefined,
@@ -2156,6 +2221,8 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
         fillerText: options.fillerText,
         enableFishEmotionTags: useFishTags,
         ...(matchedCards.length > 0 ? { matchedCards } : {}),
+        ...(somaticNotes.length > 0 ? { somaticNotes } : {}),
+        ...(fastRecallNote.length > 0 ? { fastRecallNote } : {}),
       });
 
       const enqueueTtsSentence = (rawSentence: string) => {

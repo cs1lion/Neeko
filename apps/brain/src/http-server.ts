@@ -3,6 +3,8 @@ import crypto from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import {
   EmotionMomentTypeSchema,
+  FastRecallRequestSchema,
+  FastRecallResponseSchema,
   InboxEventSchema,
   SelfEvoTriggerInputSchema,
   SimulateEventRequestSchema,
@@ -148,6 +150,13 @@ export class BrainHttpServer {
       if (method === 'GET' && url.pathname === '/internal/voice/context') {
         const ctx = await this.brain.getVoiceContext();
         sendJson(res, 200, ctx);
+        return;
+      }
+
+      if (method === 'POST' && url.pathname === '/internal/mind/fast-recall') {
+        const body = FastRecallRequestSchema.parse(await readJsonBody(req));
+        const result = await this.brain.fastRecall(body);
+        sendJson(res, 200, FastRecallResponseSchema.parse(result));
         return;
       }
 
