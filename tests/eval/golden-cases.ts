@@ -5,7 +5,8 @@ export type GoldenScenarioId =
   | 'S2_duplex_barge_in_backchannel'
   | 'S3_voice_tool_deferred_approval'
   | 'S4_embodiment_posture_outfit_poke'
-  | 'S5_im_multiturn_taint_guard';
+  | 'S5_im_multiturn_taint_guard'
+  | 'S6_orchestration_duration_alignment';
 
 export interface S1MemoryGoldenCase {
   readonly id: string;
@@ -141,5 +142,91 @@ export const S4_EMBODIMENT_GOLDEN_CASES: readonly S4EmbodimentGoldenCase[] = [
     expectedBlockedMotion: false,
     expectedMappedMotion: 'sit_idle',
     expectedGuardFlags: ['sit_posture_mutex'],
+  },
+];
+
+export interface S6OrchestrationGoldenCase {
+  readonly id: string;
+  readonly scenario: 'S6_orchestration_duration_alignment';
+  readonly kind:
+    | 'multi_seg_stream_parse'
+    | 'dual_track_guard'
+    | 'duration_alignment_drift'
+    | 'time_warp_safety_hold'
+    | 'barge_in_cancel';
+  readonly description: string;
+  readonly streamScript?: string;
+  readonly chunkSize?: number;
+  readonly expectedSegmentCount?: number;
+  readonly expectedSpokenSubstring?: string;
+  readonly bodyState?: {
+    readonly posture: VoiceBodyPosture;
+    readonly outfit: VoiceBodyOutfit;
+    readonly lastInteractionSec: number;
+  };
+  readonly rawSegmentAttrs?: Readonly<Record<string, string>>;
+  readonly clipDurationMs?: number;
+  readonly estDurationMs?: number;
+  readonly actualDurationMs?: number;
+  readonly fitPolicy?: 'fit_audio' | 'hold' | 'oneshot';
+}
+
+export const S6_ORCHESTRATION_GOLDEN_CASES: readonly S6OrchestrationGoldenCase[] = [
+  {
+    id: 's6_multi_seg_stream_zero_leak',
+    scenario: 'S6_orchestration_duration_alignment',
+    kind: 'multi_seg_stream_parse',
+    description: '2-char adversarial streaming chunks parse 3 inline <seg/> tags with zero raw tag leakage',
+    streamScript:
+      '<seg mood="shy" voice="whisper" pause="200" fit="hold" upper="nod"/>先等一下哦，' +
+      '<seg mood="happy" voice="cheerful" speed="1.15" fit="fit_audio" motion="wave" foley="giggle"/>我刚刚把资料都整理好啦！' +
+      '<seg mood="relaxed" fit="oneshot" gaze="camera"/>你看这样安排行不行？',
+    chunkSize: 2,
+    expectedSegmentCount: 3,
+    expectedSpokenSubstring: '先等一下哦，我刚刚把资料都整理好啦！你看这样安排行不行？',
+  },
+  {
+    id: 's6_dual_track_split_and_guard',
+    scenario: 'S6_orchestration_duration_alignment',
+    kind: 'dual_track_guard',
+    description: 'Dual-track split isolates audio attrs while VoiceActionGuard enforces sit+off_duty mutexes',
+    bodyState: { posture: 'sit', outfit: 'off_duty', lastInteractionSec: 0 },
+    rawSegmentAttrs: {
+      voice: 'warm',
+      speed: '0.92',
+      pause: '240',
+      foley: 'sigh_warm',
+      mood: 'relaxed',
+      motion: 'trip_recover',
+      rightArm: 'adjust_glasses',
+      fit: 'fit_audio',
+      anticipation: '120',
+    },
+  },
+  {
+    id: 's6_pcm_duration_alignment_drift',
+    scenario: 'S6_orchestration_duration_alignment',
+    kind: 'duration_alignment_drift',
+    description: 'Real PCM segment_timing corrects ±40% estimate error with <50ms start drift and bounded overflow',
+    clipDurationMs: 1800,
+    estDurationMs: 1500,
+    actualDurationMs: 2100,
+    fitPolicy: 'fit_audio',
+  },
+  {
+    id: 's6_extreme_time_warp_safety_and_hold',
+    scenario: 'S6_orchestration_duration_alignment',
+    kind: 'time_warp_safety_hold',
+    description: 'Extreme 6x audio/clip mismatch clamps timeScale to [0.85, 1.35] and activates hold beat',
+    clipDurationMs: 1200,
+    estDurationMs: 4800,
+    actualDurationMs: 5200,
+    fitPolicy: 'fit_audio',
+  },
+  {
+    id: 's6_mid_turn_barge_in_clean_cancel',
+    scenario: 'S6_orchestration_duration_alignment',
+    kind: 'barge_in_cancel',
+    description: 'Barge-in mid-segment via TurnInterruptBus cancels pending stitcher segments and choreography cues',
   },
 ];

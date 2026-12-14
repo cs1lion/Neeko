@@ -200,12 +200,16 @@ async function fetchAndParseVrmaUrl(url: string): Promise<VRMAnimation | null> {
   }
 }
 
+const CORE_VRMA_SLOTS: ReadonlySet<string> = new Set(['idle', 'sit_idle', 'walk']);
+
 /**
- * Loads `/animations/manifest.json` and resolves any present `.vrma` binary clips.
- * Missing optional slots silently resolve to absent so Layer 1 procedural fallback runs cleanly.
+ * Progressive VRMA loader: fetches the 3 core locomotion clips (`idle`, `sit_idle`, `walk`,
+ * ~360 KB total) first and invokes `onCoreReady` immediately so the VRM avatar renders with
+ * full locomotion without waiting for ~4.4 MB of optional gestures and stage dances.
  */
-export async function loadVrmaLibrary(
+export async function loadVrmaLibraryProgressive(
   manifestUrl = '/animations/manifest.json',
+  onCoreReady?: (coreLibrary: LoadedVrmaLibrary) => void,
 ): Promise<LoadedVrmaLibrary> {
   const animations = new Map<string, VRMAnimation>();
   const loopByKey = new Map<string, boolean>();
@@ -218,9 +222,11 @@ export async function loadVrmaLibrary(
 
     const manifest = parseVrmaManifest(await res.json());
     const entries = Object.entries(manifest.slots) as Array<[string, VrmaManifestEntry]>;
+    const coreEntries = entries.filter(([slotKey]) => CORE_VRMA_SLOTS.has(slotKey));
+    const deferredEntries = entries.filter(([slotKey]) => !CORE_VRMA_SLOTS.has(slotKey));
 
     await Promise.all(
-      entries.map(async ([slotKey, entry]) => {
+      coreEntries.map(async ([slotKey, entry]) => {
         const anim = await fetchAndParseVrmaUrl(entry.url);
         if (anim) {
           animations.set(slotKey, anim);
@@ -229,8 +235,22 @@ export async function loadVrmaLibrary(
       }),
     );
 
-    await Promise.all(
-      manifest.stagePerformances.map(async (name) => {
+    if (onCoreReady && animations.size > 0) {
+      onCoreReady({
+        animations: new Map(animations),
+        loopByKey: new Map(loopByKey),
+      });
+    }
+
+    await Promise.all([
+      ...deferredEntries.map(async ([slotKey, entry]) => {
+        const anim = await fetchAndParseVrmaUrl(entry.url);
+        if (anim) {
+          animations.set(slotKey, anim);
+          loopByKey.set(slotKey, entry.loop);
+        }
+      }),
+      ...manifest.stagePerformances.map(async (name) => {
         const clean = name.replace(/\.vrma$/i, '');
         const anim = await fetchAndParseVrmaUrl(`/animations/${clean}.vrma`);
         if (anim) {
@@ -238,12 +258,22 @@ export async function loadVrmaLibrary(
           loopByKey.set(clean, true);
         }
       }),
-    );
+    ]);
   } catch {
     // Graceful fallback to procedural motion track
   }
 
   return { animations, loopByKey };
+}
+
+/**
+ * Loads `/animations/manifest.json` and resolves any present `.vrma` binary clips.
+ * Missing optional slots silently resolve to absent so Layer 1 procedural fallback runs cleanly.
+ */
+export async function loadVrmaLibrary(
+  manifestUrl = '/animations/manifest.json',
+): Promise<LoadedVrmaLibrary> {
+  return loadVrmaLibraryProgressive(manifestUrl);
 }
 
 /**
@@ -419,6 +449,7 @@ export interface MultiChannelVrmaMixer {
     fallbackKey?: string,
   ): 'switched' | 'unchanged' | 'missing';
   setChannelTime(channel: SkeletalChannel, timeSec: number): void;
+  setChannelTimeScale(channel: SkeletalChannel, timeScale: number): void;
   update(dt: number): void;
   getChannelActiveKey(channel: SkeletalChannel): string | null;
   getChannelOneShotRemainingSec(channel: SkeletalChannel): number | null;
@@ -580,6 +611,19 @@ export function bindMultiChannelVrmaClipsToVrm(
       const act = actionsByChannel[channel].get(activeKey);
       if (act) {
         act.time = timeSec;
+      }
+    },
+    setChannelTimeScale(channel: SkeletalChannel, timeScale: number): void {
+      const activeKey = activeKeyByChannel[channel];
+      if (!activeKey) return;
+      const act = actionsByChannel[channel].get(activeKey);
+      if (act) {
+        const clamped = Number.isFinite(timeScale)
+          ? Math.min(1.35, Math.max(0.85, timeScale))
+          : 1;
+        if (Math.abs(act.getEffectiveTimeScale() - clamped) > 0.005) {
+          act.setEffectiveTimeScale(clamped);
+        }
       }
     },
     update(dt: number): void {

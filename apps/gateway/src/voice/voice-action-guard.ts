@@ -5,6 +5,7 @@ import {
   type CoSpeechBeatMode,
   type EarDirectiveToken,
   type PostureConstraint,
+  type SegmentFitPolicy,
   type SkeletalChannel,
   type StructuredVoiceDirectivePayload,
   type VoiceBodyOutfit,
@@ -218,6 +219,7 @@ function slotHasAnyChannel(
 export class VoiceActionGuard {
   private readonly capabilities: NeekoCapabilitiesManifest;
   private readonly allowedMoods: Set<string>;
+  private readonly moodCanonicalByLower = new Map<string, string>();
   private readonly allowedHeadVfx: Set<string>;
   private readonly allowedEyeVfx: Set<string>;
   private readonly allowedMotions: Set<string>;
@@ -254,6 +256,9 @@ export class VoiceActionGuard {
       (k) => !this.allowedHeadVfx.has(k) && !this.allowedEyeVfx.has(k),
     );
     this.allowedMoods = new Set([...presetMoods, ...customMoods]);
+    for (const m of this.allowedMoods) {
+      this.moodCanonicalByLower.set(m.toLowerCase(), m);
+    }
 
     const slots = this.capabilities.animations.slots ?? {};
     this.allowedMotions = new Set(Object.keys(slots));
@@ -358,8 +363,8 @@ export class VoiceActionGuard {
 
     return [
       `【3D控制头】posture=${bodyState.posture}, outfit=${bodyState.outfit}(${constraint})。`,
-      `仅需演出变化时在开头输出<act mood="..." vfx="..." eye="..." motion="..." combo="..." outfit="..." upper="..." leftArm="..." rightArm="..." lower="..." ear="..." beat="..."/>并紧接正文，例：<act mood="pout" vfx="vfx_anger" motion="hands_on_hips" combo="tsundere_retort"/>哼！`,
-      `枚举:mood[${moods}] vfx[${headVfx}] eye[${eyeVfx}] motion[${motions}] upper[${upperMotions}] leftArm[${leftArmMotions}] rightArm[${rightArmMotions}] lower[${lowerMotions}] ear[${ears}] beat[off|subtle|auto|emphatic] combo[${combos}] outfit[work|off_duty]。禁自造属性或多标签。`,
+      `需演出变化时在句首输出<act .../>或分段编排<seg .../>（单回合最多3段），支持属性:mood/vfx/eye/motion/combo/outfit/upper/leftArm/rightArm/lower/ear/beat及对齐/声学属性fit[fit_audio|hold|oneshot]、pause(100-600ms停顿)、voice/speed。例：<seg mood="shy" pause="180" fit="hold" upper="nod"/>等一下哦，<seg mood="happy" fit="fit_audio" motion="wave"/>我帮你想好了！`,
+      `枚举:mood[${moods}] vfx[${headVfx}] eye[${eyeVfx}] motion[${motions}] upper[${upperMotions}] leftArm[${leftArmMotions}] rightArm[${rightArmMotions}] lower[${lowerMotions}] ear[${ears}] beat[off|subtle|auto|emphatic] combo[${combos}] outfit[work|off_duty]。禁自造属性。`,
     ].join('');
   }
 
@@ -592,7 +597,23 @@ export class VoiceActionGuard {
       ear?: EarDirectiveToken;
       beat?: CoSpeechBeatMode;
       foleyCategory?: string;
+      fitPolicy?: SegmentFitPolicy;
+      anticipationMs?: number;
     } = {};
+
+    const rawFit = typeof rawRec.fitPolicy === 'string' ? rawRec.fitPolicy.trim() : undefined;
+    const fitPolicy: SegmentFitPolicy | undefined =
+      rawFit === 'fit_audio' || rawFit === 'hold' || rawFit === 'oneshot' ? rawFit : undefined;
+    const rawAnticipation =
+      typeof rawRec.anticipationMs === 'number'
+        ? rawRec.anticipationMs
+        : typeof rawRec.anticipationMs === 'string'
+          ? Number.parseInt(rawRec.anticipationMs, 10)
+          : undefined;
+    const anticipationMs =
+      typeof rawAnticipation === 'number' && Number.isFinite(rawAnticipation) && rawAnticipation >= 0
+        ? Math.min(300, Math.round(rawAnticipation))
+        : undefined;
 
     if (mood) out.mood = mood;
     if (vfx) out.vfx = vfx;
@@ -610,6 +631,8 @@ export class VoiceActionGuard {
     if (ear) out.ear = ear;
     if (beat) out.beat = beat;
     if (rawFoleyCategory) out.foleyCategory = rawFoleyCategory;
+    if (fitPolicy) out.fitPolicy = fitPolicy;
+    if (anticipationMs !== undefined) out.anticipationMs = anticipationMs;
 
     return { directive: out, guardFlags };
   }
@@ -617,6 +640,8 @@ export class VoiceActionGuard {
   private resolveMood(raw?: string): string | undefined {
     if (!raw) return undefined;
     if (this.allowedMoods.has(raw)) return raw;
+    const canonical = this.moodCanonicalByLower.get(raw.toLowerCase());
+    if (canonical) return canonical;
     const mapped = MOOD_SYNONYMS[raw];
     return mapped && this.allowedMoods.has(mapped) ? mapped : undefined;
   }

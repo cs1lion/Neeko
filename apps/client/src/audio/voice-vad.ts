@@ -5,25 +5,30 @@ export type VadTransitionEvent = 'speech_start' | 'speech_end' | null;
 export interface AdaptiveVadOptions {
   readonly profile?: VoiceVadProfile;
   readonly hangoverMs?: number;
+  /** Enables EMA ambient noise-floor tracking to prevent false triggers in noisy rooms. */
+  readonly adaptiveNoiseFloor?: boolean;
 }
 
 /**
  * Adaptive Voice Activity Detection state machine:
- * - `headset` profile: ~180ms confirmation window, sensitive RMS threshold (0.022).
+ * - `headset` profile: ~180ms confirmation window, sensitive RMS threshold (0.022) + EMA noise floor.
  * - `speaker` profile while assistant is playing: conservative ~320ms window &
  *   higher RMS threshold (0.068) to reject speaker-to-mic acoustic bleed.
  */
 export class AdaptiveVadEngine {
   private profile: VoiceVadProfile;
   private readonly hangoverMs: number;
+  private readonly adaptiveNoiseFloor: boolean;
 
   private speaking = false;
   private activeSpeechMs = 0;
   private silenceMs = 0;
+  private noiseFloorRms = 0;
 
   constructor(options: AdaptiveVadOptions = {}) {
     this.profile = options.profile ?? 'headset';
     this.hangoverMs = options.hangoverMs ?? 550;
+    this.adaptiveNoiseFloor = options.adaptiveNoiseFloor ?? true;
   }
 
   public setProfile(profile: VoiceVadProfile): void {
@@ -38,10 +43,15 @@ export class AdaptiveVadEngine {
     return this.speaking;
   }
 
+  public getNoiseFloorRms(): number {
+    return this.noiseFloorRms;
+  }
+
   public reset(): void {
     this.speaking = false;
     this.activeSpeechMs = 0;
     this.silenceMs = 0;
+    this.noiseFloorRms = 0;
   }
 
   public step(
@@ -50,7 +60,10 @@ export class AdaptiveVadEngine {
     ctx: { assistantPlaying: boolean },
   ): VadTransitionEvent {
     const conservative = this.profile === 'speaker' && ctx.assistantPlaying;
-    const rmsThreshold = conservative ? 0.068 : 0.022;
+    const baseThreshold = conservative ? 0.068 : 0.022;
+    const adaptiveBoost =
+      this.adaptiveNoiseFloor && !conservative ? Math.min(0.025, this.noiseFloorRms * 1.4) : 0;
+    const rmsThreshold = Math.max(baseThreshold, baseThreshold + adaptiveBoost);
     const triggerWindowMs = conservative ? 320 : 180;
 
     if (!this.speaking) {
@@ -64,12 +77,19 @@ export class AdaptiveVadEngine {
         }
       } else {
         this.activeSpeechMs = Math.max(0, this.activeSpeechMs - frameDurationMs);
+        if (this.adaptiveNoiseFloor && !ctx.assistantPlaying && rms >= 0 && rms < baseThreshold) {
+          this.noiseFloorRms =
+            this.noiseFloorRms === 0 ? rms : this.noiseFloorRms * 0.92 + rms * 0.08;
+        }
       }
       return null;
     }
 
     // Currently speaking: keep active until `hangoverMs` of sustained silence
-    const sustainThreshold = this.profile === 'speaker' ? 0.02 : 0.014;
+    const sustainThreshold = Math.max(
+      this.profile === 'speaker' ? 0.02 : 0.014,
+      this.adaptiveNoiseFloor ? this.noiseFloorRms * 1.25 : 0,
+    );
     if (rms >= sustainThreshold) {
       this.silenceMs = 0;
       return null;

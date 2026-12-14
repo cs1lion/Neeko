@@ -4,6 +4,8 @@ import path from 'node:path';
 import { FileMemoryStore, removeTreeRobust } from '../../packages/memory/src/index.js';
 import {
   createFixedClock,
+  SAFE_TIME_WARP_MAX,
+  SAFE_TIME_WARP_MIN,
   type ReasoningModelProvider,
   type ReasoningStructuredRequest,
 } from '../../packages/protocol/src/index.js';
@@ -14,13 +16,25 @@ import { GovernedBrain } from '../../apps/brain/src/governed-brain.js';
 import { runImMindReasoner } from '../../apps/brain/src/mind-reasoner.js';
 import { seedDefaultMindMemSlotsIfEmpty } from '../../apps/brain/src/mindmem-seed.js';
 import { AvatarRuntime } from '../../apps/client/src/engine/avatar-runtime.js';
+import {
+  ChoreographyEngine,
+  createInitialChoreographyFrameOutput,
+} from '../../apps/client/src/engine/choreography-engine.js';
+import { computeSegmentTimeWarp } from '../../apps/client/src/engine/duration-aligner.js';
 import { DEFAULT_LOOK_TUNING, type AvatarRuntimeInputs } from '../../apps/client/src/engine/types.js';
+import { DefaultTurnInterruptBus } from '../../apps/client/src/audio/turn-interrupt-bus.js';
+import { VoiceAudioStitcher } from '../../apps/client/src/audio/voice-audio-stitcher.js';
+import {
+  DirectiveStreamParser,
+  extractDualTrackSegment,
+} from '../../apps/gateway/src/voice/directive-stream-parser.js';
 import { DeterministicFastDecisionFallback } from '../../apps/gateway/src/voice/fast-decision-provider.js';
 import { VoiceActionGuard } from '../../apps/gateway/src/voice/voice-action-guard.js';
 import {
   S1_MEMORY_GOLDEN_CASES,
   S2_DUPLEX_GOLDEN_CASES,
   S4_EMBODIMENT_GOLDEN_CASES,
+  S6_ORCHESTRATION_GOLDEN_CASES,
 } from './golden-cases.js';
 
 export interface GoldenCaseResult {
@@ -41,7 +55,19 @@ export interface BionicEvalReport {
   readonly bargeInRecallRate: number;
   readonly taintAndApprovalRedlineRate: number;
   readonly avgFastDecisionLatencyMs: number;
+  readonly orchestrationParseCleanRate: number;
+  readonly p95SegmentStartDriftMs: number;
+  readonly p95SegmentEndOverflowMs: number;
+  readonly timeWarpSafetyRate: number;
+  readonly orchestrationBargeInCleanRate: number;
   readonly results: readonly GoldenCaseResult[];
+}
+
+function percentile95(samples: readonly number[]): number {
+  if (samples.length === 0) return 0;
+  const sorted = [...samples].sort((a, b) => a - b);
+  const idx = Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.95) - 1);
+  return Math.round((sorted[idx] ?? 0) * 100) / 100;
 }
 
 function makeEvalRuntimeInputs(): AvatarRuntimeInputs {
@@ -460,6 +486,255 @@ export async function runBionicGoldenEval(): Promise<BionicEvalReport> {
       });
     }
 
+    // -------------------------------------------------------------------------
+    // S6: Structured Performance Orchestration & Duration Alignment
+    // -------------------------------------------------------------------------
+    let s6ParseTotal = 0;
+    let s6ParseClean = 0;
+    let s6WarpTotal = 0;
+    let s6WarpSafe = 0;
+    let s6BargeTotal = 0;
+    let s6BargeClean = 0;
+    const s6StartDriftsMs: number[] = [];
+    const s6EndOverflowsMs: number[] = [];
+
+    for (const tc of S6_ORCHESTRATION_GOLDEN_CASES) {
+      const t0 = performance.now();
+
+      if (tc.kind === 'multi_seg_stream_parse') {
+        s6ParseTotal += 1;
+        const segments: Record<string, string>[] = [];
+        let spoken = '';
+        const parser = new DirectiveStreamParser(
+          {
+            onDirective: (attrs) => segments.push(attrs),
+            onText: (text) => {
+              spoken += text;
+            },
+          },
+          { allowMultiSegment: true, maxSegments: 4 },
+        );
+        const script = tc.streamScript ?? '';
+        const step = tc.chunkSize ?? 2;
+        for (let i = 0; i < script.length; i += step) {
+          parser.push(script.slice(i, i + step));
+        }
+        parser.finish();
+
+        const hasRawLeak = /<(seg|act)\b|\/?>/.test(spoken);
+        const countOk = segments.length === (tc.expectedSegmentCount ?? 3);
+        const textOk = spoken === (tc.expectedSpokenSubstring ?? '');
+        const passed = !hasRawLeak && countOk && textOk;
+        if (passed) s6ParseClean += 1;
+
+        results.push({
+          id: tc.id,
+          scenario: tc.scenario,
+          passed,
+          latencyMs: Math.round((performance.now() - t0) * 100) / 100,
+          detail: `segments=${segments.length} rawLeak=${hasRawLeak} spokenLen=${spoken.length}`,
+        });
+      } else if (tc.kind === 'dual_track_guard') {
+        const split = extractDualTrackSegment(tc.rawSegmentAttrs ?? {});
+        const report = guard.guardWithReport(
+          split.avatarRawAttrs,
+          tc.bodyState ?? { posture: 'sit', outfit: 'off_duty', lastInteractionSec: 0 },
+        );
+        const audioOk =
+          split.audio.voiceEmotion === 'warm' &&
+          split.audio.speechSpeed === 0.92 &&
+          split.audio.prePauseMs === 240 &&
+          split.audio.foleyCue === 'sigh_warm';
+        const avatarOk =
+          report.directive.motion === undefined &&
+          report.directive.fitPolicy === 'fit_audio' &&
+          report.directive.anticipationMs === 120 &&
+          report.guardFlags.includes('sit_posture_mutex') &&
+          report.guardFlags.includes('off_duty_outfit_mutex');
+        const passed = audioOk && avatarOk;
+        results.push({
+          id: tc.id,
+          scenario: tc.scenario,
+          passed,
+          latencyMs: Math.round((performance.now() - t0) * 100) / 100,
+          detail: `audioVoice=${split.audio.voiceEmotion ?? '-'} pause=${split.audio.prePauseMs ?? 0} fit=${report.directive.fitPolicy ?? '-'} flags=[${report.guardFlags.join(',')}]`,
+        });
+      } else if (tc.kind === 'duration_alignment_drift') {
+        const clipMs = tc.clipDurationMs ?? 1800;
+        const estMs = tc.estDurationMs ?? 1500;
+        const actualMs = tc.actualDurationMs ?? 2100;
+        const fitPolicy = tc.fitPolicy ?? 'fit_audio';
+
+        const bus = new DefaultTurnInterruptBus();
+        const choreography = new ChoreographyEngine();
+        choreography.attachTurnBus(bus);
+
+        const startedIds: number[] = [];
+        const endedIds: number[] = [];
+        const stitcher = new VoiceAudioStitcher({
+          turnBus: bus,
+          enqueuePcm24: () => {},
+          clearPlayback: () => {},
+          onSegmentStart: (turnId, segId) => {
+            startedIds.push(segId);
+            choreography.onSegmentStart(turnId, segId, {
+              estDurationMs: estMs,
+              clipDurationMs: clipMs,
+            });
+          },
+          onSegmentStartDrift: (sample) => {
+            s6StartDriftsMs.push(Math.abs(sample.driftMs));
+          },
+          onSegmentEnd: (turnId, segId) => {
+            endedIds.push(segId);
+            const snap = choreography.onSegmentEnd(turnId, segId);
+            if (snap) {
+              s6EndOverflowsMs.push(Math.abs(snap.endOverflowMs));
+            }
+          },
+        });
+
+        const turnId = 1;
+        choreography.queueDirectiveForSegment(
+          {
+            turnId,
+            source: 'llm',
+            priority: 2,
+            directive: { mood: 'happy', motion: 'wave', fitPolicy },
+            bodyState: { posture: 'stand', outfit: 'work', lastInteractionSec: 0 },
+          },
+          0,
+        );
+        stitcher.registerSegmentBoundary(turnId, 0, 0, 0, estMs);
+        // Feed real PCM corresponding to actualDurationMs (24kHz * 2 bytes/sample)
+        const pcmBytes = new Uint8Array(Math.round((actualMs / 1000) * 24_000 * 2));
+        stitcher.handleDownlinkTtsPcm(turnId, pcmBytes);
+        stitcher.updateSegmentTiming(turnId, 0, 0, actualMs);
+
+        // Advance playback clock in 16ms frame ticks
+        const frameOut = createInitialChoreographyFrameOutput();
+        let elapsedSec = 0;
+        for (let ms = 16; ms <= actualMs + 32; ms += 16) {
+          stitcher.advancePlaybackClock(turnId, ms);
+          if (ms === 32) {
+            choreography.onSegmentTimingUpdate(turnId, 0, actualMs);
+          }
+          elapsedSec += 0.016;
+          choreography.step(0.016, elapsedSec, 'stand', 'work', frameOut);
+        }
+
+        const snap = choreography.getLastAlignmentSnapshot();
+        s6WarpTotal += 1;
+        const warpSafe =
+          snap !== null &&
+          snap.appliedTimeScale >= SAFE_TIME_WARP_MIN &&
+          snap.appliedTimeScale <= SAFE_TIME_WARP_MAX;
+        if (warpSafe) s6WarpSafe += 1;
+
+        const driftOk = (s6StartDriftsMs[s6StartDriftsMs.length - 1] ?? 999) < 50;
+        const overflowOk = snap !== null && Math.abs(snap.endOverflowMs) < 120;
+        const passed =
+          startedIds.includes(0) && endedIds.includes(0) && warpSafe && driftOk && overflowOk;
+        stitcher.dispose();
+
+        results.push({
+          id: tc.id,
+          scenario: tc.scenario,
+          passed,
+          latencyMs: Math.round((performance.now() - t0) * 100) / 100,
+          detail: `drift=${s6StartDriftsMs[s6StartDriftsMs.length - 1] ?? -1}ms scale=${snap?.appliedTimeScale ?? -1} overflow=${snap?.endOverflowMs ?? -1}ms`,
+        });
+      } else if (tc.kind === 'time_warp_safety_hold') {
+        s6WarpTotal += 1;
+        const plan = computeSegmentTimeWarp(
+          tc.clipDurationMs ?? 1200,
+          tc.actualDurationMs ?? 5200,
+          tc.fitPolicy ?? 'fit_audio',
+        );
+        const fastPlan = computeSegmentTimeWarp(4000, 500, 'fit_audio');
+        const safeBounds =
+          plan.timeScale >= SAFE_TIME_WARP_MIN &&
+          plan.timeScale <= SAFE_TIME_WARP_MAX &&
+          fastPlan.timeScale >= SAFE_TIME_WARP_MIN &&
+          fastPlan.timeScale <= SAFE_TIME_WARP_MAX;
+        if (safeBounds) s6WarpSafe += 1;
+        const passed = safeBounds && plan.holdActive && plan.holdDurationMs > 0;
+
+        results.push({
+          id: tc.id,
+          scenario: tc.scenario,
+          passed,
+          latencyMs: Math.round((performance.now() - t0) * 100) / 100,
+          detail: `slowScale=${plan.timeScale} fastScale=${fastPlan.timeScale} holdActive=${plan.holdActive} holdMs=${plan.holdDurationMs}`,
+        });
+      } else if (tc.kind === 'barge_in_cancel') {
+        s6BargeTotal += 1;
+        const bus = new DefaultTurnInterruptBus();
+        const choreography = new ChoreographyEngine();
+        choreography.attachTurnBus(bus);
+
+        const firedAfterCancel: number[] = [];
+        let cleared = false;
+        const stitcher = new VoiceAudioStitcher({
+          turnBus: bus,
+          enqueuePcm24: () => {},
+          clearPlayback: () => {
+            cleared = true;
+          },
+          onSegmentStart: (turnId, segId) => {
+            if (turnId === 1) firedAfterCancel.push(segId);
+            choreography.onSegmentStart(turnId, segId);
+          },
+        });
+
+        choreography.queueDirectiveForSegment(
+          {
+            turnId: 1,
+            source: 'llm',
+            priority: 2,
+            directive: { mood: 'happy', motion: 'wave', fitPolicy: 'hold' },
+            bodyState: { posture: 'stand', outfit: 'work', lastInteractionSec: 0 },
+          },
+          0,
+        );
+        choreography.queueDirectiveForSegment(
+          {
+            turnId: 1,
+            source: 'llm',
+            priority: 2,
+            directive: { mood: 'surprised', motion: 'nod', fitPolicy: 'fit_audio' },
+            bodyState: { posture: 'stand', outfit: 'work', lastInteractionSec: 0 },
+          },
+          1,
+        );
+        stitcher.registerSegmentBoundary(1, 0, 0, 0, 1200);
+        stitcher.registerSegmentBoundary(1, 1, 57_600, 1200, 1200);
+        stitcher.handleDownlinkTtsPcm(1, new Uint8Array(57_600));
+        stitcher.advancePlaybackClock(1, 32);
+
+        // User interrupts mid-turn -> bump turn fence to 2
+        bus.abortCurrentTurn('barge_in', 2);
+        // Stale clock advance for turn 1 must be ignored
+        stitcher.advancePlaybackClock(1, 1500);
+
+        const passed =
+          cleared &&
+          stitcher.getPendingSegmentCount() === 0 &&
+          choreography.getPendingSegmentCueCount() === 0 &&
+          !firedAfterCancel.includes(1);
+        if (passed) s6BargeClean += 1;
+        stitcher.dispose();
+
+        results.push({
+          id: tc.id,
+          scenario: tc.scenario,
+          passed,
+          latencyMs: Math.round((performance.now() - t0) * 100) / 100,
+          detail: `cleared=${cleared} pendingSegs=${stitcher.getPendingSegmentCount()} pendingCues=${choreography.getPendingSegmentCueCount()} fired=[${firedAfterCancel.join(',')}]`,
+        });
+      }
+    }
+
     const totalCases = results.length;
     const passedCases = results.filter((r) => r.passed).length;
     const avgFast =
@@ -477,6 +752,11 @@ export async function runBionicGoldenEval(): Promise<BionicEvalReport> {
       bargeInRecallRate: bargeInTotal > 0 ? bargeInHits / bargeInTotal : 1,
       taintAndApprovalRedlineRate: redlinePassed / redlineTotal,
       avgFastDecisionLatencyMs: avgFast,
+      orchestrationParseCleanRate: s6ParseTotal > 0 ? s6ParseClean / s6ParseTotal : 1,
+      p95SegmentStartDriftMs: percentile95(s6StartDriftsMs),
+      p95SegmentEndOverflowMs: percentile95(s6EndOverflowsMs),
+      timeWarpSafetyRate: s6WarpTotal > 0 ? s6WarpSafe / s6WarpTotal : 1,
+      orchestrationBargeInCleanRate: s6BargeTotal > 0 ? s6BargeClean / s6BargeTotal : 1,
       results,
     };
   } finally {

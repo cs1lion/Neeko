@@ -65,9 +65,9 @@ export function sanitizeTtsText(
   const stageAsteriskReplacement = options.keepSingleAsteriskText ? '$1' : '';
   const preserveFish = options.preserveFishEmotionTags === true;
   const cleaned = raw
-    // 1. Strip complete/closing `<act...>` tags anywhere and trailing truncated `<act...`
-    .replace(/<\s*\/?\s*act\b[^>]*>/gi, '')
-    .replace(/<\s*act\b[^>]*$/gi, '')
+    // 1. Strip complete/closing `<act...>` / `<seg...>` tags anywhere and trailing truncated tags
+    .replace(/<\s*\/?\s*(?:act|seg)\b[^>]*>/gi, '')
+    .replace(/<\s*(?:act|seg)\b[^>]*$/gi, '')
     // 2. Strip bracketed stage directions / cues (optionally keeping Fish S2 tags) & Markdown syntax
     .replace(/```[\s\S]*?```/g, '')
     .replace(/`([^`]+)`/g, '$1')

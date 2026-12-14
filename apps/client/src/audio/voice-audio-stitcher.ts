@@ -94,6 +94,12 @@ export interface VoiceAudioStitcherOptions {
    * Telemetry hook reporting `actualStartMs - estStartMs` drift when a segment triggers.
    */
   readonly onSegmentStartDrift?: (sample: SegmentStartDriftSample) => void;
+  /** Optional anticipation hook firing `anticipationLeadMs` before a segment starts. */
+  readonly onSegmentAnticipation?: (turnId: number, segmentId: number, leadMs: number) => void;
+  /** Optional callback firing when the speaker clock reaches the end of a segment's audio. */
+  readonly onSegmentEnd?: (turnId: number, segmentId: number) => void;
+  /** Anticipation lead time in ms (defaults to 100ms). */
+  readonly anticipationLeadMs?: number;
   /**
    * Clean extension interface reserved on the playback clock for future timeline listeners
    * without adding multi-stem audio buses.
@@ -108,9 +114,17 @@ interface SegmentBoundary {
   readonly startByte: number;
   /** Gateway text-share estimate, ms after the first TTS chunk of the turn. */
   readonly estStartMs: number;
+  /** Optional estimated duration (ms) before authoritative PCM timing arrives. */
+  estDurationMs: number | null;
+  /** Authoritative TTS-relative start (ms) from `voice.assistant.segment_timing`. */
+  actualStartMs: number | null;
+  /** Authoritative segment audio duration (ms) from `voice.assistant.segment_timing`. */
+  actualDurationMs: number | null;
   /** Speaker-time trigger (ms since turn playback start); null until resolvable. */
   triggerPlayedMs: number | null;
+  anticipationFired: boolean;
   fired: boolean;
+  endFired: boolean;
 }
 
 export interface HandleFillerInput {
@@ -167,6 +181,9 @@ export class VoiceAudioStitcher {
   private unsubTurnReset: (() => void) | null = null;
   private readonly onSegmentStart?: (turnId: number, segmentId: number) => void;
   private readonly onSegmentStartDrift?: (sample: SegmentStartDriftSample) => void;
+  private readonly onSegmentAnticipation?: (turnId: number, segmentId: number, leadMs: number) => void;
+  private readonly onSegmentEnd?: (turnId: number, segmentId: number) => void;
+  private readonly anticipationLeadMs: number;
   private readonly playbackClockExtension?: PlaybackClockExtension;
   private lastSegmentStartDriftMs: number | null = null;
   /**
@@ -220,6 +237,9 @@ export class VoiceAudioStitcher {
     this.turnBus = options.turnBus;
     this.onSegmentStart = options.onSegmentStart;
     this.onSegmentStartDrift = options.onSegmentStartDrift;
+    this.onSegmentAnticipation = options.onSegmentAnticipation;
+    this.onSegmentEnd = options.onSegmentEnd;
+    this.anticipationLeadMs = options.anticipationLeadMs ?? 100;
     this.playbackClockExtension = options.playbackClockExtension;
     if (this.turnBus) {
       this.unsubTurnBus = this.turnBus.subscribe((ev) => {
@@ -635,6 +655,11 @@ export class VoiceAudioStitcher {
     let resolved = false;
     for (const b of this.segmentBoundaries) {
       if (b.fired || b.triggerPlayedMs !== null) continue;
+      if (b.actualStartMs !== null) {
+        b.triggerPlayedMs = ttsBaseMs + b.actualStartMs;
+        resolved = true;
+        continue;
+      }
       const byteMs = this.bytesToPlayedMs(ttsBase + b.startByte);
       const estMs = ttsBaseMs + b.estStartMs;
       // Only commit once enough audio is queued to bracket the byte bound; otherwise
@@ -656,20 +681,42 @@ export class VoiceAudioStitcher {
         ? this.bytesToPlayedMs(this.turnQueuedBytesAtFirstTts)
         : 0;
     for (const b of this.segmentBoundaries) {
-      if (b.fired || b.triggerPlayedMs === null) continue;
-      if (this.lastObservedPlayedMs >= b.triggerPlayedMs) {
+      if (b.triggerPlayedMs === null) continue;
+      if (
+        !b.anticipationFired &&
+        !b.fired &&
+        this.anticipationLeadMs > 0 &&
+        b.triggerPlayedMs >= this.anticipationLeadMs &&
+        this.lastObservedPlayedMs >= b.triggerPlayedMs - this.anticipationLeadMs
+      ) {
+        b.anticipationFired = true;
+        this.onSegmentAnticipation?.(turnId, b.segmentId, this.anticipationLeadMs);
+      }
+      if (!b.fired && this.lastObservedPlayedMs >= b.triggerPlayedMs) {
         b.fired = true;
         const actualStartMs = Math.max(0, Math.round(this.lastObservedPlayedMs - ttsBaseMs));
-        const driftMs = actualStartMs - b.estStartMs;
+        const targetRefMs = b.actualStartMs ?? b.estStartMs;
+        const driftMs = actualStartMs - targetRefMs;
         this.lastSegmentStartDriftMs = driftMs;
         this.onSegmentStartDrift?.({
           turnId,
           segmentId: b.segmentId,
-          estStartMs: b.estStartMs,
+          estStartMs: targetRefMs,
           actualStartMs,
           driftMs,
         });
         this.onSegmentStart?.(turnId, b.segmentId);
+      }
+      const durationMs = b.actualDurationMs ?? b.estDurationMs;
+      if (
+        b.fired &&
+        !b.endFired &&
+        durationMs !== null &&
+        durationMs > 0 &&
+        this.lastObservedPlayedMs >= b.triggerPlayedMs + durationMs
+      ) {
+        b.endFired = true;
+        this.onSegmentEnd?.(turnId, b.segmentId);
       }
     }
   }
@@ -683,6 +730,7 @@ export class VoiceAudioStitcher {
     segmentId: number,
     startByte: number,
     estStartMs: number,
+    estDurationMs?: number,
   ): void {
     if (this.disposed || this.isTurnStale(turnId)) return;
     if (turnId > this.activeTurnId) {
@@ -693,10 +741,58 @@ export class VoiceAudioStitcher {
       segmentId,
       startByte,
       estStartMs,
+      estDurationMs: typeof estDurationMs === 'number' && estDurationMs > 0 ? estDurationMs : null,
+      actualStartMs: null,
+      actualDurationMs: null,
       triggerPlayedMs: null,
+      anticipationFired: false,
       fired: false,
+      endFired: false,
     });
     this.resolveSegmentTriggers(turnId);
+  }
+
+  /**
+   * Applies authoritative PCM timing (`voice.assistant.segment_timing`) to an existing
+   * or newly registered segment boundary, dynamically refining start/end alignment.
+   */
+  public updateSegmentTiming(
+    turnId: number,
+    segmentId: number,
+    actualStartMs: number,
+    actualDurationMs: number,
+  ): void {
+    if (this.disposed || this.isTurnStale(turnId)) return;
+    if (turnId > this.activeTurnId) {
+      this.resetTurnState(turnId);
+    }
+    const ttsBaseMs =
+      this.turnQueuedBytesAtFirstTts !== null
+        ? this.bytesToPlayedMs(this.turnQueuedBytesAtFirstTts)
+        : null;
+    let boundary = this.segmentBoundaries.find((b) => b.segmentId === segmentId);
+    if (!boundary) {
+      boundary = {
+        segmentId,
+        startByte: Math.round((actualStartMs / 1000) * this.sampleRateHz * 2),
+        estStartMs: actualStartMs,
+        estDurationMs: actualDurationMs,
+        actualStartMs,
+        actualDurationMs,
+        triggerPlayedMs: ttsBaseMs !== null ? ttsBaseMs + actualStartMs : null,
+        anticipationFired: false,
+        fired: false,
+        endFired: false,
+      };
+      this.segmentBoundaries.push(boundary);
+    } else {
+      boundary.actualStartMs = actualStartMs;
+      boundary.actualDurationMs = actualDurationMs;
+      if (!boundary.fired && ttsBaseMs !== null) {
+        boundary.triggerPlayedMs = ttsBaseMs + actualStartMs;
+      }
+    }
+    this.flushDueSegments(turnId);
   }
 
   /**

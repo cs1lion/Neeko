@@ -14,5 +14,6 @@ export * from './moment-presets.js';
 export * from './camera-framing.js';
 export * from './lighting-composer.js';
 export * from './choreography-engine.js';
+export * from './duration-aligner.js';
 export * from './posture-overlay.js';
 export * from './avatar-runtime.js';
