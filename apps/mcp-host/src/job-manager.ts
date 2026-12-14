@@ -275,6 +275,30 @@ export class JobManager {
     };
   }
 
+  /**
+   * `tasks.status` enrichment for durable sessions: workspaceDir + worktreeBranch
+   * let the Brain's SelfEvoExecutionPort prove git_worktree isolation and open
+   * the PR against the branch that the sandbox actually created.
+   */
+  public async getStatusWithWorkspace(
+    jobId: string,
+  ): Promise<(RemoteTask & { workspaceDir?: string; worktreeBranch?: string }) | null> {
+    const base = this.getStatus(jobId);
+    if (!base) return null;
+
+    const runner = this.runnerFor(base.domain);
+    if (!runner.inspectDurableSession) return base;
+
+    const inspection = await runner.inspectDurableSession(jobId).catch(() => null);
+    if (!inspection) return base;
+
+    return {
+      ...base,
+      ...(inspection.workspaceDir ? { workspaceDir: inspection.workspaceDir } : {}),
+      ...(inspection.worktreeBranch ? { worktreeBranch: inspection.worktreeBranch } : {}),
+    };
+  }
+
   public listJobs(): readonly HostJob[] {
     return [...this.jobs.values()];
   }

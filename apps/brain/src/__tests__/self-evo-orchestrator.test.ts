@@ -19,12 +19,14 @@ class MockExecutionPort implements SelfEvoExecutionPort {
   public readonly calls: SelfEvoStartDevRequest[] = [];
   public nextWorktreePath = '/tmp/worktrees/neeko-evo-1';
   public nextJobIdPrefix = 'job_evo_';
+  public nextBranchName: string | undefined;
 
   public async startSelfDev(req: SelfEvoStartDevRequest): Promise<SelfEvoStartDevResult> {
     this.calls.push(req);
     return {
       jobId: `${this.nextJobIdPrefix}${this.calls.length}`,
       worktreePath: this.nextWorktreePath,
+      ...(this.nextBranchName ? { branchName: this.nextBranchName } : {}),
     };
   }
 }
@@ -171,6 +173,66 @@ describe('Wave 3 · Slice 3B — SelfEvoOrchestrator', () => {
     expect(persisted?.prNumber).toBe(101);
     expect(persisted?.costUsdMicros).toBe(750_000);
     expect(orchAfterReopen.listRuns()).toHaveLength(1);
+  });
+
+  it('uses the branch actually created by the host when the port reports it', async () => {
+    const orch = makeOrchestrator();
+    execPort.nextBranchName = 'neeko-evo/job_evo_1';
+
+    const proposed = orch.detectAndPropose({
+      trigger: OWNER_TRIGGER,
+      title: 'Host branch reconciliation',
+      summary: 'Adapter returns the real sandbox branch',
+      targetPaths: ['docs/CURRENT_STATE.md'],
+    });
+    const running = await orch.startDevRun(proposed.run.runId, { ownerApproved: true });
+
+    expect(running.branchName).toBe('neeko-evo/job_evo_1');
+    expect(execPort.calls[0]?.branchName).toBe(`neeko-evo/${proposed.run.runId}`);
+  });
+
+  it('rejects a host-created branch outside the self-evo prefix', async () => {
+    const orch = makeOrchestrator();
+    execPort.nextBranchName = 'main';
+
+    const proposed = orch.detectAndPropose({
+      trigger: OWNER_TRIGGER,
+      title: 'Unexpected host branch',
+      summary: 'Sandbox must not return main',
+      targetPaths: ['docs/CURRENT_STATE.md'],
+    });
+
+    await expect(orch.startDevRun(proposed.run.runId, { ownerApproved: true })).rejects.toThrow(
+      /pr_branch_not_self_evo/,
+    );
+    expect(orch.getRun(proposed.run.runId)?.state).toBe('ABORTED');
+    expect(orch.getRun(proposed.run.runId)?.abortReason).toBe('pr_branch_not_self_evo');
+  });
+
+  it('rejects an open-pr receipt whose targetBranch differs from the actual run branch', async () => {
+    const orch = makeOrchestrator();
+    execPort.nextBranchName = 'neeko-evo/job_actual';
+
+    const proposed = orch.detectAndPropose({
+      trigger: OWNER_TRIGGER,
+      title: 'Branch receipt mismatch',
+      summary: 'Caller must confirm the branch created for this run',
+      targetPaths: ['docs/CURRENT_STATE.md'],
+    });
+    const running = await orch.startDevRun(proposed.run.runId, { ownerApproved: true });
+
+    await expect(
+      orch.openPullRequest(running.runId, {
+        changedPaths: ['docs/CURRENT_STATE.md'],
+        deterministicVerifyPassed: true,
+        worktreeIsolated: true,
+        targetBranch: 'neeko-evo/some-other-job',
+        costUsdMicros: 100_000,
+      }),
+    ).rejects.toThrow(/pr_branch_mismatch/);
+    expect(prPort.calls).toHaveLength(0);
+    expect(orch.getRun(running.runId)?.state).toBe('ABORTED');
+    expect(orch.getRun(running.runId)?.abortReason).toBe('pr_branch_mismatch');
   });
 
   it('requires ownerApproved=true for L3 runs (DeferredApproval gate)', async () => {

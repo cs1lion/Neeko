@@ -35,6 +35,10 @@ ARG CODING_CLI_PACKAGE=""
 RUN apt-get update \
   && apt-get install -y --no-install-recommends git ca-certificates ripgrep curl \
   && rm -rf /var/lib/apt/lists/*
+# Worktrees are created from a bind-mounted host clone whose UID differs from
+# `coder`; git would otherwise refuse with "dubious ownership". The sandbox is
+# already the untrusted-code boundary, so trust every path inside this image.
+RUN git config --system --add safe.directory '*'
 
 RUN if [ -n "$CODING_CLI_PACKAGE" ]; then npm install -g "$CODING_CLI_PACKAGE"; fi
 
@@ -64,6 +68,7 @@ RUN mkdir -p /app/apps/mcp-host/node_modules/@neeko \
 # auth/callbacks) is deliberately absent from this image.
 COPY apps/mcp-host/src/coding-runner.ts \
   apps/mcp-host/src/durable-driver.ts \
+  apps/mcp-host/src/sqlite-warning.ts \
   apps/mcp-host/src/sandbox-worker.ts \
   apps/mcp-host/src/sandbox-worker-main.ts \
   /app/apps/mcp-host/src/

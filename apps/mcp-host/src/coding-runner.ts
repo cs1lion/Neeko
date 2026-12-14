@@ -28,6 +28,8 @@ export interface DurableSessionInspection {
   readonly tail: string;
   readonly exitCode: number | null;
   readonly artifactRefs: readonly RemoteTaskArtifactRef[];
+  readonly workspaceDir?: string;
+  readonly worktreeBranch?: string | null;
   readonly pendingApproval: {
     readonly approvalId: string;
     readonly actionType: string;

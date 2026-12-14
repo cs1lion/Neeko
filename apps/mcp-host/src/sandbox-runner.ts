@@ -51,6 +51,8 @@ interface DurableSandboxSnapshot {
   tail: string;
   summary: string;
   artifactRefs: RemoteTaskArtifactRef[];
+  workspaceDir?: string;
+  worktreeBranch?: string | null;
   pendingApproval: {
     approvalId: string;
     actionType: string;
@@ -267,6 +269,10 @@ export class RemoteSandboxCodingRunner implements CodingRunnerAdapter {
         exitCode: snap.exitCode,
         artifactRefs: snap.artifactRefs ?? [],
         pendingApproval: snap.pendingApproval ?? null,
+        ...(snap.workspaceDir ? { workspaceDir: snap.workspaceDir } : {}),
+        ...(snap.worktreeBranch !== undefined
+          ? { worktreeBranch: snap.worktreeBranch }
+          : {}),
       };
     } catch {
       return null;

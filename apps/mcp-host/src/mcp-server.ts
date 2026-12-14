@@ -111,7 +111,7 @@ export function buildHostMcpServer(jobManager: JobManager): McpServer {
     },
     async (raw: Record<string, unknown>) => {
       const { jobId } = RemoteTaskStatusInputSchema.parse(raw);
-      const job = jobManager.getStatus(jobId);
+      const job = await jobManager.getStatusWithWorkspace(jobId);
       if (!job) {
         return jsonResult({
           jobId,
@@ -133,6 +133,10 @@ export function buildHostMcpServer(jobManager: JobManager): McpServer {
         // host-side id to make `tasks.approve` succeed.
         ...(job.status === 'waiting_approval' && job.approvalId
           ? { approvalId: job.approvalId }
+          : {}),
+        ...(typeof job.workspaceDir === 'string' ? { workspaceDir: job.workspaceDir } : {}),
+        ...(typeof job.worktreeBranch === 'string'
+          ? { worktreeBranch: job.worktreeBranch }
           : {}),
         updatedAt: job.updatedAt,
       });

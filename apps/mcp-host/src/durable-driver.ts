@@ -177,6 +177,10 @@ export interface DurableSessionSnapshot {
   readonly status: DurableSessionStatus;
   readonly role: DurableSessionRole;
   readonly workspaceMode: DurableWorkspaceMode;
+  /** Host-local worktree (or dir) path; exposed so the control plane can prove isolation. */
+  readonly workspaceDir: string;
+  /** Actual branch created for `git_worktree` sessions, null for `dir` mode. */
+  readonly worktreeBranch: string | null;
   readonly tail: string;
   readonly summary: string;
   readonly artifactRefs: readonly RemoteTaskArtifactRef[];
@@ -1401,6 +1405,8 @@ export class PiDurableSessionDriver implements DurableSessionDriver {
       status: record.status,
       role: record.role,
       workspaceMode: record.workspaceMode,
+      workspaceDir: record.workspaceDir,
+      worktreeBranch: record.worktreeBranch,
       tail: record.tail,
       summary: record.summary,
       artifactRefs: [...record.artifactRefs],

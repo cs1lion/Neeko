@@ -4,10 +4,12 @@ import type { AddressInfo } from 'node:net';
 import {
   EmotionMomentTypeSchema,
   InboxEventSchema,
+  SelfEvoTriggerInputSchema,
   SimulateEventRequestSchema,
 } from '@neeko/protocol';
 import { z } from 'zod';
 import type { GovernedBrain } from './governed-brain.js';
+import type { SelfEvoOrchestrator } from './self-evo-orchestrator.js';
 import {
   InvalidJsonBodyError,
   PayloadTooLargeError,
@@ -22,11 +24,41 @@ export interface BrainHttpServerOptions {
   readonly host?: string;
   readonly port?: number;
   readonly onShutdown?: () => Promise<void> | void;
+  /** Owner-operated self-evolution control plane; null when live ports are not wired. */
+  readonly selfEvo?: SelfEvoOrchestrator | null;
 }
 
 const DebugEmotionBodySchema = z.object({
   action: z.enum(['trigger_moment', 'fast_forward_decay', 'reset']),
   momentType: EmotionMomentTypeSchema.optional(),
+});
+
+const SelfEvoProposeBodySchema = z.object({
+  trigger: SelfEvoTriggerInputSchema,
+  title: z.string().min(1).max(256),
+  summary: z.string().min(1).max(4_000),
+  targetPaths: z.array(z.string().min(1)).min(1).max(20),
+});
+
+const SelfEvoStartBodySchema = z
+  .object({
+    ownerApproved: z.boolean().optional(),
+    approvalId: z.string().min(1).optional(),
+  })
+  .default({});
+
+const SelfEvoOpenPrBodySchema = z.object({
+  changedPaths: z.array(z.string().min(1)).min(1).max(100),
+  deterministicVerifyPassed: z.boolean(),
+  worktreeIsolated: z.boolean(),
+  targetBranch: z.string().min(1),
+  costUsdMicros: z.number().int().min(0),
+  body: z.string().max(60_000).optional(),
+});
+
+const SelfEvoAbortBodySchema = z.object({
+  reason: z.string().min(1).max(500).default('owner_aborted'),
+  recordCooldown: z.boolean().optional(),
 });
 
 export class BrainHttpServer {
@@ -35,6 +67,7 @@ export class BrainHttpServer {
   private readonly host: string;
   private readonly port: number;
   private readonly onShutdown?: () => Promise<void> | void;
+  private readonly selfEvo: SelfEvoOrchestrator | null;
   private server: http.Server | null = null;
 
   constructor(options: BrainHttpServerOptions) {
@@ -43,6 +76,7 @@ export class BrainHttpServer {
     this.host = options.host ?? '127.0.0.1';
     this.port = options.port ?? 4101;
     this.onShutdown = options.onShutdown;
+    this.selfEvo = options.selfEvo ?? null;
   }
 
   public async start(): Promise<{ host: string; port: number; url: string }> {
@@ -181,6 +215,91 @@ export class BrainHttpServer {
             void this.onShutdown?.();
           });
         }
+        return;
+      }
+
+      if (url.pathname === '/internal/self-evo' || url.pathname.startsWith('/internal/self-evo/')) {
+        const selfEvo = this.selfEvo;
+        if (!selfEvo) {
+          sendJson(res, 503, { error: 'self_evo_not_wired' });
+          return;
+        }
+
+        if (method === 'GET' && url.pathname === '/internal/self-evo/runs') {
+          sendJson(res, 200, { runs: selfEvo.listRuns() });
+          return;
+        }
+
+        if (method === 'POST' && url.pathname === '/internal/self-evo/propose') {
+          const body = SelfEvoProposeBodySchema.parse(await readJsonBody(req));
+          try {
+            const result = selfEvo.detectAndPropose({
+              trigger: body.trigger,
+              title: body.title,
+              summary: body.summary,
+              targetPaths: body.targetPaths,
+            });
+            sendJson(res, result.accepted ? 202 : 200, result);
+          } catch (err) {
+            sendJson(res, 409, { error: err instanceof Error ? err.message : String(err) });
+          }
+          return;
+        }
+
+        const runPrefix = '/internal/self-evo/runs/';
+        if (url.pathname.startsWith(runPrefix)) {
+          const rest = url.pathname.slice(runPrefix.length);
+          const slash = rest.indexOf('/');
+          const runId = decodeURIComponent(slash === -1 ? rest : rest.slice(0, slash)).trim();
+          const action = slash === -1 ? '' : rest.slice(slash + 1);
+          if (!runId || runId.includes('/')) {
+            sendJson(res, 400, { error: 'Invalid self-evo run id' });
+            return;
+          }
+
+          try {
+            if (method === 'GET' && action === '') {
+              const run = selfEvo.getRun(runId);
+              if (!run) {
+                sendJson(res, 404, { error: 'self_evo_run_not_found' });
+                return;
+              }
+              sendJson(res, 200, run);
+              return;
+            }
+
+            if (method === 'POST' && action === 'start') {
+              const body = SelfEvoStartBodySchema.parse(await readJsonBody(req));
+              const run = await selfEvo.startDevRun(runId, body);
+              sendJson(res, 202, run);
+              return;
+            }
+
+            if (method === 'POST' && action === 'open-pr') {
+              const body = SelfEvoOpenPrBodySchema.parse(await readJsonBody(req));
+              const run = await selfEvo.openPullRequest(runId, body);
+              sendJson(res, 201, run);
+              return;
+            }
+
+            if (method === 'POST' && action === 'abort') {
+              const body = SelfEvoAbortBodySchema.parse(await readJsonBody(req));
+              const run = selfEvo.abortRun(runId, body.reason, {
+                recordCooldown: body.recordCooldown,
+              });
+              sendJson(res, 200, run);
+              return;
+            }
+          } catch (err) {
+            if (err instanceof PayloadTooLargeError || err instanceof InvalidJsonBodyError || err instanceof z.ZodError) {
+              throw err;
+            }
+            sendJson(res, 409, { error: err instanceof Error ? err.message : String(err) });
+            return;
+          }
+        }
+
+        sendJson(res, 404, { error: 'Not Found' });
         return;
       }
 

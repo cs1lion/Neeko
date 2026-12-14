@@ -34,6 +34,7 @@ import {
 const RUNS_STATE_KEY = 'self_evo:runs';
 const DAILY_USD_KEY_PREFIX = 'self_evo:daily_usd:';
 const LAST_FAILURE_AT_KEY = 'self_evo:last_failure_at';
+const SELF_EVO_BRANCH_PREFIX = 'neeko-evo/';
 
 export interface SelfEvoStartDevRequest {
   readonly runId: string;
@@ -48,6 +49,8 @@ export interface SelfEvoStartDevRequest {
 export interface SelfEvoStartDevResult {
   readonly jobId: string;
   readonly worktreePath: string;
+  /** Actual branch created by the host (may differ from the requested name). */
+  readonly branchName?: string;
 }
 
 export interface SelfEvoExecutionPort {
@@ -265,7 +268,7 @@ export class SelfEvoOrchestrator {
       throw new Error('l3_owner_approval_required');
     }
 
-    const branchName = `neeko-evo/${runId}`;
+    const branchName = `${SELF_EVO_BRANCH_PREFIX}${runId}`;
     if (branchName === 'main') {
       this.abortRun(runId, 'pr_only_target_branch_required', { recordCooldown: true });
       throw new Error('pr_only_target_branch_required');
@@ -293,11 +296,20 @@ export class SelfEvoOrchestrator {
       throw new Error('missing_worktree_isolation');
     }
 
+    const actualBranchName = execResult.branchName?.trim() || branchName;
+    if (
+      actualBranchName === 'main' ||
+      !actualBranchName.startsWith(SELF_EVO_BRANCH_PREFIX)
+    ) {
+      this.abortRun(runId, 'pr_branch_not_self_evo', { recordCooldown: true });
+      throw new Error('pr_branch_not_self_evo');
+    }
+
     const nowIso = this.clock.nowIso();
     const updated = SelfEvoRunRecordSchema.parse({
       ...run,
       state: 'DEV_RUNNING',
-      branchName,
+      branchName: actualBranchName,
       worktreePath,
       jobId: execResult.jobId,
       ownerApproved: opts?.ownerApproved === true ? true : run.ownerApproved,
@@ -370,6 +382,12 @@ export class SelfEvoOrchestrator {
     const branchName = runWithCost.branchName?.trim() ?? '';
     if (branchName.length === 0 || branchName === 'main') {
       abortAndThrow('pr_only_target_branch_required');
+    }
+    if (targetBranch !== branchName) {
+      abortAndThrow(
+        'pr_branch_mismatch',
+        `target=${targetBranch} actual=${branchName}`,
+      );
     }
 
     let prResult: SelfEvoOpenPrResult;

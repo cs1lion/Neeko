@@ -30,3 +30,4 @@ export * from './tools/web-weather-plugin.js';
 export * from './tools/workspace-plugin.js';
 export * from './self-evo-guard.js';
 export * from './self-evo-orchestrator.js';
+export * from './self-evo-adapters.js';

@@ -83,6 +83,10 @@ services:
       NEEKO_SANDBOX_WORKER_TOKEN: ${NEEKO_SANDBOX_WORKER_TOKEN:?set NEEKO_SANDBOX_WORKER_TOKEN}
       NEEKO_SANDBOX_WORKER_PORT: "4210"
       NEEKO_SANDBOX_WORKSPACE_DIR: /workspace
+      # Self-evo `git_worktree` jobs need a writable clone inside the sandbox
+      # volume. Mount one at ./repo (or set NEEKO_SANDBOX_REPO_PATH) and keep
+      # this path in sync. Missing/non-git -> jobs fail closed.
+      NEEKO_SANDBOX_REPO_ROOT: ${NEEKO_SANDBOX_REPO_ROOT:-/workspace/repo}
       NEEKO_SANDBOX_DRIVER: ${NEEKO_SANDBOX_DRIVER:-pi_durable}
       NEEKO_PI_STATE_DIR: /data/pi-state
       NEEKO_CODING_MODEL_BASE_URL: ${NEEKO_CODING_MODEL_BASE_URL:-http://egress-proxy:8080/openai/v1}
@@ -91,6 +95,9 @@ services:
       NEEKO_MCP_CODING_ENV_ALLOWLIST: ${NEEKO_MCP_CODING_ENV_ALLOWLIST:-}
     volumes:
       - coding_workspace:/workspace
+      # Writable host clone for self-evo worktrees (never a read-only mount:
+      # `git worktree add` writes into <repo>/.git/worktrees).
+      - ${NEEKO_SANDBOX_REPO_PATH:-./repo}:/workspace/repo
       - pi_durable_state:/data/pi-state
     networks:
       - coding_net

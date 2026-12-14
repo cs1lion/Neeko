@@ -526,6 +526,8 @@ describe('Durable session flow (pi-durable@1.10.0 + cross-container protocol)', 
         workspaceMode: 'git_worktree',
       });
       expect(snap.workspaceMode).toBe('git_worktree');
+      expect(snap.workspaceDir).toBe(okWorktreeDir);
+      expect(snap.worktreeBranch).toBe(`neeko-evo/${okSessionId}`);
       expect(fs.existsSync(okWorktreeDir)).toBe(true);
       expect(fs.existsSync(path.join(okWorktreeDir, 'README.md'))).toBe(true);
 

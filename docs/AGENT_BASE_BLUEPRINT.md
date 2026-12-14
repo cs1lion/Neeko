@@ -198,6 +198,12 @@ stateDiagram-v2
 4. **Hard Budget & Frequency Fuses**:
    - Hard per-run USD cap, daily self-evo USD cap, max concurrent `self_dev` sessions (`1`), max open self-evo PRs, and cooldown window after failure/rejection.
 
+### Live Wiring (owner-operated)
+- **Execution**: `McpSelfDevExecutionPort` submits `coding.run_task` with `role: self_dev` + `workspaceMode: git_worktree` and waits for the host's `tasks.status` isolation receipt (`workspaceDir` + actual `worktreeBranch`). A missing receipt aborts with `missing_worktree_isolation`; it never invents a local path.
+- **PR**: `GitHubPullRequestPort` opens the PR through GitHub REST (or an agentgateway `/github` base), enforces the `neeko-evo/` branch prefix, requires the `/open-pr` receipt branch to match the persisted sandbox branch, is idempotent on GitHub 422 "already exists", opens L3 as draft, and redacts the token from every surfaced error.
+- **Control plane**: `POST /internal/self-evo/propose|runs/:id/start|runs/:id/open-pr|runs/:id/abort` + `GET /internal/self-evo/runs`, all behind `x-neeko-internal-token`. The model has no tool that can call these endpoints.
+- **Enablement**: `NEEKO_SELF_EVO_ENABLED=true` fails startup unless `tasks.submit` is reachable, `NEEKO_SELF_EVO_REPO` is set, and a GitHub token is present; the sandbox repo mount (`NEEKO_SANDBOX_REPO_PATH`) must be a writable git clone.
+
 ---
 
 ## 6. Wave 0–3 Roadmap & Upper-Layer Hooks

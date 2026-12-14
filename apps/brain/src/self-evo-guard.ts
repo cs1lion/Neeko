@@ -113,6 +113,12 @@ export const IMMUTABLE_SECURITY_CORE_RULES: readonly ImmutableSecurityCoreRule[]
     matches: exactPathMatcher('apps/brain/src/self-evo-orchestrator.ts'),
   },
   {
+    id: 'brain-self-evo-adapters',
+    category: 'self-evo-security',
+    pattern: 'apps/brain/src/self-evo-adapters.ts',
+    matches: exactPathMatcher('apps/brain/src/self-evo-adapters.ts'),
+  },
+  {
     id: 'protocol-self-evo',
     category: 'self-evo-security',
     pattern: 'packages/protocol/src/self-evo.ts',

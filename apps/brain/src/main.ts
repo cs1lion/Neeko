@@ -10,6 +10,13 @@ import { resolveInternalToken } from './http-utils.js';
 import { createConfiguredProvidersFromEnv } from './openai-compatible-provider.js';
 import { SerialReversePusher } from './reverse-pusher.js';
 import { RemoteTaskCoordinator } from './remote-task-coordinator.js';
+import { UnifiedProjectionBus } from './projection-bus.js';
+import {
+  GitHubPullRequestPort,
+  McpSelfDevExecutionPort,
+} from './self-evo-adapters.js';
+import { SelfEvoOrchestrator } from './self-evo-orchestrator.js';
+import { SessionMonitor } from './session-monitor.js';
 import { installSqliteWarningFilter } from './sqlite-compat.js';
 import { CompositeActionRegistry } from './tools/composite-registry.js';
 import { RemoteTaskActionPlugin } from './tools/remote-task-plugin.js';
@@ -38,6 +45,11 @@ function parseCsvList(raw: string | undefined): string[] {
     .split(',')
     .map((s) => s.trim())
     .filter((s) => s.length > 0);
+}
+
+function parseNonNegativeInt(raw: string | undefined, fallback: number): number {
+  const value = Number(raw?.trim() ?? '');
+  return Number.isFinite(value) && value >= 0 ? Math.floor(value) : fallback;
 }
 
 async function main(): Promise<void> {
@@ -193,6 +205,87 @@ async function main(): Promise<void> {
     tracer: telemetry.tracer,
   });
 
+  const projectionBus = new UnifiedProjectionBus({ maxHistory: 500 });
+  const dailyUsdBudgetMicros = parseNonNegativeInt(
+    process.env.NEEKO_DAILY_USD_BUDGET_MICROS,
+    0,
+  );
+  const sessionMonitor = new SessionMonitor({
+    brainStore,
+    mcpCaller: mcpPlugin,
+    projectionBus,
+    dailyUsdBudgetMicros: dailyUsdBudgetMicros > 0 ? dailyUsdBudgetMicros : null,
+    onMilestone: (milestone) => {
+      console.log(
+        `[brain] session ${milestone.kind} id=${milestone.session.sessionId} status=${milestone.session.status}`,
+      );
+    },
+  });
+
+  // Self-evolution is opt-in and fail-fast: when explicitly enabled we refuse to
+  // degrade into a fake port (missing repo/token is a startup error, not a silent
+  // no-op). The model still cannot call this control plane; only the owner HTTP
+  // endpoints below can start a bounded self_dev run.
+  let selfEvoOrchestrator: SelfEvoOrchestrator | null = null;
+  if (process.env.NEEKO_SELF_EVO_ENABLED === 'true') {
+    const selfEvoRepo = process.env.NEEKO_SELF_EVO_REPO?.trim() ?? '';
+    const selfEvoToken =
+      process.env.NEEKO_SELF_EVO_GITHUB_TOKEN?.trim() || githubToken;
+    if (!mcpPlugin?.hasTool('tasks.submit')) {
+      throw new Error('NEEKO_SELF_EVO_ENABLED requires a reachable SimulatorBox tasks.submit');
+    }
+    if (!selfEvoRepo) {
+      throw new Error('NEEKO_SELF_EVO_ENABLED requires NEEKO_SELF_EVO_REPO=owner/name');
+    }
+    if (!selfEvoToken) {
+      throw new Error(
+        'NEEKO_SELF_EVO_ENABLED requires NEEKO_SELF_EVO_GITHUB_TOKEN or NEEKO_GITHUB_TOKEN',
+      );
+    }
+
+    const executionPort = new McpSelfDevExecutionPort({
+      controlPlane: mcpPlugin,
+      ttlMs: parseNonNegativeInt(process.env.NEEKO_SELF_EVO_TASK_TTL_MS, 24 * 60 * 60_000),
+      startTimeoutMs: parseNonNegativeInt(process.env.NEEKO_SELF_EVO_START_TIMEOUT_MS, 60_000),
+      onLog: (line) => console.log(`[brain][self-evo] ${line}`),
+    });
+    const prPort = new GitHubPullRequestPort({
+      repo: selfEvoRepo,
+      token: selfEvoToken,
+      apiBaseUrl: process.env.NEEKO_SELF_EVO_GITHUB_API_BASE?.trim() || undefined,
+      onLog: (line) => console.log(`[brain][self-evo] ${line}`),
+    });
+    selfEvoOrchestrator = new SelfEvoOrchestrator({
+      brainStore,
+      executionPort,
+      prPort,
+      projectionBus,
+      dailyUsdBudgetMicros: dailyUsdBudgetMicros > 0 ? dailyUsdBudgetMicros : null,
+      fuseConfig: {
+        perRunMaxUsdMicros: parseNonNegativeInt(
+          process.env.NEEKO_SELF_EVO_PER_RUN_USD_MICROS,
+          2_000_000,
+        ),
+        dailyMaxUsdMicros: parseNonNegativeInt(
+          process.env.NEEKO_SELF_EVO_DAILY_USD_MICROS,
+          10_000_000,
+        ),
+        maxConcurrentSelfDev: parseNonNegativeInt(
+          process.env.NEEKO_SELF_EVO_MAX_CONCURRENT,
+          1,
+        ),
+        maxOpenPrs: parseNonNegativeInt(process.env.NEEKO_SELF_EVO_MAX_OPEN_PRS, 1),
+        failureCooldownMs: parseNonNegativeInt(
+          process.env.NEEKO_SELF_EVO_COOLDOWN_MS,
+          6 * 60 * 60_000,
+        ),
+      },
+    });
+    console.log(
+      `[brain] self-evo live ports wired (repo=${selfEvoRepo}, pr=GitHubPullRequestPort)`,
+    );
+  }
+
   let brainRef: GovernedBrain | null = null;
   const providers = createConfiguredProvidersFromEnv(process.env, {
     tracer: telemetry.tracer,
@@ -212,6 +305,9 @@ async function main(): Promise<void> {
     personaProvider: providers.personaProvider,
     timezone,
     dailyTokenBudget,
+    dailyUsdBudgetMicros: dailyUsdBudgetMicros > 0 ? dailyUsdBudgetMicros : undefined,
+    projectionBus,
+    sessionMonitor,
     dreamingTimeoutMs: Number(process.env.NEEKO_DREAMING_TIMEOUT_MS ?? 25_000),
     maxToolTurns,
     dataDir: dataRoot,
@@ -225,6 +321,9 @@ async function main(): Promise<void> {
   brain.onDelta((events) => pusher.push(events));
 
   await brain.start();
+  if (remoteTaskCoordinator) {
+    sessionMonitor.start();
+  }
 
   if (process.env.NODE_ENV !== 'production' && process.env.NEEKO_MINDMEM_SEED_ON_EMPTY !== 'false') {
     const seedRes = seedDefaultMindMemSlotsIfEmpty(brainStore);
@@ -294,6 +393,7 @@ async function main(): Promise<void> {
     if (tickInterval) clearInterval(tickInterval);
     if (reconcileInterval) clearInterval(reconcileInterval);
     if (callSweepTimer) clearTimeout(callSweepTimer);
+    sessionMonitor.stop();
     await httpServer?.stop();
     await brain.stop();
     await pusher.drain();
@@ -307,6 +407,7 @@ async function main(): Promise<void> {
     internalToken,
     host,
     port,
+    selfEvo: selfEvoOrchestrator,
     onShutdown: () => shutdown('HTTP_SHUTDOWN'),
   });
   const addr = await httpServer.start();
