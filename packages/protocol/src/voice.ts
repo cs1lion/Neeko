@@ -499,6 +499,8 @@ export const VoiceCallSummaryPayloadSchema = z.object({
   visionObserved: z.boolean().default(false),
   affectDelta: AffectDeltaSchema.optional(),
   turnTainted: z.boolean().optional(),
+  /** Max barge-ins observed inside any 60s window of this voice call. */
+  rapidBargeInCount: z.number().int().nonnegative().default(0),
 });
 export type VoiceCallSummaryPayload = z.infer<typeof VoiceCallSummaryPayloadSchema>;
 

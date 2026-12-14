@@ -23,6 +23,7 @@ import {
   type AgentSessionMode,
   type BrainDeltaEvent,
   type DeferredApproval,
+  type EmotionState,
   type InboxEvent,
   type InboxEventSource,
   type MindReasonerStrategy,
@@ -49,6 +50,7 @@ import { expressWithGuardrails, StubPersonaProvider } from './persona.js';
 import { projectSessionUpdate } from './projection-bus.js';
 import {
   MilestoneNarrationQueue,
+  appendAffectiveResidueEpisode,
   appendApprovalDecisionEpisode,
   appendExternalPayloadEpisode,
   appendRemoteTaskTerminalEpisode,
@@ -96,6 +98,8 @@ const DEFAULT_APPROVAL_TTL_MS = 24 * 60 * 60_000;
 const DEFAULT_MAX_TOOL_TURNS = 4;
 const LOOP_BREAKER_STRIKE_LIMIT = 3;
 const WEATHER_CACHE_TTL_MS = 45 * 60_000;
+const OWNER_LAST_INTERACTION_STATE_KEY = 'last_owner_interaction_at' as const;
+const OWNER_REUNION_THRESHOLD_MS = 48 * 60 * 60_000;
 const INJECTION_LOCK_TTL_MS = 10 * 60_000;
 const INJECTION_LOCK_STATE_KEY = 'injection_lock_until_ms' as const;
 
@@ -269,6 +273,74 @@ export class GovernedBrain extends AlwaysOnBrain {
         : null;
     this.projectionBus = options.projectionBus ?? null;
     this.sessionMonitor = options.sessionMonitor ?? null;
+  }
+
+  private applyAffectDelta(
+    moodState: EmotionState,
+    affectDelta: { dValence: number; dArousal: number; dAffection: number },
+    turnTainted: boolean,
+    nowIso: string,
+  ): EmotionState {
+    const appraised = applyAffectiveAppraisal(moodState, { affectDelta, turnTainted });
+    return { ...appraised, updatedAt: nowIso };
+  }
+
+  private persistAffectiveResidue(
+    before: EmotionState,
+    after: EmotionState,
+    source: string,
+    sourceEventId: string | null,
+    nowIso: string,
+  ): void {
+    try {
+      appendAffectiveResidueEpisode(this.brainStore, {
+        before,
+        after,
+        source,
+        sourceEventId,
+        nowIso,
+      });
+    } catch (err: unknown) {
+      console.warn(
+        `[brain][affect] residue persist failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
+  /**
+   * M2.1 owner_reunion primary appraisal: compare last_owner_interaction_at
+   * BEFORE refreshing it; >=48h absence triggers long_time_no_see (60min TTL).
+   */
+  private async applyOwnerReunionCheck(
+    moodState: EmotionState,
+    nowIso: string,
+    sourceEventId: string | null,
+  ): Promise<{ moodState: EmotionState; triggered: boolean }> {
+    const lastRaw = this.brainStore.getSystemState<string>(OWNER_LAST_INTERACTION_STATE_KEY);
+    let nextMood = moodState;
+    let triggered = false;
+    if (typeof lastRaw === 'string' && lastRaw.length > 0) {
+      const lastMs = Date.parse(lastRaw);
+      const nowMs = Date.parse(nowIso);
+      if (Number.isFinite(lastMs) && Number.isFinite(nowMs) && nowMs - lastMs >= OWNER_REUNION_THRESHOLD_MS) {
+        const hoursSinceLastContact = Math.max(48, (nowMs - lastMs) / 3_600_000);
+        nextMood = evaluateEmotionMoment(moodState, {
+          kind: 'long_time_no_see',
+          hoursSinceLastContact,
+          nowIso,
+        });
+        triggered = true;
+        this.persistAffectiveResidue(
+          moodState,
+          nextMood,
+          'owner_reunion',
+          sourceEventId,
+          nowIso,
+        );
+      }
+    }
+    this.brainStore.setSystemState(OWNER_LAST_INTERACTION_STATE_KEY, nowIso);
+    return { moodState: nextMood, triggered };
   }
 
   public async narrateSessionMilestone(milestone: SessionMilestoneEvent): Promise<void> {
@@ -460,6 +532,25 @@ export class GovernedBrain extends AlwaysOnBrain {
 
     const recentTurns = formatCleanRecentTurns(this.brainStore.listRecentConversationTurns(8), 6);
 
+    const voiceContextNowIso = this.clock.nowIso();
+    const reunion = await this.applyOwnerReunionCheck(
+      moodFile.state,
+      voiceContextNowIso,
+      'voice_context',
+    );
+    const voiceMoodState = reunion.moodState;
+    if (reunion.triggered) {
+      await this.memoryStore.saveMoodState(voiceMoodState, `owner_reunion_voice_${voiceContextNowIso}`);
+      void this.publishSystemDeltas([
+        { kind: 'emotion.updated', emotionState: voiceMoodState, timestamp: voiceContextNowIso },
+        {
+          kind: 'avatar.command',
+          avatarCommand: emotionToAvatarHint(voiceMoodState, this.clock.nowMs()),
+          timestamp: voiceContextNowIso,
+        },
+      ]);
+    }
+
     const recentDiarySummary = deskBrief.diaries
       .slice(0, 2)
       .map((d) => `[${d.date}] ${d.title}: ${d.excerpt}`)
@@ -469,14 +560,14 @@ export class GovernedBrain extends AlwaysOnBrain {
     const slots = this.brainStore.listMentalStateSlots('neeko');
     const compactMemory = buildVoiceCompactMemoryContext({
       slots,
-      emotionState: moodFile.state,
+      emotionState: voiceMoodState,
       recentDiarySummary,
       recentTurns,
       maxTokens: slots.length > 0 ? 300 : 450,
     });
     const speculative = compileSpeculativeWorkingSelf({
       brainStore: this.brainStore,
-      moodState: moodFile.state,
+      moodState: voiceMoodState,
       clock: this.clock,
       voiceMemoryTokensUsed: compactMemory.tokensEst,
     });
@@ -500,8 +591,8 @@ export class GovernedBrain extends AlwaysOnBrain {
     return VoiceContextSnapshotSchema.parse({
       soulExcerpt,
       userRulesExcerpt,
-      emotionState: moodFile.state,
-      activeMomentSummary: formatActiveMomentSummary(moodFile.state),
+      emotionState: voiceMoodState,
+      activeMomentSummary: formatActiveMomentSummary(voiceMoodState),
       recentDiarySummary,
       recentTurnHighlights: recentTurns,
       pendingApprovalsSummary: pendingRaw
@@ -987,7 +1078,21 @@ export class GovernedBrain extends AlwaysOnBrain {
       });
       if (scan.suspected || event.payload.scenario === 'prompt_injection') {
         this.extendInjectionLock();
-        const moodState = (await this.memoryStore.loadLiveMoodState(this.clock)).state;
+        const beforeInjectionMood = (await this.memoryStore.loadLiveMoodState(this.clock)).state;
+        const moodState = this.applyAffectDelta(
+          beforeInjectionMood,
+          { dValence: -0.08, dArousal: 0.12, dAffection: 0 },
+          false,
+          nowIso,
+        );
+        this.persistAffectiveResidue(
+          beforeInjectionMood,
+          moodState,
+          'security_injection_blocked',
+          event.id,
+          nowIso,
+        );
+        await this.memoryStore.saveMoodState(moodState, event.id);
         const fact: ToolFact = {
           factId: `fact_${event.id}`,
           source: event.source,
@@ -1019,6 +1124,7 @@ export class GovernedBrain extends AlwaysOnBrain {
 
         const deltas: BrainDeltaEvent[] = [
           { kind: 'ambient.updated', ambientState: ambient, timestamp: nowIso },
+          { kind: 'emotion.updated', emotionState: moodState, timestamp: nowIso },
         ];
         const outMsg = await this.outboxDispatcher.dispatch({
           channel: 'im',
@@ -1453,7 +1559,7 @@ export class GovernedBrain extends AlwaysOnBrain {
     }
 
     const deltas: BrainDeltaEvent[] = [];
-    const moodState = (await this.memoryStore.loadLiveMoodState(this.clock)).state;
+    let moodState = (await this.memoryStore.loadLiveMoodState(this.clock)).state;
     let decisionRecord: {
       decision: 'approved' | 'rejected';
       executionSummary?: string;
@@ -1505,6 +1611,23 @@ export class GovernedBrain extends AlwaysOnBrain {
         const forwarded = await this.remoteTasks.forwardApprovalDecision(rejected, 'rejected');
         remoteApprovalTask = forwarded.task;
       }
+
+      const beforeRejectedMood = moodState;
+      moodState = this.applyAffectDelta(
+        moodState,
+        { dValence: -0.05, dArousal: 0.03, dAffection: -0.02 },
+        false,
+        nowIso,
+      );
+      await this.memoryStore.saveMoodState(moodState, event.id);
+      this.persistAffectiveResidue(
+        beforeRejectedMood,
+        moodState,
+        'approval_rejected',
+        event.id,
+        nowIso,
+      );
+      deltas.push({ kind: 'emotion.updated', emotionState: moodState, timestamp: nowIso });
 
       const personaOut = await expressWithGuardrails(this.getPersonaProviderForTurn(), {
         facts: [
@@ -1774,10 +1897,26 @@ export class GovernedBrain extends AlwaysOnBrain {
       { kind: 'call.resolved', callId, outcome, timestamp: nowIso },
     ];
 
-    const moodState = (await this.memoryStore.loadLiveMoodState(this.clock)).state;
+    let moodState = (await this.memoryStore.loadLiveMoodState(this.clock)).state;
 
     if (outcome === 'declined') {
       this.outboxDispatcher.setCallCooldown();
+      const beforeDeclinedMood = moodState;
+      moodState = this.applyAffectDelta(
+        moodState,
+        { dValence: -0.06, dArousal: 0.02, dAffection: -0.02 },
+        false,
+        nowIso,
+      );
+      await this.memoryStore.saveMoodState(moodState, event.id);
+      this.persistAffectiveResidue(
+        beforeDeclinedMood,
+        moodState,
+        'call_declined',
+        event.id,
+        nowIso,
+      );
+      deltas.push({ kind: 'emotion.updated', emotionState: moodState, timestamp: nowIso });
       const personaOut = await expressWithGuardrails(this.getPersonaProviderForTurn(), {
         facts: [
           {
@@ -1815,6 +1954,7 @@ export class GovernedBrain extends AlwaysOnBrain {
         timestamp: nowIso,
       });
     } else {
+      const beforeAcceptedMood = moodState;
       const nextMood = evaluateEmotionMoment(moodState, {
         kind: 'milestone_celebration',
         milestoneTitle: '接通 Neeko 主动来电',
@@ -1822,6 +1962,13 @@ export class GovernedBrain extends AlwaysOnBrain {
         nowIso,
       });
       await this.memoryStore.saveMoodState(nextMood, event.id);
+      this.persistAffectiveResidue(
+        beforeAcceptedMood,
+        nextMood,
+        'call_accepted',
+        event.id,
+        nowIso,
+      );
       const voiceTakeover = event.payload.voiceTakeover === true;
       if (!voiceTakeover) {
         const outMsg = await this.outboxDispatcher.dispatch({
@@ -1938,15 +2085,30 @@ export class GovernedBrain extends AlwaysOnBrain {
     }
 
     const moodFile = await this.memoryStore.loadLiveMoodState(this.clock);
-    const appraisedVoiceMood = applyAffectiveAppraisal(moodFile.state, {
-      affectDelta: summary.affectDelta ?? { dValence: 0.03, dArousal: 0, dAffection: 0.04 },
+    const moodBeforeVoice = moodFile.state;
+    const appraisedVoiceMood = applyAffectiveAppraisal(moodBeforeVoice, {
+      affectDelta: summary.affectDelta ?? { dValence: 0, dArousal: 0, dAffection: 0 },
       turnTainted: summary.turnTainted === true,
     });
-    const nextMood = {
+    let nextMood = {
       ...appraisedVoiceMood,
       updatedAt: nowIso,
     };
+    if (summary.rapidBargeInCount >= 3) {
+      const barged = applyAffectiveAppraisal(nextMood, {
+        affectDelta: { dValence: -0.04, dArousal: 0.08, dAffection: 0 },
+        turnTainted: false,
+      });
+      nextMood = { ...barged, updatedAt: nowIso };
+    }
     await this.memoryStore.saveMoodState(nextMood, event.id);
+    this.persistAffectiveResidue(
+      moodBeforeVoice,
+      nextMood,
+      'voice_call_summary',
+      event.id,
+      nowIso,
+    );
     this.brainStore.appendEpisode({
       id: `ep_voice_${summary.callSessionId}`,
       modality: 'voice_prosody',
@@ -2059,6 +2221,9 @@ export class GovernedBrain extends AlwaysOnBrain {
     cancelResolvedOpenLoopsFromText(this.brainStore, userText, nowIso);
 
     let moodState = (await this.memoryStore.loadLiveMoodState(this.clock)).state;
+    const reunion = await this.applyOwnerReunionCheck(moodState, nowIso, event.id);
+    moodState = reunion.moodState;
+    const moodBeforeTurn = moodState;
     const deltas: BrainDeltaEvent[] = [];
     const facts: ToolFact[] = [];
     let latestPendingApproval: DeferredApproval | null = null;
@@ -2715,6 +2880,24 @@ export class GovernedBrain extends AlwaysOnBrain {
       });
     }
 
+    // M2.1 primary 0ms appraisal: tool-loop fuse + blocked injection.
+    if (facts.some((fact) => fact.category === 'tool_loop_broken')) {
+      moodState = evaluateEmotionMoment(moodState, {
+        kind: 'caught_bluffing',
+        severity: 0.45,
+        context: '工具循环熔断',
+        nowIso,
+      });
+    }
+    if (facts.some((fact) => fact.category === 'security_injection_blocked')) {
+      moodState = this.applyAffectDelta(
+        moodState,
+        { dValence: -0.08, dArousal: 0.12, dAffection: 0 },
+        false,
+        nowIso,
+      );
+    }
+
     // Stage B: Persona Brain (expresses calm facts via SOUL.md + EmotionState)
     const personaProviderToUse = this.isDailyBudgetExhausted()
       ? new StubPersonaProvider()
@@ -2754,6 +2937,7 @@ export class GovernedBrain extends AlwaysOnBrain {
       });
       moodState = { ...appraised, updatedAt: nowIso };
     }
+    this.persistAffectiveResidue(moodBeforeTurn, moodState, 'user_im', event.id, nowIso);
     if (turnTainted) {
       this.brainStore.markInboxEventTainted(event.id);
     }
@@ -3097,6 +3281,13 @@ export class GovernedBrain extends AlwaysOnBrain {
     const nextMood = { ...appraisedRoomMood, updatedAt: nowIso };
 
     await this.memoryStore.saveMoodState(nextMood, event.id);
+    this.persistAffectiveResidue(
+      moodFile.state,
+      nextMood,
+      'room_interaction',
+      event.id,
+      nowIso,
+    );
     this.brainStore.appendEpisode({
       id: `ep_room_${event.id}`,
       modality: 'room_somatic',

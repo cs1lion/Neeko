@@ -337,6 +337,7 @@ async function main(): Promise<void> {
   const projectionSubscribers = attachProjectionSubscribers({
     brainStore,
     projectionBus,
+    memoryStore,
     publishDeltas: (events) => brain.publishSystemDeltas(events),
     clock: systemClock,
     onLog: (line) => console.warn(`[brain][projection] ${line}`),

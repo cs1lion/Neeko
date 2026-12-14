@@ -69,6 +69,7 @@ const CAMERA_MODE_CYCLE: readonly { id: CameraDirectorMode; label: string }[] = 
 ];
 import { extractCallIdFromSearch, resolveInitialAuthGate } from './live/auth-state.js';
 import { LiveConnectionMachine, type LiveConnectionState } from './live/connection-machine.js';
+import { applyRoomEntrySomaticPriming } from './live/room-entry-priming.js';
 import {
   buildRelativeWsUrl,
   createBrowserSocket,
@@ -114,6 +115,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
   const idleAmbientRef = useRef(createIdleAmbientState(new Date().toISOString()));
   const [liveState, setLiveState] = useState<LiveConnectionState | null>(null);
   const machineRef = useRef<LiveConnectionMachine | null>(null);
+  const lastRoomEntryPrimingAtRef = useRef<string | null>(null);
 
   const isOnline = liveState?.mode === 'online';
   const effectiveEmotionState = isOnline && liveState?.emotionState ? liveState.emotionState : emotionState;
@@ -557,6 +559,27 @@ export function App({ onCallAccepted }: AppProps = {}) {
       machineRef.current = null;
     };
   }, []);
+
+  // M2.2: apply room-entry somatic priming from /ws session.snapshot at 0ms,
+  // even when no voice call is opened (silent 3D room entry).
+  useEffect(() => {
+    if (!isOnline) return;
+    const runtime = bridgeRef.current.runtime;
+    const next = applyRoomEntrySomaticPriming({
+      priming: liveState?.somaticPriming,
+      lastAppliedGeneratedAt: lastRoomEntryPrimingAtRef.current,
+      choreography: runtime.choreography,
+      bodyState: {
+        posture: runtime.frame.locomotion.posture,
+        outfit: outfitRef.current,
+        lastInteractionSec: 0,
+      },
+    });
+    if (next !== lastRoomEntryPrimingAtRef.current) {
+      lastRoomEntryPrimingAtRef.current = next;
+      bridgeRef.current.scheduler.markActivity(performance.now());
+    }
+  }, [isOnline, liveState?.somaticPriming]);
 
   useEffect(() => {
     if (!isOnline || !deepLinkCallIdRef.current) return;

@@ -1,5 +1,8 @@
 import {
+  applyAffectiveAppraisal,
   createIdleAmbientState,
+  emotionToAvatarHint,
+  evaluateEmotionMoment,
   isTerminalAgentSessionStatus,
   systemClock,
   type AgentSessionMode,
@@ -7,6 +10,7 @@ import {
   type AgentSessionStatus,
   type BrainDeltaEvent,
   type Clock,
+  type EmotionState,
   type InboxEventSource,
   type ProjectionEvent,
   type RemoteTaskArtifactRef,
@@ -17,6 +21,7 @@ import {
   type ToolFact,
   type UnifiedProjectionBusPort,
 } from '@neeko/protocol';
+import type { FileMemoryStore } from '@neeko/memory';
 import type { BrainStore } from './brain-store.js';
 import { scanPromptInjection } from './security.js';
 
@@ -37,6 +42,8 @@ export interface ProjectionSubscriberDeps {
   readonly brainStore: BrainStore;
   readonly projectionBus: UnifiedProjectionBusPort;
   readonly publishDeltas: (events: readonly BrainDeltaEvent[]) => void | Promise<void>;
+  /** Optional durable memory store; enables affective appraisal on remote milestones. */
+  readonly memoryStore?: FileMemoryStore;
   readonly clock?: Clock;
   readonly onLog?: (line: string) => void;
 }
@@ -487,12 +494,183 @@ export class CollaborativeMemorySubscriber {
   }
 }
 
+export interface AffectiveResidueInput {
+  readonly before: EmotionState;
+  readonly after: EmotionState;
+  readonly source: string;
+  readonly sourceEventId?: string | null;
+  readonly nowIso: string;
+}
+
+/**
+ * M2.2 — persist high-signal affective swings (|Δvalence| >= 0.15 or a fresh
+ * ActiveMoment) as internal `agent_inferred` episodes so Dreaming / recall can
+ * carry relationship emotional residue across time scales.
+ */
+export function appendAffectiveResidueEpisode(
+  brainStore: BrainStore,
+  input: AffectiveResidueInput,
+): boolean {
+  const dValence = Math.abs(input.after.current.valence - input.before.current.valence);
+  const moment = input.after.activeMoment;
+  const previousMoment = input.before.activeMoment;
+  const freshMoment =
+    moment !== null &&
+    (previousMoment === null ||
+      previousMoment.type !== moment.type ||
+      previousMoment.triggeredAt !== moment.triggeredAt ||
+      previousMoment.expiresAt !== moment.expiresAt);
+  if (dValence < 0.15 && !freshMoment) return false;
+
+  const id = `ep_affect_${sanitizeEpisodeIdPart(input.source)}_${sanitizeEpisodeIdPart(
+    input.sourceEventId ?? input.nowIso,
+  )}`;
+  if (brainStore.getEpisodesByIds([id]).length > 0) return true;
+
+  const tags = ['emotion_residue', ...(moment ? [moment.type] : [])];
+  brainStore.appendEpisode({
+    id,
+    modality: 'room_somatic',
+    source: 'affect_appraisal',
+    role: 'system',
+    channel: 'internal',
+    summary: `情绪波动（${input.source}）：valence ${input.before.current.valence.toFixed(2)} → ${input.after.current.valence.toFixed(2)}`,
+    content: [
+      `source=${input.source}`,
+      `valence: ${input.before.current.valence.toFixed(3)} -> ${input.after.current.valence.toFixed(3)}`,
+      `arousal: ${input.before.current.arousal.toFixed(3)} -> ${input.after.current.arousal.toFixed(3)}`,
+      `affection: ${input.before.current.affection.toFixed(3)} -> ${input.after.current.affection.toFixed(3)}`,
+      moment ? `activeMoment=${moment.type} (${moment.reason})` : 'activeMoment=none',
+    ].join('\n'),
+    origin: 'agent_inferred',
+    tainted: false,
+    modeAffinity: 'companion',
+    sourceEventId: input.sourceEventId ?? null,
+    metadata: {
+      tags,
+      dValence: Number(dValence.toFixed(4)),
+      before: input.before.current,
+      after: input.after.current,
+      activeMoment: moment?.type ?? null,
+    },
+    createdAt: input.nowIso,
+  });
+  return true;
+}
+
 export interface ProjectionSubscriberBundle {
   readonly roomAmbient: RoomAmbientSubscriber;
   readonly hudBridge: HudBridgeSubscriber;
   readonly collaborativeMemory: CollaborativeMemorySubscriber;
+  readonly affective: AffectiveProjectionSubscriber | null;
   sync(): void;
   dispose(): void;
+}
+
+/**
+ * M2.1/M2.2 — remote task terminal events feed the 0ms deterministic affective
+ * appraisal: coding/high-importance success triggers milestone_celebration
+ * (significance 0.72), routine success adds (+0.12,+0.08,+0.04), failure /
+ * budget_exceeded adds (-0.08,+0.10,0). Significant swings also persist
+ * `relationship.emotional_residue` internal episodes.
+ */
+export class AffectiveProjectionSubscriber {
+  private readonly brainStore: BrainStore;
+  private readonly memoryStore: FileMemoryStore | null;
+  private readonly publishDeltas: ProjectionSubscriberDeps['publishDeltas'];
+  private readonly clock: Clock;
+  private readonly onLog?: (line: string) => void;
+  private readonly unsubscribe: () => void;
+  private readonly processedKeys = new Set<string>();
+  private chain: Promise<void> = Promise.resolve();
+
+  constructor(deps: ProjectionSubscriberDeps) {
+    this.brainStore = deps.brainStore;
+    this.memoryStore = deps.memoryStore ?? null;
+    this.publishDeltas = deps.publishDeltas;
+    this.clock = deps.clock ?? systemClock;
+    this.onLog = deps.onLog;
+    this.unsubscribe = deps.projectionBus.subscribe((event) => {
+      if (event.kind !== 'session.completed' && event.kind !== 'session.failed') return;
+      const key = `${event.sessionId}:${event.kind}:${event.timestamp}`;
+      if (this.processedKeys.has(key)) return;
+      this.processedKeys.add(key);
+      if (this.processedKeys.size > 500) {
+        const oldest = this.processedKeys.values().next().value;
+        if (oldest !== undefined) this.processedKeys.delete(oldest);
+      }
+      this.chain = this.chain
+        .then(() => this.handleEvent(event, key))
+        .catch((err: unknown) => {
+          this.onLog?.(
+            `affective projection error: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        });
+    });
+  }
+
+  private async handleEvent(event: ProjectionEvent, key: string): Promise<void> {
+    if (!this.memoryStore) return;
+    const session = this.brainStore.getAgentSession(event.sessionId);
+    if (!session) return;
+    const nowIso = event.timestamp || this.clock.nowIso();
+    const before = (await this.memoryStore.loadLiveMoodState(this.clock)).state;
+
+    let after: EmotionState;
+    if (event.kind === 'session.completed') {
+      const highImportance =
+        session.mode === 'coding' ||
+        session.mode === 'research' ||
+        session.mode === 'self_dev' ||
+        session.title.startsWith('coding.') ||
+        session.artifactRefs.some((ref) => ref.kind === 'pr');
+      if (highImportance) {
+        after = evaluateEmotionMoment(before, {
+          kind: 'milestone_celebration',
+          milestoneTitle: session.title || `agent.${session.mode}`,
+          significance: 0.72,
+          nowIso,
+        });
+      } else {
+        const appraised = applyAffectiveAppraisal(before, {
+          affectDelta: { dValence: 0.12, dArousal: 0.08, dAffection: 0.04 },
+          turnTainted: false,
+        });
+        after = { ...appraised, updatedAt: nowIso };
+      }
+    } else {
+      const appraised = applyAffectiveAppraisal(before, {
+        affectDelta: { dValence: -0.08, dArousal: 0.1, dAffection: 0 },
+        turnTainted: false,
+      });
+      after = { ...appraised, updatedAt: nowIso };
+    }
+
+    await this.memoryStore.saveMoodState(after, `projection_${key}`);
+    appendAffectiveResidueEpisode(this.brainStore, {
+      before,
+      after,
+      source: `remote_task_${event.kind === 'session.completed' ? 'completed' : 'failed'}`,
+      sourceEventId: session.sessionId,
+      nowIso,
+    });
+    await this.publishDeltas([
+      { kind: 'emotion.updated', emotionState: after, timestamp: nowIso },
+      {
+        kind: 'avatar.command',
+        avatarCommand: emotionToAvatarHint(after, this.clock.nowMs()),
+        timestamp: nowIso,
+      },
+    ]);
+  }
+
+  public async flush(): Promise<void> {
+    await this.chain;
+  }
+
+  public dispose(): void {
+    this.unsubscribe();
+  }
 }
 
 // -----------------------------------------------------------------------------
@@ -748,15 +926,18 @@ export function attachProjectionSubscribers(
   const roomAmbient = new RoomAmbientSubscriber(deps);
   const hudBridge = new HudBridgeSubscriber(deps);
   const collaborativeMemory = new CollaborativeMemorySubscriber(deps);
+  const affective = deps.memoryStore ? new AffectiveProjectionSubscriber(deps) : null;
   roomAmbient.sync();
   return {
     roomAmbient,
     hudBridge,
     collaborativeMemory,
+    affective,
     sync: () => {
       roomAmbient.sync();
     },
     dispose: () => {
+      affective?.dispose();
       collaborativeMemory.dispose();
       hudBridge.dispose();
       roomAmbient.dispose();

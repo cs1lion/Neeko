@@ -338,6 +338,8 @@ interface ActiveSessionState {
   partialDecisionSeq: number;
   partialBackchannelEmittedTurnId: number | null;
   bargeInTriggeredForInputTurnId: number | null;
+  /** Epoch-ms timestamps of barge-ins in this call (rapid barge-in stimulus input). */
+  readonly bargeInTimestampsMs: number[];
   readonly audioWindowChunks: Uint8Array[];
   audioWindowBytes: number;
   readonly pendingDecisionPromises: Set<Promise<void>>;
@@ -771,6 +773,7 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
       partialDecisionSeq: 0,
       partialBackchannelEmittedTurnId: null,
       bargeInTriggeredForInputTurnId: null,
+      bargeInTimestampsMs: [],
       audioWindowChunks: [],
       audioWindowBytes: 0,
       pendingDecisionPromises: new Set(),
@@ -1782,6 +1785,14 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
     interruptedTurnId: number,
     playedMs: number,
   ): Promise<void> {
+    // Track rapid barge-ins (>=3 inside any 60s window) for the Brain affective
+    // appraisal stimulus returned with voice_call_summary.
+    const nowMs = this.clock.nowMs();
+    state.bargeInTimestampsMs.push(nowMs);
+    if (state.bargeInTimestampsMs.length > 100) {
+      state.bargeInTimestampsMs.splice(0, state.bargeInTimestampsMs.length - 100);
+    }
+
     const currentTurn = state.activeOutputTurnId;
     const prevText = state.currentAssistantText;
     const prevPcmBytes = state.currentTurnPcmBytes;
@@ -2666,6 +2677,7 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
       todos,
       visionObserved: state.visionObserved,
       ...(affectDelta ? { affectDelta } : {}),
+      rapidBargeInCount: maxRapidBargeIns(state.bargeInTimestampsMs),
     };
 
     const event: InboxEvent = {
@@ -2682,4 +2694,17 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
       this.onLog?.(`Voice summary enqueue failed: ${sanitizeDiagnosticError(err)}`);
     });
   }
+}
+
+/** Max barge-ins inside any 60-second window (W: rapid barge-in stimulus). */
+function maxRapidBargeIns(timestampsMs: readonly number[]): number {
+  if (timestampsMs.length === 0) return 0;
+  const sorted = [...timestampsMs].sort((a, b) => a - b);
+  let max = 0;
+  let left = 0;
+  for (let right = 0; right < sorted.length; right += 1) {
+    while (sorted[right]! - sorted[left]! > 60_000) left += 1;
+    max = Math.max(max, right - left + 1);
+  }
+  return max;
 }
