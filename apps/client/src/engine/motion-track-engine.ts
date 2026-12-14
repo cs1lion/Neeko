@@ -116,9 +116,9 @@ export class MotionTrackEngine {
 
     switch (slot) {
       case 'idle': {
-        const sway = Math.sin(t * 0.8);
-        out.hips.z = sway * 0.014;
-        out.spine.z = -sway * 0.01;
+        const sway = Math.sin(t * 0.45);
+        out.hips.z = sway * 0.002;
+        out.spine.z = -sway * 0.0015;
         break;
       }
 
@@ -145,20 +145,20 @@ export class MotionTrackEngine {
       }
 
       case 'sit_idle': {
-        const swing = Math.sin(t * 1.9);
+        const swing = Math.sin(t * 1.1);
         out.spine.x = -0.04;
         out.chest.x = 0.03;
-        out.head.z = Math.sin(t * 0.65) * 0.04;
+        out.head.z = Math.sin(t * 0.45) * 0.006;
         // Thighs bent forward ~82deg for sofa/desk seat contact
         out.leftUpperLeg.x = -1.36;
         out.rightUpperLeg.x = -1.36;
         out.leftUpperLeg.y = 0.06;
         out.rightUpperLeg.y = -0.06;
-        // Subtle playful alternating calf swing
-        out.leftLowerLeg.x = 1.24 + swing * 0.16;
-        out.rightLowerLeg.x = 1.24 - swing * 0.16;
-        out.leftFoot.x = 0.18 + swing * 0.08;
-        out.rightFoot.x = 0.18 - swing * 0.08;
+        // Subtle poised calf micro-motion
+        out.leftLowerLeg.x = 1.24 + swing * 0.04;
+        out.rightLowerLeg.x = 1.24 - swing * 0.04;
+        out.leftFoot.x = 0.18 + swing * 0.02;
+        out.rightFoot.x = 0.18 - swing * 0.02;
         // Hands resting comfortably near lap
         out.leftUpperArm.x = 0.24;
         out.leftUpperArm.z = -1.04;

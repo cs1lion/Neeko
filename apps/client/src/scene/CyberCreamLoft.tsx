@@ -90,6 +90,7 @@ export function CyberCreamLoft({
   const weatherMatRef = useRef<THREE.MeshBasicMaterial>(null);
   const fairyInstancedRef = useRef<THREE.InstancedMesh>(null);
   const pcFansInstancedRef = useRef<THREE.InstancedMesh>(null);
+  const iblTargetRef = useRef<THREE.WebGLRenderTarget | null>(null);
 
   const lampProxyRef = useRef<THREE.Mesh>(null);
   const monitorProxyRef = useRef<THREE.Mesh>(null);
@@ -286,7 +287,8 @@ export function CyberCreamLoft({
     return arr;
   }, []);
 
-  // Procedural Studio/Room IBL Environment via PMREMGenerator for metallic, crystal & glass reflections
+  // Procedural Studio/Room IBL Environment via PMREMGenerator for metallic, crystal & glass reflections.
+  // The QA loop owns enable/disable at runtime so CreatorDrawer switches do not rebuild the PMREM target.
   useEffect(() => {
     let disposed = false;
     const prevEnv = scene.environment;
@@ -297,20 +299,26 @@ export function CyberCreamLoft({
     roomEnv.dispose();
     pmrem.dispose();
     if (!disposed) {
-      scene.environment = envTarget.texture;
-      scene.environmentIntensity = qualityTier === 'eco' ? 0.22 : 0.28;
+      iblTargetRef.current = envTarget;
+      if (bridge.lookDevQa.iblEnabled) {
+        scene.environment = envTarget.texture;
+        scene.environmentIntensity = qualityTier === 'eco' ? 0.22 : 0.28;
+      }
     } else {
       envTarget.dispose();
     }
     return () => {
       disposed = true;
+      if (iblTargetRef.current === envTarget) {
+        iblTargetRef.current = null;
+      }
       if (scene.environment === envTarget.texture) {
         scene.environment = prevEnv;
         scene.environmentIntensity = prevEnvIntensity;
       }
       envTarget.dispose();
     };
-  }, [gl, scene, qualityTier]);
+  }, [bridge, gl, scene, qualityTier]);
 
   useEffect(() => {
     const maxAniso = gl.capabilities?.getMaxAnisotropy?.() ?? 0;
@@ -476,6 +484,19 @@ export function CyberCreamLoft({
         lighting.shadowTintRgb[2],
       );
       hemiLightRef.current.intensity = lighting.ambientIntensity;
+    }
+    const iblTarget = iblTargetRef.current;
+    if (iblTarget) {
+      const iblEnabled = bridge.lookDevQa.iblEnabled;
+      const desiredEnvironment = iblEnabled ? iblTarget.texture : null;
+      if (scene.environment !== desiredEnvironment) {
+        scene.environment = desiredEnvironment;
+      }
+      scene.environmentIntensity = iblEnabled
+        ? qualityTier === 'eco'
+          ? 0.22
+          : 0.28
+        : 0;
     }
     if (lampLightRef.current) {
       lampLightRef.current.color.setRGB(

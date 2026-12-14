@@ -1130,10 +1130,11 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
         hm.restY + frame.catEar.highlightUvOffsetY,
       );
     }
+    const qa = bridge.lookDevQa;
     if (asset.desktopCelHandles.length > 0 || (asset.faceSdfHandles.length > 0 && cachedBones.headTrackingNode)) {
       const [kx, ky, kz] = computeTurntableLightPosition(
-        bridge.lookDevQa.turntableAzimuthDeg,
-        bridge.lookDevQa.turntableElevationDeg,
+        qa.turntableAzimuthDeg,
+        qa.turntableElevationDeg,
         3.4,
         1.1,
       );
@@ -1142,15 +1143,19 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
         syncDesktopCelLighting(asset.desktopCelHandles, keyLightDir, cachedBones.headTrackingNode);
       }
       if (asset.faceSdfHandles.length > 0 && cachedBones.headTrackingNode) {
+        const sdfStrength = qa.faceSdfEnabled ? 0.85 : 0;
         for (let i = 0; i < asset.faceSdfHandles.length; i++) {
-          syncFaceSdfFromHeadObject(asset.faceSdfHandles[i]!, cachedBones.headTrackingNode, keyLightDir);
+          const handle = asset.faceSdfHandles[i]!;
+          syncFaceSdfFromHeadObject(handle, cachedBones.headTrackingNode, keyLightDir);
+          handle.uniforms.uSdfShadowStrength.value = sdfStrength;
+          handle.uniforms.uSdfSoftness.value = qa.faceSdfSoftness;
+          handle.uniforms.uSdfSssIntensity.value = qa.faceSdfSssIntensity;
         }
       }
     }
     profiler.endSubsystem('lookAt');
 
     // 5. Non-destructive MToon shader tuning + LookDev QA viewMode / shadow mask overrides
-    const qa = bridge.lookDevQa;
     if (appliedFaceShadowRef.current !== qa.faceReceiveShadow) {
       appliedFaceShadowRef.current = qa.faceReceiveShadow;
       applyFaceReceiveShadow(qaCacheRef.current, qa.faceReceiveShadow);

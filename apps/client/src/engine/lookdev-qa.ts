@@ -14,6 +14,10 @@ export interface LookDevQaState {
   grayscale: boolean;
   faceReceiveShadow: boolean;
   bloomGuard: boolean;
+  faceSdfEnabled: boolean;
+  faceSdfSoftness: number;
+  faceSdfSssIntensity: number;
+  iblEnabled: boolean;
   timeScale: number;
 }
 
@@ -28,6 +32,10 @@ export const DEFAULT_LOOKDEV_QA_STATE: LookDevQaState = {
   grayscale: false,
   faceReceiveShadow: true,
   bloomGuard: false,
+  faceSdfEnabled: true,
+  faceSdfSoftness: 0.075,
+  faceSdfSssIntensity: 0.16,
+  iblEnabled: true,
   timeScale: 1,
 };
 

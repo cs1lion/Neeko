@@ -84,26 +84,44 @@ export function writeRelaxedIdlePose(out: BonePoseMap): void {
     out[bone].z = 0;
   }
 
-  out.spine.x = 0.02;
-  out.chest.x = -0.015;
-  out.leftShoulder.z = -0.04;
+  // Graceful asymmetric anime contrapposto stance (poised & natural, never stiff mannequin T/A-pose)
+  out.hips.y = 0.055;
+  out.hips.z = -0.018;
+  out.spine.x = 0.024;
+  out.spine.y = -0.035;
+  out.spine.z = 0.014;
+  out.chest.x = -0.018;
+  out.chest.y = -0.022;
+  out.neck.y = -0.015;
+  out.head.x = 0.016;
+  out.head.z = 0.028;
+
+  out.leftShoulder.z = -0.05;
   out.rightShoulder.z = 0.04;
 
-  // Natural arms relaxed slightly off hips (no torso intersection)
-  out.leftUpperArm.x = 0.06;
-  out.leftUpperArm.y = 0.05;
-  out.leftUpperArm.z = -1.14;
+  // Natural asymmetric arms relaxed softly off hips with gentle elbow bend (zero torso clip)
+  out.leftUpperArm.x = 0.11;
+  out.leftUpperArm.y = 0.10;
+  out.leftUpperArm.z = -1.08;
 
-  out.rightUpperArm.x = 0.06;
-  out.rightUpperArm.y = -0.05;
-  out.rightUpperArm.z = 1.14;
+  out.rightUpperArm.x = 0.15;
+  out.rightUpperArm.y = -0.14;
+  out.rightUpperArm.z = 1.05;
 
-  // Slight natural elbow bend forward
-  out.leftLowerArm.y = -0.22;
-  out.leftLowerArm.z = -0.05;
+  out.leftLowerArm.y = -0.36;
+  out.leftLowerArm.z = -0.06;
 
-  out.rightLowerArm.y = 0.22;
-  out.rightLowerArm.z = 0.05;
+  out.rightLowerArm.y = 0.44;
+  out.rightLowerArm.z = 0.06;
+
+  // Subtle relaxed leg stance (weight softly on left leg, right knee barely softened)
+  out.leftUpperLeg.y = 0.045;
+  out.leftUpperLeg.z = -0.022;
+  out.rightUpperLeg.x = -0.045;
+  out.rightUpperLeg.y = -0.065;
+  out.rightUpperLeg.z = 0.024;
+  out.rightLowerLeg.x = 0.065;
+  out.rightFoot.x = -0.02;
 }
 
 function clampBoneEuler(name: NormalizedBoneName, euler: EulerMutable): void {
@@ -217,19 +235,26 @@ export class GestureEngine {
     }
     let targetHipsOffsetY = 0;
 
-    // 2. Gentle alive idle weight shift & breathing micro-motion
-    const swaySlow = Math.sin(this.idleSwayClockSec * 0.72);
-    const swayCross = Math.sin(this.idleSwayClockSec * 0.43 + 1.1);
-    this.targets.hips.z += swaySlow * 0.018;
-    this.targets.hips.y += swayCross * 0.025;
-    this.targets.spine.z -= swaySlow * 0.015;
+    // 2. Organic poised breathing + natural arm/head micro-life (grounded hips, zero seasick swaying)
+    const swaySlow = Math.sin(this.idleSwayClockSec * 0.36);
+    const swayCross = Math.sin(this.idleSwayClockSec * 0.24 + 1.1);
+    const headMicro = Math.sin(this.idleSwayClockSec * 0.52 + 0.7);
+    const armBreath = Math.sin(this.idleSwayClockSec * 0.78 + 0.35);
+    this.targets.hips.z += swaySlow * 0.004;
+    this.targets.hips.y += swayCross * 0.006;
+    this.targets.spine.z -= swaySlow * 0.003;
     this.targets.spine.x += breathing.chestLift * 0.014;
     this.targets.chest.x -= breathing.chestLift * 0.028;
-    this.targets.upperChest.x -= breathing.chestLift * 0.015;
-    this.targets.leftShoulder.z += breathing.shoulderLift * 0.032;
-    this.targets.rightShoulder.z -= breathing.shoulderLift * 0.032;
-    this.targets.leftUpperArm.z += breathing.chestLift * 0.02;
-    this.targets.rightUpperArm.z -= breathing.chestLift * 0.02;
+    this.targets.upperChest.x -= breathing.chestLift * 0.016;
+    this.targets.leftShoulder.z += breathing.shoulderLift * 0.026;
+    this.targets.rightShoulder.z -= breathing.shoulderLift * 0.026;
+    this.targets.leftUpperArm.z += breathing.chestLift * 0.018;
+    this.targets.rightUpperArm.z -= breathing.chestLift * 0.018;
+    this.targets.leftLowerArm.y -= breathing.chestLift * 0.032 + armBreath * 0.018;
+    this.targets.rightLowerArm.y += breathing.chestLift * 0.036 - armBreath * 0.020;
+    this.targets.head.z += headMicro * 0.018;
+    this.targets.head.x += Math.sin(this.idleSwayClockSec * 0.38 + 2.1) * 0.012;
+    this.targets.neck.y += swayCross * 0.014;
 
     if (outGestureDeltas) {
       for (let i = 0; i < NORMALIZED_BONE_NAMES.length; i++) {
