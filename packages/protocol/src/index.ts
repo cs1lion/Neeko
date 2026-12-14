@@ -11,3 +11,5 @@ export * from './remote-task.js';
 export * from './choreography.js';
 export * from './fast-decision.js';
 export * from './memory-v2.js';
+export * from './agent-session.js';
+export * from './self-evo.js';

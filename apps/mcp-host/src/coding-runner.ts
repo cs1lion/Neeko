@@ -15,6 +15,28 @@ import type {
  * refs. Raw logs go to the log file, never into callback JSON.
  */
 
+export interface DurableSessionInspection {
+  readonly status:
+    | 'running'
+    | 'waiting_approval'
+    | 'waiting_input'
+    | 'idle'
+    | 'exited'
+    | 'failed'
+    | 'cancelled';
+  readonly summary: string;
+  readonly tail: string;
+  readonly exitCode: number | null;
+  readonly artifactRefs: readonly RemoteTaskArtifactRef[];
+  readonly pendingApproval: {
+    readonly approvalId: string;
+    readonly actionType: string;
+    readonly target: string;
+    readonly summary: string;
+    readonly riskLevel: ApprovalRiskLevel;
+  } | null;
+}
+
 export interface CodingRunnerContext {
   readonly jobId: string;
   readonly requestId: string;
@@ -22,6 +44,10 @@ export interface CodingRunnerContext {
   readonly logFilePath: string;
   readonly arguments: Record<string, unknown>;
   readonly signal: AbortSignal;
+  readonly role?: 'coding' | 'research' | 'self_dev';
+  readonly workspaceMode?: 'dir' | 'git_worktree';
+  readonly budgetUsd?: number;
+  readonly timeoutMs?: number;
   emitProgress(summary: string, artifactRefs?: RemoteTaskArtifactRef[]): Promise<void>;
   requestApproval(req: {
     actionType: string;
@@ -39,8 +65,12 @@ export interface CodingRunnerResult {
 
 export interface CodingRunnerAdapter {
   readonly runnerId: string;
+  readonly supportsDurableReconnect?: boolean;
   run(ctx: CodingRunnerContext): Promise<CodingRunnerResult>;
   steer?(jobId: string, instruction: string): Promise<boolean>;
+  inspectDurableSession?(jobId: string): Promise<DurableSessionInspection | null>;
+  attachToDurableSession?(ctx: CodingRunnerContext): Promise<CodingRunnerResult>;
+  waitForPendingStarts?(): Promise<void>;
 }
 
 // -----------------------------------------------------------------------------

@@ -37,6 +37,7 @@ services:
       # Coding execution goes to the isolated sandbox worker over coding_net.
       # The CLI itself is never spawned in this container.
       NEEKO_MCP_SANDBOX_URL: ${NEEKO_MCP_SANDBOX_URL:-http://coding-sandbox:4210}
+      NEEKO_MCP_USE_DURABLE_SESSIONS: ${NEEKO_MCP_USE_DURABLE_SESSIONS:-true}
       NEEKO_SANDBOX_WORKER_TOKEN: ${NEEKO_SANDBOX_WORKER_TOKEN:?set NEEKO_SANDBOX_WORKER_TOKEN}
       # Fallback only (single-box / Docker-less runs); ignored when the sandbox
       # URL above is set.
@@ -49,6 +50,7 @@ services:
       NEEKO_BROWSER_CDP_URL: ${NEEKO_BROWSER_CDP_URL:-http://browser-runtime:9222}
       NEEKO_BROWSER_ALLOWED_DOMAINS: ${NEEKO_BROWSER_ALLOWED_DOMAINS:-}
       NEEKO_BROWSER_STEP_TIMEOUT_MS: ${NEEKO_BROWSER_STEP_TIMEOUT_MS:-45000}
+      NEEKO_BROWSER_NO_WEBMCP: "true"
     volumes:
       - mcp_host_state:/data/state
       - coding_workspace:/data/workspace
@@ -64,9 +66,9 @@ services:
       coding-sandbox:
         condition: service_healthy
 
-  # Execution domain for the open-source coding agent (issue #40). Reachable only
-  # over coding_net; it has NO access to control-plane secrets or the browser
-  # profile volume, and shares nothing with browser-runtime.
+  # Execution domain for the durable coding agent. Reachable only over
+  # internal `coding_net`; it has NO direct internet route, NO model/GitHub
+  # API keys, NO control-plane secrets, and NO browser profile.
   coding-sandbox:
     build:
       context: ../..
@@ -75,22 +77,21 @@ services:
         # Bake an open-source CLI at build time, e.g. opencode-ai / aider-chat.
         CODING_CLI_PACKAGE: ${CODING_CLI_PACKAGE:-}
     restart: unless-stopped
-    # Deliberately: no env_file, no control-plane secrets, no browser profile.
-    # Only the coding workspace is mounted; the CLI's model key (if any) is
-    # injected here as a single explicit variable, never from the host control plane.
+    # Deliberately: no env_file, no control-plane secrets, no browser profile,
+    # and no raw model/GitHub API keys (egress goes through egress-proxy).
     environment:
       NEEKO_SANDBOX_WORKER_TOKEN: ${NEEKO_SANDBOX_WORKER_TOKEN:?set NEEKO_SANDBOX_WORKER_TOKEN}
       NEEKO_SANDBOX_WORKER_PORT: "4210"
       NEEKO_SANDBOX_WORKSPACE_DIR: /workspace
-      NEEKO_MCP_CODING_CLI_BIN: ${NEEKO_MCP_CODING_CLI_BIN:?set NEEKO_MCP_CODING_CLI_BIN}
+      NEEKO_SANDBOX_DRIVER: ${NEEKO_SANDBOX_DRIVER:-pi_durable}
+      NEEKO_PI_STATE_DIR: /data/pi-state
+      NEEKO_CODING_MODEL_BASE_URL: ${NEEKO_CODING_MODEL_BASE_URL:-http://egress-proxy:8080/openai/v1}
+      NEEKO_MCP_CODING_CLI_BIN: ${NEEKO_MCP_CODING_CLI_BIN:-}
       NEEKO_MCP_CODING_CLI_ARGS_JSON: ${NEEKO_MCP_CODING_CLI_ARGS_JSON:-}
       NEEKO_MCP_CODING_ENV_ALLOWLIST: ${NEEKO_MCP_CODING_ENV_ALLOWLIST:-}
-      NEEKO_CODING_MODEL_API_KEY: ${NEEKO_CODING_MODEL_API_KEY:-}
-      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
     volumes:
       - coding_workspace:/workspace
+      - pi_durable_state:/data/pi-state
     networks:
       - coding_net
     cap_drop:
@@ -113,6 +114,26 @@ services:
           cpus: "4.0"
           memory: 6G
 
+  # CB4A egress proxy (agentgateway): bridges internal `coding_net` to `egress_net`,
+  # injects real model/GitHub credentials outside the sandbox, and default-denies
+  # unknown hosts.
+  egress-proxy:
+    image: ghcr.io/agentgateway/agentgateway:latest
+    command: ["-f", "/config/agentgateway.yaml"]
+    restart: unless-stopped
+    volumes:
+      - ./agentgateway.yaml:/config/agentgateway.yaml:ro
+    environment:
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      NEEKO_GITHUB_EVO_TOKEN: ${NEEKO_GITHUB_EVO_TOKEN:-}
+    networks:
+      - coding_net
+      - egress_net
+    security_opt:
+      - no-new-privileges:true
+
   # Phase 5 (#43) — persistent social-login browser domain. Enable with:
   #   docker compose --profile browser up -d
   # Owns the ONLY persistent browser profile volume; shares no network path,
@@ -124,6 +145,8 @@ services:
       target: browser-runtime
     profiles: ["browser"]
     restart: unless-stopped
+    environment:
+      NEEKO_BROWSER_NO_WEBMCP: "true"
     volumes:
       - browser_profile:/data/browser-profile
     networks:
@@ -168,9 +191,12 @@ networks:
   #     public egress for the platforms, so browser_net is NOT internal.
   control_net:
   coding_net:
+    internal: true
+  egress_net:
   browser_net:
 
 volumes:
   mcp_host_state:
   coding_workspace:
+  pi_durable_state:
   browser_profile:

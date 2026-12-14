@@ -10,23 +10,26 @@
 # so the control plane never needs a Docker socket or a shared PID namespace.
 
 # ── deps layer: only what the worker needs to run TS ─────────────────────────
-FROM node:22-slim AS builder
+FROM node:22.22-slim AS builder
 WORKDIR /app
 
 RUN corepack enable && corepack prepare pnpm@11.21.0 --activate
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY packages/protocol/package.json ./packages/protocol/package.json
+COPY packages/telemetry/package.json ./packages/telemetry/package.json
 COPY apps/mcp-host/package.json ./apps/mcp-host/package.json
 
 RUN pnpm install --frozen-lockfile --filter @neeko/mcp-host... --filter neeko-monorepo
 
 # ── runtime ──────────────────────────────────────────────────────────────────
-FROM node:22-slim
+FROM node:22.22-slim
 
 # Optional open-source coding CLI, baked at build time:
 #   docker compose build --build-arg CODING_CLI_PACKAGE=opencode-ai coding-sandbox
 #   docker compose build --build-arg CODING_CLI_PACKAGE=aider-chat coding-sandbox
+RUN corepack enable && corepack prepare pnpm@11.21.0 --activate
+
 ARG CODING_CLI_PACKAGE=""
 
 RUN apt-get update \
@@ -43,24 +46,31 @@ RUN groupadd --gid 10000 neeko-shared \
 
 COPY --from=builder /app/node_modules /app/node_modules
 COPY --from=builder /app/package.json /app/package.json
-# Workspace link target for @neeko/protocol, plus its OWN dependency links:
-# `**/node_modules` is .dockerignored, so `packages/protocol/node_modules` is
+COPY --from=builder /app/apps/mcp-host/package.json /app/apps/mcp-host/package.json
+COPY --from=builder /app/apps/mcp-host/node_modules /app/apps/mcp-host/node_modules
+# Workspace link targets for @neeko/protocol and @neeko/telemetry, plus their OWN dependency links:
+# `**/node_modules` is .dockerignored, so `packages/*/node_modules` are
 # rebuilt in the builder and must be carried over explicitly — otherwise a
-# value import from @neeko/protocol (which pulls zod) fails at runtime with
+# value import from @neeko/protocol or @neeko/telemetry fails at runtime with
 # ERR_MODULE_NOT_FOUND under pnpm's isolated layout.
 COPY packages/protocol /app/packages/protocol
 COPY --from=builder /app/packages/protocol/node_modules /app/packages/protocol/node_modules
+COPY packages/telemetry /app/packages/telemetry
+COPY --from=builder /app/packages/telemetry/node_modules /app/packages/telemetry/node_modules
 RUN mkdir -p /app/apps/mcp-host/node_modules/@neeko \
-  && ln -s /app/packages/protocol /app/apps/mcp-host/node_modules/@neeko/protocol
+  && ln -sfn /app/packages/protocol /app/apps/mcp-host/node_modules/@neeko/protocol \
+  && ln -sfn /app/packages/telemetry /app/apps/mcp-host/node_modules/@neeko/telemetry
 # Only the execution-side sources — the control plane (mcp-server/job-manager/
 # auth/callbacks) is deliberately absent from this image.
 COPY apps/mcp-host/src/coding-runner.ts \
+  apps/mcp-host/src/durable-driver.ts \
   apps/mcp-host/src/sandbox-worker.ts \
   apps/mcp-host/src/sandbox-worker-main.ts \
   /app/apps/mcp-host/src/
 
 RUN install -d -o coder -g neeko-shared -m 2775 /workspace \
-  && install -d -o coder -g neeko-shared -m 2775 /workspace/.logs
+  && install -d -o coder -g neeko-shared -m 2775 /workspace/.logs \
+  && install -d -o coder -g neeko-shared -m 2775 /data/pi-state
 
 WORKDIR /workspace
 USER coder

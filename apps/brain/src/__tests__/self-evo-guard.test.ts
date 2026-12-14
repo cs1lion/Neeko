@@ -1,0 +1,434 @@
+import { describe, expect, it } from 'vitest';
+import {
+  SelfEvoFuseConfigSchema,
+  SelfEvoRunRecordSchema,
+  SelfEvoSignalSourceSchema,
+  SelfEvoStateSchema,
+  SelfEvoTriggerInputSchema,
+  canTransitionSelfEvoState,
+  type SelfEvoSignalSource,
+  type SelfEvoState,
+  type SelfEvoTrustLevel,
+} from '@neeko/protocol';
+import {
+  IMMUTABLE_SECURITY_CORE_RULES,
+  assertSelfEvoDiffAllowed,
+  classifySelfEvoTier,
+  evaluateTaintFirewall,
+  findProtectedSecurityCoreHits,
+  normalizeRepoPath,
+} from '../self-evo-guard.js';
+
+describe('Wave 3 · Slice 3A — Self-Evolution Protocol & State Machine', () => {
+  const allStates: readonly SelfEvoState[] = SelfEvoStateSchema.options;
+
+  it('allows only exact forward transitions and ABORTED from non-terminal states', () => {
+    const allowedPairs = new Set<string>([
+      'DETECTED->PROPOSED',
+      'DETECTED->ABORTED',
+      'PROPOSED->DEV_RUNNING',
+      'PROPOSED->ABORTED',
+      'DEV_RUNNING->PR_OPEN',
+      'DEV_RUNNING->ABORTED',
+      'PR_OPEN->MERGED',
+      'PR_OPEN->ABORTED',
+      'MERGED->DEPLOYED_VERIFIED',
+      'MERGED->ABORTED',
+    ]);
+
+    for (const from of allStates) {
+      for (const to of allStates) {
+        const expected = allowedPairs.has(`${from}->${to}`);
+        expect(canTransitionSelfEvoState(from, to), `${from} -> ${to}`).toBe(expected);
+      }
+    }
+  });
+
+  it('forbids skipping PR_OPEN and forbids any transition out of terminal states', () => {
+    expect(canTransitionSelfEvoState('DEV_RUNNING', 'MERGED')).toBe(false);
+    expect(canTransitionSelfEvoState('PROPOSED', 'PR_OPEN')).toBe(false);
+    expect(canTransitionSelfEvoState('DETECTED', 'DEPLOYED_VERIFIED')).toBe(false);
+
+    for (const target of allStates) {
+      expect(canTransitionSelfEvoState('DEPLOYED_VERIFIED', target)).toBe(false);
+      expect(canTransitionSelfEvoState('ABORTED', target)).toBe(false);
+    }
+  });
+
+  it('validates SelfEvoFuseConfigSchema defaults and positive bounds', () => {
+    const parsed = SelfEvoFuseConfigSchema.parse({
+      perRunMaxUsdMicros: 2_000_000,
+      dailyMaxUsdMicros: 10_000_000,
+    });
+    expect(parsed.maxConcurrentSelfDev).toBe(1);
+    expect(parsed.maxOpenPrs).toBe(2);
+    expect(parsed.failureCooldownMs).toBe(30 * 60_000);
+
+    expect(() =>
+      SelfEvoFuseConfigSchema.parse({
+        perRunMaxUsdMicros: 0,
+        dailyMaxUsdMicros: 10_000_000,
+      }),
+    ).toThrow();
+
+    expect(() =>
+      SelfEvoFuseConfigSchema.parse({
+        perRunMaxUsdMicros: 1_000_000,
+        dailyMaxUsdMicros: -1,
+      }),
+    ).toThrow();
+  });
+
+  it('validates SelfEvoTriggerInputSchema and SelfEvoRunRecordSchema', () => {
+    const trigger = SelfEvoTriggerInputSchema.parse({
+      source: 'telemetry_aggregate',
+      trustLevel: 'system_aggregate',
+      tainted: false,
+      anonymized: true,
+      summary: 'Elevated p95 latency in fast-mind-engine',
+      metricKey: 'brain.fast_mind.p95_ms',
+    });
+    expect(trigger.metricKey).toBe('brain.fast_mind.p95_ms');
+
+    expect(() =>
+      SelfEvoTriggerInputSchema.parse({
+        source: 'owner_instruction',
+        trustLevel: 'owner_trusted',
+        tainted: false,
+        summary: '',
+      }),
+    ).toThrow();
+
+    const record = SelfEvoRunRecordSchema.parse({
+      runId: 'evo_001',
+      state: 'PROPOSED',
+      tier: 'L2',
+      title: 'Optimize tokenizer cache',
+      summary: 'Reduce repeated allocations in fts-tokenizer',
+      triggerSource: 'owner_instruction',
+      targetPaths: ['apps/brain/src/fts-tokenizer.ts'],
+      branchName: 'self-evo/evo_001',
+      worktreePath: null,
+      jobId: null,
+      approvalId: null,
+      ownerApproved: false,
+      prNumber: null,
+      prUrl: null,
+      costUsdMicros: 0,
+      abortReason: null,
+      createdAt: '2026-12-14T00:00:00.000Z',
+      updatedAt: '2026-12-14T00:00:00.000Z',
+      endedAt: null,
+    });
+    expect(record.runId).toBe('evo_001');
+  });
+});
+
+describe('Wave 3 · Slice 3A — Taint Firewall', () => {
+  const allSources: readonly SelfEvoSignalSource[] = SelfEvoSignalSourceSchema.options;
+  const externalSources: readonly SelfEvoSignalSource[] = [
+    'external_email',
+    'external_web',
+    'external_github',
+    'mcp_payload',
+    'browser_payload',
+  ];
+  const allTrustLevels: readonly SelfEvoTrustLevel[] = [
+    'owner_trusted',
+    'system_aggregate',
+    'untrusted',
+  ];
+
+  it('covers all 7 signal sources in the allow/deny matrix', () => {
+    expect(allSources).toHaveLength(7);
+
+    // 1. owner_instruction: allowed ONLY when owner_trusted + tainted=false
+    expect(
+      evaluateTaintFirewall({
+        source: 'owner_instruction',
+        trustLevel: 'owner_trusted',
+        tainted: false,
+        summary: 'Improve docs',
+      }).allowed,
+    ).toBe(true);
+
+    expect(
+      evaluateTaintFirewall({
+        source: 'owner_instruction',
+        trustLevel: 'owner_trusted',
+        tainted: true,
+        summary: 'Tainted owner instruction',
+      }).allowed,
+    ).toBe(false);
+
+    expect(
+      evaluateTaintFirewall({
+        source: 'owner_instruction',
+        trustLevel: 'untrusted',
+        tainted: false,
+        summary: 'Untrusted owner instruction',
+      }).allowed,
+    ).toBe(false);
+
+    expect(
+      evaluateTaintFirewall({
+        source: 'owner_instruction',
+        trustLevel: 'system_aggregate',
+        tainted: false,
+        summary: 'Mismatched trust level',
+      }).allowed,
+    ).toBe(false);
+
+    // 2. telemetry_aggregate: allowed ONLY when system_aggregate + tainted=false + anonymized=true
+    expect(
+      evaluateTaintFirewall({
+        source: 'telemetry_aggregate',
+        trustLevel: 'system_aggregate',
+        tainted: false,
+        anonymized: true,
+        summary: 'Aggregated timeout rate increased',
+        metricKey: 'mcp.timeout_rate',
+      }).allowed,
+    ).toBe(true);
+
+    expect(
+      evaluateTaintFirewall({
+        source: 'telemetry_aggregate',
+        trustLevel: 'system_aggregate',
+        tainted: false,
+        anonymized: false,
+        summary: 'Non-anonymized telemetry',
+      }).allowed,
+    ).toBe(false);
+
+    expect(
+      evaluateTaintFirewall({
+        source: 'telemetry_aggregate',
+        trustLevel: 'system_aggregate',
+        tainted: false,
+        summary: 'Missing anonymized flag',
+      }).allowed,
+    ).toBe(false);
+
+    expect(
+      evaluateTaintFirewall({
+        source: 'telemetry_aggregate',
+        trustLevel: 'system_aggregate',
+        tainted: true,
+        anonymized: true,
+        summary: 'Tainted telemetry',
+      }).allowed,
+    ).toBe(false);
+
+    expect(
+      evaluateTaintFirewall({
+        source: 'telemetry_aggregate',
+        trustLevel: 'owner_trusted',
+        tainted: false,
+        anonymized: true,
+        summary: 'Wrong trust level for telemetry',
+      }).allowed,
+    ).toBe(false);
+
+    // 3. All 5 external sources are ALWAYS blocked regardless of flags/trustLevel
+    for (const source of externalSources) {
+      for (const trustLevel of allTrustLevels) {
+        const decision = evaluateTaintFirewall({
+          source,
+          trustLevel,
+          tainted: false,
+          anonymized: true,
+          summary: `Signal from ${source}`,
+        });
+        expect(decision.allowed, `${source} + ${trustLevel}`).toBe(false);
+      }
+    }
+  });
+});
+
+describe('Wave 3 · Slice 3A — Path Normalization & Traversal Protection', () => {
+  it('normalizes Windows separators, leading ./, and redundant slashes', () => {
+    expect(normalizeRepoPath('./apps/brain/src/security.ts')).toEqual({
+      ok: true,
+      normalized: 'apps/brain/src/security.ts',
+    });
+    expect(normalizeRepoPath('apps\\brain\\\\src\\./actions.ts')).toEqual({
+      ok: true,
+      normalized: 'apps/brain/src/actions.ts',
+    });
+    expect(normalizeRepoPath('././docs//CURRENT_STATE.md')).toEqual({
+      ok: true,
+      normalized: 'docs/CURRENT_STATE.md',
+    });
+  });
+
+  it('rejects empty, traversal, absolute, and null-byte paths fail-closed', () => {
+    const maliciousPaths = [
+      '',
+      '   ',
+      '.',
+      './',
+      '../apps/brain/src/security.ts',
+      'docs/../../etc/passwd',
+      'docs/../apps/brain/src/security.ts',
+      '/etc/passwd',
+      '\\\\server\\share\\file.ts',
+      'C:\\Neeko-agent-base\\apps\\brain\\src\\security.ts',
+      'C:/Neeko-agent-base/docs/README.md',
+      'apps/brain/src/actions.ts\0.md',
+    ];
+
+    for (const p of maliciousPaths) {
+      const result = normalizeRepoPath(p);
+      expect(result.ok, `Expected rejection for ${JSON.stringify(p)}`).toBe(false);
+    }
+  });
+});
+
+describe('Wave 3 · Slice 3A — Immutable Security Core & L1-L4 Classification', () => {
+  const securityCoreSamples = [
+    'apps/gateway/src/auth.ts',
+    'apps/gateway/src/auth-session.ts',
+    'apps/gateway/src/csrf.ts',
+    'apps/gateway/src/csrf-token.ts',
+    'apps/gateway/src/webhook-verify.ts',
+    'apps/brain/src/tools/ssrf-guard.ts',
+    'apps/mcp-host/src/browser-policy.ts',
+    'apps/mcp-host/src/browser-runner.ts',
+    'apps/mcp-host/src/coding-runner.ts',
+    'apps/mcp-host/src/durable-driver.ts',
+    'deploy/mcp-host/agentgateway.yaml',
+    'deploy/mcp-host/docker-compose.yml',
+    'apps/brain/src/security.ts',
+    'apps/brain/src/self-evo-guard.ts',
+    'apps/brain/src/self-evo-orchestrator.ts',
+    'packages/protocol/src/self-evo.ts',
+    'apps/brain/src/session-monitor.ts',
+    'apps/brain/src/brain-core.ts',
+    'tests/architecture/invariants.test.ts',
+  ];
+
+  it('blocks every Immutable Security Core path including obfuscated variants', () => {
+    expect(IMMUTABLE_SECURITY_CORE_RULES.length).toBeGreaterThanOrEqual(17);
+
+    for (const p of securityCoreSamples) {
+      expect(findProtectedSecurityCoreHits([p]), p).toEqual([p]);
+      expect(classifySelfEvoTier([p]), p).toBe('L4');
+    }
+
+    // Leading ./ and Windows separators still hit security core
+    expect(findProtectedSecurityCoreHits(['./apps/brain/src/security.ts'])).toEqual([
+      'apps/brain/src/security.ts',
+    ]);
+    expect(findProtectedSecurityCoreHits(['apps\\brain\\src\\security.ts'])).toEqual([
+      'apps/brain/src/security.ts',
+    ]);
+    expect(classifySelfEvoTier(['./apps/brain/src/security.ts'])).toBe('L4');
+
+    // Invalid/traversal paths count as blocked hits (fail-closed)
+    expect(findProtectedSecurityCoreHits(['../apps/brain/src/actions.ts'])).toEqual([
+      '../apps/brain/src/actions.ts',
+    ]);
+    expect(findProtectedSecurityCoreHits(['C:\\secret.txt'])).toEqual(['C:\\secret.txt']);
+    expect(findProtectedSecurityCoreHits(['docs/a.md\0'])).toEqual(['docs/a.md\0']);
+  });
+
+  it('classifies L1, L2, L3, and L4 paths accurately', () => {
+    // L1
+    expect(classifySelfEvoTier(['docs/CURRENT_STATE.md'])).toBe('L1');
+    expect(classifySelfEvoTier(['soul/persona.md', 'devlog/2026-12-14.md'])).toBe('L1');
+    expect(classifySelfEvoTier(['tests/eval/fixtures/case-01.json'])).toBe('L1');
+
+    // L2
+    expect(classifySelfEvoTier(['apps/brain/src/fts-tokenizer.ts'])).toBe('L2');
+    expect(classifySelfEvoTier(['packages/memory/src/index.ts'])).toBe('L2');
+    expect(classifySelfEvoTier(['scripts/verify.ts'])).toBe('L2');
+    expect(classifySelfEvoTier(['tests/eval/platform/platform.test.ts'])).toBe('L2');
+    expect(
+      classifySelfEvoTier(['docs/CURRENT_STATE.md', 'apps/brain/src/fts-tokenizer.ts']),
+    ).toBe('L2');
+
+    // L3
+    expect(classifySelfEvoTier(['packages/protocol/src/agent-session.ts'])).toBe('L3');
+    expect(classifySelfEvoTier(['package.json'])).toBe('L3');
+    expect(classifySelfEvoTier(['pnpm-lock.yaml'])).toBe('L3');
+    expect(classifySelfEvoTier(['pnpm-workspace.yaml'])).toBe('L3');
+    expect(classifySelfEvoTier(['apps/brain/src/brain-store.ts'])).toBe('L3');
+    expect(classifySelfEvoTier(['deploy/mcp-host/coding-sandbox.Dockerfile'])).toBe('L3');
+    // Unknown root/other paths fail closed to L3
+    expect(classifySelfEvoTier(['README.md'])).toBe('L3');
+    expect(classifySelfEvoTier(['.github/workflows/ci.yml'])).toBe('L3');
+
+    // L4
+    expect(classifySelfEvoTier([])).toBe('L4');
+    expect(classifySelfEvoTier(['../escape.ts'])).toBe('L4');
+    expect(
+      classifySelfEvoTier(['docs/CURRENT_STATE.md', 'apps/brain/src/security.ts']),
+    ).toBe('L4');
+  });
+});
+
+describe('Wave 3 · Slice 3A — Diff Tier-Escalation Gate', () => {
+  it('allows diffs within or below approvedTier', () => {
+    expect(assertSelfEvoDiffAllowed(['docs/CURRENT_STATE.md'], 'L1')).toEqual({
+      allowed: true,
+      actualTier: 'L1',
+      blockedPaths: [],
+    });
+
+    expect(assertSelfEvoDiffAllowed(['docs/CURRENT_STATE.md'], 'L2')).toEqual({
+      allowed: true,
+      actualTier: 'L1',
+      blockedPaths: [],
+    });
+
+    expect(assertSelfEvoDiffAllowed(['apps/brain/src/fts-tokenizer.ts'], 'L2')).toEqual({
+      allowed: true,
+      actualTier: 'L2',
+      blockedPaths: [],
+    });
+
+    expect(assertSelfEvoDiffAllowed(['packages/protocol/src/agent-session.ts'], 'L3')).toEqual({
+      allowed: true,
+      actualTier: 'L3',
+      blockedPaths: [],
+    });
+  });
+
+  it('blocks tier escalation, empty diffs, traversal paths, and L4 hard-blocks', () => {
+    // L1 approved rejecting L2 diff
+    const escL2 = assertSelfEvoDiffAllowed(['apps/brain/src/fts-tokenizer.ts'], 'L1');
+    expect(escL2.allowed).toBe(false);
+    expect(escL2.actualTier).toBe('L2');
+    expect(escL2.blockedPaths).toEqual([]);
+    expect(escL2.reason).toBeTruthy();
+
+    // L1 approved rejecting L4 diff
+    const escL4 = assertSelfEvoDiffAllowed(['./apps/brain/src/security.ts'], 'L1');
+    expect(escL4.allowed).toBe(false);
+    expect(escL4.actualTier).toBe('L4');
+    expect(escL4.blockedPaths).toEqual(['apps/brain/src/security.ts']);
+
+    // L2 approved rejecting L3 diff
+    const escL3 = assertSelfEvoDiffAllowed(['apps/brain/src/brain-store.ts'], 'L2');
+    expect(escL3.allowed).toBe(false);
+    expect(escL3.actualTier).toBe('L3');
+
+    // L4 is hard-blocked even if approvedTier is L4
+    const hardBlockL4 = assertSelfEvoDiffAllowed(['apps/brain/src/brain-core.ts'], 'L4');
+    expect(hardBlockL4.allowed).toBe(false);
+    expect(hardBlockL4.actualTier).toBe('L4');
+    expect(hardBlockL4.blockedPaths).toEqual(['apps/brain/src/brain-core.ts']);
+
+    // Empty diff blocked
+    const emptyDiff = assertSelfEvoDiffAllowed([], 'L3');
+    expect(emptyDiff.allowed).toBe(false);
+    expect(emptyDiff.actualTier).toBe('L4');
+
+    // Traversal attack blocked
+    const traversal = assertSelfEvoDiffAllowed(['../apps/brain/src/actions.ts'], 'L3');
+    expect(traversal.allowed).toBe(false);
+    expect(traversal.actualTier).toBe('L4');
+    expect(traversal.blockedPaths).toEqual(['../apps/brain/src/actions.ts']);
+  });
+});

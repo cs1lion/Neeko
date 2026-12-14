@@ -1,0 +1,119 @@
+# yaml-language-server: $schema=https://agentgateway.dev/schema/config
+# agentgateway CB4A egress proxy for Neeko coding-sandbox.
+#
+# coding-sandbox runs on an internal-only Docker network (`coding_net`) with NO
+# direct internet route and NO real API keys. All model and GitHub API traffic
+# passes through this proxy on `egress_net`, which injects real credentials from
+# environment variables and default-denies any unknown host or path.
+
+gateways:
+  default:
+    port: 8080
+    protocol: HTTP
+
+routes:
+  - name: openai
+    matches:
+      - path:
+          pathPrefix: /openai
+    policies:
+      urlRewrite:
+        authority:
+          full: api.openai.com
+        path:
+          prefix: /
+      requestHeaderModifier:
+        remove:
+          - authorization
+          - x-api-key
+    backends:
+      - host: api.openai.com:443
+        policies:
+          backendTLS:
+            hostname: api.openai.com
+          backendAuth:
+            key:
+              value: "$OPENAI_API_KEY"
+              location:
+                header:
+                  name: authorization
+                  prefix: "Bearer "
+
+  - name: anthropic
+    matches:
+      - path:
+          pathPrefix: /anthropic
+    policies:
+      urlRewrite:
+        authority:
+          full: api.anthropic.com
+        path:
+          prefix: /
+      requestHeaderModifier:
+        remove:
+          - authorization
+          - x-api-key
+    backends:
+      - host: api.anthropic.com:443
+        policies:
+          backendTLS:
+            hostname: api.anthropic.com
+          backendAuth:
+            key:
+              value: "$ANTHROPIC_API_KEY"
+              location:
+                header:
+                  name: x-api-key
+
+  - name: deepseek
+    matches:
+      - path:
+          pathPrefix: /deepseek
+    policies:
+      urlRewrite:
+        authority:
+          full: api.deepseek.com
+        path:
+          prefix: /
+      requestHeaderModifier:
+        remove:
+          - authorization
+          - x-api-key
+    backends:
+      - host: api.deepseek.com:443
+        policies:
+          backendTLS:
+            hostname: api.deepseek.com
+          backendAuth:
+            key:
+              value: "$DEEPSEEK_API_KEY"
+              location:
+                header:
+                  name: authorization
+                  prefix: "Bearer "
+
+  - name: github
+    matches:
+      - path:
+          pathPrefix: /github
+    policies:
+      urlRewrite:
+        authority:
+          full: api.github.com
+        path:
+          prefix: /
+      requestHeaderModifier:
+        remove:
+          - authorization
+    backends:
+      - host: api.github.com:443
+        policies:
+          backendTLS:
+            hostname: api.github.com
+          backendAuth:
+            key:
+              value: "$NEEKO_GITHUB_EVO_TOKEN"
+              location:
+                header:
+                  name: authorization
+                  prefix: "Bearer "

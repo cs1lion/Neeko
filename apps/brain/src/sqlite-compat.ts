@@ -31,6 +31,10 @@ export function installSqliteWarningFilter(): void {
 
 const require = createRequire(import.meta.url);
 
+// Install on module load so a side-effect import can pre-empt static
+// `node:sqlite` imports in third-party packages (notably pi-durable).
+installSqliteWarningFilter();
+
 export function openDatabaseSync(dbPath: string): NodeSqlite.DatabaseSync {
   installSqliteWarningFilter();
   const sqliteModule = require('node:sqlite') as typeof NodeSqlite;

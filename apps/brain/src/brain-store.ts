@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   ActiveCallInviteSchema,
+  AgentSessionRecordSchema,
   ApprovalStatusSchema,
   DeferredApprovalSchema,
   EpisodeRecordSchema,
@@ -14,8 +15,12 @@ import {
   RoomAmbientStateSchema,
   TimerSchema,
   canTransitionRemoteTaskStatus,
+  isTerminalAgentSessionStatus,
   systemClock,
   type ActiveCallInvite,
+  type AgentSessionMode,
+  type AgentSessionRecord,
+  type AgentSessionStatus,
   type ApprovalStatus,
   type Clock,
   type DeferredApproval,
@@ -142,6 +147,26 @@ export interface ConversationTurn {
   readonly createdAt: string;
 }
 
+export interface AgentSessionFastPathPatch {
+  readonly status?: AgentSessionStatus;
+  readonly summary?: string;
+  readonly worktreePath?: string | null;
+  readonly approvalId?: string | null;
+  readonly costUsdMicros?: number;
+  readonly inputTokens?: number;
+  readonly outputTokens?: number;
+  readonly artifactRefs?: readonly RemoteTaskArtifactRef[];
+  readonly errorMessage?: string | null;
+  readonly endedAt?: string | null;
+  readonly updatedAt?: string;
+}
+
+export interface DailyUsdUsage {
+  readonly dateStr: string;
+  readonly costUsdMicros: number;
+  readonly requests: number;
+}
+
 export interface DailyTokenUsage {
   readonly dateStr: string;
   readonly inputTokens: number;
@@ -244,6 +269,19 @@ export interface BrainStore {
   ): MentalStateSnapshot;
   decayHypothesisConfidenceBySlot(slotId: number, nextConfidence?: number): MentalStateSlotRecord | null;
   getMentalSlotsRevision?(): number;
+  upsertAgentSession(record: AgentSessionRecord): AgentSessionRecord;
+  getAgentSession(sessionId: string): AgentSessionRecord | null;
+  getAgentSessionByJobId(jobId: string): AgentSessionRecord | null;
+  listAgentSessions(options?: {
+    readonly statuses?: readonly AgentSessionStatus[];
+    readonly limit?: number;
+  }): AgentSessionRecord[];
+  updateAgentSessionFastPath(
+    sessionId: string,
+    patch: AgentSessionFastPathPatch,
+  ): AgentSessionRecord | null;
+  getDailyUsdUsage(dateStr: string): DailyUsdUsage;
+  addDailyUsdUsage(dateStr: string, deltaCostUsdMicros: number): DailyUsdUsage;
 }
 
 export interface SqliteBrainStoreOptions {
@@ -556,6 +594,50 @@ export class SqliteBrainStore implements BrainStore {
           ON episodes(character_id, visibility_scope, seq);
 
         PRAGMA user_version = 7;
+        COMMIT;
+      `);
+    }
+
+    if (currentVersion < 8) {
+      db.exec(`
+        BEGIN;
+
+        CREATE TABLE IF NOT EXISTS agent_sessions (
+          session_id TEXT PRIMARY KEY,
+          job_id TEXT,
+          request_id TEXT NOT NULL UNIQUE,
+          host_id TEXT NOT NULL,
+          mode TEXT NOT NULL,
+          status TEXT NOT NULL,
+          title TEXT NOT NULL DEFAULT '',
+          summary TEXT NOT NULL DEFAULT '',
+          worktree_path TEXT,
+          approval_id TEXT,
+          cost_usd_micros INTEGER NOT NULL DEFAULT 0,
+          budget_usd_micros INTEGER,
+          input_tokens INTEGER NOT NULL DEFAULT 0,
+          output_tokens INTEGER NOT NULL DEFAULT 0,
+          artifact_refs_json TEXT NOT NULL DEFAULT '[]',
+          error_message TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          ended_at TEXT
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_agent_sessions_status_updated
+          ON agent_sessions(status, updated_at);
+
+        CREATE INDEX IF NOT EXISTS idx_agent_sessions_job_id
+          ON agent_sessions(job_id);
+
+        CREATE TABLE IF NOT EXISTS daily_usd_usage (
+          date_str TEXT PRIMARY KEY,
+          cost_usd_micros INTEGER NOT NULL DEFAULT 0,
+          requests INTEGER NOT NULL DEFAULT 0,
+          updated_at TEXT NOT NULL
+        );
+
+        PRAGMA user_version = 8;
         COMMIT;
       `);
     }
@@ -2305,6 +2387,298 @@ export class SqliteBrainStore implements BrainStore {
         slotId,
       ) as Parameters<SqliteBrainStore['mapMentalSlotRow']>[0];
       return this.mapMentalSlotRow(updated);
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Agent Sessions & Daily USD Usage (v8 Fast-Path CRUD)
+  // ---------------------------------------------------------------------------
+
+  private mapAgentSessionRow(row: {
+    session_id: string;
+    job_id: string | null;
+    request_id: string;
+    host_id: string;
+    mode: string;
+    status: string;
+    title: string;
+    summary: string;
+    worktree_path: string | null;
+    approval_id: string | null;
+    cost_usd_micros: number;
+    budget_usd_micros: number | null;
+    input_tokens: number;
+    output_tokens: number;
+    artifact_refs_json: string;
+    error_message: string | null;
+    created_at: string;
+    updated_at: string;
+    ended_at: string | null;
+  }): AgentSessionRecord {
+    const artifactRefs = row.artifact_refs_json
+      ? (JSON.parse(row.artifact_refs_json) as RemoteTaskArtifactRef[])
+      : [];
+    return {
+      sessionId: row.session_id,
+      jobId: row.job_id,
+      requestId: row.request_id,
+      hostId: row.host_id,
+      mode: row.mode as AgentSessionMode,
+      status: row.status as AgentSessionStatus,
+      title: row.title,
+      summary: row.summary,
+      worktreePath: row.worktree_path,
+      approvalId: row.approval_id,
+      costUsdMicros: row.cost_usd_micros,
+      budgetUsdMicros: row.budget_usd_micros,
+      inputTokens: row.input_tokens,
+      outputTokens: row.output_tokens,
+      artifactRefs,
+      errorMessage: row.error_message,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      endedAt: row.ended_at,
+    };
+  }
+
+  public upsertAgentSession(record: AgentSessionRecord): AgentSessionRecord {
+    const validated = AgentSessionRecordSchema.parse(record);
+    this.prepareCached(
+      `INSERT INTO agent_sessions (
+        session_id, job_id, request_id, host_id, mode, status,
+        title, summary, worktree_path, approval_id,
+        cost_usd_micros, budget_usd_micros, input_tokens, output_tokens,
+        artifact_refs_json, error_message, created_at, updated_at, ended_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(session_id) DO UPDATE SET
+        job_id = excluded.job_id,
+        request_id = excluded.request_id,
+        host_id = excluded.host_id,
+        mode = excluded.mode,
+        status = excluded.status,
+        title = excluded.title,
+        summary = excluded.summary,
+        worktree_path = excluded.worktree_path,
+        approval_id = excluded.approval_id,
+        cost_usd_micros = excluded.cost_usd_micros,
+        budget_usd_micros = excluded.budget_usd_micros,
+        input_tokens = excluded.input_tokens,
+        output_tokens = excluded.output_tokens,
+        artifact_refs_json = excluded.artifact_refs_json,
+        error_message = excluded.error_message,
+        updated_at = excluded.updated_at,
+        ended_at = excluded.ended_at`,
+    ).run(
+      validated.sessionId,
+      validated.jobId,
+      validated.requestId,
+      validated.hostId,
+      validated.mode,
+      validated.status,
+      validated.title,
+      validated.summary,
+      validated.worktreePath,
+      validated.approvalId,
+      validated.costUsdMicros,
+      validated.budgetUsdMicros,
+      validated.inputTokens,
+      validated.outputTokens,
+      JSON.stringify(validated.artifactRefs),
+      validated.errorMessage,
+      validated.createdAt,
+      validated.updatedAt,
+      validated.endedAt,
+    );
+
+    const saved = this.prepareCached('SELECT * FROM agent_sessions WHERE session_id = ?').get(
+      validated.sessionId,
+    ) as Parameters<SqliteBrainStore['mapAgentSessionRow']>[0];
+    return this.mapAgentSessionRow(saved);
+  }
+
+  public getAgentSession(sessionId: string): AgentSessionRecord | null {
+    const row = this.prepareCached('SELECT * FROM agent_sessions WHERE session_id = ?').get(
+      sessionId,
+    ) as Parameters<SqliteBrainStore['mapAgentSessionRow']>[0] | undefined;
+    return row ? this.mapAgentSessionRow(row) : null;
+  }
+
+  public getAgentSessionByJobId(jobId: string): AgentSessionRecord | null {
+    const row = this.prepareCached(
+      'SELECT * FROM agent_sessions WHERE job_id = ? ORDER BY updated_at DESC, rowid DESC LIMIT 1',
+    ).get(jobId) as Parameters<SqliteBrainStore['mapAgentSessionRow']>[0] | undefined;
+    return row ? this.mapAgentSessionRow(row) : null;
+  }
+
+  public listAgentSessions(options?: {
+    readonly statuses?: readonly AgentSessionStatus[];
+    readonly limit?: number;
+  }): AgentSessionRecord[] {
+    const limit = Math.max(1, Math.min(500, Math.floor(options?.limit ?? 100)));
+    if (options?.statuses) {
+      if (options.statuses.length === 0) return [];
+      const rows = this.prepareCached(
+        `SELECT * FROM agent_sessions
+         WHERE status IN (SELECT value FROM json_each(?))
+         ORDER BY updated_at DESC, rowid DESC
+         LIMIT ?`,
+      ).all(JSON.stringify(options.statuses), limit) as Array<
+        Parameters<SqliteBrainStore['mapAgentSessionRow']>[0]
+      >;
+      return rows.map((row) => this.mapAgentSessionRow(row));
+    }
+
+    const rows = this.prepareCached(
+      `SELECT * FROM agent_sessions
+       ORDER BY updated_at DESC, rowid DESC
+       LIMIT ?`,
+    ).all(limit) as Array<Parameters<SqliteBrainStore['mapAgentSessionRow']>[0]>;
+    return rows.map((row) => this.mapAgentSessionRow(row));
+  }
+
+  public updateAgentSessionFastPath(
+    sessionId: string,
+    patch: AgentSessionFastPathPatch,
+  ): AgentSessionRecord | null {
+    const row = this.prepareCached('SELECT * FROM agent_sessions WHERE session_id = ?').get(
+      sessionId,
+    ) as Parameters<SqliteBrainStore['mapAgentSessionRow']>[0] | undefined;
+    if (!row) return null;
+
+    const existing = this.mapAgentSessionRow(row);
+    if (isTerminalAgentSessionStatus(existing.status)) {
+      return existing;
+    }
+
+    const nextStatus = patch.status ?? existing.status;
+    const nextUpdatedAt = patch.updatedAt ?? this.clock.nowIso();
+    const nextSummary = patch.summary !== undefined ? patch.summary : existing.summary;
+    const nextWorktreePath =
+      patch.worktreePath !== undefined ? patch.worktreePath : existing.worktreePath;
+    const nextApprovalId = patch.approvalId !== undefined ? patch.approvalId : existing.approvalId;
+    const nextCostUsdMicros =
+      patch.costUsdMicros !== undefined
+        ? Number.isFinite(patch.costUsdMicros)
+          ? Math.max(0, Math.floor(patch.costUsdMicros))
+          : 0
+        : existing.costUsdMicros;
+    const nextInputTokens =
+      patch.inputTokens !== undefined
+        ? Number.isFinite(patch.inputTokens)
+          ? Math.max(0, Math.floor(patch.inputTokens))
+          : 0
+        : existing.inputTokens;
+    const nextOutputTokens =
+      patch.outputTokens !== undefined
+        ? Number.isFinite(patch.outputTokens)
+          ? Math.max(0, Math.floor(patch.outputTokens))
+          : 0
+        : existing.outputTokens;
+    const nextArtifactRefs =
+      patch.artifactRefs !== undefined ? [...patch.artifactRefs] : existing.artifactRefs;
+    const nextArtifactRefsJson =
+      patch.artifactRefs !== undefined ? JSON.stringify(nextArtifactRefs) : row.artifact_refs_json;
+    const nextErrorMessage =
+      patch.errorMessage !== undefined ? patch.errorMessage : existing.errorMessage;
+    const nextEndedAt =
+      patch.endedAt !== undefined
+        ? patch.endedAt
+        : isTerminalAgentSessionStatus(nextStatus)
+          ? (existing.endedAt ?? nextUpdatedAt)
+          : existing.endedAt;
+
+    this.prepareCached(
+      `UPDATE agent_sessions
+       SET status = ?,
+           summary = ?,
+           worktree_path = ?,
+           approval_id = ?,
+           cost_usd_micros = ?,
+           input_tokens = ?,
+           output_tokens = ?,
+           artifact_refs_json = ?,
+           error_message = ?,
+           updated_at = ?,
+           ended_at = ?
+       WHERE session_id = ?`,
+    ).run(
+      nextStatus,
+      nextSummary,
+      nextWorktreePath,
+      nextApprovalId,
+      nextCostUsdMicros,
+      nextInputTokens,
+      nextOutputTokens,
+      nextArtifactRefsJson,
+      nextErrorMessage,
+      nextUpdatedAt,
+      nextEndedAt,
+      sessionId,
+    );
+
+    return {
+      ...existing,
+      status: nextStatus,
+      summary: nextSummary,
+      worktreePath: nextWorktreePath,
+      approvalId: nextApprovalId,
+      costUsdMicros: nextCostUsdMicros,
+      inputTokens: nextInputTokens,
+      outputTokens: nextOutputTokens,
+      artifactRefs: nextArtifactRefs,
+      errorMessage: nextErrorMessage,
+      updatedAt: nextUpdatedAt,
+      endedAt: nextEndedAt,
+    };
+  }
+
+  public getDailyUsdUsage(dateStr: string): DailyUsdUsage {
+    const row = this.prepareCached(
+      'SELECT date_str, cost_usd_micros, requests FROM daily_usd_usage WHERE date_str = ?',
+    ).get(dateStr) as
+      | { date_str: string; cost_usd_micros: number; requests: number }
+      | undefined;
+
+    if (!row) {
+      return {
+        dateStr,
+        costUsdMicros: 0,
+        requests: 0,
+      };
+    }
+
+    return {
+      dateStr: row.date_str,
+      costUsdMicros: row.cost_usd_micros,
+      requests: row.requests,
+    };
+  }
+
+  public addDailyUsdUsage(dateStr: string, deltaCostUsdMicros: number): DailyUsdUsage {
+    const delta = Number.isFinite(deltaCostUsdMicros)
+      ? Math.max(0, Math.floor(deltaCostUsdMicros))
+      : 0;
+    const nowIso = this.clock.nowIso();
+
+    return this.runInTransaction(() => {
+      this.prepareCached(
+        `INSERT INTO daily_usd_usage (date_str, cost_usd_micros, requests, updated_at)
+         VALUES (?, ?, 1, ?)
+         ON CONFLICT(date_str) DO UPDATE SET
+           cost_usd_micros = daily_usd_usage.cost_usd_micros + excluded.cost_usd_micros,
+           requests = daily_usd_usage.requests + 1,
+           updated_at = excluded.updated_at`,
+      ).run(dateStr, delta, nowIso);
+
+      const row = this.prepareCached(
+        'SELECT date_str, cost_usd_micros, requests FROM daily_usd_usage WHERE date_str = ?',
+      ).get(dateStr) as { date_str: string; cost_usd_micros: number; requests: number };
+
+      return {
+        dateStr: row.date_str,
+        costUsdMicros: row.cost_usd_micros,
+        requests: row.requests,
+      };
     });
   }
 }

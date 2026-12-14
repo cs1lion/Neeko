@@ -5,6 +5,12 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { isDeniedChildEnvName, sanitizeChildEnv } from './coding-runner.js';
+import {
+  PiDurableSessionDriver,
+  type DurableSessionDriver,
+  type DurableSessionRole,
+  type DurableWorkspaceMode,
+} from './durable-driver.js';
 
 /**
  * Coding-sandbox worker (Phase 4 hardening).
@@ -54,6 +60,7 @@ export interface SandboxWorkerOptions {
   readonly envAllowlist?: readonly string[];
   readonly maxConcurrentJobs?: number;
   readonly defaultTimeoutMs?: number;
+  readonly driver?: DurableSessionDriver;
   readonly onLog?: (line: string) => void;
 }
 
@@ -115,6 +122,8 @@ export async function startSandboxWorker(
 
   const runningCount = (): number =>
     [...jobs.values()].filter((job) => job.status === 'running').length;
+  const activeDurableCount = (): number => options.driver?.getActiveSessionCount?.() ?? 0;
+  const totalActiveCount = (): number => runningCount() + activeDurableCount();
 
   const snapshot = (job: SandboxJob): SandboxJobSnapshot => ({
     jobId: job.jobId,
@@ -159,7 +168,7 @@ export async function startSandboxWorker(
     if (existing) {
       return snapshot(existing);
     }
-    if (runningCount() >= maxConcurrent) {
+    if (totalActiveCount() >= maxConcurrent) {
       throw new Error('sandbox_busy');
     }
 
@@ -247,7 +256,13 @@ export async function startSandboxWorker(
       const url = new URL(req.url ?? '/', `http://${req.headers.host ?? '127.0.0.1'}`);
 
       if (req.method === 'GET' && url.pathname === '/health') {
-        sendJson(res, 200, { ok: true, service: 'neeko-coding-sandbox', running: runningCount() });
+        sendJson(res, 200, {
+          ok: true,
+          service: 'neeko-coding-sandbox',
+          running: runningCount(),
+          activeDurableSessions: activeDurableCount(),
+          durableSessions: Boolean(options.driver),
+        });
         return;
       }
 
@@ -317,12 +332,181 @@ export async function startSandboxWorker(
         }
       }
 
+      if (req.method === 'POST' && url.pathname === '/sessions') {
+        if (!options.driver) {
+          sendJson(res, 501, { error: 'durable_sessions_not_configured' });
+          return;
+        }
+        let body: {
+          sessionId?: unknown;
+          prompt?: unknown;
+          role?: unknown;
+          workspaceMode?: unknown;
+          timeoutMs?: unknown;
+          budgetUsd?: unknown;
+        };
+        try {
+          body = JSON.parse((await readBody(req)).toString('utf8')) as typeof body;
+        } catch (err) {
+          const tooLarge = err instanceof Error && err.message === 'payload_too_large';
+          sendJson(res, tooLarge ? 413 : 400, {
+            error: tooLarge ? 'payload_too_large' : 'invalid_json',
+          });
+          return;
+        }
+        const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : '';
+        const prompt = typeof body.prompt === 'string' ? body.prompt : '';
+        if (
+          !sessionId ||
+          !/^[A-Za-z0-9_.-]{1,120}$/.test(sessionId) ||
+          sessionId === '.' ||
+          sessionId === '..' ||
+          prompt.length === 0
+        ) {
+          sendJson(res, 400, {
+            error: 'sessionId and prompt are required (sessionId must be path-safe)',
+          });
+          return;
+        }
+        const role: DurableSessionRole | undefined =
+          body.role === 'coding' || body.role === 'research' || body.role === 'self_dev'
+            ? body.role
+            : undefined;
+        const workspaceMode: DurableWorkspaceMode | undefined =
+          body.workspaceMode === 'dir' || body.workspaceMode === 'git_worktree'
+            ? body.workspaceMode
+            : undefined;
+        const timeoutMs =
+          typeof body.timeoutMs === 'number' && Number.isFinite(body.timeoutMs) && body.timeoutMs > 0
+            ? Math.max(1_000, Math.floor(body.timeoutMs))
+            : defaultTimeoutMs;
+        let budgetUsd: number | undefined;
+        if (body.budgetUsd !== undefined) {
+          if (
+            typeof body.budgetUsd !== 'number' ||
+            !Number.isFinite(body.budgetUsd) ||
+            body.budgetUsd <= 0
+          ) {
+            sendJson(res, 400, { error: 'budgetUsd must be a finite positive number' });
+            return;
+          }
+          budgetUsd = body.budgetUsd;
+        }
+        const existing = await options.driver.getSession(sessionId);
+        if (!existing && totalActiveCount() >= maxConcurrent) {
+          sendJson(res, 429, { accepted: false, error: 'sandbox_busy' });
+          return;
+        }
+        const snap = await options.driver.startSession({
+          sessionId,
+          prompt,
+          ...(role ? { role } : {}),
+          ...(workspaceMode ? { workspaceMode } : {}),
+          timeoutMs,
+          ...(budgetUsd !== undefined ? { budgetUsd } : {}),
+        });
+        sendJson(res, 200, { accepted: true, ...snap });
+        return;
+      }
+
+      const sessionMatch = /^\/sessions\/([^/]+)(?:\/(send|signal|cancel))?$/.exec(url.pathname);
+      if (sessionMatch) {
+        if (!options.driver) {
+          sendJson(res, 501, { error: 'durable_sessions_not_configured' });
+          return;
+        }
+        const sessionId = decodeURIComponent(sessionMatch[1]!);
+        const action = sessionMatch[2];
+        if (req.method === 'GET' && !action) {
+          const snap = await options.driver.getSession(sessionId);
+          if (!snap) {
+            sendJson(res, 404, { error: 'session_not_found' });
+            return;
+          }
+          sendJson(res, 200, snap);
+          return;
+        }
+        if (req.method === 'POST' && action === 'send') {
+          let body: { instruction?: unknown; mode?: unknown };
+          try {
+            body = JSON.parse((await readBody(req)).toString('utf8')) as typeof body;
+          } catch (err) {
+            const tooLarge = err instanceof Error && err.message === 'payload_too_large';
+            sendJson(res, tooLarge ? 413 : 400, {
+              error: tooLarge ? 'payload_too_large' : 'invalid_json',
+            });
+            return;
+          }
+          const instruction = typeof body.instruction === 'string' ? body.instruction.trim() : '';
+          if (!instruction) {
+            sendJson(res, 400, { error: 'instruction is required' });
+            return;
+          }
+          const mode =
+            body.mode === 'followup' || body.mode === 'reply_input' ? body.mode : 'steer';
+          const accepted = await options.driver.sendMessage(sessionId, instruction, mode);
+          if (!accepted) {
+            const existing = await options.driver.getSession(sessionId);
+            sendJson(res, existing ? 409 : 404, {
+              accepted: false,
+              error: existing ? 'session_not_active' : 'session_not_found',
+            });
+            return;
+          }
+          sendJson(res, 200, { accepted: true, sessionId, mode });
+          return;
+        }
+        if (req.method === 'POST' && action === 'signal') {
+          let body: { approvalId?: unknown; decision?: unknown; reason?: unknown };
+          try {
+            body = JSON.parse((await readBody(req)).toString('utf8')) as typeof body;
+          } catch (err) {
+            const tooLarge = err instanceof Error && err.message === 'payload_too_large';
+            sendJson(res, tooLarge ? 413 : 400, {
+              error: tooLarge ? 'payload_too_large' : 'invalid_json',
+            });
+            return;
+          }
+          const approvalId = typeof body.approvalId === 'string' ? body.approvalId.trim() : '';
+          const decision =
+            body.decision === 'approved' || body.decision === 'rejected' ? body.decision : null;
+          if (!approvalId || !decision) {
+            sendJson(res, 400, { error: 'approvalId and decision (approved|rejected) are required' });
+            return;
+          }
+          const reason = typeof body.reason === 'string' ? body.reason : undefined;
+          const delivered = await options.driver.deliverApprovalSignal(
+            sessionId,
+            approvalId,
+            decision,
+            reason,
+          );
+          if (!delivered) {
+            sendJson(res, 409, { delivered: false, error: 'approval_signal_not_accepted' });
+            return;
+          }
+          sendJson(res, 200, { delivered: true, sessionId, approvalId, decision });
+          return;
+        }
+        if (req.method === 'POST' && action === 'cancel') {
+          const snap = await options.driver.cancelSession(sessionId);
+          if (!snap) {
+            sendJson(res, 404, { error: 'session_not_found' });
+            return;
+          }
+          sendJson(res, 200, { cancelled: true, ...snap });
+          return;
+        }
+      }
+
       sendJson(res, 404, { error: 'not_found' });
     })().catch((err: unknown) => {
       sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) });
     });
   });
   server.keepAliveTimeout = 5_000;
+
+  await options.driver?.init?.();
 
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
@@ -342,6 +526,7 @@ export async function startSandboxWorker(
       }
       server.closeAllConnections?.();
       await new Promise<void>((resolve) => server.close(() => resolve()));
+      await options.driver?.close();
     },
   };
 }
@@ -353,11 +538,15 @@ export async function runSandboxWorkerFromEnv(): Promise<void> {
     console.error('[sandbox-worker] refusing to start: NEEKO_SANDBOX_WORKER_TOKEN missing/short');
     process.exit(1);
   }
+  const driverMode = process.env.NEEKO_SANDBOX_DRIVER?.trim() || 'cli';
   const bin = process.env.NEEKO_MCP_CODING_CLI_BIN?.trim() ?? '';
-  if (bin.length === 0) {
+  if (driverMode !== 'pi_durable' && bin.length === 0) {
     console.error('[sandbox-worker] refusing to start: NEEKO_MCP_CODING_CLI_BIN unset');
     process.exit(1);
   }
+  const workspaceRoot = process.env.NEEKO_SANDBOX_WORKSPACE_DIR?.trim() || '/workspace';
+  const piStateDir = process.env.NEEKO_PI_STATE_DIR?.trim() || '/data/pi-state';
+  const repoRoot = process.env.NEEKO_SANDBOX_REPO_ROOT?.trim() || undefined;
   const rawArgs = process.env.NEEKO_MCP_CODING_CLI_ARGS_JSON?.trim();
   let argsTemplate: string[] = ['{{prompt}}'];
   if (rawArgs) {
@@ -376,19 +565,30 @@ export async function runSandboxWorkerFromEnv(): Promise<void> {
       console.warn(`[sandbox-worker] allowlist entry ${name} is a control-plane secret — ignored`);
     }
   }
+  const driver =
+    driverMode === 'pi_durable'
+      ? new PiDurableSessionDriver({
+          dbPath: path.join(piStateDir, 'sessions.sqlite'),
+          workspaceRoot,
+          envAllowlist,
+          ...(repoRoot ? { repoRoot } : {}),
+        })
+      : undefined;
+  await driver?.init();
 
   const worker = await startSandboxWorker({
     port: Number(process.env.NEEKO_SANDBOX_WORKER_PORT ?? 4210),
     host: process.env.NEEKO_SANDBOX_WORKER_BIND ?? '0.0.0.0',
     token,
-    workspaceRoot: process.env.NEEKO_SANDBOX_WORKSPACE_DIR?.trim() || '/workspace',
-    bin,
+    workspaceRoot,
+    bin: bin || process.execPath,
     argsTemplate,
     envAllowlist,
     maxConcurrentJobs: Number(process.env.NEEKO_SANDBOX_MAX_CONCURRENT_JOBS ?? 2),
     defaultTimeoutMs: Number(process.env.NEEKO_SANDBOX_JOB_TIMEOUT_MS ?? 30 * 60_000),
+    ...(driver ? { driver } : {}),
   });
-  console.log(`[sandbox-worker] listening on ${worker.url} (bin=${bin})`);
+  console.log(`[sandbox-worker] listening on ${worker.url} (driver=${driverMode})`);
 
   let shuttingDown = false;
   const shutdown = (signal: string): void => {

@@ -290,6 +290,46 @@ export class MockBrowserRunner implements CodingRunnerAdapter {
 }
 
 // -----------------------------------------------------------------------------
+// Playwright MCP launch-arg guard — fail-closed `--no-webmcp` enforcement
+// -----------------------------------------------------------------------------
+
+export const DEFAULT_PLAYWRIGHT_MCP_ARGS = ['--no-webmcp'] as const;
+
+export interface PlaywrightMcpLaunchOptions {
+  readonly cdpEndpoint?: string;
+  readonly userDataDir?: string;
+  readonly headless?: boolean;
+  readonly noWebMcp?: boolean;
+  readonly extraArgs?: readonly string[];
+}
+
+export function buildPlaywrightMcpLaunchArgs(
+  options?: PlaywrightMcpLaunchOptions,
+): string[] {
+  if (options?.noWebMcp === false) {
+    throw new Error('webmcp_must_remain_disabled');
+  }
+  const args: string[] = [...DEFAULT_PLAYWRIGHT_MCP_ARGS];
+  if (options?.cdpEndpoint) {
+    args.push('--cdp-endpoint', options.cdpEndpoint);
+  }
+  if (options?.userDataDir) {
+    args.push('--user-data-dir', options.userDataDir);
+  }
+  if (options?.headless === true) {
+    args.push('--headless');
+  }
+  if (options?.extraArgs) {
+    for (const arg of options.extraArgs) {
+      if (arg !== '--no-webmcp') {
+        args.push(arg);
+      }
+    }
+  }
+  return args;
+}
+
+// -----------------------------------------------------------------------------
 // Playwright runner — optional dependency, lazily imported so deployments and
 // CI without Chromium never load it. Two topologies:
 //   local:  launchPersistentContext(profileDir)        (single-box dev)
@@ -304,6 +344,8 @@ export interface PlaywrightBrowserRunnerOptions {
   /** CDP http endpoint (e.g. http://browser-runtime:9222) for the remote topology. */
   readonly cdpUrl?: string;
   readonly timeoutMs?: number;
+  /** Enforce `--no-webmcp` isolation (default `true`; setting `false` fails closed). */
+  readonly noWebMcp?: boolean;
   /** Test seam: defaults to the lazy `playwright-core` loader. */
   readonly loadChromium?: () => Promise<ChromiumLike>;
 }
@@ -313,7 +355,14 @@ export class PlaywrightBrowserRunner implements CodingRunnerAdapter {
   /** Contexts whose request guard is already installed (route handlers are global per context). */
   private readonly guardedContexts = new WeakSet<BrowserContextLike>();
 
-  constructor(private readonly options: PlaywrightBrowserRunnerOptions) {}
+  constructor(private readonly options: PlaywrightBrowserRunnerOptions) {
+    if (
+      options.noWebMcp === false ||
+      process.env.NEEKO_BROWSER_NO_WEBMCP === 'false'
+    ) {
+      throw new Error('webmcp_must_remain_disabled');
+    }
+  }
 
   async run(ctx: CodingRunnerContext): Promise<CodingRunnerResult> {
     const input = BrowserTaskInputSchema.parse(ctx.arguments);
