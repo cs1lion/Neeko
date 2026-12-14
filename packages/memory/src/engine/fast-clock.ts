@@ -202,6 +202,7 @@ export interface FastMindQueryOptions {
   readonly allowedVisibilityScopes?: readonly string[];
   readonly excludeEpisodeIds?: readonly string[];
   readonly alwaysRunFts?: boolean;
+  readonly maxFtsHits?: number;
   readonly maxSelectedSlots?: number;
   readonly clock?: Clock;
   readonly nowMs?: number;
@@ -729,12 +730,13 @@ export function queryFastClock(options: FastMindQueryOptions): FastMindQueryResu
   let ftsEpisodes: EpisodeRecord[] = [];
   if (shouldRunFts) {
     const excludedEpSet = options.excludeEpisodeIds ? new Set(options.excludeEpisodeIds) : null;
+    const ftsLimit = Math.max(1, options.maxFtsHits ?? 6);
     const ftsQueryText = mixedEntityQuery
       ? prepareMixedEntityFtsQuery(options.userText)
       : options.userText;
     const rawFtsEpisodes = repository.searchEpisodesFts(
       ftsQueryText,
-      excludedEpSet ? 6 + excludedEpSet.size : 6,
+      excludedEpSet ? ftsLimit + excludedEpSet.size : ftsLimit,
       {
         excludeTainted: true,
         excludeExternalUntrusted: true,
@@ -745,7 +747,7 @@ export function queryFastClock(options: FastMindQueryOptions): FastMindQueryResu
       },
     );
     ftsEpisodes = excludedEpSet
-      ? rawFtsEpisodes.filter((ep) => !excludedEpSet.has(ep.id)).slice(0, 6)
+      ? rawFtsEpisodes.filter((ep) => !excludedEpSet.has(ep.id)).slice(0, ftsLimit)
       : rawFtsEpisodes;
   }
 

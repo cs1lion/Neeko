@@ -483,20 +483,26 @@ export async function runChunkedDreamingV2(
       });
 
       for (const note of digest.noteUpdates) {
+        // R01-F3 note provenance gate: a note update must cite at least one
+        // clean episode from the current batch; otherwise it can smuggle
+        // untrusted claims into durable notes / FTS recall.
+        const cleanProvenance = (note.provenanceEpisodeIds ?? []).filter((id) =>
+          batchIds.has(id),
+        );
+        if (cleanProvenance.length === 0) {
+          continue;
+        }
         const existingDoc = await memoryStore.readUserNoteBySlug(note.slug).catch(() => null);
         const mergedContent = existingDoc
           ? mergeUserNoteContent(existingDoc.content, note.content)
           : note.content;
-        const cleanProvenance = (note.provenanceEpisodeIds ?? []).filter((id) =>
-          batchIds.has(id),
-        );
         const saved = await memoryStore.upsertUserNote({
           ...note,
           tags: existingDoc
             ? Array.from(new Set([...existingDoc.tags, ...note.tags]))
             : note.tags,
           content: mergedContent,
-          ...(cleanProvenance.length > 0 ? { provenanceEpisodeIds: cleanProvenance } : {}),
+          provenanceEpisodeIds: cleanProvenance,
         });
         repository.syncUserNoteFts(saved);
         updatedNoteSlugs.add(saved.slug);
