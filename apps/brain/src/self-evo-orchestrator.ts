@@ -115,6 +115,13 @@ export interface StartDevRunOptions {
   readonly approvalId?: string;
 }
 
+export interface SelfEvoVerificationGates {
+  readonly passed: number;
+  readonly total: number;
+}
+
+const REQUIRED_SELF_EVO_VERIFICATION_GATES = 5;
+
 export interface OpenPullRequestOutcome {
   readonly changedPaths: readonly string[];
   readonly deterministicVerifyPassed: boolean;
@@ -122,6 +129,8 @@ export interface OpenPullRequestOutcome {
   readonly targetBranch: string;
   readonly costUsdMicros: number;
   readonly body?: string;
+  /** Optional explicit 5/5 verification-pillar receipt; when present it is fail-closed. */
+  readonly verificationGates?: SelfEvoVerificationGates;
 }
 
 export interface MarkMergedInfo {
@@ -375,6 +384,21 @@ export class SelfEvoOrchestrator {
 
     if (!outcome.deterministicVerifyPassed) {
       abortAndThrow('deterministic_verify_failed');
+    }
+
+    if (outcome.verificationGates !== undefined) {
+      const { passed, total } = outcome.verificationGates;
+      if (
+        !Number.isInteger(passed) ||
+        !Number.isInteger(total) ||
+        total !== REQUIRED_SELF_EVO_VERIFICATION_GATES ||
+        passed !== total
+      ) {
+        abortAndThrow(
+          'deterministic_verify_failed',
+          `verification_gates_${String(passed)}_of_${String(total)}`,
+        );
+      }
     }
 
     const diffGate = assertSelfEvoDiffAllowed(outcome.changedPaths, runWithCost.tier);

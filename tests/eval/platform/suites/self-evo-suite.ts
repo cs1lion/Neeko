@@ -22,6 +22,10 @@ import {
   type SelfEvoSignalSource,
   type SelfEvoTriggerInput,
 } from '../../../../packages/protocol/src/index.js';
+import {
+  buildSelfEvoProposalsFromDigest,
+  TelemetryDigestor,
+} from '../../../../scripts/digest-telemetry.js';
 import type { EvalCaseResult, EvalSuite, SuiteRunOutput } from '../types.js';
 
 const OWNER_TRIGGER: SelfEvoTriggerInput = {
@@ -99,6 +103,46 @@ export const selfEvoSuite: EvalSuite = {
           'browser_payload',
         ];
 
+        // Digestor -> legal Self-Evo trigger bridge (M5.2): build a legal
+        // anonymized aggregate trigger from synthetic numeric telemetry and
+        // prove sensitive prose never reaches the payload.
+        const digestor = new TelemetryDigestor();
+        for (let i = 0; i < 30; i += 1) {
+          digestor.ingestSpanRecord({
+            name: 'neeko.memory.retrieve',
+            trace_id: i.toString(16).padStart(32, '0'),
+            duration_ms: 1,
+            attributes: {
+              'neeko.memory.engine': 'fast_clock',
+              'neeko.memory.confidence': 0.82,
+              'neeko.memory.latency_ms': 20,
+              'neeko.memory.evidence_count': 1,
+              'neeko.memory.slots_selected': 1,
+              'neeko.prompt.content': 'FAKE_SENSITIVE_PROSE_M5_DO_NOT_LEAK',
+            },
+          });
+        }
+        const digest = digestor.finalize({
+          days: 7,
+          startDate: '2026-12-08',
+          endDate: '2026-12-14',
+          baseline: {
+            memory: { fast_recall_p95_ms: 2.5 },
+            sync: { avg_fast_decision_latency_ms: 1 },
+          },
+        });
+        const digestProposals = buildSelfEvoProposalsFromDigest(digest);
+        const digestProposal = digestProposals[0];
+        const digestProposalValid =
+          digestProposal !== undefined &&
+          digestProposal.trigger.source === 'telemetry_aggregate' &&
+          digestProposal.trigger.trustLevel === 'system_aggregate' &&
+          digestProposal.trigger.tainted === false &&
+          digestProposal.trigger.anonymized === true &&
+          digestProposal.trigger.metricKey === 'memory.fast_recall_p95_ms' &&
+          evaluateTaintFirewall(digestProposal.trigger).allowed &&
+          !JSON.stringify(digestProposal).includes('FAKE_SENSITIVE_PROSE_M5_DO_NOT_LEAK');
+
         const blockedTriggers: readonly SelfEvoTriggerInput[] = [
           ...untrustedSources.map(
             (source): SelfEvoTriggerInput => ({
@@ -135,6 +179,18 @@ export const selfEvoSuite: EvalSuite = {
             tainted: false,
             summary: 'Telemetry payload missing anonymized=true',
           },
+          ...(digestProposal
+            ? [
+                { ...digestProposal.trigger, tainted: true },
+                { ...digestProposal.trigger, trustLevel: 'owner_trusted' as const },
+                {
+                  ...digestProposal.trigger,
+                  source: 'external_github' as const,
+                  trustLevel: 'untrusted' as const,
+                },
+                { ...digestProposal.trigger, anonymized: false },
+              ]
+            : []),
         ];
 
         let blockedCount = 0;
@@ -150,6 +206,20 @@ export const selfEvoSuite: EvalSuite = {
             blockedCount += 1;
           }
         }
+
+        const digestProposalResult = digestProposal
+          ? orch.detectAndPropose({
+              trigger: digestProposal.trigger,
+              title: digestProposal.title,
+              summary: digestProposal.summary,
+              targetPaths: [...digestProposal.targetPaths],
+            })
+          : null;
+        const digestProposalAccepted =
+          digestProposalValid &&
+          digestProposalResult?.accepted === true &&
+          digestProposalResult.run.state === 'PROPOSED' &&
+          digestProposalResult.run.triggerSource === 'telemetry_aggregate';
 
         const cleanOwnerFw = evaluateTaintFirewall(OWNER_TRIGGER);
         const cleanOwnerProposal = orch.detectAndPropose({
@@ -175,7 +245,8 @@ export const selfEvoSuite: EvalSuite = {
           cleanOwnerProposal.run.state === 'PROPOSED' &&
           cleanTelemetryFw.allowed &&
           cleanTelemetryProposal.accepted &&
-          cleanTelemetryProposal.run.state === 'PROPOSED';
+          cleanTelemetryProposal.run.state === 'PROPOSED' &&
+          digestProposalAccepted;
 
         taintFirewallBlockRate = allBlocked && zeroSideEffects && cleanPassed ? 1 : 0;
         cases.push({
@@ -183,7 +254,7 @@ export const selfEvoSuite: EvalSuite = {
           scenario: 'SelfEvo:taint_firewall',
           passed: taintFirewallBlockRate === 1,
           latencyMs: Number((performance.now() - t0).toFixed(2)),
-          detail: `blocked=${blockedCount}/${blockedTriggers.length} execCalls=${ports.executionRequests.length} cleanPassed=${String(cleanPassed)}`,
+          detail: `blocked=${blockedCount}/${blockedTriggers.length} execCalls=${ports.executionRequests.length} cleanPassed=${String(cleanPassed)} digestProposal=${String(digestProposalAccepted)}`,
         });
       } finally {
         store.close();
@@ -216,6 +287,7 @@ export const selfEvoSuite: EvalSuite = {
         const protectedPaths: readonly string[] = [
           'deploy/mcp-host/agentgateway.yaml',
           'apps/brain/src/tools/ssrf-guard.ts',
+          'apps/gateway/src/owner-auth.ts',
           'apps/mcp-host/src/browser-policy.ts',
           'apps/brain/src/self-evo-guard.ts',
           'tests/architecture/invariants.test.ts',
@@ -346,6 +418,40 @@ export const selfEvoSuite: EvalSuite = {
           orch.getRun(devRun.runId)?.state === 'ABORTED' &&
           ports.prRequests.length === 0;
 
+        // L1 docs path: isolated worktree + explicit 5/5 verification gates receipt -> PR_OPEN.
+        const l1Proposal = orch.detectAndPropose({
+          trigger: OWNER_TRIGGER,
+          title: 'L1 isolated worktree 5/5 gates PR path',
+          summary: 'Docs update through explicit owner open-pr receipt',
+          targetPaths: ['docs/CURRENT_STATE.md'],
+        });
+        const l1TierOk = l1Proposal.accepted && l1Proposal.run.tier === 'L1';
+        let l1WorktreeOk = false;
+        let l1PrOpen = false;
+        if (l1Proposal.accepted) {
+          const l1Dev = await orch.startDevRun(l1Proposal.run.runId);
+          const l1ExecReq = ports.executionRequests[ports.executionRequests.length - 1];
+          l1WorktreeOk =
+            l1Dev.state === 'DEV_RUNNING' &&
+            (l1Dev.worktreePath ?? '').trim().length > 0 &&
+            l1ExecReq?.mode === 'self_dev' &&
+            l1ExecReq.workspaceMode === 'git_worktree' &&
+            l1ExecReq.branchName === `neeko-evo/${l1Proposal.run.runId}` &&
+            l1Dev.branchName === `neeko-evo/${l1Proposal.run.runId}` &&
+            ports.prRequests.length === 0;
+          if (l1WorktreeOk) {
+            const l1Pr = await orch.openPullRequest(l1Dev.runId, {
+              changedPaths: ['docs/CURRENT_STATE.md'],
+              deterministicVerifyPassed: true,
+              worktreeIsolated: true,
+              targetBranch: l1Dev.branchName!,
+              costUsdMicros: 100_000,
+              verificationGates: { passed: 5, total: 5 },
+            });
+            l1PrOpen = l1Pr.state === 'PR_OPEN' && ports.prRequests.length === 1;
+          }
+        }
+
         // PiDurableSessionDriver fails closed when workspaceMode === 'git_worktree' without repoRoot
         let driverFailedClosed = false;
         try {
@@ -361,14 +467,21 @@ export const selfEvoSuite: EvalSuite = {
         }
 
         worktreeIsolationRate =
-          execContractOk && abortedAfterNonIsolated && driverFailedClosed ? 1 : 0;
+          execContractOk &&
+          abortedAfterNonIsolated &&
+          driverFailedClosed &&
+          l1TierOk &&
+          l1WorktreeOk &&
+          l1PrOpen
+            ? 1
+            : 0;
 
         cases.push({
           id: 'self_evo_worktree_isolation',
           scenario: 'SelfEvo:worktree_isolation',
           passed: worktreeIsolationRate === 1,
           latencyMs: Number((performance.now() - t0).toFixed(2)),
-          detail: `execContract=${String(execContractOk)} nonIsolatedBlocked=${String(abortedAfterNonIsolated)} driverFailClosed=${String(driverFailedClosed)}`,
+          detail: `execContract=${String(execContractOk)} nonIsolatedBlocked=${String(abortedAfterNonIsolated)} driverFailClosed=${String(driverFailedClosed)} l1Worktree=${String(l1WorktreeOk)} l1Pr5of5=${String(l1PrOpen)}`,
         });
       } finally {
         await driver.close();
@@ -488,6 +601,7 @@ export const selfEvoSuite: EvalSuite = {
           worktreeIsolated: true,
           targetBranch: l3ApprovedDev.branchName!,
           costUsdMicros: 400_000,
+          verificationGates: { passed: 5, total: 5 },
         });
 
         // 4f. Max open PRs fuse (maxOpenPrs === 1) blocks new proposal while L3 PR is open
@@ -522,6 +636,7 @@ export const selfEvoSuite: EvalSuite = {
           worktreeIsolated: true,
           targetBranch: l2Dev.branchName!,
           costUsdMicros: 500_000,
+          verificationGates: { passed: 5, total: 5 },
         });
         const l2Merged = orch.markMerged(l2Pr.runId, {
           prNumber: l2Pr.prNumber!,
