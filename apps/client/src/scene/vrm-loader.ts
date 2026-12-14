@@ -9,7 +9,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {
   resolveVrmExpressionBindings,
-  SPEECH_CONFLICT_EMOTION_CHANNELS,
+  SPEECH_BLOCK_DOWNGRADE_CHANNELS,
   type ResolvedExpressionBindings,
   type VrmExpressionMetadata,
 } from './vrm/expression-mapper.js';
@@ -337,8 +337,8 @@ export function initializeNormalizedVrm(
   // attenuation table can still pick the tighter ceiling for that asset.
   if (expressionManager) {
     const liveExpressionMap = expressionManager.expressionMap;
-    for (let i = 0; i < SPEECH_CONFLICT_EMOTION_CHANNELS.length; i++) {
-      const channel = SPEECH_CONFLICT_EMOTION_CHANNELS[i]!;
+    for (let i = 0; i < SPEECH_BLOCK_DOWNGRADE_CHANNELS.length; i++) {
+      const channel = SPEECH_BLOCK_DOWNGRADE_CHANNELS[i]!;
       if (expressionBindings.overrideMouth[channel] !== 'block') continue;
       const vrmKey = expressionBindings.channels[channel];
       if (!vrmKey) continue;

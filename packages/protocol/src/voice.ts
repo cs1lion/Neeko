@@ -544,9 +544,15 @@ export interface TtsVoiceConfig {
   readonly emotion?: string;
 }
 
+/** Per-segment prosody override parsed from dual-track `<seg/>` audio attributes. */
+export interface TtsSegmentProsody {
+  readonly emotion?: string;
+  readonly speed?: number;
+}
+
 export interface TtsStreamSession {
   readonly turnId: number;
-  pushTextDelta(text: string): Promise<void>;
+  pushTextDelta(text: string, segmentProsody?: TtsSegmentProsody): Promise<void>;
   finishText(): Promise<void>;
   abort(): Promise<void>;
   onPcmChunk(handler: (pcmLe: Uint8Array, seq: number) => void): () => void;

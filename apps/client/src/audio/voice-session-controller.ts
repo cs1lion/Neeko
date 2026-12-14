@@ -30,6 +30,7 @@ import {
   VoiceAudioStitcher,
   type FillerPlaybackReason,
   type SegmentStartDriftSample,
+  type SegmentStartTiming,
   type WarmupProgress,
   type WarmupState,
 } from './voice-audio-stitcher.js';
@@ -148,7 +149,11 @@ export interface VoiceSessionControllerOptions {
    * Fires when a timeline-aligned TTS segment's audio reaches the speaker (#31),
    * forwarded from `VoiceAudioStitcher`. `segmentId` is 0-based within the turn.
    */
-  readonly onSegmentStart?: (turnId: number, segmentId: number) => void;
+  readonly onSegmentStart?: (
+    turnId: number,
+    segmentId: number,
+    timing: SegmentStartTiming,
+  ) => void;
   /** Fires slightly before segment speech starts (default 100ms lead) so 3D can pre-wake. */
   readonly onSegmentAnticipation?: (turnId: number, segmentId: number, leadMs: number) => void;
   /** Fires when authoritative PCM `voice.assistant.segment_timing` refines actual duration. */
@@ -355,8 +360,8 @@ export class VoiceSessionController {
       onSegmentAnticipation: (turnId, segmentId, leadMs) => {
         options.onSegmentAnticipation?.(turnId, segmentId, leadMs);
       },
-      onSegmentStart: (turnId, segmentId) => {
-        options.onSegmentStart?.(turnId, segmentId);
+      onSegmentStart: (turnId, segmentId, timing) => {
+        options.onSegmentStart?.(turnId, segmentId, timing);
         this.handleSegmentStartFoley(turnId, segmentId);
       },
       onSegmentEnd: (turnId, segmentId) => {

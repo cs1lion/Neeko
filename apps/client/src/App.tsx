@@ -47,6 +47,7 @@ import {
   DEFAULT_PLACEHOLDER_METRICS,
   DEFAULT_WORK_OUTFIT,
   type BaseMotionSlot,
+  type ChoreographyMotionSlot,
   type ChoreographyPresetId,
   type CreatorTab,
   type LookTuning,
@@ -55,6 +56,7 @@ import {
   type VowelViseme,
 } from './engine/types.js';
 import { CHOREOGRAPHY_PRESETS } from './engine/choreography-engine.js';
+import type { ExpressionCapabilitiesManifestLike } from './engine/expression-mapper.js';
 import {
   computeOrbitPresetPose,
   getOrbitPresetFov,
@@ -383,11 +385,22 @@ export function App({ onCallAccepted }: AppProps = {}) {
         }
         bridgeRef.current.scheduler.markActivity(performance.now());
       },
-      onSegmentAnticipation: () => {
+      onSegmentAnticipation: (turnId, segmentId, leadMs) => {
+        const choreography = bridgeRef.current.runtime.choreography;
+        const anticipation = choreography.applySegmentAnticipation(turnId, segmentId, leadMs);
+        if (anticipation?.accepted && anticipation.foleyCue === 'breath_inhale') {
+          void controller.playFoley('breath_inhale', outfitRef.current, {
+            cooldownMs: 8_000,
+            allowDuringTts: true,
+          });
+        }
         bridgeRef.current.scheduler.markActivity(performance.now());
       },
-      onSegmentStart: (turnId, segmentId) => {
-        const res = bridgeRef.current.runtime.choreography.onSegmentStart(turnId, segmentId);
+      onSegmentStart: (turnId, segmentId, timing) => {
+        const res = bridgeRef.current.runtime.choreography.onSegmentStart(turnId, segmentId, {
+          ...(timing.estDurationMs !== null ? { estDurationMs: timing.estDurationMs } : {}),
+          actualDurationMs: timing.actualDurationMs,
+        });
         if (res && (res.clientGuardFlags.length > 0 || !res.accepted)) {
           const arbiterFlags = res.clientGuardFlags.filter(
             (f) => f.includes('arbiter_') || f.includes('mutex') || f.includes('dropped'),
@@ -901,15 +914,39 @@ export function App({ onCallAccepted }: AppProps = {}) {
       }
     });
 
+    const applyVrmaClipDurations = (library: LoadedVrmaLibrary) => {
+      const choreography = bridgeRef.current.runtime.choreography;
+      for (const [key, anim] of library.animations.entries()) {
+        if (anim.duration > 0) {
+          choreography.setClipDuration(key as ChoreographyMotionSlot, anim.duration);
+        }
+      }
+    };
+
     void loadVrmaLibraryProgressive('/animations/manifest.json', (coreLib) => {
       if (!cancelled) {
+        applyVrmaClipDurations(coreLib);
         setVrmaLibrary(coreLib);
       }
     }).then((fullLib) => {
       if (!cancelled) {
+        applyVrmaClipDurations(fullLib);
         setVrmaLibrary(fullLib);
       }
     });
+
+    // Load capabilities v2.4.0 once so the runtime preallocates its fixed custom
+    // expression Float32Array slots, spring state, and integer mutex adjacency.
+    void fetch('/models/neeko_capabilities.json')
+      .then((res) => (res.ok ? (res.json() as Promise<ExpressionCapabilitiesManifestLike>) : null))
+      .then((capabilities) => {
+        if (!cancelled && capabilities) {
+          bridgeRef.current.runtime.configureExpressionCapabilities(capabilities);
+        }
+      })
+      .catch(() => {
+        // Built-in capability v2.4.0 defaults remain active when manifest fetch fails.
+      });
 
     return () => {
       cancelled = true;

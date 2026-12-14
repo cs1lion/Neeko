@@ -19,6 +19,8 @@ export const ExpressionWeightsSchema = z.object({
   smirk: UnitWeight.optional(),
   blush: UnitWeight.optional(),
   pout: UnitWeight.optional(),
+  /** Data-driven custom expression channel weights keyed by capability name (e.g. CatSmile, EyeDilate). */
+  custom: z.record(z.string().min(1), UnitWeight).optional(),
 });
 export type ExpressionWeights = z.infer<typeof ExpressionWeightsSchema>;
 

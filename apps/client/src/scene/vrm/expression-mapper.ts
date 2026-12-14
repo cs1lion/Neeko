@@ -1,6 +1,8 @@
 import { createZeroExpressionStateMap } from '../../engine/expression-mapper.js';
 import { clamp, smoothstep } from '../../engine/math.js';
 import {
+  CUSTOM_EYE_CHANNELS,
+  CUSTOM_MOUTH_CHANNELS,
   EXPRESSION_CHANNELS,
   VOWEL_VISEMES,
   type ExpressionChannel,
@@ -62,7 +64,27 @@ const STANDARD_CHANNEL_ALIASES: Readonly<Record<ExpressionChannel, readonly stri
   blush: BLUSH_ALIAS_CANDIDATES,
   pout: POUT_ALIAS_CANDIDATES,
   smirk: SMIRK_ALIAS_CANDIDATES,
+  CatSmile: ['CatSmile', 'cat_smile', 'catsmile'],
+  WinkTongue: ['WinkTongue', 'wink_tongue', 'winktongue'],
+  TongueOut: ['TongueOut', 'tongue_out', 'tongueout'],
+  EyeDilate: ['EyeDilate', 'eye_dilate', 'eyedilate', 'pupil_dilate'],
+  EyeShrink: ['EyeShrink', 'eye_shrink', 'eyeshrink', 'pupil_focus'],
+  EyeSquint: ['EyeSquint', 'eye_squint', 'eyesquint', 'jito_half_lid'],
+  EyeCross: ['EyeCross', 'eye_cross', 'eyecross'],
 };
+
+const CUSTOM_STYLIZED_CHANNELS = new Set<ExpressionChannel>([
+  'blush',
+  'pout',
+  'smirk',
+  'CatSmile',
+  'WinkTongue',
+  'TongueOut',
+  'EyeDilate',
+  'EyeShrink',
+  'EyeSquint',
+  'EyeCross',
+]);
 
 const VISEME_ALIASES: Readonly<Record<VowelViseme, readonly string[]>> = {
   aa: ['aa', 'a'],
@@ -136,6 +158,19 @@ const PEAK_CAP_OVERRIDE_BLEND: Readonly<Record<SpeechConflictEmotionChannel, num
 
 const PEAK_CAP_EXTRA_BLEND = 0.45;
 
+/** Mouth-group supplementary channels authored with blend/block must also yield during speech. */
+export const SPEECH_EXTRA_BLEND_CHANNELS: readonly ExpressionChannel[] = [
+  'pout',
+  'smirk',
+  ...CUSTOM_MOUTH_CHANNELS,
+];
+
+/** Emotion + custom mouth channels whose runtime `overrideMouth: 'block'` is downgraded to `blend`. */
+export const SPEECH_BLOCK_DOWNGRADE_CHANNELS: readonly ExpressionChannel[] = [
+  ...SPEECH_CONFLICT_EMOTION_CHANNELS,
+  ...CUSTOM_MOUTH_CHANNELS,
+];
+
 /**
  * Total weight ceiling across all `overrideMouth: 'blend' | 'block'` channels during
  * peak speech. `@pixiv/three-vrm` sums all `blend` emotion weights (`1 - Σw`) to
@@ -151,6 +186,7 @@ const BLEND_SUM_CONFLICT_CHANNELS: readonly ExpressionChannel[] = [
   'sad',
   'pout',
   'smirk',
+  ...CUSTOM_MOUTH_CHANNELS,
 ];
 
 export interface ResolvedExpressionBindings {
@@ -241,7 +277,7 @@ export function resolveVrmExpressionBindings(
   const overrideBlink = {} as Record<ExpressionChannel, VrmOverrideType>;
   for (let i = 0; i < EXPRESSION_CHANNELS.length; i++) {
     const ch = EXPRESSION_CHANNELS[i]!;
-    const isCustomStylized = ch === 'blush' || ch === 'pout' || ch === 'smirk';
+    const isCustomStylized = CUSTOM_STYLIZED_CHANNELS.has(ch);
     const matchedKey = findMatchingExpressionKey(
       availableNames,
       STANDARD_CHANNEL_ALIASES[ch],
@@ -332,6 +368,7 @@ const BLINK_OVERRIDE_EMOTION_CHANNELS: readonly ExpressionChannel[] = [
   'sad',
   'pout',
   'smirk',
+  ...CUSTOM_EYE_CHANNELS,
 ];
 
 /**
@@ -375,6 +412,19 @@ export function applyOverrideBlinkGuardInPlace(
       }
       if (mode === 'blend') {
         bilateralSuppression = Math.max(bilateralSuppression, w);
+      }
+    }
+  }
+
+  // Custom eye channels (EyeDilate/EyeShrink/EyeSquint/EyeCross) participate in
+  // eyelid double-clip protection just like authored overrideBlink channels.
+  if (bilateralSuppression < 1) {
+    for (let i = 0; i < CUSTOM_EYE_CHANNELS.length; i++) {
+      const eyeCh = CUSTOM_EYE_CHANNELS[i]!;
+      const w = ch[eyeCh];
+      if (w >= 0.25) {
+        bilateralSuppression = 1;
+        break;
       }
     }
   }
@@ -428,6 +478,13 @@ export function synthesizeVrmWeightsInPlace(
   ch.blush = logical.blush;
   ch.pout = logical.pout;
   ch.smirk = logical.smirk;
+  ch.CatSmile = logical.CatSmile;
+  ch.WinkTongue = logical.WinkTongue;
+  ch.TongueOut = logical.TongueOut;
+  ch.EyeDilate = logical.EyeDilate;
+  ch.EyeShrink = logical.EyeShrink;
+  ch.EyeSquint = logical.EyeSquint;
+  ch.EyeCross = logical.EyeCross;
 
   out.visemes.aa = visemes.aa;
   out.visemes.ih = visemes.ih;
@@ -496,23 +553,15 @@ export function synthesizeVrmWeightsInPlace(
       }
     }
 
-    // Native pout/smirk only participate in speech attenuation when authored with blend/block.
-    if (
-      ch.pout > 0 &&
-      (bindings.overrideMouth.pout === 'blend' || bindings.overrideMouth.pout === 'block')
-    ) {
+    // Extra mouth-group channels only yield when authored with blend/block.
+    for (let i = 0; i < SPEECH_EXTRA_BLEND_CHANNELS.length; i++) {
+      const channel = SPEECH_EXTRA_BLEND_CHANNELS[i]!;
+      if (ch[channel] <= 0) continue;
+      const mode = bindings.overrideMouth[channel];
+      if (mode !== 'blend' && mode !== 'block') continue;
       const effectiveCap = 1 - speechFactor * (1 - PEAK_CAP_EXTRA_BLEND);
-      if (ch.pout > effectiveCap) {
-        ch.pout = effectiveCap;
-      }
-    }
-    if (
-      ch.smirk > 0 &&
-      (bindings.overrideMouth.smirk === 'blend' || bindings.overrideMouth.smirk === 'block')
-    ) {
-      const effectiveCap = 1 - speechFactor * (1 - PEAK_CAP_EXTRA_BLEND);
-      if (ch.smirk > effectiveCap) {
-        ch.smirk = effectiveCap;
+      if (ch[channel] > effectiveCap) {
+        ch[channel] = effectiveCap;
       }
     }
 

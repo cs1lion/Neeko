@@ -84,6 +84,12 @@ const EYE_VFX_SET = new Set(['star_eyes', 'dark_eyes', 'spiral_eyes']);
 const HEAD_VFX_SET = new Set(['vfx_anger', 'vfx_question', 'vfx_bulb']);
 const ALLOWED_EAR_SET = new Set<string>(EAR_DIRECTIVE_TOKENS);
 
+function isEyeChannelKey(key: string): boolean {
+  if (EYE_VFX_SET.has(key)) return true;
+  // Capability v2.4.0 adds EyeDilate/EyeShrink/EyeSquint/EyeCross as eye channels.
+  return /^Eye[A-Z]/.test(key);
+}
+
 const MOOD_SYNONYMS: Readonly<Record<string, string>> = {
   joy: 'happy',
   cheerful: 'happy',
@@ -129,6 +135,15 @@ const EYE_SYNONYMS: Readonly<Record<string, string>> = {
   yandere: 'dark_eyes',
   spiral: 'spiral_eyes',
   dizzy: 'spiral_eyes',
+  dilate: 'EyeDilate',
+  dilated: 'EyeDilate',
+  shrink: 'EyeShrink',
+  shrunk: 'EyeShrink',
+  squint: 'EyeSquint',
+  eyesquint: 'EyeSquint',
+  cross: 'EyeCross',
+  eyecross: 'EyeCross',
+  crossed: 'EyeCross',
 };
 
 const EAR_SYNONYMS: Readonly<Record<string, EarDirectiveToken>> = {
@@ -222,6 +237,9 @@ export class VoiceActionGuard {
   private readonly moodCanonicalByLower = new Map<string, string>();
   private readonly allowedHeadVfx: Set<string>;
   private readonly allowedEyeVfx: Set<string>;
+  private readonly headVfxCanonicalByLower = new Map<string, string>();
+  private readonly eyeCanonicalByLower = new Map<string, string>();
+  private readonly mutexConflicts = new Map<string, Set<string>>();
   private readonly allowedMotions: Set<string>;
   private readonly allowedUpperMotions: Set<string>;
   private readonly allowedLeftArmMotions: Set<string>;
@@ -245,9 +263,49 @@ export class VoiceActionGuard {
     this.capabilities = options.capabilities ?? loadNeekoCapabilities(options.capabilitiesPath);
     this.comboCooldownTurns = options.comboCooldownTurns ?? 3;
 
-    const customKeys = Object.keys(this.capabilities.expressions.custom ?? {});
+    const customMap = this.capabilities.expressions.custom ?? {};
+    const customKeys = Object.keys(customMap);
     this.allowedHeadVfx = new Set(customKeys.filter((k) => HEAD_VFX_SET.has(k)));
-    this.allowedEyeVfx = new Set(customKeys.filter((k) => EYE_VFX_SET.has(k)));
+    this.allowedEyeVfx = new Set(customKeys.filter((k) => isEyeChannelKey(k)));
+
+    for (const k of this.allowedHeadVfx) {
+      this.headVfxCanonicalByLower.set(k.toLowerCase(), k);
+    }
+    for (const k of this.allowedEyeVfx) {
+      this.eyeCanonicalByLower.set(k.toLowerCase(), k);
+    }
+    for (const [syn, canonical] of Object.entries(EYE_SYNONYMS)) {
+      const actual = this.eyeCanonicalByLower.get(canonical.toLowerCase());
+      if (actual) this.eyeCanonicalByLower.set(syn.toLowerCase(), actual);
+    }
+
+    // Build symmetric mutual-exclusion adjacency from capabilities `mutuallyExclusiveWith`.
+    const customCanonicalByLower = new Map<string, string>();
+    for (const k of customKeys) customCanonicalByLower.set(k.toLowerCase(), k);
+    const addConflict = (a: string, b: string) => {
+      if (!a || !b || a === b) return;
+      let setA = this.mutexConflicts.get(a);
+      if (!setA) {
+        setA = new Set<string>();
+        this.mutexConflicts.set(a, setA);
+      }
+      setA.add(b);
+      let setB = this.mutexConflicts.get(b);
+      if (!setB) {
+        setB = new Set<string>();
+        this.mutexConflicts.set(b, setB);
+      }
+      setB.add(a);
+    };
+    for (const [name, def] of Object.entries(customMap)) {
+      const canonicalName = customCanonicalByLower.get(name.toLowerCase()) ?? name;
+      for (const rawTarget of def.mutuallyExclusiveWith ?? []) {
+        const trimmed = rawTarget.trim();
+        if (!trimmed) continue;
+        const canonicalTarget = customCanonicalByLower.get(trimmed.toLowerCase()) ?? trimmed;
+        addConflict(canonicalName, canonicalTarget);
+      }
+    }
 
     const presetMoods = (this.capabilities.expressions.presets ?? []).filter(
       (p) => !['aa', 'ih', 'ou', 'ee', 'oh', 'blink', 'blinkLeft', 'blinkRight'].includes(p),
@@ -418,6 +476,13 @@ export class VoiceActionGuard {
     const eye = eyeResult.eye;
     if (eyeResult.deduped) {
       guardFlags.push('eye_vfx_mutex');
+    }
+    // Allow Eye* capabilities supplied through `mood` while preserving canonical case.
+    if (mood === undefined && eye) {
+      const rawMoodEye = rawMood ? this.resolveEyeToken(rawMood) : undefined;
+      if (rawMoodEye && rawMoodEye === eye) {
+        mood = eye;
+      }
     }
     let motion = rawMotion && this.allowedMotions.has(rawMotion) ? rawMotion : undefined;
     if (rawMotion && !motion) {
@@ -660,11 +725,32 @@ export class VoiceActionGuard {
   private resolveHeadVfx(raw?: string): string | undefined {
     if (!raw) return undefined;
     for (const token of raw.split(/[,\s|]+/).filter(Boolean)) {
-      if (this.allowedHeadVfx.has(token)) return token;
+      const canonical = this.headVfxCanonicalByLower.get(token.toLowerCase());
+      if (canonical) return canonical;
       const mapped = VFX_SYNONYMS[token];
-      if (mapped && this.allowedHeadVfx.has(mapped)) return mapped;
+      if (mapped) {
+        const mappedCanonical = this.headVfxCanonicalByLower.get(mapped.toLowerCase());
+        if (mappedCanonical) return mappedCanonical;
+      }
     }
     return undefined;
+  }
+
+  private resolveEyeToken(raw: string): string | undefined {
+    const normalized = raw.trim().toLowerCase();
+    if (!normalized) return undefined;
+    const direct = this.eyeCanonicalByLower.get(normalized);
+    if (direct) return direct;
+    const mapped = EYE_SYNONYMS[normalized];
+    if (!mapped) return undefined;
+    return this.eyeCanonicalByLower.get(mapped.toLowerCase());
+  }
+
+  private areEyeMutexConflicts(a: string, b: string): boolean {
+    const conflicts = this.mutexConflicts.get(a);
+    if (conflicts?.has(b)) return true;
+    const reverse = this.mutexConflicts.get(b);
+    return reverse?.has(a) === true;
   }
 
   private resolveFirstEyeWithReport(sources: Array<string | undefined>): {
@@ -676,15 +762,15 @@ export class VoiceActionGuard {
     for (const src of sources) {
       if (!src) continue;
       for (const token of src.split(/[,\s|]+/).filter(Boolean)) {
-        const resolved = this.allowedEyeVfx.has(token)
-          ? token
-          : EYE_SYNONYMS[token] && this.allowedEyeVfx.has(EYE_SYNONYMS[token]!)
-            ? EYE_SYNONYMS[token]
-            : undefined;
-        if (resolved) {
-          if (!first) first = resolved;
+        const resolved = this.resolveEyeToken(token);
+        if (!resolved) continue;
+        if (!first) {
+          first = resolved;
+        } else if (this.areEyeMutexConflicts(first, resolved)) {
           count += 1;
+          continue;
         }
+        count += 1;
       }
     }
     return { eye: first, deduped: count > 1 };

@@ -5,6 +5,7 @@ import {
   sanitizeDiagnosticError,
   type ProxyWebSocketFactory,
 } from './ws-proxy.js';
+import { resolveFishEmotionTag, sanitizeTtsText } from './tts-text-sanitizer.js';
 
 export type FishAudioModel = 's2-pro' | 's2.1-pro' | 's2.1-pro-free' | (string & {});
 
@@ -457,9 +458,18 @@ export class FishAudioTtsStreamProvider implements TtsStreamProvider {
 
     return {
       turnId,
-      pushTextDelta: async (delta) => {
+      pushTextDelta: async (delta, segmentProsody) => {
         if (aborted || finished || !delta) return;
-        sock.send(encodeMsgpack({ event: 'text', text: delta }));
+        const safeText = sanitizeTtsText(delta, { preserveFishEmotionTags: true });
+        if (!safeText) return;
+        const rawEmotion =
+          segmentProsody?.emotion !== undefined ? segmentProsody.emotion : config.emotion;
+        const tag = resolveFishEmotionTag(rawEmotion);
+        const withEmotion =
+          tag && !safeText.toLowerCase().startsWith(`[${tag}]`)
+            ? `[${tag}] ${safeText}`
+            : safeText;
+        sock.send(encodeMsgpack({ event: 'text', text: withEmotion }));
       },
       finishText: async () => {
         if (aborted) return;
