@@ -14,6 +14,10 @@ import {
   type VoiceDirectivePayload,
 } from '@neeko/protocol';
 import {
+  SegmentDurationTracker,
+  type SegmentAlignmentSnapshot,
+} from './duration-aligner.js';
+import {
   createInitialEmbodimentFrameOutput,
   EmbodimentArbiter,
   MOTION_SLOT_METADATA,
@@ -315,12 +319,30 @@ export class ChoreographyEngine {
   private cueTurnId = -1;
   private readonly pendingSegmentCues = new Map<number, ApplyDirectiveInput>();
   private readonly startedSegments = new Set<number>();
+  private readonly durationTracker = new SegmentDurationTracker();
+  private activeSegmentTimeScale = 1;
+  private activeSegmentHold = false;
 
   /** Clears all pending/started segment cues (interrupt, session reset, teardown). */
   private clearSegmentQueue(): void {
     this.cueTurnId = -1;
     this.pendingSegmentCues.clear();
     this.startedSegments.clear();
+    this.durationTracker.reset();
+    this.activeSegmentTimeScale = 1;
+    this.activeSegmentHold = false;
+  }
+
+  public getActiveSegmentTimeScale(): number {
+    return this.activeSegmentTimeScale;
+  }
+
+  public isSegmentHoldActive(): boolean {
+    return this.activeSegmentHold;
+  }
+
+  public getLastAlignmentSnapshot(): SegmentAlignmentSnapshot | null {
+    return this.durationTracker.getLastCompletedSnapshot();
   }
 
   public getArbiter(): EmbodimentArbiter {
@@ -1089,7 +1111,15 @@ export class ChoreographyEngine {
    * that segment if one exists; marks the segment started either way so a cue that
    * arrives late still applies immediately.
    */
-  public onSegmentStart(turnId: number, segmentId: number): ApplyDirectiveResult | null {
+  public onSegmentStart(
+    turnId: number,
+    segmentId: number,
+    timing?: {
+      readonly estDurationMs?: number;
+      readonly actualDurationMs?: number | null;
+      readonly clipDurationMs?: number;
+    },
+  ): ApplyDirectiveResult | null {
     const isStale = this.turnBus
       ? this.turnBus.isStale(turnId)
       : turnId < this.activeTurnId;
@@ -1104,7 +1134,44 @@ export class ChoreographyEngine {
     const cue = this.pendingSegmentCues.get(segmentId);
     if (!cue) return null;
     this.pendingSegmentCues.delete(segmentId);
-    return this.applyDirective(cue);
+    const result = this.applyDirective(cue);
+    if (result.accepted) {
+      const plan = this.durationTracker.startSegment({
+        turnId,
+        segmentId,
+        estDurationMs: timing?.estDurationMs ?? 1_600,
+        actualDurationMs: timing?.actualDurationMs ?? null,
+        clipDurationMs: timing?.clipDurationMs,
+        fitPolicy: cue.directive.fitPolicy ?? 'hold',
+      });
+      this.activeSegmentTimeScale = plan.timeScale;
+      this.activeSegmentHold = plan.holdActive;
+    }
+    return result;
+  }
+
+  public onSegmentTimingUpdate(
+    turnId: number,
+    segmentId: number,
+    actualDurationMs: number,
+  ): void {
+    const plan = this.durationTracker.updateActualDuration(turnId, segmentId, actualDurationMs);
+    if (plan) {
+      this.activeSegmentTimeScale = plan.timeScale;
+      this.activeSegmentHold = plan.holdActive;
+    }
+  }
+
+  public onSegmentEnd(turnId: number, segmentId: number): SegmentAlignmentSnapshot | null {
+    const snap = this.durationTracker.finishSegment(turnId, segmentId);
+    if (snap) {
+      this.activeSegmentTimeScale = 1;
+      this.activeSegmentHold = false;
+      if (this.gestureTtlSec > 0.18) {
+        this.gestureTtlSec = 0.18;
+      }
+    }
+    return snap;
   }
 
   public getPendingSegmentCueCount(): number {
@@ -1127,6 +1194,12 @@ export class ChoreographyEngine {
     this.lastKnownOutfit = effectiveOutfit;
 
     if (dt > 0) {
+      const alignStep = this.durationTracker.step(dt);
+      this.activeSegmentTimeScale = alignStep.timeScale;
+      this.activeSegmentHold = alignStep.holdActive;
+      if (alignStep.shouldRelease && this.gestureTtlSec > 0.16) {
+        this.gestureTtlSec = 0.16;
+      }
       if (this.activeComboName && this.comboRemainingSec > 0) {
         this.comboClockSec += dt;
         this.flushComboStepsUpTo(this.comboClockSec * 1000, posture, effectiveOutfit);

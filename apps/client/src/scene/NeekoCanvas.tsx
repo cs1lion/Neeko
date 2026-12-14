@@ -1,6 +1,6 @@
 import type { RoomQualityTier, RoomWeatherCondition } from '@neeko/protocol';
 import { Canvas } from '@react-three/fiber';
-import { useCallback, useEffect, useRef } from 'react';
+import { memo, useCallback, useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { TONE_MAPPING_EXPOSURE } from '../engine/lookdev-qa.js';
 import { CameraRig } from './CameraRig.js';
@@ -34,7 +34,7 @@ interface NeekoCanvasProps {
  * - Crisp tap/drag separation (`<= 8px & <= 260ms`)
  * - Fast proxy-collider-only raycasting for head/body pokes (NEVER raycasts VRM SkinnedMesh)
  */
-export function NeekoCanvas({
+export const NeekoCanvas = memo(function NeekoCanvas({
   bridge,
   vrmAsset,
   vrmaLibrary,
@@ -328,4 +328,4 @@ export function NeekoCanvas({
       </Canvas>
     </div>
   );
-}
+});

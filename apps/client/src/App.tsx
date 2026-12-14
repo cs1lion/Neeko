@@ -16,13 +16,18 @@ import {
   type SimulationScenario,
   type VoiceBodyOutfit,
 } from '@neeko/protocol';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApprovalCardOverlay } from './components/ApprovalCardOverlay.js';
 import { CallInviteOverlay } from './components/CallInviteOverlay.js';
 import { ConnectionBadge } from './components/ConnectionBadge.js';
-import { CreatorDrawer } from './components/CreatorDrawer.js';
-import { DeskBriefDrawer } from './components/DeskBriefDrawer.js';
 import { MomentCaptionPill, type LiveCaptionMeta } from './components/MomentCaptionPill.js';
+
+const CreatorDrawer = lazy(() =>
+  import('./components/CreatorDrawer.js').then((m) => ({ default: m.CreatorDrawer })),
+);
+const DeskBriefDrawer = lazy(() =>
+  import('./components/DeskBriefDrawer.js').then((m) => ({ default: m.DeskBriefDrawer })),
+);
 import { OrbitControlsBar } from './components/OrbitControlsBar.js';
 import { OwnerAuthOverlay } from './components/OwnerAuthOverlay.js';
 import { StatusToast, type ToastMessage } from './components/StatusToast.js';
@@ -83,7 +88,7 @@ import {
 } from './scene/vrm-loader.js';
 import {
   loadVrmaFromFile,
-  loadVrmaLibrary,
+  loadVrmaLibraryProgressive,
   type LoadedVrmaLibrary,
 } from './scene/vrma-loader.js';
 import { loadClientPreferences, saveClientPreferences } from './storage/preferences.js';
@@ -378,6 +383,9 @@ export function App({ onCallAccepted }: AppProps = {}) {
         }
         bridgeRef.current.scheduler.markActivity(performance.now());
       },
+      onSegmentAnticipation: () => {
+        bridgeRef.current.scheduler.markActivity(performance.now());
+      },
       onSegmentStart: (turnId, segmentId) => {
         const res = bridgeRef.current.runtime.choreography.onSegmentStart(turnId, segmentId);
         if (res && (res.clientGuardFlags.length > 0 || !res.accepted)) {
@@ -390,6 +398,26 @@ export function App({ onCallAccepted }: AppProps = {}) {
             segmentId,
             guardFlags: [...res.clientGuardFlags],
             ...(arbiterFlags.length > 0 ? { arbiterFlags } : {}),
+          });
+        }
+        bridgeRef.current.scheduler.markActivity(performance.now());
+      },
+      onSegmentTimingUpdate: (turnId, segmentId, actualDurationMs) => {
+        bridgeRef.current.runtime.choreography.onSegmentTimingUpdate(
+          turnId,
+          segmentId,
+          actualDurationMs,
+        );
+      },
+      onSegmentEnd: (turnId, segmentId) => {
+        const snap = bridgeRef.current.runtime.choreography.onSegmentEnd(turnId, segmentId);
+        if (snap) {
+          controller.reportClientTelemetry({
+            turnId,
+            eventKind: 'segment_aligned',
+            segmentId,
+            appliedTimeScale: snap.appliedTimeScale,
+            endOverflowMs: snap.endOverflowMs,
           });
         }
         bridgeRef.current.scheduler.markActivity(performance.now());
@@ -840,7 +868,8 @@ export function App({ onCallAccepted }: AppProps = {}) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Attempt loading optional default `/models/neeko.vrm` and `/animations/manifest.json` once WebGLRenderer is ready (required for KTX2Loader GPU support detection)
+  // Load default `/models/neeko.vrm` and progressive `/animations/manifest.json` independently
+  // so VRM mounts immediately without waiting for ~4.4 MB of optional gesture/dance clips.
   useEffect(() => {
     if (!rendererReady) return;
     const renderer = bridgeRef.current.glRenderer;
@@ -849,20 +878,19 @@ export function App({ onCallAccepted }: AppProps = {}) {
     const requestedModel = new URLSearchParams(window.location.search).get('model');
     const defaultVrmUrl =
       requestedModel === 'sample' ? '/models/sample_anime.vrm' : '/models/neeko.vrm';
-    void Promise.all([
-      tryLoadDefaultVrm(defaultVrmUrl, renderer).then((asset) =>
+
+    void tryLoadDefaultVrm(defaultVrmUrl, renderer)
+      .then((asset) =>
         asset ??
-          (defaultVrmUrl !== '/models/neeko.vrm'
-            ? tryLoadDefaultVrm('/models/neeko.vrm', renderer)
-            : null),
-      ),
-      loadVrmaLibrary('/animations/manifest.json'),
-    ]).then(([loaded, library]) => {
+        (defaultVrmUrl !== '/models/neeko.vrm'
+          ? tryLoadDefaultVrm('/models/neeko.vrm', renderer)
+          : null),
+      )
+      .then((loaded) => {
       if (cancelled) {
         disposeLoadedVrm(loaded);
         return;
       }
-      setVrmaLibrary(library);
       if (loaded) {
         const previous = vrmAssetRef.current;
         vrmAssetRef.current = loaded;
@@ -870,6 +898,16 @@ export function App({ onCallAccepted }: AppProps = {}) {
         bridgeRef.current.scheduler.markActivity(performance.now());
         setVrmAsset(loaded);
         disposeLoadedVrm(previous);
+      }
+    });
+
+    void loadVrmaLibraryProgressive('/animations/manifest.json', (coreLib) => {
+      if (!cancelled) {
+        setVrmaLibrary(coreLib);
+      }
+    }).then((fullLib) => {
+      if (!cancelled) {
+        setVrmaLibrary(fullLib);
       }
     });
 
@@ -1478,8 +1516,10 @@ export function App({ onCallAccepted }: AppProps = {}) {
         </div>
       )}
 
-      {/* Half-height Bottom Sheet Creator Drawer (unmounted when closed) */}
-      <CreatorDrawer
+      {/* Half-height Bottom Sheet Creator Drawer (lazy-loaded & unmounted when closed) */}
+      {drawerOpen && (
+        <Suspense fallback={null}>
+          <CreatorDrawer
         open={drawerOpen}
         activeTab={activeTab}
         onTabChange={setActiveTab}
@@ -1546,17 +1586,23 @@ export function App({ onCallAccepted }: AppProps = {}) {
         lookDevQa={lookDevQa}
         onLookDevQaChange={setLookDevQa}
         onResetLookDevQa={() => setLookDevQa(createDefaultLookDevQaState())}
-      />
+          />
+        </Suspense>
+      )}
 
-      {/* Read-only Retro Monitor Desk Brief Sheet */}
-      <DeskBriefDrawer
-        open={deskBriefOpen}
-        isOnline={isOnline}
-        loading={deskBriefLoading}
-        brief={deskBrief}
-        onRefresh={() => void refreshDeskBrief()}
-        onClose={() => setDeskBriefOpen(false)}
-      />
+      {/* Read-only Retro Monitor Desk Brief Sheet (lazy-loaded when opened) */}
+      {deskBriefOpen && (
+        <Suspense fallback={null}>
+          <DeskBriefDrawer
+            open={deskBriefOpen}
+            isOnline={isOnline}
+            loading={deskBriefLoading}
+            brief={deskBrief}
+            onRefresh={() => void refreshDeskBrief()}
+            onClose={() => setDeskBriefOpen(false)}
+          />
+        </Suspense>
+      )}
     </main>
   );
 }

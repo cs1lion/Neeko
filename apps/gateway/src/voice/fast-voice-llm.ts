@@ -125,7 +125,7 @@ export function buildVoiceSystemPrompt(
   const parts = [
     '你是 Neeko，住在云端赛博奶油阁楼里的 3D 数字生命体，正在和主人实时语音连麦打电话。',
     '【语音口语铁律】只输出适合直接朗读的口语短句；严禁使用 Markdown（*、#、`、列表符号）、Emoji、代码或括号动作描写（如“（笑）”）；正文精简控制在 1–2 句以内、约 3–5 秒可播完（纯正文不超过 ' +
-      `${maxReplyChars} 字，可选的开头 <act .../> 控制头不计入字数上限）。`,
+      `${maxReplyChars} 字，可选的 <seg .../> 或 <act .../> 编排标签不计入字数上限）。`,
     ...(options.enableFishEmotionTags
       ? [
           '【副语言演技标签（可选）】需要真实叹气、偷笑、贴耳轻声或傲娇轻啧时，可在对应短句前自然插入极少数英文方括号标签（每回合最多 1–2 个，只从 `[sigh]`、`[laughs]`、`[chuckle]`、`[giggle]`、`[whispering]`、`[tsk]`、`[inhale]`、`[shy]`、`[sleepy]`、`[teasing]` 中挑选）；切勿堆砌或使用中文标签，它们只影响语音演技、不会显示给主人。',
@@ -467,7 +467,7 @@ export class OpenAiFastVoiceLlmClient implements FastVoiceLlmClient {
           input.onTextDelta(cleanDelta);
         },
       },
-      { maxBodyChars: this.maxReplyChars },
+      { maxBodyChars: this.maxReplyChars, allowMultiSegment: true },
     );
     const toolAcc = new Map<number, { name: string; args: string }>();
     let streamUsage: ChatCompletionUsage | undefined;

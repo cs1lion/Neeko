@@ -1,7 +1,10 @@
 import { z } from 'zod';
 import { ToolFactSchema } from './always-on.js';
 import { RoomAmbientStateSchema } from './avatar.js';
-import { StructuredDirectiveChannelsSchema } from './choreography.js';
+import {
+  SegmentFitPolicySchema,
+  StructuredDirectiveChannelsSchema,
+} from './choreography.js';
 import { EmotionStateSchema } from './emotion.js';
 import {
   AnticipatoryTriggerCardSchema,
@@ -65,6 +68,8 @@ export const VoiceDirectivePayloadSchema = z
     blush: z.boolean().optional(),
     quietListen: z.boolean().optional(),
     foleyCategory: z.string().min(1).optional(),
+    fitPolicy: SegmentFitPolicySchema.optional(),
+    anticipationMs: z.number().int().min(0).max(300).optional(),
   })
   .merge(StructuredDirectiveChannelsSchema);
 export type VoiceDirectivePayload = z.infer<typeof VoiceDirectivePayloadSchema>;
@@ -130,9 +135,18 @@ export const VoiceClientMessageSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('voice.client_telemetry'),
     turnId: z.number().int().nonnegative(),
-    eventKind: z.enum(['directive_applied', 'foley_outcome', 'segment_drift', 'arbiter_downgrade']),
+    eventKind: z.enum([
+      'directive_applied',
+      'foley_outcome',
+      'segment_drift',
+      'segment_aligned',
+      'arbiter_downgrade',
+    ]),
     segmentId: z.number().int().nonnegative().optional(),
     segmentStartDriftMs: z.number().optional(),
+    appliedTimeScale: z.number().optional(),
+    endOverflowMs: z.number().optional(),
+    vrmaCacheMiss: z.boolean().optional(),
     guardFlags: z.array(z.string()).optional(),
     foleyCategory: z.string().min(1).optional(),
     foleyPlayed: z.boolean().optional(),
@@ -219,6 +233,17 @@ export const VoiceServerMessageSchema = z.discriminatedUnion('type', [
      * bound to pick a never-early, bounded-late trigger point.
      */
     estStartMs: z.number().int().nonnegative(),
+    /** Optional estimated duration (ms) for this segment before real PCM finishes. */
+    estDurationMs: z.number().int().nonnegative().optional(),
+  }),
+  z.object({
+    type: z.literal('voice.assistant.segment_timing'),
+    turnId: z.number().int().positive(),
+    segmentId: z.number().int().nonnegative(),
+    startByte: z.number().int().nonnegative(),
+    byteLength: z.number().int().nonnegative(),
+    actualStartMs: z.number().int().nonnegative(),
+    actualDurationMs: z.number().int().nonnegative(),
   }),
   z.object({
     type: z.literal('voice.assistant.turn_end'),

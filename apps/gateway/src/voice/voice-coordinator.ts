@@ -43,6 +43,7 @@ import {
 import type { BrainTransport } from '../brain-transport.js';
 import { matchAnticipatoryCards } from './anticipatory-card-matcher.js';
 import type { VoiceBudgetTracker, VoiceTtsVendor } from './budget-tracker.js';
+import { extractDualTrackSegment } from './directive-stream-parser.js';
 import { DeterministicFastDecisionFallback } from './fast-decision-provider.js';
 import {
   buildVoiceSystemPrompt,
@@ -2093,12 +2094,25 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
           : sentence;
         this.budgetTracker.recordTtsText(sentence, this.ttsVendor, this.ttsModel);
         const segmentId = enqueuedSegmentCount++;
-        segmentCharCounts.push((cleanSpokenSentence || sentence).length);
+        const segmentCharLen = (cleanSpokenSentence || sentence).length;
+        segmentCharCounts.push(segmentCharLen);
+        const estDurationMs = Math.max(200, Math.round((segmentCharLen / speechRateCps) * 1000));
         ttsSendChain = ttsSendChain.then(async () => {
           const activeTts = ttsHolder.session;
           if (turnEnded || !activeTts || state.closed || turnId !== state.activeOutputTurnId) return;
           if (firstSentenceToTtsAtMs === null) {
             firstSentenceToTtsAtMs = this.clock.nowMs();
+          }
+          // Optional orchestrated pre-segment pause: inject sample-accurate 24kHz zero-PCM silence
+          const prePauseMs = pendingPrePauseMsBySegment.get(segmentId) ?? 0;
+          if (prePauseMs > 0) {
+            pendingPrePauseMsBySegment.delete(segmentId);
+            const silenceSamples = Math.round((24_000 * prePauseMs) / 1000);
+            const silencePcm = new Uint8Array(silenceSamples * 2);
+            if (silencePcm.byteLength > 0) {
+              state.currentTurnPcmBytes += silencePcm.byteLength;
+              state.socket.sendBinary(encodeVoiceAudioDownFrame(turnId, downSeq++, silencePcm));
+            }
           }
           // Strict lower bound: TTS vendors synthesize sequentially over one stream, so
           // this sentence's audio can only start at/after every byte already emitted.
@@ -2116,12 +2130,23 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
             segmentId,
             startByte,
             estStartMs,
+            estDurationMs,
           });
           const startMs = Math.round((state.currentTurnPcmBytes / (24_000 * 2)) * 1000);
           await activeTts.pushTextDelta(sentence);
-          const endMs = Math.round((state.currentTurnPcmBytes / (24_000 * 2)) * 1000);
+          const endByte = state.currentTurnPcmBytes;
+          const endMs = Math.round((endByte / (24_000 * 2)) * 1000);
           if (endMs > startMs) {
             segmentStartDriftsMs.push(startMs - estStartMs);
+            state.socket.sendJson({
+              type: 'voice.assistant.segment_timing',
+              turnId,
+              segmentId,
+              startByte,
+              byteLength: Math.max(0, endByte - startByte),
+              actualStartMs: startMs,
+              actualDurationMs: Math.max(1, endMs - startMs),
+            });
           }
           state.sentenceWindows.push({
             text: cleanSpokenSentence || sentence,
@@ -2132,6 +2157,7 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
         // Prevent unhandledRejection if streamTurn throws before ttsSendChain is awaited
         ttsSendChain.catch(() => {});
       };
+      const pendingPrePauseMsBySegment = new Map<number, number>();
 
       const runStreamTurn = () =>
         this.llmClient.streamTurn({
@@ -2146,8 +2172,19 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
           signal: internalAbortCtrl.signal,
           onDirective: (rawAttrs) => {
             if (state.closed || turnId !== state.activeOutputTurnId) return;
+            // Mid-turn `<seg .../>` boundary: flush prior segment text before binding the new segmentId
+            if (state.currentAssistantText.length > 0) {
+              for (const pending of chunker.flush()) {
+                enqueueTtsSentence(pending);
+              }
+            }
+            const split = extractDualTrackSegment(rawAttrs);
+            const targetSegmentId = enqueuedSegmentCount;
+            if (split.audio.prePauseMs && split.audio.prePauseMs > 0) {
+              pendingPrePauseMsBySegment.set(targetSegmentId, split.audio.prePauseMs);
+            }
             const { directive: guarded, guardFlags } = this.actionGuard.guardWithReport(
-              rawAttrs,
+              split.avatarRawAttrs,
               state.bodyState,
             );
             if (Object.keys(guarded).length > 0 || guardFlags.length > 0) {

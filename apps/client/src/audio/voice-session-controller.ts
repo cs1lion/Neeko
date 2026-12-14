@@ -146,6 +146,16 @@ export interface VoiceSessionControllerOptions {
    * forwarded from `VoiceAudioStitcher`. `segmentId` is 0-based within the turn.
    */
   readonly onSegmentStart?: (turnId: number, segmentId: number) => void;
+  /** Fires slightly before segment speech starts (default 100ms lead) so 3D can pre-wake. */
+  readonly onSegmentAnticipation?: (turnId: number, segmentId: number, leadMs: number) => void;
+  /** Fires when authoritative PCM `voice.assistant.segment_timing` refines actual duration. */
+  readonly onSegmentTimingUpdate?: (
+    turnId: number,
+    segmentId: number,
+    actualDurationMs: number,
+  ) => void;
+  /** Fires when a segment finishes speaking so choreography releases hold & reports alignment. */
+  readonly onSegmentEnd?: (turnId: number, segmentId: number) => void;
   /**
    * Telemetry callback invoked with `actualStartMs - estStartMs` drift when a segment starts.
    */
@@ -212,6 +222,11 @@ export class VoiceSessionController {
   private readonly onSessionReady?: (activeTurnId: number) => void;
   private readonly onSomaticPriming?: (priming: PreVerbalSomaticPriming) => void;
   private readonly onSegmentStartDrift?: (sample: SegmentStartDriftSample) => void;
+  private readonly onSegmentTimingUpdate?: (
+    turnId: number,
+    segmentId: number,
+    actualDurationMs: number,
+  ) => void;
   private readonly bargeInOnSpeechStart: boolean;
 
   private readonly vad: AdaptiveVadEngine;
@@ -311,6 +326,7 @@ export class VoiceSessionController {
     this.onSessionReady = options.onSessionReady;
     this.onSomaticPriming = options.onSomaticPriming;
     this.onSegmentStartDrift = options.onSegmentStartDrift;
+    this.onSegmentTimingUpdate = options.onSegmentTimingUpdate;
     this.bargeInOnSpeechStart = options.bargeInOnSpeechStart ?? false;
     this.vad = new AdaptiveVadEngine({
       profile: 'headset',
@@ -330,9 +346,15 @@ export class VoiceSessionController {
       },
       onWarmupProgress: (progress) => this.applyWarmupTelemetry(progress),
       turnBus: this.turnBus,
+      onSegmentAnticipation: (turnId, segmentId, leadMs) => {
+        options.onSegmentAnticipation?.(turnId, segmentId, leadMs);
+      },
       onSegmentStart: (turnId, segmentId) => {
         options.onSegmentStart?.(turnId, segmentId);
         this.handleSegmentStartFoley(turnId, segmentId);
+      },
+      onSegmentEnd: (turnId, segmentId) => {
+        options.onSegmentEnd?.(turnId, segmentId);
       },
       onSegmentStartDrift: (sample) => {
         this.updateState({
@@ -1435,7 +1457,19 @@ export class VoiceSessionController {
           msg.segmentId,
           msg.startByte,
           msg.estStartMs,
+          msg.estDurationMs,
         );
+        break;
+
+      case 'voice.assistant.segment_timing':
+        if (!this.acceptIncomingTurn(msg.turnId, false)) break;
+        this.stitcher.updateSegmentTiming(
+          msg.turnId,
+          msg.segmentId,
+          msg.actualStartMs,
+          msg.actualDurationMs,
+        );
+        this.onSegmentTimingUpdate?.(msg.turnId, msg.segmentId, msg.actualDurationMs);
         break;
 
       case 'voice.tool.queued':

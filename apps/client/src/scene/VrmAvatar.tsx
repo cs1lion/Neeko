@@ -599,6 +599,8 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
           ? bridge.inputs.baseMotion
           : null;
 
+      const activeSegmentTimeScale = bridge.runtime.choreography.getActiveSegmentTimeScale();
+
       for (let i = 0; i < SKELETAL_CHANNELS.length; i++) {
         const ch = SKELETAL_CHANNELS[i]!;
         const chView = embodiment.channels[ch];
@@ -620,6 +622,12 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
 
         const playRes = multiMixer.playChannelClip(ch, desiredClip, baseClipKey);
         switched[ch] = switchedFromProcedural || playRes === 'switched';
+        multiMixer.setChannelTimeScale(
+          ch,
+          !stageMotion?.active && !loc.isMoving && chView.isExplicitLock
+            ? activeSegmentTimeScale
+            : 1,
+        );
         if (stageMotion?.active && stageMotion.audioTimeSec !== undefined) {
           multiMixer.setChannelTime(ch, stageMotion.audioTimeSec);
         }
