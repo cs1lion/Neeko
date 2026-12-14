@@ -36,7 +36,8 @@
     "deploy:brain": "tsx scripts/deploy-instabox.ts",
     "deploy:cloud": "tsx scripts/deploy-instabox.ts --mode allinone",
     "bake:vrma": "node -e \"require('node:child_process').execFileSync('D:/Program Files/Blender Foundation/Blender 5.3/blender.exe', ['--background', '--python', 'scripts/retarget_mocap_to_vrma.py', '--', '--config', 'scripts/retarget_config.json', ...process.argv.slice(1)], { stdio: 'inherit' })\"",
-    "eval:l1": "tsx scripts/eval-memory-l1.ts"
+    "eval:l1": "tsx scripts/eval-memory-l1.ts",
+    "verify:closure": "node --disable-warning=ExperimentalWarning --import tsx scripts/verify-closure.ts"
   },
   "devDependencies": {
     "@notionhq/client": "^5.31.1",
