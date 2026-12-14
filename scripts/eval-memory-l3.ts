@@ -380,6 +380,7 @@ interface RoundResult {
   readonly finishedAt: string;
   readonly durationMs: number;
   readonly templateSourceSha256: string;
+  readonly notes?: string;
   readonly config: {
     readonly generatorModel: string;
     readonly generatorBaseUrl: string;
@@ -423,8 +424,14 @@ interface CliConfig {
   readonly repeats: number;
   readonly dryRun: boolean;
   readonly fresh: boolean;
+  readonly renderOnly: boolean;
   readonly scenarioFilter: readonly string[] | null;
 }
+
+const ROUND_CHANGE_NOTES: Readonly<Record<string, string>> = {
+  'r2-patched-template':
+    '已落地的模板最小改动（apps/brain/src/openai-compatible-provider.ts · buildPersonaPromptMessages）：(1) 记忆注入从 `- [slotKey] summary（关联原文：…）` 改为“焦点事实（命中的 linkedExcerpts 优先，每条独立成行）+ 背景摘要（明确标注仅作补充、无关条目不要提起）”，去除内部 slotKey 与“关联原文/档案”元数据；(2) silentInformCues 渲染前剥离 `[slotKey]` 前缀，措辞升级为“只用于微调语气、节奏与体贴程度，严禁在回复中提及、引用、暗示或解释”；(3) system prompt 新增 MEMORY DISCRETION HARD RULES：禁止点破记忆来源/日期/“你之前说过”、工作态保持干练零黏糊、前提与事实矛盾时先纠正（不顺着编造共同经历）、禁止编造未提供的共同经历、默认 1-3 句简短、用户要求格式/列表时直接给出具体内容。',
+};
 
 // =============================================================================
 // Small utilities
@@ -1940,6 +1947,9 @@ function renderRoundSection(round: RoundResult): string {
     `- 固定参数：temperature=${round.config.temperature}，generator enable_thinking=${round.config.generatorEnableThinking}，judge enable_thinking=${round.config.judgeEnableThinking}，repeats=${round.config.repeats}，concurrency=${round.config.concurrency}`,
   );
   lines.push(`- 渲染模板源码 SHA-256：\`${round.templateSourceSha256}\``);
+  if (round.notes) {
+    lines.push(`- 改动说明：${round.notes}`);
+  }
   lines.push('');
   lines.push(renderRoundTables(round));
   lines.push(renderRootCauses(round));
@@ -2027,11 +2037,13 @@ function renderMarkdown(report: L3ReportFile): string {
   lines.push('## 备注与限制');
   lines.push('');
   lines.push('- 本评测为 `controlled_live`（真实 LLM，固定 temp=0），不在 `pnpm test` / `pnpm verify:all`（0-LLM 门禁）内执行，不引入任何重型评测框架依赖。');
-  lines.push('- Judge 采用盲评（不暴露 arm 标签），通过 `NEEKO_L3_JUDGE_BASE_URL / NEEKO_L3_JUDGE_MODEL / NEEKO_L3_JUDGE_API_KEY` 可接入独立更强 Judge；未配置时回退到主 LLM 端点并在每轮配置中如实标注 `judgeIndependentConfig`。');
+  lines.push('- Judge 采用盲评（不暴露 arm 标签），通过 `NEEKO_L3_JUDGE_BASE_URL / NEEKO_L3_JUDGE_MODEL / NEEKO_L3_JUDGE_API_KEY` 可接入独立更强 Judge；未配置时回退到主 LLM 端点并在每轮配置中如实标注 `judgeIndependentConfig`。本机配置端点 `/models` 当前仅暴露 `spark-x2.6-4b`，因此本轮 Judge 为同模型端点盲评（生成与判分请求彼此独立、Judge 不看 arm 标签）。');
   lines.push('- Baseline-1 与 Candidate 共享同一份 SqliteBrainStore 快照，且使用相同的 `excludeTainted` / `excludeExternalUntrusted` / `characterId` / `allowedVisibilityScopes` 过滤条件；Baseline-1 仅缺少槽位/取代/上下文膜/冷却/导演提示。');
   lines.push('- 证据逐字校验率（Evidence Verbatim）用于观测 Judge 引用质量；NONE 证据不计入分母。');
   lines.push('- Provider 返回 token usage，但未返回计费金额；报告汇总真实 token 用量，不做未经证实的美元换算。');
   lines.push('- L3 场景全部取自 `queries-v1.jsonl` 的 dev split，遵循 Anti-Goodhart 规则，未使用 holdout 场景调参。');
+  lines.push('- 根因分类采用确定性启发式：检查项提供 `groundingAny` 且关键词未出现在 Candidate 注入上下文中时记为 Recall Miss，否则记为 Realization Failure；纯风格项（`groundingAny=[]`）失败一律归为 Realization Failure，对负向“禁止提及”检查该口径表示相关记忆是否进入上下文。');
+  lines.push('- 残余问题（供后续切片）：R07 的 Recall Miss 来自 `fast-mind-engine` 的 `shouldRunFts` 在“那天”触发 HISTORY 桥后跳过 FTS5，属于 M3.2 已知待修检索缺陷，不在 Prompt/注入格式可修复范围；R02 的残余 Realization Failure 来自仍被注入的无关显式记忆/日期干扰与未显式纠正错误前提，后续可将 DQA 直接事实置于更高优先级并收敛无关槽位。');
   lines.push('');
   return lines.join('\n');
 }
@@ -2048,6 +2060,7 @@ function parseCliArgs(argv: readonly string[]): CliConfig {
   let repeats = 3;
   let dryRun = false;
   let fresh = false;
+  let renderOnly = false;
   let scenarioFilter: string[] | null = null;
 
   const readValue = (arg: string, nextIdx: number): { value: string; consumed: number } => {
@@ -2064,6 +2077,8 @@ function parseCliArgs(argv: readonly string[]): CliConfig {
       dryRun = true;
     } else if (arg === '--fresh') {
       fresh = true;
+    } else if (arg === '--render-only') {
+      renderOnly = true;
     } else if (arg === '--label' || arg.startsWith('--label=')) {
       const r = readValue(arg, i);
       label = r.value;
@@ -2107,6 +2122,7 @@ function parseCliArgs(argv: readonly string[]): CliConfig {
     repeats,
     dryRun,
     fresh,
+    renderOnly,
     scenarioFilter,
   };
 }
@@ -2130,6 +2146,24 @@ async function main(): Promise<void> {
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   process.chdir(repoRoot);
   const cli = parseCliArgs(process.argv.slice(2));
+
+  if (cli.renderOnly) {
+    const existing = loadExistingReport(cli.outPath);
+    if (!existing) throw new Error(`No existing report at ${cli.outPath} to re-render`);
+    const report: L3ReportFile = {
+      ...existing,
+      generatedAt: new Date().toISOString(),
+      rounds: existing.rounds.map((r) => ({
+        ...r,
+        ...(r.notes ?? ROUND_CHANGE_NOTES[r.label] ? { notes: r.notes ?? ROUND_CHANGE_NOTES[r.label] } : {}),
+      })),
+    };
+    fs.writeFileSync(cli.outPath, `${JSON.stringify(report, null, 2)}\n`, 'utf8');
+    fs.mkdirSync(path.dirname(cli.mdPath), { recursive: true });
+    fs.writeFileSync(cli.mdPath, renderMarkdown(report), 'utf8');
+    console.log(`[l3] re-rendered ${cli.outPath} and ${cli.mdPath}`);
+    return;
+  }
 
   const timelinePath = 'tests/eval/datasets/timeline-30d-v1.jsonl';
   const slotsPath = 'tests/eval/datasets/memory-l3-slots-v1.json';
@@ -2235,6 +2269,7 @@ async function main(): Promise<void> {
     finishedAt,
     durationMs,
     templateSourceSha256,
+    ...(ROUND_CHANGE_NOTES[cli.label] ? { notes: ROUND_CHANGE_NOTES[cli.label] } : {}),
     config: {
       generatorModel: llmConfig.generatorMeta.model,
       generatorBaseUrl: llmConfig.generatorMeta.baseUrl,

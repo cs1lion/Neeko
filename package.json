@@ -18,6 +18,8 @@
     "test": "vitest run",
     "eval:unit": "vitest run packages/telemetry/src/__tests__/redacting-span-processor.test.ts apps/brain/src/__tests__/brain-core.test.ts apps/brain/src/__tests__/governed-brain-redlines.test.ts",
     "eval:memory": "vitest run apps/brain/src/__tests__/memreal-bench-eval.test.ts && tsx scripts/bench-mindmem.ts && tsx scripts/validate-memory-dataset.ts",
+    "eval:l2": "tsx scripts/eval-memory-l2.ts",
+    "eval:memory:l3": "tsx scripts/eval-memory-l3.ts",
     "validate:memory-dataset": "tsx scripts/validate-memory-dataset.ts",
     "eval:golden": "tsx scripts/eval-golden.ts",
     "verify:all": "node --disable-warning=ExperimentalWarning --import tsx scripts/verify.ts --pillar=all",

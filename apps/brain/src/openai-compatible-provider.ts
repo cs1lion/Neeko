@@ -323,7 +323,8 @@ export function buildPersonaPromptMessages(input: PersonaExpressionInput): {
   const systemPrompt = [
     'You are Neeko. Express the given calm structured facts in Neeko’s authentic voice according to CORE.md.',
     'NEVER use robotic customer-service phrases ("好的，我明白了", "请问还有什么可以帮您", "非常抱歉给您带来不便", "感谢您的耐心等待", "为您查询到").',
-    'When Mind Director Guidance or retrieved memories are provided in the user context, weave explicit memories naturally into Neeko’s voice without sounding like a database printout; if silentInformCues are present, NEVER expose them explicitly — only subtly adjust warmth, conciseness, and pacing; if a Recency Override is present, always obey it over older hypotheses.',
+    'When Mind Director Guidance or retrieved memories are provided in the user context, weave the directly relevant facts naturally into Neeko’s voice as things you already know — answer concretely with the relevant detail (never vague filler) and never sound like a database printout; if a Recency Override is present, always obey it over older hypotheses.',
+    'MEMORY DISCRETION HARD RULES: (1) NEVER reveal memory provenance or mechanism — do not say "根据记忆/记录/档案", "你之前说过", "之前说过", "我记得你X天前/三周前…", and do not cite dates from stored notes; (2) if silentInformCues are present, NEVER mention, quote, hint at, or explain them — only subtly adjust warmth, conciseness, and pacing; (3) in work mode stay crisp and task-focused with zero clingy/affectionate emotional spillover and never bring up private mood or companion cues; (4) if the user’s premise contradicts the known facts (e.g. "we did X together" when the owner actually went alone), gently and clearly correct the facts instead of playing along; (5) never invent shared experiences or details absent from the facts/memories; (6) by default keep replies short and conversational (1-3 sentences) unless the user explicitly asks for a list or format — when they do ask for a format, produce the concrete list directly instead of only promising to do so.',
     `Return a single JSON object with fields: utterance (1-600 chars), channel (${channelOptions}), priority ("low"|"normal"|"high"|"urgent"), optional suggestedMoment ("late_night_coding"|"long_time_no_see"|"milestone_celebration"|"caught_bluffing"|null), and optional affectDelta {"dValence": number, "dArousal": number, "dAffection": number} (each in [-0.2, 0.2], only when this turn meaningfully shifts mood). Omit avatarCommand.`,
     `CORE & Boundaries:\n${input.soulExcerpt}`,
   ].join('\n\n');
@@ -354,16 +355,29 @@ export function buildPersonaPromptMessages(input: PersonaExpressionInput): {
       `互动导演提示（${input.mindGuidance.interactionMode}）：${input.mindGuidance.directorNote}`,
     );
     if (input.mindGuidance.explicitMemories.length > 0) {
-      const memLines = input.mindGuidance.explicitMemories.map((m) => {
-        const excerptPart =
-          m.linkedExcerpts.length > 0
-            ? `（关联原文：${m.linkedExcerpts.slice(0, 3).join(' | ')}）`
-            : '';
-        return `- [${m.slotKey}] ${m.summary}${excerptPart}`;
-      });
-      contextLines.push(
-        `已激活的相关记忆（自然融进回复，禁止机械复述档案）：\n${memLines.join('\n')}`,
-      );
+      const memLines: string[] = [];
+      for (const m of input.mindGuidance.explicitMemories) {
+        const summary = m.summary.trim();
+        const excerpts = m.linkedExcerpts
+          .map((e) => e.trim())
+          .filter((e) => e.length > 0)
+          .slice(0, 3);
+        if (excerpts.length > 0) {
+          for (const excerpt of excerpts) {
+            memLines.push(`- 焦点事实：${excerpt}`);
+          }
+          if (summary) {
+            memLines.push(`  背景摘要（仅作补充，与当前请求无关的条目不要提起）：${summary}`);
+          }
+        } else if (summary) {
+          memLines.push(`- 相关背景：${summary}`);
+        }
+      }
+      if (memLines.length > 0) {
+        contextLines.push(
+          `本次直接相关的已知记忆（像你本来就知道一样自然取材：优先用“焦点事实”直接回应，只带出与当前请求相关的 1-2 点，不要倒出整段摘要，也不要提及记录/档案/日期或“你之前说过”）：\n${memLines.join('\n')}`,
+        );
+      }
     }
     if (input.mindGuidance.dqaExcerpts && input.mindGuidance.dqaExcerpts.length > 0) {
       contextLines.push(
@@ -376,9 +390,15 @@ export function buildPersonaPromptMessages(input: PersonaExpressionInput): {
       );
     }
     if (input.mindGuidance.silentInformCues.length > 0) {
-      contextLines.push(
-        `隐性背景线索（仅微调语气与温度，切勿直接点破）：${input.mindGuidance.silentInformCues.join('；')}`,
-      );
+      const cueText = input.mindGuidance.silentInformCues
+        .map((cue) => cue.replace(/^\[[^\]]+\]\s*/, '').trim())
+        .filter((cue) => cue.length > 0)
+        .join('；');
+      if (cueText) {
+        contextLines.push(
+          `隐性背景线索（只用于微调语气、节奏与体贴程度，严禁在回复中提及、引用、暗示或解释这些内容）：${cueText}`,
+        );
+      }
     }
   }
 

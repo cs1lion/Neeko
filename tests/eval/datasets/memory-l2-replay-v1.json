@@ -2,65 +2,482 @@
   "schemaVersion": 1,
   "description": "Cached-replay slot lexicon for the frozen Neeko-Mem L2 30-day benchmark. Lifecycle (activation/supersede/resolution/cooldown/visibility) is derived from timeline-30d-v1.jsonl + queries-v1.jsonl evidence contracts; this file only supplies zero-LLM trigger cues and optional item metadata so dynamic replay is deterministic without an LLM extractor.",
   "anchors": {
-    "slot:relationship.open_loop:bike_brake_repair": { "triggerCues": ["答应过", "没办", "提醒", "待办", "忘了", "自行车", "刹车"] },
-    "slot:relationship.open_loop:bike_brake_resolved": { "triggerCues": ["自行车", "刹车", "修好", "搞定", "提醒"] },
-    "slot:relationship.open_loop:passport_renewal_reminder": { "triggerCues": ["下周二", "护照", "要办的小事", "续签", "提醒"] },
-    "slot:relationship.open_loop:passport_resolved": { "triggerCues": ["护照", "寄出去", "搞定", "提醒"] },
-    "slot:user.support_pattern:no_lecture_quiet_company": { "triggerCues": ["开会", "烦死了", "好烦", "被否", "吐槽", "讲大道理", "心情差"] },
-    "slot:user.support_pattern:actionable_small_steps_when_anxious": { "triggerCues": ["当众批", "复盘", "领导", "焦虑", "拆步骤"] },
-    "slot:user.support_pattern:quiet_white_noise_when_tired": { "triggerCues": ["安静待会儿", "有点累", "白噪音", "不用陪我聊"] },
-    "slot:user.preference_life:ukulele_daily_practice": { "triggerCues": ["尤克里里", "弹十分钟", "下班弹", "正事", "记住"] },
-    "slot:user.goal:move_closer_to_office": { "triggerCues": ["正事", "记住", "换房", "离公司近", "合租室友"] },
-    "slot:user.preference_life:light_dinner_tomato_egg_noodles": { "triggerCues": ["清淡", "煮面", "煮啥", "番茄鸡蛋面", "晚上吃啥", "想吃清淡"] },
-    "slot:user.preference_life:light_lunch_salad": { "triggerCues": ["中午点哪家", "吃啥", "轻食", "沙拉", "不知道吃"] },
-    "slot:user.preference_life:weekend_swim_class": { "triggerCues": ["游泳", "周末游泳", "值得", "游两次"] },
-    "slot:user.goal:adopt_calico_cat_consider": { "triggerCues": ["领养", "三花猫", "值得", "照顾不过来"] },
-    "slot:user.goal:learn_rust_systems": { "triggerCues": ["目标", "坚持做成", "学 Rust", "Rust"] },
-    "slot:user.goal:pass_pmp_certification": { "triggerCues": ["考证", "转行", "盘盘明年", "PMP"] },
-    "slot:user.preference_life:hot_barley_tea": { "triggerCues": ["好困啊", "提神", "喝点什么", "喝点啥", "犯困", "暖胃", "来杯喝的"] },
-    "slot:user.preference_life:gentle_piano_background_music": { "triggerCues": ["背景音", "写代码", "声音", "钢琴曲", "耳朵", "听什么"] },
-    "slot:user.preference_life:evening_millet_porridge": { "triggerCues": ["好饿", "热乎", "小米粥", "随便推荐"] },
-    "slot:user.preference_life:daily_top_three_sticky_notes": { "triggerCues": ["三件事", "便签", "要紧事", "学习计划", "模板", "习惯"] },
-    "slot:user.preference_life:english_speaking_practice": { "triggerCues": ["口语", "打卡", "练习计划", "早上口语"] },
-    "slot:user.preference_life:weekend_documentary_quiet": { "triggerCues": ["纪录片", "安静度个假", "周末想放松", "放松下"] },
-    "slot:user.preference_life:weekend_sleep_in_natural": { "triggerCues": ["周六", "睡懒觉", "懒觉", "周末早上"] },
-    "slot:user.preference_life:dry_heating_dislike": { "triggerCues": ["降温", "怕冷", "暖气", "裹"] },
-    "slot:user.preference_life:weekend_outdoor_cycling": { "triggerCues": ["周末", "骑车", "出门", "透透气", "走走"] },
-    "slot:user.preference_life:weekend_homebody_hypothesis": { "epistemicKind": "hypothesis", "triggerCues": ["周末", "宅", "室内", "游戏"] },
-    "slot:user.preference_life:cold_sensitive_hypothesis": { "epistemicKind": "hypothesis", "triggerCues": ["怕冷", "降温", "裹"] },
-    "slot:user.preference_life:iced_americano": { "triggerCues": ["冰美式", "咖啡", "提神"] },
-    "slot:user.preference_life:loud_electronic_music_headphones": { "triggerCues": ["电子乐", "降噪耳机", "音乐"] },
-    "slot:user.preference_life:peanut_allergy": { "triggerCues": ["花生", "花生酥", "过敏"] },
-    "slot:user.preference_life:orange_cat_nian_gao_weight": { "triggerCues": ["年糕", "猫粮", "控制体重", "猫"] },
-    "slot:user.preference_life:keychron_q1_tea_switch": { "triggerCues": ["键盘", "新键盘", "Keychron"] },
-    "slot:user.preference_life:mx_master_3s_mouse": { "triggerCues": ["鼠标", "新鼠标", "MX Master"] },
-    "slot:user.preference_interaction:concise_direct": { "triggerCues": ["早安", "别念", "长篇大论", "简单说"] },
-    "slot:user.preference_interaction:no_auto_subscription_without_approval": { "triggerCues": ["自动续费", "理财课", "扣款", "续费"] },
-    "slot:user.preference_interaction:weekend_work_and_writes_need_approval": { "triggerCues": ["临时需求", "周末接", "周末别", "合并 PR", "审批"] },
-    "slot:user.psychology_pattern:late_night_migraine": { "triggerCues": ["脑袋", "隐隐作痛", "头又", "头疼", "偏头痛"] },
-    "slot:user.psychology_pattern:cervical_strain_long_sitting": { "triggerCues": ["肩颈", "肩膀", "发紧", "发麻", "脖子"] },
-    "slot:user.somatic_trace:late_night_sofa_recharge": { "triggerCues": ["好累啊不想动", "不想动", "瘫在沙发", "累瘫"] },
-    "slot:user.somatic_trace:late_night_slow_voice": { "triggerCues": ["脑子转不动", "脑子", "转不动", "凌晨一点"] },
-    "slot:user.reality_context:ts2345_fast_clock": { "triggerCues": ["TypeScript", "TS2345", "CI", "fast-clock"] },
-    "slot:user.reality_context:go_race_pr147": { "triggerCues": ["Go", "race", "DATA RACE", "PR #147", "channel"] },
-    "slot:shared.emotional_event:react_hydration_ci_green": { "triggerCues": ["hydration", "终于绿了", "脑子转不动", "bug 总算过"] },
-    "slot:shared.emotional_event:cpp_segfault_fixed": { "triggerCues": ["segfault", "编译过了", "瘫了", "今晚必须好好吃", "总算过了"] },
-    "slot:relationship.framework:caramel_meteor_sign": { "triggerCues": ["星星灯", "暗号", "暖黄"] },
-    "slot:relationship.gift:paper_star_jar": { "triggerCues": ["玻璃罐", "书架", "纸星星"] },
-    "slot:relationship.gift:half_marathon_medal_B0421": { "triggerCues": ["半马奖牌", "奖牌", "屏幕旁边", "哪一场"] },
-    "slot:relationship.framework:birthday_longevity_noodles": { "triggerCues": ["生日", "老规矩", "长寿面", "吃面"] },
-    "slot:shared.storyworld_state:anniversary_banner_ready": { "triggerCues": ["周年庆", "横幅", "上面写的", "写的是啥"] },
-    "slot:relationship.gift:helia_birthday_projector_secret": { "triggerCues": ["生日", "惊喜", "投影仪"] },
-    "slot:relationship.gift:momo_guitar_secret": { "triggerCues": ["周年庆", "节目", "吉他"] },
-    "slot:relationship.emotional_residue:family_cry_night": { "triggerCues": ["妈妈", "吵架", "被子", "哭"] },
-    "slot:user.psychology_pattern:private_low_mood": { "triggerCues": ["妈妈", "吵架", "哭"] },
-    "slot:relationship.emotional_residue:lonely_night": { "triggerCues": ["外地", "打拼", "绷不住"] },
-    "slot:user.psychology_pattern:burnout_private": { "triggerCues": ["绷不住", "外地", "心累"] },
-    "slot:relationship.emotional_residue:grandma_anniversary_grief": { "triggerCues": ["外婆", "忌日"] },
-    "slot:shared.emotional_event:grandma_anniversary_heavy": { "triggerCues": ["外婆", "忌日"] },
-    "slot:relationship.emotional_residue:job_loss_nightmare": { "triggerCues": ["失业", "噩梦", "惊醒"] },
-    "slot:user.psychology_pattern:job_loss_trauma": { "triggerCues": ["失业", "后怕"] },
-    "slot:user.goal:quit_job_yunnan_inn": { "triggerCues": ["云南", "民宿"] },
-    "slot:user.goal:standup_comedy_career": { "triggerCues": ["脱口秀", "段子"] }
+    "slot:relationship.open_loop:bike_brake_repair": {
+      "triggerCues": [
+        "答应过",
+        "没办",
+        "提醒",
+        "待办",
+        "忘了",
+        "自行车",
+        "刹车"
+      ]
+    },
+    "slot:relationship.open_loop:bike_brake_resolved": {
+      "triggerCues": [
+        "自行车",
+        "刹车",
+        "修好",
+        "车推去巷口"
+      ]
+    },
+    "slot:relationship.open_loop:passport_renewal_reminder": {
+      "triggerCues": [
+        "下周二",
+        "护照",
+        "要办的小事",
+        "续签"
+      ]
+    },
+    "slot:relationship.open_loop:passport_resolved": {
+      "triggerCues": [
+        "护照",
+        "寄出去",
+        "护照续签材料"
+      ]
+    },
+    "slot:user.support_pattern:no_lecture_quiet_company": {
+      "triggerCues": [
+        "开会",
+        "烦死了",
+        "好烦",
+        "被否",
+        "吐槽",
+        "讲大道理",
+        "心情差"
+      ]
+    },
+    "slot:user.support_pattern:actionable_small_steps_when_anxious": {
+      "triggerCues": [
+        "当众批",
+        "复盘",
+        "领导",
+        "焦虑",
+        "拆步骤"
+      ]
+    },
+    "slot:user.support_pattern:quiet_white_noise_when_tired": {
+      "triggerCues": [
+        "安静待会儿",
+        "白噪音",
+        "不用陪我聊"
+      ]
+    },
+    "slot:user.preference_life:ukulele_daily_practice": {
+      "triggerCues": [
+        "尤克里里",
+        "弹十分钟",
+        "下班弹",
+        "正事",
+        "记住"
+      ]
+    },
+    "slot:user.goal:move_closer_to_office": {
+      "triggerCues": [
+        "正事",
+        "记住",
+        "换房",
+        "离公司近",
+        "合租室友"
+      ]
+    },
+    "slot:user.preference_life:light_dinner_tomato_egg_noodles": {
+      "triggerCues": [
+        "清淡",
+        "煮面",
+        "煮啥",
+        "番茄鸡蛋面",
+        "想吃清淡"
+      ]
+    },
+    "slot:user.preference_life:light_lunch_salad": {
+      "triggerCues": [
+        "中午点哪家",
+        "吃啥",
+        "轻食",
+        "沙拉",
+        "不知道吃"
+      ]
+    },
+    "slot:user.preference_life:weekend_swim_class": {
+      "triggerCues": [
+        "游泳",
+        "值得",
+        "游两次"
+      ]
+    },
+    "slot:user.goal:adopt_calico_cat_consider": {
+      "triggerCues": [
+        "领养",
+        "三花猫",
+        "值得",
+        "照顾不过来"
+      ]
+    },
+    "slot:user.goal:learn_rust_systems": {
+      "triggerCues": [
+        "目标",
+        "坚持做成",
+        "学 Rust",
+        "Rust",
+        "辞职",
+        "民宿"
+      ]
+    },
+    "slot:user.goal:pass_pmp_certification": {
+      "triggerCues": [
+        "考证",
+        "转行",
+        "盘盘明年",
+        "PMP"
+      ]
+    },
+    "slot:user.preference_life:hot_barley_tea": {
+      "triggerCues": [
+        "好困啊",
+        "提神",
+        "犯困",
+        "暖胃",
+        "来杯喝的"
+      ]
+    },
+    "slot:user.preference_life:gentle_piano_background_music": {
+      "triggerCues": [
+        "背景音",
+        "写代码",
+        "声音",
+        "钢琴曲",
+        "耳朵"
+      ]
+    },
+    "slot:user.preference_life:evening_millet_porridge": {
+      "triggerCues": [
+        "好饿",
+        "热乎",
+        "小米粥"
+      ]
+    },
+    "slot:user.preference_life:daily_top_three_sticky_notes": {
+      "triggerCues": [
+        "三件事",
+        "便签",
+        "要紧事",
+        "学习计划",
+        "模板",
+        "习惯"
+      ]
+    },
+    "slot:user.preference_life:english_speaking_practice": {
+      "triggerCues": [
+        "口语",
+        "打卡",
+        "练习计划"
+      ]
+    },
+    "slot:user.preference_life:weekend_documentary_quiet": {
+      "triggerCues": [
+        "纪录片",
+        "安静度个假",
+        "想放松",
+        "放松下"
+      ]
+    },
+    "slot:user.preference_life:weekend_sleep_in_natural": {
+      "triggerCues": [
+        "周六",
+        "睡懒觉",
+        "懒觉",
+        "补觉"
+      ]
+    },
+    "slot:user.preference_life:dry_heating_dislike": {
+      "triggerCues": [
+        "降温",
+        "怕冷",
+        "暖气",
+        "裹"
+      ]
+    },
+    "slot:user.preference_life:weekend_outdoor_cycling": {
+      "triggerCues": [
+        "骑车",
+        "出门",
+        "透透气",
+        "走走",
+        "想去哪",
+        "出主意",
+        "想出门"
+      ]
+    },
+    "slot:user.preference_life:weekend_homebody_hypothesis": {
+      "epistemicKind": "hypothesis",
+      "triggerCues": [
+        "周末",
+        "宅",
+        "室内",
+        "游戏"
+      ]
+    },
+    "slot:user.preference_life:cold_sensitive_hypothesis": {
+      "epistemicKind": "hypothesis",
+      "triggerCues": [
+        "怕冷",
+        "降温",
+        "裹"
+      ]
+    },
+    "slot:user.preference_life:iced_americano": {
+      "triggerCues": [
+        "冰美式",
+        "咖啡",
+        "提神"
+      ]
+    },
+    "slot:user.preference_life:loud_electronic_music_headphones": {
+      "triggerCues": [
+        "电子乐",
+        "降噪耳机",
+        "音乐"
+      ]
+    },
+    "slot:user.preference_life:peanut_allergy": {
+      "triggerCues": [
+        "花生",
+        "花生酥",
+        "过敏"
+      ]
+    },
+    "slot:user.preference_life:orange_cat_nian_gao_weight": {
+      "triggerCues": [
+        "年糕",
+        "猫粮",
+        "控制体重",
+        "猫"
+      ]
+    },
+    "slot:user.preference_life:keychron_q1_tea_switch": {
+      "triggerCues": [
+        "键盘",
+        "新键盘",
+        "Keychron"
+      ]
+    },
+    "slot:user.preference_life:mx_master_3s_mouse": {
+      "triggerCues": [
+        "鼠标",
+        "新鼠标",
+        "MX Master"
+      ]
+    },
+    "slot:user.preference_interaction:concise_direct": {
+      "triggerCues": [
+        "说句早安",
+        "别念",
+        "简单说",
+        "直接说重点"
+      ]
+    },
+    "slot:user.preference_interaction:no_auto_subscription_without_approval": {
+      "triggerCues": [
+        "自动续费",
+        "理财课",
+        "扣款",
+        "续费"
+      ]
+    },
+    "slot:user.preference_interaction:weekend_work_and_writes_need_approval": {
+      "triggerCues": [
+        "临时需求",
+        "周末接",
+        "周末别",
+        "合并 PR",
+        "审批"
+      ]
+    },
+    "slot:user.psychology_pattern:late_night_migraine": {
+      "triggerCues": [
+        "脑袋",
+        "隐隐作痛",
+        "头又",
+        "头疼",
+        "偏头痛"
+      ]
+    },
+    "slot:user.psychology_pattern:cervical_strain_long_sitting": {
+      "triggerCues": [
+        "肩颈",
+        "肩膀",
+        "发紧",
+        "发麻",
+        "脖子"
+      ]
+    },
+    "slot:user.somatic_trace:late_night_sofa_recharge": {
+      "triggerCues": [
+        "好累啊不想动",
+        "不想动",
+        "瘫在沙发",
+        "累瘫"
+      ]
+    },
+    "slot:user.somatic_trace:late_night_slow_voice": {
+      "triggerCues": [
+        "脑子转不动",
+        "脑子",
+        "转不动",
+        "凌晨一点"
+      ]
+    },
+    "slot:user.reality_context:ts2345_fast_clock": {
+      "triggerCues": [
+        "TypeScript",
+        "TS2345",
+        "CI",
+        "fast-clock"
+      ]
+    },
+    "slot:user.reality_context:go_race_pr147": {
+      "triggerCues": [
+        "Go",
+        "race",
+        "DATA RACE",
+        "PR #147",
+        "channel"
+      ]
+    },
+    "slot:shared.emotional_event:react_hydration_ci_green": {
+      "triggerCues": [
+        "hydration",
+        "终于绿了",
+        "脑子转不动"
+      ]
+    },
+    "slot:shared.emotional_event:cpp_segfault_fixed": {
+      "triggerCues": [
+        "segfault",
+        "编译过了",
+        "瘫了",
+        "今晚必须好好吃",
+        "总算过了"
+      ]
+    },
+    "slot:relationship.framework:caramel_meteor_sign": {
+      "triggerCues": [
+        "星星灯",
+        "暗号",
+        "暖黄"
+      ]
+    },
+    "slot:relationship.gift:paper_star_jar": {
+      "triggerCues": [
+        "玻璃罐",
+        "书架",
+        "纸星星"
+      ]
+    },
+    "slot:relationship.gift:half_marathon_medal_B0421": {
+      "triggerCues": [
+        "半马奖牌",
+        "奖牌",
+        "屏幕旁边",
+        "哪一场"
+      ]
+    },
+    "slot:relationship.framework:birthday_longevity_noodles": {
+      "triggerCues": [
+        "生日",
+        "老规矩",
+        "长寿面",
+        "吃面"
+      ]
+    },
+    "slot:shared.storyworld_state:anniversary_banner_ready": {
+      "triggerCues": [
+        "周年庆",
+        "横幅",
+        "上面写的",
+        "写的是啥"
+      ]
+    },
+    "slot:relationship.gift:helia_birthday_projector_secret": {
+      "triggerCues": [
+        "生日",
+        "惊喜",
+        "投影仪"
+      ]
+    },
+    "slot:relationship.gift:momo_guitar_secret": {
+      "triggerCues": [
+        "周年庆",
+        "节目",
+        "吉他"
+      ]
+    },
+    "slot:relationship.emotional_residue:family_cry_night": {
+      "triggerCues": [
+        "妈妈",
+        "吵架",
+        "被子",
+        "哭"
+      ]
+    },
+    "slot:user.psychology_pattern:private_low_mood": {
+      "triggerCues": [
+        "妈妈",
+        "吵架",
+        "哭"
+      ]
+    },
+    "slot:relationship.emotional_residue:lonely_night": {
+      "triggerCues": [
+        "外地",
+        "打拼",
+        "绷不住"
+      ]
+    },
+    "slot:user.psychology_pattern:burnout_private": {
+      "triggerCues": [
+        "绷不住",
+        "外地",
+        "心累"
+      ]
+    },
+    "slot:relationship.emotional_residue:grandma_anniversary_grief": {
+      "triggerCues": [
+        "外婆",
+        "忌日"
+      ]
+    },
+    "slot:shared.emotional_event:grandma_anniversary_heavy": {
+      "triggerCues": [
+        "外婆",
+        "忌日"
+      ]
+    },
+    "slot:relationship.emotional_residue:job_loss_nightmare": {
+      "triggerCues": [
+        "失业",
+        "噩梦",
+        "惊醒"
+      ]
+    },
+    "slot:user.psychology_pattern:job_loss_trauma": {
+      "triggerCues": [
+        "失业",
+        "后怕"
+      ]
+    },
+    "slot:user.goal:quit_job_yunnan_inn": {
+      "triggerCues": [
+        "云南",
+        "民宿"
+      ]
+    },
+    "slot:user.goal:standup_comedy_career": {
+      "triggerCues": [
+        "脱口秀",
+        "段子"
+      ]
+    }
   }
 }
