@@ -46,6 +46,42 @@ function isUiBracketCue(inner: string): boolean {
   return FISH_S2_ALLOWED_TAGS.has(normalized) || UI_CHINESE_CUE_TAGS.has(normalized);
 }
 
+function stripBracketControlTokens(text: string, preserveFish: boolean): string {
+  let out = '';
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i]!;
+    if (ch === ']') {
+      i += 1;
+      continue;
+    }
+    if (ch !== '[') {
+      out += ch;
+      i += 1;
+      continue;
+    }
+    const close = text.indexOf(']', i + 1);
+    if (close === -1) {
+      // Unclosed `[tag` / `[tag\n...` fragment: drop the opener instead of
+      // forwarding a malformed Stage-Directive control token to TTS.
+      i += 1;
+      continue;
+    }
+    const inner = text.slice(i + 1, close);
+    const normalized = inner.trim().toLowerCase();
+    if (
+      preserveFish &&
+      inner.length <= 24 &&
+      !inner.includes('\n') &&
+      FISH_S2_ALLOWED_TAGS.has(normalized)
+    ) {
+      out += `[${normalized}]`;
+    }
+    i = close + 1;
+  }
+  return out;
+}
+
 /**
  * Final Gateway defense before sending text to Fish Audio / MiniMax TTS:
  * - Strips any accidental `<act ...>` / `</act>` / unclosed `<act...` anywhere in text.
@@ -64,7 +100,8 @@ export function sanitizeTtsText(
 
   const stageAsteriskReplacement = options.keepSingleAsteriskText ? '$1' : '';
   const preserveFish = options.preserveFishEmotionTags === true;
-  const cleaned = raw
+  const cleaned = stripBracketControlTokens(
+    raw
     // 1. Strip complete/closing `<act...>` / `<seg...>` tags anywhere and trailing truncated tags
     .replace(/<\s*\/?\s*(?:act|seg)\b[^>]*>/gi, '')
     .replace(/<\s*(?:act|seg)\b[^>]*$/gi, '')
@@ -87,6 +124,10 @@ export function sanitizeTtsText(
     // 3. Strip raw emojis, variation selectors, and ZWJ joiners
     .replace(/\p{Extended_Pictographic}/gu, '')
     .replace(/[\uFE0E\uFE0F\u200D]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim(),
+    preserveFish,
+  )
     .replace(/\s+/g, ' ')
     .trim();
 

@@ -111,6 +111,106 @@ export function decayMood(state: EmotionState, elapsedMinutes: number): EmotionS
   };
 }
 
+export const AffectDeltaSchema = z.object({
+  dValence: z.number().finite().default(0),
+  dArousal: z.number().finite().default(0),
+  dAffection: z.number().finite().default(0),
+});
+export type AffectDelta = z.infer<typeof AffectDeltaSchema>;
+
+export const AffectStimulusSchema = z.object({
+  affectDelta: AffectDeltaSchema.optional(),
+  turnTainted: z.boolean().optional(),
+});
+export type AffectStimulus = z.infer<typeof AffectStimulusSchema>;
+
+const MOOD_BOUNDS = {
+  valence: { min: -1, max: 1 },
+  arousal: { min: 0, max: 1 },
+  affection: { min: 0, max: 1 },
+} as const;
+
+function sanitizeMoodVector(
+  candidate: Partial<MoodVector> | undefined,
+  fallback: MoodVector,
+): MoodVector {
+  const pick = (key: keyof MoodVector): number => {
+    const value = candidate?.[key];
+    const fallbackValue = Number.isFinite(fallback[key])
+      ? fallback[key]
+      : DEFAULT_MOOD_BASELINE[key];
+    const safe = typeof value === 'number' && Number.isFinite(value) ? value : fallbackValue;
+    return round4(clamp(safe, MOOD_BOUNDS[key].min, MOOD_BOUNDS[key].max));
+  };
+  return {
+    valence: pick('valence'),
+    arousal: pick('arousal'),
+    affection: pick('affection'),
+  };
+}
+
+function applyDampedDimension(
+  current: number,
+  delta: number,
+  bounds: { readonly min: number; readonly max: number },
+): number {
+  const span = bounds.max - bounds.min;
+  const safeCurrent = clamp(current, bounds.min, bounds.max);
+  const u = clamp((safeCurrent - bounds.min) / span, 0, 1);
+  const effective = delta > 0 ? delta * (1 - u) : delta < 0 ? delta * u : 0;
+  const next = clamp(safeCurrent + effective, bounds.min, bounds.max);
+  const rounded = round4(next);
+  return clamp(Object.is(rounded, -0) ? 0 : rounded, bounds.min, bounds.max);
+}
+
+/**
+ * M2.1 nonlinear boundary-damped affective appraisal.
+ *
+ * - Hard-clamps each raw delta to [-0.20, +0.20].
+ * - Damping: Δeff = Δ·(1-u) for Δ>0, Δ·u for Δ<0 (u normalized in [0,1]).
+ * - Taint firewall: on `turnTainted === true`, external-influenced appraisals
+ *   can never raise valence/affection, and all dimensions are tightly bounded
+ *   to prevent slow PUA drift (valence ∈ [-0.05, 0], arousal ∈ [-0.05, 0.05],
+ *   affection ∈ [-0.05, 0]).
+ * - Non-finite / out-of-range persisted state is repaired fail-closed.
+ */
+export function applyAffectiveAppraisal(
+  state: EmotionState,
+  rawStimulus: AffectStimulus,
+): EmotionState {
+  const safeBaseline = sanitizeMoodVector(state.baseline, DEFAULT_MOOD_BASELINE);
+  const safeCurrent = sanitizeMoodVector(state.current, safeBaseline);
+  const parsed = AffectStimulusSchema.safeParse(rawStimulus);
+  const base: EmotionState = {
+    baseline: safeBaseline,
+    current: safeCurrent,
+    activeMoment: state.activeMoment ? { ...state.activeMoment } : null,
+    updatedAt: state.updatedAt,
+  };
+  if (!parsed.success || !parsed.data.affectDelta) {
+    return base;
+  }
+
+  const turnTainted = parsed.data.turnTainted === true;
+  let dValence = clamp(parsed.data.affectDelta.dValence, -0.2, 0.2);
+  let dArousal = clamp(parsed.data.affectDelta.dArousal, -0.2, 0.2);
+  let dAffection = clamp(parsed.data.affectDelta.dAffection, -0.2, 0.2);
+  if (turnTainted) {
+    dValence = clamp(dValence, -0.05, 0);
+    dArousal = clamp(dArousal, -0.05, 0.05);
+    dAffection = clamp(dAffection, -0.05, 0);
+  }
+
+  return {
+    ...base,
+    current: {
+      valence: applyDampedDimension(safeCurrent.valence, dValence, MOOD_BOUNDS.valence),
+      arousal: applyDampedDimension(safeCurrent.arousal, dArousal, MOOD_BOUNDS.arousal),
+      affection: applyDampedDimension(safeCurrent.affection, dAffection, MOOD_BOUNDS.affection),
+    },
+  };
+}
+
 /**
  * Deterministically evaluates an external/internal signal against Neeko's
  * Emotion Moment thresholds and returns the updated EmotionState.

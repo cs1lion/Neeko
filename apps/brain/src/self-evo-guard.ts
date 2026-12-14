@@ -73,6 +73,30 @@ export const IMMUTABLE_SECURITY_CORE_RULES: readonly ImmutableSecurityCoreRule[]
 
   // SSRF guard
   {
+    id: 'brain-mcp-client',
+    category: 'auth-csrf',
+    pattern: 'apps/brain/src/tools/mcp-client.ts',
+    matches: exactPathMatcher('apps/brain/src/tools/mcp-client.ts'),
+  },
+  {
+    id: 'brain-remote-task-coordinator',
+    category: 'auth-csrf',
+    pattern: 'apps/brain/src/remote-task-coordinator.ts',
+    matches: exactPathMatcher('apps/brain/src/remote-task-coordinator.ts'),
+  },
+  {
+    id: 'brain-governed',
+    category: 'self-evo-security',
+    pattern: 'apps/brain/src/governed-brain.ts',
+    matches: exactPathMatcher('apps/brain/src/governed-brain.ts'),
+  },
+  {
+    id: 'brain-actions',
+    category: 'self-evo-security',
+    pattern: 'apps/brain/src/actions.ts',
+    matches: exactPathMatcher('apps/brain/src/actions.ts'),
+  },
+  {
     id: 'brain-ssrf-guard',
     category: 'ssrf',
     pattern: 'apps/brain/src/tools/ssrf-guard.ts',
@@ -99,6 +123,12 @@ export const IMMUTABLE_SECURITY_CORE_RULES: readonly ImmutableSecurityCoreRule[]
     category: 'egress-env-sanitization',
     pattern: 'apps/mcp-host/src/coding-runner.ts',
     matches: exactPathMatcher('apps/mcp-host/src/coding-runner.ts'),
+  },
+  {
+    id: 'mcp-playwright-shim',
+    category: 'browser-security',
+    pattern: 'apps/mcp-host/src/playwright-shim.ts',
+    matches: exactPathMatcher('apps/mcp-host/src/playwright-shim.ts'),
   },
   {
     id: 'mcp-durable-driver',
@@ -143,6 +173,18 @@ export const IMMUTABLE_SECURITY_CORE_RULES: readonly ImmutableSecurityCoreRule[]
     category: 'self-evo-security',
     pattern: 'apps/brain/src/self-evo-adapters.ts',
     matches: exactPathMatcher('apps/brain/src/self-evo-adapters.ts'),
+  },
+  {
+    id: 'brain-dreaming-v2',
+    category: 'self-evo-security',
+    pattern: 'apps/brain/src/dreaming-v2.ts',
+    matches: exactPathMatcher('apps/brain/src/dreaming-v2.ts'),
+  },
+  {
+    id: 'brain-projection-subscribers',
+    category: 'self-evo-security',
+    pattern: 'apps/brain/src/projection-subscribers.ts',
+    matches: exactPathMatcher('apps/brain/src/projection-subscribers.ts'),
   },
   {
     id: 'protocol-self-evo',
@@ -208,6 +250,29 @@ export function normalizeRepoPath(rawPath: string): NormalizeRepoPathResult {
     }
     if (seg === '' || seg === '.') {
       continue;
+    }
+    // Windows/NTFS aliasing defenses (fail-closed):
+    // - trailing dots/spaces are stripped by Win32 and alias the real file
+    //   (`security.ts.` == `security.ts`, `.. ` == `..`);
+    // - `:` enables alternate data streams / drive-relative syntax;
+    // - `~N` enables 8.3 short-name aliases (`SECURI~1.TS`).
+    if (/[. ]$/.test(seg)) {
+      return {
+        ok: false,
+        reason: 'Path segment with trailing dot/space is forbidden (Windows path aliasing)',
+      };
+    }
+    if (seg.includes(':')) {
+      return {
+        ok: false,
+        reason: 'Path segment containing ":" is forbidden (Windows ADS/drive syntax)',
+      };
+    }
+    if (/~\d/.test(seg)) {
+      return { ok: false, reason: 'NTFS 8.3 short-name path segment is forbidden' };
+    }
+    if (/[\u0000-\u001f\u007f]/.test(seg)) {
+      return { ok: false, reason: 'Path segment contains control characters' };
     }
     cleanSegments.push(seg);
   }

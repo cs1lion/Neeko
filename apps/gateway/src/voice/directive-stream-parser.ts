@@ -183,6 +183,7 @@ export class DirectiveStreamParser {
   private state: ParserState = 'INIT_WS';
   private prefixBuf = '';
   private tagBuf = '';
+  private closingTagBuf = false;
   private bodyText = '';
   private emittedDirectives = 0;
 
@@ -208,6 +209,17 @@ export class DirectiveStreamParser {
       if ('<act'.startsWith(lower)) return true;
     }
     return false;
+  }
+
+  private isClosingTagPrefix(lower: string): boolean {
+    const match = /^<\s*\/\s*([a-z]*)$/.exec(lower);
+    if (!match) return false;
+    const name = match[1] ?? '';
+    return 'seg'.startsWith(name) || 'act'.startsWith(name);
+  }
+
+  private isCompleteClosingTag(lower: string): boolean {
+    return /^<\s*\/\s*(?:seg|act)$/.test(lower);
   }
 
   private isRecognizedTagStart(lower: string, inline: boolean): boolean {
@@ -271,6 +283,22 @@ export class DirectiveStreamParser {
         this.prefixBuf += ch;
         const lower = this.prefixBuf.toLowerCase();
 
+        if (this.prefixBuf === '<<') {
+          // Flush only the first '<' so an escaped/nested `<<seg...` still gets parsed.
+          this.prefixBuf = '<';
+          emitBody('<');
+          continue;
+        }
+        if (this.isClosingTagPrefix(lower)) {
+          if (this.isCompleteClosingTag(lower)) {
+            this.tagBuf = this.prefixBuf;
+            this.prefixBuf = '';
+            this.closingTagBuf = true;
+            this.state = 'BUFFER_TAG';
+          }
+          continue;
+        }
+
         if (lower.length <= 4) {
           if (!this.isRecognizedPrefix(lower, true)) {
             const flushed = this.prefixBuf;
@@ -288,6 +316,7 @@ export class DirectiveStreamParser {
             this.state = 'PASSTHROUGH';
             this.emitDirectiveAttrs(raw);
           } else {
+            this.closingTagBuf = false;
             this.tagBuf = this.prefixBuf;
             this.prefixBuf = '';
             this.state = 'BUFFER_TAG';
@@ -327,6 +356,21 @@ export class DirectiveStreamParser {
         this.prefixBuf += ch;
         const lower = this.prefixBuf.toLowerCase();
 
+        if (this.prefixBuf === '<<') {
+          this.prefixBuf = '<';
+          emitBody('<');
+          continue;
+        }
+        if (this.isClosingTagPrefix(lower)) {
+          if (this.isCompleteClosingTag(lower)) {
+            this.tagBuf = this.prefixBuf;
+            this.prefixBuf = '';
+            this.closingTagBuf = true;
+            this.state = 'BUFFER_TAG';
+          }
+          continue;
+        }
+
         if (lower.length <= 4) {
           if (!this.isRecognizedPrefix(lower, false)) {
             const flushed = this.prefixBuf;
@@ -345,6 +389,7 @@ export class DirectiveStreamParser {
             this.state = 'PASSTHROUGH';
             this.emitDirectiveAttrs(raw);
           } else {
+            this.closingTagBuf = false;
             this.tagBuf = this.prefixBuf;
             this.prefixBuf = '';
             this.state = 'BUFFER_TAG';
@@ -381,12 +426,17 @@ export class DirectiveStreamParser {
           const raw = this.tagBuf;
           this.tagBuf = '';
           this.state = 'PASSTHROUGH';
-          this.emitDirectiveAttrs(raw);
+          if (this.closingTagBuf) {
+            this.closingTagBuf = false;
+          } else {
+            this.emitDirectiveAttrs(raw);
+          }
           continue;
         }
         if (this.tagBuf.length >= this.maxTagLength) {
           // Oversized unclosed tag: safely discard the broken buffer & trailing ASCII attrs
           this.tagBuf = '';
+          this.closingTagBuf = false;
           this.state = 'SKIP_BROKEN_TAG';
         }
       }
@@ -399,7 +449,11 @@ export class DirectiveStreamParser {
     let flushed = '';
     if ((this.state === 'CHECK_PREFIX' || this.state === 'INLINE_CHECK_PREFIX') && this.prefixBuf) {
       const lower = this.prefixBuf.toLowerCase();
-      if (!lower.startsWith('<act') && !lower.startsWith('<seg')) {
+      if (
+        !lower.startsWith('<act') &&
+        !lower.startsWith('<seg') &&
+        !this.isClosingTagPrefix(lower)
+      ) {
         const remaining = this.maxBodyChars - this.bodyText.length;
         const safe =
           remaining <= 0
@@ -416,6 +470,7 @@ export class DirectiveStreamParser {
     }
     this.prefixBuf = '';
     this.tagBuf = '';
+    this.closingTagBuf = false;
     this.state = 'PASSTHROUGH';
     return flushed;
   }

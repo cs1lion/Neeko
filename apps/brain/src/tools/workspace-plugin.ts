@@ -44,7 +44,7 @@ const WORKSPACE_ACTIONS: readonly ActionDescriptor[] = [
         content: { type: 'string' },
       },
     },
-    requiresApproval: false,
+    requiresApproval: true,
   },
 ];
 

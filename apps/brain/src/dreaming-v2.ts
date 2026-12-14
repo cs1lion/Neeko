@@ -117,9 +117,31 @@ export async function runChunkedDreamingV2(
     excludeExternalUntrusted: true,
   });
 
-  const epSourceIds = new Set(
-    cleanEpisodes.map((ep) => ep.sourceEventId).filter((v): v is string => Boolean(v)),
-  );
+  // Track clean episodes already representing an inbox event across ALL seqs:
+  // an episode written with a canonical id (e.g. ep_collab_approval_*) for an
+  // event is consumed once; without this, the legacy event resurfaces after the
+  // episode cursor advances past it and breaks same-day Dreaming idempotency.
+  const epSourceIds = new Set<string>();
+  for (const ep of cleanEpisodes) {
+    if (ep.sourceEventId) epSourceIds.add(ep.sourceEventId);
+  }
+  let scanAfterSeq = 0;
+  let scannedEpisodes = 0;
+  while (scannedEpisodes < 20_000) {
+    const page = options.brainStore.listEpisodesAfterSeq(scanAfterSeq, {
+      limit: 500,
+      excludeTainted: true,
+      excludeExternalUntrusted: true,
+    });
+    for (const ep of page) {
+      if (ep.sourceEventId) epSourceIds.add(ep.sourceEventId);
+    }
+    scannedEpisodes += page.length;
+    if (page.length < 500) break;
+    const lastSeq = page[page.length - 1]?.seq ?? scanAfterSeq;
+    if (lastSeq <= scanAfterSeq) break;
+    scanAfterSeq = lastSeq;
+  }
   const legacyEvents = (options.legacyCompletedEvents ?? []).filter(
     (evt) =>
       !digestedSet.has(evt.id) &&
@@ -388,13 +410,14 @@ export async function runChunkedDreamingV2(
       updatedNoteSlugs.add(saved.slug);
     }
 
-    // Persist MindMem slot updates anchored strictly to clean batch episodes
+    // Persist MindMem slot updates anchored strictly to clean batch episodes.
+    // R02 / HaluMem provenance gate: never fabricate provenance from unrelated
+    // batch episodes; drop any update with zero valid clean provenance.
     for (const slotUpd of digest.slotUpdates ?? []) {
       const cleanProvenance = slotUpd.provenanceEpisodeIds.filter((id) => batchIds.has(id));
-      const fallbackProv =
-        cleanProvenance.length > 0
-          ? cleanProvenance
-          : batch.filter((b) => b.episode).slice(0, 3).map((b) => b.id);
+      if (cleanProvenance.length === 0) {
+        continue;
+      }
       const savedSlot = options.brainStore.upsertMentalStateSlot({
         slotKey: slotUpd.slotKey,
         summaryText: slotUpd.summaryText,
@@ -407,7 +430,7 @@ export async function runChunkedDreamingV2(
         confidence: slotUpd.confidence,
         modeAffinity: slotUpd.modeAffinity,
         triggerCues: slotUpd.triggerCues,
-        provenanceEpisodeIds: fallbackProv,
+        provenanceEpisodeIds: cleanProvenance,
         updatedAt: batchNowIso,
       });
       updatedSlotKeys.add(savedSlot.slotKey);

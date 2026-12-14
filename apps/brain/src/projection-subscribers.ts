@@ -400,7 +400,7 @@ export function appendRemoteTaskTerminalEpisode(
     summary: `远程任务${statusLabel}：${toolName}${summaryText ? ` · ${summaryText.slice(0, 120)}` : ''}`,
     content: contentLines.join('\n'),
     origin: 'agent_inferred',
-    tainted: false,
+    tainted: true,
     modeAffinity: 'work',
     sourceEventId: input.sourceEventId ?? null,
     metadata: {

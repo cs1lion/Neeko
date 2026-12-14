@@ -256,7 +256,7 @@ describe('M1.2 projection subscribers', () => {
       const terminal = episodes.find((e) => e.id.startsWith('ep_collab_task_'));
       expect(terminal).toMatchObject({
         origin: 'agent_inferred',
-        tainted: false,
+        tainted: true,
         modeAffinity: 'work',
         source: 'mcp_host',
       });

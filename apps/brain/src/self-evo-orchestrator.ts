@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   SelfEvoFuseConfigSchema,
   SelfEvoRunRecordSchema,
@@ -21,6 +23,7 @@ import {
   assertSelfEvoDiffAllowed,
   classifySelfEvoTier,
   evaluateTaintFirewall,
+  normalizeRepoPath,
 } from './self-evo-guard.js';
 
 /**
@@ -377,6 +380,47 @@ export class SelfEvoOrchestrator {
     const diffGate = assertSelfEvoDiffAllowed(outcome.changedPaths, runWithCost.tier);
     if (!diffGate.allowed) {
       abortAndThrow('diff_security_gate_rejected', diffGate.reason);
+    }
+
+    // Symlink/junction hardening: a lexically harmless path inside the worktree
+    // (e.g. docs/linked-src/security.ts) can still alias an L4 protected file on
+    // disk. Fail closed when the real worktree exists and any diff path traverses
+    // or targets a symlink, or escapes the worktree root via realpath.
+    const worktreePath = runWithCost.worktreePath?.trim() ?? '';
+    if (worktreePath.length > 0 && fs.existsSync(worktreePath)) {
+      const worktreeRealRoot = fs.realpathSync(worktreePath);
+      for (const rawPath of outcome.changedPaths) {
+        const norm = normalizeRepoPath(rawPath);
+        if (!norm.ok) continue;
+        const segments = norm.normalized.split('/');
+        let cursor = worktreePath;
+        let symlinkHit = false;
+        for (const segment of segments) {
+          cursor = path.join(cursor, segment);
+          try {
+            const stat = fs.lstatSync(cursor);
+            if (stat.isSymbolicLink()) {
+              symlinkHit = true;
+              break;
+            }
+          } catch {
+            break;
+          }
+        }
+        if (symlinkHit) {
+          abortAndThrow('symlink_path_forbidden', norm.normalized);
+        }
+        try {
+          const targetReal = fs.realpathSync(path.join(worktreePath, ...segments));
+          const rel = path.relative(worktreeRealRoot, targetReal);
+          if (rel.startsWith('..') || path.isAbsolute(rel)) {
+            abortAndThrow('worktree_path_escape_forbidden', norm.normalized);
+          }
+        } catch (err) {
+          const code = (err as NodeJS.ErrnoException | null)?.code;
+          if (code !== 'ENOENT') throw err;
+        }
+      }
     }
 
     const branchName = runWithCost.branchName?.trim() ?? '';
