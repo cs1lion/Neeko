@@ -5,7 +5,12 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { systemClock, type BrainDeltaEvent } from '../../packages/protocol/src/index.js';
+import { performance } from 'node:perf_hooks';
+import {
+  systemClock,
+  type BrainDeltaEvent,
+  type ProjectionEvent,
+} from '../../packages/protocol/src/index.js';
 import {
   ATTR,
   SPAN_NAMES,
@@ -21,7 +26,9 @@ import {
   CompositeActionRegistry,
   GovernedBrain,
   RemoteTaskCoordinator,
+  SessionMonitor,
   SqliteBrainStore,
+  UnifiedProjectionBus,
   type StoredApprovalRecord,
 } from '../../apps/brain/src/index.js';
 import { McpActionPlugin } from '../../apps/brain/src/tools/mcp-plugin.js';
@@ -214,6 +221,52 @@ describe('remote task end-to-end (real MCP server + real HMAC callbacks)', () =>
       brainStore.init();
       cleanups.push(async () => brainStore.close());
 
+      // Warm SQLite statement / page caches so the <2ms emit gate below
+      // measures the production write+emit path, not first-insert page setup.
+      const warmupIso = clock.nowIso();
+      brainStore.createRemoteTaskIdempotent({
+        jobId: 'job_it_warmup',
+        requestId: 'req_it_warmup',
+        hostId: HOST_ID,
+        toolName: 'coding.run_task',
+        domain: 'coding',
+        status: 'completed',
+        summary: 'warmup',
+        artifactRefs: [],
+        createdAt: warmupIso,
+        updatedAt: warmupIso,
+      });
+      brainStore.upsertAgentSession({
+        sessionId: 'sess_job_it_warmup',
+        jobId: 'job_it_warmup',
+        requestId: 'req_it_warmup',
+        hostId: HOST_ID,
+        mode: 'coding',
+        status: 'completed',
+        title: 'coding.run_task',
+        summary: 'warmup',
+        worktreePath: null,
+        approvalId: null,
+        costUsdMicros: 0,
+        budgetUsdMicros: null,
+        inputTokens: 0,
+        outputTokens: 0,
+        artifactRefs: [],
+        errorMessage: null,
+        createdAt: warmupIso,
+        updatedAt: warmupIso,
+        endedAt: warmupIso,
+      });
+
+      // M1.1: unified projection bus + on-demand SessionMonitor across the real
+      // remote-task loop (no mocked MCP/callback contracts).
+      const projectionBus = new UnifiedProjectionBus({ maxHistory: 100 });
+      const projectionEvents: Array<{ event: ProjectionEvent; atMs: number }> = [];
+      projectionBus.subscribe((event) => {
+        projectionEvents.push({ event, atMs: performance.now() });
+      });
+      let submitControlReturnedAtMs = -1;
+
       let brain: GovernedBrain | null = null;
       const receiver = await startGatewayReceiver({
         secret: CALLBACK_SECRET,
@@ -288,23 +341,43 @@ describe('remote task end-to-end (real MCP server + real HMAC callbacks)', () =>
 
       const coordinator = new RemoteTaskCoordinator({
         brainStore,
-        mcpPlugin,
+        mcpPlugin: {
+          invokeControlTool: async (toolName, args) => {
+            const result = await mcpPlugin.invokeControlTool(toolName, args);
+            if (toolName === 'tasks.submit') {
+              submitControlReturnedAtMs = performance.now();
+            }
+            return result;
+          },
+        },
         clock,
         hostId: HOST_ID,
         callbackUrl: receiver.url,
         stalePollAfterMs: 2_000,
         defaultTtlMs: 120_000,
+        projectionBus,
       });
+      const sessionMonitor = new SessionMonitor({
+        brainStore,
+        mcpCaller: mcpPlugin,
+        projectionBus,
+        clock,
+        pollIntervalMs: 60_000,
+      });
+      cleanups.push(async () => sessionMonitor.dispose());
       brain = new GovernedBrain({
         brainStore,
         memoryStore,
         clock,
         workerId: 'it-remote-task',
         remoteTaskCoordinator: coordinator,
+        projectionBus,
         tracer: brainTelemetry.tracer,
       });
       await brain.start();
       cleanups.push(async () => brain?.stop());
+      sessionMonitor.syncRunningState();
+      expect(sessionMonitor.isRunning()).toBe(false);
 
       const registry = new CompositeActionRegistry(
         [
@@ -355,6 +428,25 @@ describe('remote task end-to-end (real MCP server + real HMAC callbacks)', () =>
       expect(jobId.length).toBeGreaterThan(0);
       expect(brainStore.getRemoteTask(jobId)?.status).toBe('queued');
       expect(brainStore.getRemoteTask(jobId)?.traceparent?.split('-')[1]).toBe(clientTraceId);
+      // M1.1 gate: submit auto-creates agent_sessions and emits session.started <2ms.
+      const linkedSession = brainStore.getAgentSessionByJobId(jobId);
+      expect(linkedSession).toMatchObject({
+        sessionId: `sess_${jobId}`,
+        jobId,
+        mode: 'coding',
+        status: 'queued',
+        title: 'coding.run_task',
+      });
+      const startedProjection = projectionEvents.find(
+        (item) =>
+          item.event.kind === 'session.started' &&
+          item.event.sessionId === `sess_${jobId}`,
+      );
+      expect(startedProjection).toBeDefined();
+      expect(submitControlReturnedAtMs).toBeGreaterThan(0);
+      expect(startedProjection!.atMs - submitControlReturnedAtMs).toBeGreaterThanOrEqual(0);
+      expect(startedProjection!.atMs - submitControlReturnedAtMs).toBeLessThan(2);
+      expect(sessionMonitor.isRunning()).toBe(true);
 
       // 2. Signed need_approval reaches the Brain and mints a DeferredApproval.
       const approval = await waitFor<StoredApprovalRecord>(async () => {
@@ -369,6 +461,12 @@ describe('remote task end-to-end (real MCP server + real HMAC callbacks)', () =>
       const hostJob = jobManager.getStatus(jobId);
       expect(hostJob?.status).toBe('waiting_approval');
       expect(hostJob?.approvalId).toBeTruthy();
+      const waitingSnapshot = await brain.getSnapshot();
+      expect(
+        waitingSnapshot.activeAgentSessions?.some(
+          (session) => session.sessionId === `sess_${jobId}`,
+        ),
+      ).toBe(true);
 
       // 3. P0-1 regression guard: the two ids differ, and the Brain-side id is
       //    rejected by the host — this is exactly the old failure mode.
@@ -398,6 +496,9 @@ describe('remote task end-to-end (real MCP server + real HMAC callbacks)', () =>
       const finished = brainStore.getRemoteTask(jobId);
       expect(finished?.artifactRefs[0]?.uri).toContain('pull/100');
       expect(brainStore.listActiveRemoteTasks()).toHaveLength(0);
+      // M1.1 gate: terminal callback drains the last active session -> monitor stops.
+      expect(brainStore.getAgentSessionByJobId(jobId)?.status).toBe('completed');
+      expect(sessionMonitor.isRunning()).toBe(false);
       expect(deltas.some((d) => d.kind === 'approval.updated')).toBe(true);
       expect(
         deltas.some((d) => d.kind === 'outbox.message' && d.message.content.includes('pull/100')),

@@ -181,7 +181,9 @@ export class RemoteTaskCoordinator {
     args: Record<string, unknown>,
     created: boolean,
   ): AgentSessionRecord {
-    const existing = this.brainStore.getAgentSessionByJobId(task.jobId);
+    // Newly created task rows are guaranteed to have no linked session yet, so
+    // skip the extra SELECT on the hot submit path (<2ms projection gate).
+    const existing = created ? null : this.brainStore.getAgentSessionByJobId(task.jobId);
     if (existing && !created) {
       return existing;
     }

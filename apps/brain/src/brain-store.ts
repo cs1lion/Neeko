@@ -2490,10 +2490,9 @@ export class SqliteBrainStore implements BrainStore {
       validated.endedAt,
     );
 
-    const saved = this.prepareCached('SELECT * FROM agent_sessions WHERE session_id = ?').get(
-      validated.sessionId,
-    ) as Parameters<SqliteBrainStore['mapAgentSessionRow']>[0];
-    return this.mapAgentSessionRow(saved);
+    // INSERT ... ON CONFLICT writes every column from `validated`, so returning
+    // it directly avoids a redundant round-trip SELECT on the <2ms submit path.
+    return validated;
   }
 
   public getAgentSession(sessionId: string): AgentSessionRecord | null {
