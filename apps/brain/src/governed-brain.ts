@@ -13,6 +13,7 @@ import {
   DeferredApprovalSchema,
   emotionToAvatarHint,
   evaluateEmotionMoment,
+  isTerminalRemoteTaskStatus,
   mapWmoCodeToWeatherCondition,
   MindReasonerStrategySchema,
   RoomInteractionPayloadSchema,
@@ -25,6 +26,7 @@ import {
   type MindReasonerStrategy,
   type OutboxMessage,
   type ReasoningMessage,
+  type RemoteTask,
   type RoomAmbientState,
   type RoomWeatherState,
   type SimulateEventRequest,
@@ -41,6 +43,11 @@ import { LeaseLostError, type StoredApprovalRecord, type StoredInboxEvent } from
 import { OutboxDispatcher } from './outbox.js';
 import { expressWithGuardrails, StubPersonaProvider } from './persona.js';
 import { projectSessionUpdate } from './projection-bus.js';
+import {
+  appendApprovalDecisionEpisode,
+  appendExternalPayloadEpisode,
+  appendRemoteTaskTerminalEpisode,
+} from './projection-subscribers.js';
 import { RemoteTaskCoordinator } from './remote-task-coordinator.js';
 import type { SessionMonitor } from './session-monitor.js';
 import { loadToolRoutingDocument, type SoulLoadResult } from './soul-loader.js';
@@ -1129,6 +1136,22 @@ export class GovernedBrain extends AlwaysOnBrain {
       pendingNotifications.push(message);
     };
 
+    // External callbacks are untrusted payloads: persist the raw wrapped payload
+    // as `external_untrusted + tainted: true` (AST Rule 11 / HaluMem R01), while
+    // only the sanitized engineering summary below may enter work memory.
+    const rawKind = typeof event.payload.kind === 'string' ? event.payload.kind : 'callback';
+    const rawJobId = typeof event.payload.jobId === 'string' ? event.payload.jobId : null;
+    const rawHostId = typeof event.payload.hostId === 'string' ? event.payload.hostId : null;
+    appendExternalPayloadEpisode(this.brainStore, {
+      eventId: event.id,
+      kind: rawKind,
+      jobId: rawJobId,
+      hostId: rawHostId,
+      wrappedPayload: wrapUntrustedData(event.payload),
+      timestamp: nowIso,
+      sourceEventId: event.id,
+    });
+
     const result = await this.remoteTasks.handleTaskEvent(event.payload, notify);
 
     const jobId =
@@ -1146,6 +1169,27 @@ export class GovernedBrain extends AlwaysOnBrain {
           artifactRefs: result.task.artifactRefs,
           errorMessage: result.task.errorMessage ?? null,
           updatedAt: nowIso,
+        });
+      }
+      if (result.applied && isTerminalRemoteTaskStatus(result.task.status)) {
+        appendRemoteTaskTerminalEpisode(this.brainStore, {
+          sessionId: linkedSession?.sessionId ?? null,
+          jobId: result.task.jobId,
+          toolName: result.task.toolName,
+          mode:
+            linkedSession?.mode ??
+            (result.task.domain === 'coding'
+              ? 'coding'
+              : result.task.domain === 'browser'
+                ? 'browser'
+                : 'research'),
+          status: result.task.status,
+          summary: result.task.summary,
+          artifactRefs: result.task.artifactRefs,
+          errorMessage: result.task.errorMessage ?? null,
+          costUsdMicros: linkedSession?.costUsdMicros ?? 0,
+          timestamp: this.clock.nowIso(),
+          sourceEventId: event.id,
         });
       }
     }
@@ -1203,6 +1247,12 @@ export class GovernedBrain extends AlwaysOnBrain {
 
     const deltas: BrainDeltaEvent[] = [];
     const moodState = (await this.memoryStore.loadLiveMoodState(this.clock)).state;
+    let decisionRecord: {
+      decision: 'approved' | 'rejected';
+      executionSummary?: string;
+      executionError?: string;
+    } | null = null;
+    let remoteApprovalTask: RemoteTask | null = null;
 
     if (decision === 'rejected') {
       const rejectedOk = this.brainStore.rejectApprovalIfPending(approvalId, nowIso);
@@ -1221,6 +1271,7 @@ export class GovernedBrain extends AlwaysOnBrain {
       }
 
       const rejected = this.brainStore.getApproval(approvalId);
+      decisionRecord = { decision: 'rejected' };
       if (rejected?.taskProgressId) {
         const task = await this.memoryStore.getTaskProgress(rejected.taskProgressId);
         if (task) {
@@ -1244,7 +1295,8 @@ export class GovernedBrain extends AlwaysOnBrain {
       // Phase 3 (#37): tell the remote host the owner rejected, so the parked
       // task can settle there too (failures are logged inside the coordinator).
       if (rejected && this.remoteTasks && RemoteTaskCoordinator.isMcpHostApproval(rejected)) {
-        await this.remoteTasks.forwardApprovalDecision(rejected, 'rejected');
+        const forwarded = await this.remoteTasks.forwardApprovalDecision(rejected, 'rejected');
+        remoteApprovalTask = forwarded.task;
       }
 
       const personaOut = await expressWithGuardrails(this.getPersonaProviderForTurn(), {
@@ -1318,6 +1370,7 @@ export class GovernedBrain extends AlwaysOnBrain {
       let execResult: Awaited<ReturnType<BuiltinActionRegistry['execute']>>;
       if (this.remoteTasks && RemoteTaskCoordinator.isMcpHostApproval(existing)) {
         const forwarded = await this.remoteTasks.forwardApprovalDecision(existing, 'approved');
+        remoteApprovalTask = forwarded.task;
         execResult = forwarded.forwarded
           ? { success: true, data: { summary: '审批已回传远程主机，任务继续执行' } }
           : { success: false, error: 'tasks.approve_forward_failed' };
@@ -1428,6 +1481,36 @@ export class GovernedBrain extends AlwaysOnBrain {
           });
         }
       }
+
+      decisionRecord = execResult.success
+        ? {
+            decision: 'approved',
+            executionSummary: String(
+              execResult.data?.summary ?? `${existing.summary} 已完成`,
+            ),
+          }
+        : {
+            decision: 'approved',
+            executionError: execResult.error ?? 'action_execution_failed',
+          };
+    }
+
+    if (decisionRecord) {
+      appendApprovalDecisionEpisode(this.brainStore, {
+        approvalId,
+        actionType: existing.actionType,
+        target: existing.target,
+        summary: existing.summary,
+        decision: decisionRecord.decision,
+        ...(decisionRecord.executionSummary !== undefined
+          ? { executionSummary: decisionRecord.executionSummary }
+          : {}),
+        ...(decisionRecord.executionError !== undefined
+          ? { executionError: decisionRecord.executionError }
+          : {}),
+        sourceEventId: event.id,
+        timestamp: this.clock.nowIso(),
+      });
     }
 
     const remainingPending = this.brainStore.listPendingApprovals().length;
@@ -1443,6 +1526,23 @@ export class GovernedBrain extends AlwaysOnBrain {
         : createIdleAmbientState(this.clock.nowIso());
     this.brainStore.setAmbientState(nextAmbient);
     deltas.push({ kind: 'ambient.updated', ambientState: nextAmbient, timestamp: this.clock.nowIso() });
+
+    // Keep the linked agent_session in lockstep with the remote host's ack and
+    // re-project after ambient reset so RoomAmbientSubscriber restores task_focus.
+    if (remoteApprovalTask) {
+      const linkedSession = this.brainStore.getAgentSessionByJobId(remoteApprovalTask.jobId);
+      if (linkedSession) {
+        projectSessionUpdate(this.brainStore, this.projectionBus, linkedSession.sessionId, {
+          status: remoteApprovalTask.status,
+          summary: remoteApprovalTask.summary,
+          approvalId: remoteApprovalTask.approvalId ?? null,
+          artifactRefs: remoteApprovalTask.artifactRefs,
+          errorMessage: remoteApprovalTask.errorMessage ?? null,
+          updatedAt: this.clock.nowIso(),
+        });
+      }
+    }
+
     deltas.push({
       kind: 'memory.updated',
       memorySummary: await this.memoryStore.getMemorySummary(remainingPending),

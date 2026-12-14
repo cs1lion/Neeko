@@ -3,9 +3,22 @@ import {
   UnifiedProjectionBus,
   projectSessionUpdate,
 } from '../../../../apps/brain/src/projection-bus.js';
+import { mapBrainDeltaToServerMessage } from '../../../../apps/gateway/src/brain-event-mapping.js';
 import {
+  LiveConnectionMachine,
+  type SocketLike,
+} from '../../../../apps/client/src/live/connection-machine.js';
+import {
+  PROTOCOL_VERSION,
   createFixedClock,
+  createIdleAmbientState,
+  createInitialEmotionState,
+  emotionToAvatarHint,
+  type AgentSessionRecord,
+  type BrainDeltaEvent,
   type ProjectionEvent,
+  type ServerToClientMessage,
+  type SessionSnapshot,
 } from '../../../../packages/protocol/src/index.js';
 import { runBionicGoldenEval } from '../../eval-runner.js';
 import type {
@@ -20,6 +33,59 @@ import type {
  * Text / Voice / 3D Avatar / HUD synchronization checks.
  */
 export type SyncMetricHooks = ReservedSyncMetricHooks;
+
+class FakeHudSocket implements SocketLike {
+  public readyState = 0;
+  public onopen: (() => void) | null = null;
+  public onmessage: ((ev: { data: string }) => void) | null = null;
+  public onclose: (() => void) | null = null;
+  public onerror: (() => void) | null = null;
+  public readonly sent: string[] = [];
+
+  public send(data: string): void {
+    this.sent.push(data);
+  }
+
+  public close(): void {
+    this.readyState = 3;
+    this.onclose?.();
+  }
+
+  public open(): void {
+    this.readyState = 1;
+    this.onopen?.();
+  }
+
+  public deliver(message: ServerToClientMessage): void {
+    this.onmessage?.({ data: JSON.stringify(message) });
+  }
+}
+
+function makeHudSession(overrides: Partial<AgentSessionRecord> = {}): AgentSessionRecord {
+  const now = '2026-12-14T07:00:00.000Z';
+  return {
+    sessionId: 'sess_hud_1',
+    jobId: 'job_hud_1',
+    requestId: 'req_hud_1',
+    hostId: 'simbox',
+    mode: 'coding',
+    status: 'queued',
+    title: 'coding.run_task',
+    summary: 'Queued on simbox',
+    worktreePath: null,
+    approvalId: null,
+    costUsdMicros: 0,
+    budgetUsdMicros: 5_000_000,
+    inputTokens: 0,
+    outputTokens: 0,
+    artifactRefs: [],
+    errorMessage: null,
+    createdAt: now,
+    updatedAt: now,
+    endedAt: null,
+    ...overrides,
+  };
+}
 
 export const syncSuite: EvalSuite = {
   pillar: 'sync',
@@ -109,6 +175,166 @@ export const syncSuite: EvalSuite = {
       }
     }
 
+    const rCaseStart = performance.now();
+    let sessionHudConsistencyRate = 0;
+    {
+      const clock = createFixedClock('2026-12-14T07:00:00.000Z');
+      const store = new SqliteBrainStore({ dbPath: ':memory:', clock });
+      store.init();
+      let socket: FakeHudSocket | null = null;
+      const machine = new LiveConnectionMachine({
+        wsUrl: 'ws://sync-hud-eval.local/ws',
+        createSocket: () => {
+          socket = new FakeHudSocket();
+          return socket;
+        },
+      });
+      try {
+        const nowIso = clock.nowIso();
+        const emotion = createInitialEmotionState(nowIso);
+        const snapshot: SessionSnapshot = {
+          emotionState: emotion,
+          avatarCommand: emotionToAvatarHint(emotion, clock.nowMs()),
+          ambientState: createIdleAmbientState(nowIso),
+          weatherState: null,
+          pendingApprovals: [],
+          activeCallInvite: null,
+          recentOutbox: [],
+          memorySummary: {
+            diaryCount: 0,
+            noteCount: 0,
+            pendingApprovalCount: 0,
+            lastDreamingDate: null,
+            lastDigestedAt: null,
+          },
+          activeAgentSessions: [],
+        };
+        machine.start();
+        const hudSocket = socket as FakeHudSocket | null;
+        if (!hudSocket) throw new Error('HUD sync eval failed to create socket');
+        hudSocket.open();
+        const serverEpoch = 'sync-hud-epoch';
+        let seq = 1;
+        hudSocket.deliver({
+          protocolVersion: PROTOCOL_VERSION,
+          serverEpoch,
+          seq,
+          timestamp: nowIso,
+          type: 'session.snapshot',
+          snapshot,
+        });
+
+        store.upsertAgentSession(makeHudSession());
+        const bus = new UnifiedProjectionBus();
+        let consistentSteps = 0;
+        let totalSteps = 0;
+
+        const recordStep = (projection: ProjectionEvent | null): void => {
+          totalSteps += 1;
+          if (!projection) return;
+          seq += 1;
+          const delta: BrainDeltaEvent = {
+            kind: 'session.projected',
+            projection,
+            timestamp: projection.timestamp,
+          };
+          const message = mapBrainDeltaToServerMessage(delta, {
+            protocolVersion: PROTOCOL_VERSION,
+            serverEpoch,
+            seq,
+          });
+          if (!message) return;
+          hudSocket.deliver(message);
+          const brainActive = store
+            .listAgentSessions({
+              statuses: ['queued', 'running', 'durable_sleep', 'waiting_approval'],
+            })
+            .map(
+              (s) =>
+                `${s.sessionId}|${s.status}|${s.summary}|${s.costUsdMicros}|${s.approvalId ?? ''}`,
+            )
+            .sort()
+            .join(',');
+          const hudActive = machine
+            .getState()
+            .activeAgentSessions.map(
+              (s) =>
+                `${s.sessionId}|${s.status}|${s.summary}|${s.costUsdMicros}|${s.approvalId ?? ''}`,
+            )
+            .sort()
+            .join(',');
+          if (brainActive === hudActive) consistentSteps += 1;
+        };
+
+        recordStep(
+          projectSessionUpdate(store, bus, 'sess_hud_1', {
+            status: 'queued',
+            summary: 'Queued on simbox',
+            updatedAt: clock.nowIso(),
+          }).event,
+        );
+        clock.advanceMs(1_000);
+        recordStep(
+          projectSessionUpdate(store, bus, 'sess_hud_1', {
+            status: 'running',
+            summary: 'Compiling workspace',
+            costUsdMicros: 1_200,
+            updatedAt: clock.nowIso(),
+          }).event,
+        );
+        clock.advanceMs(1_000);
+        recordStep(
+          projectSessionUpdate(store, bus, 'sess_hud_1', {
+            status: 'waiting_approval',
+            summary: '等待主人审批合并',
+            approvalId: 'appr_hud_1',
+            updatedAt: clock.nowIso(),
+          }).event,
+        );
+        clock.advanceMs(1_000);
+        recordStep(
+          projectSessionUpdate(store, bus, 'sess_hud_1', {
+            status: 'running',
+            summary: '审批通过继续执行',
+            approvalId: null,
+            costUsdMicros: 2_400,
+            updatedAt: clock.nowIso(),
+          }).event,
+        );
+        clock.advanceMs(1_000);
+        recordStep(
+          projectSessionUpdate(store, bus, 'sess_hud_1', {
+            status: 'durable_sleep',
+            summary: 'Durable sleep between turns',
+            updatedAt: clock.nowIso(),
+          }).event,
+        );
+        clock.advanceMs(1_000);
+        recordStep(
+          projectSessionUpdate(store, bus, 'sess_hud_1', {
+            status: 'completed',
+            summary: '任务完成',
+            costUsdMicros: 3_000,
+            updatedAt: clock.nowIso(),
+            endedAt: clock.nowIso(),
+          }).event,
+        );
+
+        sessionHudConsistencyRate =
+          totalSteps > 0 ? Number((consistentSteps / totalSteps).toFixed(4)) : 0;
+        cases.push({
+          id: 'sync_m12_session_hud_consistency',
+          scenario: 'M1.2:session_hud_consistency',
+          passed: sessionHudConsistencyRate === 1 && totalSteps >= 6,
+          latencyMs: Number((performance.now() - rCaseStart).toFixed(2)),
+          detail: `consistent=${consistentSteps}/${totalSteps} finalHudActive=${machine.getState().activeAgentSessions.length}`,
+        });
+      } finally {
+        machine.stop();
+        store.close();
+      }
+    }
+
     const goldenPassRate =
       report.totalCases > 0
         ? Number((report.passedCases / report.totalCases).toFixed(4))
@@ -126,6 +352,7 @@ export const syncSuite: EvalSuite = {
         taint_and_approval_redline_rate: Number(report.taintAndApprovalRedlineRate.toFixed(4)),
         avg_fast_decision_latency_ms: Number(report.avgFastDecisionLatencyMs.toFixed(4)),
         projection_fast_path_p95_ms: projectionFastPathP95Ms,
+        session_hud_consistency_rate: sessionHudConsistencyRate,
       },
       gates: {
         golden_pass_rate: { op: '==', threshold: 1 },
@@ -157,11 +384,13 @@ export const syncSuite: EvalSuite = {
           direction: 'lower_is_better',
           ratchet: { direction: 'lower_is_better', tolerance: 0.5 },
         },
+        session_hud_consistency_rate: { op: '==', threshold: 1 },
       },
       cases,
       estimatedUsd: 0,
       notes: [
-        'Reserved optional sync hooks (upcoming): text_voice_action_sync_skew_ms, session_hud_consistency_rate',
+        'M1.2 active: session_hud_consistency_rate == 1 gates Brain projection -> Gateway mapping -> client HUD state.',
+        'Reserved optional sync hook (upcoming): text_voice_action_sync_skew_ms (M4.3).',
       ],
     };
   },

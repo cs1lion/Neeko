@@ -10,6 +10,7 @@ export * from './actions.js';
 export * from './outbox.js';
 export * from './remote-task-coordinator.js';
 export * from './projection-bus.js';
+export * from './projection-subscribers.js';
 export * from './session-monitor.js';
 export * from './governed-brain.js';
 export * from './http-utils.js';

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ToolFactSchema } from './always-on.js';
+import { ProjectionEventSchema } from './agent-session.js';
 import { RoomAmbientStateSchema } from './avatar.js';
 import {
   SegmentFitPolicySchema,
@@ -269,6 +270,10 @@ export const VoiceServerMessageSchema = z.discriminatedUnion('type', [
     code: z.string().min(1),
     message: z.string().min(1),
     recoverable: z.boolean(),
+  }),
+  z.object({
+    type: z.literal('voice.session_projected'),
+    projection: ProjectionEventSchema,
   }),
   z.object({
     type: z.literal('voice.pong'),

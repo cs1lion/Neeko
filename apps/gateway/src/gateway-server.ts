@@ -20,6 +20,7 @@ import {
 import { WebSocketServer, type WebSocket } from 'ws';
 import { z } from 'zod';
 import type { BrainTransport } from './brain-transport.js';
+import { mapBrainDeltaToServerMessage } from './brain-event-mapping.js';
 import { EmailProxyService, EmailRateLimitError } from './email-proxy.js';
 import {
   InvalidJsonBodyError,
@@ -457,41 +458,23 @@ export class GatewayServer {
           client.ws.send(serialized);
         }
       }
+      // Fan the converged projection event out to the active /ws/voice socket as
+      // well (kept physically separate from /ws; never merges sockets).
+      if (msg.type === 'session.projected') {
+        this.voiceServer.sendToActive({
+          type: 'voice.session_projected',
+          projection: msg.projection,
+        });
+      }
     }
   }
 
   private mapDeltaToServerMessage(delta: BrainDeltaEvent): ServerToClientMessage | null {
-    const base = {
+    return mapBrainDeltaToServerMessage(delta, {
       protocolVersion: PROTOCOL_VERSION,
       serverEpoch: this.serverEpoch,
       seq: this.nextSeq(),
-      timestamp: delta.timestamp,
-    };
-
-    switch (delta.kind) {
-      case 'emotion.updated':
-        return { ...base, type: 'emotion.updated', emotionState: delta.emotionState };
-      case 'avatar.command':
-        return { ...base, type: 'avatar.command', avatarCommand: delta.avatarCommand };
-      case 'ambient.updated':
-        return { ...base, type: 'ambient.updated', ambientState: delta.ambientState };
-      case 'outbox.message':
-        return { ...base, type: 'outbox.message', message: delta.message };
-      case 'approval.updated':
-        return { ...base, type: 'approval.updated', approval: delta.approval };
-      case 'call.invited':
-        return { ...base, type: 'call.invited', invite: delta.invite };
-      case 'call.resolved':
-        return { ...base, type: 'call.resolved', callId: delta.callId, outcome: delta.outcome };
-      case 'memory.updated':
-        return { ...base, type: 'memory.updated', memorySummary: delta.memorySummary };
-      case 'weather.updated':
-        return { ...base, type: 'weather.updated', weatherState: delta.weatherState };
-      case 'session.projected':
-        return { ...base, type: 'session.projected', projection: delta.projection };
-      case 'voice.task_completed':
-        return null;
-    }
+    });
   }
 
   private async handleHttpRequest(
