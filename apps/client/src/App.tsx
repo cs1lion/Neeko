@@ -35,7 +35,7 @@ import { TelemetryPill } from './components/TelemetryPill.js';
 import { VoiceCallCapsule } from './components/VoiceCallCapsule.js';
 import {
   INITIAL_VOICE_TELEMETRY,
-  VoiceSessionController,
+  type VoiceSessionController,
   type VoiceSessionUiState,
 } from './audio/voice-session-controller.js';
 import { getCurrentBeijingHour } from './engine/lighting-composer.js';
@@ -69,20 +69,17 @@ const CAMERA_MODE_CYCLE: readonly { id: CameraDirectorMode; label: string }[] = 
   { id: 'desk', label: '工位' },
   { id: 'follow', label: '跟随' },
 ];
-import { extractCallIdFromSearch, resolveInitialAuthGate } from './live/auth-state.js';
-import { LiveConnectionMachine, type LiveConnectionState } from './live/connection-machine.js';
-import { applyRoomEntrySomaticPriming } from './live/room-entry-priming.js';
+import { extractCallIdFromSearch } from './live/auth-state.js';
+import type { LiveConnectionState } from './live/connection-machine.js';
 import {
-  buildRelativeWsUrl,
-  createBrowserSocket,
-  fetchAuthStatus,
   fetchDeskBrief,
   postDebugEmotion,
   postSimulateEvent,
 } from './live/gateway-client.js';
-import { RoomInteractionAggregator } from './live/room-interaction-aggregator.js';
 import { NeekoCanvas } from './scene/NeekoCanvas.js';
 import { createSceneBridge, type TelemetrySnapshot } from './scene/scene-bridge.js';
+import { ClientSessionOrchestrator } from './session/client-session-orchestrator.js';
+import { createSceneBridgeSessionPort } from './session/scene-bridge-port.js';
 import {
   disposeLoadedVrm,
   loadVrmFromFile,
@@ -116,8 +113,8 @@ export function App({ onCallAccepted }: AppProps = {}) {
   );
   const idleAmbientRef = useRef(createIdleAmbientState(new Date().toISOString()));
   const [liveState, setLiveState] = useState<LiveConnectionState | null>(null);
-  const machineRef = useRef<LiveConnectionMachine | null>(null);
-  const lastRoomEntryPrimingAtRef = useRef<string | null>(null);
+  const orchestratorRef = useRef<ClientSessionOrchestrator | null>(null);
+  const capabilitiesManifestRef = useRef<ExpressionCapabilitiesManifestLike | null>(null);
 
   const isOnline = liveState?.mode === 'online';
   const effectiveEmotionState = isOnline && liveState?.emotionState ? liveState.emotionState : emotionState;
@@ -211,7 +208,6 @@ export function App({ onCallAccepted }: AppProps = {}) {
   });
   const [modelSwitching, setModelSwitching] = useState(false);
   const vrmAssetRef = useRef<LoadedVrmAsset | null>(null);
-  const aggregatorRef = useRef(new RoomInteractionAggregator());
 
   const bridgeRef = useRef(
     createSceneBridge(
@@ -225,18 +221,12 @@ export function App({ onCallAccepted }: AppProps = {}) {
   );
 
   const flushReadyRoomInteractions = useCallback(() => {
-    if (typeof document !== 'undefined' && document.hidden) return;
-    const machine = machineRef.current;
-    if (!machine || machine.getState().mode !== 'online') return;
-    const ready = aggregatorRef.current.drainReady();
-    for (const payload of ready) {
-      machine.sendRoomInteraction(payload);
-    }
+    orchestratorRef.current?.flushReadyRoomInteractions();
   }, []);
 
   const refreshDeskBrief = useCallback(async () => {
-    const machine = machineRef.current;
-    if (!machine || machine.getState().mode !== 'online') {
+    const orchestrator = orchestratorRef.current;
+    if (!orchestrator || !orchestrator.isOnline()) {
       setDeskBrief(null);
       return;
     }
@@ -281,7 +271,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
       const bridge = bridgeRef.current;
       bridge.runtime.recordCameraSwitch();
       bridge.runtime.recordUserActivity();
-      aggregatorRef.current.recordActivity();
+      orchestratorRef.current?.recordActivity();
       if (nextMode === 'free_orbit') {
         triggerOrbitPreset('avatar');
       } else {
@@ -297,7 +287,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
     const bridge = bridgeRef.current;
     bridge.runtime.recordCameraSwitch();
     bridge.runtime.recordUserActivity();
-    aggregatorRef.current.recordActivity();
+    orchestratorRef.current?.recordActivity();
     bridge.orbitTransition.active = false;
     setCameraMode((prev) => {
       const idx = CAMERA_MODE_CYCLE.findIndex((item) => item.id === prev);
@@ -319,7 +309,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
   const handleSelectOrbitPreset = useCallback(
     (preset: OrbitFocusPreset) => {
       bridgeRef.current.runtime.recordUserActivity();
-      aggregatorRef.current.recordActivity();
+      orchestratorRef.current?.recordActivity();
       triggerOrbitPreset(preset);
     },
     [triggerOrbitPreset],
@@ -355,102 +345,19 @@ export function App({ onCallAccepted }: AppProps = {}) {
   const voiceControllerRef = useRef<VoiceSessionController | null>(null);
   const prevVoiceCaptionRef = useRef<string | null>(null);
 
+  // M4.3: headless ClientSessionOrchestrator owns /ws, /ws/voice, turn bus,
+  // room-interaction aggregation, room-entry somatic priming/bias and scene glue.
   useEffect(() => {
-    const controller = new VoiceSessionController({
-      getBodyState: () => ({
-        posture: bridgeRef.current.runtime.frame.locomotion.posture,
-        outfit: outfitRef.current,
-        lastInteractionSec: Math.max(
-          0,
-          Math.round((Date.now() - lastInteractionAtMsRef.current) / 1000),
-        ),
-      }),
-      onDirective: (ev) => {
-        // Timeline-aligned cues (segmentId present) queue until their sentence audio
-        // starts playing; legacy immediate directives keep the old path.
-        const res =
-          ev.segmentId !== undefined
-            ? bridgeRef.current.runtime.choreography.queueDirectiveForSegment(ev, ev.segmentId)
-            : bridgeRef.current.runtime.choreography.applyDirective(ev);
-        if (res.clientGuardFlags.length > 0 || !res.accepted) {
-          const arbiterFlags = res.clientGuardFlags.filter(
-            (f) => f.includes('arbiter_') || f.includes('mutex') || f.includes('dropped'),
-          );
-          controller.reportClientTelemetry({
-            turnId: ev.turnId,
-            eventKind: arbiterFlags.length > 0 ? 'arbiter_downgrade' : 'directive_applied',
-            ...(ev.segmentId !== undefined ? { segmentId: ev.segmentId } : {}),
-            guardFlags: [...res.clientGuardFlags],
-            ...(arbiterFlags.length > 0 ? { arbiterFlags } : {}),
-            ...(ev.directive.motion ? { motionSlot: ev.directive.motion } : {}),
-          });
-        }
-        bridgeRef.current.scheduler.markActivity(performance.now());
-      },
-      onSegmentAnticipation: (turnId, segmentId, leadMs) => {
-        const choreography = bridgeRef.current.runtime.choreography;
-        const anticipation = choreography.applySegmentAnticipation(turnId, segmentId, leadMs);
-        if (anticipation?.accepted && anticipation.foleyCue === 'breath_inhale') {
-          void controller.playFoley('breath_inhale', outfitRef.current, {
-            cooldownMs: 8_000,
-            allowDuringTts: true,
-          });
-        }
-        bridgeRef.current.scheduler.markActivity(performance.now());
-      },
-      onSegmentStart: (turnId, segmentId, timing) => {
-        const res = bridgeRef.current.runtime.choreography.onSegmentStart(turnId, segmentId, {
-          ...(timing.estDurationMs !== null ? { estDurationMs: timing.estDurationMs } : {}),
-          actualDurationMs: timing.actualDurationMs,
-        });
-        if (res && (res.clientGuardFlags.length > 0 || !res.accepted)) {
-          const arbiterFlags = res.clientGuardFlags.filter(
-            (f) => f.includes('arbiter_') || f.includes('mutex') || f.includes('dropped'),
-          );
-          controller.reportClientTelemetry({
-            turnId,
-            eventKind: arbiterFlags.length > 0 ? 'arbiter_downgrade' : 'directive_applied',
-            segmentId,
-            guardFlags: [...res.clientGuardFlags],
-            ...(arbiterFlags.length > 0 ? { arbiterFlags } : {}),
-          });
-        }
-        bridgeRef.current.scheduler.markActivity(performance.now());
-      },
-      onSegmentTimingUpdate: (turnId, segmentId, actualDurationMs) => {
-        bridgeRef.current.runtime.choreography.onSegmentTimingUpdate(
-          turnId,
-          segmentId,
-          actualDurationMs,
-        );
-      },
-      onSegmentEnd: (turnId, segmentId) => {
-        const snap = bridgeRef.current.runtime.choreography.onSegmentEnd(turnId, segmentId);
-        if (snap) {
-          controller.reportClientTelemetry({
-            turnId,
-            eventKind: 'segment_aligned',
-            segmentId,
-            appliedTimeScale: snap.appliedTimeScale,
-            endOverflowMs: snap.endOverflowMs,
-          });
-        }
-        bridgeRef.current.scheduler.markActivity(performance.now());
-      },
-      onWaitingTtsChange: (waiting) => {
-        bridgeRef.current.runtime.choreography.setWaitingForTts(waiting);
-        bridgeRef.current.scheduler.markActivity(performance.now());
-      },
-      onSomaticPriming: (priming) => {
-        const runtime = bridgeRef.current.runtime;
-        runtime.choreography.applySomaticPriming(priming, {
-          posture: runtime.frame.locomotion.posture,
-          outfit: outfitRef.current,
-          lastInteractionSec: 0,
-        });
-        bridgeRef.current.scheduler.markActivity(performance.now());
-      },
-      onStateChange: (next) => {
+    const bridge = bridgeRef.current;
+    const scene = createSceneBridgeSessionPort(bridge, {
+      getLastInteractionSec: () =>
+        Math.max(0, Math.round((Date.now() - lastInteractionAtMsRef.current) / 1000)),
+    });
+    const orchestrator = new ClientSessionOrchestrator({
+      scene,
+      getPerformanceGuardCapabilities: () => capabilitiesManifestRef.current ?? undefined,
+      onConnectionState: (next) => setLiveState(next),
+      onVoiceState: (next) => {
         setVoiceState(next);
         if (next.lastCaption) {
           prevVoiceCaptionRef.current = next.lastCaption;
@@ -469,34 +376,8 @@ export function App({ onCallAccepted }: AppProps = {}) {
           setLiveCaption(null);
         }
       },
-      onErrorToast: (message) => showToast(message, 'error', 4200),
-      onNotice: (message, kind = 'info') => showToast(message, kind, 3200),
-      onReplaced: () => showToast('语音通话已在其他窗口或设备接管', 'info', 3200),
-    });
-    voiceControllerRef.current = controller;
-    bridgeRef.current.voiceController = controller;
-    // Turn fencing now flows through the shared bus: choreography cleans itself up on
-    // interrupt/reset, and any turn change wakes the scheduler. No per-subsystem glue.
-    const detachChoreoBus = bridgeRef.current.runtime.choreography.attachTurnBus(
-      controller.turnBus,
-    );
-    const unsubSchedulerWake = controller.turnBus.subscribe(() => {
-      bridgeRef.current.scheduler.markActivity(performance.now());
-    });
-    return () => {
-      unsubSchedulerWake();
-      detachChoreoBus();
-      controller.dispose();
-      voiceControllerRef.current = null;
-      bridgeRef.current.voiceController = undefined;
-    };
-  }, [showToast]);
-
-  // Start headless dual-mode Gateway connection (silently degrades to Step 2 offline if unreachable)
-  useEffect(() => {
-    const machine = new LiveConnectionMachine({
-      wsUrl: buildRelativeWsUrl('/ws'),
-      createSocket: createBrowserSocket,
+      onAuthGateChange: (locked) => setAuthGateLocked(locked),
+      onVoiceEnabledChange: (enabled) => setVoiceEnabled(enabled),
       onBeforeOnlineTakeover: () => {
         if (captionTimerRef.current !== null) {
           window.clearTimeout(captionTimerRef.current);
@@ -506,12 +387,8 @@ export function App({ onCallAccepted }: AppProps = {}) {
         setLiveCaption(null);
         setSimulatedSpeech(false);
         setManualViseme(null);
-        bridgeRef.current.runtime.clearMomentLipSyncBurst();
       },
       onOutboxMessage: (message) => {
-        if (message.channel === 'silent_log') return;
-        bridgeRef.current.runtime.triggerMomentLipSyncBurst(2.5);
-        bridgeRef.current.scheduler.markActivity(performance.now());
         setActiveCaption(null);
         setLiveCaption({
           label:
@@ -531,68 +408,29 @@ export function App({ onCallAccepted }: AppProps = {}) {
           captionTimerRef.current = null;
         }, 5200);
       },
+      onErrorToast: (message) => showToast(message, 'error', 4200),
+      onNotice: (message, kind = 'info') => showToast(message, kind, 3200),
+      onReplaced: () => showToast('语音通话已在其他窗口或设备接管', 'info', 3200),
     });
-    let cancelled = false;
-    machineRef.current = machine;
-    setLiveState(machine.getState());
-    const unsubscribe = machine.subscribe((next) => setLiveState(next));
+    orchestratorRef.current = orchestrator;
+    voiceControllerRef.current = orchestrator.getVoiceController();
+    setLiveState(orchestrator.getConnectionState());
+    setVoiceState(orchestrator.getVoiceState());
 
-    void fetchAuthStatus().then((status) => {
-      if (cancelled) return;
-      if (typeof status?.voiceEnabled === 'boolean') {
-        setVoiceEnabled(status.voiceEnabled);
-      }
-      const gate = resolveInitialAuthGate(status);
-      if (gate.gateLocked) {
-        setAuthGateLocked(true);
-        return;
-      }
-      setAuthGateLocked(false);
-      machine.start();
-    });
-
-    const onVisibility = () => {
-      machine.setHidden(document.hidden);
-      if (document.hidden) {
-        voiceControllerRef.current?.releaseHardwareOnBackground();
-      }
-    };
-    const onPageHide = () => {
-      voiceControllerRef.current?.releaseHardwareOnBackground();
-    };
+    const onVisibility = () => orchestrator.setHidden(document.hidden);
+    const onPageHide = () => orchestrator.releaseHardwareOnBackground();
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('pagehide', onPageHide);
+    void orchestrator.start();
 
     return () => {
-      cancelled = true;
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('pagehide', onPageHide);
-      unsubscribe();
-      machine.stop();
-      machineRef.current = null;
+      orchestrator.dispose();
+      orchestratorRef.current = null;
+      voiceControllerRef.current = null;
     };
-  }, []);
-
-  // M2.2: apply room-entry somatic priming from /ws session.snapshot at 0ms,
-  // even when no voice call is opened (silent 3D room entry).
-  useEffect(() => {
-    if (!isOnline) return;
-    const runtime = bridgeRef.current.runtime;
-    const next = applyRoomEntrySomaticPriming({
-      priming: liveState?.somaticPriming,
-      lastAppliedGeneratedAt: lastRoomEntryPrimingAtRef.current,
-      choreography: runtime.choreography,
-      bodyState: {
-        posture: runtime.frame.locomotion.posture,
-        outfit: outfitRef.current,
-        lastInteractionSec: 0,
-      },
-    });
-    if (next !== lastRoomEntryPrimingAtRef.current) {
-      lastRoomEntryPrimingAtRef.current = next;
-      bridgeRef.current.scheduler.markActivity(performance.now());
-    }
-  }, [isOnline, liveState?.somaticPriming]);
+  }, [showToast]);
 
   useEffect(() => {
     if (!isOnline || !deepLinkCallIdRef.current) return;
@@ -608,12 +446,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
 
   const handleOwnerAuthenticated = useCallback(() => {
     setAuthGateLocked(false);
-    machineRef.current?.start();
-    void fetchAuthStatus().then((status) => {
-      if (typeof status?.voiceEnabled === 'boolean') {
-        setVoiceEnabled(status.voiceEnabled);
-      }
-    });
+    void orchestratorRef.current?.authenticateAndStart();
     showToast('主人身份已验证，正在同步 Neeko 状态...', 'success', 2600);
   }, [showToast]);
 
@@ -635,7 +468,8 @@ export function App({ onCallAccepted }: AppProps = {}) {
     bridge.inputs.simulatedSpeechActive = simulatedSpeech;
     bridge.inputs.outfit = outfit;
     bridge.runtime.choreography.setOutfitPreset(outfit);
-    voiceControllerRef.current?.updateBodyState({ outfit });
+    orchestratorRef.current?.handleOutfitChange(outfit);
+    bridge.inputs.somaticBias = isOnline ? (liveState?.somaticBias ?? null) : null;
     bridge.inputs.cameraMode = cameraMode;
     bridge.inputs.callInviteActive = Boolean(isOnline && liveState?.activeCallInvite);
     bridge.cameraMode = cameraMode;
@@ -658,6 +492,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
     cameraMode,
     isOnline,
     liveState?.activeCallInvite,
+    liveState?.somaticBias,
     drawerOpen,
     showTelemetry,
     force30fps,
@@ -697,7 +532,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
       if (reaction.downgraded) return;
       showQuickQuip('Neeko · 镜头感知', reaction.quipText, '#f472b6');
       const cameraSummary = `Neeko 触发镜头感知（${reaction.kind}）：${reaction.quipText}`;
-      aggregatorRef.current.enqueue({
+      orchestratorRef.current?.enqueueRoomInteraction({
         interactionKind: 'camera_reflex',
         zone,
         escalationLevel: 0,
@@ -717,7 +552,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
     bridge.onPropTapCallback = (propId) => {
       voiceControllerRef.current?.unlockAudioContextOnGesture();
       lastInteractionAtMsRef.current = Date.now();
-      aggregatorRef.current.recordActivity();
+      orchestratorRef.current?.recordActivity();
       const outcome = bridge.roomInteraction.handlePropTap(propId, {
         lifeMode: bridge.runtime.frame.activity.lifeMode,
         currentNeonTheme: neonThemeRef.current,
@@ -758,7 +593,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
         handleOpenDeskBrief();
       }
 
-      aggregatorRef.current.enqueue({
+      orchestratorRef.current?.enqueueRoomInteraction({
         interactionKind: propId === 'stage_rug' ? 'stage_easter_egg' : 'prop_toggle',
         zone: outcome.zone,
         ...(propId !== 'stage_rug' ? { propId } : {}),
@@ -789,7 +624,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
       lastInteractionAtMsRef.current = Date.now();
       const pokeZone = bridge.runtime.frame.locomotion.zone;
       const pokeSummary = zone === 'head' ? '主人轻轻摸了摸 Neeko 的头' : '主人轻拍了 Neeko';
-      aggregatorRef.current.enqueue({
+      orchestratorRef.current?.enqueueRoomInteraction({
         interactionKind: 'poke',
         zone: pokeZone,
         escalationLevel: 0,
@@ -805,7 +640,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
     };
     bridge.onUserActivityCallback = () => {
       lastInteractionAtMsRef.current = Date.now();
-      aggregatorRef.current.recordActivity();
+      orchestratorRef.current?.recordActivity();
     };
     bridge.onOneShotMotionComplete = () => {
       bridge.runtime.setPreviewMotionPosture('idle');
@@ -815,7 +650,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
       setActiveChoreography(activeId);
     };
     bridge.onBodyPostureChange = (posture) => {
-      voiceControllerRef.current?.updateBodyState({ posture });
+      orchestratorRef.current?.handleBodyPostureChange(posture);
     };
     bridge.onChoreographyOutfitChange = (nextOutfit) => {
       bridge.outfitTransitionSeq += 1;
@@ -823,12 +658,12 @@ export function App({ onCallAccepted }: AppProps = {}) {
       setOutfitVisibility(
         nextOutfit === 'off_duty' ? { ...DEFAULT_OFF_DUTY_OUTFIT } : { ...DEFAULT_WORK_OUTFIT },
       );
-      voiceControllerRef.current?.syncOutfitFromChoreography(nextOutfit);
+      orchestratorRef.current?.syncOutfitFromChoreography(nextOutfit);
     };
 
     const onKeyDown = () => {
       bridge.runtime.recordUserActivity();
-      aggregatorRef.current.recordActivity();
+      orchestratorRef.current?.recordActivity();
     };
     window.addEventListener('keydown', onKeyDown);
 
@@ -898,7 +733,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
     });
 
     if (decision.reunionTriggered) {
-      aggregatorRef.current.enqueue({
+      orchestratorRef.current?.enqueueRoomInteraction({
         interactionKind: 'visit_reunion',
         zone: 'stage',
         escalationLevel: 1,
@@ -987,6 +822,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
       .then((res) => (res.ok ? (res.json() as Promise<ExpressionCapabilitiesManifestLike>) : null))
       .then((capabilities) => {
         if (!cancelled && capabilities) {
+          capabilitiesManifestRef.current = capabilities;
           bridgeRef.current.runtime.configureExpressionCapabilities(capabilities);
         }
       })
@@ -1112,13 +948,13 @@ export function App({ onCallAccepted }: AppProps = {}) {
 
   const handleApprovalDecision = useCallback(
     (approvalId: string, decision: ApprovalDecision) => {
-      const machine = machineRef.current;
-      if (!machine) return;
+      const orchestrator = orchestratorRef.current;
+      if (!orchestrator) return;
       const clientRequestId =
         typeof crypto.randomUUID === 'function'
           ? crypto.randomUUID()
           : `${Date.now()}_${Math.random().toString(16).slice(2)}`;
-      const sent = machine.submitApprovalDecision(approvalId, decision, clientRequestId);
+      const sent = orchestrator.submitApprovalDecision(approvalId, decision, clientRequestId);
       if (!sent) {
         showToast('当前连接未就绪，稍后重连再试', 'error', 2600);
       }
@@ -1134,9 +970,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
       if (canUseVoice) {
         voiceCtrl?.unlockAudioContextSync();
       }
-      machineRef.current?.sendCallResponse(invite.callId, 'accepted', {
-        voiceTakeover: canUseVoice,
-      });
+      orchestratorRef.current?.sendCallAccepted(invite, { voiceTakeover: canUseVoice });
       bridgeRef.current.scheduler.markActivity(performance.now());
       onCallAccepted?.(invite);
 
@@ -1170,7 +1004,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
   );
 
   const handleDeclineCall = useCallback((invite: ActiveCallInvite) => {
-    machineRef.current?.sendCallResponse(invite.callId, 'declined');
+    orchestratorRef.current?.sendCallDeclined(invite);
     bridgeRef.current.scheduler.markActivity(performance.now());
   }, []);
 

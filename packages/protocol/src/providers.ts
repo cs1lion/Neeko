@@ -13,6 +13,7 @@ import { AvatarCommandSchema } from './avatar.js';
 import { AffectDeltaSchema } from './emotion-engine.js';
 import { EmotionMomentTypeSchema, type EmotionState } from './emotion.js';
 import type { MindPersonaGuidance } from './memory-v2.js';
+import { StageBPerformanceCueSchema } from './performance.js';
 
 // =============================================================================
 // 0. Clock — Deterministic injectable time abstraction
@@ -253,6 +254,12 @@ export const PersonaExpressionOutputSchema = z.object({
   suggestedMoment: EmotionMomentTypeSchema.nullable().optional(),
   /** Optional secondary semantic affect appraisal; hard-clamped by Brain. */
   affectDelta: AffectDeltaSchema.optional(),
+  /**
+   * Optional minimal SAIBA performance cue (mood/gaze/gesture/foley/fit) for the
+   * IM Stage B -> client 5-channel orchestration + Foley path. Additive and
+   * backward compatible; validated by a VoiceActionGuard-parity guard before use.
+   */
+  performanceCue: StageBPerformanceCueSchema.optional(),
 });
 export type PersonaExpressionOutput = z.infer<typeof PersonaExpressionOutputSchema>;
 

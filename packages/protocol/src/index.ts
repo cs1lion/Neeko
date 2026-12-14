@@ -9,6 +9,7 @@ export * from './realtime.js';
 export * from './voice.js';
 export * from './remote-task.js';
 export * from './choreography.js';
+export * from './performance.js';
 export * from './fast-decision.js';
 export * from './memory-v2.js';
 export * from './agent-session.js';

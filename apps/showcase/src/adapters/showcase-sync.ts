@@ -23,6 +23,10 @@ import type { HandPoseTag, ShowcaseSample } from '../live2d/engine/showcase-sequ
 import type { ExpressionId, VowelWeights } from '../live2d/engine/types';
 import type { LipSyncSample } from '../live2d/live/audio-lipsync';
 import type { NeekoLive2DPlayer } from '../live2d/runtime';
+import {
+  applyBodyLipSyncToLive2DTarget,
+  mapVisemeWeightsToLive2DLipSync,
+} from './live2d-body-realizer';
 
 export type ShowcaseActionId =
   | 'nod'
@@ -252,36 +256,14 @@ export function mapVowelsTo3D(vowels: VowelWeights, mouthOpen: number): Mapped3D
 }
 
 /**
- * Reverse maps 3D MFCC 5-vowel viseme weights + amplitude to a 2D `LipSyncSample` for `pushLipSync`.
+ * Reverse maps 3D MFCC 5-vowel viseme weights + amplitude to a 2D `LipSyncSample`.
+ * Delegates to the Live2D body adapter (single owner of 3D -> 2D reverse glue).
  */
 export function map3DWeightsTo2DLipSync(
   weights: Readonly<VisemeWeightMap>,
   amplitude: number,
 ): LipSyncSample {
-  const open = clampUnit(amplitude);
-  const a = clampUnit(weights.aa);
-  const e = clampUnit(weights.ee);
-  const i = clampUnit(weights.ih);
-  const u = clampUnit(weights.ou);
-  const o = clampUnit(weights.oh);
-  const speaking = open > 0.03;
-
-  const sum = a + e + i + u + o;
-  const vowels: VowelWeights =
-    speaking && sum > 1e-4
-      ? { a: a / sum, e: e / sum, i: i / sum, u: u / sum, o: o / sum }
-      : speaking
-        ? { a: 1, e: 0, i: 0, u: 0, o: 0 }
-        : { a: 0, e: 0, i: 0, u: 0, o: 0 };
-
-  const mouthForm = clampSigned((vowels.i + vowels.e) * 0.65 - (vowels.u + vowels.o) * 0.55 + 0.15);
-
-  return {
-    speaking,
-    mouthOpenY: open,
-    mouthForm,
-    vowels,
-  };
+  return mapVisemeWeightsToLive2DLipSync(weights, amplitude);
 }
 
 /**
@@ -520,7 +502,12 @@ export function pushSyncedLipSyncFrame(
   targets: ShowcaseSyncTargets,
 ): void {
   if (targets.live2d) {
-    targets.live2d.pushLipSync(frame.sample2d);
+    applyBodyLipSyncToLive2DTarget(targets.live2d, {
+      active: frame.speaking,
+      amplitude: frame.speaking ? frame.amplitude : 0,
+      viseme: frame.dominantViseme,
+      weights: frame.weights3d,
+    });
   }
   if (targets.bridge) {
     applyLipSyncTo3DBridge(
@@ -542,7 +529,9 @@ export function pushSyncedLipSyncFrame(
 }
 
 export function clearSyncedLipSync(targets: ShowcaseSyncTargets): void {
-  targets.live2d?.lipSync.stop();
+  if (targets.live2d) {
+    applyBodyLipSyncToLive2DTarget(targets.live2d, null);
+  }
   if (targets.feeder) {
     targets.feeder.active = false;
     targets.feeder.amplitude = 0;

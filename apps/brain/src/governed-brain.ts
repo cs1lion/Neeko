@@ -15,11 +15,13 @@ import {
   emotionToAvatarHint,
   evaluateEmotionMoment,
   FastRecallRequestSchema,
+  guardPerformanceCue,
   isTerminalRemoteTaskStatus,
   mapWmoCodeToWeatherCondition,
   MindReasonerStrategySchema,
   RoomInteractionPayloadSchema,
   SimulateEventRequestSchema,
+  StageBPerformanceCueSchema,
   type ActionPlugin,
   type AgentSessionMode,
   type BrainDeltaEvent,
@@ -32,6 +34,7 @@ import {
   type InboxEventSource,
   type MindReasonerStrategy,
   type OutboxMessage,
+  type PerformanceCue,
   type ReasoningMessage,
   type RemoteTask,
   type RemoteTaskArtifactRef,
@@ -1073,12 +1076,46 @@ export class GovernedBrain extends AlwaysOnBrain {
     return { eventId, inserted: res.inserted };
   }
 
+  /**
+   * Sanitizes the optional IM Stage B `performanceCue` through the shared
+   * VoiceActionGuard-parity guard before attaching it to outbox metadata.
+   * Invalid or unknown tokens are dropped; no raw LLM text ever reaches 3D/Foley.
+   */
+  private resolveStageBPerformanceCue(
+    personaOut: { readonly performanceCue?: unknown },
+  ): PerformanceCue | undefined {
+    const raw = personaOut.performanceCue;
+    if (!raw || typeof raw !== 'object') return undefined;
+    const parsed = StageBPerformanceCueSchema.safeParse(raw);
+    if (!parsed.success) return undefined;
+    const guarded = guardPerformanceCue(parsed.data, { source: 'im_stage_b' });
+    return guarded.cue ?? undefined;
+  }
+
+  private withPerformanceCueMetadata(
+    personaOut: { readonly performanceCue?: unknown },
+    metadata?: Record<string, unknown>,
+  ): Record<string, unknown> | undefined {
+    const cue = this.resolveStageBPerformanceCue(personaOut);
+    if (!cue) return metadata;
+    return { ...(metadata ?? {}), performanceCue: cue };
+  }
+
+  private performanceCueMetadataField(
+    personaOut: { readonly performanceCue?: unknown },
+    extra?: Record<string, unknown>,
+  ): { readonly metadata?: Record<string, unknown> } {
+    const metadata = this.withPerformanceCueMetadata(personaOut, extra);
+    return metadata ? { metadata } : {};
+  }
+
   protected override async dispatchPersonaOutbox(
     event: InboxEvent,
     personaOut: Awaited<ReturnType<typeof expressWithGuardrails>>,
     facts: readonly ToolFact[],
   ): Promise<OutboxMessage | null> {
     const primary = facts[0];
+    const metadata = this.withPerformanceCueMetadata(personaOut);
     return this.outboxDispatcher.dispatch({
       channel: personaOut.channel,
       priority: personaOut.priority,
@@ -1086,6 +1123,7 @@ export class GovernedBrain extends AlwaysOnBrain {
       topicKey: primary?.category ?? event.source,
       dedupKey: `${event.source}:${event.idempotencyKey}`,
       suggestedMoment: personaOut.suggestedMoment ?? null,
+      ...(metadata ? { metadata } : {}),
     });
   }
 
@@ -1212,6 +1250,7 @@ export class GovernedBrain extends AlwaysOnBrain {
           topicKey: `security:${event.id}`,
           dedupKey: `security:${event.idempotencyKey}`,
           allowQuietHoursBypass: true,
+          ...this.performanceCueMetadataField(personaOut),
         });
         if (outMsg) {
           deltas.push({ kind: 'outbox.message', message: outMsg, timestamp: nowIso });
@@ -1340,6 +1379,7 @@ export class GovernedBrain extends AlwaysOnBrain {
       content: personaOut.utterance,
       topicKey: `ci_alert:${prNumber}`,
       dedupKey: `ci:${event.idempotencyKey}`,
+      ...this.performanceCueMetadataField(personaOut),
     });
     if (outMsg) {
       deltas.push({ kind: 'outbox.message', message: outMsg, timestamp: nowIso });
@@ -1444,6 +1484,7 @@ export class GovernedBrain extends AlwaysOnBrain {
       content: personaOut.utterance,
       topicKey: `email:${from}:${subject}`,
       dedupKey: `email:${event.idempotencyKey}`,
+      ...this.performanceCueMetadataField(personaOut),
     });
     if (outMsg) {
       deltas.push({ kind: 'outbox.message', message: outMsg, timestamp: nowIso });
@@ -1734,6 +1775,7 @@ export class GovernedBrain extends AlwaysOnBrain {
         content: personaOut.utterance,
         topicKey: `approval_rejected:${approvalId}`,
         dedupKey: `approval_rejected:${approvalId}`,
+        ...this.performanceCueMetadataField(personaOut),
       });
       if (outMsg) {
         deltas.push({ kind: 'outbox.message', message: outMsg, timestamp: nowIso });
@@ -1853,6 +1895,7 @@ export class GovernedBrain extends AlwaysOnBrain {
           content: personaOut.utterance,
           topicKey: `approval_executed:${approvalId}`,
           dedupKey: `approval_executed:${approvalId}`,
+          ...this.performanceCueMetadataField(personaOut),
         });
         if (outMsg) {
           deltas.push({ kind: 'outbox.message', message: outMsg, timestamp: finishedIso });
@@ -2022,6 +2065,7 @@ export class GovernedBrain extends AlwaysOnBrain {
         content: personaOut.utterance,
         topicKey: `call_declined:${callId}`,
         dedupKey: `call_declined:${callId}`,
+        ...this.performanceCueMetadataField(personaOut),
       });
       if (outMsg) {
         deltas.push({ kind: 'outbox.message', message: outMsg, timestamp: nowIso });
@@ -2344,6 +2388,7 @@ export class GovernedBrain extends AlwaysOnBrain {
         topicKey: `user_im:${event.id}`,
         dedupKey: `user_im:${event.idempotencyKey}`,
         allowQuietHoursBypass: true,
+        ...this.performanceCueMetadataField(personaOut),
       });
       if (outMsg) {
         deltas.push({ kind: 'outbox.message', message: outMsg, timestamp: nowIso });
@@ -3067,6 +3112,7 @@ export class GovernedBrain extends AlwaysOnBrain {
         dedupKey: `user_im:${event.idempotencyKey}`,
         suggestedMoment: personaOut.suggestedMoment ?? null,
         allowQuietHoursBypass: true,
+        ...this.performanceCueMetadataField(personaOut),
       });
       if (outMsg) {
         console.log(
@@ -3162,6 +3208,7 @@ export class GovernedBrain extends AlwaysOnBrain {
       topicKey: `open_loop:${openLoopId}`,
       dedupKey: `open_loop:${event.idempotencyKey}`,
       suggestedMoment: personaOut.suggestedMoment ?? null,
+      ...this.performanceCueMetadataField(personaOut),
     });
 
     const deltas: BrainDeltaEvent[] = [];
@@ -3318,6 +3365,7 @@ export class GovernedBrain extends AlwaysOnBrain {
       dedupKey: `patrol:${event.idempotencyKey}`,
       suggestedMoment: personaOut.suggestedMoment ?? null,
       allowQuietHoursBypass: hasCritical,
+      ...this.performanceCueMetadataField(personaOut),
     });
     if (outMsg) {
       deltas.push({ kind: 'outbox.message', message: outMsg, timestamp: nowIso });
@@ -3441,11 +3489,11 @@ export class GovernedBrain extends AlwaysOnBrain {
       dedupKey: `room_interaction:${event.idempotencyKey}`,
       suggestedMoment: personaOut.suggestedMoment ?? null,
       allowQuietHoursBypass: true,
-      metadata: {
+      ...this.performanceCueMetadataField(personaOut, {
         roomOnly: true,
         interactionKind: interaction.interactionKind,
         zone: interaction.zone,
-      },
+      }),
     });
     if (outMsg) {
       this.lastRoomReplyAtMs = nowMs;

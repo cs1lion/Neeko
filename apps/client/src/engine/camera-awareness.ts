@@ -10,6 +10,26 @@ export type CameraAwarenessKind =
   | 'long_stare';
 
 export const CAMERA_GLOBAL_COOLDOWN_SEC = 6.0;
+export const CAMERA_HOME_CLOSEUP_GUARD_RADIUS_M = 0.78;
+export const CAMERA_CLOSEUP_GUARD_RADIUS_MIN_M = 0.62;
+export const CAMERA_CLOSEUP_GUARD_RADIUS_MAX_M = 0.94;
+
+/**
+ * M4.4 physical envelope: maps `somaticBias.closenessBias` in [-1, 1] into the
+ * 0.78m closeness guard radius. Higher closeness bias (warmer relationship)
+ * contracts the defensive radius toward 0.62m; lower bias expands it to 0.94m.
+ */
+export function resolveCloseupGuardRadiusM(closenessBias?: number): number {
+  const bias =
+    typeof closenessBias === 'number' && Number.isFinite(closenessBias)
+      ? clamp(closenessBias, -1, 1)
+      : 0;
+  return clamp(
+    CAMERA_HOME_CLOSEUP_GUARD_RADIUS_M - 0.14 * bias,
+    CAMERA_CLOSEUP_GUARD_RADIUS_MIN_M,
+    CAMERA_CLOSEUP_GUARD_RADIUS_MAX_M,
+  );
+}
 
 export const CAMERA_AWARENESS_COOLDOWNS_SEC: Readonly<Record<CameraAwarenessKind, number>> = {
   closeup_intrude: 25,
@@ -28,6 +48,8 @@ export interface CameraAwarenessStepInput {
   speakingActive: boolean;
   stageActive: boolean;
   callInviteActive: boolean;
+  /** M4.4 habit drift: gentle closeness guard radius bias in [-1, 1]. */
+  closenessBias?: number;
 }
 
 export interface CameraAwarenessReaction {
@@ -141,7 +163,8 @@ export class CameraAwarenessEngine {
     const elevationDeg = Math.atan2(dy, safeHoriz) * (180 / Math.PI);
 
     // Accumulate continuous dwell timers cleanly
-    if (dist3d < 0.78) {
+    const closeupGuardRadiusM = resolveCloseupGuardRadiusM(input.closenessBias);
+    if (dist3d < closeupGuardRadiusM) {
       this.closeupAccumSec += dt;
     } else {
       this.closeupAccumSec = 0;
@@ -161,7 +184,7 @@ export class CameraAwarenessEngine {
 
     if (input.touchDragActive || input.speakingActive) {
       this.longStareAccumSec = 0;
-    } else if (forwardDot > 0.25 && dist3d >= 0.78 && elevationDeg <= 52) {
+    } else if (forwardDot > 0.25 && dist3d >= closeupGuardRadiusM && elevationDeg <= 52) {
       this.longStareAccumSec += dt;
     } else {
       this.longStareAccumSec = 0;

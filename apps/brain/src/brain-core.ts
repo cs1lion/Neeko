@@ -1041,6 +1041,7 @@ export class AlwaysOnBrain {
       },
       activeAgentSessions,
       somaticPriming: speculative.somaticPriming,
+      somaticBias: speculative.somaticBias,
     };
   }
 

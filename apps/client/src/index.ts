@@ -20,3 +20,5 @@ export {
 export { MfccLipSyncAnalyzer } from './audio/mfcc-lipsync.js';
 export { FoleySoundBank, type FoleyCategory } from './audio/foley-bank.js';
 export { FoleyDirector } from './audio/foley-director.js';
+export * from './session/body-realizer.js';
+export * from './session/vrm-body-realizer.js';

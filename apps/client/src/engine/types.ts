@@ -8,6 +8,7 @@ import type {
   RoomQualityTier,
   RoomWeatherCondition,
   RoomZoneId,
+  SomaticBiasProfile,
   Viseme,
   VoiceBodyOutfit,
 } from '@neeko/protocol';
@@ -414,6 +415,8 @@ export interface AvatarRuntimeInputs {
   mouseY?: number;
   mouseIdleSec?: number;
   lookDevPreset?: LookDevLightingPreset;
+  /** M4.4: pure-semantic 6-dim habit drift from `SessionSnapshot.somaticBias`. */
+  somaticBias?: SomaticBiasProfile | null;
 }
 
 export type ActiveGestureState = {
