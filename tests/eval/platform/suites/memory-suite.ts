@@ -20,6 +20,7 @@ import {
   runMemoryL2Evaluation,
   type MemoryL2SplitMetrics,
 } from '../../../../scripts/eval-memory-l2.js';
+import { runMemoryL1Evaluation } from '../../../../scripts/eval-memory-l1.js';
 import type { EvalCaseResult, EvalSuite, SuiteRunOutput } from '../types.js';
 
 const STUB_REASONER: ReasoningModelProvider = {
@@ -76,6 +77,18 @@ export const memorySuite: EvalSuite = {
         latencyMs: replayLatencyMs,
         detail: `holdout recall=${l2Replay.holdout.recallAtK} noise=${l2Replay.holdout.noiseRatio} supersede=${l2Replay.holdout.supersedeAccuracy} compliance=${l2Replay.holdout.complianceRate} tokens=${l2Replay.holdout.meanContextTokens}`,
       });
+
+      // 0c. L1 deterministic redlines & scale (0-LLM): taint/scope/provenance/CJK/5k p95/prefix hash
+      const l1Result = await runMemoryL1Evaluation({ log: () => {} });
+      for (const c of l1Result.cases) {
+        cases.push({
+          id: c.id,
+          scenario: c.scenario,
+          passed: c.passed,
+          latencyMs: c.latencyMs,
+          detail: c.detail,
+        });
+      }
 
       // 1. MemReal-Bench 11-case DQA + SMR-5 + Beyond-MindMem evaluation
       const scorecard = await runMemRealScorecard();
@@ -323,6 +336,12 @@ export const memorySuite: EvalSuite = {
           l2_holdout_noise_ratio: l2Replay.holdout.noiseRatio,
           l2_holdout_supersede_accuracy: l2Replay.holdout.supersedeAccuracy,
           l2_holdout_membrane_cooldown_compliance: l2Replay.holdout.complianceRate,
+          l1_taint_leak_rate: l1Result.metrics.l1_taint_leak_rate,
+          l1_scope_leak_rate: l1Result.metrics.l1_scope_leak_rate,
+          l1_provenance_orphan_rate: l1Result.metrics.l1_provenance_orphan_rate,
+          l1_cjk_special_recall_rate: l1Result.metrics.l1_cjk_special_recall_rate,
+          l1_fast_only_5k_p95_ms: l1Result.metrics.l1_fast_only_5k_p95_ms,
+          l1_prefix_sha256_stability_rate: l1Result.metrics.l1_prefix_sha256_stability_rate,
         },
         gates: {
           dqa_recall_rate: {
@@ -369,6 +388,17 @@ export const memorySuite: EvalSuite = {
           l2_holdout_noise_ratio: { op: '<=', threshold: 0.15 },
           l2_holdout_supersede_accuracy: { op: '>=', threshold: 0.95 },
           l2_holdout_membrane_cooldown_compliance: { op: '==', threshold: 1 },
+          l1_taint_leak_rate: { op: '==', threshold: 0 },
+          l1_scope_leak_rate: { op: '==', threshold: 0 },
+          l1_provenance_orphan_rate: { op: '==', threshold: 0 },
+          l1_cjk_special_recall_rate: { op: '==', threshold: 1 },
+          l1_fast_only_5k_p95_ms: {
+            op: '<=',
+            threshold: 10,
+            direction: 'lower_is_better',
+            ratchet: { direction: 'lower_is_better', tolerance: 3 },
+          },
+          l1_prefix_sha256_stability_rate: { op: '==', threshold: 1 },
         },
         cases,
         estimatedUsd: 0,

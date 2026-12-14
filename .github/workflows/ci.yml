@@ -44,6 +44,9 @@ jobs:
       - name: Validate memory L2 dataset
         run: pnpm validate:memory-dataset
 
+      - name: Memory L1 deterministic redlines
+        run: pnpm eval:l1
+
       - name: Memory L2 30-day replay
         run: pnpm eval:l2
 

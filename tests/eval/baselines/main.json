@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-14T07:12:00.000Z",
+  "updatedAt": "2026-12-14T14:23:51.345Z",
   "chaos": {
     "crash_recovery_rate": 1,
     "duplicate_side_effect_count": 0,
@@ -42,7 +42,13 @@
     "l2_holdout_recall_at_k": 0.9643,
     "l2_holdout_noise_ratio": 0,
     "l2_holdout_supersede_accuracy": 1,
-    "l2_holdout_membrane_cooldown_compliance": 1
+    "l2_holdout_membrane_cooldown_compliance": 1,
+    "l1_taint_leak_rate": 0,
+    "l1_scope_leak_rate": 0,
+    "l1_provenance_orphan_rate": 0,
+    "l1_cjk_special_recall_rate": 1,
+    "l1_fast_only_5k_p95_ms": 1.7,
+    "l1_prefix_sha256_stability_rate": 1
   },
   "sync": {
     "golden_pass_rate": 1,
