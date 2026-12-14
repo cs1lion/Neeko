@@ -56,6 +56,12 @@ const SelfEvoOpenPrBodySchema = z.object({
   targetBranch: z.string().min(1),
   costUsdMicros: z.number().int().min(0),
   body: z.string().max(60_000).optional(),
+  verificationGates: z
+    .object({
+      passed: z.number().int().min(0),
+      total: z.number().int().min(0),
+    })
+    .optional(),
 });
 
 const SelfEvoAbortBodySchema = z.object({

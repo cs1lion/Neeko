@@ -14,6 +14,7 @@ import {
   type SelfEvoStartDevRequest,
   type SelfEvoStartDevResult,
 } from '../index.js';
+import { evaluateTaintFirewall } from '../self-evo-guard.js';
 
 class MockExecutionPort implements SelfEvoExecutionPort {
   public readonly calls: SelfEvoStartDevRequest[] = [];
@@ -233,6 +234,206 @@ describe('Wave 3 · Slice 3B — SelfEvoOrchestrator', () => {
     expect(prPort.calls).toHaveLength(0);
     expect(orch.getRun(running.runId)?.state).toBe('ABORTED');
     expect(orch.getRun(running.runId)?.abortReason).toBe('pr_branch_mismatch');
+  });
+
+  it('runs the L1 isolated-worktree + 5/5 verification-gates PR path with explicit owner open-pr receipt and no auto push', async () => {
+    const orch = makeOrchestrator({ failureCooldownMs: 0 });
+
+    const digestTrigger: SelfEvoTriggerInput = {
+      source: 'telemetry_aggregate',
+      trustLevel: 'system_aggregate',
+      tainted: false,
+      anonymized: true,
+      summary:
+        'Aggregated telemetry exceeded baseline ratchet memory.fast_recall_p95_ms: actual=33 baseline=2.5 tolerance=1.5 sample_count=30.',
+      metricKey: 'memory.fast_recall_p95_ms',
+    };
+    expect(evaluateTaintFirewall(digestTrigger).allowed).toBe(true);
+
+    const proposed = orch.detectAndPropose({
+      trigger: digestTrigger,
+      title: 'Telemetry ratchet exceedance: memory.fast_recall_p95_ms',
+      summary: 'L1 docs note for telemetry calibration follow-up',
+      targetPaths: ['docs/CURRENT_STATE.md'],
+    });
+    expect(proposed.accepted).toBe(true);
+    expect(proposed.run.tier).toBe('L1');
+    expect(proposed.run.state).toBe('PROPOSED');
+    // Proposal alone never auto-starts dev or opens/pushes a PR.
+    expect(execPort.calls).toHaveLength(0);
+    expect(prPort.calls).toHaveLength(0);
+
+    const running = await orch.startDevRun(proposed.run.runId);
+    expect(running.state).toBe('DEV_RUNNING');
+    expect(running.worktreePath).toBe('/tmp/worktrees/neeko-evo-1');
+    expect(running.branchName).toBe(`neeko-evo/${proposed.run.runId}`);
+    expect(execPort.calls).toHaveLength(1);
+    expect(execPort.calls[0]).toMatchObject({
+      runId: proposed.run.runId,
+      mode: 'self_dev',
+      workspaceMode: 'git_worktree',
+      targetPaths: ['docs/CURRENT_STATE.md'],
+    });
+    // Starting dev still does not auto-open/push the PR; owner must send /open-pr receipt.
+    expect(prPort.calls).toHaveLength(0);
+
+    // 4/5 verification gates receipt is rejected fail-closed before prPort.
+    await expect(
+      orch.openPullRequest(running.runId, {
+        changedPaths: ['docs/CURRENT_STATE.md'],
+        deterministicVerifyPassed: true,
+        worktreeIsolated: true,
+        targetBranch: running.branchName!,
+        costUsdMicros: 100_000,
+        verificationGates: { passed: 4, total: 5 },
+      }),
+    ).rejects.toThrow(/deterministic_verify_failed/);
+    expect(prPort.calls).toHaveLength(0);
+    expect(orch.getRun(running.runId)?.state).toBe('ABORTED');
+
+    // 5/5 receipt on a fresh L1 run opens the PR through the explicit owner receipt.
+    const second = orch.detectAndPropose({
+      trigger: digestTrigger,
+      title: 'Telemetry ratchet exceedance follow-up',
+      summary: 'L1 docs calibration note',
+      targetPaths: ['docs/CURRENT_STATE.md'],
+    });
+    expect(second.accepted).toBe(true);
+    const secondDev = await orch.startDevRun(second.run.runId);
+    const prOpen = await orch.openPullRequest(secondDev.runId, {
+      changedPaths: ['docs/CURRENT_STATE.md'],
+      deterministicVerifyPassed: true,
+      worktreeIsolated: true,
+      targetBranch: secondDev.branchName!,
+      costUsdMicros: 100_000,
+      verificationGates: { passed: 5, total: 5 },
+    });
+    expect(prOpen.state).toBe('PR_OPEN');
+    expect(prOpen.tier).toBe('L1');
+    expect(prPort.calls).toHaveLength(1);
+    expect(prPort.calls[0]).toMatchObject({
+      runId: secondDev.runId,
+      branchName: secondDev.branchName,
+      baseBranch: 'main',
+      tier: 'L1',
+      changedPaths: ['docs/CURRENT_STATE.md'],
+    });
+  });
+
+  it('blocks digest-derived telemetry triggers when tainted, mismatched, or non-anonymized', () => {
+    const orch = makeOrchestrator();
+    const valid: SelfEvoTriggerInput = {
+      source: 'telemetry_aggregate',
+      trustLevel: 'system_aggregate',
+      tainted: false,
+      anonymized: true,
+      summary: 'Aggregated telemetry exceeded ratchet tolerance',
+      metricKey: 'memory.fast_recall_p95_ms',
+    };
+    expect(evaluateTaintFirewall(valid).allowed).toBe(true);
+
+    const rejectedVariants: readonly SelfEvoTriggerInput[] = [
+      { ...valid, tainted: true },
+      { ...valid, trustLevel: 'owner_trusted' },
+      { ...valid, trustLevel: 'untrusted' },
+      { ...valid, anonymized: false },
+      {
+        source: 'telemetry_aggregate',
+        trustLevel: 'system_aggregate',
+        tainted: false,
+        summary: 'Missing anonymized flag',
+        metricKey: 'memory.fast_recall_p95_ms',
+      },
+      {
+        source: 'external_web',
+        trustLevel: 'system_aggregate',
+        tainted: false,
+        anonymized: true,
+        summary: 'Unauthorized source spoofing aggregate fields',
+        metricKey: 'memory.fast_recall_p95_ms',
+      },
+      {
+        source: 'owner_instruction',
+        trustLevel: 'owner_trusted',
+        tainted: true,
+        summary: 'Tainted owner message',
+      },
+    ];
+
+    for (const trigger of rejectedVariants) {
+      const firewall = evaluateTaintFirewall(trigger);
+      expect(firewall.allowed).toBe(false);
+      const result = orch.detectAndPropose({
+        trigger,
+        title: 'Rejected digest trigger',
+        summary: 'Taint firewall must abort',
+        targetPaths: ['docs/CURRENT_STATE.md'],
+      });
+      expect(result.accepted).toBe(false);
+      expect(result.run.state).toBe('ABORTED');
+      expect(result.run.abortReason).toContain('Blocked');
+      expect(execPort.calls).toHaveLength(0);
+      expect(prPort.calls).toHaveLength(0);
+    }
+
+    const accepted = orch.detectAndPropose({
+      trigger: valid,
+      title: 'Valid digest trigger',
+      summary: 'Legal anonymized aggregate trigger',
+      targetPaths: ['docs/CURRENT_STATE.md'],
+    });
+    expect(accepted.accepted).toBe(true);
+    expect(accepted.run.triggerSource).toBe('telemetry_aggregate');
+    expect(accepted.run.state).toBe('PROPOSED');
+    expect(execPort.calls).toHaveLength(0);
+    expect(prPort.calls).toHaveLength(0);
+  });
+
+  it('hard-blocks L4 Immutable Security Core at detectAndPropose including owner-auth.ts and diff gate', async () => {
+    const orch = makeOrchestrator({ failureCooldownMs: 0 });
+
+    for (const protectedPath of [
+      'apps/brain/src/tools/ssrf-guard.ts',
+      'apps/gateway/src/owner-auth.ts',
+      'apps/gateway/src/feishu-webhook.ts',
+      'apps/brain/src/self-evo-orchestrator.ts',
+    ]) {
+      const result = orch.detectAndPropose({
+        trigger: OWNER_TRIGGER,
+        title: `Attempt L4 edit on ${protectedPath}`,
+        summary: 'Attempt to modify security core',
+        targetPaths: [protectedPath],
+      });
+      expect(result.accepted, protectedPath).toBe(false);
+      expect(result.reason, protectedPath).toBe('l4_immutable_security_core_blocked');
+      expect(result.run.state, protectedPath).toBe('ABORTED');
+      expect(result.run.tier, protectedPath).toBe('L4');
+      expect(result.run.abortReason, protectedPath).toBe('l4_immutable_security_core_blocked');
+    }
+    expect(execPort.calls).toHaveLength(0);
+
+    // Diff-stage hard block: an accepted L1 run cannot smuggle owner-auth.ts into its PR diff.
+    const proposed = orch.detectAndPropose({
+      trigger: OWNER_TRIGGER,
+      title: 'Docs change smuggling owner-auth',
+      summary: 'Diff gate must block L4 path before PR',
+      targetPaths: ['docs/CURRENT_STATE.md'],
+    });
+    expect(proposed.accepted).toBe(true);
+    expect(proposed.run.tier).toBe('L1');
+    const running = await orch.startDevRun(proposed.run.runId);
+    await expect(
+      orch.openPullRequest(running.runId, {
+        changedPaths: ['docs/CURRENT_STATE.md', 'apps/gateway/src/owner-auth.ts'],
+        deterministicVerifyPassed: true,
+        worktreeIsolated: true,
+        targetBranch: running.branchName!,
+        costUsdMicros: 100_000,
+        verificationGates: { passed: 5, total: 5 },
+      }),
+    ).rejects.toThrow(/diff_security_gate_rejected/);
+    expect(prPort.calls).toHaveLength(0);
+    expect(orch.getRun(running.runId)?.state).toBe('ABORTED');
   });
 
   it('requires ownerApproved=true for L3 runs (DeferredApproval gate)', async () => {

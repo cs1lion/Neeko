@@ -28,6 +28,7 @@
     "verify:memory": "node --disable-warning=ExperimentalWarning --import tsx scripts/verify.ts --pillar=memory",
     "verify:sync": "node --disable-warning=ExperimentalWarning --import tsx scripts/verify.ts --pillar=sync",
     "verify:self-evo": "node --disable-warning=ExperimentalWarning --import tsx scripts/verify.ts --pillar=self_evo",
+    "telemetry:digest": "tsx scripts/digest-telemetry.ts",
     "eval:orchestration": "tsx scripts/eval-orchestration-replay.ts",
     "seed:mindmem": "tsx scripts/seed-mindmem-dev.ts",
     "test:watch": "vitest",
