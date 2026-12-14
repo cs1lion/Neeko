@@ -120,6 +120,7 @@ describe('Slice 2 Voice Telemetry Spans (neeko.jev.route & neeko.embodiment.act)
       eventKind: 'segment_drift',
       segmentId: 0,
       segmentStartDriftMs: 42,
+      segmentTextChars: 18,
     });
     await handle.onClientMessage?.({
       type: 'voice.client_telemetry',
@@ -169,7 +170,16 @@ describe('Slice 2 Voice Telemetry Spans (neeko.jev.route & neeko.embodiment.act)
       embodimentSpans.some(
         (r) =>
           r.attributes['neeko.embodiment.event_kind'] === 'segment_drift' &&
-          r.attributes['neeko.embodiment.segment_start_drift_ms'] === 42,
+          r.attributes['neeko.embodiment.segment_start_drift_ms'] === 42 &&
+          r.attributes['neeko.embodiment.segment_text_chars'] === 18 &&
+          r.attributes['neeko.embodiment.tts_vendor'] === 'minimax',
+      ),
+    ).toBe(true);
+    expect(
+      records.some(
+        (r) =>
+          r.name === SPAN_NAMES.VOICE_TURN &&
+          r.attributes['neeko.voice.turn.tts_vendor'] === 'minimax',
       ),
     ).toBe(true);
     expect(

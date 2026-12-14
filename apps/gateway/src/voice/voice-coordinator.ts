@@ -817,6 +817,7 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
             [ATTR.NEEKO_SESSION_ID]: state.sessionId,
             [ATTR.NEEKO_TURN_ID]: inputTurnId,
             [ATTR.NEEKO_CHANNEL]: 'voice',
+            'neeko.voice.turn.tts_vendor': this.ttsVendor,
           },
         },
         parentCtx,
@@ -902,6 +903,7 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
       readonly source?: string;
       readonly segmentId?: number;
       readonly segmentStartDriftMs?: number;
+      readonly segmentTextChars?: number;
       readonly guardFlags?: readonly string[];
       readonly foleyCategory?: string;
       readonly foleyPlayed?: boolean;
@@ -931,10 +933,14 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
             [ATTR.NEEKO_TURN_ID]: opts.turnId,
             [ATTR.NEEKO_CHANNEL]: 'voice',
             'neeko.embodiment.event_kind': opts.eventKind,
+            'neeko.embodiment.tts_vendor': this.ttsVendor,
             ...(opts.source ? { 'neeko.embodiment.source': opts.source } : {}),
             ...(opts.segmentId !== undefined ? { 'neeko.embodiment.segment_id': opts.segmentId } : {}),
             ...(opts.segmentStartDriftMs !== undefined
               ? { 'neeko.embodiment.segment_start_drift_ms': opts.segmentStartDriftMs }
+              : {}),
+            ...(opts.segmentTextChars !== undefined
+              ? { 'neeko.embodiment.segment_text_chars': opts.segmentTextChars }
               : {}),
             ...(opts.guardFlags && opts.guardFlags.length > 0
               ? { 'neeko.embodiment.guard_flags': opts.guardFlags.join(',') }
@@ -1686,6 +1692,9 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
           ...(msg.segmentId !== undefined ? { segmentId: msg.segmentId } : {}),
           ...(msg.segmentStartDriftMs !== undefined
             ? { segmentStartDriftMs: msg.segmentStartDriftMs }
+            : {}),
+          ...(msg.segmentTextChars !== undefined
+            ? { segmentTextChars: msg.segmentTextChars }
             : {}),
           ...(msg.guardFlags ? { guardFlags: msg.guardFlags } : {}),
           ...(msg.foleyCategory ? { foleyCategory: msg.foleyCategory } : {}),
@@ -2547,6 +2556,7 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
             startByte,
             estStartMs,
             estDurationMs,
+            textChars: segmentCharLen,
           });
           segmentTimingTracker.markPushed(segmentId);
           await activeTts.pushTextDelta(sentence, segmentProsody);

@@ -181,11 +181,22 @@ describe('MfccLipSyncAnalyzer — Mel-filterbank + DCT 5-vowel discrimination', 
       segmentId: 1,
       startByte: 48_000, // 1000ms @ 24kHz PCM16
       estStartMs: 850,
+      textChars: 14,
     });
     internal.handleDownlinkAudio(1, new Uint8Array(96_000));
     internal.handleWorkletPlaybackProgress(1, 1020, true);
 
     expect(drifts.some((d) => d.segmentId === 1 && d.driftMs === 170)).toBe(true);
+    expect(drifts.find((d) => d.segmentId === 1)?.textChars).toBe(14);
+    const driftTelemetry = sentControls.find(
+      (m) =>
+        m.type === 'voice.client_telemetry' &&
+        m.eventKind === 'segment_drift' &&
+        m.segmentId === 1,
+    );
+    expect(
+      driftTelemetry?.type === 'voice.client_telemetry' ? driftTelemetry.segmentTextChars : undefined,
+    ).toBe(14);
     expect(controller.getState().telemetry.segmentStartDriftMs).toBe(170);
 
     // While downlink is actively playing (`status === 'speaking'`), mic VAD streams uplink

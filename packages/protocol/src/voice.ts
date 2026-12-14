@@ -154,6 +154,7 @@ export const VoiceClientMessageSchema = z.discriminatedUnion('type', [
     ]),
     segmentId: z.number().int().nonnegative().optional(),
     segmentStartDriftMs: z.number().optional(),
+    segmentTextChars: z.number().int().nonnegative().optional(),
     appliedTimeScale: z.number().optional(),
     endOverflowMs: z.number().optional(),
     vrmaCacheMiss: z.boolean().optional(),
@@ -245,6 +246,8 @@ export const VoiceServerMessageSchema = z.discriminatedUnion('type', [
     estStartMs: z.number().int().nonnegative(),
     /** Optional estimated duration (ms) for this segment before real PCM finishes. */
     estDurationMs: z.number().int().nonnegative().optional(),
+    /** Cleaned spoken-text character count for offline speech-rate calibration. */
+    textChars: z.number().int().nonnegative().optional(),
   }),
   z.object({
     type: z.literal('voice.assistant.segment_timing'),

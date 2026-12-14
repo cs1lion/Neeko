@@ -381,6 +381,7 @@ export class VoiceSessionController {
           eventKind: 'segment_drift',
           segmentId: sample.segmentId,
           segmentStartDriftMs: sample.driftMs,
+          ...(sample.textChars !== undefined ? { segmentTextChars: sample.textChars } : {}),
         });
       },
     });
@@ -1470,6 +1471,7 @@ export class VoiceSessionController {
           msg.startByte,
           msg.estStartMs,
           msg.estDurationMs,
+          msg.textChars,
         );
         break;
 

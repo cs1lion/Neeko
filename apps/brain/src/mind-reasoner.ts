@@ -5,6 +5,7 @@ import {
   runImMindReasoner as runImMindReasonerCore,
   type LlmAdapter,
   type MemoryTraceSink,
+  type RecallTrace,
 } from '@neeko/memory';
 import type {
   MemoryModeAffinity,
@@ -112,11 +113,22 @@ export async function runImMindReasoner(
   const llmAdapter = tracer
     ? wrapReasoningProviderWithTracing(reasoningProvider, tracer)
     : reasoningProvider;
+  const userTraceSink = options.traceSink;
+  const recallTraceHolder: { value: RecallTrace | null } = { value: null };
+  const readRecallTrace = (): RecallTrace | null => recallTraceHolder.value;
+  const traceSink: MemoryTraceSink = {
+    ...(userTraceSink ?? {}),
+    onRecallTrace: (trace) => {
+      recallTraceHolder.value = trace;
+      userTraceSink?.onRecallTrace?.(trace);
+    },
+  };
   const run = () =>
     runImMindReasonerCore({
       ...rest,
       brainStore: options.brainStore,
       llmAdapter,
+      traceSink,
     });
 
   if (!tracer) {
@@ -138,6 +150,7 @@ export async function runImMindReasoner(
     async (span) => {
       try {
         const result = await run();
+        const recallTrace = readRecallTrace();
         if (result) {
           span.setAttribute('neeko.memory.engine', result.engine ?? 'fast_clock');
           span.setAttribute('neeko.memory.latency_ms', result.latencyMs ?? 0);
@@ -155,6 +168,23 @@ export async function runImMindReasoner(
           span.setAttribute('neeko.memory.slots_selected', 0);
           span.setAttribute('neeko.memory.evidence_count', 0);
           span.setAttribute('neeko.memory.interaction_mode', interactionModeFallback);
+        }
+        if (recallTrace) {
+          if (
+            typeof recallTrace.fastConfidence === 'number' &&
+            Number.isFinite(recallTrace.fastConfidence)
+          ) {
+            span.setAttribute('neeko.memory.fast_confidence', recallTrace.fastConfidence);
+          }
+          span.setAttribute(
+            'neeko.memory.escalated',
+            recallTrace.escalatedToLlm || result?.engine === 'llm_escalated',
+          );
+        } else if (result) {
+          span.setAttribute(
+            'neeko.memory.escalated',
+            result.engine === 'llm_escalated',
+          );
         }
         span.end();
         return result;

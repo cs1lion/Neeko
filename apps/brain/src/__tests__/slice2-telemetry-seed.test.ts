@@ -144,6 +144,9 @@ describe('Slice 2 Telemetry Spans & MindMem Seed / DB Unification', () => {
 
     expect(lines.some((r) => r.name === SPAN_NAMES.MEMORY_RETRIEVE)).toBe(true);
     expect(lines.some((r) => r.name === SPAN_NAMES.MEMORY_CONSOLIDATE)).toBe(true);
+    const memoryRetrieve = lines.find((r) => r.name === SPAN_NAMES.MEMORY_RETRIEVE);
+    expect(memoryRetrieve?.attributes['neeko.memory.fast_confidence']).toBeTypeOf('number');
+    expect(memoryRetrieve?.attributes['neeko.memory.escalated']).toBe(true);
 
     const mindChat = lines.find(
       (r) => r.name === SPAN_NAMES.GEN_AI_CHAT && r.attributes['neeko.brain.stage'] === 'mind_reasoner',

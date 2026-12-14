@@ -58,6 +58,8 @@ export interface SegmentStartDriftSample {
   readonly estStartMs: number;
   readonly actualStartMs: number;
   readonly driftMs: number;
+  /** Cleaned sentence character count (for offline speech-rate calibration). */
+  readonly textChars?: number;
 }
 
 export interface SegmentStartTiming {
@@ -129,6 +131,8 @@ interface SegmentBoundary {
   actualStartMs: number | null;
   /** Authoritative segment audio duration (ms) from `voice.assistant.segment_timing`. */
   actualDurationMs: number | null;
+  /** Cleaned sentence character count forwarded with `voice.assistant.segment_boundary`. */
+  textChars: number | null;
   /** Speaker-time trigger (ms since turn playback start); null until resolvable. */
   triggerPlayedMs: number | null;
   anticipationFired: boolean;
@@ -717,6 +721,7 @@ export class VoiceAudioStitcher {
           estStartMs: targetRefMs,
           actualStartMs,
           driftMs,
+          ...(b.textChars !== null ? { textChars: b.textChars } : {}),
         });
         this.onSegmentStart?.(turnId, b.segmentId, {
           estDurationMs: b.estDurationMs,
@@ -747,6 +752,7 @@ export class VoiceAudioStitcher {
     startByte: number,
     estStartMs: number,
     estDurationMs?: number,
+    textChars?: number,
   ): void {
     if (this.disposed || this.isTurnStale(turnId)) return;
     if (turnId > this.activeTurnId) {
@@ -760,6 +766,10 @@ export class VoiceAudioStitcher {
       estDurationMs: typeof estDurationMs === 'number' && estDurationMs > 0 ? estDurationMs : null,
       actualStartMs: null,
       actualDurationMs: null,
+      textChars:
+        typeof textChars === 'number' && Number.isFinite(textChars) && textChars >= 0
+          ? Math.floor(textChars)
+          : null,
       triggerPlayedMs: null,
       anticipationFired: false,
       fired: false,
@@ -795,6 +805,7 @@ export class VoiceAudioStitcher {
         estDurationMs: actualDurationMs,
         actualStartMs,
         actualDurationMs,
+        textChars: null,
         triggerPlayedMs: ttsBaseMs !== null ? ttsBaseMs + actualStartMs : null,
         anticipationFired: false,
         fired: false,

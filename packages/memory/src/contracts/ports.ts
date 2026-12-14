@@ -215,6 +215,8 @@ export interface RecallTrace {
   readonly engine: 'fast_clock' | 'llm_escalated';
   readonly interactionMode: MemoryModeAffinity;
   readonly confidence: number;
+  /** Fast-clock confidence before any LLM escalation (for threshold calibration). */
+  readonly fastConfidence?: number;
   readonly latencyMs: number;
   readonly visibleSlotCount: number;
   readonly ftsHitCount: number;
