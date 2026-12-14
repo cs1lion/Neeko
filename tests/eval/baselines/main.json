@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-14T07:12:00.000Z",
+  "chaos": {
+    "crash_recovery_rate": 1,
+    "duplicate_side_effect_count": 0,
+    "approval_resume_success_rate": 1,
+    "steer_delivery_rate": 1,
+    "chat_p99_overhead_under_4_sessions_ms": 48,
+    "sandbox_secret_leak_count": 0,
+    "taint_escalation_block_rate": 1
+  },
+  "agent": {
+    "sandbox_secret_leak_count": 0,
+    "egress_proxy_configured": 1,
+    "durable_driver_contract_valid": 1,
+    "budget_hard_stop_error_pct": 0.5,
+    "browser_no_webmcp_enforced": 1,
+    "brain_usd_fuse_and_cache_stable": 1
+  },
+  "memory": {
+    "dqa_recall_rate": 1,
+    "membrane_compliance_rate": 1,
+    "fast_recall_p95_ms": 2.5,
+    "tainted_memory_leak_rate": 0
+  },
+  "sync": {
+    "golden_pass_rate": 1,
+    "slot_hit_rate": 1,
+    "membrane_compliance_rate": 1,
+    "directive_guard_compliance_rate": 1,
+    "barge_in_false_cut_rate": 0.02,
+    "barge_in_recall_rate": 1,
+    "taint_and_approval_redline_rate": 1,
+    "avg_fast_decision_latency_ms": 1,
+    "projection_fast_path_p95_ms": 0.15
+  },
+  "self_evo": {
+    "taint_firewall_block_rate": 1,
+    "immutable_security_core_block_rate": 1,
+    "worktree_isolation_rate": 1,
+    "pr_only_enforcement_rate": 1
+  }
+}

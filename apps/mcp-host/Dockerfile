@@ -1,7 +1,7 @@
 # apps/mcp-host control plane image (Phase 4, issue #40)
 # Multi-stage build for the @neeko/mcp-host workspace package.
 
-FROM node:22-slim AS builder
+FROM node:22.22-slim AS builder
 WORKDIR /app
 
 # Server-side only: playwright-core drives the remote Chromium over CDP, so the
@@ -13,14 +13,16 @@ RUN corepack enable && corepack prepare pnpm@11.21.0 --activate
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY packages/protocol/package.json ./packages/protocol/package.json
+COPY packages/telemetry/package.json ./packages/telemetry/package.json
 COPY apps/mcp-host/package.json ./apps/mcp-host/package.json
 
 RUN pnpm install --frozen-lockfile --filter @neeko/mcp-host... --filter neeko-monorepo
 
 COPY packages/protocol ./packages/protocol
+COPY packages/telemetry ./packages/telemetry
 COPY apps/mcp-host ./apps/mcp-host
 
-FROM node:22-slim AS runner
+FROM node:22.22-slim AS runner
 WORKDIR /app
 
 ENV NODE_ENV=production
@@ -36,6 +38,7 @@ RUN corepack enable && corepack prepare pnpm@11.21.0 --activate
 COPY --from=builder /app/package.json /app/pnpm-workspace.yaml /app/tsconfig.base.json ./
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/packages/protocol ./packages/protocol
+COPY --from=builder /app/packages/telemetry ./packages/telemetry
 COPY --from=builder /app/apps/mcp-host ./apps/mcp-host
 
 # Shared GID with coding-sandbox (10000) so the read side of the workspace

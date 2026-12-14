@@ -52,6 +52,7 @@ export interface HostJob {
   updatedAt: string;
   expiresAt: string;
   approvalId: string | null;
+  pendingSandboxApprovalId?: string | null;
   /** W3C trace context of the originating Brain turn. */
   readonly traceparent?: string;
 }
@@ -85,15 +86,28 @@ export interface JobManagerOptions {
    * `jobs.json` or other jobs' logs.
    */
   readonly workspaceDir?: string;
+  readonly durableReconnect?: boolean;
   readonly onLog?: (line: string) => void;
   /** Optional explicit tracer; falls back to the global provider's tracer. */
   readonly tracer?: Tracer;
 }
 
+interface PendingApprovalResult {
+  readonly decision: 'approved' | 'rejected';
+  readonly note?: string;
+}
+
 interface PendingApproval {
   readonly approvalId: string;
-  resolve: (decision: 'approved' | 'rejected') => void;
+  resolve: (result: PendingApprovalResult) => void;
   readonly job: HostJob;
+}
+
+interface ReattachApprovalState {
+  readonly approvalId: string;
+  readonly sandboxApprovalId: string | null;
+  readonly promise: Promise<PendingApprovalResult>;
+  readonly resolve: (result: PendingApprovalResult) => void;
 }
 
 const SUMMARY_MAX_CHARS = 500;
@@ -126,6 +140,8 @@ export class JobManager {
   private readonly pendingApprovals = new Map<string, PendingApproval>();
   private readonly abortControllers = new Map<string, AbortController>();
   private readonly ttlTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly deferredReconnectJobIds: string[] = [];
+  private readonly durableReconnectEnabled: boolean;
   private runningCount = 0;
   private jobSeq = 0;
 
@@ -140,6 +156,8 @@ export class JobManager {
     this.defaultTtlMs = Math.max(1_000, options.defaultTtlMs ?? 30 * 60_000);
     this.stateDir = options.stateDir;
     this.workspaceDir = options.workspaceDir;
+    this.durableReconnectEnabled =
+      options.durableReconnect ?? Boolean(options.runner.supportsDurableReconnect);
     this.onLog = options.onLog ?? (() => undefined);
     this.tracer = options.tracer;
 
@@ -257,6 +275,30 @@ export class JobManager {
     };
   }
 
+  /**
+   * `tasks.status` enrichment for durable sessions: workspaceDir + worktreeBranch
+   * let the Brain's SelfEvoExecutionPort prove git_worktree isolation and open
+   * the PR against the branch that the sandbox actually created.
+   */
+  public async getStatusWithWorkspace(
+    jobId: string,
+  ): Promise<(RemoteTask & { workspaceDir?: string; worktreeBranch?: string }) | null> {
+    const base = this.getStatus(jobId);
+    if (!base) return null;
+
+    const runner = this.runnerFor(base.domain);
+    if (!runner.inspectDurableSession) return base;
+
+    const inspection = await runner.inspectDurableSession(jobId).catch(() => null);
+    if (!inspection) return base;
+
+    return {
+      ...base,
+      ...(inspection.workspaceDir ? { workspaceDir: inspection.workspaceDir } : {}),
+      ...(inspection.worktreeBranch ? { worktreeBranch: inspection.worktreeBranch } : {}),
+    };
+  }
+
   public listJobs(): readonly HostJob[] {
     return [...this.jobs.values()];
   }
@@ -277,17 +319,23 @@ export class JobManager {
     }
     this.pendingApprovals.delete(jobId);
     job.approvalId = null;
+    job.pendingSandboxApprovalId = null;
     this.touch(job);
 
     if (decision === 'approved') {
-      pending.resolve('approved');
+      pending.resolve({ decision: 'approved', ...(note ? { note } : {}) });
       this.transition(job, 'running', { summary: note ? `已批准：${note}` : '已批准，继续执行' });
       void this.pushCallback(job, { kind: 'progress', summary: job.summary });
     } else {
-      // Rejection aborts the runner and settles the job to `cancelled`
-      // deterministically (the Brain's forwardApprovalDecision syncs on the ack).
-      pending.resolve('rejected');
-      this.abortControllers.get(jobId)?.abort(new Error('approval_rejected'));
+      // Rejection settles the job to `cancelled` deterministically (the Brain's
+      // forwardApprovalDecision syncs on the ack). For durable runners, let the
+      // runner deliver `{ decision: 'rejected', note }` to POST /sessions/:id/signal
+      // instead of racing ahead with an immediate abort/cancel; non-durable
+      // runners still receive an immediate abort.
+      pending.resolve({ decision: 'rejected', ...(note ? { note } : {}) });
+      if (!this.runnerFor(job.domain).supportsDurableReconnect) {
+        this.abortControllers.get(jobId)?.abort(new Error('approval_rejected'));
+      }
       this.transition(job, 'cancelled', { summary: note ? `主人拒绝：${note}` : '主人拒绝了审批，任务已取消' });
       void this.pushCallback(job, { kind: 'cancelled', reason: job.summary });
     }
@@ -307,8 +355,10 @@ export class JobManager {
     const pending = this.pendingApprovals.get(jobId);
     if (pending) {
       this.pendingApprovals.delete(jobId);
-      pending.resolve('rejected');
+      pending.resolve({ decision: 'rejected' });
     }
+    job.approvalId = null;
+    job.pendingSandboxApprovalId = null;
     this.abortControllers.get(jobId)?.abort(new Error('cancelled_by_owner'));
     this.transition(job, 'cancelled', { summary: reason ? `已取消：${reason}` : '已取消' });
     void this.pushCallback(job, { kind: 'cancelled', reason: reason ?? '' });
@@ -330,6 +380,139 @@ export class JobManager {
     }
     this.touch(job);
     return { jobId, accepted: true, status: job.status, message: forwarded ? 'instruction forwarded' : 'queued for resume' };
+  }
+
+  public resolveApproval(
+    jobId: string,
+    approvalId: string,
+    decision: 'approved' | 'rejected',
+    note?: string,
+  ): RemoteTaskControlAck {
+    return this.approve(jobId, approvalId, decision, note);
+  }
+
+  public async reconcileOnStartup(): Promise<{ reconnected: number; failed: number }> {
+    const pendingIds = this.deferredReconnectJobIds.splice(0);
+    let reconnected = 0;
+    let failed = 0;
+
+    for (const jobId of pendingIds) {
+      const job = this.jobs.get(jobId);
+      if (!job || isTerminalRemoteTaskStatus(job.status)) continue;
+
+      const runner = this.runnerFor(job.domain);
+      const inspection = runner.inspectDurableSession
+        ? await runner.inspectDurableSession(job.jobId).catch(() => null)
+        : null;
+
+      if (!inspection) {
+        this.transition(job, 'failed', {
+          errorMessage: 'interrupted_during_host_restart',
+          summary: '任务失败：宿主重启后未找到沙箱会话',
+        });
+        void this.pushCallback(job, {
+          kind: 'failed',
+          errorMessage: 'interrupted_during_host_restart',
+          summary: job.summary,
+        });
+        failed += 1;
+        continue;
+      }
+
+      if (inspection.status === 'exited' || inspection.status === 'idle') {
+        const logFilePath = this.getLogPath(job.jobId);
+        const logRef: RemoteTaskArtifactRef[] = [
+          { kind: 'log', label: 'Execution Log', uri: `file://${logFilePath.replace(/\\/g, '/')}` },
+        ];
+        const artifactRefs = [...inspection.artifactRefs, ...logRef].slice(0, 12);
+        this.transition(job, 'completed', {
+          summary: truncate(inspection.summary || '任务完成', SUMMARY_MAX_CHARS),
+          artifactRefs,
+          errorMessage: null,
+          approvalId: null,
+        });
+        void this.pushCallback(job, { kind: 'completed', summary: job.summary, artifactRefs });
+        reconnected += 1;
+        continue;
+      }
+
+      if (inspection.status === 'cancelled') {
+        this.transition(job, 'cancelled', {
+          summary: truncate(inspection.summary || '任务已取消', SUMMARY_MAX_CHARS),
+          approvalId: null,
+        });
+        void this.pushCallback(job, { kind: 'cancelled', reason: job.summary });
+        failed += 1;
+        continue;
+      }
+
+      if (inspection.status === 'failed') {
+        const msg = truncate(inspection.summary || 'durable session failed', SUMMARY_MAX_CHARS);
+        this.transition(job, 'failed', { errorMessage: msg, summary: `任务失败：${msg}` });
+        void this.pushCallback(job, { kind: 'failed', errorMessage: msg, summary: job.summary });
+        failed += 1;
+        continue;
+      }
+
+      if (runner.attachToDurableSession) {
+        let reattachApproval: ReattachApprovalState | undefined;
+        if (
+          job.status === 'waiting_approval' &&
+          job.approvalId &&
+          inspection.status === 'waiting_approval' &&
+          inspection.pendingApproval &&
+          (!job.pendingSandboxApprovalId ||
+            job.pendingSandboxApprovalId === inspection.pendingApproval.approvalId)
+        ) {
+          // Preserve the original approvalId across host restarts so existing
+          // Brain / Owner approval cards remain actionable immediately after
+          // reconcileOnStartup() without a race window.
+          const preservedApprovalId = job.approvalId;
+          const sandboxApprovalId = inspection.pendingApproval.approvalId;
+          job.pendingSandboxApprovalId = sandboxApprovalId;
+          let resolveReattach!: (result: PendingApprovalResult) => void;
+          const promise = new Promise<PendingApprovalResult>((resolve) => {
+            resolveReattach = resolve;
+          });
+          this.pendingApprovals.set(job.jobId, {
+            approvalId: preservedApprovalId,
+            resolve: resolveReattach,
+            job,
+          });
+          reattachApproval = {
+            approvalId: preservedApprovalId,
+            sandboxApprovalId,
+            promise,
+            resolve: resolveReattach,
+          };
+        } else if (job.status === 'waiting_approval') {
+          job.status = 'running';
+          job.approvalId = null;
+          job.pendingSandboxApprovalId = null;
+        }
+        this.runningCount += 1;
+        void this.runJob(job, {
+          attachOnly: true,
+          ...(reattachApproval ? { reattachApproval } : {}),
+        });
+        reconnected += 1;
+      } else {
+        this.transition(job, 'failed', {
+          errorMessage: 'interrupted_during_host_restart',
+          summary: '任务失败：执行器不支持断点重连',
+        });
+        failed += 1;
+      }
+    }
+
+    this.persistSnapshot();
+    return { reconnected, failed };
+  }
+
+  public async close(): Promise<void> {
+    await this.runner.waitForPendingStarts?.();
+    this.abortAll('host_detach');
+    this.persistSnapshot();
   }
 
   /** Shutdown hook: abort everything currently running/queued. */
@@ -363,7 +546,10 @@ export class JobManager {
     }
   }
 
-  private async runJob(job: HostJob): Promise<void> {
+  private async runJob(
+    job: HostJob,
+    opts: { attachOnly?: boolean; reattachApproval?: ReattachApprovalState } = {},
+  ): Promise<void> {
     const tracer = this.tracer ?? getTracer('neeko-mcp-host');
     const link = createSpanLinkFromTraceparent(job.traceparent, {
       [ATTR.NEEKO_REMOTE_TASK_ID]: job.jobId,
@@ -385,7 +571,7 @@ export class JobManager {
       },
       async (span) => {
         try {
-          await this.runJobInner(job);
+          await this.runJobInner(job, opts);
         } catch (err) {
           span.recordException(err instanceof Error ? err : new Error(String(err)));
           span.setStatus({ code: SpanStatusCode.ERROR });
@@ -397,9 +583,19 @@ export class JobManager {
     );
   }
 
-  private async runJobInner(job: HostJob): Promise<void> {
+  private async runJobInner(
+    job: HostJob,
+    opts: { attachOnly?: boolean; reattachApproval?: ReattachApprovalState } = {},
+  ): Promise<void> {
     const abortController = new AbortController();
     this.abortControllers.set(job.jobId, abortController);
+    let pendingReattachApproval = opts.reattachApproval ?? null;
+    let onReattachAbort: (() => void) | undefined;
+    if (pendingReattachApproval) {
+      const reattached = pendingReattachApproval;
+      onReattachAbort = () => reattached.resolve({ decision: 'rejected' });
+      abortController.signal.addEventListener('abort', onReattachAbort, { once: true });
+    }
 
     const ttlMs = Math.max(1_000, Date.parse(job.expiresAt) - this.clock.nowMs());
     const ttlTimer = setTimeout(() => {
@@ -450,12 +646,43 @@ export class JobManager {
         });
       },
       requestApproval: async (req) => {
+        const sandboxApprovalId =
+          typeof req.payload?.sandboxApprovalId === 'string'
+            ? req.payload.sandboxApprovalId
+            : null;
+        if (
+          pendingReattachApproval &&
+          (!pendingReattachApproval.sandboxApprovalId ||
+            !sandboxApprovalId ||
+            pendingReattachApproval.sandboxApprovalId === sandboxApprovalId)
+        ) {
+          const reattached = pendingReattachApproval;
+          pendingReattachApproval = null;
+          if (abortController.signal.aborted) {
+            return { decision: 'rejected' };
+          }
+          const res = await reattached.promise;
+          if (this.pendingApprovals.get(job.jobId)?.approvalId === reattached.approvalId) {
+            this.pendingApprovals.delete(job.jobId);
+          }
+          if (res.decision === 'rejected') {
+            return res;
+          }
+          job.approvalId = null;
+          job.pendingSandboxApprovalId = null;
+          if (job.status === 'waiting_approval') {
+            this.transition(job, 'running', { summary: res.note ? `已批准：${res.note}` : '审批通过，继续执行' });
+          }
+          return res;
+        }
         if (abortController.signal.aborted || job.status !== 'running') {
           throw new Error('job is not running');
         }
         const approvalId = `appr_${crypto.randomUUID()}`;
         job.approvalId = approvalId;
+        job.pendingSandboxApprovalId = sandboxApprovalId;
         this.transition(job, 'waiting_approval', { summary: truncate(req.summary, SUMMARY_MAX_CHARS) });
+        this.persistSnapshot();
         void this.pushCallback(job, {
           kind: 'need_approval',
           // Round-trip contract: the Brain must echo THIS id back via
@@ -469,30 +696,43 @@ export class JobManager {
           ...(req.payload ? { payload: req.payload } : {}),
         });
 
-        const decision = await new Promise<'approved' | 'rejected'>((resolve) => {
+        let onAbort: (() => void) | undefined;
+        const res = await new Promise<PendingApprovalResult>((resolve) => {
           this.pendingApprovals.set(job.jobId, { approvalId, resolve, job });
-          const onAbort = () => resolve('rejected');
+          onAbort = () => resolve({ decision: 'rejected' });
           abortController.signal.addEventListener('abort', onAbort, { once: true });
         });
+        if (onAbort) {
+          abortController.signal.removeEventListener('abort', onAbort);
+        }
 
         if (this.pendingApprovals.get(job.jobId)?.approvalId === approvalId) {
           this.pendingApprovals.delete(job.jobId);
         }
-        if (decision === 'rejected') {
-          throw new Error('approval_rejected');
+        if (res.decision === 'rejected') {
+          return res;
         }
         job.approvalId = null;
-        this.transition(job, 'running', { summary: '审批通过，继续执行' });
-        return { decision };
+        job.pendingSandboxApprovalId = null;
+        if ((job.status as RemoteTaskStatus) === 'waiting_approval') {
+          this.transition(job, 'running', { summary: res.note ? `已批准：${res.note}` : '审批通过，继续执行' });
+        }
+        return res;
       },
     };
 
     try {
-      if (!this.transition(job, 'running', { summary: '任务已启动' })) {
-        return; // cancel raced ahead of the pump
+      if (!opts.attachOnly) {
+        if (!this.transition(job, 'running', { summary: '任务已启动' })) {
+          return; // cancel raced ahead of the pump
+        }
+        this.persistSnapshot();
       }
-      this.persistSnapshot();
-      const result = await this.runnerFor(job.domain).run(ctx);
+      const runner = this.runnerFor(job.domain);
+      const result =
+        opts.attachOnly && runner.attachToDurableSession
+          ? await runner.attachToDurableSession(ctx)
+          : await runner.run(ctx);
       if (isTerminalRemoteTaskStatus(job.status)) {
         return; // cancel / rejection already settled the terminal
       }
@@ -514,6 +754,9 @@ export class JobManager {
         err instanceof Error ? err.message : String(err),
         SUMMARY_MAX_CHARS,
       );
+      if (message === 'host_detach' || message === 'host_shutdown') {
+        return;
+      }
       this.transition(job, 'failed', { errorMessage: message, summary: `任务失败：${message}` });
       void this.pushCallback(job, {
         kind: 'failed',
@@ -521,6 +764,15 @@ export class JobManager {
         summary: job.summary,
       });
     } finally {
+      if (onReattachAbort) {
+        abortController.signal.removeEventListener('abort', onReattachAbort);
+      }
+      if (
+        opts.reattachApproval &&
+        this.pendingApprovals.get(job.jobId)?.approvalId === opts.reattachApproval.approvalId
+      ) {
+        this.pendingApprovals.delete(job.jobId);
+      }
       const timer = this.ttlTimers.get(job.jobId);
       if (timer) clearTimeout(timer);
       this.ttlTimers.delete(job.jobId);
@@ -611,11 +863,15 @@ export class JobManager {
       for (const job of raw) {
         if (!job || typeof job.jobId !== 'string') continue;
         if (!isTerminalRemoteTaskStatus(job.status)) {
-          // Never auto-replay a coding agent after restart; settle it as failed
-          // so the Brain reports it and the owner can resubmit deliberately.
-          job.status = 'failed';
-          job.errorMessage = 'interrupted_during_host_restart';
-          job.updatedAt = this.clock.nowIso();
+          if (this.durableReconnectEnabled && job.domain !== 'browser') {
+            this.deferredReconnectJobIds.push(job.jobId);
+          } else {
+            // Never auto-replay a legacy coding CLI after restart; settle it as failed
+            // so the Brain reports it and the owner can resubmit deliberately.
+            job.status = 'failed';
+            job.errorMessage = 'interrupted_during_host_restart';
+            job.updatedAt = this.clock.nowIso();
+          }
         }
         this.jobs.set(job.jobId, job);
         this.jobsByRequestId.set(job.requestId, job.jobId);

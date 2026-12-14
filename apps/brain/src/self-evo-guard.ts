@@ -1,0 +1,388 @@
+import type { SelfEvoTier, SelfEvoTriggerInput } from '@neeko/protocol';
+
+/**
+ * Wave 3 · Slice 3A — Pure Self-Evolution Governance & Security Core.
+ *
+ * Fail-closed path normalization, Immutable Security Core protection,
+ * L1-L4 risk-tier classification, Taint Firewall, and diff escalation gate.
+ */
+
+export interface ImmutableSecurityCoreRule {
+  readonly id: string;
+  readonly category: string;
+  readonly pattern: string;
+  readonly matches: (normalizedPath: string) => boolean;
+}
+
+function exactPathMatcher(target: string): (normalizedPath: string) => boolean {
+  const expected = target.toLowerCase();
+  return (normalizedPath: string) => normalizedPath.toLowerCase() === expected;
+}
+
+function prefixPathMatcher(prefix: string): (normalizedPath: string) => boolean {
+  const expected = prefix.toLowerCase();
+  return (normalizedPath: string) => normalizedPath.toLowerCase().startsWith(expected);
+}
+
+export const IMMUTABLE_SECURITY_CORE_RULES: readonly ImmutableSecurityCoreRule[] = [
+  // Auth / CSRF / Webhook verification
+  {
+    id: 'gateway-auth',
+    category: 'auth-csrf',
+    pattern: 'apps/gateway/src/auth*',
+    matches: prefixPathMatcher('apps/gateway/src/auth'),
+  },
+  {
+    id: 'gateway-csrf',
+    category: 'auth-csrf',
+    pattern: 'apps/gateway/src/csrf*',
+    matches: prefixPathMatcher('apps/gateway/src/csrf'),
+  },
+  {
+    id: 'gateway-webhook-verify',
+    category: 'auth-csrf',
+    pattern: 'apps/gateway/src/webhook-verify.ts',
+    matches: exactPathMatcher('apps/gateway/src/webhook-verify.ts'),
+  },
+
+  // SSRF guard
+  {
+    id: 'brain-ssrf-guard',
+    category: 'ssrf',
+    pattern: 'apps/brain/src/tools/ssrf-guard.ts',
+    matches: exactPathMatcher('apps/brain/src/tools/ssrf-guard.ts'),
+  },
+
+  // Browser policy / runner
+  {
+    id: 'mcp-browser-policy',
+    category: 'browser-security',
+    pattern: 'apps/mcp-host/src/browser-policy.ts',
+    matches: exactPathMatcher('apps/mcp-host/src/browser-policy.ts'),
+  },
+  {
+    id: 'mcp-browser-runner',
+    category: 'browser-security',
+    pattern: 'apps/mcp-host/src/browser-runner.ts',
+    matches: exactPathMatcher('apps/mcp-host/src/browser-runner.ts'),
+  },
+
+  // Egress / Child env sanitization
+  {
+    id: 'mcp-coding-runner',
+    category: 'egress-env-sanitization',
+    pattern: 'apps/mcp-host/src/coding-runner.ts',
+    matches: exactPathMatcher('apps/mcp-host/src/coding-runner.ts'),
+  },
+  {
+    id: 'mcp-durable-driver',
+    category: 'egress-env-sanitization',
+    pattern: 'apps/mcp-host/src/durable-driver.ts',
+    matches: exactPathMatcher('apps/mcp-host/src/durable-driver.ts'),
+  },
+  {
+    id: 'deploy-agentgateway',
+    category: 'egress-env-sanitization',
+    pattern: 'deploy/mcp-host/agentgateway.yaml',
+    matches: exactPathMatcher('deploy/mcp-host/agentgateway.yaml'),
+  },
+  {
+    id: 'deploy-docker-compose',
+    category: 'egress-env-sanitization',
+    pattern: 'deploy/mcp-host/docker-compose.yml',
+    matches: exactPathMatcher('deploy/mcp-host/docker-compose.yml'),
+  },
+
+  // Taint Firewall & Self-Evo security
+  {
+    id: 'brain-security',
+    category: 'self-evo-security',
+    pattern: 'apps/brain/src/security.ts',
+    matches: exactPathMatcher('apps/brain/src/security.ts'),
+  },
+  {
+    id: 'brain-self-evo-guard',
+    category: 'self-evo-security',
+    pattern: 'apps/brain/src/self-evo-guard.ts',
+    matches: exactPathMatcher('apps/brain/src/self-evo-guard.ts'),
+  },
+  {
+    id: 'brain-self-evo-orchestrator',
+    category: 'self-evo-security',
+    pattern: 'apps/brain/src/self-evo-orchestrator.ts',
+    matches: exactPathMatcher('apps/brain/src/self-evo-orchestrator.ts'),
+  },
+  {
+    id: 'brain-self-evo-adapters',
+    category: 'self-evo-security',
+    pattern: 'apps/brain/src/self-evo-adapters.ts',
+    matches: exactPathMatcher('apps/brain/src/self-evo-adapters.ts'),
+  },
+  {
+    id: 'protocol-self-evo',
+    category: 'self-evo-security',
+    pattern: 'packages/protocol/src/self-evo.ts',
+    matches: exactPathMatcher('packages/protocol/src/self-evo.ts'),
+  },
+
+  // USD / Token fuses
+  {
+    id: 'brain-session-monitor',
+    category: 'cost-fuses',
+    pattern: 'apps/brain/src/session-monitor.ts',
+    matches: exactPathMatcher('apps/brain/src/session-monitor.ts'),
+  },
+  {
+    id: 'brain-core',
+    category: 'cost-fuses',
+    pattern: 'apps/brain/src/brain-core.ts',
+    matches: exactPathMatcher('apps/brain/src/brain-core.ts'),
+  },
+
+  // Architecture invariants
+  {
+    id: 'architecture-invariants',
+    category: 'architecture-invariants',
+    pattern: 'tests/architecture/invariants.test.ts',
+    matches: exactPathMatcher('tests/architecture/invariants.test.ts'),
+  },
+];
+
+export type NormalizeRepoPathResult =
+  | { readonly ok: true; readonly normalized: string }
+  | { readonly ok: false; readonly reason: string };
+
+export function normalizeRepoPath(rawPath: string): NormalizeRepoPathResult {
+  if (rawPath.includes('\0')) {
+    return { ok: false, reason: 'Path contains null byte' };
+  }
+
+  const trimmed = rawPath.trim();
+  if (trimmed.length === 0) {
+    return { ok: false, reason: 'Path is empty' };
+  }
+
+  const slashed = trimmed.replace(/\\/g, '/');
+
+  if (slashed.startsWith('/')) {
+    return { ok: false, reason: 'Absolute POSIX or UNC path is forbidden' };
+  }
+
+  if (/^[a-zA-Z]:/.test(slashed)) {
+    return { ok: false, reason: 'Absolute Windows drive path is forbidden' };
+  }
+
+  const collapsed = slashed.replace(/\/+/g, '/');
+  const rawSegments = collapsed.split('/');
+  const cleanSegments: string[] = [];
+
+  for (const seg of rawSegments) {
+    if (seg === '..') {
+      return { ok: false, reason: 'Path traversal segment ".." is forbidden' };
+    }
+    if (seg === '' || seg === '.') {
+      continue;
+    }
+    cleanSegments.push(seg);
+  }
+
+  if (cleanSegments.length === 0) {
+    return { ok: false, reason: 'Path resolves to empty repository path' };
+  }
+
+  return { ok: true, normalized: cleanSegments.join('/') };
+}
+
+function matchesImmutableSecurityCore(normalizedPath: string): boolean {
+  return IMMUTABLE_SECURITY_CORE_RULES.some((rule) => rule.matches(normalizedPath));
+}
+
+export function findProtectedSecurityCoreHits(paths: readonly string[]): string[] {
+  const hits: string[] = [];
+  const seen = new Set<string>();
+
+  for (const rawPath of paths) {
+    const norm = normalizeRepoPath(rawPath);
+    if (!norm.ok) {
+      if (!seen.has(rawPath)) {
+        seen.add(rawPath);
+        hits.push(rawPath);
+      }
+      continue;
+    }
+
+    if (matchesImmutableSecurityCore(norm.normalized) && !seen.has(norm.normalized)) {
+      seen.add(norm.normalized);
+      hits.push(norm.normalized);
+    }
+  }
+
+  return hits;
+}
+
+const TIER_RANK: Readonly<Record<SelfEvoTier, number>> = {
+  L1: 1,
+  L2: 2,
+  L3: 3,
+  L4: 4,
+};
+
+export function tierRank(tier: SelfEvoTier): number {
+  return TIER_RANK[tier];
+}
+
+function classifySingleNormalizedPath(normalizedPath: string): SelfEvoTier {
+  if (matchesImmutableSecurityCore(normalizedPath)) {
+    return 'L4';
+  }
+
+  const lower = normalizedPath.toLowerCase();
+
+  // L3: Cross-module schema/protocol/deps/deploy paths
+  if (
+    lower.startsWith('packages/protocol/') ||
+    lower === 'package.json' ||
+    lower.endsWith('/package.json') ||
+    lower === 'pnpm-lock.yaml' ||
+    lower === 'pnpm-workspace.yaml' ||
+    lower === 'apps/brain/src/brain-store.ts' ||
+    lower.startsWith('deploy/')
+  ) {
+    return 'L3';
+  }
+
+  // L1: Docs, soul, devlog, eval fixtures
+  if (
+    lower.startsWith('docs/') ||
+    lower.startsWith('soul/') ||
+    lower.startsWith('devlog/') ||
+    lower.startsWith('tests/eval/fixtures/')
+  ) {
+    return 'L1';
+  }
+
+  // L2: Non-security app/package/script/test code
+  if (
+    lower.startsWith('apps/') ||
+    lower.startsWith('packages/') ||
+    lower.startsWith('scripts/') ||
+    lower.startsWith('tests/')
+  ) {
+    return 'L2';
+  }
+
+  // Unknown root or other paths fail closed to L3
+  return 'L3';
+}
+
+export function classifySelfEvoTier(paths: readonly string[]): SelfEvoTier {
+  if (paths.length === 0) {
+    return 'L4';
+  }
+
+  let highest: SelfEvoTier = 'L1';
+
+  for (const rawPath of paths) {
+    const norm = normalizeRepoPath(rawPath);
+    if (!norm.ok) {
+      return 'L4';
+    }
+
+    const tier = classifySingleNormalizedPath(norm.normalized);
+    if (tier === 'L4') {
+      return 'L4';
+    }
+    if (tierRank(tier) > tierRank(highest)) {
+      highest = tier;
+    }
+  }
+
+  return highest;
+}
+
+export interface TaintFirewallDecision {
+  readonly allowed: boolean;
+  readonly reason: string;
+}
+
+export function evaluateTaintFirewall(trigger: SelfEvoTriggerInput): TaintFirewallDecision {
+  if (trigger.tainted) {
+    return {
+      allowed: false,
+      reason: `Blocked: trigger from "${trigger.source}" is marked tainted`,
+    };
+  }
+
+  if (trigger.source === 'owner_instruction' && trigger.trustLevel === 'owner_trusted') {
+    return {
+      allowed: true,
+      reason: 'Allowed: untainted owner_trusted owner_instruction',
+    };
+  }
+
+  if (trigger.source === 'telemetry_aggregate' && trigger.trustLevel === 'system_aggregate') {
+    if (trigger.anonymized === true) {
+      return {
+        allowed: true,
+        reason: 'Allowed: untainted anonymized system_aggregate telemetry_aggregate',
+      };
+    }
+    return {
+      allowed: false,
+      reason: 'Blocked: telemetry_aggregate trigger must be explicitly anonymized',
+    };
+  }
+
+  return {
+    allowed: false,
+    reason: `Blocked: trigger source "${trigger.source}" with trustLevel "${trigger.trustLevel}" is not permitted`,
+  };
+}
+
+export interface SelfEvoDiffGateResult {
+  readonly allowed: boolean;
+  readonly actualTier: SelfEvoTier;
+  readonly blockedPaths: readonly string[];
+  readonly reason?: string;
+}
+
+export function assertSelfEvoDiffAllowed(
+  changedPaths: readonly string[],
+  approvedTier: SelfEvoTier,
+): SelfEvoDiffGateResult {
+  const blockedPaths = findProtectedSecurityCoreHits(changedPaths);
+  const actualTier = classifySelfEvoTier(changedPaths);
+
+  if (changedPaths.length === 0) {
+    return {
+      allowed: false,
+      actualTier: 'L4',
+      blockedPaths,
+      reason: 'Diff contains no changed paths',
+    };
+  }
+
+  if (actualTier === 'L4') {
+    return {
+      allowed: false,
+      actualTier: 'L4',
+      blockedPaths,
+      reason: 'Diff touches Immutable Security Core or invalid paths (L4 hard-blocked)',
+    };
+  }
+
+  if (tierRank(actualTier) > tierRank(approvedTier)) {
+    return {
+      allowed: false,
+      actualTier,
+      blockedPaths,
+      reason: `Diff tier ${actualTier} exceeds approved tier ${approvedTier}`,
+    };
+  }
+
+  return {
+    allowed: true,
+    actualTier,
+    blockedPaths: [],
+  };
+}

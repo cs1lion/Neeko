@@ -209,6 +209,10 @@ export const RemoteTaskStatusOutputSchema = z.object({
   errorMessage: z.string().nullable().optional(),
   /** Present while `status === 'waiting_approval'`; lets a lost callback recover. */
   approvalId: z.string().min(1).optional(),
+  /** Host-local workspace path for durable sessions (isolation receipt). */
+  workspaceDir: z.string().min(1).optional(),
+  /** Actual git branch created for `git_worktree` durable sessions. */
+  worktreeBranch: z.string().min(1).optional(),
   updatedAt: z.string().datetime(),
 });
 export type RemoteTaskStatusOutput = z.infer<typeof RemoteTaskStatusOutputSchema>;

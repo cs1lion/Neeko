@@ -22,6 +22,9 @@ RUN apt-get update \
 USER pwuser
 ENV HOME=/home/pwuser
 ENV PROFILE_DIR=/data/browser-profile
+# Enforce Playwright MCP --no-webmcp isolation so untrusted web pages cannot
+# register WebMCP tools into the agent control plane.
+ENV NEEKO_BROWSER_NO_WEBMCP=true
 
 # Build-time sanity probe: fail loudly here instead of at first navigation if
 # the base image ever stops shipping a usable Chromium. Tolerant of whether the

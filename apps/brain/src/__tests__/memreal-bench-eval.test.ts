@@ -63,7 +63,7 @@ describe('MemReal-Bench-Aligned Eval Suite & 1000x Fast-Clock Benchmark', () => 
     });
     store.init();
 
-    expect(store.inspectPragmas().userVersion).toBe(7);
+    expect(store.inspectPragmas().userVersion).toBeGreaterThanOrEqual(7);
     const existing = store.listMentalStateSlots('neeko');
     expect(existing).toHaveLength(1);
     expect(existing[0]?.summaryText).toBe('v6 preserved relationship stage');

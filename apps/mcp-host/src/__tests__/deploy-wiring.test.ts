@@ -1,0 +1,217 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { JobManager } from '../job-manager.js';
+import { isDirectExecution, loadEnv, parseUseDurableSessions, startMcpHost } from '../main.js';
+import { RemoteSandboxCodingRunner } from '../sandbox-runner.js';
+
+const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(THIS_DIR, '../../../..');
+const DEPLOY_DIR = path.join(REPO_ROOT, 'deploy/mcp-host');
+const DUMMY_SANDBOX_CRED = 'dummy-sandbox-credential-value';
+const DUMMY_HOST_CRED = 'dummy-host-credential-value';
+
+describe('deploy wiring & production contracts (P0-2 / P0-3 / P0-4)', () => {
+  const tmpDirs: string[] = [];
+
+  afterEach(() => {
+    for (const dir of tmpDirs.splice(0)) {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  describe('P0-2: mcp-host main.ts env & startup reconciliation', () => {
+    it('parseUseDurableSessions defaults to true unless explicitly false', () => {
+      expect(parseUseDurableSessions(undefined)).toBe(true);
+      expect(parseUseDurableSessions('')).toBe(true);
+      expect(parseUseDurableSessions('true')).toBe(true);
+      expect(parseUseDurableSessions('1')).toBe(true);
+      expect(parseUseDurableSessions('false')).toBe(false);
+      expect(parseUseDurableSessions(' FALSE ')).toBe(false);
+    });
+
+    it('defaults useDurableSessions to true when NEEKO_MCP_SANDBOX_URL is set', () => {
+      const env = loadEnv({
+        NEEKO_MCP_SANDBOX_URL: 'http://coding-sandbox:4210',
+        NEEKO_SANDBOX_WORKER_TOKEN: DUMMY_SANDBOX_CRED,
+      });
+
+      expect(env.useDurableSessions).toBe(true);
+      expect(env.runner).toBeInstanceOf(RemoteSandboxCodingRunner);
+      expect(env.runner.supportsDurableReconnect).toBe(true);
+    });
+
+    it('disables useDurableSessions when NEEKO_MCP_USE_DURABLE_SESSIONS is false', () => {
+      const env = loadEnv({
+        NEEKO_MCP_SANDBOX_URL: 'http://coding-sandbox:4210',
+        NEEKO_SANDBOX_WORKER_TOKEN: DUMMY_SANDBOX_CRED,
+        NEEKO_MCP_USE_DURABLE_SESSIONS: 'false',
+      });
+
+      expect(env.useDurableSessions).toBe(false);
+      expect(env.runner).toBeInstanceOf(RemoteSandboxCodingRunner);
+      expect(env.runner.supportsDurableReconnect).toBe(false);
+    });
+
+    it('invokes jobManager.reconcileOnStartup() before startHostHttpServer()', async () => {
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'neeko-deploy-wiring-'));
+      tmpDirs.push(tmpDir);
+
+      const callOrder: string[] = [];
+      const reconcileMock = vi.fn(async () => {
+        callOrder.push('reconcileOnStartup');
+        return { reconnected: 1, failed: 0 };
+      });
+      const fakeJobManager = {
+        reconcileOnStartup: reconcileMock,
+        abortAll: vi.fn(),
+      } as unknown as JobManager;
+
+      const startServerMock = vi.fn(async () => {
+        callOrder.push('startHostHttpServer');
+        return {
+          url: 'http://127.0.0.1:4200/mcp',
+          port: 4200,
+          close: vi.fn(async () => undefined),
+        };
+      });
+
+      const result = await startMcpHost({
+        env: {
+          NEEKO_MCP_HOST_AUTH_TOKEN: DUMMY_HOST_CRED,
+          NEEKO_MCP_SANDBOX_URL: 'http://coding-sandbox:4210',
+          NEEKO_SANDBOX_WORKER_TOKEN: DUMMY_SANDBOX_CRED,
+          NEEKO_MCP_STATE_DIR: path.join(tmpDir, 'state'),
+          NEEKO_MCP_WORKSPACE_DIR: path.join(tmpDir, 'workspace'),
+        },
+        initTelemetryImpl: (() => ({
+          mode: 'noop',
+          traceDir: tmpDir,
+          tracer: undefined,
+          shutdown: async () => undefined,
+        })) as never,
+        createJobManager: () => fakeJobManager,
+        startServer: startServerMock as never,
+        registerSignalHandlers: false,
+      });
+
+      expect(reconcileMock).toHaveBeenCalledTimes(1);
+      expect(startServerMock).toHaveBeenCalledTimes(1);
+      expect(callOrder).toEqual(['reconcileOnStartup', 'startHostHttpServer']);
+      expect(result.reconciled).toEqual({ reconnected: 1, failed: 0 });
+    });
+
+    it('guards direct execution so importing main.ts does not bind ports', () => {
+      expect(isDirectExecution(undefined, 'file:///app/apps/mcp-host/src/main.ts')).toBe(false);
+      expect(isDirectExecution('/other/script.ts', 'file:///app/apps/mcp-host/src/main.ts')).toBe(false);
+    });
+
+    it('gracefully shuts down server -> jobManager.close() -> telemetry.shutdown() once', async () => {
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'neeko-deploy-shutdown-'));
+      tmpDirs.push(tmpDir);
+
+      const callOrder: string[] = [];
+      const closeJobManagerMock = vi.fn(async () => {
+        callOrder.push('jobManager.close');
+      });
+      const abortAllMock = vi.fn(() => {
+        callOrder.push('jobManager.abortAll');
+      });
+      const fakeJobManager = {
+        reconcileOnStartup: vi.fn(async () => ({ reconnected: 0, failed: 0 })),
+        close: closeJobManagerMock,
+        abortAll: abortAllMock,
+      } as unknown as JobManager;
+
+      const serverCloseMock = vi.fn(async () => {
+        callOrder.push('server.close');
+      });
+      const telemetryShutdownMock = vi.fn(async () => {
+        callOrder.push('telemetry.shutdown');
+      });
+
+      const host = await startMcpHost({
+        env: {
+          NEEKO_MCP_HOST_AUTH_TOKEN: DUMMY_HOST_CRED,
+          NEEKO_MCP_SANDBOX_URL: 'http://coding-sandbox:4210',
+          NEEKO_SANDBOX_WORKER_TOKEN: DUMMY_SANDBOX_CRED,
+          NEEKO_MCP_STATE_DIR: path.join(tmpDir, 'state'),
+          NEEKO_MCP_WORKSPACE_DIR: path.join(tmpDir, 'workspace'),
+        },
+        initTelemetryImpl: (() => ({
+          mode: 'noop',
+          traceDir: tmpDir,
+          tracer: undefined,
+          shutdown: telemetryShutdownMock,
+        })) as never,
+        createJobManager: () => fakeJobManager,
+        startServer: (async () => ({
+          url: 'http://127.0.0.1:4200/mcp',
+          port: 4200,
+          close: serverCloseMock,
+        })) as never,
+        registerSignalHandlers: false,
+      });
+
+      await host.shutdown('SIGTERM');
+      await host.shutdown('SIGINT');
+
+      expect(callOrder).toEqual(['server.close', 'jobManager.close', 'telemetry.shutdown']);
+      expect(abortAllMock).not.toHaveBeenCalled();
+      expect(closeJobManagerMock).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('P0-3: agentgateway.yaml schema & docker-compose route alignment', () => {
+    it('uses gateways + routes, urlRewrite prefix /, and backendAuth without deprecated fields', () => {
+      const yaml = fs.readFileSync(path.join(DEPLOY_DIR, 'agentgateway.yaml'), 'utf8');
+
+      expect(yaml).toMatch(/^gateways:/m);
+      expect(yaml).toMatch(/^routes:/m);
+      expect(yaml).not.toMatch(/^binds:/m);
+      expect(yaml).not.toContain('ReplacePrefixMatch');
+      expect(yaml).not.toContain('replacePrefixMatch');
+
+      for (const routeName of ['openai', 'anthropic', 'deepseek', 'github']) {
+        expect(yaml).toContain(`- name: ${routeName}`);
+        expect(yaml).toContain(`pathPrefix: /${routeName}`);
+      }
+
+      const prefixMatches = yaml.match(/^\s+prefix:\s+\/\s*$/gm) ?? [];
+      expect(prefixMatches.length).toBe(4);
+
+      const backendAuthMatches = yaml.match(/^\s+backendAuth:\s*$/gm) ?? [];
+      expect(backendAuthMatches.length).toBe(4);
+    });
+
+    it('aligns docker-compose durable flag and coding-sandbox model base URL with /openai route', () => {
+      const compose = fs.readFileSync(path.join(DEPLOY_DIR, 'docker-compose.yml'), 'utf8');
+      const yaml = fs.readFileSync(path.join(DEPLOY_DIR, 'agentgateway.yaml'), 'utf8');
+
+      expect(compose).toContain(
+        'NEEKO_MCP_USE_DURABLE_SESSIONS: ${NEEKO_MCP_USE_DURABLE_SESSIONS:-true}',
+      );
+      expect(compose).toContain(
+        'NEEKO_CODING_MODEL_BASE_URL: ${NEEKO_CODING_MODEL_BASE_URL:-http://egress-proxy:8080/openai/v1}',
+      );
+      expect(compose).not.toMatch(/NEEKO_CODING_MODEL_BASE_URL:\s*http:\/\/egress-proxy:8080\/v1\s*$/m);
+      expect(yaml).toContain('pathPrefix: /openai');
+    });
+  });
+
+  describe('P0-4: coding-sandbox.Dockerfile runtime pnpm & package.json', () => {
+    it('activates pnpm@11.21.0 in the runtime stage and copies apps/mcp-host/package.json', () => {
+      const dockerfile = fs.readFileSync(path.join(DEPLOY_DIR, 'coding-sandbox.Dockerfile'), 'utf8');
+      const runtimeSplit = dockerfile.split(/^FROM node:22\.22-slim\s*$/m);
+      expect(runtimeSplit.length).toBe(2);
+
+      const runtimeStage = runtimeSplit[1] ?? '';
+      expect(runtimeStage).toContain('corepack enable && corepack prepare pnpm@11.21.0 --activate');
+      expect(runtimeStage).toContain(
+        'COPY --from=builder /app/apps/mcp-host/package.json /app/apps/mcp-host/package.json',
+      );
+    });
+  });
+});

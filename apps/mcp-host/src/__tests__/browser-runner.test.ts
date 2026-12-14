@@ -6,7 +6,14 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { verifyMcpHostSignature } from '../../../gateway/src/webhook-verify.js';
 import { CallbackClient } from '../callback-client.js';
 import { JobManager } from '../job-manager.js';
-import { MockBrowserRunner, runBrowserSteps, type BrowserStep } from '../browser-runner.js';
+import {
+  DEFAULT_PLAYWRIGHT_MCP_ARGS,
+  MockBrowserRunner,
+  PlaywrightBrowserRunner,
+  buildPlaywrightMcpLaunchArgs,
+  runBrowserSteps,
+  type BrowserStep,
+} from '../browser-runner.js';
 import type { CodingRunnerContext } from '../coding-runner.js';
 import { connectHostMcpClient, startHostHttpServer } from '../mcp-server.js';
 
@@ -393,6 +400,59 @@ describe('browser domain over the real MCP protocol + signed callbacks (E2E)', (
     gateway.closeAllConnections?.();
     await new Promise<void>((resolve) => gateway.close(() => resolve()));
   }, 30_000);
+});
+
+describe('Playwright MCP --no-webmcp fail-closed enforcement', () => {
+  it('always includes --no-webmcp in default and customized launch args', () => {
+    expect(DEFAULT_PLAYWRIGHT_MCP_ARGS).toEqual(['--no-webmcp']);
+    expect(buildPlaywrightMcpLaunchArgs()).toEqual(['--no-webmcp']);
+    expect(
+      buildPlaywrightMcpLaunchArgs({
+        cdpEndpoint: 'http://browser-runtime:9222',
+        userDataDir: '/data/browser-profile',
+        headless: true,
+        extraArgs: ['--no-webmcp', '--isolated'],
+      }),
+    ).toEqual([
+      '--no-webmcp',
+      '--cdp-endpoint',
+      'http://browser-runtime:9222',
+      '--user-data-dir',
+      '/data/browser-profile',
+      '--headless',
+      '--isolated',
+    ]);
+  });
+
+  it('throws fail-closed if noWebMcp is explicitly disabled in launch args', () => {
+    expect(() => buildPlaywrightMcpLaunchArgs({ noWebMcp: false })).toThrow(
+      'webmcp_must_remain_disabled',
+    );
+  });
+
+  it('PlaywrightBrowserRunner fails closed when noWebMcp is false or env disables it', () => {
+    expect(
+      () =>
+        new PlaywrightBrowserRunner({
+          profileDir: os.tmpdir(),
+          noWebMcp: false,
+        }),
+    ).toThrow('webmcp_must_remain_disabled');
+
+    const prev = process.env.NEEKO_BROWSER_NO_WEBMCP;
+    process.env.NEEKO_BROWSER_NO_WEBMCP = 'false';
+    try {
+      expect(
+        () =>
+          new PlaywrightBrowserRunner({
+            profileDir: os.tmpdir(),
+          }),
+      ).toThrow('webmcp_must_remain_disabled');
+    } finally {
+      if (prev === undefined) delete process.env.NEEKO_BROWSER_NO_WEBMCP;
+      else process.env.NEEKO_BROWSER_NO_WEBMCP = prev;
+    }
+  });
 });
 
 // -- helpers -----------------------------------------------------------------

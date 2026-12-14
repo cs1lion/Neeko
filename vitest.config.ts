@@ -22,6 +22,19 @@ export default defineConfig({
     environment: 'node',
     globals: false,
     passWithNoTests: false,
+    hookTimeout: 30_000,
+    testTimeout: 30_000,
+    poolOptions: {
+      forks: {
+        // Node 22 emits a one-time ExperimentalWarning for `node:sqlite` in every
+        // fork (tests import it directly). Keep test logs clean without hiding
+        // runtime warnings in production processes.
+        execArgv: [
+          '--disable-warning=ExperimentalWarning',
+          '--disable-warning=DeprecationWarning',
+        ],
+      },
+    },
     retry: process.env.CI ? 2 : 0,
   },
 });

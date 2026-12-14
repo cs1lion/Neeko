@@ -51,3 +51,16 @@
 | **4 干音分离总线、`OralAudioArbiter` 上下脸分治、Sims 4 6D 约束、14 T1 微通道、Face SDF 昼夜光照与 Stencil 透眉、Element Squad 双人同框** | Wave 3 (`#70`/`#78`) | `EmbodimentArbiter`、`VoiceAudioStitcher` 时钟、`disposeLoadedVrm` | 基础穿模和显存（`<=30MB`）压完后，专门排期做「视觉精修月」时 |
 | **System-1.5 独立路由小模型、3 表 Checkpointer 反事实分叉、`SayPlan` 3 层工具披露** | Wave 4 (`#72`/`#73`) | 单轮上下文与事件运行边界 | 工具总数超过 30 个放不下，或出现必须离线断点复现的复杂长链路任务时 |
 | **LLM Wiki Flash 预筛（记忆索引目录初筛 & 外部大工具输出降噪预审）** | Wave 2 / 4 (`#66`/`#68`/`#73`) | `user_notes/_index.json` + `links?: string[]`、`memory.read_note(slug)`、`Mind Reasoner` | 笔记索引过大 / FTS5 近义词漏召回成高频痛点，或网页/PR/邮件原始返回频繁撑爆 Tool Brain 上下文时（安全铁律：原文先做注入检测、输出保持 `untrusted`、仅返回指针/原文摘录不改写，严禁进语音热路径） |
+
+### Agent 基座、记忆联想与前台编排储备（2026-12-13）
+
+> **开源借鉴红线**：`VCPToolBox`（`lioensky/VCPToolBox`）仓库涉及 **`CC BY-NC-SA 4.0 / AGPLv3` 许可边界**——**严格仅做架构思想借鉴（ideas-only），零代码复制、零依赖引入**。
+
+- **[2026-12-13]** `[memory, eval, mindmem, vcp-inspired]` **联想标签波扩散检索实验（`TagMemo` 思想借鉴，Zero-Code Reuse）** — 借鉴 `VCPToolBox` `TagMemo` 的多跳标签波扩散联想机制，在现有 `MindMem+` (`fast-mind-engine.ts`) 与 `Dreaming v2` 之外预留 `pnpm verify:memory`（`MemReal-Bench`）A/B 实验位；**仅当召回率实测提升且保持 `fast_recall_p95_ms <= 5` 时才考虑合入**，绝不牺牲毫秒级快时钟确定性。
+- **[2026-12-13]** `[mcp-host, distributed, multi-host, vcp-inspired]` **多执行节点 `host_id` 注册与联邦路由（`VCPDistributedServer` 思想借鉴，Zero-Code Reuse）** — 借鉴 `VCPToolBox` `VCPDistributedServer` 的边缘节点注册模型，为未来从单台 `SimulatorBox` 横向扩展到多台异构执行机（如独立 GPU / iOS 真机 / 多地沙箱）预留多 `host_id` `apps/mcp-host` 能力注册与健康路由接口（当前单机阶段不提前抽象）。
+- **[2026-12-13]** `[3d, hud, projection-bus, sync, vcp-inspired]` **3D 房间工位屏「桌面即画布」协创投影（`VCPChat` 思想借鉴，Zero-Code Reuse）** — 借鉴 `VCPToolBox` `VCPChat` 的人机协创 / 桌面即画布（desktop-as-canvas）投影思路，由 `apps/brain` 的 `Unified Projection Bus` 向 `apps/client` 3D 房间工位 HUD 推送紧凑会话增量（执行进度、`durable_sleep` 休眠态、待审批卡），让 Neeko 的工作过程在 3D 空间内可视、可打断、可协同。
+- **[2026-12-13]** `[eval, sync, memory, guardrails]` **记忆与文本/语音/动作/前端同步量化门禁预留槽位** — 在 Agent Base v2 五支柱验证平台（`pnpm verify:sync` / `pnpm verify:memory`）中预留后续多模态前台编排验收指标槽位：
+  - `text_voice_action_sync_skew_ms <= 120`（文本输出、TTS 分片起播与 `<act/>` 3D 动作帧间同步偏移上限）
+  - `session_hud_consistency_rate == 100%`（`Unified Projection Bus` 与 3D 工位 HUD / IM 卡片状态一致性）
+  - `session_lesson_retention_rate >= 90%`（长程 `agent_session` 终态经验经 `Dreaming v2` 沉淀并在后续 `MemReal-Bench` 检索命中的留存率）
+

@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createFixedClock, type Clock } from '@neeko/protocol';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { MockCodingRunner, sanitizeChildEnv, type CodingRunnerAdapter, type CodingRunnerContext, type CodingRunnerResult } from '../coding-runner.js';
+import { MockCodingRunner, sanitizeChildEnv, type CodingRunnerAdapter, type CodingRunnerContext, type CodingRunnerResult, type DurableSessionInspection } from '../coding-runner.js';
 import { JobManager } from '../job-manager.js';
 
 interface Recorder {
@@ -43,6 +43,11 @@ class ControllableRunner implements CodingRunnerAdapter {
   private resolveRun: ((r: CodingRunnerResult) => void) | null = null;
   private rejectRun: ((e: unknown) => void) | null = null;
   public readonly steers: Array<[string, string]> = [];
+  public inspection: DurableSessionInspection | null = null;
+
+  async inspectDurableSession(): Promise<DurableSessionInspection | null> {
+    return this.inspection;
+  }
 
   async run(ctx: CodingRunnerContext): Promise<CodingRunnerResult> {
     this.ctx = ctx;
@@ -120,6 +125,37 @@ describe('JobManager (Phase 4 #40)', () => {
     expect(second.created).toBe(false);
     expect(second.jobId).toBe(first.jobId);
     expect(runner.started).toBe(1);
+
+    await runner.finish('done');
+    manager.abortAll();
+  });
+
+  it('enriches tasks.status with durable worktree path/branch for self-evo isolation proof', async () => {
+    const clock = createFixedClock('2026-11-28T00:00:00.000Z');
+    const runner = new ControllableRunner();
+    runner.inspection = {
+      status: 'running',
+      summary: 'editing',
+      tail: '',
+      exitCode: null,
+      artifactRefs: [],
+      pendingApproval: null,
+      workspaceDir: '/workspace/wt-job_1',
+      worktreeBranch: 'neeko-evo/job_1',
+    };
+    const { manager } = makeManager(runner, clock);
+
+    const submitted = manager.submit({
+      requestId: 'req_ws',
+      toolName: 'coding.run_task',
+      domain: 'coding',
+      arguments: {},
+    });
+    await waitUntil(() => manager.getStatus(submitted.jobId)?.status === 'running');
+
+    const status = await manager.getStatusWithWorkspace(submitted.jobId);
+    expect(status?.workspaceDir).toBe('/workspace/wt-job_1');
+    expect(status?.worktreeBranch).toBe('neeko-evo/job_1');
 
     await runner.finish('done');
     manager.abortAll();
