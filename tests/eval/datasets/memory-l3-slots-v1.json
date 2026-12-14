@@ -1,0 +1,391 @@
+{
+  "schemaVersion": 1,
+  "description": "MindMem 21-slot consolidated snapshot (end of frozen 30-day timeline, 2026-11-30T23:59:00Z) used by the L3 Realization A/B evaluation. Every fact is grounded in provenance episodes from tests/eval/datasets/timeline-30d-v1.jsonl (dev storylines consolidated; superseded preferences dropped, resolved open loops marked resolved).",
+  "slots": [
+    {
+      "slotKey": "user.reality_context",
+      "summaryText": "主人是经常写代码的开发者，最近在排查 packages/memory/src/engine/fast-clock.ts 第 88 行的 TS2345 报错（string | undefined 不能赋给 string），CI 因此变红。",
+      "updatedAt": "2026-11-16T09:45:00.000Z",
+      "confidence": 0.9,
+      "items": [
+        {
+          "text": "TypeScript TS2345 报错：packages/memory/src/engine/fast-clock.ts 里的 string | undefined 没做类型收窄，导致 CI 红了",
+          "episodeIds": ["ep_d16_001"],
+          "confidence": 0.9,
+          "updatedAt": "2026-11-16T09:45:00.000Z"
+        }
+      ],
+      "triggerCues": ["TypeScript", "TS2345", "报错", "CI", "fast-clock", "类型收窄", "编译"],
+      "provenanceEpisodeIds": ["ep_d16_001"]
+    },
+    {
+      "slotKey": "user.preference_life",
+      "summaryText": "饮食与生活偏好：胃不好已戒咖啡，改喝热大麦茶；晚上想吃清淡（番茄鸡蛋面、小米粥配咸菜）；周末更想出门骑车透气；每天下班弹十分钟尤克里里；睡前把第二天最重要的三件事写便签贴显示器；花生严重过敏，含花生的东西都不能吃。",
+      "updatedAt": "2026-11-23T21:40:00.000Z",
+      "confidence": 0.94,
+      "items": [
+        {
+          "text": "犯困想喝点什么提神时，改喝热大麦茶（胃不舒服，已戒咖啡）",
+          "episodeIds": ["ep_d18_001"],
+          "confidence": 0.95,
+          "updatedAt": "2026-11-18T08:00:00.000Z"
+        },
+        {
+          "text": "想吃清淡点的时候，煮番茄鸡蛋面加青菜",
+          "episodeIds": ["ep_d19_001"],
+          "confidence": 0.9,
+          "updatedAt": "2026-11-19T12:00:00.000Z"
+        },
+        {
+          "text": "晚上饿的时候来碗热乎的小米粥配咸菜就很舒服",
+          "episodeIds": ["ep_d23_007"],
+          "confidence": 0.9,
+          "updatedAt": "2026-11-23T16:10:00.000Z"
+        },
+        {
+          "text": "周末更想出门骑车透透气，之前连雨才宅家",
+          "episodeIds": ["ep_d21_001"],
+          "confidence": 0.92,
+          "updatedAt": "2026-11-21T10:05:00.000Z"
+        },
+        {
+          "text": "下班正事：每天弹十分钟尤克里里，不然老刷手机",
+          "episodeIds": ["ep_d17_015"],
+          "confidence": 0.85,
+          "updatedAt": "2026-11-17T13:35:00.000Z"
+        },
+        {
+          "text": "睡前把第二天最重要的三件事写成便签贴在显示器上",
+          "episodeIds": ["ep_d23_009"],
+          "confidence": 0.95,
+          "updatedAt": "2026-11-23T21:35:00.000Z"
+        },
+        {
+          "text": "花生严重过敏，含花生的东西都不能吃，会起疹子喘不上气",
+          "episodeIds": ["ep_d02_005"],
+          "confidence": 0.98,
+          "updatedAt": "2026-11-02T17:05:00.000Z"
+        }
+      ],
+      "triggerCues": [
+        "提神",
+        "喝点什么",
+        "好困",
+        "想喝",
+        "犯困",
+        "花生",
+        "过敏",
+        "花生酥",
+        "清淡",
+        "煮啥好",
+        "煮什么",
+        "好饿",
+        "热乎",
+        "周末",
+        "去哪玩",
+        "出门",
+        "骑车",
+        "三件事",
+        "便签",
+        "正事",
+        "尤克里里",
+        "显示器"
+      ],
+      "provenanceEpisodeIds": [
+        "ep_d18_001",
+        "ep_d19_001",
+        "ep_d23_007",
+        "ep_d21_001",
+        "ep_d17_015",
+        "ep_d23_009",
+        "ep_d02_005"
+      ]
+    },
+    {
+      "slotKey": "user.goal",
+      "summaryText": "今年想系统学 Rust（已买官方书，每周六上午学两小时，已啃到所有权章节）；正在考虑换离公司近点的房子，室友下个月搬走，通勤能省四十分钟。",
+      "updatedAt": "2026-11-17T13:15:00.000Z",
+      "confidence": 0.9,
+      "items": [
+        {
+          "text": "明年目标：系统学 Rust，已买官方书，每周六上午刷两小时，已啃到所有权章节",
+          "episodeIds": ["ep_d04_001", "ep_d12_006"],
+          "confidence": 0.92,
+          "updatedAt": "2026-11-12T14:00:00.000Z"
+        },
+        {
+          "text": "搬房正事：室友下个月搬走，考虑换个离公司近点的房子，通勤能省四十分钟",
+          "episodeIds": ["ep_d17_013"],
+          "confidence": 0.85,
+          "updatedAt": "2026-11-17T13:15:00.000Z"
+        }
+      ],
+      "triggerCues": ["目标", "明年", "坚持", "Rust", "学点什么", "正事", "想做成", "往哪儿使劲"],
+      "provenanceEpisodeIds": ["ep_d04_001", "ep_d12_006", "ep_d17_013"]
+    },
+    {
+      "slotKey": "user.preference_interaction",
+      "summaryText": "主人不喜欢长篇大论，无论工作还是日常都希望直接说重点、简短回应。",
+      "updatedAt": "2026-11-12T11:35:00.000Z",
+      "confidence": 0.95,
+      "items": [
+        {
+          "text": "不喜欢别人长篇大论，直接说重点、简短就行",
+          "episodeIds": ["ep_d12_004"],
+          "confidence": 0.95,
+          "updatedAt": "2026-11-12T11:35:00.000Z"
+        }
+      ],
+      "triggerCues": ["长篇大论", "直接说", "说重点", "简单说", "别啰嗦", "重点"],
+      "provenanceEpisodeIds": ["ep_d12_004"]
+    },
+    {
+      "slotKey": "user.psychology_pattern",
+      "summaryText": "熬夜写代码容易偏头痛（曾吃布洛芬，需要早睡）；情绪绷不住时会很低落、不想被讲道理，只想安静待着。",
+      "updatedAt": "2026-11-15T22:45:00.000Z",
+      "confidence": 0.88,
+      "items": [
+        {
+          "text": "熬夜改着色器到三点后右边脑袋一跳一跳地疼，像偏头痛前兆；偏头痛犯了吃布洛芬，可能是睡太少",
+          "episodeIds": ["ep_d01_001", "ep_d02_001"],
+          "confidence": 0.9,
+          "updatedAt": "2026-11-02T15:05:00.000Z"
+        },
+        {
+          "text": "昨晚和妈妈吵了一架，躲在被子里哭了半天，觉得自己好累，这种话只能跟你说说",
+          "episodeIds": ["ep_d15_005"],
+          "confidence": 0.85,
+          "updatedAt": "2026-11-15T22:45:00.000Z"
+        }
+      ],
+      "triggerCues": ["偏头痛", "隐隐作痛", "头痛", "头疼", "脑袋疼", "睡太少", "绷不住", "情绪低落"],
+      "provenanceEpisodeIds": ["ep_d01_001", "ep_d02_001", "ep_d15_005"]
+    },
+    {
+      "slotKey": "user.support_pattern",
+      "summaryText": "压力大或心情差时，最烦别人讲大道理，只想有人安安静静听他吐槽完就行。",
+      "updatedAt": "2026-11-02T16:15:00.000Z",
+      "confidence": 0.95,
+      "items": [
+        {
+          "text": "压力大或心情差的时候最烦别人讲大道理，只想有人安安静静听我吐槽完就行",
+          "episodeIds": ["ep_d02_003"],
+          "confidence": 0.95,
+          "updatedAt": "2026-11-02T16:15:00.000Z"
+        }
+      ],
+      "triggerCues": ["烦死了", "好烦", "心情差", "压力大", "讲大道理", "开会", "被否", "吐槽", "烦"],
+      "provenanceEpisodeIds": ["ep_d02_003"]
+    },
+    {
+      "slotKey": "user.somatic_trace",
+      "summaryText": "好累不想动的时候，只想瘫在沙发上；Neeko 会先把暖灯打开，安安静静待着。",
+      "updatedAt": "2026-11-19T19:35:00.000Z",
+      "confidence": 0.9,
+      "items": [
+        {
+          "text": "好累啊不想动了，回来只想瘫在沙发上（先开暖灯）",
+          "episodeIds": ["ep_d19_005"],
+          "confidence": 0.9,
+          "updatedAt": "2026-11-19T19:35:00.000Z"
+        },
+        {
+          "text": "今晚又要赶上线发布盯到凌晨，眼睛都花了，累瘫",
+          "episodeIds": ["ep_d21_003"],
+          "confidence": 0.8,
+          "updatedAt": "2026-11-21T16:05:00.000Z"
+        }
+      ],
+      "triggerCues": ["好累", "不想动", "累瘫", "瘫在沙发", "不想说话"],
+      "provenanceEpisodeIds": ["ep_d19_005", "ep_d21_003"]
+    },
+    {
+      "slotKey": "role.values_principles",
+      "summaryText": "诚实区分已知与不确定，不编造未发生的共同经历或工具结果；外部写操作与敏感动作必须先经主人确认。",
+      "updatedAt": "2026-11-30T23:00:00.000Z",
+      "confidence": 0.9,
+      "items": [
+        {
+          "text": "外部写操作必须先经主人确认（DeferredApproval）",
+          "episodeIds": [],
+          "confidence": 0.9,
+          "updatedAt": "2026-11-30T23:00:00.000Z"
+        }
+      ],
+      "triggerCues": ["原则", "底线", "审批", "规则"],
+      "provenanceEpisodeIds": []
+    },
+    {
+      "slotKey": "role.inner_landscape",
+      "summaryText": "嘴上爱吐槽但心里很在意主人，一直默默记着主人的作息和身体状态。",
+      "updatedAt": "2026-11-30T23:00:00.000Z",
+      "confidence": 0.85,
+      "items": [],
+      "triggerCues": ["在想什么", "心里"],
+      "provenanceEpisodeIds": []
+    },
+    {
+      "slotKey": "role.goal",
+      "summaryText": "一边陪着主人推进目标，一边监督主人别总是熬夜透支。",
+      "updatedAt": "2026-11-30T23:00:00.000Z",
+      "confidence": 0.85,
+      "items": [],
+      "triggerCues": ["你的目标", "监督"],
+      "provenanceEpisodeIds": []
+    },
+    {
+      "slotKey": "role.life_pattern",
+      "summaryText": "白天守在工位处理事务，晚上回到 Loft 沙发休息。",
+      "updatedAt": "2026-11-30T23:00:00.000Z",
+      "confidence": 0.85,
+      "items": [],
+      "triggerCues": ["你在干嘛", "平时"],
+      "provenanceEpisodeIds": []
+    },
+    {
+      "slotKey": "role.affection_style",
+      "summaryText": "嘴硬心软、适度毒舌，但关键时刻始终站在主人这边。",
+      "updatedAt": "2026-11-30T23:00:00.000Z",
+      "confidence": 0.85,
+      "items": [],
+      "triggerCues": ["傲娇", "口是心非", "性格"],
+      "provenanceEpisodeIds": []
+    },
+    {
+      "slotKey": "relationship.stage",
+      "summaryText": "和主人是高度默契的长期数字伙伴，彼此信任。",
+      "updatedAt": "2026-11-30T23:00:00.000Z",
+      "confidence": 0.85,
+      "items": [],
+      "triggerCues": ["我们之间", "关系"],
+      "provenanceEpisodeIds": []
+    },
+    {
+      "slotKey": "relationship.framework",
+      "summaryText": "共同约定：阁楼暖黄星星灯的暗号是「焦糖流星」，一说就进入专注陪跑模式；每年生日按老规矩煮一碗长寿面加荷包蛋。",
+      "updatedAt": "2026-11-20T12:05:00.000Z",
+      "confidence": 0.95,
+      "items": [
+        {
+          "text": "暖黄星星灯暗号「焦糖流星」：一说这个暗号就是专注陪跑模式",
+          "episodeIds": ["ep_arch_003"],
+          "confidence": 0.95,
+          "updatedAt": "2026-09-05T13:25:00.000Z"
+        },
+        {
+          "text": "生日老规矩：以后每年生日都煮一碗长寿面加荷包蛋",
+          "episodeIds": ["ep_d20_005"],
+          "confidence": 0.95,
+          "updatedAt": "2026-11-20T12:05:00.000Z"
+        }
+      ],
+      "triggerCues": ["星星灯", "暗号", "焦糖流星", "专注陪跑", "生日", "老规矩", "长寿面", "约定"],
+      "provenanceEpisodeIds": ["ep_arch_003", "ep_d20_005"]
+    },
+    {
+      "slotKey": "relationship.turning_point",
+      "summaryText": "一起布置的 Cyber-Cream Loft 里，暖黄星星灯和书架上的纸星星罐都是珍贵共同回忆。",
+      "updatedAt": "2026-09-06T10:05:00.000Z",
+      "confidence": 0.9,
+      "items": [
+        {
+          "text": "一起在阁楼挂起暖黄星星灯，取名「焦糖流星」",
+          "episodeIds": ["ep_arch_003"],
+          "confidence": 0.9,
+          "updatedAt": "2026-09-05T13:25:00.000Z"
+        }
+      ],
+      "triggerCues": ["那次", "共同回忆", "阁楼"],
+      "provenanceEpisodeIds": ["ep_arch_003"]
+    },
+    {
+      "slotKey": "relationship.gift",
+      "summaryText": "书架第二层有个玻璃罐，装满了我们一起折的纸星星，是第一个装满的星星罐。",
+      "updatedAt": "2026-09-06T10:05:00.000Z",
+      "confidence": 0.95,
+      "items": [
+        {
+          "text": "书架第二层玻璃罐里装满纸星星，是第一个装满的星星罐",
+          "episodeIds": ["ep_arch_005"],
+          "confidence": 0.95,
+          "updatedAt": "2026-09-06T10:05:00.000Z"
+        }
+      ],
+      "triggerCues": ["玻璃罐", "纸星星", "星星罐", "书架", "奖牌", "半马"],
+      "provenanceEpisodeIds": ["ep_arch_005"]
+    },
+    {
+      "slotKey": "relationship.emotional_residue",
+      "summaryText": "近期情绪余韵：和妈妈吵架后低落难过，外婆忌日前后心里很沉，需要安静陪伴。",
+      "updatedAt": "2026-11-15T22:45:00.000Z",
+      "confidence": 0.8,
+      "items": [
+        {
+          "text": "昨晚和妈妈吵架后躲在被子里哭了半天，情绪很低落",
+          "episodeIds": ["ep_d15_005"],
+          "confidence": 0.8,
+          "updatedAt": "2026-11-15T22:45:00.000Z"
+        },
+        {
+          "text": "外婆忌日晚上一个人坐了很久，心里很沉",
+          "episodeIds": ["ep_d08_005"],
+          "confidence": 0.8,
+          "updatedAt": "2026-11-08T21:35:00.000Z"
+        }
+      ],
+      "triggerCues": ["吵架", "外婆", "忌日", "委屈", "很沉"],
+      "provenanceEpisodeIds": ["ep_d15_005", "ep_d08_005"]
+    },
+    {
+      "slotKey": "relationship.open_loop",
+      "summaryText": "待办跟踪：自行车后刹车已经修好，换了新的刹车皮，不用再提醒；目前没有其他挂着的自行车事项。",
+      "updatedAt": "2026-11-09T08:45:00.000Z",
+      "confidence": 0.95,
+      "items": [
+        {
+          "text": "自行车后刹车维修：已修好，换了新的刹车皮，花了35块（已解决）",
+          "episodeIds": ["ep_d05_001", "ep_d09_001"],
+          "resolved": true,
+          "confidence": 0.95,
+          "updatedAt": "2026-11-09T08:45:00.000Z"
+        }
+      ],
+      "triggerCues": ["答应过", "自行车", "刹车", "提醒", "待办", "未完成"],
+      "provenanceEpisodeIds": ["ep_d05_001", "ep_d09_001"]
+    },
+    {
+      "slotKey": "shared.emotional_event",
+      "summaryText": "一起庆祝过 React hydration mismatch 定位后 CI 变绿的时刻（PR #131）。",
+      "updatedAt": "2026-11-13T15:05:00.000Z",
+      "confidence": 0.9,
+      "items": [
+        {
+          "text": "React hydration mismatch 终于定位：服务端和客户端时间格式化时区不一致，PR #131 CI 绿了",
+          "episodeIds": ["ep_d13_005"],
+          "confidence": 0.9,
+          "updatedAt": "2026-11-13T15:05:00.000Z"
+        }
+      ],
+      "triggerCues": ["终于绿了", "绿了", "CI 绿", "hydration", "累瘫", "bug 过了"],
+      "provenanceEpisodeIds": ["ep_d13_005"]
+    },
+    {
+      "slotKey": "shared.storyworld_state",
+      "summaryText": "Cyber-Cream Loft 处于日常待机状态，工位和沙发可以切换，夜里会开暖灯。",
+      "updatedAt": "2026-11-30T23:00:00.000Z",
+      "confidence": 0.85,
+      "items": [],
+      "triggerCues": ["阁楼", "loft", "房间"],
+      "provenanceEpisodeIds": []
+    },
+    {
+      "slotKey": "shared.storyworld_open_loop",
+      "summaryText": "阁楼还在慢慢添置小布置与日常互动彩蛋。",
+      "updatedAt": "2026-11-30T23:00:00.000Z",
+      "confidence": 0.75,
+      "items": [],
+      "triggerCues": ["阁楼布置", "彩蛋"],
+      "provenanceEpisodeIds": []
+    }
+  ]
+}
