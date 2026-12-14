@@ -726,8 +726,10 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
         overlayIn.eyeYaw = frame.gaze.eyeYaw;
         overlayIn.torsoYaw = frame.gaze.torsoYaw;
         overlayIn.lipSyncAmplitude = 0;
-        overlayIn.choreoHeadRollRad = frame.choreography.headRollRad;
-        overlayIn.choreoHeadPitchOffsetRad = frame.choreography.headPitchOffsetRad;
+        overlayIn.choreoHeadRollRad =
+          frame.choreography.headRollRad + frame.choreography.anticipationHeadRollRad;
+        overlayIn.choreoHeadPitchOffsetRad =
+          frame.choreography.headPitchOffsetRad + frame.choreography.anticipationHeadPitchRad;
         overlayIn.isIdleClip = torsoKey === 'idle' || torsoKey === 'sit_idle';
         overlayIn.isSeated = lowerKey === 'sit_idle' || lowerKey === 'typing_desk';
 
@@ -991,7 +993,7 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
       applyOverrideBlinkGuardInPlace(synth, asset.expressionBindings, smoothedEyes, true);
 
       const smoothedCh = smoothedChannelsRef.current;
-      const choreoSuppressesBaseline =
+      let choreoSuppressesBaseline =
         (frame.choreography.hasExpressionOverride &&
           (frame.choreography.expressionOverrides.angry > 0.15 ||
             frame.choreography.expressionOverrides.sad > 0.15 ||
@@ -1001,6 +1003,16 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
             frame.choreography.expressionOverrides.happy > 0.3 ||
             frame.choreography.expressionOverrides.relaxed > 0.3)) ||
         vfx?.forceBlushPout === true;
+      if (!choreoSuppressesBaseline && frame.choreography.hasExpressionOverride) {
+        for (let i = 0; i < EXPRESSION_CHANNELS.length; i++) {
+          const ch = EXPRESSION_CHANNELS[i]!;
+          const w = frame.choreography.expressionOverrides[ch];
+          if (w > 0.15) {
+            choreoSuppressesBaseline = true;
+            break;
+          }
+        }
+      }
 
       for (let i = 0; i < EXPRESSION_CHANNELS.length; i++) {
         const ch = EXPRESSION_CHANNELS[i]!;

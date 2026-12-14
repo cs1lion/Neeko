@@ -1,7 +1,7 @@
 const PUNCTUATION_ONLY_RE =
   /^[。！？!?，,、；;：:…—~\-.\s'"“”‘’·•/\\|()（）[\]{}<>]+$/;
 
-const FISH_S2_ALLOWED_TAGS = new Set([
+export const FISH_S2_ALLOWED_TAGS: ReadonlySet<string> = new Set([
   'sigh',
   'laughs',
   'laughing',
@@ -28,6 +28,40 @@ const FISH_S2_ALLOWED_TAGS = new Set([
   'emphasis',
   'playful',
 ]);
+
+const FISH_EMOTION_ALIASES: Readonly<Record<string, string>> = {
+  cheerful: 'happy',
+  joy: 'happy',
+  joyful: 'happy',
+  warm: 'soft',
+  gentle: 'soft',
+  relaxed: 'calm',
+  focused: 'calm',
+  serious: 'calm',
+  nervous: 'shy',
+  timid: 'shy',
+  bashful: 'embarrassed',
+  whispery: 'whisper',
+  excitedly: 'excited',
+};
+
+/**
+ * Maps an arbitrary per-segment `voiceEmotion` string to a whitelisted Fish S2
+ * `[tag]` token, or `undefined` when it is not a safe known tag. Never echoes
+ * unvalidated input into TTS control syntax.
+ */
+export function resolveFishEmotionTag(raw?: string): string | undefined {
+  if (!raw) return undefined;
+  const normalized = raw.trim().toLowerCase();
+  if (!normalized || normalized.length > 24 || !/^[a-z]+$/.test(normalized)) {
+    return undefined;
+  }
+  if (FISH_S2_ALLOWED_TAGS.has(normalized)) return normalized;
+  const mapped = Object.hasOwn(FISH_EMOTION_ALIASES, normalized)
+    ? FISH_EMOTION_ALIASES[normalized]
+    : undefined;
+  return mapped && FISH_S2_ALLOWED_TAGS.has(mapped) ? mapped : undefined;
+}
 
 const UI_CHINESE_CUE_TAGS = new Set([
   '叹气',

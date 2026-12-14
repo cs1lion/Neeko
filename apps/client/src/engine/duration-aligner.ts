@@ -22,6 +22,7 @@ export interface SegmentAlignmentSnapshot {
   readonly turnId: number;
   readonly segmentId: number;
   readonly fitPolicy: SegmentFitPolicy;
+  readonly clipDurationMs: number;
   readonly estDurationMs: number;
   readonly actualDurationMs: number | null;
   readonly effectiveDurationMs: number;
@@ -30,7 +31,6 @@ export interface SegmentAlignmentSnapshot {
   readonly endOverflowMs: number;
 }
 
-const DEFAULT_CLIP_DURATION_MS = 1_800;
 const DEFAULT_FADE_OUT_MS = 160;
 const MAX_ONESHOT_TAIL_OVERFLOW_MS = 120;
 
@@ -49,14 +49,14 @@ export function computeSegmentTimeWarp(
   fitPolicy: SegmentFitPolicy = 'hold',
   fadeOutMs = DEFAULT_FADE_OUT_MS,
 ): SegmentTimeWarpPlan {
-  const safeClipMs =
-    Number.isFinite(clipDurationMs) && clipDurationMs > 0
-      ? clipDurationMs
-      : DEFAULT_CLIP_DURATION_MS;
   const safeAudioMs =
     Number.isFinite(audioDurationMs) && audioDurationMs > 0
       ? audioDurationMs
-      : safeClipMs;
+      : 1;
+  const safeClipMs =
+    Number.isFinite(clipDurationMs) && clipDurationMs > 0
+      ? clipDurationMs
+      : safeAudioMs;
   const safeFadeMs = clampFinite(fadeOutMs, 0, 500, DEFAULT_FADE_OUT_MS);
 
   if (fitPolicy === 'oneshot') {
@@ -134,13 +134,18 @@ export class SegmentDurationTracker {
     readonly actualDurationMs?: number | null;
     readonly fitPolicy?: SegmentFitPolicy;
   }): SegmentTimeWarpPlan {
-    const clipDurationMs = params.clipDurationMs ?? DEFAULT_CLIP_DURATION_MS;
     const fitPolicy = params.fitPolicy ?? 'hold';
     const actualDurationMs =
       typeof params.actualDurationMs === 'number' && params.actualDurationMs > 0
         ? params.actualDurationMs
         : null;
     const effectiveMs = actualDurationMs ?? Math.max(200, params.estDurationMs);
+    const clipDurationMs =
+      typeof params.clipDurationMs === 'number' &&
+      Number.isFinite(params.clipDurationMs) &&
+      params.clipDurationMs > 0
+        ? params.clipDurationMs
+        : effectiveMs;
     const plan = computeSegmentTimeWarp(clipDurationMs, effectiveMs, fitPolicy);
 
     this.active = {
@@ -246,6 +251,7 @@ export class SegmentDurationTracker {
       turnId: seg.turnId,
       segmentId: seg.segmentId,
       fitPolicy: seg.fitPolicy,
+      clipDurationMs: seg.clipDurationMs,
       estDurationMs: seg.estDurationMs,
       actualDurationMs: seg.actualDurationMs,
       effectiveDurationMs: seg.actualDurationMs ?? seg.estDurationMs,

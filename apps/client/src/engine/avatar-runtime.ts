@@ -21,8 +21,11 @@ import {
   createInitialChoreographyFrameOutput,
 } from './choreography-engine.js';
 import {
+  applyExpressionMutexInPlace,
   createZeroExpressionStateMap,
+  CustomExpressionPipeline,
   writeProtocolExpressionTargets,
+  type ExpressionCapabilitiesManifestLike,
 } from './expression-mapper.js';
 import {
   createInitialFacialMicroLifeFrameOutput,
@@ -37,6 +40,8 @@ import { WaypointNavigator } from './locomotion-engine.js';
 import { clamp, clampDt, createSeededRng, damp, SpringScalar } from './math.js';
 import { MotionTrackEngine } from './motion-track-engine.js';
 import {
+  CUSTOM_EYE_CHANNELS,
+  CUSTOM_EXPRESSION_CHANNELS,
   EXPRESSION_CHANNELS,
   type AvatarFrameOutput,
   type AvatarRuntimeInputs,
@@ -54,6 +59,8 @@ export interface AvatarRuntimeOptions {
   /** Deterministic PRNG for blink/saccade/speech cadence. Defaults to seeded Mulberry32. */
   rng?: Rng;
 }
+
+const CUSTOM_EXPRESSION_CHANNEL_SET = new Set<string>(CUSTOM_EXPRESSION_CHANNELS);
 
 /**
  * Pure TypeScript, zero-GC headless life engine for Neeko's 3D body & cozy room.
@@ -101,6 +108,7 @@ export class AvatarRuntime {
 
   private readonly expressionSprings: Record<ExpressionChannel, SpringScalar>;
   private readonly expressionTargets: ExpressionStateMap;
+  private readonly customExpressionPipeline: CustomExpressionPipeline;
 
   private readonly lipSyncInputScratch: LipSyncStepInput = {
     manualViseme: null,
@@ -184,6 +192,7 @@ export class AvatarRuntime {
     this.facialMicroLifeEngine = new FacialMicroLifeEngine(rng);
     this.catEarEngine = new CatEarEngine(rng);
     this.choreography = new ChoreographyEngine();
+    this.customExpressionPipeline = new CustomExpressionPipeline();
 
     this.expressionTargets = createZeroExpressionStateMap();
     const springs = {} as Record<ExpressionChannel, SpringScalar>;
@@ -199,6 +208,7 @@ export class AvatarRuntime {
     this.frame = {
       elapsedSec: 0,
       expressions: createZeroExpressionStateMap(),
+      customExpressions: this.customExpressionPipeline.values,
       visemes: { aa: 0, ih: 0, ou: 0, ee: 0, oh: 0 },
       activeLipSyncSource: 'idle',
       lipSyncAmplitude: 0,
@@ -318,6 +328,25 @@ export class AvatarRuntime {
     this.modelLacksNativeBlush = lacks;
   }
 
+  /**
+   * Applies capabilities v2.4.0 custom expression slots + mutex adjacency once
+   * at load time (mutates preallocated arrays in place, never allocates per frame).
+   */
+  public configureExpressionCapabilities(
+    capabilities: ExpressionCapabilitiesManifestLike,
+  ): void {
+    this.customExpressionPipeline.configure(capabilities);
+    this.choreography.configureExpressionCapabilities(capabilities);
+  }
+
+  public getCustomExpressionPipeline(): CustomExpressionPipeline {
+    return this.customExpressionPipeline;
+  }
+
+  public getExpressionMutexAdjacency(): Int32Array {
+    return this.customExpressionPipeline.mutexAdjacency;
+  }
+
   public setHeadHeightOffsetM(headHeightOffsetM: number): void {
     if (Number.isFinite(headHeightOffsetM)) {
       this.headHeightOffsetM = clamp(headHeightOffsetM, 0.5, 2.2);
@@ -391,15 +420,15 @@ export class AvatarRuntime {
     );
     if (this.frame.choreography.hasExpressionOverride) {
       const co = this.frame.choreography.expressionOverrides;
-      this.expressionTargets.happy = co.happy;
-      this.expressionTargets.angry = co.angry;
-      this.expressionTargets.sad = co.sad;
-      this.expressionTargets.relaxed = co.relaxed;
-      this.expressionTargets.surprised = co.surprised;
-      this.expressionTargets.neutral = co.neutral;
-      this.expressionTargets.pout = co.pout;
-      this.expressionTargets.smirk = co.smirk;
-      this.expressionTargets.blush = clamp(co.blush + this.pokeBlushPulse * 0.55, 0, 1);
+      for (let i = 0; i < EXPRESSION_CHANNELS.length; i++) {
+        const ch = EXPRESSION_CHANNELS[i]!;
+        if (ch === 'blink' || ch === 'blinkLeft' || ch === 'blinkRight') continue;
+        if (ch === 'blush') {
+          this.expressionTargets.blush = clamp(co.blush + this.pokeBlushPulse * 0.55, 0, 1);
+        } else {
+          this.expressionTargets[ch] = co[ch];
+        }
+      }
     }
     if (this.cameraReflexRemainingSec > 0 && this.activeCameraReflex && !this.activeCameraReflex.downgraded) {
       const ch = this.activeCameraReflex.expressionChannel;
@@ -408,6 +437,15 @@ export class AvatarRuntime {
         this.activeCameraReflex.expressionWeight,
       );
     }
+
+    // Enforce capability mutex groups across all expression channels + active VFX (zero alloc).
+    applyExpressionMutexInPlace(
+      this.expressionTargets,
+      this.frame.choreography.eyeVfx,
+      this.frame.choreography.headVfx,
+      this.customExpressionPipeline.mutexAdjacency,
+    );
+    this.customExpressionPipeline.syncTargetsFromExpressionMap(this.expressionTargets);
 
     // Map transitionMs to natural spring frequency: snappier for 200ms, softer for 600ms
     const transitionSec = clamp(inputs.command.transitionMs / 1000, 0.12, 1.2);
@@ -418,6 +456,7 @@ export class AvatarRuntime {
     for (let i = 0; i < EXPRESSION_CHANNELS.length; i++) {
       const ch = EXPRESSION_CHANNELS[i]!;
       if (ch === 'blink') continue; // Blink channel is driven by Poisson blink + protocol max
+      if (CUSTOM_EXPRESSION_CHANNEL_SET.has(ch)) continue; // Fixed Float32Array custom pipeline path
       const target = this.expressionTargets[ch];
       const spring = this.expressionSprings[ch];
       const nextVal = clamp(spring.step(target, dt, exprOmega, exprZeta), 0, 1);
@@ -426,10 +465,19 @@ export class AvatarRuntime {
         anyExpressionMoving = true;
       }
     }
+    if (this.customExpressionPipeline.step(dt, exprOmega, exprZeta)) {
+      anyExpressionMoving = true;
+    }
+    this.customExpressionPipeline.writeValuesToExpressionMap(this.frame.expressions);
 
     // 2. Poisson blinking composed non-destructively over protocol blink (suppressed during eye-shaping expressions / eyeVfx / wink)
     const eyeVfxActive = this.frame.choreography.eyeVfx !== null;
     const winkActive = Math.abs(this.frame.expressions.blinkLeft - this.frame.expressions.blinkRight) >= 0.3;
+    let customEyeSuppression = 0;
+    for (let i = 0; i < CUSTOM_EYE_CHANNELS.length; i++) {
+      const w = this.frame.expressions[CUSTOM_EYE_CHANNELS[i]!];
+      if (w > customEyeSuppression) customEyeSuppression = w;
+    }
     const blinkSuppressedBy = Math.max(
       this.frame.expressions.happy,
       this.frame.expressions.surprised >= 0.45 ? this.frame.expressions.surprised : 0,
@@ -438,11 +486,12 @@ export class AvatarRuntime {
       this.frame.expressions.blinkRight,
       this.expressionTargets.blink,
       eyeVfxActive ? 1 : 0,
+      customEyeSuppression >= 0.25 ? 1 : 0,
       winkActive ? 1 : 0,
     );
     const proceduralBlink = this.blinkEngine.step(dt, blinkSuppressedBy);
     this.frame.expressions.blink =
-      eyeVfxActive || winkActive
+      eyeVfxActive || winkActive || customEyeSuppression >= 0.25
         ? 0
         : clamp(Math.max(this.expressionTargets.blink, proceduralBlink), 0, 1);
 
@@ -548,6 +597,31 @@ export class AvatarRuntime {
       this.mouseCtxScratch,
     );
 
+    // 5a. Pre-speech anticipation micro gaze offset (~100ms lead, additive only).
+    const choreoFrame = this.frame.choreography;
+    if (choreoFrame.anticipationActive) {
+      this.frame.gaze.eyeYaw = clamp(
+        this.frame.gaze.eyeYaw + choreoFrame.anticipationGazeX,
+        -0.28,
+        0.28,
+      );
+      this.frame.gaze.eyePitch = clamp(
+        this.frame.gaze.eyePitch + choreoFrame.anticipationGazeY,
+        -0.2,
+        0.2,
+      );
+      this.frame.gaze.headYaw = clamp(
+        this.frame.gaze.headYaw + choreoFrame.anticipationGazeX * 0.35,
+        -0.65,
+        0.65,
+      );
+      this.frame.gaze.headPitch = clamp(
+        this.frame.gaze.headPitch + choreoFrame.anticipationHeadPitchRad * 0.5,
+        -0.45,
+        0.45,
+      );
+    }
+
     // 5b. Lip-Sync priority arbiter (manual > mic > moment > simulated > idle)
     this.lipSyncInputScratch.manualViseme = inputs.manualViseme;
     this.lipSyncInputScratch.micActive = inputs.micActive;
@@ -582,6 +656,7 @@ export class AvatarRuntime {
     this.microLifeInputScratch.overrideBlinkActive =
       eyeVfxActive ||
       winkActive ||
+      customEyeSuppression >= 0.25 ||
       this.frame.expressions.happy >= 0.35 ||
       this.frame.expressions.surprised >= 0.45;
 
@@ -600,7 +675,10 @@ export class AvatarRuntime {
     ceIn.lifeMode = this.frame.activity.lifeMode;
     ceIn.eyeYaw = this.frame.gaze.eyeYaw;
     ceIn.eyePitch = this.frame.gaze.eyePitch;
-    ceIn.headRollRad = this.frame.choreography.headRollRad;
+    ceIn.headRollRad =
+      this.frame.choreography.headRollRad +
+      this.frame.choreography.anticipationHeadRollRad;
+    ceIn.anticipationEarLift = this.frame.choreography.anticipationEarLiftRad;
     ceIn.blink = this.frame.expressions.blink;
     ceIn.happy = this.frame.expressions.happy;
     ceIn.angry = this.frame.expressions.angry;

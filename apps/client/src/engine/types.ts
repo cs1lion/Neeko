@@ -116,6 +116,17 @@ export interface ChoreographyFrameOutput {
   outfitPreset: VoiceBodyOutfit;
   waitingForTts: boolean;
   isActive: boolean;
+  /** Pre-speech (~100ms lead) micro anticipation state; never owns skeletal locks. */
+  anticipationActive: boolean;
+  anticipationSegmentId: number;
+  anticipationLeadMs: number;
+  anticipationProgress: number;
+  anticipationGazeX: number;
+  anticipationGazeY: number;
+  anticipationHeadRollRad: number;
+  anticipationHeadPitchRad: number;
+  anticipationEarLiftRad: number;
+  anticipationFoley: 'breath_inhale' | null;
 }
 
 export interface StageMotionInput {
@@ -140,9 +151,36 @@ export const EXPRESSION_CHANNELS = [
   'blush',
   'pout',
   'smirk',
+  'CatSmile',
+  'WinkTongue',
+  'TongueOut',
+  'EyeDilate',
+  'EyeShrink',
+  'EyeSquint',
+  'EyeCross',
 ] as const;
 
 export type ExpressionChannel = (typeof EXPRESSION_CHANNELS)[number];
+
+/** Capability v2.4.0 custom expression channels activated by the data-driven pipeline. */
+export const CUSTOM_EXPRESSION_CHANNELS = [
+  'CatSmile',
+  'WinkTongue',
+  'TongueOut',
+  'EyeDilate',
+  'EyeShrink',
+  'EyeSquint',
+  'EyeCross',
+] as const;
+export type CustomExpressionChannel = (typeof CUSTOM_EXPRESSION_CHANNELS)[number];
+
+export const CUSTOM_MOUTH_CHANNELS = ['CatSmile', 'WinkTongue', 'TongueOut'] as const;
+export const CUSTOM_EYE_CHANNELS = [
+  'EyeDilate',
+  'EyeShrink',
+  'EyeSquint',
+  'EyeCross',
+] as const;
 
 export const OUTFIT_NODE_IDS = [
   'Accessory_Glasses',
@@ -310,6 +348,8 @@ export interface ComputedLighting {
 export interface AvatarFrameOutput {
   elapsedSec: number;
   expressions: ExpressionStateMap;
+  /** Fixed-capacity Float32Array custom expression slots (aligned with configured capabilities). */
+  customExpressions: Float32Array;
   visemes: VisemeWeightMap;
   activeLipSyncSource: LipSyncSource;
   lipSyncAmplitude: number;

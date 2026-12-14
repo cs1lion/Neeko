@@ -60,6 +60,11 @@ export interface SegmentStartDriftSample {
   readonly driftMs: number;
 }
 
+export interface SegmentStartTiming {
+  readonly estDurationMs: number | null;
+  readonly actualDurationMs: number | null;
+}
+
 export interface PlaybackClockExtension {
   onPlaybackClockAdvance?(turnId: number, playedMs: number): void;
   onTurnCompleted?(turnId: number): void;
@@ -89,7 +94,11 @@ export interface VoiceAudioStitcherOptions {
    * Fires when a timeline-aligned TTS segment's audio actually starts playing on
    * the speaker clock (Actor-Pipeline #31). One shot per (turnId, segmentId).
    */
-  readonly onSegmentStart?: (turnId: number, segmentId: number) => void;
+  readonly onSegmentStart?: (
+    turnId: number,
+    segmentId: number,
+    timing: SegmentStartTiming,
+  ) => void;
   /**
    * Telemetry hook reporting `actualStartMs - estStartMs` drift when a segment triggers.
    */
@@ -179,7 +188,11 @@ export class VoiceAudioStitcher {
   private readonly turnBus?: TurnInterruptBus;
   private unsubTurnBus: (() => void) | null = null;
   private unsubTurnReset: (() => void) | null = null;
-  private readonly onSegmentStart?: (turnId: number, segmentId: number) => void;
+  private readonly onSegmentStart?: (
+    turnId: number,
+    segmentId: number,
+    timing: SegmentStartTiming,
+  ) => void;
   private readonly onSegmentStartDrift?: (sample: SegmentStartDriftSample) => void;
   private readonly onSegmentAnticipation?: (turnId: number, segmentId: number, leadMs: number) => void;
   private readonly onSegmentEnd?: (turnId: number, segmentId: number) => void;
@@ -705,7 +718,10 @@ export class VoiceAudioStitcher {
           actualStartMs,
           driftMs,
         });
-        this.onSegmentStart?.(turnId, b.segmentId);
+        this.onSegmentStart?.(turnId, b.segmentId, {
+          estDurationMs: b.estDurationMs,
+          actualDurationMs: b.actualDurationMs,
+        });
       }
       const durationMs = b.actualDurationMs ?? b.estDurationMs;
       if (

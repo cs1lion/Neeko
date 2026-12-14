@@ -23,9 +23,19 @@ import {
   MOTION_SLOT_METADATA,
   type EmbodimentFrameOutput,
 } from './embodiment-arbiter.js';
-import { createZeroExpressionStateMap } from './expression-mapper.js';
+import {
+  applyExpressionMutexInPlace,
+  createZeroExpressionStateMap,
+  EXPRESSION_MUTEX_CHANNELS,
+  fillExpressionMutexAdjacency,
+  resolveExpressionChannelToken,
+  resolveCustomExpressionChannel,
+  type ExpressionCapabilitiesManifestLike,
+} from './expression-mapper.js';
 import { clamp, clampDt } from './math.js';
 import {
+  CUSTOM_EYE_CHANNELS,
+  EXPRESSION_CHANNELS,
   type ChoreographyFrameOutput,
   type ChoreographyMotionSlot,
   type ChoreographyPresetId,
@@ -160,6 +170,28 @@ const VOICE_COMBO_PRESETS: Readonly<Record<string, ComboPresetSpec>> = {
   },
 };
 
+const LEGACY_MOOD_TOKEN_WEIGHTS: Readonly<Record<string, number>> = {
+  happy: 0.78,
+  angry: 0.75,
+  sad: 0.68,
+  relaxed: 0.72,
+  surprised: 0.72,
+  pout: 0.92,
+  smirk: 0.85,
+  blush: 0.85,
+  neutral: 0.55,
+};
+
+const CUSTOM_MOOD_TOKEN_WEIGHT = 0.85;
+
+/** Composite mood aliases expand into deterministic [channel, weight, ...] pairs. */
+const MOOD_COMPOSITE_WEIGHTS: Readonly<Record<string, readonly (string | number)[]>> = {
+  pout_blush: ['pout', 0.88, 'blush', 0.85],
+  happy_bright: ['happy', 0.85],
+  gentle_curious: ['relaxed', 0.45, 'surprised', 0.22],
+  neutral_warm: ['neutral', 0.35, 'happy', 0.3, 'relaxed', 0.35],
+};
+
 export type ChoreographyDirectiveInput = VoiceDirectivePayload & Partial<StructuredDirectiveChannels>;
 
 export interface ApplyDirectiveInput {
@@ -197,22 +229,23 @@ export function createInitialChoreographyFrameOutput(): ChoreographyFrameOutput 
     outfitPreset: 'work',
     waitingForTts: false,
     isActive: false,
+    anticipationActive: false,
+    anticipationSegmentId: -1,
+    anticipationLeadMs: 0,
+    anticipationProgress: 0,
+    anticipationGazeX: 0,
+    anticipationGazeY: 0,
+    anticipationHeadRollRad: 0,
+    anticipationHeadPitchRad: 0,
+    anticipationEarLiftRad: 0,
+    anticipationFoley: null,
   };
 }
 
 function clearExpressionMapInPlace(map: ExpressionStateMap): void {
-  map.happy = 0;
-  map.angry = 0;
-  map.sad = 0;
-  map.relaxed = 0;
-  map.surprised = 0;
-  map.neutral = 0;
-  map.blink = 0;
-  map.blinkLeft = 0;
-  map.blinkRight = 0;
-  map.blush = 0;
-  map.pout = 0;
-  map.smirk = 0;
+  for (let i = 0; i < EXPRESSION_CHANNELS.length; i++) {
+    map[EXPRESSION_CHANNELS[i]!] = 0;
+  }
 }
 
 function isHeadVfx(v?: string): v is HeadVfxChannel {
@@ -322,6 +355,43 @@ export class ChoreographyEngine {
   private readonly durationTracker = new SegmentDurationTracker();
   private activeSegmentTimeScale = 1;
   private activeSegmentHold = false;
+  private readonly mutexAdjacency = new Int32Array(EXPRESSION_MUTEX_CHANNELS.length);
+  private anticipationActive = false;
+  private anticipationSegmentId = -1;
+  private anticipationLeadMs = 0;
+  private anticipationRemainingSec = 0;
+  private anticipationGazeX = 0;
+  private anticipationGazeY = 0;
+  private anticipationHeadRollRad = 0;
+  private anticipationHeadPitchRad = 0;
+  private anticipationEarLiftRad = 0;
+  private anticipationFoley: 'breath_inhale' | null = null;
+
+  constructor() {
+    fillExpressionMutexAdjacency(this.mutexAdjacency);
+  }
+
+  /** Loads capabilities custom channel mutex adjacency into the fixed table once. */
+  public configureExpressionCapabilities(capabilities: ExpressionCapabilitiesManifestLike): void {
+    fillExpressionMutexAdjacency(this.mutexAdjacency, capabilities);
+  }
+
+  public getExpressionMutexAdjacency(): Int32Array {
+    return this.mutexAdjacency;
+  }
+
+  private clearAnticipationState(): void {
+    this.anticipationActive = false;
+    this.anticipationSegmentId = -1;
+    this.anticipationLeadMs = 0;
+    this.anticipationRemainingSec = 0;
+    this.anticipationGazeX = 0;
+    this.anticipationGazeY = 0;
+    this.anticipationHeadRollRad = 0;
+    this.anticipationHeadPitchRad = 0;
+    this.anticipationEarLiftRad = 0;
+    this.anticipationFoley = null;
+  }
 
   /** Clears all pending/started segment cues (interrupt, session reset, teardown). */
   private clearSegmentQueue(): void {
@@ -331,6 +401,7 @@ export class ChoreographyEngine {
     this.durationTracker.reset();
     this.activeSegmentTimeScale = 1;
     this.activeSegmentHold = false;
+    this.clearAnticipationState();
   }
 
   public getActiveSegmentTimeScale(): number {
@@ -355,6 +426,10 @@ export class ChoreographyEngine {
 
   public getEarDirective(): EarDirectiveToken | null {
     return this.arbiter.getEarDirective();
+  }
+
+  public getActiveAnticipationFoley(): 'breath_inhale' | null {
+    return this.anticipationFoley;
   }
 
   public getBeatMode(): CoSpeechBeatMode {
@@ -413,6 +488,74 @@ export class ChoreographyEngine {
 
   public getActiveTurnId(): number {
     return this.activeTurnId;
+  }
+
+  /**
+   * Fires ~100ms before segment speech so 3D can pre-wake with a micro gaze/head-ear
+   * anticipation and a micro inhale Foley cue. Strictly additive: never acquires,
+   * releases, or preempts any skeletal channel lock from a prior unreleased segment.
+   */
+  public applySegmentAnticipation(
+    turnId: number,
+    segmentId: number,
+    leadMsOrOptions:
+      | number
+      | {
+          readonly leadMs?: number;
+          readonly bodyState?: VoiceBodyState;
+          readonly posture?: VoiceBodyPosture;
+          readonly outfit?: VoiceBodyOutfit;
+        } = 100,
+  ): {
+    readonly accepted: boolean;
+    readonly segmentId: number;
+    readonly leadMs: number;
+    readonly foleyCue: 'breath_inhale';
+    readonly gazeOffsetX: number;
+    readonly gazeOffsetY: number;
+    readonly headRollRad: number;
+    readonly headPitchRad: number;
+    readonly earLiftRad: number;
+  } | null {
+    const isStale = this.turnBus
+      ? this.turnBus.isStale(turnId)
+      : turnId < this.activeTurnId;
+    if (isStale) return null;
+
+    let leadMs = 100;
+    if (typeof leadMsOrOptions === 'number') {
+      leadMs = leadMsOrOptions;
+    } else if (leadMsOrOptions && typeof leadMsOrOptions === 'object') {
+      leadMs = leadMsOrOptions.leadMs ?? 100;
+    }
+    if (!Number.isFinite(leadMs) || leadMs < 0) leadMs = 100;
+    leadMs = clamp(leadMs, 0, 300);
+
+    const dir = segmentId % 2 === 0 ? 1 : -1;
+    const cue = this.pendingSegmentCues.get(segmentId);
+    const avoid = cue?.directive.gaze === 'avoid' || cue?.directive.mood === 'pout';
+    this.anticipationActive = true;
+    this.anticipationSegmentId = segmentId;
+    this.anticipationLeadMs = Math.max(1, Math.round(leadMs));
+    this.anticipationRemainingSec = Math.max(0.001, leadMs / 1000);
+    this.anticipationGazeX = (avoid ? -0.055 : 0.055) * (avoid ? 1 : dir);
+    this.anticipationGazeY = 0.018;
+    this.anticipationHeadRollRad = 0.032 * dir;
+    this.anticipationHeadPitchRad = -0.02;
+    this.anticipationEarLiftRad = 0.075;
+    this.anticipationFoley = 'breath_inhale';
+
+    return {
+      accepted: true,
+      segmentId,
+      leadMs: this.anticipationLeadMs,
+      foleyCue: 'breath_inhale',
+      gazeOffsetX: this.anticipationGazeX,
+      gazeOffsetY: this.anticipationGazeY,
+      headRollRad: this.anticipationHeadRollRad,
+      headPitchRad: this.anticipationHeadPitchRad,
+      earLiftRad: this.anticipationEarLiftRad,
+    };
   }
 
   /**
@@ -499,6 +642,7 @@ export class ChoreographyEngine {
     this.earTtlSec = 0;
     this.badgeTtlSec = 0;
     this.outfitTtlSec = 0;
+    this.clearAnticipationState();
     this.arbiter.releaseAllOverrides(this.lastKnownPosture);
     this.arbiter.setBeatMode('auto');
     this.arbiter.step(0, this.lastKnownPosture, this.lastKnownOutfit, this.embodimentOut);
@@ -562,6 +706,7 @@ export class ChoreographyEngine {
     // updates never abort active full-body gestures/postures on unrelated channels.
     this.activePriority = input.priority;
     this.activeSource = input.source;
+    this.clearAnticipationState();
 
     const d = input.directive;
     const rawMotion = isMotionSlot(d.motion) ? d.motion : undefined;
@@ -632,6 +777,18 @@ export class ChoreographyEngine {
     if (isEyeVfx(d.eye)) {
       this.eyeVfx = d.eye;
       this.eyeVfxTtlSec = baseChannelTtl;
+    } else if (typeof d.eye === 'string') {
+      const customEye = this.resolveCustomEyeChannel(d.eye);
+      if (customEye) {
+        this.hasExpressionOverride = true;
+        this.eyeVfx = null;
+        this.eyeVfxTtlSec = 0;
+        this.expressionOverrides[customEye] = Math.max(
+          this.expressionOverrides[customEye],
+          0.85,
+        );
+        this.expressionTtlSec = baseChannelTtl;
+      }
     }
     if (isEarToken(d.ear)) {
       this.arbiter.setEarDirective(d.ear);
@@ -792,57 +949,55 @@ export class ChoreographyEngine {
       this.flushComboStepsUpTo(0, input.bodyState.posture, effectiveOutfit);
     }
 
+    applyExpressionMutexInPlace(
+      this.expressionOverrides,
+      this.eyeVfx,
+      this.headVfx,
+      this.mutexAdjacency,
+    );
     this.arbiter.step(0, input.bodyState.posture, effectiveOutfit, this.embodimentOut);
     return { accepted: true, clientGuardFlags };
   }
 
+  private resolveCustomEyeChannel(raw: string): ExpressionChannel | null {
+    const custom = resolveCustomExpressionChannel(raw);
+    if (custom && (CUSTOM_EYE_CHANNELS as readonly string[]).includes(custom)) {
+      return custom;
+    }
+    for (let i = 0; i < CUSTOM_EYE_CHANNELS.length; i++) {
+      const eyeCh = CUSTOM_EYE_CHANNELS[i]!;
+      if (eyeCh.toLowerCase() === raw.trim().toLowerCase()) return eyeCh;
+    }
+    return null;
+  }
+
   private applyMoodToken(mood: string): void {
-    this.hasExpressionOverride = true;
-    switch (mood) {
-      case 'happy':
-        this.expressionOverrides.happy = 0.78;
-        break;
-      case 'angry':
-        this.expressionOverrides.angry = 0.75;
-        break;
-      case 'sad':
-        this.expressionOverrides.sad = 0.68;
-        break;
-      case 'relaxed':
-        this.expressionOverrides.relaxed = 0.72;
-        break;
-      case 'surprised':
-        this.expressionOverrides.surprised = 0.72;
-        break;
-      case 'pout':
-        this.expressionOverrides.pout = 0.92;
-        break;
-      case 'smirk':
-        this.expressionOverrides.smirk = 0.85;
-        break;
-      case 'blush':
-        this.expressionOverrides.blush = 0.85;
-        break;
-      case 'pout_blush':
-        this.expressionOverrides.pout = 0.88;
-        this.expressionOverrides.blush = 0.85;
-        break;
-      case 'happy_bright':
-        this.expressionOverrides.happy = 0.85;
-        break;
-      case 'gentle_curious':
-        this.expressionOverrides.relaxed = 0.45;
-        this.expressionOverrides.surprised = 0.22;
-        break;
-      case 'neutral_warm':
-        this.expressionOverrides.neutral = 0.35;
-        this.expressionOverrides.happy = 0.3;
-        this.expressionOverrides.relaxed = 0.35;
-        break;
-      case 'neutral':
-      default:
-        this.expressionOverrides.neutral = 0.55;
-        break;
+    const token = mood.trim().toLowerCase();
+    if (!token) return;
+    let applied = false;
+
+    // Composite/alias mood tokens expand into deterministic channel weights.
+    const composite = MOOD_COMPOSITE_WEIGHTS[token];
+    if (composite) {
+      for (let i = 0; i < composite.length; i += 2) {
+        const ch = composite[i] as ExpressionChannel;
+        this.expressionOverrides[ch] = composite[i + 1] as number;
+      }
+      applied = true;
+    } else {
+      const channel = resolveExpressionChannelToken(token);
+      if (channel) {
+        const weight =
+          Object.hasOwn(LEGACY_MOOD_TOKEN_WEIGHTS, token)
+            ? LEGACY_MOOD_TOKEN_WEIGHTS[token]!
+            : CUSTOM_MOOD_TOKEN_WEIGHT;
+        this.expressionOverrides[channel] = weight;
+        applied = true;
+      }
+    }
+
+    if (applied) {
+      this.hasExpressionOverride = true;
     }
   }
 
@@ -983,20 +1138,13 @@ export class ChoreographyEngine {
         break;
     }
     const exprHint = priming.openingExpressionHint.trim().toLowerCase();
+    const isCompositeMood =
+      Object.hasOwn(MOOD_COMPOSITE_WEIGHTS, exprHint) ||
+      (Object.hasOwn(LEGACY_MOOD_TOKEN_WEIGHTS, exprHint) && exprHint !== 'neutral');
     if (
-      exprHint === 'happy' ||
-      exprHint === 'angry' ||
-      exprHint === 'sad' ||
-      exprHint === 'relaxed' ||
-      exprHint === 'surprised' ||
-      exprHint === 'pout' ||
-      exprHint === 'smirk' ||
-      exprHint === 'blush' ||
+      isCompositeMood ||
       exprHint === 'neutral' ||
-      exprHint === 'pout_blush' ||
-      exprHint === 'happy_bright' ||
-      exprHint === 'gentle_curious' ||
-      exprHint === 'neutral_warm'
+      resolveExpressionChannelToken(exprHint) !== undefined
     ) {
       directive.mood = exprHint;
       if (exprHint === 'pout_blush' || exprHint === 'blush') {
@@ -1125,6 +1273,7 @@ export class ChoreographyEngine {
       : turnId < this.activeTurnId;
     if (isStale) return null;
 
+    this.clearAnticipationState();
     if (turnId !== this.cueTurnId) {
       this.clearSegmentQueue();
       this.cueTurnId = turnId;
@@ -1136,18 +1285,64 @@ export class ChoreographyEngine {
     this.pendingSegmentCues.delete(segmentId);
     const result = this.applyDirective(cue);
     if (result.accepted) {
+      const clipDurationMs = this.resolveSegmentClipDurationMs(cue, timing?.clipDurationMs);
+      const estDurationMs =
+        timing?.estDurationMs ??
+        timing?.actualDurationMs ??
+        clipDurationMs ??
+        0;
       const plan = this.durationTracker.startSegment({
         turnId,
         segmentId,
-        estDurationMs: timing?.estDurationMs ?? 1_600,
+        estDurationMs,
         actualDurationMs: timing?.actualDurationMs ?? null,
-        clipDurationMs: timing?.clipDurationMs,
+        clipDurationMs,
         fitPolicy: cue.directive.fitPolicy ?? 'hold',
       });
       this.activeSegmentTimeScale = plan.timeScale;
       this.activeSegmentHold = plan.holdActive;
     }
     return result;
+  }
+
+  /**
+   * Resolves the real loaded VRMA clip duration for a segment's motion channel,
+   * falling back to any active motion slot before letting the tracker derive
+   * its duration without hardcoded 1600/1800ms constants.
+   */
+  private resolveSegmentClipDurationMs(
+    cue: ApplyDirectiveInput,
+    explicitClipDurationMs?: number,
+  ): number | undefined {
+    if (
+      typeof explicitClipDurationMs === 'number' &&
+      Number.isFinite(explicitClipDurationMs) &&
+      explicitClipDurationMs > 0
+    ) {
+      return Math.round(explicitClipDurationMs);
+    }
+    const direct = cue.directive.motion;
+    if (direct && isMotionSlot(direct)) {
+      const sec = this.clipDurationsSec.get(direct);
+      if (sec !== undefined && sec > 0) return Math.round(sec * 1000);
+    }
+    const channelCandidates: readonly string[] = [
+      ...(cue.directive.lower ? [cue.directive.lower] : []),
+      ...(cue.directive.upper ? [cue.directive.upper] : []),
+      ...(cue.directive.leftArm ? [cue.directive.leftArm] : []),
+      ...(cue.directive.rightArm ? [cue.directive.rightArm] : []),
+    ];
+    for (let i = 0; i < channelCandidates.length; i++) {
+      const candidate = channelCandidates[i]!;
+      if (!isMotionSlot(candidate)) continue;
+      const sec = this.clipDurationsSec.get(candidate);
+      if (sec !== undefined && sec > 0) return Math.round(sec * 1000);
+    }
+    if (this.motionSlot) {
+      const sec = this.clipDurationsSec.get(this.motionSlot);
+      if (sec !== undefined && sec > 0) return Math.round(sec * 1000);
+    }
+    return undefined;
   }
 
   public onSegmentTimingUpdate(
@@ -1189,6 +1384,12 @@ export class ChoreographyEngine {
     this.lastKnownPosture = posture;
     if (dt > 0 && this.outfitTtlSec > 0) {
       this.outfitTtlSec = Math.max(0, this.outfitTtlSec - dt);
+    }
+    if (dt > 0 && this.anticipationActive) {
+      this.anticipationRemainingSec = Math.max(0, this.anticipationRemainingSec - dt);
+      if (this.anticipationRemainingSec <= 0) {
+        this.clearAnticipationState();
+      }
     }
     const effectiveOutfit = this.outfitTtlSec > 0 ? this.outfitPreset : baseOutfit;
     this.lastKnownOutfit = effectiveOutfit;
@@ -1289,18 +1490,23 @@ export class ChoreographyEngine {
     out.hasExpressionOverride = this.hasExpressionOverride;
     const dst = out.expressionOverrides;
     const src = this.expressionOverrides;
-    dst.happy = src.happy;
-    dst.angry = src.angry;
-    dst.sad = src.sad;
-    dst.relaxed = src.relaxed;
-    dst.surprised = src.surprised;
-    dst.neutral = src.neutral;
-    dst.blink = src.blink;
-    dst.blinkLeft = src.blinkLeft;
-    dst.blinkRight = src.blinkRight;
-    dst.blush = src.blush;
-    dst.pout = src.pout;
-    dst.smirk = src.smirk;
+    for (let i = 0; i < EXPRESSION_CHANNELS.length; i++) {
+      const ch = EXPRESSION_CHANNELS[i]!;
+      dst[ch] = src[ch];
+    }
+
+    out.anticipationActive = this.anticipationActive;
+    out.anticipationSegmentId = this.anticipationSegmentId;
+    out.anticipationLeadMs = this.anticipationLeadMs;
+    out.anticipationProgress = this.anticipationActive && this.anticipationLeadMs > 0
+      ? clamp((this.anticipationRemainingSec * 1000) / this.anticipationLeadMs, 0, 1)
+      : 0;
+    out.anticipationGazeX = this.anticipationActive ? this.anticipationGazeX : 0;
+    out.anticipationGazeY = this.anticipationActive ? this.anticipationGazeY : 0;
+    out.anticipationHeadRollRad = this.anticipationActive ? this.anticipationHeadRollRad : 0;
+    out.anticipationHeadPitchRad = this.anticipationActive ? this.anticipationHeadPitchRad : 0;
+    out.anticipationEarLiftRad = this.anticipationActive ? this.anticipationEarLiftRad : 0;
+    out.anticipationFoley = this.anticipationActive ? this.anticipationFoley : null;
 
     out.gestureOverride = this.gestureOverride;
     out.motionSlot = this.motionSlot;
@@ -1344,6 +1550,7 @@ export class ChoreographyEngine {
 
     out.isActive =
       this.waitingForTts ||
+      this.anticipationActive ||
       this.activeComboName !== null ||
       this.hasExpressionOverride ||
       this.hasGazeOverride ||

@@ -31,12 +31,48 @@ const MINIMAX_EMOTIONS = new Set([
   'neutral',
 ]);
 
+const MINIMAX_EMOTION_ALIASES: Readonly<Record<string, string>> = {
+  relaxed: 'happy',
+  calm: 'happy',
+  cozy: 'happy',
+  blush: 'happy',
+  shy: 'happy',
+  embarrassed: 'happy',
+  cheerful: 'happy',
+  joy: 'happy',
+  joyful: 'happy',
+  excited: 'happy',
+  amused: 'happy',
+  warm: 'happy',
+  soft: 'happy',
+  gentle: 'happy',
+  focused: 'neutral',
+  serious: 'neutral',
+  whisper: 'neutral',
+  sorrow: 'sad',
+  down: 'sad',
+  upset: 'sad',
+  sleepy: 'sad',
+  mad: 'angry',
+  annoyed: 'angry',
+  furious: 'angry',
+  pout: 'angry',
+  shocked: 'surprised',
+  amazed: 'surprised',
+  confused: 'surprised',
+  curious: 'surprised',
+  afraid: 'fearful',
+  scared: 'fearful',
+  nervous: 'fearful',
+};
+
 export function resolveMiniMaxEmotion(raw?: string): string | undefined {
   if (!raw) return undefined;
   const normalized = raw.trim().toLowerCase();
   if (MINIMAX_EMOTIONS.has(normalized)) return normalized;
-  if (normalized === 'relaxed' || normalized === 'calm' || normalized === 'blush') return 'happy';
-  if (normalized === 'pout') return 'angry';
+  if (Object.hasOwn(MINIMAX_EMOTION_ALIASES, normalized)) {
+    return MINIMAX_EMOTION_ALIASES[normalized];
+  }
   return undefined;
 }
 
@@ -91,9 +127,20 @@ export class MiniMaxTtsStreamProvider implements TtsStreamProvider {
     const model = config.model || this.model;
     const sampleRate = config.sampleRateHz ?? 24_000;
 
-    const sendSegment = async (segmentText: string) => {
+    const sendSegment = async (
+      segmentText: string,
+      segmentProsody?: { readonly emotion?: string; readonly speed?: number },
+    ) => {
       if (aborted || !segmentText.trim()) return;
       try {
+        const segmentEmotion = resolveMiniMaxEmotion(segmentProsody?.emotion);
+        const resolvedEmotion = segmentEmotion ?? resolveMiniMaxEmotion(config.emotion);
+        const rawSpeed =
+          segmentProsody?.speed !== undefined &&
+          Number.isFinite(segmentProsody.speed)
+            ? segmentProsody.speed
+            : config.speed ?? 1;
+        const speed = Math.min(2, Math.max(0.5, rawSpeed));
         const res = await this.fetchFn(this.httpUrl, {
           method: 'POST',
           signal: abortCtrl.signal,
@@ -107,10 +154,8 @@ export class MiniMaxTtsStreamProvider implements TtsStreamProvider {
             stream: true,
             voice_setting: {
               voice_id: config.voiceId,
-              speed: config.speed ?? 1,
-              ...(resolveMiniMaxEmotion(config.emotion)
-                ? { emotion: resolveMiniMaxEmotion(config.emotion) }
-                : {}),
+              speed,
+              ...(resolvedEmotion ? { emotion: resolvedEmotion } : {}),
             },
             audio_setting: {
               sample_rate: sampleRate,
@@ -170,9 +215,9 @@ export class MiniMaxTtsStreamProvider implements TtsStreamProvider {
 
     return {
       turnId,
-      pushTextDelta: async (delta) => {
+      pushTextDelta: async (delta, segmentProsody) => {
         if (aborted || !delta.trim()) return;
-        sendChain = sendChain.then(() => sendSegment(delta));
+        sendChain = sendChain.then(() => sendSegment(delta, segmentProsody));
         await sendChain;
       },
       finishText: async () => {
@@ -357,7 +402,7 @@ export class MiniMaxTtsStreamProvider implements TtsStreamProvider {
 
     return {
       turnId,
-      pushTextDelta: async (delta) => {
+      pushTextDelta: async (delta, _segmentProsody) => {
         if (aborted || finished || !delta) return;
         sock.send(JSON.stringify({ event: 'task_continue', text: delta }));
       },

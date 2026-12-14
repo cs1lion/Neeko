@@ -33,6 +33,7 @@ import {
   type SessionMilestoneDelta,
   type TtsStreamProvider,
   type TtsStreamSession,
+  type TtsSegmentProsody,
   type VoiceBodyState,
   type VoiceCallSummaryEndReason,
   type VoiceCallSummaryPayload,
@@ -141,6 +142,246 @@ interface SentenceAudioWindow {
   readonly text: string;
   readonly startMs: number;
   readonly endMs: number;
+}
+
+interface TurnSegmentTimingPlan {
+  readonly segmentId: number;
+  readonly cleanedChars: number;
+  readonly estDurationMs: number;
+  readonly estStartMs: number;
+  readonly spokenText: string;
+  leadingSilenceBytes: number;
+  cumulativeSilenceBytes: number;
+  pushed: boolean;
+  emitted: boolean;
+  audioEndByte: number;
+}
+
+interface SegmentTimingEmitted {
+  readonly segmentId: number;
+  readonly startByte: number;
+  readonly byteLength: number;
+  readonly actualStartMs: number;
+  readonly actualDurationMs: number;
+}
+
+export interface TurnSegmentTimingTrackerCallbacks {
+  readonly canEmit: () => boolean;
+  readonly sendTiming: (timing: SegmentTimingEmitted) => void;
+  readonly onWindow: (window: SentenceAudioWindow) => void;
+  readonly onDrift: (driftMs: number) => void;
+}
+
+/**
+ * Resolves authoritative per-segment PCM timing for both serialized HTTPS TTS
+ * and asynchronous WSS TTS. WSS providers return from `pushTextDelta` before
+ * any PCM bytes arrive, so real bytes are accumulated in `onPcmChunk` and
+ * partitioned across segments by cleaned-character weights. Intermediate
+ * segments emit at estimated byte boundaries; all remaining segments are
+ * finalized once `finishText()` completes so `segment_timing` is 100% emitted.
+ */
+export class TurnSegmentTimingTracker {
+  private readonly turnId: number;
+  private readonly callbacks: TurnSegmentTimingTrackerCallbacks;
+  private readonly plans: TurnSegmentTimingPlan[] = [];
+  private audioBytesReceived = 0;
+  private lastEmittedAudioEnd = 0;
+  private rateScale = 1;
+  private finishStarted = false;
+
+  private static readonly BYTES_PER_MS = 48; // 24kHz mono PCM16
+
+  constructor(turnId: number, callbacks: TurnSegmentTimingTrackerCallbacks) {
+    this.turnId = turnId;
+    this.callbacks = callbacks;
+  }
+
+  public registerSegment(params: {
+    readonly segmentId: number;
+    readonly cleanedChars: number;
+    readonly estDurationMs: number;
+    readonly estStartMs: number;
+    readonly spokenText: string;
+    readonly leadingSilenceBytes: number;
+  }): void {
+    if (this.plans.some((p) => p.segmentId === params.segmentId)) return;
+    const prevSilence = this.plans.length > 0 ? this.plans[this.plans.length - 1]!.cumulativeSilenceBytes : 0;
+    this.plans.push({
+      segmentId: params.segmentId,
+      cleanedChars: Math.max(1, params.cleanedChars),
+      estDurationMs: Math.max(1, params.estDurationMs),
+      estStartMs: Math.max(0, params.estStartMs),
+      spokenText: params.spokenText,
+      leadingSilenceBytes: Math.max(0, params.leadingSilenceBytes),
+      cumulativeSilenceBytes: prevSilence + Math.max(0, params.leadingSilenceBytes),
+      pushed: false,
+      emitted: false,
+      audioEndByte: 0,
+    });
+  }
+
+  public markPushed(segmentId: number): void {
+    const plan = this.plans.find((p) => p.segmentId === segmentId);
+    if (!plan || plan.pushed) return;
+    plan.pushed = true;
+    this.flushEstimated();
+  }
+
+  public noteAudioBytes(byteLength: number): void {
+    if (!Number.isFinite(byteLength) || byteLength <= 0) return;
+    this.audioBytesReceived += byteLength;
+    this.flushEstimated();
+  }
+
+  /**
+   * Called right after a serialized provider's `pushTextDelta` resolves. When
+   * PCM arrived during that await and no earlier segment is pending, the exact
+   * byte delta belongs to this segment and is emitted immediately.
+   */
+  public tryEmitSynchronous(segmentId: number): boolean {
+    if (this.finishStarted) return false;
+    const plan = this.plans.find((p) => p.segmentId === segmentId);
+    if (!plan || plan.emitted || !plan.pushed) return false;
+    for (const prior of this.plans) {
+      if (prior.segmentId === segmentId) break;
+      if (!prior.emitted) return false;
+    }
+    if (this.audioBytesReceived <= this.lastEmittedAudioEnd) return false;
+    this.emitPlan(plan, this.audioBytesReceived);
+    return plan.emitted;
+  }
+
+  public notePauseSilence(segmentId: number, byteLength: number): void {
+    const plan = this.plans.find((p) => p.segmentId === segmentId);
+    if (!plan || byteLength <= 0) return;
+    const prevSilence =
+      this.plans.length > 0 && this.plans.indexOf(plan) > 0
+        ? this.plans[this.plans.indexOf(plan) - 1]!.cumulativeSilenceBytes
+        : 0;
+    const delta = byteLength - plan.leadingSilenceBytes;
+    plan.leadingSilenceBytes = byteLength;
+    plan.cumulativeSilenceBytes = prevSilence + byteLength;
+    if (delta !== 0) {
+      const idx = this.plans.indexOf(plan);
+      for (let i = idx + 1; i < this.plans.length; i += 1) {
+        this.plans[i]!.cumulativeSilenceBytes += delta;
+      }
+    }
+  }
+
+  public beginFinish(): void {
+    this.finishStarted = true;
+  }
+
+  /**
+   * Finalizes every still-pending segment using received bytes partitioned by
+   * cleaned-character weights (or estimated durations when zero PCM arrived).
+   */
+  public finalize(): void {
+    this.finishStarted = true;
+    const pending: TurnSegmentTimingPlan[] = [];
+    for (let i = 0; i < this.plans.length; i += 1) {
+      const plan = this.plans[i]!;
+      if (!plan.emitted) pending.push(plan);
+    }
+    if (pending.length === 0) return;
+
+    const prevAudioEnd = this.lastEmittedAudioEnd;
+    const pendingCount = pending.length;
+    const minBytes = pendingCount * 2;
+    const receivedRemaining = this.audioBytesReceived - prevAudioEnd;
+    let finalAudioEnd: number;
+    if (receivedRemaining >= 2) {
+      finalAudioEnd = Math.max(this.audioBytesReceived, prevAudioEnd + minBytes);
+    } else {
+      let estimatedTotalBytes = 0;
+      for (const p of pending) {
+        estimatedTotalBytes += p.estDurationMs * TurnSegmentTimingTracker.BYTES_PER_MS;
+      }
+      finalAudioEnd = prevAudioEnd + Math.max(minBytes, Math.round(estimatedTotalBytes));
+    }
+
+    let totalPendingChars = 0;
+    for (const p of pending) totalPendingChars += p.cleanedChars;
+    if (totalPendingChars <= 0) totalPendingChars = pendingCount;
+
+    let cursor = prevAudioEnd;
+    for (let i = 0; i < pendingCount; i += 1) {
+      const plan = pending[i]!;
+      let endByte: number;
+      if (i === pendingCount - 1) {
+        endByte = finalAudioEnd;
+      } else {
+        const remainingAfter = pendingCount - i - 1;
+        const share = Math.round(
+          (finalAudioEnd - prevAudioEnd) * (plan.cleanedChars / totalPendingChars),
+        );
+        const maxAllowed = finalAudioEnd - cursor - remainingAfter * 2;
+        endByte = Math.max(cursor + 2, Math.min(cursor + share, maxAllowed));
+      }
+      if (endByte <= cursor) endByte = cursor + 2;
+      this.emitPlan(plan, endByte);
+      cursor = this.lastEmittedAudioEnd;
+    }
+  }
+
+  private flushEstimated(): void {
+    let lastPushedIdx = -1;
+    for (let i = 0; i < this.plans.length; i += 1) {
+      if (this.plans[i]!.pushed) lastPushedIdx = i;
+    }
+    if (lastPushedIdx <= 0) return;
+
+    let cumulativeEstBytes = 0;
+    for (let i = 0; i < this.plans.length; i += 1) {
+      const plan = this.plans[i]!;
+      cumulativeEstBytes += plan.estDurationMs * TurnSegmentTimingTracker.BYTES_PER_MS;
+      if (i >= lastPushedIdx) break;
+      if (!plan.pushed || plan.emitted) continue;
+      const predictedEnd = Math.max(
+        this.lastEmittedAudioEnd + 2,
+        Math.round(this.rateScale * cumulativeEstBytes),
+      );
+      if (this.audioBytesReceived < predictedEnd) break;
+      this.emitPlan(plan, predictedEnd);
+      if (cumulativeEstBytes > 0) {
+        const observedScale = this.audioBytesReceived / cumulativeEstBytes;
+        if (Number.isFinite(observedScale)) {
+          this.rateScale = Math.min(2.0, Math.max(0.5, observedScale));
+        }
+      }
+    }
+  }
+
+  private emitPlan(plan: TurnSegmentTimingPlan, desiredAudioEndByte: number): void {
+    if (plan.emitted) return;
+    if (!this.callbacks.canEmit()) return;
+    const audioStart = this.lastEmittedAudioEnd;
+    const audioEnd = Math.max(audioStart + 2, Math.round(desiredAudioEndByte));
+    const byteLength = audioEnd - audioStart;
+    const streamStart = audioStart + plan.cumulativeSilenceBytes;
+    const actualStartMs = Math.max(0, Math.round(streamStart / TurnSegmentTimingTracker.BYTES_PER_MS));
+    const actualDurationMs = Math.max(
+      1,
+      Math.round(byteLength / TurnSegmentTimingTracker.BYTES_PER_MS),
+    );
+    plan.emitted = true;
+    plan.audioEndByte = audioEnd;
+    this.lastEmittedAudioEnd = audioEnd;
+    this.callbacks.sendTiming({
+      segmentId: plan.segmentId,
+      startByte: Math.round(streamStart),
+      byteLength,
+      actualStartMs,
+      actualDurationMs,
+    });
+    this.callbacks.onDrift(actualStartMs - plan.estStartMs);
+    this.callbacks.onWindow({
+      text: plan.spokenText,
+      startMs: actualStartMs,
+      endMs: actualStartMs + actualDurationMs,
+    });
+  }
 }
 
 export interface DownlinkTurnContext {
@@ -1974,7 +2215,6 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
     // toward the real position.
     let enqueuedSegmentCount = 0;
     const segmentCharCounts: number[] = [];
-    const segmentEstStartMs: number[] = [];
     const segmentStartDriftsMs: number[] = [];
     const ttsHolder: { session: TtsStreamSession | null } = { session: null };
     let downSeq = 0;
@@ -1986,6 +2226,27 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
     let ttsUnavailable = false;
     let turnEnded = false;
     let turnCompletedCleanly = false;
+
+    const segmentTimingTracker = new TurnSegmentTimingTracker(turnId, {
+      canEmit: () => !turnEnded && !state.closed && turnId === state.activeOutputTurnId,
+      sendTiming: (timing) => {
+        state.socket.sendJson({
+          type: 'voice.assistant.segment_timing',
+          turnId,
+          segmentId: timing.segmentId,
+          startByte: timing.startByte,
+          byteLength: timing.byteLength,
+          actualStartMs: timing.actualStartMs,
+          actualDurationMs: timing.actualDurationMs,
+        });
+      },
+      onWindow: (window) => {
+        state.sentenceWindows.push(window);
+      },
+      onDrift: (driftMs) => {
+        segmentStartDriftsMs.push(driftMs);
+      },
+    });
 
     const llmStartAtMs = this.clock.nowMs();
     const userSpeechEndMs = options.userSpeechEndMs ?? llmStartAtMs;
@@ -2130,6 +2391,7 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
           }
           state.currentTurnPcmBytes += pcm.byteLength;
           state.socket.sendBinary(encodeVoiceAudioDownFrame(turnId, downSeq++, pcm));
+          segmentTimingTracker.noteAudioBytes(pcm.byteLength);
         });
         connected.onError((err) => {
           if (turnEnded || state.closed || turnId !== state.activeOutputTurnId) return;
@@ -2225,6 +2487,8 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
         ...(fastRecallNote.length > 0 ? { fastRecallNote } : {}),
       });
 
+      const pendingProsodyBySegment = new Map<number, TtsSegmentProsody>();
+      let activeSegmentProsody: TtsSegmentProsody | undefined;
       const enqueueTtsSentence = (rawSentence: string) => {
         const sentence = sanitizeTtsText(rawSentence, { preserveFishEmotionTags: useFishTags });
         if (!sentence || turnEnded || state.closed || turnId !== state.activeOutputTurnId) return;
@@ -2233,9 +2497,13 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
           : sentence;
         this.budgetTracker.recordTtsText(sentence, this.ttsVendor, this.ttsModel);
         const segmentId = enqueuedSegmentCount++;
+        const segmentProsody =
+          pendingProsodyBySegment.get(segmentId) ?? activeSegmentProsody;
+        pendingProsodyBySegment.delete(segmentId);
         const segmentCharLen = (cleanSpokenSentence || sentence).length;
         segmentCharCounts.push(segmentCharLen);
         const estDurationMs = Math.max(200, Math.round((segmentCharLen / speechRateCps) * 1000));
+        const spokenText = cleanSpokenSentence || sentence;
         ttsSendChain = ttsSendChain.then(async () => {
           const activeTts = ttsHolder.session;
           if (turnEnded || !activeTts || state.closed || turnId !== state.activeOutputTurnId) return;
@@ -2244,11 +2512,13 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
           }
           // Optional orchestrated pre-segment pause: inject sample-accurate 24kHz zero-PCM silence
           const prePauseMs = pendingPrePauseMsBySegment.get(segmentId) ?? 0;
+          let leadingSilenceBytes = 0;
           if (prePauseMs > 0) {
             pendingPrePauseMsBySegment.delete(segmentId);
             const silenceSamples = Math.round((24_000 * prePauseMs) / 1000);
             const silencePcm = new Uint8Array(silenceSamples * 2);
             if (silencePcm.byteLength > 0) {
+              leadingSilenceBytes = silencePcm.byteLength;
               state.currentTurnPcmBytes += silencePcm.byteLength;
               state.socket.sendBinary(encodeVoiceAudioDownFrame(turnId, downSeq++, silencePcm));
             }
@@ -2262,7 +2532,14 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
             .slice(0, segmentId)
             .reduce((a, c) => a + c, 0);
           const estStartMs = Math.round((charsBefore / speechRateCps) * 1000);
-          segmentEstStartMs[segmentId] = estStartMs;
+          segmentTimingTracker.registerSegment({
+            segmentId,
+            cleanedChars: segmentCharLen,
+            estDurationMs,
+            estStartMs,
+            spokenText,
+            leadingSilenceBytes,
+          });
           state.socket.sendJson({
             type: 'voice.assistant.segment_boundary',
             turnId,
@@ -2271,27 +2548,9 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
             estStartMs,
             estDurationMs,
           });
-          const startMs = Math.round((state.currentTurnPcmBytes / (24_000 * 2)) * 1000);
-          await activeTts.pushTextDelta(sentence);
-          const endByte = state.currentTurnPcmBytes;
-          const endMs = Math.round((endByte / (24_000 * 2)) * 1000);
-          if (endMs > startMs) {
-            segmentStartDriftsMs.push(startMs - estStartMs);
-            state.socket.sendJson({
-              type: 'voice.assistant.segment_timing',
-              turnId,
-              segmentId,
-              startByte,
-              byteLength: Math.max(0, endByte - startByte),
-              actualStartMs: startMs,
-              actualDurationMs: Math.max(1, endMs - startMs),
-            });
-          }
-          state.sentenceWindows.push({
-            text: cleanSpokenSentence || sentence,
-            startMs,
-            endMs: Math.max(startMs, endMs),
-          });
+          segmentTimingTracker.markPushed(segmentId);
+          await activeTts.pushTextDelta(sentence, segmentProsody);
+          segmentTimingTracker.tryEmitSynchronous(segmentId);
         });
         // Prevent unhandledRejection if streamTurn throws before ttsSendChain is awaited
         ttsSendChain.catch(() => {});
@@ -2321,6 +2580,20 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
             const targetSegmentId = enqueuedSegmentCount;
             if (split.audio.prePauseMs && split.audio.prePauseMs > 0) {
               pendingPrePauseMsBySegment.set(targetSegmentId, split.audio.prePauseMs);
+            }
+            if (split.audio.voiceEmotion !== undefined || split.audio.speechSpeed !== undefined) {
+              const prosodyOverride: TtsSegmentProsody = {
+                ...(split.audio.voiceEmotion !== undefined
+                  ? { emotion: split.audio.voiceEmotion }
+                  : {}),
+                ...(split.audio.speechSpeed !== undefined
+                  ? { speed: split.audio.speechSpeed }
+                  : {}),
+              };
+              pendingProsodyBySegment.set(targetSegmentId, prosodyOverride);
+              activeSegmentProsody = prosodyOverride;
+            } else {
+              activeSegmentProsody = undefined;
             }
             const { directive: guarded, guardFlags } = this.actionGuard.guardWithReport(
               split.avatarRawAttrs,
@@ -2467,7 +2740,11 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
         throw ttsStreamError;
       }
       if (ttsHolder.session) {
+        segmentTimingTracker.beginFinish();
         await ttsHolder.session.finishText();
+        segmentTimingTracker.finalize();
+      } else {
+        segmentTimingTracker.finalize();
       }
 
       if (ttsStreamError) {

@@ -62,6 +62,8 @@ export interface CatEarStepInput {
   badgeThinkingPulse?: boolean;
   mouseHoverActive?: boolean;
   earDirective?: EarDirectiveToken | null;
+  /** Pre-speech anticipation micro ear lift (radians), additive and bounded. */
+  anticipationEarLift?: number;
 }
 
 export interface CatEarFrameOutput {
@@ -442,6 +444,17 @@ export class CatEarEngine {
       if (state === 'warm_neutral') {
         state = 'saccade_snap';
       }
+    }
+
+    // Additive pre-speech anticipation micro ear lift (zero when inactive)
+    const anticipationLift = Math.max(0, rawInput.anticipationEarLift ?? 0);
+    if (anticipationLift > 0) {
+      const liftDeg = clamp(anticipationLift / DEG_TO_RAD, 0, 8);
+      lPitchDeg += liftDeg;
+      rPitchDeg += liftDeg;
+      lYawDeg += liftDeg * 0.35;
+      rYawDeg -= liftDeg * 0.35;
+      ahogePitchDeg += liftDeg * 0.4;
     }
 
     // Step ear & ahoge springs
