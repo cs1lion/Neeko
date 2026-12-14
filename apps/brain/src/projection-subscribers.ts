@@ -7,14 +7,18 @@ import {
   type AgentSessionStatus,
   type BrainDeltaEvent,
   type Clock,
+  type InboxEventSource,
   type ProjectionEvent,
   type RemoteTaskArtifactRef,
   type RoomAmbientState,
+  type SessionMilestoneKind,
   type ToolActivityCategory,
   type ToolActivityState,
+  type ToolFact,
   type UnifiedProjectionBusPort,
 } from '@neeko/protocol';
 import type { BrainStore } from './brain-store.js';
+import { scanPromptInjection } from './security.js';
 
 /**
  * M1.2 — production read-side projection subscribers.
@@ -489,6 +493,253 @@ export interface ProjectionSubscriberBundle {
   readonly collaborativeMemory: CollaborativeMemorySubscriber;
   sync(): void;
   dispose(): void;
+}
+
+// -----------------------------------------------------------------------------
+// M1.3 — Deferred Stage B milestone narration
+// -----------------------------------------------------------------------------
+
+const MILESTONE_NARRATION_KEYS_STATE_KEY = 'milestone_narration_keys' as const;
+const MAX_MILESTONE_NARRATION_KEYS = 500;
+
+export interface MilestoneNarrationRequest {
+  readonly kind: SessionMilestoneKind;
+  readonly sessionId: string;
+  readonly jobId?: string | null;
+  readonly approvalId?: string | null;
+  readonly status?: string | null;
+  readonly mode?: AgentSessionMode;
+  readonly toolName?: string;
+  readonly summary: string;
+  readonly artifactRefs?: readonly RemoteTaskArtifactRef[];
+  readonly errorMessage?: string | null;
+  readonly source?: InboxEventSource;
+  readonly untrusted?: boolean;
+  readonly traceparent?: string;
+  readonly sourceEventId?: string | null;
+  readonly timestamp: string;
+}
+
+export interface MilestoneNarrationOutput {
+  readonly utterance: string;
+  readonly priority?: 'low' | 'normal' | 'high' | 'urgent';
+}
+
+export type MilestoneNarrator = (
+  fact: ToolFact,
+  request: MilestoneNarrationRequest,
+) => Promise<MilestoneNarrationOutput> | MilestoneNarrationOutput;
+
+export interface MilestoneNarrationQueueOptions {
+  readonly brainStore: BrainStore;
+  readonly clock: Clock;
+  readonly publishDeltas: (events: readonly BrainDeltaEvent[]) => void | Promise<void>;
+  readonly narrate: MilestoneNarrator;
+  readonly onLog?: (line: string) => void;
+}
+
+export function buildMilestoneIdempotencyKey(request: MilestoneNarrationRequest): string {
+  const suffix = request.approvalId ?? request.status ?? request.kind;
+  return `${request.sessionId}:${request.kind}:${suffix}`;
+}
+
+function buildMilestoneFactSummary(request: MilestoneNarrationRequest): string {
+  const base = sanitizeMemoryText(request.summary, 360) || '远程任务状态更新';
+  const artifactText = (request.artifactRefs ?? [])
+    .slice(0, 8)
+    .map((ref) => `${sanitizeMemoryText(ref.label, 80)}: ${ref.uri}`)
+    .join('；');
+  const errorText = request.errorMessage ? sanitizeMemoryText(request.errorMessage, 160) : '';
+  const parts = [base];
+  if (artifactText) parts.push(`产物：${artifactText}`);
+  if (errorText) parts.push(`原因：${errorText}`);
+  return parts.join('；').slice(0, 600) || '远程任务状态更新';
+}
+
+export function buildMilestoneToolFact(request: MilestoneNarrationRequest): ToolFact {
+  const factSummary = buildMilestoneFactSummary(request);
+  const scan = scanPromptInjection({
+    summary: factSummary,
+    errorMessage: request.errorMessage ?? '',
+    toolName: request.toolName ?? '',
+  });
+  const severity: ToolFact['severity'] =
+    request.kind === 'failed' || request.kind === 'budget_exceeded' ? 'warning' : 'info';
+  const artifactRefs = request.artifactRefs ?? [];
+  return {
+    factId: `fact_milestone_${sanitizeEpisodeIdPart(request.sessionId)}_${request.kind}_${sanitizeEpisodeIdPart(
+      request.approvalId ?? request.status ?? 'state',
+    )}`,
+    source: request.source ?? 'mcp_host',
+    category: `remote_task_${request.kind}`,
+    summary: factSummary,
+    severity,
+    details: {
+      milestoneKind: request.kind,
+      sessionId: request.sessionId,
+      jobId: request.jobId ?? null,
+      approvalId: request.approvalId ?? null,
+      status: request.status ?? null,
+      mode: request.mode ?? null,
+      toolName: request.toolName ?? null,
+      artifactRefs,
+      errorMessage: request.errorMessage ?? null,
+      sourceEventId: request.sourceEventId ?? null,
+    },
+    untrusted: request.untrusted ?? true,
+    injectionSuspected: scan.suspected,
+    timestamp: request.timestamp,
+  };
+}
+
+export class MilestoneNarrationQueue {
+  private readonly brainStore: BrainStore;
+  private readonly publishDeltas: MilestoneNarrationQueueOptions['publishDeltas'];
+  private readonly narrate: MilestoneNarrator;
+  private readonly onLog?: (line: string) => void;
+  private readonly processedKeys: string[];
+  private readonly processedSet = new Set<string>();
+  private readonly inFlight = new Set<string>();
+  private keysLoaded = false;
+  private chain: Promise<void> = Promise.resolve();
+
+  constructor(options: MilestoneNarrationQueueOptions) {
+    this.brainStore = options.brainStore;
+    this.publishDeltas = options.publishDeltas;
+    this.narrate = options.narrate;
+    this.onLog = options.onLog;
+    try {
+      const stored = options.brainStore.getSystemState<unknown>(
+        MILESTONE_NARRATION_KEYS_STATE_KEY,
+      );
+      this.processedKeys = Array.isArray(stored)
+        ? stored.filter((v): v is string => typeof v === 'string').slice(-MAX_MILESTONE_NARRATION_KEYS)
+        : [];
+      this.keysLoaded = true;
+    } catch {
+      // Store may not be initialized yet when GovernedBrain is constructed in tests/tools;
+      // persisted keys will lazily load on the first enqueue after init.
+      this.processedKeys = [];
+    }
+    for (const key of this.processedKeys) this.processedSet.add(key);
+  }
+
+  private ensureKeysLoaded(): void {
+    if (this.keysLoaded) return;
+    try {
+      const stored = this.brainStore.getSystemState<unknown>(
+        MILESTONE_NARRATION_KEYS_STATE_KEY,
+      );
+      const loaded = Array.isArray(stored)
+        ? stored
+            .filter((v): v is string => typeof v === 'string')
+            .slice(-MAX_MILESTONE_NARRATION_KEYS)
+        : [];
+      for (const key of loaded) {
+        if (!this.processedSet.has(key)) {
+          this.processedSet.add(key);
+          this.processedKeys.push(key);
+        }
+      }
+      this.keysLoaded = true;
+    } catch {
+      // Keep retrying next enqueue until the store is initialized.
+    }
+  }
+
+  private rememberKey(key: string): void {
+    this.processedSet.add(key);
+    this.processedKeys.push(key);
+    if (this.processedKeys.length > MAX_MILESTONE_NARRATION_KEYS) {
+      const dropped = this.processedKeys.splice(
+        0,
+        this.processedKeys.length - MAX_MILESTONE_NARRATION_KEYS,
+      );
+      for (const old of dropped) this.processedSet.delete(old);
+    }
+    try {
+      this.brainStore.setSystemState(MILESTONE_NARRATION_KEYS_STATE_KEY, this.processedKeys);
+    } catch {
+      // Best-effort persistence: store may already be closed during shutdown.
+    }
+  }
+
+  private forgetKey(key: string): void {
+    this.processedSet.delete(key);
+    const idx = this.processedKeys.lastIndexOf(key);
+    if (idx >= 0) this.processedKeys.splice(idx, 1);
+    try {
+      this.brainStore.setSystemState(MILESTONE_NARRATION_KEYS_STATE_KEY, this.processedKeys);
+    } catch {
+      // Best-effort persistence: store may already be closed during shutdown.
+    }
+  }
+
+  /**
+   * Enqueue a high-signal milestone for off-hot-path Deferred Stage B
+   * personalization. Returns false when the same key is already in flight or
+   * was already announced (webhook vs SessionMonitor race protection).
+   */
+  public enqueue(request: MilestoneNarrationRequest): Promise<boolean> {
+    this.ensureKeysLoaded();
+    const key = buildMilestoneIdempotencyKey(request);
+    if (this.inFlight.has(key) || this.processedSet.has(key)) {
+      return Promise.resolve(false);
+    }
+    this.inFlight.add(key);
+    this.rememberKey(key);
+
+    let result = false;
+    const task: Promise<boolean> = this.chain.then(async (): Promise<boolean> => {
+      try {
+        const fact = buildMilestoneToolFact(request);
+        const out = await this.narrate(fact, request);
+        const utterance =
+          out.utterance.trim() || `远程任务${request.kind}：${fact.summary}`.slice(0, 200);
+        const resolvedPriority: 'low' | 'normal' | 'high' =
+          out.priority === 'urgent' || out.priority === 'high'
+            ? 'high'
+            : request.kind === 'failed' ||
+                request.kind === 'budget_exceeded' ||
+                request.kind === 'waiting_approval'
+              ? 'high'
+              : (out.priority ?? 'normal');
+        const delta: BrainDeltaEvent = {
+          kind: 'session.milestone',
+          milestoneKind: request.kind,
+          sessionId: request.sessionId,
+          jobId: request.jobId ?? null,
+          approvalId: request.approvalId ?? null,
+          summary: request.summary,
+          utterance,
+          fallbackText: utterance,
+          priority: resolvedPriority,
+          untrusted: request.untrusted ?? true,
+          idempotencyKey: key,
+          ...(request.traceparent ? { traceparent: request.traceparent } : {}),
+          timestamp: request.timestamp,
+        };
+        await this.publishDeltas([delta]);
+        result = true;
+      } catch (err: unknown) {
+        this.forgetKey(key);
+        this.onLog?.(
+          `milestone narration failed for ${key}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+        result = false;
+      } finally {
+        this.inFlight.delete(key);
+      }
+      return result;
+    });
+    this.chain = task.then(() => undefined);
+    return task;
+  }
+
+  /** Await all queued narrations (tests and graceful shutdown). */
+  public async flush(): Promise<void> {
+    await this.chain;
+  }
 }
 
 export function attachProjectionSubscribers(

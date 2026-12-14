@@ -34,6 +34,14 @@ export class StubReasoningProvider implements ReasoningModelProvider {
       .map((line) => line.slice(2).trim())
       .filter((line) => line.length > 0);
 
+    const candidateEpisodeIds = Array.from(
+      new Set(
+        candidateLines
+          .map((line) => /^\[([^\]\s]+)\]/.exec(line)?.[1])
+          .filter((id): id is string => Boolean(id)),
+      ),
+    );
+
     const highlights =
       candidateLines.length > 0 ? candidateLines.slice(0, 6) : ['今天云端小房间很安静，正常巡检完成。'];
 
@@ -45,6 +53,9 @@ export class StubReasoningProvider implements ReasoningModelProvider {
         tags: ['ci', 'github', 'dreaming'],
         summary: '记录近期仓库 CI 波动与主人修补节奏。',
         content: `近期夜间 Dreaming 整理：\n${highlights.map((h) => `- ${h}`).join('\n')}`,
+        ...(candidateEpisodeIds.length > 0
+          ? { provenanceEpisodeIds: candidateEpisodeIds }
+          : {}),
       });
     }
     const roomLines = candidateLines.filter((line) => line.includes('[room_interaction]'));
@@ -55,6 +66,9 @@ export class StubReasoningProvider implements ReasoningModelProvider {
         tags: ['room', 'habits', 'dreaming'],
         summary: '记录主人在 3D 小房间里的互动偏好与 Neeko 的情绪反应。',
         content: `近期小房间互动回顾：\n${roomLines.map((h) => `- ${h}`).join('\n')}`,
+        ...(candidateEpisodeIds.length > 0
+          ? { provenanceEpisodeIds: candidateEpisodeIds }
+          : {}),
       });
     }
 

@@ -19,8 +19,9 @@ import type { RemoteTaskCoordinator } from '../remote-task-coordinator.js';
  * model-facing surface for remote work, and it never exposes an approval verb.
  *
  * Approval policy:
- * - `submit` / `status` / `steer` are orchestration of a task the assistant
- *   already owns — no extra DeferredApproval.
+ * - `submit` / `steer` dispatch or redirect autonomous remote execution and MUST
+ *   pause for owner DeferredApproval (destructive external-action boundary).
+ * - `status` is read-only orchestration.
  * - `cancel` requires owner approval so the model can never silently kill the
  *   owner's long-running job.
  */
@@ -102,7 +103,7 @@ export class RemoteTaskActionPlugin implements ActionPlugin {
         },
         required: ['prompt'],
       },
-      requiresApproval: false,
+      requiresApproval: true,
     },
     {
       name: 'remote_task.status',
@@ -139,7 +140,7 @@ export class RemoteTaskActionPlugin implements ActionPlugin {
         },
         required: ['job_id', 'instruction'],
       },
-      requiresApproval: false,
+      requiresApproval: true,
     },
   ];
 

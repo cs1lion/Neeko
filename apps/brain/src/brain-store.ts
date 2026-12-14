@@ -282,6 +282,7 @@ export interface BrainStore {
   ): AgentSessionRecord | null;
   getDailyUsdUsage(dateStr: string): DailyUsdUsage;
   addDailyUsdUsage(dateStr: string, deltaCostUsdMicros: number): DailyUsdUsage;
+  getRemoteTask(jobId: string): RemoteTask | null;
 }
 
 export interface SqliteBrainStoreOptions {

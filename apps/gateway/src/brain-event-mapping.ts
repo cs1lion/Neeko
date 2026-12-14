@@ -47,6 +47,7 @@ export function mapBrainDeltaToServerMessage(
       return { ...base, type: 'weather.updated', weatherState: delta.weatherState };
     case 'session.projected':
       return { ...base, type: 'session.projected', projection: delta.projection };
+    case 'session.milestone':
     case 'voice.task_completed':
       return null;
   }

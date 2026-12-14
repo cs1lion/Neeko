@@ -424,6 +424,7 @@ describe('remote task end-to-end (real MCP server + real HMAC callbacks)', () =>
               result: await registry.execute({
                 actionName: 'remote_task.submit',
                 arguments: { prompt: '修复 flaky 测试并提交 PR', domain: 'coding' },
+                approvalId: 'appr_it_remote_submit',
               }),
             };
           } finally {
@@ -513,9 +514,18 @@ describe('remote task end-to-end (real MCP server + real HMAC callbacks)', () =>
       expect(brainStore.getAgentSessionByJobId(jobId)?.status).toBe('completed');
       expect(sessionMonitor.isRunning()).toBe(false);
       expect(deltas.some((d) => d.kind === 'approval.updated')).toBe(true);
-      expect(
-        deltas.some((d) => d.kind === 'outbox.message' && d.message.content.includes('pull/100')),
-      ).toBe(true);
+
+      // M1.3: terminal milestone is personalized by Deferred Stage B (no
+      // mechanical template) and emitted as a session.milestone delta.
+      await brain?.flushMilestoneNarrations();
+      const milestone = deltas.find(
+        (d) => d.kind === 'session.milestone' && d.milestoneKind === 'completed',
+      );
+      expect(milestone).toBeDefined();
+      if (milestone?.kind === 'session.milestone') {
+        expect(milestone.utterance).toContain('pull/100');
+        expect(milestone.untrusted).toBe(true);
+      }
 
       // 6. Telemetry: the real submit path shares one turn trace, while the
       // asynchronous host execution starts a fresh trace linked back to it.

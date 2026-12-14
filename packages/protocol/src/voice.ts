@@ -6,6 +6,7 @@ import {
   SegmentFitPolicySchema,
   StructuredDirectiveChannelsSchema,
 } from './choreography.js';
+import { AffectDeltaSchema } from './emotion-engine.js';
 import { EmotionStateSchema } from './emotion.js';
 import {
   AnticipatoryTriggerCardSchema,
@@ -496,6 +497,8 @@ export const VoiceCallSummaryPayloadSchema = z.object({
   summaryText: z.string().min(1),
   todos: z.array(VoiceCallTodoSchema).default([]),
   visionObserved: z.boolean().default(false),
+  affectDelta: AffectDeltaSchema.optional(),
+  turnTainted: z.boolean().optional(),
 });
 export type VoiceCallSummaryPayload = z.infer<typeof VoiceCallSummaryPayloadSchema>;
 

@@ -234,6 +234,18 @@ export function evaluateEmotionMoment(
     updatedAt: signal.nowIso,
   };
 
+  const applyMomentAppraisal = (delta: AffectDelta, activeMoment: ActiveMoment): EmotionState => {
+    const appraised = applyAffectiveAppraisal(baseResult, {
+      affectDelta: delta,
+      turnTainted: false,
+    });
+    return {
+      ...appraised,
+      activeMoment,
+      updatedAt: signal.nowIso,
+    };
+  };
+
   switch (signal.kind) {
     case 'late_night_coding': {
       const isLateNight = signal.localHour >= 23 || signal.localHour < 5;
@@ -243,21 +255,16 @@ export function evaluateEmotionMoment(
       const intensity = round4(
         clamp(0.55 + Math.min(signal.codingDurationMinutes - 60, 180) / 400, 0.55, 1),
       );
-      return {
-        ...baseResult,
-        current: {
-          valence: round4(clamp(state.current.valence * 0.5 + 0.15, -1, 1)),
-          arousal: round4(clamp(Math.min(state.current.arousal, 0.35), 0, 1)),
-          affection: round4(clamp(state.current.affection + 0.2, 0, 1)),
-        },
-        activeMoment: {
+      return applyMomentAppraisal(
+        { dValence: 0.04, dArousal: -0.2, dAffection: 0.2 },
+        {
           type: 'late_night_coding',
           triggeredAt: signal.nowIso,
           expiresAt: addMinutesIso(signal.nowIso, 45),
           intensity,
           reason: `Late-night coding session (${signal.codingDurationMinutes} min at ${signal.localHour}:00)`,
         },
-      };
+      );
     }
 
     case 'long_time_no_see': {
@@ -267,21 +274,16 @@ export function evaluateEmotionMoment(
       const intensity = round4(
         clamp(0.5 + Math.min(signal.hoursSinceLastContact - 48, 120) / 240, 0.5, 1),
       );
-      return {
-        ...baseResult,
-        current: {
-          valence: round4(clamp(-0.25 - 0.15 * intensity, -1, 1)),
-          arousal: round4(clamp(0.45 + 0.15 * intensity, 0, 1)),
-          affection: round4(clamp(state.current.affection + 0.1, 0, 1)),
-        },
-        activeMoment: {
+      return applyMomentAppraisal(
+        { dValence: -0.2, dArousal: 0.2, dAffection: 0.1 },
+        {
           type: 'long_time_no_see',
           triggeredAt: signal.nowIso,
           expiresAt: addMinutesIso(signal.nowIso, 60),
           intensity,
           reason: `No interaction for ${signal.hoursSinceLastContact} hours`,
         },
-      };
+      );
     }
 
     case 'milestone_celebration': {
@@ -289,21 +291,16 @@ export function evaluateEmotionMoment(
         return baseResult;
       }
       const intensity = round4(clamp(signal.significance, 0.6, 1));
-      return {
-        ...baseResult,
-        current: {
-          valence: round4(clamp(0.7 + 0.3 * intensity, -1, 1)),
-          arousal: round4(clamp(0.75 + 0.25 * intensity, 0, 1)),
-          affection: round4(clamp(state.current.affection + 0.15, 0, 1)),
-        },
-        activeMoment: {
+      return applyMomentAppraisal(
+        { dValence: 0.2, dArousal: 0.2, dAffection: 0.15 },
+        {
           type: 'milestone_celebration',
           triggeredAt: signal.nowIso,
           expiresAt: addMinutesIso(signal.nowIso, 60),
           intensity,
           reason: `Milestone achieved: ${signal.milestoneTitle}`,
         },
-      };
+      );
     }
 
     case 'caught_bluffing': {
@@ -311,21 +308,16 @@ export function evaluateEmotionMoment(
         return baseResult;
       }
       const intensity = round4(clamp(0.4 + signal.severity * 0.6, 0.4, 1));
-      return {
-        ...baseResult,
-        current: {
-          valence: round4(clamp(-0.15 - 0.25 * signal.severity, -1, 1)),
-          arousal: round4(clamp(0.65 + 0.25 * signal.severity, 0, 1)),
-          affection: round4(clamp(state.current.affection, 0, 1)),
-        },
-        activeMoment: {
+      return applyMomentAppraisal(
+        { dValence: -0.2, dArousal: 0.2, dAffection: 0 },
+        {
           type: 'caught_bluffing',
           triggeredAt: signal.nowIso,
           expiresAt: addMinutesIso(signal.nowIso, 25),
           intensity,
           reason: signal.context ? `Caught bluffing: ${signal.context}` : 'Caught bluffing',
         },
-      };
+      );
     }
   }
 }

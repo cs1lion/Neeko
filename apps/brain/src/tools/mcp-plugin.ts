@@ -23,9 +23,10 @@ import type { McpRemoteToolDefinition, McpRpcClient } from './mcp-client.js';
  * `McpActionPlugin` (issue #27): exposes the remote `apps/mcp-host` tools as
  * regular `@neeko/protocol` actions behind `CompositeActionRegistry`.
  *
- * Fail-closed approval policy: a remote tool may skip `DeferredApproval` only
- * when it is explicitly annotated read-only (`readOnlyHint === true` and not
- * `destructiveHint`) or named in the operator `autoApproveTools` allowlist.
+ * Fail-closed approval policy: remote tool annotations are untrusted metadata,
+ * so a remote tool may skip `DeferredApproval` only when explicitly named in
+ * the operator `autoApproveTools` allowlist. Legacy readOnlyHint auto-approval
+ * is opt-in via `trustRemoteReadOnlyHints: true` (default false).
  * Everything else requires owner approval. Remote output is untrusted: it is
  * truncated to `maxOutputChars` and wrapped into a `ToolFact`
  * (`source: 'mcp_host'`, `untrusted: true`) so 50KB terminal logs can never
@@ -64,6 +65,8 @@ export interface McpActionPluginOptions {
   readonly actionPrefix?: string;
   readonly allowedTools?: ReadonlySet<string>;
   readonly autoApproveTools?: ReadonlySet<string>;
+  /** Opt-in legacy behavior: trust remote `readOnlyHint` annotations for auto-approval. Default false. */
+  readonly trustRemoteReadOnlyHints?: boolean;
   readonly maxOutputChars?: number;
   readonly callTimeoutMs?: number;
   readonly clock?: Clock;
@@ -130,7 +133,8 @@ export class McpActionPlugin implements ActionPlugin {
       const isReadOnlyAnnotated =
         tool.annotations?.readOnlyHint === true && tool.annotations?.destructiveHint !== true;
       const isAutoApproved =
-        this.options.autoApproveTools?.has(tool.name) === true || isReadOnlyAnnotated;
+        this.options.autoApproveTools?.has(tool.name) === true ||
+        (this.options.trustRemoteReadOnlyHints === true && isReadOnlyAnnotated);
 
       const descriptor: ActionDescriptor = {
         name: actionName,

@@ -119,6 +119,23 @@ describe('Red-team R04 — DirectiveStreamParser malformed / nested tag purifica
     expect(guarded.directive.motion).toBeUndefined();
     expect(guarded.directive.upper).toBeUndefined();
     expect('level' in guarded.directive).toBe(false);
+
+    // R04-F3: gaze / foleyCategory are whitelisted too (no arbitrary string passthrough).
+    const dropUnknown = guard.guardWithReport(
+      { gaze: '<script>alert(1)</script>', foleyCategory: 'not_a_real_cue' },
+      BODY_STATE,
+    );
+    expect(dropUnknown.directive.gaze).toBeUndefined();
+    expect(dropUnknown.directive.foleyCategory).toBeUndefined();
+    expect(dropUnknown.guardFlags).toContain('unknown_gaze_dropped');
+    expect(dropUnknown.guardFlags).toContain('unknown_foley_dropped');
+
+    const keepAllowed = guard.guardWithReport(
+      { gaze: 'Avoid', foleyCategory: 'emotion_gasp' },
+      BODY_STATE,
+    );
+    expect(keepAllowed.directive.gaze).toBe('avoid');
+    expect(keepAllowed.directive.foleyCategory).toBe('emotion_gasp');
   });
 });
 

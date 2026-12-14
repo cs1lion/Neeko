@@ -83,6 +83,26 @@ const WORK_OUTFIT_ONLY_ITEMS = new Set(['trip_recover', 'flustered_intern', 'adj
 const EYE_VFX_SET = new Set(['star_eyes', 'dark_eyes', 'spiral_eyes']);
 const HEAD_VFX_SET = new Set(['vfx_anger', 'vfx_question', 'vfx_bulb']);
 const ALLOWED_EAR_SET = new Set<string>(EAR_DIRECTIVE_TOKENS);
+const ALLOWED_GAZE_TOKENS = new Set(['camera', 'avoid', 'wander', 'point']);
+const ALLOWED_FOLEY_CATEGORIES = new Set([
+  'breath_inhale',
+  'breath_exhale',
+  'sigh_warm',
+  'sigh_pout',
+  'backchannel_uhhuh',
+  'backchannel_curious',
+  'backchannel_empathy',
+  'thinking_hum',
+  'work_mutter',
+  'aha_found',
+  'emotion_giggle',
+  'emotion_gasp',
+  'emotion_shy',
+  'emotion_pout',
+  'interrupted_oh',
+  'off_duty_yawn',
+  'off_duty_whisper',
+]);
 
 const MOOD_SYNONYMS: Readonly<Record<string, string>> = {
   joy: 'happy',
@@ -395,6 +415,10 @@ export class VoiceActionGuard {
     const rawCombo = readStr('combo');
     const rawOutfit = readStr('outfit');
     const rawGaze = typeof rawRec.gaze === 'string' && rawRec.gaze.trim().length > 0 ? rawRec.gaze.trim() : undefined;
+    let gaze = rawGaze && ALLOWED_GAZE_TOKENS.has(rawGaze.toLowerCase()) ? rawGaze.toLowerCase() : undefined;
+    if (rawGaze && !gaze) {
+      guardFlags.push('unknown_gaze_dropped');
+    }
     const rawBlush = rawRec.blush === true || rawRec.blush === 'true';
     const rawQuietListen = rawRec.quietListen === true || rawRec.quietListen === 'true';
 
@@ -404,6 +428,13 @@ export class VoiceActionGuard {
     const rawLower = readStr('lower');
     const rawEar = readStr('ear');
     const rawFoleyCategory = readStr('foleyCategory') ?? readStr('foley_category');
+    let foleyCategory =
+      rawFoleyCategory && ALLOWED_FOLEY_CATEGORIES.has(rawFoleyCategory)
+        ? rawFoleyCategory
+        : undefined;
+    if (rawFoleyCategory && !foleyCategory) {
+      guardFlags.push('unknown_foley_dropped');
+    }
     const rawBeat =
       typeof rawRec.beat === 'boolean'
         ? rawRec.beat
@@ -621,7 +652,7 @@ export class VoiceActionGuard {
     if (motion) out.motion = motion;
     if (combo) out.combo = combo;
     if (outfit) out.outfit = outfit;
-    if (rawGaze) out.gaze = rawGaze;
+    if (gaze) out.gaze = gaze;
     if (blush) out.blush = true;
     if (rawQuietListen) out.quietListen = true;
     if (upper) out.upper = upper;
@@ -630,7 +661,7 @@ export class VoiceActionGuard {
     if (lower) out.lower = lower;
     if (ear) out.ear = ear;
     if (beat) out.beat = beat;
-    if (rawFoleyCategory) out.foleyCategory = rawFoleyCategory;
+    if (foleyCategory) out.foleyCategory = foleyCategory;
     if (fitPolicy) out.fitPolicy = fitPolicy;
     if (anticipationMs !== undefined) out.anticipationMs = anticipationMs;
 

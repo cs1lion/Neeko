@@ -11,7 +11,10 @@ import {
 import { FileMemoryStore, removeTreeRobust } from '@neeko/memory';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { GovernedBrain, SqliteBrainStore } from '../index.js';
-import { RemoteTaskCoordinator } from '../remote-task-coordinator.js';
+import {
+  RemoteTaskCoordinator,
+  type RemoteTaskNotifyMessage,
+} from '../remote-task-coordinator.js';
 import type { McpActionPlugin } from '../tools/mcp-plugin.js';
 
 // -----------------------------------------------------------------------------
@@ -227,7 +230,7 @@ describe('RemoteTaskCoordinator (Phase 3 #37)', () => {
     expect(brainStore.getRemoteTask(jobId)?.status).toBe('running');
 
     // 3. need_approval creates a DeferredApproval bound to the job.
-    const approvalNotifs: string[] = [];
+    const approvalNotifs: RemoteTaskNotifyMessage[] = [];
     const needApproval = await coordinator.handleTaskEvent(
       evt({
         kind: 'need_approval',
@@ -238,13 +241,18 @@ describe('RemoteTaskCoordinator (Phase 3 #37)', () => {
         summary: '准备推送修复分支',
         riskLevel: 'high',
       }),
-      (m) => approvalNotifs.push(m.content),
+      (m) => approvalNotifs.push(m),
     );
     expect(needApproval.applied).toBe(true);
     const task = brainStore.getRemoteTask(jobId)!;
     expect(task.status).toBe('waiting_approval');
     expect(task.approvalId).toBeTruthy();
-    expect(approvalNotifs[0]).toContain('准备推送修复分支');
+    expect(approvalNotifs[0]).toMatchObject({
+      kind: 'waiting_approval',
+      jobId,
+      summary: '准备推送修复分支',
+    });
+    expect(approvalNotifs[0]?.approvalId).toBeTruthy();
 
     const pending = brainStore.listPendingApprovals();
     expect(pending).toHaveLength(1);
@@ -260,8 +268,8 @@ describe('RemoteTaskCoordinator (Phase 3 #37)', () => {
     expect(brainStore.getRemoteTask(jobId)?.status).toBe('running');
     expect(brainStore.getRemoteTask(jobId)?.approvalId).toBeNull();
 
-    // 5. completed -> terminal state + artifact refs; terminal notification fired.
-    const terminalNotifs: Array<{ content: string; priority: string }> = [];
+    // 5. completed -> terminal state + artifact refs; structured milestone fired.
+    const terminalNotifs: RemoteTaskNotifyMessage[] = [];
     const completed = await coordinator.handleTaskEvent(
       evt({
         kind: 'completed',
@@ -276,7 +284,12 @@ describe('RemoteTaskCoordinator (Phase 3 #37)', () => {
     expect(completed.task?.status).toBe('completed');
     expect(completed.task?.artifactRefs[0]?.uri).toContain('pull/100');
     expect(terminalNotifs).toHaveLength(1);
-    expect(terminalNotifs[0]?.content).toContain('pull/100');
+    expect(terminalNotifs[0]).toMatchObject({
+      kind: 'completed',
+      jobId,
+      summary: 'PR #100 已创建并 CI 通过',
+    });
+    expect(terminalNotifs[0]?.artifactRefs?.[0]?.uri).toContain('pull/100');
     expect(brainStore.listActiveRemoteTasks()).toHaveLength(0);
 
     brainStore.close();
@@ -378,19 +391,25 @@ describe('RemoteTaskCoordinator (Phase 3 #37)', () => {
     // Advance past zombie TTL and the stale-poll threshold.
     clock.advanceMs(120_000);
 
-    const notifications: string[] = [];
-    const result = await coordinator.reconcileActiveTasks((m) => notifications.push(m.content));
+    const notifications: RemoteTaskNotifyMessage[] = [];
+    const result = await coordinator.reconcileActiveTasks((m) => notifications.push(m));
 
-    // Zombie expired to failed with an alert.
+    // Zombie expired to failed with a structured alert.
     expect(result.expired.map((t) => t.jobId)).toContain(zombie.jobId);
     expect(brainStore.getRemoteTask(zombie.jobId)?.status).toBe('failed');
-    expect(notifications.some((n) => n.includes(zombie.jobId))).toBe(true);
+    expect(notifications.some((n) => n.jobId === zombie.jobId && n.kind === 'failed')).toBe(true);
 
     // Lost callback caught up to completed via tasks.status.
     expect(result.reconciled).toBe(1);
     expect(host.statusCalls).toContain(lost.jobId);
     expect(brainStore.getRemoteTask(lost.jobId)?.status).toBe('completed');
-    expect(notifications.some((n) => n.includes('x.com/neeko/1'))).toBe(true);
+    expect(
+      notifications.some(
+        (n) =>
+          n.jobId === lost.jobId &&
+          n.artifactRefs?.some((r) => r.uri.includes('x.com/neeko/1')) === true,
+      ),
+    ).toBe(true);
 
     // A second reconcile right after must not re-poll fresh rows (updatedAt refreshed).
     const before = host.statusCalls.length;

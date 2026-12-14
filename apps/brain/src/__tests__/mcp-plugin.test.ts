@@ -213,10 +213,23 @@ describe('McpActionPlugin discovery + approval policy (fail-closed)', () => {
     await plugin.initialize();
 
     const byName = new Map<string, ActionDescriptor>(plugin.actions.map((a) => [a.name, a]));
-    // readOnlyHint: true, destructiveHint absent -> auto approve
-    expect(byName.get('mcp.neeko-pc.read_file')?.requiresApproval).toBe(false);
-    // explicit autoApproveTools entry -> auto approve
+    // Remote readOnlyHint is untrusted metadata: default policy still requires approval
+    expect(byName.get('mcp.neeko-pc.read_file')?.requiresApproval).toBe(true);
+    // explicit operator autoApproveTools entry -> auto approve
     expect(byName.get('mcp.neeko-pc.run_task')?.requiresApproval).toBe(false);
+
+    // Opt-in legacy flag may still honor readOnlyHint annotations
+    const trustedHintsClient = new MockMcpClient(THREE_TOOLS);
+    const trustedHintsPlugin = new McpActionPlugin({
+      hostId: 'neeko-pc',
+      client: trustedHintsClient,
+      trustRemoteReadOnlyHints: true,
+    });
+    await trustedHintsPlugin.initialize();
+    expect(
+      trustedHintsPlugin.actions.find((a) => a.name === 'mcp.neeko-pc.read_file')
+        ?.requiresApproval,
+    ).toBe(false);
 
     // post_reply is readOnlyHint:true BUT destructiveHint:true -> must NOT be exempt
     const destructiveReadOnly = new MockMcpClient(THREE_TOOLS);
@@ -272,13 +285,20 @@ describe('McpActionPlugin discovery + approval policy (fail-closed)', () => {
     expect(approved.success).toBe(true);
     expect(seenArgs).toEqual({ text: 'hello' });
 
-    // Read-only annotated tool runs without any approval.
+    // Remote readOnlyHint is untrusted: still requires approval, then runs with approvalId.
     const read = await registry.execute({
       actionName: 'mcp.neeko-pc.read_file',
       arguments: { path: 'README.md' },
     });
-    expect(read.success).toBe(true);
-    expect(read.data?.output).toBe('file body');
+    expect(read.success).toBe(false);
+    expect(read.error).toMatch(/requires an approved DeferredApproval/i);
+    const readApproved = await registry.execute({
+      actionName: 'mcp.neeko-pc.read_file',
+      arguments: { path: 'README.md' },
+      approvalId: 'appr_2',
+    });
+    expect(readApproved.success).toBe(true);
+    expect(readApproved.data?.output).toBe('file body');
   });
 
   it('is unknown-action safe and surfaces remote errors without throwing', async () => {
@@ -484,7 +504,12 @@ describe('MCP Streamable HTTP integration (in-process host, real SDK wire format
       guardOptions: { allowedHosts: new Set(['127.0.0.1']) },
       requestTimeoutMs: 10_000,
     });
-    const plugin = new McpActionPlugin({ hostId: 'pc', client, maxOutputChars: 500 });
+    const plugin = new McpActionPlugin({
+      hostId: 'pc',
+      client,
+      maxOutputChars: 500,
+      trustRemoteReadOnlyHints: true,
+    });
     const actions = await plugin.initialize();
 
     expect(actions.map((a) => a.name)).toEqual(['mcp.pc.status', 'mcp.pc.encode_video']);

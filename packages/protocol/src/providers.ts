@@ -10,6 +10,7 @@ import {
   type ToolFact,
 } from './always-on.js';
 import { AvatarCommandSchema } from './avatar.js';
+import { AffectDeltaSchema } from './emotion-engine.js';
 import { EmotionMomentTypeSchema, type EmotionState } from './emotion.js';
 import type { MindPersonaGuidance } from './memory-v2.js';
 
@@ -250,6 +251,8 @@ export const PersonaExpressionOutputSchema = z.object({
   channel: OutboxChannelSchema,
   priority: OutboxPrioritySchema,
   suggestedMoment: EmotionMomentTypeSchema.nullable().optional(),
+  /** Optional secondary semantic affect appraisal; hard-clamped by Brain. */
+  affectDelta: AffectDeltaSchema.optional(),
 });
 export type PersonaExpressionOutput = z.infer<typeof PersonaExpressionOutputSchema>;
 

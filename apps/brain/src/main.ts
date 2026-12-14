@@ -215,6 +215,7 @@ async function main(): Promise<void> {
     process.env.NEEKO_DAILY_USD_BUDGET_MICROS,
     0,
   );
+  let brainRef: GovernedBrain | null = null;
   const sessionMonitor = new SessionMonitor({
     brainStore,
     mcpCaller: mcpPlugin,
@@ -224,6 +225,13 @@ async function main(): Promise<void> {
       console.log(
         `[brain] session ${milestone.kind} id=${milestone.session.sessionId} status=${milestone.session.status}`,
       );
+      if (brainRef) {
+        void brainRef.narrateSessionMilestone(milestone).catch((err: unknown) => {
+          console.warn(
+            `[brain][milestone] narration failed: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        });
+      }
     },
   });
 
@@ -291,7 +299,6 @@ async function main(): Promise<void> {
     );
   }
 
-  let brainRef: GovernedBrain | null = null;
   const providers = createConfiguredProvidersFromEnv(process.env, {
     tracer: telemetry.tracer,
     onStructuredUsage: (usage) => {
@@ -411,6 +418,7 @@ async function main(): Promise<void> {
     projectionSubscribers.dispose();
     sessionMonitor.dispose();
     await httpServer?.stop();
+    await brain.flushMilestoneNarrations().catch(() => undefined);
     await brain.stop();
     await pusher.drain();
     await mcpPlugin?.close().catch(() => undefined);

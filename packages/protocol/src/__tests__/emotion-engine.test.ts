@@ -97,7 +97,8 @@ describe('evaluateEmotionMoment', () => {
     });
     expect(triggered.activeMoment?.type).toBe('late_night_coding');
     expect(triggered.current.affection).toBeGreaterThan(initial.current.affection);
-    expect(triggered.current.arousal).toBeLessThanOrEqual(0.35);
+    expect(triggered.current.arousal).toBeLessThan(initial.current.arousal);
+    expect(triggered.current.arousal).toBeLessThanOrEqual(0.4);
   });
 
   it('triggers long_time_no_see when hoursSinceLastContact >= 48', () => {
@@ -116,7 +117,7 @@ describe('evaluateEmotionMoment', () => {
       nowIso: '2026-11-25T10:00:00.000Z',
     });
     expect(sulk.activeMoment?.type).toBe('long_time_no_see');
-    expect(sulk.current.valence).toBeLessThan(0);
+    expect(sulk.current.valence).toBeLessThan(initial.current.valence);
     expect(sulk.current.affection).toBeGreaterThan(initial.current.affection);
   });
 
@@ -138,8 +139,10 @@ describe('evaluateEmotionMoment', () => {
       nowIso: '2026-11-22T10:15:00.000Z',
     });
     expect(major.activeMoment?.type).toBe('milestone_celebration');
-    expect(major.current.valence).toBeGreaterThan(0.9);
-    expect(major.current.arousal).toBeGreaterThan(0.9);
+    expect(major.current.valence).toBeGreaterThan(initial.current.valence);
+    expect(major.current.valence).toBeLessThan(1);
+    expect(major.current.arousal).toBeGreaterThan(initial.current.arousal);
+    expect(major.current.arousal).toBeLessThan(1);
   });
 
   it('triggers caught_bluffing when severity >= 0.3', () => {
@@ -159,8 +162,8 @@ describe('evaluateEmotionMoment', () => {
       nowIso: '2026-11-22T10:15:00.000Z',
     });
     expect(busted.activeMoment?.type).toBe('caught_bluffing');
-    expect(busted.current.valence).toBeLessThan(0);
-    expect(busted.current.arousal).toBeGreaterThan(0.7);
+    expect(busted.current.valence).toBeLessThan(initial.current.valence);
+    expect(busted.current.arousal).toBeGreaterThan(initial.current.arousal);
   });
 });
 

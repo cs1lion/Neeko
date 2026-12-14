@@ -8,6 +8,7 @@ import {
   shouldCaptureContent,
 } from '@neeko/telemetry';
 import {
+  applyAffectiveAppraisal,
   ApprovalDecisionSchema,
   createIdleAmbientState,
   DeferredApprovalSchema,
@@ -19,6 +20,7 @@ import {
   RoomInteractionPayloadSchema,
   SimulateEventRequestSchema,
   type ActionPlugin,
+  type AgentSessionMode,
   type BrainDeltaEvent,
   type DeferredApproval,
   type InboxEvent,
@@ -27,8 +29,10 @@ import {
   type OutboxMessage,
   type ReasoningMessage,
   type RemoteTask,
+  type RemoteTaskArtifactRef,
   type RoomAmbientState,
   type RoomWeatherState,
+  type SessionMilestoneKind,
   type SimulateEventRequest,
   type ToolActivityCategory,
   type ToolFact,
@@ -44,12 +48,14 @@ import { OutboxDispatcher } from './outbox.js';
 import { expressWithGuardrails, StubPersonaProvider } from './persona.js';
 import { projectSessionUpdate } from './projection-bus.js';
 import {
+  MilestoneNarrationQueue,
   appendApprovalDecisionEpisode,
   appendExternalPayloadEpisode,
   appendRemoteTaskTerminalEpisode,
+  type MilestoneNarrationRequest,
 } from './projection-subscribers.js';
-import { RemoteTaskCoordinator } from './remote-task-coordinator.js';
-import type { SessionMonitor } from './session-monitor.js';
+import { RemoteTaskCoordinator, type RemoteTaskNotifyMessage } from './remote-task-coordinator.js';
+import type { SessionMilestoneEvent, SessionMonitor } from './session-monitor.js';
 import { loadToolRoutingDocument, type SoulLoadResult } from './soul-loader.js';
 import {
   buildImHotContext,
@@ -90,6 +96,8 @@ const DEFAULT_APPROVAL_TTL_MS = 24 * 60 * 60_000;
 const DEFAULT_MAX_TOOL_TURNS = 4;
 const LOOP_BREAKER_STRIKE_LIMIT = 3;
 const WEATHER_CACHE_TTL_MS = 45 * 60_000;
+const INJECTION_LOCK_TTL_MS = 10 * 60_000;
+const INJECTION_LOCK_STATE_KEY = 'injection_lock_until_ms' as const;
 
 /**
  * Version-stable part of the Tool Brain system prompt. Only this template plus
@@ -197,6 +205,7 @@ export class GovernedBrain extends AlwaysOnBrain {
   protected readonly actionRegistry: ActionPlugin;
   protected readonly outboxDispatcher: OutboxDispatcher;
   protected readonly remoteTasks: RemoteTaskCoordinator | null;
+  private readonly milestoneQueue: MilestoneNarrationQueue;
   private readonly toolRoutingLoaderFn: () => Promise<SoulLoadResult>;
   protected toolRoutingState: SoulLoadResult = {
     loaded: false,
@@ -230,6 +239,23 @@ export class GovernedBrain extends AlwaysOnBrain {
       clock: this.clock,
       timezone: this.timezone,
     });
+    this.milestoneQueue = new MilestoneNarrationQueue({
+      brainStore: this.brainStore,
+      clock: this.clock,
+      publishDeltas: (events) => this.publishSystemDeltas(events),
+      narrate: async (fact, request) => {
+        const moodState = (await this.memoryStore.loadLiveMoodState(this.clock)).state;
+        const personaOut = await expressWithGuardrails(this.getPersonaProviderForTurn(), {
+          facts: [fact],
+          soulExcerpt: await this.getCombinedSoulExcerpt(),
+          emotionState: moodState,
+          recentMessages: [],
+          nowIso: request.timestamp,
+        });
+        return { utterance: personaOut.utterance, priority: personaOut.priority };
+      },
+      onLog: (line) => console.warn(`[brain][milestone] ${line}`),
+    });
     this.approvalTtlMs = options.approvalTtlMs ?? DEFAULT_APPROVAL_TTL_MS;
     this.maxToolTurns = Math.max(1, options.maxToolTurns ?? DEFAULT_MAX_TOOL_TURNS);
     const parsedEnvStrategy = MindReasonerStrategySchema.safeParse(process.env.NEEKO_MIND_STRATEGY);
@@ -243,6 +269,88 @@ export class GovernedBrain extends AlwaysOnBrain {
         : null;
     this.projectionBus = options.projectionBus ?? null;
     this.sessionMonitor = options.sessionMonitor ?? null;
+  }
+
+  public async narrateSessionMilestone(milestone: SessionMilestoneEvent): Promise<void> {
+    const session = milestone.session;
+    let approvalId = session.approvalId ?? null;
+    if (milestone.kind === 'waiting_approval' && session.jobId) {
+      const localApproval = this.brainStore
+        .listPendingApprovals()
+        .find((approval) => approval.taskProgressId === session.jobId);
+      if (localApproval) approvalId = localApproval.id;
+    }
+    if (milestone.kind !== 'waiting_approval') {
+      approvalId = null;
+    }
+    const status =
+      milestone.kind === 'budget_exceeded' ? 'budget_exceeded' : session.status;
+    await this.milestoneQueue.enqueue({
+      kind: milestone.kind,
+      sessionId: session.sessionId,
+      jobId: session.jobId,
+      approvalId,
+      status,
+      mode: session.mode,
+      toolName: session.title,
+      summary: session.summary || `远程任务状态：${milestone.kind}`,
+      artifactRefs: session.artifactRefs,
+      errorMessage: session.errorMessage,
+      source: 'mcp_host',
+      untrusted: true,
+      timestamp: this.clock.nowIso(),
+    });
+  }
+
+  public async flushMilestoneNarrations(): Promise<void> {
+    await this.milestoneQueue.flush();
+  }
+
+  private scheduleMilestoneRequest(request: MilestoneNarrationRequest): void {
+    void this.milestoneQueue.enqueue(request).catch((err: unknown) => {
+      console.warn(
+        `[brain][milestone] enqueue failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    });
+  }
+
+  private buildRemoteTaskMilestoneRequest(input: {
+    readonly kind: SessionMilestoneKind;
+    readonly task: RemoteTask;
+    readonly approvalId?: string | null;
+    readonly summary?: string;
+    readonly errorMessage?: string | null;
+    readonly artifactRefs?: readonly RemoteTaskArtifactRef[];
+    readonly sourceEventId?: string | null;
+    readonly timestamp: string;
+  }): MilestoneNarrationRequest {
+    const linked = this.brainStore.getAgentSessionByJobId(input.task.jobId);
+    const mode: AgentSessionMode =
+      linked?.mode ??
+      (input.task.domain === 'coding'
+        ? 'coding'
+        : input.task.domain === 'browser'
+          ? 'browser'
+          : 'research');
+    return {
+      kind: input.kind,
+      sessionId: linked?.sessionId ?? `sess_${input.task.jobId}`,
+      jobId: input.task.jobId,
+      approvalId:
+        input.kind === 'waiting_approval'
+          ? (input.approvalId ?? input.task.approvalId ?? null)
+          : (input.approvalId ?? null),
+      status: input.kind === 'waiting_approval' ? 'waiting_approval' : input.task.status,
+      mode,
+      toolName: input.task.toolName,
+      summary: input.summary ?? input.task.summary,
+      artifactRefs: input.artifactRefs ?? input.task.artifactRefs,
+      errorMessage: input.errorMessage ?? input.task.errorMessage ?? null,
+      source: 'mcp_host',
+      untrusted: true,
+      sourceEventId: input.sourceEventId ?? null,
+      timestamp: input.timestamp,
+    };
   }
 
   public static estimateReasoningUsdMicros(
@@ -300,6 +408,19 @@ export class GovernedBrain extends AlwaysOnBrain {
 
   private getPersonaProviderForTurn() {
     return this.isDailyBudgetExhausted() ? new StubPersonaProvider() : this.personaProvider;
+  }
+
+  private isInjectionLockActive(): boolean {
+    const raw = this.brainStore.getSystemState<unknown>(INJECTION_LOCK_STATE_KEY);
+    return typeof raw === 'number' && Number.isFinite(raw) && this.clock.nowMs() < raw;
+  }
+
+  private extendInjectionLock(nowMs = this.clock.nowMs()): void {
+    const existing = this.brainStore.getSystemState<unknown>(INJECTION_LOCK_STATE_KEY);
+    const existingUntil =
+      typeof existing === 'number' && Number.isFinite(existing) ? existing : 0;
+    const nextUntil = Math.max(existingUntil, nowMs + INJECTION_LOCK_TTL_MS);
+    this.brainStore.setSystemState(INJECTION_LOCK_STATE_KEY, nextUntil);
   }
 
   private assertActiveLeaseForOutbox(): void {
@@ -564,7 +685,7 @@ export class GovernedBrain extends AlwaysOnBrain {
     if (!this.remoteTasks || this.remoteReconcileInFlight) return;
     this.remoteReconcileInFlight = true;
 
-    const notifications: Array<{ content: string; priority: 'low' | 'normal' | 'high' }> = [];
+    const notifications: RemoteTaskNotifyMessage[] = [];
     const work = this.remoteTasks.reconcileActiveTasks((message) => notifications.push(message));
 
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -599,24 +720,75 @@ export class GovernedBrain extends AlwaysOnBrain {
     }
 
     if (notifications.length === 0) return;
-    await this.runSerialized(async () => {
-      const deltas: BrainDeltaEvent[] = [];
-      for (const message of notifications) {
-        const outMsg = await this.outboxDispatcher.dispatch({
-          channel: 'im',
-          priority: message.priority,
-          content: message.content,
-          topicKey: `remote_task_expiry:${this.clock.nowIso().slice(0, 10)}`,
-          dedupKey: `remote_task_expiry:${message.content}`,
-        });
-        if (outMsg) {
-          deltas.push({ kind: 'outbox.message', message: outMsg, timestamp: this.clock.nowIso() });
+    const nowIso = this.clock.nowIso();
+    const progressNotifications = notifications.filter((note) => note.kind === 'progress');
+    const milestoneNotifications = notifications.filter(
+      (
+        note,
+      ): note is RemoteTaskNotifyMessage & {
+        kind: Exclude<RemoteTaskNotifyMessage['kind'], 'progress'>;
+      } => note.kind !== 'progress',
+    );
+
+    if (progressNotifications.length > 0) {
+      await this.runSerialized(async () => {
+        const deltas: BrainDeltaEvent[] = [];
+        for (const message of progressNotifications) {
+          const content = `远程任务 ${message.jobId} 进行中：${message.summary}`;
+          const outMsg = await this.outboxDispatcher.dispatch({
+            channel: 'im',
+            priority: message.priority,
+            content,
+            topicKey: `remote_task_reconcile:${message.jobId}`,
+            dedupKey: `remote_task_reconcile:${message.jobId}:${message.summary}`,
+          });
+          if (outMsg) {
+            deltas.push({ kind: 'outbox.message', message: outMsg, timestamp: nowIso });
+          }
         }
+        if (deltas.length > 0) {
+          await this.emitDeltas(deltas);
+        }
+      });
+    }
+
+    for (const note of milestoneNotifications) {
+      const task = this.brainStore.getRemoteTask(note.jobId);
+      if (task) {
+        let approvalId = note.approvalId ?? task.approvalId ?? null;
+        if (note.kind === 'waiting_approval' && !approvalId) {
+          approvalId =
+            this.brainStore
+              .listPendingApprovals()
+              .find((approval) => approval.taskProgressId === task.jobId)?.id ?? null;
+        }
+        this.scheduleMilestoneRequest(
+          this.buildRemoteTaskMilestoneRequest({
+            kind: note.kind,
+            task,
+            approvalId,
+            summary: note.summary,
+            artifactRefs: note.artifactRefs ?? task.artifactRefs,
+            errorMessage: note.errorMessage ?? task.errorMessage ?? null,
+            timestamp: nowIso,
+          }),
+        );
+      } else {
+        this.scheduleMilestoneRequest({
+          kind: note.kind,
+          sessionId: `sess_${note.jobId}`,
+          jobId: note.jobId,
+          approvalId: note.approvalId ?? null,
+          status: note.kind === 'waiting_approval' ? 'waiting_approval' : note.kind,
+          summary: note.summary,
+          artifactRefs: note.artifactRefs ?? [],
+          errorMessage: note.errorMessage ?? null,
+          source: 'mcp_host',
+          untrusted: true,
+          timestamp: nowIso,
+        });
       }
-      if (deltas.length > 0) {
-        await this.emitDeltas(deltas);
-      }
-    });
+    }
   }
 
   public async simulateScenario(
@@ -814,6 +986,7 @@ export class GovernedBrain extends AlwaysOnBrain {
         createdAt: nowIso,
       });
       if (scan.suspected || event.payload.scenario === 'prompt_injection') {
+        this.extendInjectionLock();
         const moodState = (await this.memoryStore.loadLiveMoodState(this.clock)).state;
         const fact: ToolFact = {
           factId: `fact_${event.id}`,
@@ -1131,9 +1304,9 @@ export class GovernedBrain extends AlwaysOnBrain {
     }
 
     const deltas: BrainDeltaEvent[] = [];
-    const pendingNotifications: Array<{ content: string; priority: 'low' | 'normal' | 'high' }> = [];
-    const notify = (message: { content: string; priority: 'low' | 'normal' | 'high' }) => {
-      pendingNotifications.push(message);
+    const taskNotifications: RemoteTaskNotifyMessage[] = [];
+    const notify = (message: RemoteTaskNotifyMessage) => {
+      taskNotifications.push(message);
     };
 
     // External callbacks are untrusted payloads: persist the raw wrapped payload
@@ -1194,13 +1367,47 @@ export class GovernedBrain extends AlwaysOnBrain {
       }
     }
 
-    for (const message of pendingNotifications) {
+    // High-signal milestones skip the old mechanical IM template and go through
+    // Deferred Stage B personalization (idempotent across webhook/monitor races).
+    if (result.applied && result.task) {
+      if (result.task.status === 'waiting_approval') {
+        this.scheduleMilestoneRequest(
+          this.buildRemoteTaskMilestoneRequest({
+            kind: 'waiting_approval',
+            task: result.task,
+            approvalId: result.task.approvalId ?? null,
+            summary: result.task.summary,
+            timestamp: nowIso,
+            sourceEventId: event.id,
+          }),
+        );
+      } else if (
+        result.task.status === 'completed' ||
+        result.task.status === 'failed' ||
+        result.task.status === 'cancelled'
+      ) {
+        this.scheduleMilestoneRequest(
+          this.buildRemoteTaskMilestoneRequest({
+            kind: result.task.status,
+            task: result.task,
+            summary: result.task.summary,
+            artifactRefs: result.task.artifactRefs,
+            errorMessage: result.task.errorMessage ?? null,
+            timestamp: nowIso,
+            sourceEventId: event.id,
+          }),
+        );
+      }
+    }
+
+    for (const note of taskNotifications) {
+      if (note.kind !== 'progress') continue;
       const outMsg = await this.outboxDispatcher.dispatch({
         channel: 'im',
-        priority: message.priority,
-        content: message.content,
+        priority: note.priority,
+        content: `远程任务 ${note.jobId} 进行中：${note.summary}`,
         topicKey: `remote_task:${event.idempotencyKey}`,
-        dedupKey: `remote_task:${event.idempotencyKey}`,
+        dedupKey: `remote_task:${event.idempotencyKey}:progress:${note.summary}`,
       });
       if (outMsg) {
         deltas.push({ kind: 'outbox.message', message: outMsg, timestamp: nowIso });
@@ -1731,15 +1938,12 @@ export class GovernedBrain extends AlwaysOnBrain {
     }
 
     const moodFile = await this.memoryStore.loadLiveMoodState(this.clock);
-    const cur = moodFile.state.current;
-    const clampUnit = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
+    const appraisedVoiceMood = applyAffectiveAppraisal(moodFile.state, {
+      affectDelta: summary.affectDelta ?? { dValence: 0.03, dArousal: 0, dAffection: 0.04 },
+      turnTainted: summary.turnTainted === true,
+    });
     const nextMood = {
-      ...moodFile.state,
-      current: {
-        ...cur,
-        valence: clampUnit(cur.valence + 0.03, -1, 1),
-        affection: clampUnit(cur.affection + 0.04, 0, 1),
-      },
+      ...appraisedVoiceMood,
       updatedAt: nowIso,
     };
     await this.memoryStore.saveMoodState(nextMood, event.id);
@@ -1854,7 +2058,7 @@ export class GovernedBrain extends AlwaysOnBrain {
     });
     cancelResolvedOpenLoopsFromText(this.brainStore, userText, nowIso);
 
-    const moodState = (await this.memoryStore.loadLiveMoodState(this.clock)).state;
+    let moodState = (await this.memoryStore.loadLiveMoodState(this.clock)).state;
     const deltas: BrainDeltaEvent[] = [];
     const facts: ToolFact[] = [];
     let latestPendingApproval: DeferredApproval | null = null;
@@ -1996,7 +2200,7 @@ export class GovernedBrain extends AlwaysOnBrain {
       // deliberately excluded so the same prompt version hashes identically.
       const promptSignature = `${TOOL_BRAIN_STATIC_SYSTEM_PROMPT}\n\n${this.toolRoutingState.content}\n\n${JSON.stringify(toolDefs)}`;
 
-      let injectionSuspectedInTurn = false;
+      let injectionSuspectedInTurn = this.isInjectionLockActive();
       const proposedApprovalKeys = new Map<string, string>();
       const sameCallCounts = new Map<string, number>();
       const consecutiveToolErrors = new Map<string, number>();
@@ -2146,7 +2350,15 @@ export class GovernedBrain extends AlwaysOnBrain {
             continue;
           }
 
-          if (!descriptor.requiresApproval) {
+          const voiceLlmOrigin = event.payload.origin === 'voice_llm';
+          const forceApprovalForVoiceOrigin =
+            voiceLlmOrigin &&
+            (tc.name.startsWith('remote_task.') ||
+              tc.name.startsWith('mcp.') ||
+              tc.name.startsWith('workspace.'));
+          const toolRequiresApproval = descriptor.requiresApproval || forceApprovalForVoiceOrigin;
+
+          if (!toolRequiresApproval) {
             const loopKey = buildToolCallLoopKey(tc.name, tc.arguments);
             const nextSameCallCount = (sameCallCounts.get(loopKey) ?? 0) + 1;
             sameCallCounts.set(loopKey, nextSameCallCount);
@@ -2171,7 +2383,7 @@ export class GovernedBrain extends AlwaysOnBrain {
             }
           }
 
-          if (descriptor.requiresApproval) {
+          if (toolRequiresApproval) {
             if (injectionSuspectedInTurn) {
               facts.push({
                 factId: `fact_inj_blk_${event.id}_${tc.id}`,
@@ -2373,6 +2585,7 @@ export class GovernedBrain extends AlwaysOnBrain {
             const wrapped = wrapUntrustedData(execRes.data ?? { error: execRes.error });
             if (scan.suspected) {
               injectionSuspectedInTurn = true;
+              this.extendInjectionLock();
               this.addSpanEvent('neeko.injection.detected', {
                 [ATTR.GEN_AI_TOOL_NAME]: tc.name,
                 [ATTR.NEEKO_TURN_ID]: event.id,
@@ -2512,6 +2725,8 @@ export class GovernedBrain extends AlwaysOnBrain {
       8,
     );
 
+    const turnTainted = facts.some((f) => f.untrusted || f.injectionSuspected);
+
     const personaOut = await expressWithGuardrails(personaProviderToUse, {
       facts,
       soulExcerpt: await this.getCombinedSoulExcerpt(),
@@ -2532,7 +2747,13 @@ export class GovernedBrain extends AlwaysOnBrain {
     const voiceSessionId = callScoped ? (event.payload.voiceSessionId as string).trim() : '';
 
     this.assertActiveLeaseForOutbox();
-    const turnTainted = facts.some((f) => f.untrusted || f.injectionSuspected);
+    if (personaOut.affectDelta) {
+      const appraised = applyAffectiveAppraisal(moodState, {
+        affectDelta: personaOut.affectDelta,
+        turnTainted,
+      });
+      moodState = { ...appraised, updatedAt: nowIso };
+    }
     if (turnTainted) {
       this.brainStore.markInboxEventTainted(event.id);
     }
@@ -2851,7 +3072,6 @@ export class GovernedBrain extends AlwaysOnBrain {
     const interaction = RoomInteractionPayloadSchema.parse(event.payload);
     const nowIso = this.clock.nowIso();
     const moodFile = await this.memoryStore.loadLiveMoodState(this.clock);
-    const cur = moodFile.state.current;
 
     let dValence = 0;
     let dArousal = 0.02;
@@ -2870,17 +3090,11 @@ export class GovernedBrain extends AlwaysOnBrain {
       dAffection = 0.03;
     }
 
-    const clampUnit = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
-    const nextMood = {
-      ...moodFile.state,
-      current: {
-        ...cur,
-        valence: clampUnit(cur.valence + dValence, -1, 1),
-        arousal: clampUnit(cur.arousal + dArousal, 0, 1),
-        affection: clampUnit(cur.affection + dAffection, 0, 1),
-      },
-      updatedAt: nowIso,
-    };
+    const appraisedRoomMood = applyAffectiveAppraisal(moodFile.state, {
+      affectDelta: { dValence, dArousal, dAffection },
+      turnTainted: false,
+    });
+    const nextMood = { ...appraisedRoomMood, updatedAt: nowIso };
 
     await this.memoryStore.saveMoodState(nextMood, event.id);
     this.brainStore.appendEpisode({

@@ -142,6 +142,37 @@ export const ClientToServerMessageSchema = z.discriminatedUnion('type', [
 ]);
 export type ClientToServerMessage = z.infer<typeof ClientToServerMessageSchema>;
 
+export const SessionMilestoneKindSchema = z.enum([
+  'waiting_approval',
+  'completed',
+  'failed',
+  'cancelled',
+  'budget_exceeded',
+]);
+export type SessionMilestoneKind = z.infer<typeof SessionMilestoneKindSchema>;
+
+/**
+ * High-signal remote-session milestone already personalized by Deferred Stage B
+ * (`expressWithGuardrails`). Gateway queues `utterance` for the active voice
+ * call's idle gap, or relays `fallbackText` to IM when no call is active.
+ */
+export const SessionMilestoneDeltaSchema = z.object({
+  kind: z.literal('session.milestone'),
+  milestoneKind: SessionMilestoneKindSchema,
+  sessionId: z.string().min(1),
+  jobId: z.string().min(1).nullable().optional(),
+  approvalId: z.string().min(1).nullable().optional(),
+  summary: z.string(),
+  utterance: z.string().min(1),
+  fallbackText: z.string().min(1),
+  priority: z.enum(['low', 'normal', 'high']).optional(),
+  untrusted: z.boolean().default(true),
+  idempotencyKey: z.string().min(1),
+  traceparent: TraceparentSchema.optional(),
+  timestamp: z.string().datetime(),
+});
+export type SessionMilestoneDelta = z.infer<typeof SessionMilestoneDeltaSchema>;
+
 export const BrainDeltaEventSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('emotion.updated'),
@@ -194,6 +225,7 @@ export const BrainDeltaEventSchema = z.discriminatedUnion('kind', [
     projection: ProjectionEventSchema,
     timestamp: z.string().datetime(),
   }),
+  SessionMilestoneDeltaSchema,
   VoiceTaskCompletedDeltaSchema,
 ]);
 export type BrainDeltaEvent = z.infer<typeof BrainDeltaEventSchema>;

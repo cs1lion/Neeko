@@ -224,6 +224,7 @@ describe('Wave 2.1 (#66): Mem0 infra, live mood decay, AbortSignal, CJK FTS5 & s
                 tags: ['ci', 'dreaming'],
                 summary: '更新 CI 观察',
                 content: '- 新事实：今晚修复了单盒定时器',
+                provenanceEpisodeIds: ['ep_clean_chat'],
               },
             ],
           }),

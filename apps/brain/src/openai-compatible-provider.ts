@@ -324,7 +324,7 @@ export function buildPersonaPromptMessages(input: PersonaExpressionInput): {
     'You are Neeko. Express the given calm structured facts in Neeko’s authentic voice according to CORE.md.',
     'NEVER use robotic customer-service phrases ("好的，我明白了", "请问还有什么可以帮您", "非常抱歉给您带来不便", "感谢您的耐心等待", "为您查询到").',
     'When Mind Director Guidance or retrieved memories are provided in the user context, weave explicit memories naturally into Neeko’s voice without sounding like a database printout; if silentInformCues are present, NEVER expose them explicitly — only subtly adjust warmth, conciseness, and pacing; if a Recency Override is present, always obey it over older hypotheses.',
-    `Return a single JSON object with fields: utterance (1-600 chars), channel (${channelOptions}), priority ("low"|"normal"|"high"|"urgent"), and optional suggestedMoment ("late_night_coding"|"long_time_no_see"|"milestone_celebration"|"caught_bluffing"|null). Omit avatarCommand.`,
+    `Return a single JSON object with fields: utterance (1-600 chars), channel (${channelOptions}), priority ("low"|"normal"|"high"|"urgent"), optional suggestedMoment ("late_night_coding"|"long_time_no_see"|"milestone_celebration"|"caught_bluffing"|null), and optional affectDelta {"dValence": number, "dArousal": number, "dAffection": number} (each in [-0.2, 0.2], only when this turn meaningfully shifts mood). Omit avatarCommand.`,
     `CORE & Boundaries:\n${input.soulExcerpt}`,
   ].join('\n\n');
 

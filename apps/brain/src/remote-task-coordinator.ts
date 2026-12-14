@@ -11,14 +11,13 @@ import {
   RemoteTaskSteerInputSchema,
   RemoteTaskSubmitInputSchema,
   RemoteTaskSubmitOutputSchema,
-  ToolFactSchema,
   systemClock,
   type AgentSessionMode,
   type AgentSessionRecord,
   type Clock,
   type RemoteTask,
+  type RemoteTaskArtifactRef,
   type RemoteTaskEvent,
-  type ToolFact,
   type UnifiedProjectionBusPort,
 } from '@neeko/protocol';
 import type { SqliteBrainStore, StoredApprovalRecord } from './brain-store.js';
@@ -73,6 +72,29 @@ export type McpActionCaller = Pick<
   McpActionPlugin,
   'invokeControlTool'
 >;
+
+export type RemoteTaskNotifyKind =
+  | 'progress'
+  | 'waiting_approval'
+  | 'completed'
+  | 'failed'
+  | 'cancelled';
+
+/**
+ * Structured milestone notification (no mechanical prose template). Hosts
+ * personalize it via Deferred Stage B expressWithGuardrails().
+ */
+export interface RemoteTaskNotifyMessage {
+  readonly kind: RemoteTaskNotifyKind;
+  readonly jobId: string;
+  readonly summary: string;
+  readonly priority: 'low' | 'normal' | 'high';
+  readonly approvalId?: string | null;
+  readonly artifactRefs?: readonly RemoteTaskArtifactRef[];
+  readonly errorMessage?: string | null;
+}
+
+export type RemoteTaskNotify = (message: RemoteTaskNotifyMessage) => void;
 
 const APPROVAL_ACTION_TYPE = 'mcp_host.approve' as const;
 
@@ -241,7 +263,7 @@ export class RemoteTaskCoordinator {
    */
   public async handleTaskEvent(
     rawEvent: unknown,
-    notify?: (message: { content: string; priority: 'low' | 'normal' | 'high' }) => void,
+    notify?: RemoteTaskNotify,
   ): Promise<{ applied: boolean; task: RemoteTask | null }> {
     const event = RemoteTaskEventSchema.parse(rawEvent);
     const nextStatus = remoteTaskEventKindToStatus(event.kind);
@@ -280,10 +302,23 @@ export class RemoteTaskCoordinator {
     if (event.kind === 'progress') {
       this.maybeNotifyProgress(event, notify);
     } else {
-      const fact = this.buildTerminalToolFact(event, task);
+      const summary =
+        event.kind === 'completed'
+          ? event.summary
+          : event.kind === 'failed'
+            ? event.summary.length > 0
+              ? event.summary
+              : `远程任务失败：${event.errorMessage}`
+            : `远程任务已取消${event.reason ? `：${event.reason}` : ''}`;
       notify?.({
-        content: buildTerminalNotification(event.kind, task, fact.summary),
+        kind: event.kind,
+        jobId: event.jobId,
+        summary,
         priority: event.kind === 'failed' ? 'high' : 'normal',
+        approvalId: null,
+        artifactRefs:
+          event.kind === 'cancelled' ? (task?.artifactRefs ?? []) : event.artifactRefs,
+        errorMessage: event.kind === 'failed' ? event.errorMessage : null,
       });
     }
 
@@ -292,7 +327,7 @@ export class RemoteTaskCoordinator {
 
   private handleNeedApprovalEvent(
     event: Extract<RemoteTaskEvent, { kind: 'need_approval' }>,
-    notify?: (message: { content: string; priority: 'low' | 'normal' | 'high' }) => void,
+    notify?: RemoteTaskNotify,
   ): { applied: boolean; task: RemoteTask | null } {
     const existing = this.brainStore.getRemoteTask(event.jobId);
     if (!existing) {
@@ -346,15 +381,19 @@ export class RemoteTaskCoordinator {
     });
 
     notify?.({
-      content: `远程任务 ${event.jobId} 需要审批：${event.summary}`,
+      kind: 'waiting_approval',
+      jobId: event.jobId,
+      summary: event.summary,
       priority: 'high',
+      approvalId: approval.id,
+      artifactRefs: [],
     });
     return { applied: true, task: task ?? this.brainStore.getRemoteTask(event.jobId) };
   }
 
   private maybeNotifyProgress(
     event: Extract<RemoteTaskEvent, { kind: 'progress' }>,
-    notify?: (message: { content: string; priority: 'low' | 'normal' | 'high' }) => void,
+    notify?: RemoteTaskNotify,
   ): void {
     const nowMs = this.clock.nowMs();
     const last = this.lastProgressNotifyAtMs.get(event.jobId) ?? 0;
@@ -363,37 +402,10 @@ export class RemoteTaskCoordinator {
     }
     this.lastProgressNotifyAtMs.set(event.jobId, nowMs);
     notify?.({
-      content: `远程任务 ${event.jobId} 进行中：${event.summary}`,
+      kind: 'progress',
+      jobId: event.jobId,
+      summary: event.summary,
       priority: 'low',
-    });
-  }
-
-  private buildTerminalToolFact(
-    event: Extract<RemoteTaskEvent, { kind: 'completed' | 'failed' | 'cancelled' }>,
-    task: RemoteTask | null,
-  ): ToolFact {
-    return ToolFactSchema.parse({
-      factId: `mcp_${crypto.randomUUID()}`,
-      source: 'mcp_host',
-      category: 'remote_task',
-      summary:
-        event.kind === 'completed'
-          ? event.summary
-          : event.kind === 'failed'
-            ? `远程任务失败：${event.errorMessage}`
-            : `远程任务已取消${event.reason ? `：${event.reason}` : ''}`,
-      severity: event.kind === 'failed' ? 'warning' : 'info',
-      details: {
-        jobId: event.jobId,
-        domain: task?.domain ?? null,
-        toolName: task?.toolName ?? null,
-        artifactRefs:
-          event.kind === 'cancelled' ? (task?.artifactRefs ?? []) : event.artifactRefs,
-        errorMessage: event.kind === 'failed' ? event.errorMessage : null,
-      },
-      untrusted: true,
-      injectionSuspected: false,
-      timestamp: event.timestamp,
     });
   }
 
@@ -517,7 +529,7 @@ export class RemoteTaskCoordinator {
    * without an MCP plugin it is a cheap no-op.
    */
   public async reconcileActiveTasks(
-    notify?: (message: { content: string; priority: 'low' | 'normal' | 'high' }) => void,
+    notify?: RemoteTaskNotify,
   ): Promise<{ expired: RemoteTask[]; reconciled: number }> {
     if (!this.mcpPlugin) {
       return { expired: [], reconciled: 0 };
@@ -526,8 +538,12 @@ export class RemoteTaskCoordinator {
     const expired = this.brainStore.expireStaleRemoteTasks();
     for (const task of expired) {
       notify?.({
-        content: `远程任务 ${task.jobId} 超时未完成，已标记失败（${task.toolName}）`,
+        kind: 'failed',
+        jobId: task.jobId,
+        summary: `远程任务 ${task.jobId} 超时未完成（${task.toolName}）`,
         priority: 'high',
+        artifactRefs: task.artifactRefs,
+        errorMessage: 'expired',
       });
     }
 
@@ -687,22 +703,4 @@ function statusToEventKind(
     case 'cancelled':
       return 'cancelled';
   }
-}
-
-function buildTerminalNotification(
-  kind: 'completed' | 'failed' | 'cancelled',
-  task: RemoteTask | null,
-  factSummary: string,
-): string {
-  const job = task?.jobId ?? '远程任务';
-  if (kind === 'completed') {
-    const links = (task?.artifactRefs ?? [])
-      .map((ref) => `${ref.label}: ${ref.uri}`)
-      .join('，');
-    return links.length > 0 ? `远程任务完成（${job}）：${links}` : `远程任务完成：${factSummary}`;
-  }
-  if (kind === 'failed') {
-    return `远程任务失败（${job}）：${factSummary}`;
-  }
-  return `远程任务已取消（${job}）`;
 }

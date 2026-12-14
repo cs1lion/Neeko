@@ -1,7 +1,9 @@
 import { SpanKind, SpanStatusCode, trace, type Span, type Tracer } from '@opentelemetry/api';
 import { ATTR, SPAN_NAMES } from '@neeko/telemetry';
 import {
+  AffectDeltaSchema,
   formatMoodCue,
+  type AffectDelta,
   type AnticipatoryTriggerCard,
   type VoiceBodyState,
   type VoiceCallTodo,
@@ -49,6 +51,7 @@ export interface VoiceSummarizeInput {
 export interface VoiceSummarizeResult {
   readonly summaryText: string;
   readonly todos: readonly VoiceCallTodo[];
+  readonly affectDelta?: AffectDelta;
 }
 
 export interface FastVoiceLlmClient {
@@ -109,6 +112,14 @@ function formatVoiceAvailableToolsSummary(context: VoiceContextSnapshot): string
   return `可用后台工具（通过 dispatch_brain_task 调用）：${shown.join('、')}${suffix}`;
 }
 
+/**
+ * High-signal static style constraints evolved by `scripts/eval-voice-live-stress.ts`.
+ * Kept inside the static prompt prefix (before the per-turn 3D capabilities block) so
+ * posture/outfit/filler changes keep the prefix byte-identical for prefix caching.
+ * Pass `styleConstraints: ''` to `buildVoiceSystemPrompt` to evaluate the raw baseline.
+ */
+export const DEFAULT_VOICE_STYLE_CONSTRAINTS = '';
+
 export function buildVoiceSystemPrompt(
   context: VoiceContextSnapshot | null,
   options: {
@@ -119,6 +130,8 @@ export function buildVoiceSystemPrompt(
     fillerText?: string;
     enableFishEmotionTags?: boolean;
     matchedCards?: readonly AnticipatoryTriggerCard[];
+    /** Static high-signal style constraints; defaults to `DEFAULT_VOICE_STYLE_CONSTRAINTS`. */
+    styleConstraints?: string;
   } = {},
 ): string {
   const maxReplyChars = options.maxReplyChars ?? 120;
@@ -151,6 +164,11 @@ export function buildVoiceSystemPrompt(
     }
   } else {
     parts.push('性格：嘴硬心软、俏皮敏锐、关心主人但不说机械客服模板。');
+  }
+
+  const styleConstraints = options.styleConstraints ?? DEFAULT_VOICE_STYLE_CONSTRAINTS;
+  if (styleConstraints.trim().length > 0) {
+    parts.push(`【口语与演出补充约束】${styleConstraints.trim()}`);
   }
 
   // Dynamic per-turn / body-state blocks AFTER static prefix
@@ -573,7 +591,7 @@ export class OpenAiFastVoiceLlmClient implements FastVoiceLlmClient {
           {
             role: 'system',
             content:
-              '把下面的语音通话摘要整理成 JSON：{"summaryText": "不超过120字的通话记忆摘要", "todos": [{"label": "明确待办", "fireAtIso": "可选ISO时间"}]}。如果没有明确待办，todos 返回 []。只输出 JSON。',
+              '把下面的语音通话摘要整理成 JSON：{"summaryText": "不超过120字的通话记忆摘要", "todos": [{"label": "明确待办", "fireAtIso": "可选ISO时间"}], "affectDelta": {"dValence": 0, "dArousal": 0, "dAffection": 0}}。affectDelta 可选，每项在 -0.2 到 0.2 之间，没有明显情绪变化可省略。如果没有明确待办，todos 返回 []。只输出 JSON。',
           },
           {
             role: 'user',
@@ -600,6 +618,7 @@ export class OpenAiFastVoiceLlmClient implements FastVoiceLlmClient {
     const parsed = JSON.parse(match ? match[0] : raw) as {
       summaryText?: string;
       todos?: Array<{ label?: string; fireAtIso?: string }>;
+      affectDelta?: unknown;
     };
     const summaryText =
       typeof parsed.summaryText === 'string' && parsed.summaryText.trim().length > 0
@@ -620,6 +639,12 @@ export class OpenAiFastVoiceLlmClient implements FastVoiceLlmClient {
           })
       : [];
 
-    return { summaryText, todos };
+    const parsedDelta = AffectDeltaSchema.safeParse(parsed.affectDelta);
+    const affectDelta: AffectDelta | undefined = parsedDelta.success ? parsedDelta.data : undefined;
+    return {
+      summaryText,
+      todos,
+      ...(affectDelta ? { affectDelta } : {}),
+    };
   }
 }
