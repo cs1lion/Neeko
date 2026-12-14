@@ -473,7 +473,7 @@ describe('MotionTrackEngine & VRMA Loader', () => {
       out,
     );
     const standSpineRoll = Math.abs(out.spineRoll);
-    expect(standSpineRoll).toBeGreaterThan(0.005);
+    expect(standSpineRoll).toBeGreaterThan(0.0005);
 
     computeEmbodiedPostureOverlayInPlace(
       {

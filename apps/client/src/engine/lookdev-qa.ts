@@ -14,12 +14,16 @@ export interface LookDevQaState {
   grayscale: boolean;
   faceReceiveShadow: boolean;
   bloomGuard: boolean;
+  faceSdfEnabled: boolean;
+  faceSdfSoftness: number;
+  faceSdfSssIntensity: number;
+  iblEnabled: boolean;
   timeScale: number;
 }
 
 export const DEFAULT_LOOKDEV_QA_STATE: LookDevQaState = {
   lightingPreset: 'default',
-  toneMapping: 'AgX',
+  toneMapping: 'Neutral',
   turntableAzimuthDeg: 36,
   turntableElevationDeg: 44,
   turntableAutoSpin: false,
@@ -28,6 +32,10 @@ export const DEFAULT_LOOKDEV_QA_STATE: LookDevQaState = {
   grayscale: false,
   faceReceiveShadow: false,
   bloomGuard: false,
+  faceSdfEnabled: true,
+  faceSdfSoftness: 0.11,
+  faceSdfSssIntensity: 0.34,
+  iblEnabled: true,
   timeScale: 1,
 };
 
@@ -92,7 +100,7 @@ export const LOOKDEV_LIGHTING_MATRIX: Record<
 
 export const TONE_MAPPING_EXPOSURE: Record<LookDevToneMappingMode, number> = {
   AgX: 1.02,
-  Neutral: 1.04,
+  Neutral: 1.06,
   ACES: 0.96,
 };
 

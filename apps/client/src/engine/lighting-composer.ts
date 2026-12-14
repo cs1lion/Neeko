@@ -379,10 +379,10 @@ export class LightingComposer {
 
     const targetKeyIntensity = qaPreset
       ? qaPreset.keyIntensity * brightness
-      : (0.76 + roomLighting.intensity * 0.88) * brightness;
+      : (0.84 + roomLighting.intensity * 0.92) * brightness;
     const targetAmbientIntensity = qaPreset
       ? (qaPreset.hemiIntensity + qaPreset.ambientBoost) * brightness
-      : (0.44 + roomLighting.intensity * 0.28) * brightness;
+      : (0.36 + roomLighting.intensity * 0.24) * brightness;
     const targetRimIntensity = qaPreset
       ? qaPreset.rimIntensity * rimMult
       : palette.rimBaseIntensity * rimMult * (0.85 + roomLighting.intensity * 0.3);
@@ -390,10 +390,17 @@ export class LightingComposer {
     const lampOn = env?.lampOn ?? true;
     const targetLampIntensity = lampOn ? palette.lampIntensity * brightness : 0;
 
-    // Shadow tint stays non-black indigo-lavender (never #000000)
-    out.shadowTintRgb[0] = LAVENDER_SHADOW_RGB[0];
-    out.shadowTintRgb[1] = LAVENDER_SHADOW_RGB[1];
-    out.shadowTintRgb[2] = LAVENDER_SHADOW_RGB[2];
+    // Shadow tint stays non-black indigo-lavender (never #000000), honoring QA ground hex when active
+    if (qaPreset) {
+      this.hexNumIntoRgb(qaPreset.hemiGroundHex, out.shadowTintRgb);
+      out.shadowTintRgb[0] = Math.max(LAVENDER_SHADOW_RGB[0] * 0.8, out.shadowTintRgb[0]);
+      out.shadowTintRgb[1] = Math.max(LAVENDER_SHADOW_RGB[1] * 0.8, out.shadowTintRgb[1]);
+      out.shadowTintRgb[2] = Math.max(LAVENDER_SHADOW_RGB[2] * 0.8, out.shadowTintRgb[2]);
+    } else {
+      out.shadowTintRgb[0] = LAVENDER_SHADOW_RGB[0];
+      out.shadowTintRgb[1] = LAVENDER_SHADOW_RGB[1];
+      out.shadowTintRgb[2] = LAVENDER_SHADOW_RGB[2];
+    }
 
     if (!this.initialized || dt <= 0) {
       this.initialized = true;

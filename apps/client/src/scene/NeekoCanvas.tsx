@@ -297,8 +297,8 @@ export function NeekoCanvas({
           antialias: true,
           powerPreference: 'high-performance',
           alpha: false,
-          toneMapping: THREE.AgXToneMapping,
-          toneMappingExposure: TONE_MAPPING_EXPOSURE.AgX,
+          toneMapping: THREE.NeutralToneMapping,
+          toneMappingExposure: TONE_MAPPING_EXPOSURE.Neutral,
         }}
         onCreated={({ gl }) => {
           bridge.glRenderer = gl;

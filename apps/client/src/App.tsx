@@ -194,6 +194,13 @@ export function App({ onCallAccepted }: AppProps = {}) {
   const toastTimerRef = useRef<number | null>(null);
   const captionTimerRef = useRef<number | null>(null);
   const toastIdRef = useRef(0);
+  const [activeModelPreset, setActiveModelPreset] = useState<'sample' | 'neeko'>(() => {
+    if (typeof window === 'undefined') return 'sample';
+    return new URLSearchParams(window.location.search).get('model') === 'neeko'
+      ? 'neeko'
+      : 'sample';
+  });
+  const [modelSwitching, setModelSwitching] = useState(false);
   const vrmAssetRef = useRef<LoadedVrmAsset | null>(null);
   const aggregatorRef = useRef(new RoomInteractionAggregator());
 
@@ -839,8 +846,13 @@ export function App({ onCallAccepted }: AppProps = {}) {
     const renderer = bridgeRef.current.glRenderer;
     if (!renderer) return;
     let cancelled = false;
+    const requestedModel = new URLSearchParams(window.location.search).get('model');
+    const defaultVrmUrl =
+      requestedModel === 'neeko' ? '/models/neeko.vrm' : '/models/sample_anime.vrm';
     void Promise.all([
-      tryLoadDefaultVrm('/models/neeko.vrm', renderer),
+      tryLoadDefaultVrm(defaultVrmUrl, renderer).then((asset) =>
+        asset ?? (defaultVrmUrl !== '/models/neeko.vrm' ? tryLoadDefaultVrm('/models/neeko.vrm', renderer) : null),
+      ),
       loadVrmaLibrary('/animations/manifest.json'),
     ]).then(([loaded, library]) => {
       if (cancelled) {
@@ -874,6 +886,38 @@ export function App({ onCallAccepted }: AppProps = {}) {
       if (captionTimerRef.current !== null) window.clearTimeout(captionTimerRef.current);
     };
   }, []);
+
+  const handleSwitchBuiltInModel = useCallback(
+    async (target: 'sample' | 'neeko') => {
+      if (modelSwitching) return;
+      const renderer = bridgeRef.current.glRenderer;
+      if (!renderer) return;
+      setModelSwitching(true);
+      try {
+        const url = target === 'neeko' ? '/models/neeko.vrm' : '/models/sample_anime.vrm';
+        const loaded = await tryLoadDefaultVrm(url, renderer);
+        if (!loaded) {
+          showToast('模型加载失败，请检查模型文件是否存在', 'error', 3000);
+          return;
+        }
+        const previous = vrmAssetRef.current;
+        vrmAssetRef.current = loaded;
+        bridgeRef.current.modelMetrics = loaded.metrics;
+        bridgeRef.current.scheduler.markActivity(performance.now());
+        setVrmAsset(loaded);
+        setActiveModelPreset(target);
+        disposeLoadedVrm(previous);
+        showToast(
+          target === 'neeko' ? '已切换至 Neeko 模型' : '已切换至标准二次元样模',
+          'success',
+          2200,
+        );
+      } finally {
+        setModelSwitching(false);
+      }
+    },
+    [modelSwitching, showToast],
+  );
 
   const handleRendererReady = useCallback(() => {
     setRendererReady(true);
@@ -1371,6 +1415,24 @@ export function App({ onCallAccepted }: AppProps = {}) {
               onToggleCamera={() => void voiceControllerRef.current?.toggleCamera()}
               onSnapVision={() => void voiceControllerRef.current?.snapVisionFrame()}
             />
+            <button
+              type="button"
+              disabled={modelSwitching}
+              onClick={() =>
+                void handleSwitchBuiltInModel(activeModelPreset === 'sample' ? 'neeko' : 'sample')
+              }
+              aria-label="切换3D角色模型"
+              className="neeko-pill-glass pointer-events-auto flex items-center gap-1.5 rounded-full border border-white/15 bg-slate-950/55 px-2.5 py-2 text-xs font-medium text-slate-100 shadow-lg transition-transform active:scale-95 disabled:opacity-50 sm:px-3"
+            >
+              <span className="text-[11px] text-fuchsia-200">模型</span>
+              <span>
+                {modelSwitching
+                  ? '切换中…'
+                  : activeModelPreset === 'neeko'
+                    ? 'Neeko'
+                    : '标准样模'}
+              </span>
+            </button>
             <button
               type="button"
               onClick={cycleCameraMode}

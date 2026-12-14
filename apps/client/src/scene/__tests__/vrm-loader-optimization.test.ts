@@ -1,7 +1,17 @@
-import { VRMExpression, VRMExpressionMorphTargetBind, type VRM } from '@pixiv/three-vrm';
+import { MToonMaterial, VRMExpression, VRMExpressionMorphTargetBind, type VRM } from '@pixiv/three-vrm';
 import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
-import { createVrmGltfLoader, initializeNormalizedVrm } from '../vrm-loader.js';
+import {
+  applyLookTuningToMToonSnapshots,
+  classifyMToonMaterial,
+  createVrmGltfLoader,
+  initializeNormalizedVrm,
+  type MToonMaterialSnapshot,
+} from '../vrm-loader.js';
+import {
+  injectClothIridescenceGlsl,
+  injectHairAngelRingGlsl,
+} from '../vrm/anime-material-shader.js';
 import { disposeKtx2Loader } from '../vrm/ktx2-loader.js';
 
 function createSkinnedMeshWithBones(
@@ -143,5 +153,78 @@ describe('VRM Loader Optimization — combineSkeletons, combineMorphs & renderer
     } finally {
       disposeKtx2Loader();
     }
+  });
+
+  it('classifies MToon materials by semantic role and applies category-aware LookTuning without polluting eyes/skin', () => {
+    const skinMat = new MToonMaterial({ name: 'N00_000_00_Face_00_SKIN' });
+    const hairMat = new MToonMaterial({ name: 'N00_000_Hair_00_HAIR' });
+    const eyeMat = new MToonMaterial({ name: 'N00_000_00_EyeIris_00_EYE' });
+    const clothMat = new MToonMaterial({ name: 'CyberHoodie_Cloth' });
+    const accMat = new MToonMaterial({ name: 'Neeko_Accessories_MToon' });
+
+    expect(classifyMToonMaterial(skinMat)).toBe('skin');
+    expect(classifyMToonMaterial(hairMat)).toBe('hair');
+    expect(classifyMToonMaterial(eyeMat)).toBe('eye');
+    expect(classifyMToonMaterial(clothMat)).toBe('cloth');
+    expect(classifyMToonMaterial(accMat)).toBe('accessory');
+
+    const makeSnap = (mat: MToonMaterial): MToonMaterialSnapshot => {
+      mat.parametricRimColorFactor.setRGB(0.6, 0.6, 0.6);
+      mat.shadingToonyFactor = 0.9;
+      mat.shadingShiftFactor = 0.0;
+      mat.giEqualizationFactor = 0.9;
+      return {
+        material: mat,
+        category: classifyMToonMaterial(mat),
+        baseRimColor: mat.parametricRimColorFactor.clone(),
+        baseRimLift: 0,
+        baseRimFresnelPower: 5,
+        baseShadingShift: 0,
+        baseShadingToony: 0.9,
+        baseShadeColor: mat.shadeColorFactor.clone(),
+        baseGiEqualization: 0.9,
+      };
+    };
+
+    const snaps = [makeSnap(skinMat), makeSnap(hairMat), makeSnap(eyeMat)];
+    applyLookTuningToMToonSnapshots(
+      snaps,
+      { warmthOffset: 0, brightnessMultiplier: 1, rimLightIntensity: 1.5, shadeSoftnessOffset: 0.3 },
+      [0.6, 0.5, 1.0],
+    );
+
+    // Hair receives strongest rim; skin is restrained; eye keeps original toony/GI crispness
+    expect(hairMat.parametricRimColorFactor.b).toBeGreaterThan(skinMat.parametricRimColorFactor.b);
+    expect(skinMat.parametricRimColorFactor.b).toBeGreaterThan(eyeMat.parametricRimColorFactor.b);
+    expect(eyeMat.shadingToonyFactor).toBeCloseTo(0.9, 5);
+    expect(eyeMat.giEqualizationFactor).toBeCloseTo(0.9, 5);
+    expect(skinMat.giEqualizationFactor).toBeLessThanOrEqual(0.54);
+    expect(hairMat.giEqualizationFactor).toBeLessThanOrEqual(0.46);
+  });
+
+  it('classifies Tripo head-mesh materials by sibling/shade heuristics and injects anime hair/cloth GLSL cleanly', () => {
+    const tripoFace = new MToonMaterial({ name: 'tripo_mat_01a25928' });
+    tripoFace.shadeColorFactor.setRGB(0.94, 0.8, 0.8);
+    const tripoHair = new MToonMaterial({ name: 'tripo_mat_01a25928.001' });
+    tripoHair.shadeColorFactor.setRGB(0.52, 0.54, 0.8);
+    const tripoCloth = new MToonMaterial({ name: 'tripo_mat_01a25928.002' });
+    const pupilMat = new MToonMaterial({ name: 'Mat_Pupil' });
+
+    expect(classifyMToonMaterial(tripoFace, 'head_00033.001', true)).toBe('skin');
+    expect(classifyMToonMaterial(tripoHair, 'head_00001.001', false)).toBe('hair');
+    expect(classifyMToonMaterial(tripoCloth, 'body_00001.001', false)).toBe('cloth');
+    expect(classifyMToonMaterial(pupilMat, 'head_00033.001', true)).toBe('eye');
+
+    const stubFrag = 'void main() {\n  col += rimMix * rim;\n  gl_FragColor = vec4(col, 1.0);\n}';
+    const hairRes = injectHairAngelRingGlsl(stubFrag);
+    expect(hairRes.injected).toBe(true);
+    expect(hairRes.fragmentShader).toContain('angelHaloTint');
+    // Idempotent on second call
+    expect(injectHairAngelRingGlsl(hairRes.fragmentShader).fragmentShader).toBe(hairRes.fragmentShader);
+
+    const clothRes = injectClothIridescenceGlsl(stubFrag);
+    expect(clothRes.injected).toBe(true);
+    expect(clothRes.fragmentShader).toContain('jacketMask');
+    expect(injectClothIridescenceGlsl(clothRes.fragmentShader).fragmentShader).toBe(clothRes.fragmentShader);
   });
 });

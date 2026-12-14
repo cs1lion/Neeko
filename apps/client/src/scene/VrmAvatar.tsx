@@ -48,7 +48,7 @@ import {
   disposeAvatarQaMaterialCache,
   type AvatarQaMaterialCache,
 } from './lookdev-qa-materials.js';
-import type { LookDevViewMode } from '../engine/lookdev-qa.js';
+import { computeTurntableLightPosition, type LookDevViewMode } from '../engine/lookdev-qa.js';
 import { applyLookTuningToMToonSnapshots, type LoadedVrmAsset } from './vrm-loader.js';
 import {
   bindMultiChannelVrmaClipsToVrm,
@@ -205,6 +205,8 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
   });
 
   const tempWorldPosRef = useRef(new THREE.Vector3());
+  const tempSdfLightDirRef = useRef(new THREE.Vector3());
+  const lastMToonTuneKeyRef = useRef('');
   const baseGroundYRef = useRef(asset.vrm.scene.position.y);
   const qaCacheRef = useRef<AvatarQaMaterialCache | null>(null);
   const appliedViewModeRef = useRef<LookDevViewMode>('normal');
@@ -994,13 +996,37 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
             frame.choreography.expressionOverrides.relaxed > 0.3)) ||
         vfx?.forceBlushPout === true;
 
+      // Keep the character's mouth gracefully closed during calm idle:
+      // - When the VRM provides split eye/brow expressions (`relaxed_eye`/`happy_eye`/`brow_*`),
+      //   route calm idle happy/relaxed weights there instead of full presets whose mouth morphs open the jaw.
+      // - When a standard VRM 0.x / VRoid model lacks split eye-only presets (e.g. `Joy`/`Fun` open the mouth),
+      //   suppress calm idle baseline happy/relaxed to 0 so the mouth never hangs open at rest.
+      // Speech visemes, blinking, and explicit choreography overrides pass straight through.
+      const hasRelaxedEye = exprManager.getExpression('relaxed_eye') !== null;
+      const hasHappyEye = exprManager.getExpression('happy_eye') !== null;
+      const hasBrowRelaxed = exprManager.getExpression('brow_relaxed') !== null;
+      const hasBrowHappy = exprManager.getExpression('brow_happy') !== null;
+      const isSpeakingNow = frame.activeLipSyncSource !== 'idle' || frame.lipSyncAmplitude > 0.04;
+      const suppressCalmIdleMouthSmile = !choreoSuppressesBaseline && !isSpeakingNow;
+
+      let routedRelaxedEye = 0;
+      let routedHappyEye = 0;
+
       for (let i = 0; i < EXPRESSION_CHANNELS.length; i++) {
         const ch = EXPRESSION_CHANNELS[i]!;
         const vrmKey = asset.expressionBindings.channels[ch];
         if (vrmKey === null) continue;
 
         let target = synth.channels[ch];
-        if (choreoSuppressesBaseline) {
+        if (suppressCalmIdleMouthSmile) {
+          if (ch === 'relaxed') {
+            if (hasRelaxedEye) routedRelaxedEye = target;
+            target = 0;
+          } else if (ch === 'happy') {
+            if (hasHappyEye) routedHappyEye = target;
+            target = 0;
+          }
+        } else if (choreoSuppressesBaseline) {
           if (ch === 'relaxed') {
             target = Math.max(0, target - frame.microLife.baselineRelaxed);
           } else if (ch === 'happy') {
@@ -1018,6 +1044,19 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
           if (smoothedCh[ch] < 0.002 && target === 0) smoothedCh[ch] = 0;
         }
         exprManager.setValue(vrmKey, smoothedCh[ch]);
+      }
+
+      if (hasRelaxedEye) {
+        exprManager.setValue('relaxed_eye', routedRelaxedEye);
+      }
+      if (hasBrowRelaxed) {
+        exprManager.setValue('brow_relaxed', routedRelaxedEye * 0.75);
+      }
+      if (hasHappyEye) {
+        exprManager.setValue('happy_eye', routedHappyEye);
+      }
+      if (hasBrowHappy) {
+        exprManager.setValue('brow_happy', routedHappyEye * 0.75);
       }
 
       const activeHeadVfx = frame.choreography.headVfx ?? vfx?.head ?? null;
@@ -1055,12 +1094,45 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
         }
       }
 
+      let maxViseme = 0;
       for (let i = 0; i < VOWEL_VISEMES.length; i++) {
         const v = VOWEL_VISEMES[i]!;
+        const vWeight = synth.visemes[v];
+        if (vWeight > maxViseme) maxViseme = vWeight;
         const vrmKey = asset.expressionBindings.visemes[v];
         if (vrmKey !== null) {
-          exprManager.setValue(vrmKey, synth.visemes[v]);
+          exprManager.setValue(vrmKey, vWeight);
         }
+      }
+
+      // Auto-seal interior tongue/teeth/mouth-cavity meshes when mouth is closed in calm idle
+      if (asset.mouthCavityMeshes.length > 0) {
+        const mouthActivity =
+          maxViseme +
+          smoothedCh.surprised +
+          smoothedCh.angry +
+          smoothedCh.sad +
+          smoothedCh.happy * 0.8 +
+          smoothedCh.relaxed * 0.5 +
+          smoothedCh.smirk * 0.4;
+        const showCavity = mouthActivity > 0.04;
+        for (let i = 0; i < asset.mouthCavityMeshes.length; i++) {
+          const cavityMesh = asset.mouthCavityMeshes[i]!;
+          if (cavityMesh.visible !== showCavity) {
+            cavityMesh.visible = showCavity;
+          }
+        }
+      }
+
+      // Sync procedural 3D anime cat-eye lashes smoothly with blink weight (zero allocation)
+      if (asset.eyelashGroup) {
+        const blinkAmt = clamp(
+          Math.max(smoothedCh.blink, (smoothedCh.blinkLeft + smoothedCh.blinkRight) * 0.5),
+          0,
+          1,
+        );
+        asset.eyelashGroup.scale.y = 1 - blinkAmt * 0.72;
+        asset.eyelashGroup.position.y = asset.eyelashRestY - blinkAmt * 0.013;
       }
     }
     profiler.endSubsystem('expressions');
@@ -1130,15 +1202,32 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
         hm.restY + frame.catEar.highlightUvOffsetY,
       );
     }
+    const qa = bridge.lookDevQa;
     if (asset.faceSdfHandles.length > 0 && cachedBones.headTrackingNode) {
+      const keyAzimuthDeg = qa.turntableAzimuthDeg + frame.locomotion.yaw * RAD_TO_DEG;
+      const [kx, ky, kz] = computeTurntableLightPosition(
+        keyAzimuthDeg,
+        qa.turntableElevationDeg,
+        3.4,
+        1.1,
+      );
+      const headPos = tempWorldPosRef.current;
+      cachedBones.headTrackingNode.getWorldPosition(headPos);
+      const sdfLightDir = tempSdfLightDirRef.current
+        .set(frame.locomotion.x + kx - headPos.x, ky - headPos.y, frame.locomotion.z + kz - headPos.z)
+        .normalize();
+      const targetStrength = qa.faceSdfEnabled ? 1 : 0;
       for (let i = 0; i < asset.faceSdfHandles.length; i++) {
-        syncFaceSdfFromHeadObject(asset.faceSdfHandles[i]!, cachedBones.headTrackingNode);
+        const handle = asset.faceSdfHandles[i]!;
+        syncFaceSdfFromHeadObject(handle, cachedBones.headTrackingNode, sdfLightDir);
+        handle.uniforms.uSdfShadowStrength.value = targetStrength;
+        handle.uniforms.uSdfSoftness.value = qa.faceSdfSoftness;
+        handle.uniforms.uSdfSssIntensity.value = qa.faceSdfSssIntensity;
       }
     }
     profiler.endSubsystem('lookAt');
 
     // 5. Non-destructive MToon shader tuning + LookDev QA viewMode / shadow mask overrides
-    const qa = bridge.lookDevQa;
     if (appliedFaceShadowRef.current !== qa.faceReceiveShadow) {
       appliedFaceShadowRef.current = qa.faceReceiveShadow;
       applyFaceReceiveShadow(qaCacheRef.current, qa.faceReceiveShadow);
@@ -1148,11 +1237,13 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
       applyAvatarQaMaterialMode(qaCacheRef.current, qa.viewMode);
     }
     if (qa.viewMode === 'normal' && asset.mtoonSnapshots.length > 0) {
-      applyLookTuningToMToonSnapshots(
-        asset.mtoonSnapshots,
-        bridge.inputs.lookTuning,
-        frame.lighting.rimColorRgb,
-      );
+      const t = bridge.inputs.lookTuning;
+      const r = frame.lighting.rimColorRgb;
+      const tuneKey = `${t.rimLightIntensity.toFixed(3)}|${t.shadeSoftnessOffset.toFixed(3)}|${r[0].toFixed(3)},${r[1].toFixed(3)},${r[2].toFixed(3)}`;
+      if (tuneKey !== lastMToonTuneKeyRef.current) {
+        lastMToonTuneKeyRef.current = tuneKey;
+        applyLookTuningToMToonSnapshots(asset.mtoonSnapshots, t, r);
+      }
     }
 
     // 6. Step VRM internal humanoid, expressions, LookAt, and SpringBone physics

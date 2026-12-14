@@ -32,7 +32,10 @@ const BloomGuardShader = {
     varying vec2 vUv;
     void main() {
       vec4 tex = texture2D(tDiffuse, vUv);
-      gl_FragColor = vec4(min(tex.rgb, vec3(uMaxLuminance)), tex.a);
+      // Hue-preserving luminance clamp so saturated neon accents never shift toward cyan/white
+      float lum = dot(tex.rgb, vec3(0.2126, 0.7152, 0.0722));
+      vec3 guarded = lum > uMaxLuminance ? tex.rgb * (uMaxLuminance / max(lum, 1e-4)) : tex.rgb;
+      gl_FragColor = vec4(guarded, tex.a);
     }
   `,
 };
@@ -40,7 +43,11 @@ const BloomGuardShader = {
 const VignetteShader = {
   uniforms: {
     tDiffuse: { value: null },
-    uStrength: { value: 0.16 },
+    uTexelSize: { value: new THREE.Vector2(1 / 1280, 1 / 800) },
+    uSharpness: { value: 0.16 },
+    uStrength: { value: 0.14 },
+    uSaturation: { value: 1.08 },
+    uContrast: { value: 1.04 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -51,21 +58,50 @@ const VignetteShader = {
   `,
   fragmentShader: /* glsl */ `
     uniform sampler2D tDiffuse;
+    uniform vec2 uTexelSize;
+    uniform float uSharpness;
     uniform float uStrength;
+    uniform float uSaturation;
+    uniform float uContrast;
     varying vec2 vUv;
     void main() {
       vec4 tex = texture2D(tDiffuse, vUv);
+      vec3 c = tex.rgb;
+
+      // Lightweight Contrast-Adaptive Sharpening (CAS-style, zero extra pass) for crisp anime lines & textures
+      vec3 n = texture2D(tDiffuse, vUv + vec2(0.0, uTexelSize.y)).rgb;
+      vec3 s = texture2D(tDiffuse, vUv - vec2(0.0, uTexelSize.y)).rgb;
+      vec3 e = texture2D(tDiffuse, vUv + vec2(uTexelSize.x, 0.0)).rgb;
+      vec3 w = texture2D(tDiffuse, vUv - vec2(uTexelSize.x, 0.0)).rgb;
+      vec3 minC = min(c, min(min(n, s), min(e, w)));
+      vec3 maxC = max(c, max(max(n, s), max(e, w)));
+      vec3 blur = (n + s + e + w) * 0.25;
+      vec3 col = clamp(c + (c - blur) * uSharpness, minC * 0.96, maxC * 1.04);
+
+      // Clean black-floor anchor (removes milky gray wash) + gentle anime saturation & contrast polish
+      col = max(col - vec3(0.008), vec3(0.0)) * 1.01;
+      float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      col = mix(vec3(luma), col, uSaturation);
+      col = clamp((col - 0.5) * uContrast + 0.5, 0.0, 1.0);
+
       vec2 centered = vUv - vec2(0.5);
       float dist = dot(centered, centered);
       float vig = 1.0 - smoothstep(0.14, 0.72, dist) * uStrength;
-      gl_FragColor = vec4(tex.rgb * vig, tex.a);
+      col *= vig;
+
+      // Subtle triangular-PDF screen-space dithering to eliminate dark-indigo 8-bit banding
+      float n1 = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
+      float n2 = fract(sin(dot(gl_FragCoord.xy + vec2(17.13, 31.71), vec2(39.346, 11.135))) * 43758.5453);
+      col += (n1 + n2 - 1.0) * (0.5 / 255.0);
+
+      gl_FragColor = vec4(clamp(col, 0.0, 1.0), tex.a);
     }
   `,
 };
 
 /**
  * Restrained high-threshold selective bloom (`threshold = 1.35`) for `Standard` and `Ultra` tiers,
- * plus optional QA BloomGuard (0 DC when disabled) and subtle film Vignette after OutputPass.
+ * with WebGL2 MSAA on the composer target, hue-preserving QA BloomGuard, and dithered film Vignette.
  */
 export function SelectiveBloomEffect({ qualityTier, bridge }: SelectiveBloomEffectProps) {
   const { gl, scene, camera, size } = useThree();
@@ -74,13 +110,17 @@ export function SelectiveBloomEffect({ qualityTier, bridge }: SelectiveBloomEffe
     const width = Math.max(1, size.width);
     const height = Math.max(1, size.height);
     const dpr = Math.min(gl.getPixelRatio(), qualityTier === 'ultra' ? 2 : 1.75);
+    const desiredSamples = qualityTier === 'ultra' ? 4 : 2;
+    const msaaSamples = gl.capabilities.isWebGL2
+      ? Math.min(gl.capabilities.maxSamples || desiredSamples, desiredSamples)
+      : 0;
 
     const target = new THREE.WebGLRenderTarget(
       Math.max(1, Math.floor(width * dpr)),
       Math.max(1, Math.floor(height * dpr)),
       {
         type: THREE.HalfFloatType,
-        samples: 0,
+        samples: msaaSamples,
       },
     );
 
@@ -95,9 +135,9 @@ export function SelectiveBloomEffect({ qualityTier, bridge }: SelectiveBloomEffe
     );
     const bloomPass = new UnrealBloomPass(
       bloomRes,
-      qualityTier === 'ultra' ? 0.38 : 0.3,
-      0.56,
-      1.35, // Strict HDR threshold (= 1.35) so Cyber-Cream hoodie and white socks never bloom halo
+      qualityTier === 'ultra' ? 0.34 : 0.26,
+      0.48,
+      1.42, // Tight HDR threshold (= 1.42) so only true neon/stars glow with zero veiling haze on avatar
     );
     const outputPass = new OutputPass();
     const vignettePass = new ShaderPass(VignetteShader);
@@ -114,8 +154,14 @@ export function SelectiveBloomEffect({ qualityTier, bridge }: SelectiveBloomEffe
 
   useEffect(() => {
     const dpr = Math.min(gl.getPixelRatio(), qualityTier === 'ultra' ? 2 : 1.75);
+    const w = Math.max(1, size.width);
+    const h = Math.max(1, size.height);
     pipeline.composer.setPixelRatio(dpr);
-    pipeline.composer.setSize(Math.max(1, size.width), Math.max(1, size.height));
+    pipeline.composer.setSize(w, h);
+    const texelUniform = pipeline.vignettePass.uniforms.uTexelSize;
+    if (texelUniform?.value instanceof THREE.Vector2) {
+      texelUniform.value.set(1 / Math.max(1, w * dpr), 1 / Math.max(1, h * dpr));
+    }
   }, [pipeline, gl, qualityTier, size.width, size.height]);
 
   useEffect(() => {

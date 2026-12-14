@@ -1254,6 +1254,91 @@ export function CreatorDrawer({
                       </button>
                     </div>
 
+                    {/* 8b. Face SDF + 2D SSS & Procedural IBL A/B Toggles */}
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onLookDevQaChange({
+                            ...lookDevQa,
+                            faceSdfEnabled: !lookDevQa.faceSdfEnabled,
+                          })
+                        }
+                        className={`rounded-lg border py-1 text-[10px] font-medium transition-colors ${
+                          lookDevQa.faceSdfEnabled
+                            ? 'border-rose-300/70 bg-rose-400/25 text-white'
+                            : 'border-white/10 bg-white/5 text-slate-300'
+                        }`}
+                      >
+                        Face SDF：{lookDevQa.faceSdfEnabled ? '开启' : '关闭'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onLookDevQaChange({
+                            ...lookDevQa,
+                            iblEnabled: !lookDevQa.iblEnabled,
+                          })
+                        }
+                        className={`rounded-lg border py-1 text-[10px] font-medium transition-colors ${
+                          lookDevQa.iblEnabled
+                            ? 'border-sky-300/70 bg-sky-400/25 text-white'
+                            : 'border-white/10 bg-white/5 text-slate-300'
+                        }`}
+                      >
+                        环境 IBL：{lookDevQa.iblEnabled ? '开启' : '关闭'}
+                      </button>
+                    </div>
+
+                    {lookDevQa.faceSdfEnabled && (
+                      <div className="grid grid-cols-2 gap-2">
+                        <label className="flex flex-col gap-0.5 text-[10px] text-slate-300">
+                          <span className="flex justify-between">
+                            <span>SDF 柔度</span>
+                            <span className="font-mono text-slate-200">
+                              {lookDevQa.faceSdfSoftness.toFixed(3)}
+                            </span>
+                          </span>
+                          <input
+                            type="range"
+                            min={0.01}
+                            max={0.2}
+                            step={0.005}
+                            value={lookDevQa.faceSdfSoftness}
+                            onChange={(e) =>
+                              onLookDevQaChange({
+                                ...lookDevQa,
+                                faceSdfSoftness: Number(e.target.value),
+                              })
+                            }
+                            className="accent-rose-300"
+                          />
+                        </label>
+                        <label className="flex flex-col gap-0.5 text-[10px] text-slate-300">
+                          <span className="flex justify-between">
+                            <span>2D SSS 强度</span>
+                            <span className="font-mono text-slate-200">
+                              {lookDevQa.faceSdfSssIntensity.toFixed(2)}
+                            </span>
+                          </span>
+                          <input
+                            type="range"
+                            min={0}
+                            max={0.8}
+                            step={0.02}
+                            value={lookDevQa.faceSdfSssIntensity}
+                            onChange={(e) =>
+                              onLookDevQaChange({
+                                ...lookDevQa,
+                                faceSdfSssIntensity: Number(e.target.value),
+                              })
+                            }
+                            className="accent-amber-300"
+                          />
+                        </label>
+                      </div>
+                    )}
+
                     {/* 9. Physics & CrossFade TimeScale */}
                     <div className="flex items-center justify-between gap-1.5">
                       <span className="shrink-0 text-[10px] text-slate-300">慢放验收</span>

@@ -4,7 +4,9 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_FACE_SDF_SSS_INNER_HEX,
   DEFAULT_FACE_SDF_SSS_OUTER_HEX,
+  createProceduralFaceSdfTexture,
   injectFaceSdfGlsl,
+  isDefaultFaceSkinMaterial,
   patchMToonFaceSdfShader,
   patchVrmFaceMaterialsWithSdf,
   setFaceSdfTexture,
@@ -101,5 +103,44 @@ describe('face-sdf-shader', () => {
     expect(handles[0]!.uniforms.uHeadForward.value.z).toBeCloseTo(0, 4);
     expect(handles[0]!.uniforms.uHeadRight.value.z).toBeCloseTo(-1, 4);
     expect(handles[0]!.uniforms.uSdfLightDir.value.length()).toBeCloseTo(1, 5);
+  });
+
+  it('gates SDF/SSS to the primary key light direction and provides a linear procedural fallback texture', () => {
+    const mat = new MToonMaterial({ name: 'Neeko_Face' });
+    const handle = patchMToonFaceSdfShader(mat)!;
+    const shaderParams = {
+      vertexShader: mat.vertexShader,
+      fragmentShader: mat.fragmentShader,
+      uniforms: THREE.UniformsUtils.clone(mat.uniforms),
+      defines: {},
+    } as unknown as THREE.WebGLProgramParametersWithUniforms;
+    mat.onBeforeCompile(shaderParams, {} as THREE.WebGLRenderer);
+
+    expect(shaderParams.fragmentShader).toContain('directLight.direction');
+    expect(shaderParams.fragmentShader).toContain('keyMatch');
+    expect(shaderParams.fragmentShader).toContain('elevFade');
+
+    const tex = createProceduralFaceSdfTexture(64);
+    expect(tex.colorSpace).toBe(THREE.NoColorSpace);
+    expect(tex.image.width).toBe(64);
+    expect(tex.image.height).toBe(64);
+    const data = tex.image.data as Uint8Array;
+    const midRow = 32 * 64 * 4;
+    const leftVal = data[midRow + 4 * 4]!;
+    const rightVal = data[midRow + 60 * 4]!;
+    expect(rightVal).toBeGreaterThan(leftVal);
+    tex.dispose();
+    handle.dispose();
+  });
+
+  it('matches generic VRM face skin names while excluding eye/brow/mouth/blush/outline materials', () => {
+    expect(isDefaultFaceSkinMaterial(new MToonMaterial({ name: 'N00_000_00_Face_00_SKIN' }))).toBe(true);
+    expect(isDefaultFaceSkinMaterial(new MToonMaterial({ name: 'Neeko_Face_Skin' }))).toBe(true);
+    expect(isDefaultFaceSkinMaterial(new MToonMaterial({ name: 'Face' }))).toBe(true);
+    expect(isDefaultFaceSkinMaterial(new MToonMaterial({ name: 'Face_Eyebrow' }))).toBe(false);
+    expect(isDefaultFaceSkinMaterial(new MToonMaterial({ name: 'Face_Eyelash' }))).toBe(false);
+    expect(isDefaultFaceSkinMaterial(new MToonMaterial({ name: 'Face_Mouth' }))).toBe(false);
+    expect(isDefaultFaceSkinMaterial(new MToonMaterial({ name: 'Face_Blush' }))).toBe(false);
+    expect(isDefaultFaceSkinMaterial(new MToonMaterial({ name: 'Face_EyeHighlight' }))).toBe(false);
   });
 });

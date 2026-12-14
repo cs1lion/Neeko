@@ -15,6 +15,9 @@ export interface FaceSdfUniforms {
   uSdfSssInnerColor: { value: THREE.Color };
   uSdfSssIntensity: { value: number };
   uSdfShadowStrength: { value: number };
+  uUseLocalFaceCoords: { value: number };
+  uFaceBoundsMin: { value: THREE.Vector3 };
+  uFaceBoundsSize: { value: THREE.Vector3 };
 }
 
 export interface FaceSdfShaderOptions {
@@ -51,9 +54,11 @@ const FRAGMENT_ANCHOR_DIFFUSE =
 
 const FACE_SDF_VERT_DECL = /* glsl */ `
 varying vec2 vFaceSdfUv;
+varying vec3 vFaceSdfLocalPos;
 `;
 
 const FACE_SDF_VERT_BODY = /* glsl */ `
+  vFaceSdfLocalPos = position;
   #ifdef MTOON_USE_UV
     vFaceSdfUv = uv;
   #else
@@ -72,27 +77,59 @@ uniform vec3 uSdfSssOuterColor;
 uniform vec3 uSdfSssInnerColor;
 uniform float uSdfSssIntensity;
 uniform float uSdfShadowStrength;
+uniform float uUseLocalFaceCoords;
+uniform vec3 uFaceBoundsMin;
+uniform vec3 uFaceBoundsSize;
 varying vec2 vFaceSdfUv;
+varying vec3 vFaceSdfLocalPos;
 
 void computeFaceSdfShading(
   const in float shadow,
+  const in vec3 directLightDirView,
+  const in vec3 diffuseRgb,
   out float outSdfLit,
-  out vec3 outSssTint
+  out vec3 outSssTint,
+  out float outKeyWeight
 ) {
   vec3 fwd = normalize( uHeadForward );
   vec3 rgt = normalize( uHeadRight );
   vec3 lDir = normalize( uSdfLightDir );
-  float frontDot = dot( fwd, lDir );
-  float rightDot = dot( rgt, lDir );
-  vec2 sdfUv = rightDot >= 0.0 ? vFaceSdfUv : vec2( 1.0 - vFaceSdfUv.x, vFaceSdfUv.y );
+  // Gate SDF + 2D SSS to the primary key light so rim / lamp / bounce lights never double-stack SSS
+  vec3 sdfLightView = normalize( ( viewMatrix * vec4( lDir, 0.0 ) ).xyz );
+  float keyMatch = smoothstep( 0.84, 0.97, dot( normalize( directLightDirView ), sdfLightView ) );
+
+  // Project light direction onto head horizontal (XZ) plane with smooth top-light elevation fade
+  float fwdComp = dot( fwd, lDir );
+  float rgtComp = dot( rgt, lDir );
+  float horizLen = length( vec2( fwdComp, rgtComp ) );
+  float frontDot = horizLen > 1e-4 ? ( fwdComp / horizLen ) : 1.0;
+  float elevFade = smoothstep( 0.08, 0.38, horizLen );
+
+  vec2 sdfUv = rgtComp >= 0.0 ? vFaceSdfUv : vec2( 1.0 - vFaceSdfUv.x, vFaceSdfUv.y );
+  float frontFaceMask = 1.0;
+  if ( uUseLocalFaceCoords > 0.5 ) {
+    vec3 normPos = clamp( ( vFaceSdfLocalPos - uFaceBoundsMin ) / max( uFaceBoundsSize, vec3( 1e-4 ) ), 0.0, 1.0 );
+    vec2 localCoord = vec2( normPos.x, normPos.y );
+    sdfUv = rgtComp >= 0.0 ? localCoord : vec2( 1.0 - localCoord.x, localCoord.y );
+    // Linear-space front skin mask (fair linear skin has dSat ~0.25-0.38; exclude dark ink & blue/gold irises)
+    float luma = dot( diffuseRgb, vec3( 0.2126, 0.7152, 0.0722 ) );
+    float isBlueOrGold = max(
+      smoothstep( 0.025, 0.08, diffuseRgb.b - diffuseRgb.r ),
+      smoothstep( 0.14, 0.24, diffuseRgb.g - diffuseRgb.b )
+    );
+    float skinOnly = smoothstep( 0.20, 0.40, luma ) * ( 1.0 - isBlueOrGold );
+    frontFaceMask = smoothstep( 0.46, 0.66, normPos.z ) * skinOnly;
+  }
   float sdfVal = texture2D( uFaceSdfMap, sdfUv ).r;
   float angleThreshold = acos( clamp( frontDot, -1.0, 1.0 ) ) / 3.14159265;
   float soft = max( 0.005, uSdfSoftness );
   float lit = smoothstep( angleThreshold - soft, angleThreshold + soft, sdfVal ) * shadow;
   float penumbra = 1.0 - abs( lit * 2.0 - 1.0 );
   vec3 rampColor = mix( uSdfSssInnerColor, uSdfSssOuterColor, lit );
+  float activeWeight = clamp( uSdfShadowStrength, 0.0, 1.0 ) * keyMatch * elevFade * frontFaceMask;
   outSdfLit = lit;
-  outSssTint = rampColor * ( penumbra * uSdfSssIntensity * uSdfShadowStrength );
+  outKeyWeight = activeWeight;
+  outSssTint = rampColor * ( penumbra * uSdfSssIntensity * activeWeight );
 }
 `;
 
@@ -102,8 +139,9 @@ const FACE_SDF_SHADING_INJECT = /* glsl */ `
     #ifndef OUTLINE
       if ( uHasFaceSdfMap > 0.5 ) {
         float sdfLit = shading;
-        computeFaceSdfShading( shadow, sdfLit, faceSdfSss );
-        shading = mix( shading, sdfLit, clamp( uSdfShadowStrength, 0.0, 1.0 ) );
+        float sdfKeyWeight = 0.0;
+        computeFaceSdfShading( shadow, directLight.direction, material.diffuseColor, sdfLit, faceSdfSss, sdfKeyWeight );
+        shading = mix( shading, sdfLit, sdfKeyWeight );
       }
     #endif
 
@@ -162,8 +200,9 @@ export function injectFaceSdfGlsl(
     #ifndef OUTLINE
       if ( uHasFaceSdfMap > 0.5 ) {
         float sdfLit = shading;
-        computeFaceSdfShading( shadow, sdfLit, faceSdfSss );
-        shading = mix( shading, sdfLit, clamp( uSdfShadowStrength, 0.0, 1.0 ) );
+        float sdfKeyWeight = 0.0;
+        computeFaceSdfShading( shadow, directLight.direction, material.diffuseColor, sdfLit, faceSdfSss, sdfKeyWeight );
+        shading = mix( shading, sdfLit, sdfKeyWeight );
       }
     #endif`,
     );
@@ -239,8 +278,11 @@ export function patchMToonFaceSdfShader(
     uSdfSoftness: { value: options.softness ?? 0.06 },
     uSdfSssOuterColor: { value: new THREE.Color(options.sssOuterColor ?? DEFAULT_FACE_SDF_SSS_OUTER_HEX) },
     uSdfSssInnerColor: { value: new THREE.Color(options.sssInnerColor ?? DEFAULT_FACE_SDF_SSS_INNER_HEX) },
-    uSdfSssIntensity: { value: options.sssIntensity ?? 0.38 },
+    uSdfSssIntensity: { value: options.sssIntensity ?? 0.22 },
     uSdfShadowStrength: { value: options.shadowStrength ?? 1.0 },
+    uUseLocalFaceCoords: { value: 0 },
+    uFaceBoundsMin: { value: new THREE.Vector3(-0.1, 1.38, -0.02) },
+    uFaceBoundsSize: { value: new THREE.Vector3(0.2, 0.28, 0.22) },
   };
 
   // Expose uniforms on material.uniforms so Three.js ShaderMaterial keeps them live
@@ -255,6 +297,9 @@ export function patchMToonFaceSdfShader(
   matUniforms.uSdfSssInnerColor = uniforms.uSdfSssInnerColor;
   matUniforms.uSdfSssIntensity = uniforms.uSdfSssIntensity;
   matUniforms.uSdfShadowStrength = uniforms.uSdfShadowStrength;
+  matUniforms.uUseLocalFaceCoords = uniforms.uUseLocalFaceCoords;
+  matUniforms.uFaceBoundsMin = uniforms.uFaceBoundsMin;
+  matUniforms.uFaceBoundsSize = uniforms.uFaceBoundsSize;
 
   const prevOnBeforeCompile = material.onBeforeCompile;
   const prevCacheKey = material.customProgramCacheKey;
@@ -283,6 +328,9 @@ export function patchMToonFaceSdfShader(
     shader.uniforms.uSdfSssInnerColor = uniforms.uSdfSssInnerColor;
     shader.uniforms.uSdfSssIntensity = uniforms.uSdfSssIntensity;
     shader.uniforms.uSdfShadowStrength = uniforms.uSdfShadowStrength;
+    shader.uniforms.uUseLocalFaceCoords = uniforms.uUseLocalFaceCoords;
+    shader.uniforms.uFaceBoundsMin = uniforms.uFaceBoundsMin;
+    shader.uniforms.uFaceBoundsSize = uniforms.uFaceBoundsSize;
   };
 
   material.needsUpdate = true;
@@ -331,12 +379,92 @@ export function syncFaceSdfFromHeadObject(
 }
 
 /**
+ * Generates a clean, symmetric procedural anime Face Shadow SDF threshold map (linear NoColorSpace)
+ * as a zero-network fallback when `/models/face_sdf.png` is not bundled.
+ * Convention: right-side key light (`rgtComp >= 0`) keeps the right cheek & nose bridge lit longer
+ * while sweeping a soft diagonal anime shadow across the left cheek as azimuth rotates.
+ */
+export function createProceduralFaceSdfTexture(size = 128): THREE.DataTexture {
+  const dim = Math.max(16, Math.min(512, Math.floor(size)));
+  const data = new Uint8Array(dim * dim * 4);
+
+  for (let y = 0; y < dim; y++) {
+    const v = (y + 0.5) / dim; // 0 = chin/bottom, 1 = forehead/top
+    const dyNose = v - 0.52;
+    const dyCheek = v - 0.44;
+    for (let x = 0; x < dim; x++) {
+      const u = (x + 0.5) / dim; // 0 = left cheek, 1 = right cheek
+      // Smooth horizontal sweep biased so front light (threshold ~0) lights the entire face cleanly
+      let threshold = 0.06 + u * 0.86;
+      // Subtle nose bridge ridge around center-right keeps a crisp anime nose highlight
+      const noseRidge = Math.exp(-((u - 0.51) * (u - 0.51)) / 0.008 - (dyNose * dyNose) / 0.045);
+      threshold += noseRidge * 0.085;
+      // Gentle cheek softness avoids harsh vertical cut across mid-face
+      const cheekCurve = Math.exp(-(dyCheek * dyCheek) / 0.09);
+      threshold += (u - 0.5) * 0.05 * cheekCurve;
+
+      const byte = Math.max(0, Math.min(255, Math.round(threshold * 255)));
+      const idx = (y * dim + x) * 4;
+      data[idx] = byte;
+      data[idx + 1] = byte;
+      data[idx + 2] = byte;
+      data[idx + 3] = 255;
+    }
+  }
+
+  const tex = new THREE.DataTexture(data, dim, dim, THREE.RGBAFormat);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.generateMipmaps = false;
+  tex.flipY = false;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+const FACE_SKIN_EXCLUDE_RE =
+  /(eyebrow|eyelash|eyeline|eyewhite|eyehighlight|iris|sclera|pupil|mouth|lip|tongue|teeth|tooth|blush|tear|vfx|outline)/;
+
+const FACE_SIBLING_FEATURE_RE = /(sclera|pupil|lip|mouth|teeth|tongue|iris)/;
+
+export function isDefaultFaceSkinMaterial(material: MToonMaterial): boolean {
+  const lower = material.name.toLowerCase();
+  if (FACE_SKIN_EXCLUDE_RE.test(lower)) {
+    return false;
+  }
+  if (lower.includes('face_00_skin') || lower.includes('face_skin')) {
+    return true;
+  }
+  return lower.includes('face');
+}
+
+function isHeadMeshFaceSkinMaterial(
+  meshName: string,
+  material: MToonMaterial,
+  siblingMaterials: readonly THREE.Material[],
+): boolean {
+  if (isDefaultFaceSkinMaterial(material)) return true;
+  const lowerMat = material.name.toLowerCase();
+  if (FACE_SKIN_EXCLUDE_RE.test(lowerMat)) return false;
+  if (!meshName.toLowerCase().includes('head')) return false;
+  // Tripo/Blender head meshes with generic material names (e.g. tripo_mat_*) paired with sclera/mouth siblings
+  const hasFaceFeatureSibling = siblingMaterials.some(
+    (m) => m !== material && FACE_SIBLING_FEATURE_RE.test(m.name.toLowerCase()),
+  );
+  if (hasFaceFeatureSibling) return true;
+  const shade = material.shadeColorFactor;
+  return shade.r > shade.b + 0.04 && shade.r > 0.72;
+}
+
+/**
  * Traverses a VRM scene root and patches all non-outline face skin `MToonMaterial`s.
  */
 export function patchVrmFaceMaterialsWithSdf(
   root: THREE.Object3D,
   options: FaceSdfShaderOptions = {},
-  predicate: (material: MToonMaterial) => boolean = (m) => m.name.toLowerCase().includes('face_00_skin'),
+  predicate?: (material: MToonMaterial) => boolean,
 ): FaceSdfShaderHandle[] {
   const seen = new Set<MToonMaterial>();
   const handles: FaceSdfShaderHandle[] = [];
@@ -347,7 +475,11 @@ export function patchVrmFaceMaterialsWithSdf(
     for (let i = 0; i < mats.length; i++) {
       const mat = mats[i] as MToonMaterial | undefined;
       if (!mat || (mat as { isMToonMaterial?: unknown }).isMToonMaterial !== true) continue;
-      if (mat.isOutline || seen.has(mat) || !predicate(mat)) continue;
+      if (mat.isOutline || seen.has(mat)) continue;
+      const matched = predicate
+        ? predicate(mat)
+        : isHeadMeshFaceSkinMaterial(obj.name, mat, mats);
+      if (!matched) continue;
       seen.add(mat);
       const handle = patchMToonFaceSdfShader(mat, options);
       if (handle) handles.push(handle);

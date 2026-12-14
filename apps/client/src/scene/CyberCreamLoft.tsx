@@ -2,7 +2,10 @@ import type { RoomQualityTier, RoomWeatherCondition } from '@neeko/protocol';
 import { useFrame, useThree } from '@react-three/fiber';
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
-import { computeTurntableLightPosition } from '../engine/lookdev-qa.js';
+import {
+  LOOKDEV_LIGHTING_MATRIX,
+  computeTurntableLightPosition,
+} from '../engine/lookdev-qa.js';
 import {
   buildCyberLoftGeometries,
   LOFT_ROOF_PITCH_RAD,
@@ -71,13 +74,15 @@ export function CyberCreamLoft({
   moodLabel,
   pendingApprovalCount,
 }: CyberCreamLoftProps) {
-  const { scene } = useThree();
+  const { gl, scene } = useThree();
 
   const keyLightRef = useRef<THREE.DirectionalLight>(null);
   const rimLightRef = useRef<THREE.DirectionalLight>(null);
   const hemiLightRef = useRef<THREE.HemisphereLight>(null);
   const lampLightRef = useRef<THREE.PointLight>(null);
   const bounceLightRef = useRef<THREE.PointLight>(null);
+  const floorMatRef = useRef<THREE.MeshStandardMaterial>(null);
+  const envTargetRef = useRef<THREE.WebGLRenderTarget | null>(null);
 
   const blobShadowRef = useRef<THREE.Mesh>(null);
   const skyMatRef = useRef<THREE.MeshBasicMaterial>(null);
@@ -89,6 +94,8 @@ export function CyberCreamLoft({
   const weatherMatRef = useRef<THREE.MeshBasicMaterial>(null);
   const fairyInstancedRef = useRef<THREE.InstancedMesh>(null);
   const pcFansInstancedRef = useRef<THREE.InstancedMesh>(null);
+  const lightShaftMatRef = useRef<THREE.ShaderMaterial | null>(null);
+  const astralDustMatRef = useRef<THREE.ShaderMaterial | null>(null);
 
   const lampProxyRef = useRef<THREE.Mesh>(null);
   const monitorProxyRef = useRef<THREE.Mesh>(null);
@@ -270,6 +277,123 @@ export function CyberCreamLoft({
     return geo;
   }, []);
 
+  // 1-Draw-Call Volumetric Skylight & Bay Window Light Shafts + 1-Draw-Call Floating Astral Stardust Motes
+  const atmosphereResources = useMemo(() => {
+    const shaftMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uColorTop: { value: new THREE.Color('#8ec8ff') },
+        uColorBottom: { value: new THREE.Color('#c084fc') },
+        uOpacity: { value: qualityTier === 'eco' ? 0.0 : qualityTier === 'ultra' ? 0.17 : 0.13 },
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        varying float vEdge;
+        void main() {
+          vUv = uv;
+          vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+          vec3 vNorm = normalize(normalMatrix * normal);
+          vec3 vView = normalize(-mvPos.xyz);
+          vEdge = abs(dot(vNorm, vView));
+          gl_Position = projectionMatrix * mvPos;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        uniform vec3 uColorTop;
+        uniform vec3 uColorBottom;
+        uniform float uOpacity;
+        varying vec2 vUv;
+        varying float vEdge;
+        void main() {
+          float vertFade = smoothstep(0.0, 0.35, vUv.y) * smoothstep(1.0, 0.72, vUv.y);
+          float sideFade = smoothstep(0.0, 0.28, vUv.x) * smoothstep(1.0, 0.72, vUv.x);
+          float rayBands = 0.72 + 0.28 * sin(vUv.x * 16.0 + vUv.y * 2.5 - uTime * 0.45);
+          float softView = smoothstep(0.08, 0.55, vEdge);
+          vec3 col = mix(uColorBottom, uColorTop, vUv.y);
+          float alpha = vertFade * sideFade * rayBands * softView * uOpacity;
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    });
+
+    const moteCount = qualityTier === 'eco' ? 0 : qualityTier === 'ultra' ? 72 : 44;
+    const moteGeo = new THREE.BufferGeometry();
+    const motePos = new Float32Array(Math.max(1, moteCount) * 3);
+    const motePhase = new Float32Array(Math.max(1, moteCount));
+    const moteSize = new Float32Array(Math.max(1, moteCount));
+    let s = 0x51a7;
+    for (let i = 0; i < moteCount; i++) {
+      s = (s * 1664525 + 1013904223) >>> 0;
+      motePos[i * 3] = ((s % 1000) / 1000 - 0.5) * 3.6;
+      s = (s * 1664525 + 1013904223) >>> 0;
+      motePos[i * 3 + 1] = 0.35 + ((s % 1000) / 1000) * 2.35;
+      s = (s * 1664525 + 1013904223) >>> 0;
+      motePos[i * 3 + 2] = ((s % 1000) / 1000 - 0.5) * 3.0;
+      s = (s * 1664525 + 1013904223) >>> 0;
+      motePhase[i] = ((s % 1000) / 1000) * Math.PI * 2;
+      s = (s * 1664525 + 1013904223) >>> 0;
+      moteSize[i] = 10.0 + ((s % 1000) / 1000) * 14.0;
+    }
+    moteGeo.setAttribute('position', new THREE.BufferAttribute(motePos, 3));
+    moteGeo.setAttribute('aPhase', new THREE.BufferAttribute(motePhase, 1));
+    moteGeo.setAttribute('aSize', new THREE.BufferAttribute(moteSize, 1));
+
+    const moteMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+      },
+      vertexShader: /* glsl */ `
+        attribute float aPhase;
+        attribute float aSize;
+        uniform float uTime;
+        varying float vTwinkle;
+        varying float vTint;
+        void main() {
+          vec3 p = position;
+          p.y += sin(uTime * 0.42 + aPhase) * 0.14;
+          p.x += cos(uTime * 0.28 + aPhase * 1.3) * 0.08;
+          vec4 mvPos = modelViewMatrix * vec4(p, 1.0);
+          gl_PointSize = clamp(aSize * (1.8 / max(0.8, -mvPos.z)), 2.5, 22.0);
+          vTwinkle = 0.45 + 0.55 * sin(uTime * 1.35 + aPhase * 2.1);
+          vTint = fract(aPhase * 1.73);
+          gl_Position = projectionMatrix * mvPos;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        varying float vTwinkle;
+        varying float vTint;
+        void main() {
+          vec2 d = gl_PointCoord - vec2(0.5);
+          float r = length(d);
+          if (r > 0.5) discard;
+          float glow = pow(1.0 - r * 2.0, 2.4);
+          vec3 col = vTint < 0.35 ? vec3(0.58, 0.84, 1.0) : (vTint < 0.7 ? vec3(0.84, 0.68, 1.0) : vec3(1.0, 0.90, 0.68));
+          gl_FragColor = vec4(col * 1.35, glow * vTwinkle * 0.72);
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+
+    lightShaftMatRef.current = shaftMat;
+    astralDustMatRef.current = moteMat;
+    return { shaftMat, moteGeo, moteMat, moteCount };
+  }, [qualityTier]);
+
+  useEffect(() => {
+    return () => {
+      atmosphereResources.shaftMat.dispose();
+      atmosphereResources.moteGeo.dispose();
+      atmosphereResources.moteMat.dispose();
+    };
+  }, [atmosphereResources]);
+
   const particleCount = qualityTier === 'ultra' ? 120 : qualityTier === 'standard' ? 56 : 0;
   const particleSeeds = useMemo(() => {
     const arr = new Float32Array(120 * 3);
@@ -327,6 +451,70 @@ export function CyberCreamLoft({
     fans.instanceMatrix.needsUpdate = true;
     if (fans.instanceColor) fans.instanceColor.needsUpdate = true;
   }, []);
+
+  // Bake a lightweight procedural cyber-softbox IBL once via PMREMGenerator (zero network HDR)
+  useEffect(() => {
+    let pmrem: THREE.PMREMGenerator | null = null;
+    let envScene: THREE.Scene | null = null;
+    const tempGeos: THREE.BufferGeometry[] = [];
+    const tempMats: THREE.Material[] = [];
+    try {
+      pmrem = new THREE.PMREMGenerator(gl);
+      pmrem.compileEquirectangularShader();
+      envScene = new THREE.Scene();
+      envScene.background = new THREE.Color('#18142e');
+
+      const addSoftbox = (
+        pos: [number, number, number],
+        rot: [number, number, number],
+        size: [number, number],
+        color: string,
+        gain: number,
+      ) => {
+        const geo = new THREE.PlaneGeometry(size[0], size[1]);
+        const c = new THREE.Color(color).multiplyScalar(gain);
+        const mat = new THREE.MeshBasicMaterial({ color: c, side: THREE.DoubleSide });
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.position.set(pos[0], pos[1], pos[2]);
+        mesh.rotation.set(rot[0], rot[1], rot[2]);
+        envScene!.add(mesh);
+        tempGeos.push(geo);
+        tempMats.push(mat);
+      };
+
+      // Warm cream key softbox (front-right-above) + warm amber desk pool + astral blue/violet rim strips + lavender floor bounce
+      addSoftbox([3.2, 2.8, 3.2], [0.45, -Math.PI / 4, 0], [4.2, 3.0], '#fff4e6', 2.8);
+      addSoftbox([-2.8, 1.6, -2.4], [0.22, Math.PI * 0.68, 0], [3.6, 2.6], '#ffd4a3', 2.2);
+      addSoftbox([-3.4, 2.5, 2.2], [0.25, Math.PI * 0.32, 0], [3.8, 2.4], '#7cc4fa', 2.3);
+      addSoftbox([2.8, 1.8, -3.0], [0.2, -Math.PI * 0.75, 0], [3.4, 2.2], '#c084fc', 2.0);
+      addSoftbox([0, 4.2, 0], [Math.PI / 2, 0, 0], [5.8, 5.8], '#d4e4ff', 1.55);
+      addSoftbox([0, -2.5, 0], [-Math.PI / 2, 0, 0], [6.5, 6.5], '#463475', 0.95);
+
+      const rt = pmrem.fromScene(envScene, 0.04);
+      envTargetRef.current = rt;
+      scene.environment = rt.texture;
+      if ('environmentIntensity' in scene) {
+        (scene as THREE.Scene & { environmentIntensity: number }).environmentIntensity =
+          qualityTier === 'eco' ? 0.24 : 0.48;
+      }
+    } catch {
+      // Non-fatal fallback in headless/mock WebGL test environments
+    } finally {
+      for (const g of tempGeos) g.dispose();
+      for (const m of tempMats) m.dispose();
+      pmrem?.dispose();
+    }
+
+    return () => {
+      if (envTargetRef.current) {
+        if (scene.environment === envTargetRef.current.texture) {
+          scene.environment = null;
+        }
+        envTargetRef.current.dispose();
+        envTargetRef.current = null;
+      }
+    };
+  }, [gl, scene, qualityTier]);
 
   useEffect(() => {
     scene.background = bgColorRef.current;
@@ -398,21 +586,53 @@ export function CyberCreamLoft({
       lighting.bgBottomRgb[2],
     );
 
-    // 2. 3-Point Anime Lighting + Turntable Key Light + Lavender Shadow Fill
+    // 2. 3-Point Anime Lighting + Turntable Key Light + Lavender Shadow Fill + IBL / Floor Tint QA
+    if (envTargetRef.current) {
+      const iblOn = bridge.lookDevQa.iblEnabled;
+      const desiredEnv = iblOn ? envTargetRef.current.texture : null;
+      if (scene.environment !== desiredEnv) {
+        scene.environment = desiredEnv;
+      }
+      if ('environmentIntensity' in scene) {
+        (scene as THREE.Scene & { environmentIntensity: number }).environmentIntensity = iblOn
+          ? qualityTier === 'eco'
+            ? 0.24
+            : 0.48
+          : 0;
+      }
+    }
+    if (lightShaftMatRef.current) {
+      lightShaftMatRef.current.uniforms.uTime!.value = frame.elapsedSec;
+    }
+    if (astralDustMatRef.current) {
+      astralDustMatRef.current.uniforms.uTime!.value = frame.elapsedSec;
+    }
+    if (floorMatRef.current) {
+      const preset = bridge.lookDevQa.lightingPreset;
+      if (preset !== 'default') {
+        floorMatRef.current.color.setHex(LOOKDEV_LIGHTING_MATRIX[preset].floorTintHex);
+      } else {
+        floorMatRef.current.color.set(textures.woodFloor ? '#ffffff' : '#1b1c36');
+      }
+    }
+    const avatarFacingDeg = (frame.locomotion.yaw * 180) / Math.PI;
+    const keyAzimuthDeg = bridge.lookDevQa.turntableAzimuthDeg + avatarFacingDeg;
     if (keyLightRef.current) {
       keyLightRef.current.color.setRGB(
         lighting.keyColorRgb[0],
         lighting.keyColorRgb[1],
         lighting.keyColorRgb[2],
       );
-      keyLightRef.current.intensity = lighting.keyIntensity;
+      keyLightRef.current.intensity = lighting.keyIntensity * 1.48;
       const [kx, ky, kz] = computeTurntableLightPosition(
-        bridge.lookDevQa.turntableAzimuthDeg,
+        keyAzimuthDeg,
         bridge.lookDevQa.turntableElevationDeg,
         3.4,
         1.1,
       );
-      keyLightRef.current.position.set(kx, ky, kz);
+      keyLightRef.current.position.set(frame.locomotion.x + kx, ky, frame.locomotion.z + kz);
+      keyLightRef.current.target.position.set(frame.locomotion.x, 1.1, frame.locomotion.z);
+      keyLightRef.current.target.updateMatrixWorld();
     }
     if (rimLightRef.current) {
       rimLightRef.current.color.setRGB(
@@ -420,7 +640,9 @@ export function CyberCreamLoft({
         lighting.rimColorRgb[1],
         lighting.rimColorRgb[2],
       );
-      rimLightRef.current.intensity = lighting.rimIntensity;
+      rimLightRef.current.intensity = lighting.rimIntensity * 1.05;
+      const [rx, ry, rz] = computeTurntableLightPosition(keyAzimuthDeg + 170, 32, 3.0, 1.2);
+      rimLightRef.current.position.set(frame.locomotion.x + rx, ry, frame.locomotion.z + rz);
     }
     if (hemiLightRef.current) {
       hemiLightRef.current.color.setRGB(
@@ -433,7 +655,7 @@ export function CyberCreamLoft({
         lighting.shadowTintRgb[1],
         lighting.shadowTintRgb[2],
       );
-      hemiLightRef.current.intensity = lighting.ambientIntensity;
+      hemiLightRef.current.intensity = lighting.ambientIntensity * 0.42;
     }
     if (lampLightRef.current) {
       lampLightRef.current.color.setRGB(
@@ -441,7 +663,7 @@ export function CyberCreamLoft({
         lighting.lampColorRgb[1],
         lighting.lampColorRgb[2],
       );
-      lampLightRef.current.intensity = lighting.lampIntensity * 1.35;
+      lampLightRef.current.intensity = lighting.lampIntensity * 0.92;
     }
 
     // 3. Door-side Holo Visualizer + Screen Bounce Light
@@ -450,7 +672,7 @@ export function CyberCreamLoft({
     if (bounceLightRef.current) {
       const dom = textures.projection.dominantRgb;
       bounceLightRef.current.color.setRGB(dom[0], dom[1], dom[2]);
-      bounceLightRef.current.intensity = cinemaActive ? 1.25 : 0.65;
+      bounceLightRef.current.intensity = cinemaActive ? 0.95 : 0.24;
     }
 
     // 4. HDR Bloom Sources (> 1.35 RGB with toneMapped={false} -> Selective Bloom ONLY)
@@ -568,15 +790,15 @@ export function CyberCreamLoft({
         position={[1.9, 2.7, 2.3]}
         intensity={1.15}
         castShadow={qualityTier !== 'eco'}
-        shadow-mapSize={[1024, 1024]}
-        shadow-bias={-0.0004}
-        shadow-normalBias={0.025}
-        shadow-camera-left={-2.2}
-        shadow-camera-right={2.2}
-        shadow-camera-top={2.4}
-        shadow-camera-bottom={-0.8}
+        shadow-mapSize={qualityTier === 'ultra' ? [2048, 2048] : [1024, 1024]}
+        shadow-bias={-0.0003}
+        shadow-normalBias={0.02}
+        shadow-camera-left={-1.65}
+        shadow-camera-right={1.65}
+        shadow-camera-top={2.1}
+        shadow-camera-bottom={-0.35}
         shadow-camera-near={0.4}
-        shadow-camera-far={9.5}
+        shadow-camera-far={8.5}
       />
       <directionalLight ref={rimLightRef} position={[-2.0, 2.2, -1.8]} intensity={1.1} />
       <pointLight ref={lampLightRef} position={[-0.36, 1.02, -1.26]} distance={4.8} decay={2} intensity={0.95} />
@@ -584,14 +806,16 @@ export function CyberCreamLoft({
         <pointLight ref={bounceLightRef} position={[1.82, 1.45, 0.56]} distance={4.2} decay={2} intensity={0.65} />
       )}
 
-      {/* Dark Cosmic Herringbone Floor + Circular Astral Star-Compass x Cat-Paw Rug */}
+      {/* Polished Dark Cosmic Herringbone Floor + Circular Astral Star-Compass x Cat-Paw Rug */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, 0.02]} receiveShadow>
         <planeGeometry args={[4.8, 3.76]} />
         <meshStandardMaterial
+          ref={floorMatRef}
           map={textures.woodFloor ?? undefined}
           color={textures.woodFloor ? '#ffffff' : '#1b1c36'}
-          roughness={0.56}
-          metalness={0.16}
+          roughness={0.26}
+          metalness={0.24}
+          envMapIntensity={1.45}
         />
       </mesh>
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.002, 0.06]} receiveShadow>
@@ -681,6 +905,23 @@ export function CyberCreamLoft({
         <planeGeometry args={[1.32, 1.1]} />
         <meshBasicMaterial ref={skylightSkyMatRef} color="#181b44" />
       </mesh>
+
+      {/* Volumetric Skylight & Bay Window God-Ray Light Shafts (+1 DC) + Floating Astral Stardust Motes (+1 DC) */}
+      {qualityTier !== 'eco' && (
+        <>
+          <mesh
+            position={[-0.78, 1.65, -0.78]}
+            rotation={[0.24, 0.34, -0.32]}
+            material={atmosphereResources.shaftMat}
+          >
+            <planeGeometry args={[1.55, 2.75]} />
+          </mesh>
+          <points
+            geometry={atmosphereResources.moteGeo}
+            material={atmosphereResources.moteMat}
+          />
+        </>
+      )}
 
       {/* ZONE: Right Frosted Sliding Doors (`NEEKO // GEMINI LOFT` + `✦` & Cat Face) */}
       {textures.doorPanelStar && (

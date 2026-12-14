@@ -84,19 +84,19 @@ export function computeEmbodiedPostureOverlayInPlace(
   let leftShoulderRoll = 0;
   let rightShoulderRoll = 0;
 
-  // 2. Breathing + gentle low-frequency idle weight-shift sway in harmony with breathing
+  // 2. Organic poised breathing + grounded micro weight-shift (alive without swaying side-to-side)
   if (input.isIdleClip) {
     const swayScale = input.isSeated ? 0.65 : 1.0;
     const breathHarmonic = Math.sin(breathPhase * 0.5);
     const swayRoll =
-      (Math.sin(t * 0.64) * 0.014 +
-        Math.sin(t * 0.37 + 1.15) * 0.007 +
-        breathHarmonic * 0.005) *
+      (Math.sin(t * 0.36) * 0.004 +
+        Math.sin(t * 0.22 + 1.15) * 0.002 +
+        breathHarmonic * 0.0014) *
       swayScale;
-    const swayPitch = (Math.sin(t * 0.52 + 0.4) * 0.009) * swayScale;
-    const swayYaw = (Math.sin(t * 0.43 + 2.0) * 0.012) * swayScale;
+    const swayPitch = (Math.sin(t * 0.34 + 0.4) * 0.003) * swayScale;
+    const swayYaw = (Math.sin(t * 0.26 + 2.0) * 0.004) * swayScale;
 
-    spinePitch = chestLift * 0.011 + swayPitch;
+    spinePitch = chestLift * 0.014 + swayPitch;
     chestPitch = -chestLift * 0.028 - swayPitch * 0.55;
     upperChestPitch = -chestLift * 0.016;
 
@@ -106,8 +106,8 @@ export function computeEmbodiedPostureOverlayInPlace(
     spineYaw += swayYaw * 0.45;
     chestYaw += swayYaw * 0.55;
 
-    leftShoulderRoll = shoulderLift * 0.032;
-    rightShoulderRoll = -shoulderLift * 0.032;
+    leftShoulderRoll = shoulderLift * 0.026;
+    rightShoulderRoll = -shoulderLift * 0.026;
   }
 
   // 3. Gaze-coupled curious head-roll tilt (strictly bounded ±0.07 rad)
