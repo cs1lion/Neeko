@@ -3,7 +3,11 @@ import * as THREE from 'three';
 export interface LabTextureSidecars {
   readonly faceSdfTexture?: THREE.Texture | null;
   readonly faceShadowMaskTexture?: THREE.Texture | null;
+  readonly faceBrowMaskTexture?: THREE.Texture | null;
   readonly hairSpecMaskTexture?: THREE.Texture | null;
+  readonly hairShiftMapTexture?: THREE.Texture | null;
+  readonly upperIlmTexture?: THREE.Texture | null;
+  readonly lowerIlmTexture?: THREE.Texture | null;
 }
 
 export interface LabTextureRow {
@@ -110,9 +114,17 @@ function buildRow(
     ? 'neeko_face_sdf'
     : slots.includes('sidecar:faceShadowMask')
       ? 'neeko_g4_face_shadow_mask'
-      : slots.includes('sidecar:hairSpecMask')
-        ? 'neeko_hair_spec_mask'
-        : '';
+      : slots.includes('sidecar:faceBrowMask')
+        ? 'neeko_face_brow_mask'
+        : slots.includes('sidecar:hairSpecMask')
+          ? 'neeko_hair_spec_mask'
+          : slots.includes('sidecar:hairShiftMap')
+            ? 'neeko_hair_shift_map'
+            : slots.includes('sidecar:upperIlm')
+              ? 'neeko_upper_ilm'
+              : slots.includes('sidecar:lowerIlm')
+                ? 'neeko_lower_ilm'
+                : '';
   return {
     id: tex.uuid,
     name: tex.name || sidecarFallbackName || '(unnamed texture)',
@@ -174,7 +186,11 @@ export function collectLabTextureRows(
   const sidecarEntries: Array<[THREE.Texture | null | undefined, string]> = [
     [sidecars.faceSdfTexture, 'sidecar:faceSdf'],
     [sidecars.faceShadowMaskTexture, 'sidecar:faceShadowMask'],
+    [sidecars.faceBrowMaskTexture, 'sidecar:faceBrowMask'],
     [sidecars.hairSpecMaskTexture, 'sidecar:hairSpecMask'],
+    [sidecars.hairShiftMapTexture, 'sidecar:hairShiftMap'],
+    [sidecars.upperIlmTexture, 'sidecar:upperIlm'],
+    [sidecars.lowerIlmTexture, 'sidecar:lowerIlm'],
   ];
   for (const [tex, slot] of sidecarEntries) {
     if (tex instanceof THREE.Texture) register(tex, slot, slot, 'sidecar');

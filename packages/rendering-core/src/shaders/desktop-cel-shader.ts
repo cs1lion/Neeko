@@ -69,6 +69,12 @@ export interface DesktopCelShaderHandle {
   dispose(): void;
 }
 
+export interface OutlineDistanceHandle {
+  readonly material: MToonMaterial;
+  readonly uniforms: { uCelOutlineDistanceAdaptive: { value: number } };
+  dispose(): void;
+}
+
 const VERTEX_ANCHOR_MAIN = 'void main() {';
 const FRAGMENT_ANCHOR_STRUCT = 'struct MToonMaterial {';
 
@@ -509,4 +515,102 @@ export function syncDesktopCelLighting(
     h.uniforms.uCelKeyDirWorld.value.copy(keyLightDirection).normalize();
     h.uniforms.uCelHeadUpWorld.value.copy(scratchUp);
   }
+}
+
+const OUTLINE_OFFSET_ANCHOR = 'vec3 outlineOffset = outlineWidthFactor * worldNormalLength * objectNormal;';
+
+/**
+ * Pure GLSL patcher adding camera-distance-adaptive outline width scaling
+ * to `@pixiv/three-vrm` outline `MToonMaterial` vertex shaders.
+ */
+export function injectOutlineDistanceGlsl(
+  vertexShader: string,
+): { vertexShader: string; injected: boolean } {
+  if (vertexShader.includes('uCelOutlineDistanceAdaptive')) {
+    return { vertexShader, injected: true };
+  }
+  if (!vertexShader.includes(VERTEX_ANCHOR_MAIN) || !vertexShader.includes(OUTLINE_OFFSET_ANCHOR)) {
+    return { vertexShader, injected: false };
+  }
+  let patchedVert = vertexShader.replace(
+    VERTEX_ANCHOR_MAIN,
+    `uniform float uCelOutlineDistanceAdaptive;\n${VERTEX_ANCHOR_MAIN}`,
+  );
+  patchedVert = patchedVert.replace(
+    OUTLINE_OFFSET_ANCHOR,
+    `float neekoOutlineDistScale = mix( 1.0, clamp( length( mvPosition.xyz ) * 0.65, 0.52, 1.32 ), uCelOutlineDistanceAdaptive );\n    vec3 outlineOffset = outlineWidthFactor * neekoOutlineDistScale * worldNormalLength * objectNormal;`,
+  );
+  return { vertexShader: patchedVert, injected: true };
+}
+
+const patchedOutlineMaterials = new WeakMap<MToonMaterial, OutlineDistanceHandle>();
+
+/**
+ * Patches all `isOutline === true` `MToonMaterial` instances under `root` for
+ * distance-adaptive outline thickness (C2).
+ */
+export function patchVrmOutlineMaterials(
+  root: THREE.Object3D,
+  enabled = true,
+): OutlineDistanceHandle[] {
+  const seen = new Set<MToonMaterial>();
+  const handles: OutlineDistanceHandle[] = [];
+
+  root.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (let i = 0; i < mats.length; i++) {
+      const mat = mats[i] as MToonMaterial | undefined;
+      if (!mat || (mat as { isMToonMaterial?: unknown }).isMToonMaterial !== true) continue;
+      if (mat.isOutline !== true || seen.has(mat)) continue;
+      seen.add(mat);
+
+      const existing = patchedOutlineMaterials.get(mat);
+      if (existing) {
+        existing.uniforms.uCelOutlineDistanceAdaptive.value = enabled ? 1 : 0;
+        handles.push(existing);
+        continue;
+      }
+
+      const uniforms = { uCelOutlineDistanceAdaptive: { value: enabled ? 1 : 0 } };
+      const matUniforms = mat.uniforms as Record<string, { value: unknown }>;
+      matUniforms.uCelOutlineDistanceAdaptive = uniforms.uCelOutlineDistanceAdaptive;
+
+      const prevOnBeforeCompile = mat.onBeforeCompile;
+      const prevCacheKey = mat.customProgramCacheKey;
+
+      mat.customProgramCacheKey = () => {
+        const baseKey = typeof prevCacheKey === 'function' ? prevCacheKey.call(mat) : '';
+        return `${baseKey}|neekoOutlineDist:v1`;
+      };
+
+      mat.onBeforeCompile = (
+        shader: THREE.WebGLProgramParametersWithUniforms,
+        renderer: THREE.WebGLRenderer,
+      ) => {
+        if (typeof prevOnBeforeCompile === 'function') {
+          prevOnBeforeCompile.call(mat, shader, renderer);
+        }
+        const res = injectOutlineDistanceGlsl(shader.vertexShader);
+        shader.vertexShader = res.vertexShader;
+        shader.uniforms.uCelOutlineDistanceAdaptive = uniforms.uCelOutlineDistanceAdaptive;
+      };
+
+      mat.needsUpdate = true;
+      const handle: OutlineDistanceHandle = {
+        material: mat,
+        uniforms,
+        dispose() {
+          mat.onBeforeCompile = prevOnBeforeCompile;
+          mat.customProgramCacheKey = prevCacheKey;
+          patchedOutlineMaterials.delete(mat);
+          mat.needsUpdate = true;
+        },
+      };
+      patchedOutlineMaterials.set(mat, handle);
+      handles.push(handle);
+    }
+  });
+
+  return handles;
 }

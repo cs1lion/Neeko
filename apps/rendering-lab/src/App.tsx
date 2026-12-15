@@ -5,6 +5,7 @@ import {
   NEEKO_ANIME_V1_CAL_AGX_PROFILE,
   NEEKO_BASELINE_PROFILE,
   NEEKO_G4_ANIME_PROFILE,
+  NEEKO_G7_ANIME_PROFILE,
   parseRenderingProfile,
   serializeRenderingProfile,
   TONE_MAPPING_EXPOSURE,
@@ -1563,6 +1564,7 @@ export function App() {
                     { label: 'Anime v1 (ACES 冠军)', preset: NEEKO_ANIME_V1_CAL_ACES_PROFILE },
                     { label: 'Anime v1 (AgX 兼容)', preset: NEEKO_ANIME_V1_CAL_AGX_PROFILE },
                     { label: 'G4 终版 (ACES)', preset: NEEKO_G4_ANIME_PROFILE },
+                    { label: 'G7 顶配 (ACES)', preset: NEEKO_G7_ANIME_PROFILE },
                   ] as const
                 ).map((item) => {
                   const active = profile.name === item.preset.name;

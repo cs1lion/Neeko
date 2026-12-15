@@ -5,11 +5,13 @@ import {
   NEEKO_BASELINE_PROFILE,
   snapshotMToonMaterials,
   type AnimeMaterialController,
+  type BrowThroughHandle,
   type DesktopCelShaderHandle,
   type EyeShaderHandle,
   type FaceSdfShaderHandle,
   type ModelMaterialInspection,
   type MToonMaterialSnapshot,
+  type OutlineDistanceHandle,
   type RenderingProfile,
 } from '@neeko/rendering-core';
 import {
@@ -66,12 +68,25 @@ export interface LoadedVrmAsset {
   readonly faceSdfTexture?: THREE.Texture | null;
   readonly eyeShaderHandles?: readonly EyeShaderHandle[];
   readonly faceShadowMaskTexture?: THREE.Texture | null;
+  readonly faceBrowMaskTexture?: THREE.Texture | null;
   readonly desktopCelHandles: readonly DesktopCelShaderHandle[];
   readonly animeMaterialController?: AnimeMaterialController | null;
+  readonly browThroughHandle?: BrowThroughHandle | null;
+  readonly outlineHandles?: readonly OutlineDistanceHandle[];
   readonly hairSpecMaskTexture?: THREE.Texture | null;
   readonly hairFlowMapTexture?: THREE.Texture | null;
   readonly hairStrandMaskTexture?: THREE.Texture | null;
+  readonly hairShiftMapTexture?: THREE.Texture | null;
+  readonly upperIlmTexture?: THREE.Texture | null;
+  readonly lowerIlmTexture?: THREE.Texture | null;
   readonly materials?: ModelMaterialInspection;
+}
+
+export interface ExtraVrmSidecarTextures {
+  readonly faceBrowMaskTexture?: THREE.Texture | null;
+  readonly hairShiftMapTexture?: THREE.Texture | null;
+  readonly upperIlmTexture?: THREE.Texture | null;
+  readonly lowerIlmTexture?: THREE.Texture | null;
 }
 
 export function initializeNormalizedVrm(
@@ -84,15 +99,20 @@ export function initializeNormalizedVrm(
   hairFlowMapTexture: THREE.Texture | null = null,
   hairStrandMaskTexture: THREE.Texture | null = null,
   faceShadowMaskTexture: THREE.Texture | null = null,
+  extraSidecars: ExtraVrmSidecarTextures = {},
 ): LoadedVrmAsset {
   const normalized = initializeNormalizedVrmCore(vrm, displayName, {
     renderer,
     profile,
     faceSdfTexture,
     faceShadowMaskTexture,
+    faceBrowMaskTexture: extraSidecars.faceBrowMaskTexture ?? null,
     hairSpecMaskTexture,
     hairFlowMapTexture,
     hairStrandMaskTexture,
+    hairShiftMapTexture: extraSidecars.hairShiftMapTexture ?? null,
+    upperIlmTexture: extraSidecars.upperIlmTexture ?? null,
+    lowerIlmTexture: extraSidecars.lowerIlmTexture ?? null,
     faceSdfDualChannel: faceSdfTexture !== null,
     onBeforeMeasurePose(targetVrm) {
       // Apply initial relaxed standing pose (non-T-pose) before measuring height & resetting SpringBones
@@ -210,11 +230,17 @@ export function initializeNormalizedVrm(
     faceSdfTexture: normalized.faceSdfTexture,
     eyeShaderHandles: normalized.eyeShaderHandles,
     faceShadowMaskTexture: normalized.faceShadowMaskTexture ?? null,
+    faceBrowMaskTexture: normalized.faceBrowMaskTexture ?? null,
     desktopCelHandles: normalized.desktopCelHandles,
     animeMaterialController: normalized.animeMaterialController ?? null,
+    browThroughHandle: normalized.browThroughHandle ?? null,
+    outlineHandles: normalized.outlineHandles,
     hairSpecMaskTexture: normalized.hairSpecMaskTexture,
     hairFlowMapTexture: normalized.hairFlowMapTexture ?? null,
     hairStrandMaskTexture: normalized.hairStrandMaskTexture ?? null,
+    hairShiftMapTexture: normalized.hairShiftMapTexture ?? null,
+    upperIlmTexture: normalized.upperIlmTexture ?? null,
+    lowerIlmTexture: normalized.lowerIlmTexture ?? null,
     materials: normalized.materials,
   };
 }
@@ -235,9 +261,14 @@ export async function loadVrmFromFile(
 
   const blobUrl = URL.createObjectURL(file);
   const needsAnimeMaps = Boolean(profile.materialRules.celExtension.animeMaterial?.enabled);
+  const needsBrowMask = Boolean(profile.materialRules.celExtension.browThrough?.enabled);
   let hairFlowMapTex: THREE.Texture | null = null;
   let hairStrandMaskTex: THREE.Texture | null = null;
   let faceShadowMaskTex: THREE.Texture | null = null;
+  let faceBrowMaskTex: THREE.Texture | null = null;
+  let hairShiftMapTex: THREE.Texture | null = null;
+  let upperIlmTex: THREE.Texture | null = null;
+  let lowerIlmTex: THREE.Texture | null = null;
   try {
     const loader = createVrmGltfLoader(renderer);
     const results = await Promise.allSettled([
@@ -245,21 +276,49 @@ export async function loadVrmFromFile(
       needsAnimeMaps ? loadNoColorTexture('/models/neeko_hair_flow_map.png') : Promise.resolve(null),
       needsAnimeMaps ? loadNoColorTexture('/models/neeko_hair_strand_mask.png') : Promise.resolve(null),
       needsAnimeMaps ? loadNoColorTexture('/models/neeko_g4_face_shadow_mask.png') : Promise.resolve(null),
+      needsBrowMask ? loadNoColorTexture('/models/neeko_face_brow_mask.png') : Promise.resolve(null),
+      needsAnimeMaps ? loadNoColorTexture('/models/neeko_hair_shift_map.png') : Promise.resolve(null),
+      needsAnimeMaps ? loadNoColorTexture('/models/neeko_upper_ilm.png') : Promise.resolve(null),
+      needsAnimeMaps ? loadNoColorTexture('/models/neeko_lower_ilm.png') : Promise.resolve(null),
     ]);
     hairFlowMapTex = results[1].status === 'fulfilled' ? results[1].value : null;
     hairStrandMaskTex = results[2].status === 'fulfilled' ? results[2].value : null;
     faceShadowMaskTex = results[3].status === 'fulfilled' ? results[3].value : null;
+    faceBrowMaskTex = results[4].status === 'fulfilled' ? results[4].value : null;
+    hairShiftMapTex = results[5].status === 'fulfilled' ? results[5].value : null;
+    upperIlmTex = results[6].status === 'fulfilled' ? results[6].value : null;
+    lowerIlmTex = results[7].status === 'fulfilled' ? results[7].value : null;
     if (results[0].status === 'rejected') throw results[0].reason;
     const gltf = results[0].value;
     const vrm = (gltf.userData as { vrm?: VRM }).vrm;
     if (!vrm) {
       throw new Error('模型已读取，但不包含合法的 VRM 0.x / 1.0 人形扩展数据。');
     }
-    return initializeNormalizedVrm(vrm, file.name, renderer, null, null, profile, hairFlowMapTex, hairStrandMaskTex, faceShadowMaskTex);
+    return initializeNormalizedVrm(
+      vrm,
+      file.name,
+      renderer,
+      null,
+      null,
+      profile,
+      hairFlowMapTex,
+      hairStrandMaskTex,
+      faceShadowMaskTex,
+      {
+        faceBrowMaskTexture: faceBrowMaskTex,
+        hairShiftMapTexture: hairShiftMapTex,
+        upperIlmTexture: upperIlmTex,
+        lowerIlmTexture: lowerIlmTex,
+      },
+    );
   } catch (err) {
     hairFlowMapTex?.dispose();
     hairStrandMaskTex?.dispose();
     faceShadowMaskTex?.dispose();
+    faceBrowMaskTex?.dispose();
+    hairShiftMapTex?.dispose();
+    upperIlmTex?.dispose();
+    lowerIlmTex?.dispose();
     throw err;
   } finally {
     URL.revokeObjectURL(blobUrl);
@@ -271,7 +330,7 @@ export async function loadVrmFromFile(
  * Returns `null` silently if missing (even when Vite dev server returns SPA HTML 200 fallback).
  */
 export async function tryLoadDefaultVrm(
-  url = '/models/neeko_g4_v1.vrm',
+  url = '/models/neeko_g4_v2.vrm',
   renderer?: THREE.WebGLRenderer,
   profile: RenderingProfile = NEEKO_BASELINE_PROFILE,
 ): Promise<LoadedVrmAsset | null> {
@@ -288,19 +347,39 @@ export async function tryLoadDefaultVrm(
     try {
       const loader = createVrmGltfLoader(renderer);
       const needsAnimeHairMaps = Boolean(profile.materialRules.celExtension.animeMaterial?.enabled);
-      const [gltf, faceSdfTex, hairSpecMaskTex, hairFlowMapTex, hairStrandMaskTex, faceShadowMaskTex] =
-        await Promise.all([
-          loader.loadAsync(blobUrl),
-          loadNoColorTexture('/models/neeko_face_sdf.png'),
-          loadNoColorTexture('/models/neeko_hair_spec_mask.png'),
-          needsAnimeHairMaps
-            ? loadNoColorTexture('/models/neeko_hair_flow_map.png')
-            : Promise.resolve(null),
-          needsAnimeHairMaps
-            ? loadNoColorTexture('/models/neeko_hair_strand_mask.png')
-            : Promise.resolve(null),
-          loadNoColorTexture('/models/neeko_g4_face_shadow_mask.png'),
-        ]);
+      const needsBrowMask = Boolean(profile.materialRules.celExtension.browThrough?.enabled);
+      const faceSdfUrl = profile.materialRules.celExtension.faceSdf.horizontalProj
+        ? '/models/neeko_face_sdf_g7.png'
+        : '/models/neeko_face_sdf.png';
+      const [
+        gltf,
+        faceSdfTex,
+        hairSpecMaskTex,
+        hairFlowMapTex,
+        hairStrandMaskTex,
+        faceShadowMaskTex,
+        faceBrowMaskTex,
+        hairShiftMapTex,
+        upperIlmTex,
+        lowerIlmTex,
+      ] = await Promise.all([
+        loader.loadAsync(blobUrl),
+        loadNoColorTexture(faceSdfUrl),
+        loadNoColorTexture('/models/neeko_hair_spec_mask.png'),
+        needsAnimeHairMaps
+          ? loadNoColorTexture('/models/neeko_hair_flow_map.png')
+          : Promise.resolve(null),
+        needsAnimeHairMaps
+          ? loadNoColorTexture('/models/neeko_hair_strand_mask.png')
+          : Promise.resolve(null),
+        loadNoColorTexture('/models/neeko_g4_face_shadow_mask.png'),
+        needsBrowMask ? loadNoColorTexture('/models/neeko_face_brow_mask.png') : Promise.resolve(null),
+        needsAnimeHairMaps
+          ? loadNoColorTexture('/models/neeko_hair_shift_map.png')
+          : Promise.resolve(null),
+        needsAnimeHairMaps ? loadNoColorTexture('/models/neeko_upper_ilm.png') : Promise.resolve(null),
+        needsAnimeHairMaps ? loadNoColorTexture('/models/neeko_lower_ilm.png') : Promise.resolve(null),
+      ]);
       const vrm = (gltf.userData as { vrm?: VRM }).vrm;
       if (!vrm) {
         faceSdfTex?.dispose();
@@ -308,9 +387,13 @@ export async function tryLoadDefaultVrm(
         hairFlowMapTex?.dispose();
         hairStrandMaskTex?.dispose();
         faceShadowMaskTex?.dispose();
+        faceBrowMaskTex?.dispose();
+        hairShiftMapTex?.dispose();
+        upperIlmTex?.dispose();
+        lowerIlmTex?.dispose();
         return null;
       }
-      const displayName = url.split('/').pop() || 'neeko_g4_v1.vrm';
+      const displayName = url.split('/').pop() || 'neeko_g4_v2.vrm';
       return initializeNormalizedVrm(
         vrm,
         displayName,
@@ -321,6 +404,12 @@ export async function tryLoadDefaultVrm(
         hairFlowMapTex,
         hairStrandMaskTex,
         faceShadowMaskTex,
+        {
+          faceBrowMaskTexture: faceBrowMaskTex,
+          hairShiftMapTexture: hairShiftMapTex,
+          upperIlmTexture: upperIlmTex,
+          lowerIlmTexture: lowerIlmTex,
+        },
       );
     } finally {
       URL.revokeObjectURL(blobUrl);
@@ -344,12 +433,18 @@ export function disposeLoadedVrm(asset: LoadedVrmAsset | null): void {
     desktopCelHandles: asset.desktopCelHandles,
     eyeShaderHandles: asset.eyeShaderHandles,
     animeMaterialController: asset.animeMaterialController ?? null,
+    browThroughHandle: asset.browThroughHandle ?? null,
+    outlineHandles: asset.outlineHandles,
     faceSdfHandles: asset.faceSdfHandles,
     faceSdfTexture: asset.faceSdfTexture ?? null,
     faceShadowMaskTexture: asset.faceShadowMaskTexture ?? null,
+    faceBrowMaskTexture: asset.faceBrowMaskTexture ?? null,
     hairSpecMaskTexture: asset.hairSpecMaskTexture ?? null,
     hairFlowMapTexture: asset.hairFlowMapTexture ?? null,
     hairStrandMaskTexture: asset.hairStrandMaskTexture ?? null,
+    hairShiftMapTexture: asset.hairShiftMapTexture ?? null,
+    upperIlmTexture: asset.upperIlmTexture ?? null,
+    lowerIlmTexture: asset.lowerIlmTexture ?? null,
     materials: asset.materials ?? {
       total: 0,
       mtoon: 0,

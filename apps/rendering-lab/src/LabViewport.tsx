@@ -7,6 +7,7 @@ import {
   createAvatarQaMaterialCache,
   createLookDevComposerPipeline,
   DEFAULT_ANIME_MATERIAL_CONFIG,
+  DEFAULT_BROW_THROUGH_CONFIG,
   DEFAULT_EYE_SHADER_CONFIG,
   disposeAvatarQaMaterialCache,
   LOOKDEV_LIGHTING_MATRIX,
@@ -14,6 +15,7 @@ import {
   syncDesktopCelLighting,
   syncEyeShaderConfig,
   syncEyeShaderLighting,
+  syncEyeShaderTime,
   syncFaceSdfFromHeadObject,
   TONE_MAPPING_EXPOSURE,
   type AvatarQaMaterialCache,
@@ -59,10 +61,15 @@ import { collectLabTextureRows, type LabTextureRow } from './texture-inspector.j
 
 export const DEFAULT_NEEKO_VRM_URL = '/models/neeko.vrm';
 export const DEFAULT_FACE_SDF_URL = '/models/neeko_face_sdf.png';
+export const DEFAULT_FACE_SDF_G7_URL = '/models/neeko_face_sdf_g7.png';
 export const DEFAULT_FACE_SHADOW_MASK_URL = '/models/neeko_g4_face_shadow_mask.png';
+export const DEFAULT_FACE_BROW_MASK_URL = '/models/neeko_face_brow_mask.png';
 export const DEFAULT_HAIR_SPEC_MASK_URL = '/models/neeko_hair_spec_mask.png';
 export const DEFAULT_HAIR_FLOW_MAP_URL = '/models/neeko_hair_flow_map.png';
 export const DEFAULT_HAIR_STRAND_MASK_URL = '/models/neeko_hair_strand_mask.png';
+export const DEFAULT_HAIR_SHIFT_MAP_URL = '/models/neeko_hair_shift_map.png';
+export const DEFAULT_UPPER_ILM_URL = '/models/neeko_upper_ilm.png';
+export const DEFAULT_LOWER_ILM_URL = '/models/neeko_lower_ilm.png';
 
 /**
  * Resolves the default model URL from the optional `?model=/models/<file>.vrm`
@@ -241,7 +248,11 @@ function buildLabModelInspection(asset: NormalizedVrmAsset): LabModelInspection 
   const textureRows = collectLabTextureRows(asset.vrm.scene, {
     faceSdfTexture: asset.faceSdfTexture,
     faceShadowMaskTexture: asset.faceShadowMaskTexture,
+    faceBrowMaskTexture: asset.faceBrowMaskTexture,
     hairSpecMaskTexture: asset.hairSpecMaskTexture,
+    hairShiftMapTexture: asset.hairShiftMapTexture,
+    upperIlmTexture: asset.upperIlmTexture,
+    lowerIlmTexture: asset.lowerIlmTexture,
   });
 
   return {
@@ -486,6 +497,9 @@ function LabScene({
   }, [activePreset, presetRequestSeq, fovOverride]);
 
   const animeMaterialEnabled = Boolean(profile.materialRules.celExtension.animeMaterial?.enabled);
+  const faceSdfHorizontalProj = Boolean(profile.materialRules.celExtension.faceSdf.horizontalProj);
+  const browThroughEnabled = Boolean(profile.materialRules.celExtension.browThrough?.enabled);
+  const outlineDistanceAdaptive = Boolean(profile.materialRules.celExtension.outlineDistanceAdaptive);
 
   // 5. Load / swap VRM model via @neeko/vrm-adapter and strictly dispose previous GPU resources
   useEffect(() => {
@@ -494,6 +508,7 @@ function LabScene({
 
     const loadTask = async (): Promise<void> => {
       try {
+        const useG7Sdf = Boolean(profileRef.current.materialRules.celExtension.faceSdf.horizontalProj);
         const loaded =
           modelSource.kind === 'default'
             ? await (() => {
@@ -502,11 +517,15 @@ function LabScene({
                   renderer: gl,
                   profile: profileRef.current,
                   sidecarMaps: {
-                    faceSdfUrl: DEFAULT_FACE_SDF_URL,
+                    faceSdfUrl: useG7Sdf ? DEFAULT_FACE_SDF_G7_URL : DEFAULT_FACE_SDF_URL,
                     faceShadowMaskUrl: DEFAULT_FACE_SHADOW_MASK_URL,
+                    faceBrowMaskUrl: DEFAULT_FACE_BROW_MASK_URL,
                     hairSpecMaskUrl: DEFAULT_HAIR_SPEC_MASK_URL,
                     hairFlowMapUrl: DEFAULT_HAIR_FLOW_MAP_URL,
                     hairStrandMaskUrl: DEFAULT_HAIR_STRAND_MASK_URL,
+                    hairShiftMapUrl: DEFAULT_HAIR_SHIFT_MAP_URL,
+                    upperIlmUrl: DEFAULT_UPPER_ILM_URL,
+                    lowerIlmUrl: DEFAULT_LOWER_ILM_URL,
                   },
                   displayName: defaultUrl.split('/').pop() ?? 'neeko.vrm',
                 });
@@ -516,8 +535,12 @@ function LabScene({
                 profile: profileRef.current,
                 sidecarMaps: {
                   faceShadowMaskUrl: DEFAULT_FACE_SHADOW_MASK_URL,
+                  faceBrowMaskUrl: DEFAULT_FACE_BROW_MASK_URL,
                   hairFlowMapUrl: DEFAULT_HAIR_FLOW_MAP_URL,
                   hairStrandMaskUrl: DEFAULT_HAIR_STRAND_MASK_URL,
+                  hairShiftMapUrl: DEFAULT_HAIR_SHIFT_MAP_URL,
+                  upperIlmUrl: DEFAULT_UPPER_ILM_URL,
+                  lowerIlmUrl: DEFAULT_LOWER_ILM_URL,
                 },
               });
 
@@ -575,7 +598,7 @@ function LabScene({
     return () => {
       cancelled = true;
     };
-  }, [gl, modelSource, animeMaterialEnabled]);
+  }, [gl, modelSource, animeMaterialEnabled, faceSdfHorizontalProj, browThroughEnabled, outlineDistanceAdaptive]);
 
   // Cleanup active VRM + QA cache on unmount
   useEffect(() => {
@@ -649,8 +672,32 @@ function LabScene({
         handle.uniforms.uFaceShadowMaskMap.value ? 1 : 0;
       handle.uniforms.uFaceShadowMaskStrength.value = sdf.maskStrength ?? 0.7;
       handle.uniforms.uBangShadowStrength.value = sdf.bangShadowStrength ?? 0.42;
+      handle.uniforms.uSdfHorizontalProj.value = sdf.horizontalProj ? 1 : 0;
     }
   }, [profile.materialRules.celExtension.faceSdf]);
+
+  // 7d. Sync G7 BrowThrough & OutlineDistance handles when attached
+  useEffect(() => {
+    const asset = assetRef.current;
+    if (!asset) return;
+    if (asset.browThroughHandle) {
+      asset.browThroughHandle.sync(
+        profile.materialRules.celExtension.browThrough ?? {
+          ...DEFAULT_BROW_THROUGH_CONFIG,
+          enabled: false,
+        },
+      );
+    }
+    if (asset.outlineHandles) {
+      const adaptive = profile.materialRules.celExtension.outlineDistanceAdaptive ? 1 : 0;
+      for (let i = 0; i < asset.outlineHandles.length; i++) {
+        asset.outlineHandles[i]!.uniforms.uCelOutlineDistanceAdaptive.value = adaptive;
+      }
+    }
+  }, [
+    profile.materialRules.celExtension.browThrough,
+    profile.materialRules.celExtension.outlineDistanceAdaptive,
+  ]);
 
   // 7b. Sync Anime Material live uniforms when attached
   useEffect(() => {
@@ -759,6 +806,7 @@ function LabScene({
 
       if (asset.eyeShaderHandles && asset.eyeShaderHandles.length > 0) {
         syncEyeShaderLighting(asset.eyeShaderHandles, keyDirScratchRef.current);
+        syncEyeShaderTime(asset.eyeShaderHandles, _state.clock.elapsedTime);
       }
     }
 
@@ -870,6 +918,7 @@ export const LabViewport = forwardRef<LabViewportHandle, LabViewportProps>(
         gl={{
           antialias: false,
           alpha: false,
+          stencil: true,
           powerPreference: 'high-performance',
           preserveDrawingBuffer: true,
           toneMapping: THREE.AgXToneMapping,

@@ -12,7 +12,15 @@ const BASIS_DIR = path.join(PUBLIC_DIR, 'basis');
 const MODELS_DIR = path.join(PUBLIC_DIR, 'models');
 const NEEKO_VRM_PATH = path.join(MODELS_DIR, 'neeko.vrm');
 const NEEKO_G4_VRM_PATH = path.join(MODELS_DIR, 'neeko_g4_v1.vrm');
+const NEEKO_G7_VRM_PATH = path.join(MODELS_DIR, 'neeko_g4_v2.vrm');
 const NEEKO_G4_FACE_SHADOW_MASK_PATH = path.join(MODELS_DIR, 'neeko_g4_face_shadow_mask.png');
+const NEEKO_G7_SIDECARS = [
+  'neeko_face_brow_mask.png',
+  'neeko_face_sdf_g7.png',
+  'neeko_hair_shift_map.png',
+  'neeko_upper_ilm.png',
+  'neeko_lower_ilm.png',
+] as const;
 const ANIMATIONS_MANIFEST_PATH = path.join(ANIMATIONS_DIR, 'manifest.json');
 const FILLERS_MANIFEST_PATH = path.join(PUBLIC_DIR, 'audio/fillers/manifest.json');
 const FOLEY_MANIFEST_PATH = path.join(PUBLIC_DIR, 'audio/foley/manifest.json');
@@ -510,5 +518,34 @@ describe('VRM KTX2 runtime & GPU VRAM budget guard', () => {
     expect(materialNames.has('Neeko_Eye_Iris')).toBe(true);
     expect(materialNames.has('Neeko_Eye_Cornea')).toBe(true);
     expect(materialNames.has('Neeko_Hair_Bangs')).toBe(true);
+  });
+
+  it('verifies G7 production sidecars and neeko_g4_v2.vrm (if present)', () => {
+    for (const fileName of NEEKO_G7_SIDECARS) {
+      const sidecarPath = path.join(MODELS_DIR, fileName);
+      expect(fs.existsSync(sidecarPath)).toBe(true);
+      const header = parseImageHeader(fs.readFileSync(sidecarPath));
+      expect(header.format).toBe('png');
+      expect(header.width).toBeGreaterThanOrEqual(512);
+      expect(header.height).toBeGreaterThanOrEqual(512);
+    }
+    if (!fs.existsSync(NEEKO_G7_VRM_PATH)) return;
+    const parsed = parseGlb(NEEKO_G7_VRM_PATH);
+    const extensionsUsed = parsed.json.extensionsUsed ?? [];
+    expect(extensionsUsed).toContain('VRMC_vrm');
+    expect(extensionsUsed).toContain('KHR_texture_basisu');
+    expect(parsed.json.extensions?.VRMC_vrm?.specVersion).toBe('1.0');
+    let maxFaceMorphTargets = 0;
+    for (const mesh of parsed.json.meshes ?? []) {
+      const count = mesh.primitives?.[0]?.targets?.length ?? 0;
+      if (/face|head/i.test(mesh.name ?? '')) maxFaceMorphTargets = Math.max(maxFaceMorphTargets, count);
+    }
+    expect(maxFaceMorphTargets).toBeGreaterThanOrEqual(MIN_FACE_MORPH_TARGETS);
+    const materialNames = new Set((parsed.json.materials ?? []).map((m) => m.name ?? ''));
+    expect(materialNames.has('Neeko_Eye_Iris')).toBe(true);
+    expect(materialNames.has('Neeko_Eye_Cornea')).toBe(true);
+    expect(materialNames.has('Neeko_Hair_Bangs')).toBe(true);
+    expect(materialNames.has('Mat_Sclera')).toBe(true);
+    expect(materialNames.has('Mat_LipRim')).toBe(true);
   });
 });

@@ -20,6 +20,7 @@ export interface FaceSdfUniforms {
   uHasFaceShadowMaskMap: { value: number };
   uFaceShadowMaskStrength: { value: number };
   uBangShadowStrength: { value: number };
+  uSdfHorizontalProj: { value: number };
 }
 
 export interface FaceSdfShaderOptions {
@@ -45,6 +46,8 @@ export interface FaceSdfShaderOptions {
   maskStrength?: number;
   /** Forehead bang shadow attenuation strength [0, 1] (default 0.42). */
   bangShadowStrength?: number;
+  /** When true (G7), project light direction onto head horizontal plane & decouple noisy ShadowMap from SDF. */
+  horizontalProj?: boolean;
 }
 
 export interface FaceSdfShaderHandle {
@@ -90,6 +93,7 @@ uniform sampler2D uFaceShadowMaskMap;
 uniform float uHasFaceShadowMaskMap;
 uniform float uFaceShadowMaskStrength;
 uniform float uBangShadowStrength;
+uniform float uSdfHorizontalProj;
 varying vec2 vFaceSdfUv;
 
 void computeFaceSdfShading(
@@ -100,6 +104,12 @@ void computeFaceSdfShading(
   vec3 fwd = normalize( uHeadForward );
   vec3 rgt = normalize( uHeadRight );
   vec3 lDir = normalize( uSdfLightDir );
+  if ( uSdfHorizontalProj > 0.5 ) {
+    vec3 headUp = normalize( cross( rgt, fwd ) );
+    vec3 lHoriz = lDir - headUp * dot( lDir, headUp );
+    float hLen = length( lHoriz );
+    lDir = ( hLen > 1e-4 ) ? ( lHoriz / hLen ) : fwd;
+  }
   float frontDot = dot( fwd, lDir );
   float rightDot = dot( rgt, lDir );
   vec2 sdfUv = ( uSdfDualChannel < 0.5 && rightDot < 0.0 ) ? vec2( 1.0 - vFaceSdfUv.x, vFaceSdfUv.y ) : vFaceSdfUv;
@@ -107,7 +117,8 @@ void computeFaceSdfShading(
   float sdfVal = ( uSdfDualChannel > 0.5 && rightDot < 0.0 ) ? sdfSample.g : sdfSample.r;
   float angleThreshold = acos( clamp( frontDot, -1.0, 1.0 ) ) / 3.14159265;
   float soft = max( 0.005, uSdfSoftness );
-  float lit = smoothstep( angleThreshold - soft, angleThreshold + soft, sdfVal ) * shadow;
+  float shadowGate = ( uSdfHorizontalProj > 0.5 ) ? mix( 1.0, shadow, 0.20 ) : shadow;
+  float lit = smoothstep( angleThreshold - soft, angleThreshold + soft, sdfVal ) * shadowGate;
   float penumbra = 1.0 - abs( lit * 2.0 - 1.0 );
   vec3 rampColor = mix( uSdfSssInnerColor, uSdfSssOuterColor, lit );
   outSdfLit = lit;
@@ -260,6 +271,9 @@ export function patchMToonFaceSdfShader(
     if (options.bangShadowStrength !== undefined) {
       existing.uniforms.uBangShadowStrength.value = options.bangShadowStrength;
     }
+    if (options.horizontalProj !== undefined) {
+      existing.uniforms.uSdfHorizontalProj.value = options.horizontalProj ? 1 : 0;
+    }
     return existing;
   }
 
@@ -283,6 +297,7 @@ export function patchMToonFaceSdfShader(
     uHasFaceShadowMaskMap: { value: shadowMaskTexture ? 1 : 0 },
     uFaceShadowMaskStrength: { value: options.maskStrength ?? 0.7 },
     uBangShadowStrength: { value: options.bangShadowStrength ?? 0.42 },
+    uSdfHorizontalProj: { value: options.horizontalProj ? 1 : 0 },
   };
 
   const matUniforms = material.uniforms as Record<string, { value: unknown }>;
@@ -301,6 +316,7 @@ export function patchMToonFaceSdfShader(
   matUniforms.uHasFaceShadowMaskMap = uniforms.uHasFaceShadowMaskMap;
   matUniforms.uFaceShadowMaskStrength = uniforms.uFaceShadowMaskStrength;
   matUniforms.uBangShadowStrength = uniforms.uBangShadowStrength;
+  matUniforms.uSdfHorizontalProj = uniforms.uSdfHorizontalProj;
 
   const prevOnBeforeCompile = material.onBeforeCompile;
   const prevCacheKey = material.customProgramCacheKey;
@@ -337,6 +353,7 @@ export function patchMToonFaceSdfShader(
     shader.uniforms.uHasFaceShadowMaskMap = uniforms.uHasFaceShadowMaskMap;
     shader.uniforms.uFaceShadowMaskStrength = uniforms.uFaceShadowMaskStrength;
     shader.uniforms.uBangShadowStrength = uniforms.uBangShadowStrength;
+    shader.uniforms.uSdfHorizontalProj = uniforms.uSdfHorizontalProj;
   };
 
   material.needsUpdate = true;

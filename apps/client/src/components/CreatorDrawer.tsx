@@ -381,7 +381,7 @@ export function CreatorDrawer({
   lookDevQa = DEFAULT_LOOKDEV_QA_STATE,
   onLookDevQaChange,
   onResetLookDevQa,
-  renderingProfileId = 'g4_anime',
+  renderingProfileId = 'g7_anime',
   onRenderingProfileChange,
 }: CreatorDrawerProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -1300,6 +1300,7 @@ export function CreatorDrawer({
                         <div className="grid grid-cols-2 gap-1.5">
                           {(
                             [
+                              { id: 'g7_anime', label: 'G7 顶配 (ACES)' },
                               { id: 'g4_anime', label: 'G4 终版 (ACES)' },
                               { id: 'anime_v1_aces', label: 'Anime v1 (ACES)' },
                               { id: 'anime_v1_agx', label: 'Anime v1 (AgX)' },

@@ -1,4 +1,5 @@
 import type { VoiceBodyOutfit, VoiceBodyPosture } from '@neeko/protocol';
+import { NEEKO_G7_ANIME_PROFILE } from '@neeko/rendering-core';
 import { useFrame, useThree } from '@react-three/fiber';
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
@@ -7,7 +8,11 @@ import {
   clampAnimationTimeScale,
   type LookDevToneMappingMode,
 } from '../engine/lookdev-qa.js';
-import { syncVoiceLipSyncInputs, type SceneBridge } from './scene-bridge.js';
+import {
+  syncVoiceLipSyncInputs,
+  type ClientRenderingProfileId,
+  type SceneBridge,
+} from './scene-bridge.js';
 
 function resolveThreeToneMapping(mode: LookDevToneMappingMode): THREE.ToneMapping {
   switch (mode) {
@@ -58,6 +63,7 @@ export function RenderController({
   const lastRoomNotifSeqRef = useRef(0);
   const lastChoreoIdRef = useRef(bridge.runtime.frame.choreography.activeComboId);
   const appliedToneMappingRef = useRef<LookDevToneMappingMode | null>(null);
+  const appliedProfileIdRef = useRef<ClientRenderingProfileId | null>(null);
   const lastBodyPostureRef = useRef<VoiceBodyPosture>('stand');
   const lastChoreographyOutfitRef = useRef<VoiceBodyOutfit>('work');
 
@@ -66,12 +72,19 @@ export function RenderController({
     const rawDt = bridge.lastFrameDeltaSec;
     const dt = bridge.scaledFrameDeltaSec;
 
-    // 0. Sync QA Tone Mapping + auto turntable light rotation (zero heap allocation)
+    // 0. Sync QA Tone Mapping + profile exposure + auto turntable light rotation (zero heap allocation)
     const qa = bridge.lookDevQa;
-    if (appliedToneMappingRef.current !== qa.toneMapping) {
+    if (
+      appliedToneMappingRef.current !== qa.toneMapping ||
+      appliedProfileIdRef.current !== bridge.renderingProfileId
+    ) {
       appliedToneMappingRef.current = qa.toneMapping;
+      appliedProfileIdRef.current = bridge.renderingProfileId;
       gl.toneMapping = resolveThreeToneMapping(qa.toneMapping);
-      gl.toneMappingExposure = TONE_MAPPING_EXPOSURE[qa.toneMapping];
+      gl.toneMappingExposure =
+        bridge.renderingProfileId === 'g7_anime' && qa.toneMapping === 'ACES'
+          ? NEEKO_G7_ANIME_PROFILE.renderer.exposure
+          : TONE_MAPPING_EXPOSURE[qa.toneMapping];
     }
     bridge.inputs.lookDevPreset = qa.lightingPreset;
     if (qa.turntableAutoSpin && rawDt > 0) {

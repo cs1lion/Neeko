@@ -152,6 +152,8 @@ export function createLookDevComposerPipeline(
     {
       type: THREE.HalfFloatType,
       samples: msaaSamples,
+      depthBuffer: true,
+      stencilBuffer: true,
     },
   );
 

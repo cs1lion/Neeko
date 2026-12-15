@@ -2,16 +2,16 @@
 
 > **Rule**: Strictly ≤80 lines. Update at the end of every session/PR so any new session recovers exact progress in <2 minutes.
 
-- **Last Updated**: 2026-12-15 (M7.0–M7.3 + B4 memory evolution committed on `main` @ `52c73b6`; starting M8 orchestration finale in isolated worktree)
+- **Last Updated**: 2026-12-15 (G0–G6 leg-fix + G7 Luminous Anime LookDev merged on `main`; M8 orchestration in `D:\Neeko-m8-orchestration`)
 - **Active Plan**: M8 Language × Voice × 2D/3D Orchestration Finale (`M8.0`–`M8.6`, `D-M8-1=A`, `D-M8-2=A`, `D-M8-3=worktree`) · prior [docs/memory/M7_EVOLUTION_LOG.md](memory/M7_EVOLUTION_LOG.md) & [docs/FLOW_CLOSURE_PLAN.md](FLOW_CLOSURE_PLAN.md)
 - **Current Slice**: **M8.0** complete on `main` → entering **M8.1** (11 flow-race/sleep/zero-alloc fixes) on `feat/m8-orchestration-finale` (`D:\Neeko-m8-orchestration`).
 - **Project Board (SSOT)**: [Neeko Evolution Board #1](https://github.com/users/cs1lion/projects/1) (sync at M-stage milestones per D-07)
 - **Green Gate Baseline**: `pnpm typecheck` PASS; `pnpm lint:arch` 13/13; `pnpm test` 155 files / 882 tests (154/155 concurrent + `platform.test.ts` 5/5 isolated PASS); `pnpm eval:golden` 29/29; `pnpm eval:l1` 6/6 (`5k p95=2.81ms`); `pnpm eval:memory` PASS (`1159x` vs 2B); `pnpm verify:all` 5/5 pillars PASS (memory 27/27·30 gates, sync 32/32·11 gates, chaos 6/6, agent 6/6, self_evo 4/4); `pnpm verify:closure` 6/6 acts·73 checks; `eval-memory-l3.ts --dry-run` (20 scenarios & 50 SMR probes) PASS.
 - **Workspace Snapshot**:
-  - `D:\Neeko-project` (`main`) — clean integration tree @ `52c73b6` (M7 + B4)
+  - `D:\Neeko-project` (`main`) — clean integration tree (M7 + B4 + G0–G7 LookDev)
   - `D:\Neeko-m8-orchestration` (`feat/m8-orchestration-finale`) — M8 active worktree
   - `D:\Neeko-agent-base` (`feat/agent-base-v2` @ `c5be89f`) & `D:\Neeko-orchestrator` (`feat/performance-orchestrator` @ `3f575f9`) — merged
-  - `D:\Neeko-Mem` — docs archived to `docs/memory/`; `D:\Neeko-rendering-lab` untouched
+  - `D:\Neeko-Mem` — docs archived to `docs/memory/`; `D:\Neeko-rendering-lab` removed (G0–G7 merged)
 
 ## 1. Completed Flow-Closure Slices
 - **M0** `[x]`: orchestrator checkpoint `d45ec02`, docs `2ee66b8`, agent-base merge `fa17d97`, L4 security paths + Rule 12 `48ba206`, orchestrator rebase `3f575f9`.
@@ -22,6 +22,8 @@
 - **M5** `[x]`: `b6fc107` + merge `3985c20` (numeric-only TelemetryDigestor, N>=30 tolerance gating, legal `telemetry_aggregate` SelfEvo bridge, zero prose leakage, verify:self-evo/all); `fd4bbb3` (production span attrs: voice/embodiment tts_vendor, segment_text_chars, memory fast_confidence/escalated; protocol/stitcher/controller/gateway wiring).
 - **M6** `[~]`: M6.1 `c72d511` (`pnpm verify:closure` deterministic 6-act loop 6/6·73 checks PASS; real LLM/mic not run locally; 390×844 offline preview visual check done, live caption overlay not exercised); M6.2 `439b58f` + merge `91cd2c0` (digest pin, compose config, live coding_net egress injection, zero-secret sandbox env, durable restart tests; current-code image rebuild blocked by slow external downloads).
 - **M7** `[x]` (`c47cd55` + `f3de6fb` + `68cd1e4` + `719f32b` + `8150be0` + `a61180e` + `245a0a8` + `52c73b6` — see [docs/memory/M7_EVOLUTION_LOG.md](memory/M7_EVOLUTION_LOG.md)): M7.0 (shared `evidence.ts` active/expired view, append-order provenance + tail-first lookup, text-only cards & `FixedClock` parity, Stage A cache-safe work membrane, 25ms wake-abort fuse); M7.1 (flexible `mind`/`dreaming` model routing with keyless loopback, `DISABLE_THINKING`, end-to-end timeouts, `/internal/health` routes, OTel `gen_ai.request.model` + USD accounting, 4-state hybrid escalation gate); M7.2 (cross-channel B2/B3/B4/B5/B7/B8 closure: live 3D somatic delta, voice `firedCardIds` reset & `turnTainted`/highlight micro-consolidation, aggregated somatic events & live `user.somatic_trace` bias, fuzzy mention cooldown, clean control-plane remote-task facts, open-loop summary recompute & auto timers, Dreaming full preview/baseline guard/anti-self-provenance); M7.3 (`asOfIso` causal cutoff, 50-probe `smr-probes-v1.jsonl` + 4-arm `eval-memory-l3.ts` Knowing-Using Gap, `digest-telemetry.ts` L2 targets & single-sided `escalation_benefit` calibration).
+
+- **G0–G7 Rendering LookDev** `[x]`: G0–G6 (`4a9749d`, incl. leg red-stripe texture fix `e9ea099`) + G7 Luminous Anime LookDev (`NEEKO_G7_ANIME_PROFILE` ACES@1.08, `neeko_g4_v2.vrm` 24.67 MB / 28.08 MB VRAM, Stencil Brow/Lash Through Bangs, sculpted horizontal-proj Face SDF + 2D SSS, backlit-only Hair Rim + Jagged Shift Map, Blender AO ILM + defaceted jacket + left-leg stocking translucency, distance-adaptive colored outlines, Loft D2 fill separation & SelectiveBloom profile sync; 66 DC desktop / 48 DC mobile, 0.0% skin clip).
 
 ## 2. Next Concrete Step
 1. Execute **M8.1** (11 flow-race, InstaBox sleep & `useFrame` zero-alloc fixes) on `feat/m8-orchestration-finale` (`D:\Neeko-m8-orchestration`).

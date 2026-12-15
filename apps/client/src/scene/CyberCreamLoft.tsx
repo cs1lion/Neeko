@@ -449,18 +449,22 @@ export function CyberCreamLoft({
       lighting.bgBottomRgb[2],
     );
 
-    // 2. 3-Point Anime Lighting + Turntable Key Light + Optional v1_cal Cool Fill Light
+    // 2. 3-Point Anime Lighting + Turntable Key Light + Layered Fill Separation (v1_cal / G7)
     const animeLayeredLighting =
       bridge.renderingProfileId !== 'baseline' && bridge.lookDevQa.lightingPreset === 'default';
+    const g7LayeredLighting =
+      bridge.renderingProfileId === 'g7_anime' && bridge.lookDevQa.lightingPreset === 'default';
     if (keyLightRef.current) {
       keyLightRef.current.color.setRGB(
         lighting.keyColorRgb[0],
         lighting.keyColorRgb[1],
         lighting.keyColorRgb[2],
       );
-      keyLightRef.current.intensity = animeLayeredLighting
-        ? lighting.keyIntensity * (1.25 / 1.15)
-        : lighting.keyIntensity;
+      keyLightRef.current.intensity = g7LayeredLighting
+        ? lighting.keyIntensity * (1.42 / 1.15)
+        : animeLayeredLighting
+          ? lighting.keyIntensity * (1.25 / 1.15)
+          : lighting.keyIntensity;
       const [kx, ky, kz] = computeTurntableLightPosition(
         bridge.lookDevQa.turntableAzimuthDeg,
         bridge.lookDevQa.turntableElevationDeg,
@@ -470,7 +474,18 @@ export function CyberCreamLoft({
       keyLightRef.current.position.set(kx, ky, kz);
     }
     if (fillLightRef.current) {
-      if (animeLayeredLighting) {
+      if (g7LayeredLighting) {
+        // D2: warm-neutral front-left fill lifts skin & separates Neeko from dark Loft backdrop
+        const [fx, fy, fz] = computeTurntableLightPosition(
+          bridge.lookDevQa.turntableAzimuthDeg - 76,
+          14,
+          3.2,
+          1.1,
+        );
+        fillLightRef.current.position.set(fx, fy, fz);
+        fillLightRef.current.color.setRGB(1.0, 0.9333, 0.9647);
+        fillLightRef.current.intensity = 0.52;
+      } else if (animeLayeredLighting) {
         const [fx, fy, fz] = computeTurntableLightPosition(
           bridge.lookDevQa.turntableAzimuthDeg - 95,
           18,
@@ -490,9 +505,11 @@ export function CyberCreamLoft({
         lighting.rimColorRgb[1],
         lighting.rimColorRgb[2],
       );
-      rimLightRef.current.intensity = animeLayeredLighting
-        ? lighting.rimIntensity * (1.45 / 1.15)
-        : lighting.rimIntensity;
+      rimLightRef.current.intensity = g7LayeredLighting
+        ? lighting.rimIntensity * (1.35 / 1.15)
+        : animeLayeredLighting
+          ? lighting.rimIntensity * (1.45 / 1.15)
+          : lighting.rimIntensity;
     }
     if (hemiLightRef.current) {
       hemiLightRef.current.color.setRGB(
@@ -505,9 +522,11 @@ export function CyberCreamLoft({
         lighting.shadowTintRgb[1],
         lighting.shadowTintRgb[2],
       );
-      hemiLightRef.current.intensity = animeLayeredLighting
-        ? lighting.ambientIntensity * (0.42 / 0.72)
-        : lighting.ambientIntensity;
+      hemiLightRef.current.intensity = g7LayeredLighting
+        ? lighting.ambientIntensity * (0.54 / 0.72)
+        : animeLayeredLighting
+          ? lighting.ambientIntensity * (0.42 / 0.72)
+          : lighting.ambientIntensity;
     }
     const iblTarget = iblTargetRef.current;
     if (iblTarget) {
@@ -517,13 +536,17 @@ export function CyberCreamLoft({
         scene.environment = desiredEnvironment;
       }
       scene.environmentIntensity = iblEnabled
-        ? animeLayeredLighting
+        ? g7LayeredLighting
           ? qualityTier === 'eco'
-            ? 0.16
-            : 0.2
-          : qualityTier === 'eco'
-            ? 0.22
-            : 0.28
+            ? 0.18
+            : 0.24
+          : animeLayeredLighting
+            ? qualityTier === 'eco'
+              ? 0.16
+              : 0.2
+            : qualityTier === 'eco'
+              ? 0.22
+              : 0.28
         : 0;
     }
     if (lampLightRef.current) {

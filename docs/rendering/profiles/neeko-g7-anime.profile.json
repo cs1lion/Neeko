@@ -1,0 +1,123 @@
+{
+  "version": "1.0",
+  "name": "neeko-g7-anime",
+  "renderer": {
+    "toneMapping": "ACES",
+    "exposure": 1.08,
+    "maxDpr": 2,
+    "msaaSamples": 4,
+    "shadowMapSize": 4096
+  },
+  "lighting": {
+    "keyLight": {
+      "azimuthDeg": 24,
+      "elevationDeg": 30,
+      "intensity": 1.46,
+      "colorHex": "#fff4e8"
+    },
+    "fillLight": {
+      "enabled": true,
+      "azimuthDeg": -48,
+      "elevationDeg": 14,
+      "intensity": 0.56,
+      "colorHex": "#ffeef6"
+    },
+    "rimLight": {
+      "intensity": 1.35,
+      "colorHex": "#b8d4ff"
+    },
+    "ambient": {
+      "intensity": 0.54,
+      "colorHex": "#fff0f7"
+    },
+    "ibl": {
+      "enabled": true,
+      "intensity": 0.24
+    }
+  },
+  "postProcessing": {
+    "bloom": {
+      "enabled": true,
+      "threshold": 1.65,
+      "strength": 0.2,
+      "radius": 0.36,
+      "halfResolution": true
+    },
+    "bloomGuard": {
+      "enabled": false,
+      "maxLuminance": 0.92
+    },
+    "vignette": {
+      "enabled": true,
+      "strength": 0.05
+    },
+    "smaa": {
+      "enabled": true
+    },
+    "cas": {
+      "enabled": true,
+      "sharpness": 0.14
+    }
+  },
+  "materialRules": {
+    "shaderModel": "mtoon",
+    "maxAnisotropy": 8,
+    "celExtension": {
+      "enabled": true,
+      "useKeyFilter": true,
+      "hairSpecScale": 0,
+      "faceSdf": {
+        "enabled": true,
+        "softness": 0.028,
+        "sssIntensity": 0.26,
+        "shadowStrength": 0.92,
+        "sssOuterHex": "#FFAE73",
+        "sssInnerHex": "#FF7090",
+        "maskStrength": 0.42,
+        "bangShadowStrength": 0.38,
+        "horizontalProj": true
+      },
+      "animeMaterial": {
+        "enabled": true,
+        "hairMode": "flow_dual_color",
+        "hairLobe1Strength": 0.48,
+        "hairLobe2Strength": 0.16,
+        "hairColorRimStrength": 0.28,
+        "accessoryStylized": true,
+        "crystalTranslucencyStrength": 1.15,
+        "ribbonSheenStrength": 0.95,
+        "ribbonFuzzStrength": 0.62,
+        "shadingProfileMode": "soft_profile",
+        "hairJaggedStrength": 0.82,
+        "hairBackRimOnly": true,
+        "hairTipLift": 0.12,
+        "hairBangsSkinTint": 0.14,
+        "ilmAoStrength": 0.64,
+        "skinLift": 1.16,
+        "lipGlossStrength": 0.32,
+        "sockTranslucency": 0.42,
+        "crystalBloomBoost": 2.35
+      },
+      "eyeShader": {
+        "enabled": true,
+        "irisParallaxDepth": 0.16,
+        "limbalDarkening": 0.32,
+        "specularStrength": 0.85,
+        "corneaFresnel": 0.38,
+        "crescentGlow": 0.42,
+        "scleraLift": 0.18,
+        "shimmerStrength": 0.55
+      },
+      "browThrough": {
+        "enabled": true,
+        "browOpacity": 0.48,
+        "lashOpacity": 0.34
+      },
+      "outlineDistanceAdaptive": true
+    },
+    "mtoonTuning": {
+      "rimLightIntensity": 1,
+      "shadeSoftnessOffset": 0
+    }
+  }
+}

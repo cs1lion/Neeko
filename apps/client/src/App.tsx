@@ -3,6 +3,7 @@ import {
   NEEKO_ANIME_V1_CAL_AGX_PROFILE,
   NEEKO_BASELINE_PROFILE,
   NEEKO_G4_ANIME_PROFILE,
+  NEEKO_G7_ANIME_PROFILE,
   type RenderingProfile,
 } from '@neeko/rendering-core';
 import {
@@ -156,15 +157,22 @@ function SheetFallback({ className }: { readonly className: string }) {
 }
 
 function parseInitialRenderingProfileId(): ClientRenderingProfileId {
-  if (typeof window === 'undefined') return 'g4_anime';
+  if (typeof window === 'undefined') return 'g7_anime';
   const raw = new URLSearchParams(window.location.search).get('profile');
-  if (raw === 'baseline' || raw === 'anime_v1_aces' || raw === 'anime_v1_agx' || raw === 'g4_anime') {
+  if (
+    raw === 'baseline' ||
+    raw === 'anime_v1_aces' ||
+    raw === 'anime_v1_agx' ||
+    raw === 'g4_anime' ||
+    raw === 'g7_anime'
+  ) {
     return raw;
   }
-  return 'g4_anime';
+  return 'g7_anime';
 }
 
 function resolveClientRenderingProfile(id: ClientRenderingProfileId): RenderingProfile {
+  if (id === 'g7_anime') return NEEKO_G7_ANIME_PROFILE;
   if (id === 'g4_anime') return NEEKO_G4_ANIME_PROFILE;
   if (id === 'anime_v1_aces') return NEEKO_ANIME_V1_CAL_ACES_PROFILE;
   if (id === 'anime_v1_agx') return NEEKO_ANIME_V1_CAL_AGX_PROFILE;
@@ -227,7 +235,12 @@ export function App({ onCallAccepted }: AppProps = {}) {
   const [lookDevQa, setLookDevQa] = useState<LookDevQaState>(() => {
     const base = createDefaultLookDevQaState();
     const initialProfile = resolveClientRenderingProfile(parseInitialRenderingProfileId());
-    return { ...base, toneMapping: initialProfile.renderer.toneMapping };
+    return {
+      ...base,
+      toneMapping: initialProfile.renderer.toneMapping,
+      faceSdfSoftness: initialProfile.materialRules.celExtension.faceSdf.softness,
+      faceSdfSssIntensity: initialProfile.materialRules.celExtension.faceSdf.sssIntensity,
+    };
   });
 
   const effectiveWeatherCondition: RoomWeatherCondition =
@@ -1009,10 +1022,18 @@ export function App({ onCallAccepted }: AppProps = {}) {
         ? '/models/sample_anime.vrm'
         : requestedModel === 'legacy'
           ? '/models/neeko.vrm'
-          : '/models/neeko_g4_v1.vrm';
+          : requestedModel === 'g4'
+            ? '/models/neeko_g4_v1.vrm'
+            : '/models/neeko_g4_v2.vrm';
 
     const activeProfile = resolveClientRenderingProfile(renderingProfileIdRef.current);
     void tryLoadDefaultVrm(defaultVrmUrl, renderer, activeProfile)
+      .then((asset) =>
+        asset ??
+        (defaultVrmUrl === '/models/neeko_g4_v2.vrm'
+          ? tryLoadDefaultVrm('/models/neeko_g4_v1.vrm', renderer, activeProfile)
+          : null),
+      )
       .then((asset) =>
         asset ??
         (defaultVrmUrl !== '/models/neeko.vrm'
@@ -1093,12 +1114,13 @@ export function App({ onCallAccepted }: AppProps = {}) {
       if (!renderer) return;
       setModelSwitching(true);
       try {
-        const url = target === 'neeko' ? '/models/neeko_g4_v1.vrm' : '/models/sample_anime.vrm';
+        const url = target === 'neeko' ? '/models/neeko_g4_v2.vrm' : '/models/sample_anime.vrm';
         const activeProfile = resolveClientRenderingProfile(renderingProfileIdRef.current);
         const loaded =
           (await tryLoadDefaultVrm(url, renderer, activeProfile)) ??
           (target === 'neeko'
-            ? await tryLoadDefaultVrm('/models/neeko.vrm', renderer, activeProfile)
+            ? (await tryLoadDefaultVrm('/models/neeko_g4_v1.vrm', renderer, activeProfile)) ??
+              (await tryLoadDefaultVrm('/models/neeko.vrm', renderer, activeProfile))
             : null);
         if (!loaded) {
           showToast('模型加载失败，请检查模型文件是否存在', 'error', 3000);
@@ -1132,6 +1154,8 @@ export function App({ onCallAccepted }: AppProps = {}) {
       setLookDevQa((prev) => ({
         ...prev,
         toneMapping: nextProfile.renderer.toneMapping,
+        faceSdfSoftness: nextProfile.materialRules.celExtension.faceSdf.softness,
+        faceSdfSssIntensity: nextProfile.materialRules.celExtension.faceSdf.sssIntensity,
       }));
       const renderer = bridgeRef.current.glRenderer;
       if (!renderer) return;
@@ -1142,13 +1166,20 @@ export function App({ onCallAccepted }: AppProps = {}) {
             ? new URLSearchParams(window.location.search).get('model')
             : null;
         const neekoDefaultUrl =
-          requestedModel === 'legacy' ? '/models/neeko.vrm' : '/models/neeko_g4_v1.vrm';
+          requestedModel === 'legacy'
+            ? '/models/neeko.vrm'
+            : requestedModel === 'g4'
+              ? '/models/neeko_g4_v1.vrm'
+              : '/models/neeko_g4_v2.vrm';
         const url = activeModelPreset === 'neeko' ? neekoDefaultUrl : '/models/sample_anime.vrm';
         const loaded =
           (await tryLoadDefaultVrm(url, renderer, nextProfile)) ??
-          (url === '/models/neeko_g4_v1.vrm'
-            ? await tryLoadDefaultVrm('/models/neeko.vrm', renderer, nextProfile)
-            : null);
+          (url === '/models/neeko_g4_v2.vrm'
+            ? (await tryLoadDefaultVrm('/models/neeko_g4_v1.vrm', renderer, nextProfile)) ??
+              (await tryLoadDefaultVrm('/models/neeko.vrm', renderer, nextProfile))
+            : url === '/models/neeko_g4_v1.vrm'
+              ? await tryLoadDefaultVrm('/models/neeko.vrm', renderer, nextProfile)
+              : null);
         if (!loaded) {
           showToast('渲染管线切换后模型重载失败', 'error', 3000);
           return;
@@ -1160,13 +1191,15 @@ export function App({ onCallAccepted }: AppProps = {}) {
         setVrmAsset(loaded);
         disposeLoadedVrm(previous);
         showToast(
-          nextId === 'g4_anime'
-            ? '已启用 G4 终版材质与眼面着色 (ACES)'
-            : nextId === 'baseline'
-              ? '已切回基线渲染管线 (AgX)'
-              : nextId === 'anime_v1_aces'
-                ? '已启用 Anime v1 冠军材质光照 (ACES)'
-                : '已启用 Anime v1 兼容材质光照 (AgX)',
+          nextId === 'g7_anime'
+            ? '已启用 G7 顶配二游材质与眉睫透视 (ACES)'
+            : nextId === 'g4_anime'
+              ? '已启用 G4 终版材质与眼面着色 (ACES)'
+              : nextId === 'baseline'
+                ? '已切回基线渲染管线 (AgX)'
+                : nextId === 'anime_v1_aces'
+                  ? '已启用 Anime v1 冠军材质光照 (ACES)'
+                  : '已启用 Anime v1 兼容材质光照 (AgX)',
           'success',
           2400,
         );
@@ -1574,6 +1607,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
         moodLabel={moodLabel}
         pendingApprovalCount={isOnline ? (liveState?.pendingApprovals.length ?? 0) : 0}
         freeOrbit={cameraMode === 'free_orbit'}
+        renderingProfileId={renderingProfileId}
         grayscale={lookDevQa.grayscale}
         onContextLost={handleContextLost}
         onContextRestored={handleContextRestored}

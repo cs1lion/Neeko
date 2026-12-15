@@ -1,12 +1,18 @@
 import type { LookDevToneMappingMode } from './lookdev-qa.js';
 import {
   DEFAULT_ANIME_MATERIAL_CONFIG,
+  DEFAULT_G7_ANIME_MATERIAL_CONFIG,
   type AnimeHairMode,
   type AnimeMaterialExtensionConfig,
   type AnimeShadingProfileMode,
 } from './shaders/anime-material-shader.js';
 import {
+  DEFAULT_BROW_THROUGH_CONFIG,
+  type BrowThroughConfig,
+} from './shaders/brow-through-shader.js';
+import {
   DEFAULT_EYE_SHADER_CONFIG,
+  DEFAULT_G7_EYE_SHADER_CONFIG,
   type EyeShaderConfig,
 } from './shaders/eye-shader.js';
 import {
@@ -106,6 +112,7 @@ export interface FaceSdfProfileConfig {
   readonly sssInnerHex: string;
   readonly maskStrength?: number;
   readonly bangShadowStrength?: number;
+  readonly horizontalProj?: boolean;
 }
 
 export interface CelExtensionProfileConfig {
@@ -125,10 +132,18 @@ export interface CelExtensionProfileConfig {
    */
   readonly animeMaterial?: AnimeMaterialExtensionConfig;
   /**
-   * Optional G4 dedicated eye shader configuration (`Neeko_Eye_Iris` + `Neeko_Eye_Cornea`).
+   * Optional G4/G7 dedicated eye shader configuration (`Neeko_Eye_Iris`, `Neeko_Eye_Cornea`, `Mat_Sclera`).
    * Omitted in `NEEKO_BASELINE_PROFILE` for zero-regression backward compatibility.
    */
   readonly eyeShader?: EyeShaderConfig;
+  /**
+   * Optional G7 stencil-gated brow & upper-eyelash transparency through `Neeko_Hair_Bangs`.
+   */
+  readonly browThrough?: BrowThroughConfig;
+  /**
+   * Optional G7 camera-distance-adaptive outline thickness scaling.
+   */
+  readonly outlineDistanceAdaptive?: boolean;
 }
 
 export interface MToonTuningProfileConfig {
@@ -326,6 +341,106 @@ export const NEEKO_G4_ANIME_PROFILE: RenderingProfile = {
         bangShadowStrength: 0.42,
       },
       eyeShader: { ...DEFAULT_EYE_SHADER_CONFIG },
+    },
+  },
+};
+
+/**
+ * G7 Luminous Anime Game Profile (ACES Filmic @ 1.08, DPR 2.0, 4xMSAA + SMAA, restrained CAS 0.14):
+ * - A1: Stencil-gated brow & upper eyelash transparency through `Neeko_Hair_Bangs`
+ * - A2/A3: Luminous peach skin lift, clean sclera upper-lid gradient, iris crescent glow, dual shimmer catchlights, lip gloss
+ * - B1/B2-a/B3: Backlit-only hair rim, jagged anime angel-ring shift map, tip lift & bangs skin-scatter warmth
+ * - C1-b/C2/C3: Blender-baked ILM crease AO & specular mask, distance-adaptive colored outlines, left-leg sock translucency
+ * - D1-a/D2/D3: Crisp bright ACES exposure, warm front fill separation, crystal HDR sparkle bloom
+ * - Face SDF: Horizontal-plane projection + sculpted nose/cheek SDF + crisp cel edge (softness 0.028) + warm 2D SSS
+ */
+export const NEEKO_G7_ANIME_PROFILE: RenderingProfile = {
+  version: '1.0',
+  name: 'neeko-g7-anime',
+  renderer: {
+    toneMapping: 'ACES',
+    exposure: 1.08,
+    maxDpr: 2.0,
+    msaaSamples: 4,
+    shadowMapSize: 4096,
+  },
+  lighting: {
+    keyLight: {
+      azimuthDeg: 24,
+      elevationDeg: 30,
+      intensity: 1.46,
+      colorHex: '#fff4e8',
+    },
+    fillLight: {
+      enabled: true,
+      azimuthDeg: -48,
+      elevationDeg: 14,
+      intensity: 0.56,
+      colorHex: '#ffeef6',
+    },
+    rimLight: {
+      intensity: 1.35,
+      colorHex: '#b8d4ff',
+    },
+    ambient: {
+      intensity: 0.54,
+      colorHex: '#fff0f7',
+    },
+    ibl: {
+      enabled: true,
+      intensity: 0.24,
+    },
+  },
+  postProcessing: {
+    bloom: {
+      enabled: true,
+      threshold: 1.65,
+      strength: 0.2,
+      radius: 0.36,
+      halfResolution: true,
+    },
+    bloomGuard: {
+      enabled: false,
+      maxLuminance: 0.92,
+    },
+    vignette: {
+      enabled: true,
+      strength: 0.05,
+    },
+    smaa: {
+      enabled: true,
+    },
+    cas: {
+      enabled: true,
+      sharpness: 0.14,
+    },
+  },
+  materialRules: {
+    shaderModel: 'mtoon',
+    maxAnisotropy: 8,
+    celExtension: {
+      enabled: true,
+      useKeyFilter: true,
+      hairSpecScale: 0,
+      faceSdf: {
+        enabled: true,
+        softness: 0.028,
+        sssIntensity: 0.26,
+        shadowStrength: 0.92,
+        sssOuterHex: '#FFAE73',
+        sssInnerHex: '#FF7090',
+        maskStrength: 0.42,
+        bangShadowStrength: 0.38,
+        horizontalProj: true,
+      },
+      animeMaterial: { ...DEFAULT_G7_ANIME_MATERIAL_CONFIG },
+      eyeShader: { ...DEFAULT_G7_EYE_SHADER_CONFIG },
+      browThrough: { ...DEFAULT_BROW_THROUGH_CONFIG },
+      outlineDistanceAdaptive: true,
+    },
+    mtoonTuning: {
+      rimLightIntensity: 1.0,
+      shadeSoftnessOffset: 0.0,
     },
   },
 };
@@ -604,6 +719,103 @@ export function parseRenderingProfile(input: string | unknown): RenderingProfile
         3,
       ),
       shadingProfileMode: shadingProfileMode as AnimeShadingProfileMode,
+      ...(animeObj.hairJaggedStrength !== undefined
+        ? {
+            hairJaggedStrength: expectFiniteNumber(
+              animeObj,
+              'hairJaggedStrength',
+              'materialRules.celExtension.animeMaterial',
+              0,
+              2,
+            ),
+          }
+        : {}),
+      ...(animeObj.hairBackRimOnly !== undefined
+        ? {
+            hairBackRimOnly: expectBoolean(
+              animeObj,
+              'hairBackRimOnly',
+              'materialRules.celExtension.animeMaterial',
+            ),
+          }
+        : {}),
+      ...(animeObj.hairTipLift !== undefined
+        ? {
+            hairTipLift: expectFiniteNumber(
+              animeObj,
+              'hairTipLift',
+              'materialRules.celExtension.animeMaterial',
+              0,
+              2,
+            ),
+          }
+        : {}),
+      ...(animeObj.hairBangsSkinTint !== undefined
+        ? {
+            hairBangsSkinTint: expectFiniteNumber(
+              animeObj,
+              'hairBangsSkinTint',
+              'materialRules.celExtension.animeMaterial',
+              0,
+              1,
+            ),
+          }
+        : {}),
+      ...(animeObj.ilmAoStrength !== undefined
+        ? {
+            ilmAoStrength: expectFiniteNumber(
+              animeObj,
+              'ilmAoStrength',
+              'materialRules.celExtension.animeMaterial',
+              0,
+              2,
+            ),
+          }
+        : {}),
+      ...(animeObj.skinLift !== undefined
+        ? {
+            skinLift: expectFiniteNumber(
+              animeObj,
+              'skinLift',
+              'materialRules.celExtension.animeMaterial',
+              0.5,
+              2,
+            ),
+          }
+        : {}),
+      ...(animeObj.lipGlossStrength !== undefined
+        ? {
+            lipGlossStrength: expectFiniteNumber(
+              animeObj,
+              'lipGlossStrength',
+              'materialRules.celExtension.animeMaterial',
+              0,
+              2,
+            ),
+          }
+        : {}),
+      ...(animeObj.sockTranslucency !== undefined
+        ? {
+            sockTranslucency: expectFiniteNumber(
+              animeObj,
+              'sockTranslucency',
+              'materialRules.celExtension.animeMaterial',
+              0,
+              1,
+            ),
+          }
+        : {}),
+      ...(animeObj.crystalBloomBoost !== undefined
+        ? {
+            crystalBloomBoost: expectFiniteNumber(
+              animeObj,
+              'crystalBloomBoost',
+              'materialRules.celExtension.animeMaterial',
+              0.5,
+              5,
+            ),
+          }
+        : {}),
     };
   }
 
@@ -640,8 +852,61 @@ export function parseRenderingProfile(input: string | unknown): RenderingProfile
         0,
         2,
       ),
+      ...(eyeObj.crescentGlow !== undefined
+        ? {
+            crescentGlow: expectFiniteNumber(
+              eyeObj,
+              'crescentGlow',
+              'materialRules.celExtension.eyeShader',
+              0,
+              2,
+            ),
+          }
+        : {}),
+      ...(eyeObj.scleraLift !== undefined
+        ? {
+            scleraLift: expectFiniteNumber(
+              eyeObj,
+              'scleraLift',
+              'materialRules.celExtension.eyeShader',
+              0,
+              1,
+            ),
+          }
+        : {}),
+      ...(eyeObj.shimmerStrength !== undefined
+        ? {
+            shimmerStrength: expectFiniteNumber(
+              eyeObj,
+              'shimmerStrength',
+              'materialRules.celExtension.eyeShader',
+              0,
+              2,
+            ),
+          }
+        : {}),
     };
   }
+
+  let browThrough: BrowThroughConfig | undefined;
+  if (celObj.browThrough !== undefined) {
+    const browObj = expectObject(celObj, 'browThrough', 'materialRules.celExtension');
+    browThrough = {
+      enabled: expectBoolean(browObj, 'enabled', 'materialRules.celExtension.browThrough'),
+      browOpacity: expectFiniteNumber(browObj, 'browOpacity', 'materialRules.celExtension.browThrough', 0, 1),
+      lashOpacity: expectFiniteNumber(browObj, 'lashOpacity', 'materialRules.celExtension.browThrough', 0, 1),
+    };
+  }
+
+  const outlineDistanceAdaptive =
+    celObj.outlineDistanceAdaptive === undefined
+      ? undefined
+      : expectBoolean(celObj, 'outlineDistanceAdaptive', 'materialRules.celExtension');
+
+  const faceHorizontalProj =
+    faceSdfObj.horizontalProj === undefined
+      ? undefined
+      : expectBoolean(faceSdfObj, 'horizontalProj', 'materialRules.celExtension.faceSdf');
 
   const faceMaskStrength = expectOptionalFiniteNumber(
     faceSdfObj,
@@ -677,9 +942,12 @@ export function parseRenderingProfile(input: string | unknown): RenderingProfile
         sssInnerHex: expectNonEmptyString(faceSdfObj, 'sssInnerHex', 'materialRules.celExtension.faceSdf'),
         ...(faceMaskStrength !== undefined ? { maskStrength: faceMaskStrength } : {}),
         ...(faceBangShadowStrength !== undefined ? { bangShadowStrength: faceBangShadowStrength } : {}),
+        ...(faceHorizontalProj !== undefined ? { horizontalProj: faceHorizontalProj } : {}),
       },
       ...(animeMaterial ? { animeMaterial } : {}),
       ...(eyeShader ? { eyeShader } : {}),
+      ...(browThrough ? { browThrough } : {}),
+      ...(outlineDistanceAdaptive !== undefined ? { outlineDistanceAdaptive } : {}),
     },
     mtoonTuning: {
       rimLightIntensity: expectFiniteNumber(mtoonTuningObj, 'rimLightIntensity', 'materialRules.mtoonTuning', 0, 2),
