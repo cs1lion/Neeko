@@ -19,6 +19,7 @@
     "eval:unit": "vitest run packages/telemetry/src/__tests__/redacting-span-processor.test.ts apps/brain/src/__tests__/brain-core.test.ts apps/brain/src/__tests__/governed-brain-redlines.test.ts",
     "eval:memory": "vitest run apps/brain/src/__tests__/memreal-bench-eval.test.ts && tsx scripts/bench-mindmem.ts",
     "eval:golden": "tsx scripts/eval-golden.ts",
+    "qa:gate": "node scripts/rendering-lab/qa-gate.mjs",
     "verify:all": "node --disable-warning=ExperimentalWarning --import tsx scripts/verify.ts --pillar=all",
     "verify:chaos": "node --disable-warning=ExperimentalWarning --import tsx scripts/verify.ts --pillar=chaos",
     "verify:agent": "node --disable-warning=ExperimentalWarning --import tsx scripts/verify.ts --pillar=agent",

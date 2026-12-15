@@ -1,0 +1,31 @@
+{
+  "name": "@neeko/rendering-lab",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host --port 5178",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host --port 5178",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@neeko/rendering-core": "workspace:*",
+    "@neeko/vrm-adapter": "workspace:*",
+    "@pixiv/three-vrm": "^3.5.5",
+    "@react-three/fiber": "^9.8.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@types/three": "^0.187.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^5.9.3",
+    "vite": "^8.3.8"
+  }
+}

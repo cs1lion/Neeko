@@ -44,3 +44,8 @@ apps/client/assets/mocap_inbox/*.fbx
 # Local art source & Python caches (kept off Git, synced manually)
 assets/
 **/__pycache__/
+
+# Rendering Lab heavy binary evidence PNGs (keep JSON audits/metrics & MD reports in git)
+docs/rendering/evidence/**/*.png
+.claude/
+

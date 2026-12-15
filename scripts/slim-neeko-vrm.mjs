@@ -39,6 +39,16 @@ const TEXTURE_OVERRIDES = {
   _05: { mode: 'etc1s', maxDim: 256, srgb: false, normal: true, note: 'Flat face normal 1024->256 ETC1S' },
   _19: { mode: 'etc1s', maxDim: null, srgb: true, normal: false, note: 'Hair emissive mask ETC1S' },
   Neeko_Acc_Emissive: { mode: 'etc1s', maxDim: null, srgb: true, normal: false, note: 'Accessory emissive mask ETC1S' },
+  // G3 (Neeko_Devil_Catgirl, 12 PNG desktop set): keep the four 2K desktop basecolors at full
+  // resolution; downscale shared 2K shade maps to 1K and 1K normal maps to 512 so the conservative
+  // KTX2 VRAM estimate (1 byte/texel + mips) stays inside the <= 30 MiB mobile budget guard.
+  Neeko_Upper_Shade_2K: { mode: 'uastc', maxDim: 1024, srgb: true, normal: false, note: 'G3 Shade 2048->1024 UASTC' },
+  Neeko_Lower_Shade_2K: { mode: 'uastc', maxDim: 1024, srgb: true, normal: false, note: 'G3 Shade 2048->1024 UASTC' },
+  Neeko_Hair_Shade_2K: { mode: 'uastc', maxDim: 1024, srgb: true, normal: false, note: 'G3 Shade 2048->1024 UASTC' },
+  Neeko_Head_Shade_2K: { mode: 'uastc', maxDim: 1024, srgb: true, normal: false, note: 'G3 Shade 2048->1024 UASTC' },
+  Neeko_Upper_Normal_1K: { mode: 'uastc', maxDim: 512, srgb: false, normal: true, note: 'G3 Normal 1024->512 UASTC' },
+  Neeko_Lower_Normal_1K: { mode: 'uastc', maxDim: 512, srgb: false, normal: true, note: 'G3 Normal 1024->512 UASTC' },
+  Neeko_Hair_Normal_1K: { mode: 'uastc', maxDim: 512, srgb: false, normal: true, note: 'G3 Normal 1024->512 UASTC' },
 };
 
 function parseArgs(argv) {

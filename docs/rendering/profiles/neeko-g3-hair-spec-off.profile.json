@@ -1,0 +1,76 @@
+{
+  "version": "1.0",
+  "name": "neeko-g3-hair-spec-off",
+  "renderer": {
+    "toneMapping": "AgX",
+    "exposure": 0.98,
+    "maxDpr": 1.75,
+    "msaaSamples": 4,
+    "shadowMapSize": 4096
+  },
+  "lighting": {
+    "keyLight": {
+      "azimuthDeg": 36,
+      "elevationDeg": 44,
+      "intensity": 1.15,
+      "colorHex": "#fff5e8"
+    },
+    "rimLight": {
+      "intensity": 1.15,
+      "colorHex": "#9e78ff"
+    },
+    "ambient": {
+      "intensity": 0.72,
+      "colorHex": "#f2d9f0"
+    },
+    "ibl": {
+      "enabled": true,
+      "intensity": 0.28
+    }
+  },
+  "postProcessing": {
+    "bloom": {
+      "enabled": true,
+      "threshold": 1.8,
+      "strength": 0.18,
+      "radius": 0.34,
+      "halfResolution": true
+    },
+    "bloomGuard": {
+      "enabled": false,
+      "maxLuminance": 0.92
+    },
+    "vignette": {
+      "enabled": true,
+      "strength": 0.08
+    },
+    "smaa": {
+      "enabled": true
+    },
+    "cas": {
+      "enabled": true,
+      "sharpness": 0.22
+    }
+  },
+  "materialRules": {
+    "shaderModel": "mtoon",
+    "maxAnisotropy": 8,
+    "celExtension": {
+      "enabled": true,
+      "useKeyFilter": true,
+      "hairSpecScale": 0,
+      "faceSdf": {
+        "enabled": true,
+        "softness": 0.075,
+        "sssIntensity": 0.16,
+        "shadowStrength": 0.85,
+        "sssOuterHex": "#F5A66E",
+        "sssInnerHex": "#F26B8A"
+      }
+    },
+    "mtoonTuning": {
+      "rimLightIntensity": 1,
+      "shadeSoftnessOffset": 0
+    }
+  }
+}

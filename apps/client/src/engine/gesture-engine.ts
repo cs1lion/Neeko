@@ -1,4 +1,5 @@
 import type { AvatarGesture } from '@neeko/protocol';
+import { RELAXED_IDLE_POSE_OVERRIDES } from '@neeko/vrm-adapter/pose-presets';
 import { clamp, damp, SpringScalar } from './math.js';
 import {
   NORMALIZED_BONE_NAMES,
@@ -84,44 +85,15 @@ export function writeRelaxedIdlePose(out: BonePoseMap): void {
     out[bone].z = 0;
   }
 
-  // Graceful asymmetric anime contrapposto stance (poised & natural, never stiff mannequin T/A-pose)
-  out.hips.y = 0.055;
-  out.hips.z = -0.018;
-  out.spine.x = 0.024;
-  out.spine.y = -0.035;
-  out.spine.z = 0.014;
-  out.chest.x = -0.018;
-  out.chest.y = -0.022;
-  out.neck.y = -0.015;
-  out.head.x = 0.016;
-  out.head.z = 0.028;
-
-  out.leftShoulder.z = -0.05;
-  out.rightShoulder.z = 0.04;
-
-  // Natural asymmetric arms relaxed softly off hips with gentle elbow bend (zero torso clip)
-  out.leftUpperArm.x = 0.11;
-  out.leftUpperArm.y = 0.10;
-  out.leftUpperArm.z = -1.08;
-
-  out.rightUpperArm.x = 0.15;
-  out.rightUpperArm.y = -0.14;
-  out.rightUpperArm.z = 1.05;
-
-  out.leftLowerArm.y = -0.36;
-  out.leftLowerArm.z = -0.06;
-
-  out.rightLowerArm.y = 0.44;
-  out.rightLowerArm.z = 0.06;
-
-  // Subtle relaxed leg stance (weight softly on left leg, right knee barely softened)
-  out.leftUpperLeg.y = 0.045;
-  out.leftUpperLeg.z = -0.022;
-  out.rightUpperLeg.x = -0.045;
-  out.rightUpperLeg.y = -0.065;
-  out.rightUpperLeg.z = 0.024;
-  out.rightLowerLeg.x = 0.065;
-  out.rightFoot.x = -0.02;
+  // Graceful asymmetric anime contrapposto stance (poised & natural, never stiff mannequin T/A-pose).
+  // Rotation values live in `@neeko/vrm-adapter` so the Rendering Lab shares the exact same stance.
+  for (const bone of NORMALIZED_BONE_NAMES) {
+    const rotation = RELAXED_IDLE_POSE_OVERRIDES[bone];
+    if (!rotation) continue;
+    out[bone].x = rotation.x;
+    out[bone].y = rotation.y;
+    out[bone].z = rotation.z;
+  }
 }
 
 function clampBoneEuler(name: NormalizedBoneName, euler: EulerMutable): void {

@@ -1,0 +1,3011 @@
+[
+  {
+    "file": "D:\\Neeko-project\\.claude\\worktrees\\rendering-lab-g0-e7989f\\apps\\client\\public\\models\\neeko.vrm",
+    "fileName": "neeko.vrm",
+    "fileSizeBytes": 42350076,
+    "fileSizeMB": 40.39,
+    "sha256": "2af07c6ec1a8f1a0fe1d5d3969bd6dbc9f6852adb095077f55f50d835fe33abe",
+    "glb": {
+      "version": 2,
+      "declaredLength": 42350076,
+      "jsonChunkBytes": null,
+      "binChunkBytes": 42135848,
+      "trailingBytes": 0
+    },
+    "asset": {
+      "generator": "VRM Add-on for Blender v4.10.5 with Khronos glTF Blender I/O v5.3.43",
+      "version": "2.0"
+    },
+    "specVersion": "VRM 1.0 (VRMC_vrm 1.0)",
+    "extensionsUsed": [
+      "KHR_materials_unlit",
+      "KHR_materials_emissive_strength",
+      "VRMC_materials_mtoon",
+      "VRMC_vrm",
+      "VRMC_springBone"
+    ],
+    "extensionsRequired": [],
+    "counts": {
+      "scenes": 1,
+      "nodes": 129,
+      "meshes": 7,
+      "primitives": 23,
+      "meshNodes": 7,
+      "skins": 1,
+      "joints": 122,
+      "materials": 18,
+      "textures": 12,
+      "images": 12,
+      "samplers": 2,
+      "animations": 0,
+      "accessors": 731,
+      "bufferViews": 743,
+      "humanBones": 54
+    },
+    "totals": {
+      "triangles": 83959,
+      "vertices": 66121,
+      "morphTargetsAcrossPrimitives": 296,
+      "uniqueMorphTargetNames": 37,
+      "embeddedImageBytes": 33620745,
+      "estimatedVramBytes": 195821564,
+      "estimatedVramMB": 186.75
+    },
+    "attributeUsage": {
+      "JOINTS_0": 23,
+      "NORMAL": 23,
+      "POSITION": 23,
+      "TEXCOORD_0": 23,
+      "WEIGHTS_0": 23
+    },
+    "materialSummary": {
+      "total": 18,
+      "mtoon": 18,
+      "withOutline": 12,
+      "doubleSided": 18,
+      "alphaModes": {
+        "OPAQUE": 18
+      }
+    },
+    "meta": {
+      "name": "Neeko_Devil_Catgirl",
+      "version": "undefined",
+      "authors": [
+        "__CHARAKIT_REVIEW__"
+      ],
+      "licenseUrl": "https://vrm.dev/licenses/1.0/",
+      "thumbnailImage": null,
+      "allowedUserName": "onlyAuthor",
+      "commercialUsage": "personalNonProfit",
+      "modification": "prohibited"
+    },
+    "vrm": {
+      "humanBones": {
+        "chest": "chest",
+        "head": "head",
+        "hips": "hips",
+        "leftEye": "eye.L",
+        "leftFoot": "foot.L",
+        "leftHand": "hand.L",
+        "leftIndexDistal": "index_distal.L",
+        "leftIndexIntermediate": "index_intermediate.L",
+        "leftIndexProximal": "index_proximal.L",
+        "leftLittleDistal": "little_distal.L",
+        "leftLittleIntermediate": "little_intermediate.L",
+        "leftLittleProximal": "little_proximal.L",
+        "leftLowerArm": "lower_arm.L",
+        "leftLowerLeg": "lower_leg.L",
+        "leftMiddleDistal": "middle_distal.L",
+        "leftMiddleIntermediate": "middle_intermediate.L",
+        "leftMiddleProximal": "middle_proximal.L",
+        "leftRingDistal": "ring_distal.L",
+        "leftRingIntermediate": "ring_intermediate.L",
+        "leftRingProximal": "ring_proximal.L",
+        "leftShoulder": "shoulder.L",
+        "leftThumbDistal": "thumb_distal.L",
+        "leftThumbMetacarpal": "thumb_proximal.L",
+        "leftThumbProximal": "thumb_intermediate.L",
+        "leftToes": "toes.L",
+        "leftUpperArm": "upper_arm.L",
+        "leftUpperLeg": "upper_leg.L",
+        "neck": "neck",
+        "rightEye": "eye.R",
+        "rightFoot": "foot.R",
+        "rightHand": "hand.R",
+        "rightIndexDistal": "index_distal.R",
+        "rightIndexIntermediate": "index_intermediate.R",
+        "rightIndexProximal": "index_proximal.R",
+        "rightLittleDistal": "little_distal.R",
+        "rightLittleIntermediate": "little_intermediate.R",
+        "rightLittleProximal": "little_proximal.R",
+        "rightLowerArm": "lower_arm.R",
+        "rightLowerLeg": "lower_leg.R",
+        "rightMiddleDistal": "middle_distal.R",
+        "rightMiddleIntermediate": "middle_intermediate.R",
+        "rightMiddleProximal": "middle_proximal.R",
+        "rightRingDistal": "ring_distal.R",
+        "rightRingIntermediate": "ring_intermediate.R",
+        "rightRingProximal": "ring_proximal.R",
+        "rightShoulder": "shoulder.R",
+        "rightThumbDistal": "thumb_distal.R",
+        "rightThumbMetacarpal": "thumb_proximal.R",
+        "rightThumbProximal": "thumb_intermediate.R",
+        "rightToes": "toes.R",
+        "rightUpperArm": "upper_arm.R",
+        "rightUpperLeg": "upper_leg.R",
+        "spine": "spine",
+        "upperChest": "upperChest"
+      },
+      "missingHumanBones": null,
+      "expressionsCount": {
+        "presets": 18,
+        "custom": 29,
+        "total": 47
+      },
+      "expressions": {
+        "presets": [
+          "aa",
+          "angry",
+          "blink",
+          "blinkLeft",
+          "blinkRight",
+          "ee",
+          "happy",
+          "ih",
+          "lookDown",
+          "lookLeft",
+          "lookRight",
+          "lookUp",
+          "neutral",
+          "oh",
+          "ou",
+          "relaxed",
+          "sad",
+          "surprised"
+        ],
+        "custom": [
+          "CatSmile",
+          "DevilSmirk",
+          "EyeCross",
+          "EyeDarken",
+          "EyeDilate",
+          "EyeShrink",
+          "EyeSquint",
+          "TongueOut",
+          "WinkTongue",
+          "angry_eye",
+          "angry_mouth",
+          "blink_smile",
+          "blink_smile_L",
+          "blink_smile_R",
+          "brow_angry",
+          "brow_happy",
+          "brow_relaxed",
+          "brow_sad",
+          "brow_surprised",
+          "happy_eye",
+          "happy_mouth",
+          "relaxed_eye",
+          "relaxed_mouth",
+          "sad_eye",
+          "sad_mouth",
+          "surprised_eye",
+          "surprised_mouth",
+          "dark_eyes",
+          "smirk"
+        ]
+      },
+      "spring": {
+        "springs": 19,
+        "joints": 67,
+        "colliders": 16,
+        "colliderGroups": 11
+      },
+      "firstPerson": {},
+      "lookAt": {
+        "type": "bone",
+        "rangeMapHorizontalInner": {
+          "inputMaxValue": 45,
+          "outputScale": 16
+        },
+        "rangeMapHorizontalOuter": {
+          "inputMaxValue": 45,
+          "outputScale": 18
+        },
+        "rangeMapVerticalDown": {
+          "inputMaxValue": 45,
+          "outputScale": 15
+        },
+        "rangeMapVerticalUp": {
+          "inputMaxValue": 45,
+          "outputScale": 14
+        }
+      }
+    },
+    "samplers": [
+      {
+        "magFilter": 9729,
+        "minFilter": 9987,
+        "wrapS": 10497,
+        "wrapT": 10497
+      },
+      {
+        "magFilter": 9729,
+        "minFilter": 9729,
+        "wrapS": 10497,
+        "wrapT": 10497
+      }
+    ],
+    "images": [
+      {
+        "index": 0,
+        "name": "Neeko_Upper_Desktop_2K",
+        "source": "embedded",
+        "mimeType": "image/png",
+        "format": "png",
+        "width": 2048,
+        "height": 2048,
+        "vkFormat": null,
+        "byteLength": 4762110,
+        "bitsPerTexel": 9.08,
+        "estimatedVramBytes": 22369621,
+        "sha256": "df9fc82dfcfe0b3fffbcead1e60abb0dd33cde2849de8a08f3d766e2d8b11035",
+        "matchesLocalFiles": [
+          "D:\\Neeko-project\\assets\\redesign\\devil_catgirl_polish\\desktop_textures\\upper_desktop_2048.png"
+        ]
+      },
+      {
+        "index": 1,
+        "name": "Neeko_Upper_Shade_2K",
+        "source": "embedded",
+        "mimeType": "image/png",
+        "format": "png",
+        "width": 2048,
+        "height": 2048,
+        "vkFormat": null,
+        "byteLength": 4627172,
+        "bitsPerTexel": 8.83,
+        "estimatedVramBytes": 22369621,
+        "sha256": "444b98488ba61530f64f4b8af7c6a7c68f15e57a446ef8278222546a537530d4",
+        "matchesLocalFiles": [
+          "D:\\Neeko-project\\assets\\redesign\\devil_catgirl_polish\\desktop_textures\\upper_shade_2048.png"
+        ]
+      },
+      {
+        "index": 2,
+        "name": "Neeko_Upper_Normal_1K",
+        "source": "embedded",
+        "mimeType": "image/png",
+        "format": "png",
+        "width": 1024,
+        "height": 1024,
+        "vkFormat": null,
+        "byteLength": 555289,
+        "bitsPerTexel": 4.24,
+        "estimatedVramBytes": 5592405,
+        "sha256": "8b12d8bda206335e0a3dd0e4c3c7b10da0c83e0eb48dc625d0f627d089609334",
+        "matchesLocalFiles": [
+          "D:\\Neeko-project\\assets\\redesign\\devil_catgirl_polish\\desktop_textures\\upper_normal_1024.png"
+        ]
+      },
+      {
+        "index": 3,
+        "name": "Neeko_Lower_Desktop_2K",
+        "source": "embedded",
+        "mimeType": "image/png",
+        "format": "png",
+        "width": 2048,
+        "height": 2048,
+        "vkFormat": null,
+        "byteLength": 4936037,
+        "bitsPerTexel": 9.41,
+        "estimatedVramBytes": 22369621,
+        "sha256": "5eb6004e3762882ce6908ba9bfbd1aa04e400463eebb8cae16bb3c5770112c9a",
+        "matchesLocalFiles": [
+          "D:\\Neeko-project\\assets\\redesign\\devil_catgirl_polish\\desktop_textures\\lower_desktop_2048.png"
+        ]
+      },
+      {
+        "index": 4,
+        "name": "Neeko_Lower_Shade_2K",
+        "source": "embedded",
+        "mimeType": "image/png",
+        "format": "png",
+        "width": 2048,
+        "height": 2048,
+        "vkFormat": null,
+        "byteLength": 4278121,
+        "bitsPerTexel": 8.16,
+        "estimatedVramBytes": 22369621,
+        "sha256": "9fee7e65a5c1718347e2fdef3106aaced381627fea85fc7a7495e1361e6fc083",
+        "matchesLocalFiles": [
+          "D:\\Neeko-project\\assets\\redesign\\devil_catgirl_polish\\desktop_textures\\lower_shade_2048.png"
+        ]
+      },
+      {
+        "index": 5,
+        "name": "Neeko_Lower_Normal_1K",
+        "source": "embedded",
+        "mimeType": "image/png",
+        "format": "png",
+        "width": 1024,
+        "height": 1024,
+        "vkFormat": null,
+        "byteLength": 300953,
+        "bitsPerTexel": 2.3,
+        "estimatedVramBytes": 5592405,
+        "sha256": "f6169f16251791808a86147355d5881eb2eb1853735085e86ed794e49c04244d",
+        "matchesLocalFiles": [
+          "D:\\Neeko-project\\assets\\redesign\\devil_catgirl_polish\\desktop_textures\\lower_normal_1024.png"
+        ]
+      },
+      {
+        "index": 6,
+        "name": "Neeko_Hair_Desktop_2K",
+        "source": "embedded",
+        "mimeType": "image/png",
+        "format": "png",
+        "width": 2048,
+        "height": 2048,
+        "vkFormat": null,
+        "byteLength": 3969761,
+        "bitsPerTexel": 7.57,
+        "estimatedVramBytes": 22369621,
+        "sha256": "5a38f52c154d8d60fa542325ed86391526544a111bfa75360495b95c74891701",
+        "matchesLocalFiles": [
+          "D:\\Neeko-project\\assets\\redesign\\devil_catgirl_polish\\desktop_textures\\hair_desktop_2048.png"
+        ]
+      },
+      {
+        "index": 7,
+        "name": "Neeko_Hair_Shade_2K",
+        "source": "embedded",
+        "mimeType": "image/png",
+        "format": "png",
+        "width": 2048,
+        "height": 2048,
+        "vkFormat": null,
+        "byteLength": 2933341,
+        "bitsPerTexel": 5.59,
+        "estimatedVramBytes": 22369621,
+        "sha256": "8f883b72f2e452002d8f40c83be9cc5c9285be83e912fa05a63b61ce8386adc5",
+        "matchesLocalFiles": [
+          "D:\\Neeko-project\\assets\\redesign\\devil_catgirl_polish\\desktop_textures\\hair_shade_2048.png"
+        ]
+      },
+      {
+        "index": 8,
+        "name": "Neeko_Hair_Normal_1K",
+        "source": "embedded",
+        "mimeType": "image/png",
+        "format": "png",
+        "width": 1024,
+        "height": 1024,
+        "vkFormat": null,
+        "byteLength": 523811,
+        "bitsPerTexel": 4,
+        "estimatedVramBytes": 5592405,
+        "sha256": "273c4ee940bf5531e656149fd32df5cda8f7ab71f56144546cab98cbfaa7b7ea",
+        "matchesLocalFiles": [
+          "D:\\Neeko-project\\assets\\redesign\\devil_catgirl_polish\\desktop_textures\\hair_normal_1024.png"
+        ]
+      },
+      {
+        "index": 9,
+        "name": "Neeko_Head_Desktop_2K",
+        "source": "embedded",
+        "mimeType": "image/png",
+        "format": "png",
+        "width": 2048,
+        "height": 2048,
+        "vkFormat": null,
+        "byteLength": 3273695,
+        "bitsPerTexel": 6.24,
+        "estimatedVramBytes": 22369621,
+        "sha256": "a395c9c7729c63a67f2af5538530a70cd430a5668a90fe6d8dc2f26d9aa47fe0",
+        "matchesLocalFiles": [
+          "D:\\Neeko-project\\assets\\redesign\\devil_catgirl_polish\\desktop_textures\\head_desktop_2048.png"
+        ]
+      },
+      {
+        "index": 10,
+        "name": "Neeko_Head_Shade_2K",
+        "source": "embedded",
+        "mimeType": "image/png",
+        "format": "png",
+        "width": 2048,
+        "height": 2048,
+        "vkFormat": null,
+        "byteLength": 3454507,
+        "bitsPerTexel": 6.59,
+        "estimatedVramBytes": 22369621,
+        "sha256": "d4337809828f93c31c6d0f5f6f2809c1094926f7ce6ba069620701ea8fcf249e",
+        "matchesLocalFiles": [
+          "D:\\Neeko-project\\assets\\redesign\\devil_catgirl_polish\\desktop_textures\\head_shade_2048.png"
+        ]
+      },
+      {
+        "index": 11,
+        "name": "Neeko_Face_OutlineMask",
+        "source": "embedded",
+        "mimeType": "image/png",
+        "format": "png",
+        "width": 128,
+        "height": 128,
+        "vkFormat": null,
+        "byteLength": 5948,
+        "bitsPerTexel": 2.9,
+        "estimatedVramBytes": 87381,
+        "sha256": "24b581fc798eaf05338851b3a813dd19fdc624f505751f99324ced44ae89f186",
+        "matchesLocalFiles": [
+          "D:\\Neeko-project\\assets\\redesign\\devil_catgirl_polish\\lookdev_maps\\head_outline_mask_128.png"
+        ]
+      }
+    ],
+    "textures": [
+      {
+        "index": 0,
+        "name": "texture_0",
+        "sourceImage": 0,
+        "sampler": 0,
+        "imageName": "Neeko_Upper_Desktop_2K"
+      },
+      {
+        "index": 1,
+        "name": "texture_1",
+        "sourceImage": 1,
+        "sampler": 1,
+        "imageName": "Neeko_Upper_Shade_2K"
+      },
+      {
+        "index": 2,
+        "name": "texture_2",
+        "sourceImage": 2,
+        "sampler": 1,
+        "imageName": "Neeko_Upper_Normal_1K"
+      },
+      {
+        "index": 3,
+        "name": "texture_3",
+        "sourceImage": 3,
+        "sampler": 0,
+        "imageName": "Neeko_Lower_Desktop_2K"
+      },
+      {
+        "index": 4,
+        "name": "texture_4",
+        "sourceImage": 4,
+        "sampler": 1,
+        "imageName": "Neeko_Lower_Shade_2K"
+      },
+      {
+        "index": 5,
+        "name": "texture_5",
+        "sourceImage": 5,
+        "sampler": 1,
+        "imageName": "Neeko_Lower_Normal_1K"
+      },
+      {
+        "index": 6,
+        "name": "texture_6",
+        "sourceImage": 6,
+        "sampler": 0,
+        "imageName": "Neeko_Hair_Desktop_2K"
+      },
+      {
+        "index": 7,
+        "name": "texture_7",
+        "sourceImage": 7,
+        "sampler": 1,
+        "imageName": "Neeko_Hair_Shade_2K"
+      },
+      {
+        "index": 8,
+        "name": "texture_8",
+        "sourceImage": 8,
+        "sampler": 1,
+        "imageName": "Neeko_Hair_Normal_1K"
+      },
+      {
+        "index": 9,
+        "name": "texture_9",
+        "sourceImage": 9,
+        "sampler": 0,
+        "imageName": "Neeko_Head_Desktop_2K"
+      },
+      {
+        "index": 10,
+        "name": "texture_10",
+        "sourceImage": 10,
+        "sampler": 1,
+        "imageName": "Neeko_Head_Shade_2K"
+      },
+      {
+        "index": 11,
+        "name": "texture_11",
+        "sourceImage": 11,
+        "sampler": 1,
+        "imageName": "Neeko_Face_OutlineMask"
+      }
+    ],
+    "materials": [
+      {
+        "index": 0,
+        "name": "Neeko_Body_Upper_SKIN",
+        "alphaMode": "OPAQUE",
+        "alphaCutoff": null,
+        "doubleSided": true,
+        "pbrMetallicRoughness": {
+          "baseColorFactor": [
+            1,
+            0.9900000095367432,
+            0.9850000143051147,
+            1
+          ],
+          "metallicFactor": 1,
+          "roughnessFactor": 1
+        },
+        "emissiveFactor": [
+          0,
+          0,
+          0
+        ],
+        "textureSlots": {
+          "baseColor": "Neeko_Upper_Desktop_2K"
+        },
+        "mtoonSlots": {
+          "shadeMultiplyTexture": "Neeko_Upper_Shade_2K"
+        },
+        "mtoon": {
+          "specVersion": "1.0",
+          "transparentWithZWrite": false,
+          "renderQueueOffset": 0,
+          "shadeColorFactor": [
+            0.9599999785423279,
+            0.8299999833106995,
+            0.8600000143051147
+          ],
+          "shadeMultiplyTexture": 1,
+          "shadingShiftFactor": -0.07999999821186066,
+          "shadingShiftTexture": null,
+          "shadingToonyFactor": 0.7400000095367432,
+          "giEqualizationFactor": 0.6600000262260437,
+          "matcapTexture": null,
+          "rimColorFactor": [
+            0.18000000715255737,
+            0.12999999523162842,
+            0.17000000178813934
+          ],
+          "rimFresnelPower": 5.199999809265137,
+          "rimLift": 0.019999999552965164,
+          "rimLightingMixFactor": 0.8500000238418579,
+          "outlineWidthMode": "worldCoordinates",
+          "outlineWidthFactor": 0.0007800000021234155,
+          "outlineColorFactor": [
+            0.4000000059604645,
+            0.2199999988079071,
+            0.23999999463558197
+          ],
+          "outlineLightingMixFactor": 0.3499999940395355,
+          "uvAnimation": false
+        }
+      },
+      {
+        "index": 1,
+        "name": "Neeko_Jacket_Upper",
+        "alphaMode": "OPAQUE",
+        "alphaCutoff": null,
+        "doubleSided": true,
+        "pbrMetallicRoughness": {
+          "baseColorFactor": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "metallicFactor": 1,
+          "roughnessFactor": 1
+        },
+        "emissiveFactor": [
+          0,
+          0,
+          0
+        ],
+        "textureSlots": {
+          "baseColor": "Neeko_Upper_Desktop_2K",
+          "normal": "Neeko_Upper_Normal_1K"
+        },
+        "mtoonSlots": {
+          "shadeMultiplyTexture": "Neeko_Upper_Shade_2K"
+        },
+        "mtoon": {
+          "specVersion": "1.0",
+          "transparentWithZWrite": false,
+          "renderQueueOffset": 0,
+          "shadeColorFactor": [
+            0.6800000071525574,
+            0.7200000286102295,
+            0.9399999976158142
+          ],
+          "shadeMultiplyTexture": 1,
+          "shadingShiftFactor": -0.019999999552965164,
+          "shadingShiftTexture": null,
+          "shadingToonyFactor": 0.8500000238418579,
+          "giEqualizationFactor": 0.7400000095367432,
+          "matcapTexture": null,
+          "rimColorFactor": [
+            0.23999999463558197,
+            0.3400000035762787,
+            0.6800000071525574
+          ],
+          "rimFresnelPower": 4.400000095367432,
+          "rimLift": 0.029999999329447746,
+          "rimLightingMixFactor": 0.8500000238418579,
+          "outlineWidthMode": "worldCoordinates",
+          "outlineWidthFactor": 0.0010999999940395355,
+          "outlineColorFactor": [
+            0.14000000059604645,
+            0.1599999964237213,
+            0.3199999928474426
+          ],
+          "outlineLightingMixFactor": 0.3499999940395355,
+          "uvAnimation": false
+        }
+      },
+      {
+        "index": 2,
+        "name": "Neeko_Cloth_Dark_Upper",
+        "alphaMode": "OPAQUE",
+        "alphaCutoff": null,
+        "doubleSided": true,
+        "pbrMetallicRoughness": {
+          "baseColorFactor": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "metallicFactor": 1,
+          "roughnessFactor": 1
+        },
+        "emissiveFactor": [
+          0,
+          0,
+          0
+        ],
+        "textureSlots": {
+          "baseColor": "Neeko_Upper_Desktop_2K",
+          "normal": "Neeko_Upper_Normal_1K"
+        },
+        "mtoonSlots": {
+          "shadeMultiplyTexture": "Neeko_Upper_Shade_2K"
+        },
+        "mtoon": {
+          "specVersion": "1.0",
+          "transparentWithZWrite": false,
+          "renderQueueOffset": 0,
+          "shadeColorFactor": [
+            0.5600000023841858,
+            0.5600000023841858,
+            0.8399999737739563
+          ],
+          "shadeMultiplyTexture": 1,
+          "shadingShiftFactor": 0.019999999552965164,
+          "shadingShiftTexture": null,
+          "shadingToonyFactor": 0.8399999737739563,
+          "giEqualizationFactor": 0.7200000286102295,
+          "matcapTexture": null,
+          "rimColorFactor": [
+            0.2800000011920929,
+            0.3799999952316284,
+            0.7799999713897705
+          ],
+          "rimFresnelPower": 4.199999809265137,
+          "rimLift": 0.029999999329447746,
+          "rimLightingMixFactor": 0.8500000238418579,
+          "outlineWidthMode": "worldCoordinates",
+          "outlineWidthFactor": 0.0010999999940395355,
+          "outlineColorFactor": [
+            0.05999999865889549,
+            0.05999999865889549,
+            0.15000000596046448
+          ],
+          "outlineLightingMixFactor": 0.3499999940395355,
+          "uvAnimation": false
+        }
+      },
+      {
+        "index": 3,
+        "name": "Neeko_Metal_Upper",
+        "alphaMode": "OPAQUE",
+        "alphaCutoff": null,
+        "doubleSided": true,
+        "pbrMetallicRoughness": {
+          "baseColorFactor": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "metallicFactor": 1,
+          "roughnessFactor": 1
+        },
+        "emissiveFactor": [
+          0.03999999910593033,
+          0.05000000074505806,
+          0.07999999821186066
+        ],
+        "textureSlots": {
+          "baseColor": "Neeko_Upper_Desktop_2K",
+          "normal": "Neeko_Upper_Normal_1K"
+        },
+        "mtoonSlots": {
+          "shadeMultiplyTexture": "Neeko_Upper_Shade_2K"
+        },
+        "mtoon": {
+          "specVersion": "1.0",
+          "transparentWithZWrite": false,
+          "renderQueueOffset": 0,
+          "shadeColorFactor": [
+            0.6000000238418579,
+            0.6200000047683716,
+            0.8799999952316284
+          ],
+          "shadeMultiplyTexture": 1,
+          "shadingShiftFactor": -0.03999999910593033,
+          "shadingShiftTexture": null,
+          "shadingToonyFactor": 0.7200000286102295,
+          "giEqualizationFactor": 0.6499999761581421,
+          "matcapTexture": null,
+          "rimColorFactor": [
+            0.47999998927116394,
+            0.6200000047683716,
+            0.9599999785423279
+          ],
+          "rimFresnelPower": 3.200000047683716,
+          "rimLift": 0.05999999865889549,
+          "rimLightingMixFactor": 0.8500000238418579,
+          "outlineWidthMode": "worldCoordinates",
+          "outlineWidthFactor": 0.0008999999845400453,
+          "outlineColorFactor": [
+            0.11999999731779099,
+            0.11999999731779099,
+            0.2199999988079071
+          ],
+          "outlineLightingMixFactor": 0.3499999940395355,
+          "uvAnimation": false
+        }
+      },
+      {
+        "index": 4,
+        "name": "Neeko_Body_Lower_SKIN",
+        "alphaMode": "OPAQUE",
+        "alphaCutoff": null,
+        "doubleSided": true,
+        "pbrMetallicRoughness": {
+          "baseColorFactor": [
+            1,
+            0.9900000095367432,
+            0.9850000143051147,
+            1
+          ],
+          "metallicFactor": 1,
+          "roughnessFactor": 1
+        },
+        "emissiveFactor": [
+          0,
+          0,
+          0
+        ],
+        "textureSlots": {
+          "baseColor": "Neeko_Lower_Desktop_2K"
+        },
+        "mtoonSlots": {
+          "shadeMultiplyTexture": "Neeko_Lower_Shade_2K"
+        },
+        "mtoon": {
+          "specVersion": "1.0",
+          "transparentWithZWrite": false,
+          "renderQueueOffset": 0,
+          "shadeColorFactor": [
+            0.9599999785423279,
+            0.8299999833106995,
+            0.8600000143051147
+          ],
+          "shadeMultiplyTexture": 4,
+          "shadingShiftFactor": -0.07999999821186066,
+          "shadingShiftTexture": null,
+          "shadingToonyFactor": 0.7400000095367432,
+          "giEqualizationFactor": 0.6600000262260437,
+          "matcapTexture": null,
+          "rimColorFactor": [
+            0.18000000715255737,
+            0.12999999523162842,
+            0.17000000178813934
+          ],
+          "rimFresnelPower": 5.199999809265137,
+          "rimLift": 0.019999999552965164,
+          "rimLightingMixFactor": 0.8500000238418579,
+          "outlineWidthMode": "worldCoordinates",
+          "outlineWidthFactor": 0.0007800000021234155,
+          "outlineColorFactor": [
+            0.4000000059604645,
+            0.2199999988079071,
+            0.23999999463558197
+          ],
+          "outlineLightingMixFactor": 0.3499999940395355,
+          "uvAnimation": false
+        }
+      },
+      {
+        "index": 5,
+        "name": "Neeko_Jacket_Lower",
+        "alphaMode": "OPAQUE",
+        "alphaCutoff": null,
+        "doubleSided": true,
+        "pbrMetallicRoughness": {
+          "baseColorFactor": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "metallicFactor": 1,
+          "roughnessFactor": 1
+        },
+        "emissiveFactor": [
+          0,
+          0,
+          0
+        ],
+        "textureSlots": {
+          "baseColor": "Neeko_Lower_Desktop_2K",
+          "normal": "Neeko_Lower_Normal_1K"
+        },
+        "mtoonSlots": {
+          "shadeMultiplyTexture": "Neeko_Lower_Shade_2K"
+        },
+        "mtoon": {
+          "specVersion": "1.0",
+          "transparentWithZWrite": false,
+          "renderQueueOffset": 0,
+          "shadeColorFactor": [
+            0.6800000071525574,
+            0.7200000286102295,
+            0.9399999976158142
+          ],
+          "shadeMultiplyTexture": 4,
+          "shadingShiftFactor": -0.019999999552965164,
+          "shadingShiftTexture": null,
+          "shadingToonyFactor": 0.8500000238418579,
+          "giEqualizationFactor": 0.7400000095367432,
+          "matcapTexture": null,
+          "rimColorFactor": [
+            0.23999999463558197,
+            0.3400000035762787,
+            0.6800000071525574
+          ],
+          "rimFresnelPower": 4.400000095367432,
+          "rimLift": 0.029999999329447746,
+          "rimLightingMixFactor": 0.8500000238418579,
+          "outlineWidthMode": "worldCoordinates",
+          "outlineWidthFactor": 0.0010999999940395355,
+          "outlineColorFactor": [
+            0.14000000059604645,
+            0.1599999964237213,
+            0.3199999928474426
+          ],
+          "outlineLightingMixFactor": 0.3499999940395355,
+          "uvAnimation": false
+        }
+      },
+      {
+        "index": 6,
+        "name": "Neeko_Cloth_Dark_Lower",
+        "alphaMode": "OPAQUE",
+        "alphaCutoff": null,
+        "doubleSided": true,
+        "pbrMetallicRoughness": {
+          "baseColorFactor": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "metallicFactor": 1,
+          "roughnessFactor": 1
+        },
+        "emissiveFactor": [
+          0,
+          0,
+          0
+        ],
+        "textureSlots": {
+          "baseColor": "Neeko_Lower_Desktop_2K",
+          "normal": "Neeko_Lower_Normal_1K"
+        },
+        "mtoonSlots": {
+          "shadeMultiplyTexture": "Neeko_Lower_Shade_2K"
+        },
+        "mtoon": {
+          "specVersion": "1.0",
+          "transparentWithZWrite": false,
+          "renderQueueOffset": 0,
+          "shadeColorFactor": [
+            0.5600000023841858,
+            0.5600000023841858,
+            0.8399999737739563
+          ],
+          "shadeMultiplyTexture": 4,
+          "shadingShiftFactor": 0.019999999552965164,
+          "shadingShiftTexture": null,
+          "shadingToonyFactor": 0.8399999737739563,
+          "giEqualizationFactor": 0.7200000286102295,
+          "matcapTexture": null,
+          "rimColorFactor": [
+            0.2800000011920929,
+            0.3799999952316284,
+            0.7799999713897705
+          ],
+          "rimFresnelPower": 4.199999809265137,
+          "rimLift": 0.029999999329447746,
+          "rimLightingMixFactor": 0.8500000238418579,
+          "outlineWidthMode": "worldCoordinates",
+          "outlineWidthFactor": 0.0010999999940395355,
+          "outlineColorFactor": [
+            0.05999999865889549,
+            0.05999999865889549,
+            0.15000000596046448
+          ],
+          "outlineLightingMixFactor": 0.3499999940395355,
+          "uvAnimation": false
+        }
+      },
+      {
+        "index": 7,
+        "name": "Neeko_Metal_Lower",
+        "alphaMode": "OPAQUE",
+        "alphaCutoff": null,
+        "doubleSided": true,
+        "pbrMetallicRoughness": {
+          "baseColorFactor": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "metallicFactor": 1,
+          "roughnessFactor": 1
+        },
+        "emissiveFactor": [
+          0.03999999910593033,
+          0.05000000074505806,
+          0.07999999821186066
+        ],
+        "textureSlots": {
+          "baseColor": "Neeko_Lower_Desktop_2K",
+          "normal": "Neeko_Lower_Normal_1K"
+        },
+        "mtoonSlots": {
+          "shadeMultiplyTexture": "Neeko_Lower_Shade_2K"
+        },
+        "mtoon": {
+          "specVersion": "1.0",
+          "transparentWithZWrite": false,
+          "renderQueueOffset": 0,
+          "shadeColorFactor": [
+            0.6000000238418579,
+            0.6200000047683716,
+            0.8799999952316284
+          ],
+          "shadeMultiplyTexture": 4,
+          "shadingShiftFactor": -0.03999999910593033,
+          "shadingShiftTexture": null,
+          "shadingToonyFactor": 0.7200000286102295,
+          "giEqualizationFactor": 0.6499999761581421,
+          "matcapTexture": null,
+          "rimColorFactor": [
+            0.47999998927116394,
+            0.6200000047683716,
+            0.9599999785423279
+          ],
+          "rimFresnelPower": 3.200000047683716,
+          "rimLift": 0.05999999865889549,
+          "rimLightingMixFactor": 0.8500000238418579,
+          "outlineWidthMode": "worldCoordinates",
+          "outlineWidthFactor": 0.0008999999845400453,
+          "outlineColorFactor": [
+            0.11999999731779099,
+            0.11999999731779099,
+            0.2199999988079071
+          ],
+          "outlineLightingMixFactor": 0.3499999940395355,
+          "uvAnimation": false
+        }
+      },
+      {
+        "index": 8,
+        "name": "Neeko_Hair_00_HAIR",
+        "alphaMode": "OPAQUE",
+        "alphaCutoff": null,
+        "doubleSided": true,
+        "pbrMetallicRoughness": {
+          "baseColorFactor": [
+            0.9800000190734863,
+            0.9800000190734863,
+            1,
+            1
+          ],
+          "metallicFactor": 1,
+          "roughnessFactor": 1
+        },
+        "emissiveFactor": [
+          0,
+          0,
+          0
+        ],
+        "textureSlots": {
+          "baseColor": "Neeko_Hair_Desktop_2K",
+          "normal": "Neeko_Hair_Normal_1K"
+        },
+        "mtoonSlots": {
+          "shadeMultiplyTexture": "Neeko_Hair_Shade_2K"
+        },
+        "mtoon": {
+          "specVersion": "1.0",
+          "transparentWithZWrite": false,
+          "renderQueueOffset": 0,
+          "shadeColorFactor": [
+            0.5600000023841858,
+            0.5799999833106995,
+            0.8799999952316284
+          ],
+          "shadeMultiplyTexture": 7,
+          "shadingShiftFactor": -0.019999999552965164,
+          "shadingShiftTexture": null,
+          "shadingToonyFactor": 0.8399999737739563,
+          "giEqualizationFactor": 0.75,
+          "matcapTexture": null,
+          "rimColorFactor": [
+            0.25999999046325684,
+            0.36000001430511475,
+            0.7799999713897705
+          ],
+          "rimFresnelPower": 4.400000095367432,
+          "rimLift": 0.029999999329447746,
+          "rimLightingMixFactor": 0.8500000238418579,
+          "outlineWidthMode": "worldCoordinates",
+          "outlineWidthFactor": 0.0008999999845400453,
+          "outlineColorFactor": [
+            0.05999999865889549,
+            0.07999999821186066,
+            0.18000000715255737
+          ],
+          "outlineLightingMixFactor": 0.3499999940395355,
+          "uvAnimation": false
+        }
+      },
+      {
+        "index": 9,
+        "name": "Neeko_Crystal_Clip",
+        "alphaMode": "OPAQUE",
+        "alphaCutoff": null,
+        "doubleSided": true,
+        "pbrMetallicRoughness": {
+          "baseColorFactor": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "metallicFactor": 1,
+          "roughnessFactor": 1
+        },
+        "emissiveFactor": [
+          0.10000000149011612,
+          0.11999999731779099,
+          0.18000000715255737
+        ],
+        "textureSlots": {
+          "baseColor": "Neeko_Hair_Desktop_2K",
+          "normal": "Neeko_Hair_Normal_1K"
+        },
+        "mtoonSlots": {
+          "shadeMultiplyTexture": "Neeko_Hair_Shade_2K"
+        },
+        "mtoon": {
+          "specVersion": "1.0",
+          "transparentWithZWrite": false,
+          "renderQueueOffset": 0,
+          "shadeColorFactor": [
+            0.6399999856948853,
+            0.6600000262260437,
+            0.9200000166893005
+          ],
+          "shadeMultiplyTexture": 7,
+          "shadingShiftFactor": -0.03999999910593033,
+          "shadingShiftTexture": null,
+          "shadingToonyFactor": 0.6800000071525574,
+          "giEqualizationFactor": 0.6000000238418579,
+          "matcapTexture": null,
+          "rimColorFactor": [
+            0.47999998927116394,
+            0.6600000262260437,
+            1
+          ],
+          "rimFresnelPower": 3.200000047683716,
+          "rimLift": 0.07999999821186066,
+          "rimLightingMixFactor": 0.8500000238418579,
+          "outlineWidthMode": "worldCoordinates",
+          "outlineWidthFactor": 0.0007999999797903001,
+          "outlineColorFactor": [
+            0.23999999463558197,
+            0.18000000715255737,
+            0.14000000059604645
+          ],
+          "outlineLightingMixFactor": 0.3499999940395355,
+          "uvAnimation": false
+        }
+      },
+      {
+        "index": 10,
+        "name": "Neeko_Face_00_SKIN",
+        "alphaMode": "OPAQUE",
+        "alphaCutoff": null,
+        "doubleSided": true,
+        "pbrMetallicRoughness": {
+          "baseColorFactor": [
+            1,
+            0.9900000095367432,
+            0.9850000143051147,
+            1
+          ],
+          "metallicFactor": 1,
+          "roughnessFactor": 1
+        },
+        "emissiveFactor": [
+          0,
+          0,
+          0
+        ],
+        "textureSlots": {
+          "baseColor": "Neeko_Head_Desktop_2K"
+        },
+        "mtoonSlots": {
+          "shadeMultiplyTexture": "Neeko_Head_Shade_2K"
+        },
+        "mtoon": {
+          "specVersion": "1.0",
+          "transparentWithZWrite": false,
+          "renderQueueOffset": 0,
+          "shadeColorFactor": [
+            0.9700000286102295,
+            0.8500000238418579,
+            0.8700000047683716
+          ],
+          "shadeMultiplyTexture": 10,
+          "shadingShiftFactor": -0.10000000149011612,
+          "shadingShiftTexture": null,
+          "shadingToonyFactor": 0.7200000286102295,
+          "giEqualizationFactor": 0.6499999761581421,
+          "matcapTexture": null,
+          "rimColorFactor": [
+            0.20000000298023224,
+            0.14000000059604645,
+            0.18000000715255737
+          ],
+          "rimFresnelPower": 5.199999809265137,
+          "rimLift": 0.019999999552965164,
+          "rimLightingMixFactor": 0.8500000238418579,
+          "outlineWidthMode": "worldCoordinates",
+          "outlineWidthFactor": 0.0006000000284984708,
+          "outlineColorFactor": [
+            0.4000000059604645,
+            0.2199999988079071,
+            0.23999999463558197
+          ],
+          "outlineLightingMixFactor": 0.3499999940395355,
+          "uvAnimation": false
+        }
+      },
+      {
+        "index": 11,
+        "name": "Mat_LipRim",
+        "alphaMode": "OPAQUE",
+        "alphaCutoff": null,
+        "doubleSided": true,
+        "pbrMetallicRoughness": {
+          "baseColorFactor": [
+            0.4000000059604645,
+            0.1599999964237213,
+            0.18000000715255737,
+            1
+          ],
+          "metallicFactor": 1,
+          "roughnessFactor": 1
+        },
+        "emissiveFactor": [
+          0,
+          0,
+          0
+        ],
+        "textureSlots": {},
+        "mtoonSlots": {},
+        "mtoon": {
+          "specVersion": "1.0",
+          "transparentWithZWrite": false,
+          "renderQueueOffset": 0,
+          "shadeColorFactor": [
+            0.25999999046325684,
+            0.10000000149011612,
+            0.11999999731779099
+          ],
+          "shadeMultiplyTexture": null,
+          "shadingShiftFactor": 0.10000000149011612,
+          "shadingShiftTexture": null,
+          "shadingToonyFactor": 0.8999999761581421,
+          "giEqualizationFactor": 0.8799999952316284,
+          "matcapTexture": null,
+          "rimColorFactor": [
+            0,
+            0,
+            0
+          ],
+          "rimFresnelPower": 1,
+          "rimLift": 1,
+          "rimLightingMixFactor": 0,
+          "outlineWidthMode": "none",
+          "outlineWidthFactor": 0,
+          "outlineColorFactor": [
+            0,
+            0,
+            0
+          ],
+          "outlineLightingMixFactor": 1,
+          "uvAnimation": false
+        }
+      },
+      {
+        "index": 12,
+        "name": "Mat_MouthInner",
+        "alphaMode": "OPAQUE",
+        "alphaCutoff": null,
+        "doubleSided": true,
+        "pbrMetallicRoughness": {
+          "baseColorFactor": [
+            0.04800000041723251,
+            0.007000000216066837,
+            0.014999999664723873,
+            1
+          ],
+          "metallicFactor": 1,
+          "roughnessFactor": 1
+        },
+        "emissiveFactor": [
+          0,
+          0,
+          0
+        ],
+        "textureSlots": {},
+        "mtoonSlots": {},
+        "mtoon": {
+          "specVersion": "1.0",
+          "transparentWithZWrite": false,
+          "renderQueueOffset": 0,
+          "shadeColorFactor": [
+            0.019999999552965164,
+            0.003000000026077032,
+            0.007000000216066837
+          ],
+          "shadeMultiplyTexture": null,
+          "shadingShiftFactor": 0.20000000298023224,
+          "shadingShiftTexture": null,
+          "shadingToonyFactor": 0.8999999761581421,
+          "giEqualizationFactor": 0.8799999952316284,
+          "matcapTexture": null,
+          "rimColorFactor": [
+            0,
+            0,
+            0
+          ],
+          "rimFresnelPower": 1,
+          "rimLift": 1,
+          "rimLightingMixFactor": 0,
+          "outlineWidthMode": "none",
+          "outlineWidthFactor": 0,
+          "outlineColorFactor": [
+            0,
+            0,
+            0
+          ],
+          "outlineLightingMixFactor": 1,
+          "uvAnimation": false
+        }
+      },
+      {
+        "index": 13,
+        "name": "Mat_Teeth",
+        "alphaMode": "OPAQUE",
+        "alphaCutoff": null,
+        "doubleSided": true,
+        "pbrMetallicRoughness": {
+          "baseColorFactor": [
+            1,
+            0.949999988079071,
+            0.9700000286102295,
+            1
+          ],
+          "metallicFactor": 1,
+          "roughnessFactor": 1
+        },
+        "emissiveFactor": [
+          0,
+          0,
+          0
+        ],
+        "textureSlots": {},
+        "mtoonSlots": {},
+        "mtoon": {
+          "specVersion": "1.0",
+          "transparentWithZWrite": false,
+          "renderQueueOffset": 0,
+          "shadeColorFactor": [
+            0.7799999713897705,
+            0.6700000166893005,
+            0.7799999713897705
+          ],
+          "shadeMultiplyTexture": null,
+          "shadingShiftFactor": 0.15000000596046448,
+          "shadingShiftTexture": null,
+          "shadingToonyFactor": 0.8500000238418579,
+          "giEqualizationFactor": 0.8799999952316284,
+          "matcapTexture": null,
+          "rimColorFactor": [
+            0,
+            0,
+            0
+          ],
+          "rimFresnelPower": 1,
+          "rimLift": 1,
+          "rimLightingMixFactor": 0,
+          "outlineWidthMode": "none",
+          "outlineWidthFactor": 0,
+          "outlineColorFactor": [
+            0,
+            0,
+            0
+          ],
+          "outlineLightingMixFactor": 1,
+          "uvAnimation": false
+        }
+      },
+      {
+        "index": 14,
+        "name": "Mat_Tongue",
+        "alphaMode": "OPAQUE",
+        "alphaCutoff": null,
+        "doubleSided": true,
+        "pbrMetallicRoughness": {
+          "baseColorFactor": [
+            0.9599999785423279,
+            0.2800000011920929,
+            0.4000000059604645,
+            1
+          ],
+          "metallicFactor": 1,
+          "roughnessFactor": 1
+        },
+        "emissiveFactor": [
+          0,
+          0,
+          0
+        ],
+        "textureSlots": {},
+        "mtoonSlots": {},
+        "mtoon": {
+          "specVersion": "1.0",
+          "transparentWithZWrite": false,
+          "renderQueueOffset": 0,
+          "shadeColorFactor": [
+            0.6399999856948853,
+            0.10999999940395355,
+            0.20999999344348907
+          ],
+          "shadeMultiplyTexture": null,
+          "shadingShiftFactor": 0.019999999552965164,
+          "shadingShiftTexture": null,
+          "shadingToonyFactor": 0.8199999928474426,
+          "giEqualizationFactor": 0.8799999952316284,
+          "matcapTexture": null,
+          "rimColorFactor": [
+            0,
+            0,
+            0
+          ],
+          "rimFresnelPower": 1,
+          "rimLift": 1,
+          "rimLightingMixFactor": 0,
+          "outlineWidthMode": "none",
+          "outlineWidthFactor": 0,
+          "outlineColorFactor": [
+            0,
+            0,
+            0
+          ],
+          "outlineLightingMixFactor": 1,
+          "uvAnimation": false
+        }
+      },
+      {
+        "index": 15,
+        "name": "Mat_Sclera",
+        "alphaMode": "OPAQUE",
+        "alphaCutoff": null,
+        "doubleSided": true,
+        "pbrMetallicRoughness": {
+          "baseColorFactor": [
+            0.9900000095367432,
+            0.9850000143051147,
+            0.9950000047683716,
+            1
+          ],
+          "metallicFactor": 1,
+          "roughnessFactor": 1
+        },
+        "emissiveFactor": [
+          0,
+          0,
+          0
+        ],
+        "textureSlots": {},
+        "mtoonSlots": {},
+        "mtoon": {
+          "specVersion": "1.0",
+          "transparentWithZWrite": false,
+          "renderQueueOffset": 0,
+          "shadeColorFactor": [
+            0.8299999833106995,
+            0.8199999928474426,
+            0.9100000262260437
+          ],
+          "shadeMultiplyTexture": null,
+          "shadingShiftFactor": -0.05000000074505806,
+          "shadingShiftTexture": null,
+          "shadingToonyFactor": 0.5,
+          "giEqualizationFactor": 0.8799999952316284,
+          "matcapTexture": null,
+          "rimColorFactor": [
+            0,
+            0,
+            0
+          ],
+          "rimFresnelPower": 1,
+          "rimLift": 1,
+          "rimLightingMixFactor": 0,
+          "outlineWidthMode": "none",
+          "outlineWidthFactor": 0,
+          "outlineColorFactor": [
+            0,
+            0,
+            0
+          ],
+          "outlineLightingMixFactor": 1,
+          "uvAnimation": false
+        }
+      },
+      {
+        "index": 16,
+        "name": "Mat_Pupil",
+        "alphaMode": "OPAQUE",
+        "alphaCutoff": null,
+        "doubleSided": true,
+        "pbrMetallicRoughness": {
+          "baseColorFactor": [
+            0.03999999910593033,
+            0.029999999329447746,
+            0.07999999821186066,
+            1
+          ],
+          "metallicFactor": 1,
+          "roughnessFactor": 1
+        },
+        "emissiveFactor": [
+          0,
+          0,
+          0
+        ],
+        "textureSlots": {},
+        "mtoonSlots": {},
+        "mtoon": {
+          "specVersion": "1.0",
+          "transparentWithZWrite": false,
+          "renderQueueOffset": 0,
+          "shadeColorFactor": [
+            0.02500000037252903,
+            0.019999999552965164,
+            0.054999999701976776
+          ],
+          "shadeMultiplyTexture": null,
+          "shadingShiftFactor": 0,
+          "shadingShiftTexture": null,
+          "shadingToonyFactor": 0.9800000190734863,
+          "giEqualizationFactor": 0.8799999952316284,
+          "matcapTexture": null,
+          "rimColorFactor": [
+            0,
+            0,
+            0
+          ],
+          "rimFresnelPower": 1,
+          "rimLift": 1,
+          "rimLightingMixFactor": 0,
+          "outlineWidthMode": "none",
+          "outlineWidthFactor": 0,
+          "outlineColorFactor": [
+            0,
+            0,
+            0
+          ],
+          "outlineLightingMixFactor": 1,
+          "uvAnimation": false
+        }
+      },
+      {
+        "index": 17,
+        "name": "Neeko_CatEars",
+        "alphaMode": "OPAQUE",
+        "alphaCutoff": null,
+        "doubleSided": true,
+        "pbrMetallicRoughness": {
+          "baseColorFactor": [
+            0.9800000190734863,
+            0.9800000190734863,
+            1,
+            1
+          ],
+          "metallicFactor": 1,
+          "roughnessFactor": 1
+        },
+        "emissiveFactor": [
+          0,
+          0,
+          0
+        ],
+        "textureSlots": {
+          "baseColor": "Neeko_Head_Desktop_2K"
+        },
+        "mtoonSlots": {
+          "shadeMultiplyTexture": "Neeko_Head_Shade_2K"
+        },
+        "mtoon": {
+          "specVersion": "1.0",
+          "transparentWithZWrite": false,
+          "renderQueueOffset": 0,
+          "shadeColorFactor": [
+            0.6000000238418579,
+            0.5799999833106995,
+            0.8199999928474426
+          ],
+          "shadeMultiplyTexture": 10,
+          "shadingShiftFactor": -0.019999999552965164,
+          "shadingShiftTexture": null,
+          "shadingToonyFactor": 0.8199999928474426,
+          "giEqualizationFactor": 0.7200000286102295,
+          "matcapTexture": null,
+          "rimColorFactor": [
+            0.23999999463558197,
+            0.30000001192092896,
+            0.6200000047683716
+          ],
+          "rimFresnelPower": 4.800000190734863,
+          "rimLift": 0.029999999329447746,
+          "rimLightingMixFactor": 0.8500000238418579,
+          "outlineWidthMode": "worldCoordinates",
+          "outlineWidthFactor": 0.0009500000160187483,
+          "outlineColorFactor": [
+            0.10000000149011612,
+            0.10000000149011612,
+            0.2199999988079071
+          ],
+          "outlineLightingMixFactor": 0.3499999940395355,
+          "uvAnimation": false
+        }
+      }
+    ],
+    "meshes": [
+      {
+        "index": 0,
+        "name": "body_00001.001",
+        "primitives": [
+          {
+            "mode": 4,
+            "material": "Neeko_Body_Upper_SKIN",
+            "attributes": [
+              "JOINTS_0",
+              "NORMAL",
+              "POSITION",
+              "TEXCOORD_0",
+              "WEIGHTS_0"
+            ],
+            "vertices": 1288,
+            "triangles": 1057,
+            "morphTargets": 0,
+            "bounds": {
+              "min": [
+                -0.7879544496536255,
+                0.792634904384613,
+                -0.12701578438282013
+              ],
+              "max": [
+                0.7857430577278137,
+                1.435500144958496,
+                0.3379504978656769
+              ]
+            }
+          },
+          {
+            "mode": 4,
+            "material": "Neeko_Jacket_Upper",
+            "attributes": [
+              "JOINTS_0",
+              "NORMAL",
+              "POSITION",
+              "TEXCOORD_0",
+              "WEIGHTS_0"
+            ],
+            "vertices": 6275,
+            "triangles": 8297,
+            "morphTargets": 0,
+            "bounds": {
+              "min": [
+                -0.7879544496536255,
+                0.7880796790122986,
+                -0.17100699245929718
+              ],
+              "max": [
+                0.7872800230979919,
+                1.4309501647949219,
+                0.3447425365447998
+              ]
+            }
+          },
+          {
+            "mode": 4,
+            "material": "Neeko_Cloth_Dark_Upper",
+            "attributes": [
+              "JOINTS_0",
+              "NORMAL",
+              "POSITION",
+              "TEXCOORD_0",
+              "WEIGHTS_0"
+            ],
+            "vertices": 7440,
+            "triangles": 9972,
+            "morphTargets": 0,
+            "bounds": {
+              "min": [
+                -0.7252063155174255,
+                0.7880556583404541,
+                -0.18389834463596344
+              ],
+              "max": [
+                0.7145301699638367,
+                1.4173003435134888,
+                0.34097111225128174
+              ]
+            }
+          },
+          {
+            "mode": 4,
+            "material": "Neeko_Metal_Upper",
+            "attributes": [
+              "JOINTS_0",
+              "NORMAL",
+              "POSITION",
+              "TEXCOORD_0",
+              "WEIGHTS_0"
+            ],
+            "vertices": 142,
+            "triangles": 237,
+            "morphTargets": 0,
+            "bounds": {
+              "min": [
+                -0.36171701550483704,
+                0.8426381349563599,
+                0.0758853331208229
+              ],
+              "max": [
+                -0.25135567784309387,
+                1.3736168146133423,
+                0.298473060131073
+              ]
+            }
+          },
+          {
+            "mode": 4,
+            "material": "Neeko_Body_Lower_SKIN",
+            "attributes": [
+              "JOINTS_0",
+              "NORMAL",
+              "POSITION",
+              "TEXCOORD_0",
+              "WEIGHTS_0"
+            ],
+            "vertices": 768,
+            "triangles": 1229,
+            "morphTargets": 0,
+            "bounds": {
+              "min": [
+                -0.17401207983493805,
+                0.23718684911727905,
+                -0.011754420585930347
+              ],
+              "max": [
+                0.16948166489601135,
+                0.9939512610435486,
+                0.1938771903514862
+              ]
+            }
+          },
+          {
+            "mode": 4,
+            "material": "Neeko_Jacket_Lower",
+            "attributes": [
+              "JOINTS_0",
+              "NORMAL",
+              "POSITION",
+              "TEXCOORD_0",
+              "WEIGHTS_0"
+            ],
+            "vertices": 3108,
+            "triangles": 3505,
+            "morphTargets": 0,
+            "bounds": {
+              "min": [
+                -0.1694573611021042,
+                0.004549990873783827,
+                -0.03829246759414673
+              ],
+              "max": [
+                0.15395231544971466,
+                1.07075035572052,
+                0.3097788095474243
+              ]
+            }
+          },
+          {
+            "mode": 4,
+            "material": "Neeko_Cloth_Dark_Lower",
+            "attributes": [
+              "JOINTS_0",
+              "NORMAL",
+              "POSITION",
+              "TEXCOORD_0",
+              "WEIGHTS_0"
+            ],
+            "vertices": 6262,
+            "triangles": 7989,
+            "morphTargets": 0,
+            "bounds": {
+              "min": [
+                -0.1694573611021042,
+                7.794653811288299e-8,
+                -0.05042501911520958
+              ],
+              "max": [
+                0.15012876689434052,
+                1.0806087255477905,
+                0.3059871792793274
+              ]
+            }
+          },
+          {
+            "mode": 4,
+            "material": "Neeko_Metal_Lower",
+            "attributes": [
+              "JOINTS_0",
+              "NORMAL",
+              "POSITION",
+              "TEXCOORD_0",
+              "WEIGHTS_0"
+            ],
+            "vertices": 360,
+            "triangles": 482,
+            "morphTargets": 0,
+            "bounds": {
+              "min": [
+                0.006464066915214062,
+                1.0093270540237427,
+                0.17706972360610962
+              ],
+              "max": [
+                0.07850432395935059,
+                1.0692332983016968,
+                0.20588578283786774
+              ]
+            }
+          }
+        ],
+        "vertices": 25643,
+        "triangles": 32768,
+        "morphTargets": 0,
+        "targetNamesCount": 0,
+        "targetNamesSample": []
+      },
+      {
+        "index": 1,
+        "name": "head_00039.001",
+        "primitives": [
+          {
+            "mode": 4,
+            "material": "Neeko_Hair_00_HAIR",
+            "attributes": [
+              "JOINTS_0",
+              "NORMAL",
+              "POSITION",
+              "TEXCOORD_0",
+              "WEIGHTS_0"
+            ],
+            "vertices": 6639,
+            "triangles": 8510,
+            "morphTargets": 0,
+            "bounds": {
+              "min": [
+                -0.15944375097751617,
+                1.3816202878952026,
+                -0.08691108226776123
+              ],
+              "max": [
+                0.16440518200397491,
+                1.6502012014389038,
+                0.21830570697784424
+              ]
+            }
+          },
+          {
+            "mode": 4,
+            "material": "Neeko_Crystal_Clip",
+            "attributes": [
+              "JOINTS_0",
+              "NORMAL",
+              "POSITION",
+              "TEXCOORD_0",
+              "WEIGHTS_0"
+            ],
+            "vertices": 1033,
+            "triangles": 1592,
+            "morphTargets": 0,
+            "bounds": {
+              "min": [
+                -0.12032080441713333,
+                1.5030243396759033,
+                0.12018844485282898
+              ],
+              "max": [
+                -0.049528226256370544,
+                1.5822035074234009,
+                0.20246969163417816
+              ]
+            }
+          }
+        ],
+        "vertices": 7672,
+        "triangles": 10102,
+        "morphTargets": 0,
+        "targetNamesCount": 0,
+        "targetNamesSample": []
+      },
+      {
+        "index": 2,
+        "name": "head_00033.001",
+        "primitives": [
+          {
+            "mode": 4,
+            "material": "Neeko_Face_00_SKIN",
+            "attributes": [
+              "JOINTS_0",
+              "NORMAL",
+              "POSITION",
+              "TEXCOORD_0",
+              "WEIGHTS_0"
+            ],
+            "vertices": 3011,
+            "triangles": 3945,
+            "morphTargets": 37,
+            "bounds": {
+              "min": [
+                -0.08989083021879196,
+                1.3965736627578735,
+                -0.004318196326494217
+              ],
+              "max": [
+                0.0908183604478836,
+                1.608590841293335,
+                0.19346590340137482
+              ]
+            }
+          },
+          {
+            "mode": 4,
+            "material": "Mat_LipRim",
+            "attributes": [
+              "JOINTS_0",
+              "NORMAL",
+              "POSITION",
+              "TEXCOORD_0",
+              "WEIGHTS_0"
+            ],
+            "vertices": 64,
+            "triangles": 64,
+            "morphTargets": 37,
+            "bounds": {
+              "min": [
+                -0.01099883671849966,
+                1.4277349710464478,
+                0.1678013652563095
+              ],
+              "max": [
+                0.010992455296218395,
+                1.4290562868118286,
+                0.17649483680725098
+              ]
+            }
+          },
+          {
+            "mode": 4,
+            "material": "Mat_MouthInner",
+            "attributes": [
+              "JOINTS_0",
+              "NORMAL",
+              "POSITION",
+              "TEXCOORD_0",
+              "WEIGHTS_0"
+            ],
+            "vertices": 169,
+            "triangles": 224,
+            "morphTargets": 37,
+            "bounds": {
+              "min": [
+                -0.014298466965556145,
+                1.4200003147125244,
+                0.13600000739097595
+              ],
+              "max": [
+                0.014690053649246693,
+                1.435499668121338,
+                0.17539483308792114
+              ]
+            }
+          },
+          {
+            "mode": 4,
+            "material": "Mat_Teeth",
+            "attributes": [
+              "JOINTS_0",
+              "NORMAL",
+              "POSITION",
+              "TEXCOORD_0",
+              "WEIGHTS_0"
+            ],
+            "vertices": 54,
+            "triangles": 80,
+            "morphTargets": 37,
+            "bounds": {
+              "min": [
+                -0.007799999788403511,
+                1.430999994277954,
+                0.1574999988079071
+              ],
+              "max": [
+                0.00819999910891056,
+                1.4359999895095825,
+                0.1629999876022339
+              ]
+            }
+          },
+          {
+            "mode": 4,
+            "material": "Mat_Tongue",
+            "attributes": [
+              "JOINTS_0",
+              "NORMAL",
+              "POSITION",
+              "TEXCOORD_0",
+              "WEIGHTS_0"
+            ],
+            "vertices": 74,
+            "triangles": 144,
+            "morphTargets": 37,
+            "bounds": {
+              "min": [
+                -0.006736000068485737,
+                1.4210608005523682,
+                0.14499999582767487
+              ],
+              "max": [
+                0.007135999388992786,
+                1.4250999689102173,
+                0.16120001673698425
+              ]
+            }
+          },
+          {
+            "mode": 4,
+            "material": "Mat_Sclera",
+            "attributes": [
+              "JOINTS_0",
+              "NORMAL",
+              "POSITION",
+              "TEXCOORD_0",
+              "WEIGHTS_0"
+            ],
+            "vertices": 137,
+            "triangles": 140,
+            "morphTargets": 37,
+            "bounds": {
+              "min": [
+                -0.06847626715898514,
+                1.462880253791809,
+                0.14378637075424194
+              ],
+              "max": [
+                0.06846845149993896,
+                1.4946422576904297,
+                0.16179539263248444
+              ]
+            }
+          },
+          {
+            "mode": 4,
+            "material": "Mat_Pupil",
+            "attributes": [
+              "JOINTS_0",
+              "NORMAL",
+              "POSITION",
+              "TEXCOORD_0",
+              "WEIGHTS_0"
+            ],
+            "vertices": 58,
+            "triangles": 56,
+            "morphTargets": 37,
+            "bounds": {
+              "min": [
+                -0.04172014072537422,
+                1.4794319868087769,
+                0.1567668318748474
+              ],
+              "max": [
+                0.04172416776418686,
+                1.4817728996276855,
+                0.1580088585615158
+              ]
+            }
+          },
+          {
+            "mode": 4,
+            "material": "Neeko_CatEars",
+            "attributes": [
+              "JOINTS_0",
+              "NORMAL",
+              "POSITION",
+              "TEXCOORD_0",
+              "WEIGHTS_0"
+            ],
+            "vertices": 1574,
+            "triangles": 2144,
+            "morphTargets": 37,
+            "bounds": {
+              "min": [
+                -0.14112482964992523,
+                1.553013563156128,
+                0.03697347268462181
+              ],
+              "max": [
+                0.14111648499965668,
+                1.6691398620605469,
+                0.12950468063354492
+              ]
+            }
+          }
+        ],
+        "vertices": 5141,
+        "triangles": 6797,
+        "morphTargets": 37,
+        "targetNamesCount": 37,
+        "targetNamesSample": [
+          "Basis.001",
+          "EA_aa",
+          "EA_blink",
+          "EA_happy_eye",
+          "EA_angry_eye",
+          "EA_sad_eye",
+          "EA_relaxed_eye",
+          "EA_surprised_eye",
+          "EA_blink_L",
+          "EA_blink_R",
+          "EA_blink_smile",
+          "EA_blink_smile_L"
+        ]
+      },
+      {
+        "index": 3,
+        "name": "head_00001.001",
+        "primitives": [
+          {
+            "mode": 4,
+            "material": "Neeko_Hair_00_HAIR",
+            "attributes": [
+              "JOINTS_0",
+              "NORMAL",
+              "POSITION",
+              "TEXCOORD_0",
+              "WEIGHTS_0"
+            ],
+            "vertices": 19098,
+            "triangles": 24893,
+            "morphTargets": 0,
+            "bounds": {
+              "min": [
+                -0.18024346232414246,
+                1.0335599184036255,
+                -0.18068581819534302
+              ],
+              "max": [
+                0.18024343252182007,
+                1.649275302886963,
+                0.17887170612812042
+              ]
+            }
+          }
+        ],
+        "vertices": 19098,
+        "triangles": 24893,
+        "morphTargets": 0,
+        "targetNamesCount": 0,
+        "targetNamesSample": []
+      },
+      {
+        "index": 4,
+        "name": "body_00052.001",
+        "primitives": [
+          {
+            "mode": 4,
+            "material": "Neeko_Cloth_Dark_Lower",
+            "attributes": [
+              "JOINTS_0",
+              "NORMAL",
+              "POSITION",
+              "TEXCOORD_0",
+              "WEIGHTS_0"
+            ],
+            "vertices": 6937,
+            "triangles": 7224,
+            "morphTargets": 0,
+            "bounds": {
+              "min": [
+                -0.3431103229522705,
+                0.765910804271698,
+                -0.19602210819721222
+              ],
+              "max": [
+                0.337100625038147,
+                1.0775675773620605,
+                0.3226560354232788
+              ]
+            }
+          }
+        ],
+        "vertices": 6937,
+        "triangles": 7224,
+        "morphTargets": 0,
+        "targetNamesCount": 0,
+        "targetNamesSample": []
+      },
+      {
+        "index": 5,
+        "name": "body_00111.001",
+        "primitives": [
+          {
+            "mode": 4,
+            "material": "Neeko_Cloth_Dark_Lower",
+            "attributes": [
+              "JOINTS_0",
+              "NORMAL",
+              "POSITION",
+              "TEXCOORD_0",
+              "WEIGHTS_0"
+            ],
+            "vertices": 1184,
+            "triangles": 1595,
+            "morphTargets": 0,
+            "bounds": {
+              "min": [
+                0.0345199778676033,
+                0.40039461851119995,
+                -0.3446575403213501
+              ],
+              "max": [
+                0.34922173619270325,
+                1.0229616165161133,
+                0.03451298922300339
+              ]
+            }
+          }
+        ],
+        "vertices": 1184,
+        "triangles": 1595,
+        "morphTargets": 0,
+        "targetNamesCount": 0,
+        "targetNamesSample": []
+      },
+      {
+        "index": 6,
+        "name": "body_00142.001",
+        "primitives": [
+          {
+            "mode": 4,
+            "material": "Neeko_Cloth_Dark_Upper",
+            "attributes": [
+              "JOINTS_0",
+              "NORMAL",
+              "POSITION",
+              "TEXCOORD_0",
+              "WEIGHTS_0"
+            ],
+            "vertices": 324,
+            "triangles": 426,
+            "morphTargets": 0,
+            "bounds": {
+              "min": [
+                -0.576681911945343,
+                0.9114998579025269,
+                0.02237395942211151
+              ],
+              "max": [
+                0.6017446517944336,
+                1.3043122291564941,
+                0.16645298898220062
+              ]
+            }
+          },
+          {
+            "mode": 4,
+            "material": "Neeko_Cloth_Dark_Lower",
+            "attributes": [
+              "JOINTS_0",
+              "NORMAL",
+              "POSITION",
+              "TEXCOORD_0",
+              "WEIGHTS_0"
+            ],
+            "vertices": 122,
+            "triangles": 154,
+            "morphTargets": 0,
+            "bounds": {
+              "min": [
+                -0.2710801959037781,
+                0.5368857979774475,
+                -0.005685398820787668
+              ],
+              "max": [
+                0.19680234789848328,
+                1.0176591873168945,
+                0.1383933573961258
+              ]
+            }
+          }
+        ],
+        "vertices": 446,
+        "triangles": 580,
+        "morphTargets": 0,
+        "targetNamesCount": 0,
+        "targetNamesSample": []
+      }
+    ],
+    "meshNodes": [
+      {
+        "i": 122,
+        "name": "Body",
+        "mesh": 0,
+        "skin": 0
+      },
+      {
+        "i": 123,
+        "name": "Hair",
+        "mesh": 1,
+        "skin": 0
+      },
+      {
+        "i": 124,
+        "name": "Head",
+        "mesh": 2,
+        "skin": 0
+      },
+      {
+        "i": 125,
+        "name": "Spring_01_hair",
+        "mesh": 3,
+        "skin": 0
+      },
+      {
+        "i": 126,
+        "name": "Spring_02_skirt",
+        "mesh": 4,
+        "skin": 0
+      },
+      {
+        "i": 127,
+        "name": "Spring_03_tail",
+        "mesh": 5,
+        "skin": 0
+      },
+      {
+        "i": 128,
+        "name": "Spring_04_ribbons",
+        "mesh": 6,
+        "skin": 0
+      }
+    ],
+    "nodes": [
+      {
+        "i": 0,
+        "name": "Ribbon_Hip_L_3_CharakitEnd",
+        "children": 0
+      },
+      {
+        "i": 1,
+        "name": "Ribbon_Hip_L_3",
+        "children": 1
+      },
+      {
+        "i": 2,
+        "name": "Ribbon_Hip_L_2",
+        "children": 1
+      },
+      {
+        "i": 3,
+        "name": "Ribbon_Hip_L_1",
+        "children": 1
+      },
+      {
+        "i": 4,
+        "name": "Ribbon_Hip_R_3_CharakitEnd",
+        "children": 0
+      },
+      {
+        "i": 5,
+        "name": "Ribbon_Hip_R_3",
+        "children": 1
+      },
+      {
+        "i": 6,
+        "name": "Ribbon_Hip_R_2",
+        "children": 1
+      },
+      {
+        "i": 7,
+        "name": "Ribbon_Hip_R_1",
+        "children": 1
+      },
+      {
+        "i": 8,
+        "name": "Skirt_B_2_CharakitEnd",
+        "children": 0
+      },
+      {
+        "i": 9,
+        "name": "Skirt_B_2",
+        "children": 1
+      },
+      {
+        "i": 10,
+        "name": "Skirt_B_1",
+        "children": 1
+      },
+      {
+        "i": 11,
+        "name": "Skirt_BL_2_CharakitEnd",
+        "children": 0
+      },
+      {
+        "i": 12,
+        "name": "Skirt_BL_2",
+        "children": 1
+      },
+      {
+        "i": 13,
+        "name": "Skirt_BL_1",
+        "children": 1
+      },
+      {
+        "i": 14,
+        "name": "Skirt_BR_2_CharakitEnd",
+        "children": 0
+      },
+      {
+        "i": 15,
+        "name": "Skirt_BR_2",
+        "children": 1
+      },
+      {
+        "i": 16,
+        "name": "Skirt_BR_1",
+        "children": 1
+      },
+      {
+        "i": 17,
+        "name": "Skirt_F_2_CharakitEnd",
+        "children": 0
+      },
+      {
+        "i": 18,
+        "name": "Skirt_F_2",
+        "children": 1
+      },
+      {
+        "i": 19,
+        "name": "Skirt_F_1",
+        "children": 1
+      },
+      {
+        "i": 20,
+        "name": "Skirt_FL_2_CharakitEnd",
+        "children": 0
+      },
+      {
+        "i": 21,
+        "name": "Skirt_FL_2",
+        "children": 1
+      },
+      {
+        "i": 22,
+        "name": "Skirt_FL_1",
+        "children": 1
+      },
+      {
+        "i": 23,
+        "name": "Skirt_FR_2_CharakitEnd",
+        "children": 0
+      },
+      {
+        "i": 24,
+        "name": "Skirt_FR_2",
+        "children": 1
+      },
+      {
+        "i": 25,
+        "name": "Skirt_FR_1",
+        "children": 1
+      },
+      {
+        "i": 26,
+        "name": "Skirt_L_2_CharakitEnd",
+        "children": 0
+      },
+      {
+        "i": 27,
+        "name": "Skirt_L_2",
+        "children": 1
+      },
+      {
+        "i": 28,
+        "name": "Skirt_L_1",
+        "children": 1
+      },
+      {
+        "i": 29,
+        "name": "Skirt_R_2_CharakitEnd",
+        "children": 0
+      },
+      {
+        "i": 30,
+        "name": "Skirt_R_2",
+        "children": 1
+      },
+      {
+        "i": 31,
+        "name": "Skirt_R_1",
+        "children": 1
+      },
+      {
+        "i": 32,
+        "name": "eye.L",
+        "children": 0
+      },
+      {
+        "i": 33,
+        "name": "eye.R",
+        "children": 0
+      },
+      {
+        "i": 34,
+        "name": "Hair_Back_C_3_CharakitEnd",
+        "children": 0
+      },
+      {
+        "i": 35,
+        "name": "Hair_Back_C_3",
+        "children": 1
+      },
+      {
+        "i": 36,
+        "name": "Hair_Back_C_2",
+        "children": 1
+      },
+      {
+        "i": 37,
+        "name": "Hair_Back_C_1",
+        "children": 1
+      },
+      {
+        "i": 38,
+        "name": "Hair_Back_L_3_CharakitEnd",
+        "children": 0
+      },
+      {
+        "i": 39,
+        "name": "Hair_Back_L_3",
+        "children": 1
+      },
+      {
+        "i": 40,
+        "name": "Hair_Back_L_2",
+        "children": 1
+      },
+      {
+        "i": 41,
+        "name": "Hair_Back_L_1",
+        "children": 1
+      },
+      {
+        "i": 42,
+        "name": "Hair_Back_R_3_CharakitEnd",
+        "children": 0
+      },
+      {
+        "i": 43,
+        "name": "Hair_Back_R_3",
+        "children": 1
+      },
+      {
+        "i": 44,
+        "name": "Hair_Back_R_2",
+        "children": 1
+      },
+      {
+        "i": 45,
+        "name": "Hair_Back_R_1",
+        "children": 1
+      },
+      {
+        "i": 46,
+        "name": "Hair_Side_L_3_CharakitEnd",
+        "children": 0
+      },
+      {
+        "i": 47,
+        "name": "Hair_Side_L_3",
+        "children": 1
+      },
+      {
+        "i": 48,
+        "name": "Hair_Side_L_2",
+        "children": 1
+      },
+      {
+        "i": 49,
+        "name": "Hair_Side_L_1",
+        "children": 1
+      },
+      {
+        "i": 50,
+        "name": "Hair_Side_R_3_CharakitEnd",
+        "children": 0
+      },
+      {
+        "i": 51,
+        "name": "Hair_Side_R_3",
+        "children": 1
+      },
+      {
+        "i": 52,
+        "name": "Hair_Side_R_2",
+        "children": 1
+      },
+      {
+        "i": 53,
+        "name": "Hair_Side_R_1",
+        "children": 1
+      },
+      {
+        "i": 54,
+        "name": "head",
+        "children": 7
+      },
+      {
+        "i": 55,
+        "name": "neck",
+        "children": 1
+      },
+      {
+        "i": 56,
+        "name": "index_distal.L",
+        "children": 0
+      },
+      {
+        "i": 57,
+        "name": "index_intermediate.L",
+        "children": 1
+      },
+      {
+        "i": 58,
+        "name": "index_proximal.L",
+        "children": 1
+      },
+      {
+        "i": 59,
+        "name": "little_distal.L",
+        "children": 0
+      },
+      {
+        "i": 60,
+        "name": "little_intermediate.L",
+        "children": 1
+      },
+      {
+        "i": 61,
+        "name": "little_proximal.L",
+        "children": 1
+      },
+      {
+        "i": 62,
+        "name": "middle_distal.L",
+        "children": 0
+      },
+      {
+        "i": 63,
+        "name": "middle_intermediate.L",
+        "children": 1
+      },
+      {
+        "i": 64,
+        "name": "middle_proximal.L",
+        "children": 1
+      },
+      {
+        "i": 65,
+        "name": "ring_distal.L",
+        "children": 0
+      },
+      {
+        "i": 66,
+        "name": "ring_intermediate.L",
+        "children": 1
+      },
+      {
+        "i": 67,
+        "name": "ring_proximal.L",
+        "children": 1
+      },
+      {
+        "i": 68,
+        "name": "thumb_distal.L",
+        "children": 0
+      },
+      {
+        "i": 69,
+        "name": "thumb_intermediate.L",
+        "children": 1
+      },
+      {
+        "i": 70,
+        "name": "thumb_proximal.L",
+        "children": 1
+      },
+      {
+        "i": 71,
+        "name": "hand.L",
+        "children": 5
+      },
+      {
+        "i": 72,
+        "name": "Ribbon_Wrist_L_3_CharakitEnd",
+        "children": 0
+      },
+      {
+        "i": 73,
+        "name": "Ribbon_Wrist_L_3",
+        "children": 1
+      },
+      {
+        "i": 74,
+        "name": "Ribbon_Wrist_L_2",
+        "children": 1
+      },
+      {
+        "i": 75,
+        "name": "Ribbon_Wrist_L_1",
+        "children": 1
+      },
+      {
+        "i": 76,
+        "name": "lower_arm.L",
+        "children": 2
+      },
+      {
+        "i": 77,
+        "name": "upper_arm.L",
+        "children": 1
+      },
+      {
+        "i": 78,
+        "name": "shoulder.L",
+        "children": 1
+      },
+      {
+        "i": 79,
+        "name": "index_distal.R",
+        "children": 0
+      },
+      {
+        "i": 80,
+        "name": "index_intermediate.R",
+        "children": 1
+      },
+      {
+        "i": 81,
+        "name": "index_proximal.R",
+        "children": 1
+      },
+      {
+        "i": 82,
+        "name": "little_distal.R",
+        "children": 0
+      },
+      {
+        "i": 83,
+        "name": "little_intermediate.R",
+        "children": 1
+      },
+      {
+        "i": 84,
+        "name": "little_proximal.R",
+        "children": 1
+      },
+      {
+        "i": 85,
+        "name": "middle_distal.R",
+        "children": 0
+      },
+      {
+        "i": 86,
+        "name": "middle_intermediate.R",
+        "children": 1
+      },
+      {
+        "i": 87,
+        "name": "middle_proximal.R",
+        "children": 1
+      },
+      {
+        "i": 88,
+        "name": "ring_distal.R",
+        "children": 0
+      },
+      {
+        "i": 89,
+        "name": "ring_intermediate.R",
+        "children": 1
+      },
+      {
+        "i": 90,
+        "name": "ring_proximal.R",
+        "children": 1
+      },
+      {
+        "i": 91,
+        "name": "thumb_distal.R",
+        "children": 0
+      },
+      {
+        "i": 92,
+        "name": "thumb_intermediate.R",
+        "children": 1
+      },
+      {
+        "i": 93,
+        "name": "thumb_proximal.R",
+        "children": 1
+      },
+      {
+        "i": 94,
+        "name": "hand.R",
+        "children": 5
+      },
+      {
+        "i": 95,
+        "name": "Ribbon_Cuff_R_2_CharakitEnd",
+        "children": 0
+      },
+      {
+        "i": 96,
+        "name": "Ribbon_Cuff_R_2",
+        "children": 1
+      },
+      {
+        "i": 97,
+        "name": "Ribbon_Cuff_R_1",
+        "children": 1
+      },
+      {
+        "i": 98,
+        "name": "lower_arm.R",
+        "children": 2
+      },
+      {
+        "i": 99,
+        "name": "Ribbon_ArmStrap_R_2_CharakitEnd",
+        "children": 0
+      },
+      {
+        "i": 100,
+        "name": "Ribbon_ArmStrap_R_2",
+        "children": 1
+      },
+      {
+        "i": 101,
+        "name": "Ribbon_ArmStrap_R_1",
+        "children": 1
+      },
+      {
+        "i": 102,
+        "name": "upper_arm.R",
+        "children": 2
+      },
+      {
+        "i": 103,
+        "name": "shoulder.R",
+        "children": 1
+      },
+      {
+        "i": 104,
+        "name": "upperChest",
+        "children": 3
+      },
+      {
+        "i": 105,
+        "name": "chest",
+        "children": 1
+      },
+      {
+        "i": 106,
+        "name": "spine",
+        "children": 1
+      },
+      {
+        "i": 107,
+        "name": "Tail_4_CharakitEnd",
+        "children": 0
+      },
+      {
+        "i": 108,
+        "name": "Tail_4",
+        "children": 1
+      },
+      {
+        "i": 109,
+        "name": "Tail_3",
+        "children": 1
+      },
+      {
+        "i": 110,
+        "name": "Tail_2",
+        "children": 1
+      },
+      {
+        "i": 111,
+        "name": "Tail_1",
+        "children": 1
+      },
+      {
+        "i": 112,
+        "name": "toes.L",
+        "children": 0
+      },
+      {
+        "i": 113,
+        "name": "foot.L",
+        "children": 1
+      },
+      {
+        "i": 114,
+        "name": "lower_leg.L",
+        "children": 1
+      },
+      {
+        "i": 115,
+        "name": "upper_leg.L",
+        "children": 1
+      },
+      {
+        "i": 116,
+        "name": "toes.R",
+        "children": 0
+      },
+      {
+        "i": 117,
+        "name": "foot.R",
+        "children": 1
+      },
+      {
+        "i": 118,
+        "name": "lower_leg.R",
+        "children": 1
+      },
+      {
+        "i": 119,
+        "name": "upper_leg.R",
+        "children": 1
+      },
+      {
+        "i": 120,
+        "name": "hips",
+        "children": 14
+      },
+      {
+        "i": 121,
+        "name": "root",
+        "children": 1
+      },
+      {
+        "i": 122,
+        "name": "Body",
+        "mesh": 0,
+        "skin": 0,
+        "children": 0
+      },
+      {
+        "i": 123,
+        "name": "Hair",
+        "mesh": 1,
+        "skin": 0,
+        "children": 0
+      },
+      {
+        "i": 124,
+        "name": "Head",
+        "mesh": 2,
+        "skin": 0,
+        "children": 0
+      },
+      {
+        "i": 125,
+        "name": "Spring_01_hair",
+        "mesh": 3,
+        "skin": 0,
+        "children": 0
+      },
+      {
+        "i": 126,
+        "name": "Spring_02_skirt",
+        "mesh": 4,
+        "skin": 0,
+        "children": 0
+      },
+      {
+        "i": 127,
+        "name": "Spring_03_tail",
+        "mesh": 5,
+        "skin": 0,
+        "children": 0
+      },
+      {
+        "i": 128,
+        "name": "Spring_04_ribbons",
+        "mesh": 6,
+        "skin": 0,
+        "children": 0
+      }
+    ]
+  }
+]

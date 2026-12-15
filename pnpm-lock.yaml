@@ -50,6 +50,12 @@ importers:
       '@neeko/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
+      '@neeko/rendering-core':
+        specifier: workspace:*
+        version: link:../../packages/rendering-core
+      '@neeko/vrm-adapter':
+        specifier: workspace:*
+        version: link:../../packages/vrm-adapter
       '@pixiv/three-vrm':
         specifier: ^3.5.5
         version: 3.5.5(three@0.187.0)
@@ -164,6 +170,55 @@ importers:
         specifier: ^3.25.76
         version: 3.25.76
 
+  apps/rendering-lab:
+    dependencies:
+      '@neeko/rendering-core':
+        specifier: workspace:*
+        version: link:../../packages/rendering-core
+      '@neeko/vrm-adapter':
+        specifier: workspace:*
+        version: link:../../packages/vrm-adapter
+      '@pixiv/three-vrm':
+        specifier: ^3.5.5
+        version: 3.5.5(three@0.187.0)
+      '@react-three/fiber':
+        specifier: ^9.8.2
+        version: 9.8.2(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(three@0.187.0)
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
+      react-dom:
+        specifier: ^19.3.1
+        version: 19.3.1(react@19.3.1)
+      three:
+        specifier: ^0.187.0
+        version: 0.187.0
+    devDependencies:
+      '@tailwindcss/vite':
+        specifier: ^4.3.5
+        version: 4.3.5(vite@8.3.8(@types/node@22.20.5)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15))
+      '@types/react':
+        specifier: ^19.1.0
+        version: 19.3.0
+      '@types/react-dom':
+        specifier: ^19.1.0
+        version: 19.3.0(@types/react@19.3.0)
+      '@types/three':
+        specifier: ^0.187.0
+        version: 0.187.0
+      '@vitejs/plugin-react':
+        specifier: ^6.3.0
+        version: 6.3.0(vite@8.3.8(@types/node@22.20.5)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15))
+      tailwindcss:
+        specifier: ^4.3.5
+        version: 4.3.5
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+      vite:
+        specifier: ^8.3.8
+        version: 8.3.8(@types/node@22.20.5)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)
+
   apps/showcase:
     dependencies:
       '@neeko/client':
@@ -237,6 +292,22 @@ importers:
         specifier: ^3.24.2
         version: 3.25.76
 
+  packages/rendering-core:
+    dependencies:
+      '@pixiv/three-vrm':
+        specifier: ^3.5.5
+        version: 3.5.5(three@0.187.0)
+      three:
+        specifier: ^0.187.0
+        version: 0.187.0
+    devDependencies:
+      '@types/three':
+        specifier: ^0.187.0
+        version: 0.187.0
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+
   packages/telemetry:
     dependencies:
       '@opentelemetry/api':
@@ -273,6 +344,25 @@ importers:
       vitest:
         specifier: ^3.0.5
         version: 3.2.7(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)
+
+  packages/vrm-adapter:
+    dependencies:
+      '@neeko/rendering-core':
+        specifier: workspace:*
+        version: link:../rendering-core
+      '@pixiv/three-vrm':
+        specifier: ^3.5.5
+        version: 3.5.5(three@0.187.0)
+      three:
+        specifier: ^0.187.0
+        version: 0.187.0
+    devDependencies:
+      '@types/three':
+        specifier: ^0.187.0
+        version: 0.187.0
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
 
 packages:
 

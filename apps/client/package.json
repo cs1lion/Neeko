@@ -12,6 +12,8 @@
   },
   "dependencies": {
     "@neeko/protocol": "workspace:*",
+    "@neeko/rendering-core": "workspace:*",
+    "@neeko/vrm-adapter": "workspace:*",
     "@pixiv/three-vrm": "^3.5.5",
     "@pixiv/three-vrm-animation": "^3.5.5",
     "@react-three/fiber": "^9.8.2",
