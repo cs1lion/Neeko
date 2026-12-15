@@ -8,6 +8,7 @@ import {
   type AsrStreamSession,
   type FastRecallRequest,
   type FastRecallResponse,
+  type InboxEvent,
   type TtsStreamProvider,
   type VoiceContextSnapshot,
   type VoiceServerMessage,
@@ -316,5 +317,133 @@ describe('M3.4 gateway fast-recall fuse and voice.somatic_event', () => {
     expect(prompt).not.toContain('主人又摸了摸 Neeko 的头');
     expect(recallRequests[0]?.userText).toBe('我最近喝什么提神呀');
     await handle.onClose?.('client_close');
+  });
+
+  it('M7.2 (B2 + B3): resets firedCardIds when memory.updated changes a card and propagates turnTainted on voice_call_summary after untrusted milestones', async () => {
+    const clock = createFixedClock('2026-12-15T10:30:00.000Z');
+    const budget = new VoiceBudgetTracker({
+      usageFilePath: path.join(tmpDir, 'usage-m72.json'),
+      monthlyBudgetCny: 50,
+      clock,
+    });
+    await budget.init();
+    const llmInputs: VoiceTurnStreamInput[] = [];
+    const enqueuedEvents: InboxEvent[] = [];
+    const asr = createFakeAsr();
+
+    let cardEvidence = '之前喝冰美式咖啡';
+    const makeCtx = (): VoiceContextSnapshot => ({
+      soulExcerpt: 'Neeko',
+      emotionState: {
+        baseline: { valence: 0.2, arousal: 0.4, affection: 0.6 },
+        current: { valence: 0.2, arousal: 0.4, affection: 0.6 },
+        activeMoment: null,
+        updatedAt: clock.nowIso(),
+      },
+      recentDiarySummary: '',
+      recentTurnHighlights: [],
+      pendingApprovalsSummary: [],
+      availableTools: [],
+      anticipatoryCards: [
+        {
+          cardId: 'card_pref_life',
+          slotKey: 'user.preference_life',
+          title: '饮品偏好',
+          situationCues: ['喝什么', '提神'],
+          evidenceSummary: cardEvidence,
+          directorNote: '自然顺着偏好推荐饮品',
+          discretion: 'explicit_mention',
+          provenanceEpisodeIds: ['ep_pref'],
+        },
+      ],
+    });
+
+    const transport: BrainTransport = {
+      ...baseTransport(clock),
+      getVoiceContext: async () => makeCtx(),
+      enqueueEvent: async (event) => {
+        enqueuedEvents.push(event);
+        return { inserted: true };
+      },
+    };
+    const llm: FastVoiceLlmClient = {
+      async streamTurn(input): Promise<VoiceTurnStreamResult> {
+        llmInputs.push(input);
+        input.onTextDelta('好呀，我记着呢。');
+        return { fullText: '好呀，我记着呢。', toolDispatchRequests: [] };
+      },
+      async summarizeCall() {
+        return { summaryText: '聊了饮品偏好与后台任务。', todos: [] };
+      },
+    };
+    const coordinator = new VoiceSessionCoordinator({
+      brainTransport: transport,
+      asrProvider: asr.provider,
+      ttsProvider: createFakeTts(),
+      llmClient: llm,
+      budgetTracker: budget,
+      clock,
+    });
+    const { handle } = await startSession(coordinator);
+
+    // Turn 1 fires card_pref_life with initial evidence.
+    await handle.onClientMessage?.({ type: 'voice.utterance.start', turnId: 1 });
+    const endP1 = handle.onClientMessage?.({ type: 'voice.utterance.end', turnId: 1 });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    asr.resolveUtterance(1, '下午喝什么提神呀');
+    await endP1;
+    await waitFor(() => llmInputs.length === 1);
+    expect(llmInputs[0]!.systemPrompt).toContain('之前喝冰美式咖啡');
+
+    // Memory updates with fresh preference -> coordinator refreshes context & resets firedCardIds for changed card.
+    cardEvidence = '现在改喝热大麦茶';
+    await coordinator.handleBrainDeltaEvents([
+      {
+        kind: 'memory.updated',
+        memorySummary: {
+          diaryCount: 1,
+          noteCount: 1,
+          pendingApprovalCount: 0,
+          lastDreamingDate: '2026-12-15',
+          lastDigestedAt: clock.nowIso(),
+        },
+        timestamp: clock.nowIso(),
+      },
+    ]);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+
+    // Turn 2 re-fires the updated card with fresh evidence.
+    await handle.onClientMessage?.({ type: 'voice.utterance.start', turnId: 2 });
+    const endP2 = handle.onClientMessage?.({ type: 'voice.utterance.end', turnId: 2 });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    asr.resolveUtterance(2, '那我现在喝什么提神好呢');
+    await endP2;
+    await waitFor(() => llmInputs.length === 2);
+    expect(llmInputs[1]!.systemPrompt).toContain('现在改喝热大麦茶');
+
+    // Untrusted milestone enters the active call -> marks callTainted = true.
+    await coordinator.handleBrainDeltaEvents([
+      {
+        kind: 'session.milestone',
+        milestoneKind: 'completed',
+        sessionId: 'sess_untrusted_m72',
+        jobId: 'job_untrusted_m72',
+        approvalId: null,
+        summary: '外部任务完成',
+        utterance: '后台外部任务跑完啦。',
+        fallbackText: '后台外部任务跑完啦。',
+        priority: 'normal',
+        untrusted: true,
+        idempotencyKey: 'sess_untrusted_m72:completed:1',
+        timestamp: clock.nowIso(),
+      },
+    ]);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    // Close call and assert voice_call_summary propagates turnTainted: true.
+    await handle.onClose?.('client_close');
+    await waitFor(() => enqueuedEvents.some((e) => e.source === 'voice_call_summary'));
+    const summaryEvent = enqueuedEvents.find((e) => e.source === 'voice_call_summary');
+    expect(summaryEvent?.payload.turnTainted).toBe(true);
   });
 });

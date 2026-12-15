@@ -122,6 +122,43 @@ describe('M2.2 room-entry somaticPriming', () => {
     expect(second).toBe(first);
     expect(calls).toHaveLength(1);
 
+    // M7.2 (B2): live memory.updated delta refreshes online 3D somaticPriming & somaticBias
+    const nextIso = '2026-12-14T12:15:00.000Z';
+    const refreshedPriming: PreVerbalSomaticPriming = {
+      emotionalResidue: '刚完成 PR 合并心情轻快',
+      topOpenLoop: null,
+      openingPostureHint: 'warm_lean',
+      openingExpressionHint: 'happy_bright',
+      generatedAt: nextIso,
+    };
+    const refreshedBias = {
+      gazeDwellBias: 0.08,
+      closenessBias: 0.24,
+      blushSensitivity: 0.12,
+      smileBaseline: 0.18,
+      gestureTempoBias: 0.04,
+      voiceSoftnessBias: 0.15,
+    };
+    fake!.deliver({
+      protocolVersion: PROTOCOL_VERSION,
+      serverEpoch: 'room-epoch',
+      seq: 2,
+      timestamp: nextIso,
+      type: 'memory.updated',
+      memorySummary: {
+        diaryCount: 1,
+        noteCount: 1,
+        pendingApprovalCount: 0,
+        lastDreamingDate: '2026-12-14',
+        lastDigestedAt: nextIso,
+      },
+      somaticPriming: refreshedPriming,
+      somaticBias: refreshedBias,
+    });
+    const updatedState = machine.getState();
+    expect(updatedState.somaticPriming).toEqual(refreshedPriming);
+    expect(updatedState.somaticBias).toEqual(refreshedBias);
+
     machine.stop();
   });
 });

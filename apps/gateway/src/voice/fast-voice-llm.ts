@@ -150,6 +150,7 @@ export function buildVoiceSystemPrompt(
         ]
       : []),
     '如果主人让你查 GitHub、邮件、天气或记事等需要后台检索的任务，先用简短自然的口吻接话，同时调用 dispatch_brain_task 交给后台处理，切勿编造结果或变成客服腔。',
+    '【记忆与召回铁律】(1) 记忆要点、动态召回信息与心智卡片是回应依据而不是台词：只在相关时用具体细节、行动、语气或边界自然落实，严禁复读、报菜名或提及记录/档案/日期/“你之前说过”；(2) 标为 silent_inform/勿点破或语气提示的内容只可微调语气、节奏与体贴程度，严禁提及、引用、暗示或解释；(3) 工作/排障时保持干练，不主动带出私密陪伴或情绪记忆；(4) 若记忆与主人当前明确说法/纠偏冲突或证据不足，以当前请求和最新纠偏为准，不要编造或硬套；(5) 不要向主人输出 slotKey、provenance 或记忆元数据。',
   ];
 
   // Static session prefix FIRST (soulExcerpt + userRulesExcerpt + availableTools)
@@ -220,14 +221,15 @@ export function buildVoiceSystemPrompt(
     if (context.pendingApprovalsSummary.length > 0) {
       parts.push(`待审批事项：\n${context.pendingApprovalsSummary.join('\n')}`);
     }
-    if (options.matchedCards && options.matchedCards.length > 0) {
-      const cardLines = options.matchedCards.map((c) =>
-        c.discretion === 'silent_inform'
-          ? `- [silent_inform · 勿点破] ${c.directorNote}（参考：${c.evidenceSummary}）`
-          : `- [可自然提起] ${c.directorNote}（事实依据：${c.evidenceSummary}）`,
-      );
-      parts.push(`【本回合 0ms 激活的心智卡片】\n${cardLines.join('\n')}`);
-    }
+  }
+
+  if (options.matchedCards && options.matchedCards.length > 0) {
+    const cardLines = options.matchedCards.map((c) =>
+      c.discretion === 'silent_inform'
+        ? `- [silent_inform · 勿点破] ${c.directorNote}`
+        : `- [可自然提起] ${c.directorNote}（事实依据：${c.evidenceSummary.replace(/^\[\d{4}-\d{2}-\d{2}\]\s*/, '')}）`,
+    );
+    parts.push(`【本回合 0ms 激活的心智卡片】\n${cardLines.join('\n')}`);
   }
 
   if (options.inviteReason) {

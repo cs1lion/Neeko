@@ -70,8 +70,41 @@ export class HttpBrainTransport implements BrainTransport {
     return raw.replace(/\/$/, '');
   }
 
+  private async ensureAwakeWithSignal(signal?: AbortSignal | null): Promise<void> {
+    if (!signal) {
+      await this.wakeController.ensureAwake();
+      return;
+    }
+    if (signal.aborted) {
+      throw signal.reason instanceof Error
+        ? signal.reason
+        : new Error('Aborted before Brain wake completed');
+    }
+    let onAbort: (() => void) | undefined;
+    const abortPromise = new Promise<never>((_resolve, reject) => {
+      onAbort = () => {
+        reject(
+          signal.reason instanceof Error
+            ? signal.reason
+            : new Error('Aborted while awaiting Brain wake'),
+        );
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+    const wakePromise = this.wakeController.ensureAwake();
+    // Prevent unhandled rejections if the caller aborts before ensureAwake settles.
+    wakePromise.catch(() => undefined);
+    try {
+      await Promise.race([wakePromise, abortPromise]);
+    } finally {
+      if (onAbort) {
+        signal.removeEventListener('abort', onAbort);
+      }
+    }
+  }
+
   private async requestJson(path: string, init: RequestInit = {}): Promise<unknown> {
-    await this.wakeController.ensureAwake();
+    await this.ensureAwakeWithSignal(init.signal);
     const res = await fetch(`${this.getBaseUrl()}${path}`, {
       ...init,
       headers: {

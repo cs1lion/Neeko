@@ -446,7 +446,12 @@ export class LiveConnectionMachine {
         });
         break;
       case 'memory.updated':
-        this.setState({ ...baseUpdate, memorySummary: msg.memorySummary });
+        this.setState({
+          ...baseUpdate,
+          memorySummary: msg.memorySummary,
+          ...(msg.somaticPriming !== undefined ? { somaticPriming: msg.somaticPriming } : {}),
+          ...(msg.somaticBias !== undefined ? { somaticBias: msg.somaticBias } : {}),
+        });
         break;
       case 'weather.updated':
         this.setState({ ...baseUpdate, weatherState: msg.weatherState });

@@ -42,7 +42,13 @@ export function mapBrainDeltaToServerMessage(
     case 'call.resolved':
       return { ...base, type: 'call.resolved', callId: delta.callId, outcome: delta.outcome };
     case 'memory.updated':
-      return { ...base, type: 'memory.updated', memorySummary: delta.memorySummary };
+      return {
+        ...base,
+        type: 'memory.updated',
+        memorySummary: delta.memorySummary,
+        ...(delta.somaticPriming ? { somaticPriming: delta.somaticPriming } : {}),
+        ...(delta.somaticBias ? { somaticBias: delta.somaticBias } : {}),
+      };
     case 'weather.updated':
       return { ...base, type: 'weather.updated', weatherState: delta.weatherState };
     case 'session.projected':
