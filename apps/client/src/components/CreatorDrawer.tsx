@@ -39,6 +39,7 @@ import {
   type VowelViseme,
 } from '../engine/types.js';
 import type { ConnectionMode } from '../live/connection-machine.js';
+import type { ClientRenderingProfileId } from '../scene/scene-bridge.js';
 import type { LoadedVrmAsset } from '../scene/vrm-loader.js';
 
 interface CreatorDrawerProps {
@@ -108,6 +109,8 @@ interface CreatorDrawerProps {
   lookDevQa?: LookDevQaState;
   onLookDevQaChange?: (next: LookDevQaState) => void;
   onResetLookDevQa?: () => void;
+  renderingProfileId?: ClientRenderingProfileId;
+  onRenderingProfileChange?: (next: ClientRenderingProfileId) => void;
 }
 
 const TABS: readonly { id: CreatorTab; label: string }[] = [
@@ -325,6 +328,8 @@ export function CreatorDrawer({
   lookDevQa = DEFAULT_LOOKDEV_QA_STATE,
   onLookDevQaChange,
   onResetLookDevQa,
+  renderingProfileId = 'baseline',
+  onRenderingProfileChange,
 }: CreatorDrawerProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [qaOpen, setQaOpen] = useState(false);
@@ -1058,6 +1063,35 @@ export function CreatorDrawer({
                         ))}
                       </div>
                     </div>
+
+                    {/* 1b. Rendering Pipeline Profile Preset (opt-in Anime v1_cal) */}
+                    {onRenderingProfileChange && (
+                      <div>
+                        <div className="mb-1 text-[10px] text-slate-300">渲染管线预设</div>
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {(
+                            [
+                              { id: 'baseline', label: '基线 (AgX)' },
+                              { id: 'anime_v1_aces', label: 'Anime v1 (ACES)' },
+                              { id: 'anime_v1_agx', label: 'Anime v1 (AgX)' },
+                            ] as const
+                          ).map((item) => (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() => onRenderingProfileChange(item.id)}
+                              className={`rounded-lg border py-1 text-[10px] font-medium transition-colors ${
+                                renderingProfileId === item.id
+                                  ? 'border-fuchsia-300/75 bg-fuchsia-400/25 text-white'
+                                  : 'border-white/10 bg-white/5 text-slate-300'
+                              }`}
+                            >
+                              {item.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
 
                     {/* 2. ToneMapping Switch */}
                     <div>

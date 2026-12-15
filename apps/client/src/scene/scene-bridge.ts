@@ -36,6 +36,8 @@ import {
   type PokeZone,
 } from '../engine/types.js';
 
+export type ClientRenderingProfileId = 'baseline' | 'anime_v1_aces' | 'anime_v1_agx';
+
 export interface TelemetrySnapshot {
   fps: number;
   targetFps: number;
@@ -75,6 +77,7 @@ export interface SceneBridge {
   scaledFrameDeltaSec: number;
   outfitTransitionSeq: number;
   lookDevQa: LookDevQaState;
+  renderingProfileId: ClientRenderingProfileId;
 
   /** Lightweight invisible proxy meshes raycasted on tap (0 draw calls). */
   proxyColliders: {
@@ -164,6 +167,7 @@ export function createSceneBridge(
     scaledFrameDeltaSec: 1 / 60,
     outfitTransitionSeq: 0,
     lookDevQa: createDefaultLookDevQaState(),
+    renderingProfileId: 'baseline',
     proxyColliders: {
       head: null,
       chest: null,

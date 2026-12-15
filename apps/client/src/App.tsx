@@ -1,4 +1,10 @@
 import {
+  NEEKO_ANIME_V1_CAL_ACES_PROFILE,
+  NEEKO_ANIME_V1_CAL_AGX_PROFILE,
+  NEEKO_BASELINE_PROFILE,
+  type RenderingProfile,
+} from '@neeko/rendering-core';
+import {
   createIdleAmbientState,
   createInitialEmotionState,
   decayMood,
@@ -79,7 +85,11 @@ import {
 } from './live/gateway-client.js';
 import { RoomInteractionAggregator } from './live/room-interaction-aggregator.js';
 import { NeekoCanvas } from './scene/NeekoCanvas.js';
-import { createSceneBridge, type TelemetrySnapshot } from './scene/scene-bridge.js';
+import {
+  createSceneBridge,
+  type ClientRenderingProfileId,
+  type TelemetrySnapshot,
+} from './scene/scene-bridge.js';
 import {
   disposeLoadedVrm,
   loadVrmFromFile,
@@ -100,6 +110,19 @@ const INITIAL_TELEMETRY: TelemetrySnapshot = {
   drawCalls: 0,
   triangles: 0,
 };
+
+function parseInitialRenderingProfileId(): ClientRenderingProfileId {
+  if (typeof window === 'undefined') return 'baseline';
+  const raw = new URLSearchParams(window.location.search).get('profile');
+  if (raw === 'anime_v1_aces' || raw === 'anime_v1_agx') return raw;
+  return 'baseline';
+}
+
+function resolveClientRenderingProfile(id: ClientRenderingProfileId): RenderingProfile {
+  if (id === 'anime_v1_aces') return NEEKO_ANIME_V1_CAL_ACES_PROFILE;
+  if (id === 'anime_v1_agx') return NEEKO_ANIME_V1_CAL_AGX_PROFILE;
+  return NEEKO_BASELINE_PROFILE;
+}
 
 export interface AppProps {
   onCallAccepted?: (invite: ActiveCallInvite) => void;
@@ -148,7 +171,16 @@ export function App({ onCallAccepted }: AppProps = {}) {
   });
   const [activeMotionSlot, setActiveMotionSlot] = useState<BaseMotionSlot>('idle');
   const [activeChoreography, setActiveChoreography] = useState<ChoreographyPresetId | null>(null);
-  const [lookDevQa, setLookDevQa] = useState<LookDevQaState>(() => createDefaultLookDevQaState());
+  const [renderingProfileId, setRenderingProfileId] = useState<ClientRenderingProfileId>(
+    parseInitialRenderingProfileId,
+  );
+  const renderingProfileIdRef = useRef<ClientRenderingProfileId>(renderingProfileId);
+  renderingProfileIdRef.current = renderingProfileId;
+  const [lookDevQa, setLookDevQa] = useState<LookDevQaState>(() => {
+    const base = createDefaultLookDevQaState();
+    const initialProfile = parseInitialRenderingProfileId();
+    return initialProfile === 'anime_v1_aces' ? { ...base, toneMapping: 'ACES' } : base;
+  });
 
   const effectiveWeatherCondition: RoomWeatherCondition =
     weatherOverride ?? (isOnline ? (liveState?.weatherState?.condition ?? 'clear') : 'clear');
@@ -629,8 +661,9 @@ export function App({ onCallAccepted }: AppProps = {}) {
 
   useEffect(() => {
     bridgeRef.current.lookDevQa = { ...lookDevQa };
+    bridgeRef.current.renderingProfileId = renderingProfileId;
     bridgeRef.current.scheduler.markActivity(performance.now());
-  }, [lookDevQa]);
+  }, [lookDevQa, renderingProfileId]);
 
   const neonThemeRef = useRef(neonTheme);
   const weatherOverrideRef = useRef(weatherOverride);
@@ -879,11 +912,12 @@ export function App({ onCallAccepted }: AppProps = {}) {
     const defaultVrmUrl =
       requestedModel === 'sample' ? '/models/sample_anime.vrm' : '/models/neeko.vrm';
 
-    void tryLoadDefaultVrm(defaultVrmUrl, renderer)
+    const activeProfile = resolveClientRenderingProfile(renderingProfileIdRef.current);
+    void tryLoadDefaultVrm(defaultVrmUrl, renderer, activeProfile)
       .then((asset) =>
         asset ??
         (defaultVrmUrl !== '/models/neeko.vrm'
-          ? tryLoadDefaultVrm('/models/neeko.vrm', renderer)
+          ? tryLoadDefaultVrm('/models/neeko.vrm', renderer, activeProfile)
           : null),
       )
       .then((loaded) => {
@@ -936,7 +970,8 @@ export function App({ onCallAccepted }: AppProps = {}) {
       setModelSwitching(true);
       try {
         const url = target === 'neeko' ? '/models/neeko.vrm' : '/models/sample_anime.vrm';
-        const loaded = await tryLoadDefaultVrm(url, renderer);
+        const activeProfile = resolveClientRenderingProfile(renderingProfileIdRef.current);
+        const loaded = await tryLoadDefaultVrm(url, renderer, activeProfile);
         if (!loaded) {
           showToast('模型加载失败，请检查模型文件是否存在', 'error', 3000);
           return;
@@ -958,6 +993,49 @@ export function App({ onCallAccepted }: AppProps = {}) {
       }
     },
     [modelSwitching, showToast],
+  );
+
+  const handleRenderingProfileChange = useCallback(
+    async (nextId: ClientRenderingProfileId) => {
+      if (modelSwitching) return;
+      setRenderingProfileId(nextId);
+      renderingProfileIdRef.current = nextId;
+      const nextProfile = resolveClientRenderingProfile(nextId);
+      setLookDevQa((prev) => ({
+        ...prev,
+        toneMapping: nextProfile.renderer.toneMapping,
+      }));
+      const renderer = bridgeRef.current.glRenderer;
+      if (!renderer) return;
+      setModelSwitching(true);
+      try {
+        const url =
+          activeModelPreset === 'neeko' ? '/models/neeko.vrm' : '/models/sample_anime.vrm';
+        const loaded = await tryLoadDefaultVrm(url, renderer, nextProfile);
+        if (!loaded) {
+          showToast('渲染管线切换后模型重载失败', 'error', 3000);
+          return;
+        }
+        const previous = vrmAssetRef.current;
+        vrmAssetRef.current = loaded;
+        bridgeRef.current.modelMetrics = loaded.metrics;
+        bridgeRef.current.scheduler.markActivity(performance.now());
+        setVrmAsset(loaded);
+        disposeLoadedVrm(previous);
+        showToast(
+          nextId === 'baseline'
+            ? '已切回基线渲染管线 (AgX)'
+            : nextId === 'anime_v1_aces'
+              ? '已启用 Anime v1 冠军材质光照 (ACES)'
+              : '已启用 Anime v1 兼容材质光照 (AgX)',
+          'success',
+          2400,
+        );
+      } finally {
+        setModelSwitching(false);
+      }
+    },
+    [activeModelPreset, modelSwitching, showToast],
   );
 
   const handleRendererReady = useCallback(() => {
@@ -1144,7 +1222,11 @@ export function App({ onCallAccepted }: AppProps = {}) {
     async (file: File) => {
       setVrmLoading(true);
       try {
-        const nextAsset = await loadVrmFromFile(file, bridgeRef.current.glRenderer ?? undefined);
+        const nextAsset = await loadVrmFromFile(
+          file,
+          bridgeRef.current.glRenderer ?? undefined,
+          resolveClientRenderingProfile(renderingProfileIdRef.current),
+        );
         const previous = vrmAssetRef.current;
         vrmAssetRef.current = nextAsset;
         bridgeRef.current.modelMetrics = nextAsset.metrics;
@@ -1585,7 +1667,14 @@ export function App({ onCallAccepted }: AppProps = {}) {
         onStopChoreography={handleStopChoreography}
         lookDevQa={lookDevQa}
         onLookDevQaChange={setLookDevQa}
-        onResetLookDevQa={() => setLookDevQa(createDefaultLookDevQaState())}
+        onResetLookDevQa={() => {
+          setLookDevQa(createDefaultLookDevQaState());
+          if (renderingProfileIdRef.current !== 'baseline') {
+            void handleRenderingProfileChange('baseline');
+          }
+        }}
+        renderingProfileId={renderingProfileId}
+        onRenderingProfileChange={(nextId) => void handleRenderingProfileChange(nextId)}
           />
         </Suspense>
       )}
