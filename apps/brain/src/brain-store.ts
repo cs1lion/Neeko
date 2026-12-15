@@ -91,6 +91,8 @@ export interface EpisodeQueryOptions {
   readonly excludeExternalUntrusted?: boolean;
   readonly characterId?: string;
   readonly allowedVisibilityScopes?: readonly string[];
+  /** Optional ISO-8601 causal cutoff (`created_at <= asOfIso`) for replay/evaluation. */
+  readonly asOfIso?: string;
 }
 
 export interface UserNoteFtsHit {
@@ -239,7 +241,7 @@ export interface BrainStore {
     ids: readonly string[],
     options?: Pick<
       EpisodeQueryOptions,
-      'excludeTainted' | 'excludeExternalUntrusted' | 'allowedVisibilityScopes'
+      'excludeTainted' | 'excludeExternalUntrusted' | 'characterId' | 'allowedVisibilityScopes'
     >,
   ): EpisodeRecord[];
   searchEpisodesFts(
@@ -1983,6 +1985,10 @@ export class SqliteBrainStore implements BrainStore {
       clauses.push('visibility_scope IN (SELECT value FROM json_each(?))');
       params.push(JSON.stringify(options.allowedVisibilityScopes));
     }
+    if (options.asOfIso) {
+      clauses.push('created_at <= ?');
+      params.push(options.asOfIso);
+    }
 
     const limit = Math.max(1, options.limit ?? 100);
     params.push(limit);
@@ -2001,7 +2007,11 @@ export class SqliteBrainStore implements BrainStore {
     ids: readonly string[],
     options: Pick<
       EpisodeQueryOptions,
-      'excludeTainted' | 'excludeExternalUntrusted' | 'allowedVisibilityScopes'
+      | 'excludeTainted'
+      | 'excludeExternalUntrusted'
+      | 'characterId'
+      | 'allowedVisibilityScopes'
+      | 'asOfIso'
     > = {},
   ): EpisodeRecord[] {
     if (ids.length === 0) return [];
@@ -2016,9 +2026,17 @@ export class SqliteBrainStore implements BrainStore {
     if (options.excludeExternalUntrusted) {
       clauses.push("origin != 'external_untrusted'");
     }
+    if (options.characterId) {
+      clauses.push('character_id = ?');
+      params.push(options.characterId);
+    }
     if (options.allowedVisibilityScopes) {
       clauses.push('visibility_scope IN (SELECT value FROM json_each(?))');
       params.push(JSON.stringify(options.allowedVisibilityScopes));
+    }
+    if (options.asOfIso) {
+      clauses.push('created_at <= ?');
+      params.push(options.asOfIso);
     }
     const rows = this.prepareCached(
       `SELECT * FROM episodes WHERE ${clauses.join(' AND ')} ORDER BY seq ASC`,
@@ -2054,6 +2072,10 @@ export class SqliteBrainStore implements BrainStore {
     if (options.allowedVisibilityScopes) {
       clauses.push('e.visibility_scope IN (SELECT value FROM json_each(?))');
       params.push(JSON.stringify(options.allowedVisibilityScopes));
+    }
+    if (options.asOfIso) {
+      clauses.push('e.created_at <= ?');
+      params.push(options.asOfIso);
     }
     params.push(limit);
 
@@ -2224,7 +2246,6 @@ export class SqliteBrainStore implements BrainStore {
     const modeAffinity: MemoryModeAffinity =
       input.modeAffinity ?? catalogMeta?.defaultModeAffinity ?? 'companion';
     const characterId = input.characterId ?? 'neeko';
-    const visibilityScope = input.visibilityScope ?? `private:${characterId}`;
     const epistemicKind: EpistemicKind = input.epistemicKind ?? 'observation';
     const confidence = Math.max(0, Math.min(1, input.confidence ?? 0.85));
     const updatedAt = input.updatedAt ?? this.clock.nowIso();
@@ -2235,6 +2256,11 @@ export class SqliteBrainStore implements BrainStore {
       ).get(characterId, input.slotKey) as
         | Parameters<SqliteBrainStore['mapMentalSlotRow']>[0]
         | undefined;
+      // Preserve existing visibility scope when an update omits it; only a new
+      // slot falls back to private:<characterId>.
+      const visibilityScope =
+        input.visibilityScope ??
+        (existingRow ? existingRow.visibility_scope : `private:${characterId}`);
 
       // Honour explicit real evidenceSessionCount updates (fixes MAX() deadlock on
       // recomputed/downgraded session counts, R06).
@@ -2248,6 +2274,8 @@ export class SqliteBrainStore implements BrainStore {
       const existingProvenance = existingRow
         ? (JSON.parse(existingRow.provenance_episode_ids_json) as string[])
         : [];
+      // Preserve chronological append order for provenance audit trail;
+      // resolveSlotEvidenceEpisodeIds reads newest-first when selecting excerpts.
       const mergedProvenance = Array.from(
         new Set([...existingProvenance, ...(input.provenanceEpisodeIds ?? [])]),
       );

@@ -536,7 +536,11 @@ export class SplitBrainStore implements BrainStore {
     ids: readonly string[],
     options?: Pick<
       EpisodeQueryOptions,
-      'excludeTainted' | 'excludeExternalUntrusted' | 'allowedVisibilityScopes'
+      | 'excludeTainted'
+      | 'excludeExternalUntrusted'
+      | 'characterId'
+      | 'allowedVisibilityScopes'
+      | 'asOfIso'
     >,
   ): EpisodeRecord[] {
     return this.memory.getEpisodesByIds(ids, options);

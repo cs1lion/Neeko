@@ -235,7 +235,7 @@ describe('M1.2 projection subscribers', () => {
       });
 
       const episodes = store.listEpisodesAfterSeq(0);
-      expect(episodes).toHaveLength(3);
+      expect(episodes).toHaveLength(4);
 
       const approval = episodes.find((e) => e.id === 'ep_collab_approval_appr_clean_1');
       expect(approval).toMatchObject({
@@ -264,6 +264,18 @@ describe('M1.2 projection subscribers', () => {
       expect(terminal?.content).not.toContain('<script>');
       expect(terminal?.content).toContain('PR #42');
       expect(terminal?.content).not.toContain('https://example.invalid');
+
+      const controlFact = episodes.find((e) => e.id.startsWith('ep_collab_fact_'));
+      expect(controlFact).toMatchObject({
+        origin: 'agent_inferred',
+        tainted: false,
+        modeAffinity: 'work',
+        source: 'remote_task_control_plane',
+      });
+      expect(controlFact?.content).toContain('PR #42');
+      expect(controlFact?.content).not.toContain('SECRET_RAW_PAYLOAD');
+      expect(controlFact?.content).not.toContain('<script>');
+      expect(controlFact?.content).not.toContain('https://example.invalid');
     } finally {
       collab.dispose();
       store.close();

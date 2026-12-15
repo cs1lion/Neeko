@@ -1,6 +1,14 @@
 import crypto from 'node:crypto';
 import { SpanKind, SpanStatusCode, trace } from '@opentelemetry/api';
-import type { MemoryEngine } from '@neeko/memory';
+import {
+  PRIVATE_COMPANION_SLOTS,
+  detectInteractionMode,
+  extractSimpleCjkBigrams,
+  selectableSlotItems,
+  slotExplicitlyReferencedInText,
+  type ApplyLiveDeltaResult,
+  type MemoryEngine,
+} from '@neeko/memory';
 import {
   ATTR,
   SPAN_NAMES,
@@ -80,6 +88,7 @@ import { runImMindReasoner } from './mind-reasoner.js';
 import {
   cancelResolvedOpenLoopsFromText,
   computeNextMorningResumeIso,
+  scheduleOpenLoopFollowUp,
 } from './open-loop-engine.js';
 import { compileSpeculativeWorkingSelf } from './speculative-working-self.js';
 import {
@@ -111,6 +120,7 @@ const OWNER_LAST_INTERACTION_STATE_KEY = 'last_owner_interaction_at' as const;
 const OWNER_REUNION_THRESHOLD_MS = 48 * 60 * 60_000;
 const INJECTION_LOCK_TTL_MS = 10 * 60_000;
 const INJECTION_LOCK_STATE_KEY = 'injection_lock_until_ms' as const;
+const MEMORY_TURN_INDEX_STATE_KEY = 'memory_turn_index' as const;
 
 /**
  * Version-stable part of the Tool Brain system prompt. Only this template plus
@@ -275,6 +285,8 @@ export class GovernedBrain extends AlwaysOnBrain {
       memoryStore: this.memoryStore,
       clock: this.clock,
       reasoningProvider: this.reasoningProvider,
+      mindReasoningProvider: this.memoryMindProvider,
+      dreamingReasoningProvider: this.memoryDreamingProvider,
       characterId: 'neeko',
     }).engine;
     this.approvalTtlMs = options.approvalTtlMs ?? DEFAULT_APPROVAL_TTL_MS;
@@ -292,14 +304,22 @@ export class GovernedBrain extends AlwaysOnBrain {
     this.sessionMonitor = options.sessionMonitor ?? null;
   }
 
+  private nextMemoryTurnIndex(): number {
+    const prev = this.brainStore.getSystemState<unknown>(MEMORY_TURN_INDEX_STATE_KEY);
+    const next = typeof prev === 'number' && Number.isFinite(prev) ? Math.floor(prev) + 1 : 1;
+    this.brainStore.setSystemState(MEMORY_TURN_INDEX_STATE_KEY, next);
+    return next;
+  }
+
   private applyLiveDeltaSafely(input: {
     readonly userText: string;
     readonly episodeId: string;
     readonly moodState: EmotionState;
     readonly nowIso: string;
-  }): boolean {
+    readonly turnIndex?: number;
+  }): ApplyLiveDeltaResult | null {
     try {
-      const result = this.memoryEngine.applyLiveDelta({
+      return this.memoryEngine.applyLiveDelta({
         userText: input.userText,
         episodeId: input.episodeId,
         recentTurns: this.brainStore.listRecentConversationTurns(8).map((turn) => ({
@@ -308,26 +328,75 @@ export class GovernedBrain extends AlwaysOnBrain {
         })),
         nowIso: input.nowIso,
         moodState: input.moodState,
+        ...(input.turnIndex !== undefined ? { turnIndex: input.turnIndex } : {}),
         emitMemoryUpdated: true,
       });
-      return result.applied;
     } catch (err: unknown) {
       console.warn(
         `[brain][memory] applyLiveDelta failed: ${err instanceof Error ? err.message : String(err)}`,
       );
-      return false;
+      return null;
     }
   }
 
-  private recordMentionsFromReply(utterance: string): void {
+  private scheduleAutoOpenLoopFollowUpFromSlot(nowIso: string): void {
     try {
+      const openLoopSlot = this.brainStore
+        .listMentalStateSlots('neeko')
+        .find((s) => s.slotKey === 'relationship.open_loop');
+      if (!openLoopSlot) return;
+      const unresolved = selectableSlotItems(openLoopSlot, this.clock.nowMs()).filter(
+        (item) => item.resolved !== true,
+      );
+      const latest = unresolved.at(-1);
+      if (!latest || latest.text.trim().length < 2) return;
+      const label = latest.text.trim().slice(0, 120);
+      const openLoopId = `im_${crypto.createHash('sha256').update(label.toLowerCase()).digest('hex').slice(0, 12)}`;
+      const fireAtIso = new Date(this.clock.nowMs() + 4 * 60 * 60_000).toISOString();
+      scheduleOpenLoopFollowUp(this.brainStore, {
+        openLoopId,
+        label,
+        note: label,
+        fireAtIso,
+        createdAtIso: nowIso,
+      });
+    } catch (err: unknown) {
+      console.warn(
+        `[brain][memory] scheduleAutoOpenLoopFollowUp failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
+  private recordMentionsFromReply(utterance: string, turnIndex?: number): void {
+    try {
+      const normalizedUtterance = utterance.trim().toLowerCase();
+      if (normalizedUtterance.length < 2) return;
+      const utteranceBigrams = new Set(extractSimpleCjkBigrams(normalizedUtterance));
+      const nowMs = this.clock.nowMs();
       for (const slot of this.brainStore.listMentalStateSlots('neeko')) {
+        const selectableSet = new Set(selectableSlotItems(slot, nowMs));
         for (let idx = 0; idx < slot.items.length; idx += 1) {
           const item = slot.items[idx]!;
-          if (item.superseded === true) continue;
-          const probe = item.text.trim();
-          if (probe.length >= 2 && utterance.includes(probe)) {
-            this.memoryEngine.recordMention({ slotId: slot.id, itemIndex: idx });
+          if (!selectableSet.has(item)) continue;
+          const probe = item.text.trim().toLowerCase();
+          if (probe.length < 2) continue;
+          let matched = normalizedUtterance.includes(probe);
+          if (!matched && utteranceBigrams.size > 0) {
+            const itemBigrams = Array.from(new Set(extractSimpleCjkBigrams(probe)));
+            if (itemBigrams.length > 0) {
+              let hits = 0;
+              for (const bg of itemBigrams) {
+                if (utteranceBigrams.has(bg)) hits += 1;
+              }
+              matched = hits >= 2 && hits / itemBigrams.length >= 0.35;
+            }
+          }
+          if (matched) {
+            this.memoryEngine.recordMention({
+              slotId: slot.id,
+              itemIndex: idx,
+              ...(turnIndex !== undefined ? { turnIndex } : {}),
+            });
           }
         }
       }
@@ -456,7 +525,7 @@ export class GovernedBrain extends AlwaysOnBrain {
       : this.brainStore.listRecentConversationTurns(6);
     const guidance = await runImMindReasoner({
       brainStore: this.brainStore,
-      reasoningProvider: this.reasoningProvider,
+      reasoningProvider: this.memoryMindProvider,
       userText: parsed.userText,
       recentTurns,
       strategy: 'fast_only',
@@ -474,7 +543,7 @@ export class GovernedBrain extends AlwaysOnBrain {
     if (!hasEvidence) {
       return { hit: false, note: '', latencyMs, guidance: null };
     }
-    const note = this.buildFastRecallNote(guidance);
+    const note = this.buildFastRecallNote(guidance, parsed.userText);
     return {
       hit: true,
       note,
@@ -484,25 +553,46 @@ export class GovernedBrain extends AlwaysOnBrain {
     };
   }
 
-  private buildFastRecallNote(guidance: MindPersonaGuidance): string {
+  private buildFastRecallNote(guidance: MindPersonaGuidance, userText = ''): string {
+    const keepDatePrefix =
+      /(?:哪天|哪一天|什么时候|几月几[日号]?|日期|哪年|几号|when|what date|\d{4}[-/年]\d{1,2})/i.test(
+        userText,
+      );
+    const stripDatePrefix = (text: string): string =>
+      keepDatePrefix ? text.trim() : text.replace(/^\[\d{4}-\d{2}-\d{2}\]\s*/, '').trim();
+    // Priority order: recency override is never dropped by tail truncation.
     const parts: string[] = [];
+    if (guidance.recencyOverrideNote) {
+      parts.push(`最新更正优先: ${guidance.recencyOverrideNote.slice(0, 120)}`);
+    }
+    if (guidance.tentativeIntent) {
+      parts.push(`回应意图(待核验): ${guidance.tentativeIntent.slice(0, 100)}`);
+    }
     if (guidance.directorNote.trim().length > 0) {
       parts.push(guidance.directorNote.trim());
     }
     for (const memory of guidance.explicitMemories.slice(0, 4)) {
       const excerpt = memory.linkedExcerpts?.[0];
-      parts.push(
-        `${memory.slotKey}: ${memory.summary}${excerpt ? `（${excerpt.slice(0, 80)}）` : ''}`,
-      );
+      const summary = memory.summary.trim();
+      const label =
+        memory.epistemicKind === 'hypothesis' ||
+        (typeof memory.confidence === 'number' && memory.confidence < 0.7)
+          ? '待确认'
+          : '记忆';
+      if (summary || excerpt) {
+        parts.push(
+          `${label}: ${summary}${excerpt ? `（${stripDatePrefix(excerpt).slice(0, 80)}）` : ''}`.trim(),
+        );
+      }
     }
     for (const excerpt of (guidance.dqaExcerpts ?? []).slice(0, 3)) {
-      parts.push(`回忆: ${excerpt.slice(0, 120)}`);
+      parts.push(`回忆: ${stripDatePrefix(excerpt).slice(0, 120)}`);
     }
     if (guidance.silentInformCues.length > 0) {
       parts.push(`语气提示(勿明说): ${guidance.silentInformCues.slice(0, 4).join('；')}`);
     }
-    if (guidance.recencyOverrideNote) {
-      parts.push(`最新更正优先: ${guidance.recencyOverrideNote.slice(0, 120)}`);
+    while (parts.length > 1 && estimateTokens(parts.join('\n')) > 180) {
+      parts.pop();
     }
     let note = parts.join('\n');
     while (note.length > 0 && estimateTokens(note) > 180) {
@@ -983,6 +1073,48 @@ export class GovernedBrain extends AlwaysOnBrain {
     for (const note of milestoneNotifications) {
       const task = this.brainStore.getRemoteTask(note.jobId);
       if (task) {
+        const terminalStatus =
+          task.status === 'completed' ||
+          task.status === 'failed' ||
+          task.status === 'cancelled'
+            ? task.status
+            : null;
+        if (terminalStatus !== null && note.kind !== 'waiting_approval') {
+          // Lost-callback reconciliation must mirror the webhook path: update the
+          // linked agent_session via projection (terminal HUD + SessionMonitor stop
+          // + CollaborativeMemory/Affective subscribers) and persist the sanitized
+          // terminal episode even when the callback never arrived.
+          const linkedSession = this.brainStore.getAgentSessionByJobId(task.jobId);
+          if (linkedSession) {
+            projectSessionUpdate(this.brainStore, this.projectionBus, linkedSession.sessionId, {
+              status: terminalStatus,
+              summary: task.summary,
+              approvalId: task.approvalId ?? null,
+              artifactRefs: task.artifactRefs,
+              errorMessage: task.errorMessage ?? null,
+              updatedAt: nowIso,
+              endedAt: linkedSession.endedAt ?? nowIso,
+            });
+          }
+          appendRemoteTaskTerminalEpisode(this.brainStore, {
+            sessionId: linkedSession?.sessionId ?? null,
+            jobId: task.jobId,
+            toolName: task.toolName,
+            mode:
+              linkedSession?.mode ??
+              (task.domain === 'coding'
+                ? 'coding'
+                : task.domain === 'browser'
+                  ? 'browser'
+                  : 'research'),
+            status: terminalStatus,
+            summary: note.summary || task.summary,
+            artifactRefs: note.artifactRefs ?? task.artifactRefs,
+            errorMessage: note.errorMessage ?? task.errorMessage ?? null,
+            costUsdMicros: linkedSession?.costUsdMicros ?? 0,
+            timestamp: nowIso,
+          });
+        }
         let approvalId = note.approvalId ?? task.approvalId ?? null;
         if (note.kind === 'waiting_approval' && !approvalId) {
           approvalId =
@@ -1332,7 +1464,7 @@ export class GovernedBrain extends AlwaysOnBrain {
       return this.handleProactiveCallScenario(event);
     }
 
-    return super.handleEvent(event);
+    return super.handleEvent(event, signal);
   }
 
   private async handleCiAlertScenario(event: StoredInboxEvent): Promise<BrainDeltaEvent[]> {
@@ -1715,6 +1847,7 @@ export class GovernedBrain extends AlwaysOnBrain {
         memorySummary: await this.memoryStore.getMemorySummary(
           this.brainStore.listPendingApprovals().length,
         ),
+        ...this.readCachedWorkingSelfSomaticFields(),
         timestamp: nowIso,
       });
     }
@@ -2278,32 +2411,21 @@ export class GovernedBrain extends AlwaysOnBrain {
       nextMood = { ...barged, updatedAt: nowIso };
     }
     await this.memoryStore.saveMoodState(nextMood, event.id);
-    this.applyLiveDeltaSafely({
-      userText: summary.summaryText,
-      episodeId: `ep_voice_${summary.callSessionId}`,
-      moodState: nextMood,
-      nowIso,
-    });
-    this.persistAffectiveResidue(
-      moodBeforeVoice,
-      nextMood,
-      'voice_call_summary',
-      event.id,
-      nowIso,
-    );
+    const voiceSummaryTainted = summary.turnTainted === true;
     this.brainStore.appendEpisode({
       id: `ep_voice_${summary.callSessionId}`,
       modality: 'voice_prosody',
       source: 'voice_call_summary',
-      role: 'user',
+      role: 'system',
       channel: 'voice',
       summary: summary.summaryText.slice(0, 240),
       content: [
         summary.summaryText,
         ...summary.transcriptHighlights.slice(-8),
       ].join('\n'),
-      origin: 'owner_trusted',
-      tainted: false,
+      // LLM-written call summaries are inferred artifacts, never raw owner facts.
+      origin: 'agent_inferred',
+      tainted: voiceSummaryTainted,
       modeAffinity: 'companion',
       sourceEventId: event.id,
       metadata: {
@@ -2313,12 +2435,50 @@ export class GovernedBrain extends AlwaysOnBrain {
       },
       createdAt: summary.endedAt,
     });
+    const voiceTurnIndex = this.nextMemoryTurnIndex();
+    if (!voiceSummaryTainted) {
+      const ownerUtterances: string[] = [];
+      for (const highlight of summary.transcriptHighlights) {
+        const match = /^(?:主人|user)\s*[:：]\s*([\s\S]+)$/i.exec(highlight.trim());
+        const text = (match?.[1] ?? '').trim();
+        if (text.length > 0 && !ownerUtterances.includes(text)) {
+          ownerUtterances.push(text);
+        }
+      }
+      if (summary.summaryText.trim().length > 0 && !ownerUtterances.includes(summary.summaryText.trim())) {
+        ownerUtterances.push(summary.summaryText.trim());
+      }
+      for (const utteranceText of ownerUtterances) {
+        this.applyLiveDeltaSafely({
+          userText: utteranceText,
+          episodeId: `ep_voice_${summary.callSessionId}`,
+          moodState: nextMood,
+          nowIso,
+          turnIndex: voiceTurnIndex,
+        });
+      }
+    }
+    for (const highlight of summary.transcriptHighlights) {
+      const assistantMatch = /^(?:neeko|assistant)\s*[:：]\s*([\s\S]+)$/i.exec(highlight.trim());
+      const spoken = (assistantMatch?.[1] ?? '').trim();
+      if (spoken.length > 0) {
+        this.recordMentionsFromReply(spoken, voiceTurnIndex);
+      }
+    }
+    this.persistAffectiveResidue(
+      moodBeforeVoice,
+      nextMood,
+      'voice_call_summary',
+      event.id,
+      nowIso,
+    );
 
     const pendingCount = this.brainStore.listPendingApprovals().length;
-    compileSpeculativeWorkingSelf({
+    const compiledVoiceWorkingSelf = compileSpeculativeWorkingSelf({
       brainStore: this.brainStore,
       moodState: nextMood,
       clock: this.clock,
+      turnIndex: voiceTurnIndex,
     });
     const baseSummary = await this.memoryStore.getMemorySummary(pendingCount);
     const usage = this.brainStore.getDailyTokenUsage(this.getLocalDateStr());
@@ -2332,6 +2492,8 @@ export class GovernedBrain extends AlwaysOnBrain {
           dailyTokenUsage: usage.totalTokens,
           dailyTokenBudget: this.dailyTokenBudget,
         },
+        somaticPriming: compiledVoiceWorkingSelf.somaticPriming,
+        somaticBias: compiledVoiceWorkingSelf.somaticBias,
         timestamp: nowIso,
       },
     ];
@@ -2413,12 +2575,17 @@ export class GovernedBrain extends AlwaysOnBrain {
 
     // M3.3 white-day micro consolidation: instant commitments / W02 reversal
     // supersede / W05 open-loop resolution + immediate working-self recompile.
-    this.applyLiveDeltaSafely({
+    const turnIndex = this.nextMemoryTurnIndex();
+    const liveDeltaResult = this.applyLiveDeltaSafely({
       userText,
       episodeId: `ep_u_${event.id}`,
       moodState,
       nowIso,
+      turnIndex,
     });
+    if (liveDeltaResult && liveDeltaResult.addedOpenLoopCount > 0) {
+      this.scheduleAutoOpenLoopFollowUpFromSlot(nowIso);
+    }
 
     if (this.isDailyBudgetExhausted()) {
       facts.push({
@@ -2476,13 +2643,15 @@ export class GovernedBrain extends AlwaysOnBrain {
     const recencyCorrection = detectRecencyCorrection(rawRecentTurns);
     const mindGuidance = await runImMindReasoner({
       brainStore: this.brainStore,
-      reasoningProvider: this.reasoningProvider,
+      reasoningProvider: this.memoryMindProvider,
       userText,
       recentTurns: rawRecentTurns,
       dailyBudgetExhausted: this.isDailyBudgetExhausted(),
+      ...(this.mindTimeoutMs !== undefined ? { timeoutMs: this.mindTimeoutMs } : {}),
       tracer: this.tracer,
       strategy: this.mindStrategy,
       excludeEpisodeIds: [`ep_u_${event.id}`],
+      turnIndex,
       ...(signal ? { signal } : {}),
     });
     if (signal?.aborted) {
@@ -2504,31 +2673,68 @@ export class GovernedBrain extends AlwaysOnBrain {
         ftsHits.length > 0 ? ftsHits : await this.memoryStore.searchUserNotes(userText, 3);
       const historyTurns = rawRecentTurns;
 
+      const stageAMode =
+        mindGuidance?.interactionMode ?? detectInteractionMode(userText, rawRecentTurns);
+      const nowMs = this.clock.nowMs();
+      const allNeekoSlots = this.brainStore.listMentalStateSlots('neeko');
+      const stageASlots =
+        stageAMode === 'work'
+          ? allNeekoSlots.filter((slot) => {
+              const isPrivateOrCompanion =
+                PRIVATE_COMPANION_SLOTS.has(slot.slotKey) || slot.modeAffinity === 'companion';
+              return (
+                !isPrivateOrCompanion ||
+                slotExplicitlyReferencedInText(userText, slot, nowMs)
+              );
+            })
+          : allNeekoSlots;
       const imHotContext = buildImHotContext({
-        slots: this.brainStore.listMentalStateSlots('neeko'),
+        slots: stageASlots,
+        nowMs,
       });
 
       const toolSystemParts = [
         buildToolBrainStaticPrefix(this.toolRoutingState.content, userRules),
       ];
+      // Keep the deterministic imHotContext ahead of per-turn dynamic overrides
+      // so LLM prompt prefix caching remains intact across turns.
       if (imHotContext) {
         toolSystemParts.push(imHotContext);
       }
+      if (recencyCorrection) {
+        toolSystemParts.push(
+          `Recency Override (highest authority over older hypotheses): ${recencyCorrection}`,
+        );
+      }
+      if (mindGuidance?.tentativeIntent) {
+        toolSystemParts.push(
+          `Tentative response intention (hypothesis to verify against evidence/current request): ${mindGuidance.tentativeIntent}`,
+        );
+      }
+      const keepDatePrefix =
+        /(?:哪天|哪一天|什么时候|几月几[日号]?|日期|哪年|几号|when|what date|\d{4}[-/年]\d{1,2})/i.test(
+          userText,
+        );
+      const formatExcerptForStageA = (text: string): string =>
+        keepDatePrefix ? text.trim() : text.replace(/^\[\d{4}-\d{2}-\d{2}\]\s*/, '').trim();
       if (mindGuidance && mindGuidance.explicitMemories.length > 0) {
         toolSystemParts.push(
           `Mind-Activated Linked Evidence:\n${mindGuidance.explicitMemories
-            .map((m) => `- [${m.slotKey}] ${m.summary} ${m.linkedExcerpts.join(' | ')}`)
+            .map((m) => {
+              const label =
+                m.epistemicKind === 'hypothesis' ||
+                (typeof m.confidence === 'number' && m.confidence < 0.7)
+                  ? 'HYPOTHESIS (unconfirmed)'
+                  : 'OBSERVATION';
+              const excerpts = m.linkedExcerpts.map(formatExcerptForStageA).join(' | ');
+              return `- [${label}][${m.slotKey}] ${m.summary} ${excerpts}`;
+            })
             .join('\n')}`,
         );
       }
       if (mindGuidance?.dqaExcerpts && mindGuidance.dqaExcerpts.length > 0) {
         toolSystemParts.push(
-          `Direct Episodic Recall (DQA):\n${mindGuidance.dqaExcerpts.map((e) => `- ${e}`).join('\n')}`,
-        );
-      }
-      if (recencyCorrection) {
-        toolSystemParts.push(
-          `Recency Override (highest authority over older hypotheses): ${recencyCorrection}`,
+          `Direct Episodic Recall (DQA):\n${mindGuidance.dqaExcerpts.map((e) => `- ${formatExcerptForStageA(e)}`).join('\n')}`,
         );
       }
       if (matchedNotes.length > 0) {
@@ -3130,7 +3336,7 @@ export class GovernedBrain extends AlwaysOnBrain {
       moodState = { ...appraised, updatedAt: nowIso };
     }
     this.persistAffectiveResidue(moodBeforeTurn, moodState, 'user_im', event.id, nowIso);
-    this.recordMentionsFromReply(personaOut.utterance);
+    this.recordMentionsFromReply(personaOut.utterance, turnIndex);
     if (turnTainted) {
       this.brainStore.markInboxEventTainted(event.id);
     }
@@ -3149,7 +3355,9 @@ export class GovernedBrain extends AlwaysOnBrain {
       channel: callScoped ? 'voice' : channelId,
       summary: personaOut.utterance.slice(0, 200),
       content: personaOut.utterance,
-      origin: turnTainted ? 'agent_inferred' : 'owner_trusted',
+      // Assistant output is model-generated; it must never be persisted as an
+      // owner_trusted fact that could later be re-retrieved as user evidence.
+      origin: 'agent_inferred',
       tainted: turnTainted,
       modeAffinity: 'companion',
       sourceEventId: event.id,
@@ -3204,11 +3412,19 @@ export class GovernedBrain extends AlwaysOnBrain {
         personaOut.avatarCommand ?? emotionToAvatarHint(moodState, this.clock.nowMs()),
       timestamp: nowIso,
     });
+    const imWorkingSelf = compileSpeculativeWorkingSelf({
+      brainStore: this.brainStore,
+      moodState,
+      clock: this.clock,
+      turnIndex,
+    });
     deltas.push({
       kind: 'memory.updated',
       memorySummary: await this.memoryStore.getMemorySummary(
         this.brainStore.listPendingApprovals().length,
       ),
+      somaticPriming: imWorkingSelf.somaticPriming,
+      somaticBias: imWorkingSelf.somaticBias,
       timestamp: nowIso,
     });
 
@@ -3568,11 +3784,18 @@ export class GovernedBrain extends AlwaysOnBrain {
       this.lastRoomReplyAtMs = nowMs;
       deltas.push({ kind: 'outbox.message', message: outMsg, timestamp: nowIso });
     }
+    const roomWorkingSelf = compileSpeculativeWorkingSelf({
+      brainStore: this.brainStore,
+      moodState: nextMood,
+      clock: this.clock,
+    });
     deltas.push({
       kind: 'memory.updated',
       memorySummary: await this.memoryStore.getMemorySummary(
         this.brainStore.listPendingApprovals().length,
       ),
+      somaticPriming: roomWorkingSelf.somaticPriming,
+      somaticBias: roomWorkingSelf.somaticBias,
       timestamp: nowIso,
     });
 

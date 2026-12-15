@@ -425,6 +425,53 @@ export function appendRemoteTaskTerminalEpisode(
     },
     createdAt: input.timestamp,
   });
+
+  // B5: Emit a strictly structured, zero-external-prose control-plane fact episode
+  // (`tainted: false`) so Mind/FTS5 can recall that a remote task completed/failed
+  // and which artifact labels exist without ever admitting untrusted summary/error prose.
+  const safeToolName = scanPromptInjection(toolName).suspected
+    ? `agent.${input.mode}`
+    : toolName.slice(0, 64);
+  const safeArtifacts = artifacts.filter(
+    (a) => a.label.length > 0 && !scanPromptInjection(a.label).suspected,
+  );
+  const factLines = [
+    `jobId=${jobKey}`,
+    `mode=${input.mode}`,
+    `status=${input.status}`,
+    `toolName=${safeToolName}`,
+  ];
+  if (safeArtifacts.length > 0) {
+    factLines.push(
+      `artifacts=${safeArtifacts.map((a) => `${a.kind}:${a.label}`).join('; ')}`,
+    );
+  }
+  const artifactHeadline =
+    safeArtifacts.length > 0
+      ? ` · ${safeArtifacts.map((a) => a.label).join('、').slice(0, 80)}`
+      : '';
+  brainStore.appendEpisode({
+    id: `ep_collab_fact_${jobKey}_${input.status}`,
+    modality: 'agency_event',
+    source: 'remote_task_control_plane',
+    role: 'system',
+    channel: 'work',
+    summary: `后台任务${statusLabel}：${safeToolName} (${jobKey})${artifactHeadline}`,
+    content: factLines.join('\n'),
+    origin: 'agent_inferred',
+    tainted: false,
+    modeAffinity: 'work',
+    sourceEventId: input.sourceEventId ?? null,
+    metadata: {
+      jobId: input.jobId,
+      sessionId: input.sessionId ?? null,
+      mode: input.mode,
+      status: input.status,
+      artifactCount: safeArtifacts.length,
+      controlPlaneFact: true,
+    },
+    createdAt: input.timestamp,
+  });
 }
 
 export class CollaborativeMemorySubscriber {
