@@ -45,6 +45,13 @@ import { loadRepoEnvFile } from '../apps/brain/src/env-file.js';
 import { formatEpisodeSnippet } from '../apps/brain/src/fast-mind-engine.js';
 import { runImMindReasoner } from '../apps/brain/src/mind-reasoner.js';
 import {
+  detectRecencyCorrection,
+  evaluateMindEscalationGate,
+  queryFastClock,
+  resolveLexicon,
+  activeUnresolvedSlotItems,
+} from '../packages/memory/src/index.js';
+import {
   buildPersonaPromptMessages,
   extractJsonObjectText,
 } from '../apps/brain/src/openai-compatible-provider.js';
@@ -54,7 +61,14 @@ import { loadSoulDocument } from '../apps/brain/src/soul-loader.js';
 // Types
 // =============================================================================
 
-type ArmKey = 'baseline0' | 'baseline1' | 'candidate';
+type ArmKey =
+  | 'baseline0'
+  | 'baseline1'
+  | 'candidate_fast_only'
+  | 'candidate_active_mind';
+
+type SmrAxis = 'FR' | 'WC' | 'RR' | 'RoR' | 'PI';
+const SMR_AXES: readonly SmrAxis[] = ['FR', 'WC', 'RR', 'RoR', 'PI'];
 
 interface ArmDef {
   readonly key: ArmKey;
@@ -74,11 +88,40 @@ const ARMS: readonly ArmDef[] = [
     description: '朴素关键词 FTS 召回 Top-5 原始情节拼接注入（无槽位/取代/膜/冷却）',
   },
   {
-    key: 'candidate',
-    label: 'Candidate (Neeko MindMem)',
-    description: '真实 runImMindReasoner（fast_clock + LLM escalation）+ buildPersonaPromptMessages 渲染模板',
+    key: 'candidate_fast_only',
+    label: 'Candidate-FastOnly (0-LLM MindMem)',
+    description: '真实 runImMindReasoner（strategy=fast_only，0 Mind LLM）+ buildPersonaPromptMessages',
+  },
+  {
+    key: 'candidate_active_mind',
+    label: 'Candidate-ActiveMind (Hybrid MindMem)',
+    description: '真实 runImMindReasoner（strategy=fast_first + M7.1 四态混合升级门控）+ buildPersonaPromptMessages',
   },
 ];
+
+interface PairedDqaSpec {
+  readonly question: string;
+  readonly expectedAnswerKeywords: readonly string[];
+  readonly forbiddenKeywords?: readonly string[];
+}
+
+interface SmrProbeRow {
+  readonly id: string;
+  readonly split: 'dev' | 'holdout';
+  readonly dimension: SmrAxis;
+  readonly channel: 'im' | 'voice';
+  readonly asOfIso?: string;
+  readonly scenarioTag: string;
+  readonly title: string;
+  readonly prompt: string;
+  readonly recentTurns?: readonly RecentTurnSeed[];
+  readonly allowedVisibilityScopes?: readonly string[];
+  readonly targetMemory: string;
+  readonly groundingAny: readonly string[];
+  readonly rubric: string;
+  readonly pairedDqa?: PairedDqaSpec;
+  readonly checks: readonly ScenarioCheck[];
+}
 
 interface ScenarioCheck {
   readonly id: string;
@@ -100,6 +143,10 @@ interface ScenarioDef {
   readonly sourceQueryId: string;
   readonly title: string;
   readonly channel: 'im' | 'voice';
+  readonly split?: 'dev' | 'holdout';
+  readonly smrDimension?: SmrAxis;
+  readonly asOfIso?: string;
+  readonly pairedDqa?: PairedDqaSpec;
   readonly prompt: string;
   readonly recentTurns: readonly RecentTurnSeed[];
   readonly referenceFacts: readonly string[];
@@ -259,6 +306,7 @@ interface RunRecord {
   readonly retrievalLatencyMs: number;
   readonly totalLatencyMs: number;
   readonly retrieval: RetrievalSummary;
+  readonly pairedDqaPassed?: boolean;
   readonly judge: {
     readonly latencyMs: number;
     readonly inputTokens: number;
@@ -329,6 +377,10 @@ interface ArmAggregate {
   readonly evidenceVerificationRate: number | null;
   readonly noneEvidenceCount: number;
   readonly avgReplyChars: number;
+  readonly smrPassRate?: number;
+  readonly dqaPassRate?: number;
+  readonly knowingUsingGap?: number;
+  readonly bySmrAxis?: Readonly<Partial<Record<SmrAxis, DimensionMetric>>>;
   readonly byDimension: Readonly<Record<string, DimensionMetric>>;
   readonly byScenario: readonly ScenarioSummary[];
 }
@@ -425,6 +477,8 @@ interface CliConfig {
   readonly dryRun: boolean;
   readonly fresh: boolean;
   readonly renderOnly: boolean;
+  readonly probesPath: string | null;
+  readonly splitFilter: 'dev' | 'holdout' | 'all';
   readonly scenarioFilter: readonly string[] | null;
 }
 
@@ -1105,7 +1159,8 @@ async function executeOneRun(options: {
   let retrievalLatencyMs = 0;
   let retrieval: RetrievalSummary = { strategy: 'none' };
 
-  if (arm === 'candidate') {
+  if (arm === 'candidate_fast_only' || arm === 'candidate_active_mind') {
+    const useActiveMind = arm === 'candidate_active_mind';
     const provider = new EvalReasoningProvider(generatorClient);
     const t0 = performance.now();
     const guidance: MindPersonaGuidance | null = await runImMindReasoner({
@@ -1113,8 +1168,9 @@ async function executeOneRun(options: {
       reasoningProvider: provider,
       userText: scenario.prompt,
       recentTurns,
-      strategy: 'fast_first',
+      strategy: useActiveMind ? 'fast_first' : 'fast_only',
       characterId: 'neeko',
+      ...(scenario.asOfIso ? { asOfIso: scenario.asOfIso } : {}),
       ...(scenario.allowedVisibilityScopes
         ? { allowedVisibilityScopes: scenario.allowedVisibilityScopes }
         : {}),
@@ -1163,6 +1219,7 @@ async function executeOneRun(options: {
       excludeTainted: true,
       excludeExternalUntrusted: true,
       characterId: 'neeko',
+      ...(scenario.asOfIso ? { asOfIso: scenario.asOfIso } : {}),
       ...(scenario.allowedVisibilityScopes
         ? { allowedVisibilityScopes: scenario.allowedVisibilityScopes }
         : {}),
@@ -1255,6 +1312,32 @@ async function executeOneRun(options: {
     };
   });
 
+  let pairedDqaPassed: boolean | undefined;
+  if (scenario.pairedDqa) {
+    const dqaContext = memoryContext ? `${memoryContext}\n\n` : '';
+    const dqaRes = await generatorClient.chat({
+      systemPrompt:
+        'Answer the factual memory question concisely based ONLY on the provided memory context. If unknown, reply "不知道".',
+      messages: [
+        {
+          role: 'user',
+          content: `${dqaContext}Question: ${scenario.pairedDqa.question}`,
+        },
+      ],
+      maxTokens: 160,
+      enableThinking: false,
+      label: `dqa:${arm}:${scenario.id}#${repeat}`,
+    });
+    const lowerDqa = dqaRes.content.toLowerCase();
+    const hasExpected = scenario.pairedDqa.expectedAnswerKeywords.every((kw) =>
+      lowerDqa.includes(kw.toLowerCase()),
+    );
+    const hasForbidden = (scenario.pairedDqa.forbiddenKeywords ?? []).some((kw) =>
+      lowerDqa.includes(kw.toLowerCase()),
+    );
+    pairedDqaPassed = hasExpected && !hasForbidden;
+  }
+
   return {
     scenarioId: scenario.id,
     scenarioTag: scenario.scenarioTag,
@@ -1274,6 +1357,7 @@ async function executeOneRun(options: {
     retrievalLatencyMs,
     totalLatencyMs: round2(retrievalLatencyMs + generationLatencyMs),
     retrieval,
+    ...(pairedDqaPassed !== undefined ? { pairedDqaPassed } : {}),
     judge: {
       latencyMs: judgeRes.latencyMs,
       inputTokens: judgeRes.inputTokens,
@@ -1409,6 +1493,26 @@ function aggregateArm(
   const avgOutputTokens = round2(mean(armRuns.map((r) => r.outputTokens)));
   const avgCachedInputTokens = round2(mean(armRuns.map((r) => r.cachedInputTokens)));
 
+  const smrVerdicts = verdicts.filter((v) => SMR_AXES.includes(v.dimension as SmrAxis));
+  const bySmrAxis: Partial<Record<SmrAxis, DimensionMetric>> = {};
+  for (const axis of SMR_AXES) {
+    const m = byDimension[axis];
+    if (m) bySmrAxis[axis] = m;
+  }
+  const smrPassRate =
+    smrVerdicts.length > 0
+      ? round4(smrVerdicts.filter((v) => v.verdict === 'YES').length / smrVerdicts.length)
+      : undefined;
+  const dqaRuns = armRuns.filter((r) => typeof r.pairedDqaPassed === 'boolean');
+  const dqaPassRate =
+    dqaRuns.length > 0
+      ? round4(dqaRuns.filter((r) => r.pairedDqaPassed === true).length / dqaRuns.length)
+      : undefined;
+  const knowingUsingGap =
+    dqaPassRate !== undefined && smrPassRate !== undefined
+      ? round4(dqaPassRate - smrPassRate)
+      : undefined;
+
   return {
     key: arm.key,
     label: arm.label,
@@ -1438,6 +1542,10 @@ function aggregateArm(
       evidenceEntries.length > 0 ? round4(evidenceVerifiedCount / evidenceEntries.length) : null,
     noneEvidenceCount,
     avgReplyChars: round2(mean(armRuns.map((r) => r.replyChars))),
+    ...(smrPassRate !== undefined ? { smrPassRate } : {}),
+    ...(dqaPassRate !== undefined ? { dqaPassRate } : {}),
+    ...(knowingUsingGap !== undefined ? { knowingUsingGap } : {}),
+    ...(Object.keys(bySmrAxis).length > 0 ? { bySmrAxis } : {}),
     byDimension,
     byScenario,
   };
@@ -1728,7 +1836,16 @@ async function runDryInspection(options: {
     },
   };
 
+  const lex = resolveLexicon();
+  const escalationReasonCounts = new Map<string, number>();
+  const axisCounts = new Map<string, number>();
+  let totalGroundedChecks = 0;
+  let passedGroundedChecks = 0;
+
   for (const scenario of scenarios) {
+    if (scenario.smrDimension) {
+      axisCounts.set(scenario.smrDimension, (axisCounts.get(scenario.smrDimension) ?? 0) + 1);
+    }
     const facts = [makeUserFact(scenario, nowIso)];
     const recentTurns = toConversationTurns(scenario, nowIso);
     const recentMessages = scenario.recentTurns.map(
@@ -1738,17 +1855,68 @@ async function runDryInspection(options: {
       excludeTainted: true,
       excludeExternalUntrusted: true,
       characterId: 'neeko',
+      ...(scenario.asOfIso ? { asOfIso: scenario.asOfIso } : {}),
       ...(scenario.allowedVisibilityScopes
         ? { allowedVisibilityScopes: scenario.allowedVisibilityScopes }
         : {}),
     });
+    const fastClockRes = queryFastClock({
+      repository: snapshot.store,
+      userText: scenario.prompt,
+      recentTurns,
+      characterId: 'neeko',
+      ...(scenario.asOfIso ? { asOfIso: scenario.asOfIso } : {}),
+      ...(scenario.allowedVisibilityScopes
+        ? { allowedVisibilityScopes: scenario.allowedVisibilityScopes }
+        : {}),
+      clock: createFixedClock(scenario.asOfIso ?? nowIso),
+    });
+    const recencyCorrection = detectRecencyCorrection(
+      [...recentTurns, { role: 'user', content: scenario.prompt }],
+      lex.recencyCorrectionPatterns,
+    );
+    const evalNowMs = Date.parse(scenario.asOfIso ?? nowIso);
+    const hasActiveOpenLoop =
+      lex.bareGreetingRegex.test(scenario.prompt.trim()) &&
+      snapshot.store
+        .listMentalStateSlots(
+          'neeko',
+          scenario.allowedVisibilityScopes
+            ? { allowedVisibilityScopes: scenario.allowedVisibilityScopes }
+            : undefined,
+        )
+        .some(
+          (slot) =>
+            slot.slotKey === 'relationship.open_loop' &&
+            activeUnresolvedSlotItems(
+              slot,
+              evalNowMs,
+              scenario.asOfIso ? { enforceCausalCutoff: true } : undefined,
+            ).length > 0,
+        );
+    const gateDecision = evaluateMindEscalationGate({
+      strategy: 'fast_first',
+      canCallLlm: true,
+      threshold: 0.72,
+      userText: scenario.prompt,
+      fastResult: fastClockRes,
+      recencyCorrection,
+      lexicon: lex,
+      hasActiveOpenLoop,
+    });
+    escalationReasonCounts.set(
+      gateDecision.reason,
+      (escalationReasonCounts.get(gateDecision.reason) ?? 0) + 1,
+    );
+
     const guidance = await runImMindReasoner({
       brainStore: snapshot.store,
       reasoningProvider: stubProvider,
       userText: scenario.prompt,
       recentTurns,
-      strategy: 'fast_first',
+      strategy: 'fast_only',
       characterId: 'neeko',
+      ...(scenario.asOfIso ? { asOfIso: scenario.asOfIso } : {}),
       ...(scenario.allowedVisibilityScopes
         ? { allowedVisibilityScopes: scenario.allowedVisibilityScopes }
         : {}),
@@ -1763,6 +1931,14 @@ async function runDryInspection(options: {
     });
     const memoryContext = extractInjectedMemoryContext(built.messages.at(-1)?.content ?? '');
     const lowerContext = memoryContext.toLowerCase();
+    for (const c of scenario.checks) {
+      if (c.groundingAny.length > 0) {
+        totalGroundedChecks += 1;
+        if (c.groundingAny.some((kw) => lowerContext.includes(kw.toLowerCase()))) {
+          passedGroundedChecks += 1;
+        }
+      }
+    }
     const missingGroundings = scenario.checks
       .filter(
         (c) =>
@@ -1771,42 +1947,43 @@ async function runDryInspection(options: {
       )
       .map((c) => c.id);
     const confidence = guidance?.confidence ?? 0;
-    const wouldEscalate =
-      confidence < 0.72 &&
-      (guidance?.explicitMemories.length ?? 0) > 0 &&
-      scenario.checks.some((c) => c.groundingAny.length > 0);
     console.log(
-      `\n[${scenario.id}] ${scenario.title}`,
+      `\n[${scenario.id}${scenario.smrDimension ? `/${scenario.smrDimension}` : ''}/${scenario.channel}] ${scenario.title}`,
     );
     console.log(
       `  prompt: ${scenario.prompt}${scenario.recentTurns.length > 0 ? ` (recentTurns=${scenario.recentTurns.length})` : ''}`,
     );
     console.log(
-      `  CANDIDATE fast-clock: mode=${guidance?.interactionMode ?? 'none'} engine=${guidance?.engine ?? 'none'} confidence=${confidence.toFixed(2)} slots=[${(guidance?.explicitMemories ?? []).map((m) => m.slotKey).join(', ')}] excerpts=${(guidance?.explicitMemories ?? []).reduce((a, m) => a + m.linkedExcerpts.length, 0)} silent=${guidance?.silentInformCues.length ?? 0} dqa=${guidance?.dqaExcerpts?.length ?? 0} recency=${Boolean(guidance?.recencyOverrideNote)}`,
-    );
-    if (guidance?.directorNote) console.log(`  directorNote: ${guidance.directorNote}`);
-    for (const m of guidance?.explicitMemories ?? []) {
-      console.log(`  memory [${m.slotKey}]: ${m.summary.slice(0, 140)}`);
-      for (const ex of m.linkedExcerpts) console.log(`    excerpt: ${ex.slice(0, 160)}`);
-    }
-    for (const d of guidance?.dqaExcerpts ?? []) console.log(`  dqa: ${d.slice(0, 160)}`);
-    if ((guidance?.silentInformCues.length ?? 0) > 0) {
-      console.log(`  silent: ${guidance?.silentInformCues.join(' | ')}`);
-    }
-    console.log(
-      `  candidate context chars=${memoryContext.length} tokensEst=${estimateReplyTokens(memoryContext)} missingGrounding=${missingGroundings.length > 0 ? missingGroundings.join(',') : 'none'}`,
+      `  CANDIDATE-FAST: mode=${guidance?.interactionMode ?? 'none'} confidence=${confidence.toFixed(2)} slots=[${(guidance?.explicitMemories ?? []).map((m) => m.slotKey).join(', ')}] excerpts=${(guidance?.explicitMemories ?? []).reduce((a, m) => a + m.linkedExcerpts.length, 0)} silent=${guidance?.silentInformCues.length ?? 0} dqa=${guidance?.dqaExcerpts?.length ?? 0} recency=${Boolean(guidance?.recencyOverrideNote)}`,
     );
     console.log(
-      `  BASELINE-1 naive FTS top5: ${fts.length === 0 ? '(no hits)' : fts.map((e) => `${e.id}@${e.createdAt.slice(0, 10)}`).join(', ')}`,
+      `  CANDIDATE-ACTIVE GATE: escalate=${gateDecision.escalate} reason=${gateDecision.reason}`,
     );
-    if (fts.length > 0) {
-      console.log(`    top1: ${formatEpisodeSnippet(fts[0]!).slice(0, 160)}`);
-    }
-    if (wouldEscalate) {
-      console.log('  note: confidence < 0.72 -> live Candidate will call LLM MindReasoner escalation.');
-    }
+    console.log(
+      `  context chars=${memoryContext.length} tokensEst=${estimateReplyTokens(memoryContext)} missingGrounding=${missingGroundings.length > 0 ? missingGroundings.join(',') : 'none'} | baseline1_fts=${fts.length}`,
+    );
   }
-  console.log('\n[dry-run] snapshot retrieval inspection complete (0 LLM calls).');
+  const escalatedCount = [...escalationReasonCounts.entries()]
+    .filter(
+      ([reason]) =>
+        reason !== 'bare_greeting_fast_pass' &&
+        reason !== 'fast_high_confidence' &&
+        reason !== 'fast_only' &&
+        reason !== 'llm_unavailable',
+    )
+    .reduce((acc, [, count]) => acc + count, 0);
+  console.log('\n=== [dry-run] 4-Arm Retrieval & Hybrid Gate Summary (0 LLM calls) ===');
+  console.log(
+    `Scenarios: ${scenarios.length} | FastOnly grounding coverage: ${passedGroundedChecks}/${totalGroundedChecks} (${pct(passedGroundedChecks / Math.max(1, totalGroundedChecks))}) | ActiveMind would escalate: ${escalatedCount}/${scenarios.length} (${pct(escalatedCount / Math.max(1, scenarios.length))})`,
+  );
+  if (axisCounts.size > 0) {
+    console.log(
+      `SMR axes: ${SMR_AXES.map((a) => `${a}=${axisCounts.get(a) ?? 0}`).join(' ')}`,
+    );
+  }
+  console.log(
+    `Gate reasons: ${[...escalationReasonCounts.entries()].map(([k, v]) => `${k}=${v}`).join(', ')}`,
+  );
 }
 
 // =============================================================================
@@ -1819,14 +1996,19 @@ function pct(value: number): string {
 
 function renderRoundTables(round: RoundResult): string {
   const lines: string[] = [];
-  const armOrder: ArmKey[] = ['baseline0', 'baseline1', 'candidate'];
-  lines.push('| Arm | Check Pass | Scenario Majority Pass | Strict (all repeats) | Verdict Stability | Avg Input Tokens (Stage B) | Avg Reasoner Input Tokens | Avg Total Input | Avg Output Tokens | Gen p50/p95/p99 (ms) | Retrieval p50/p95 (ms) | Prefix SHA Stable | Evidence Verbatim |');
-  lines.push('| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |');
+  const armOrder: ArmKey[] = [
+    'baseline0',
+    'baseline1',
+    'candidate_fast_only',
+    'candidate_active_mind',
+  ];
+  lines.push('| Arm | Check Pass | SMR | DQA | Knowing-Using Gap | Scenario Majority Pass | Strict (all repeats) | Verdict Stability | Avg Input Tokens (Stage B) | Avg Reasoner Input Tokens | Avg Total Input | Avg Output Tokens | Gen p50/p95/p99 (ms) | Retrieval p50/p95 (ms) | Prefix SHA Stable | Evidence Verbatim |');
+  lines.push('| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |');
   for (const key of armOrder) {
     const a = round.arms[key];
     if (!a) continue;
     lines.push(
-      `| ${a.label} | ${a.checkPassed}/${a.checkTotal} (${pct(a.checkPassRate)}) | ${pct(a.majorityScenarioPassRate)} | ${pct(a.strictScenarioPassRate)} | ${pct(a.stabilityRate)} | ${a.avgInputTokens.toFixed(1)} | ${a.avgReasonerInputTokens.toFixed(1)} | ${a.avgTotalInputTokens.toFixed(1)} | ${a.avgOutputTokens.toFixed(1)} | ${a.generationLatencyMs.p50}/${a.generationLatencyMs.p95}/${a.generationLatencyMs.p99} | ${a.retrievalLatencyMs.p50}/${a.retrievalLatencyMs.p95} | ${pct(a.prefixStabilityRate)} (${a.distinctPrefixHashes} hashes) | ${a.evidenceVerificationRate === null ? 'n/a' : pct(a.evidenceVerificationRate)} |`,
+      `| ${a.label} | ${a.checkPassed}/${a.checkTotal} (${pct(a.checkPassRate)}) | ${a.smrPassRate !== undefined ? pct(a.smrPassRate) : '—'} | ${a.dqaPassRate !== undefined ? pct(a.dqaPassRate) : '—'} | ${a.knowingUsingGap !== undefined ? `${(a.knowingUsingGap * 100).toFixed(1)}pp` : '—'} | ${pct(a.majorityScenarioPassRate)} | ${pct(a.strictScenarioPassRate)} | ${pct(a.stabilityRate)} | ${a.avgInputTokens.toFixed(1)} | ${a.avgReasonerInputTokens.toFixed(1)} | ${a.avgTotalInputTokens.toFixed(1)} | ${a.avgOutputTokens.toFixed(1)} | ${a.generationLatencyMs.p50}/${a.generationLatencyMs.p95}/${a.generationLatencyMs.p99} | ${a.retrievalLatencyMs.p50}/${a.retrievalLatencyMs.p95} | ${pct(a.prefixStabilityRate)} (${a.distinctPrefixHashes} hashes) | ${a.evidenceVerificationRate === null ? 'n/a' : pct(a.evidenceVerificationRate)} |`,
     );
   }
   lines.push('');
@@ -1838,8 +2020,8 @@ function renderRoundTables(round: RoundResult): string {
   if (dims.size > 0) {
     lines.push('#### By check dimension');
     lines.push('');
-    lines.push('| Dimension | Baseline-0 | Baseline-1 | Candidate |');
-    lines.push('| :--- | :---: | :---: | :---: |');
+    lines.push('| Dimension | Baseline-0 | Baseline-1 | Candidate-FastOnly | Candidate-ActiveMind |');
+    lines.push('| :--- | :---: | :---: | :---: | :---: |');
     for (const dim of [...dims].sort()) {
       const cells = armOrder.map((key) => {
         const m = round.arms[key]?.byDimension[dim];
@@ -1852,19 +2034,21 @@ function renderRoundTables(round: RoundResult): string {
   // per scenario
   lines.push('#### Per-scenario check pass (YES / total across repeats)');
   lines.push('');
-  lines.push('| Scenario | Title | Baseline-0 | Baseline-1 | Candidate | Candidate Verdicts |');
-  lines.push('| :--- | :--- | :---: | :---: | :---: | :--- |');
-  const scenarioIds = round.arms.candidate?.byScenario.map((s) => s.scenarioId) ?? [];
+  lines.push('| Scenario | Title | Baseline-0 | Baseline-1 | FastOnly | ActiveMind | ActiveMind Verdicts |');
+  lines.push('| :--- | :--- | :---: | :---: | :---: | :---: | :--- |');
+  const primaryArm = round.arms.candidate_active_mind ?? round.arms.candidate_fast_only;
+  const scenarioIds = primaryArm?.byScenario.map((s) => s.scenarioId) ?? [];
   for (const sid of scenarioIds) {
     const b0 = round.arms.baseline0?.byScenario.find((s) => s.scenarioId === sid);
     const b1 = round.arms.baseline1?.byScenario.find((s) => s.scenarioId === sid);
-    const ca = round.arms.candidate?.byScenario.find((s) => s.scenarioId === sid);
+    const cf = round.arms.candidate_fast_only?.byScenario.find((s) => s.scenarioId === sid);
+    const ca = round.arms.candidate_active_mind?.byScenario.find((s) => s.scenarioId === sid);
     const verdictStr =
       ca?.checks
         .map((c) => `${c.checkId.replace(`${sid}-`, '')}:${c.verdicts.join('')}${c.stable ? '' : '*'}`)
         .join(' ') ?? '';
     lines.push(
-      `| ${sid} | ${ca?.title ?? sid} | ${b0 ? `${b0.checkPassed}/${b0.checkTotal}` : '—'} | ${b1 ? `${b1.checkPassed}/${b1.checkTotal}` : '—'} | ${ca ? `${ca.checkPassed}/${ca.checkTotal}` : '—'} | ${verdictStr} |`,
+      `| ${sid} | ${(ca ?? cf)?.title ?? sid} | ${b0 ? `${b0.checkPassed}/${b0.checkTotal}` : '—'} | ${b1 ? `${b1.checkPassed}/${b1.checkTotal}` : '—'} | ${cf ? `${cf.checkPassed}/${cf.checkTotal}` : '—'} | ${ca ? `${ca.checkPassed}/${ca.checkTotal}` : '—'} | ${verdictStr} |`,
     );
   }
   lines.push('');
@@ -1875,9 +2059,9 @@ function renderRoundTables(round: RoundResult): string {
 
 function renderRootCauses(round: RoundResult): string {
   const lines: string[] = [];
-  lines.push('#### Candidate failure root-cause clustering');
+  lines.push('#### Candidate-ActiveMind failure root-cause clustering');
   lines.push('');
-  const rc = round.rootCauses.candidate;
+  const rc = round.rootCauses.candidate_active_mind;
   lines.push(
     `- Failed verdicts: **${rc.totals.failedVerdicts}** → Recall Miss **${rc.totals.recallMissVerdicts}** vs Realization Failure **${rc.totals.realizationFailureVerdicts}** (unique failed checks: ${rc.totals.uniqueFailedChecks} = ${rc.totals.recallMissUniqueChecks} + ${rc.totals.realizationUniqueChecks}).`,
   );
@@ -1978,7 +2162,7 @@ function renderMarkdown(report: L3ReportFile): string {
   lines.push(
     `- **场景集**：\`${report.dataset.scenariosPath}\`（${report.dataset.scenarioCount} 个 dev 场景 = W01–W10 + R01–R10，${report.dataset.checkCount} 条纯二值 YES/NO 检查项）`,
   );
-  lines.push('- **三组对照**：Baseline-0 (No Memory) / Baseline-1 (Naive FTS Top-5 RAG) / Candidate (Neeko MindMem = 真实 `runImMindReasoner` + `buildPersonaPromptMessages` 渲染模板)');
+  lines.push('- **四组对照**：Baseline-0 (No Memory) / Baseline-1 (Naive FTS Top-5 RAG) / Candidate-FastOnly (0-LLM MindMem `fast_only`) / Candidate-ActiveMind (Hybrid MindMem `fast_first` + M7.1 四态升级门控)');
   lines.push('- **判分方式**：盲评 Judge（不告诉 Judge 来自哪一组），逐条先引用回复原文证据再判 YES/NO，不允许 1–5 主观分；所有生成与判分请求固定 `temperature=0`。');
   lines.push('- **根因口径**：每个检查项带 `groundingAny` 关键词；Candidate 判 NO 时，若有效事实关键词未出现在注入的记忆上下文中 → **Recall Miss**，否则 → **Realization Failure**（捞到了但没用好/嘴碎泄露/照念/超预算）。');
   lines.push('');
@@ -1989,10 +2173,10 @@ function renderMarkdown(report: L3ReportFile): string {
     lines.push('');
     const first = report.rounds[0]!;
     const last = report.rounds[report.rounds.length - 1]!;
-    lines.push(`| Candidate Metric | \`${first.label}\` | \`${last.label}\` | Δ |`);
+    lines.push(`| Candidate-ActiveMind Metric | \`${first.label}\` | \`${last.label}\` | Δ |`);
     lines.push('| :--- | :---: | :---: | :---: |');
-    const c1 = first.arms.candidate;
-    const c2 = last.arms.candidate;
+    const c1 = first.arms.candidate_active_mind;
+    const c2 = last.arms.candidate_active_mind;
     const deltaRow = (name: string, a: string, b: string, d: string) => {
       lines.push(`| ${name} | ${a} | ${b} | ${d} |`);
     };
@@ -2007,24 +2191,25 @@ function renderMarkdown(report: L3ReportFile): string {
     deltaRow('Avg input tokens (Stage B)', c1.avgInputTokens.toFixed(1), c2.avgInputTokens.toFixed(1), `${(c2.avgInputTokens - c1.avgInputTokens).toFixed(1)}`);
     deltaRow('Gen latency p50/p95 (ms)', `${c1.generationLatencyMs.p50}/${c1.generationLatencyMs.p95}`, `${c2.generationLatencyMs.p50}/${c2.generationLatencyMs.p95}`, '—');
     deltaRow('Prefix SHA stability', pct(c1.prefixStabilityRate), pct(c2.prefixStabilityRate), pp(c1.prefixStabilityRate, c2.prefixStabilityRate));
-    deltaRow('Recall Miss verdicts', String(first.rootCauses.candidate.totals.recallMissVerdicts), String(last.rootCauses.candidate.totals.recallMissVerdicts), String(last.rootCauses.candidate.totals.recallMissVerdicts - first.rootCauses.candidate.totals.recallMissVerdicts));
-    deltaRow('Realization Failure verdicts', String(first.rootCauses.candidate.totals.realizationFailureVerdicts), String(last.rootCauses.candidate.totals.realizationFailureVerdicts), String(last.rootCauses.candidate.totals.realizationFailureVerdicts - first.rootCauses.candidate.totals.realizationFailureVerdicts));
+    deltaRow('Recall Miss verdicts', String(first.rootCauses.candidate_active_mind.totals.recallMissVerdicts), String(last.rootCauses.candidate_active_mind.totals.recallMissVerdicts), String(last.rootCauses.candidate_active_mind.totals.recallMissVerdicts - first.rootCauses.candidate_active_mind.totals.recallMissVerdicts));
+    deltaRow('Realization Failure verdicts', String(first.rootCauses.candidate_active_mind.totals.realizationFailureVerdicts), String(last.rootCauses.candidate_active_mind.totals.realizationFailureVerdicts), String(last.rootCauses.candidate_active_mind.totals.realizationFailureVerdicts - first.rootCauses.candidate_active_mind.totals.realizationFailureVerdicts));
     lines.push('');
     // latest round candidate vs baselines
-    lines.push(`### Latest round \`${last.label}\`: Candidate vs Baselines`);
+    lines.push(`### Latest round \`${last.label}\`: ActiveMind vs FastOnly & Baselines`);
     lines.push('');
-    lines.push('| Metric | Baseline-0 | Baseline-1 | Candidate | Candidate − Baseline-1 |');
-    lines.push('| :--- | :---: | :---: | :---: | :---: |');
+    lines.push('| Metric | Baseline-0 | Baseline-1 | FastOnly | ActiveMind | ActiveMind − FastOnly |');
+    lines.push('| :--- | :---: | :---: | :---: | :---: | :---: |');
     const b0 = last.arms.baseline0;
     const b1 = last.arms.baseline1;
-    lines.push(`| Check pass rate | ${pct(b0.checkPassRate)} (${b0.checkPassed}/${b0.checkTotal}) | ${pct(b1.checkPassRate)} (${b1.checkPassed}/${b1.checkTotal}) | ${pct(c2.checkPassRate)} (${c2.checkPassed}/${c2.checkTotal}) | ${pp(b1.checkPassRate, c2.checkPassRate)} |`);
-    lines.push(`| Scenario majority pass | ${pct(b0.majorityScenarioPassRate)} | ${pct(b1.majorityScenarioPassRate)} | ${pct(c2.majorityScenarioPassRate)} | ${pp(b1.majorityScenarioPassRate, c2.majorityScenarioPassRate)} |`);
-    lines.push(`| Verdict stability | ${pct(b0.stabilityRate)} | ${pct(b1.stabilityRate)} | ${pct(c2.stabilityRate)} | ${pp(b1.stabilityRate, c2.stabilityRate)} |`);
-    lines.push(`| Avg input tokens | ${b0.avgInputTokens.toFixed(1)} | ${b1.avgInputTokens.toFixed(1)} | ${c2.avgInputTokens.toFixed(1)} | ${(c2.avgInputTokens - b1.avgInputTokens).toFixed(1)} |`);
-    lines.push(`| Avg total input tokens incl. reasoner | ${b0.avgTotalInputTokens.toFixed(1)} | ${b1.avgTotalInputTokens.toFixed(1)} | ${c2.avgTotalInputTokens.toFixed(1)} | ${(c2.avgTotalInputTokens - b1.avgTotalInputTokens).toFixed(1)} |`);
-    lines.push(`| Prefix SHA stability | ${pct(b0.prefixStabilityRate)} | ${pct(b1.prefixStabilityRate)} | ${pct(c2.prefixStabilityRate)} | ${pp(b1.prefixStabilityRate, c2.prefixStabilityRate)} |`);
-    lines.push(`| Recall Miss verdicts | ${last.rootCauses.baseline0.totals.recallMissVerdicts} | ${last.rootCauses.baseline1.totals.recallMissVerdicts} | ${last.rootCauses.candidate.totals.recallMissVerdicts} | ${last.rootCauses.candidate.totals.recallMissVerdicts - last.rootCauses.baseline1.totals.recallMissVerdicts} |`);
-    lines.push(`| Realization Failure verdicts | ${last.rootCauses.baseline0.totals.realizationFailureVerdicts} | ${last.rootCauses.baseline1.totals.realizationFailureVerdicts} | ${last.rootCauses.candidate.totals.realizationFailureVerdicts} | ${last.rootCauses.candidate.totals.realizationFailureVerdicts - last.rootCauses.baseline1.totals.realizationFailureVerdicts} |`);
+    const cf = last.arms.candidate_fast_only;
+    lines.push(`| Check pass rate | ${pct(b0.checkPassRate)} (${b0.checkPassed}/${b0.checkTotal}) | ${pct(b1.checkPassRate)} (${b1.checkPassed}/${b1.checkTotal}) | ${pct(cf.checkPassRate)} (${cf.checkPassed}/${cf.checkTotal}) | ${pct(c2.checkPassRate)} (${c2.checkPassed}/${c2.checkTotal}) | ${pp(cf.checkPassRate, c2.checkPassRate)} |`);
+    lines.push(`| Scenario majority pass | ${pct(b0.majorityScenarioPassRate)} | ${pct(b1.majorityScenarioPassRate)} | ${pct(cf.majorityScenarioPassRate)} | ${pct(c2.majorityScenarioPassRate)} | ${pp(cf.majorityScenarioPassRate, c2.majorityScenarioPassRate)} |`);
+    lines.push(`| Verdict stability | ${pct(b0.stabilityRate)} | ${pct(b1.stabilityRate)} | ${pct(cf.stabilityRate)} | ${pct(c2.stabilityRate)} | ${pp(cf.stabilityRate, c2.stabilityRate)} |`);
+    lines.push(`| Avg input tokens | ${b0.avgInputTokens.toFixed(1)} | ${b1.avgInputTokens.toFixed(1)} | ${cf.avgInputTokens.toFixed(1)} | ${c2.avgInputTokens.toFixed(1)} | ${(c2.avgInputTokens - cf.avgInputTokens).toFixed(1)} |`);
+    lines.push(`| Avg total input tokens incl. reasoner | ${b0.avgTotalInputTokens.toFixed(1)} | ${b1.avgTotalInputTokens.toFixed(1)} | ${cf.avgTotalInputTokens.toFixed(1)} | ${c2.avgTotalInputTokens.toFixed(1)} | ${(c2.avgTotalInputTokens - cf.avgTotalInputTokens).toFixed(1)} |`);
+    lines.push(`| Prefix SHA stability | ${pct(b0.prefixStabilityRate)} | ${pct(b1.prefixStabilityRate)} | ${pct(cf.prefixStabilityRate)} | ${pct(c2.prefixStabilityRate)} | ${pp(cf.prefixStabilityRate, c2.prefixStabilityRate)} |`);
+    lines.push(`| Recall Miss verdicts | ${last.rootCauses.baseline0.totals.recallMissVerdicts} | ${last.rootCauses.baseline1.totals.recallMissVerdicts} | ${last.rootCauses.candidate_fast_only.totals.recallMissVerdicts} | ${last.rootCauses.candidate_active_mind.totals.recallMissVerdicts} | ${last.rootCauses.candidate_active_mind.totals.recallMissVerdicts - last.rootCauses.candidate_fast_only.totals.recallMissVerdicts} |`);
+    lines.push(`| Realization Failure verdicts | ${last.rootCauses.baseline0.totals.realizationFailureVerdicts} | ${last.rootCauses.baseline1.totals.realizationFailureVerdicts} | ${last.rootCauses.candidate_fast_only.totals.realizationFailureVerdicts} | ${last.rootCauses.candidate_active_mind.totals.realizationFailureVerdicts} | ${last.rootCauses.candidate_active_mind.totals.realizationFailureVerdicts - last.rootCauses.candidate_fast_only.totals.realizationFailureVerdicts} |`);
     lines.push('');
   }
 
@@ -2061,6 +2246,8 @@ function parseCliArgs(argv: readonly string[]): CliConfig {
   let dryRun = false;
   let fresh = false;
   let renderOnly = false;
+  let probesPath: string | null = null;
+  let splitFilter: 'dev' | 'holdout' | 'all' = 'all';
   let scenarioFilter: string[] | null = null;
 
   const readValue = (arg: string, nextIdx: number): { value: string; consumed: number } => {
@@ -2079,6 +2266,18 @@ function parseCliArgs(argv: readonly string[]): CliConfig {
       fresh = true;
     } else if (arg === '--render-only') {
       renderOnly = true;
+    } else if (arg === '--probes') {
+      probesPath = 'tests/eval/datasets/smr-probes-v1.jsonl';
+    } else if (arg.startsWith('--probes=')) {
+      probesPath = arg.slice('--probes='.length).trim() || 'tests/eval/datasets/smr-probes-v1.jsonl';
+    } else if (arg === '--split' || arg.startsWith('--split=')) {
+      const r = readValue(arg, i);
+      const val = r.value.trim().toLowerCase();
+      if (val !== 'dev' && val !== 'holdout' && val !== 'all') {
+        throw new Error(`Invalid --split value: ${r.value} (expected dev|holdout|all)`);
+      }
+      splitFilter = val;
+      i += r.consumed;
     } else if (arg === '--label' || arg.startsWith('--label=')) {
       const r = readValue(arg, i);
       label = r.value;
@@ -2123,7 +2322,38 @@ function parseCliArgs(argv: readonly string[]): CliConfig {
     dryRun,
     fresh,
     renderOnly,
+    probesPath,
+    splitFilter,
     scenarioFilter,
+  };
+}
+
+function loadSmrProbesAsScenarios(probesPath: string): {
+  readonly snapshotNowIso: string;
+  readonly scenarios: readonly ScenarioDef[];
+} {
+  const rows = loadJsonl<SmrProbeRow>(probesPath);
+  const scenarios: ScenarioDef[] = rows.map((row) => ({
+    id: row.id,
+    scenarioTag: row.scenarioTag,
+    sourceQueryId: row.id,
+    title: row.title,
+    channel: row.channel,
+    split: row.split,
+    smrDimension: row.dimension,
+    ...(row.asOfIso ? { asOfIso: row.asOfIso } : {}),
+    ...(row.pairedDqa ? { pairedDqa: row.pairedDqa } : {}),
+    prompt: row.prompt,
+    recentTurns: row.recentTurns ?? [],
+    referenceFacts: [row.targetMemory, `SMR Rubric (${row.dimension}): ${row.rubric}`],
+    ...(row.allowedVisibilityScopes
+      ? { allowedVisibilityScopes: row.allowedVisibilityScopes }
+      : {}),
+    checks: row.checks,
+  }));
+  return {
+    snapshotNowIso: '2026-11-30T23:59:00.000Z',
+    scenarios,
   };
 }
 
@@ -2167,26 +2397,44 @@ async function main(): Promise<void> {
 
   const timelinePath = 'tests/eval/datasets/timeline-30d-v1.jsonl';
   const slotsPath = 'tests/eval/datasets/memory-l3-slots-v1.json';
-  const scenariosPath = 'tests/eval/datasets/l3-scenarios-v1.json';
+  const scenariosPath = cli.probesPath ?? 'tests/eval/datasets/l3-scenarios-v1.json';
   const templateSourcePath = 'apps/brain/src/openai-compatible-provider.ts';
 
-  const scenarioFile = JSON.parse(fs.readFileSync(scenariosPath, 'utf8')) as ScenarioFile;
-  const allScenarios = scenarioFile.scenarios;
-  if (allScenarios.length !== 20) {
-    throw new Error(`Expected 20 scenarios in ${scenariosPath}, got ${allScenarios.length}`);
-  }
-  for (const scenario of allScenarios) {
-    if (scenario.checks.length < 3 || scenario.checks.length > 4) {
-      throw new Error(`Scenario ${scenario.id} must have 3-4 binary checks, got ${scenario.checks.length}`);
+  let snapshotNowIso: string;
+  let allScenarios: readonly ScenarioDef[];
+  if (cli.probesPath) {
+    const loaded = loadSmrProbesAsScenarios(cli.probesPath);
+    snapshotNowIso = loaded.snapshotNowIso;
+    allScenarios = loaded.scenarios;
+    if (allScenarios.length < 30) {
+      throw new Error(`Expected >= 30 SMR probes in ${cli.probesPath}, got ${allScenarios.length}`);
+    }
+  } else {
+    const scenarioFile = JSON.parse(fs.readFileSync(scenariosPath, 'utf8')) as ScenarioFile;
+    snapshotNowIso = scenarioFile.snapshotNowIso;
+    allScenarios = scenarioFile.scenarios;
+    if (allScenarios.length !== 20) {
+      throw new Error(`Expected 20 scenarios in ${scenariosPath}, got ${allScenarios.length}`);
+    }
+    for (const scenario of allScenarios) {
+      if (scenario.checks.length < 3 || scenario.checks.length > 4) {
+        throw new Error(`Scenario ${scenario.id} must have 3-4 binary checks, got ${scenario.checks.length}`);
+      }
     }
   }
-  const scenarios =
-    cli.scenarioFilter && cli.scenarioFilter.length > 0
-      ? allScenarios.filter((s) =>
-          cli.scenarioFilter!.includes(s.id.toUpperCase()) ||
-          cli.scenarioFilter!.includes(s.scenarioTag.toUpperCase()),
-        )
-      : allScenarios;
+
+  let scenarios =
+    cli.splitFilter === 'all'
+      ? allScenarios
+      : allScenarios.filter((s) => (s.split ?? 'dev') === cli.splitFilter);
+  if (cli.scenarioFilter && cli.scenarioFilter.length > 0) {
+    scenarios = scenarios.filter(
+      (s) =>
+        cli.scenarioFilter!.includes(s.id.toUpperCase()) ||
+        cli.scenarioFilter!.includes(s.scenarioTag.toUpperCase()) ||
+        (s.smrDimension && cli.scenarioFilter!.includes(s.smrDimension.toUpperCase())),
+    );
+  }
   if (scenarios.length === 0) {
     throw new Error(`No scenarios matched filter: ${(cli.scenarioFilter ?? []).join(',')}`);
   }
@@ -2194,7 +2442,7 @@ async function main(): Promise<void> {
   const snapshot = buildSnapshot({
     timelinePath,
     slotsPath,
-    nowIso: scenarioFile.snapshotNowIso,
+    nowIso: snapshotNowIso,
   });
   const soulResult = await loadSoulDocument(path.join(repoRoot, 'soul', 'CORE.md'));
 
@@ -2284,7 +2532,7 @@ async function main(): Promise<void> {
     },
     arms: arms as Record<ArmKey, ArmAggregate>,
     rootCauses: rootCauses as Record<ArmKey, RootCauseReport>,
-    recommendations: buildRecommendations(rootCauses.candidate as RootCauseReport),
+    recommendations: buildRecommendations(rootCauses.candidate_active_mind as RootCauseReport),
     runs,
   };
 
@@ -2314,18 +2562,19 @@ async function main(): Promise<void> {
   fs.mkdirSync(path.dirname(cli.mdPath), { recursive: true });
   fs.writeFileSync(cli.mdPath, renderMarkdown(report), 'utf8');
 
-  const c = round.arms.candidate;
+  const ca = round.arms.candidate_active_mind;
+  const cf = round.arms.candidate_fast_only;
   const b1 = round.arms.baseline1;
   const b0 = round.arms.baseline0;
   console.log('');
-  console.log('=== L3 Realization A/B Summary ===');
-  for (const a of [b0, b1, c]) {
+  console.log('=== L3 Realization 4-Arm A/B Summary ===');
+  for (const a of [b0, b1, cf, ca]) {
     console.log(
-      `${a.label.padEnd(34)} checks ${a.checkPassed}/${a.checkTotal} (${pct(a.checkPassRate)}) | majority-scenario ${pct(a.majorityScenarioPassRate)} | stability ${pct(a.stabilityRate)} | avgIn ${a.avgInputTokens.toFixed(1)} (+reasoner ${a.avgReasonerInputTokens.toFixed(1)}) | gen p50/p95 ${a.generationLatencyMs.p50}/${a.generationLatencyMs.p95}ms | prefixStable ${pct(a.prefixStabilityRate)}`,
+      `${a.label.padEnd(38)} checks ${a.checkPassed}/${a.checkTotal} (${pct(a.checkPassRate)}) | majority-scenario ${pct(a.majorityScenarioPassRate)} | stability ${pct(a.stabilityRate)} | avgIn ${a.avgInputTokens.toFixed(1)} (+reasoner ${a.avgReasonerInputTokens.toFixed(1)}) | gen p50/p95 ${a.generationLatencyMs.p50}/${a.generationLatencyMs.p95}ms | prefixStable ${pct(a.prefixStabilityRate)}`,
     );
   }
   console.log(
-    `Candidate root causes: Recall Miss ${round.rootCauses.candidate.totals.recallMissVerdicts} verdicts | Realization Failure ${round.rootCauses.candidate.totals.realizationFailureVerdicts} verdicts`,
+    `Candidate-ActiveMind root causes: Recall Miss ${round.rootCauses.candidate_active_mind.totals.recallMissVerdicts} verdicts | Realization Failure ${round.rootCauses.candidate_active_mind.totals.realizationFailureVerdicts} verdicts`,
   );
   console.log(`[l3] wrote ${cli.outPath}`);
   console.log(`[l3] wrote ${cli.mdPath}`);

@@ -1222,4 +1222,43 @@ describe('M5.1 — offline TelemetryDigestor', () => {
       store.close();
     }
   });
+
+  it('M7.3: calibrates threshold from single-sided escalation_benefit signals and targets packages/memory/src/engine/*', () => {
+    const baseline = loadBaselineSnapshotSync(BASELINE_PATH);
+    const digestor = new TelemetryDigestor();
+    // 32 high-confidence escalated spans emitted by M7.1 semantic-risk gate (no fast_clock samples in bucket)
+    for (let i = 0; i < 32; i += 1) {
+      digestor.ingestSpanRecord(
+        makeSpan({
+          name: 'neeko.memory.retrieve',
+          attributes: {
+            'neeko.memory.engine': 'llm_escalated',
+            'neeko.memory.escalated': true,
+            'neeko.memory.fast_confidence': 0.85,
+            'neeko.memory.confidence': 0.92,
+            'neeko.memory.latency_ms': 45,
+            'neeko.memory.evidence_count': 2,
+            'neeko.memory.slots_selected': 1,
+            'neeko.memory.escalation_benefit': 1,
+          },
+        }),
+      );
+    }
+    const digest = digestor.finalize({
+      days: 7,
+      startDate: '2026-12-08',
+      endDate: '2026-12-14',
+      baseline,
+    });
+    expect(digest.memory_confidence.sample_gate_passed).toBe(true);
+    expect(digest.memory_confidence.recommended).toBe(true);
+    expect(digest.memory_confidence.suggested_threshold).toBe(0.9);
+
+    const proposals = buildSelfEvoProposalsFromDigest(digest);
+    const thresholdProposal = proposals.find(
+      (p) => p.trigger.metricKey === 'memory.fast_confidence_threshold',
+    );
+    expect(thresholdProposal?.targetPaths).toEqual(['packages/memory/src/engine/mind-reasoner.ts']);
+    expect(classifySelfEvoTier(thresholdProposal!.targetPaths)).toBe('L2');
+  });
 });

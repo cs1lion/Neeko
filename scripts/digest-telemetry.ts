@@ -1178,6 +1178,8 @@ export class TelemetryDigestor {
     // Detect whether a bucket below the current threshold shows no benefit from
     // escalation (lower the threshold to make it fast), or a bucket above the
     // current threshold shows positive escalation benefit (raise the threshold).
+    // Supports both paired fast-vs-escalated evidence comparisons AND single-sided
+    // explicit `neeko.memory.escalation_benefit` signals emitted by the hybrid gate (M7.3).
     let candidate: number | null = null;
     const below = [...builtBuckets]
       .filter((b) => b.upper <= currentThreshold && b.count > 0 && b.escalated_count > 0)
@@ -1186,7 +1188,11 @@ export class TelemetryDigestor {
       const hasBenefitSignal =
         below.escalation_benefit_sample_count > 0 ||
         (below.fast_count > 0 && below.escalated_count > 0);
-      const latencyCostPositive = below.latency_cost_escalated_vs_fast_ms > 0;
+      const latencyCostPositive =
+        below.latency_cost_escalated_vs_fast_ms > 0 ||
+        (below.fast_count === 0 &&
+          below.escalation_benefit_sample_count > 0 &&
+          below.median_latency_ms > 10);
       const explicitBenefitNonPositive =
         below.escalation_benefit_sample_count === 0 || below.avg_escalation_benefit <= 0;
       if (hasBenefitSignal && latencyCostPositive && explicitBenefitNonPositive) {
@@ -1195,11 +1201,17 @@ export class TelemetryDigestor {
     }
     if (candidate === null) {
       const above = [...builtBuckets]
-        .filter(
-          (b) => b.lower >= currentThreshold && b.count > 0 && b.fast_count > 0 && b.escalated_count > 0,
-        )
+        .filter((b) => {
+          if (b.lower < currentThreshold || b.count === 0 || b.escalated_count === 0) {
+            return false;
+          }
+          const pairedEvidenceGain = b.fast_count > 0 && b.evidence_gain_escalated_vs_fast > 0;
+          const explicitPositiveBenefit =
+            b.escalation_benefit_sample_count > 0 && b.avg_escalation_benefit > 0;
+          return pairedEvidenceGain || explicitPositiveBenefit;
+        })
         .sort((a, b) => a.lower - b.lower)[0];
-      if (above && above.evidence_gain_escalated_vs_fast > 0) {
+      if (above) {
         candidate = above.upper;
       }
     }
@@ -1486,10 +1498,10 @@ export interface SelfEvoProposalRequest {
  * never allowed here; `makeProposalRequest` re-checks via classifySelfEvoTier.
  */
 const PROPOSAL_TARGET_PATHS: Readonly<Record<string, readonly string[]>> = {
-  'memory.fast_recall_p95_ms': ['apps/brain/src/fast-mind-engine.ts'],
+  'memory.fast_recall_p95_ms': ['packages/memory/src/engine/fast-clock.ts'],
   'sync.avg_fast_decision_latency_ms': ['apps/gateway/src/voice/fast-decision-provider.ts'],
   'tts.speech_rate_cps': ['apps/gateway/src/voice/voice-coordinator.ts'],
-  'memory.fast_confidence_threshold': ['apps/brain/src/mind-reasoner.ts'],
+  'memory.fast_confidence_threshold': ['packages/memory/src/engine/mind-reasoner.ts'],
 };
 
 function makeProposalRequest(input: {
