@@ -1,11 +1,11 @@
-import { NeekoLive2DRuntime } from "./engine/avatar-runtime";
+import { NeekoLive2DRuntime } from "./engine/avatar-runtime.js";
 import {
   SHOWCASE_CLIP_V1,
   collectShowcaseEvents,
   exportShowcaseClipJson,
   sampleShowcaseAt,
   showcaseSampleToSignal,
-} from "./engine/showcase-sequence";
+} from "./engine/showcase-sequence.js";
 import type {
   EngineSettings,
   ExpressionId,
@@ -14,11 +14,11 @@ import type {
   RigManifest,
   RigParameters,
   StudioMeshBundle,
-} from "./engine/types";
-import { AudioLipSyncDriver, type LipSyncSample } from "./live/audio-lipsync";
-import { PointerTracker, type CameraPresetId } from "./live/pointer-tracker";
-import { SignalBus } from "./live/signal-bus";
-import { NeekoWebGL2Renderer } from "./renderer/webgl2-renderer";
+} from "./engine/types.js";
+import { AudioLipSyncDriver, type LipSyncSample } from "./live/audio-lipsync.js";
+import { PointerTracker, type CameraPresetId } from "./live/pointer-tracker.js";
+import { SignalBus } from "./live/signal-bus.js";
+import { NeekoWebGL2Renderer } from "./renderer/webgl2-renderer.js";
 
 export interface NeekoPlayerOptions {
   assetBaseUrl?: string;

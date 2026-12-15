@@ -28,9 +28,9 @@ import {
   collectShowcaseEvents,
   sampleShowcaseAt,
   SHOWCASE_CLIP_V1,
-} from './live2d/engine/showcase-sequence';
-import type { ExpressionId } from './live2d/engine/types';
-import type { NeekoLive2DPlayer } from './live2d/runtime';
+  type ExpressionId,
+  type NeekoLive2DPlayer,
+} from '@neeko/live2d';
 
 type ViewMode = 'dual' | '2d' | '3d';
 type LipSyncDriverMode = 'off' | 'simulated' | 'mic';

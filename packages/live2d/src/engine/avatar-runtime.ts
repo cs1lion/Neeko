@@ -1,7 +1,7 @@
-import { NeekoMeshDeformer } from "./deformer";
-import { MicroLifeController } from "./micro-life";
-import { solveMouthPose } from "./mouth-solver";
-import { PendulumPhysicsEngine } from "./pendulum-physics";
+import { NeekoMeshDeformer } from "./deformer.js";
+import { MicroLifeController } from "./micro-life.js";
+import { solveMouthPose } from "./mouth-solver.js";
+import { PendulumPhysicsEngine } from "./pendulum-physics.js";
 import type {
   CompiledPartMesh,
   EngineSettings,
@@ -13,7 +13,7 @@ import type {
   RigParameters,
   StudioMeshBundle,
   VowelWeights,
-} from "./types";
+} from "./types.js";
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;

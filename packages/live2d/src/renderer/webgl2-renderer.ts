@@ -3,14 +3,14 @@ import type {
   FrameSnapshot,
   PartFrameState,
   RigManifest,
-} from "../engine/types";
-import type { CameraState } from "../live/pointer-tracker";
+} from "../engine/types.js";
+import type { CameraState } from "../live/pointer-tracker.js";
 import {
   MAIN_FRAGMENT_SHADER,
   MAIN_VERTEX_SHADER,
   MASK_FRAGMENT_SHADER,
   WIREFRAME_FRAGMENT_SHADER,
-} from "./shaders";
+} from "./shaders.js";
 
 interface GpuPartResource {
   id: string;

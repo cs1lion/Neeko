@@ -1,4 +1,4 @@
-import type { RigParameters } from "./types";
+import type { RigParameters } from "./types.js";
 
 interface PendulumSegment {
   angle: number;

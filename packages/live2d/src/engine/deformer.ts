@@ -6,10 +6,10 @@ import type {
   PartManifestEntry,
   RigManifest,
   RigParameters,
-} from "./types";
-import type { PhysicsStateMap } from "./pendulum-physics";
-import type { MouthPose } from "./mouth-solver";
-import type { MicroLifeFrame } from "./micro-life";
+} from "./types.js";
+import type { PhysicsStateMap } from "./pendulum-physics.js";
+import type { MouthPose } from "./mouth-solver.js";
+import type { MicroLifeFrame } from "./micro-life.js";
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;

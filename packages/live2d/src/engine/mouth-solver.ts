@@ -1,4 +1,4 @@
-import type { ExpressionId, VowelWeights } from "./types";
+import type { ExpressionId, VowelWeights } from "./types.js";
 
 export interface MouthPose {
   /** Opacities for each mouth layer (0..1) */

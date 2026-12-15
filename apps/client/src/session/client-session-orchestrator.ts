@@ -38,6 +38,7 @@ import {
 } from '../live/room-interaction-aggregator.js';
 import { applyRoomEntrySomaticPriming } from '../live/room-entry-priming.js';
 import type { BinarySocketLike } from '../live/voice-ws-client.js';
+import type { BodyRealizer } from './body-realizer.js';
 
 export interface SessionDirectiveOutcome {
   readonly accepted: boolean;
@@ -88,6 +89,8 @@ export interface SessionScenePort {
   clearMomentLipSyncBurst?(): void;
   applySomaticBias?(bias: SomaticBiasProfile | null): void;
   applyImPerformanceCue?(cue: PerformanceCue): SessionDirectiveOutcome;
+  getBodyRealizer?(): BodyRealizer;
+  setBodyRealizer?(realizer: BodyRealizer): void;
 }
 
 export interface ClientSessionOrchestratorOptions {
@@ -290,6 +293,14 @@ export class ClientSessionOrchestrator {
 
   public getAggregator(): RoomInteractionAggregator {
     return this.aggregator;
+  }
+
+  public getBodyRealizer(): BodyRealizer | null {
+    return this.scene.getBodyRealizer?.() ?? null;
+  }
+
+  public setBodyRealizer(realizer: BodyRealizer): void {
+    this.scene.setBodyRealizer?.(realizer);
   }
 
   public isOnline(): boolean {

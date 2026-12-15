@@ -19,14 +19,14 @@ import {
 import type { VRMHumanBoneName } from '@pixiv/three-vrm';
 import { VRMAnimation } from '@pixiv/three-vrm-animation';
 import * as THREE from 'three';
-import type { HandPoseTag, ShowcaseSample } from '../live2d/engine/showcase-sequence';
-import type { ExpressionId, VowelWeights } from '../live2d/engine/types';
-import type { LipSyncSample } from '../live2d/live/audio-lipsync';
-import type { NeekoLive2DPlayer } from '../live2d/runtime';
+import type { HandPoseTag, ShowcaseSample } from '@neeko/live2d';
+import type { ExpressionId, VowelWeights } from '@neeko/live2d';
+import type { LipSyncSample } from '@neeko/live2d';
+import type { NeekoLive2DPlayer } from '@neeko/live2d';
 import {
   applyBodyLipSyncToLive2DTarget,
   mapVisemeWeightsToLive2DLipSync,
-} from './live2d-body-realizer';
+} from '@neeko/live2d';
 
 export type ShowcaseActionId =
   | 'nod'

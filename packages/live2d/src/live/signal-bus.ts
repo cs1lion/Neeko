@@ -1,6 +1,6 @@
-import type { ExpressionId, LiveSignalFrame, RigParameters } from "../engine/types";
-import type { AudioLipSyncDriver } from "./audio-lipsync";
-import type { PointerTracker } from "./pointer-tracker";
+import type { ExpressionId, LiveSignalFrame, RigParameters } from "../engine/types.js";
+import type { AudioLipSyncDriver } from "./audio-lipsync.js";
+import type { PointerTracker } from "./pointer-tracker.js";
 
 /**
  * Signal Layer: Consolidates pointer gaze, real-time audio lip-sync, expression presets,
