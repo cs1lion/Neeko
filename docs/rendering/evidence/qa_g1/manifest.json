@@ -1,0 +1,742 @@
+{
+  "capturedAt": "2026-12-14T12:44:37.123Z",
+  "url": "http://127.0.0.1:5178",
+  "viewport": {
+    "width": 1440,
+    "height": 900,
+    "deviceScaleFactor": 1
+  },
+  "chrome": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+  "initialLoad": {
+    "loading": false,
+    "ready": true,
+    "dc": 21,
+    "tris": "83",
+    "canvas": {
+      "w": 1080,
+      "h": 852
+    }
+  },
+  "consoleErrors": [],
+  "exceptions": [],
+  "cases": [
+    {
+      "id": "front_full",
+      "request": {
+        "id": "front_full",
+        "preset": "正面全身"
+      },
+      "file": "docs/rendering/evidence/qa_g1/front_full.png",
+      "bytes": 488278,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "state": {
+        "telemetry": {
+          "fps": 116,
+          "dc": 61,
+          "tris": "167,293"
+        },
+        "canvas": {
+          "width": 1080,
+          "height": 852
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0",
+          "Blink": "0",
+          "Mouth Aa": "0",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "36",
+        "activeControls": [
+          "桌面全屏",
+          "截图 PNG",
+          "上传本地 .vrm",
+          "正面全身",
+          "自动",
+          "基线",
+          "AgX",
+          "Normal"
+        ]
+      }
+    },
+    {
+      "id": "face_closeup",
+      "request": {
+        "id": "face_closeup",
+        "preset": "面部特写"
+      },
+      "file": "docs/rendering/evidence/qa_g1/face_closeup.png",
+      "bytes": 948011,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "state": {
+        "telemetry": {
+          "fps": 116,
+          "dc": 61,
+          "tris": "167,293"
+        },
+        "canvas": {
+          "width": 1080,
+          "height": 852
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0",
+          "Blink": "0",
+          "Mouth Aa": "0",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "36",
+        "activeControls": [
+          "桌面全屏",
+          "截图 PNG",
+          "上传本地 .vrm",
+          "面部特写",
+          "自动",
+          "基线",
+          "AgX",
+          "Normal"
+        ]
+      }
+    },
+    {
+      "id": "left_45",
+      "request": {
+        "id": "left_45",
+        "preset": "左 45°"
+      },
+      "file": "docs/rendering/evidence/qa_g1/left_45.png",
+      "bytes": 625801,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "state": {
+        "telemetry": {
+          "fps": 116,
+          "dc": 61,
+          "tris": "167,293"
+        },
+        "canvas": {
+          "width": 1080,
+          "height": 852
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0",
+          "Blink": "0",
+          "Mouth Aa": "0",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "36",
+        "activeControls": [
+          "桌面全屏",
+          "截图 PNG",
+          "上传本地 .vrm",
+          "左 45°",
+          "自动",
+          "基线",
+          "AgX",
+          "Normal"
+        ]
+      }
+    },
+    {
+      "id": "right_45",
+      "request": {
+        "id": "right_45",
+        "preset": "右 45°"
+      },
+      "file": "docs/rendering/evidence/qa_g1/right_45.png",
+      "bytes": 633087,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "state": {
+        "telemetry": {
+          "fps": 116,
+          "dc": 61,
+          "tris": "167,293"
+        },
+        "canvas": {
+          "width": 1080,
+          "height": 852
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0",
+          "Blink": "0",
+          "Mouth Aa": "0",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "36",
+        "activeControls": [
+          "桌面全屏",
+          "截图 PNG",
+          "上传本地 .vrm",
+          "右 45°",
+          "自动",
+          "基线",
+          "AgX",
+          "Normal"
+        ]
+      }
+    },
+    {
+      "id": "left_side",
+      "request": {
+        "id": "left_side",
+        "preset": "左侧面"
+      },
+      "file": "docs/rendering/evidence/qa_g1/left_side.png",
+      "bytes": 358729,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "state": {
+        "telemetry": {
+          "fps": 116,
+          "dc": 61,
+          "tris": "167,293"
+        },
+        "canvas": {
+          "width": 1080,
+          "height": 852
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0",
+          "Blink": "0",
+          "Mouth Aa": "0",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "36",
+        "activeControls": [
+          "桌面全屏",
+          "截图 PNG",
+          "上传本地 .vrm",
+          "左侧面",
+          "自动",
+          "基线",
+          "AgX",
+          "Normal"
+        ]
+      }
+    },
+    {
+      "id": "right_side",
+      "request": {
+        "id": "right_side",
+        "preset": "右侧面"
+      },
+      "file": "docs/rendering/evidence/qa_g1/right_side.png",
+      "bytes": 350291,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "state": {
+        "telemetry": {
+          "fps": 117,
+          "dc": 61,
+          "tris": "167,293"
+        },
+        "canvas": {
+          "width": 1080,
+          "height": 852
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0",
+          "Blink": "0",
+          "Mouth Aa": "0",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "36",
+        "activeControls": [
+          "桌面全屏",
+          "截图 PNG",
+          "上传本地 .vrm",
+          "右侧面",
+          "自动",
+          "基线",
+          "AgX",
+          "Normal"
+        ]
+      }
+    },
+    {
+      "id": "back",
+      "request": {
+        "id": "back",
+        "preset": "背面"
+      },
+      "file": "docs/rendering/evidence/qa_g1/back.png",
+      "bytes": 450516,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "state": {
+        "telemetry": {
+          "fps": 116,
+          "dc": 61,
+          "tris": "167,293"
+        },
+        "canvas": {
+          "width": 1080,
+          "height": 852
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0",
+          "Blink": "0",
+          "Mouth Aa": "0",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "36",
+        "activeControls": [
+          "桌面全屏",
+          "截图 PNG",
+          "上传本地 .vrm",
+          "背面",
+          "自动",
+          "基线",
+          "AgX",
+          "Normal"
+        ]
+      }
+    },
+    {
+      "id": "hair_closeup",
+      "request": {
+        "id": "hair_closeup",
+        "preset": "头发特写"
+      },
+      "file": "docs/rendering/evidence/qa_g1/hair_closeup.png",
+      "bytes": 756138,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "state": {
+        "telemetry": {
+          "fps": 116,
+          "dc": 61,
+          "tris": "167,293"
+        },
+        "canvas": {
+          "width": 1080,
+          "height": 852
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0",
+          "Blink": "0",
+          "Mouth Aa": "0",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "36",
+        "activeControls": [
+          "桌面全屏",
+          "截图 PNG",
+          "上传本地 .vrm",
+          "头发特写",
+          "自动",
+          "基线",
+          "AgX",
+          "Normal"
+        ]
+      }
+    },
+    {
+      "id": "eye_closeup",
+      "request": {
+        "id": "eye_closeup",
+        "preset": "眼部特写"
+      },
+      "file": "docs/rendering/evidence/qa_g1/eye_closeup.png",
+      "bytes": 1247928,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "state": {
+        "telemetry": {
+          "fps": 92,
+          "dc": 61,
+          "tris": "167,293"
+        },
+        "canvas": {
+          "width": 1080,
+          "height": 852
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0",
+          "Blink": "0",
+          "Mouth Aa": "0",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "36",
+        "activeControls": [
+          "桌面全屏",
+          "截图 PNG",
+          "上传本地 .vrm",
+          "眼部特写",
+          "自动",
+          "基线",
+          "AgX",
+          "Normal"
+        ]
+      }
+    },
+    {
+      "id": "expr_happy",
+      "request": {
+        "id": "expr_happy",
+        "preset": "面部特写",
+        "expressions": {
+          "Happy": 0.85
+        }
+      },
+      "file": "docs/rendering/evidence/qa_g1/expr_happy.png",
+      "bytes": 949701,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "state": {
+        "telemetry": {
+          "fps": 116,
+          "dc": 61,
+          "tris": "167,293"
+        },
+        "canvas": {
+          "width": 1080,
+          "height": 852
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0.85",
+          "Blink": "0",
+          "Mouth Aa": "0",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "36",
+        "activeControls": [
+          "桌面全屏",
+          "截图 PNG",
+          "上传本地 .vrm",
+          "面部特写",
+          "自动",
+          "基线",
+          "AgX",
+          "Normal"
+        ]
+      }
+    },
+    {
+      "id": "expr_blink",
+      "request": {
+        "id": "expr_blink",
+        "preset": "面部特写",
+        "expressions": {
+          "Blink": 1
+        }
+      },
+      "file": "docs/rendering/evidence/qa_g1/expr_blink.png",
+      "bytes": 937798,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "state": {
+        "telemetry": {
+          "fps": 112,
+          "dc": 61,
+          "tris": "167,293"
+        },
+        "canvas": {
+          "width": 1080,
+          "height": 852
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0",
+          "Blink": "1",
+          "Mouth Aa": "0",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "36",
+        "activeControls": [
+          "桌面全屏",
+          "截图 PNG",
+          "上传本地 .vrm",
+          "面部特写",
+          "自动",
+          "基线",
+          "AgX",
+          "Normal"
+        ]
+      }
+    },
+    {
+      "id": "expr_mouth_aa",
+      "request": {
+        "id": "expr_mouth_aa",
+        "preset": "面部特写",
+        "expressions": {
+          "Mouth Aa": 0.8
+        }
+      },
+      "file": "docs/rendering/evidence/qa_g1/expr_mouth_aa.png",
+      "bytes": 948967,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "state": {
+        "telemetry": {
+          "fps": 116,
+          "dc": 61,
+          "tris": "167,293"
+        },
+        "canvas": {
+          "width": 1080,
+          "height": 852
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0",
+          "Blink": "0",
+          "Mouth Aa": "0.8",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "36",
+        "activeControls": [
+          "桌面全屏",
+          "截图 PNG",
+          "上传本地 .vrm",
+          "面部特写",
+          "自动",
+          "基线",
+          "AgX",
+          "Normal"
+        ]
+      }
+    },
+    {
+      "id": "face_light_sweep_neg60",
+      "request": {
+        "id": "face_light_sweep_neg60",
+        "preset": "面部特写",
+        "lightAzimuth": -60
+      },
+      "file": "docs/rendering/evidence/qa_g1/face_light_sweep_neg60.png",
+      "bytes": 951859,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "state": {
+        "telemetry": {
+          "fps": 116,
+          "dc": 61,
+          "tris": "167,293"
+        },
+        "canvas": {
+          "width": 1080,
+          "height": 852
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0",
+          "Blink": "0",
+          "Mouth Aa": "0",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "-60",
+        "activeControls": [
+          "桌面全屏",
+          "截图 PNG",
+          "上传本地 .vrm",
+          "面部特写",
+          "自动",
+          "基线",
+          "AgX",
+          "Normal"
+        ]
+      }
+    },
+    {
+      "id": "face_light_sweep_pos60",
+      "request": {
+        "id": "face_light_sweep_pos60",
+        "preset": "面部特写",
+        "lightAzimuth": 60
+      },
+      "file": "docs/rendering/evidence/qa_g1/face_light_sweep_pos60.png",
+      "bytes": 950910,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "state": {
+        "telemetry": {
+          "fps": 116,
+          "dc": 61,
+          "tris": "167,293"
+        },
+        "canvas": {
+          "width": 1080,
+          "height": 852
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0",
+          "Blink": "0",
+          "Mouth Aa": "0",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "60",
+        "activeControls": [
+          "桌面全屏",
+          "截图 PNG",
+          "上传本地 .vrm",
+          "面部特写",
+          "自动",
+          "基线",
+          "AgX",
+          "Normal"
+        ]
+      }
+    },
+    {
+      "id": "night_lamp_rim",
+      "request": {
+        "id": "night_lamp_rim",
+        "preset": "左 45°",
+        "lighting": "台灯夜景"
+      },
+      "file": "docs/rendering/evidence/qa_g1/night_lamp_rim.png",
+      "bytes": 620531,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "state": {
+        "telemetry": {
+          "fps": 118,
+          "dc": 61,
+          "tris": "167,293"
+        },
+        "canvas": {
+          "width": 1080,
+          "height": 852
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0",
+          "Blink": "0",
+          "Mouth Aa": "0",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "36",
+        "activeControls": [
+          "桌面全屏",
+          "截图 PNG",
+          "上传本地 .vrm",
+          "左 45°",
+          "自动",
+          "台灯夜景",
+          "AgX",
+          "Normal"
+        ]
+      }
+    },
+    {
+      "id": "mobile_390x844_silhouette",
+      "request": {
+        "id": "mobile_390x844_silhouette",
+        "preset": "正面全身",
+        "viewMode": "Silhouette",
+        "frameMode": "390×844 竖屏"
+      },
+      "file": "docs/rendering/evidence/qa_g1/mobile_390x844_silhouette.png",
+      "bytes": 33141,
+      "png": {
+        "width": 386,
+        "height": 840
+      },
+      "state": {
+        "telemetry": {
+          "fps": 116,
+          "dc": 43,
+          "tris": "167,275"
+        },
+        "canvas": {
+          "width": 386,
+          "height": 840
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0",
+          "Blink": "0",
+          "Mouth Aa": "0",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "36",
+        "activeControls": [
+          "390×844 竖屏",
+          "截图 PNG",
+          "上传本地 .vrm",
+          "正面全身",
+          "自动",
+          "基线",
+          "AgX",
+          "Silhouette"
+        ]
+      }
+    }
+  ]
+}

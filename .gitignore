@@ -38,9 +38,29 @@ tools/voice-key-wizard.html
 # Local optional 3D binary assets (synced directly on deploy:cloud)
 apps/client/public/models/*.vrm
 apps/client/public/props/*.glb
-apps/client/assets/mocap_inbox/*.fbx
+apps/client/assets/
+apps/rendering-lab/experiments/anime-material-lab/assets/mocap_inbox/*.fbx
 
 
 # Local art source & Python caches (kept off Git, synced manually)
-assets/
+/assets/
+apps/rendering-lab/experiments/anime-material-lab/assets/
 **/__pycache__/
+
+# Rendering Lab heavy binary evidence PNGs (keep JSON audits/metrics & MD reports in git)
+docs/rendering/evidence/**/*.png
+.claude/
+
+# Unity G6 evaluation project caches & copied VRM binaries
+experiments/unity-urp-eval/Library/
+experiments/unity-urp-eval/Temp/
+experiments/unity-urp-eval/Obj/
+experiments/unity-urp-eval/Logs/
+experiments/unity-urp-eval/UserSettings/
+experiments/unity-urp-eval/.vs/
+experiments/unity-urp-eval/Builds/
+experiments/unity-urp-eval/Packages/com.vrmc.*/
+experiments/unity-urp-eval/Assets/**/*.vrm
+experiments/unity-urp-eval/Assets/**/*.vrm.meta
+*.unitypackage
+

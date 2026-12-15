@@ -1,0 +1,6112 @@
+{
+  "capturedAt": "2026-12-15T01-24-55-444Z",
+  "url": "http://127.0.0.1:5188/?model=/models/neeko_g3_composite_v1.vrm",
+  "viewport": {
+    "width": 1080,
+    "height": 852,
+    "deviceScaleFactor": 1
+  },
+  "chrome": "chrome.exe",
+  "node": "v22.23.1",
+  "selection": {
+    "requestedIds": [
+      "baseline__front_bust",
+      "baseline__three_quarter",
+      "calibration__v1_cal_agx__front_bust",
+      "calibration__v1_cal_agx__three_quarter",
+      "calibration__v1_cal_aces__front_bust",
+      "calibration__v1_cal_aces__three_quarter",
+      "calibration__v1_cal_aces__hair_macro",
+      "calibration__v1_cal_aces__accessory_head",
+      "calibration__v1_cal_aces__accessory_torso",
+      "calibration__v1_cal_aces__full_back",
+      "calibration__v1_cal_backlit_aces__accessory_head",
+      "calibration__v1_cal_aces_lightbg__three_quarter"
+    ],
+    "totalListed": 269,
+    "suite": null,
+    "all": false
+  },
+  "assets": {
+    "model": {
+      "path": "apps/client/public/models/neeko.vrm",
+      "exists": true,
+      "bytes": 42350076,
+      "sha256": "2af07c6ec1a8f1a0fe1d5d3969bd6dbc9f6852adb095077f55f50d835fe33abe"
+    },
+    "faceSdf": {
+      "path": "apps/client/public/models/neeko_face_sdf.png",
+      "exists": true,
+      "bytes": 64812,
+      "sha256": "2e07232c99dd766c5f1a3f40ea8c7d856c06a0d645234a898c7c6c7008c03a37"
+    },
+    "hairSpecMask": {
+      "path": "apps/client/public/models/neeko_hair_spec_mask.png",
+      "exists": true,
+      "bytes": 662268,
+      "sha256": "e6efc14e25399a2644c3a50b1dca55bfebe1d3fbc63d0c3c84e514977b947658"
+    },
+    "hairFlowMap": {
+      "path": "apps/rendering-lab/experiments/anime-material-lab/assets/hair_flow_map.png",
+      "exists": true,
+      "bytes": 714332,
+      "sha256": "1369bdaee19a9b14e6c949201886c110d1ba5d3246a89cff9ee1b4e1bf1e1db7"
+    },
+    "hairStrandMask": {
+      "path": "apps/rendering-lab/experiments/anime-material-lab/assets/hair_strand_mask.png",
+      "exists": true,
+      "bytes": 319695,
+      "sha256": "2fcb27fddcc62554517af92ab78c24987540ad612fc5e6b4b28a46a945b25db1"
+    }
+  },
+  "sceneDiagnostics": {
+    "model": {
+      "url": "/models/neeko.vrm",
+      "name": "neeko_g3_composite_v1.vrm",
+      "metrics": {
+        "height": 1.6691393100002145,
+        "headY": 1.4776767522931091,
+        "chestY": 1.144273600476028
+      },
+      "structure": {
+        "metaVersion": "1",
+        "meshCount": 23,
+        "skinnedMeshCount": 23,
+        "primitiveCount": 40,
+        "materialCount": 37,
+        "textureCount": 12,
+        "boneCount": 54,
+        "expressionCount": 47,
+        "expressionNames": [
+          "CatSmile",
+          "DevilSmirk",
+          "EyeCross",
+          "EyeDarken",
+          "EyeDilate",
+          "EyeShrink",
+          "EyeSquint",
+          "TongueOut",
+          "WinkTongue",
+          "aa",
+          "angry",
+          "angry_eye",
+          "angry_mouth",
+          "blink",
+          "blinkLeft",
+          "blinkRight",
+          "blink_smile",
+          "blink_smile_L",
+          "blink_smile_R",
+          "brow_angry",
+          "brow_happy",
+          "brow_relaxed",
+          "brow_sad",
+          "brow_surprised",
+          "dark_eyes",
+          "ee",
+          "happy",
+          "happy_eye",
+          "happy_mouth",
+          "ih",
+          "lookDown",
+          "lookLeft",
+          "lookRight",
+          "lookUp",
+          "neutral",
+          "oh",
+          "ou",
+          "relaxed",
+          "relaxed_eye",
+          "relaxed_mouth",
+          "sad",
+          "sad_eye",
+          "sad_mouth",
+          "smirk",
+          "surprised",
+          "surprised_eye",
+          "surprised_mouth"
+        ],
+        "springJointCount": 48,
+        "springColliderCount": 16
+      },
+      "totalSurfaceTriangles": 83959
+    },
+    "meshRoles": {
+      "meshes": [
+        {
+          "name": "body_00001001",
+          "type": "SkinnedMesh",
+          "role": "skin",
+          "isSkinned": true,
+          "vertices": 1288,
+          "triangles": 1057,
+          "primitives": [
+            {
+              "index": 0,
+              "materialIndex": 0,
+              "role": "skin",
+              "materialName": "Neeko_Body_Upper_SKIN",
+              "isOutline": false,
+              "triangles": 1057
+            },
+            {
+              "index": 1,
+              "materialIndex": 1,
+              "role": "skin",
+              "materialName": "Neeko_Body_Upper_SKIN (Outline)",
+              "isOutline": true,
+              "triangles": 0
+            }
+          ]
+        },
+        {
+          "name": "body_00001001_1",
+          "type": "SkinnedMesh",
+          "role": "jacket",
+          "isSkinned": true,
+          "vertices": 6275,
+          "triangles": 8297,
+          "primitives": [
+            {
+              "index": 0,
+              "materialIndex": 0,
+              "role": "jacket",
+              "materialName": "Neeko_Jacket_Upper",
+              "isOutline": false,
+              "triangles": 8297
+            },
+            {
+              "index": 1,
+              "materialIndex": 1,
+              "role": "jacket",
+              "materialName": "Neeko_Jacket_Upper (Outline)",
+              "isOutline": true,
+              "triangles": 0
+            }
+          ]
+        },
+        {
+          "name": "body_00001001_2",
+          "type": "SkinnedMesh",
+          "role": "cloth",
+          "isSkinned": true,
+          "vertices": 7440,
+          "triangles": 9972,
+          "primitives": [
+            {
+              "index": 0,
+              "materialIndex": 0,
+              "role": "cloth",
+              "materialName": "Neeko_Cloth_Dark_Upper",
+              "isOutline": false,
+              "triangles": 9972
+            },
+            {
+              "index": 1,
+              "materialIndex": 1,
+              "role": "cloth",
+              "materialName": "Neeko_Cloth_Dark_Upper (Outline)",
+              "isOutline": true,
+              "triangles": 0
+            }
+          ]
+        },
+        {
+          "name": "body_00001001_3",
+          "type": "SkinnedMesh",
+          "role": "metal",
+          "isSkinned": true,
+          "vertices": 142,
+          "triangles": 237,
+          "primitives": [
+            {
+              "index": 0,
+              "materialIndex": 0,
+              "role": "metal",
+              "materialName": "Neeko_Metal_Upper",
+              "isOutline": false,
+              "triangles": 237
+            },
+            {
+              "index": 1,
+              "materialIndex": 1,
+              "role": "metal",
+              "materialName": "Neeko_Metal_Upper (Outline)",
+              "isOutline": true,
+              "triangles": 0
+            }
+          ]
+        },
+        {
+          "name": "body_00001001_4",
+          "type": "SkinnedMesh",
+          "role": "skin",
+          "isSkinned": true,
+          "vertices": 768,
+          "triangles": 1229,
+          "primitives": [
+            {
+              "index": 0,
+              "materialIndex": 0,
+              "role": "skin",
+              "materialName": "Neeko_Body_Lower_SKIN",
+              "isOutline": false,
+              "triangles": 1229
+            },
+            {
+              "index": 1,
+              "materialIndex": 1,
+              "role": "skin",
+              "materialName": "Neeko_Body_Lower_SKIN (Outline)",
+              "isOutline": true,
+              "triangles": 0
+            }
+          ]
+        },
+        {
+          "name": "body_00001001_5",
+          "type": "SkinnedMesh",
+          "role": "jacket",
+          "isSkinned": true,
+          "vertices": 3108,
+          "triangles": 3505,
+          "primitives": [
+            {
+              "index": 0,
+              "materialIndex": 0,
+              "role": "jacket",
+              "materialName": "Neeko_Jacket_Lower",
+              "isOutline": false,
+              "triangles": 3505
+            },
+            {
+              "index": 1,
+              "materialIndex": 1,
+              "role": "jacket",
+              "materialName": "Neeko_Jacket_Lower (Outline)",
+              "isOutline": true,
+              "triangles": 0
+            }
+          ]
+        },
+        {
+          "name": "body_00001001_6",
+          "type": "SkinnedMesh",
+          "role": "cloth",
+          "isSkinned": true,
+          "vertices": 6262,
+          "triangles": 7989,
+          "primitives": [
+            {
+              "index": 0,
+              "materialIndex": 0,
+              "role": "cloth",
+              "materialName": "Neeko_Cloth_Dark_Lower",
+              "isOutline": false,
+              "triangles": 7989
+            },
+            {
+              "index": 1,
+              "materialIndex": 1,
+              "role": "cloth",
+              "materialName": "Neeko_Cloth_Dark_Lower (Outline)",
+              "isOutline": true,
+              "triangles": 0
+            }
+          ]
+        },
+        {
+          "name": "body_00001001_7",
+          "type": "SkinnedMesh",
+          "role": "metal",
+          "isSkinned": true,
+          "vertices": 360,
+          "triangles": 482,
+          "primitives": [
+            {
+              "index": 0,
+              "materialIndex": 0,
+              "role": "metal",
+              "materialName": "Neeko_Metal_Lower",
+              "isOutline": false,
+              "triangles": 482
+            },
+            {
+              "index": 1,
+              "materialIndex": 1,
+              "role": "metal",
+              "materialName": "Neeko_Metal_Lower (Outline)",
+              "isOutline": true,
+              "triangles": 0
+            }
+          ]
+        },
+        {
+          "name": "head_00039001",
+          "type": "SkinnedMesh",
+          "role": "hair",
+          "isSkinned": true,
+          "vertices": 6639,
+          "triangles": 8510,
+          "primitives": [
+            {
+              "index": 0,
+              "materialIndex": 0,
+              "role": "hair",
+              "materialName": "Neeko_Hair_00_HAIR",
+              "isOutline": false,
+              "triangles": 8510
+            },
+            {
+              "index": 1,
+              "materialIndex": 1,
+              "role": "hair",
+              "materialName": "Neeko_Hair_00_HAIR (Outline)",
+              "isOutline": true,
+              "triangles": 0
+            }
+          ]
+        },
+        {
+          "name": "head_00039001_1",
+          "type": "SkinnedMesh",
+          "role": "crystal",
+          "isSkinned": true,
+          "vertices": 1033,
+          "triangles": 1592,
+          "primitives": [
+            {
+              "index": 0,
+              "materialIndex": 0,
+              "role": "crystal",
+              "materialName": "Neeko_Crystal_Clip",
+              "isOutline": false,
+              "triangles": 1592
+            },
+            {
+              "index": 1,
+              "materialIndex": 1,
+              "role": "crystal",
+              "materialName": "Neeko_Crystal_Clip (Outline)",
+              "isOutline": true,
+              "triangles": 0
+            }
+          ]
+        },
+        {
+          "name": "head_00033001",
+          "type": "SkinnedMesh",
+          "role": "face",
+          "isSkinned": true,
+          "vertices": 3011,
+          "triangles": 3945,
+          "primitives": [
+            {
+              "index": 0,
+              "materialIndex": 0,
+              "role": "face",
+              "materialName": "Neeko_Face_00_SKIN",
+              "isOutline": false,
+              "triangles": 3945
+            },
+            {
+              "index": 1,
+              "materialIndex": 1,
+              "role": "face",
+              "materialName": "Neeko_Face_00_SKIN (Outline)",
+              "isOutline": true,
+              "triangles": 0
+            }
+          ]
+        },
+        {
+          "name": "head_00033001_1",
+          "type": "SkinnedMesh",
+          "role": "other",
+          "isSkinned": true,
+          "vertices": 64,
+          "triangles": 64,
+          "primitives": [
+            {
+              "index": 0,
+              "materialIndex": 0,
+              "role": "other",
+              "materialName": "Mat_LipRim",
+              "isOutline": false,
+              "triangles": 64
+            }
+          ]
+        },
+        {
+          "name": "head_00033001_2",
+          "type": "SkinnedMesh",
+          "role": "other",
+          "isSkinned": true,
+          "vertices": 169,
+          "triangles": 224,
+          "primitives": [
+            {
+              "index": 0,
+              "materialIndex": 0,
+              "role": "other",
+              "materialName": "Mat_MouthInner",
+              "isOutline": false,
+              "triangles": 224
+            }
+          ]
+        },
+        {
+          "name": "head_00033001_3",
+          "type": "SkinnedMesh",
+          "role": "other",
+          "isSkinned": true,
+          "vertices": 54,
+          "triangles": 80,
+          "primitives": [
+            {
+              "index": 0,
+              "materialIndex": 0,
+              "role": "other",
+              "materialName": "Mat_Teeth",
+              "isOutline": false,
+              "triangles": 80
+            }
+          ]
+        },
+        {
+          "name": "head_00033001_4",
+          "type": "SkinnedMesh",
+          "role": "other",
+          "isSkinned": true,
+          "vertices": 74,
+          "triangles": 144,
+          "primitives": [
+            {
+              "index": 0,
+              "materialIndex": 0,
+              "role": "other",
+              "materialName": "Mat_Tongue",
+              "isOutline": false,
+              "triangles": 144
+            }
+          ]
+        },
+        {
+          "name": "head_00033001_5",
+          "type": "SkinnedMesh",
+          "role": "other",
+          "isSkinned": true,
+          "vertices": 137,
+          "triangles": 140,
+          "primitives": [
+            {
+              "index": 0,
+              "materialIndex": 0,
+              "role": "other",
+              "materialName": "Mat_Sclera",
+              "isOutline": false,
+              "triangles": 140
+            }
+          ]
+        },
+        {
+          "name": "head_00033001_6",
+          "type": "SkinnedMesh",
+          "role": "other",
+          "isSkinned": true,
+          "vertices": 58,
+          "triangles": 56,
+          "primitives": [
+            {
+              "index": 0,
+              "materialIndex": 0,
+              "role": "other",
+              "materialName": "Mat_Pupil",
+              "isOutline": false,
+              "triangles": 56
+            }
+          ]
+        },
+        {
+          "name": "head_00033001_7",
+          "type": "SkinnedMesh",
+          "role": "cloth",
+          "isSkinned": true,
+          "vertices": 1574,
+          "triangles": 2144,
+          "primitives": [
+            {
+              "index": 0,
+              "materialIndex": 0,
+              "role": "cloth",
+              "materialName": "Neeko_CatEars",
+              "isOutline": false,
+              "triangles": 2144
+            },
+            {
+              "index": 1,
+              "materialIndex": 1,
+              "role": "cloth",
+              "materialName": "Neeko_CatEars (Outline)",
+              "isOutline": true,
+              "triangles": 0
+            }
+          ]
+        },
+        {
+          "name": "Spring_01_hair",
+          "type": "SkinnedMesh",
+          "role": "hair",
+          "isSkinned": true,
+          "vertices": 19098,
+          "triangles": 24893,
+          "primitives": [
+            {
+              "index": 0,
+              "materialIndex": 0,
+              "role": "hair",
+              "materialName": "Neeko_Hair_00_HAIR",
+              "isOutline": false,
+              "triangles": 24893
+            },
+            {
+              "index": 1,
+              "materialIndex": 1,
+              "role": "hair",
+              "materialName": "Neeko_Hair_00_HAIR (Outline)",
+              "isOutline": true,
+              "triangles": 0
+            }
+          ]
+        },
+        {
+          "name": "Spring_02_skirt",
+          "type": "SkinnedMesh",
+          "role": "cloth",
+          "isSkinned": true,
+          "vertices": 6937,
+          "triangles": 7224,
+          "primitives": [
+            {
+              "index": 0,
+              "materialIndex": 0,
+              "role": "cloth",
+              "materialName": "Neeko_Cloth_Dark_Lower",
+              "isOutline": false,
+              "triangles": 7224
+            },
+            {
+              "index": 1,
+              "materialIndex": 1,
+              "role": "cloth",
+              "materialName": "Neeko_Cloth_Dark_Lower (Outline)",
+              "isOutline": true,
+              "triangles": 0
+            }
+          ]
+        },
+        {
+          "name": "Spring_03_tail",
+          "type": "SkinnedMesh",
+          "role": "cloth",
+          "isSkinned": true,
+          "vertices": 1184,
+          "triangles": 1595,
+          "primitives": [
+            {
+              "index": 0,
+              "materialIndex": 0,
+              "role": "cloth",
+              "materialName": "Neeko_Cloth_Dark_Lower",
+              "isOutline": false,
+              "triangles": 1595
+            },
+            {
+              "index": 1,
+              "materialIndex": 1,
+              "role": "cloth",
+              "materialName": "Neeko_Cloth_Dark_Lower (Outline)",
+              "isOutline": true,
+              "triangles": 0
+            }
+          ]
+        },
+        {
+          "name": "body_00142001",
+          "type": "SkinnedMesh",
+          "role": "ribbon",
+          "isSkinned": true,
+          "vertices": 324,
+          "triangles": 426,
+          "primitives": [
+            {
+              "index": 0,
+              "materialIndex": 0,
+              "role": "ribbon",
+              "materialName": "Neeko_Cloth_Dark_Upper [Ribbon]",
+              "isOutline": false,
+              "triangles": 426
+            },
+            {
+              "index": 1,
+              "materialIndex": 1,
+              "role": "ribbon",
+              "materialName": "Neeko_Cloth_Dark_Upper (Outline) [Ribbon]",
+              "isOutline": true,
+              "triangles": 0
+            }
+          ]
+        },
+        {
+          "name": "body_00142001_1",
+          "type": "SkinnedMesh",
+          "role": "ribbon",
+          "isSkinned": true,
+          "vertices": 122,
+          "triangles": 154,
+          "primitives": [
+            {
+              "index": 0,
+              "materialIndex": 0,
+              "role": "ribbon",
+              "materialName": "Neeko_Cloth_Dark_Lower [Ribbon]",
+              "isOutline": false,
+              "triangles": 154
+            },
+            {
+              "index": 1,
+              "materialIndex": 1,
+              "role": "ribbon",
+              "materialName": "Neeko_Cloth_Dark_Lower (Outline) [Ribbon]",
+              "isOutline": true,
+              "triangles": 0
+            }
+          ]
+        }
+      ],
+      "uniqueMaterialNames": [
+        "Mat_LipRim",
+        "Mat_MouthInner",
+        "Mat_Pupil",
+        "Mat_Sclera",
+        "Mat_Teeth",
+        "Mat_Tongue",
+        "Neeko_Body_Lower_SKIN",
+        "Neeko_Body_Lower_SKIN (Outline)",
+        "Neeko_Body_Upper_SKIN",
+        "Neeko_Body_Upper_SKIN (Outline)",
+        "Neeko_CatEars",
+        "Neeko_CatEars (Outline)",
+        "Neeko_Cloth_Dark_Lower",
+        "Neeko_Cloth_Dark_Lower (Outline)",
+        "Neeko_Cloth_Dark_Lower (Outline) [Ribbon]",
+        "Neeko_Cloth_Dark_Lower [Ribbon]",
+        "Neeko_Cloth_Dark_Upper",
+        "Neeko_Cloth_Dark_Upper (Outline)",
+        "Neeko_Cloth_Dark_Upper (Outline) [Ribbon]",
+        "Neeko_Cloth_Dark_Upper [Ribbon]",
+        "Neeko_Crystal_Clip",
+        "Neeko_Crystal_Clip (Outline)",
+        "Neeko_Face_00_SKIN",
+        "Neeko_Face_00_SKIN (Outline)",
+        "Neeko_Hair_00_HAIR",
+        "Neeko_Hair_00_HAIR (Outline)",
+        "Neeko_Jacket_Lower",
+        "Neeko_Jacket_Lower (Outline)",
+        "Neeko_Jacket_Upper",
+        "Neeko_Jacket_Upper (Outline)",
+        "Neeko_Metal_Lower",
+        "Neeko_Metal_Lower (Outline)",
+        "Neeko_Metal_Upper",
+        "Neeko_Metal_Upper (Outline)"
+      ],
+      "meshCount": 23,
+      "primitiveCount": 23,
+      "triangleCount": 83959,
+      "materialSlotCount": 40,
+      "outlineSlotCount": 17,
+      "byRole": {
+        "hair": {
+          "meshes": 2,
+          "primitives": 2,
+          "triangles": 33403
+        },
+        "metal": {
+          "meshes": 2,
+          "primitives": 2,
+          "triangles": 719
+        },
+        "crystal": {
+          "meshes": 1,
+          "primitives": 1,
+          "triangles": 1592
+        },
+        "ribbon": {
+          "meshes": 2,
+          "primitives": 2,
+          "triangles": 580
+        },
+        "cloth": {
+          "meshes": 5,
+          "primitives": 5,
+          "triangles": 28924
+        },
+        "jacket": {
+          "meshes": 2,
+          "primitives": 2,
+          "triangles": 11802
+        },
+        "skin": {
+          "meshes": 2,
+          "primitives": 2,
+          "triangles": 2286
+        },
+        "face": {
+          "meshes": 1,
+          "primitives": 1,
+          "triangles": 3945
+        },
+        "other": {
+          "meshes": 6,
+          "primitives": 6,
+          "triangles": 708
+        }
+      }
+    },
+    "materialSlots": [
+      {
+        "mesh": "body_00001001",
+        "material": "Neeko_Body_Upper_SKIN",
+        "role": "skin",
+        "isOutline": false,
+        "triangles": 1057
+      },
+      {
+        "mesh": "body_00001001",
+        "material": "Neeko_Body_Upper_SKIN (Outline)",
+        "role": "skin",
+        "isOutline": true,
+        "triangles": 0
+      },
+      {
+        "mesh": "body_00001001_1",
+        "material": "Neeko_Jacket_Upper",
+        "role": "jacket",
+        "isOutline": false,
+        "triangles": 8297
+      },
+      {
+        "mesh": "body_00001001_1",
+        "material": "Neeko_Jacket_Upper (Outline)",
+        "role": "jacket",
+        "isOutline": true,
+        "triangles": 0
+      },
+      {
+        "mesh": "body_00001001_2",
+        "material": "Neeko_Cloth_Dark_Upper",
+        "role": "cloth",
+        "isOutline": false,
+        "triangles": 9972
+      },
+      {
+        "mesh": "body_00001001_2",
+        "material": "Neeko_Cloth_Dark_Upper (Outline)",
+        "role": "cloth",
+        "isOutline": true,
+        "triangles": 0
+      },
+      {
+        "mesh": "body_00001001_3",
+        "material": "Neeko_Metal_Upper",
+        "role": "metal",
+        "isOutline": false,
+        "triangles": 237
+      },
+      {
+        "mesh": "body_00001001_3",
+        "material": "Neeko_Metal_Upper (Outline)",
+        "role": "metal",
+        "isOutline": true,
+        "triangles": 0
+      },
+      {
+        "mesh": "body_00001001_4",
+        "material": "Neeko_Body_Lower_SKIN",
+        "role": "skin",
+        "isOutline": false,
+        "triangles": 1229
+      },
+      {
+        "mesh": "body_00001001_4",
+        "material": "Neeko_Body_Lower_SKIN (Outline)",
+        "role": "skin",
+        "isOutline": true,
+        "triangles": 0
+      },
+      {
+        "mesh": "body_00001001_5",
+        "material": "Neeko_Jacket_Lower",
+        "role": "jacket",
+        "isOutline": false,
+        "triangles": 3505
+      },
+      {
+        "mesh": "body_00001001_5",
+        "material": "Neeko_Jacket_Lower (Outline)",
+        "role": "jacket",
+        "isOutline": true,
+        "triangles": 0
+      },
+      {
+        "mesh": "body_00001001_6",
+        "material": "Neeko_Cloth_Dark_Lower",
+        "role": "cloth",
+        "isOutline": false,
+        "triangles": 7989
+      },
+      {
+        "mesh": "body_00001001_6",
+        "material": "Neeko_Cloth_Dark_Lower (Outline)",
+        "role": "cloth",
+        "isOutline": true,
+        "triangles": 0
+      },
+      {
+        "mesh": "body_00001001_7",
+        "material": "Neeko_Metal_Lower",
+        "role": "metal",
+        "isOutline": false,
+        "triangles": 482
+      },
+      {
+        "mesh": "body_00001001_7",
+        "material": "Neeko_Metal_Lower (Outline)",
+        "role": "metal",
+        "isOutline": true,
+        "triangles": 0
+      },
+      {
+        "mesh": "head_00039001",
+        "material": "Neeko_Hair_00_HAIR",
+        "role": "hair",
+        "isOutline": false,
+        "triangles": 8510
+      },
+      {
+        "mesh": "head_00039001",
+        "material": "Neeko_Hair_00_HAIR (Outline)",
+        "role": "hair",
+        "isOutline": true,
+        "triangles": 0
+      },
+      {
+        "mesh": "head_00039001_1",
+        "material": "Neeko_Crystal_Clip",
+        "role": "crystal",
+        "isOutline": false,
+        "triangles": 1592
+      },
+      {
+        "mesh": "head_00039001_1",
+        "material": "Neeko_Crystal_Clip (Outline)",
+        "role": "crystal",
+        "isOutline": true,
+        "triangles": 0
+      },
+      {
+        "mesh": "head_00033001",
+        "material": "Neeko_Face_00_SKIN",
+        "role": "face",
+        "isOutline": false,
+        "triangles": 3945
+      },
+      {
+        "mesh": "head_00033001",
+        "material": "Neeko_Face_00_SKIN (Outline)",
+        "role": "face",
+        "isOutline": true,
+        "triangles": 0
+      },
+      {
+        "mesh": "head_00033001_1",
+        "material": "Mat_LipRim",
+        "role": "other",
+        "isOutline": false,
+        "triangles": 64
+      },
+      {
+        "mesh": "head_00033001_2",
+        "material": "Mat_MouthInner",
+        "role": "other",
+        "isOutline": false,
+        "triangles": 224
+      },
+      {
+        "mesh": "head_00033001_3",
+        "material": "Mat_Teeth",
+        "role": "other",
+        "isOutline": false,
+        "triangles": 80
+      },
+      {
+        "mesh": "head_00033001_4",
+        "material": "Mat_Tongue",
+        "role": "other",
+        "isOutline": false,
+        "triangles": 144
+      },
+      {
+        "mesh": "head_00033001_5",
+        "material": "Mat_Sclera",
+        "role": "other",
+        "isOutline": false,
+        "triangles": 140
+      },
+      {
+        "mesh": "head_00033001_6",
+        "material": "Mat_Pupil",
+        "role": "other",
+        "isOutline": false,
+        "triangles": 56
+      },
+      {
+        "mesh": "head_00033001_7",
+        "material": "Neeko_CatEars",
+        "role": "cloth",
+        "isOutline": false,
+        "triangles": 2144
+      },
+      {
+        "mesh": "head_00033001_7",
+        "material": "Neeko_CatEars (Outline)",
+        "role": "cloth",
+        "isOutline": true,
+        "triangles": 0
+      },
+      {
+        "mesh": "Spring_01_hair",
+        "material": "Neeko_Hair_00_HAIR",
+        "role": "hair",
+        "isOutline": false,
+        "triangles": 24893
+      },
+      {
+        "mesh": "Spring_01_hair",
+        "material": "Neeko_Hair_00_HAIR (Outline)",
+        "role": "hair",
+        "isOutline": true,
+        "triangles": 0
+      },
+      {
+        "mesh": "Spring_02_skirt",
+        "material": "Neeko_Cloth_Dark_Lower",
+        "role": "cloth",
+        "isOutline": false,
+        "triangles": 7224
+      },
+      {
+        "mesh": "Spring_02_skirt",
+        "material": "Neeko_Cloth_Dark_Lower (Outline)",
+        "role": "cloth",
+        "isOutline": true,
+        "triangles": 0
+      },
+      {
+        "mesh": "Spring_03_tail",
+        "material": "Neeko_Cloth_Dark_Lower",
+        "role": "cloth",
+        "isOutline": false,
+        "triangles": 1595
+      },
+      {
+        "mesh": "Spring_03_tail",
+        "material": "Neeko_Cloth_Dark_Lower (Outline)",
+        "role": "cloth",
+        "isOutline": true,
+        "triangles": 0
+      },
+      {
+        "mesh": "body_00142001",
+        "material": "Neeko_Cloth_Dark_Upper [Ribbon]",
+        "role": "ribbon",
+        "isOutline": false,
+        "triangles": 426
+      },
+      {
+        "mesh": "body_00142001",
+        "material": "Neeko_Cloth_Dark_Upper (Outline) [Ribbon]",
+        "role": "ribbon",
+        "isOutline": true,
+        "triangles": 0
+      },
+      {
+        "mesh": "body_00142001_1",
+        "material": "Neeko_Cloth_Dark_Lower [Ribbon]",
+        "role": "ribbon",
+        "isOutline": false,
+        "triangles": 154
+      },
+      {
+        "mesh": "body_00142001_1",
+        "material": "Neeko_Cloth_Dark_Lower (Outline) [Ribbon]",
+        "role": "ribbon",
+        "isOutline": true,
+        "triangles": 0
+      }
+    ],
+    "ribbons": {
+      "meshNames": [
+        "body_00142001",
+        "body_00142001_1"
+      ],
+      "clonedMaterialNames": [
+        "Neeko_Cloth_Dark_Upper [Ribbon]",
+        "Neeko_Cloth_Dark_Upper (Outline) [Ribbon]",
+        "Neeko_Cloth_Dark_Lower [Ribbon]",
+        "Neeko_Cloth_Dark_Lower (Outline) [Ribbon]"
+      ],
+      "originalMaterialNames": [
+        "Neeko_Cloth_Dark_Upper",
+        "Neeko_Cloth_Dark_Upper (Outline)",
+        "Neeko_Cloth_Dark_Lower",
+        "Neeko_Cloth_Dark_Lower (Outline)"
+      ],
+      "slotCount": 4
+    },
+    "shader": {
+      "attachedCount": 20,
+      "skippedOutlineCount": 17,
+      "skippedNonMToonCount": 0,
+      "injectionFailures": [],
+      "attachedMaterials": [
+        {
+          "name": "Neeko_Body_Upper_SKIN",
+          "role": "skin"
+        },
+        {
+          "name": "Neeko_Jacket_Upper",
+          "role": "jacket"
+        },
+        {
+          "name": "Neeko_Cloth_Dark_Upper",
+          "role": "cloth"
+        },
+        {
+          "name": "Neeko_Metal_Upper",
+          "role": "metal"
+        },
+        {
+          "name": "Neeko_Body_Lower_SKIN",
+          "role": "skin"
+        },
+        {
+          "name": "Neeko_Jacket_Lower",
+          "role": "jacket"
+        },
+        {
+          "name": "Neeko_Cloth_Dark_Lower",
+          "role": "cloth"
+        },
+        {
+          "name": "Neeko_Metal_Lower",
+          "role": "metal"
+        },
+        {
+          "name": "Neeko_Hair_00_HAIR",
+          "role": "hair"
+        },
+        {
+          "name": "Neeko_Crystal_Clip",
+          "role": "crystal"
+        },
+        {
+          "name": "Neeko_Face_00_SKIN",
+          "role": "face"
+        },
+        {
+          "name": "Mat_LipRim",
+          "role": "other"
+        },
+        {
+          "name": "Mat_MouthInner",
+          "role": "other"
+        },
+        {
+          "name": "Mat_Teeth",
+          "role": "other"
+        },
+        {
+          "name": "Mat_Tongue",
+          "role": "other"
+        },
+        {
+          "name": "Mat_Sclera",
+          "role": "other"
+        },
+        {
+          "name": "Mat_Pupil",
+          "role": "other"
+        },
+        {
+          "name": "Neeko_CatEars",
+          "role": "cloth"
+        },
+        {
+          "name": "Neeko_Cloth_Dark_Upper [Ribbon]",
+          "role": "ribbon"
+        },
+        {
+          "name": "Neeko_Cloth_Dark_Lower [Ribbon]",
+          "role": "ribbon"
+        }
+      ]
+    },
+    "desktopCelHandles": [
+      {
+        "materialName": "Neeko_Body_Upper_SKIN",
+        "role": "skin",
+        "profile": 0,
+        "baseSpecIntensity": 0,
+        "currentSpecIntensity": 0
+      },
+      {
+        "materialName": "Neeko_Jacket_Upper",
+        "role": "jacket",
+        "profile": 2,
+        "baseSpecIntensity": 0.85,
+        "currentSpecIntensity": 0.85
+      },
+      {
+        "materialName": "Neeko_Cloth_Dark_Upper",
+        "role": "cloth",
+        "profile": 2,
+        "baseSpecIntensity": 0.85,
+        "currentSpecIntensity": 0.85
+      },
+      {
+        "materialName": "Neeko_Metal_Upper",
+        "role": "metal",
+        "profile": 3,
+        "baseSpecIntensity": 1.05,
+        "currentSpecIntensity": 1.05
+      },
+      {
+        "materialName": "Neeko_Body_Lower_SKIN",
+        "role": "skin",
+        "profile": 0,
+        "baseSpecIntensity": 0,
+        "currentSpecIntensity": 0
+      },
+      {
+        "materialName": "Neeko_Jacket_Lower",
+        "role": "jacket",
+        "profile": 2,
+        "baseSpecIntensity": 0.85,
+        "currentSpecIntensity": 0.85
+      },
+      {
+        "materialName": "Neeko_Cloth_Dark_Lower",
+        "role": "cloth",
+        "profile": 2,
+        "baseSpecIntensity": 0.85,
+        "currentSpecIntensity": 0.85
+      },
+      {
+        "materialName": "Neeko_Metal_Lower",
+        "role": "metal",
+        "profile": 3,
+        "baseSpecIntensity": 1.05,
+        "currentSpecIntensity": 1.05
+      },
+      {
+        "materialName": "Neeko_Hair_00_HAIR",
+        "role": "hair",
+        "profile": 1,
+        "baseSpecIntensity": 0.44,
+        "currentSpecIntensity": 0.44
+      },
+      {
+        "materialName": "Neeko_Crystal_Clip",
+        "role": "crystal",
+        "profile": 4,
+        "baseSpecIntensity": 1.1,
+        "currentSpecIntensity": 1.1
+      },
+      {
+        "materialName": "Neeko_Face_00_SKIN",
+        "role": "face",
+        "profile": 0,
+        "baseSpecIntensity": 0,
+        "currentSpecIntensity": 0
+      },
+      {
+        "materialName": "Mat_LipRim",
+        "role": "other",
+        "profile": 0,
+        "baseSpecIntensity": 0,
+        "currentSpecIntensity": 0
+      },
+      {
+        "materialName": "Mat_MouthInner",
+        "role": "other",
+        "profile": 0,
+        "baseSpecIntensity": 0,
+        "currentSpecIntensity": 0
+      },
+      {
+        "materialName": "Mat_Teeth",
+        "role": "other",
+        "profile": 0,
+        "baseSpecIntensity": 0,
+        "currentSpecIntensity": 0
+      },
+      {
+        "materialName": "Mat_Tongue",
+        "role": "other",
+        "profile": 0,
+        "baseSpecIntensity": 0,
+        "currentSpecIntensity": 0
+      },
+      {
+        "materialName": "Mat_Sclera",
+        "role": "other",
+        "profile": 0,
+        "baseSpecIntensity": 0,
+        "currentSpecIntensity": 0
+      },
+      {
+        "materialName": "Mat_Pupil",
+        "role": "other",
+        "profile": 0,
+        "baseSpecIntensity": 0,
+        "currentSpecIntensity": 0
+      },
+      {
+        "materialName": "Neeko_CatEars",
+        "role": "cloth",
+        "profile": 2,
+        "baseSpecIntensity": 0.85,
+        "currentSpecIntensity": 0.85
+      },
+      {
+        "materialName": "Neeko_Cloth_Dark_Upper [Ribbon]",
+        "role": "ribbon",
+        "profile": 2,
+        "baseSpecIntensity": 0.85,
+        "currentSpecIntensity": 0.85
+      },
+      {
+        "materialName": "Neeko_Cloth_Dark_Lower [Ribbon]",
+        "role": "ribbon",
+        "profile": 2,
+        "baseSpecIntensity": 0.85,
+        "currentSpecIntensity": 0.85
+      }
+    ],
+    "mtoonSnapshots": [
+      {
+        "materialName": "Neeko_Body_Upper_SKIN",
+        "role": "skin",
+        "isOutline": false,
+        "baseToony": 0.7400000095367432,
+        "baseShift": -0.07999999821186066,
+        "baseGi": 0.6600000262260437,
+        "baseShadeHex": "#faebef",
+        "baseRimHex": "#766573",
+        "currentToony": 0.7400000095367432,
+        "currentShift": -0.07999999821186066,
+        "currentGi": 0.6600000262260437
+      },
+      {
+        "materialName": "Neeko_Jacket_Upper",
+        "role": "jacket",
+        "isOutline": false,
+        "baseToony": 0.8500000238418579,
+        "baseShift": -0.019999999552965164,
+        "baseGi": 0.7400000095367432,
+        "baseShadeHex": "#d7ddf8",
+        "baseRimHex": "#869ed7",
+        "currentToony": 0.8500000238418579,
+        "currentShift": -0.019999999552965164,
+        "currentGi": 0.7400000095367432
+      },
+      {
+        "materialName": "Neeko_Cloth_Dark_Upper",
+        "role": "cloth",
+        "isOutline": false,
+        "baseToony": 0.8399999737739563,
+        "baseShift": 0.019999999552965164,
+        "baseGi": 0.7200000286102295,
+        "baseShadeHex": "#c5c5ec",
+        "baseRimHex": "#90a6e5",
+        "currentToony": 0.8399999737739563,
+        "currentShift": 0.019999999552965164,
+        "currentGi": 0.7200000286102295
+      },
+      {
+        "materialName": "Neeko_Metal_Upper",
+        "role": "metal",
+        "isOutline": false,
+        "baseToony": 0.7200000286102295,
+        "baseShift": -0.03999999910593033,
+        "baseGi": 0.6499999761581421,
+        "baseShadeHex": "#cbcef1",
+        "baseRimHex": "#b8cefa",
+        "currentToony": 0.7200000286102295,
+        "currentShift": -0.03999999910593033,
+        "currentGi": 0.6499999761581421
+      },
+      {
+        "materialName": "Neeko_Body_Lower_SKIN",
+        "role": "skin",
+        "isOutline": false,
+        "baseToony": 0.7400000095367432,
+        "baseShift": -0.07999999821186066,
+        "baseGi": 0.6600000262260437,
+        "baseShadeHex": "#faebef",
+        "baseRimHex": "#766573",
+        "currentToony": 0.7400000095367432,
+        "currentShift": -0.07999999821186066,
+        "currentGi": 0.6600000262260437
+      },
+      {
+        "materialName": "Neeko_Jacket_Lower",
+        "role": "jacket",
+        "isOutline": false,
+        "baseToony": 0.8500000238418579,
+        "baseShift": -0.019999999552965164,
+        "baseGi": 0.7400000095367432,
+        "baseShadeHex": "#d7ddf8",
+        "baseRimHex": "#869ed7",
+        "currentToony": 0.8500000238418579,
+        "currentShift": -0.019999999552965164,
+        "currentGi": 0.7400000095367432
+      },
+      {
+        "materialName": "Neeko_Cloth_Dark_Lower",
+        "role": "cloth",
+        "isOutline": false,
+        "baseToony": 0.8399999737739563,
+        "baseShift": 0.019999999552965164,
+        "baseGi": 0.7200000286102295,
+        "baseShadeHex": "#c5c5ec",
+        "baseRimHex": "#90a6e5",
+        "currentToony": 0.8399999737739563,
+        "currentShift": 0.019999999552965164,
+        "currentGi": 0.7200000286102295
+      },
+      {
+        "materialName": "Neeko_Metal_Lower",
+        "role": "metal",
+        "isOutline": false,
+        "baseToony": 0.7200000286102295,
+        "baseShift": -0.03999999910593033,
+        "baseGi": 0.6499999761581421,
+        "baseShadeHex": "#cbcef1",
+        "baseRimHex": "#b8cefa",
+        "currentToony": 0.7200000286102295,
+        "currentShift": -0.03999999910593033,
+        "currentGi": 0.6499999761581421
+      },
+      {
+        "materialName": "Neeko_Hair_00_HAIR",
+        "role": "hair",
+        "isOutline": false,
+        "baseToony": 0.8399999737739563,
+        "baseShift": -0.019999999552965164,
+        "baseGi": 0.75,
+        "baseShadeHex": "#c5c8f1",
+        "baseRimHex": "#8ba2e5",
+        "currentToony": 0.8399999737739563,
+        "currentShift": -0.019999999552965164,
+        "currentGi": 0.75
+      },
+      {
+        "materialName": "Neeko_Crystal_Clip",
+        "role": "crystal",
+        "isOutline": false,
+        "baseToony": 0.6800000071525574,
+        "baseShift": -0.03999999910593033,
+        "baseGi": 0.6000000238418579,
+        "baseShadeHex": "#d1d4f6",
+        "baseRimHex": "#b8d4ff",
+        "currentToony": 0.6800000071525574,
+        "currentShift": -0.03999999910593033,
+        "currentGi": 0.6000000238418579
+      },
+      {
+        "materialName": "Neeko_Face_00_SKIN",
+        "role": "face",
+        "isOutline": false,
+        "baseToony": 0.7200000286102295,
+        "baseShift": -0.10000000149011612,
+        "baseGi": 0.6499999761581421,
+        "baseShadeHex": "#fcedf0",
+        "baseRimHex": "#7c6976",
+        "currentToony": 0.7200000286102295,
+        "currentShift": -0.10000000149011612,
+        "currentGi": 0.6499999761581421
+      },
+      {
+        "materialName": "Mat_LipRim",
+        "role": "other",
+        "isOutline": false,
+        "baseToony": 0.8999999761581421,
+        "baseShift": 0.10000000149011612,
+        "baseGi": 0.8799999952316284,
+        "baseShadeHex": "#8b5961",
+        "baseRimHex": "#000000",
+        "currentToony": 0.8999999761581421,
+        "currentShift": 0.10000000149011612,
+        "currentGi": 0.8799999952316284
+      },
+      {
+        "materialName": "Mat_MouthInner",
+        "role": "other",
+        "isOutline": false,
+        "baseToony": 0.8999999761581421,
+        "baseShift": 0.20000000298023224,
+        "baseGi": 0.8799999952316284,
+        "baseShadeHex": "#270a14",
+        "baseRimHex": "#000000",
+        "currentToony": 0.8999999761581421,
+        "currentShift": 0.20000000298023224,
+        "currentGi": 0.8799999952316284
+      },
+      {
+        "materialName": "Mat_Teeth",
+        "role": "other",
+        "isOutline": false,
+        "baseToony": 0.8500000238418579,
+        "baseShift": 0.15000000596046448,
+        "baseGi": 0.8799999952316284,
+        "baseShadeHex": "#e5d6e5",
+        "baseRimHex": "#000000",
+        "currentToony": 0.8500000238418579,
+        "currentShift": 0.15000000596046448,
+        "currentGi": 0.8799999952316284
+      },
+      {
+        "materialName": "Mat_Tongue",
+        "role": "other",
+        "isOutline": false,
+        "baseToony": 0.8199999928474426,
+        "baseShift": 0.019999999552965164,
+        "baseGi": 0.8799999952316284,
+        "baseShadeHex": "#d15d7e",
+        "baseRimHex": "#000000",
+        "currentToony": 0.8199999928474426,
+        "currentShift": 0.019999999552965164,
+        "currentGi": 0.8799999952316284
+      },
+      {
+        "materialName": "Mat_Sclera",
+        "role": "other",
+        "isOutline": false,
+        "baseToony": 0.5,
+        "baseShift": -0.05000000074505806,
+        "baseGi": 0.8799999952316284,
+        "baseShadeHex": "#ebeaf5",
+        "baseRimHex": "#000000",
+        "currentToony": 0.5,
+        "currentShift": -0.05000000074505806,
+        "currentGi": 0.8799999952316284
+      },
+      {
+        "materialName": "Mat_Pupil",
+        "role": "other",
+        "isOutline": false,
+        "baseToony": 0.9800000190734863,
+        "baseShift": 0,
+        "baseGi": 0.8799999952316284,
+        "baseShadeHex": "#2c2742",
+        "baseRimHex": "#000000",
+        "currentToony": 0.9800000190734863,
+        "currentShift": 0,
+        "currentGi": 0.8799999952316284
+      },
+      {
+        "materialName": "Neeko_CatEars",
+        "role": "cloth",
+        "isOutline": false,
+        "baseToony": 0.8199999928474426,
+        "baseShift": -0.019999999552965164,
+        "baseGi": 0.7200000286102295,
+        "baseShadeHex": "#cbc8ea",
+        "baseRimHex": "#8695ce",
+        "currentToony": 0.8199999928474426,
+        "currentShift": -0.019999999552965164,
+        "currentGi": 0.7200000286102295
+      },
+      {
+        "materialName": "Neeko_Cloth_Dark_Upper [Ribbon]",
+        "role": "ribbon",
+        "isOutline": false,
+        "baseToony": 0.8399999737739563,
+        "baseShift": 0.019999999552965164,
+        "baseGi": 0.7200000286102295,
+        "baseShadeHex": "#c5c5ec",
+        "baseRimHex": "#90a6e5",
+        "currentToony": 0.8399999737739563,
+        "currentShift": 0.019999999552965164,
+        "currentGi": 0.7200000286102295
+      },
+      {
+        "materialName": "Neeko_Cloth_Dark_Lower [Ribbon]",
+        "role": "ribbon",
+        "isOutline": false,
+        "baseToony": 0.8399999737739563,
+        "baseShift": 0.019999999552965164,
+        "baseGi": 0.7200000286102295,
+        "baseShadeHex": "#c5c5ec",
+        "baseRimHex": "#90a6e5",
+        "currentToony": 0.8399999737739563,
+        "currentShift": 0.019999999552965164,
+        "currentGi": 0.7200000286102295
+      }
+    ],
+    "hairAssets": {
+      "flowMap": {
+        "url": "/anime-assets/hair_flow_map.png",
+        "loaded": true,
+        "width": 1024,
+        "height": 1024,
+        "reason": null
+      },
+      "strandMask": {
+        "url": "/anime-assets/hair_strand_mask.png",
+        "loaded": true,
+        "width": 1024,
+        "height": 1024,
+        "reason": null
+      }
+    },
+    "hairPbr": {
+      "active": false,
+      "swappedSurfaceSlots": 2,
+      "hiddenOutlineSlots": 2,
+      "hairMeshNames": [
+        "head_00039001",
+        "Spring_01_hair"
+      ],
+      "tangentComputedMeshes": 0,
+      "geometryWithExistingTangents": 0,
+      "tangentStrategy": "derivative-tbn",
+      "mapSourceNames": [
+        "Neeko_Hair_00_HAIR"
+      ],
+      "roughness": 0.3,
+      "metalness": 0,
+      "anisotropy": 0.85
+    },
+    "renderer": {
+      "webglVersion": 2,
+      "maxAnisotropy": 16,
+      "toneMapping": 6,
+      "exposure": 0.98,
+      "outputColorSpace": "srgb",
+      "drawingBuffer": {
+        "width": 1080,
+        "height": 852
+      },
+      "shadowMapEnabled": true,
+      "shadowMapType": 1
+    },
+    "shaderErrors": [],
+    "currentConfig": {
+      "experimentId": null,
+      "camera": "three_quarter",
+      "hair": {
+        "mode": "baseline",
+        "useFlowMap": false,
+        "maskStrength": 0.6,
+        "maskLo": 0.06,
+        "maskHi": 0.86,
+        "lobe1": {
+          "power": 34,
+          "shift": 0.09,
+          "colorHex": "#84d2ff",
+          "strength": 0
+        },
+        "lobe2": {
+          "power": 1,
+          "shift": 0,
+          "colorHex": "#ff9bd0",
+          "strength": 0
+        },
+        "litGateMin": 0.04,
+        "litGateMax": 0.46,
+        "colorShadeHex": "#3b3f96",
+        "colorShadeMix": 0.34,
+        "colorShadingShiftDelta": 0.085,
+        "colorRimHex": "#a9c4ff",
+        "colorRimStrength": 0.38,
+        "pbr": {
+          "roughness": 0.3,
+          "metalness": 0,
+          "anisotropy": 0.85,
+          "envMapIntensity": 0.7
+        }
+      },
+      "accessory": {
+        "mode": "baseline",
+        "metal": false,
+        "crystal": false,
+        "ribbon": false,
+        "crystalResin": false,
+        "metalStrength": 1.9,
+        "metalEnvStrength": 0.95,
+        "metalGradAHex": "#35416f",
+        "metalGradBHex": "#eadfff",
+        "metalKeyColorHex": "#fff4e6",
+        "metalKeyStrength": 2.1,
+        "metalRimColorHex": "#b8d4ff",
+        "metalRimStrength": 0.7,
+        "crystalRimCoolHex": "#62e4ff",
+        "crystalRimWarmHex": "#ff72ca",
+        "crystalSpecColorHex": "#fff6ff",
+        "crystalInternalAHex": "#45d8ff",
+        "crystalInternalBHex": "#ff74cf",
+        "crystalRimStrength": 2.2,
+        "crystalGlintStrength": 2.8,
+        "crystalInternalStrength": 1.3,
+        "crystalTranslucencyStrength": 1.5,
+        "ribbonSheenColorHex": "#c4b8ff",
+        "ribbonFuzzColorHex": "#ffe0f2",
+        "ribbonSheenStrength": 0.9,
+        "ribbonFuzzStrength": 0.6
+      },
+      "lighting": {
+        "preset": "baseline",
+        "bg": "dark",
+        "key": {
+          "azimuthDeg": 36,
+          "elevationDeg": 44,
+          "intensity": 1.15,
+          "colorHex": "#fff5e8"
+        },
+        "fill": {
+          "enabled": false,
+          "azimuthDeg": -55,
+          "elevationDeg": 18,
+          "intensity": 0.38,
+          "colorHex": "#b8c8ff"
+        },
+        "rim": {
+          "intensity": 1.15,
+          "colorHex": "#9e78ff",
+          "azimuthOffsetDeg": 150,
+          "elevationDeg": 28
+        },
+        "ambient": {
+          "hemiIntensity": 0.72,
+          "hemiSkyHex": "#f4ecff",
+          "hemiGroundHex": "#3b3552"
+        },
+        "ibl": {
+          "intensity": 0.28
+        }
+      },
+      "shading": {
+        "softParam": {
+          "toonyScale": 0.58,
+          "shiftDelta": 0.08,
+          "giScale": 0.8
+        },
+        "uniformEdge": 0.34,
+        "profileEdges": {
+          "skin": 0.34,
+          "hair": 0.42,
+          "cloth": 0.28,
+          "hard": 0.08
+        },
+        "ramp": {
+          "lowerStart": -0.46,
+          "lowerEnd": -0.24,
+          "upperStart": 0.12,
+          "upperEnd": 0.34,
+          "mid": 0.42
+        },
+        "mode": "stock"
+      },
+      "renderer": {
+        "toneMapping": "AgX",
+        "exposure": 0.98,
+        "bloomEnabled": true,
+        "bloomThreshold": 1.8,
+        "bloomStrength": 0.18,
+        "bloomRadius": 0.34,
+        "casEnabled": true,
+        "casSharpness": 0.22,
+        "smaaEnabled": true,
+        "vignetteEnabled": true,
+        "vignetteStrength": 0.08,
+        "anisotropy": 8
+      }
+    },
+    "isolation": null
+  },
+  "consoleErrors": [],
+  "exceptions": [],
+  "cases": [
+    {
+      "id": "baseline__front_bust",
+      "suite": "baseline",
+      "description": "Production baseline (relaxed pose, dark stage, baseline lights/materials/post) — front_bust",
+      "file": "docs/rendering/evidence/anime_material_lab/g3_composite_xval/baseline__front_bust.png",
+      "bytes": 487588,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "config": {
+        "experimentId": "baseline__front_bust",
+        "camera": "front_bust",
+        "hair": {
+          "mode": "baseline",
+          "useFlowMap": false,
+          "maskStrength": 0.6,
+          "maskLo": 0.06,
+          "maskHi": 0.86,
+          "lobe1": {
+            "power": 34,
+            "shift": 0.09,
+            "colorHex": "#84d2ff",
+            "strength": 0
+          },
+          "lobe2": {
+            "power": 1,
+            "shift": 0,
+            "colorHex": "#ff9bd0",
+            "strength": 0
+          },
+          "litGateMin": 0.04,
+          "litGateMax": 0.46,
+          "colorShadeHex": "#3b3f96",
+          "colorShadeMix": 0.34,
+          "colorShadingShiftDelta": 0.085,
+          "colorRimHex": "#a9c4ff",
+          "colorRimStrength": 0.38,
+          "pbr": {
+            "roughness": 0.3,
+            "metalness": 0,
+            "anisotropy": 0.85,
+            "envMapIntensity": 0.7
+          }
+        },
+        "accessory": {
+          "mode": "baseline",
+          "metal": false,
+          "crystal": false,
+          "ribbon": false,
+          "crystalResin": false,
+          "metalStrength": 1.9,
+          "metalEnvStrength": 0.95,
+          "metalGradAHex": "#35416f",
+          "metalGradBHex": "#eadfff",
+          "metalKeyColorHex": "#fff4e6",
+          "metalKeyStrength": 2.1,
+          "metalRimColorHex": "#b8d4ff",
+          "metalRimStrength": 0.7,
+          "crystalRimCoolHex": "#62e4ff",
+          "crystalRimWarmHex": "#ff72ca",
+          "crystalSpecColorHex": "#fff6ff",
+          "crystalInternalAHex": "#45d8ff",
+          "crystalInternalBHex": "#ff74cf",
+          "crystalRimStrength": 2.2,
+          "crystalGlintStrength": 2.8,
+          "crystalInternalStrength": 1.3,
+          "crystalTranslucencyStrength": 1.5,
+          "ribbonSheenColorHex": "#c4b8ff",
+          "ribbonFuzzColorHex": "#ffe0f2",
+          "ribbonSheenStrength": 0.9,
+          "ribbonFuzzStrength": 0.6
+        },
+        "lighting": {
+          "preset": "baseline",
+          "bg": "dark",
+          "key": {
+            "azimuthDeg": 36,
+            "elevationDeg": 44,
+            "intensity": 1.15,
+            "colorHex": "#fff5e8"
+          },
+          "fill": {
+            "enabled": false,
+            "azimuthDeg": -55,
+            "elevationDeg": 18,
+            "intensity": 0.38,
+            "colorHex": "#b8c8ff"
+          },
+          "rim": {
+            "intensity": 1.15,
+            "colorHex": "#9e78ff",
+            "azimuthOffsetDeg": 150,
+            "elevationDeg": 28
+          },
+          "ambient": {
+            "hemiIntensity": 0.72,
+            "hemiSkyHex": "#f4ecff",
+            "hemiGroundHex": "#3b3552"
+          },
+          "ibl": {
+            "intensity": 0.28
+          }
+        },
+        "shading": {
+          "softParam": {
+            "toonyScale": 0.58,
+            "shiftDelta": 0.08,
+            "giScale": 0.8
+          },
+          "uniformEdge": 0.34,
+          "profileEdges": {
+            "skin": 0.34,
+            "hair": 0.42,
+            "cloth": 0.28,
+            "hard": 0.08
+          },
+          "ramp": {
+            "lowerStart": -0.46,
+            "lowerEnd": -0.24,
+            "upperStart": 0.12,
+            "upperEnd": 0.34,
+            "mid": 0.42
+          },
+          "mode": "stock"
+        },
+        "renderer": {
+          "toneMapping": "AgX",
+          "exposure": 0.98,
+          "bloomEnabled": true,
+          "bloomThreshold": 1.8,
+          "bloomStrength": 0.18,
+          "bloomRadius": 0.34,
+          "casEnabled": true,
+          "casSharpness": 0.22,
+          "smaaEnabled": true,
+          "vignetteEnabled": true,
+          "vignetteStrength": 0.08,
+          "anisotropy": 8
+        }
+      },
+      "state": {
+        "experimentId": "baseline__front_bust",
+        "description": "Production baseline (relaxed pose, dark stage, baseline lights/materials/post) — front_bust",
+        "config": {
+          "experimentId": "baseline__front_bust",
+          "camera": "front_bust",
+          "hair": {
+            "mode": "baseline",
+            "useFlowMap": false,
+            "maskStrength": 0.6,
+            "maskLo": 0.06,
+            "maskHi": 0.86,
+            "lobe1": {
+              "power": 34,
+              "shift": 0.09,
+              "colorHex": "#84d2ff",
+              "strength": 0
+            },
+            "lobe2": {
+              "power": 1,
+              "shift": 0,
+              "colorHex": "#ff9bd0",
+              "strength": 0
+            },
+            "litGateMin": 0.04,
+            "litGateMax": 0.46,
+            "colorShadeHex": "#3b3f96",
+            "colorShadeMix": 0.34,
+            "colorShadingShiftDelta": 0.085,
+            "colorRimHex": "#a9c4ff",
+            "colorRimStrength": 0.38,
+            "pbr": {
+              "roughness": 0.3,
+              "metalness": 0,
+              "anisotropy": 0.85,
+              "envMapIntensity": 0.7
+            }
+          },
+          "accessory": {
+            "mode": "baseline",
+            "metal": false,
+            "crystal": false,
+            "ribbon": false,
+            "crystalResin": false,
+            "metalStrength": 1.9,
+            "metalEnvStrength": 0.95,
+            "metalGradAHex": "#35416f",
+            "metalGradBHex": "#eadfff",
+            "metalKeyColorHex": "#fff4e6",
+            "metalKeyStrength": 2.1,
+            "metalRimColorHex": "#b8d4ff",
+            "metalRimStrength": 0.7,
+            "crystalRimCoolHex": "#62e4ff",
+            "crystalRimWarmHex": "#ff72ca",
+            "crystalSpecColorHex": "#fff6ff",
+            "crystalInternalAHex": "#45d8ff",
+            "crystalInternalBHex": "#ff74cf",
+            "crystalRimStrength": 2.2,
+            "crystalGlintStrength": 2.8,
+            "crystalInternalStrength": 1.3,
+            "crystalTranslucencyStrength": 1.5,
+            "ribbonSheenColorHex": "#c4b8ff",
+            "ribbonFuzzColorHex": "#ffe0f2",
+            "ribbonSheenStrength": 0.9,
+            "ribbonFuzzStrength": 0.6
+          },
+          "lighting": {
+            "preset": "baseline",
+            "bg": "dark",
+            "key": {
+              "azimuthDeg": 36,
+              "elevationDeg": 44,
+              "intensity": 1.15,
+              "colorHex": "#fff5e8"
+            },
+            "fill": {
+              "enabled": false,
+              "azimuthDeg": -55,
+              "elevationDeg": 18,
+              "intensity": 0.38,
+              "colorHex": "#b8c8ff"
+            },
+            "rim": {
+              "intensity": 1.15,
+              "colorHex": "#9e78ff",
+              "azimuthOffsetDeg": 150,
+              "elevationDeg": 28
+            },
+            "ambient": {
+              "hemiIntensity": 0.72,
+              "hemiSkyHex": "#f4ecff",
+              "hemiGroundHex": "#3b3552"
+            },
+            "ibl": {
+              "intensity": 0.28
+            }
+          },
+          "shading": {
+            "softParam": {
+              "toonyScale": 0.58,
+              "shiftDelta": 0.08,
+              "giScale": 0.8
+            },
+            "uniformEdge": 0.34,
+            "profileEdges": {
+              "skin": 0.34,
+              "hair": 0.42,
+              "cloth": 0.28,
+              "hard": 0.08
+            },
+            "ramp": {
+              "lowerStart": -0.46,
+              "lowerEnd": -0.24,
+              "upperStart": 0.12,
+              "upperEnd": 0.34,
+              "mid": 0.42
+            },
+            "mode": "stock"
+          },
+          "renderer": {
+            "toneMapping": "AgX",
+            "exposure": 0.98,
+            "bloomEnabled": true,
+            "bloomThreshold": 1.8,
+            "bloomStrength": 0.18,
+            "bloomRadius": 0.34,
+            "casEnabled": true,
+            "casSharpness": 0.22,
+            "smaaEnabled": true,
+            "vignetteEnabled": true,
+            "vignetteStrength": 0.08,
+            "anisotropy": 8
+          }
+        },
+        "camera": {
+          "cameraId": "front_bust",
+          "position": [
+            0,
+            1.5906649540900804,
+            1.5835092219567803
+          ],
+          "target": [
+            0,
+            1.5076767522931092,
+            0
+          ],
+          "fov": 30,
+          "distance": 1.5856823445002037,
+          "azimuthDeg": 0,
+          "elevationDeg": 3,
+          "targetY": 1.5076767522931092
+        },
+        "isolation": null,
+        "pose": {
+          "mode": "relaxed",
+          "settleSteps": 180,
+          "settleDt": 0.016666666666666666
+        },
+        "hairAssets": {
+          "flowMap": {
+            "url": "/anime-assets/hair_flow_map.png",
+            "loaded": true,
+            "width": 1024,
+            "height": 1024,
+            "reason": null
+          },
+          "strandMask": {
+            "url": "/anime-assets/hair_strand_mask.png",
+            "loaded": true,
+            "width": 1024,
+            "height": 1024,
+            "reason": null
+          }
+        },
+        "hairPbr": {
+          "active": false,
+          "swappedSurfaceSlots": 2,
+          "hiddenOutlineSlots": 2,
+          "hairMeshNames": [
+            "head_00039001",
+            "Spring_01_hair"
+          ],
+          "tangentComputedMeshes": 0,
+          "geometryWithExistingTangents": 0,
+          "tangentStrategy": "derivative-tbn",
+          "mapSourceNames": [
+            "Neeko_Hair_00_HAIR"
+          ],
+          "roughness": 0.3,
+          "metalness": 0,
+          "anisotropy": 0.85
+        },
+        "productionSpecular": {
+          "hair": 0.44,
+          "metal": 1.05,
+          "crystal": 1.1,
+          "ribbon": 0.85,
+          "cloth": 0.85
+        },
+        "sidecars": {
+          "faceSdfTexture": true,
+          "hairSpecMaskTexture": true,
+          "faceSdfHandles": 1,
+          "desktopCelHandles": 20
+        },
+        "shaderErrors": []
+      },
+      "telemetry": {
+        "drawCalls": 61,
+        "triangles": 167293,
+        "frameMs": 2.1,
+        "renderMode": "composer",
+        "renderer": {
+          "toneMapping": 6,
+          "exposure": 0.98,
+          "outputColorSpace": "srgb",
+          "maxAnisotropy": 16,
+          "webglVersion": 2
+        }
+      },
+      "appliedStateMatches": true
+    },
+    {
+      "id": "baseline__three_quarter",
+      "suite": "baseline",
+      "description": "Production baseline (relaxed pose, dark stage, baseline lights/materials/post) — three_quarter",
+      "file": "docs/rendering/evidence/anime_material_lab/g3_composite_xval/baseline__three_quarter.png",
+      "bytes": 525392,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "config": {
+        "experimentId": "baseline__three_quarter",
+        "camera": "three_quarter",
+        "hair": {
+          "mode": "baseline",
+          "useFlowMap": false,
+          "maskStrength": 0.6,
+          "maskLo": 0.06,
+          "maskHi": 0.86,
+          "lobe1": {
+            "power": 34,
+            "shift": 0.09,
+            "colorHex": "#84d2ff",
+            "strength": 0
+          },
+          "lobe2": {
+            "power": 1,
+            "shift": 0,
+            "colorHex": "#ff9bd0",
+            "strength": 0
+          },
+          "litGateMin": 0.04,
+          "litGateMax": 0.46,
+          "colorShadeHex": "#3b3f96",
+          "colorShadeMix": 0.34,
+          "colorShadingShiftDelta": 0.085,
+          "colorRimHex": "#a9c4ff",
+          "colorRimStrength": 0.38,
+          "pbr": {
+            "roughness": 0.3,
+            "metalness": 0,
+            "anisotropy": 0.85,
+            "envMapIntensity": 0.7
+          }
+        },
+        "accessory": {
+          "mode": "baseline",
+          "metal": false,
+          "crystal": false,
+          "ribbon": false,
+          "crystalResin": false,
+          "metalStrength": 1.9,
+          "metalEnvStrength": 0.95,
+          "metalGradAHex": "#35416f",
+          "metalGradBHex": "#eadfff",
+          "metalKeyColorHex": "#fff4e6",
+          "metalKeyStrength": 2.1,
+          "metalRimColorHex": "#b8d4ff",
+          "metalRimStrength": 0.7,
+          "crystalRimCoolHex": "#62e4ff",
+          "crystalRimWarmHex": "#ff72ca",
+          "crystalSpecColorHex": "#fff6ff",
+          "crystalInternalAHex": "#45d8ff",
+          "crystalInternalBHex": "#ff74cf",
+          "crystalRimStrength": 2.2,
+          "crystalGlintStrength": 2.8,
+          "crystalInternalStrength": 1.3,
+          "crystalTranslucencyStrength": 1.5,
+          "ribbonSheenColorHex": "#c4b8ff",
+          "ribbonFuzzColorHex": "#ffe0f2",
+          "ribbonSheenStrength": 0.9,
+          "ribbonFuzzStrength": 0.6
+        },
+        "lighting": {
+          "preset": "baseline",
+          "bg": "dark",
+          "key": {
+            "azimuthDeg": 36,
+            "elevationDeg": 44,
+            "intensity": 1.15,
+            "colorHex": "#fff5e8"
+          },
+          "fill": {
+            "enabled": false,
+            "azimuthDeg": -55,
+            "elevationDeg": 18,
+            "intensity": 0.38,
+            "colorHex": "#b8c8ff"
+          },
+          "rim": {
+            "intensity": 1.15,
+            "colorHex": "#9e78ff",
+            "azimuthOffsetDeg": 150,
+            "elevationDeg": 28
+          },
+          "ambient": {
+            "hemiIntensity": 0.72,
+            "hemiSkyHex": "#f4ecff",
+            "hemiGroundHex": "#3b3552"
+          },
+          "ibl": {
+            "intensity": 0.28
+          }
+        },
+        "shading": {
+          "softParam": {
+            "toonyScale": 0.58,
+            "shiftDelta": 0.08,
+            "giScale": 0.8
+          },
+          "uniformEdge": 0.34,
+          "profileEdges": {
+            "skin": 0.34,
+            "hair": 0.42,
+            "cloth": 0.28,
+            "hard": 0.08
+          },
+          "ramp": {
+            "lowerStart": -0.46,
+            "lowerEnd": -0.24,
+            "upperStart": 0.12,
+            "upperEnd": 0.34,
+            "mid": 0.42
+          },
+          "mode": "stock"
+        },
+        "renderer": {
+          "toneMapping": "AgX",
+          "exposure": 0.98,
+          "bloomEnabled": true,
+          "bloomThreshold": 1.8,
+          "bloomStrength": 0.18,
+          "bloomRadius": 0.34,
+          "casEnabled": true,
+          "casSharpness": 0.22,
+          "smaaEnabled": true,
+          "vignetteEnabled": true,
+          "vignetteStrength": 0.08,
+          "anisotropy": 8
+        }
+      },
+      "state": {
+        "experimentId": "baseline__three_quarter",
+        "description": "Production baseline (relaxed pose, dark stage, baseline lights/materials/post) — three_quarter",
+        "config": {
+          "experimentId": "baseline__three_quarter",
+          "camera": "three_quarter",
+          "hair": {
+            "mode": "baseline",
+            "useFlowMap": false,
+            "maskStrength": 0.6,
+            "maskLo": 0.06,
+            "maskHi": 0.86,
+            "lobe1": {
+              "power": 34,
+              "shift": 0.09,
+              "colorHex": "#84d2ff",
+              "strength": 0
+            },
+            "lobe2": {
+              "power": 1,
+              "shift": 0,
+              "colorHex": "#ff9bd0",
+              "strength": 0
+            },
+            "litGateMin": 0.04,
+            "litGateMax": 0.46,
+            "colorShadeHex": "#3b3f96",
+            "colorShadeMix": 0.34,
+            "colorShadingShiftDelta": 0.085,
+            "colorRimHex": "#a9c4ff",
+            "colorRimStrength": 0.38,
+            "pbr": {
+              "roughness": 0.3,
+              "metalness": 0,
+              "anisotropy": 0.85,
+              "envMapIntensity": 0.7
+            }
+          },
+          "accessory": {
+            "mode": "baseline",
+            "metal": false,
+            "crystal": false,
+            "ribbon": false,
+            "crystalResin": false,
+            "metalStrength": 1.9,
+            "metalEnvStrength": 0.95,
+            "metalGradAHex": "#35416f",
+            "metalGradBHex": "#eadfff",
+            "metalKeyColorHex": "#fff4e6",
+            "metalKeyStrength": 2.1,
+            "metalRimColorHex": "#b8d4ff",
+            "metalRimStrength": 0.7,
+            "crystalRimCoolHex": "#62e4ff",
+            "crystalRimWarmHex": "#ff72ca",
+            "crystalSpecColorHex": "#fff6ff",
+            "crystalInternalAHex": "#45d8ff",
+            "crystalInternalBHex": "#ff74cf",
+            "crystalRimStrength": 2.2,
+            "crystalGlintStrength": 2.8,
+            "crystalInternalStrength": 1.3,
+            "crystalTranslucencyStrength": 1.5,
+            "ribbonSheenColorHex": "#c4b8ff",
+            "ribbonFuzzColorHex": "#ffe0f2",
+            "ribbonSheenStrength": 0.9,
+            "ribbonFuzzStrength": 0.6
+          },
+          "lighting": {
+            "preset": "baseline",
+            "bg": "dark",
+            "key": {
+              "azimuthDeg": 36,
+              "elevationDeg": 44,
+              "intensity": 1.15,
+              "colorHex": "#fff5e8"
+            },
+            "fill": {
+              "enabled": false,
+              "azimuthDeg": -55,
+              "elevationDeg": 18,
+              "intensity": 0.38,
+              "colorHex": "#b8c8ff"
+            },
+            "rim": {
+              "intensity": 1.15,
+              "colorHex": "#9e78ff",
+              "azimuthOffsetDeg": 150,
+              "elevationDeg": 28
+            },
+            "ambient": {
+              "hemiIntensity": 0.72,
+              "hemiSkyHex": "#f4ecff",
+              "hemiGroundHex": "#3b3552"
+            },
+            "ibl": {
+              "intensity": 0.28
+            }
+          },
+          "shading": {
+            "softParam": {
+              "toonyScale": 0.58,
+              "shiftDelta": 0.08,
+              "giScale": 0.8
+            },
+            "uniformEdge": 0.34,
+            "profileEdges": {
+              "skin": 0.34,
+              "hair": 0.42,
+              "cloth": 0.28,
+              "hard": 0.08
+            },
+            "ramp": {
+              "lowerStart": -0.46,
+              "lowerEnd": -0.24,
+              "upperStart": 0.12,
+              "upperEnd": 0.34,
+              "mid": 0.42
+            },
+            "mode": "stock"
+          },
+          "renderer": {
+            "toneMapping": "AgX",
+            "exposure": 0.98,
+            "bloomEnabled": true,
+            "bloomThreshold": 1.8,
+            "bloomStrength": 0.18,
+            "bloomRadius": 0.34,
+            "casEnabled": true,
+            "casSharpness": 0.22,
+            "smaaEnabled": true,
+            "vignetteEnabled": true,
+            "vignetteStrength": 0.08,
+            "anisotropy": 8
+          }
+        },
+        "camera": {
+          "cameraId": "three_quarter",
+          "position": [
+            -0.8356804597072955,
+            1.6734256909943652,
+            1.3373682949144834
+          ],
+          "target": [
+            0,
+            1.5076767522931092,
+            0
+          ],
+          "fov": 30,
+          "distance": 1.5856823445002037,
+          "azimuthDeg": -32,
+          "elevationDeg": 6,
+          "targetY": 1.5076767522931092
+        },
+        "isolation": null,
+        "pose": {
+          "mode": "relaxed",
+          "settleSteps": 180,
+          "settleDt": 0.016666666666666666
+        },
+        "hairAssets": {
+          "flowMap": {
+            "url": "/anime-assets/hair_flow_map.png",
+            "loaded": true,
+            "width": 1024,
+            "height": 1024,
+            "reason": null
+          },
+          "strandMask": {
+            "url": "/anime-assets/hair_strand_mask.png",
+            "loaded": true,
+            "width": 1024,
+            "height": 1024,
+            "reason": null
+          }
+        },
+        "hairPbr": {
+          "active": false,
+          "swappedSurfaceSlots": 2,
+          "hiddenOutlineSlots": 2,
+          "hairMeshNames": [
+            "head_00039001",
+            "Spring_01_hair"
+          ],
+          "tangentComputedMeshes": 0,
+          "geometryWithExistingTangents": 0,
+          "tangentStrategy": "derivative-tbn",
+          "mapSourceNames": [
+            "Neeko_Hair_00_HAIR"
+          ],
+          "roughness": 0.3,
+          "metalness": 0,
+          "anisotropy": 0.85
+        },
+        "productionSpecular": {
+          "hair": 0.44,
+          "metal": 1.05,
+          "crystal": 1.1,
+          "ribbon": 0.85,
+          "cloth": 0.85
+        },
+        "sidecars": {
+          "faceSdfTexture": true,
+          "hairSpecMaskTexture": true,
+          "faceSdfHandles": 1,
+          "desktopCelHandles": 20
+        },
+        "shaderErrors": []
+      },
+      "telemetry": {
+        "drawCalls": 61,
+        "triangles": 167293,
+        "frameMs": 2,
+        "renderMode": "composer",
+        "renderer": {
+          "toneMapping": 6,
+          "exposure": 0.98,
+          "outputColorSpace": "srgb",
+          "maxAnisotropy": 16,
+          "webglVersion": 2
+        }
+      },
+      "appliedStateMatches": true
+    },
+    {
+      "id": "calibration__v1_cal_agx__front_bust",
+      "suite": "calibration",
+      "description": "Calibrated combined_v1 (hair 0.75x, key 1.25, crystal backlit 1.0) under AgX 0.98 — front_bust",
+      "file": "docs/rendering/evidence/anime_material_lab/g3_composite_xval/calibration__v1_cal_agx__front_bust.png",
+      "bytes": 490729,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "config": {
+        "experimentId": "calibration__v1_cal_agx__front_bust",
+        "camera": "front_bust",
+        "hair": {
+          "mode": "flow_dual_color",
+          "useFlowMap": true,
+          "maskStrength": 0.46,
+          "maskLo": 0.1,
+          "maskHi": 0.92,
+          "lobe1": {
+            "power": 64,
+            "shift": 0.09,
+            "colorHex": "#93adff",
+            "strength": 0.6
+          },
+          "lobe2": {
+            "power": 30,
+            "shift": -0.16,
+            "colorHex": "#f7b0d0",
+            "strength": 0.18
+          },
+          "litGateMin": 0.04,
+          "litGateMax": 0.46,
+          "colorShadeHex": "#343a8c",
+          "colorShadeMix": 0.28,
+          "colorShadingShiftDelta": 0.06,
+          "colorRimHex": "#a9b8ff",
+          "colorRimStrength": 0.26,
+          "pbr": {
+            "roughness": 0.3,
+            "metalness": 0,
+            "anisotropy": 0.85,
+            "envMapIntensity": 0.7
+          }
+        },
+        "accessory": {
+          "mode": "stylized_v1",
+          "metal": true,
+          "crystal": true,
+          "ribbon": true,
+          "crystalResin": false,
+          "metalStrength": 1.9,
+          "metalEnvStrength": 0.95,
+          "metalGradAHex": "#35416f",
+          "metalGradBHex": "#eadfff",
+          "metalKeyColorHex": "#fff4e6",
+          "metalKeyStrength": 2.1,
+          "metalRimColorHex": "#b8d4ff",
+          "metalRimStrength": 0.7,
+          "crystalRimCoolHex": "#62e4ff",
+          "crystalRimWarmHex": "#ff72ca",
+          "crystalSpecColorHex": "#fff6ff",
+          "crystalInternalAHex": "#45d8ff",
+          "crystalInternalBHex": "#ff74cf",
+          "crystalRimStrength": 2.2,
+          "crystalGlintStrength": 2.8,
+          "crystalInternalStrength": 1.3,
+          "crystalTranslucencyStrength": 1,
+          "ribbonSheenColorHex": "#c4b8ff",
+          "ribbonFuzzColorHex": "#ffe0f2",
+          "ribbonSheenStrength": 0.9,
+          "ribbonFuzzStrength": 0.6
+        },
+        "lighting": {
+          "preset": "layered_v1",
+          "bg": "dark",
+          "key": {
+            "azimuthDeg": 32,
+            "elevationDeg": 32,
+            "intensity": 1.25,
+            "colorHex": "#fff0dc"
+          },
+          "fill": {
+            "enabled": true,
+            "azimuthDeg": -55,
+            "elevationDeg": 18,
+            "intensity": 0.42,
+            "colorHex": "#bcc8ff"
+          },
+          "rim": {
+            "intensity": 1.45,
+            "colorHex": "#9fc2ff",
+            "azimuthOffsetDeg": 150,
+            "elevationDeg": 26
+          },
+          "ambient": {
+            "hemiIntensity": 0.42,
+            "hemiSkyHex": "#f2eeff",
+            "hemiGroundHex": "#3a3352"
+          },
+          "ibl": {
+            "intensity": 0.2
+          }
+        },
+        "shading": {
+          "softParam": {
+            "toonyScale": 0.58,
+            "shiftDelta": 0.08,
+            "giScale": 0.8
+          },
+          "uniformEdge": 0.34,
+          "profileEdges": {
+            "skin": 0.34,
+            "hair": 0.42,
+            "cloth": 0.28,
+            "hard": 0.08
+          },
+          "ramp": {
+            "lowerStart": -0.46,
+            "lowerEnd": -0.24,
+            "upperStart": 0.12,
+            "upperEnd": 0.34,
+            "mid": 0.42
+          },
+          "mode": "soft_profile"
+        },
+        "renderer": {
+          "toneMapping": "AgX",
+          "exposure": 0.98,
+          "bloomEnabled": true,
+          "bloomThreshold": 1.8,
+          "bloomStrength": 0.18,
+          "bloomRadius": 0.34,
+          "casEnabled": true,
+          "casSharpness": 0.22,
+          "smaaEnabled": true,
+          "vignetteEnabled": true,
+          "vignetteStrength": 0.08,
+          "anisotropy": 8
+        }
+      },
+      "state": {
+        "experimentId": "calibration__v1_cal_agx__front_bust",
+        "description": "Calibrated combined_v1 (hair 0.75x, key 1.25, crystal backlit 1.0) under AgX 0.98 — front_bust",
+        "config": {
+          "experimentId": "calibration__v1_cal_agx__front_bust",
+          "camera": "front_bust",
+          "hair": {
+            "mode": "flow_dual_color",
+            "useFlowMap": true,
+            "maskStrength": 0.46,
+            "maskLo": 0.1,
+            "maskHi": 0.92,
+            "lobe1": {
+              "power": 64,
+              "shift": 0.09,
+              "colorHex": "#93adff",
+              "strength": 0.6
+            },
+            "lobe2": {
+              "power": 30,
+              "shift": -0.16,
+              "colorHex": "#f7b0d0",
+              "strength": 0.18
+            },
+            "litGateMin": 0.04,
+            "litGateMax": 0.46,
+            "colorShadeHex": "#343a8c",
+            "colorShadeMix": 0.28,
+            "colorShadingShiftDelta": 0.06,
+            "colorRimHex": "#a9b8ff",
+            "colorRimStrength": 0.26,
+            "pbr": {
+              "roughness": 0.3,
+              "metalness": 0,
+              "anisotropy": 0.85,
+              "envMapIntensity": 0.7
+            }
+          },
+          "accessory": {
+            "mode": "stylized_v1",
+            "metal": true,
+            "crystal": true,
+            "ribbon": true,
+            "crystalResin": false,
+            "metalStrength": 1.9,
+            "metalEnvStrength": 0.95,
+            "metalGradAHex": "#35416f",
+            "metalGradBHex": "#eadfff",
+            "metalKeyColorHex": "#fff4e6",
+            "metalKeyStrength": 2.1,
+            "metalRimColorHex": "#b8d4ff",
+            "metalRimStrength": 0.7,
+            "crystalRimCoolHex": "#62e4ff",
+            "crystalRimWarmHex": "#ff72ca",
+            "crystalSpecColorHex": "#fff6ff",
+            "crystalInternalAHex": "#45d8ff",
+            "crystalInternalBHex": "#ff74cf",
+            "crystalRimStrength": 2.2,
+            "crystalGlintStrength": 2.8,
+            "crystalInternalStrength": 1.3,
+            "crystalTranslucencyStrength": 1,
+            "ribbonSheenColorHex": "#c4b8ff",
+            "ribbonFuzzColorHex": "#ffe0f2",
+            "ribbonSheenStrength": 0.9,
+            "ribbonFuzzStrength": 0.6
+          },
+          "lighting": {
+            "preset": "layered_v1",
+            "bg": "dark",
+            "key": {
+              "azimuthDeg": 32,
+              "elevationDeg": 32,
+              "intensity": 1.25,
+              "colorHex": "#fff0dc"
+            },
+            "fill": {
+              "enabled": true,
+              "azimuthDeg": -55,
+              "elevationDeg": 18,
+              "intensity": 0.42,
+              "colorHex": "#bcc8ff"
+            },
+            "rim": {
+              "intensity": 1.45,
+              "colorHex": "#9fc2ff",
+              "azimuthOffsetDeg": 150,
+              "elevationDeg": 26
+            },
+            "ambient": {
+              "hemiIntensity": 0.42,
+              "hemiSkyHex": "#f2eeff",
+              "hemiGroundHex": "#3a3352"
+            },
+            "ibl": {
+              "intensity": 0.2
+            }
+          },
+          "shading": {
+            "softParam": {
+              "toonyScale": 0.58,
+              "shiftDelta": 0.08,
+              "giScale": 0.8
+            },
+            "uniformEdge": 0.34,
+            "profileEdges": {
+              "skin": 0.34,
+              "hair": 0.42,
+              "cloth": 0.28,
+              "hard": 0.08
+            },
+            "ramp": {
+              "lowerStart": -0.46,
+              "lowerEnd": -0.24,
+              "upperStart": 0.12,
+              "upperEnd": 0.34,
+              "mid": 0.42
+            },
+            "mode": "soft_profile"
+          },
+          "renderer": {
+            "toneMapping": "AgX",
+            "exposure": 0.98,
+            "bloomEnabled": true,
+            "bloomThreshold": 1.8,
+            "bloomStrength": 0.18,
+            "bloomRadius": 0.34,
+            "casEnabled": true,
+            "casSharpness": 0.22,
+            "smaaEnabled": true,
+            "vignetteEnabled": true,
+            "vignetteStrength": 0.08,
+            "anisotropy": 8
+          }
+        },
+        "camera": {
+          "cameraId": "front_bust",
+          "position": [
+            0,
+            1.5906649540900804,
+            1.5835092219567803
+          ],
+          "target": [
+            0,
+            1.5076767522931092,
+            0
+          ],
+          "fov": 30,
+          "distance": 1.5856823445002037,
+          "azimuthDeg": 0,
+          "elevationDeg": 3,
+          "targetY": 1.5076767522931092
+        },
+        "isolation": null,
+        "pose": {
+          "mode": "relaxed",
+          "settleSteps": 180,
+          "settleDt": 0.016666666666666666
+        },
+        "hairAssets": {
+          "flowMap": {
+            "url": "/anime-assets/hair_flow_map.png",
+            "loaded": true,
+            "width": 1024,
+            "height": 1024,
+            "reason": null
+          },
+          "strandMask": {
+            "url": "/anime-assets/hair_strand_mask.png",
+            "loaded": true,
+            "width": 1024,
+            "height": 1024,
+            "reason": null
+          }
+        },
+        "hairPbr": {
+          "active": false,
+          "swappedSurfaceSlots": 2,
+          "hiddenOutlineSlots": 2,
+          "hairMeshNames": [
+            "head_00039001",
+            "Spring_01_hair"
+          ],
+          "tangentComputedMeshes": 0,
+          "geometryWithExistingTangents": 0,
+          "tangentStrategy": "derivative-tbn",
+          "mapSourceNames": [
+            "Neeko_Hair_00_HAIR"
+          ],
+          "roughness": 0.3,
+          "metalness": 0,
+          "anisotropy": 0.85
+        },
+        "productionSpecular": {
+          "hair": 0,
+          "metal": 0,
+          "crystal": 0,
+          "ribbon": 0,
+          "cloth": 0.85
+        },
+        "sidecars": {
+          "faceSdfTexture": true,
+          "hairSpecMaskTexture": true,
+          "faceSdfHandles": 1,
+          "desktopCelHandles": 20
+        },
+        "shaderErrors": []
+      },
+      "telemetry": {
+        "drawCalls": 61,
+        "triangles": 167293,
+        "frameMs": 1.2,
+        "renderMode": "composer",
+        "renderer": {
+          "toneMapping": 6,
+          "exposure": 0.98,
+          "outputColorSpace": "srgb",
+          "maxAnisotropy": 16,
+          "webglVersion": 2
+        }
+      },
+      "appliedStateMatches": true
+    },
+    {
+      "id": "calibration__v1_cal_agx__three_quarter",
+      "suite": "calibration",
+      "description": "Calibrated combined_v1 (hair 0.75x, key 1.25, crystal backlit 1.0) under AgX 0.98 — three_quarter",
+      "file": "docs/rendering/evidence/anime_material_lab/g3_composite_xval/calibration__v1_cal_agx__three_quarter.png",
+      "bytes": 530264,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "config": {
+        "experimentId": "calibration__v1_cal_agx__three_quarter",
+        "camera": "three_quarter",
+        "hair": {
+          "mode": "flow_dual_color",
+          "useFlowMap": true,
+          "maskStrength": 0.46,
+          "maskLo": 0.1,
+          "maskHi": 0.92,
+          "lobe1": {
+            "power": 64,
+            "shift": 0.09,
+            "colorHex": "#93adff",
+            "strength": 0.6
+          },
+          "lobe2": {
+            "power": 30,
+            "shift": -0.16,
+            "colorHex": "#f7b0d0",
+            "strength": 0.18
+          },
+          "litGateMin": 0.04,
+          "litGateMax": 0.46,
+          "colorShadeHex": "#343a8c",
+          "colorShadeMix": 0.28,
+          "colorShadingShiftDelta": 0.06,
+          "colorRimHex": "#a9b8ff",
+          "colorRimStrength": 0.26,
+          "pbr": {
+            "roughness": 0.3,
+            "metalness": 0,
+            "anisotropy": 0.85,
+            "envMapIntensity": 0.7
+          }
+        },
+        "accessory": {
+          "mode": "stylized_v1",
+          "metal": true,
+          "crystal": true,
+          "ribbon": true,
+          "crystalResin": false,
+          "metalStrength": 1.9,
+          "metalEnvStrength": 0.95,
+          "metalGradAHex": "#35416f",
+          "metalGradBHex": "#eadfff",
+          "metalKeyColorHex": "#fff4e6",
+          "metalKeyStrength": 2.1,
+          "metalRimColorHex": "#b8d4ff",
+          "metalRimStrength": 0.7,
+          "crystalRimCoolHex": "#62e4ff",
+          "crystalRimWarmHex": "#ff72ca",
+          "crystalSpecColorHex": "#fff6ff",
+          "crystalInternalAHex": "#45d8ff",
+          "crystalInternalBHex": "#ff74cf",
+          "crystalRimStrength": 2.2,
+          "crystalGlintStrength": 2.8,
+          "crystalInternalStrength": 1.3,
+          "crystalTranslucencyStrength": 1,
+          "ribbonSheenColorHex": "#c4b8ff",
+          "ribbonFuzzColorHex": "#ffe0f2",
+          "ribbonSheenStrength": 0.9,
+          "ribbonFuzzStrength": 0.6
+        },
+        "lighting": {
+          "preset": "layered_v1",
+          "bg": "dark",
+          "key": {
+            "azimuthDeg": 32,
+            "elevationDeg": 32,
+            "intensity": 1.25,
+            "colorHex": "#fff0dc"
+          },
+          "fill": {
+            "enabled": true,
+            "azimuthDeg": -55,
+            "elevationDeg": 18,
+            "intensity": 0.42,
+            "colorHex": "#bcc8ff"
+          },
+          "rim": {
+            "intensity": 1.45,
+            "colorHex": "#9fc2ff",
+            "azimuthOffsetDeg": 150,
+            "elevationDeg": 26
+          },
+          "ambient": {
+            "hemiIntensity": 0.42,
+            "hemiSkyHex": "#f2eeff",
+            "hemiGroundHex": "#3a3352"
+          },
+          "ibl": {
+            "intensity": 0.2
+          }
+        },
+        "shading": {
+          "softParam": {
+            "toonyScale": 0.58,
+            "shiftDelta": 0.08,
+            "giScale": 0.8
+          },
+          "uniformEdge": 0.34,
+          "profileEdges": {
+            "skin": 0.34,
+            "hair": 0.42,
+            "cloth": 0.28,
+            "hard": 0.08
+          },
+          "ramp": {
+            "lowerStart": -0.46,
+            "lowerEnd": -0.24,
+            "upperStart": 0.12,
+            "upperEnd": 0.34,
+            "mid": 0.42
+          },
+          "mode": "soft_profile"
+        },
+        "renderer": {
+          "toneMapping": "AgX",
+          "exposure": 0.98,
+          "bloomEnabled": true,
+          "bloomThreshold": 1.8,
+          "bloomStrength": 0.18,
+          "bloomRadius": 0.34,
+          "casEnabled": true,
+          "casSharpness": 0.22,
+          "smaaEnabled": true,
+          "vignetteEnabled": true,
+          "vignetteStrength": 0.08,
+          "anisotropy": 8
+        }
+      },
+      "state": {
+        "experimentId": "calibration__v1_cal_agx__three_quarter",
+        "description": "Calibrated combined_v1 (hair 0.75x, key 1.25, crystal backlit 1.0) under AgX 0.98 — three_quarter",
+        "config": {
+          "experimentId": "calibration__v1_cal_agx__three_quarter",
+          "camera": "three_quarter",
+          "hair": {
+            "mode": "flow_dual_color",
+            "useFlowMap": true,
+            "maskStrength": 0.46,
+            "maskLo": 0.1,
+            "maskHi": 0.92,
+            "lobe1": {
+              "power": 64,
+              "shift": 0.09,
+              "colorHex": "#93adff",
+              "strength": 0.6
+            },
+            "lobe2": {
+              "power": 30,
+              "shift": -0.16,
+              "colorHex": "#f7b0d0",
+              "strength": 0.18
+            },
+            "litGateMin": 0.04,
+            "litGateMax": 0.46,
+            "colorShadeHex": "#343a8c",
+            "colorShadeMix": 0.28,
+            "colorShadingShiftDelta": 0.06,
+            "colorRimHex": "#a9b8ff",
+            "colorRimStrength": 0.26,
+            "pbr": {
+              "roughness": 0.3,
+              "metalness": 0,
+              "anisotropy": 0.85,
+              "envMapIntensity": 0.7
+            }
+          },
+          "accessory": {
+            "mode": "stylized_v1",
+            "metal": true,
+            "crystal": true,
+            "ribbon": true,
+            "crystalResin": false,
+            "metalStrength": 1.9,
+            "metalEnvStrength": 0.95,
+            "metalGradAHex": "#35416f",
+            "metalGradBHex": "#eadfff",
+            "metalKeyColorHex": "#fff4e6",
+            "metalKeyStrength": 2.1,
+            "metalRimColorHex": "#b8d4ff",
+            "metalRimStrength": 0.7,
+            "crystalRimCoolHex": "#62e4ff",
+            "crystalRimWarmHex": "#ff72ca",
+            "crystalSpecColorHex": "#fff6ff",
+            "crystalInternalAHex": "#45d8ff",
+            "crystalInternalBHex": "#ff74cf",
+            "crystalRimStrength": 2.2,
+            "crystalGlintStrength": 2.8,
+            "crystalInternalStrength": 1.3,
+            "crystalTranslucencyStrength": 1,
+            "ribbonSheenColorHex": "#c4b8ff",
+            "ribbonFuzzColorHex": "#ffe0f2",
+            "ribbonSheenStrength": 0.9,
+            "ribbonFuzzStrength": 0.6
+          },
+          "lighting": {
+            "preset": "layered_v1",
+            "bg": "dark",
+            "key": {
+              "azimuthDeg": 32,
+              "elevationDeg": 32,
+              "intensity": 1.25,
+              "colorHex": "#fff0dc"
+            },
+            "fill": {
+              "enabled": true,
+              "azimuthDeg": -55,
+              "elevationDeg": 18,
+              "intensity": 0.42,
+              "colorHex": "#bcc8ff"
+            },
+            "rim": {
+              "intensity": 1.45,
+              "colorHex": "#9fc2ff",
+              "azimuthOffsetDeg": 150,
+              "elevationDeg": 26
+            },
+            "ambient": {
+              "hemiIntensity": 0.42,
+              "hemiSkyHex": "#f2eeff",
+              "hemiGroundHex": "#3a3352"
+            },
+            "ibl": {
+              "intensity": 0.2
+            }
+          },
+          "shading": {
+            "softParam": {
+              "toonyScale": 0.58,
+              "shiftDelta": 0.08,
+              "giScale": 0.8
+            },
+            "uniformEdge": 0.34,
+            "profileEdges": {
+              "skin": 0.34,
+              "hair": 0.42,
+              "cloth": 0.28,
+              "hard": 0.08
+            },
+            "ramp": {
+              "lowerStart": -0.46,
+              "lowerEnd": -0.24,
+              "upperStart": 0.12,
+              "upperEnd": 0.34,
+              "mid": 0.42
+            },
+            "mode": "soft_profile"
+          },
+          "renderer": {
+            "toneMapping": "AgX",
+            "exposure": 0.98,
+            "bloomEnabled": true,
+            "bloomThreshold": 1.8,
+            "bloomStrength": 0.18,
+            "bloomRadius": 0.34,
+            "casEnabled": true,
+            "casSharpness": 0.22,
+            "smaaEnabled": true,
+            "vignetteEnabled": true,
+            "vignetteStrength": 0.08,
+            "anisotropy": 8
+          }
+        },
+        "camera": {
+          "cameraId": "three_quarter",
+          "position": [
+            -0.8356804597072955,
+            1.6734256909943652,
+            1.3373682949144834
+          ],
+          "target": [
+            0,
+            1.5076767522931092,
+            0
+          ],
+          "fov": 30,
+          "distance": 1.5856823445002037,
+          "azimuthDeg": -32,
+          "elevationDeg": 6,
+          "targetY": 1.5076767522931092
+        },
+        "isolation": null,
+        "pose": {
+          "mode": "relaxed",
+          "settleSteps": 180,
+          "settleDt": 0.016666666666666666
+        },
+        "hairAssets": {
+          "flowMap": {
+            "url": "/anime-assets/hair_flow_map.png",
+            "loaded": true,
+            "width": 1024,
+            "height": 1024,
+            "reason": null
+          },
+          "strandMask": {
+            "url": "/anime-assets/hair_strand_mask.png",
+            "loaded": true,
+            "width": 1024,
+            "height": 1024,
+            "reason": null
+          }
+        },
+        "hairPbr": {
+          "active": false,
+          "swappedSurfaceSlots": 2,
+          "hiddenOutlineSlots": 2,
+          "hairMeshNames": [
+            "head_00039001",
+            "Spring_01_hair"
+          ],
+          "tangentComputedMeshes": 0,
+          "geometryWithExistingTangents": 0,
+          "tangentStrategy": "derivative-tbn",
+          "mapSourceNames": [
+            "Neeko_Hair_00_HAIR"
+          ],
+          "roughness": 0.3,
+          "metalness": 0,
+          "anisotropy": 0.85
+        },
+        "productionSpecular": {
+          "hair": 0,
+          "metal": 0,
+          "crystal": 0,
+          "ribbon": 0,
+          "cloth": 0.85
+        },
+        "sidecars": {
+          "faceSdfTexture": true,
+          "hairSpecMaskTexture": true,
+          "faceSdfHandles": 1,
+          "desktopCelHandles": 20
+        },
+        "shaderErrors": []
+      },
+      "telemetry": {
+        "drawCalls": 61,
+        "triangles": 167293,
+        "frameMs": 1.2,
+        "renderMode": "composer",
+        "renderer": {
+          "toneMapping": 6,
+          "exposure": 0.98,
+          "outputColorSpace": "srgb",
+          "maxAnisotropy": 16,
+          "webglVersion": 2
+        }
+      },
+      "appliedStateMatches": true
+    },
+    {
+      "id": "calibration__v1_cal_aces__front_bust",
+      "suite": "calibration",
+      "description": "Calibrated combined_v1 under ACES 0.98 — front_bust",
+      "file": "docs/rendering/evidence/anime_material_lab/g3_composite_xval/calibration__v1_cal_aces__front_bust.png",
+      "bytes": 494036,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "config": {
+        "experimentId": "calibration__v1_cal_aces__front_bust",
+        "camera": "front_bust",
+        "hair": {
+          "mode": "flow_dual_color",
+          "useFlowMap": true,
+          "maskStrength": 0.46,
+          "maskLo": 0.1,
+          "maskHi": 0.92,
+          "lobe1": {
+            "power": 64,
+            "shift": 0.09,
+            "colorHex": "#93adff",
+            "strength": 0.6
+          },
+          "lobe2": {
+            "power": 30,
+            "shift": -0.16,
+            "colorHex": "#f7b0d0",
+            "strength": 0.18
+          },
+          "litGateMin": 0.04,
+          "litGateMax": 0.46,
+          "colorShadeHex": "#343a8c",
+          "colorShadeMix": 0.28,
+          "colorShadingShiftDelta": 0.06,
+          "colorRimHex": "#a9b8ff",
+          "colorRimStrength": 0.26,
+          "pbr": {
+            "roughness": 0.3,
+            "metalness": 0,
+            "anisotropy": 0.85,
+            "envMapIntensity": 0.7
+          }
+        },
+        "accessory": {
+          "mode": "stylized_v1",
+          "metal": true,
+          "crystal": true,
+          "ribbon": true,
+          "crystalResin": false,
+          "metalStrength": 1.9,
+          "metalEnvStrength": 0.95,
+          "metalGradAHex": "#35416f",
+          "metalGradBHex": "#eadfff",
+          "metalKeyColorHex": "#fff4e6",
+          "metalKeyStrength": 2.1,
+          "metalRimColorHex": "#b8d4ff",
+          "metalRimStrength": 0.7,
+          "crystalRimCoolHex": "#62e4ff",
+          "crystalRimWarmHex": "#ff72ca",
+          "crystalSpecColorHex": "#fff6ff",
+          "crystalInternalAHex": "#45d8ff",
+          "crystalInternalBHex": "#ff74cf",
+          "crystalRimStrength": 2.2,
+          "crystalGlintStrength": 2.8,
+          "crystalInternalStrength": 1.3,
+          "crystalTranslucencyStrength": 1,
+          "ribbonSheenColorHex": "#c4b8ff",
+          "ribbonFuzzColorHex": "#ffe0f2",
+          "ribbonSheenStrength": 0.9,
+          "ribbonFuzzStrength": 0.6
+        },
+        "lighting": {
+          "preset": "layered_v1",
+          "bg": "dark",
+          "key": {
+            "azimuthDeg": 32,
+            "elevationDeg": 32,
+            "intensity": 1.25,
+            "colorHex": "#fff0dc"
+          },
+          "fill": {
+            "enabled": true,
+            "azimuthDeg": -55,
+            "elevationDeg": 18,
+            "intensity": 0.42,
+            "colorHex": "#bcc8ff"
+          },
+          "rim": {
+            "intensity": 1.45,
+            "colorHex": "#9fc2ff",
+            "azimuthOffsetDeg": 150,
+            "elevationDeg": 26
+          },
+          "ambient": {
+            "hemiIntensity": 0.42,
+            "hemiSkyHex": "#f2eeff",
+            "hemiGroundHex": "#3a3352"
+          },
+          "ibl": {
+            "intensity": 0.2
+          }
+        },
+        "shading": {
+          "softParam": {
+            "toonyScale": 0.58,
+            "shiftDelta": 0.08,
+            "giScale": 0.8
+          },
+          "uniformEdge": 0.34,
+          "profileEdges": {
+            "skin": 0.34,
+            "hair": 0.42,
+            "cloth": 0.28,
+            "hard": 0.08
+          },
+          "ramp": {
+            "lowerStart": -0.46,
+            "lowerEnd": -0.24,
+            "upperStart": 0.12,
+            "upperEnd": 0.34,
+            "mid": 0.42
+          },
+          "mode": "soft_profile"
+        },
+        "renderer": {
+          "toneMapping": "ACES",
+          "exposure": 0.98,
+          "bloomEnabled": true,
+          "bloomThreshold": 1.8,
+          "bloomStrength": 0.18,
+          "bloomRadius": 0.34,
+          "casEnabled": true,
+          "casSharpness": 0.22,
+          "smaaEnabled": true,
+          "vignetteEnabled": true,
+          "vignetteStrength": 0.08,
+          "anisotropy": 8
+        }
+      },
+      "state": {
+        "experimentId": "calibration__v1_cal_aces__front_bust",
+        "description": "Calibrated combined_v1 under ACES 0.98 — front_bust",
+        "config": {
+          "experimentId": "calibration__v1_cal_aces__front_bust",
+          "camera": "front_bust",
+          "hair": {
+            "mode": "flow_dual_color",
+            "useFlowMap": true,
+            "maskStrength": 0.46,
+            "maskLo": 0.1,
+            "maskHi": 0.92,
+            "lobe1": {
+              "power": 64,
+              "shift": 0.09,
+              "colorHex": "#93adff",
+              "strength": 0.6
+            },
+            "lobe2": {
+              "power": 30,
+              "shift": -0.16,
+              "colorHex": "#f7b0d0",
+              "strength": 0.18
+            },
+            "litGateMin": 0.04,
+            "litGateMax": 0.46,
+            "colorShadeHex": "#343a8c",
+            "colorShadeMix": 0.28,
+            "colorShadingShiftDelta": 0.06,
+            "colorRimHex": "#a9b8ff",
+            "colorRimStrength": 0.26,
+            "pbr": {
+              "roughness": 0.3,
+              "metalness": 0,
+              "anisotropy": 0.85,
+              "envMapIntensity": 0.7
+            }
+          },
+          "accessory": {
+            "mode": "stylized_v1",
+            "metal": true,
+            "crystal": true,
+            "ribbon": true,
+            "crystalResin": false,
+            "metalStrength": 1.9,
+            "metalEnvStrength": 0.95,
+            "metalGradAHex": "#35416f",
+            "metalGradBHex": "#eadfff",
+            "metalKeyColorHex": "#fff4e6",
+            "metalKeyStrength": 2.1,
+            "metalRimColorHex": "#b8d4ff",
+            "metalRimStrength": 0.7,
+            "crystalRimCoolHex": "#62e4ff",
+            "crystalRimWarmHex": "#ff72ca",
+            "crystalSpecColorHex": "#fff6ff",
+            "crystalInternalAHex": "#45d8ff",
+            "crystalInternalBHex": "#ff74cf",
+            "crystalRimStrength": 2.2,
+            "crystalGlintStrength": 2.8,
+            "crystalInternalStrength": 1.3,
+            "crystalTranslucencyStrength": 1,
+            "ribbonSheenColorHex": "#c4b8ff",
+            "ribbonFuzzColorHex": "#ffe0f2",
+            "ribbonSheenStrength": 0.9,
+            "ribbonFuzzStrength": 0.6
+          },
+          "lighting": {
+            "preset": "layered_v1",
+            "bg": "dark",
+            "key": {
+              "azimuthDeg": 32,
+              "elevationDeg": 32,
+              "intensity": 1.25,
+              "colorHex": "#fff0dc"
+            },
+            "fill": {
+              "enabled": true,
+              "azimuthDeg": -55,
+              "elevationDeg": 18,
+              "intensity": 0.42,
+              "colorHex": "#bcc8ff"
+            },
+            "rim": {
+              "intensity": 1.45,
+              "colorHex": "#9fc2ff",
+              "azimuthOffsetDeg": 150,
+              "elevationDeg": 26
+            },
+            "ambient": {
+              "hemiIntensity": 0.42,
+              "hemiSkyHex": "#f2eeff",
+              "hemiGroundHex": "#3a3352"
+            },
+            "ibl": {
+              "intensity": 0.2
+            }
+          },
+          "shading": {
+            "softParam": {
+              "toonyScale": 0.58,
+              "shiftDelta": 0.08,
+              "giScale": 0.8
+            },
+            "uniformEdge": 0.34,
+            "profileEdges": {
+              "skin": 0.34,
+              "hair": 0.42,
+              "cloth": 0.28,
+              "hard": 0.08
+            },
+            "ramp": {
+              "lowerStart": -0.46,
+              "lowerEnd": -0.24,
+              "upperStart": 0.12,
+              "upperEnd": 0.34,
+              "mid": 0.42
+            },
+            "mode": "soft_profile"
+          },
+          "renderer": {
+            "toneMapping": "ACES",
+            "exposure": 0.98,
+            "bloomEnabled": true,
+            "bloomThreshold": 1.8,
+            "bloomStrength": 0.18,
+            "bloomRadius": 0.34,
+            "casEnabled": true,
+            "casSharpness": 0.22,
+            "smaaEnabled": true,
+            "vignetteEnabled": true,
+            "vignetteStrength": 0.08,
+            "anisotropy": 8
+          }
+        },
+        "camera": {
+          "cameraId": "front_bust",
+          "position": [
+            0,
+            1.5906649540900804,
+            1.5835092219567803
+          ],
+          "target": [
+            0,
+            1.5076767522931092,
+            0
+          ],
+          "fov": 30,
+          "distance": 1.5856823445002037,
+          "azimuthDeg": 0,
+          "elevationDeg": 3,
+          "targetY": 1.5076767522931092
+        },
+        "isolation": null,
+        "pose": {
+          "mode": "relaxed",
+          "settleSteps": 180,
+          "settleDt": 0.016666666666666666
+        },
+        "hairAssets": {
+          "flowMap": {
+            "url": "/anime-assets/hair_flow_map.png",
+            "loaded": true,
+            "width": 1024,
+            "height": 1024,
+            "reason": null
+          },
+          "strandMask": {
+            "url": "/anime-assets/hair_strand_mask.png",
+            "loaded": true,
+            "width": 1024,
+            "height": 1024,
+            "reason": null
+          }
+        },
+        "hairPbr": {
+          "active": false,
+          "swappedSurfaceSlots": 2,
+          "hiddenOutlineSlots": 2,
+          "hairMeshNames": [
+            "head_00039001",
+            "Spring_01_hair"
+          ],
+          "tangentComputedMeshes": 0,
+          "geometryWithExistingTangents": 0,
+          "tangentStrategy": "derivative-tbn",
+          "mapSourceNames": [
+            "Neeko_Hair_00_HAIR"
+          ],
+          "roughness": 0.3,
+          "metalness": 0,
+          "anisotropy": 0.85
+        },
+        "productionSpecular": {
+          "hair": 0,
+          "metal": 0,
+          "crystal": 0,
+          "ribbon": 0,
+          "cloth": 0.85
+        },
+        "sidecars": {
+          "faceSdfTexture": true,
+          "hairSpecMaskTexture": true,
+          "faceSdfHandles": 1,
+          "desktopCelHandles": 20
+        },
+        "shaderErrors": []
+      },
+      "telemetry": {
+        "drawCalls": 61,
+        "triangles": 167293,
+        "frameMs": 1.2,
+        "renderMode": "composer",
+        "renderer": {
+          "toneMapping": 4,
+          "exposure": 0.98,
+          "outputColorSpace": "srgb",
+          "maxAnisotropy": 16,
+          "webglVersion": 2
+        }
+      },
+      "appliedStateMatches": true
+    },
+    {
+      "id": "calibration__v1_cal_aces__three_quarter",
+      "suite": "calibration",
+      "description": "Calibrated combined_v1 under ACES 0.98 — three_quarter",
+      "file": "docs/rendering/evidence/anime_material_lab/g3_composite_xval/calibration__v1_cal_aces__three_quarter.png",
+      "bytes": 533415,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "config": {
+        "experimentId": "calibration__v1_cal_aces__three_quarter",
+        "camera": "three_quarter",
+        "hair": {
+          "mode": "flow_dual_color",
+          "useFlowMap": true,
+          "maskStrength": 0.46,
+          "maskLo": 0.1,
+          "maskHi": 0.92,
+          "lobe1": {
+            "power": 64,
+            "shift": 0.09,
+            "colorHex": "#93adff",
+            "strength": 0.6
+          },
+          "lobe2": {
+            "power": 30,
+            "shift": -0.16,
+            "colorHex": "#f7b0d0",
+            "strength": 0.18
+          },
+          "litGateMin": 0.04,
+          "litGateMax": 0.46,
+          "colorShadeHex": "#343a8c",
+          "colorShadeMix": 0.28,
+          "colorShadingShiftDelta": 0.06,
+          "colorRimHex": "#a9b8ff",
+          "colorRimStrength": 0.26,
+          "pbr": {
+            "roughness": 0.3,
+            "metalness": 0,
+            "anisotropy": 0.85,
+            "envMapIntensity": 0.7
+          }
+        },
+        "accessory": {
+          "mode": "stylized_v1",
+          "metal": true,
+          "crystal": true,
+          "ribbon": true,
+          "crystalResin": false,
+          "metalStrength": 1.9,
+          "metalEnvStrength": 0.95,
+          "metalGradAHex": "#35416f",
+          "metalGradBHex": "#eadfff",
+          "metalKeyColorHex": "#fff4e6",
+          "metalKeyStrength": 2.1,
+          "metalRimColorHex": "#b8d4ff",
+          "metalRimStrength": 0.7,
+          "crystalRimCoolHex": "#62e4ff",
+          "crystalRimWarmHex": "#ff72ca",
+          "crystalSpecColorHex": "#fff6ff",
+          "crystalInternalAHex": "#45d8ff",
+          "crystalInternalBHex": "#ff74cf",
+          "crystalRimStrength": 2.2,
+          "crystalGlintStrength": 2.8,
+          "crystalInternalStrength": 1.3,
+          "crystalTranslucencyStrength": 1,
+          "ribbonSheenColorHex": "#c4b8ff",
+          "ribbonFuzzColorHex": "#ffe0f2",
+          "ribbonSheenStrength": 0.9,
+          "ribbonFuzzStrength": 0.6
+        },
+        "lighting": {
+          "preset": "layered_v1",
+          "bg": "dark",
+          "key": {
+            "azimuthDeg": 32,
+            "elevationDeg": 32,
+            "intensity": 1.25,
+            "colorHex": "#fff0dc"
+          },
+          "fill": {
+            "enabled": true,
+            "azimuthDeg": -55,
+            "elevationDeg": 18,
+            "intensity": 0.42,
+            "colorHex": "#bcc8ff"
+          },
+          "rim": {
+            "intensity": 1.45,
+            "colorHex": "#9fc2ff",
+            "azimuthOffsetDeg": 150,
+            "elevationDeg": 26
+          },
+          "ambient": {
+            "hemiIntensity": 0.42,
+            "hemiSkyHex": "#f2eeff",
+            "hemiGroundHex": "#3a3352"
+          },
+          "ibl": {
+            "intensity": 0.2
+          }
+        },
+        "shading": {
+          "softParam": {
+            "toonyScale": 0.58,
+            "shiftDelta": 0.08,
+            "giScale": 0.8
+          },
+          "uniformEdge": 0.34,
+          "profileEdges": {
+            "skin": 0.34,
+            "hair": 0.42,
+            "cloth": 0.28,
+            "hard": 0.08
+          },
+          "ramp": {
+            "lowerStart": -0.46,
+            "lowerEnd": -0.24,
+            "upperStart": 0.12,
+            "upperEnd": 0.34,
+            "mid": 0.42
+          },
+          "mode": "soft_profile"
+        },
+        "renderer": {
+          "toneMapping": "ACES",
+          "exposure": 0.98,
+          "bloomEnabled": true,
+          "bloomThreshold": 1.8,
+          "bloomStrength": 0.18,
+          "bloomRadius": 0.34,
+          "casEnabled": true,
+          "casSharpness": 0.22,
+          "smaaEnabled": true,
+          "vignetteEnabled": true,
+          "vignetteStrength": 0.08,
+          "anisotropy": 8
+        }
+      },
+      "state": {
+        "experimentId": "calibration__v1_cal_aces__three_quarter",
+        "description": "Calibrated combined_v1 under ACES 0.98 — three_quarter",
+        "config": {
+          "experimentId": "calibration__v1_cal_aces__three_quarter",
+          "camera": "three_quarter",
+          "hair": {
+            "mode": "flow_dual_color",
+            "useFlowMap": true,
+            "maskStrength": 0.46,
+            "maskLo": 0.1,
+            "maskHi": 0.92,
+            "lobe1": {
+              "power": 64,
+              "shift": 0.09,
+              "colorHex": "#93adff",
+              "strength": 0.6
+            },
+            "lobe2": {
+              "power": 30,
+              "shift": -0.16,
+              "colorHex": "#f7b0d0",
+              "strength": 0.18
+            },
+            "litGateMin": 0.04,
+            "litGateMax": 0.46,
+            "colorShadeHex": "#343a8c",
+            "colorShadeMix": 0.28,
+            "colorShadingShiftDelta": 0.06,
+            "colorRimHex": "#a9b8ff",
+            "colorRimStrength": 0.26,
+            "pbr": {
+              "roughness": 0.3,
+              "metalness": 0,
+              "anisotropy": 0.85,
+              "envMapIntensity": 0.7
+            }
+          },
+          "accessory": {
+            "mode": "stylized_v1",
+            "metal": true,
+            "crystal": true,
+            "ribbon": true,
+            "crystalResin": false,
+            "metalStrength": 1.9,
+            "metalEnvStrength": 0.95,
+            "metalGradAHex": "#35416f",
+            "metalGradBHex": "#eadfff",
+            "metalKeyColorHex": "#fff4e6",
+            "metalKeyStrength": 2.1,
+            "metalRimColorHex": "#b8d4ff",
+            "metalRimStrength": 0.7,
+            "crystalRimCoolHex": "#62e4ff",
+            "crystalRimWarmHex": "#ff72ca",
+            "crystalSpecColorHex": "#fff6ff",
+            "crystalInternalAHex": "#45d8ff",
+            "crystalInternalBHex": "#ff74cf",
+            "crystalRimStrength": 2.2,
+            "crystalGlintStrength": 2.8,
+            "crystalInternalStrength": 1.3,
+            "crystalTranslucencyStrength": 1,
+            "ribbonSheenColorHex": "#c4b8ff",
+            "ribbonFuzzColorHex": "#ffe0f2",
+            "ribbonSheenStrength": 0.9,
+            "ribbonFuzzStrength": 0.6
+          },
+          "lighting": {
+            "preset": "layered_v1",
+            "bg": "dark",
+            "key": {
+              "azimuthDeg": 32,
+              "elevationDeg": 32,
+              "intensity": 1.25,
+              "colorHex": "#fff0dc"
+            },
+            "fill": {
+              "enabled": true,
+              "azimuthDeg": -55,
+              "elevationDeg": 18,
+              "intensity": 0.42,
+              "colorHex": "#bcc8ff"
+            },
+            "rim": {
+              "intensity": 1.45,
+              "colorHex": "#9fc2ff",
+              "azimuthOffsetDeg": 150,
+              "elevationDeg": 26
+            },
+            "ambient": {
+              "hemiIntensity": 0.42,
+              "hemiSkyHex": "#f2eeff",
+              "hemiGroundHex": "#3a3352"
+            },
+            "ibl": {
+              "intensity": 0.2
+            }
+          },
+          "shading": {
+            "softParam": {
+              "toonyScale": 0.58,
+              "shiftDelta": 0.08,
+              "giScale": 0.8
+            },
+            "uniformEdge": 0.34,
+            "profileEdges": {
+              "skin": 0.34,
+              "hair": 0.42,
+              "cloth": 0.28,
+              "hard": 0.08
+            },
+            "ramp": {
+              "lowerStart": -0.46,
+              "lowerEnd": -0.24,
+              "upperStart": 0.12,
+              "upperEnd": 0.34,
+              "mid": 0.42
+            },
+            "mode": "soft_profile"
+          },
+          "renderer": {
+            "toneMapping": "ACES",
+            "exposure": 0.98,
+            "bloomEnabled": true,
+            "bloomThreshold": 1.8,
+            "bloomStrength": 0.18,
+            "bloomRadius": 0.34,
+            "casEnabled": true,
+            "casSharpness": 0.22,
+            "smaaEnabled": true,
+            "vignetteEnabled": true,
+            "vignetteStrength": 0.08,
+            "anisotropy": 8
+          }
+        },
+        "camera": {
+          "cameraId": "three_quarter",
+          "position": [
+            -0.8356804597072955,
+            1.6734256909943652,
+            1.3373682949144834
+          ],
+          "target": [
+            0,
+            1.5076767522931092,
+            0
+          ],
+          "fov": 30,
+          "distance": 1.5856823445002037,
+          "azimuthDeg": -32,
+          "elevationDeg": 6,
+          "targetY": 1.5076767522931092
+        },
+        "isolation": null,
+        "pose": {
+          "mode": "relaxed",
+          "settleSteps": 180,
+          "settleDt": 0.016666666666666666
+        },
+        "hairAssets": {
+          "flowMap": {
+            "url": "/anime-assets/hair_flow_map.png",
+            "loaded": true,
+            "width": 1024,
+            "height": 1024,
+            "reason": null
+          },
+          "strandMask": {
+            "url": "/anime-assets/hair_strand_mask.png",
+            "loaded": true,
+            "width": 1024,
+            "height": 1024,
+            "reason": null
+          }
+        },
+        "hairPbr": {
+          "active": false,
+          "swappedSurfaceSlots": 2,
+          "hiddenOutlineSlots": 2,
+          "hairMeshNames": [
+            "head_00039001",
+            "Spring_01_hair"
+          ],
+          "tangentComputedMeshes": 0,
+          "geometryWithExistingTangents": 0,
+          "tangentStrategy": "derivative-tbn",
+          "mapSourceNames": [
+            "Neeko_Hair_00_HAIR"
+          ],
+          "roughness": 0.3,
+          "metalness": 0,
+          "anisotropy": 0.85
+        },
+        "productionSpecular": {
+          "hair": 0,
+          "metal": 0,
+          "crystal": 0,
+          "ribbon": 0,
+          "cloth": 0.85
+        },
+        "sidecars": {
+          "faceSdfTexture": true,
+          "hairSpecMaskTexture": true,
+          "faceSdfHandles": 1,
+          "desktopCelHandles": 20
+        },
+        "shaderErrors": []
+      },
+      "telemetry": {
+        "drawCalls": 61,
+        "triangles": 167293,
+        "frameMs": 0.9,
+        "renderMode": "composer",
+        "renderer": {
+          "toneMapping": 4,
+          "exposure": 0.98,
+          "outputColorSpace": "srgb",
+          "maxAnisotropy": 16,
+          "webglVersion": 2
+        }
+      },
+      "appliedStateMatches": true
+    },
+    {
+      "id": "calibration__v1_cal_aces__hair_macro",
+      "suite": "calibration",
+      "description": "Calibrated combined_v1 under ACES 0.98 — hair_macro",
+      "file": "docs/rendering/evidence/anime_material_lab/g3_composite_xval/calibration__v1_cal_aces__hair_macro.png",
+      "bytes": 635454,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "config": {
+        "experimentId": "calibration__v1_cal_aces__hair_macro",
+        "camera": "hair_macro",
+        "hair": {
+          "mode": "flow_dual_color",
+          "useFlowMap": true,
+          "maskStrength": 0.46,
+          "maskLo": 0.1,
+          "maskHi": 0.92,
+          "lobe1": {
+            "power": 64,
+            "shift": 0.09,
+            "colorHex": "#93adff",
+            "strength": 0.6
+          },
+          "lobe2": {
+            "power": 30,
+            "shift": -0.16,
+            "colorHex": "#f7b0d0",
+            "strength": 0.18
+          },
+          "litGateMin": 0.04,
+          "litGateMax": 0.46,
+          "colorShadeHex": "#343a8c",
+          "colorShadeMix": 0.28,
+          "colorShadingShiftDelta": 0.06,
+          "colorRimHex": "#a9b8ff",
+          "colorRimStrength": 0.26,
+          "pbr": {
+            "roughness": 0.3,
+            "metalness": 0,
+            "anisotropy": 0.85,
+            "envMapIntensity": 0.7
+          }
+        },
+        "accessory": {
+          "mode": "stylized_v1",
+          "metal": true,
+          "crystal": true,
+          "ribbon": true,
+          "crystalResin": false,
+          "metalStrength": 1.9,
+          "metalEnvStrength": 0.95,
+          "metalGradAHex": "#35416f",
+          "metalGradBHex": "#eadfff",
+          "metalKeyColorHex": "#fff4e6",
+          "metalKeyStrength": 2.1,
+          "metalRimColorHex": "#b8d4ff",
+          "metalRimStrength": 0.7,
+          "crystalRimCoolHex": "#62e4ff",
+          "crystalRimWarmHex": "#ff72ca",
+          "crystalSpecColorHex": "#fff6ff",
+          "crystalInternalAHex": "#45d8ff",
+          "crystalInternalBHex": "#ff74cf",
+          "crystalRimStrength": 2.2,
+          "crystalGlintStrength": 2.8,
+          "crystalInternalStrength": 1.3,
+          "crystalTranslucencyStrength": 1,
+          "ribbonSheenColorHex": "#c4b8ff",
+          "ribbonFuzzColorHex": "#ffe0f2",
+          "ribbonSheenStrength": 0.9,
+          "ribbonFuzzStrength": 0.6
+        },
+        "lighting": {
+          "preset": "layered_v1",
+          "bg": "dark",
+          "key": {
+            "azimuthDeg": 32,
+            "elevationDeg": 32,
+            "intensity": 1.25,
+            "colorHex": "#fff0dc"
+          },
+          "fill": {
+            "enabled": true,
+            "azimuthDeg": -55,
+            "elevationDeg": 18,
+            "intensity": 0.42,
+            "colorHex": "#bcc8ff"
+          },
+          "rim": {
+            "intensity": 1.45,
+            "colorHex": "#9fc2ff",
+            "azimuthOffsetDeg": 150,
+            "elevationDeg": 26
+          },
+          "ambient": {
+            "hemiIntensity": 0.42,
+            "hemiSkyHex": "#f2eeff",
+            "hemiGroundHex": "#3a3352"
+          },
+          "ibl": {
+            "intensity": 0.2
+          }
+        },
+        "shading": {
+          "softParam": {
+            "toonyScale": 0.58,
+            "shiftDelta": 0.08,
+            "giScale": 0.8
+          },
+          "uniformEdge": 0.34,
+          "profileEdges": {
+            "skin": 0.34,
+            "hair": 0.42,
+            "cloth": 0.28,
+            "hard": 0.08
+          },
+          "ramp": {
+            "lowerStart": -0.46,
+            "lowerEnd": -0.24,
+            "upperStart": 0.12,
+            "upperEnd": 0.34,
+            "mid": 0.42
+          },
+          "mode": "soft_profile"
+        },
+        "renderer": {
+          "toneMapping": "ACES",
+          "exposure": 0.98,
+          "bloomEnabled": true,
+          "bloomThreshold": 1.8,
+          "bloomStrength": 0.18,
+          "bloomRadius": 0.34,
+          "casEnabled": true,
+          "casSharpness": 0.22,
+          "smaaEnabled": true,
+          "vignetteEnabled": true,
+          "vignetteStrength": 0.08,
+          "anisotropy": 8
+        }
+      },
+      "state": {
+        "experimentId": "calibration__v1_cal_aces__hair_macro",
+        "description": "Calibrated combined_v1 under ACES 0.98 — hair_macro",
+        "config": {
+          "experimentId": "calibration__v1_cal_aces__hair_macro",
+          "camera": "hair_macro",
+          "hair": {
+            "mode": "flow_dual_color",
+            "useFlowMap": true,
+            "maskStrength": 0.46,
+            "maskLo": 0.1,
+            "maskHi": 0.92,
+            "lobe1": {
+              "power": 64,
+              "shift": 0.09,
+              "colorHex": "#93adff",
+              "strength": 0.6
+            },
+            "lobe2": {
+              "power": 30,
+              "shift": -0.16,
+              "colorHex": "#f7b0d0",
+              "strength": 0.18
+            },
+            "litGateMin": 0.04,
+            "litGateMax": 0.46,
+            "colorShadeHex": "#343a8c",
+            "colorShadeMix": 0.28,
+            "colorShadingShiftDelta": 0.06,
+            "colorRimHex": "#a9b8ff",
+            "colorRimStrength": 0.26,
+            "pbr": {
+              "roughness": 0.3,
+              "metalness": 0,
+              "anisotropy": 0.85,
+              "envMapIntensity": 0.7
+            }
+          },
+          "accessory": {
+            "mode": "stylized_v1",
+            "metal": true,
+            "crystal": true,
+            "ribbon": true,
+            "crystalResin": false,
+            "metalStrength": 1.9,
+            "metalEnvStrength": 0.95,
+            "metalGradAHex": "#35416f",
+            "metalGradBHex": "#eadfff",
+            "metalKeyColorHex": "#fff4e6",
+            "metalKeyStrength": 2.1,
+            "metalRimColorHex": "#b8d4ff",
+            "metalRimStrength": 0.7,
+            "crystalRimCoolHex": "#62e4ff",
+            "crystalRimWarmHex": "#ff72ca",
+            "crystalSpecColorHex": "#fff6ff",
+            "crystalInternalAHex": "#45d8ff",
+            "crystalInternalBHex": "#ff74cf",
+            "crystalRimStrength": 2.2,
+            "crystalGlintStrength": 2.8,
+            "crystalInternalStrength": 1.3,
+            "crystalTranslucencyStrength": 1,
+            "ribbonSheenColorHex": "#c4b8ff",
+            "ribbonFuzzColorHex": "#ffe0f2",
+            "ribbonSheenStrength": 0.9,
+            "ribbonFuzzStrength": 0.6
+          },
+          "lighting": {
+            "preset": "layered_v1",
+            "bg": "dark",
+            "key": {
+              "azimuthDeg": 32,
+              "elevationDeg": 32,
+              "intensity": 1.25,
+              "colorHex": "#fff0dc"
+            },
+            "fill": {
+              "enabled": true,
+              "azimuthDeg": -55,
+              "elevationDeg": 18,
+              "intensity": 0.42,
+              "colorHex": "#bcc8ff"
+            },
+            "rim": {
+              "intensity": 1.45,
+              "colorHex": "#9fc2ff",
+              "azimuthOffsetDeg": 150,
+              "elevationDeg": 26
+            },
+            "ambient": {
+              "hemiIntensity": 0.42,
+              "hemiSkyHex": "#f2eeff",
+              "hemiGroundHex": "#3a3352"
+            },
+            "ibl": {
+              "intensity": 0.2
+            }
+          },
+          "shading": {
+            "softParam": {
+              "toonyScale": 0.58,
+              "shiftDelta": 0.08,
+              "giScale": 0.8
+            },
+            "uniformEdge": 0.34,
+            "profileEdges": {
+              "skin": 0.34,
+              "hair": 0.42,
+              "cloth": 0.28,
+              "hard": 0.08
+            },
+            "ramp": {
+              "lowerStart": -0.46,
+              "lowerEnd": -0.24,
+              "upperStart": 0.12,
+              "upperEnd": 0.34,
+              "mid": 0.42
+            },
+            "mode": "soft_profile"
+          },
+          "renderer": {
+            "toneMapping": "ACES",
+            "exposure": 0.98,
+            "bloomEnabled": true,
+            "bloomThreshold": 1.8,
+            "bloomStrength": 0.18,
+            "bloomRadius": 0.34,
+            "casEnabled": true,
+            "casSharpness": 0.22,
+            "smaaEnabled": true,
+            "vignetteEnabled": true,
+            "vignetteStrength": 0.08,
+            "anisotropy": 8
+          }
+        },
+        "camera": {
+          "cameraId": "hair_macro",
+          "position": [
+            0.33975053396111365,
+            1.803953864594419,
+            0.8409120800483192
+          ],
+          "target": [
+            0,
+            1.577825110893122,
+            0
+          ],
+          "fov": 26,
+          "distance": 0.9347180136001202,
+          "azimuthDeg": 22,
+          "elevationDeg": 14,
+          "targetY": 1.577825110893122
+        },
+        "isolation": null,
+        "pose": {
+          "mode": "relaxed",
+          "settleSteps": 180,
+          "settleDt": 0.016666666666666666
+        },
+        "hairAssets": {
+          "flowMap": {
+            "url": "/anime-assets/hair_flow_map.png",
+            "loaded": true,
+            "width": 1024,
+            "height": 1024,
+            "reason": null
+          },
+          "strandMask": {
+            "url": "/anime-assets/hair_strand_mask.png",
+            "loaded": true,
+            "width": 1024,
+            "height": 1024,
+            "reason": null
+          }
+        },
+        "hairPbr": {
+          "active": false,
+          "swappedSurfaceSlots": 2,
+          "hiddenOutlineSlots": 2,
+          "hairMeshNames": [
+            "head_00039001",
+            "Spring_01_hair"
+          ],
+          "tangentComputedMeshes": 0,
+          "geometryWithExistingTangents": 0,
+          "tangentStrategy": "derivative-tbn",
+          "mapSourceNames": [
+            "Neeko_Hair_00_HAIR"
+          ],
+          "roughness": 0.3,
+          "metalness": 0,
+          "anisotropy": 0.85
+        },
+        "productionSpecular": {
+          "hair": 0,
+          "metal": 0,
+          "crystal": 0,
+          "ribbon": 0,
+          "cloth": 0.85
+        },
+        "sidecars": {
+          "faceSdfTexture": true,
+          "hairSpecMaskTexture": true,
+          "faceSdfHandles": 1,
+          "desktopCelHandles": 20
+        },
+        "shaderErrors": []
+      },
+      "telemetry": {
+        "drawCalls": 61,
+        "triangles": 167293,
+        "frameMs": 1.1,
+        "renderMode": "composer",
+        "renderer": {
+          "toneMapping": 4,
+          "exposure": 0.98,
+          "outputColorSpace": "srgb",
+          "maxAnisotropy": 16,
+          "webglVersion": 2
+        }
+      },
+      "appliedStateMatches": true
+    },
+    {
+      "id": "calibration__v1_cal_aces__accessory_head",
+      "suite": "calibration",
+      "description": "Calibrated combined_v1 under ACES 0.98 — accessory_head",
+      "file": "docs/rendering/evidence/anime_material_lab/g3_composite_xval/calibration__v1_cal_aces__accessory_head.png",
+      "bytes": 976561,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "config": {
+        "experimentId": "calibration__v1_cal_aces__accessory_head",
+        "camera": "accessory_head",
+        "hair": {
+          "mode": "flow_dual_color",
+          "useFlowMap": true,
+          "maskStrength": 0.46,
+          "maskLo": 0.1,
+          "maskHi": 0.92,
+          "lobe1": {
+            "power": 64,
+            "shift": 0.09,
+            "colorHex": "#93adff",
+            "strength": 0.6
+          },
+          "lobe2": {
+            "power": 30,
+            "shift": -0.16,
+            "colorHex": "#f7b0d0",
+            "strength": 0.18
+          },
+          "litGateMin": 0.04,
+          "litGateMax": 0.46,
+          "colorShadeHex": "#343a8c",
+          "colorShadeMix": 0.28,
+          "colorShadingShiftDelta": 0.06,
+          "colorRimHex": "#a9b8ff",
+          "colorRimStrength": 0.26,
+          "pbr": {
+            "roughness": 0.3,
+            "metalness": 0,
+            "anisotropy": 0.85,
+            "envMapIntensity": 0.7
+          }
+        },
+        "accessory": {
+          "mode": "stylized_v1",
+          "metal": true,
+          "crystal": true,
+          "ribbon": true,
+          "crystalResin": false,
+          "metalStrength": 1.9,
+          "metalEnvStrength": 0.95,
+          "metalGradAHex": "#35416f",
+          "metalGradBHex": "#eadfff",
+          "metalKeyColorHex": "#fff4e6",
+          "metalKeyStrength": 2.1,
+          "metalRimColorHex": "#b8d4ff",
+          "metalRimStrength": 0.7,
+          "crystalRimCoolHex": "#62e4ff",
+          "crystalRimWarmHex": "#ff72ca",
+          "crystalSpecColorHex": "#fff6ff",
+          "crystalInternalAHex": "#45d8ff",
+          "crystalInternalBHex": "#ff74cf",
+          "crystalRimStrength": 2.2,
+          "crystalGlintStrength": 2.8,
+          "crystalInternalStrength": 1.3,
+          "crystalTranslucencyStrength": 1,
+          "ribbonSheenColorHex": "#c4b8ff",
+          "ribbonFuzzColorHex": "#ffe0f2",
+          "ribbonSheenStrength": 0.9,
+          "ribbonFuzzStrength": 0.6
+        },
+        "lighting": {
+          "preset": "layered_v1",
+          "bg": "dark",
+          "key": {
+            "azimuthDeg": 32,
+            "elevationDeg": 32,
+            "intensity": 1.25,
+            "colorHex": "#fff0dc"
+          },
+          "fill": {
+            "enabled": true,
+            "azimuthDeg": -55,
+            "elevationDeg": 18,
+            "intensity": 0.42,
+            "colorHex": "#bcc8ff"
+          },
+          "rim": {
+            "intensity": 1.45,
+            "colorHex": "#9fc2ff",
+            "azimuthOffsetDeg": 150,
+            "elevationDeg": 26
+          },
+          "ambient": {
+            "hemiIntensity": 0.42,
+            "hemiSkyHex": "#f2eeff",
+            "hemiGroundHex": "#3a3352"
+          },
+          "ibl": {
+            "intensity": 0.2
+          }
+        },
+        "shading": {
+          "softParam": {
+            "toonyScale": 0.58,
+            "shiftDelta": 0.08,
+            "giScale": 0.8
+          },
+          "uniformEdge": 0.34,
+          "profileEdges": {
+            "skin": 0.34,
+            "hair": 0.42,
+            "cloth": 0.28,
+            "hard": 0.08
+          },
+          "ramp": {
+            "lowerStart": -0.46,
+            "lowerEnd": -0.24,
+            "upperStart": 0.12,
+            "upperEnd": 0.34,
+            "mid": 0.42
+          },
+          "mode": "soft_profile"
+        },
+        "renderer": {
+          "toneMapping": "ACES",
+          "exposure": 0.98,
+          "bloomEnabled": true,
+          "bloomThreshold": 1.8,
+          "bloomStrength": 0.18,
+          "bloomRadius": 0.34,
+          "casEnabled": true,
+          "casSharpness": 0.22,
+          "smaaEnabled": true,
+          "vignetteEnabled": true,
+          "vignetteStrength": 0.08,
+          "anisotropy": 8
+        }
+      },
+      "state": {
+        "experimentId": "calibration__v1_cal_aces__accessory_head",
+        "description": "Calibrated combined_v1 under ACES 0.98 — accessory_head",
+        "config": {
+          "experimentId": "calibration__v1_cal_aces__accessory_head",
+          "camera": "accessory_head",
+          "hair": {
+            "mode": "flow_dual_color",
+            "useFlowMap": true,
+            "maskStrength": 0.46,
+            "maskLo": 0.1,
+            "maskHi": 0.92,
+            "lobe1": {
+              "power": 64,
+              "shift": 0.09,
+              "colorHex": "#93adff",
+              "strength": 0.6
+            },
+            "lobe2": {
+              "power": 30,
+              "shift": -0.16,
+              "colorHex": "#f7b0d0",
+              "strength": 0.18
+            },
+            "litGateMin": 0.04,
+            "litGateMax": 0.46,
+            "colorShadeHex": "#343a8c",
+            "colorShadeMix": 0.28,
+            "colorShadingShiftDelta": 0.06,
+            "colorRimHex": "#a9b8ff",
+            "colorRimStrength": 0.26,
+            "pbr": {
+              "roughness": 0.3,
+              "metalness": 0,
+              "anisotropy": 0.85,
+              "envMapIntensity": 0.7
+            }
+          },
+          "accessory": {
+            "mode": "stylized_v1",
+            "metal": true,
+            "crystal": true,
+            "ribbon": true,
+            "crystalResin": false,
+            "metalStrength": 1.9,
+            "metalEnvStrength": 0.95,
+            "metalGradAHex": "#35416f",
+            "metalGradBHex": "#eadfff",
+            "metalKeyColorHex": "#fff4e6",
+            "metalKeyStrength": 2.1,
+            "metalRimColorHex": "#b8d4ff",
+            "metalRimStrength": 0.7,
+            "crystalRimCoolHex": "#62e4ff",
+            "crystalRimWarmHex": "#ff72ca",
+            "crystalSpecColorHex": "#fff6ff",
+            "crystalInternalAHex": "#45d8ff",
+            "crystalInternalBHex": "#ff74cf",
+            "crystalRimStrength": 2.2,
+            "crystalGlintStrength": 2.8,
+            "crystalInternalStrength": 1.3,
+            "crystalTranslucencyStrength": 1,
+            "ribbonSheenColorHex": "#c4b8ff",
+            "ribbonFuzzColorHex": "#ffe0f2",
+            "ribbonSheenStrength": 0.9,
+            "ribbonFuzzStrength": 0.6
+          },
+          "lighting": {
+            "preset": "layered_v1",
+            "bg": "dark",
+            "key": {
+              "azimuthDeg": 32,
+              "elevationDeg": 32,
+              "intensity": 1.25,
+              "colorHex": "#fff0dc"
+            },
+            "fill": {
+              "enabled": true,
+              "azimuthDeg": -55,
+              "elevationDeg": 18,
+              "intensity": 0.42,
+              "colorHex": "#bcc8ff"
+            },
+            "rim": {
+              "intensity": 1.45,
+              "colorHex": "#9fc2ff",
+              "azimuthOffsetDeg": 150,
+              "elevationDeg": 26
+            },
+            "ambient": {
+              "hemiIntensity": 0.42,
+              "hemiSkyHex": "#f2eeff",
+              "hemiGroundHex": "#3a3352"
+            },
+            "ibl": {
+              "intensity": 0.2
+            }
+          },
+          "shading": {
+            "softParam": {
+              "toonyScale": 0.58,
+              "shiftDelta": 0.08,
+              "giScale": 0.8
+            },
+            "uniformEdge": 0.34,
+            "profileEdges": {
+              "skin": 0.34,
+              "hair": 0.42,
+              "cloth": 0.28,
+              "hard": 0.08
+            },
+            "ramp": {
+              "lowerStart": -0.46,
+              "lowerEnd": -0.24,
+              "upperStart": 0.12,
+              "upperEnd": 0.34,
+              "mid": 0.42
+            },
+            "mode": "soft_profile"
+          },
+          "renderer": {
+            "toneMapping": "ACES",
+            "exposure": 0.98,
+            "bloomEnabled": true,
+            "bloomThreshold": 1.8,
+            "bloomStrength": 0.18,
+            "bloomRadius": 0.34,
+            "casEnabled": true,
+            "casSharpness": 0.22,
+            "smaaEnabled": true,
+            "vignetteEnabled": true,
+            "vignetteStrength": 0.08,
+            "anisotropy": 8
+          }
+        },
+        "camera": {
+          "cameraId": "accessory_head",
+          "position": [
+            -0.26674276094124816,
+            1.608402487161165,
+            0.8209498040095536
+          ],
+          "target": [
+            0,
+            1.5176767522931092,
+            0
+          ],
+          "fov": 24,
+          "distance": 0.8679524412001116,
+          "azimuthDeg": -18,
+          "elevationDeg": 6,
+          "targetY": 1.5176767522931092
+        },
+        "isolation": null,
+        "pose": {
+          "mode": "relaxed",
+          "settleSteps": 180,
+          "settleDt": 0.016666666666666666
+        },
+        "hairAssets": {
+          "flowMap": {
+            "url": "/anime-assets/hair_flow_map.png",
+            "loaded": true,
+            "width": 1024,
+            "height": 1024,
+            "reason": null
+          },
+          "strandMask": {
+            "url": "/anime-assets/hair_strand_mask.png",
+            "loaded": true,
+            "width": 1024,
+            "height": 1024,
+            "reason": null
+          }
+        },
+        "hairPbr": {
+          "active": false,
+          "swappedSurfaceSlots": 2,
+          "hiddenOutlineSlots": 2,
+          "hairMeshNames": [
+            "head_00039001",
+            "Spring_01_hair"
+          ],
+          "tangentComputedMeshes": 0,
+          "geometryWithExistingTangents": 0,
+          "tangentStrategy": "derivative-tbn",
+          "mapSourceNames": [
+            "Neeko_Hair_00_HAIR"
+          ],
+          "roughness": 0.3,
+          "metalness": 0,
+          "anisotropy": 0.85
+        },
+        "productionSpecular": {
+          "hair": 0,
+          "metal": 0,
+          "crystal": 0,
+          "ribbon": 0,
+          "cloth": 0.85
+        },
+        "sidecars": {
+          "faceSdfTexture": true,
+          "hairSpecMaskTexture": true,
+          "faceSdfHandles": 1,
+          "desktopCelHandles": 20
+        },
+        "shaderErrors": []
+      },
+      "telemetry": {
+        "drawCalls": 61,
+        "triangles": 167293,
+        "frameMs": 1.1,
+        "renderMode": "composer",
+        "renderer": {
+          "toneMapping": 4,
+          "exposure": 0.98,
+          "outputColorSpace": "srgb",
+          "maxAnisotropy": 16,
+          "webglVersion": 2
+        }
+      },
+      "appliedStateMatches": true
+    },
+    {
+      "id": "calibration__v1_cal_aces__accessory_torso",
+      "suite": "calibration",
+      "description": "Calibrated combined_v1 under ACES 0.98 — accessory_torso",
+      "file": "docs/rendering/evidence/anime_material_lab/g3_composite_xval/calibration__v1_cal_aces__accessory_torso.png",
+      "bytes": 1064361,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "config": {
+        "experimentId": "calibration__v1_cal_aces__accessory_torso",
+        "camera": "accessory_torso",
+        "hair": {
+          "mode": "flow_dual_color",
+          "useFlowMap": true,
+          "maskStrength": 0.46,
+          "maskLo": 0.1,
+          "maskHi": 0.92,
+          "lobe1": {
+            "power": 64,
+            "shift": 0.09,
+            "colorHex": "#93adff",
+            "strength": 0.6
+          },
+          "lobe2": {
+            "power": 30,
+            "shift": -0.16,
+            "colorHex": "#f7b0d0",
+            "strength": 0.18
+          },
+          "litGateMin": 0.04,
+          "litGateMax": 0.46,
+          "colorShadeHex": "#343a8c",
+          "colorShadeMix": 0.28,
+          "colorShadingShiftDelta": 0.06,
+          "colorRimHex": "#a9b8ff",
+          "colorRimStrength": 0.26,
+          "pbr": {
+            "roughness": 0.3,
+            "metalness": 0,
+            "anisotropy": 0.85,
+            "envMapIntensity": 0.7
+          }
+        },
+        "accessory": {
+          "mode": "stylized_v1",
+          "metal": true,
+          "crystal": true,
+          "ribbon": true,
+          "crystalResin": false,
+          "metalStrength": 1.9,
+          "metalEnvStrength": 0.95,
+          "metalGradAHex": "#35416f",
+          "metalGradBHex": "#eadfff",
+          "metalKeyColorHex": "#fff4e6",
+          "metalKeyStrength": 2.1,
+          "metalRimColorHex": "#b8d4ff",
+          "metalRimStrength": 0.7,
+          "crystalRimCoolHex": "#62e4ff",
+          "crystalRimWarmHex": "#ff72ca",
+          "crystalSpecColorHex": "#fff6ff",
+          "crystalInternalAHex": "#45d8ff",
+          "crystalInternalBHex": "#ff74cf",
+          "crystalRimStrength": 2.2,
+          "crystalGlintStrength": 2.8,
+          "crystalInternalStrength": 1.3,
+          "crystalTranslucencyStrength": 1,
+          "ribbonSheenColorHex": "#c4b8ff",
+          "ribbonFuzzColorHex": "#ffe0f2",
+          "ribbonSheenStrength": 0.9,
+          "ribbonFuzzStrength": 0.6
+        },
+        "lighting": {
+          "preset": "layered_v1",
+          "bg": "dark",
+          "key": {
+            "azimuthDeg": 32,
+            "elevationDeg": 32,
+            "intensity": 1.25,
+            "colorHex": "#fff0dc"
+          },
+          "fill": {
+            "enabled": true,
+            "azimuthDeg": -55,
+            "elevationDeg": 18,
+            "intensity": 0.42,
+            "colorHex": "#bcc8ff"
+          },
+          "rim": {
+            "intensity": 1.45,
+            "colorHex": "#9fc2ff",
+            "azimuthOffsetDeg": 150,
+            "elevationDeg": 26
+          },
+          "ambient": {
+            "hemiIntensity": 0.42,
+            "hemiSkyHex": "#f2eeff",
+            "hemiGroundHex": "#3a3352"
+          },
+          "ibl": {
+            "intensity": 0.2
+          }
+        },
+        "shading": {
+          "softParam": {
+            "toonyScale": 0.58,
+            "shiftDelta": 0.08,
+            "giScale": 0.8
+          },
+          "uniformEdge": 0.34,
+          "profileEdges": {
+            "skin": 0.34,
+            "hair": 0.42,
+            "cloth": 0.28,
+            "hard": 0.08
+          },
+          "ramp": {
+            "lowerStart": -0.46,
+            "lowerEnd": -0.24,
+            "upperStart": 0.12,
+            "upperEnd": 0.34,
+            "mid": 0.42
+          },
+          "mode": "soft_profile"
+        },
+        "renderer": {
+          "toneMapping": "ACES",
+          "exposure": 0.98,
+          "bloomEnabled": true,
+          "bloomThreshold": 1.8,
+          "bloomStrength": 0.18,
+          "bloomRadius": 0.34,
+          "casEnabled": true,
+          "casSharpness": 0.22,
+          "smaaEnabled": true,
+          "vignetteEnabled": true,
+          "vignetteStrength": 0.08,
+          "anisotropy": 8
+        }
+      },
+      "state": {
+        "experimentId": "calibration__v1_cal_aces__accessory_torso",
+        "description": "Calibrated combined_v1 under ACES 0.98 — accessory_torso",
+        "config": {
+          "experimentId": "calibration__v1_cal_aces__accessory_torso",
+          "camera": "accessory_torso",
+          "hair": {
+            "mode": "flow_dual_color",
+            "useFlowMap": true,
+            "maskStrength": 0.46,
+            "maskLo": 0.1,
+            "maskHi": 0.92,
+            "lobe1": {
+              "power": 64,
+              "shift": 0.09,
+              "colorHex": "#93adff",
+              "strength": 0.6
+            },
+            "lobe2": {
+              "power": 30,
+              "shift": -0.16,
+              "colorHex": "#f7b0d0",
+              "strength": 0.18
+            },
+            "litGateMin": 0.04,
+            "litGateMax": 0.46,
+            "colorShadeHex": "#343a8c",
+            "colorShadeMix": 0.28,
+            "colorShadingShiftDelta": 0.06,
+            "colorRimHex": "#a9b8ff",
+            "colorRimStrength": 0.26,
+            "pbr": {
+              "roughness": 0.3,
+              "metalness": 0,
+              "anisotropy": 0.85,
+              "envMapIntensity": 0.7
+            }
+          },
+          "accessory": {
+            "mode": "stylized_v1",
+            "metal": true,
+            "crystal": true,
+            "ribbon": true,
+            "crystalResin": false,
+            "metalStrength": 1.9,
+            "metalEnvStrength": 0.95,
+            "metalGradAHex": "#35416f",
+            "metalGradBHex": "#eadfff",
+            "metalKeyColorHex": "#fff4e6",
+            "metalKeyStrength": 2.1,
+            "metalRimColorHex": "#b8d4ff",
+            "metalRimStrength": 0.7,
+            "crystalRimCoolHex": "#62e4ff",
+            "crystalRimWarmHex": "#ff72ca",
+            "crystalSpecColorHex": "#fff6ff",
+            "crystalInternalAHex": "#45d8ff",
+            "crystalInternalBHex": "#ff74cf",
+            "crystalRimStrength": 2.2,
+            "crystalGlintStrength": 2.8,
+            "crystalInternalStrength": 1.3,
+            "crystalTranslucencyStrength": 1,
+            "ribbonSheenColorHex": "#c4b8ff",
+            "ribbonFuzzColorHex": "#ffe0f2",
+            "ribbonSheenStrength": 0.9,
+            "ribbonFuzzStrength": 0.6
+          },
+          "lighting": {
+            "preset": "layered_v1",
+            "bg": "dark",
+            "key": {
+              "azimuthDeg": 32,
+              "elevationDeg": 32,
+              "intensity": 1.25,
+              "colorHex": "#fff0dc"
+            },
+            "fill": {
+              "enabled": true,
+              "azimuthDeg": -55,
+              "elevationDeg": 18,
+              "intensity": 0.42,
+              "colorHex": "#bcc8ff"
+            },
+            "rim": {
+              "intensity": 1.45,
+              "colorHex": "#9fc2ff",
+              "azimuthOffsetDeg": 150,
+              "elevationDeg": 26
+            },
+            "ambient": {
+              "hemiIntensity": 0.42,
+              "hemiSkyHex": "#f2eeff",
+              "hemiGroundHex": "#3a3352"
+            },
+            "ibl": {
+              "intensity": 0.2
+            }
+          },
+          "shading": {
+            "softParam": {
+              "toonyScale": 0.58,
+              "shiftDelta": 0.08,
+              "giScale": 0.8
+            },
+            "uniformEdge": 0.34,
+            "profileEdges": {
+              "skin": 0.34,
+              "hair": 0.42,
+              "cloth": 0.28,
+              "hard": 0.08
+            },
+            "ramp": {
+              "lowerStart": -0.46,
+              "lowerEnd": -0.24,
+              "upperStart": 0.12,
+              "upperEnd": 0.34,
+              "mid": 0.42
+            },
+            "mode": "soft_profile"
+          },
+          "renderer": {
+            "toneMapping": "ACES",
+            "exposure": 0.98,
+            "bloomEnabled": true,
+            "bloomThreshold": 1.8,
+            "bloomStrength": 0.18,
+            "bloomRadius": 0.34,
+            "casEnabled": true,
+            "casSharpness": 0.22,
+            "smaaEnabled": true,
+            "vignetteEnabled": true,
+            "vignetteStrength": 0.08,
+            "anisotropy": 8
+          }
+        },
+        "camera": {
+          "cameraId": "accessory_torso",
+          "position": [
+            -0.3704658972303382,
+            1.2781055566424167,
+            1.1401767929906712
+          ],
+          "target": [
+            0,
+            1.1942736004760282,
+            0
+          ],
+          "fov": 30,
+          "distance": 1.2017803032001544,
+          "azimuthDeg": -18,
+          "elevationDeg": 4,
+          "targetY": 1.1942736004760282
+        },
+        "isolation": null,
+        "pose": {
+          "mode": "relaxed",
+          "settleSteps": 180,
+          "settleDt": 0.016666666666666666
+        },
+        "hairAssets": {
+          "flowMap": {
+            "url": "/anime-assets/hair_flow_map.png",
+            "loaded": true,
+            "width": 1024,
+            "height": 1024,
+            "reason": null
+          },
+          "strandMask": {
+            "url": "/anime-assets/hair_strand_mask.png",
+            "loaded": true,
+            "width": 1024,
+            "height": 1024,
+            "reason": null
+          }
+        },
+        "hairPbr": {
+          "active": false,
+          "swappedSurfaceSlots": 2,
+          "hiddenOutlineSlots": 2,
+          "hairMeshNames": [
+            "head_00039001",
+            "Spring_01_hair"
+          ],
+          "tangentComputedMeshes": 0,
+          "geometryWithExistingTangents": 0,
+          "tangentStrategy": "derivative-tbn",
+          "mapSourceNames": [
+            "Neeko_Hair_00_HAIR"
+          ],
+          "roughness": 0.3,
+          "metalness": 0,
+          "anisotropy": 0.85
+        },
+        "productionSpecular": {
+          "hair": 0,
+          "metal": 0,
+          "crystal": 0,
+          "ribbon": 0,
+          "cloth": 0.85
+        },
+        "sidecars": {
+          "faceSdfTexture": true,
+          "hairSpecMaskTexture": true,
+          "faceSdfHandles": 1,
+          "desktopCelHandles": 20
+        },
+        "shaderErrors": []
+      },
+      "telemetry": {
+        "drawCalls": 61,
+        "triangles": 167293,
+        "frameMs": 0.9,
+        "renderMode": "composer",
+        "renderer": {
+          "toneMapping": 4,
+          "exposure": 0.98,
+          "outputColorSpace": "srgb",
+          "maxAnisotropy": 16,
+          "webglVersion": 2
+        }
+      },
+      "appliedStateMatches": true
+    },
+    {
+      "id": "calibration__v1_cal_aces__full_back",
+      "suite": "calibration",
+      "description": "Calibrated combined_v1 under ACES 0.98 — full_back",
+      "file": "docs/rendering/evidence/anime_material_lab/g3_composite_xval/calibration__v1_cal_aces__full_back.png",
+      "bytes": 410933,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "config": {
+        "experimentId": "calibration__v1_cal_aces__full_back",
+        "camera": "full_back",
+        "hair": {
+          "mode": "flow_dual_color",
+          "useFlowMap": true,
+          "maskStrength": 0.46,
+          "maskLo": 0.1,
+          "maskHi": 0.92,
+          "lobe1": {
+            "power": 64,
+            "shift": 0.09,
+            "colorHex": "#93adff",
+            "strength": 0.6
+          },
+          "lobe2": {
+            "power": 30,
+            "shift": -0.16,
+            "colorHex": "#f7b0d0",
+            "strength": 0.18
+          },
+          "litGateMin": 0.04,
+          "litGateMax": 0.46,
+          "colorShadeHex": "#343a8c",
+          "colorShadeMix": 0.28,
+          "colorShadingShiftDelta": 0.06,
+          "colorRimHex": "#a9b8ff",
+          "colorRimStrength": 0.26,
+          "pbr": {
+            "roughness": 0.3,
+            "metalness": 0,
+            "anisotropy": 0.85,
+            "envMapIntensity": 0.7
+          }
+        },
+        "accessory": {
+          "mode": "stylized_v1",
+          "metal": true,
+          "crystal": true,
+          "ribbon": true,
+          "crystalResin": false,
+          "metalStrength": 1.9,
+          "metalEnvStrength": 0.95,
+          "metalGradAHex": "#35416f",
+          "metalGradBHex": "#eadfff",
+          "metalKeyColorHex": "#fff4e6",
+          "metalKeyStrength": 2.1,
+          "metalRimColorHex": "#b8d4ff",
+          "metalRimStrength": 0.7,
+          "crystalRimCoolHex": "#62e4ff",
+          "crystalRimWarmHex": "#ff72ca",
+          "crystalSpecColorHex": "#fff6ff",
+          "crystalInternalAHex": "#45d8ff",
+          "crystalInternalBHex": "#ff74cf",
+          "crystalRimStrength": 2.2,
+          "crystalGlintStrength": 2.8,
+          "crystalInternalStrength": 1.3,
+          "crystalTranslucencyStrength": 1,
+          "ribbonSheenColorHex": "#c4b8ff",
+          "ribbonFuzzColorHex": "#ffe0f2",
+          "ribbonSheenStrength": 0.9,
+          "ribbonFuzzStrength": 0.6
+        },
+        "lighting": {
+          "preset": "layered_v1",
+          "bg": "dark",
+          "key": {
+            "azimuthDeg": 32,
+            "elevationDeg": 32,
+            "intensity": 1.25,
+            "colorHex": "#fff0dc"
+          },
+          "fill": {
+            "enabled": true,
+            "azimuthDeg": -55,
+            "elevationDeg": 18,
+            "intensity": 0.42,
+            "colorHex": "#bcc8ff"
+          },
+          "rim": {
+            "intensity": 1.45,
+            "colorHex": "#9fc2ff",
+            "azimuthOffsetDeg": 150,
+            "elevationDeg": 26
+          },
+          "ambient": {
+            "hemiIntensity": 0.42,
+            "hemiSkyHex": "#f2eeff",
+            "hemiGroundHex": "#3a3352"
+          },
+          "ibl": {
+            "intensity": 0.2
+          }
+        },
+        "shading": {
+          "softParam": {
+            "toonyScale": 0.58,
+            "shiftDelta": 0.08,
+            "giScale": 0.8
+          },
+          "uniformEdge": 0.34,
+          "profileEdges": {
+            "skin": 0.34,
+            "hair": 0.42,
+            "cloth": 0.28,
+            "hard": 0.08
+          },
+          "ramp": {
+            "lowerStart": -0.46,
+            "lowerEnd": -0.24,
+            "upperStart": 0.12,
+            "upperEnd": 0.34,
+            "mid": 0.42
+          },
+          "mode": "soft_profile"
+        },
+        "renderer": {
+          "toneMapping": "ACES",
+          "exposure": 0.98,
+          "bloomEnabled": true,
+          "bloomThreshold": 1.8,
+          "bloomStrength": 0.18,
+          "bloomRadius": 0.34,
+          "casEnabled": true,
+          "casSharpness": 0.22,
+          "smaaEnabled": true,
+          "vignetteEnabled": true,
+          "vignetteStrength": 0.08,
+          "anisotropy": 8
+        }
+      },
+      "state": {
+        "experimentId": "calibration__v1_cal_aces__full_back",
+        "description": "Calibrated combined_v1 under ACES 0.98 — full_back",
+        "config": {
+          "experimentId": "calibration__v1_cal_aces__full_back",
+          "camera": "full_back",
+          "hair": {
+            "mode": "flow_dual_color",
+            "useFlowMap": true,
+            "maskStrength": 0.46,
+            "maskLo": 0.1,
+            "maskHi": 0.92,
+            "lobe1": {
+              "power": 64,
+              "shift": 0.09,
+              "colorHex": "#93adff",
+              "strength": 0.6
+            },
+            "lobe2": {
+              "power": 30,
+              "shift": -0.16,
+              "colorHex": "#f7b0d0",
+              "strength": 0.18
+            },
+            "litGateMin": 0.04,
+            "litGateMax": 0.46,
+            "colorShadeHex": "#343a8c",
+            "colorShadeMix": 0.28,
+            "colorShadingShiftDelta": 0.06,
+            "colorRimHex": "#a9b8ff",
+            "colorRimStrength": 0.26,
+            "pbr": {
+              "roughness": 0.3,
+              "metalness": 0,
+              "anisotropy": 0.85,
+              "envMapIntensity": 0.7
+            }
+          },
+          "accessory": {
+            "mode": "stylized_v1",
+            "metal": true,
+            "crystal": true,
+            "ribbon": true,
+            "crystalResin": false,
+            "metalStrength": 1.9,
+            "metalEnvStrength": 0.95,
+            "metalGradAHex": "#35416f",
+            "metalGradBHex": "#eadfff",
+            "metalKeyColorHex": "#fff4e6",
+            "metalKeyStrength": 2.1,
+            "metalRimColorHex": "#b8d4ff",
+            "metalRimStrength": 0.7,
+            "crystalRimCoolHex": "#62e4ff",
+            "crystalRimWarmHex": "#ff72ca",
+            "crystalSpecColorHex": "#fff6ff",
+            "crystalInternalAHex": "#45d8ff",
+            "crystalInternalBHex": "#ff74cf",
+            "crystalRimStrength": 2.2,
+            "crystalGlintStrength": 2.8,
+            "crystalInternalStrength": 1.3,
+            "crystalTranslucencyStrength": 1,
+            "ribbonSheenColorHex": "#c4b8ff",
+            "ribbonFuzzColorHex": "#ffe0f2",
+            "ribbonSheenStrength": 0.9,
+            "ribbonFuzzStrength": 0.6
+          },
+          "lighting": {
+            "preset": "layered_v1",
+            "bg": "dark",
+            "key": {
+              "azimuthDeg": 32,
+              "elevationDeg": 32,
+              "intensity": 1.25,
+              "colorHex": "#fff0dc"
+            },
+            "fill": {
+              "enabled": true,
+              "azimuthDeg": -55,
+              "elevationDeg": 18,
+              "intensity": 0.42,
+              "colorHex": "#bcc8ff"
+            },
+            "rim": {
+              "intensity": 1.45,
+              "colorHex": "#9fc2ff",
+              "azimuthOffsetDeg": 150,
+              "elevationDeg": 26
+            },
+            "ambient": {
+              "hemiIntensity": 0.42,
+              "hemiSkyHex": "#f2eeff",
+              "hemiGroundHex": "#3a3352"
+            },
+            "ibl": {
+              "intensity": 0.2
+            }
+          },
+          "shading": {
+            "softParam": {
+              "toonyScale": 0.58,
+              "shiftDelta": 0.08,
+              "giScale": 0.8
+            },
+            "uniformEdge": 0.34,
+            "profileEdges": {
+              "skin": 0.34,
+              "hair": 0.42,
+              "cloth": 0.28,
+              "hard": 0.08
+            },
+            "ramp": {
+              "lowerStart": -0.46,
+              "lowerEnd": -0.24,
+              "upperStart": 0.12,
+              "upperEnd": 0.34,
+              "mid": 0.42
+            },
+            "mode": "soft_profile"
+          },
+          "renderer": {
+            "toneMapping": "ACES",
+            "exposure": 0.98,
+            "bloomEnabled": true,
+            "bloomThreshold": 1.8,
+            "bloomStrength": 0.18,
+            "bloomRadius": 0.34,
+            "casEnabled": true,
+            "casSharpness": 0.22,
+            "smaaEnabled": true,
+            "vignetteEnabled": true,
+            "vignetteStrength": 0.08,
+            "anisotropy": 8
+          }
+        },
+        "camera": {
+          "cameraId": "full_back",
+          "position": [
+            3.9151234052489163e-16,
+            1.1248871105104854,
+            -3.196940871420868
+          ],
+          "target": [
+            0,
+            0.901335227400116,
+            0
+          ],
+          "fov": 34,
+          "distance": 3.2047474752004117,
+          "azimuthDeg": 180,
+          "elevationDeg": 4,
+          "targetY": 0.901335227400116
+        },
+        "isolation": null,
+        "pose": {
+          "mode": "relaxed",
+          "settleSteps": 180,
+          "settleDt": 0.016666666666666666
+        },
+        "hairAssets": {
+          "flowMap": {
+            "url": "/anime-assets/hair_flow_map.png",
+            "loaded": true,
+            "width": 1024,
+            "height": 1024,
+            "reason": null
+          },
+          "strandMask": {
+            "url": "/anime-assets/hair_strand_mask.png",
+            "loaded": true,
+            "width": 1024,
+            "height": 1024,
+            "reason": null
+          }
+        },
+        "hairPbr": {
+          "active": false,
+          "swappedSurfaceSlots": 2,
+          "hiddenOutlineSlots": 2,
+          "hairMeshNames": [
+            "head_00039001",
+            "Spring_01_hair"
+          ],
+          "tangentComputedMeshes": 0,
+          "geometryWithExistingTangents": 0,
+          "tangentStrategy": "derivative-tbn",
+          "mapSourceNames": [
+            "Neeko_Hair_00_HAIR"
+          ],
+          "roughness": 0.3,
+          "metalness": 0,
+          "anisotropy": 0.85
+        },
+        "productionSpecular": {
+          "hair": 0,
+          "metal": 0,
+          "crystal": 0,
+          "ribbon": 0,
+          "cloth": 0.85
+        },
+        "sidecars": {
+          "faceSdfTexture": true,
+          "hairSpecMaskTexture": true,
+          "faceSdfHandles": 1,
+          "desktopCelHandles": 20
+        },
+        "shaderErrors": []
+      },
+      "telemetry": {
+        "drawCalls": 61,
+        "triangles": 167293,
+        "frameMs": 1.1,
+        "renderMode": "composer",
+        "renderer": {
+          "toneMapping": 4,
+          "exposure": 0.98,
+          "outputColorSpace": "srgb",
+          "maxAnisotropy": 16,
+          "webglVersion": 2
+        }
+      },
+      "appliedStateMatches": true
+    },
+    {
+      "id": "calibration__v1_cal_backlit_aces__accessory_head",
+      "suite": "calibration",
+      "description": "Calibrated combined_v1 under backlit + ACES 0.98 — accessory_head",
+      "file": "docs/rendering/evidence/anime_material_lab/g3_composite_xval/calibration__v1_cal_backlit_aces__accessory_head.png",
+      "bytes": 905058,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "config": {
+        "experimentId": "calibration__v1_cal_backlit_aces__accessory_head",
+        "camera": "accessory_head",
+        "hair": {
+          "mode": "flow_dual_color",
+          "useFlowMap": true,
+          "maskStrength": 0.46,
+          "maskLo": 0.1,
+          "maskHi": 0.92,
+          "lobe1": {
+            "power": 64,
+            "shift": 0.09,
+            "colorHex": "#93adff",
+            "strength": 0.6
+          },
+          "lobe2": {
+            "power": 30,
+            "shift": -0.16,
+            "colorHex": "#f7b0d0",
+            "strength": 0.18
+          },
+          "litGateMin": 0.04,
+          "litGateMax": 0.46,
+          "colorShadeHex": "#343a8c",
+          "colorShadeMix": 0.28,
+          "colorShadingShiftDelta": 0.06,
+          "colorRimHex": "#a9b8ff",
+          "colorRimStrength": 0.26,
+          "pbr": {
+            "roughness": 0.3,
+            "metalness": 0,
+            "anisotropy": 0.85,
+            "envMapIntensity": 0.7
+          }
+        },
+        "accessory": {
+          "mode": "stylized_v1",
+          "metal": true,
+          "crystal": true,
+          "ribbon": true,
+          "crystalResin": false,
+          "metalStrength": 1.9,
+          "metalEnvStrength": 0.95,
+          "metalGradAHex": "#35416f",
+          "metalGradBHex": "#eadfff",
+          "metalKeyColorHex": "#fff4e6",
+          "metalKeyStrength": 2.1,
+          "metalRimColorHex": "#b8d4ff",
+          "metalRimStrength": 0.7,
+          "crystalRimCoolHex": "#62e4ff",
+          "crystalRimWarmHex": "#ff72ca",
+          "crystalSpecColorHex": "#fff6ff",
+          "crystalInternalAHex": "#45d8ff",
+          "crystalInternalBHex": "#ff74cf",
+          "crystalRimStrength": 2.2,
+          "crystalGlintStrength": 2.8,
+          "crystalInternalStrength": 1.3,
+          "crystalTranslucencyStrength": 1,
+          "ribbonSheenColorHex": "#c4b8ff",
+          "ribbonFuzzColorHex": "#ffe0f2",
+          "ribbonSheenStrength": 0.9,
+          "ribbonFuzzStrength": 0.6
+        },
+        "lighting": {
+          "preset": "backlit",
+          "bg": "dark",
+          "key": {
+            "azimuthDeg": 155,
+            "elevationDeg": 32,
+            "intensity": 1.45,
+            "colorHex": "#ffe8d8"
+          },
+          "fill": {
+            "enabled": true,
+            "azimuthDeg": -25,
+            "elevationDeg": 12,
+            "intensity": 0.45,
+            "colorHex": "#b9c6ff"
+          },
+          "rim": {
+            "intensity": 1.25,
+            "colorHex": "#9e78ff",
+            "azimuthOffsetDeg": 150,
+            "elevationDeg": 28
+          },
+          "ambient": {
+            "hemiIntensity": 0.46,
+            "hemiSkyHex": "#f4ecff",
+            "hemiGroundHex": "#3b3552"
+          },
+          "ibl": {
+            "intensity": 0.18
+          }
+        },
+        "shading": {
+          "softParam": {
+            "toonyScale": 0.58,
+            "shiftDelta": 0.08,
+            "giScale": 0.8
+          },
+          "uniformEdge": 0.34,
+          "profileEdges": {
+            "skin": 0.34,
+            "hair": 0.42,
+            "cloth": 0.28,
+            "hard": 0.08
+          },
+          "ramp": {
+            "lowerStart": -0.46,
+            "lowerEnd": -0.24,
+            "upperStart": 0.12,
+            "upperEnd": 0.34,
+            "mid": 0.42
+          },
+          "mode": "soft_profile"
+        },
+        "renderer": {
+          "toneMapping": "ACES",
+          "exposure": 0.98,
+          "bloomEnabled": true,
+          "bloomThreshold": 1.8,
+          "bloomStrength": 0.18,
+          "bloomRadius": 0.34,
+          "casEnabled": true,
+          "casSharpness": 0.22,
+          "smaaEnabled": true,
+          "vignetteEnabled": true,
+          "vignetteStrength": 0.08,
+          "anisotropy": 8
+        }
+      },
+      "state": {
+        "experimentId": "calibration__v1_cal_backlit_aces__accessory_head",
+        "description": "Calibrated combined_v1 under backlit + ACES 0.98 — accessory_head",
+        "config": {
+          "experimentId": "calibration__v1_cal_backlit_aces__accessory_head",
+          "camera": "accessory_head",
+          "hair": {
+            "mode": "flow_dual_color",
+            "useFlowMap": true,
+            "maskStrength": 0.46,
+            "maskLo": 0.1,
+            "maskHi": 0.92,
+            "lobe1": {
+              "power": 64,
+              "shift": 0.09,
+              "colorHex": "#93adff",
+              "strength": 0.6
+            },
+            "lobe2": {
+              "power": 30,
+              "shift": -0.16,
+              "colorHex": "#f7b0d0",
+              "strength": 0.18
+            },
+            "litGateMin": 0.04,
+            "litGateMax": 0.46,
+            "colorShadeHex": "#343a8c",
+            "colorShadeMix": 0.28,
+            "colorShadingShiftDelta": 0.06,
+            "colorRimHex": "#a9b8ff",
+            "colorRimStrength": 0.26,
+            "pbr": {
+              "roughness": 0.3,
+              "metalness": 0,
+              "anisotropy": 0.85,
+              "envMapIntensity": 0.7
+            }
+          },
+          "accessory": {
+            "mode": "stylized_v1",
+            "metal": true,
+            "crystal": true,
+            "ribbon": true,
+            "crystalResin": false,
+            "metalStrength": 1.9,
+            "metalEnvStrength": 0.95,
+            "metalGradAHex": "#35416f",
+            "metalGradBHex": "#eadfff",
+            "metalKeyColorHex": "#fff4e6",
+            "metalKeyStrength": 2.1,
+            "metalRimColorHex": "#b8d4ff",
+            "metalRimStrength": 0.7,
+            "crystalRimCoolHex": "#62e4ff",
+            "crystalRimWarmHex": "#ff72ca",
+            "crystalSpecColorHex": "#fff6ff",
+            "crystalInternalAHex": "#45d8ff",
+            "crystalInternalBHex": "#ff74cf",
+            "crystalRimStrength": 2.2,
+            "crystalGlintStrength": 2.8,
+            "crystalInternalStrength": 1.3,
+            "crystalTranslucencyStrength": 1,
+            "ribbonSheenColorHex": "#c4b8ff",
+            "ribbonFuzzColorHex": "#ffe0f2",
+            "ribbonSheenStrength": 0.9,
+            "ribbonFuzzStrength": 0.6
+          },
+          "lighting": {
+            "preset": "backlit",
+            "bg": "dark",
+            "key": {
+              "azimuthDeg": 155,
+              "elevationDeg": 32,
+              "intensity": 1.45,
+              "colorHex": "#ffe8d8"
+            },
+            "fill": {
+              "enabled": true,
+              "azimuthDeg": -25,
+              "elevationDeg": 12,
+              "intensity": 0.45,
+              "colorHex": "#b9c6ff"
+            },
+            "rim": {
+              "intensity": 1.25,
+              "colorHex": "#9e78ff",
+              "azimuthOffsetDeg": 150,
+              "elevationDeg": 28
+            },
+            "ambient": {
+              "hemiIntensity": 0.46,
+              "hemiSkyHex": "#f4ecff",
+              "hemiGroundHex": "#3b3552"
+            },
+            "ibl": {
+              "intensity": 0.18
+            }
+          },
+          "shading": {
+            "softParam": {
+              "toonyScale": 0.58,
+              "shiftDelta": 0.08,
+              "giScale": 0.8
+            },
+            "uniformEdge": 0.34,
+            "profileEdges": {
+              "skin": 0.34,
+              "hair": 0.42,
+              "cloth": 0.28,
+              "hard": 0.08
+            },
+            "ramp": {
+              "lowerStart": -0.46,
+              "lowerEnd": -0.24,
+              "upperStart": 0.12,
+              "upperEnd": 0.34,
+              "mid": 0.42
+            },
+            "mode": "soft_profile"
+          },
+          "renderer": {
+            "toneMapping": "ACES",
+            "exposure": 0.98,
+            "bloomEnabled": true,
+            "bloomThreshold": 1.8,
+            "bloomStrength": 0.18,
+            "bloomRadius": 0.34,
+            "casEnabled": true,
+            "casSharpness": 0.22,
+            "smaaEnabled": true,
+            "vignetteEnabled": true,
+            "vignetteStrength": 0.08,
+            "anisotropy": 8
+          }
+        },
+        "camera": {
+          "cameraId": "accessory_head",
+          "position": [
+            -0.26674276094124816,
+            1.608402487161165,
+            0.8209498040095536
+          ],
+          "target": [
+            0,
+            1.5176767522931092,
+            0
+          ],
+          "fov": 24,
+          "distance": 0.8679524412001116,
+          "azimuthDeg": -18,
+          "elevationDeg": 6,
+          "targetY": 1.5176767522931092
+        },
+        "isolation": null,
+        "pose": {
+          "mode": "relaxed",
+          "settleSteps": 180,
+          "settleDt": 0.016666666666666666
+        },
+        "hairAssets": {
+          "flowMap": {
+            "url": "/anime-assets/hair_flow_map.png",
+            "loaded": true,
+            "width": 1024,
+            "height": 1024,
+            "reason": null
+          },
+          "strandMask": {
+            "url": "/anime-assets/hair_strand_mask.png",
+            "loaded": true,
+            "width": 1024,
+            "height": 1024,
+            "reason": null
+          }
+        },
+        "hairPbr": {
+          "active": false,
+          "swappedSurfaceSlots": 2,
+          "hiddenOutlineSlots": 2,
+          "hairMeshNames": [
+            "head_00039001",
+            "Spring_01_hair"
+          ],
+          "tangentComputedMeshes": 0,
+          "geometryWithExistingTangents": 0,
+          "tangentStrategy": "derivative-tbn",
+          "mapSourceNames": [
+            "Neeko_Hair_00_HAIR"
+          ],
+          "roughness": 0.3,
+          "metalness": 0,
+          "anisotropy": 0.85
+        },
+        "productionSpecular": {
+          "hair": 0,
+          "metal": 0,
+          "crystal": 0,
+          "ribbon": 0,
+          "cloth": 0.85
+        },
+        "sidecars": {
+          "faceSdfTexture": true,
+          "hairSpecMaskTexture": true,
+          "faceSdfHandles": 1,
+          "desktopCelHandles": 20
+        },
+        "shaderErrors": []
+      },
+      "telemetry": {
+        "drawCalls": 61,
+        "triangles": 167293,
+        "frameMs": 1.3,
+        "renderMode": "composer",
+        "renderer": {
+          "toneMapping": 4,
+          "exposure": 0.98,
+          "outputColorSpace": "srgb",
+          "maxAnisotropy": 16,
+          "webglVersion": 2
+        }
+      },
+      "appliedStateMatches": true
+    },
+    {
+      "id": "calibration__v1_cal_aces_lightbg__three_quarter",
+      "suite": "calibration",
+      "description": "Calibrated combined_v1 under ACES 0.98 on light backdrop — three_quarter",
+      "file": "docs/rendering/evidence/anime_material_lab/g3_composite_xval/calibration__v1_cal_aces_lightbg__three_quarter.png",
+      "bytes": 557483,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "config": {
+        "experimentId": "calibration__v1_cal_aces_lightbg__three_quarter",
+        "camera": "three_quarter",
+        "hair": {
+          "mode": "flow_dual_color",
+          "useFlowMap": true,
+          "maskStrength": 0.46,
+          "maskLo": 0.1,
+          "maskHi": 0.92,
+          "lobe1": {
+            "power": 64,
+            "shift": 0.09,
+            "colorHex": "#93adff",
+            "strength": 0.6
+          },
+          "lobe2": {
+            "power": 30,
+            "shift": -0.16,
+            "colorHex": "#f7b0d0",
+            "strength": 0.18
+          },
+          "litGateMin": 0.04,
+          "litGateMax": 0.46,
+          "colorShadeHex": "#343a8c",
+          "colorShadeMix": 0.28,
+          "colorShadingShiftDelta": 0.06,
+          "colorRimHex": "#a9b8ff",
+          "colorRimStrength": 0.26,
+          "pbr": {
+            "roughness": 0.3,
+            "metalness": 0,
+            "anisotropy": 0.85,
+            "envMapIntensity": 0.7
+          }
+        },
+        "accessory": {
+          "mode": "stylized_v1",
+          "metal": true,
+          "crystal": true,
+          "ribbon": true,
+          "crystalResin": false,
+          "metalStrength": 1.9,
+          "metalEnvStrength": 0.95,
+          "metalGradAHex": "#35416f",
+          "metalGradBHex": "#eadfff",
+          "metalKeyColorHex": "#fff4e6",
+          "metalKeyStrength": 2.1,
+          "metalRimColorHex": "#b8d4ff",
+          "metalRimStrength": 0.7,
+          "crystalRimCoolHex": "#62e4ff",
+          "crystalRimWarmHex": "#ff72ca",
+          "crystalSpecColorHex": "#fff6ff",
+          "crystalInternalAHex": "#45d8ff",
+          "crystalInternalBHex": "#ff74cf",
+          "crystalRimStrength": 2.2,
+          "crystalGlintStrength": 2.8,
+          "crystalInternalStrength": 1.3,
+          "crystalTranslucencyStrength": 1,
+          "ribbonSheenColorHex": "#c4b8ff",
+          "ribbonFuzzColorHex": "#ffe0f2",
+          "ribbonSheenStrength": 0.9,
+          "ribbonFuzzStrength": 0.6
+        },
+        "lighting": {
+          "preset": "layered_v1",
+          "bg": "light",
+          "key": {
+            "azimuthDeg": 32,
+            "elevationDeg": 32,
+            "intensity": 1.25,
+            "colorHex": "#fff0dc"
+          },
+          "fill": {
+            "enabled": true,
+            "azimuthDeg": -55,
+            "elevationDeg": 18,
+            "intensity": 0.42,
+            "colorHex": "#bcc8ff"
+          },
+          "rim": {
+            "intensity": 1.45,
+            "colorHex": "#9fc2ff",
+            "azimuthOffsetDeg": 150,
+            "elevationDeg": 26
+          },
+          "ambient": {
+            "hemiIntensity": 0.42,
+            "hemiSkyHex": "#f2eeff",
+            "hemiGroundHex": "#3a3352"
+          },
+          "ibl": {
+            "intensity": 0.2
+          }
+        },
+        "shading": {
+          "softParam": {
+            "toonyScale": 0.58,
+            "shiftDelta": 0.08,
+            "giScale": 0.8
+          },
+          "uniformEdge": 0.34,
+          "profileEdges": {
+            "skin": 0.34,
+            "hair": 0.42,
+            "cloth": 0.28,
+            "hard": 0.08
+          },
+          "ramp": {
+            "lowerStart": -0.46,
+            "lowerEnd": -0.24,
+            "upperStart": 0.12,
+            "upperEnd": 0.34,
+            "mid": 0.42
+          },
+          "mode": "soft_profile"
+        },
+        "renderer": {
+          "toneMapping": "ACES",
+          "exposure": 0.98,
+          "bloomEnabled": true,
+          "bloomThreshold": 1.8,
+          "bloomStrength": 0.18,
+          "bloomRadius": 0.34,
+          "casEnabled": true,
+          "casSharpness": 0.22,
+          "smaaEnabled": true,
+          "vignetteEnabled": true,
+          "vignetteStrength": 0.08,
+          "anisotropy": 8
+        }
+      },
+      "state": {
+        "experimentId": "calibration__v1_cal_aces_lightbg__three_quarter",
+        "description": "Calibrated combined_v1 under ACES 0.98 on light backdrop — three_quarter",
+        "config": {
+          "experimentId": "calibration__v1_cal_aces_lightbg__three_quarter",
+          "camera": "three_quarter",
+          "hair": {
+            "mode": "flow_dual_color",
+            "useFlowMap": true,
+            "maskStrength": 0.46,
+            "maskLo": 0.1,
+            "maskHi": 0.92,
+            "lobe1": {
+              "power": 64,
+              "shift": 0.09,
+              "colorHex": "#93adff",
+              "strength": 0.6
+            },
+            "lobe2": {
+              "power": 30,
+              "shift": -0.16,
+              "colorHex": "#f7b0d0",
+              "strength": 0.18
+            },
+            "litGateMin": 0.04,
+            "litGateMax": 0.46,
+            "colorShadeHex": "#343a8c",
+            "colorShadeMix": 0.28,
+            "colorShadingShiftDelta": 0.06,
+            "colorRimHex": "#a9b8ff",
+            "colorRimStrength": 0.26,
+            "pbr": {
+              "roughness": 0.3,
+              "metalness": 0,
+              "anisotropy": 0.85,
+              "envMapIntensity": 0.7
+            }
+          },
+          "accessory": {
+            "mode": "stylized_v1",
+            "metal": true,
+            "crystal": true,
+            "ribbon": true,
+            "crystalResin": false,
+            "metalStrength": 1.9,
+            "metalEnvStrength": 0.95,
+            "metalGradAHex": "#35416f",
+            "metalGradBHex": "#eadfff",
+            "metalKeyColorHex": "#fff4e6",
+            "metalKeyStrength": 2.1,
+            "metalRimColorHex": "#b8d4ff",
+            "metalRimStrength": 0.7,
+            "crystalRimCoolHex": "#62e4ff",
+            "crystalRimWarmHex": "#ff72ca",
+            "crystalSpecColorHex": "#fff6ff",
+            "crystalInternalAHex": "#45d8ff",
+            "crystalInternalBHex": "#ff74cf",
+            "crystalRimStrength": 2.2,
+            "crystalGlintStrength": 2.8,
+            "crystalInternalStrength": 1.3,
+            "crystalTranslucencyStrength": 1,
+            "ribbonSheenColorHex": "#c4b8ff",
+            "ribbonFuzzColorHex": "#ffe0f2",
+            "ribbonSheenStrength": 0.9,
+            "ribbonFuzzStrength": 0.6
+          },
+          "lighting": {
+            "preset": "layered_v1",
+            "bg": "light",
+            "key": {
+              "azimuthDeg": 32,
+              "elevationDeg": 32,
+              "intensity": 1.25,
+              "colorHex": "#fff0dc"
+            },
+            "fill": {
+              "enabled": true,
+              "azimuthDeg": -55,
+              "elevationDeg": 18,
+              "intensity": 0.42,
+              "colorHex": "#bcc8ff"
+            },
+            "rim": {
+              "intensity": 1.45,
+              "colorHex": "#9fc2ff",
+              "azimuthOffsetDeg": 150,
+              "elevationDeg": 26
+            },
+            "ambient": {
+              "hemiIntensity": 0.42,
+              "hemiSkyHex": "#f2eeff",
+              "hemiGroundHex": "#3a3352"
+            },
+            "ibl": {
+              "intensity": 0.2
+            }
+          },
+          "shading": {
+            "softParam": {
+              "toonyScale": 0.58,
+              "shiftDelta": 0.08,
+              "giScale": 0.8
+            },
+            "uniformEdge": 0.34,
+            "profileEdges": {
+              "skin": 0.34,
+              "hair": 0.42,
+              "cloth": 0.28,
+              "hard": 0.08
+            },
+            "ramp": {
+              "lowerStart": -0.46,
+              "lowerEnd": -0.24,
+              "upperStart": 0.12,
+              "upperEnd": 0.34,
+              "mid": 0.42
+            },
+            "mode": "soft_profile"
+          },
+          "renderer": {
+            "toneMapping": "ACES",
+            "exposure": 0.98,
+            "bloomEnabled": true,
+            "bloomThreshold": 1.8,
+            "bloomStrength": 0.18,
+            "bloomRadius": 0.34,
+            "casEnabled": true,
+            "casSharpness": 0.22,
+            "smaaEnabled": true,
+            "vignetteEnabled": true,
+            "vignetteStrength": 0.08,
+            "anisotropy": 8
+          }
+        },
+        "camera": {
+          "cameraId": "three_quarter",
+          "position": [
+            -0.8356804597072955,
+            1.6734256909943652,
+            1.3373682949144834
+          ],
+          "target": [
+            0,
+            1.5076767522931092,
+            0
+          ],
+          "fov": 30,
+          "distance": 1.5856823445002037,
+          "azimuthDeg": -32,
+          "elevationDeg": 6,
+          "targetY": 1.5076767522931092
+        },
+        "isolation": null,
+        "pose": {
+          "mode": "relaxed",
+          "settleSteps": 180,
+          "settleDt": 0.016666666666666666
+        },
+        "hairAssets": {
+          "flowMap": {
+            "url": "/anime-assets/hair_flow_map.png",
+            "loaded": true,
+            "width": 1024,
+            "height": 1024,
+            "reason": null
+          },
+          "strandMask": {
+            "url": "/anime-assets/hair_strand_mask.png",
+            "loaded": true,
+            "width": 1024,
+            "height": 1024,
+            "reason": null
+          }
+        },
+        "hairPbr": {
+          "active": false,
+          "swappedSurfaceSlots": 2,
+          "hiddenOutlineSlots": 2,
+          "hairMeshNames": [
+            "head_00039001",
+            "Spring_01_hair"
+          ],
+          "tangentComputedMeshes": 0,
+          "geometryWithExistingTangents": 0,
+          "tangentStrategy": "derivative-tbn",
+          "mapSourceNames": [
+            "Neeko_Hair_00_HAIR"
+          ],
+          "roughness": 0.3,
+          "metalness": 0,
+          "anisotropy": 0.85
+        },
+        "productionSpecular": {
+          "hair": 0,
+          "metal": 0,
+          "crystal": 0,
+          "ribbon": 0,
+          "cloth": 0.85
+        },
+        "sidecars": {
+          "faceSdfTexture": true,
+          "hairSpecMaskTexture": true,
+          "faceSdfHandles": 1,
+          "desktopCelHandles": 20
+        },
+        "shaderErrors": []
+      },
+      "telemetry": {
+        "drawCalls": 61,
+        "triangles": 167293,
+        "frameMs": 1.1,
+        "renderMode": "composer",
+        "renderer": {
+          "toneMapping": 4,
+          "exposure": 0.98,
+          "outputColorSpace": "srgb",
+          "maxAnisotropy": 16,
+          "webglVersion": 2
+        }
+      },
+      "appliedStateMatches": true
+    }
+  ],
+  "masks": [],
+  "isolation": []
+}

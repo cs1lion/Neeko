@@ -1,0 +1,116 @@
+{
+  "method": "fixed normalized crop boxes; neutralBright=luma>0.42 & sat<0.38 (insensitive to blue-grey highlight); see report",
+  "cases": {
+    "hair_closeup@1.00": {
+      "meanRGB": [
+        28.94,
+        35.85,
+        59.04
+      ],
+      "meanLuma": 0.1414,
+      "p95Luma": 0.4705,
+      "neutralBrightPct": 6.879,
+      "clippedPct": 0.0,
+      "darkPct": 75.322
+    },
+    "hair_closeup@0.50": {
+      "meanRGB": [
+        27.22,
+        33.77,
+        56.64
+      ],
+      "meanLuma": 0.1335,
+      "p95Luma": 0.4705,
+      "neutralBrightPct": 6.766,
+      "clippedPct": 0.0,
+      "darkPct": 80.296
+    },
+    "hair_closeup@0.25": {
+      "meanRGB": [
+        26.03,
+        32.31,
+        54.94
+      ],
+      "meanLuma": 0.1279,
+      "p95Luma": 0.4705,
+      "neutralBrightPct": 6.764,
+      "clippedPct": 0.0,
+      "darkPct": 81.173
+    },
+    "hair_closeup@0.00": {
+      "meanRGB": [
+        24.58,
+        30.21,
+        52.39
+      ],
+      "meanLuma": 0.1201,
+      "p95Luma": 0.4705,
+      "neutralBrightPct": 6.763,
+      "clippedPct": 0.0,
+      "darkPct": 81.444
+    },
+    "face_closeup@1.00": {
+      "meanRGB": [
+        33.38,
+        45.04,
+        73.54
+      ],
+      "meanLuma": 0.175,
+      "p95Luma": 0.4425,
+      "neutralBrightPct": 5.224,
+      "clippedPct": 0.0,
+      "darkPct": 64.487
+    },
+    "face_closeup@0.50": {
+      "meanRGB": [
+        28.65,
+        39.4,
+        67.2
+      ],
+      "meanLuma": 0.1534,
+      "p95Luma": 0.4388,
+      "neutralBrightPct": 4.689,
+      "clippedPct": 0.0,
+      "darkPct": 76.749
+    },
+    "face_closeup@0.25": {
+      "meanRGB": [
+        25.39,
+        35.45,
+        62.75
+      ],
+      "meanLuma": 0.1384,
+      "p95Luma": 0.4363,
+      "neutralBrightPct": 4.604,
+      "clippedPct": 0.0,
+      "darkPct": 81.643
+    },
+    "face_closeup@0.00": {
+      "meanRGB": [
+        21.18,
+        29.72,
+        56.19
+      ],
+      "meanLuma": 0.1169,
+      "p95Luma": 0.4358,
+      "neutralBrightPct": 4.55,
+      "clippedPct": 0.0,
+      "darkPct": 82.222
+    },
+    "hair_closeup@diff_1.00_vs_0.00": {
+      "meanAbsDiff": 2.491,
+      "changedPct": 8.66,
+      "max": 171.0
+    },
+    "face_closeup@diff_1.00_vs_0.00": {
+      "meanAbsDiff": 2.019,
+      "changedPct": 6.15,
+      "max": 125.0
+    },
+    "eye_closeup_settled@diff_1.00_vs_0.00": {
+      "meanAbsDiff": 3.389,
+      "changedPct": 7.28,
+      "max": 99.0
+    }
+  }
+}

@@ -22,6 +22,7 @@
     "eval:memory:l3": "tsx scripts/eval-memory-l3.ts",
     "validate:memory-dataset": "tsx scripts/validate-memory-dataset.ts",
     "eval:golden": "tsx scripts/eval-golden.ts",
+    "qa:gate": "node scripts/rendering-lab/qa-gate.mjs",
     "verify:all": "node --disable-warning=ExperimentalWarning --import tsx scripts/verify.ts --pillar=all",
     "verify:chaos": "node --disable-warning=ExperimentalWarning --import tsx scripts/verify.ts --pillar=chaos",
     "verify:agent": "node --disable-warning=ExperimentalWarning --import tsx scripts/verify.ts --pillar=agent",

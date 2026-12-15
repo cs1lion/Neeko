@@ -49,7 +49,7 @@ describe('face-sdf-shader', () => {
     );
 
     // Cache key distinguishes SDF-patched programs
-    expect(mat.customProgramCacheKey()).toContain('neekoFaceSdf:v1');
+    expect(mat.customProgramCacheKey()).toContain('neekoFaceSdf:v2');
   });
 
   it('toggles uHasFaceSdfMap cleanly when binding or clearing an SDF texture', () => {

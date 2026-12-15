@@ -1,0 +1,2837 @@
+{
+  "generatedAt": "2026-12-15T02:15:07.370Z",
+  "baselineDir": "D:/Neeko-project/.claude/worktrees/rendering-lab-g0-e7989f/docs/rendering/evidence/qa_g3_matcap",
+  "candidateDir": "D:/Neeko-project/.claude/worktrees/rendering-lab-g0-e7989f/docs/rendering/evidence/qa_g3_matid",
+  "thresholds": {
+    "maxDc": 90,
+    "dcRelativeMax": 0.1,
+    "trisRelativeMax": 0.015,
+    "clippedMaxPct": 0,
+    "meanRgbMaxAbsDelta": 12,
+    "foregroundPctMaxAbsDelta": 3,
+    "hairBrightMaxAbsDelta": 1.5,
+    "faceRgbMaxAbsDelta": 8,
+    "pairDiffRelativeMax": 0.25
+  },
+  "passed": true,
+  "summary": {
+    "casesCompared": 27,
+    "failures": 0,
+    "warnings": 0
+  },
+  "checks": [
+    {
+      "id": "runtimeErrors",
+      "kind": "runtimeErrors",
+      "passed": true,
+      "baseline": {
+        "consoleErrors": 0,
+        "exceptions": 0
+      },
+      "candidate": {
+        "consoleErrors": 0,
+        "exceptions": 0
+      },
+      "message": "no console errors or exceptions",
+      "severity": "ok"
+    },
+    {
+      "id": "caseCoverage",
+      "kind": "caseCoverage",
+      "passed": true,
+      "baseline": [
+        "front_full",
+        "face_closeup",
+        "left_45",
+        "right_45",
+        "left_side",
+        "right_side",
+        "back",
+        "hair_closeup",
+        "eye_closeup",
+        "expr_happy",
+        "expr_blink",
+        "expr_mouth_aa",
+        "face_light_sweep_neg60",
+        "face_light_sweep_pos60",
+        "night_lamp_rim",
+        "mobile_390x844_silhouette",
+        "relaxed_front_full",
+        "relaxed_left_45",
+        "relaxed_back",
+        "relaxed_hair_closeup",
+        "relaxed_head_yaw_pos35",
+        "relaxed_head_yaw_neg35",
+        "relaxed_head_pitch_down12",
+        "g3_face_closeup_hair_spec0",
+        "g3_hair_closeup_hair_spec0",
+        "g3_eye_closeup_hair_spec0",
+        "g3_relaxed_hair_closeup_hair_spec0"
+      ],
+      "candidate": [
+        "front_full",
+        "face_closeup",
+        "left_45",
+        "right_45",
+        "left_side",
+        "right_side",
+        "back",
+        "hair_closeup",
+        "eye_closeup",
+        "expr_happy",
+        "expr_blink",
+        "expr_mouth_aa",
+        "face_light_sweep_neg60",
+        "face_light_sweep_pos60",
+        "night_lamp_rim",
+        "mobile_390x844_silhouette",
+        "relaxed_front_full",
+        "relaxed_left_45",
+        "relaxed_back",
+        "relaxed_hair_closeup",
+        "relaxed_head_yaw_pos35",
+        "relaxed_head_yaw_neg35",
+        "relaxed_head_pitch_down12",
+        "g3_face_closeup_hair_spec0",
+        "g3_hair_closeup_hair_spec0",
+        "g3_eye_closeup_hair_spec0",
+        "g3_relaxed_hair_closeup_hair_spec0"
+      ],
+      "message": "all 27 baseline case(s) present in candidate",
+      "severity": "ok"
+    },
+    {
+      "id": "front_full:dimensions",
+      "caseId": "front_full",
+      "kind": "dimensions",
+      "passed": true,
+      "baseline": {
+        "width": 1080,
+        "height": 852
+      },
+      "candidate": {
+        "width": 1080,
+        "height": 852
+      },
+      "message": "dimensions 1080x852 match baseline",
+      "severity": "ok"
+    },
+    {
+      "id": "front_full:telemetry:dcRelative",
+      "caseId": "front_full",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= baseline 61 x 1.1 (67.1)",
+      "severity": "ok"
+    },
+    {
+      "id": "front_full:telemetry:dcMax",
+      "caseId": "front_full",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= maxDc 90",
+      "severity": "ok"
+    },
+    {
+      "id": "front_full:telemetry:trisRelative",
+      "caseId": "front_full",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 167293,
+      "candidate": 167293,
+      "delta": 0,
+      "message": "tris 167293 <= baseline 167293 x 1.015 (169802.395)",
+      "severity": "ok"
+    },
+    {
+      "id": "front_full:image:clippedAnyChannelPct",
+      "caseId": "front_full",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 0,
+      "candidate": 0,
+      "delta": 0,
+      "message": "clippedAnyChannelPct 0% <= 0%",
+      "severity": "ok"
+    },
+    {
+      "id": "front_full:image:foregroundMeanRgb",
+      "caseId": "front_full",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": [
+        73.27,
+        75.65,
+        100.15
+      ],
+      "candidate": [
+        73.41,
+        75.77,
+        100.26
+      ],
+      "delta": 0.14,
+      "message": "foreground mean RGB max channel drift 0.14 <= 12",
+      "severity": "ok"
+    },
+    {
+      "id": "front_full:image:foregroundPct",
+      "caseId": "front_full",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 44.06,
+      "candidate": 44.07,
+      "delta": 0.01,
+      "message": "foregroundPct delta 0.01 (abs 0.01) <= 3",
+      "severity": "ok"
+    },
+    {
+      "id": "face_closeup:dimensions",
+      "caseId": "face_closeup",
+      "kind": "dimensions",
+      "passed": true,
+      "baseline": {
+        "width": 1080,
+        "height": 852
+      },
+      "candidate": {
+        "width": 1080,
+        "height": 852
+      },
+      "message": "dimensions 1080x852 match baseline",
+      "severity": "ok"
+    },
+    {
+      "id": "face_closeup:telemetry:dcRelative",
+      "caseId": "face_closeup",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= baseline 61 x 1.1 (67.1)",
+      "severity": "ok"
+    },
+    {
+      "id": "face_closeup:telemetry:dcMax",
+      "caseId": "face_closeup",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= maxDc 90",
+      "severity": "ok"
+    },
+    {
+      "id": "face_closeup:telemetry:trisRelative",
+      "caseId": "face_closeup",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 167293,
+      "candidate": 167293,
+      "delta": 0,
+      "message": "tris 167293 <= baseline 167293 x 1.015 (169802.395)",
+      "severity": "ok"
+    },
+    {
+      "id": "face_closeup:image:clippedAnyChannelPct",
+      "caseId": "face_closeup",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 0,
+      "candidate": 0,
+      "delta": 0,
+      "message": "clippedAnyChannelPct 0% <= 0%",
+      "severity": "ok"
+    },
+    {
+      "id": "face_closeup:image:foregroundMeanRgb",
+      "caseId": "face_closeup",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": [
+        87.73,
+        89.75,
+        111.34
+      ],
+      "candidate": [
+        87.73,
+        89.74,
+        111.32
+      ],
+      "delta": 0.02,
+      "message": "foreground mean RGB max channel drift 0.02 <= 12",
+      "severity": "ok"
+    },
+    {
+      "id": "face_closeup:image:foregroundPct",
+      "caseId": "face_closeup",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 46.34,
+      "candidate": 46.35,
+      "delta": 0.01,
+      "message": "foregroundPct delta 0.01 (abs 0.01) <= 3",
+      "severity": "ok"
+    },
+    {
+      "id": "face_closeup:image:hairCrownNeutralBrightPct",
+      "caseId": "face_closeup",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 8.707,
+      "candidate": 8.707,
+      "delta": 0,
+      "message": "hairCrown.neutralBrightPct delta 0 (abs 0) <= 1.5",
+      "severity": "ok"
+    },
+    {
+      "id": "face_closeup:image:faceSkinMeanRgb",
+      "caseId": "face_closeup",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": [
+        127.26,
+        113.83,
+        113.4
+      ],
+      "candidate": [
+        126.98,
+        113.48,
+        112.98
+      ],
+      "delta": 0.42,
+      "message": "faceSkin mean RGB max channel drift 0.42 <= 8",
+      "severity": "ok"
+    },
+    {
+      "id": "left_45:dimensions",
+      "caseId": "left_45",
+      "kind": "dimensions",
+      "passed": true,
+      "baseline": {
+        "width": 1080,
+        "height": 852
+      },
+      "candidate": {
+        "width": 1080,
+        "height": 852
+      },
+      "message": "dimensions 1080x852 match baseline",
+      "severity": "ok"
+    },
+    {
+      "id": "left_45:telemetry:dcRelative",
+      "caseId": "left_45",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= baseline 61 x 1.1 (67.1)",
+      "severity": "ok"
+    },
+    {
+      "id": "left_45:telemetry:dcMax",
+      "caseId": "left_45",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= maxDc 90",
+      "severity": "ok"
+    },
+    {
+      "id": "left_45:telemetry:trisRelative",
+      "caseId": "left_45",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 167293,
+      "candidate": 167293,
+      "delta": 0,
+      "message": "tris 167293 <= baseline 167293 x 1.015 (169802.395)",
+      "severity": "ok"
+    },
+    {
+      "id": "left_45:image:clippedAnyChannelPct",
+      "caseId": "left_45",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 0,
+      "candidate": 0,
+      "delta": 0,
+      "message": "clippedAnyChannelPct 0% <= 0%",
+      "severity": "ok"
+    },
+    {
+      "id": "left_45:image:foregroundMeanRgb",
+      "caseId": "left_45",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": [
+        74.59,
+        76.37,
+        99.17
+      ],
+      "candidate": [
+        74.72,
+        76.48,
+        99.27
+      ],
+      "delta": 0.13,
+      "message": "foreground mean RGB max channel drift 0.13 <= 12",
+      "severity": "ok"
+    },
+    {
+      "id": "left_45:image:foregroundPct",
+      "caseId": "left_45",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 44.02,
+      "candidate": 44.03,
+      "delta": 0.01,
+      "message": "foregroundPct delta 0.01 (abs 0.01) <= 3",
+      "severity": "ok"
+    },
+    {
+      "id": "right_45:dimensions",
+      "caseId": "right_45",
+      "kind": "dimensions",
+      "passed": true,
+      "baseline": {
+        "width": 1080,
+        "height": 852
+      },
+      "candidate": {
+        "width": 1080,
+        "height": 852
+      },
+      "message": "dimensions 1080x852 match baseline",
+      "severity": "ok"
+    },
+    {
+      "id": "right_45:telemetry:dcRelative",
+      "caseId": "right_45",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= baseline 61 x 1.1 (67.1)",
+      "severity": "ok"
+    },
+    {
+      "id": "right_45:telemetry:dcMax",
+      "caseId": "right_45",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= maxDc 90",
+      "severity": "ok"
+    },
+    {
+      "id": "right_45:telemetry:trisRelative",
+      "caseId": "right_45",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 167293,
+      "candidate": 167293,
+      "delta": 0,
+      "message": "tris 167293 <= baseline 167293 x 1.015 (169802.395)",
+      "severity": "ok"
+    },
+    {
+      "id": "right_45:image:clippedAnyChannelPct",
+      "caseId": "right_45",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 0,
+      "candidate": 0,
+      "delta": 0,
+      "message": "clippedAnyChannelPct 0% <= 0%",
+      "severity": "ok"
+    },
+    {
+      "id": "right_45:image:foregroundMeanRgb",
+      "caseId": "right_45",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": [
+        76.44,
+        77.63,
+        100.29
+      ],
+      "candidate": [
+        76.61,
+        77.77,
+        100.42
+      ],
+      "delta": 0.17,
+      "message": "foreground mean RGB max channel drift 0.17 <= 12",
+      "severity": "ok"
+    },
+    {
+      "id": "right_45:image:foregroundPct",
+      "caseId": "right_45",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 44.91,
+      "candidate": 44.91,
+      "delta": 0,
+      "message": "foregroundPct delta 0 (abs 0) <= 3",
+      "severity": "ok"
+    },
+    {
+      "id": "left_side:dimensions",
+      "caseId": "left_side",
+      "kind": "dimensions",
+      "passed": true,
+      "baseline": {
+        "width": 1080,
+        "height": 852
+      },
+      "candidate": {
+        "width": 1080,
+        "height": 852
+      },
+      "message": "dimensions 1080x852 match baseline",
+      "severity": "ok"
+    },
+    {
+      "id": "left_side:telemetry:dcRelative",
+      "caseId": "left_side",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= baseline 61 x 1.1 (67.1)",
+      "severity": "ok"
+    },
+    {
+      "id": "left_side:telemetry:dcMax",
+      "caseId": "left_side",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= maxDc 90",
+      "severity": "ok"
+    },
+    {
+      "id": "left_side:telemetry:trisRelative",
+      "caseId": "left_side",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 167293,
+      "candidate": 167293,
+      "delta": 0,
+      "message": "tris 167293 <= baseline 167293 x 1.015 (169802.395)",
+      "severity": "ok"
+    },
+    {
+      "id": "left_side:image:clippedAnyChannelPct",
+      "caseId": "left_side",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 0,
+      "candidate": 0,
+      "delta": 0,
+      "message": "clippedAnyChannelPct 0% <= 0%",
+      "severity": "ok"
+    },
+    {
+      "id": "left_side:image:foregroundMeanRgb",
+      "caseId": "left_side",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": [
+        69.58,
+        72.8,
+        94.9
+      ],
+      "candidate": [
+        69.6,
+        72.83,
+        94.93
+      ],
+      "delta": 0.03,
+      "message": "foreground mean RGB max channel drift 0.03 <= 12",
+      "severity": "ok"
+    },
+    {
+      "id": "left_side:image:foregroundPct",
+      "caseId": "left_side",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 38.43,
+      "candidate": 38.43,
+      "delta": 0,
+      "message": "foregroundPct delta 0 (abs 0) <= 3",
+      "severity": "ok"
+    },
+    {
+      "id": "right_side:dimensions",
+      "caseId": "right_side",
+      "kind": "dimensions",
+      "passed": true,
+      "baseline": {
+        "width": 1080,
+        "height": 852
+      },
+      "candidate": {
+        "width": 1080,
+        "height": 852
+      },
+      "message": "dimensions 1080x852 match baseline",
+      "severity": "ok"
+    },
+    {
+      "id": "right_side:telemetry:dcRelative",
+      "caseId": "right_side",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= baseline 61 x 1.1 (67.1)",
+      "severity": "ok"
+    },
+    {
+      "id": "right_side:telemetry:dcMax",
+      "caseId": "right_side",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= maxDc 90",
+      "severity": "ok"
+    },
+    {
+      "id": "right_side:telemetry:trisRelative",
+      "caseId": "right_side",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 167293,
+      "candidate": 167293,
+      "delta": 0,
+      "message": "tris 167293 <= baseline 167293 x 1.015 (169802.395)",
+      "severity": "ok"
+    },
+    {
+      "id": "right_side:image:clippedAnyChannelPct",
+      "caseId": "right_side",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 0,
+      "candidate": 0,
+      "delta": 0,
+      "message": "clippedAnyChannelPct 0% <= 0%",
+      "severity": "ok"
+    },
+    {
+      "id": "right_side:image:foregroundMeanRgb",
+      "caseId": "right_side",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": [
+        66.94,
+        70.44,
+        92.82
+      ],
+      "candidate": [
+        66.97,
+        70.48,
+        92.87
+      ],
+      "delta": 0.05,
+      "message": "foreground mean RGB max channel drift 0.05 <= 12",
+      "severity": "ok"
+    },
+    {
+      "id": "right_side:image:foregroundPct",
+      "caseId": "right_side",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 38.23,
+      "candidate": 38.24,
+      "delta": 0.01,
+      "message": "foregroundPct delta 0.01 (abs 0.01) <= 3",
+      "severity": "ok"
+    },
+    {
+      "id": "back:dimensions",
+      "caseId": "back",
+      "kind": "dimensions",
+      "passed": true,
+      "baseline": {
+        "width": 1080,
+        "height": 852
+      },
+      "candidate": {
+        "width": 1080,
+        "height": 852
+      },
+      "message": "dimensions 1080x852 match baseline",
+      "severity": "ok"
+    },
+    {
+      "id": "back:telemetry:dcRelative",
+      "caseId": "back",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= baseline 61 x 1.1 (67.1)",
+      "severity": "ok"
+    },
+    {
+      "id": "back:telemetry:dcMax",
+      "caseId": "back",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= maxDc 90",
+      "severity": "ok"
+    },
+    {
+      "id": "back:telemetry:trisRelative",
+      "caseId": "back",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 167293,
+      "candidate": 167293,
+      "delta": 0,
+      "message": "tris 167293 <= baseline 167293 x 1.015 (169802.395)",
+      "severity": "ok"
+    },
+    {
+      "id": "back:image:clippedAnyChannelPct",
+      "caseId": "back",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 0,
+      "candidate": 0,
+      "delta": 0,
+      "message": "clippedAnyChannelPct 0% <= 0%",
+      "severity": "ok"
+    },
+    {
+      "id": "back:image:foregroundMeanRgb",
+      "caseId": "back",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": [
+        74.77,
+        77.92,
+        99.39
+      ],
+      "candidate": [
+        74.83,
+        77.98,
+        99.45
+      ],
+      "delta": 0.06,
+      "message": "foreground mean RGB max channel drift 0.06 <= 12",
+      "severity": "ok"
+    },
+    {
+      "id": "back:image:foregroundPct",
+      "caseId": "back",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 44.05,
+      "candidate": 44.08,
+      "delta": 0.03,
+      "message": "foregroundPct delta 0.03 (abs 0.03) <= 3",
+      "severity": "ok"
+    },
+    {
+      "id": "hair_closeup:dimensions",
+      "caseId": "hair_closeup",
+      "kind": "dimensions",
+      "passed": true,
+      "baseline": {
+        "width": 1080,
+        "height": 852
+      },
+      "candidate": {
+        "width": 1080,
+        "height": 852
+      },
+      "message": "dimensions 1080x852 match baseline",
+      "severity": "ok"
+    },
+    {
+      "id": "hair_closeup:telemetry:dcRelative",
+      "caseId": "hair_closeup",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= baseline 61 x 1.1 (67.1)",
+      "severity": "ok"
+    },
+    {
+      "id": "hair_closeup:telemetry:dcMax",
+      "caseId": "hair_closeup",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= maxDc 90",
+      "severity": "ok"
+    },
+    {
+      "id": "hair_closeup:telemetry:trisRelative",
+      "caseId": "hair_closeup",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 167293,
+      "candidate": 167293,
+      "delta": 0,
+      "message": "tris 167293 <= baseline 167293 x 1.015 (169802.395)",
+      "severity": "ok"
+    },
+    {
+      "id": "hair_closeup:image:clippedAnyChannelPct",
+      "caseId": "hair_closeup",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 0,
+      "candidate": 0,
+      "delta": 0,
+      "message": "clippedAnyChannelPct 0% <= 0%",
+      "severity": "ok"
+    },
+    {
+      "id": "hair_closeup:image:foregroundMeanRgb",
+      "caseId": "hair_closeup",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": [
+        75.61,
+        79.49,
+        104.26
+      ],
+      "candidate": [
+        75.6,
+        79.47,
+        104.23
+      ],
+      "delta": 0.03,
+      "message": "foreground mean RGB max channel drift 0.03 <= 12",
+      "severity": "ok"
+    },
+    {
+      "id": "hair_closeup:image:foregroundPct",
+      "caseId": "hair_closeup",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 38.25,
+      "candidate": 38.25,
+      "delta": 0,
+      "message": "foregroundPct delta 0 (abs 0) <= 3",
+      "severity": "ok"
+    },
+    {
+      "id": "hair_closeup:image:hairCrownNeutralBrightPct",
+      "caseId": "hair_closeup",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 6.531,
+      "candidate": 6.531,
+      "delta": 0,
+      "message": "hairCrown.neutralBrightPct delta 0 (abs 0) <= 1.5",
+      "severity": "ok"
+    },
+    {
+      "id": "eye_closeup:dimensions",
+      "caseId": "eye_closeup",
+      "kind": "dimensions",
+      "passed": true,
+      "baseline": {
+        "width": 1080,
+        "height": 852
+      },
+      "candidate": {
+        "width": 1080,
+        "height": 852
+      },
+      "message": "dimensions 1080x852 match baseline",
+      "severity": "ok"
+    },
+    {
+      "id": "eye_closeup:telemetry:dcRelative",
+      "caseId": "eye_closeup",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= baseline 61 x 1.1 (67.1)",
+      "severity": "ok"
+    },
+    {
+      "id": "eye_closeup:telemetry:dcMax",
+      "caseId": "eye_closeup",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= maxDc 90",
+      "severity": "ok"
+    },
+    {
+      "id": "eye_closeup:telemetry:trisRelative",
+      "caseId": "eye_closeup",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 167293,
+      "candidate": 167293,
+      "delta": 0,
+      "message": "tris 167293 <= baseline 167293 x 1.015 (169802.395)",
+      "severity": "ok"
+    },
+    {
+      "id": "eye_closeup:image:clippedAnyChannelPct",
+      "caseId": "eye_closeup",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 0,
+      "candidate": 0,
+      "delta": 0,
+      "message": "clippedAnyChannelPct 0% <= 0%",
+      "severity": "ok"
+    },
+    {
+      "id": "eye_closeup:image:foregroundMeanRgb",
+      "caseId": "eye_closeup",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": [
+        80.05,
+        82.26,
+        105.2
+      ],
+      "candidate": [
+        80.02,
+        82.22,
+        105.14
+      ],
+      "delta": 0.06,
+      "message": "foreground mean RGB max channel drift 0.06 <= 12",
+      "severity": "ok"
+    },
+    {
+      "id": "eye_closeup:image:foregroundPct",
+      "caseId": "eye_closeup",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 71.68,
+      "candidate": 71.68,
+      "delta": 0,
+      "message": "foregroundPct delta 0 (abs 0) <= 3",
+      "severity": "ok"
+    },
+    {
+      "id": "expr_happy:dimensions",
+      "caseId": "expr_happy",
+      "kind": "dimensions",
+      "passed": true,
+      "baseline": {
+        "width": 1080,
+        "height": 852
+      },
+      "candidate": {
+        "width": 1080,
+        "height": 852
+      },
+      "message": "dimensions 1080x852 match baseline",
+      "severity": "ok"
+    },
+    {
+      "id": "expr_happy:telemetry:dcRelative",
+      "caseId": "expr_happy",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= baseline 61 x 1.1 (67.1)",
+      "severity": "ok"
+    },
+    {
+      "id": "expr_happy:telemetry:dcMax",
+      "caseId": "expr_happy",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= maxDc 90",
+      "severity": "ok"
+    },
+    {
+      "id": "expr_happy:telemetry:trisRelative",
+      "caseId": "expr_happy",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 167293,
+      "candidate": 167293,
+      "delta": 0,
+      "message": "tris 167293 <= baseline 167293 x 1.015 (169802.395)",
+      "severity": "ok"
+    },
+    {
+      "id": "expr_happy:image:clippedAnyChannelPct",
+      "caseId": "expr_happy",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 0,
+      "candidate": 0,
+      "delta": 0,
+      "message": "clippedAnyChannelPct 0% <= 0%",
+      "severity": "ok"
+    },
+    {
+      "id": "expr_happy:image:foregroundMeanRgb",
+      "caseId": "expr_happy",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": [
+        87.62,
+        89.52,
+        111.17
+      ],
+      "candidate": [
+        87.64,
+        89.52,
+        111.16
+      ],
+      "delta": 0.02,
+      "message": "foreground mean RGB max channel drift 0.02 <= 12",
+      "severity": "ok"
+    },
+    {
+      "id": "expr_happy:image:foregroundPct",
+      "caseId": "expr_happy",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 46.33,
+      "candidate": 46.34,
+      "delta": 0.01,
+      "message": "foregroundPct delta 0.01 (abs 0.01) <= 3",
+      "severity": "ok"
+    },
+    {
+      "id": "expr_happy:image:hairCrownNeutralBrightPct",
+      "caseId": "expr_happy",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 8.707,
+      "candidate": 8.707,
+      "delta": 0,
+      "message": "hairCrown.neutralBrightPct delta 0 (abs 0) <= 1.5",
+      "severity": "ok"
+    },
+    {
+      "id": "expr_happy:image:faceSkinMeanRgb",
+      "caseId": "expr_happy",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": [
+        128.44,
+        114.14,
+        113.79
+      ],
+      "candidate": [
+        127.8,
+        113.4,
+        113
+      ],
+      "delta": 0.79,
+      "message": "faceSkin mean RGB max channel drift 0.79 <= 8",
+      "severity": "ok"
+    },
+    {
+      "id": "expr_blink:dimensions",
+      "caseId": "expr_blink",
+      "kind": "dimensions",
+      "passed": true,
+      "baseline": {
+        "width": 1080,
+        "height": 852
+      },
+      "candidate": {
+        "width": 1080,
+        "height": 852
+      },
+      "message": "dimensions 1080x852 match baseline",
+      "severity": "ok"
+    },
+    {
+      "id": "expr_blink:telemetry:dcRelative",
+      "caseId": "expr_blink",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= baseline 61 x 1.1 (67.1)",
+      "severity": "ok"
+    },
+    {
+      "id": "expr_blink:telemetry:dcMax",
+      "caseId": "expr_blink",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= maxDc 90",
+      "severity": "ok"
+    },
+    {
+      "id": "expr_blink:telemetry:trisRelative",
+      "caseId": "expr_blink",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 167293,
+      "candidate": 167293,
+      "delta": 0,
+      "message": "tris 167293 <= baseline 167293 x 1.015 (169802.395)",
+      "severity": "ok"
+    },
+    {
+      "id": "expr_blink:image:clippedAnyChannelPct",
+      "caseId": "expr_blink",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 0,
+      "candidate": 0,
+      "delta": 0,
+      "message": "clippedAnyChannelPct 0% <= 0%",
+      "severity": "ok"
+    },
+    {
+      "id": "expr_blink:image:foregroundMeanRgb",
+      "caseId": "expr_blink",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": [
+        88.61,
+        90.23,
+        111.74
+      ],
+      "candidate": [
+        88.64,
+        90.24,
+        111.75
+      ],
+      "delta": 0.03,
+      "message": "foreground mean RGB max channel drift 0.03 <= 12",
+      "severity": "ok"
+    },
+    {
+      "id": "expr_blink:image:foregroundPct",
+      "caseId": "expr_blink",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 46.35,
+      "candidate": 46.36,
+      "delta": 0.01,
+      "message": "foregroundPct delta 0.01 (abs 0.01) <= 3",
+      "severity": "ok"
+    },
+    {
+      "id": "expr_blink:image:hairCrownNeutralBrightPct",
+      "caseId": "expr_blink",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 8.707,
+      "candidate": 8.707,
+      "delta": 0,
+      "message": "hairCrown.neutralBrightPct delta 0 (abs 0) <= 1.5",
+      "severity": "ok"
+    },
+    {
+      "id": "expr_blink:image:faceSkinMeanRgb",
+      "caseId": "expr_blink",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": [
+        139.78,
+        121.05,
+        119.19
+      ],
+      "candidate": [
+        139.78,
+        121.05,
+        119.19
+      ],
+      "delta": 0,
+      "message": "faceSkin mean RGB max channel drift 0 <= 8",
+      "severity": "ok"
+    },
+    {
+      "id": "expr_mouth_aa:dimensions",
+      "caseId": "expr_mouth_aa",
+      "kind": "dimensions",
+      "passed": true,
+      "baseline": {
+        "width": 1080,
+        "height": 852
+      },
+      "candidate": {
+        "width": 1080,
+        "height": 852
+      },
+      "message": "dimensions 1080x852 match baseline",
+      "severity": "ok"
+    },
+    {
+      "id": "expr_mouth_aa:telemetry:dcRelative",
+      "caseId": "expr_mouth_aa",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= baseline 61 x 1.1 (67.1)",
+      "severity": "ok"
+    },
+    {
+      "id": "expr_mouth_aa:telemetry:dcMax",
+      "caseId": "expr_mouth_aa",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= maxDc 90",
+      "severity": "ok"
+    },
+    {
+      "id": "expr_mouth_aa:telemetry:trisRelative",
+      "caseId": "expr_mouth_aa",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 167293,
+      "candidate": 167293,
+      "delta": 0,
+      "message": "tris 167293 <= baseline 167293 x 1.015 (169802.395)",
+      "severity": "ok"
+    },
+    {
+      "id": "expr_mouth_aa:image:clippedAnyChannelPct",
+      "caseId": "expr_mouth_aa",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 0,
+      "candidate": 0,
+      "delta": 0,
+      "message": "clippedAnyChannelPct 0% <= 0%",
+      "severity": "ok"
+    },
+    {
+      "id": "expr_mouth_aa:image:foregroundMeanRgb",
+      "caseId": "expr_mouth_aa",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": [
+        87.6,
+        89.59,
+        111.2
+      ],
+      "candidate": [
+        87.63,
+        89.6,
+        111.21
+      ],
+      "delta": 0.03,
+      "message": "foreground mean RGB max channel drift 0.03 <= 12",
+      "severity": "ok"
+    },
+    {
+      "id": "expr_mouth_aa:image:foregroundPct",
+      "caseId": "expr_mouth_aa",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 46.34,
+      "candidate": 46.35,
+      "delta": 0.01,
+      "message": "foregroundPct delta 0.01 (abs 0.01) <= 3",
+      "severity": "ok"
+    },
+    {
+      "id": "expr_mouth_aa:image:hairCrownNeutralBrightPct",
+      "caseId": "expr_mouth_aa",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 8.707,
+      "candidate": 8.707,
+      "delta": 0,
+      "message": "hairCrown.neutralBrightPct delta 0 (abs 0) <= 1.5",
+      "severity": "ok"
+    },
+    {
+      "id": "expr_mouth_aa:image:faceSkinMeanRgb",
+      "caseId": "expr_mouth_aa",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": [
+        127.26,
+        113.83,
+        113.4
+      ],
+      "candidate": [
+        126.98,
+        113.48,
+        112.98
+      ],
+      "delta": 0.42,
+      "message": "faceSkin mean RGB max channel drift 0.42 <= 8",
+      "severity": "ok"
+    },
+    {
+      "id": "face_light_sweep_neg60:dimensions",
+      "caseId": "face_light_sweep_neg60",
+      "kind": "dimensions",
+      "passed": true,
+      "baseline": {
+        "width": 1080,
+        "height": 852
+      },
+      "candidate": {
+        "width": 1080,
+        "height": 852
+      },
+      "message": "dimensions 1080x852 match baseline",
+      "severity": "ok"
+    },
+    {
+      "id": "face_light_sweep_neg60:telemetry:dcRelative",
+      "caseId": "face_light_sweep_neg60",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= baseline 61 x 1.1 (67.1)",
+      "severity": "ok"
+    },
+    {
+      "id": "face_light_sweep_neg60:telemetry:dcMax",
+      "caseId": "face_light_sweep_neg60",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= maxDc 90",
+      "severity": "ok"
+    },
+    {
+      "id": "face_light_sweep_neg60:telemetry:trisRelative",
+      "caseId": "face_light_sweep_neg60",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 167293,
+      "candidate": 167293,
+      "delta": 0,
+      "message": "tris 167293 <= baseline 167293 x 1.015 (169802.395)",
+      "severity": "ok"
+    },
+    {
+      "id": "face_light_sweep_neg60:image:clippedAnyChannelPct",
+      "caseId": "face_light_sweep_neg60",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 0,
+      "candidate": 0,
+      "delta": 0,
+      "message": "clippedAnyChannelPct 0% <= 0%",
+      "severity": "ok"
+    },
+    {
+      "id": "face_light_sweep_neg60:image:foregroundMeanRgb",
+      "caseId": "face_light_sweep_neg60",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": [
+        87.03,
+        88.92,
+        111.8
+      ],
+      "candidate": [
+        87.02,
+        88.91,
+        111.77
+      ],
+      "delta": 0.03,
+      "message": "foreground mean RGB max channel drift 0.03 <= 12",
+      "severity": "ok"
+    },
+    {
+      "id": "face_light_sweep_neg60:image:foregroundPct",
+      "caseId": "face_light_sweep_neg60",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 46.38,
+      "candidate": 46.38,
+      "delta": 0,
+      "message": "foregroundPct delta 0 (abs 0) <= 3",
+      "severity": "ok"
+    },
+    {
+      "id": "face_light_sweep_neg60:image:hairCrownNeutralBrightPct",
+      "caseId": "face_light_sweep_neg60",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 8.332,
+      "candidate": 8.332,
+      "delta": 0,
+      "message": "hairCrown.neutralBrightPct delta 0 (abs 0) <= 1.5",
+      "severity": "ok"
+    },
+    {
+      "id": "face_light_sweep_neg60:image:faceSkinMeanRgb",
+      "caseId": "face_light_sweep_neg60",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": [
+        127.06,
+        112.57,
+        113.22
+      ],
+      "candidate": [
+        126.78,
+        112.22,
+        112.87
+      ],
+      "delta": 0.35,
+      "message": "faceSkin mean RGB max channel drift 0.35 <= 8",
+      "severity": "ok"
+    },
+    {
+      "id": "face_light_sweep_pos60:dimensions",
+      "caseId": "face_light_sweep_pos60",
+      "kind": "dimensions",
+      "passed": true,
+      "baseline": {
+        "width": 1080,
+        "height": 852
+      },
+      "candidate": {
+        "width": 1080,
+        "height": 852
+      },
+      "message": "dimensions 1080x852 match baseline",
+      "severity": "ok"
+    },
+    {
+      "id": "face_light_sweep_pos60:telemetry:dcRelative",
+      "caseId": "face_light_sweep_pos60",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= baseline 61 x 1.1 (67.1)",
+      "severity": "ok"
+    },
+    {
+      "id": "face_light_sweep_pos60:telemetry:dcMax",
+      "caseId": "face_light_sweep_pos60",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= maxDc 90",
+      "severity": "ok"
+    },
+    {
+      "id": "face_light_sweep_pos60:telemetry:trisRelative",
+      "caseId": "face_light_sweep_pos60",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 167293,
+      "candidate": 167293,
+      "delta": 0,
+      "message": "tris 167293 <= baseline 167293 x 1.015 (169802.395)",
+      "severity": "ok"
+    },
+    {
+      "id": "face_light_sweep_pos60:image:clippedAnyChannelPct",
+      "caseId": "face_light_sweep_pos60",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 0,
+      "candidate": 0,
+      "delta": 0,
+      "message": "clippedAnyChannelPct 0% <= 0%",
+      "severity": "ok"
+    },
+    {
+      "id": "face_light_sweep_pos60:image:foregroundMeanRgb",
+      "caseId": "face_light_sweep_pos60",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": [
+        87.07,
+        88.87,
+        110.66
+      ],
+      "candidate": [
+        87.07,
+        88.85,
+        110.63
+      ],
+      "delta": 0.03,
+      "message": "foreground mean RGB max channel drift 0.03 <= 12",
+      "severity": "ok"
+    },
+    {
+      "id": "face_light_sweep_pos60:image:foregroundPct",
+      "caseId": "face_light_sweep_pos60",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 46.15,
+      "candidate": 46.15,
+      "delta": 0,
+      "message": "foregroundPct delta 0 (abs 0) <= 3",
+      "severity": "ok"
+    },
+    {
+      "id": "face_light_sweep_pos60:image:hairCrownNeutralBrightPct",
+      "caseId": "face_light_sweep_pos60",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 8.297,
+      "candidate": 8.297,
+      "delta": 0,
+      "message": "hairCrown.neutralBrightPct delta 0 (abs 0) <= 1.5",
+      "severity": "ok"
+    },
+    {
+      "id": "face_light_sweep_pos60:image:faceSkinMeanRgb",
+      "caseId": "face_light_sweep_pos60",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": [
+        126.65,
+        112.19,
+        112.16
+      ],
+      "candidate": [
+        126.35,
+        111.83,
+        111.74
+      ],
+      "delta": 0.42,
+      "message": "faceSkin mean RGB max channel drift 0.42 <= 8",
+      "severity": "ok"
+    },
+    {
+      "id": "night_lamp_rim:dimensions",
+      "caseId": "night_lamp_rim",
+      "kind": "dimensions",
+      "passed": true,
+      "baseline": {
+        "width": 1080,
+        "height": 852
+      },
+      "candidate": {
+        "width": 1080,
+        "height": 852
+      },
+      "message": "dimensions 1080x852 match baseline",
+      "severity": "ok"
+    },
+    {
+      "id": "night_lamp_rim:telemetry:dcRelative",
+      "caseId": "night_lamp_rim",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= baseline 61 x 1.1 (67.1)",
+      "severity": "ok"
+    },
+    {
+      "id": "night_lamp_rim:telemetry:dcMax",
+      "caseId": "night_lamp_rim",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= maxDc 90",
+      "severity": "ok"
+    },
+    {
+      "id": "night_lamp_rim:telemetry:trisRelative",
+      "caseId": "night_lamp_rim",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 167293,
+      "candidate": 167293,
+      "delta": 0,
+      "message": "tris 167293 <= baseline 167293 x 1.015 (169802.395)",
+      "severity": "ok"
+    },
+    {
+      "id": "night_lamp_rim:image:clippedAnyChannelPct",
+      "caseId": "night_lamp_rim",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 0,
+      "candidate": 0,
+      "delta": 0,
+      "message": "clippedAnyChannelPct 0% <= 0%",
+      "severity": "ok"
+    },
+    {
+      "id": "night_lamp_rim:image:foregroundMeanRgb",
+      "caseId": "night_lamp_rim",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": [
+        110.58,
+        103.53,
+        123.22
+      ],
+      "candidate": [
+        110.69,
+        103.6,
+        123.26
+      ],
+      "delta": 0.11,
+      "message": "foreground mean RGB max channel drift 0.11 <= 12",
+      "severity": "ok"
+    },
+    {
+      "id": "night_lamp_rim:image:foregroundPct",
+      "caseId": "night_lamp_rim",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 42.54,
+      "candidate": 42.56,
+      "delta": 0.02,
+      "message": "foregroundPct delta 0.02 (abs 0.02) <= 3",
+      "severity": "ok"
+    },
+    {
+      "id": "mobile_390x844_silhouette:dimensions",
+      "caseId": "mobile_390x844_silhouette",
+      "kind": "dimensions",
+      "passed": true,
+      "baseline": {
+        "width": 386,
+        "height": 840
+      },
+      "candidate": {
+        "width": 386,
+        "height": 840
+      },
+      "message": "dimensions 386x840 match baseline",
+      "severity": "ok"
+    },
+    {
+      "id": "mobile_390x844_silhouette:telemetry:dcRelative",
+      "caseId": "mobile_390x844_silhouette",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 43,
+      "candidate": 43,
+      "delta": 0,
+      "message": "DC 43 <= baseline 43 x 1.1 (47.3)",
+      "severity": "ok"
+    },
+    {
+      "id": "mobile_390x844_silhouette:telemetry:dcMax",
+      "caseId": "mobile_390x844_silhouette",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 43,
+      "candidate": 43,
+      "delta": 0,
+      "message": "DC 43 <= maxDc 90",
+      "severity": "ok"
+    },
+    {
+      "id": "mobile_390x844_silhouette:telemetry:trisRelative",
+      "caseId": "mobile_390x844_silhouette",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 167275,
+      "candidate": 167275,
+      "delta": 0,
+      "message": "tris 167275 <= baseline 167275 x 1.015 (169784.125)",
+      "severity": "ok"
+    },
+    {
+      "id": "mobile_390x844_silhouette:image:clippedAnyChannelPct",
+      "caseId": "mobile_390x844_silhouette",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 0,
+      "candidate": 0,
+      "delta": 0,
+      "message": "clippedAnyChannelPct 0% <= 0%",
+      "severity": "ok"
+    },
+    {
+      "id": "mobile_390x844_silhouette:image:foregroundMeanRgb",
+      "caseId": "mobile_390x844_silhouette",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": [
+        24.74,
+        26.24,
+        37.11
+      ],
+      "candidate": [
+        24.74,
+        26.24,
+        37.11
+      ],
+      "delta": 0,
+      "message": "foreground mean RGB max channel drift 0 <= 12",
+      "severity": "ok"
+    },
+    {
+      "id": "mobile_390x844_silhouette:image:foregroundPct",
+      "caseId": "mobile_390x844_silhouette",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 63.72,
+      "candidate": 63.72,
+      "delta": 0,
+      "message": "foregroundPct delta 0 (abs 0) <= 3",
+      "severity": "ok"
+    },
+    {
+      "id": "relaxed_front_full:dimensions",
+      "caseId": "relaxed_front_full",
+      "kind": "dimensions",
+      "passed": true,
+      "baseline": {
+        "width": 1080,
+        "height": 852
+      },
+      "candidate": {
+        "width": 1080,
+        "height": 852
+      },
+      "message": "dimensions 1080x852 match baseline",
+      "severity": "ok"
+    },
+    {
+      "id": "relaxed_front_full:telemetry:dcRelative",
+      "caseId": "relaxed_front_full",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= baseline 61 x 1.1 (67.1)",
+      "severity": "ok"
+    },
+    {
+      "id": "relaxed_front_full:telemetry:dcMax",
+      "caseId": "relaxed_front_full",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= maxDc 90",
+      "severity": "ok"
+    },
+    {
+      "id": "relaxed_front_full:telemetry:trisRelative",
+      "caseId": "relaxed_front_full",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 167293,
+      "candidate": 167293,
+      "delta": 0,
+      "message": "tris 167293 <= baseline 167293 x 1.015 (169802.395)",
+      "severity": "ok"
+    },
+    {
+      "id": "relaxed_front_full:image:clippedAnyChannelPct",
+      "caseId": "relaxed_front_full",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 0,
+      "candidate": 0,
+      "delta": 0,
+      "message": "clippedAnyChannelPct 0% <= 0%",
+      "severity": "ok"
+    },
+    {
+      "id": "relaxed_front_full:image:foregroundMeanRgb",
+      "caseId": "relaxed_front_full",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": [
+        71.74,
+        74.18,
+        98.79
+      ],
+      "candidate": [
+        71.88,
+        74.3,
+        98.89
+      ],
+      "delta": 0.14,
+      "message": "foreground mean RGB max channel drift 0.14 <= 12",
+      "severity": "ok"
+    },
+    {
+      "id": "relaxed_front_full:image:foregroundPct",
+      "caseId": "relaxed_front_full",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 41.72,
+      "candidate": 41.74,
+      "delta": 0.02,
+      "message": "foregroundPct delta 0.02 (abs 0.02) <= 3",
+      "severity": "ok"
+    },
+    {
+      "id": "relaxed_left_45:dimensions",
+      "caseId": "relaxed_left_45",
+      "kind": "dimensions",
+      "passed": true,
+      "baseline": {
+        "width": 1080,
+        "height": 852
+      },
+      "candidate": {
+        "width": 1080,
+        "height": 852
+      },
+      "message": "dimensions 1080x852 match baseline",
+      "severity": "ok"
+    },
+    {
+      "id": "relaxed_left_45:telemetry:dcRelative",
+      "caseId": "relaxed_left_45",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= baseline 61 x 1.1 (67.1)",
+      "severity": "ok"
+    },
+    {
+      "id": "relaxed_left_45:telemetry:dcMax",
+      "caseId": "relaxed_left_45",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= maxDc 90",
+      "severity": "ok"
+    },
+    {
+      "id": "relaxed_left_45:telemetry:trisRelative",
+      "caseId": "relaxed_left_45",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 167293,
+      "candidate": 167293,
+      "delta": 0,
+      "message": "tris 167293 <= baseline 167293 x 1.015 (169802.395)",
+      "severity": "ok"
+    },
+    {
+      "id": "relaxed_left_45:image:clippedAnyChannelPct",
+      "caseId": "relaxed_left_45",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 0,
+      "candidate": 0,
+      "delta": 0,
+      "message": "clippedAnyChannelPct 0% <= 0%",
+      "severity": "ok"
+    },
+    {
+      "id": "relaxed_left_45:image:foregroundMeanRgb",
+      "caseId": "relaxed_left_45",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": [
+        74.07,
+        75.67,
+        97.76
+      ],
+      "candidate": [
+        74.23,
+        75.81,
+        97.89
+      ],
+      "delta": 0.16,
+      "message": "foreground mean RGB max channel drift 0.16 <= 12",
+      "severity": "ok"
+    },
+    {
+      "id": "relaxed_left_45:image:foregroundPct",
+      "caseId": "relaxed_left_45",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 40.51,
+      "candidate": 40.51,
+      "delta": 0,
+      "message": "foregroundPct delta 0 (abs 0) <= 3",
+      "severity": "ok"
+    },
+    {
+      "id": "relaxed_back:dimensions",
+      "caseId": "relaxed_back",
+      "kind": "dimensions",
+      "passed": true,
+      "baseline": {
+        "width": 1080,
+        "height": 852
+      },
+      "candidate": {
+        "width": 1080,
+        "height": 852
+      },
+      "message": "dimensions 1080x852 match baseline",
+      "severity": "ok"
+    },
+    {
+      "id": "relaxed_back:telemetry:dcRelative",
+      "caseId": "relaxed_back",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= baseline 61 x 1.1 (67.1)",
+      "severity": "ok"
+    },
+    {
+      "id": "relaxed_back:telemetry:dcMax",
+      "caseId": "relaxed_back",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= maxDc 90",
+      "severity": "ok"
+    },
+    {
+      "id": "relaxed_back:telemetry:trisRelative",
+      "caseId": "relaxed_back",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 167293,
+      "candidate": 167293,
+      "delta": 0,
+      "message": "tris 167293 <= baseline 167293 x 1.015 (169802.395)",
+      "severity": "ok"
+    },
+    {
+      "id": "relaxed_back:image:clippedAnyChannelPct",
+      "caseId": "relaxed_back",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 0,
+      "candidate": 0,
+      "delta": 0,
+      "message": "clippedAnyChannelPct 0% <= 0%",
+      "severity": "ok"
+    },
+    {
+      "id": "relaxed_back:image:foregroundMeanRgb",
+      "caseId": "relaxed_back",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": [
+        73.84,
+        76.86,
+        97.66
+      ],
+      "candidate": [
+        73.91,
+        76.92,
+        97.72
+      ],
+      "delta": 0.07,
+      "message": "foreground mean RGB max channel drift 0.07 <= 12",
+      "severity": "ok"
+    },
+    {
+      "id": "relaxed_back:image:foregroundPct",
+      "caseId": "relaxed_back",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 41.97,
+      "candidate": 42,
+      "delta": 0.03,
+      "message": "foregroundPct delta 0.03 (abs 0.03) <= 3",
+      "severity": "ok"
+    },
+    {
+      "id": "relaxed_hair_closeup:dimensions",
+      "caseId": "relaxed_hair_closeup",
+      "kind": "dimensions",
+      "passed": true,
+      "baseline": {
+        "width": 1080,
+        "height": 852
+      },
+      "candidate": {
+        "width": 1080,
+        "height": 852
+      },
+      "message": "dimensions 1080x852 match baseline",
+      "severity": "ok"
+    },
+    {
+      "id": "relaxed_hair_closeup:telemetry:dcRelative",
+      "caseId": "relaxed_hair_closeup",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= baseline 61 x 1.1 (67.1)",
+      "severity": "ok"
+    },
+    {
+      "id": "relaxed_hair_closeup:telemetry:dcMax",
+      "caseId": "relaxed_hair_closeup",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= maxDc 90",
+      "severity": "ok"
+    },
+    {
+      "id": "relaxed_hair_closeup:telemetry:trisRelative",
+      "caseId": "relaxed_hair_closeup",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 167293,
+      "candidate": 167293,
+      "delta": 0,
+      "message": "tris 167293 <= baseline 167293 x 1.015 (169802.395)",
+      "severity": "ok"
+    },
+    {
+      "id": "relaxed_hair_closeup:image:clippedAnyChannelPct",
+      "caseId": "relaxed_hair_closeup",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 0,
+      "candidate": 0,
+      "delta": 0,
+      "message": "clippedAnyChannelPct 0% <= 0%",
+      "severity": "ok"
+    },
+    {
+      "id": "relaxed_hair_closeup:image:foregroundMeanRgb",
+      "caseId": "relaxed_hair_closeup",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": [
+        63.61,
+        68.82,
+        95.25
+      ],
+      "candidate": [
+        63.61,
+        68.82,
+        95.25
+      ],
+      "delta": 0,
+      "message": "foreground mean RGB max channel drift 0 <= 12",
+      "severity": "ok"
+    },
+    {
+      "id": "relaxed_hair_closeup:image:foregroundPct",
+      "caseId": "relaxed_hair_closeup",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 37.83,
+      "candidate": 37.82,
+      "delta": -0.01,
+      "message": "foregroundPct delta -0.01 (abs 0.01) <= 3",
+      "severity": "ok"
+    },
+    {
+      "id": "relaxed_head_yaw_pos35:dimensions",
+      "caseId": "relaxed_head_yaw_pos35",
+      "kind": "dimensions",
+      "passed": true,
+      "baseline": {
+        "width": 1080,
+        "height": 852
+      },
+      "candidate": {
+        "width": 1080,
+        "height": 852
+      },
+      "message": "dimensions 1080x852 match baseline",
+      "severity": "ok"
+    },
+    {
+      "id": "relaxed_head_yaw_pos35:telemetry:dcRelative",
+      "caseId": "relaxed_head_yaw_pos35",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= baseline 61 x 1.1 (67.1)",
+      "severity": "ok"
+    },
+    {
+      "id": "relaxed_head_yaw_pos35:telemetry:dcMax",
+      "caseId": "relaxed_head_yaw_pos35",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= maxDc 90",
+      "severity": "ok"
+    },
+    {
+      "id": "relaxed_head_yaw_pos35:telemetry:trisRelative",
+      "caseId": "relaxed_head_yaw_pos35",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 167293,
+      "candidate": 167293,
+      "delta": 0,
+      "message": "tris 167293 <= baseline 167293 x 1.015 (169802.395)",
+      "severity": "ok"
+    },
+    {
+      "id": "relaxed_head_yaw_pos35:image:clippedAnyChannelPct",
+      "caseId": "relaxed_head_yaw_pos35",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 0,
+      "candidate": 0,
+      "delta": 0,
+      "message": "clippedAnyChannelPct 0% <= 0%",
+      "severity": "ok"
+    },
+    {
+      "id": "relaxed_head_yaw_pos35:image:foregroundMeanRgb",
+      "caseId": "relaxed_head_yaw_pos35",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": [
+        75.18,
+        79.03,
+        103
+      ],
+      "candidate": [
+        75.14,
+        78.99,
+        102.96
+      ],
+      "delta": 0.04,
+      "message": "foreground mean RGB max channel drift 0.04 <= 12",
+      "severity": "ok"
+    },
+    {
+      "id": "relaxed_head_yaw_pos35:image:foregroundPct",
+      "caseId": "relaxed_head_yaw_pos35",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 37.03,
+      "candidate": 37.03,
+      "delta": 0,
+      "message": "foregroundPct delta 0 (abs 0) <= 3",
+      "severity": "ok"
+    },
+    {
+      "id": "relaxed_head_yaw_neg35:dimensions",
+      "caseId": "relaxed_head_yaw_neg35",
+      "kind": "dimensions",
+      "passed": true,
+      "baseline": {
+        "width": 1080,
+        "height": 852
+      },
+      "candidate": {
+        "width": 1080,
+        "height": 852
+      },
+      "message": "dimensions 1080x852 match baseline",
+      "severity": "ok"
+    },
+    {
+      "id": "relaxed_head_yaw_neg35:telemetry:dcRelative",
+      "caseId": "relaxed_head_yaw_neg35",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= baseline 61 x 1.1 (67.1)",
+      "severity": "ok"
+    },
+    {
+      "id": "relaxed_head_yaw_neg35:telemetry:dcMax",
+      "caseId": "relaxed_head_yaw_neg35",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= maxDc 90",
+      "severity": "ok"
+    },
+    {
+      "id": "relaxed_head_yaw_neg35:telemetry:trisRelative",
+      "caseId": "relaxed_head_yaw_neg35",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 167293,
+      "candidate": 167293,
+      "delta": 0,
+      "message": "tris 167293 <= baseline 167293 x 1.015 (169802.395)",
+      "severity": "ok"
+    },
+    {
+      "id": "relaxed_head_yaw_neg35:image:clippedAnyChannelPct",
+      "caseId": "relaxed_head_yaw_neg35",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 0,
+      "candidate": 0,
+      "delta": 0,
+      "message": "clippedAnyChannelPct 0% <= 0%",
+      "severity": "ok"
+    },
+    {
+      "id": "relaxed_head_yaw_neg35:image:foregroundMeanRgb",
+      "caseId": "relaxed_head_yaw_neg35",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": [
+        74.31,
+        78.2,
+        102.22
+      ],
+      "candidate": [
+        74.28,
+        78.14,
+        102.17
+      ],
+      "delta": 0.06,
+      "message": "foreground mean RGB max channel drift 0.06 <= 12",
+      "severity": "ok"
+    },
+    {
+      "id": "relaxed_head_yaw_neg35:image:foregroundPct",
+      "caseId": "relaxed_head_yaw_neg35",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 36.22,
+      "candidate": 36.22,
+      "delta": 0,
+      "message": "foregroundPct delta 0 (abs 0) <= 3",
+      "severity": "ok"
+    },
+    {
+      "id": "relaxed_head_pitch_down12:dimensions",
+      "caseId": "relaxed_head_pitch_down12",
+      "kind": "dimensions",
+      "passed": true,
+      "baseline": {
+        "width": 1080,
+        "height": 852
+      },
+      "candidate": {
+        "width": 1080,
+        "height": 852
+      },
+      "message": "dimensions 1080x852 match baseline",
+      "severity": "ok"
+    },
+    {
+      "id": "relaxed_head_pitch_down12:telemetry:dcRelative",
+      "caseId": "relaxed_head_pitch_down12",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= baseline 61 x 1.1 (67.1)",
+      "severity": "ok"
+    },
+    {
+      "id": "relaxed_head_pitch_down12:telemetry:dcMax",
+      "caseId": "relaxed_head_pitch_down12",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= maxDc 90",
+      "severity": "ok"
+    },
+    {
+      "id": "relaxed_head_pitch_down12:telemetry:trisRelative",
+      "caseId": "relaxed_head_pitch_down12",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 167293,
+      "candidate": 167293,
+      "delta": 0,
+      "message": "tris 167293 <= baseline 167293 x 1.015 (169802.395)",
+      "severity": "ok"
+    },
+    {
+      "id": "relaxed_head_pitch_down12:image:clippedAnyChannelPct",
+      "caseId": "relaxed_head_pitch_down12",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 0,
+      "candidate": 0,
+      "delta": 0,
+      "message": "clippedAnyChannelPct 0% <= 0%",
+      "severity": "ok"
+    },
+    {
+      "id": "relaxed_head_pitch_down12:image:foregroundMeanRgb",
+      "caseId": "relaxed_head_pitch_down12",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": [
+        73.76,
+        77.38,
+        101.91
+      ],
+      "candidate": [
+        73.72,
+        77.34,
+        101.87
+      ],
+      "delta": 0.04,
+      "message": "foreground mean RGB max channel drift 0.04 <= 12",
+      "severity": "ok"
+    },
+    {
+      "id": "relaxed_head_pitch_down12:image:foregroundPct",
+      "caseId": "relaxed_head_pitch_down12",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 37.94,
+      "candidate": 37.95,
+      "delta": 0.01,
+      "message": "foregroundPct delta 0.01 (abs 0.01) <= 3",
+      "severity": "ok"
+    },
+    {
+      "id": "g3_face_closeup_hair_spec0:dimensions",
+      "caseId": "g3_face_closeup_hair_spec0",
+      "kind": "dimensions",
+      "passed": true,
+      "baseline": {
+        "width": 1080,
+        "height": 852
+      },
+      "candidate": {
+        "width": 1080,
+        "height": 852
+      },
+      "message": "dimensions 1080x852 match baseline",
+      "severity": "ok"
+    },
+    {
+      "id": "g3_face_closeup_hair_spec0:telemetry:dcRelative",
+      "caseId": "g3_face_closeup_hair_spec0",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= baseline 61 x 1.1 (67.1)",
+      "severity": "ok"
+    },
+    {
+      "id": "g3_face_closeup_hair_spec0:telemetry:dcMax",
+      "caseId": "g3_face_closeup_hair_spec0",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= maxDc 90",
+      "severity": "ok"
+    },
+    {
+      "id": "g3_face_closeup_hair_spec0:telemetry:trisRelative",
+      "caseId": "g3_face_closeup_hair_spec0",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 167293,
+      "candidate": 167293,
+      "delta": 0,
+      "message": "tris 167293 <= baseline 167293 x 1.015 (169802.395)",
+      "severity": "ok"
+    },
+    {
+      "id": "g3_face_closeup_hair_spec0:image:clippedAnyChannelPct",
+      "caseId": "g3_face_closeup_hair_spec0",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 0,
+      "candidate": 0,
+      "delta": 0,
+      "message": "clippedAnyChannelPct 0% <= 0%",
+      "severity": "ok"
+    },
+    {
+      "id": "g3_face_closeup_hair_spec0:image:foregroundMeanRgb",
+      "caseId": "g3_face_closeup_hair_spec0",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": [
+        87.73,
+        89.75,
+        111.34
+      ],
+      "candidate": [
+        87.73,
+        89.74,
+        111.32
+      ],
+      "delta": 0.02,
+      "message": "foreground mean RGB max channel drift 0.02 <= 12",
+      "severity": "ok"
+    },
+    {
+      "id": "g3_face_closeup_hair_spec0:image:foregroundPct",
+      "caseId": "g3_face_closeup_hair_spec0",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 46.34,
+      "candidate": 46.35,
+      "delta": 0.01,
+      "message": "foregroundPct delta 0.01 (abs 0.01) <= 3",
+      "severity": "ok"
+    },
+    {
+      "id": "g3_face_closeup_hair_spec0:image:hairCrownNeutralBrightPct",
+      "caseId": "g3_face_closeup_hair_spec0",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 8.707,
+      "candidate": 8.707,
+      "delta": 0,
+      "message": "hairCrown.neutralBrightPct delta 0 (abs 0) <= 1.5",
+      "severity": "ok"
+    },
+    {
+      "id": "g3_face_closeup_hair_spec0:image:faceSkinMeanRgb",
+      "caseId": "g3_face_closeup_hair_spec0",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": [
+        127.26,
+        113.83,
+        113.4
+      ],
+      "candidate": [
+        126.98,
+        113.48,
+        112.98
+      ],
+      "delta": 0.42,
+      "message": "faceSkin mean RGB max channel drift 0.42 <= 8",
+      "severity": "ok"
+    },
+    {
+      "id": "g3_hair_closeup_hair_spec0:dimensions",
+      "caseId": "g3_hair_closeup_hair_spec0",
+      "kind": "dimensions",
+      "passed": true,
+      "baseline": {
+        "width": 1080,
+        "height": 852
+      },
+      "candidate": {
+        "width": 1080,
+        "height": 852
+      },
+      "message": "dimensions 1080x852 match baseline",
+      "severity": "ok"
+    },
+    {
+      "id": "g3_hair_closeup_hair_spec0:telemetry:dcRelative",
+      "caseId": "g3_hair_closeup_hair_spec0",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= baseline 61 x 1.1 (67.1)",
+      "severity": "ok"
+    },
+    {
+      "id": "g3_hair_closeup_hair_spec0:telemetry:dcMax",
+      "caseId": "g3_hair_closeup_hair_spec0",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= maxDc 90",
+      "severity": "ok"
+    },
+    {
+      "id": "g3_hair_closeup_hair_spec0:telemetry:trisRelative",
+      "caseId": "g3_hair_closeup_hair_spec0",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 167293,
+      "candidate": 167293,
+      "delta": 0,
+      "message": "tris 167293 <= baseline 167293 x 1.015 (169802.395)",
+      "severity": "ok"
+    },
+    {
+      "id": "g3_hair_closeup_hair_spec0:image:clippedAnyChannelPct",
+      "caseId": "g3_hair_closeup_hair_spec0",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 0,
+      "candidate": 0,
+      "delta": 0,
+      "message": "clippedAnyChannelPct 0% <= 0%",
+      "severity": "ok"
+    },
+    {
+      "id": "g3_hair_closeup_hair_spec0:image:foregroundMeanRgb",
+      "caseId": "g3_hair_closeup_hair_spec0",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": [
+        75.61,
+        79.49,
+        104.26
+      ],
+      "candidate": [
+        75.6,
+        79.47,
+        104.23
+      ],
+      "delta": 0.03,
+      "message": "foreground mean RGB max channel drift 0.03 <= 12",
+      "severity": "ok"
+    },
+    {
+      "id": "g3_hair_closeup_hair_spec0:image:foregroundPct",
+      "caseId": "g3_hair_closeup_hair_spec0",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 38.25,
+      "candidate": 38.25,
+      "delta": 0,
+      "message": "foregroundPct delta 0 (abs 0) <= 3",
+      "severity": "ok"
+    },
+    {
+      "id": "g3_hair_closeup_hair_spec0:image:hairCrownNeutralBrightPct",
+      "caseId": "g3_hair_closeup_hair_spec0",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 6.531,
+      "candidate": 6.531,
+      "delta": 0,
+      "message": "hairCrown.neutralBrightPct delta 0 (abs 0) <= 1.5",
+      "severity": "ok"
+    },
+    {
+      "id": "g3_eye_closeup_hair_spec0:dimensions",
+      "caseId": "g3_eye_closeup_hair_spec0",
+      "kind": "dimensions",
+      "passed": true,
+      "baseline": {
+        "width": 1080,
+        "height": 852
+      },
+      "candidate": {
+        "width": 1080,
+        "height": 852
+      },
+      "message": "dimensions 1080x852 match baseline",
+      "severity": "ok"
+    },
+    {
+      "id": "g3_eye_closeup_hair_spec0:telemetry:dcRelative",
+      "caseId": "g3_eye_closeup_hair_spec0",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= baseline 61 x 1.1 (67.1)",
+      "severity": "ok"
+    },
+    {
+      "id": "g3_eye_closeup_hair_spec0:telemetry:dcMax",
+      "caseId": "g3_eye_closeup_hair_spec0",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= maxDc 90",
+      "severity": "ok"
+    },
+    {
+      "id": "g3_eye_closeup_hair_spec0:telemetry:trisRelative",
+      "caseId": "g3_eye_closeup_hair_spec0",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 167293,
+      "candidate": 167293,
+      "delta": 0,
+      "message": "tris 167293 <= baseline 167293 x 1.015 (169802.395)",
+      "severity": "ok"
+    },
+    {
+      "id": "g3_eye_closeup_hair_spec0:image:clippedAnyChannelPct",
+      "caseId": "g3_eye_closeup_hair_spec0",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 0,
+      "candidate": 0,
+      "delta": 0,
+      "message": "clippedAnyChannelPct 0% <= 0%",
+      "severity": "ok"
+    },
+    {
+      "id": "g3_eye_closeup_hair_spec0:image:foregroundMeanRgb",
+      "caseId": "g3_eye_closeup_hair_spec0",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": [
+        80.05,
+        82.26,
+        105.2
+      ],
+      "candidate": [
+        80.02,
+        82.22,
+        105.14
+      ],
+      "delta": 0.06,
+      "message": "foreground mean RGB max channel drift 0.06 <= 12",
+      "severity": "ok"
+    },
+    {
+      "id": "g3_eye_closeup_hair_spec0:image:foregroundPct",
+      "caseId": "g3_eye_closeup_hair_spec0",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 71.68,
+      "candidate": 71.68,
+      "delta": 0,
+      "message": "foregroundPct delta 0 (abs 0) <= 3",
+      "severity": "ok"
+    },
+    {
+      "id": "g3_relaxed_hair_closeup_hair_spec0:dimensions",
+      "caseId": "g3_relaxed_hair_closeup_hair_spec0",
+      "kind": "dimensions",
+      "passed": true,
+      "baseline": {
+        "width": 1080,
+        "height": 852
+      },
+      "candidate": {
+        "width": 1080,
+        "height": 852
+      },
+      "message": "dimensions 1080x852 match baseline",
+      "severity": "ok"
+    },
+    {
+      "id": "g3_relaxed_hair_closeup_hair_spec0:telemetry:dcRelative",
+      "caseId": "g3_relaxed_hair_closeup_hair_spec0",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= baseline 61 x 1.1 (67.1)",
+      "severity": "ok"
+    },
+    {
+      "id": "g3_relaxed_hair_closeup_hair_spec0:telemetry:dcMax",
+      "caseId": "g3_relaxed_hair_closeup_hair_spec0",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 61,
+      "candidate": 61,
+      "delta": 0,
+      "message": "DC 61 <= maxDc 90",
+      "severity": "ok"
+    },
+    {
+      "id": "g3_relaxed_hair_closeup_hair_spec0:telemetry:trisRelative",
+      "caseId": "g3_relaxed_hair_closeup_hair_spec0",
+      "kind": "telemetry",
+      "passed": true,
+      "baseline": 167293,
+      "candidate": 167293,
+      "delta": 0,
+      "message": "tris 167293 <= baseline 167293 x 1.015 (169802.395)",
+      "severity": "ok"
+    },
+    {
+      "id": "g3_relaxed_hair_closeup_hair_spec0:image:clippedAnyChannelPct",
+      "caseId": "g3_relaxed_hair_closeup_hair_spec0",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 0,
+      "candidate": 0,
+      "delta": 0,
+      "message": "clippedAnyChannelPct 0% <= 0%",
+      "severity": "ok"
+    },
+    {
+      "id": "g3_relaxed_hair_closeup_hair_spec0:image:foregroundMeanRgb",
+      "caseId": "g3_relaxed_hair_closeup_hair_spec0",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": [
+        63.61,
+        68.82,
+        95.25
+      ],
+      "candidate": [
+        63.61,
+        68.82,
+        95.25
+      ],
+      "delta": 0,
+      "message": "foreground mean RGB max channel drift 0 <= 12",
+      "severity": "ok"
+    },
+    {
+      "id": "g3_relaxed_hair_closeup_hair_spec0:image:foregroundPct",
+      "caseId": "g3_relaxed_hair_closeup_hair_spec0",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 37.83,
+      "candidate": 37.82,
+      "delta": -0.01,
+      "message": "foregroundPct delta -0.01 (abs 0.01) <= 3",
+      "severity": "ok"
+    },
+    {
+      "id": "g3_relaxed_hair_closeup_hair_spec0:image:hairCrownNeutralBrightPct",
+      "caseId": "g3_relaxed_hair_closeup_hair_spec0",
+      "kind": "imageMetrics",
+      "passed": true,
+      "baseline": 5.972,
+      "candidate": 5.972,
+      "delta": 0,
+      "message": "hairCrown.neutralBrightPct delta 0 (abs 0) <= 1.5",
+      "severity": "ok"
+    },
+    {
+      "id": "pairs:face_closeup__vs__expr_happy",
+      "kind": "pairs",
+      "passed": true,
+      "baseline": 0.328,
+      "candidate": 0.306,
+      "delta": -0.022,
+      "message": "pairs.face_closeup__vs__expr_happy meanAbsDiff relative change 6.71% <= 25%",
+      "severity": "ok"
+    },
+    {
+      "id": "pairs:face_closeup__vs__expr_blink",
+      "kind": "pairs",
+      "passed": true,
+      "baseline": 0.654,
+      "candidate": 0.662,
+      "delta": 0.008,
+      "message": "pairs.face_closeup__vs__expr_blink meanAbsDiff relative change 1.22% <= 25%",
+      "severity": "ok"
+    },
+    {
+      "id": "pairs:face_closeup__vs__expr_mouth_aa",
+      "kind": "pairs",
+      "passed": true,
+      "baseline": 0.072,
+      "candidate": 0.059,
+      "delta": -0.013,
+      "message": "pairs.face_closeup__vs__expr_mouth_aa meanAbsDiff relative change 18.06% <= 25%",
+      "severity": "ok"
+    },
+    {
+      "id": "pairs:face_closeup__vs__face_light_sweep_neg60",
+      "kind": "pairs",
+      "passed": true,
+      "baseline": 1.547,
+      "candidate": 1.549,
+      "delta": 0.002,
+      "message": "pairs.face_closeup__vs__face_light_sweep_neg60 meanAbsDiff relative change 0.13% <= 25%",
+      "severity": "ok"
+    },
+    {
+      "id": "pairs:face_closeup__vs__face_light_sweep_pos60",
+      "kind": "pairs",
+      "passed": true,
+      "baseline": 0.619,
+      "candidate": 0.622,
+      "delta": 0.003,
+      "message": "pairs.face_closeup__vs__face_light_sweep_pos60 meanAbsDiff relative change 0.48% <= 25%",
+      "severity": "ok"
+    },
+    {
+      "id": "pairs:face_light_sweep_neg60__vs__pos60",
+      "kind": "pairs",
+      "passed": true,
+      "baseline": 1.909,
+      "candidate": 1.912,
+      "delta": 0.003,
+      "message": "pairs.face_light_sweep_neg60__vs__pos60 meanAbsDiff relative change 0.16% <= 25%",
+      "severity": "ok"
+    }
+  ]
+}

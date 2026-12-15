@@ -1,0 +1,1654 @@
+{
+ "file": "D:\\Neeko-project\\assets\\redesign\\devil_catgirl_polish\\neeko_desktop_cel.blend",
+ "blender": "5.3.0",
+ "saved_with": [
+  5,
+  3,
+  31
+ ],
+ "objects": [
+  {
+   "name": "Body",
+   "type": "MESH",
+   "parent": "CharaKit_Weights_2fbfeb71_Rig",
+   "hide_render": false,
+   "mesh": "body_00001.001",
+   "verts": 17572,
+   "polys": 32693,
+   "tris": 32768,
+   "materials": [
+    "Neeko_Body_Upper_SKIN",
+    "Neeko_Jacket_Upper",
+    "Neeko_Cloth_Dark_Upper",
+    "Neeko_Metal_Upper",
+    "Neeko_Body_Lower_SKIN",
+    "Neeko_Jacket_Lower",
+    "Neeko_Cloth_Dark_Lower",
+    "Neeko_Metal_Lower"
+   ],
+   "modifiers": [
+    "ARMATURE",
+    "NODES",
+    "NODES",
+    "NODES",
+    "NODES",
+    "NODES",
+    "NODES",
+    "NODES",
+    "NODES"
+   ],
+   "vertex_groups": 54,
+   "shape_keys": 0,
+   "has_custom_normals": true,
+   "uv_layers": [
+    "UVMap"
+   ],
+   "color_attributes": []
+  },
+  {
+   "name": "Camera",
+   "type": "CAMERA",
+   "parent": null,
+   "hide_render": false
+  },
+  {
+   "name": "CharaKit_Weights_2fbfeb71_Rig",
+   "type": "ARMATURE",
+   "parent": null,
+   "hide_render": false,
+   "bones": 122,
+   "vrm_meta": {
+    "vrm_name": "Motion review",
+    "version": "",
+    "authors": [
+     "__CHARAKIT_REVIEW__"
+    ],
+    "license_url": null,
+    "allowed_user_name": null,
+    "commercial_usage": "personalNonProfit",
+    "modification": "prohibited",
+    "spec_version": "1.0"
+   },
+   "vrm_err": "TypeError(\"'Vrm1ExpressionsPresetPropertyGroup' object is not iterable\")"
+  },
+  {
+   "name": "chest Collider",
+   "type": "EMPTY",
+   "parent": "CharaKit_Weights_2fbfeb71_Rig",
+   "hide_render": false
+  },
+  {
+   "name": "Cube",
+   "type": "MESH",
+   "parent": null,
+   "hide_render": false,
+   "mesh": "Cube",
+   "verts": 8,
+   "polys": 6,
+   "tris": 12,
+   "materials": [
+    "Material"
+   ],
+   "modifiers": [],
+   "vertex_groups": 0,
+   "shape_keys": 0,
+   "has_custom_normals": false,
+   "uv_layers": [
+    "UVMap"
+   ],
+   "color_attributes": []
+  },
+  {
+   "name": "EA_MaskFollower_0",
+   "type": "EMPTY",
+   "parent": null,
+   "hide_render": true
+  },
+  {
+   "name": "EA_MaskFollower_1",
+   "type": "EMPTY",
+   "parent": null,
+   "hide_render": true
+  },
+  {
+   "name": "EA_MaskFollower_10",
+   "type": "EMPTY",
+   "parent": null,
+   "hide_render": true
+  },
+  {
+   "name": "EA_MaskFollower_11",
+   "type": "EMPTY",
+   "parent": null,
+   "hide_render": true
+  },
+  {
+   "name": "EA_MaskFollower_12",
+   "type": "EMPTY",
+   "parent": null,
+   "hide_render": true
+  },
+  {
+   "name": "EA_MaskFollower_13",
+   "type": "EMPTY",
+   "parent": null,
+   "hide_render": true
+  },
+  {
+   "name": "EA_MaskFollower_14",
+   "type": "EMPTY",
+   "parent": null,
+   "hide_render": true
+  },
+  {
+   "name": "EA_MaskFollower_15",
+   "type": "EMPTY",
+   "parent": null,
+   "hide_render": true
+  },
+  {
+   "name": "EA_MaskFollower_16",
+   "type": "EMPTY",
+   "parent": null,
+   "hide_render": true
+  },
+  {
+   "name": "EA_MaskFollower_17",
+   "type": "EMPTY",
+   "parent": null,
+   "hide_render": true
+  },
+  {
+   "name": "EA_MaskFollower_18",
+   "type": "EMPTY",
+   "parent": null,
+   "hide_render": true
+  },
+  {
+   "name": "EA_MaskFollower_2",
+   "type": "EMPTY",
+   "parent": null,
+   "hide_render": true
+  },
+  {
+   "name": "EA_MaskFollower_3",
+   "type": "EMPTY",
+   "parent": null,
+   "hide_render": true
+  },
+  {
+   "name": "EA_MaskFollower_4",
+   "type": "EMPTY",
+   "parent": null,
+   "hide_render": true
+  },
+  {
+   "name": "EA_MaskFollower_5",
+   "type": "EMPTY",
+   "parent": null,
+   "hide_render": true
+  },
+  {
+   "name": "EA_MaskFollower_6",
+   "type": "EMPTY",
+   "parent": null,
+   "hide_render": true
+  },
+  {
+   "name": "EA_MaskFollower_7",
+   "type": "EMPTY",
+   "parent": null,
+   "hide_render": true
+  },
+  {
+   "name": "EA_MaskFollower_8",
+   "type": "EMPTY",
+   "parent": null,
+   "hide_render": true
+  },
+  {
+   "name": "EA_MaskFollower_9",
+   "type": "EMPTY",
+   "parent": null,
+   "hide_render": true
+  },
+  {
+   "name": "EA_MaskPoint_eyeInnerL",
+   "type": "EMPTY",
+   "parent": null,
+   "hide_render": true
+  },
+  {
+   "name": "EA_MaskPoint_eyeInnerR",
+   "type": "EMPTY",
+   "parent": null,
+   "hide_render": true
+  },
+  {
+   "name": "EA_MaskPoint_eyeLowerL",
+   "type": "EMPTY",
+   "parent": null,
+   "hide_render": true
+  },
+  {
+   "name": "EA_MaskPoint_eyeLowerR",
+   "type": "EMPTY",
+   "parent": null,
+   "hide_render": true
+  },
+  {
+   "name": "EA_MaskPoint_eyeOuterL",
+   "type": "EMPTY",
+   "parent": null,
+   "hide_render": true
+  },
+  {
+   "name": "EA_MaskPoint_eyeOuterR",
+   "type": "EMPTY",
+   "parent": null,
+   "hide_render": true
+  },
+  {
+   "name": "EA_MaskPoint_eyeUpperL",
+   "type": "EMPTY",
+   "parent": null,
+   "hide_render": true
+  },
+  {
+   "name": "EA_MaskPoint_eyeUpperR",
+   "type": "EMPTY",
+   "parent": null,
+   "hide_render": true
+  },
+  {
+   "name": "EA_MaskSkin",
+   "type": "MESH",
+   "parent": null,
+   "hide_render": true,
+   "mesh": "EA_MaskSkin",
+   "verts": 988,
+   "polys": 1824,
+   "tris": 1824,
+   "materials": [],
+   "modifiers": [],
+   "vertex_groups": 0,
+   "shape_keys": 12,
+   "has_custom_normals": false,
+   "uv_layers": [],
+   "color_attributes": []
+  },
+  {
+   "name": "Hair",
+   "type": "MESH",
+   "parent": "CharaKit_Weights_2fbfeb71_Rig",
+   "hide_render": false,
+   "mesh": "head_00039.001",
+   "verts": 5519,
+   "polys": 10102,
+   "tris": 10102,
+   "materials": [
+    "Neeko_Hair_00_HAIR",
+    "Neeko_Crystal_Clip"
+   ],
+   "modifiers": [
+    "ARMATURE",
+    "NODES",
+    "NODES"
+   ],
+   "vertex_groups": 1,
+   "shape_keys": 0,
+   "has_custom_normals": true,
+   "uv_layers": [
+    "UVMap"
+   ],
+   "color_attributes": []
+  },
+  {
+   "name": "Head",
+   "type": "MESH",
+   "parent": "CharaKit_Weights_2fbfeb71_Rig",
+   "hide_render": false,
+   "mesh": "head_00033.001",
+   "verts": 3961,
+   "polys": 6565,
+   "tris": 6797,
+   "materials": [
+    "Neeko_Face_00_SKIN",
+    "Mat_LipRim",
+    "Mat_MouthInner",
+    "Mat_Teeth",
+    "Mat_Tongue",
+    "Mat_Sclera",
+    "Mat_Pupil",
+    "Neeko_CatEars"
+   ],
+   "modifiers": [
+    "ARMATURE",
+    "NODES",
+    "NODES"
+   ],
+   "vertex_groups": 3,
+   "shape_keys": 38,
+   "has_custom_normals": true,
+   "uv_layers": [
+    "UVMap"
+   ],
+   "color_attributes": []
+  },
+  {
+   "name": "head Collider",
+   "type": "EMPTY",
+   "parent": "CharaKit_Weights_2fbfeb71_Rig",
+   "hide_render": false
+  },
+  {
+   "name": "Light",
+   "type": "LIGHT",
+   "parent": null,
+   "hide_render": false
+  },
+  {
+   "name": "neck Collider",
+   "type": "EMPTY",
+   "parent": "CharaKit_Weights_2fbfeb71_Rig",
+   "hide_render": false
+  },
+  {
+   "name": "Spring_01_hair",
+   "type": "MESH",
+   "parent": "CharaKit_Weights_2fbfeb71_Rig",
+   "hide_render": false,
+   "mesh": "head_00001.001",
+   "verts": 13419,
+   "polys": 24893,
+   "tris": 24893,
+   "materials": [
+    "Neeko_Hair_00_HAIR"
+   ],
+   "modifiers": [
+    "ARMATURE",
+    "NODES"
+   ],
+   "vertex_groups": 16,
+   "shape_keys": 0,
+   "has_custom_normals": true,
+   "uv_layers": [
+    "UVMap"
+   ],
+   "color_attributes": []
+  },
+  {
+   "name": "Spring_02_skirt",
+   "type": "MESH",
+   "parent": "CharaKit_Weights_2fbfeb71_Rig",
+   "hide_render": false,
+   "mesh": "body_00052.001",
+   "verts": 4273,
+   "polys": 7224,
+   "tris": 7224,
+   "materials": [
+    "Neeko_Cloth_Dark_Lower"
+   ],
+   "modifiers": [
+    "ARMATURE",
+    "NODES"
+   ],
+   "vertex_groups": 17,
+   "shape_keys": 0,
+   "has_custom_normals": true,
+   "uv_layers": [
+    "UVMap"
+   ],
+   "color_attributes": []
+  },
+  {
+   "name": "Spring_03_tail",
+   "type": "MESH",
+   "parent": "CharaKit_Weights_2fbfeb71_Rig",
+   "hide_render": false,
+   "mesh": "body_00111.001",
+   "verts": 815,
+   "polys": 1595,
+   "tris": 1595,
+   "materials": [
+    "Neeko_Cloth_Dark_Lower"
+   ],
+   "modifiers": [
+    "ARMATURE",
+    "NODES"
+   ],
+   "vertex_groups": 5,
+   "shape_keys": 0,
+   "has_custom_normals": true,
+   "uv_layers": [
+    "UVMap"
+   ],
+   "color_attributes": []
+  },
+  {
+   "name": "Spring_04_ribbons",
+   "type": "MESH",
+   "parent": "CharaKit_Weights_2fbfeb71_Rig",
+   "hide_render": false,
+   "mesh": "body_00142.001",
+   "verts": 306,
+   "polys": 580,
+   "tris": 580,
+   "materials": [
+    "Neeko_Cloth_Dark_Upper",
+    "Neeko_Cloth_Dark_Lower"
+   ],
+   "modifiers": [
+    "ARMATURE",
+    "NODES",
+    "NODES"
+   ],
+   "vertex_groups": 17,
+   "shape_keys": 0,
+   "has_custom_normals": true,
+   "uv_layers": [
+    "UVMap"
+   ],
+   "color_attributes": []
+  },
+  {
+   "name": "upper_leg.L Collider",
+   "type": "EMPTY",
+   "parent": "CharaKit_Weights_2fbfeb71_Rig",
+   "hide_render": false
+  },
+  {
+   "name": "upper_leg.L Collider End",
+   "type": "EMPTY",
+   "parent": "upper_leg.L Collider",
+   "hide_render": false
+  },
+  {
+   "name": "upper_leg.L Collider.001",
+   "type": "EMPTY",
+   "parent": "CharaKit_Weights_2fbfeb71_Rig",
+   "hide_render": false
+  },
+  {
+   "name": "upper_leg.L Collider.002",
+   "type": "EMPTY",
+   "parent": "CharaKit_Weights_2fbfeb71_Rig",
+   "hide_render": false
+  },
+  {
+   "name": "upper_leg.L Collider.003",
+   "type": "EMPTY",
+   "parent": "CharaKit_Weights_2fbfeb71_Rig",
+   "hide_render": false
+  },
+  {
+   "name": "upper_leg.L Collider.004",
+   "type": "EMPTY",
+   "parent": "CharaKit_Weights_2fbfeb71_Rig",
+   "hide_render": false
+  },
+  {
+   "name": "upper_leg.L Collider.005",
+   "type": "EMPTY",
+   "parent": "CharaKit_Weights_2fbfeb71_Rig",
+   "hide_render": false
+  },
+  {
+   "name": "upper_leg.R Collider",
+   "type": "EMPTY",
+   "parent": "CharaKit_Weights_2fbfeb71_Rig",
+   "hide_render": false
+  },
+  {
+   "name": "upper_leg.R Collider End",
+   "type": "EMPTY",
+   "parent": "upper_leg.R Collider",
+   "hide_render": false
+  },
+  {
+   "name": "upper_leg.R Collider.001",
+   "type": "EMPTY",
+   "parent": "CharaKit_Weights_2fbfeb71_Rig",
+   "hide_render": false
+  },
+  {
+   "name": "upper_leg.R Collider.002",
+   "type": "EMPTY",
+   "parent": "CharaKit_Weights_2fbfeb71_Rig",
+   "hide_render": false
+  },
+  {
+   "name": "upper_leg.R Collider.003",
+   "type": "EMPTY",
+   "parent": "CharaKit_Weights_2fbfeb71_Rig",
+   "hide_render": false
+  },
+  {
+   "name": "upper_leg.R Collider.004",
+   "type": "EMPTY",
+   "parent": "CharaKit_Weights_2fbfeb71_Rig",
+   "hide_render": false
+  },
+  {
+   "name": "upper_leg.R Collider.005",
+   "type": "EMPTY",
+   "parent": "CharaKit_Weights_2fbfeb71_Rig",
+   "hide_render": false
+  },
+  {
+   "name": "upperChest Collider",
+   "type": "EMPTY",
+   "parent": "CharaKit_Weights_2fbfeb71_Rig",
+   "hide_render": false
+  }
+ ],
+ "materials": [
+  {
+   "name": "Mat_LipRim",
+   "users": 1,
+   "use_nodes": true,
+   "nodes": [
+    "BSDF_PRINCIPLED",
+    "EMISSION",
+    "FRAME",
+    "GROUP",
+    "MATH",
+    "MIX_SHADER",
+    "NORMAL_MAP",
+    "OUTPUT_MATERIAL",
+    "REROUTE",
+    "TEX_IMAGE"
+   ],
+   "images": [],
+   "mtoon1": {
+    "enabled": true,
+    "shade_color_factor": [],
+    "shading_shift_factor": null,
+    "shading_toony_factor": null,
+    "gi_equalization_factor": null,
+    "outline_width_mode": "None",
+    "outline_width_factor": null,
+    "matcap_texture": null
+   }
+  },
+  {
+   "name": "Mat_MouthInner",
+   "users": 1,
+   "use_nodes": true,
+   "nodes": [
+    "BSDF_PRINCIPLED",
+    "EMISSION",
+    "FRAME",
+    "GROUP",
+    "MATH",
+    "MIX_SHADER",
+    "NORMAL_MAP",
+    "OUTPUT_MATERIAL",
+    "REROUTE",
+    "TEX_IMAGE"
+   ],
+   "images": [],
+   "mtoon1": {
+    "enabled": true,
+    "shade_color_factor": [],
+    "shading_shift_factor": null,
+    "shading_toony_factor": null,
+    "gi_equalization_factor": null,
+    "outline_width_mode": "None",
+    "outline_width_factor": null,
+    "matcap_texture": null
+   }
+  },
+  {
+   "name": "Mat_Pupil",
+   "users": 1,
+   "use_nodes": true,
+   "nodes": [
+    "BSDF_PRINCIPLED",
+    "EMISSION",
+    "FRAME",
+    "GROUP",
+    "MATH",
+    "MIX_SHADER",
+    "NORMAL_MAP",
+    "OUTPUT_MATERIAL",
+    "REROUTE",
+    "TEX_IMAGE"
+   ],
+   "images": [],
+   "mtoon1": {
+    "enabled": true,
+    "shade_color_factor": [],
+    "shading_shift_factor": null,
+    "shading_toony_factor": null,
+    "gi_equalization_factor": null,
+    "outline_width_mode": "None",
+    "outline_width_factor": null,
+    "matcap_texture": null
+   }
+  },
+  {
+   "name": "Mat_Sclera",
+   "users": 1,
+   "use_nodes": true,
+   "nodes": [
+    "BSDF_PRINCIPLED",
+    "EMISSION",
+    "FRAME",
+    "GROUP",
+    "MATH",
+    "MIX_SHADER",
+    "NORMAL_MAP",
+    "OUTPUT_MATERIAL",
+    "REROUTE",
+    "TEX_IMAGE"
+   ],
+   "images": [],
+   "mtoon1": {
+    "enabled": true,
+    "shade_color_factor": [],
+    "shading_shift_factor": null,
+    "shading_toony_factor": null,
+    "gi_equalization_factor": null,
+    "outline_width_mode": "None",
+    "outline_width_factor": null,
+    "matcap_texture": null
+   }
+  },
+  {
+   "name": "Mat_Teeth",
+   "users": 1,
+   "use_nodes": true,
+   "nodes": [
+    "BSDF_PRINCIPLED",
+    "EMISSION",
+    "FRAME",
+    "GROUP",
+    "MATH",
+    "MIX_SHADER",
+    "NORMAL_MAP",
+    "OUTPUT_MATERIAL",
+    "REROUTE",
+    "TEX_IMAGE"
+   ],
+   "images": [],
+   "mtoon1": {
+    "enabled": true,
+    "shade_color_factor": [],
+    "shading_shift_factor": null,
+    "shading_toony_factor": null,
+    "gi_equalization_factor": null,
+    "outline_width_mode": "None",
+    "outline_width_factor": null,
+    "matcap_texture": null
+   }
+  },
+  {
+   "name": "Mat_Tongue",
+   "users": 1,
+   "use_nodes": true,
+   "nodes": [
+    "BSDF_PRINCIPLED",
+    "EMISSION",
+    "FRAME",
+    "GROUP",
+    "MATH",
+    "MIX_SHADER",
+    "NORMAL_MAP",
+    "OUTPUT_MATERIAL",
+    "REROUTE",
+    "TEX_IMAGE"
+   ],
+   "images": [],
+   "mtoon1": {
+    "enabled": true,
+    "shade_color_factor": [],
+    "shading_shift_factor": null,
+    "shading_toony_factor": null,
+    "gi_equalization_factor": null,
+    "outline_width_mode": "None",
+    "outline_width_factor": null,
+    "matcap_texture": null
+   }
+  },
+  {
+   "name": "Material",
+   "users": 1,
+   "use_nodes": true,
+   "nodes": [
+    "BSDF_PRINCIPLED",
+    "OUTPUT_MATERIAL"
+   ],
+   "images": [],
+   "mtoon1": {
+    "enabled": false,
+    "shade_color_factor": [],
+    "shading_shift_factor": null,
+    "shading_toony_factor": null,
+    "gi_equalization_factor": null,
+    "outline_width_mode": "None",
+    "outline_width_factor": null,
+    "matcap_texture": null
+   }
+  },
+  {
+   "name": "MToon Outline (Neeko_Body_Lower_SKIN)",
+   "users": 2,
+   "use_nodes": true,
+   "nodes": [
+    "BSDF_PRINCIPLED",
+    "EMISSION",
+    "FRAME",
+    "GROUP",
+    "MATH",
+    "MIX_SHADER",
+    "NORMAL_MAP",
+    "OUTPUT_MATERIAL",
+    "REROUTE",
+    "TEX_IMAGE"
+   ],
+   "images": [
+    "Neeko_Lower_Desktop_2K",
+    "Neeko_Lower_Shade_2K"
+   ],
+   "mtoon1": {
+    "enabled": false,
+    "shade_color_factor": [],
+    "shading_shift_factor": null,
+    "shading_toony_factor": null,
+    "gi_equalization_factor": null,
+    "outline_width_mode": "None",
+    "outline_width_factor": null,
+    "matcap_texture": null
+   }
+  },
+  {
+   "name": "MToon Outline (Neeko_Body_Upper_SKIN)",
+   "users": 2,
+   "use_nodes": true,
+   "nodes": [
+    "BSDF_PRINCIPLED",
+    "EMISSION",
+    "FRAME",
+    "GROUP",
+    "MATH",
+    "MIX_SHADER",
+    "NORMAL_MAP",
+    "OUTPUT_MATERIAL",
+    "REROUTE",
+    "TEX_IMAGE"
+   ],
+   "images": [
+    "Neeko_Upper_Desktop_2K",
+    "Neeko_Upper_Shade_2K"
+   ],
+   "mtoon1": {
+    "enabled": false,
+    "shade_color_factor": [],
+    "shading_shift_factor": null,
+    "shading_toony_factor": null,
+    "gi_equalization_factor": null,
+    "outline_width_mode": "None",
+    "outline_width_factor": null,
+    "matcap_texture": null
+   }
+  },
+  {
+   "name": "MToon Outline (Neeko_CatEars)",
+   "users": 2,
+   "use_nodes": true,
+   "nodes": [
+    "BSDF_PRINCIPLED",
+    "EMISSION",
+    "FRAME",
+    "GROUP",
+    "MATH",
+    "MIX_SHADER",
+    "NORMAL_MAP",
+    "OUTPUT_MATERIAL",
+    "REROUTE",
+    "TEX_IMAGE"
+   ],
+   "images": [
+    "Neeko_Head_Desktop_2K",
+    "Neeko_Head_Shade_2K"
+   ],
+   "mtoon1": {
+    "enabled": false,
+    "shade_color_factor": [],
+    "shading_shift_factor": null,
+    "shading_toony_factor": null,
+    "gi_equalization_factor": null,
+    "outline_width_mode": "None",
+    "outline_width_factor": null,
+    "matcap_texture": null
+   }
+  },
+  {
+   "name": "MToon Outline (Neeko_Cloth_Dark_Lower)",
+   "users": 5,
+   "use_nodes": true,
+   "nodes": [
+    "BSDF_PRINCIPLED",
+    "EMISSION",
+    "FRAME",
+    "GROUP",
+    "MATH",
+    "MIX_SHADER",
+    "NORMAL_MAP",
+    "OUTPUT_MATERIAL",
+    "REROUTE",
+    "TEX_IMAGE"
+   ],
+   "images": [
+    "Neeko_Lower_Desktop_2K",
+    "Neeko_Lower_Normal_1K",
+    "Neeko_Lower_Shade_2K"
+   ],
+   "mtoon1": {
+    "enabled": false,
+    "shade_color_factor": [],
+    "shading_shift_factor": null,
+    "shading_toony_factor": null,
+    "gi_equalization_factor": null,
+    "outline_width_mode": "None",
+    "outline_width_factor": null,
+    "matcap_texture": null
+   }
+  },
+  {
+   "name": "MToon Outline (Neeko_Cloth_Dark_Upper)",
+   "users": 3,
+   "use_nodes": true,
+   "nodes": [
+    "BSDF_PRINCIPLED",
+    "EMISSION",
+    "FRAME",
+    "GROUP",
+    "MATH",
+    "MIX_SHADER",
+    "NORMAL_MAP",
+    "OUTPUT_MATERIAL",
+    "REROUTE",
+    "TEX_IMAGE"
+   ],
+   "images": [
+    "Neeko_Upper_Desktop_2K",
+    "Neeko_Upper_Normal_1K",
+    "Neeko_Upper_Shade_2K"
+   ],
+   "mtoon1": {
+    "enabled": false,
+    "shade_color_factor": [],
+    "shading_shift_factor": null,
+    "shading_toony_factor": null,
+    "gi_equalization_factor": null,
+    "outline_width_mode": "None",
+    "outline_width_factor": null,
+    "matcap_texture": null
+   }
+  },
+  {
+   "name": "MToon Outline (Neeko_Crystal_Clip)",
+   "users": 2,
+   "use_nodes": true,
+   "nodes": [
+    "BSDF_PRINCIPLED",
+    "EMISSION",
+    "FRAME",
+    "GROUP",
+    "MATH",
+    "MIX_SHADER",
+    "NORMAL_MAP",
+    "OUTPUT_MATERIAL",
+    "REROUTE",
+    "TEX_IMAGE"
+   ],
+   "images": [
+    "Neeko_Hair_Desktop_2K",
+    "Neeko_Hair_Normal_1K",
+    "Neeko_Hair_Shade_2K"
+   ],
+   "mtoon1": {
+    "enabled": false,
+    "shade_color_factor": [],
+    "shading_shift_factor": null,
+    "shading_toony_factor": null,
+    "gi_equalization_factor": null,
+    "outline_width_mode": "None",
+    "outline_width_factor": null,
+    "matcap_texture": null
+   }
+  },
+  {
+   "name": "MToon Outline (Neeko_Face_00_SKIN)",
+   "users": 2,
+   "use_nodes": true,
+   "nodes": [
+    "BSDF_PRINCIPLED",
+    "EMISSION",
+    "FRAME",
+    "GROUP",
+    "MATH",
+    "MIX_SHADER",
+    "NORMAL_MAP",
+    "OUTPUT_MATERIAL",
+    "REROUTE",
+    "TEX_IMAGE"
+   ],
+   "images": [
+    "Neeko_Face_OutlineMask",
+    "Neeko_Head_Desktop_2K",
+    "Neeko_Head_Shade_2K"
+   ],
+   "mtoon1": {
+    "enabled": false,
+    "shade_color_factor": [],
+    "shading_shift_factor": null,
+    "shading_toony_factor": null,
+    "gi_equalization_factor": null,
+    "outline_width_mode": "None",
+    "outline_width_factor": null,
+    "matcap_texture": null
+   }
+  },
+  {
+   "name": "MToon Outline (Neeko_Hair_00_HAIR)",
+   "users": 3,
+   "use_nodes": true,
+   "nodes": [
+    "BSDF_PRINCIPLED",
+    "EMISSION",
+    "FRAME",
+    "GROUP",
+    "MATH",
+    "MIX_SHADER",
+    "NORMAL_MAP",
+    "OUTPUT_MATERIAL",
+    "REROUTE",
+    "TEX_IMAGE"
+   ],
+   "images": [
+    "Neeko_Hair_Desktop_2K",
+    "Neeko_Hair_Normal_1K",
+    "Neeko_Hair_Shade_2K"
+   ],
+   "mtoon1": {
+    "enabled": false,
+    "shade_color_factor": [],
+    "shading_shift_factor": null,
+    "shading_toony_factor": null,
+    "gi_equalization_factor": null,
+    "outline_width_mode": "None",
+    "outline_width_factor": null,
+    "matcap_texture": null
+   }
+  },
+  {
+   "name": "MToon Outline (Neeko_Jacket_Lower)",
+   "users": 2,
+   "use_nodes": true,
+   "nodes": [
+    "BSDF_PRINCIPLED",
+    "EMISSION",
+    "FRAME",
+    "GROUP",
+    "MATH",
+    "MIX_SHADER",
+    "NORMAL_MAP",
+    "OUTPUT_MATERIAL",
+    "REROUTE",
+    "TEX_IMAGE"
+   ],
+   "images": [
+    "Neeko_Lower_Desktop_2K",
+    "Neeko_Lower_Normal_1K",
+    "Neeko_Lower_Shade_2K"
+   ],
+   "mtoon1": {
+    "enabled": false,
+    "shade_color_factor": [],
+    "shading_shift_factor": null,
+    "shading_toony_factor": null,
+    "gi_equalization_factor": null,
+    "outline_width_mode": "None",
+    "outline_width_factor": null,
+    "matcap_texture": null
+   }
+  },
+  {
+   "name": "MToon Outline (Neeko_Jacket_Upper)",
+   "users": 2,
+   "use_nodes": true,
+   "nodes": [
+    "BSDF_PRINCIPLED",
+    "EMISSION",
+    "FRAME",
+    "GROUP",
+    "MATH",
+    "MIX_SHADER",
+    "NORMAL_MAP",
+    "OUTPUT_MATERIAL",
+    "REROUTE",
+    "TEX_IMAGE"
+   ],
+   "images": [
+    "Neeko_Upper_Desktop_2K",
+    "Neeko_Upper_Normal_1K",
+    "Neeko_Upper_Shade_2K"
+   ],
+   "mtoon1": {
+    "enabled": false,
+    "shade_color_factor": [],
+    "shading_shift_factor": null,
+    "shading_toony_factor": null,
+    "gi_equalization_factor": null,
+    "outline_width_mode": "None",
+    "outline_width_factor": null,
+    "matcap_texture": null
+   }
+  },
+  {
+   "name": "MToon Outline (Neeko_Metal_Lower)",
+   "users": 2,
+   "use_nodes": true,
+   "nodes": [
+    "BSDF_PRINCIPLED",
+    "EMISSION",
+    "FRAME",
+    "GROUP",
+    "MATH",
+    "MIX_SHADER",
+    "NORMAL_MAP",
+    "OUTPUT_MATERIAL",
+    "REROUTE",
+    "TEX_IMAGE"
+   ],
+   "images": [
+    "Neeko_Lower_Desktop_2K",
+    "Neeko_Lower_Normal_1K",
+    "Neeko_Lower_Shade_2K"
+   ],
+   "mtoon1": {
+    "enabled": false,
+    "shade_color_factor": [],
+    "shading_shift_factor": null,
+    "shading_toony_factor": null,
+    "gi_equalization_factor": null,
+    "outline_width_mode": "None",
+    "outline_width_factor": null,
+    "matcap_texture": null
+   }
+  },
+  {
+   "name": "MToon Outline (Neeko_Metal_Upper)",
+   "users": 2,
+   "use_nodes": true,
+   "nodes": [
+    "BSDF_PRINCIPLED",
+    "EMISSION",
+    "FRAME",
+    "GROUP",
+    "MATH",
+    "MIX_SHADER",
+    "NORMAL_MAP",
+    "OUTPUT_MATERIAL",
+    "REROUTE",
+    "TEX_IMAGE"
+   ],
+   "images": [
+    "Neeko_Upper_Desktop_2K",
+    "Neeko_Upper_Normal_1K",
+    "Neeko_Upper_Shade_2K"
+   ],
+   "mtoon1": {
+    "enabled": false,
+    "shade_color_factor": [],
+    "shading_shift_factor": null,
+    "shading_toony_factor": null,
+    "gi_equalization_factor": null,
+    "outline_width_mode": "None",
+    "outline_width_factor": null,
+    "matcap_texture": null
+   }
+  },
+  {
+   "name": "Neeko_Body_Lower_SKIN",
+   "users": 2,
+   "use_nodes": true,
+   "nodes": [
+    "BSDF_PRINCIPLED",
+    "EMISSION",
+    "FRAME",
+    "GROUP",
+    "MATH",
+    "MIX_SHADER",
+    "NORMAL_MAP",
+    "OUTPUT_MATERIAL",
+    "REROUTE",
+    "TEX_IMAGE"
+   ],
+   "images": [
+    "Neeko_Lower_Desktop_2K",
+    "Neeko_Lower_Shade_2K"
+   ],
+   "mtoon1": {
+    "enabled": true,
+    "shade_color_factor": [],
+    "shading_shift_factor": null,
+    "shading_toony_factor": null,
+    "gi_equalization_factor": null,
+    "outline_width_mode": "None",
+    "outline_width_factor": null,
+    "matcap_texture": null
+   }
+  },
+  {
+   "name": "Neeko_Body_Upper_SKIN",
+   "users": 2,
+   "use_nodes": true,
+   "nodes": [
+    "BSDF_PRINCIPLED",
+    "EMISSION",
+    "FRAME",
+    "GROUP",
+    "MATH",
+    "MIX_SHADER",
+    "NORMAL_MAP",
+    "OUTPUT_MATERIAL",
+    "REROUTE",
+    "TEX_IMAGE"
+   ],
+   "images": [
+    "Neeko_Upper_Desktop_2K",
+    "Neeko_Upper_Shade_2K"
+   ],
+   "mtoon1": {
+    "enabled": true,
+    "shade_color_factor": [],
+    "shading_shift_factor": null,
+    "shading_toony_factor": null,
+    "gi_equalization_factor": null,
+    "outline_width_mode": "None",
+    "outline_width_factor": null,
+    "matcap_texture": null
+   }
+  },
+  {
+   "name": "Neeko_CatEars",
+   "users": 2,
+   "use_nodes": true,
+   "nodes": [
+    "BSDF_PRINCIPLED",
+    "EMISSION",
+    "FRAME",
+    "GROUP",
+    "MATH",
+    "MIX_SHADER",
+    "NORMAL_MAP",
+    "OUTPUT_MATERIAL",
+    "REROUTE",
+    "TEX_IMAGE"
+   ],
+   "images": [
+    "Neeko_Head_Desktop_2K",
+    "Neeko_Head_Shade_2K"
+   ],
+   "mtoon1": {
+    "enabled": true,
+    "shade_color_factor": [],
+    "shading_shift_factor": null,
+    "shading_toony_factor": null,
+    "gi_equalization_factor": null,
+    "outline_width_mode": "None",
+    "outline_width_factor": null,
+    "matcap_texture": null
+   }
+  },
+  {
+   "name": "Neeko_Cloth_Dark_Lower",
+   "users": 8,
+   "use_nodes": true,
+   "nodes": [
+    "BSDF_PRINCIPLED",
+    "EMISSION",
+    "FRAME",
+    "GROUP",
+    "MATH",
+    "MIX_SHADER",
+    "NORMAL_MAP",
+    "OUTPUT_MATERIAL",
+    "REROUTE",
+    "TEX_IMAGE"
+   ],
+   "images": [
+    "Neeko_Lower_Desktop_2K",
+    "Neeko_Lower_Normal_1K",
+    "Neeko_Lower_Shade_2K"
+   ],
+   "mtoon1": {
+    "enabled": true,
+    "shade_color_factor": [],
+    "shading_shift_factor": null,
+    "shading_toony_factor": null,
+    "gi_equalization_factor": null,
+    "outline_width_mode": "None",
+    "outline_width_factor": null,
+    "matcap_texture": null
+   }
+  },
+  {
+   "name": "Neeko_Cloth_Dark_Upper",
+   "users": 4,
+   "use_nodes": true,
+   "nodes": [
+    "BSDF_PRINCIPLED",
+    "EMISSION",
+    "FRAME",
+    "GROUP",
+    "MATH",
+    "MIX_SHADER",
+    "NORMAL_MAP",
+    "OUTPUT_MATERIAL",
+    "REROUTE",
+    "TEX_IMAGE"
+   ],
+   "images": [
+    "Neeko_Upper_Desktop_2K",
+    "Neeko_Upper_Normal_1K",
+    "Neeko_Upper_Shade_2K"
+   ],
+   "mtoon1": {
+    "enabled": true,
+    "shade_color_factor": [],
+    "shading_shift_factor": null,
+    "shading_toony_factor": null,
+    "gi_equalization_factor": null,
+    "outline_width_mode": "None",
+    "outline_width_factor": null,
+    "matcap_texture": null
+   }
+  },
+  {
+   "name": "Neeko_Crystal_Clip",
+   "users": 2,
+   "use_nodes": true,
+   "nodes": [
+    "BSDF_PRINCIPLED",
+    "EMISSION",
+    "FRAME",
+    "GROUP",
+    "MATH",
+    "MIX_SHADER",
+    "NORMAL_MAP",
+    "OUTPUT_MATERIAL",
+    "REROUTE",
+    "TEX_IMAGE"
+   ],
+   "images": [
+    "Neeko_Hair_Desktop_2K",
+    "Neeko_Hair_Normal_1K",
+    "Neeko_Hair_Shade_2K"
+   ],
+   "mtoon1": {
+    "enabled": true,
+    "shade_color_factor": [],
+    "shading_shift_factor": null,
+    "shading_toony_factor": null,
+    "gi_equalization_factor": null,
+    "outline_width_mode": "None",
+    "outline_width_factor": null,
+    "matcap_texture": null
+   }
+  },
+  {
+   "name": "Neeko_Face_00_SKIN",
+   "users": 2,
+   "use_nodes": true,
+   "nodes": [
+    "BSDF_PRINCIPLED",
+    "EMISSION",
+    "FRAME",
+    "GROUP",
+    "MATH",
+    "MIX_SHADER",
+    "NORMAL_MAP",
+    "OUTPUT_MATERIAL",
+    "REROUTE",
+    "TEX_IMAGE"
+   ],
+   "images": [
+    "Neeko_Face_OutlineMask",
+    "Neeko_Head_Desktop_2K",
+    "Neeko_Head_Shade_2K"
+   ],
+   "mtoon1": {
+    "enabled": true,
+    "shade_color_factor": [],
+    "shading_shift_factor": null,
+    "shading_toony_factor": null,
+    "gi_equalization_factor": null,
+    "outline_width_mode": "None",
+    "outline_width_factor": null,
+    "matcap_texture": null
+   }
+  },
+  {
+   "name": "Neeko_Hair_00_HAIR",
+   "users": 4,
+   "use_nodes": true,
+   "nodes": [
+    "BSDF_PRINCIPLED",
+    "EMISSION",
+    "FRAME",
+    "GROUP",
+    "MATH",
+    "MIX_SHADER",
+    "NORMAL_MAP",
+    "OUTPUT_MATERIAL",
+    "REROUTE",
+    "TEX_IMAGE"
+   ],
+   "images": [
+    "Neeko_Hair_Desktop_2K",
+    "Neeko_Hair_Normal_1K",
+    "Neeko_Hair_Shade_2K"
+   ],
+   "mtoon1": {
+    "enabled": true,
+    "shade_color_factor": [],
+    "shading_shift_factor": null,
+    "shading_toony_factor": null,
+    "gi_equalization_factor": null,
+    "outline_width_mode": "None",
+    "outline_width_factor": null,
+    "matcap_texture": null
+   }
+  },
+  {
+   "name": "Neeko_Jacket_Lower",
+   "users": 2,
+   "use_nodes": true,
+   "nodes": [
+    "BSDF_PRINCIPLED",
+    "EMISSION",
+    "FRAME",
+    "GROUP",
+    "MATH",
+    "MIX_SHADER",
+    "NORMAL_MAP",
+    "OUTPUT_MATERIAL",
+    "REROUTE",
+    "TEX_IMAGE"
+   ],
+   "images": [
+    "Neeko_Lower_Desktop_2K",
+    "Neeko_Lower_Normal_1K",
+    "Neeko_Lower_Shade_2K"
+   ],
+   "mtoon1": {
+    "enabled": true,
+    "shade_color_factor": [],
+    "shading_shift_factor": null,
+    "shading_toony_factor": null,
+    "gi_equalization_factor": null,
+    "outline_width_mode": "None",
+    "outline_width_factor": null,
+    "matcap_texture": null
+   }
+  },
+  {
+   "name": "Neeko_Jacket_Upper",
+   "users": 2,
+   "use_nodes": true,
+   "nodes": [
+    "BSDF_PRINCIPLED",
+    "EMISSION",
+    "FRAME",
+    "GROUP",
+    "MATH",
+    "MIX_SHADER",
+    "NORMAL_MAP",
+    "OUTPUT_MATERIAL",
+    "REROUTE",
+    "TEX_IMAGE"
+   ],
+   "images": [
+    "Neeko_Upper_Desktop_2K",
+    "Neeko_Upper_Normal_1K",
+    "Neeko_Upper_Shade_2K"
+   ],
+   "mtoon1": {
+    "enabled": true,
+    "shade_color_factor": [],
+    "shading_shift_factor": null,
+    "shading_toony_factor": null,
+    "gi_equalization_factor": null,
+    "outline_width_mode": "None",
+    "outline_width_factor": null,
+    "matcap_texture": null
+   }
+  },
+  {
+   "name": "Neeko_Metal_Lower",
+   "users": 2,
+   "use_nodes": true,
+   "nodes": [
+    "BSDF_PRINCIPLED",
+    "EMISSION",
+    "FRAME",
+    "GROUP",
+    "MATH",
+    "MIX_SHADER",
+    "NORMAL_MAP",
+    "OUTPUT_MATERIAL",
+    "REROUTE",
+    "TEX_IMAGE"
+   ],
+   "images": [
+    "Neeko_Lower_Desktop_2K",
+    "Neeko_Lower_Normal_1K",
+    "Neeko_Lower_Shade_2K"
+   ],
+   "mtoon1": {
+    "enabled": true,
+    "shade_color_factor": [],
+    "shading_shift_factor": null,
+    "shading_toony_factor": null,
+    "gi_equalization_factor": null,
+    "outline_width_mode": "None",
+    "outline_width_factor": null,
+    "matcap_texture": null
+   }
+  },
+  {
+   "name": "Neeko_Metal_Upper",
+   "users": 2,
+   "use_nodes": true,
+   "nodes": [
+    "BSDF_PRINCIPLED",
+    "EMISSION",
+    "FRAME",
+    "GROUP",
+    "MATH",
+    "MIX_SHADER",
+    "NORMAL_MAP",
+    "OUTPUT_MATERIAL",
+    "REROUTE",
+    "TEX_IMAGE"
+   ],
+   "images": [
+    "Neeko_Upper_Desktop_2K",
+    "Neeko_Upper_Normal_1K",
+    "Neeko_Upper_Shade_2K"
+   ],
+   "mtoon1": {
+    "enabled": true,
+    "shade_color_factor": [],
+    "shading_shift_factor": null,
+    "shading_toony_factor": null,
+    "gi_equalization_factor": null,
+    "outline_width_mode": "None",
+    "outline_width_factor": null,
+    "matcap_texture": null
+   }
+  }
+ ],
+ "images": [
+  {
+   "name": "Neeko_Face_OutlineMask",
+   "filepath": "D:\\Neeko-project\\assets\\redesign\\devil_catgirl_polish\\lookdev_maps\\head_outline_mask_128.png",
+   "size": [
+    128,
+    128
+   ],
+   "packed": true,
+   "source": "FILE",
+   "colorspace": "Non-Color"
+  },
+  {
+   "name": "Neeko_Hair_Desktop_2K",
+   "filepath": "D:\\Neeko-project\\assets\\redesign\\devil_catgirl_polish\\desktop_textures\\hair_desktop_2048.png",
+   "size": [
+    2048,
+    2048
+   ],
+   "packed": true,
+   "source": "FILE",
+   "colorspace": "sRGB"
+  },
+  {
+   "name": "Neeko_Hair_Normal_1K",
+   "filepath": "D:\\Neeko-project\\assets\\redesign\\devil_catgirl_polish\\desktop_textures\\hair_normal_1024.png",
+   "size": [
+    1024,
+    1024
+   ],
+   "packed": true,
+   "source": "FILE",
+   "colorspace": "Non-Color"
+  },
+  {
+   "name": "Neeko_Hair_Shade_2K",
+   "filepath": "D:\\Neeko-project\\assets\\redesign\\devil_catgirl_polish\\desktop_textures\\hair_shade_2048.png",
+   "size": [
+    2048,
+    2048
+   ],
+   "packed": true,
+   "source": "FILE",
+   "colorspace": "sRGB"
+  },
+  {
+   "name": "Neeko_Head_Desktop_2K",
+   "filepath": "D:\\Neeko-project\\assets\\redesign\\devil_catgirl_polish\\desktop_textures\\head_desktop_2048.png",
+   "size": [
+    2048,
+    2048
+   ],
+   "packed": true,
+   "source": "FILE",
+   "colorspace": "sRGB"
+  },
+  {
+   "name": "Neeko_Head_Shade_2K",
+   "filepath": "D:\\Neeko-project\\assets\\redesign\\devil_catgirl_polish\\desktop_textures\\head_shade_2048.png",
+   "size": [
+    2048,
+    2048
+   ],
+   "packed": true,
+   "source": "FILE",
+   "colorspace": "sRGB"
+  },
+  {
+   "name": "Neeko_Lower_Desktop_2K",
+   "filepath": "D:\\Neeko-project\\assets\\redesign\\devil_catgirl_polish\\desktop_textures\\lower_desktop_2048.png",
+   "size": [
+    2048,
+    2048
+   ],
+   "packed": true,
+   "source": "FILE",
+   "colorspace": "sRGB"
+  },
+  {
+   "name": "Neeko_Lower_Normal_1K",
+   "filepath": "D:\\Neeko-project\\assets\\redesign\\devil_catgirl_polish\\desktop_textures\\lower_normal_1024.png",
+   "size": [
+    1024,
+    1024
+   ],
+   "packed": true,
+   "source": "FILE",
+   "colorspace": "Non-Color"
+  },
+  {
+   "name": "Neeko_Lower_Shade_2K",
+   "filepath": "D:\\Neeko-project\\assets\\redesign\\devil_catgirl_polish\\desktop_textures\\lower_shade_2048.png",
+   "size": [
+    2048,
+    2048
+   ],
+   "packed": true,
+   "source": "FILE",
+   "colorspace": "sRGB"
+  },
+  {
+   "name": "Neeko_Upper_Desktop_2K",
+   "filepath": "D:\\Neeko-project\\assets\\redesign\\devil_catgirl_polish\\desktop_textures\\upper_desktop_2048.png",
+   "size": [
+    2048,
+    2048
+   ],
+   "packed": true,
+   "source": "FILE",
+   "colorspace": "sRGB"
+  },
+  {
+   "name": "Neeko_Upper_Normal_1K",
+   "filepath": "D:\\Neeko-project\\assets\\redesign\\devil_catgirl_polish\\desktop_textures\\upper_normal_1024.png",
+   "size": [
+    1024,
+    1024
+   ],
+   "packed": true,
+   "source": "FILE",
+   "colorspace": "Non-Color"
+  },
+  {
+   "name": "Neeko_Upper_Shade_2K",
+   "filepath": "D:\\Neeko-project\\assets\\redesign\\devil_catgirl_polish\\desktop_textures\\upper_shade_2048.png",
+   "size": [
+    2048,
+    2048
+   ],
+   "packed": true,
+   "source": "FILE",
+   "colorspace": "sRGB"
+  },
+  {
+   "name": "Render Result",
+   "filepath": "",
+   "size": [
+    0,
+    0
+   ],
+   "packed": false,
+   "source": "VIEWER",
+   "colorspace": ""
+  },
+  {
+   "name": "Viewer Node",
+   "filepath": "",
+   "size": [
+    256,
+    256
+   ],
+   "packed": false,
+   "source": "VIEWER",
+   "colorspace": ""
+  }
+ ],
+ "texts": []
+}

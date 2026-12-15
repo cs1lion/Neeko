@@ -1,0 +1,397 @@
+{
+  "capturedAt": "2026-12-14T14:42:26.265Z",
+  "url": "http://127.0.0.1:5178/?model=/models/neeko_g3_ktx2_v1.vrm",
+  "viewport": {
+    "width": 1440,
+    "height": 900,
+    "deviceScaleFactor": 1
+  },
+  "chrome": "chrome.exe",
+  "initialLoad": {
+    "loading": false,
+    "ready": true,
+    "dc": 61,
+    "tris": 167293,
+    "totalTris": 83959,
+    "canvas": {
+      "w": 1080,
+      "h": 852
+    }
+  },
+  "consoleErrors": [],
+  "exceptions": [],
+  "cases": [
+    {
+      "id": "front_full",
+      "request": {
+        "id": "front_full",
+        "preset": "正面全身"
+      },
+      "file": "docs/rendering/evidence/qa_g3_ktx2/front_full.png",
+      "bytes": 496785,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "state": {
+        "telemetry": {
+          "fps": 116,
+          "dc": 61,
+          "tris": "167,293"
+        },
+        "canvas": {
+          "width": 1080,
+          "height": 852
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0",
+          "Blink": "0",
+          "Mouth Aa": "0",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "36",
+        "headYaw": "0",
+        "headPitch": "0",
+        "hairSpecScale": "1",
+        "activeControls": [
+          "桌面全屏",
+          "正面全身",
+          "自动",
+          "T-Pose（原生）",
+          "基线",
+          "AgX",
+          "Normal"
+        ]
+      }
+    },
+    {
+      "id": "face_closeup",
+      "request": {
+        "id": "face_closeup",
+        "preset": "面部特写"
+      },
+      "file": "docs/rendering/evidence/qa_g3_ktx2/face_closeup.png",
+      "bytes": 964620,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "state": {
+        "telemetry": {
+          "fps": 108,
+          "dc": 61,
+          "tris": "167,293"
+        },
+        "canvas": {
+          "width": 1080,
+          "height": 852
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0",
+          "Blink": "0",
+          "Mouth Aa": "0",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "36",
+        "headYaw": "0",
+        "headPitch": "0",
+        "hairSpecScale": "1",
+        "activeControls": [
+          "桌面全屏",
+          "面部特写",
+          "自动",
+          "T-Pose（原生）",
+          "基线",
+          "AgX",
+          "Normal"
+        ]
+      }
+    },
+    {
+      "id": "left_45",
+      "request": {
+        "id": "left_45",
+        "preset": "左 45°"
+      },
+      "file": "docs/rendering/evidence/qa_g3_ktx2/left_45.png",
+      "bytes": 632657,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "state": {
+        "telemetry": {
+          "fps": 112,
+          "dc": 61,
+          "tris": "167,293"
+        },
+        "canvas": {
+          "width": 1080,
+          "height": 852
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0",
+          "Blink": "0",
+          "Mouth Aa": "0",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "36",
+        "headYaw": "0",
+        "headPitch": "0",
+        "hairSpecScale": "1",
+        "activeControls": [
+          "桌面全屏",
+          "左 45°",
+          "自动",
+          "T-Pose（原生）",
+          "基线",
+          "AgX",
+          "Normal"
+        ]
+      }
+    },
+    {
+      "id": "back",
+      "request": {
+        "id": "back",
+        "preset": "背面"
+      },
+      "file": "docs/rendering/evidence/qa_g3_ktx2/back.png",
+      "bytes": 453174,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "state": {
+        "telemetry": {
+          "fps": 112,
+          "dc": 61,
+          "tris": "167,293"
+        },
+        "canvas": {
+          "width": 1080,
+          "height": 852
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0",
+          "Blink": "0",
+          "Mouth Aa": "0",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "36",
+        "headYaw": "0",
+        "headPitch": "0",
+        "hairSpecScale": "1",
+        "activeControls": [
+          "桌面全屏",
+          "背面",
+          "自动",
+          "T-Pose（原生）",
+          "基线",
+          "AgX",
+          "Normal"
+        ]
+      }
+    },
+    {
+      "id": "hair_closeup",
+      "request": {
+        "id": "hair_closeup",
+        "preset": "头发特写"
+      },
+      "file": "docs/rendering/evidence/qa_g3_ktx2/hair_closeup.png",
+      "bytes": 770410,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "state": {
+        "telemetry": {
+          "fps": 112,
+          "dc": 61,
+          "tris": "167,293"
+        },
+        "canvas": {
+          "width": 1080,
+          "height": 852
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0",
+          "Blink": "0",
+          "Mouth Aa": "0",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "36",
+        "headYaw": "0",
+        "headPitch": "0",
+        "hairSpecScale": "1",
+        "activeControls": [
+          "桌面全屏",
+          "头发特写",
+          "自动",
+          "T-Pose（原生）",
+          "基线",
+          "AgX",
+          "Normal"
+        ]
+      }
+    },
+    {
+      "id": "eye_closeup",
+      "request": {
+        "id": "eye_closeup",
+        "preset": "眼部特写"
+      },
+      "file": "docs/rendering/evidence/qa_g3_ktx2/eye_closeup.png",
+      "bytes": 1264787,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "state": {
+        "telemetry": {
+          "fps": 112,
+          "dc": 61,
+          "tris": "167,293"
+        },
+        "canvas": {
+          "width": 1080,
+          "height": 852
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0",
+          "Blink": "0",
+          "Mouth Aa": "0",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "36",
+        "headYaw": "0",
+        "headPitch": "0",
+        "hairSpecScale": "1",
+        "activeControls": [
+          "桌面全屏",
+          "眼部特写",
+          "自动",
+          "T-Pose（原生）",
+          "基线",
+          "AgX",
+          "Normal"
+        ]
+      }
+    },
+    {
+      "id": "expr_happy",
+      "request": {
+        "id": "expr_happy",
+        "preset": "面部特写",
+        "expressions": {
+          "Happy": 0.85
+        }
+      },
+      "file": "docs/rendering/evidence/qa_g3_ktx2/expr_happy.png",
+      "bytes": 965934,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "state": {
+        "telemetry": {
+          "fps": 108,
+          "dc": 61,
+          "tris": "167,293"
+        },
+        "canvas": {
+          "width": 1080,
+          "height": 852
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0.85",
+          "Blink": "0",
+          "Mouth Aa": "0",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "36",
+        "headYaw": "0",
+        "headPitch": "0",
+        "hairSpecScale": "1",
+        "activeControls": [
+          "桌面全屏",
+          "面部特写",
+          "自动",
+          "T-Pose（原生）",
+          "基线",
+          "AgX",
+          "Normal"
+        ]
+      }
+    },
+    {
+      "id": "night_lamp_rim",
+      "request": {
+        "id": "night_lamp_rim",
+        "preset": "左 45°",
+        "lighting": "台灯夜景"
+      },
+      "file": "docs/rendering/evidence/qa_g3_ktx2/night_lamp_rim.png",
+      "bytes": 626714,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "state": {
+        "telemetry": {
+          "fps": 112,
+          "dc": 61,
+          "tris": "167,293"
+        },
+        "canvas": {
+          "width": 1080,
+          "height": 852
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0",
+          "Blink": "0",
+          "Mouth Aa": "0",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "36",
+        "headYaw": "0",
+        "headPitch": "0",
+        "hairSpecScale": "1",
+        "activeControls": [
+          "桌面全屏",
+          "左 45°",
+          "自动",
+          "T-Pose（原生）",
+          "台灯夜景",
+          "AgX",
+          "Normal"
+        ]
+      }
+    }
+  ]
+}

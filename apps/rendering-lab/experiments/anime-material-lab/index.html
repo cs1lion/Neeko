@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <link rel="icon" href="data:," />
+    <title>Neeko · Anime Material Lab</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        background: #0b0d14;
+        color: #e6e9f5;
+        overflow-x: hidden;
+      }
+      .lab-shell {
+        display: flex;
+        align-items: flex-start;
+        gap: 18px;
+        padding: 18px;
+        width: max-content;
+        min-width: 100%;
+      }
+      .stage-column {
+        flex: none;
+      }
+      #lab-canvas {
+        display: block;
+        width: 1080px;
+        height: 852px;
+        background: #131622;
+      }
+      .side-panel {
+        width: 320px;
+        flex: none;
+        background: #121622;
+        border: 1px solid #262d45;
+        border-radius: 12px;
+        padding: 14px;
+        font-size: 12px;
+        line-height: 1.5;
+      }
+      .side-panel h1 {
+        margin: 0 0 4px;
+        font-size: 16px;
+        letter-spacing: 0.02em;
+      }
+      .side-panel .muted {
+        color: #8e98b8;
+      }
+      .side-panel select,
+      .side-panel button {
+        width: 100%;
+        margin-top: 8px;
+        padding: 7px 8px;
+        border-radius: 8px;
+        border: 1px solid #303955;
+        background: #1a2033;
+        color: #e6e9f5;
+        font-size: 12px;
+      }
+      .side-panel button {
+        cursor: pointer;
+      }
+      .side-panel button:hover {
+        border-color: #6f83c4;
+      }
+      .meta-grid {
+        display: grid;
+        grid-template-columns: 92px 1fr;
+        gap: 3px 8px;
+        margin-top: 10px;
+      }
+      .meta-grid dt {
+        color: #8e98b8;
+      }
+      .meta-grid dd {
+        margin: 0;
+        word-break: break-word;
+      }
+      pre {
+        margin: 10px 0 0;
+        padding: 8px;
+        max-height: 290px;
+        overflow: auto;
+        background: #0c0f19;
+        border: 1px solid #222a40;
+        border-radius: 8px;
+        font-size: 11px;
+        line-height: 1.4;
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app" class="lab-shell">
+      <div class="stage-column">
+        <canvas id="lab-canvas" width="1080" height="852"></canvas>
+      </div>
+      <aside class="side-panel">
+        <h1>Anime Material Lab</h1>
+        <div class="muted">Isolated material &amp; lighting experiment bench · 1080 × 852</div>
+        <select id="experiment-select" aria-label="Experiment"></select>
+        <button id="apply-button" type="button">Apply experiment</button>
+        <dl class="meta-grid">
+          <dt>Status</dt>
+          <dd id="status-text">Booting…</dd>
+          <dt>Experiment</dt>
+          <dd id="experiment-text">—</dd>
+          <dt>Telemetry</dt>
+          <dd id="telemetry-text">—</dd>
+        </dl>
+        <pre id="diagnostics-text">Loading diagnostics…</pre>
+      </aside>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

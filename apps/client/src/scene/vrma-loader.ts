@@ -1,4 +1,5 @@
 import { SKELETAL_CHANNELS, type SkeletalChannel } from '@neeko/protocol';
+import { calmIdleVrmAnimation } from '@neeko/vrm-adapter/calm-idle';
 import type { VRM } from '@pixiv/three-vrm';
 import {
   createVRMAnimationClip,
@@ -229,7 +230,7 @@ export async function loadVrmaLibraryProgressive(
       coreEntries.map(async ([slotKey, entry]) => {
         const anim = await fetchAndParseVrmaUrl(entry.url);
         if (anim) {
-          animations.set(slotKey, anim);
+          animations.set(slotKey, slotKey === 'idle' ? calmIdleVrmAnimation(anim) : anim);
           loopByKey.set(slotKey, entry.loop);
         }
       }),
@@ -246,7 +247,7 @@ export async function loadVrmaLibraryProgressive(
       ...deferredEntries.map(async ([slotKey, entry]) => {
         const anim = await fetchAndParseVrmaUrl(entry.url);
         if (anim) {
-          animations.set(slotKey, anim);
+          animations.set(slotKey, slotKey === 'idle' ? calmIdleVrmAnimation(anim) : anim);
           loopByKey.set(slotKey, entry.loop);
         }
       }),

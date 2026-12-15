@@ -1,0 +1,95 @@
+{
+  "version": "1.0",
+  "name": "neeko-anime-v1-cal-agx",
+  "renderer": {
+    "toneMapping": "AgX",
+    "exposure": 0.98,
+    "maxDpr": 1.75,
+    "msaaSamples": 4,
+    "shadowMapSize": 4096
+  },
+  "lighting": {
+    "keyLight": {
+      "azimuthDeg": 32,
+      "elevationDeg": 32,
+      "intensity": 1.25,
+      "colorHex": "#fff0dc"
+    },
+    "fillLight": {
+      "enabled": true,
+      "azimuthDeg": -55,
+      "elevationDeg": 18,
+      "intensity": 0.42,
+      "colorHex": "#bcc8ff"
+    },
+    "rimLight": {
+      "intensity": 1.45,
+      "colorHex": "#9fc2ff"
+    },
+    "ambient": {
+      "intensity": 0.42,
+      "colorHex": "#f2eeff"
+    },
+    "ibl": {
+      "enabled": true,
+      "intensity": 0.2
+    }
+  },
+  "postProcessing": {
+    "bloom": {
+      "enabled": true,
+      "threshold": 1.8,
+      "strength": 0.18,
+      "radius": 0.34,
+      "halfResolution": true
+    },
+    "bloomGuard": {
+      "enabled": false,
+      "maxLuminance": 0.92
+    },
+    "vignette": {
+      "enabled": true,
+      "strength": 0.08
+    },
+    "smaa": {
+      "enabled": true
+    },
+    "cas": {
+      "enabled": true,
+      "sharpness": 0.22
+    }
+  },
+  "materialRules": {
+    "shaderModel": "mtoon",
+    "maxAnisotropy": 8,
+    "celExtension": {
+      "enabled": true,
+      "useKeyFilter": true,
+      "hairSpecScale": 0,
+      "faceSdf": {
+        "enabled": true,
+        "softness": 0.075,
+        "sssIntensity": 0.16,
+        "shadowStrength": 0.85,
+        "sssOuterHex": "#e68591",
+        "sssInnerHex": "#ff9e78"
+      },
+      "animeMaterial": {
+        "enabled": true,
+        "hairMode": "flow_dual_color",
+        "hairLobe1Strength": 0.6,
+        "hairLobe2Strength": 0.18,
+        "hairColorRimStrength": 0.26,
+        "accessoryStylized": true,
+        "crystalTranslucencyStrength": 1,
+        "ribbonSheenStrength": 0.9,
+        "ribbonFuzzStrength": 0.6,
+        "shadingProfileMode": "soft_profile"
+      }
+    },
+    "mtoonTuning": {
+      "rimLightIntensity": 1,
+      "shadeSoftnessOffset": 0
+    }
+  }
+}

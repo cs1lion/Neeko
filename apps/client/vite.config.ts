@@ -15,6 +15,9 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins,
+    resolve: {
+      dedupe: ['three', '@react-three/fiber', '@pixiv/three-vrm'],
+    },
     server: {
       host: true,
       port: 5173,

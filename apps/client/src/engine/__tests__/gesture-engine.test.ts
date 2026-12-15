@@ -376,7 +376,7 @@ describe('MotionTrackEngine & VRMA Loader', () => {
     mixer.stopAllAction();
   });
 
-  it('computes bounded embodied posture overlays (40/60 torsoYaw, ±0.07 curious roll, speech micro-nods, idle breathing sway)', () => {
+  it('computes bounded embodied posture overlays (40/60 torsoYaw, ±0.045 curious roll, speech micro-nods, idle breathing sway)', () => {
     const out = createInitialEmbodiedPostureOverlayOutput();
 
     // 1. TorsoYaw 40% spine / 60% chest runs during non-idle clips while idle sway stays 0
@@ -406,7 +406,8 @@ describe('MotionTrackEngine & VRMA Loader', () => {
     expect(Math.abs(out.gazeCuriousHeadRollRad)).toBeGreaterThan(0.01);
     expect(Math.abs(out.gazeCuriousHeadRollRad)).toBeLessThanOrEqual(MAX_CURIOUS_HEAD_ROLL_RAD);
 
-    // 2. Curious head roll strictly bounded within ±0.07 rad even on extreme gaze
+    // 2. Curious head roll strictly bounded within ±0.045 rad even on extreme gaze
+    expect(MAX_CURIOUS_HEAD_ROLL_RAD).toBeCloseTo(0.045, 6);
     computeEmbodiedPostureOverlayInPlace(
       {
         elapsedSec: 0,
@@ -426,6 +427,71 @@ describe('MotionTrackEngine & VRMA Loader', () => {
       out,
     );
     expect(out.gazeCuriousHeadRollRad).toBeCloseTo(MAX_CURIOUS_HEAD_ROLL_RAD, 6);
+
+    // 2b. Pure eyeYaw saccade (headYaw = 0) does not induce curious head roll
+    computeEmbodiedPostureOverlayInPlace(
+      {
+        elapsedSec: 0,
+        breathingPhase: 0,
+        chestLift: 0,
+        shoulderLift: 0,
+        headYaw: 0,
+        headPitch: 0,
+        eyeYaw: 0.28,
+        torsoYaw: 0,
+        lipSyncAmplitude: 0,
+        choreoHeadRollRad: 0,
+        choreoHeadPitchOffsetRad: 0,
+        isIdleClip: true,
+        isSeated: false,
+      },
+      out,
+    );
+    expect(out.gazeCuriousHeadRollRad).toBeCloseTo(0, 6);
+
+    // 2c. Explicit head lock attenuates curious head roll & speech micro-nod to 25%
+    computeEmbodiedPostureOverlayInPlace(
+      {
+        elapsedSec: 0.3,
+        breathingPhase: 0,
+        chestLift: 0,
+        shoulderLift: 0,
+        headYaw: -10,
+        headPitch: 0,
+        eyeYaw: 0,
+        torsoYaw: 0,
+        lipSyncAmplitude: 0.8,
+        choreoHeadRollRad: 0,
+        choreoHeadPitchOffsetRad: 0,
+        isIdleClip: true,
+        isSeated: false,
+        headExplicitlyLocked: false,
+      },
+      out,
+    );
+    const unlockedRoll = out.gazeCuriousHeadRollRad;
+    const unlockedNod = out.speechMicroNodRad;
+    computeEmbodiedPostureOverlayInPlace(
+      {
+        elapsedSec: 0.3,
+        breathingPhase: 0,
+        chestLift: 0,
+        shoulderLift: 0,
+        headYaw: -10,
+        headPitch: 0,
+        eyeYaw: 0,
+        torsoYaw: 0,
+        lipSyncAmplitude: 0.8,
+        choreoHeadRollRad: 0,
+        choreoHeadPitchOffsetRad: 0,
+        isIdleClip: true,
+        isSeated: false,
+        headExplicitlyLocked: true,
+      },
+      out,
+    );
+    expect(out.gazeCuriousHeadRollRad).toBeCloseTo(unlockedRoll * 0.25, 6);
+    expect(out.speechMicroNodRad).toBeCloseTo(unlockedNod * 0.25, 6);
 
     // 3. Organic speech-cadence micro-nods couple to lipSyncAmplitude & stay bounded
     const nodSamples: number[] = [];

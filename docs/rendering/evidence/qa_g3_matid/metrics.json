@@ -1,0 +1,1793 @@
+{
+  "qaDir": "docs/rendering/evidence/qa_g3_matid",
+  "capturedAt": "2026-12-15T02:14:17.891Z",
+  "runtimeErrors": {
+    "consoleErrors": [],
+    "exceptions": []
+  },
+  "method": {
+    "foregroundMask": "max-channel abs diff from top-left median background > 14; scene background-diff statistic (Loft floor/glow included), NOT a character matte",
+    "legacyKeys": "foregroundPct / foreground / bboxForegroundPct use the scene background-diff mask described above",
+    "regionBoxes": {
+      "faceSkin": [
+        0.38,
+        0.52,
+        0.62,
+        0.66
+      ],
+      "hairCrownDefault": [
+        0.3,
+        0.12,
+        0.7,
+        0.38
+      ],
+      "hairCrownHairCloseup": [
+        0.2,
+        0.25,
+        0.8,
+        0.68
+      ],
+      "jacket": [
+        0.3,
+        0.34,
+        0.7,
+        0.6
+      ]
+    },
+    "hairCrownNote": "mean over ALL pixels in the fixed normalized rectangle (luma>0.42 and saturation<0.38 for neutralBrightPct); includes background / cat-ear / face-skin pixels, not hair-only segmentation",
+    "calibratedForCanvas": [
+      1080,
+      852
+    ]
+  },
+  "cases": [
+    {
+      "id": "front_full",
+      "file": "docs/rendering/evidence/qa_g3_matid/front_full.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        8.0,
+        14.0,
+        28.0
+      ],
+      "foregroundPct": 44.07,
+      "bboxForegroundPct": {
+        "x": [
+          0.0,
+          100.0
+        ],
+        "y": [
+          9.2,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 405550,
+        "meanRGB": [
+          73.41,
+          75.77,
+          100.26
+        ],
+        "medianRGB": [
+          65.0,
+          68.0,
+          95.0
+        ],
+        "meanLuma": 0.3023,
+        "p95Luma": 0.5542,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 15.83,
+        "neutralBrightPct": 17.06,
+        "meanSaturation": 0.3253
+      },
+      "telemetry": {
+        "fps": 112,
+        "dc": 61,
+        "tris": "167,293"
+      },
+      "jacket": {
+        "pixels": 95472,
+        "meanRGB": [
+          52.96,
+          56.58,
+          75.97
+        ],
+        "medianRGB": [
+          23.0,
+          27.0,
+          53.0
+        ],
+        "meanLuma": 0.2244,
+        "p95Luma": 0.5642,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 62.914,
+        "neutralBrightPct": 25.512,
+        "meanSaturation": 0.5005
+      }
+    },
+    {
+      "id": "face_closeup",
+      "file": "docs/rendering/evidence/qa_g3_matid/face_closeup.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        8.0,
+        14.0,
+        28.0
+      ],
+      "foregroundPct": 46.35,
+      "bboxForegroundPct": {
+        "x": [
+          0.0,
+          100.0
+        ],
+        "y": [
+          6.9,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 426461,
+        "meanRGB": [
+          87.73,
+          89.74,
+          111.32
+        ],
+        "medianRGB": [
+          93.0,
+          97.0,
+          123.0
+        ],
+        "meanLuma": 0.3563,
+        "p95Luma": 0.5722,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 34.695,
+        "neutralBrightPct": 45.274,
+        "meanSaturation": 0.3753
+      },
+      "telemetry": {
+        "fps": 108,
+        "dc": 61,
+        "tris": "167,293"
+      },
+      "faceSkin": {
+        "pixels": 30940,
+        "meanRGB": [
+          126.98,
+          113.48,
+          112.98
+        ],
+        "medianRGB": [
+          155.0,
+          132.0,
+          127.0
+        ],
+        "meanLuma": 0.4561,
+        "p95Luma": 0.5977,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 13.487,
+        "neutralBrightPct": 71.193,
+        "meanSaturation": 0.3183
+      },
+      "hairCrown": {
+        "pixels": 95904,
+        "meanRGB": [
+          33.88,
+          41.78,
+          68.72
+        ],
+        "medianRGB": [
+          20.0,
+          28.0,
+          57.0
+        ],
+        "meanLuma": 0.1649,
+        "p95Luma": 0.4935,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 76.048,
+        "neutralBrightPct": 8.707,
+        "meanSaturation": 0.6519
+      }
+    },
+    {
+      "id": "left_45",
+      "file": "docs/rendering/evidence/qa_g3_matid/left_45.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        8.0,
+        14.0,
+        28.0
+      ],
+      "foregroundPct": 44.03,
+      "bboxForegroundPct": {
+        "x": [
+          0.0,
+          100.0
+        ],
+        "y": [
+          4.3,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 405134,
+        "meanRGB": [
+          74.72,
+          76.48,
+          99.27
+        ],
+        "medianRGB": [
+          63.0,
+          67.0,
+          90.0
+        ],
+        "meanLuma": 0.305,
+        "p95Luma": 0.5583,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 20.58,
+        "neutralBrightPct": 21.812,
+        "meanSaturation": 0.3347
+      },
+      "telemetry": {
+        "fps": 108,
+        "dc": 61,
+        "tris": "167,293"
+      },
+      "jacket": {
+        "pixels": 95472,
+        "meanRGB": [
+          63.86,
+          68.6,
+          93.04
+        ],
+        "medianRGB": [
+          48.0,
+          55.0,
+          96.0
+        ],
+        "meanLuma": 0.272,
+        "p95Luma": 0.5668,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 53.252,
+        "neutralBrightPct": 32.075,
+        "meanSaturation": 0.4589
+      }
+    },
+    {
+      "id": "right_45",
+      "file": "docs/rendering/evidence/qa_g3_matid/right_45.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        8.0,
+        14.0,
+        28.0
+      ],
+      "foregroundPct": 44.91,
+      "bboxForegroundPct": {
+        "x": [
+          0.0,
+          100.0
+        ],
+        "y": [
+          4.3,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 413274,
+        "meanRGB": [
+          76.61,
+          77.77,
+          100.42
+        ],
+        "medianRGB": [
+          61.0,
+          65.0,
+          90.0
+        ],
+        "meanLuma": 0.3104,
+        "p95Luma": 0.5594,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 23.163,
+        "neutralBrightPct": 22.824,
+        "meanSaturation": 0.3313
+      },
+      "telemetry": {
+        "fps": 111,
+        "dc": 61,
+        "tris": "167,293"
+      },
+      "jacket": {
+        "pixels": 95472,
+        "meanRGB": [
+          64.66,
+          68.81,
+          92.31
+        ],
+        "medianRGB": [
+          50.0,
+          55.0,
+          95.0
+        ],
+        "meanLuma": 0.2731,
+        "p95Luma": 0.5734,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 52.43,
+        "neutralBrightPct": 31.221,
+        "meanSaturation": 0.4442
+      }
+    },
+    {
+      "id": "left_side",
+      "file": "docs/rendering/evidence/qa_g3_matid/left_side.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        8.0,
+        14.0,
+        28.0
+      ],
+      "foregroundPct": 38.43,
+      "bboxForegroundPct": {
+        "x": [
+          0.0,
+          100.0
+        ],
+        "y": [
+          7.3,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 353662,
+        "meanRGB": [
+          69.6,
+          72.83,
+          94.93
+        ],
+        "medianRGB": [
+          67.0,
+          71.0,
+          91.0
+        ],
+        "meanLuma": 0.2891,
+        "p95Luma": 0.5007,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 13.694,
+        "neutralBrightPct": 10.29,
+        "meanSaturation": 0.3104
+      },
+      "telemetry": {
+        "fps": 108,
+        "dc": 61,
+        "tris": "167,293"
+      }
+    },
+    {
+      "id": "right_side",
+      "file": "docs/rendering/evidence/qa_g3_matid/right_side.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        8.0,
+        14.0,
+        28.0
+      ],
+      "foregroundPct": 38.24,
+      "bboxForegroundPct": {
+        "x": [
+          0.0,
+          100.0
+        ],
+        "y": [
+          7.3,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 351833,
+        "meanRGB": [
+          66.97,
+          70.48,
+          92.87
+        ],
+        "medianRGB": [
+          63.0,
+          67.0,
+          89.0
+        ],
+        "meanLuma": 0.2798,
+        "p95Luma": 0.5301,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 15.129,
+        "neutralBrightPct": 9.714,
+        "meanSaturation": 0.3255
+      },
+      "telemetry": {
+        "fps": 112,
+        "dc": 61,
+        "tris": "167,293"
+      }
+    },
+    {
+      "id": "back",
+      "file": "docs/rendering/evidence/qa_g3_matid/back.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        8.0,
+        14.0,
+        28.0
+      ],
+      "foregroundPct": 44.08,
+      "bboxForegroundPct": {
+        "x": [
+          0.0,
+          100.0
+        ],
+        "y": [
+          10.9,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 405568,
+        "meanRGB": [
+          74.83,
+          77.98,
+          99.45
+        ],
+        "medianRGB": [
+          73.0,
+          76.0,
+          94.0
+        ],
+        "meanLuma": 0.3093,
+        "p95Luma": 0.5124,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 13.988,
+        "neutralBrightPct": 14.1,
+        "meanSaturation": 0.2919
+      },
+      "telemetry": {
+        "fps": 110,
+        "dc": 61,
+        "tris": "167,293"
+      },
+      "jacket": {
+        "pixels": 95472,
+        "meanRGB": [
+          47.75,
+          52.28,
+          74.47
+        ],
+        "medianRGB": [
+          8.0,
+          14.0,
+          29.0
+        ],
+        "meanLuma": 0.2075,
+        "p95Luma": 0.5656,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 64.634,
+        "neutralBrightPct": 26.138,
+        "meanSaturation": 0.562
+      }
+    },
+    {
+      "id": "hair_closeup",
+      "file": "docs/rendering/evidence/qa_g3_matid/hair_closeup.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        8.0,
+        14.0,
+        28.0
+      ],
+      "foregroundPct": 38.25,
+      "bboxForegroundPct": {
+        "x": [
+          0.0,
+          100.0
+        ],
+        "y": [
+          23.8,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 351965,
+        "meanRGB": [
+          75.6,
+          79.47,
+          104.23
+        ],
+        "medianRGB": [
+          59.0,
+          64.0,
+          96.0
+        ],
+        "meanLuma": 0.3156,
+        "p95Luma": 0.5672,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 42.363,
+        "neutralBrightPct": 31.719,
+        "meanSaturation": 0.4038
+      },
+      "telemetry": {
+        "fps": 108,
+        "dc": 61,
+        "tris": "167,293"
+      },
+      "hairCrown": {
+        "pixels": 237168,
+        "meanRGB": [
+          26.68,
+          32.8,
+          55.15
+        ],
+        "medianRGB": [
+          8.0,
+          14.0,
+          29.0
+        ],
+        "meanLuma": 0.1298,
+        "p95Luma": 0.4655,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 81.803,
+        "neutralBrightPct": 6.531,
+        "meanSaturation": 0.684
+      }
+    },
+    {
+      "id": "eye_closeup",
+      "file": "docs/rendering/evidence/qa_g3_matid/eye_closeup.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        8.0,
+        14.0,
+        28.0
+      ],
+      "foregroundPct": 71.68,
+      "bboxForegroundPct": {
+        "x": [
+          0.0,
+          100.0
+        ],
+        "y": [
+          0.0,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 659534,
+        "meanRGB": [
+          80.02,
+          82.22,
+          105.14
+        ],
+        "medianRGB": [
+          64.0,
+          80.0,
+          115.0
+        ],
+        "meanLuma": 0.327,
+        "p95Luma": 0.5618,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 40.013,
+        "neutralBrightPct": 37.527,
+        "meanSaturation": 0.4494
+      },
+      "telemetry": {
+        "fps": 112,
+        "dc": 61,
+        "tris": "167,293"
+      }
+    },
+    {
+      "id": "expr_happy",
+      "file": "docs/rendering/evidence/qa_g3_matid/expr_happy.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        8.0,
+        14.0,
+        28.0
+      ],
+      "foregroundPct": 46.34,
+      "bboxForegroundPct": {
+        "x": [
+          0.0,
+          100.0
+        ],
+        "y": [
+          6.9,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 426383,
+        "meanRGB": [
+          87.64,
+          89.52,
+          111.16
+        ],
+        "medianRGB": [
+          93.0,
+          97.0,
+          123.0
+        ],
+        "meanLuma": 0.3556,
+        "p95Luma": 0.5719,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 34.756,
+        "neutralBrightPct": 45.23,
+        "meanSaturation": 0.3763
+      },
+      "telemetry": {
+        "fps": 108,
+        "dc": 61,
+        "tris": "167,293"
+      },
+      "faceSkin": {
+        "pixels": 30940,
+        "meanRGB": [
+          127.8,
+          113.4,
+          113.0
+        ],
+        "medianRGB": [
+          155.0,
+          131.0,
+          126.0
+        ],
+        "meanLuma": 0.4566,
+        "p95Luma": 0.5685,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 13.226,
+        "neutralBrightPct": 72.382,
+        "meanSaturation": 0.3179
+      },
+      "hairCrown": {
+        "pixels": 95904,
+        "meanRGB": [
+          33.88,
+          41.78,
+          68.72
+        ],
+        "medianRGB": [
+          20.0,
+          28.0,
+          57.0
+        ],
+        "meanLuma": 0.1649,
+        "p95Luma": 0.4935,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 76.048,
+        "neutralBrightPct": 8.707,
+        "meanSaturation": 0.6519
+      }
+    },
+    {
+      "id": "expr_blink",
+      "file": "docs/rendering/evidence/qa_g3_matid/expr_blink.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        8.0,
+        14.0,
+        28.0
+      ],
+      "foregroundPct": 46.36,
+      "bboxForegroundPct": {
+        "x": [
+          0.0,
+          100.0
+        ],
+        "y": [
+          6.9,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 426566,
+        "meanRGB": [
+          88.64,
+          90.24,
+          111.75
+        ],
+        "medianRGB": [
+          96.0,
+          98.0,
+          123.0
+        ],
+        "meanLuma": 0.3586,
+        "p95Luma": 0.5706,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 34.243,
+        "neutralBrightPct": 46.327,
+        "meanSaturation": 0.3705
+      },
+      "telemetry": {
+        "fps": 107,
+        "dc": 61,
+        "tris": "167,293"
+      },
+      "faceSkin": {
+        "pixels": 30940,
+        "meanRGB": [
+          139.78,
+          121.05,
+          119.19
+        ],
+        "medianRGB": [
+          155.0,
+          133.0,
+          126.0
+        ],
+        "meanLuma": 0.4898,
+        "p95Luma": 0.559,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 7.159,
+        "neutralBrightPct": 85.886,
+        "meanSaturation": 0.2497
+      },
+      "hairCrown": {
+        "pixels": 95904,
+        "meanRGB": [
+          33.88,
+          41.78,
+          68.72
+        ],
+        "medianRGB": [
+          20.0,
+          28.0,
+          57.0
+        ],
+        "meanLuma": 0.1649,
+        "p95Luma": 0.4935,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 76.048,
+        "neutralBrightPct": 8.707,
+        "meanSaturation": 0.6519
+      }
+    },
+    {
+      "id": "expr_mouth_aa",
+      "file": "docs/rendering/evidence/qa_g3_matid/expr_mouth_aa.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        8.0,
+        14.0,
+        28.0
+      ],
+      "foregroundPct": 46.35,
+      "bboxForegroundPct": {
+        "x": [
+          0.0,
+          100.0
+        ],
+        "y": [
+          6.9,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 426461,
+        "meanRGB": [
+          87.63,
+          89.6,
+          111.21
+        ],
+        "medianRGB": [
+          93.0,
+          97.0,
+          123.0
+        ],
+        "meanLuma": 0.3558,
+        "p95Luma": 0.5723,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 34.772,
+        "neutralBrightPct": 45.184,
+        "meanSaturation": 0.3761
+      },
+      "telemetry": {
+        "fps": 112,
+        "dc": 61,
+        "tris": "167,293"
+      },
+      "faceSkin": {
+        "pixels": 30940,
+        "meanRGB": [
+          126.98,
+          113.48,
+          112.98
+        ],
+        "medianRGB": [
+          155.0,
+          132.0,
+          127.0
+        ],
+        "meanLuma": 0.4561,
+        "p95Luma": 0.5977,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 13.487,
+        "neutralBrightPct": 71.193,
+        "meanSaturation": 0.3183
+      },
+      "hairCrown": {
+        "pixels": 95904,
+        "meanRGB": [
+          33.88,
+          41.78,
+          68.72
+        ],
+        "medianRGB": [
+          20.0,
+          28.0,
+          57.0
+        ],
+        "meanLuma": 0.1649,
+        "p95Luma": 0.4935,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 76.048,
+        "neutralBrightPct": 8.707,
+        "meanSaturation": 0.6519
+      }
+    },
+    {
+      "id": "face_light_sweep_neg60",
+      "file": "docs/rendering/evidence/qa_g3_matid/face_light_sweep_neg60.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        8.0,
+        14.0,
+        28.0
+      ],
+      "foregroundPct": 46.38,
+      "bboxForegroundPct": {
+        "x": [
+          0.0,
+          100.0
+        ],
+        "y": [
+          6.9,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 426799,
+        "meanRGB": [
+          87.02,
+          88.91,
+          111.77
+        ],
+        "medianRGB": [
+          90.0,
+          93.0,
+          123.0
+        ],
+        "meanLuma": 0.3535,
+        "p95Luma": 0.5745,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 34.914,
+        "neutralBrightPct": 44.322,
+        "meanSaturation": 0.3845
+      },
+      "telemetry": {
+        "fps": 104,
+        "dc": 61,
+        "tris": "167,293"
+      },
+      "faceSkin": {
+        "pixels": 30940,
+        "meanRGB": [
+          126.78,
+          112.22,
+          112.87
+        ],
+        "medianRGB": [
+          155.0,
+          128.0,
+          124.0
+        ],
+        "meanLuma": 0.4524,
+        "p95Luma": 0.5938,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 13.575,
+        "neutralBrightPct": 71.283,
+        "meanSaturation": 0.3226
+      },
+      "hairCrown": {
+        "pixels": 95904,
+        "meanRGB": [
+          33.65,
+          41.68,
+          69.47
+        ],
+        "medianRGB": [
+          20.0,
+          28.0,
+          58.0
+        ],
+        "meanLuma": 0.1646,
+        "p95Luma": 0.4904,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 75.999,
+        "neutralBrightPct": 8.332,
+        "meanSaturation": 0.6573
+      }
+    },
+    {
+      "id": "face_light_sweep_pos60",
+      "file": "docs/rendering/evidence/qa_g3_matid/face_light_sweep_pos60.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        8.0,
+        14.0,
+        28.0
+      ],
+      "foregroundPct": 46.15,
+      "bboxForegroundPct": {
+        "x": [
+          0.0,
+          100.0
+        ],
+        "y": [
+          6.9,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 424694,
+        "meanRGB": [
+          87.07,
+          88.85,
+          110.63
+        ],
+        "medianRGB": [
+          92.0,
+          94.0,
+          122.0
+        ],
+        "meanLuma": 0.3531,
+        "p95Luma": 0.5714,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 34.69,
+        "neutralBrightPct": 44.215,
+        "meanSaturation": 0.3814
+      },
+      "telemetry": {
+        "fps": 104,
+        "dc": 61,
+        "tris": "167,293"
+      },
+      "faceSkin": {
+        "pixels": 30940,
+        "meanRGB": [
+          126.35,
+          111.83,
+          111.74
+        ],
+        "medianRGB": [
+          155.0,
+          127.0,
+          123.0
+        ],
+        "meanLuma": 0.4506,
+        "p95Luma": 0.5951,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 13.633,
+        "neutralBrightPct": 71.118,
+        "meanSaturation": 0.3283
+      },
+      "hairCrown": {
+        "pixels": 95904,
+        "meanRGB": [
+          33.59,
+          41.45,
+          68.49
+        ],
+        "medianRGB": [
+          20.0,
+          28.0,
+          57.0
+        ],
+        "meanLuma": 0.1637,
+        "p95Luma": 0.4896,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 76.078,
+        "neutralBrightPct": 8.297,
+        "meanSaturation": 0.6535
+      }
+    },
+    {
+      "id": "night_lamp_rim",
+      "file": "docs/rendering/evidence/qa_g3_matid/night_lamp_rim.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        3.0,
+        3.0,
+        12.0
+      ],
+      "foregroundPct": 42.56,
+      "bboxForegroundPct": {
+        "x": [
+          0.0,
+          100.0
+        ],
+        "y": [
+          4.3,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 391615,
+        "meanRGB": [
+          110.69,
+          103.6,
+          123.26
+        ],
+        "medianRGB": [
+          134.0,
+          124.0,
+          153.0
+        ],
+        "meanLuma": 0.418,
+        "p95Luma": 0.5348,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 17.508,
+        "neutralBrightPct": 62.431,
+        "meanSaturation": 0.2695
+      },
+      "telemetry": {
+        "fps": 107,
+        "dc": 61,
+        "tris": "167,293"
+      },
+      "jacket": {
+        "pixels": 95472,
+        "meanRGB": [
+          54.94,
+          50.36,
+          63.84
+        ],
+        "medianRGB": [
+          39.0,
+          39.0,
+          65.0
+        ],
+        "meanLuma": 0.2051,
+        "p95Luma": 0.4718,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 60.208,
+        "neutralBrightPct": 19.524,
+        "meanSaturation": 0.4737
+      }
+    },
+    {
+      "id": "mobile_390x844_silhouette",
+      "file": "docs/rendering/evidence/qa_g3_matid/mobile_390x844_silhouette.png",
+      "width": 386,
+      "height": 840,
+      "backgroundRGB": [
+        8.0,
+        14.0,
+        29.0
+      ],
+      "foregroundPct": 63.72,
+      "bboxForegroundPct": {
+        "x": [
+          0.0,
+          100.0
+        ],
+        "y": [
+          9.3,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 206599,
+        "meanRGB": [
+          24.74,
+          26.24,
+          37.11
+        ],
+        "medianRGB": [
+          1.0,
+          1.0,
+          2.0
+        ],
+        "meanLuma": 0.1047,
+        "p95Luma": 0.2836,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 65.077,
+        "neutralBrightPct": 0.0,
+        "meanSaturation": 0.4355
+      },
+      "telemetry": {
+        "fps": 94,
+        "dc": 43,
+        "tris": "167,275"
+      }
+    },
+    {
+      "id": "relaxed_front_full",
+      "file": "docs/rendering/evidence/qa_g3_matid/relaxed_front_full.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        8.0,
+        14.0,
+        28.0
+      ],
+      "foregroundPct": 41.74,
+      "bboxForegroundPct": {
+        "x": [
+          0.0,
+          100.0
+        ],
+        "y": [
+          8.9,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 384081,
+        "meanRGB": [
+          71.88,
+          74.3,
+          98.89
+        ],
+        "medianRGB": [
+          64.0,
+          68.0,
+          95.0
+        ],
+        "meanLuma": 0.2963,
+        "p95Luma": 0.5531,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 15.667,
+        "neutralBrightPct": 14.754,
+        "meanSaturation": 0.3284
+      },
+      "telemetry": {
+        "fps": 109,
+        "dc": 61,
+        "tris": "167,293"
+      }
+    },
+    {
+      "id": "relaxed_left_45",
+      "file": "docs/rendering/evidence/qa_g3_matid/relaxed_left_45.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        8.0,
+        14.0,
+        28.0
+      ],
+      "foregroundPct": 40.51,
+      "bboxForegroundPct": {
+        "x": [
+          0.0,
+          100.0
+        ],
+        "y": [
+          4.6,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 372785,
+        "meanRGB": [
+          74.23,
+          75.81,
+          97.89
+        ],
+        "medianRGB": [
+          63.0,
+          67.0,
+          90.0
+        ],
+        "meanLuma": 0.3024,
+        "p95Luma": 0.5542,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 18.609,
+        "neutralBrightPct": 20.464,
+        "meanSaturation": 0.3278
+      },
+      "telemetry": {
+        "fps": 108,
+        "dc": 61,
+        "tris": "167,293"
+      }
+    },
+    {
+      "id": "relaxed_back",
+      "file": "docs/rendering/evidence/qa_g3_matid/relaxed_back.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        8.0,
+        14.0,
+        28.0
+      ],
+      "foregroundPct": 42.0,
+      "bboxForegroundPct": {
+        "x": [
+          0.0,
+          100.0
+        ],
+        "y": [
+          10.8,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 386453,
+        "meanRGB": [
+          73.91,
+          76.92,
+          97.72
+        ],
+        "medianRGB": [
+          73.0,
+          76.0,
+          94.0
+        ],
+        "meanLuma": 0.3051,
+        "p95Luma": 0.5025,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 13.86,
+        "neutralBrightPct": 12.519,
+        "meanSaturation": 0.2885
+      },
+      "telemetry": {
+        "fps": 106,
+        "dc": 61,
+        "tris": "167,293"
+      }
+    },
+    {
+      "id": "relaxed_hair_closeup",
+      "file": "docs/rendering/evidence/qa_g3_matid/relaxed_hair_closeup.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        8.0,
+        14.0,
+        28.0
+      ],
+      "foregroundPct": 37.82,
+      "bboxForegroundPct": {
+        "x": [
+          0.0,
+          100.0
+        ],
+        "y": [
+          24.8,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 348034,
+        "meanRGB": [
+          63.61,
+          68.82,
+          95.25
+        ],
+        "medianRGB": [
+          57.0,
+          62.0,
+          88.0
+        ],
+        "meanLuma": 0.2732,
+        "p95Luma": 0.5598,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 57.228,
+        "neutralBrightPct": 17.704,
+        "meanSaturation": 0.439
+      },
+      "telemetry": {
+        "fps": 105,
+        "dc": 61,
+        "tris": "167,293"
+      }
+    },
+    {
+      "id": "relaxed_head_yaw_pos35",
+      "file": "docs/rendering/evidence/qa_g3_matid/relaxed_head_yaw_pos35.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        8.0,
+        14.0,
+        28.0
+      ],
+      "foregroundPct": 37.03,
+      "bboxForegroundPct": {
+        "x": [
+          10.9,
+          85.6
+        ],
+        "y": [
+          4.1,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 340756,
+        "meanRGB": [
+          75.14,
+          78.99,
+          102.96
+        ],
+        "medianRGB": [
+          62.0,
+          77.0,
+          111.0
+        ],
+        "meanLuma": 0.3133,
+        "p95Luma": 0.5672,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 43.096,
+        "neutralBrightPct": 34.551,
+        "meanSaturation": 0.4441
+      },
+      "telemetry": {
+        "fps": 90,
+        "dc": 61,
+        "tris": "167,293"
+      }
+    },
+    {
+      "id": "relaxed_head_yaw_neg35",
+      "file": "docs/rendering/evidence/qa_g3_matid/relaxed_head_yaw_neg35.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        8.0,
+        14.0,
+        28.0
+      ],
+      "foregroundPct": 36.22,
+      "bboxForegroundPct": {
+        "x": [
+          15.4,
+          91.3
+        ],
+        "y": [
+          2.6,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 333289,
+        "meanRGB": [
+          74.28,
+          78.14,
+          102.17
+        ],
+        "medianRGB": [
+          61.0,
+          75.0,
+          108.0
+        ],
+        "meanLuma": 0.31,
+        "p95Luma": 0.5672,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 43.996,
+        "neutralBrightPct": 33.314,
+        "meanSaturation": 0.4505
+      },
+      "telemetry": {
+        "fps": 108,
+        "dc": 61,
+        "tris": "167,293"
+      }
+    },
+    {
+      "id": "relaxed_head_pitch_down12",
+      "file": "docs/rendering/evidence/qa_g3_matid/relaxed_head_pitch_down12.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        8.0,
+        14.0,
+        28.0
+      ],
+      "foregroundPct": 37.95,
+      "bboxForegroundPct": {
+        "x": [
+          15.4,
+          85.6
+        ],
+        "y": [
+          6.3,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 349210,
+        "meanRGB": [
+          73.72,
+          77.34,
+          101.87
+        ],
+        "medianRGB": [
+          60.0,
+          74.0,
+          107.0
+        ],
+        "meanLuma": 0.3072,
+        "p95Luma": 0.5641,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 45.052,
+        "neutralBrightPct": 32.206,
+        "meanSaturation": 0.4472
+      },
+      "telemetry": {
+        "fps": 108,
+        "dc": 61,
+        "tris": "167,293"
+      }
+    },
+    {
+      "id": "g3_face_closeup_hair_spec0",
+      "file": "docs/rendering/evidence/qa_g3_matid/g3_face_closeup_hair_spec0.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        8.0,
+        14.0,
+        28.0
+      ],
+      "foregroundPct": 46.35,
+      "bboxForegroundPct": {
+        "x": [
+          0.0,
+          100.0
+        ],
+        "y": [
+          6.9,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 426461,
+        "meanRGB": [
+          87.73,
+          89.74,
+          111.32
+        ],
+        "medianRGB": [
+          93.0,
+          97.0,
+          123.0
+        ],
+        "meanLuma": 0.3563,
+        "p95Luma": 0.5722,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 34.695,
+        "neutralBrightPct": 45.274,
+        "meanSaturation": 0.3753
+      },
+      "telemetry": {
+        "fps": 104,
+        "dc": 61,
+        "tris": "167,293"
+      },
+      "faceSkin": {
+        "pixels": 30940,
+        "meanRGB": [
+          126.98,
+          113.48,
+          112.98
+        ],
+        "medianRGB": [
+          155.0,
+          132.0,
+          127.0
+        ],
+        "meanLuma": 0.4561,
+        "p95Luma": 0.5977,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 13.487,
+        "neutralBrightPct": 71.193,
+        "meanSaturation": 0.3183
+      },
+      "hairCrown": {
+        "pixels": 95904,
+        "meanRGB": [
+          33.88,
+          41.78,
+          68.72
+        ],
+        "medianRGB": [
+          20.0,
+          28.0,
+          57.0
+        ],
+        "meanLuma": 0.1649,
+        "p95Luma": 0.4935,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 76.048,
+        "neutralBrightPct": 8.707,
+        "meanSaturation": 0.6519
+      }
+    },
+    {
+      "id": "g3_hair_closeup_hair_spec0",
+      "file": "docs/rendering/evidence/qa_g3_matid/g3_hair_closeup_hair_spec0.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        8.0,
+        14.0,
+        28.0
+      ],
+      "foregroundPct": 38.25,
+      "bboxForegroundPct": {
+        "x": [
+          0.0,
+          100.0
+        ],
+        "y": [
+          23.8,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 351965,
+        "meanRGB": [
+          75.6,
+          79.47,
+          104.23
+        ],
+        "medianRGB": [
+          59.0,
+          64.0,
+          96.0
+        ],
+        "meanLuma": 0.3156,
+        "p95Luma": 0.5672,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 42.363,
+        "neutralBrightPct": 31.719,
+        "meanSaturation": 0.4038
+      },
+      "telemetry": {
+        "fps": 104,
+        "dc": 61,
+        "tris": "167,293"
+      },
+      "hairCrown": {
+        "pixels": 237168,
+        "meanRGB": [
+          26.68,
+          32.8,
+          55.15
+        ],
+        "medianRGB": [
+          8.0,
+          14.0,
+          29.0
+        ],
+        "meanLuma": 0.1298,
+        "p95Luma": 0.4655,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 81.803,
+        "neutralBrightPct": 6.531,
+        "meanSaturation": 0.684
+      }
+    },
+    {
+      "id": "g3_eye_closeup_hair_spec0",
+      "file": "docs/rendering/evidence/qa_g3_matid/g3_eye_closeup_hair_spec0.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        8.0,
+        14.0,
+        28.0
+      ],
+      "foregroundPct": 71.68,
+      "bboxForegroundPct": {
+        "x": [
+          0.0,
+          100.0
+        ],
+        "y": [
+          0.0,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 659534,
+        "meanRGB": [
+          80.02,
+          82.22,
+          105.14
+        ],
+        "medianRGB": [
+          64.0,
+          80.0,
+          115.0
+        ],
+        "meanLuma": 0.327,
+        "p95Luma": 0.5618,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 40.013,
+        "neutralBrightPct": 37.527,
+        "meanSaturation": 0.4494
+      },
+      "telemetry": {
+        "fps": 104,
+        "dc": 61,
+        "tris": "167,293"
+      }
+    },
+    {
+      "id": "g3_relaxed_hair_closeup_hair_spec0",
+      "file": "docs/rendering/evidence/qa_g3_matid/g3_relaxed_hair_closeup_hair_spec0.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        8.0,
+        14.0,
+        28.0
+      ],
+      "foregroundPct": 37.82,
+      "bboxForegroundPct": {
+        "x": [
+          0.0,
+          100.0
+        ],
+        "y": [
+          24.8,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 348034,
+        "meanRGB": [
+          63.61,
+          68.82,
+          95.25
+        ],
+        "medianRGB": [
+          57.0,
+          62.0,
+          88.0
+        ],
+        "meanLuma": 0.2732,
+        "p95Luma": 0.5598,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 57.228,
+        "neutralBrightPct": 17.704,
+        "meanSaturation": 0.439
+      },
+      "telemetry": {
+        "fps": 104,
+        "dc": 61,
+        "tris": "167,293"
+      },
+      "hairCrown": {
+        "pixels": 237168,
+        "meanRGB": [
+          25.8,
+          31.99,
+          54.22
+        ],
+        "medianRGB": [
+          8.0,
+          14.0,
+          29.0
+        ],
+        "meanLuma": 0.1266,
+        "p95Luma": 0.454,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 82.528,
+        "neutralBrightPct": 5.972,
+        "meanSaturation": 0.6878
+      }
+    }
+  ],
+  "pairs": {
+    "face_closeup__vs__expr_happy": {
+      "comparable": true,
+      "meanAbsDiff": 0.306,
+      "maxDiff": 160.0,
+      "changedPixelsPct": 1.26
+    },
+    "face_closeup__vs__expr_blink": {
+      "comparable": true,
+      "meanAbsDiff": 0.662,
+      "maxDiff": 160.0,
+      "changedPixelsPct": 1.98
+    },
+    "face_closeup__vs__expr_mouth_aa": {
+      "comparable": true,
+      "meanAbsDiff": 0.059,
+      "maxDiff": 146.0,
+      "changedPixelsPct": 0.14
+    },
+    "face_closeup__vs__face_light_sweep_neg60": {
+      "comparable": true,
+      "meanAbsDiff": 1.549,
+      "maxDiff": 104.0,
+      "changedPixelsPct": 23.69
+    },
+    "face_closeup__vs__face_light_sweep_pos60": {
+      "comparable": true,
+      "meanAbsDiff": 0.622,
+      "maxDiff": 104.0,
+      "changedPixelsPct": 7.96
+    },
+    "face_light_sweep_neg60__vs__pos60": {
+      "comparable": true,
+      "meanAbsDiff": 1.912,
+      "maxDiff": 104.0,
+      "changedPixelsPct": 26.81
+    }
+  },
+  "pairsSkipped": []
+}

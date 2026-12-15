@@ -75,6 +75,7 @@ export function CyberCreamLoft({
   const { scene, gl } = useThree();
 
   const keyLightRef = useRef<THREE.DirectionalLight>(null);
+  const fillLightRef = useRef<THREE.DirectionalLight>(null);
   const rimLightRef = useRef<THREE.DirectionalLight>(null);
   const hemiLightRef = useRef<THREE.HemisphereLight>(null);
   const lampLightRef = useRef<THREE.PointLight>(null);
@@ -448,14 +449,18 @@ export function CyberCreamLoft({
       lighting.bgBottomRgb[2],
     );
 
-    // 2. 3-Point Anime Lighting + Turntable Key Light + Lavender Shadow Fill
+    // 2. 3-Point Anime Lighting + Turntable Key Light + Optional v1_cal Cool Fill Light
+    const animeLayeredLighting =
+      bridge.renderingProfileId !== 'baseline' && bridge.lookDevQa.lightingPreset === 'default';
     if (keyLightRef.current) {
       keyLightRef.current.color.setRGB(
         lighting.keyColorRgb[0],
         lighting.keyColorRgb[1],
         lighting.keyColorRgb[2],
       );
-      keyLightRef.current.intensity = lighting.keyIntensity;
+      keyLightRef.current.intensity = animeLayeredLighting
+        ? lighting.keyIntensity * (1.25 / 1.15)
+        : lighting.keyIntensity;
       const [kx, ky, kz] = computeTurntableLightPosition(
         bridge.lookDevQa.turntableAzimuthDeg,
         bridge.lookDevQa.turntableElevationDeg,
@@ -464,13 +469,30 @@ export function CyberCreamLoft({
       );
       keyLightRef.current.position.set(kx, ky, kz);
     }
+    if (fillLightRef.current) {
+      if (animeLayeredLighting) {
+        const [fx, fy, fz] = computeTurntableLightPosition(
+          bridge.lookDevQa.turntableAzimuthDeg - 95,
+          18,
+          3.2,
+          1.1,
+        );
+        fillLightRef.current.position.set(fx, fy, fz);
+        fillLightRef.current.color.setRGB(0.7373, 0.7843, 1.0);
+        fillLightRef.current.intensity = 0.42;
+      } else {
+        fillLightRef.current.intensity = 0;
+      }
+    }
     if (rimLightRef.current) {
       rimLightRef.current.color.setRGB(
         lighting.rimColorRgb[0],
         lighting.rimColorRgb[1],
         lighting.rimColorRgb[2],
       );
-      rimLightRef.current.intensity = lighting.rimIntensity;
+      rimLightRef.current.intensity = animeLayeredLighting
+        ? lighting.rimIntensity * (1.45 / 1.15)
+        : lighting.rimIntensity;
     }
     if (hemiLightRef.current) {
       hemiLightRef.current.color.setRGB(
@@ -483,7 +505,9 @@ export function CyberCreamLoft({
         lighting.shadowTintRgb[1],
         lighting.shadowTintRgb[2],
       );
-      hemiLightRef.current.intensity = lighting.ambientIntensity;
+      hemiLightRef.current.intensity = animeLayeredLighting
+        ? lighting.ambientIntensity * (0.42 / 0.72)
+        : lighting.ambientIntensity;
     }
     const iblTarget = iblTargetRef.current;
     if (iblTarget) {
@@ -493,9 +517,13 @@ export function CyberCreamLoft({
         scene.environment = desiredEnvironment;
       }
       scene.environmentIntensity = iblEnabled
-        ? qualityTier === 'eco'
-          ? 0.22
-          : 0.28
+        ? animeLayeredLighting
+          ? qualityTier === 'eco'
+            ? 0.16
+            : 0.2
+          : qualityTier === 'eco'
+            ? 0.22
+            : 0.28
         : 0;
     }
     if (lampLightRef.current) {
@@ -641,6 +669,7 @@ export function CyberCreamLoft({
         shadow-camera-near={0.4}
         shadow-camera-far={8.5}
       />
+      <directionalLight ref={fillLightRef} position={[-2.4, 1.9, 1.8]} color="#bcc8ff" intensity={0} />
       <directionalLight ref={rimLightRef} position={[-2.0, 2.2, -1.8]} intensity={1.1} />
       <pointLight ref={lampLightRef} position={[-0.36, 1.02, -1.26]} distance={4.8} decay={2} intensity={0.95} />
       {qualityTier !== 'eco' && (
