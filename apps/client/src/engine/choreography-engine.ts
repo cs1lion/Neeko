@@ -781,18 +781,21 @@ export class ChoreographyEngine {
       this.headVfxTtlSec = baseChannelTtl;
     }
     if (isEyeVfx(d.eye)) {
+      for (let i = 0; i < CUSTOM_EYE_CHANNELS.length; i++) {
+        this.expressionOverrides[CUSTOM_EYE_CHANNELS[i]!] = 0;
+      }
       this.eyeVfx = d.eye;
       this.eyeVfxTtlSec = baseChannelTtl;
     } else if (typeof d.eye === 'string') {
       const customEye = this.resolveCustomEyeChannel(d.eye);
       if (customEye) {
+        for (let i = 0; i < CUSTOM_EYE_CHANNELS.length; i++) {
+          this.expressionOverrides[CUSTOM_EYE_CHANNELS[i]!] = 0;
+        }
         this.hasExpressionOverride = true;
         this.eyeVfx = null;
         this.eyeVfxTtlSec = 0;
-        this.expressionOverrides[customEye] = Math.max(
-          this.expressionOverrides[customEye],
-          0.85,
-        );
+        this.expressionOverrides[customEye] = 0.85;
         this.expressionTtlSec = baseChannelTtl;
       }
     }
@@ -1290,19 +1293,20 @@ export class ChoreographyEngine {
     this.pendingSegmentCues.delete(segmentId);
     const result = this.applyDirective(cue);
     if (result.accepted) {
-      const clipDurationMs = this.resolveSegmentClipDurationMs(cue, timing?.clipDurationMs);
+      const clipInfo = this.resolveSegmentClipInfo(cue, timing?.clipDurationMs);
       const estDurationMs =
         timing?.estDurationMs ??
         timing?.actualDurationMs ??
-        clipDurationMs ??
+        clipInfo.clipDurationMs ??
         0;
       const plan = this.durationTracker.startSegment({
         turnId,
         segmentId,
         estDurationMs,
         actualDurationMs: timing?.actualDurationMs ?? null,
-        clipDurationMs,
-        fitPolicy: cue.directive.fitPolicy ?? 'hold',
+        clipDurationMs: clipInfo.clipDurationMs,
+        isLoop: clipInfo.isLoop,
+        fitPolicy: cue.directive.fitPolicy ?? 'auto',
       });
       this.activeSegmentTimeScale = plan.timeScale;
       this.activeSegmentHold = plan.holdActive;
@@ -1311,43 +1315,54 @@ export class ChoreographyEngine {
   }
 
   /**
-   * Resolves the real loaded VRMA clip duration for a segment's motion channel,
-   * falling back to any active motion slot before letting the tracker derive
-   * its duration without hardcoded 1600/1800ms constants.
+   * Resolves the real loaded VRMA clip duration and loop metadata for a segment's
+   * motion channel without hardcoded fallback constants.
    */
-  private resolveSegmentClipDurationMs(
+  private resolveSegmentClipInfo(
     cue: ApplyDirectiveInput,
     explicitClipDurationMs?: number,
-  ): number | undefined {
-    if (
+  ): { readonly clipDurationMs?: number; readonly isLoop: boolean } {
+    const explicitMs =
       typeof explicitClipDurationMs === 'number' &&
       Number.isFinite(explicitClipDurationMs) &&
       explicitClipDurationMs > 0
-    ) {
-      return Math.round(explicitClipDurationMs);
-    }
+        ? Math.round(explicitClipDurationMs)
+        : undefined;
+
+    let primarySlot: ChoreographyMotionSlot | null = null;
     const direct = cue.directive.motion;
     if (direct && isMotionSlot(direct)) {
-      const sec = this.clipDurationsSec.get(direct);
-      if (sec !== undefined && sec > 0) return Math.round(sec * 1000);
+      primarySlot = direct;
+    } else {
+      const channelCandidates: readonly string[] = [
+        ...(cue.directive.lower ? [cue.directive.lower] : []),
+        ...(cue.directive.upper ? [cue.directive.upper] : []),
+        ...(cue.directive.leftArm ? [cue.directive.leftArm] : []),
+        ...(cue.directive.rightArm ? [cue.directive.rightArm] : []),
+      ];
+      for (let i = 0; i < channelCandidates.length; i++) {
+        const candidate = channelCandidates[i]!;
+        if (isMotionSlot(candidate)) {
+          primarySlot = candidate;
+          break;
+        }
+      }
+      if (!primarySlot && this.motionSlot) {
+        primarySlot = this.motionSlot;
+      }
     }
-    const channelCandidates: readonly string[] = [
-      ...(cue.directive.lower ? [cue.directive.lower] : []),
-      ...(cue.directive.upper ? [cue.directive.upper] : []),
-      ...(cue.directive.leftArm ? [cue.directive.leftArm] : []),
-      ...(cue.directive.rightArm ? [cue.directive.rightArm] : []),
-    ];
-    for (let i = 0; i < channelCandidates.length; i++) {
-      const candidate = channelCandidates[i]!;
-      if (!isMotionSlot(candidate)) continue;
-      const sec = this.clipDurationsSec.get(candidate);
-      if (sec !== undefined && sec > 0) return Math.round(sec * 1000);
+
+    const isLoop = primarySlot ? MOTION_SLOT_METADATA[primarySlot].loop : false;
+    if (explicitMs !== undefined) {
+      return { clipDurationMs: explicitMs, isLoop };
     }
-    if (this.motionSlot) {
-      const sec = this.clipDurationsSec.get(this.motionSlot);
-      if (sec !== undefined && sec > 0) return Math.round(sec * 1000);
+    if (primarySlot) {
+      const sec = this.clipDurationsSec.get(primarySlot);
+      if (sec !== undefined && sec > 0) {
+        return { clipDurationMs: Math.round(sec * 1000), isLoop };
+      }
     }
-    return undefined;
+    return { isLoop };
   }
 
   public onSegmentTimingUpdate(
@@ -1403,8 +1418,8 @@ export class ChoreographyEngine {
       const alignStep = this.durationTracker.stepInto(dt, this.durationStepScratch);
       this.activeSegmentTimeScale = alignStep.timeScale;
       this.activeSegmentHold = alignStep.holdActive;
-      if (alignStep.shouldRelease && this.gestureTtlSec > 0.16) {
-        this.gestureTtlSec = 0.16;
+      if (alignStep.shouldRelease && this.gestureTtlSec > 0.28) {
+        this.gestureTtlSec = 0.28;
       }
       if (this.activeComboName && this.comboRemainingSec > 0) {
         this.comboClockSec += dt;

@@ -39,15 +39,26 @@ function clampFinite(value: number, min: number, max: number, fallback: number):
   return Math.min(max, Math.max(min, value));
 }
 
+export interface SegmentTimeWarpOptions {
+  readonly isLoop?: boolean;
+  readonly fadeOutMs?: number;
+}
+
 /**
  * Pure deterministic duration-alignment solver mapping a 3D motion clip duration
  * onto its segment's spoken audio duration without cartoonish acceleration or stiff freezes.
+ *
+ * When `fitPolicy === 'auto'`, selects the physical policy automatically:
+ * - Looping clips -> `hold` at `1.0x`
+ * - Non-looping clips with `0.85 <= T_clip / T_audio <= 1.35` -> `fit_audio` clamped to `[0.85, 1.35]`
+ * - Non-looping short clips (`r < 0.85`) -> `hold` at `0.85x` bridged by co-speech micro-beats
+ * - Non-looping long clips (`r > 1.35`) -> `oneshot` at `1.0x` with clean tail release
  */
 export function computeSegmentTimeWarp(
   clipDurationMs: number,
   audioDurationMs: number,
-  fitPolicy: SegmentFitPolicy = 'hold',
-  fadeOutMs = DEFAULT_FADE_OUT_MS,
+  fitPolicy: SegmentFitPolicy = 'auto',
+  fadeOutOrOptions: number | SegmentTimeWarpOptions = DEFAULT_FADE_OUT_MS,
 ): SegmentTimeWarpPlan {
   const safeAudioMs =
     Number.isFinite(audioDurationMs) && audioDurationMs > 0
@@ -57,7 +68,80 @@ export function computeSegmentTimeWarp(
     Number.isFinite(clipDurationMs) && clipDurationMs > 0
       ? clipDurationMs
       : safeAudioMs;
-  const safeFadeMs = clampFinite(fadeOutMs, 0, 500, DEFAULT_FADE_OUT_MS);
+  const rawFadeMs =
+    typeof fadeOutOrOptions === 'number'
+      ? fadeOutOrOptions
+      : fadeOutOrOptions.fadeOutMs ?? DEFAULT_FADE_OUT_MS;
+  const isLoop =
+    typeof fadeOutOrOptions === 'object' && fadeOutOrOptions !== null
+      ? fadeOutOrOptions.isLoop === true
+      : false;
+  const safeFadeMs = clampFinite(rawFadeMs, 0, 500, DEFAULT_FADE_OUT_MS);
+
+  if (fitPolicy === 'auto') {
+    if (isLoop) {
+      const holdDurationMs = Math.max(0, Math.round(safeAudioMs - safeClipMs));
+      const releaseAtMs = Math.max(
+        0,
+        Math.round(safeAudioMs - Math.min(safeFadeMs, safeAudioMs * 0.25)),
+      );
+      return {
+        fitPolicy: 'hold',
+        timeScale: 1,
+        scaledClipDurationMs: safeClipMs,
+        holdDurationMs,
+        releaseAtMs,
+        holdActive: holdDurationMs > 0,
+      };
+    }
+    const ratio = safeClipMs / Math.max(120, safeAudioMs);
+    if (ratio > SAFE_TIME_WARP_MAX) {
+      const releaseAtMs = Math.min(safeClipMs, safeAudioMs + MAX_ONESHOT_TAIL_OVERFLOW_MS);
+      return {
+        fitPolicy: 'oneshot',
+        timeScale: 1,
+        scaledClipDurationMs: safeClipMs,
+        holdDurationMs: 0,
+        releaseAtMs: Math.max(0, Math.round(releaseAtMs)),
+        holdActive: false,
+      };
+    }
+    if (ratio < SAFE_TIME_WARP_MIN) {
+      const timeScale = SAFE_TIME_WARP_MIN;
+      const scaledClipDurationMs = Math.round(safeClipMs / timeScale);
+      const holdDurationMs = Math.max(0, Math.round(safeAudioMs - scaledClipDurationMs));
+      const releaseAtMs = Math.max(
+        0,
+        Math.round(safeAudioMs - Math.min(safeFadeMs, safeAudioMs * 0.25)),
+      );
+      return {
+        fitPolicy: 'hold',
+        timeScale,
+        scaledClipDurationMs,
+        holdDurationMs,
+        releaseAtMs,
+        holdActive: holdDurationMs > 0,
+      };
+    }
+    const timeScale = clampFinite(ratio, SAFE_TIME_WARP_MIN, SAFE_TIME_WARP_MAX, 1);
+    const scaledClipDurationMs = Math.round(safeClipMs / timeScale);
+    const holdDurationMs = Math.max(0, Math.round(safeAudioMs - scaledClipDurationMs));
+    const releaseAtMs = Math.max(
+      0,
+      Math.round(
+        Math.min(safeAudioMs, scaledClipDurationMs + holdDurationMs) -
+          Math.min(safeFadeMs, safeAudioMs * 0.2),
+      ),
+    );
+    return {
+      fitPolicy: 'fit_audio',
+      timeScale: Math.round(timeScale * 1000) / 1000,
+      scaledClipDurationMs,
+      holdDurationMs,
+      releaseAtMs,
+      holdActive: holdDurationMs > 0,
+    };
+  }
 
   if (fitPolicy === 'oneshot') {
     const releaseAtMs = Math.min(safeClipMs, safeAudioMs + MAX_ONESHOT_TAIL_OVERFLOW_MS);
@@ -108,6 +192,7 @@ interface TrackedSegment {
   readonly turnId: number;
   readonly segmentId: number;
   readonly clipDurationMs: number;
+  readonly isLoop: boolean;
   readonly fitPolicy: SegmentFitPolicy;
   estDurationMs: number;
   actualDurationMs: number | null;
@@ -136,11 +221,13 @@ export class SegmentDurationTracker {
     readonly turnId: number;
     readonly segmentId: number;
     readonly clipDurationMs?: number;
+    readonly isLoop?: boolean;
     readonly estDurationMs: number;
     readonly actualDurationMs?: number | null;
     readonly fitPolicy?: SegmentFitPolicy;
   }): SegmentTimeWarpPlan {
-    const fitPolicy = params.fitPolicy ?? 'hold';
+    const fitPolicy = params.fitPolicy ?? 'auto';
+    const isLoop = params.isLoop === true;
     const actualDurationMs =
       typeof params.actualDurationMs === 'number' && params.actualDurationMs > 0
         ? params.actualDurationMs
@@ -152,12 +239,13 @@ export class SegmentDurationTracker {
       params.clipDurationMs > 0
         ? params.clipDurationMs
         : effectiveMs;
-    const plan = computeSegmentTimeWarp(clipDurationMs, effectiveMs, fitPolicy);
+    const plan = computeSegmentTimeWarp(clipDurationMs, effectiveMs, fitPolicy, { isLoop });
 
     this.active = {
       turnId: params.turnId,
       segmentId: params.segmentId,
       clipDurationMs,
+      isLoop,
       fitPolicy,
       estDurationMs: Math.max(200, params.estDurationMs),
       actualDurationMs,
@@ -188,6 +276,7 @@ export class SegmentDurationTracker {
       this.active.clipDurationMs,
       this.active.actualDurationMs,
       this.active.fitPolicy,
+      { isLoop: this.active.isLoop },
     );
     return this.active.plan;
   }
@@ -265,7 +354,7 @@ export class SegmentDurationTracker {
     return {
       turnId: seg.turnId,
       segmentId: seg.segmentId,
-      fitPolicy: seg.fitPolicy,
+      fitPolicy: seg.plan.fitPolicy,
       clipDurationMs: seg.clipDurationMs,
       estDurationMs: seg.estDurationMs,
       actualDurationMs: seg.actualDurationMs,

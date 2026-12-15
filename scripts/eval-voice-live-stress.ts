@@ -176,6 +176,10 @@ const VISEME_AND_BLINK = new Set(['aa', 'ih', 'ou', 'ee', 'oh', 'blink', 'blinkL
 const CUSTOM_KEYS = Object.keys(CAPABILITIES.expressions.custom ?? {});
 const ALLOWED_HEAD_VFX = new Set(CUSTOM_KEYS.filter((k) => HEAD_VFX_SET.has(k)));
 const ALLOWED_EYE_VFX = new Set(CUSTOM_KEYS.filter((k) => EYE_VFX_SET.has(k)));
+const ALLOWED_EYE_CHANNELS = new Set(
+  CUSTOM_KEYS.filter((k) => EYE_VFX_SET.has(k) || /^Eye[A-Z]/.test(k)),
+);
+const ALLOWED_EYE_CHANNELS_LOWER = new Set([...ALLOWED_EYE_CHANNELS].map((k) => k.toLowerCase()));
 const ALLOWED_MOODS = new Set([
   ...(CAPABILITIES.expressions.presets ?? []).filter((p) => !VISEME_AND_BLINK.has(p)),
   ...CUSTOM_KEYS.filter((k) => !HEAD_VFX_SET.has(k) && !EYE_VFX_SET.has(k)),
@@ -259,6 +263,15 @@ const EYE_SYNONYMS: Readonly<Record<string, string>> = {
   yandere: 'dark_eyes',
   spiral: 'spiral_eyes',
   dizzy: 'spiral_eyes',
+  dilate: 'EyeDilate',
+  dilated: 'EyeDilate',
+  shrink: 'EyeShrink',
+  shrunk: 'EyeShrink',
+  squint: 'EyeSquint',
+  eyesquint: 'EyeSquint',
+  cross: 'EyeCross',
+  eyecross: 'EyeCross',
+  crossed: 'EyeCross',
 };
 
 const EAR_SYNONYMS: Readonly<Record<string, string>> = {
@@ -1091,9 +1104,9 @@ function isValidVfxToken(token: string): boolean {
 }
 
 function isValidEyeToken(token: string): boolean {
-  if (ALLOWED_EYE_VFX.has(token)) return true;
+  if (ALLOWED_EYE_CHANNELS_LOWER.has(token)) return true;
   const mapped = EYE_SYNONYMS[token];
-  return mapped !== undefined && ALLOWED_EYE_VFX.has(mapped);
+  return mapped !== undefined && ALLOWED_EYE_CHANNELS_LOWER.has(mapped.toLowerCase());
 }
 
 /**
@@ -1154,7 +1167,7 @@ function validateIllegalAttrs(
         }
         break;
       case 'fitPolicy':
-        if (lower !== 'fit_audio' && lower !== 'hold' && lower !== 'oneshot') {
+        if (lower !== 'auto' && lower !== 'fit_audio' && lower !== 'hold' && lower !== 'oneshot') {
           add('illegal_fit_policy');
         }
         break;
@@ -1731,8 +1744,11 @@ function evaluateScenario(params: {
     failures.add('tag_placement');
     details.push('tag_placement:empty_text_directive');
   }
-  if (pipeline.fitAudioRawOutOfBoundsCount > 0) {
+  if (pipeline.appliedTimeWarpOutOfBoundsCount > 0 || pipeline.fitAudioRawOutOfBoundsCount > 0) {
     failures.add('fit_mismatch');
+    if (pipeline.appliedTimeWarpOutOfBoundsCount > 0) {
+      details.push(`applied_time_warp_oob=${pipeline.appliedTimeWarpOutOfBoundsCount}`);
+    }
     for (const item of pipeline.fitAudioRawDetails) {
       details.push(`fit_audio_oob:seg${item.scenarioSegment},clip=${item.clipMs},audio=${item.actualDurMs},scale=${item.rawScale}`);
     }
@@ -1879,9 +1895,9 @@ const CONSTRAINT_CODEBOOK: Partial<Record<FailureCluster, ConstraintSpec>> = {
   fit_mismatch: {
     priority: 7,
     constraint:
-      '默认 fit="hold"（长句及 wave/stretch/hands_on_hips/sit_idle/typing_desk）；只有 ≤10 字且配 head_pat_happy/cheek_poke_shy/eureka_point/adjust_glasses 才用 fit_audio，≤4 字用 oneshot。',
+      '无需手填 fit 属性（省略 fit 或写 fit="auto"，由引擎自动匹配动作时长）；禁止强行写 fit="fit_audio"。',
     refinement:
-      '除正文≤10字且动作是 head_pat_happy/cheek_poke_shy/eureka_point/adjust_glasses 外一律 fit="hold"；长句及 wave/stretch/hands_on_hips/sit_idle/typing_desk 禁用 fit_audio。',
+      '省略 fit 属性（默认 auto 自动求解），不要输出 fit="fit_audio"。',
   },
   short_reply_overlong: {
     priority: 7,
