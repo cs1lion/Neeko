@@ -879,4 +879,86 @@ describe('Memory Flow v2 — active evidence, visibility/character isolation, sc
     });
     expect(JSON.stringify(futureRecall.guidance)).toContain('乌龙气泡茶');
   });
+
+  it('B4: applyLiveDelta deduplicates somaticEvents in-place on user.somatic_trace, preserves baseline items, and immediately drives SomaticBiasProfile', () => {
+    const clock = createFixedClock('2026-12-15T14:00:00.000Z');
+    const repo = createRepo(clock);
+    const engine = createMemoryEngine({ repository: repo, clock, llmAdapter: quietLlm });
+
+    // Seed an existing baseline user.somatic_trace item (unscoped)
+    repo.upsertMentalStateSlot({
+      slotKey: 'user.somatic_trace',
+      summaryText: '晚上累了只想在暖灯下安静瘫沙发',
+      items: [
+        {
+          text: '晚上累了只想在暖灯下安静瘫沙发',
+          epistemicKind: 'observation',
+          confidence: 0.9,
+          episodeIds: ['ep_base_sofa'],
+          updatedAt: '2026-12-10T22:00:00.000Z',
+        },
+      ],
+      provenanceEpisodeIds: ['ep_base_sofa'],
+      updatedAt: '2026-12-10T22:00:00.000Z',
+    });
+
+    const beforeBias = engine.compileWorkingSelf({
+      moodState: createInitialEmotionState(clock.nowIso()),
+    }).somaticBias;
+
+    const first = engine.applyLiveDelta({
+      userText: '',
+      episodeId: 'ep_somatic_1',
+      moodState: createInitialEmotionState(clock.nowIso()),
+      somaticEvents: [
+        {
+          kind: 'head_pat',
+          zone: 'head',
+          count: 2,
+          maxEscalationLevel: 2,
+          summary: '主人温柔地摸了摸 Neeko 的头',
+        },
+        {
+          kind: 'head_pat',
+          zone: 'head',
+          count: 1,
+          maxEscalationLevel: 3,
+          summary: '主人又轻轻摸了摸头',
+        },
+      ],
+    });
+    expect(first.applied).toBe(true);
+    expect(first.somaticUpdated).toBe(true);
+    expect(first.updatedSlotKeys).toContain('user.somatic_trace');
+    expect(first.workingSelf.somaticBias.blushSensitivity).toBeGreaterThan(
+      beforeBias.blushSensitivity,
+    );
+    expect(first.workingSelf.somaticBias.closenessBias).toBeGreaterThan(beforeBias.closenessBias);
+
+    // Second live delta for the same kind:zone updates in-place instead of appending duplicate spam items.
+    engine.applyLiveDelta({
+      userText: '',
+      episodeId: 'ep_somatic_2',
+      moodState: createInitialEmotionState(clock.nowIso()),
+      somaticEvents: [
+        {
+          kind: 'head_pat',
+          zone: 'head',
+          count: 1,
+          maxEscalationLevel: 1,
+          summary: '睡前摸头道晚安',
+        },
+      ],
+    });
+
+    const slot = repo
+      .listMentalStateSlots('neeko')
+      .find((s) => s.slotKey === 'user.somatic_trace')!;
+    expect(slot.items).toHaveLength(2);
+    expect(slot.items.some((i) => i.text === '晚上累了只想在暖灯下安静瘫沙发')).toBe(true);
+    const patItems = slot.items.filter((i) => i.situationalScope === 'somatic:head_pat:head');
+    expect(patItems).toHaveLength(1);
+    expect(patItems[0]?.text).toContain('睡前摸头道晚安');
+    expect(patItems[0]?.episodeIds).toEqual(['ep_somatic_1', 'ep_somatic_2']);
+  });
 });

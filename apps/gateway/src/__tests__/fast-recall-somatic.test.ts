@@ -446,4 +446,103 @@ describe('M3.4 gateway fast-recall fuse and voice.somatic_event', () => {
     const summaryEvent = enqueuedEvents.find((e) => e.source === 'voice_call_summary');
     expect(summaryEvent?.payload.turnTainted).toBe(true);
   });
+
+  it('B4: aggregates throttled voice.somatic_event interactions into voice_call_summary.somaticEvents even on 0-turn calls without calling summarizeCall LLM', async () => {
+    const clock = createFixedClock('2026-12-15T15:00:00.000Z');
+    const budget = new VoiceBudgetTracker({
+      usageFilePath: path.join(tmpDir, 'usage-b4.json'),
+      monthlyBudgetCny: 50,
+      clock,
+    });
+    await budget.init();
+    const enqueuedEvents: InboxEvent[] = [];
+    let summarizeCalls = 0;
+
+    const transport: BrainTransport = {
+      ...baseTransport(clock),
+      enqueueEvent: async (event) => {
+        enqueuedEvents.push(event);
+        return { inserted: true };
+      },
+    };
+    const llm: FastVoiceLlmClient = {
+      async streamTurn(input): Promise<VoiceTurnStreamResult> {
+        input.onTextDelta('嗯。');
+        return { fullText: '嗯。', toolDispatchRequests: [] };
+      },
+      async summarizeCall() {
+        summarizeCalls += 1;
+        return { summaryText: 'unused', todos: [] };
+      },
+    };
+    const coordinator = new VoiceSessionCoordinator({
+      brainTransport: transport,
+      asrProvider: createFakeAsr().provider,
+      ttsProvider: createFakeTts(),
+      llmClient: llm,
+      budgetTracker: budget,
+      clock,
+    });
+    const { handle } = await startSession(coordinator);
+
+    await handle.onClientMessage?.({
+      type: 'voice.somatic_event',
+      kind: 'head_pat',
+      zone: 'head',
+      summary: '主人摸了摸 Neeko 的头',
+      escalationLevel: 1,
+    });
+    // Within 4s throttle window -> coalesced, does not inflate count
+    await handle.onClientMessage?.({
+      type: 'voice.somatic_event',
+      kind: 'head_pat',
+      zone: 'head',
+      summary: '连摸被节流',
+      escalationLevel: 1,
+    });
+    // Advance clock past 4s throttle window -> second head_pat increments count & maxEscalationLevel
+    clock.advanceMs(5_000);
+    await handle.onClientMessage?.({
+      type: 'voice.somatic_event',
+      kind: 'head_pat',
+      zone: 'head',
+      summary: '主人又温柔摸了摸头',
+      escalationLevel: 3,
+    });
+    await handle.onClientMessage?.({
+      type: 'voice.somatic_event',
+      kind: 'cheek_poke',
+      zone: 'cheek',
+      summary: '主人戳了戳脸颊',
+      escalationLevel: 2,
+    });
+
+    await handle.onClose?.('client_close');
+    await waitFor(() => enqueuedEvents.some((e) => e.source === 'voice_call_summary'));
+    expect(summarizeCalls).toBe(0);
+
+    const summaryEvent = enqueuedEvents.find((e) => e.source === 'voice_call_summary');
+    const somaticEvents = summaryEvent?.payload.somaticEvents as Array<{
+      kind: string;
+      zone: string;
+      count: number;
+      maxEscalationLevel: number;
+      summary: string;
+    }>;
+    expect(somaticEvents).toHaveLength(2);
+    expect(somaticEvents[0]).toMatchObject({
+      kind: 'head_pat',
+      zone: 'head',
+      count: 2,
+      maxEscalationLevel: 3,
+      summary: '主人又温柔摸了摸头',
+    });
+    expect(somaticEvents[1]).toMatchObject({
+      kind: 'cheek_poke',
+      zone: 'cheek',
+      count: 1,
+      maxEscalationLevel: 2,
+      summary: '主人戳了戳脸颊',
+    });
+  });
 });

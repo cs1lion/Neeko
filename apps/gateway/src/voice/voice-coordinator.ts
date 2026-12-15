@@ -35,6 +35,7 @@ import {
   type TtsStreamSession,
   type TtsSegmentProsody,
   type VoiceBodyState,
+  type VoiceCallSomaticAggregate,
   type VoiceCallSummaryEndReason,
   type VoiceCallSummaryPayload,
   type VoiceClientMessage,
@@ -584,6 +585,17 @@ interface ActiveSessionState {
   /** Non-interrupting room somatic notes to inject into the next voice turn. */
   readonly recentSomaticNotes: string[];
   readonly somaticEventLastAtMs: Map<string, number>;
+  /** Session-level aggregated somatic interactions persisted in voice_call_summary (B4). */
+  readonly somaticAggregates: Map<
+    string,
+    {
+      readonly kind: string;
+      readonly zone: string;
+      count: number;
+      maxEscalationLevel: number;
+      summary: string;
+    }
+  >;
   readonly audioWindowChunks: Uint8Array[];
   audioWindowBytes: number;
   readonly pendingDecisionPromises: Set<Promise<void>>;
@@ -1029,6 +1041,7 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
       bargeInTimestampsMs: [],
       recentSomaticNotes: [],
       somaticEventLastAtMs: new Map(),
+      somaticAggregates: new Map(),
       audioWindowChunks: [],
       audioWindowBytes: 0,
       pendingDecisionPromises: new Set(),
@@ -1676,6 +1689,22 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
           );
           if (state.recentSomaticNotes.length > 6) {
             state.recentSomaticNotes.splice(0, state.recentSomaticNotes.length - 6);
+          }
+          const aggKey = `${msg.kind.toLowerCase()}:${msg.zone.toLowerCase()}`;
+          const escLevel = Math.max(0, Math.min(5, msg.escalationLevel ?? 0));
+          const existingAgg = state.somaticAggregates.get(aggKey);
+          if (existingAgg) {
+            existingAgg.count += 1;
+            existingAgg.maxEscalationLevel = Math.max(existingAgg.maxEscalationLevel, escLevel);
+            existingAgg.summary = msg.summary;
+          } else {
+            state.somaticAggregates.set(aggKey, {
+              kind: msg.kind,
+              zone: msg.zone,
+              count: 1,
+              maxEscalationLevel: escLevel,
+              summary: msg.summary,
+            });
           }
           this.resetIdleTimer(state);
         }
@@ -3023,8 +3052,8 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
       });
     }
 
-    // 0-turn guard: accidental tap / hangup without conversation skips summary & memory write
-    if (state.validTurnCount === 0) {
+    // 0-turn guard: accidental tap / hangup without conversation or somatic interaction skips summary
+    if (state.validTurnCount === 0 && state.somaticAggregates.size === 0) {
       return;
     }
 
@@ -3033,24 +3062,39 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
       1,
       Math.round((this.clock.nowMs() - state.startedAtMs) / 1000),
     );
+    const somaticEvents: VoiceCallSomaticAggregate[] = Array.from(state.somaticAggregates.values())
+      .sort((a, b) => b.count - a.count || b.maxEscalationLevel - a.maxEscalationLevel)
+      .slice(0, 8)
+      .map((entry) => ({
+        kind: entry.kind,
+        zone: entry.zone,
+        count: entry.count,
+        maxEscalationLevel: entry.maxEscalationLevel,
+        summary: entry.summary,
+      }));
 
     let summaryText =
-      state.transcriptHighlights.slice(-4).join(' / ') || '与主人进行了一次实时语音通话。';
+      state.transcriptHighlights.slice(-4).join(' / ') ||
+      (somaticEvents.length > 0
+        ? `通话中互动：${somaticEvents.map((e) => `${e.summary}${e.count > 1 ? `(${e.count}次)` : ''}`).join('；')}`
+        : '与主人进行了一次实时语音通话。');
     let todos: VoiceCallSummaryPayload['todos'] = [];
     let affectDelta: VoiceCallSummaryPayload['affectDelta'];
 
-    try {
-      const summarized = await this.llmClient.summarizeCall({
-        transcriptHighlights: state.transcriptHighlights,
-        validTurnCount: state.validTurnCount,
-        endReason,
-        durationSec,
-      });
-      summaryText = summarized.summaryText;
-      todos = [...summarized.todos];
-      affectDelta = summarized.affectDelta;
-    } catch {
-      // Plain-text fallback when JSON parsing or summarize LLM fails
+    if (state.validTurnCount > 0) {
+      try {
+        const summarized = await this.llmClient.summarizeCall({
+          transcriptHighlights: state.transcriptHighlights,
+          validTurnCount: state.validTurnCount,
+          endReason,
+          durationSec,
+        });
+        summaryText = summarized.summaryText;
+        todos = [...summarized.todos];
+        affectDelta = summarized.affectDelta;
+      } catch {
+        // Plain-text fallback when JSON parsing or summarize LLM fails
+      }
     }
 
     const summaryPayload: VoiceCallSummaryPayload = {
@@ -3065,6 +3109,7 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
       todos,
       visionObserved: state.visionObserved,
       ...(state.callTainted ? { turnTainted: true } : {}),
+      ...(somaticEvents.length > 0 ? { somaticEvents } : {}),
       ...(affectDelta ? { affectDelta } : {}),
       rapidBargeInCount: maxRapidBargeIns(state.bargeInTimestampsMs),
     };

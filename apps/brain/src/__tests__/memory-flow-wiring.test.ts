@@ -484,4 +484,119 @@ describe('Memory Flow v2 — brain write trust, fast-recall note contract, role 
     expect(taskRecall.note).toContain('job_m72_pr88');
     expect(taskRecall.note).not.toContain('UNTRUSTED_SUMMARY_MARKER');
   });
+
+  it('B4: room_interaction (silent_remember) and clean voice_call_summary.somaticEvents immediately update user.somatic_trace & SomaticBias, while tainted calls stay blocked', async () => {
+    const { brain, brainStore, clock } = await setup({ mindStrategy: 'fast_only' });
+    const deltas: BrainDeltaEvent[] = [];
+    brain.onDelta((batch) => {
+      deltas.push(...batch);
+    });
+
+    // 1) Room silent_remember interaction immediately updates user.somatic_trace & emits memory.updated with somaticBias
+    await brain.enqueueEvent({
+      id: 'evt_b4_room_pat',
+      source: 'room_interaction',
+      idempotencyKey: 'b4:room:pat',
+      timestamp: clock.nowIso(),
+      trustLevel: 'trusted',
+      payload: {
+        clientEventId: 'b4_pat_1',
+        interactionKind: 'poke',
+        zone: 'stage',
+        escalationLevel: 2,
+        count: 2,
+        deliveryMode: 'silent_remember',
+        summary: '主人轻轻摸了摸 Neeko 的头',
+      },
+    });
+    await brain.flush();
+
+    const roomSlot = brainStore
+      .listMentalStateSlots('neeko')
+      .find((s) => s.slotKey === 'user.somatic_trace')!;
+    expect(roomSlot).toBeDefined();
+    expect(roomSlot.summaryText).toContain('摸头互动');
+    const roomMemDelta = deltas.find((d) => d.kind === 'memory.updated');
+    expect(roomMemDelta?.kind).toBe('memory.updated');
+    if (roomMemDelta?.kind === 'memory.updated') {
+      expect(roomMemDelta.somaticBias?.blushSensitivity).toBeGreaterThan(0);
+    }
+    expect(deltas.some((d) => d.kind === 'outbox.message')).toBe(false);
+
+    // 2) Clean voice_call_summary with somaticEvents appends to ep_voice_* and updates user.somatic_trace
+    await brain.enqueueEvent({
+      id: 'evt_b4_voice_clean',
+      source: 'voice_call_summary',
+      idempotencyKey: 'b4:voice:clean',
+      timestamp: clock.nowIso(),
+      trustLevel: 'trusted',
+      payload: {
+        callSessionId: 'vs_b4_clean',
+        startedAt: '2026-12-15T09:50:00.000Z',
+        endedAt: '2026-12-15T09:55:00.000Z',
+        endReason: 'user_hangup',
+        durationSec: 300,
+        validTurnCount: 1,
+        transcriptHighlights: ['主人: 晚安呀'],
+        summaryText: '睡前简短道晚安。',
+        todos: [],
+        somaticEvents: [
+          {
+            kind: 'cheek_poke',
+            zone: 'cheek',
+            count: 3,
+            maxEscalationLevel: 2,
+            summary: '通话中戳了戳 Neeko 脸颊',
+          },
+        ],
+      },
+    });
+    await brain.flush();
+
+    const voiceEp = brainStore
+      .listEpisodesAfterSeq(0)
+      .find((ep) => ep.id === 'ep_voice_vs_b4_clean');
+    expect(voiceEp?.content).toContain('[somatic:cheek_poke/cheek]');
+    const afterVoiceSlot = brainStore
+      .listMentalStateSlots('neeko')
+      .find((s) => s.slotKey === 'user.somatic_trace')!;
+    expect(
+      afterVoiceSlot.items.some((i) => i.situationalScope === 'somatic:cheek_poke:cheek'),
+    ).toBe(true);
+
+    // 3) Tainted voice_call_summary must NOT write somaticEvents into user.somatic_trace
+    await brain.enqueueEvent({
+      id: 'evt_b4_voice_tainted',
+      source: 'voice_call_summary',
+      idempotencyKey: 'b4:voice:tainted',
+      timestamp: clock.nowIso(),
+      trustLevel: 'trusted',
+      payload: {
+        callSessionId: 'vs_b4_tainted',
+        startedAt: '2026-12-15T09:56:00.000Z',
+        endedAt: '2026-12-15T09:59:00.000Z',
+        endReason: 'user_hangup',
+        durationSec: 180,
+        validTurnCount: 1,
+        transcriptHighlights: ['主人: 嗯'],
+        summaryText: '包含外部任务的通话。',
+        todos: [],
+        turnTainted: true,
+        somaticEvents: [
+          {
+            kind: 'camera_reflex',
+            zone: 'camera',
+            count: 1,
+            maxEscalationLevel: 3,
+            summary: 'TAINTED_SOMATIC_SHOULD_NOT_PERSIST',
+          },
+        ],
+      },
+    });
+    await brain.flush();
+    const afterTaintedSlot = brainStore
+      .listMentalStateSlots('neeko')
+      .find((s) => s.slotKey === 'user.somatic_trace')!;
+    expect(JSON.stringify(afterTaintedSlot)).not.toContain('TAINTED_SOMATIC_SHOULD_NOT_PERSIST');
+  });
 });

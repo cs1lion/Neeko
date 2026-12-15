@@ -171,6 +171,55 @@ function cueIsStaleForTerms(
   return false;
 }
 
+function describeSomaticEventForSlot(event: {
+  readonly kind: string;
+  readonly zone: string;
+  readonly count: number;
+  readonly maxEscalationLevel: number;
+  readonly summary: string;
+}): { readonly text: string; readonly cues: readonly string[] } {
+  const kindLower = event.kind.trim().toLowerCase();
+  const zoneLower = event.zone.trim().toLowerCase();
+  const summaryLower = event.summary.trim().toLowerCase();
+  let label = '互动';
+  const cues: string[] = [];
+
+  if (
+    kindLower === 'head_pat' ||
+    (kindLower === 'poke' &&
+      (zoneLower.includes('head') || /(?:摸头|摸了摸.*头)/.test(summaryLower)))
+  ) {
+    label = '摸头互动';
+    cues.push('摸头', '害羞', '贴');
+  } else if (kindLower === 'cheek_poke' || kindLower === 'poke') {
+    label =
+      zoneLower.includes('cheek') ||
+      zoneLower.includes('face') ||
+      /(?:戳脸|脸颊|戳了戳.*脸)/.test(summaryLower)
+        ? '戳脸互动'
+        : '戳互动';
+    cues.push('戳', '戳脸', '害羞');
+  } else if (kindLower === 'camera_reflex') {
+    label = '近景贴近';
+    cues.push('近景', '贴', '害羞');
+  } else if (kindLower === 'prop_toggle') {
+    label = '房间暖灯/道具互动';
+    cues.push('台灯', '暖灯', '安静');
+  } else if (kindLower === 'visit_reunion') {
+    label = '回房重逢';
+    cues.push('贴', '房间');
+  } else {
+    label = `${event.kind}互动`;
+  }
+
+  const cleanSummary = event.summary.replace(/\s+/g, ' ').trim().slice(0, 96);
+  const countSuffix = event.count > 1 ? `（近期累计 ${event.count} 次）` : '';
+  const text = cleanSummary
+    ? `${label}：${cleanSummary}${countSuffix}`.slice(0, 140)
+    : `主人近期常有${label}${countSuffix}`;
+  return { text, cues };
+}
+
 export interface ApplyLiveDeltaCoreOptions extends ApplyLiveDeltaInput {
   readonly repository: MemoryRepository;
   readonly lexicon?: DomainLexicon;
@@ -201,6 +250,7 @@ export function applyLiveDeltaCore(options: ApplyLiveDeltaCoreOptions): ApplyLiv
   let addedOpenLoopCount = 0;
   let preferenceUpdated = false;
   let milestoneUpdated = false;
+  let somaticUpdated = false;
 
   if (userText.length > 0) {
     // 1) W05: resolve open-loop items independently of timer cancellation.
@@ -516,12 +566,129 @@ export function applyLiveDeltaCore(options: ApplyLiveDeltaCoreOptions): ApplyLiv
     }
   }
 
+  // 4) B4: Deduplicated somatic interaction micro-consolidation -> user.somatic_trace
+  const incomingSomatic = options.somaticEvents ?? [];
+  if (incomingSomatic.length > 0) {
+    const coalesced = new Map<
+      string,
+      {
+        readonly kind: string;
+        readonly zone: string;
+        count: number;
+        maxEscalationLevel: number;
+        summary: string;
+      }
+    >();
+    for (const raw of incomingSomatic) {
+      const kind = raw.kind.trim();
+      const zone = raw.zone.trim() || 'room';
+      if (!kind) continue;
+      const key = `${kind.toLowerCase()}:${zone.toLowerCase()}`;
+      const incCount = Math.max(1, Math.floor(raw.count ?? 1));
+      const incEsc = Math.max(0, Math.min(5, Math.floor(raw.maxEscalationLevel ?? 0)));
+      const summary = raw.summary.replace(/\s+/g, ' ').trim();
+      const prev = coalesced.get(key);
+      if (prev) {
+        prev.count += incCount;
+        prev.maxEscalationLevel = Math.max(prev.maxEscalationLevel, incEsc);
+        if (summary.length > 0) prev.summary = summary;
+      } else {
+        coalesced.set(key, {
+          kind,
+          zone,
+          count: incCount,
+          maxEscalationLevel: incEsc,
+          summary,
+        });
+      }
+    }
+
+    if (coalesced.size > 0) {
+      const slots = options.repository.listMentalStateSlots(characterId);
+      const existing = slots.find((s) => s.slotKey === 'user.somatic_trace');
+      const nextItems: MentalSlotItem[] = [...(existing?.items ?? [])];
+      const newCues: string[] = [];
+
+      for (const [scopeKey, agg] of coalesced.entries()) {
+        const situationalScope = `somatic:${scopeKey}`;
+        const described = describeSomaticEventForSlot(agg);
+        newCues.push(...described.cues);
+        const existingIdx = nextItems.findIndex(
+          (item) => item.superseded !== true && item.situationalScope === situationalScope,
+        );
+        const existingItem = existingIdx >= 0 ? nextItems[existingIdx]! : undefined;
+        const mergedItemEpisodeIds = Array.from(
+          new Set([...(existingItem?.episodeIds ?? []), ...provenanceIds]),
+        ).slice(-8);
+        const updatedItem: MentalSlotItem = {
+          text: described.text,
+          epistemicKind: 'observation',
+          confidence: Math.min(0.96, Math.max(existingItem?.confidence ?? 0.85, 0.88)),
+          episodeIds: mergedItemEpisodeIds,
+          updatedAt: nowIso,
+          situationalScope,
+          superseded: false,
+          validFrom: existingItem?.validFrom ?? nowIso,
+          salience: Math.min(0.9, 0.65 + Math.min(agg.count, 5) * 0.04),
+          decayHalfLifeDays: TRIVIA_HALF_LIFE_DAYS,
+          mentionCount: existingItem?.mentionCount ?? 0,
+          ...(existingItem?.lastMentionedAt
+            ? { lastMentionedAt: existingItem.lastMentionedAt }
+            : {}),
+        };
+        if (existingIdx >= 0) {
+          nextItems[existingIdx] = updatedItem;
+        } else {
+          nextItems.push(updatedItem);
+        }
+      }
+
+      const boundedItems = nextItems.slice(-16);
+      const activeLabels = boundedItems
+        .filter(
+          (item) =>
+            item.superseded !== true && item.resolved !== true && !isSlotItemExpired(item, nowMs),
+        )
+        .map((item) => item.text);
+      const summaryText =
+        activeLabels.length > 0
+          ? activeLabels.slice(-4).join('；').slice(0, 240)
+          : existing?.summaryText ?? '';
+      const mergedCues = Array.from(
+        new Set([...newCues, ...(existing?.triggerCues ?? [])]),
+      )
+        .map((c) => c.trim())
+        .filter((c) => c.length > 0)
+        .slice(0, 24);
+      const mergedProvenance = Array.from(
+        new Set([...(existing?.provenanceEpisodeIds ?? []), ...provenanceIds]),
+      );
+
+      options.repository.upsertMentalStateSlot({
+        slotKey: 'user.somatic_trace',
+        summaryText,
+        items: boundedItems,
+        epistemicKind: existing?.epistemicKind ?? 'observation',
+        confidence: Math.max(existing?.confidence ?? 0.85, 0.88),
+        modeAffinity: existing?.modeAffinity ?? 'companion',
+        characterId,
+        ...(options.visibilityScope ? { visibilityScope: options.visibilityScope } : {}),
+        triggerCues: mergedCues,
+        provenanceEpisodeIds: mergedProvenance,
+        updatedAt: nowIso,
+      });
+      updatedSlotKeys.add('user.somatic_trace');
+      somaticUpdated = true;
+    }
+  }
+
   const applied =
     updatedSlotKeys.size > 0 ||
     supersededItemCount > 0 ||
     resolvedOpenLoopCount > 0 ||
     addedOpenLoopCount > 0 ||
-    milestoneUpdated;
+    milestoneUpdated ||
+    somaticUpdated;
 
   const workingSelf: WorkingSelfBundle = compileSpeculativeWorkingSelf({
     repository: options.repository,
@@ -578,6 +745,7 @@ export function applyLiveDeltaCore(options: ApplyLiveDeltaCoreOptions): ApplyLiv
     addedOpenLoopCount,
     preferenceUpdated,
     ...(milestoneUpdated ? { milestoneUpdated: true } : {}),
+    ...(somaticUpdated ? { somaticUpdated: true } : {}),
     workingSelf,
     ...(memoryUpdatedEvent ? { memoryUpdatedEvent } : {}),
     trace,

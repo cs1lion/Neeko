@@ -497,6 +497,15 @@ export const VoiceCallSummaryEndReasonSchema = z.enum([
 ]);
 export type VoiceCallSummaryEndReason = z.infer<typeof VoiceCallSummaryEndReasonSchema>;
 
+export const VoiceCallSomaticAggregateSchema = z.object({
+  kind: z.string().min(1).max(64),
+  zone: z.string().min(1).max(80),
+  count: z.number().int().positive(),
+  maxEscalationLevel: z.number().int().min(0).max(5).default(0),
+  summary: z.string().min(1).max(280),
+});
+export type VoiceCallSomaticAggregate = z.infer<typeof VoiceCallSomaticAggregateSchema>;
+
 export const VoiceCallSummaryPayloadSchema = z.object({
   callSessionId: z.string().min(1),
   startedAt: z.string().datetime(),
@@ -510,6 +519,8 @@ export const VoiceCallSummaryPayloadSchema = z.object({
   visionObserved: z.boolean().default(false),
   affectDelta: AffectDeltaSchema.optional(),
   turnTainted: z.boolean().optional(),
+  /** Aggregated in-call somatic interactions (B4) persisted on hangup without spamming slots. */
+  somaticEvents: z.array(VoiceCallSomaticAggregateSchema).max(8).optional(),
   /** Max barge-ins observed inside any 60s window of this voice call. */
   rapidBargeInCount: z.number().int().nonnegative().default(0),
 });

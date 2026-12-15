@@ -207,10 +207,20 @@ export interface RecordMentionResult {
   readonly slot?: MentalStateSlotRecord;
 }
 
+export interface LiveDeltaSomaticEvent {
+  readonly kind: string;
+  readonly zone: string;
+  readonly count?: number;
+  readonly maxEscalationLevel?: number;
+  readonly summary: string;
+}
+
 export interface ApplyLiveDeltaInput {
   readonly userText?: string;
   readonly text?: string;
   readonly recentTurns?: readonly MemoryConversationTurn[];
+  /** Aggregated somatic interactions (room / voice call) for deduplicated `user.somatic_trace` updates. */
+  readonly somaticEvents?: readonly LiveDeltaSomaticEvent[];
   readonly episodeId?: string;
   readonly episodeIds?: readonly string[];
   readonly characterId?: string;
@@ -232,6 +242,7 @@ export interface ApplyLiveDeltaResult {
   readonly addedOpenLoopCount: number;
   readonly preferenceUpdated: boolean;
   readonly milestoneUpdated?: boolean;
+  readonly somaticUpdated?: boolean;
   readonly workingSelf: WorkingSelfBundle;
   readonly memoryUpdatedEvent?: MemoryUpdatedEvent;
   readonly trace: LiveDeltaTrace;

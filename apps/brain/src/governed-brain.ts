@@ -7,6 +7,7 @@ import {
   selectableSlotItems,
   slotExplicitlyReferencedInText,
   type ApplyLiveDeltaResult,
+  type LiveDeltaSomaticEvent,
   type MemoryEngine,
 } from '@neeko/memory';
 import {
@@ -317,6 +318,7 @@ export class GovernedBrain extends AlwaysOnBrain {
     readonly moodState: EmotionState;
     readonly nowIso: string;
     readonly turnIndex?: number;
+    readonly somaticEvents?: readonly LiveDeltaSomaticEvent[];
   }): ApplyLiveDeltaResult | null {
     try {
       return this.memoryEngine.applyLiveDelta({
@@ -329,6 +331,9 @@ export class GovernedBrain extends AlwaysOnBrain {
         nowIso: input.nowIso,
         moodState: input.moodState,
         ...(input.turnIndex !== undefined ? { turnIndex: input.turnIndex } : {}),
+        ...(input.somaticEvents && input.somaticEvents.length > 0
+          ? { somaticEvents: input.somaticEvents }
+          : {}),
         emitMemoryUpdated: true,
       });
     } catch (err: unknown) {
@@ -2412,6 +2417,9 @@ export class GovernedBrain extends AlwaysOnBrain {
     }
     await this.memoryStore.saveMoodState(nextMood, event.id);
     const voiceSummaryTainted = summary.turnTainted === true;
+    const somaticLines = (summary.somaticEvents ?? []).map(
+      (se) => `[somatic:${se.kind}/${se.zone}] ${se.summary}${se.count > 1 ? ` (${se.count}次)` : ''}`,
+    );
     this.brainStore.appendEpisode({
       id: `ep_voice_${summary.callSessionId}`,
       modality: 'voice_prosody',
@@ -2422,6 +2430,7 @@ export class GovernedBrain extends AlwaysOnBrain {
       content: [
         summary.summaryText,
         ...summary.transcriptHighlights.slice(-8),
+        ...somaticLines,
       ].join('\n'),
       // LLM-written call summaries are inferred artifacts, never raw owner facts.
       origin: 'agent_inferred',
@@ -2432,6 +2441,7 @@ export class GovernedBrain extends AlwaysOnBrain {
         callSessionId: summary.callSessionId,
         durationSec: summary.durationSec,
         validTurnCount: summary.validTurnCount,
+        ...(somaticLines.length > 0 ? { somaticEventCount: somaticLines.length } : {}),
       },
       createdAt: summary.endedAt,
     });
@@ -2455,6 +2465,16 @@ export class GovernedBrain extends AlwaysOnBrain {
           moodState: nextMood,
           nowIso,
           turnIndex: voiceTurnIndex,
+        });
+      }
+      if (summary.somaticEvents && summary.somaticEvents.length > 0) {
+        this.applyLiveDeltaSafely({
+          userText: '',
+          episodeId: `ep_voice_${summary.callSessionId}`,
+          moodState: nextMood,
+          nowIso,
+          turnIndex: voiceTurnIndex,
+          somaticEvents: summary.somaticEvents,
         });
       }
     }
@@ -3720,6 +3740,23 @@ export class GovernedBrain extends AlwaysOnBrain {
       },
       createdAt: nowIso,
     });
+    // B4: Immediately fold deduplicated room somatic interaction into user.somatic_trace
+    // so SomaticBiasProfile updates in real time without waiting for nightly Dreaming.
+    const roomDelta = this.applyLiveDeltaSafely({
+      userText: '',
+      episodeId: `ep_room_${event.id}`,
+      moodState: nextMood,
+      nowIso,
+      somaticEvents: [
+        {
+          kind: interaction.interactionKind,
+          zone: interaction.zone,
+          count: interaction.count,
+          maxEscalationLevel: interaction.escalationLevel,
+          summary: interaction.summary,
+        },
+      ],
+    });
     const avatarCommand = emotionToAvatarHint(nextMood, this.clock.nowMs());
 
     const deltas: BrainDeltaEvent[] = [
@@ -3734,7 +3771,18 @@ export class GovernedBrain extends AlwaysOnBrain {
         nowMs - this.lastRoomReplyAtMs >= GovernedBrain.ROOM_REPLY_COOLDOWN_MS);
 
     if (!canReplyInRoom) {
-      // silent_remember: 0 persona LLM calls, 0 outbox push; SQLite completion still feeds Dreaming
+      // silent_remember: 0 persona LLM calls, 0 outbox push; still emit updated somatic bias over /ws.
+      if (roomDelta?.applied) {
+        deltas.push({
+          kind: 'memory.updated',
+          memorySummary: await this.memoryStore.getMemorySummary(
+            this.brainStore.listPendingApprovals().length,
+          ),
+          somaticPriming: roomDelta.workingSelf.somaticPriming,
+          somaticBias: roomDelta.workingSelf.somaticBias,
+          timestamp: nowIso,
+        });
+      }
       return deltas;
     }
 
