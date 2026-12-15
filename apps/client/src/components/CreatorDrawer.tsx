@@ -328,7 +328,7 @@ export function CreatorDrawer({
   lookDevQa = DEFAULT_LOOKDEV_QA_STATE,
   onLookDevQaChange,
   onResetLookDevQa,
-  renderingProfileId = 'baseline',
+  renderingProfileId = 'g4_anime',
   onRenderingProfileChange,
 }: CreatorDrawerProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -1068,12 +1068,13 @@ export function CreatorDrawer({
                     {onRenderingProfileChange && (
                       <div>
                         <div className="mb-1 text-[10px] text-slate-300">渲染管线预设</div>
-                        <div className="grid grid-cols-3 gap-1.5">
+                        <div className="grid grid-cols-2 gap-1.5">
                           {(
                             [
-                              { id: 'baseline', label: '基线 (AgX)' },
+                              { id: 'g4_anime', label: 'G4 终版 (ACES)' },
                               { id: 'anime_v1_aces', label: 'Anime v1 (ACES)' },
                               { id: 'anime_v1_agx', label: 'Anime v1 (AgX)' },
+                              { id: 'baseline', label: '基线 (AgX)' },
                             ] as const
                           ).map((item) => (
                             <button

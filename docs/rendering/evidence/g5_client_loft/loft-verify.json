@@ -1,0 +1,46 @@
+{
+  "loadedAssets": [
+    {
+      "url": "/models/neeko_g4_v1.vrm",
+      "status": 200
+    },
+    {
+      "url": "/models/neeko_hair_flow_map.png",
+      "status": 200
+    },
+    {
+      "url": "/models/neeko_face_sdf.png",
+      "status": 200
+    },
+    {
+      "url": "/models/neeko_hair_spec_mask.png",
+      "status": 200
+    },
+    {
+      "url": "/models/neeko_g4_face_shadow_mask.png",
+      "status": 200
+    },
+    {
+      "url": "/models/neeko_hair_strand_mask.png",
+      "status": 200
+    },
+    {
+      "url": "/models/neeko.vrm",
+      "status": 200
+    },
+    {
+      "url": "/models/neeko_face_sdf.png",
+      "status": 200
+    },
+    {
+      "url": "/models/neeko_hair_spec_mask.png",
+      "status": 200
+    },
+    {
+      "url": "/models/neeko_g4_face_shadow_mask.png",
+      "status": 200
+    }
+  ],
+  "exceptions": [],
+  "consoleErrors": []
+}

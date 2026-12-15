@@ -6,6 +6,7 @@ import {
   snapshotMToonMaterials,
   type AnimeMaterialController,
   type DesktopCelShaderHandle,
+  type EyeShaderHandle,
   type FaceSdfShaderHandle,
   type ModelMaterialInspection,
   type MToonMaterialSnapshot,
@@ -63,6 +64,8 @@ export interface LoadedVrmAsset {
   readonly vfxMorphTargets: ReadonlyMap<VfxHeadExpression, VfxMorphTargetRef>;
   readonly faceSdfHandles: readonly FaceSdfShaderHandle[];
   readonly faceSdfTexture?: THREE.Texture | null;
+  readonly eyeShaderHandles?: readonly EyeShaderHandle[];
+  readonly faceShadowMaskTexture?: THREE.Texture | null;
   readonly desktopCelHandles: readonly DesktopCelShaderHandle[];
   readonly animeMaterialController?: AnimeMaterialController | null;
   readonly hairSpecMaskTexture?: THREE.Texture | null;
@@ -80,11 +83,13 @@ export function initializeNormalizedVrm(
   profile: RenderingProfile = NEEKO_BASELINE_PROFILE,
   hairFlowMapTexture: THREE.Texture | null = null,
   hairStrandMaskTexture: THREE.Texture | null = null,
+  faceShadowMaskTexture: THREE.Texture | null = null,
 ): LoadedVrmAsset {
   const normalized = initializeNormalizedVrmCore(vrm, displayName, {
     renderer,
     profile,
     faceSdfTexture,
+    faceShadowMaskTexture,
     hairSpecMaskTexture,
     hairFlowMapTexture,
     hairStrandMaskTexture,
@@ -203,6 +208,8 @@ export function initializeNormalizedVrm(
     vfxMorphTargets,
     faceSdfHandles: normalized.faceSdfHandles,
     faceSdfTexture: normalized.faceSdfTexture,
+    eyeShaderHandles: normalized.eyeShaderHandles,
+    faceShadowMaskTexture: normalized.faceShadowMaskTexture ?? null,
     desktopCelHandles: normalized.desktopCelHandles,
     animeMaterialController: normalized.animeMaterialController ?? null,
     hairSpecMaskTexture: normalized.hairSpecMaskTexture,
@@ -227,14 +234,33 @@ export async function loadVrmFromFile(
   }
 
   const blobUrl = URL.createObjectURL(file);
+  const needsAnimeMaps = Boolean(profile.materialRules.celExtension.animeMaterial?.enabled);
+  let hairFlowMapTex: THREE.Texture | null = null;
+  let hairStrandMaskTex: THREE.Texture | null = null;
+  let faceShadowMaskTex: THREE.Texture | null = null;
   try {
     const loader = createVrmGltfLoader(renderer);
-    const gltf = await loader.loadAsync(blobUrl);
+    const results = await Promise.allSettled([
+      loader.loadAsync(blobUrl),
+      needsAnimeMaps ? loadNoColorTexture('/models/neeko_hair_flow_map.png') : Promise.resolve(null),
+      needsAnimeMaps ? loadNoColorTexture('/models/neeko_hair_strand_mask.png') : Promise.resolve(null),
+      needsAnimeMaps ? loadNoColorTexture('/models/neeko_g4_face_shadow_mask.png') : Promise.resolve(null),
+    ]);
+    hairFlowMapTex = results[1].status === 'fulfilled' ? results[1].value : null;
+    hairStrandMaskTex = results[2].status === 'fulfilled' ? results[2].value : null;
+    faceShadowMaskTex = results[3].status === 'fulfilled' ? results[3].value : null;
+    if (results[0].status === 'rejected') throw results[0].reason;
+    const gltf = results[0].value;
     const vrm = (gltf.userData as { vrm?: VRM }).vrm;
     if (!vrm) {
       throw new Error('模型已读取，但不包含合法的 VRM 0.x / 1.0 人形扩展数据。');
     }
-    return initializeNormalizedVrm(vrm, file.name, renderer, null, null, profile);
+    return initializeNormalizedVrm(vrm, file.name, renderer, null, null, profile, hairFlowMapTex, hairStrandMaskTex, faceShadowMaskTex);
+  } catch (err) {
+    hairFlowMapTex?.dispose();
+    hairStrandMaskTex?.dispose();
+    faceShadowMaskTex?.dispose();
+    throw err;
   } finally {
     URL.revokeObjectURL(blobUrl);
   }
@@ -245,7 +271,7 @@ export async function loadVrmFromFile(
  * Returns `null` silently if missing (even when Vite dev server returns SPA HTML 200 fallback).
  */
 export async function tryLoadDefaultVrm(
-  url = '/models/neeko.vrm',
+  url = '/models/neeko_g4_v1.vrm',
   renderer?: THREE.WebGLRenderer,
   profile: RenderingProfile = NEEKO_BASELINE_PROFILE,
 ): Promise<LoadedVrmAsset | null> {
@@ -262,7 +288,7 @@ export async function tryLoadDefaultVrm(
     try {
       const loader = createVrmGltfLoader(renderer);
       const needsAnimeHairMaps = Boolean(profile.materialRules.celExtension.animeMaterial?.enabled);
-      const [gltf, faceSdfTex, hairSpecMaskTex, hairFlowMapTex, hairStrandMaskTex] =
+      const [gltf, faceSdfTex, hairSpecMaskTex, hairFlowMapTex, hairStrandMaskTex, faceShadowMaskTex] =
         await Promise.all([
           loader.loadAsync(blobUrl),
           loadNoColorTexture('/models/neeko_face_sdf.png'),
@@ -273,6 +299,7 @@ export async function tryLoadDefaultVrm(
           needsAnimeHairMaps
             ? loadNoColorTexture('/models/neeko_hair_strand_mask.png')
             : Promise.resolve(null),
+          loadNoColorTexture('/models/neeko_g4_face_shadow_mask.png'),
         ]);
       const vrm = (gltf.userData as { vrm?: VRM }).vrm;
       if (!vrm) {
@@ -280,17 +307,20 @@ export async function tryLoadDefaultVrm(
         hairSpecMaskTex?.dispose();
         hairFlowMapTex?.dispose();
         hairStrandMaskTex?.dispose();
+        faceShadowMaskTex?.dispose();
         return null;
       }
+      const displayName = url.split('/').pop() || 'neeko_g4_v1.vrm';
       return initializeNormalizedVrm(
         vrm,
-        'neeko.vrm',
+        displayName,
         renderer,
         faceSdfTex,
         hairSpecMaskTex,
         profile,
         hairFlowMapTex,
         hairStrandMaskTex,
+        faceShadowMaskTex,
       );
     } finally {
       URL.revokeObjectURL(blobUrl);
@@ -312,9 +342,11 @@ export function disposeLoadedVrm(asset: LoadedVrmAsset | null): void {
     metrics: asset.metrics,
     mtoonSnapshots: asset.mtoonSnapshots,
     desktopCelHandles: asset.desktopCelHandles,
+    eyeShaderHandles: asset.eyeShaderHandles,
     animeMaterialController: asset.animeMaterialController ?? null,
     faceSdfHandles: asset.faceSdfHandles,
     faceSdfTexture: asset.faceSdfTexture ?? null,
+    faceShadowMaskTexture: asset.faceShadowMaskTexture ?? null,
     hairSpecMaskTexture: asset.hairSpecMaskTexture ?? null,
     hairFlowMapTexture: asset.hairFlowMapTexture ?? null,
     hairStrandMaskTexture: asset.hairStrandMaskTexture ?? null,

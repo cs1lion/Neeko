@@ -11,6 +11,8 @@ const ANIMATIONS_DIR = path.join(PUBLIC_DIR, 'animations');
 const BASIS_DIR = path.join(PUBLIC_DIR, 'basis');
 const MODELS_DIR = path.join(PUBLIC_DIR, 'models');
 const NEEKO_VRM_PATH = path.join(MODELS_DIR, 'neeko.vrm');
+const NEEKO_G4_VRM_PATH = path.join(MODELS_DIR, 'neeko_g4_v1.vrm');
+const NEEKO_G4_FACE_SHADOW_MASK_PATH = path.join(MODELS_DIR, 'neeko_g4_face_shadow_mask.png');
 const ANIMATIONS_MANIFEST_PATH = path.join(ANIMATIONS_DIR, 'manifest.json');
 const FILLERS_MANIFEST_PATH = path.join(PUBLIC_DIR, 'audio/fillers/manifest.json');
 const FOLEY_MANIFEST_PATH = path.join(PUBLIC_DIR, 'audio/foley/manifest.json');
@@ -69,6 +71,7 @@ interface GlbJson {
   asset?: { version?: string };
   nodes?: Array<{ name?: string }>;
   meshes?: GlbMesh[];
+  materials?: Array<{ name?: string }>;
   images?: GlbImage[];
   textures?: Array<{
     source?: number;
@@ -483,5 +486,29 @@ describe('VRM KTX2 runtime & GPU VRAM budget guard', () => {
     }
     expect(maxFaceMorphTargets).toBeGreaterThanOrEqual(MIN_FACE_MORPH_TARGETS);
     expect(totalMorphTargets).toBeGreaterThanOrEqual(MIN_TOTAL_MORPH_TARGETS);
+  });
+
+  it('verifies G4 production assets (neeko_g4_face_shadow_mask.png and neeko_g4_v1.vrm if present)', () => {
+    expect(fs.existsSync(NEEKO_G4_FACE_SHADOW_MASK_PATH)).toBe(true);
+    const maskHeader = parseImageHeader(fs.readFileSync(NEEKO_G4_FACE_SHADOW_MASK_PATH));
+    expect(maskHeader.format).toBe('png');
+    expect(maskHeader.width).toBeGreaterThan(0);
+    expect(maskHeader.height).toBeGreaterThan(0);
+    if (!fs.existsSync(NEEKO_G4_VRM_PATH)) return;
+    const parsed = parseGlb(NEEKO_G4_VRM_PATH);
+    const extensionsUsed = parsed.json.extensionsUsed ?? [];
+    expect(extensionsUsed).toContain('VRMC_vrm');
+    expect(extensionsUsed).toContain('KHR_texture_basisu');
+    expect(parsed.json.extensions?.VRMC_vrm?.specVersion).toBe('1.0');
+    let maxFaceMorphTargets = 0;
+    for (const mesh of parsed.json.meshes ?? []) {
+      const count = mesh.primitives?.[0]?.targets?.length ?? 0;
+      if (/face|head/i.test(mesh.name ?? '')) maxFaceMorphTargets = Math.max(maxFaceMorphTargets, count);
+    }
+    expect(maxFaceMorphTargets).toBeGreaterThanOrEqual(MIN_FACE_MORPH_TARGETS);
+    const materialNames = new Set((parsed.json.materials ?? []).map((m) => m.name ?? ''));
+    expect(materialNames.has('Neeko_Eye_Iris')).toBe(true);
+    expect(materialNames.has('Neeko_Eye_Cornea')).toBe(true);
+    expect(materialNames.has('Neeko_Hair_Bangs')).toBe(true);
   });
 });

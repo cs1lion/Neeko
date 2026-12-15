@@ -1,4 +1,5 @@
 import { SKELETAL_CHANNELS, type SkeletalChannel, type VoiceBodyOutfit } from '@neeko/protocol';
+import { syncEyeShaderLighting } from '@neeko/rendering-core';
 import { useFrame } from '@react-three/fiber';
 import type { VRMHumanBoneName } from '@pixiv/three-vrm';
 import { useEffect, useMemo, useRef } from 'react';
@@ -1141,7 +1142,11 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
       );
     }
     const qa = bridge.lookDevQa;
-    if (asset.desktopCelHandles.length > 0 || (asset.faceSdfHandles.length > 0 && cachedBones.headTrackingNode)) {
+    if (
+      asset.desktopCelHandles.length > 0 ||
+      (asset.eyeShaderHandles?.length ?? 0) > 0 ||
+      (asset.faceSdfHandles.length > 0 && cachedBones.headTrackingNode)
+    ) {
       const [kx, ky, kz] = computeTurntableLightPosition(
         qa.turntableAzimuthDeg,
         qa.turntableElevationDeg,
@@ -1152,14 +1157,22 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
       if (asset.desktopCelHandles.length > 0) {
         syncDesktopCelLighting(asset.desktopCelHandles, keyLightDir, cachedBones.headTrackingNode);
       }
+      if (asset.eyeShaderHandles && asset.eyeShaderHandles.length > 0) {
+        syncEyeShaderLighting(asset.eyeShaderHandles, keyLightDir);
+      }
       if (asset.faceSdfHandles.length > 0 && cachedBones.headTrackingNode) {
         const sdfStrength = qa.faceSdfEnabled ? 0.85 : 0;
+        const enableG4FaceMask = qa.faceSdfEnabled && bridge.renderingProfileId === 'g4_anime';
+        const faceShadowMaskStrength = enableG4FaceMask ? 0.7 : 0;
+        const bangShadowStrength = enableG4FaceMask ? 0.42 : 0;
         for (let i = 0; i < asset.faceSdfHandles.length; i++) {
           const handle = asset.faceSdfHandles[i]!;
           syncFaceSdfFromHeadObject(handle, cachedBones.headTrackingNode, keyLightDir);
           handle.uniforms.uSdfShadowStrength.value = sdfStrength;
           handle.uniforms.uSdfSoftness.value = qa.faceSdfSoftness;
           handle.uniforms.uSdfSssIntensity.value = qa.faceSdfSssIntensity;
+          handle.uniforms.uFaceShadowMaskStrength.value = faceShadowMaskStrength;
+          handle.uniforms.uBangShadowStrength.value = bangShadowStrength;
         }
       }
     }
