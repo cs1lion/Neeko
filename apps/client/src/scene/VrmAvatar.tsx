@@ -172,6 +172,7 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
     choreoHeadPitchOffsetRad: 0,
     isIdleClip: true,
     isSeated: false,
+    headExplicitlyLocked: false,
   });
   const postureOverlayOutRef = useRef(createInitialEmbodiedPostureOverlayOutput());
 
@@ -730,6 +731,7 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
         overlayIn.choreoHeadPitchOffsetRad = frame.choreography.headPitchOffsetRad;
         overlayIn.isIdleClip = torsoKey === 'idle' || torsoKey === 'sit_idle';
         overlayIn.isSeated = lowerKey === 'sit_idle' || lowerKey === 'typing_desk';
+        overlayIn.headExplicitlyLocked = embodiment.channels.headGaze.isExplicitLock;
 
         const overlayOut = postureOverlayOutRef.current;
         computeEmbodiedPostureOverlayInPlace(overlayIn, overlayOut);

@@ -74,7 +74,7 @@ export class GazeEngine {
   private pokeGlanceY = 0;
 
   // Periodic warm glance at camera during calm quiet_living
-  private cameraGlanceCooldownSec = 10.5;
+  private cameraGlanceCooldownSec = 18;
   private cameraGlanceActiveSec = 0;
 
   constructor(rng: Rng) {
@@ -114,9 +114,9 @@ export class GazeEngine {
       if (gazeTarget.mode === 'wander') {
         this.wanderTimerSec -= dt;
         if (this.wanderTimerSec <= 0) {
-          this.wanderTimerSec = 1.6 + this.rng() * 2.4;
-          this.wanderX = (this.rng() * 2 - 1) * 0.65;
-          this.wanderY = (this.rng() * 2 - 1) * 0.35;
+          this.wanderTimerSec = 3.5 + this.rng() * 3.5;
+          this.wanderX = (this.rng() * 2 - 1) * 0.38;
+          this.wanderY = (this.rng() * 2 - 1) * 0.20;
         }
       }
 
@@ -131,7 +131,7 @@ export class GazeEngine {
           this.cameraGlanceCooldownSec -= dt;
           if (this.cameraGlanceCooldownSec <= 0) {
             this.cameraGlanceActiveSec = 2.2;
-            this.cameraGlanceCooldownSec = 12 + this.rng() * 6;
+            this.cameraGlanceCooldownSec = 22 + this.rng() * 10;
           }
         }
       } else {

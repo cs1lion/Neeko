@@ -353,6 +353,9 @@ importers:
       '@pixiv/three-vrm':
         specifier: ^3.5.5
         version: 3.5.5(three@0.187.0)
+      '@pixiv/three-vrm-animation':
+        specifier: ^3.5.5
+        version: 3.5.5(three@0.187.0)
       three:
         specifier: ^0.187.0
         version: 0.187.0

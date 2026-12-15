@@ -14,6 +14,7 @@ export interface EmbodiedPostureOverlayInput {
   choreoHeadPitchOffsetRad: number;
   isIdleClip: boolean;
   isSeated: boolean;
+  headExplicitlyLocked?: boolean;
 }
 
 export interface EmbodiedPostureOverlayOutput {
@@ -32,7 +33,7 @@ export interface EmbodiedPostureOverlayOutput {
   targetHeadPitchOffsetRad: number;
 }
 
-export const MAX_CURIOUS_HEAD_ROLL_RAD = 0.07;
+export const MAX_CURIOUS_HEAD_ROLL_RAD = 0.045;
 export const MAX_SPEECH_MICRO_NOD_RAD = 0.055;
 
 export function createInitialEmbodiedPostureOverlayOutput(): EmbodiedPostureOverlayOutput {
@@ -57,7 +58,7 @@ export function createInitialEmbodiedPostureOverlayOutput(): EmbodiedPostureOver
  * Pure, deterministic, zero-allocation embodied posture overlay layered over `.vrma` clips:
  * - Biomechanical torso follow (`torsoYaw` split 40% spine / 60% chest) across all clips
  * - Continuous chest/shoulder breathing + low-frequency idle weight-shift sway on `idle`/`sit_idle`
- * - Gaze-coupled curious head-roll tilt (`±0.07 rad`)
+ * - Gaze-coupled curious head-roll tilt (`±0.045 rad`)
  * - Organic speech-cadence head micro-nods coupled to `lipSyncAmplitude`
  */
 export function computeEmbodiedPostureOverlayInPlace(
@@ -70,7 +71,7 @@ export function computeEmbodiedPostureOverlayInPlace(
   const shoulderLift = Number.isFinite(input.shoulderLift) ? input.shoulderLift : 0;
   const torsoYaw = Number.isFinite(input.torsoYaw) ? input.torsoYaw : 0;
   const headYaw = Number.isFinite(input.headYaw) ? input.headYaw : 0;
-  const eyeYaw = Number.isFinite(input.eyeYaw) ? input.eyeYaw : 0;
+  const headLockScale = input.headExplicitlyLocked ? 0.25 : 1;
   const lipAmp = clamp(Number.isFinite(input.lipSyncAmplitude) ? input.lipSyncAmplitude : 0, 0, 1);
 
   // 1. Torso cascade (40% spine + 60% chest) runs on all .vrma clips
@@ -110,9 +111,9 @@ export function computeEmbodiedPostureOverlayInPlace(
     rightShoulderRoll = -shoulderLift * 0.026;
   }
 
-  // 3. Gaze-coupled curious head-roll tilt (strictly bounded ±0.07 rad)
+  // 3. Gaze-coupled curious head-roll tilt (strictly bounded ±0.045 rad; decoupled from eyeYaw micro-saccades)
   const gazeCuriousHeadRollRad = clamp(
-    -headYaw * 0.16 - eyeYaw * 0.05,
+    -headYaw * 0.09,
     -MAX_CURIOUS_HEAD_ROLL_RAD,
     MAX_CURIOUS_HEAD_ROLL_RAD,
   );
@@ -137,8 +138,8 @@ export function computeEmbodiedPostureOverlayInPlace(
   out.upperChestPitch = upperChestPitch;
   out.leftShoulderRoll = leftShoulderRoll;
   out.rightShoulderRoll = rightShoulderRoll;
-  out.gazeCuriousHeadRollRad = gazeCuriousHeadRollRad;
-  out.speechMicroNodRad = speechMicroNodRad;
-  out.targetHeadRollRad = input.choreoHeadRollRad + gazeCuriousHeadRollRad;
-  out.targetHeadPitchOffsetRad = input.choreoHeadPitchOffsetRad + speechMicroNodRad;
+  out.gazeCuriousHeadRollRad = gazeCuriousHeadRollRad * headLockScale;
+  out.speechMicroNodRad = speechMicroNodRad * headLockScale;
+  out.targetHeadRollRad = input.choreoHeadRollRad + out.gazeCuriousHeadRollRad;
+  out.targetHeadPitchOffsetRad = input.choreoHeadPitchOffsetRad + out.speechMicroNodRad;
 }
