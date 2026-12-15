@@ -5,6 +5,7 @@ import {
   applyLookTuningToMToonSnapshots,
   applyRenderingProfileToRoot,
   cloneRibbonMaterials,
+  cloneTailFurMaterials,
   computeTurntableLightPosition,
   DEFAULT_BROW_THROUGH_CONFIG,
   DEFAULT_EYE_SHADER_CONFIG,
@@ -592,9 +593,13 @@ describe('@neeko/rendering-core', () => {
       expect(parsed.renderer.exposure).toBe(1.08);
       expect(parsed.renderer.maxDpr).toBe(2);
       expect(parsed.materialRules.celExtension.faceSdf.horizontalProj).toBe(true);
+      expect(parsed.materialRules.celExtension.faceSdf.bangShadowStrength).toBe(0.1);
       expect(parsed.materialRules.celExtension.browThrough).toEqual(DEFAULT_BROW_THROUGH_CONFIG);
+      expect(parsed.materialRules.celExtension.browThrough?.realtimeBangsShadow).toBe(true);
+      expect(parsed.materialRules.celExtension.browThrough?.bangsShadowStrength).toBe(0.26);
       expect(parsed.materialRules.celExtension.outlineDistanceAdaptive).toBe(true);
       expect(parsed.materialRules.celExtension.animeMaterial).toEqual(DEFAULT_G7_ANIME_MATERIAL_CONFIG);
+      expect(parsed.materialRules.celExtension.animeMaterial?.hairLobe1Strength).toBe(0.36);
       expect(parsed.materialRules.celExtension.eyeShader).toEqual(DEFAULT_G7_EYE_SHADER_CONFIG);
     });
 
@@ -627,12 +632,22 @@ describe('@neeko/rendering-core', () => {
       expect(handle!.overlayMesh.name).toBe('Neeko_BrowThrough_Overlay');
       expect(handle!.overlayMesh.visible).toBe(true);
       expect(handle!.overlayMesh.morphTargetInfluences).toBe(faceMesh.morphTargetInfluences);
+      expect(handle!.bangsShadowMesh).not.toBeNull();
+      expect(handle!.bangsShadowMesh!.name).toBe('Neeko_BangsShadow_Overlay');
+      expect(handle!.bangsShadowMesh!.renderOrder).toBe(18);
+      expect(handle!.bangsShadowMesh!.visible).toBe(true);
       expect(bangsMat.stencilWrite).toBe(true);
       expect(bangsMat.stencilRef).toBe(1);
+      expect(faceMat.stencilWrite).toBe(true);
+      expect(faceMat.stencilRef).toBe(2);
+      expect(faceMat.stencilWriteMask).toBe(0x02);
       expect(handle!.overlayMaterial.stencilFunc).toBe(THREE.EqualStencilFunc);
+
+      handle!.syncLightDirection(new THREE.Vector3(0.4, 0.6, 0.7), faceMesh);
 
       handle!.sync({ enabled: false });
       expect(handle!.overlayMesh.visible).toBe(false);
+      expect(handle!.bangsShadowMesh!.visible).toBe(false);
       expect(bangsMat.stencilWrite).toBe(false);
 
       handle!.dispose();
@@ -722,6 +737,48 @@ describe('@neeko/rendering-core', () => {
       irisMat.dispose();
       corneaMat.dispose();
       outlineMat.dispose();
+    });
+
+    it('clones Spring_03_tail materials for backlit fur velvet and decouples backlit hair rim from litGate', () => {
+      const root = new THREE.Group();
+      const tailGroup = new THREE.Group();
+      tailGroup.name = 'Spring_03_tail';
+      const skirtGroup = new THREE.Group();
+      skirtGroup.name = 'Spring_02_skirt';
+      const geom = new THREE.BoxGeometry(1, 1, 1);
+      const sharedClothMat = new MToonMaterial({ name: 'Neeko_Cloth_Dark_Lower' });
+      const tailMesh = new THREE.Mesh(geom, sharedClothMat);
+      const skirtMesh = new THREE.Mesh(geom, sharedClothMat);
+      tailGroup.add(tailMesh);
+      skirtGroup.add(skirtMesh);
+      root.add(tailGroup, skirtGroup);
+
+      const summary = cloneTailFurMaterials(root);
+      expect(summary.slotCount).toBe(1);
+      expect(tailMesh.material).not.toBe(sharedClothMat);
+      expect((tailMesh.material as THREE.Material).userData.animeIsFur).toBe(true);
+      expect(skirtMesh.material).toBe(sharedClothMat);
+      expect(cloneTailFurMaterials(root).slotCount).toBe(0);
+
+      const frag = [
+        '#ifndef OUTLINE',
+        '#endif',
+        'struct MToonMaterial { vec3 diffuseColor; float shadingShift; };',
+        'void RE_Direct_MToon() {',
+        '  float shading = getShading( dotNL, shadow, material.shadingShift );',
+        '  reflectedLight.directDiffuse += computeDesktopCelSpecular( geometryNormal, geometryViewDir, directLight.direction, directLight.color, shading, material.diffuseColor );',
+        '}',
+        'gl_FragColor = vec4( col, diffuseColor.a );',
+      ].join('\n');
+      const glsl = injectAnimeMaterialGlsl('void main() {}', frag);
+      expect(glsl.injected).toBe(true);
+      expect(glsl.fragmentShader).toContain('uniform float uAnimeIsFur;');
+      expect(glsl.fragmentShader).toContain('crownMask');
+      expect(glsl.fragmentShader).toContain('( col + backRim ) * lightColor');
+
+      (tailMesh.material as THREE.Material).dispose();
+      sharedClothMat.dispose();
+      geom.dispose();
     });
   });
 });

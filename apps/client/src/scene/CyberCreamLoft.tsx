@@ -475,16 +475,17 @@ export function CyberCreamLoft({
     }
     if (fillLightRef.current) {
       if (g7LayeredLighting) {
-        // D2: warm-neutral front-left fill lifts skin & separates Neeko from dark Loft backdrop
+        // D2: Facing-aware warm front-left fill lifts skin & separates Neeko from dark Loft backdrop
+        const avatarFacingDeg = (frame.locomotion.yaw * 180) / Math.PI;
         const [fx, fy, fz] = computeTurntableLightPosition(
-          bridge.lookDevQa.turntableAzimuthDeg - 76,
-          14,
+          avatarFacingDeg - 38,
+          16,
           3.2,
           1.1,
         );
         fillLightRef.current.position.set(fx, fy, fz);
         fillLightRef.current.color.setRGB(1.0, 0.9333, 0.9647);
-        fillLightRef.current.intensity = 0.52;
+        fillLightRef.current.intensity = 0.56;
       } else if (animeLayeredLighting) {
         const [fx, fy, fz] = computeTurntableLightPosition(
           bridge.lookDevQa.turntableAzimuthDeg - 95,

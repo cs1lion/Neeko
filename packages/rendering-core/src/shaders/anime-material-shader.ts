@@ -98,21 +98,21 @@ export const DEFAULT_ANIME_MATERIAL_CONFIG: AnimeMaterialExtensionConfig = {
  */
 export const DEFAULT_G7_ANIME_MATERIAL_CONFIG: AnimeMaterialExtensionConfig = {
   ...DEFAULT_ANIME_MATERIAL_CONFIG,
-  hairLobe1Strength: 0.48,
-  hairLobe2Strength: 0.16,
-  hairColorRimStrength: 0.28,
+  hairLobe1Strength: 0.36,
+  hairLobe2Strength: 0.14,
+  hairColorRimStrength: 0.22,
   crystalTranslucencyStrength: 1.15,
   ribbonSheenStrength: 0.95,
   ribbonFuzzStrength: 0.62,
-  hairJaggedStrength: 0.82,
+  hairJaggedStrength: 0.90,
   hairBackRimOnly: true,
-  hairTipLift: 0.12,
-  hairBangsSkinTint: 0.14,
+  hairTipLift: 0.14,
+  hairBangsSkinTint: 0.16,
   ilmAoStrength: 0.64,
   skinLift: 1.16,
-  lipGlossStrength: 0.32,
-  sockTranslucency: 0.42,
-  crystalBloomBoost: 2.35,
+  lipGlossStrength: 0.48,
+  sockTranslucency: 0.64,
+  crystalBloomBoost: 2.65,
 };
 
 export interface AnimeUniform<T> {
@@ -356,6 +356,53 @@ export function cloneRibbonMaterials(root: THREE.Object3D): RibbonCloneSummary {
   return { meshNames, clonedMaterialNames, originalMaterialNames, slotCount };
 }
 
+/**
+ * Clones material slot arrays of fur/tail spring meshes (e.g. `Spring_03_tail`)
+ * so tail fur receives backlit velvet translucency without affecting the skirt.
+ */
+export function cloneTailFurMaterials(root: THREE.Object3D): RibbonCloneSummary {
+  const meshNames: string[] = [];
+  const clonedMaterialNames: string[] = [];
+  const originalMaterialNames: string[] = [];
+  let slotCount = 0;
+
+  const tagClone = (source: THREE.Material): THREE.Material => {
+    const clone = source.clone();
+    clone.userData = { ...(clone.userData ?? {}), animeRole: 'cloth', animeIsFur: true };
+    clone.name = source.name ? `${source.name} [TailFur]` : 'TailFur [TailFur]';
+    return clone;
+  };
+
+  root.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    if (!objectChainHas(obj, /Spring_03_tail/i)) return;
+    if (obj.userData?.animeTailFurCloned === true) return;
+
+    const orig = obj.material;
+    meshNames.push(obj.name || '(unnamed tail mesh)');
+
+    if (Array.isArray(orig)) {
+      obj.material = orig.map((mat) => {
+        originalMaterialNames.push(mat.name || '(unnamed)');
+        const clone = tagClone(mat);
+        clonedMaterialNames.push(clone.name);
+        slotCount += 1;
+        return clone;
+      });
+    } else if (orig) {
+      originalMaterialNames.push(orig.name || '(unnamed)');
+      const clone = tagClone(orig);
+      clonedMaterialNames.push(clone.name);
+      slotCount += 1;
+      obj.material = clone;
+    }
+
+    obj.userData = { ...(obj.userData ?? {}), animeTailFurCloned: true, animeIsFur: true };
+  });
+
+  return { meshNames, clonedMaterialNames, originalMaterialNames, slotCount };
+}
+
 const VERTEX_ANCHOR_MAIN = 'void main() {';
 const FRAGMENT_ANCHOR_STRUCT = 'struct MToonMaterial {';
 const SHADING_ANCHOR = 'float shading = getShading( dotNL, shadow, material.shadingShift );';
@@ -369,6 +416,7 @@ uniform float uAnimeShadeMode;
 uniform float uAnimeRole;
 uniform float uAnimeBodyPart;
 uniform float uAnimeIsBangs;
+uniform float uAnimeIsFur;
 uniform float uAnimeEdgeSkin;
 uniform float uAnimeEdgeHair;
 uniform float uAnimeEdgeCloth;
@@ -522,8 +570,8 @@ vec3 animeMatFlowTangent( const in vec3 N, const in vec2 uv, const in float useF
     return T;
   }
   float keepFlow = smoothstep( 0.02, 0.22, coherence );
-  // In G7 jagged angel-ring mode, anchor tangent 45% to head-up to prevent UV flow-seam cuts on cheek locks
-  float flowBlend = ( uAnimeHairJaggedStrength > 0.001 ) ? ( keepFlow * 0.52 ) : keepFlow;
+  // In G7 crown angel-ring mode, anchor primarily to head-up sphere tangent to prevent UV card seam cuts
+  float flowBlend = ( uAnimeHairJaggedStrength > 0.001 ) ? ( keepFlow * 0.12 ) : keepFlow;
   return normalize( mix( T, normalize( projected ), flowBlend ) );
 }
 
@@ -550,60 +598,69 @@ vec3 animeMatHairHighlight(
   vec3 H = normalize( L + V );
   float NdotV = clamp( dot( N, V ), 0.0, 1.0 );
   float litGate = smoothstep( uAnimeHairGateMin, uAnimeHairGateMax, shading );
-  if ( litGate <= 0.001 ) {
-    return vec3( 0.0 );
-  }
-  vec3 T = animeMatFlowTangent( N, uv, uAnimeHairUseFlow );
-  float maskSample = animeMatHairMaskSample( uv );
-  float maskSmooth = smoothstep( uAnimeHairMaskLo, uAnimeHairMaskHi, maskSample );
-  float maskMod = mix( 1.0 - 0.55 * uAnimeHairMaskStrength, 1.0, maskSmooth );
 
-  // B2-a: Sleek jagged anime angel-ring shift via strand-aligned Shift Map
-  float jagShift1 = 0.0;
-  float jagShift2 = 0.0;
-  float jagBreak = 1.0;
-  float jagActive = ( uAnimeHasHairShiftMap > 0.5 && uAnimeHairJaggedStrength > 0.001 ) ? uAnimeHairJaggedStrength : 0.0;
-  if ( jagActive > 0.001 ) {
-    vec3 sh = texture2D( uAnimeHairShiftMap, uv ).rgb;
-    jagShift1 = ( sh.r - 0.5 ) * ( 0.16 * jagActive );
-    jagShift2 = ( sh.g - 0.5 ) * ( 0.14 * jagActive );
-    jagBreak = mix( 1.0, smoothstep( 0.14, 0.84, sh.b ), 0.44 * jagActive );
+  vec3 backRim = vec3( 0.0 );
+  if ( uAnimeHairMode > 3.5 && uAnimeHairRimStrength > 0.001 ) {
+    // B1: Strictly rear-hemisphere backlit hair rim (prevents grazing curl wireframe lines on front shots)
+    float backDot = dot( N, L );
+    float backUp = dot( N, normalize( -L + vec3( 0.0, 0.28, 0.0 ) ) );
+    float backGate = ( uAnimeHairBackRimOnly > 0.5 )
+      ? smoothstep( -0.14, -0.56, backDot ) * smoothstep( -0.05, 0.55, backUp ) * ( 1.0 - smoothstep( 0.10, 0.50, shading ) )
+      : mix( 0.2, 1.0, shading );
+    float rim = pow( 1.0 - NdotV, 3.8 ) * backGate;
+    backRim = uAnimeHairRimColor * ( rim * uAnimeHairRimStrength );
   }
 
   vec3 col = vec3( 0.0 );
-  if ( uAnimeHairStrength1 > 0.001 ) {
-    vec3 T1 = normalize( T + N * ( uAnimeHairShift1 + jagShift1 ) );
-    float d1 = clamp( dot( T1, H ), -1.0, 1.0 );
-    float s1 = sqrt( max( 0.0, 1.0 - d1 * d1 ) );
-    float p1 = ( jagActive > 0.001 ) ? ( uAnimeHairPower1 * 1.48 ) : uAnimeHairPower1;
-    float lobeRaw1 = pow( s1, p1 );
-    float core1 = smoothstep( 0.58, 0.82, lobeRaw1 );
-    float lobe1 = ( jagActive > 0.001 )
-      ? mix( lobeRaw1, lobeRaw1 * 0.50 + core1 * 0.66, 0.64 * jagActive )
-      : lobeRaw1;
-    col += uAnimeHairColorA * ( lobe1 * uAnimeHairStrength1 * maskMod * jagBreak );
+  float jagActive = ( uAnimeHasHairShiftMap > 0.5 && uAnimeHairJaggedStrength > 0.001 ) ? uAnimeHairJaggedStrength : 0.0;
+  if ( litGate > 0.001 ) {
+    vec3 T = animeMatFlowTangent( N, uv, uAnimeHairUseFlow );
+    float maskSample = animeMatHairMaskSample( uv );
+    float maskSmooth = smoothstep( uAnimeHairMaskLo, uAnimeHairMaskHi, maskSample );
+    float maskMod = mix( 1.0 - 0.55 * uAnimeHairMaskStrength, 1.0, maskSmooth );
+
+    // E1-a: Tighter upper-crown elevation band so angel ring forms a sleek crest & lower hair stays matte indigo
+    float crownElev = dot( N, normalize( vCelHeadUpView ) );
+    float crownMask = ( jagActive > 0.001 )
+      ? ( smoothstep( 0.14, 0.42, crownElev ) * smoothstep( 0.86, 0.58, crownElev ) )
+      : 1.0;
+
+    // B2-a: Smooth jagged anime angel-ring shift via strand-aligned Shift Map
+    float jagShift1 = 0.0;
+    float jagShift2 = 0.0;
+    float jagBreak = 1.0;
+    if ( jagActive > 0.001 ) {
+      vec3 sh = texture2D( uAnimeHairShiftMap, uv ).rgb;
+      jagShift1 = ( sh.r - 0.5 ) * ( 0.075 * jagActive );
+      jagShift2 = ( sh.g - 0.5 ) * ( 0.065 * jagActive );
+      jagBreak = mix( 1.0, smoothstep( 0.18, 0.84, sh.b ), 0.34 * jagActive );
+    }
+
+    if ( uAnimeHairStrength1 > 0.001 ) {
+      vec3 T1 = normalize( T + N * ( uAnimeHairShift1 + jagShift1 ) );
+      float d1 = clamp( dot( T1, H ), -1.0, 1.0 );
+      float s1 = sqrt( max( 0.0, 1.0 - d1 * d1 ) );
+      float lobeRaw1 = pow( s1, uAnimeHairPower1 );
+      float core1 = smoothstep( 0.35, 0.72, lobeRaw1 );
+      float lobe1 = ( jagActive > 0.001 )
+        ? mix( lobeRaw1, core1 * 0.92, 0.55 * jagActive )
+        : lobeRaw1;
+      col += uAnimeHairColorA * ( lobe1 * uAnimeHairStrength1 * maskMod * jagBreak );
+    }
+    if ( uAnimeHairStrength2 > 0.001 ) {
+      vec3 T2 = normalize( T + N * ( uAnimeHairShift2 + jagShift2 ) );
+      float d2 = clamp( dot( T2, H ), -1.0, 1.0 );
+      float s2 = sqrt( max( 0.0, 1.0 - d2 * d2 ) );
+      float lobeRaw2 = pow( s2, uAnimeHairPower2 );
+      float core2 = smoothstep( 0.32, 0.68, lobeRaw2 );
+      float lobe2 = ( jagActive > 0.001 )
+        ? mix( lobeRaw2, core2 * 0.85, 0.50 * jagActive )
+        : lobeRaw2;
+      col += uAnimeHairColorB * ( lobe2 * uAnimeHairStrength2 * maskMod );
+    }
+    col *= litGate * crownMask;
   }
-  if ( uAnimeHairStrength2 > 0.001 ) {
-    vec3 T2 = normalize( T + N * ( uAnimeHairShift2 + jagShift2 ) );
-    float d2 = clamp( dot( T2, H ), -1.0, 1.0 );
-    float s2 = sqrt( max( 0.0, 1.0 - d2 * d2 ) );
-    float p2 = ( jagActive > 0.001 ) ? ( uAnimeHairPower2 * 1.38 ) : uAnimeHairPower2;
-    float lobeRaw2 = pow( s2, p2 );
-    float core2 = smoothstep( 0.54, 0.76, lobeRaw2 );
-    float lobe2 = ( jagActive > 0.001 )
-      ? mix( lobeRaw2, lobeRaw2 * 0.48 + core2 * 0.62, 0.60 * jagActive )
-      : lobeRaw2;
-    col += uAnimeHairColorB * ( lobe2 * uAnimeHairStrength2 * maskMod );
-  }
-  if ( uAnimeHairMode > 3.5 && uAnimeHairRimStrength > 0.001 ) {
-    // B1: Backlit-only hair rim (prevents wireframe edges across front-facing bangs)
-    float backGate = ( uAnimeHairBackRimOnly > 0.5 )
-      ? smoothstep( 0.22, -0.36, dot( N, L ) ) * smoothstep( -0.1, 0.55, dot( N, normalize( -L + vec3( 0.0, 0.28, 0.0 ) ) ) )
-      : mix( 0.2, 1.0, shading );
-    float rim = pow( 1.0 - NdotV, 3.4 ) * backGate;
-    col += uAnimeHairRimColor * ( rim * uAnimeHairRimStrength );
-  }
-  return col * litGate * lightColor * RECIPROCAL_PI;
+  return ( col + backRim ) * lightColor * RECIPROCAL_PI;
 }
 
 vec3 animeMatMetalSpecular(
@@ -651,10 +708,10 @@ vec3 animeMatCrystalSpecular(
   vec3 fresTint = mix( uAnimeCrystalRimCool, uAnimeCrystalRimWarm, smoothstep( 0.12, 0.88, 1.0 - NdotV ) );
   vec3 rim = fresTint * ( fres * uAnimeCrystalRimStrength * mix( 0.35, 1.0, litGate ) );
 
-  float glintCrisp = smoothstep( 0.86, 0.94, pow( max( NdotH, 0.0 ), 58.0 ) ) * ( 1.15 * uAnimeCrystalBloomBoost );
-  float glintHalo = smoothstep( 0.72, 0.93, pow( max( NdotH, 0.0 ), 22.0 ) );
-  float glint = glintCrisp + glintHalo * 0.45;
-  float glintGate = smoothstep( 0.06, 0.45, shading );
+  float glintCrisp = smoothstep( 0.62, 0.88, pow( max( NdotH, 0.0 ), 34.0 ) ) * ( 1.35 * uAnimeCrystalBloomBoost );
+  float glintHalo = smoothstep( 0.48, 0.86, pow( max( NdotH, 0.0 ), 14.0 ) );
+  float glint = glintCrisp + glintHalo * 0.52;
+  float glintGate = smoothstep( -0.05, 0.35, shading );
   vec3 spec = uAnimeCrystalSpecColor * ( glint * glintGate * uAnimeCrystalGlintStrength );
 
   vec3 R = refract( -V, N, 0.62 );
@@ -698,8 +755,8 @@ vec3 animeMatLipSpecular(
   if ( uAnimeLipGlossStrength <= 0.001 ) return vec3( 0.0 );
   vec3 H = normalize( L + V );
   float NdotH = clamp( dot( N, H ), 0.0, 1.0 );
-  float gloss = smoothstep( 0.78, 0.92, pow( NdotH, 32.0 ) ) * mix( 0.35, 1.0, shading );
-  return vec3( 1.0, 0.86, 0.90 ) * ( gloss * uAnimeLipGlossStrength ) * lightColor * RECIPROCAL_PI;
+  float gloss = smoothstep( 0.58, 0.86, pow( NdotH, 20.0 ) ) * mix( 0.45, 1.0, shading );
+  return vec3( 1.0, 0.88, 0.92 ) * ( gloss * uAnimeLipGlossStrength ) * lightColor * RECIPROCAL_PI;
 }
 
 vec3 animeMatSpecular(
@@ -744,11 +801,20 @@ vec3 animeMatPostLightPolish(
     float ilmAo = animeMatSampleIlm( vCelUv ).r;
     col *= ( 1.0 - clamp( ilmAo * uAnimeIlmAoStrength, 0.0, 0.65 ) );
   }
-  // A2: Clean luminous skin lift + warm peach shadow resilience
+  // A2: Clean luminous skin lift + warm peach shadow resilience + E3 delicate nose tip highlight dot
   if ( uAnimeRole > 5.5 && uAnimeRole < 7.5 && uAnimeSkinLift > 1.001 ) {
     float skinLuma = dot( col, vec3( 0.299, 0.587, 0.114 ) );
     float liftScale = mix( 1.0 + ( uAnimeSkinLift - 1.0 ) * 1.15, uAnimeSkinLift, smoothstep( 0.05, 0.55, skinLuma ) );
     col = col * liftScale + vec3( 0.018, 0.008, 0.007 ) * ( uAnimeSkinLift - 1.0 );
+  }
+  if ( uAnimeRole > 6.5 && uAnimeRole < 7.5 ) {
+    float noseDot = smoothstep( 0.011, 0.002, length( ( vCelUv - vec2( 0.136, 0.691 ) ) * vec2( 1.4, 1.0 ) ) );
+    col += vec3( 0.14, 0.10, 0.09 ) * noseDot;
+  }
+  // E3: Cat-ear inner fluff & tail-tip backlit velvet translucency
+  if ( uAnimeIsFur > 0.5 ) {
+    float furRim = pow( 1.0 - clamp( dot( N, V ), 0.0, 1.0 ), 2.5 );
+    col += vec3( 0.24, 0.14, 0.22 ) * furRim + col * ( 0.14 * furRim );
   }
   // B3: Subtle cool indigo hair tip lift + delicate bangs tip skin-scatter warmth
   if ( uAnimeRole < 0.5 ) {
@@ -763,13 +829,20 @@ vec3 animeMatPostLightPolish(
       col = mix( col, skinScatter, bangLower * uAnimeHairBangsSkinTint );
     }
   }
-  // C3: Left-leg black thigh-high sock grazing translucency (strictly gated to sock UV island)
-  if ( uAnimeRole > 3.5 && uAnimeRole < 4.5 && uAnimeBodyPart > 1.5 && uAnimeSockTranslucency > 0.001 ) {
-    if ( vCelUv.x >= 0.675 && vCelUv.x <= 0.810 && vCelUv.y >= 0.755 && vCelUv.y <= 0.942 ) {
+  // C3 & E3: Left-leg black thigh-high sock grazing translucency + pleated skirt iridescence lift
+  if ( uAnimeRole > 3.5 && uAnimeRole < 4.5 && uAnimeBodyPart > 1.5 ) {
+    bool inSockUv = (
+      vCelUv.x >= 0.648 && vCelUv.x <= 0.775 &&
+      ( ( vCelUv.y >= 0.745 && vCelUv.y <= 0.945 ) || ( vCelUv.y >= 0.380 && vCelUv.y <= 0.482 ) )
+    );
+    if ( inSockUv && uAnimeSockTranslucency > 0.001 ) {
       float isDarkSock = 1.0 - smoothstep( 0.08, 0.26, max( diffuseColor.r, diffuseColor.b ) );
       float NdotV = clamp( dot( N, V ), 0.0, 1.0 );
-      float sheer = pow( NdotV, 1.65 ) * isDarkSock * uAnimeSockTranslucency;
-      col = mix( col, vec3( 0.48, 0.30, 0.28 ), clamp( sheer, 0.0, 0.58 ) );
+      float sheer = pow( NdotV, 1.15 ) * isDarkSock * uAnimeSockTranslucency;
+      col = mix( col, vec3( 0.84, 0.62, 0.56 ), clamp( sheer * 1.15, 0.0, 0.72 ) );
+    } else if ( !inSockUv && uAnimeIsFur < 0.5 ) {
+      float rimPleat = pow( 1.0 - clamp( dot( N, V ), 0.0, 1.0 ), 2.4 );
+      col += vec3( 0.035, 0.042, 0.115 ) * rimPleat * ( 0.4 + 0.6 * dot( col, vec3( 0.3, 0.4, 0.5 ) ) );
     }
   }
   return col;
@@ -1076,10 +1149,17 @@ function attachSingleMaterial(
   const roleUniform = controller.roleUniforms[role];
   const bodyPartUniform = uniform(resolveBodyPartCode(material.name));
   const isBangsUniform = uniform(material.name.toLowerCase().includes('hair_bangs') ? 1 : 0);
+  const isFurUniform = uniform(
+    material.userData?.animeIsFur === true ||
+      material.name.toLowerCase().includes('catears') ||
+      objectChainHas(mesh, /Spring_03_tail/i)
+      ? 1
+      : 0,
+  );
 
   material.customProgramCacheKey = function animeMatCacheKey(this: MToonMaterial): string {
     const baseKey = typeof prevCacheKey === 'function' ? prevCacheKey.call(this) : '';
-    return `${baseKey}|animeMat:v2`;
+    return `${baseKey}|animeMat:v3`;
   };
 
   material.onBeforeCompile = function animeMatOnBeforeCompile(
@@ -1101,6 +1181,7 @@ function attachSingleMaterial(
     shader.uniforms.uAnimeRole = roleUniform;
     shader.uniforms.uAnimeBodyPart = bodyPartUniform;
     shader.uniforms.uAnimeIsBangs = isBangsUniform;
+    shader.uniforms.uAnimeIsFur = isFurUniform;
     const u = controller.uniforms;
     for (const key of ANIME_UNIFORM_KEYS) {
       shader.uniforms[key] = u[key];
@@ -1181,6 +1262,7 @@ export function syncAnimeMaterialController(
   const active = config.enabled;
 
   u.uAnimeShadeMode.value = active ? shadingModeToShaderId(config.shadingProfileMode) : 0;
+  u.uAnimeEdgeHair.value = active && (config.hairJaggedStrength ?? 0) > 0.01 ? 0.12 : 0.42;
 
   const hairMode: AnimeHairMode = active ? config.hairMode : 'off';
   u.uAnimeHairMode.value = hairModeToShaderId(hairMode);
@@ -1228,14 +1310,12 @@ export function syncAnimeMaterialController(
     u.uAnimeHairMaskStrength.value = 0.46;
     u.uAnimeHairMaskLo.value = 0.1;
     u.uAnimeHairMaskHi.value = 0.92;
-    u.uAnimeHairPower1.value = (config.hairJaggedStrength ?? 0) > 0.01 ? 46 : 64;
+    u.uAnimeHairPower1.value = 42;
     u.uAnimeHairShift1.value = 0.09;
-    u.uAnimeHairColorA.value.set(
-      (config.hairJaggedStrength ?? 0) > 0.01 ? '#c8dcff' : '#93adff',
-    );
-    u.uAnimeHairPower2.value = 28;
+    u.uAnimeHairColorA.value.set('#8cb4ff');
+    u.uAnimeHairPower2.value = 24;
     u.uAnimeHairShift2.value = -0.16;
-    u.uAnimeHairColorB.value.set('#f7b0d0');
+    u.uAnimeHairColorB.value.set('#e69cd4');
     u.uAnimeHairGateMin.value = 0.04;
     u.uAnimeHairGateMax.value = 0.46;
   }

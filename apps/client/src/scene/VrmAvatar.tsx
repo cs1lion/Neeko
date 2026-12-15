@@ -429,7 +429,8 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
       const isTransparentEffect =
         mesh.name.includes('Neeko_VFX') ||
         mesh.name.includes('Neeko_Blush') ||
-        mesh.name.includes('Neeko_BrowThrough');
+        mesh.name.includes('Neeko_BrowThrough') ||
+        mesh.name.includes('Neeko_BangsShadow');
       mesh.castShadow = !outline && !isTransparentEffect;
       mesh.receiveShadow = !isTransparentEffect && !outline;
     });
@@ -1163,6 +1164,7 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
     if (
       asset.desktopCelHandles.length > 0 ||
       (asset.eyeShaderHandles?.length ?? 0) > 0 ||
+      asset.browThroughHandle !== null ||
       (asset.faceSdfHandles.length > 0 && cachedBones.headTrackingNode)
     ) {
       const [kx, ky, kz] = computeTurntableLightPosition(
@@ -1178,6 +1180,12 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
       if (asset.eyeShaderHandles && asset.eyeShaderHandles.length > 0) {
         syncEyeShaderLighting(asset.eyeShaderHandles, keyLightDir);
         syncEyeShaderTime(asset.eyeShaderHandles, frame.elapsedSec);
+      }
+      if (asset.browThroughHandle) {
+        asset.browThroughHandle.syncLightDirection(
+          keyLightDir,
+          cachedBones.headTrackingNode ?? vrm.scene,
+        );
       }
       if (asset.faceSdfHandles.length > 0 && cachedBones.headTrackingNode) {
         const isG7 = bridge.renderingProfileId === 'g7_anime';

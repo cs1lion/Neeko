@@ -74,29 +74,29 @@
         "sssOuterHex": "#FFAE73",
         "sssInnerHex": "#FF7090",
         "maskStrength": 0.42,
-        "bangShadowStrength": 0.38,
+        "bangShadowStrength": 0.1,
         "horizontalProj": true
       },
       "animeMaterial": {
         "enabled": true,
         "hairMode": "flow_dual_color",
-        "hairLobe1Strength": 0.48,
-        "hairLobe2Strength": 0.16,
-        "hairColorRimStrength": 0.28,
+        "hairLobe1Strength": 0.36,
+        "hairLobe2Strength": 0.14,
+        "hairColorRimStrength": 0.22,
         "accessoryStylized": true,
         "crystalTranslucencyStrength": 1.15,
         "ribbonSheenStrength": 0.95,
         "ribbonFuzzStrength": 0.62,
         "shadingProfileMode": "soft_profile",
-        "hairJaggedStrength": 0.82,
+        "hairJaggedStrength": 0.9,
         "hairBackRimOnly": true,
-        "hairTipLift": 0.12,
-        "hairBangsSkinTint": 0.14,
+        "hairTipLift": 0.14,
+        "hairBangsSkinTint": 0.16,
         "ilmAoStrength": 0.64,
         "skinLift": 1.16,
-        "lipGlossStrength": 0.32,
-        "sockTranslucency": 0.42,
-        "crystalBloomBoost": 2.35
+        "lipGlossStrength": 0.48,
+        "sockTranslucency": 0.64,
+        "crystalBloomBoost": 2.65
       },
       "eyeShader": {
         "enabled": true,
@@ -104,14 +104,16 @@
         "limbalDarkening": 0.32,
         "specularStrength": 0.85,
         "corneaFresnel": 0.38,
-        "crescentGlow": 0.42,
+        "crescentGlow": 0.46,
         "scleraLift": 0.18,
         "shimmerStrength": 0.55
       },
       "browThrough": {
         "enabled": true,
         "browOpacity": 0.48,
-        "lashOpacity": 0.34
+        "lashOpacity": 0.34,
+        "realtimeBangsShadow": true,
+        "bangsShadowStrength": 0.26
       },
       "outlineDistanceAdaptive": true
     },

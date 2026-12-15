@@ -1,6 +1,7 @@
 import {
   applyRenderingProfileToRoot,
   cloneRibbonMaterials,
+  cloneTailFurMaterials,
   inspectModelMaterials,
   NEEKO_BASELINE_PROFILE,
   type AnimeMaterialController,
@@ -315,6 +316,7 @@ export function initializeNormalizedVrm(
     profile.materialRules.celExtension.animeMaterial.accessoryStylized
   ) {
     cloneRibbonMaterials(vrm.scene);
+    cloneTailFurMaterials(vrm.scene);
   }
 
   const applied = applyRenderingProfileToRoot(
