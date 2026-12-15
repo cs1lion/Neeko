@@ -414,8 +414,14 @@ export function buildPersonaPromptMessages(input: PersonaExpressionInput): {
       );
     const stripDatePrefix = (text: string): string =>
       keepDatePrefix ? text.trim() : text.replace(/^\[\d{4}-\d{2}-\d{2}\]\s*/, '').trim();
+    if (input.mindGuidance.dqaExcerpts && input.mindGuidance.dqaExcerpts.length > 0) {
+      contextLines.push(
+        `直接相关过往记录（最高事实锚点：严格以此核对事实，严禁编造或附和与记录矛盾的前提；如主人记岔了是否一起去或发生经过，先温和明确澄清再接话）：\n${input.mindGuidance.dqaExcerpts.map((e) => `- ${stripDatePrefix(e)}`).join('\n')}`,
+      );
+    }
     if (input.mindGuidance.explicitMemories.length > 0) {
       const memLines: string[] = [];
+      const seenExcerpts = new Set<string>();
       for (const m of input.mindGuidance.explicitMemories) {
         const summary = m.summary.trim();
         const isHypothesis =
@@ -426,7 +432,13 @@ export function buildPersonaPromptMessages(input: PersonaExpressionInput): {
           : '焦点事实';
         const excerpts = m.linkedExcerpts
           .map((e) => stripDatePrefix(e))
-          .filter((e) => e.length > 0)
+          .filter((e) => {
+            if (e.length === 0) return false;
+            const norm = e.toLowerCase();
+            if (seenExcerpts.has(norm)) return false;
+            seenExcerpts.add(norm);
+            return true;
+          })
           .slice(0, 3);
         if (excerpts.length > 0) {
           for (const excerpt of excerpts) {
@@ -441,14 +453,9 @@ export function buildPersonaPromptMessages(input: PersonaExpressionInput): {
       }
       if (memLines.length > 0) {
         contextLines.push(
-          `本次直接相关的已知记忆（像你本来就知道一样自然取材：优先用“焦点事实”直接回应，只带出与当前请求相关的 1-2 点，不要倒出整段摘要，也不要提及记录/档案/日期或“你之前说过”）：\n${memLines.join('\n')}`,
+          `本次直接相关的已知记忆（像你本来就知道一样自然取材：优先用“焦点事实”直接回应，若主人让拎“正事/要紧事”须覆盖全部具体计划与习惯条目；不要倒出整段无关摘要，也不要提及记录/档案/日期或“你之前说过”）：\n${memLines.join('\n')}`,
         );
       }
-    }
-    if (input.mindGuidance.dqaExcerpts && input.mindGuidance.dqaExcerpts.length > 0) {
-      contextLines.push(
-        `直接相关过往记录（可用于准确回应具体事实）：\n${input.mindGuidance.dqaExcerpts.map((e) => `- ${stripDatePrefix(e)}`).join('\n')}`,
-      );
     }
     if (input.mindGuidance.silentInformCues.length > 0) {
       const cueText = input.mindGuidance.silentInformCues

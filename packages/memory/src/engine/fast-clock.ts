@@ -635,13 +635,34 @@ function hasSlotContent(
   return slot.summaryText.trim().length > 0 || hasActiveItems;
 }
 
+const FAST_PREMISE_CHECK_RE =
+  /(?:(?:上次|之前|那次|上个月|去年|以前)(?:我们|咱们|咱俩)一起|(?:我们|咱们|咱俩)(?:上次|之前|那次|上个月|去年|以前)(?:一起|去过|看过|吃过|拍过)|记得(?:我们|咱们|咱俩)一起|didn'?t\s+we|remember\s+when\s+we)/i;
+
+const PRACTICAL_RECAP_RE =
+  /(?:拎一下|理一下|盘一下|盘盘|总结一下|梳理一下|记着|值得留着).*(?:正事|要紧|重点|该记)|(?:有啥|有哪些|什么)(?:正事|要紧事)/i;
+
+const EMOTIONAL_TOPIC_RE =
+  /(?:情绪|难过|哭|吵架|低落|难受|崩溃|委屈|压力|烦躁|焦虑|外婆|妈妈)/i;
+
+const EMOTIONAL_SLOTS = new Set<string>([
+  'relationship.emotional_residue',
+  'user.psychology_pattern',
+]);
+
 function selectDirectorNote(options: {
   readonly interactionMode: MemoryModeAffinity;
   readonly axes: ReadonlySet<string>;
   readonly hasExplicitMemories: boolean;
   readonly hasDqaExcerpts: boolean;
+  readonly userText: string;
 }): string {
-  const { interactionMode, axes, hasExplicitMemories, hasDqaExcerpts } = options;
+  const { interactionMode, axes, hasExplicitMemories, hasDqaExcerpts, userText } = options;
+  if (hasDqaExcerpts && FAST_PREMISE_CHECK_RE.test(userText)) {
+    return '先严格核对“直接相关过往记录”中的原始事实（是谁做的、是否一起去、结果如何）；若主人前提与记录不符，先温和明确地澄清事实，严禁顺着附和或编造共同经历，也不要扯入无关记忆。';
+  }
+  if (PRACTICAL_RECAP_RE.test(userText) && hasExplicitMemories) {
+    return '主人正在拎出值得记住的“正事”，请逐条清晰点出所有相关的具体计划、习惯或决定，过滤日常流水账与无关情绪杂讯，简洁直接。';
+  }
   if (axes.has('fatigue_open_loop') && hasExplicitMemories && interactionMode !== 'work') {
     return '先共情主人的疲惫，不要机械顺着劝躺平，也不要生硬说教；用嘴硬心软的朋友口吻轻轻点出之前的约定，提议先试着做一小步。';
   }
@@ -884,6 +905,13 @@ export function queryFastClock(options: FastMindQueryOptions): FastMindQueryResu
   let totalFtsGraphHits = 0;
   let maxScore = 0;
 
+  const isPracticalRecap =
+    PRACTICAL_RECAP_RE.test(options.userText) && !EMOTIONAL_TOPIC_RE.test(options.userText);
+  const hasConcretePracticalSlot = ranked.some(([slotId]) => {
+    const k = index.slotById.get(slotId)?.slotKey;
+    return k === 'user.goal' || k === 'user.preference_life' || k === 'relationship.open_loop';
+  });
+
   for (const [slotId, st] of ranked) {
     const slot = index.slotById.get(slotId);
     if (!slot || !hasSlotContent(slot, nowMs, enforceCausalCutoff)) continue;
@@ -899,7 +927,8 @@ export function queryFastClock(options: FastMindQueryOptions): FastMindQueryResu
       })
       .slice(0, 4);
     const defaultDiscretion: MemoryDiscretion =
-      interactionMode === 'work' && lex.privateCompanionSlots.has(slot.slotKey)
+      (interactionMode === 'work' && lex.privateCompanionSlots.has(slot.slotKey)) ||
+      (isPracticalRecap && hasConcretePracticalSlot && EMOTIONAL_SLOTS.has(slot.slotKey))
         ? 'silent_inform'
         : 'explicit_mention';
 
@@ -1137,6 +1166,7 @@ export function queryFastClock(options: FastMindQueryOptions): FastMindQueryResu
     axes: activatedAxes,
     hasExplicitMemories: explicitMemories.length > 0,
     hasDqaExcerpts: dqaExcerpts.length > 0,
+    userText: options.userText,
   });
 
   const guidance: MindPersonaGuidance = {

@@ -108,4 +108,59 @@ describe('M-memory prompt contract — Stage B guidance rendering', () => {
     const context = messages.map((m) => m.content).join('\n');
     expect(context).toContain('[2026-12-09]');
   });
+
+  it('M7.3: prioritizes dqaExcerpts before explicitMemories as factual anchor and deduplicates identical excerpts across slots', () => {
+    const input: PersonaExpressionInput = {
+      facts: [
+        {
+          factId: 'f_anchor',
+          source: 'user_im',
+          category: 'user_chat',
+          summary: '上次我们一起去海边看日出是哪天来着？',
+          severity: 'info',
+          details: { userMessage: '上次我们一起去海边看日出是哪天来着？' },
+          untrusted: false,
+          injectionSuspected: false,
+          timestamp: '2026-12-15T10:00:00.000Z',
+        },
+      ],
+      soulExcerpt: 'SOUL',
+      emotionState: createInitialEmotionState('2026-12-15T10:00:00.000Z'),
+      recentMessages: [],
+      nowIso: '2026-12-15T10:00:00.000Z',
+      mindGuidance: {
+        interactionMode: 'companion',
+        directorNote: '先严格核对原始事实。',
+        explicitMemories: [
+          {
+            slotKey: 'user.psychology_pattern',
+            summary: '情绪低落',
+            linkedExcerpts: ['[2026-11-18] 昨晚跟妈妈吵了一架。'],
+            epistemicKind: 'observation',
+            confidence: 0.9,
+          },
+          {
+            slotKey: 'relationship.emotional_residue',
+            summary: '情绪余韵',
+            linkedExcerpts: ['[2026-11-18] 昨晚跟妈妈吵了一架。'],
+            epistemicKind: 'observation',
+            confidence: 0.9,
+          },
+        ],
+        silentInformCues: [],
+        dqaExcerpts: ['[2026-11-15] 周末我自己去海边走了走，结果阴天啥也没看着。'],
+        engine: 'fast_clock',
+        latencyMs: 1,
+        confidence: 0.85,
+      },
+    };
+    const { messages } = buildPersonaPromptMessages(input);
+    const context = messages.map((m) => m.content).join('\n');
+    expect(context.indexOf('直接相关过往记录')).toBeLessThan(
+      context.indexOf('本次直接相关的已知记忆'),
+    );
+    expect(context).toContain('最高事实锚点');
+    const dupMatches = context.match(/昨晚跟妈妈吵了一架/g) ?? [];
+    expect(dupMatches).toHaveLength(1);
+  });
 });

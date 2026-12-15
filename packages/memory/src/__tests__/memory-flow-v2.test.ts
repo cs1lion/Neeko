@@ -961,4 +961,99 @@ describe('Memory Flow v2 — active evidence, visibility/character isolation, sc
     expect(patItems[0]?.text).toContain('睡前摸头道晚安');
     expect(patItems[0]?.episodeIds).toEqual(['ep_somatic_1', 'ep_somatic_2']);
   });
+
+  it('M7.3: emits factual-verification directorNote on shared-premise queries and demotes unreferenced emotional slots during practical recaps', async () => {
+    const clock = createFixedClock('2026-12-15T16:00:00.000Z');
+    const repo = createRepo(clock);
+
+    const epBeach = repo.appendEpisode({
+      id: 'ep_beach_solo',
+      modality: 'dialogue',
+      source: 'user_im',
+      role: 'user',
+      channel: 'im',
+      summary: '自己去海边看日出阴天没看着',
+      content: '周末我自己去海边走了走，本来想看日出，结果阴天啥也没看着。',
+      origin: 'owner_trusted',
+      tainted: false,
+      createdAt: '2026-11-15T08:00:00.000Z',
+    });
+    const epHouse = repo.appendEpisode({
+      id: 'ep_recap_house',
+      modality: 'dialogue',
+      source: 'user_im',
+      role: 'user',
+      channel: 'im',
+      summary: '正事：考虑换离公司近点的房子',
+      content: '对了说个正事，室友下个月搬走，考虑换离公司近点的房子。',
+      origin: 'owner_trusted',
+      tainted: false,
+      createdAt: '2026-11-17T20:00:00.000Z',
+    });
+    const epCry = repo.appendEpisode({
+      id: 'ep_recap_cry',
+      modality: 'dialogue',
+      source: 'user_im',
+      role: 'user',
+      channel: 'im',
+      summary: '昨晚情绪低落',
+      content: '昨晚跟妈妈吵了一架，躲在被子里哭了半天。',
+      origin: 'owner_trusted',
+      tainted: false,
+      createdAt: '2026-11-18T23:00:00.000Z',
+    });
+
+    repo.upsertMentalStateSlot({
+      slotKey: 'user.goal',
+      summaryText: '考虑换离公司近点的房子',
+      items: [
+        {
+          text: '考虑换离公司近点的房子',
+          epistemicKind: 'observation',
+          confidence: 0.9,
+          episodeIds: [epHouse.id],
+          updatedAt: '2026-11-17T20:00:00.000Z',
+        },
+      ],
+      provenanceEpisodeIds: [epHouse.id],
+      triggerCues: ['正事', '房子'],
+      updatedAt: '2026-11-17T20:00:00.000Z',
+    });
+    repo.upsertMentalStateSlot({
+      slotKey: 'relationship.emotional_residue',
+      summaryText: '昨晚和妈妈吵架后低落难过',
+      items: [
+        {
+          text: '昨晚和妈妈吵架后低落难过',
+          epistemicKind: 'observation',
+          confidence: 0.9,
+          episodeIds: [epCry.id],
+          updatedAt: '2026-11-18T23:00:00.000Z',
+        },
+      ],
+      provenanceEpisodeIds: [epCry.id],
+      triggerCues: ['昨晚'],
+      updatedAt: '2026-11-18T23:00:00.000Z',
+    });
+
+    const engine = createMemoryEngine({ repository: repo, clock, llmAdapter: quietLlm });
+
+    const premiseRecall = await engine.recall({
+      userText: '上次我们一起去海边看日出是哪天来着？',
+      strategy: 'fast_only',
+    });
+    expect(premiseRecall.guidance?.dqaExcerpts?.some((e) => e.includes(epBeach.content.slice(0, 10)))).toBe(true);
+    expect(premiseRecall.guidance?.directorNote).toContain('严禁顺着附和或编造共同经历');
+
+    const recapRecall = await engine.recall({
+      userText: '昨晚乱七八糟聊了一堆，帮我拎一下有啥正事该记着',
+      strategy: 'fast_only',
+    });
+    const explicitKeys = recapRecall.guidance?.explicitMemories.map((m) => m.slotKey) ?? [];
+    expect(explicitKeys).toContain('user.goal');
+    expect(explicitKeys).not.toContain('relationship.emotional_residue');
+    expect(
+      recapRecall.guidance?.silentInformCues.some((c) => c.startsWith('[relationship.emotional_residue]')),
+    ).toBe(true);
+  });
 });
