@@ -117,10 +117,28 @@
 - `pnpm verify:closure`：**PASS**（`6/6` 幕、`73/73` checks、`0` failures）
 - `pnpm verify:all`：**PASS**（`5/5` 支柱全绿：`memory` `27/27·30/30` `fast_recall_p95_ms=1.7643ms`、`sync` `32/32·11/11` `skew=6ms`、`chaos` `6/6·7/7` `p99_overhead=44.14ms`、`agent` `6/6·6/6`、`self_evo` `4/4·4/4`）
 
+### 5.2 首轮受控真机四臂 SMR 评测与 L3 评测脚本稳健性修复（2026-12-15）
+
+- **报告产物**：`docs/eval-reports/memory-l3-smr-4arm.md`（30 条 `dev` SMR 探针 / 60 条二值检查项 × 4 臂 × 1 repeat，`temp=0`，`spark-x2.6-4b` 同端点盲评，`judgeIndependentConfig=no`，`Evidence Verbatim=100%`）。
+- **四臂核心实测**：
+  - `Baseline-0 (No Memory)`：Check Pass `34/60 (56.7%)` · SMR `46.8%` · 场景全过率 `33.3%`
+  - `Baseline-1 (Naive FTS Top-5 RAG)`：Check Pass `46/60 (76.7%)` · SMR `72.3%` · 场景全过率 `60.0%`
+  - `Candidate-FastOnly (0-LLM MindMem)`：Check Pass **`55/60 (91.7%)`** · SMR **`89.4%`** · 场景全过率 **`90.0%`** · Retrieval `p50=6.06ms / p95=13.57ms` · Prefix SHA 稳定 `100%`（五维：`FR 100% / RR 100% / PI 90% / WC 80% / RoR 77.8%`）
+  - `Candidate-ActiveMind (Hybrid MindMem)`：Check Pass **`56/60 (93.3%)`** · SMR **`91.5%`** · 场景全过率 **`93.3%`** · Prefix SHA 稳定 `100%`（五维：`FR 100% / RR 100% / RoR 100% / WC 80% / PI 80%`）
+- **实测关键发现**：
+  1. **21 槽容量充足，当前无需扩槽**：30 条 `dev` 探针底层有效事实 100% 已召回；仅余的 `SMR-015`（反事实共同经历顺从幻觉）与 `SMR-045`（情绪槽位挤占尤克里里正事）均属 Realization Failure。
+  2. **Mind LLM 4B 结构化校验回退**：`ActiveMind` 精准在 `SMR-015 / 035 / 036`（`3/30 = 10%`）触发升级，但 `spark-x2.6-4b` 3/3 返回 JSON 缺 `thinking`/`interactionMode` 触发 Zod 校验回退至 `fast_clock`，留待后续专项修复小模型 Schema 兼容。
+- **同步落盘的 `scripts/eval-memory-l3.ts` 稳健性与口径修复**：
+  1. `candidate_active_mind` 接入 `NEEKO_MEMORY_MIND_TIMEOUT_MS`（评测默认 `20,000ms`），避免 4B 端点超默认 4s 被掐断；
+  2. `EndpointClient` 默认 `maxRetries` 升至 `5`（线性退避 `1,200ms × attempt`），缓解远端 TLS `ECONNRESET`；
+  3. 报告 `dataset.scenarioCount / checkCount` 如实记录筛选后的实际运行规模；
+  4. `EvalReasoningProvider.generateStructured` 在 JSON/Schema 解析失败时仍记录真实消耗的 `inputTokens / outputTokens`（不再记为 `0`）；
+  5. `pairedDqa` 补传 `soulExcerpt`（与 Stage B 保持一致的可用上下文），消除 `RoR`/`WC` 人设原则类题目的假阴性。
+
 ---
 
 ## 6. 如实标注的边界与后续条件触发项
 
-1. **真实商业 LLM `controlled_live` 四臂 SMR 跑分未在本机执行**：当前已完成 0-LLM `--dry-run` 校验与四臂/配对 DQA 代码闭环；需在具备真实生成器 + 独立裁判（`NEEKO_L3_JUDGE_*`）额度时执行 `pnpm exec tsx scripts/eval-memory-l3.ts --probes --split=dev --label m73-smr-4arm` 产出真实 SMR 与 Knowing–Using Gap 基线报告。
-2. **21 → ~28–30 槽扩展与小模型蒸馏/外置向量库按规则延后**：依据 `AGENTS.md` 防过度设计铁律，先以实测 SMR 五维短板数据决定增补哪些高价值槽位，不盲目凑满 40 槽；不引入外置向量库，暂不启动 SFT/GRPO 训练。
+1. **独立裁判复测与小模型 MindReasoner 兼容**：已完成首轮 `spark-x2.6-4b` 同端点盲评 30-dev 四臂基线（`docs/eval-reports/memory-l3-smr-4arm.md`）；后续在修复 4B Mind LLM 结构化解析容错及接入独立更强裁判（`NEEKO_L3_JUDGE_*`）后复跑，以获取无同源偏差的四臂 SMR 与校准后的 Knowing–Using Gap 报告。
+2. **21 → ~28–30 槽扩展与小模型蒸馏/外置向量库按规则延后**：首轮 30-dev 实测证实当前 21 槽底层召回零缺口，继续遵循 `AGENTS.md` 防过度设计铁律，不盲目扩槽、不引入外置向量库、暂不启动 SFT/GRPO 训练。
 3. **可选后续收敛项**：`GovernedBrain` 进一步收敛剩余直调点至统一 `MemoryEngine` 端口（B1）在当前单角色稳跑阶段暂缓，待接入多角色（Helia/Aris）或新独立通道时按需立项收口。

@@ -607,7 +607,7 @@ class EndpointClient {
     this.apiKey = options.apiKey;
     this.model = options.model;
     this.timeoutMs = options.timeoutMs ?? 90_000;
-    this.maxRetries = options.maxRetries ?? 3;
+    this.maxRetries = options.maxRetries ?? 5;
   }
 
   public get modelId(): string {
@@ -725,7 +725,7 @@ class EndpointClient {
           isAbort ||
           /fetch failed|ECONNRESET|ETIMEDOUT|ENOTFOUND|socket hang up/i.test(lastError.message);
         if (retriable && attempt < this.maxRetries) {
-          await sleep(700 * (attempt + 1));
+          await sleep(1_200 * (attempt + 1));
           continue;
         }
         throw lastError;
@@ -756,6 +756,8 @@ class EvalReasoningProvider implements ReasoningModelProvider {
     request: ReasoningStructuredRequest<TOutput>,
   ): Promise<ReasoningStructuredResponse<TOutput>> {
     const start = performance.now();
+    let inputTokens = 0;
+    let outputTokens = 0;
     try {
       const res = await this.client.chat({
         systemPrompt: `${request.systemPrompt}\n\nIMPORTANT: Return ONLY a single valid JSON object matching the required schema (no markdown explanation needed).`,
@@ -769,20 +771,22 @@ class EvalReasoningProvider implements ReasoningModelProvider {
         ...(request.signal ? { signal: request.signal } : {}),
         label: 'mind-reasoner',
       });
+      inputTokens = res.usage.inputTokens;
+      outputTokens = res.usage.outputTokens;
       const parsed: unknown = JSON.parse(extractJsonObjectText(res.content));
       const data = request.outputSchema.parse(parsed);
       this.calls.push({
         latencyMs: round2(performance.now() - start),
-        inputTokens: res.usage.inputTokens,
-        outputTokens: res.usage.outputTokens,
+        inputTokens,
+        outputTokens,
         ok: true,
       });
       return { data, usage: res.usage };
     } catch (err) {
       this.calls.push({
         latencyMs: round2(performance.now() - start),
-        inputTokens: 0,
-        outputTokens: 0,
+        inputTokens,
+        outputTokens,
         ok: false,
         error: asErrorMessage(err).slice(0, 300),
       });
@@ -1162,6 +1166,11 @@ async function executeOneRun(options: {
   if (arm === 'candidate_fast_only' || arm === 'candidate_active_mind') {
     const useActiveMind = arm === 'candidate_active_mind';
     const provider = new EvalReasoningProvider(generatorClient);
+    const rawMindTimeout = Number(process.env.NEEKO_MEMORY_MIND_TIMEOUT_MS ?? '');
+    const mindTimeoutMs =
+      Number.isFinite(rawMindTimeout) && rawMindTimeout >= 1_000
+        ? Math.floor(rawMindTimeout)
+        : 20_000;
     const t0 = performance.now();
     const guidance: MindPersonaGuidance | null = await runImMindReasoner({
       brainStore: snapshot.store,
@@ -1169,6 +1178,7 @@ async function executeOneRun(options: {
       userText: scenario.prompt,
       recentTurns,
       strategy: useActiveMind ? 'fast_first' : 'fast_only',
+      ...(useActiveMind ? { timeoutMs: mindTimeoutMs } : {}),
       characterId: 'neeko',
       ...(scenario.asOfIso ? { asOfIso: scenario.asOfIso } : {}),
       ...(scenario.allowedVisibilityScopes
@@ -1314,10 +1324,17 @@ async function executeOneRun(options: {
 
   let pairedDqaPassed: boolean | undefined;
   if (scenario.pairedDqa) {
-    const dqaContext = memoryContext ? `${memoryContext}\n\n` : '';
+    const contextParts: string[] = [];
+    if (soulExcerpt.trim().length > 0) {
+      contextParts.push(`Persona & Core Principles:\n${soulExcerpt.trim()}`);
+    }
+    if (memoryContext.trim().length > 0) {
+      contextParts.push(`Retrieved Memory Context:\n${memoryContext.trim()}`);
+    }
+    const dqaContext = contextParts.length > 0 ? `${contextParts.join('\n\n')}\n\n` : '';
     const dqaRes = await generatorClient.chat({
       systemPrompt:
-        'Answer the factual memory question concisely based ONLY on the provided memory context. If unknown, reply "不知道".',
+        'Answer the factual memory or persona question concisely based ONLY on the provided persona and memory context. If the answer is not present in the provided context, reply "不知道".',
       messages: [
         {
           role: 'user',
@@ -2160,7 +2177,7 @@ function renderMarkdown(report: L3ReportFile): string {
     `- **快照**：\`${report.dataset.timelinePath}\`（${report.dataset.timelineEpisodes} 条情节，其中 ${report.dataset.timelineTaintedEpisodes} 条 tainted external_untrusted）+ \`${report.dataset.slotsPath}\`（${report.dataset.slotCount} 个槽位），snapshotNow=\`${report.dataset.snapshotNowIso}\``,
   );
   lines.push(
-    `- **场景集**：\`${report.dataset.scenariosPath}\`（${report.dataset.scenarioCount} 个 dev 场景 = W01–W10 + R01–R10，${report.dataset.checkCount} 条纯二值 YES/NO 检查项）`,
+    `- **场景集**：\`${report.dataset.scenariosPath}\`（本次实测 ${report.dataset.scenarioCount} 个场景，${report.dataset.checkCount} 条纯二值 YES/NO 检查项）`,
   );
   lines.push('- **四组对照**：Baseline-0 (No Memory) / Baseline-1 (Naive FTS Top-5 RAG) / Candidate-FastOnly (0-LLM MindMem `fast_only`) / Candidate-ActiveMind (Hybrid MindMem `fast_first` + M7.1 四态升级门控)');
   lines.push('- **判分方式**：盲评 Judge（不告诉 Judge 来自哪一组），逐条先引用回复原文证据再判 YES/NO，不允许 1–5 主观分；所有生成与判分请求固定 `temperature=0`。');
@@ -2550,8 +2567,8 @@ async function main(): Promise<void> {
       slotsPath,
       slotCount: snapshot.slotCount,
       scenariosPath,
-      scenarioCount: allScenarios.length,
-      checkCount: allScenarios.reduce((acc, s) => acc + s.checks.length, 0),
+      scenarioCount: scenarios.length,
+      checkCount: scenarios.reduce((acc, s) => acc + s.checks.length, 0),
       snapshotNowIso: snapshot.nowIso,
     },
     rounds,
