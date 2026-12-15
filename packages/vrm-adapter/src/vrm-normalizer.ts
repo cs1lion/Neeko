@@ -4,11 +4,13 @@ import {
   inspectModelMaterials,
   NEEKO_BASELINE_PROFILE,
   type AnimeMaterialController,
+  type BrowThroughHandle,
   type DesktopCelShaderHandle,
   type EyeShaderHandle,
   type FaceSdfShaderHandle,
   type ModelMaterialInspection,
   type MToonMaterialSnapshot,
+  type OutlineDistanceHandle,
   type RenderingProfile,
 } from '@neeko/rendering-core';
 import { VRM, VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
@@ -31,9 +33,13 @@ export interface VrmModelMetrics {
 export interface VrmSidecarMaps {
   readonly faceSdfUrl?: string;
   readonly faceShadowMaskUrl?: string;
+  readonly faceBrowMaskUrl?: string;
   readonly hairSpecMaskUrl?: string;
   readonly hairFlowMapUrl?: string;
   readonly hairStrandMaskUrl?: string;
+  readonly hairShiftMapUrl?: string;
+  readonly upperIlmUrl?: string;
+  readonly lowerIlmUrl?: string;
 }
 
 export interface NormalizeVrmOptions {
@@ -41,9 +47,13 @@ export interface NormalizeVrmOptions {
   readonly profile?: RenderingProfile;
   readonly faceSdfTexture?: THREE.Texture | null;
   readonly faceShadowMaskTexture?: THREE.Texture | null;
+  readonly faceBrowMaskTexture?: THREE.Texture | null;
   readonly hairSpecMaskTexture?: THREE.Texture | null;
   readonly hairFlowMapTexture?: THREE.Texture | null;
   readonly hairStrandMaskTexture?: THREE.Texture | null;
+  readonly hairShiftMapTexture?: THREE.Texture | null;
+  readonly upperIlmTexture?: THREE.Texture | null;
+  readonly lowerIlmTexture?: THREE.Texture | null;
   readonly faceSdfDualChannel?: boolean;
   /** Optional hook invoked before Box3 height measurement & SpringBone reset (e.g. to apply a relaxed idle pose). */
   readonly onBeforeMeasurePose?: (vrm: VRM) => void;
@@ -56,9 +66,13 @@ export interface LoadVrmOptions
     NormalizeVrmOptions,
     | 'faceSdfTexture'
     | 'faceShadowMaskTexture'
+    | 'faceBrowMaskTexture'
     | 'hairSpecMaskTexture'
     | 'hairFlowMapTexture'
     | 'hairStrandMaskTexture'
+    | 'hairShiftMapTexture'
+    | 'upperIlmTexture'
+    | 'lowerIlmTexture'
   > {
   readonly basisPath?: string;
   readonly sidecarMaps?: VrmSidecarMaps;
@@ -75,11 +89,17 @@ export interface NormalizedVrmAsset {
   readonly faceSdfHandles: readonly FaceSdfShaderHandle[];
   readonly eyeShaderHandles?: readonly EyeShaderHandle[];
   readonly animeMaterialController?: AnimeMaterialController | null;
+  readonly browThroughHandle?: BrowThroughHandle | null;
+  readonly outlineHandles?: readonly OutlineDistanceHandle[];
   readonly faceSdfTexture: THREE.Texture | null;
   readonly faceShadowMaskTexture?: THREE.Texture | null;
+  readonly faceBrowMaskTexture?: THREE.Texture | null;
   readonly hairSpecMaskTexture: THREE.Texture | null;
   readonly hairFlowMapTexture?: THREE.Texture | null;
   readonly hairStrandMaskTexture?: THREE.Texture | null;
+  readonly hairShiftMapTexture?: THREE.Texture | null;
+  readonly upperIlmTexture?: THREE.Texture | null;
+  readonly lowerIlmTexture?: THREE.Texture | null;
   readonly materials: ModelMaterialInspection;
 }
 
@@ -281,9 +301,13 @@ export function initializeNormalizedVrm(
   const profile = options.profile ?? NEEKO_BASELINE_PROFILE;
   const faceSdfTexture = options.faceSdfTexture ?? null;
   const faceShadowMaskTexture = options.faceShadowMaskTexture ?? null;
+  const faceBrowMaskTexture = options.faceBrowMaskTexture ?? null;
   const hairSpecMaskTexture = options.hairSpecMaskTexture ?? null;
   const hairFlowMapTexture = options.hairFlowMapTexture ?? null;
   const hairStrandMaskTexture = options.hairStrandMaskTexture ?? null;
+  const hairShiftMapTexture = options.hairShiftMapTexture ?? null;
+  const upperIlmTexture = options.upperIlmTexture ?? null;
+  const lowerIlmTexture = options.lowerIlmTexture ?? null;
 
   if (
     profile.materialRules.celExtension.enabled &&
@@ -299,9 +323,13 @@ export function initializeNormalizedVrm(
     {
       faceSdfTexture,
       faceShadowMaskTexture,
+      faceBrowMaskTexture,
       hairSpecMaskTexture,
       hairFlowMapTexture,
       hairStrandMaskTexture,
+      hairShiftMapTexture,
+      upperIlmTexture,
+      lowerIlmTexture,
       faceSdfDualChannel: options.faceSdfDualChannel,
     },
     options.renderer,
@@ -321,11 +349,17 @@ export function initializeNormalizedVrm(
     faceSdfHandles: applied.faceSdfHandles,
     eyeShaderHandles: applied.eyeShaderHandles,
     animeMaterialController: applied.animeMaterialController,
+    browThroughHandle: applied.browThroughHandle,
+    outlineHandles: applied.outlineHandles,
     faceSdfTexture,
     faceShadowMaskTexture,
+    faceBrowMaskTexture,
     hairSpecMaskTexture,
     hairFlowMapTexture,
     hairStrandMaskTexture,
+    hairShiftMapTexture,
+    upperIlmTexture,
+    lowerIlmTexture,
     materials: applied.inspection,
   };
 }
@@ -360,9 +394,13 @@ export async function loadVrmFromUrl(
         gltf,
         faceSdfTex,
         faceShadowMaskTex,
+        faceBrowMaskTex,
         hairSpecMaskTex,
         hairFlowMapTex,
         hairStrandMaskTex,
+        hairShiftMapTex,
+        upperIlmTex,
+        lowerIlmTex,
       ] = await Promise.all([
         loader.loadAsync(blobUrl),
         options.sidecarMaps?.faceSdfUrl
@@ -370,6 +408,9 @@ export async function loadVrmFromUrl(
           : Promise.resolve(null),
         options.sidecarMaps?.faceShadowMaskUrl
           ? loadNoColorTexture(options.sidecarMaps.faceShadowMaskUrl)
+          : Promise.resolve(null),
+        options.sidecarMaps?.faceBrowMaskUrl
+          ? loadNoColorTexture(options.sidecarMaps.faceBrowMaskUrl)
           : Promise.resolve(null),
         options.sidecarMaps?.hairSpecMaskUrl
           ? loadNoColorTexture(options.sidecarMaps.hairSpecMaskUrl)
@@ -380,23 +421,40 @@ export async function loadVrmFromUrl(
         options.sidecarMaps?.hairStrandMaskUrl
           ? loadNoColorTexture(options.sidecarMaps.hairStrandMaskUrl)
           : Promise.resolve(null),
+        options.sidecarMaps?.hairShiftMapUrl
+          ? loadNoColorTexture(options.sidecarMaps.hairShiftMapUrl)
+          : Promise.resolve(null),
+        options.sidecarMaps?.upperIlmUrl
+          ? loadNoColorTexture(options.sidecarMaps.upperIlmUrl)
+          : Promise.resolve(null),
+        options.sidecarMaps?.lowerIlmUrl
+          ? loadNoColorTexture(options.sidecarMaps.lowerIlmUrl)
+          : Promise.resolve(null),
       ]);
       const vrm = (gltf.userData as { vrm?: VRM }).vrm;
       if (!vrm) {
         faceSdfTex?.dispose();
         faceShadowMaskTex?.dispose();
+        faceBrowMaskTex?.dispose();
         hairSpecMaskTex?.dispose();
         hairFlowMapTex?.dispose();
         hairStrandMaskTex?.dispose();
+        hairShiftMapTex?.dispose();
+        upperIlmTex?.dispose();
+        lowerIlmTex?.dispose();
         return null;
       }
       return initializeNormalizedVrm(vrm, options.displayName ?? inferDisplayNameFromUrl(url), {
         ...options,
         faceSdfTexture: faceSdfTex,
         faceShadowMaskTexture: faceShadowMaskTex,
+        faceBrowMaskTexture: faceBrowMaskTex,
         hairSpecMaskTexture: hairSpecMaskTex,
         hairFlowMapTexture: hairFlowMapTex,
         hairStrandMaskTexture: hairStrandMaskTex,
+        hairShiftMapTexture: hairShiftMapTex,
+        upperIlmTexture: upperIlmTex,
+        lowerIlmTexture: lowerIlmTex,
       });
     } finally {
       URL.revokeObjectURL(blobUrl);
@@ -426,9 +484,13 @@ export async function loadVrmFromFile(
       gltf,
       faceSdfTex,
       faceShadowMaskTex,
+      faceBrowMaskTex,
       hairSpecMaskTex,
       hairFlowMapTex,
       hairStrandMaskTex,
+      hairShiftMapTex,
+      upperIlmTex,
+      lowerIlmTex,
     ] = await Promise.all([
       loader.loadAsync(blobUrl),
       options.sidecarMaps?.faceSdfUrl
@@ -436,6 +498,9 @@ export async function loadVrmFromFile(
         : Promise.resolve(null),
       options.sidecarMaps?.faceShadowMaskUrl
         ? loadNoColorTexture(options.sidecarMaps.faceShadowMaskUrl)
+        : Promise.resolve(null),
+      options.sidecarMaps?.faceBrowMaskUrl
+        ? loadNoColorTexture(options.sidecarMaps.faceBrowMaskUrl)
         : Promise.resolve(null),
       options.sidecarMaps?.hairSpecMaskUrl
         ? loadNoColorTexture(options.sidecarMaps.hairSpecMaskUrl)
@@ -446,23 +511,40 @@ export async function loadVrmFromFile(
       options.sidecarMaps?.hairStrandMaskUrl
         ? loadNoColorTexture(options.sidecarMaps.hairStrandMaskUrl)
         : Promise.resolve(null),
+      options.sidecarMaps?.hairShiftMapUrl
+        ? loadNoColorTexture(options.sidecarMaps.hairShiftMapUrl)
+        : Promise.resolve(null),
+      options.sidecarMaps?.upperIlmUrl
+        ? loadNoColorTexture(options.sidecarMaps.upperIlmUrl)
+        : Promise.resolve(null),
+      options.sidecarMaps?.lowerIlmUrl
+        ? loadNoColorTexture(options.sidecarMaps.lowerIlmUrl)
+        : Promise.resolve(null),
     ]);
     const vrm = (gltf.userData as { vrm?: VRM }).vrm;
     if (!vrm) {
       faceSdfTex?.dispose();
       faceShadowMaskTex?.dispose();
+      faceBrowMaskTex?.dispose();
       hairSpecMaskTex?.dispose();
       hairFlowMapTex?.dispose();
       hairStrandMaskTex?.dispose();
+      hairShiftMapTex?.dispose();
+      upperIlmTex?.dispose();
+      lowerIlmTex?.dispose();
       throw new Error('模型已读取，但不包含合法的 VRM 0.x / 1.0 人形扩展数据。');
     }
     return initializeNormalizedVrm(vrm, options.displayName ?? file.name, {
       ...options,
       faceSdfTexture: faceSdfTex,
       faceShadowMaskTexture: faceShadowMaskTex,
+      faceBrowMaskTexture: faceBrowMaskTex,
       hairSpecMaskTexture: hairSpecMaskTex,
       hairFlowMapTexture: hairFlowMapTex,
       hairStrandMaskTexture: hairStrandMaskTex,
+      hairShiftMapTexture: hairShiftMapTex,
+      upperIlmTexture: upperIlmTex,
+      lowerIlmTexture: lowerIlmTex,
     });
   } finally {
     URL.revokeObjectURL(blobUrl);
@@ -550,6 +632,12 @@ export function inspectVrmStructure(vrm: VRM): VrmStructureInspection {
  */
 export function disposeNormalizedVrm(asset: NormalizedVrmAsset | null | undefined): void {
   if (!asset) return;
+  asset.browThroughHandle?.dispose();
+  if (asset.outlineHandles) {
+    for (let i = 0; i < asset.outlineHandles.length; i++) {
+      asset.outlineHandles[i]?.dispose();
+    }
+  }
   asset.animeMaterialController?.dispose();
   if (asset.eyeShaderHandles) {
     for (let i = 0; i < asset.eyeShaderHandles.length; i++) {
@@ -564,9 +652,13 @@ export function disposeNormalizedVrm(asset: NormalizedVrmAsset | null | undefine
   }
   asset.faceSdfTexture?.dispose();
   asset.faceShadowMaskTexture?.dispose();
+  asset.faceBrowMaskTexture?.dispose();
   asset.hairSpecMaskTexture?.dispose();
   asset.hairFlowMapTexture?.dispose();
   asset.hairStrandMaskTexture?.dispose();
+  asset.hairShiftMapTexture?.dispose();
+  asset.upperIlmTexture?.dispose();
+  asset.lowerIlmTexture?.dispose();
   try {
     VRMUtils.deepDispose(asset.vrm.scene);
   } catch {

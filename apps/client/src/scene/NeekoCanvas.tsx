@@ -7,7 +7,7 @@ import { CameraRig } from './CameraRig.js';
 import { CyberCreamLoft } from './CyberCreamLoft.js';
 import { FallbackNeeko } from './FallbackNeeko.js';
 import { RenderController } from './RenderController.js';
-import type { SceneBridge } from './scene-bridge.js';
+import type { ClientRenderingProfileId, SceneBridge } from './scene-bridge.js';
 import { SelectiveBloomEffect } from './SelectiveBloomEffect.js';
 import { VrmAvatar } from './VrmAvatar.js';
 import type { LoadedVrmAsset } from './vrm-loader.js';
@@ -22,6 +22,7 @@ interface NeekoCanvasProps {
   moodLabel: string;
   pendingApprovalCount: number;
   freeOrbit: boolean;
+  renderingProfileId?: ClientRenderingProfileId;
   grayscale?: boolean;
   onContextLost: () => void;
   onContextRestored: () => void;
@@ -43,12 +44,19 @@ export const NeekoCanvas = memo(function NeekoCanvas({
   moodLabel,
   pendingApprovalCount,
   freeOrbit,
+  renderingProfileId,
   grayscale = false,
   onContextLost,
   onContextRestored,
   onRendererReady,
 }: NeekoCanvasProps) {
-  const maxDpr = qualityTier === 'eco' ? 1.25 : qualityTier === 'ultra' ? 2 : 1.75;
+  const effectiveProfileId = renderingProfileId ?? bridge.renderingProfileId;
+  const maxDpr =
+    qualityTier === 'eco'
+      ? 1.25
+      : qualityTier === 'ultra' || effectiveProfileId === 'g7_anime'
+        ? 2
+        : 1.75;
   const containerRef = useRef<HTMLDivElement>(null);
   const raycasterRef = useRef(new THREE.Raycaster());
   const ndcScratchRef = useRef(new THREE.Vector2());
@@ -295,6 +303,7 @@ export const NeekoCanvas = memo(function NeekoCanvas({
         camera={{ fov: 34, near: 0.08, far: 30, position: [0.04, 1.18, 1.85] }}
         gl={{
           antialias: true,
+          stencil: true,
           powerPreference: 'high-performance',
           alpha: false,
           toneMapping: THREE.AgXToneMapping,
@@ -324,7 +333,13 @@ export const NeekoCanvas = memo(function NeekoCanvas({
           <FallbackNeeko bridge={bridge} />
         )}
         <CameraRig bridge={bridge} freeOrbit={freeOrbit} />
-        {qualityTier !== 'eco' && <SelectiveBloomEffect qualityTier={qualityTier} bridge={bridge} />}
+        {qualityTier !== 'eco' && (
+          <SelectiveBloomEffect
+            qualityTier={qualityTier}
+            renderingProfileId={effectiveProfileId}
+            bridge={bridge}
+          />
+        )}
       </Canvas>
     </div>
   );

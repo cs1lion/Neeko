@@ -8,9 +8,15 @@ import {
   type AnimeMaterialController,
 } from '../shaders/anime-material-shader.js';
 import {
+  setupBrowThroughBangs,
+  type BrowThroughHandle,
+} from '../shaders/brow-through-shader.js';
+import {
   applyDesktopCelHairSpecScale,
   patchVrmDesktopCelMaterials,
+  patchVrmOutlineMaterials,
   type DesktopCelShaderHandle,
+  type OutlineDistanceHandle,
 } from '../shaders/desktop-cel-shader.js';
 import {
   patchVrmEyeMaterials,
@@ -64,9 +70,13 @@ export interface ModelMaterialInspection {
 export interface SidecarTextures {
   readonly faceSdfTexture?: THREE.Texture | null;
   readonly faceShadowMaskTexture?: THREE.Texture | null;
+  readonly faceBrowMaskTexture?: THREE.Texture | null;
   readonly hairSpecMaskTexture?: THREE.Texture | null;
   readonly hairFlowMapTexture?: THREE.Texture | null;
   readonly hairStrandMaskTexture?: THREE.Texture | null;
+  readonly hairShiftMapTexture?: THREE.Texture | null;
+  readonly upperIlmTexture?: THREE.Texture | null;
+  readonly lowerIlmTexture?: THREE.Texture | null;
   readonly faceSdfDualChannel?: boolean;
 }
 
@@ -76,6 +86,8 @@ export interface AppliedRenderingProfileResult {
   readonly faceSdfHandles: readonly FaceSdfShaderHandle[];
   readonly eyeShaderHandles: readonly EyeShaderHandle[];
   readonly animeMaterialController: AnimeMaterialController | null;
+  readonly browThroughHandle: BrowThroughHandle | null;
+  readonly outlineHandles: readonly OutlineDistanceHandle[];
   readonly inspection: ModelMaterialInspection;
 }
 
@@ -320,6 +332,8 @@ export function applyRenderingProfileToRoot(
   let faceSdfHandles: FaceSdfShaderHandle[] = [];
   let eyeShaderHandles: EyeShaderHandle[] = [];
   let animeMaterialController: AnimeMaterialController | null = null;
+  let browThroughHandle: BrowThroughHandle | null = null;
+  let outlineHandles: OutlineDistanceHandle[] = [];
 
   if (materialRules.celExtension.enabled) {
     desktopCelHandles = patchVrmDesktopCelMaterials(
@@ -345,6 +359,7 @@ export function applyRenderingProfileToRoot(
         shadowMaskTexture: sidecarTextures.faceShadowMaskTexture ?? null,
         maskStrength: materialRules.celExtension.faceSdf.maskStrength,
         bangShadowStrength: materialRules.celExtension.faceSdf.bangShadowStrength,
+        horizontalProj: materialRules.celExtension.faceSdf.horizontalProj,
       });
     }
 
@@ -354,10 +369,25 @@ export function applyRenderingProfileToRoot(
       syncAnimeMaterialController(animeMaterialController, materialRules.celExtension.animeMaterial, {
         hairFlowMap: sidecarTextures.hairFlowMapTexture ?? null,
         hairStrandMask: sidecarTextures.hairStrandMaskTexture ?? null,
+        hairShiftMap: sidecarTextures.hairShiftMapTexture ?? null,
+        upperIlmMap: sidecarTextures.upperIlmTexture ?? null,
+        lowerIlmMap: sidecarTextures.lowerIlmTexture ?? null,
       });
     }
 
     eyeShaderHandles = patchVrmEyeMaterials(root, materialRules.celExtension.eyeShader);
+
+    if (materialRules.celExtension.browThrough?.enabled) {
+      browThroughHandle = setupBrowThroughBangs(
+        root,
+        sidecarTextures.faceBrowMaskTexture ?? null,
+        materialRules.celExtension.browThrough,
+      );
+    }
+
+    if (materialRules.celExtension.outlineDistanceAdaptive) {
+      outlineHandles = patchVrmOutlineMaterials(root, true);
+    }
   }
 
   if (materialRules.pbrOverrides) {
@@ -392,6 +422,8 @@ export function applyRenderingProfileToRoot(
     faceSdfHandles,
     eyeShaderHandles,
     animeMaterialController,
+    browThroughHandle,
+    outlineHandles,
     inspection,
   };
 }

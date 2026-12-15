@@ -4,6 +4,7 @@ import type { LookDevViewMode } from './lookdev-qa.js';
 export interface AvatarQaMaterialCache {
   originals: Map<THREE.Mesh, THREE.Material | THREE.Material[]>;
   faceOriginalReceiveShadow: Map<THREE.Mesh, boolean>;
+  overlayOriginalVisible: Map<THREE.Mesh, boolean>;
   silhouetteMat: THREE.MeshBasicMaterial;
   unlitByOriginal: Map<THREE.Material, THREE.MeshBasicMaterial>;
 }
@@ -34,10 +35,15 @@ function createUnlitClone(src: THREE.Material): THREE.MeshBasicMaterial {
 export function createAvatarQaMaterialCache(root: THREE.Object3D): AvatarQaMaterialCache {
   const originals = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>();
   const faceOriginalReceiveShadow = new Map<THREE.Mesh, boolean>();
+  const overlayOriginalVisible = new Map<THREE.Mesh, boolean>();
 
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
     if (!mesh.isMesh) return;
+    if (mesh.name === 'Neeko_BrowThrough_Overlay') {
+      overlayOriginalVisible.set(mesh, mesh.visible);
+      return;
+    }
     originals.set(mesh, mesh.material);
     if (/^(Face|Head|head_)/.test(mesh.name)) {
       faceOriginalReceiveShadow.set(mesh, mesh.receiveShadow);
@@ -53,6 +59,7 @@ export function createAvatarQaMaterialCache(root: THREE.Object3D): AvatarQaMater
   return {
     originals,
     faceOriginalReceiveShadow,
+    overlayOriginalVisible,
     silhouetteMat,
     unlitByOriginal: new Map(),
   };
@@ -73,6 +80,10 @@ export function applyAvatarQaMaterialMode(
   viewMode: LookDevViewMode,
 ): void {
   if (!cache) return;
+
+  for (const [overlayMesh, origVis] of cache.overlayOriginalVisible) {
+    overlayMesh.visible = viewMode === 'normal' ? origVis : false;
+  }
 
   for (const [mesh, origMat] of cache.originals) {
     if (viewMode === 'normal') {
@@ -149,5 +160,6 @@ export function disposeAvatarQaMaterialCache(cache: AvatarQaMaterialCache | null
   cache.unlitByOriginal.clear();
   cache.originals.clear();
   cache.faceOriginalReceiveShadow.clear();
+  cache.overlayOriginalVisible.clear();
   void getMeshMaterials;
 }

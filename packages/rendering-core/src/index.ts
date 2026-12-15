@@ -2,6 +2,7 @@ export * from './lookdev-qa.js';
 export * from './lookdev-qa-materials.js';
 export * from './rendering-profile.js';
 export * from './shaders/anime-material-shader.js';
+export * from './shaders/brow-through-shader.js';
 export * from './shaders/desktop-cel-shader.js';
 export * from './shaders/eye-shader.js';
 export * from './shaders/face-sdf-shader.js';

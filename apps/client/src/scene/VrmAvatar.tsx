@@ -1,5 +1,9 @@
 import { SKELETAL_CHANNELS, type SkeletalChannel, type VoiceBodyOutfit } from '@neeko/protocol';
-import { syncEyeShaderLighting } from '@neeko/rendering-core';
+import {
+  NEEKO_G7_ANIME_PROFILE,
+  syncEyeShaderLighting,
+  syncEyeShaderTime,
+} from '@neeko/rendering-core';
 import { useFrame } from '@react-three/fiber';
 import type { VRMHumanBoneName } from '@pixiv/three-vrm';
 import { useEffect, useMemo, useRef } from 'react';
@@ -423,7 +427,9 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
       if (!mesh.isMesh) return;
       const outline = isOutlineMesh(mesh);
       const isTransparentEffect =
-        mesh.name.includes('Neeko_VFX') || mesh.name.includes('Neeko_Blush');
+        mesh.name.includes('Neeko_VFX') ||
+        mesh.name.includes('Neeko_Blush') ||
+        mesh.name.includes('Neeko_BrowThrough');
       mesh.castShadow = !outline && !isTransparentEffect;
       mesh.receiveShadow = !isTransparentEffect && !outline;
     });
@@ -1171,12 +1177,28 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
       }
       if (asset.eyeShaderHandles && asset.eyeShaderHandles.length > 0) {
         syncEyeShaderLighting(asset.eyeShaderHandles, keyLightDir);
+        syncEyeShaderTime(asset.eyeShaderHandles, frame.elapsedSec);
       }
       if (asset.faceSdfHandles.length > 0 && cachedBones.headTrackingNode) {
-        const sdfStrength = qa.faceSdfEnabled ? 0.85 : 0;
-        const enableG4FaceMask = qa.faceSdfEnabled && bridge.renderingProfileId === 'g4_anime';
-        const faceShadowMaskStrength = enableG4FaceMask ? 0.7 : 0;
-        const bangShadowStrength = enableG4FaceMask ? 0.42 : 0;
+        const isG7 = bridge.renderingProfileId === 'g7_anime';
+        const isG4 = bridge.renderingProfileId === 'g4_anime';
+        const g7Sdf = NEEKO_G7_ANIME_PROFILE.materialRules.celExtension.faceSdf;
+        const sdfStrength = qa.faceSdfEnabled ? (isG7 ? g7Sdf.shadowStrength : 0.85) : 0;
+        const faceShadowMaskStrength = qa.faceSdfEnabled
+          ? isG7
+            ? (g7Sdf.maskStrength ?? 0.42)
+            : isG4
+              ? 0.7
+              : 0
+          : 0;
+        const bangShadowStrength = qa.faceSdfEnabled
+          ? isG7
+            ? (g7Sdf.bangShadowStrength ?? 0.38)
+            : isG4
+              ? 0.42
+              : 0
+          : 0;
+        const horizontalProj = isG7 ? 1 : 0;
         for (let i = 0; i < asset.faceSdfHandles.length; i++) {
           const handle = asset.faceSdfHandles[i]!;
           syncFaceSdfFromHeadObject(handle, cachedBones.headTrackingNode, keyLightDir);
@@ -1185,6 +1207,7 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
           handle.uniforms.uSdfSssIntensity.value = qa.faceSdfSssIntensity;
           handle.uniforms.uFaceShadowMaskStrength.value = faceShadowMaskStrength;
           handle.uniforms.uBangShadowStrength.value = bangShadowStrength;
+          handle.uniforms.uSdfHorizontalProj.value = horizontalProj;
         }
       }
     }

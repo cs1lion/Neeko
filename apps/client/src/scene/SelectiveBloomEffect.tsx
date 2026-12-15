@@ -1,33 +1,49 @@
 import type { RoomQualityTier } from '@neeko/protocol';
 import {
   createLookDevComposerPipeline,
+  NEEKO_ANIME_V1_CAL_ACES_PROFILE,
+  NEEKO_ANIME_V1_CAL_AGX_PROFILE,
   NEEKO_BASELINE_PROFILE,
+  NEEKO_G4_ANIME_PROFILE,
+  NEEKO_G7_ANIME_PROFILE,
   type RenderingProfile,
 } from '@neeko/rendering-core';
 import { useFrame, useThree } from '@react-three/fiber';
 import { useEffect, useMemo } from 'react';
-import type { SceneBridge } from './scene-bridge.js';
+import type { ClientRenderingProfileId, SceneBridge } from './scene-bridge.js';
 
 interface SelectiveBloomEffectProps {
   qualityTier: RoomQualityTier;
+  renderingProfileId?: ClientRenderingProfileId;
   bridge: SceneBridge;
 }
 
-function buildComposerProfile(qualityTier: RoomQualityTier): RenderingProfile {
+function resolveBaseProfile(profileId: ClientRenderingProfileId): RenderingProfile {
+  if (profileId === 'g7_anime') return NEEKO_G7_ANIME_PROFILE;
+  if (profileId === 'g4_anime') return NEEKO_G4_ANIME_PROFILE;
+  if (profileId === 'anime_v1_aces') return NEEKO_ANIME_V1_CAL_ACES_PROFILE;
+  if (profileId === 'anime_v1_agx') return NEEKO_ANIME_V1_CAL_AGX_PROFILE;
+  return NEEKO_BASELINE_PROFILE;
+}
+
+function buildComposerProfile(
+  qualityTier: RoomQualityTier,
+  profileId: ClientRenderingProfileId,
+): RenderingProfile {
+  const base = resolveBaseProfile(profileId);
   const isUltra = qualityTier === 'ultra';
+  const maxDpr = isUltra || profileId === 'g7_anime' ? 2 : 1.75;
   return {
-    ...NEEKO_BASELINE_PROFILE,
+    ...base,
     renderer: {
-      ...NEEKO_BASELINE_PROFILE.renderer,
-      maxDpr: isUltra ? 2 : 1.75,
+      ...base.renderer,
+      maxDpr,
     },
     postProcessing: {
-      ...NEEKO_BASELINE_PROFILE.postProcessing,
+      ...base.postProcessing,
       bloom: {
-        ...NEEKO_BASELINE_PROFILE.postProcessing.bloom,
-        strength: isUltra ? 0.24 : 0.18,
-        radius: 0.34,
-        threshold: 1.8,
+        ...base.postProcessing.bloom,
+        strength: isUltra ? Math.max(base.postProcessing.bloom.strength, 0.24) : base.postProcessing.bloom.strength,
         halfResolution: !isUltra,
       },
     },
@@ -36,12 +52,20 @@ function buildComposerProfile(qualityTier: RoomQualityTier): RenderingProfile {
 
 /**
  * Desktop-tier post-processing pipeline delegated to `@neeko/rendering-core`:
- * - WebGL2 MSAA HalfFloat render target
- * - Strict HDR-only Selective Bloom (`threshold = 1.80`, tight `radius = 0.34`) so character never gets fluorescent haze
- * - Linear-space subtle Vignette + SMAA anti-aliasing + Contrast Adaptive Sharpening (CAS) before OutputPass
+ * - WebGL2 MSAA HalfFloat render target (depth + stencil enabled for G7 brow-through pass)
+ * - Profile-synchronized HDR-only Selective Bloom + Vignette + SMAA + restrained CAS before OutputPass
  */
-export function SelectiveBloomEffect({ qualityTier, bridge }: SelectiveBloomEffectProps) {
+export function SelectiveBloomEffect({
+  qualityTier,
+  renderingProfileId,
+  bridge,
+}: SelectiveBloomEffectProps) {
   const { gl, scene, camera, size } = useThree();
+  const activeProfileId = renderingProfileId ?? bridge.renderingProfileId;
+  const resolvedProfile = useMemo(
+    () => buildComposerProfile(qualityTier, activeProfileId),
+    [qualityTier, activeProfileId],
+  );
 
   const pipeline = useMemo(
     () =>
@@ -51,15 +75,16 @@ export function SelectiveBloomEffect({ qualityTier, bridge }: SelectiveBloomEffe
         camera,
         width: Math.max(1, size.width),
         height: Math.max(1, size.height),
-        profile: buildComposerProfile(qualityTier),
+        profile: buildComposerProfile(qualityTier, activeProfileId),
       }),
     [gl, scene, camera, qualityTier],
   );
 
   useEffect(() => {
-    const dpr = Math.min(gl.getPixelRatio(), qualityTier === 'ultra' ? 2 : 1.75);
+    pipeline.applyProfile(resolvedProfile);
+    const dpr = Math.min(gl.getPixelRatio(), resolvedProfile.renderer.maxDpr);
     pipeline.resize(Math.max(1, size.width), Math.max(1, size.height), dpr);
-  }, [pipeline, gl, qualityTier, size.width, size.height]);
+  }, [pipeline, gl, resolvedProfile, size.width, size.height]);
 
   useEffect(() => {
     return () => {

@@ -1,7 +1,7 @@
 import type { MToonMaterial } from '@pixiv/three-vrm';
 import * as THREE from 'three';
 
-export type EyeShaderRole = 'iris' | 'cornea';
+export type EyeShaderRole = 'iris' | 'cornea' | 'sclera';
 
 export interface EyeShaderConfig {
   readonly enabled: boolean;
@@ -9,6 +9,9 @@ export interface EyeShaderConfig {
   readonly limbalDarkening: number;
   readonly specularStrength: number;
   readonly corneaFresnel: number;
+  readonly crescentGlow?: number;
+  readonly scleraLift?: number;
+  readonly shimmerStrength?: number;
 }
 
 export const DEFAULT_EYE_SHADER_CONFIG: EyeShaderConfig = {
@@ -17,6 +20,20 @@ export const DEFAULT_EYE_SHADER_CONFIG: EyeShaderConfig = {
   limbalDarkening: 0.28,
   specularStrength: 0.65,
   corneaFresnel: 0.32,
+  crescentGlow: 0.0,
+  scleraLift: 0.0,
+  shimmerStrength: 0.0,
+};
+
+export const DEFAULT_G7_EYE_SHADER_CONFIG: EyeShaderConfig = {
+  enabled: true,
+  irisParallaxDepth: 0.16,
+  limbalDarkening: 0.32,
+  specularStrength: 0.85,
+  corneaFresnel: 0.38,
+  crescentGlow: 0.42,
+  scleraLift: 0.18,
+  shimmerStrength: 0.55,
 };
 
 export interface EyeShaderUniforms {
@@ -26,6 +43,10 @@ export interface EyeShaderUniforms {
   uEyeLimbalDarkening: { value: number };
   uEyeSpecStrength: { value: number };
   uEyeCorneaFresnel: { value: number };
+  uEyeCrescentGlow: { value: number };
+  uEyeScleraLift: { value: number };
+  uEyeShimmerStrength: { value: number };
+  uEyeTimeSec: { value: number };
   uEyeKeyDirWorld: { value: THREE.Vector3 };
 }
 
@@ -65,6 +86,10 @@ uniform float uEyeIrisParallax;
 uniform float uEyeLimbalDarkening;
 uniform float uEyeSpecStrength;
 uniform float uEyeCorneaFresnel;
+uniform float uEyeCrescentGlow;
+uniform float uEyeScleraLift;
+uniform float uEyeShimmerStrength;
+uniform float uEyeTimeSec;
 varying vec2 vEyeUv;
 varying vec3 vEyeKeyDirView;
 `;
@@ -95,6 +120,11 @@ const EYE_MAP_INJECT = /* glsl */ `
       float limbalFactor = clamp( limbalRing * uEyeLimbalDarkening * 0.28, 0.0, 0.45 );
       vec3 limbalRich = pow( max( diffuseColor.rgb, vec3( 1e-4 ) ), vec3( 1.12 ) ) * ( 1.0 - limbalFactor );
       diffuseColor.rgb = mix( diffuseColor.rgb, limbalRich, limbalFactor );
+      if ( uEyeCrescentGlow > 0.001 ) {
+        float lowerCrescent = smoothstep( -0.04, -0.46, eyeN.y ) * smoothstep( 0.12, 0.62, eyeNdotV );
+        vec3 vibrantIris = pow( max( diffuseColor.rgb, vec3( 1e-4 ) ), vec3( 0.84 ) ) * 1.38;
+        diffuseColor.rgb += vibrantIris * ( lowerCrescent * uEyeCrescentGlow );
+      }
     }
   #endif
 `;
@@ -102,32 +132,42 @@ const EYE_MAP_INJECT = /* glsl */ `
 function buildEyeOutputInject(colorVar: 'outgoingLight' | 'col'): string {
   return /* glsl */ `
   #ifndef OUTLINE
-    if ( uEyeRole < 1.5 ) {
+    if ( uEyeRole > 2.5 ) {
+      if ( uEyeEnabled > 0.5 && uEyeScleraLift > 0.001 ) {
+        vec3 scN = normalize( normal );
+        float upperLidShade = smoothstep( 0.10, 0.55, scN.y );
+        vec3 lidTint = mix( vec3( 1.0 ), vec3( 0.84, 0.85, 0.95 ), upperLidShade * 0.55 );
+        float lowerClean = smoothstep( 0.35, -0.35, scN.y );
+        ${colorVar} = ${colorVar} * lidTint * ( 1.0 + uEyeScleraLift * ( 0.45 + 0.55 * lowerClean ) );
+      }
+    } else if ( uEyeRole < 1.5 ) {
       if ( uEyeEnabled > 0.5 ) {
         vec3 eyeOutN = normalize( normal );
         vec3 eyeOutV = normalize( vViewPosition );
         vec3 eyeOutL = normalize( vEyeKeyDirView );
-        vec3 eyeH1 = normalize( normalize( eyeOutL + vec3( 0.0, 0.22, 0.18 ) ) + eyeOutV );
-        vec3 eyeH2 = normalize( normalize( vec3( -eyeOutL.x * 0.65, 0.36, 0.72 ) ) + eyeOutV );
-        float eyeGlint1 = smoothstep( 0.965, 0.992, clamp( dot( eyeOutN, eyeH1 ), 0.0, 1.0 ) );
-        float eyeGlint2 = smoothstep( 0.980, 0.996, clamp( dot( eyeOutN, eyeH2 ), 0.0, 1.0 ) ) * 0.55;
-        ${colorVar} += vec3( 1.0, 0.99, 0.98 ) * ( ( eyeGlint1 + eyeGlint2 ) * uEyeSpecStrength * 0.35 );
+        float shimmer = 1.0 + uEyeShimmerStrength * 0.14 * sin( uEyeTimeSec * 2.4 );
+        vec3 eyeH1 = normalize( normalize( vec3( -0.32, 0.42, 0.85 ) + eyeOutL * 0.25 ) + eyeOutV );
+        vec3 eyeH2 = normalize( normalize( vec3( 0.38, -0.22, 0.90 ) ) + eyeOutV );
+        float eyeGlint1 = smoothstep( 0.962, 0.990, clamp( dot( eyeOutN, eyeH1 ), 0.0, 1.0 ) );
+        float eyeGlint2 = smoothstep( 0.978, 0.996, clamp( dot( eyeOutN, eyeH2 ), 0.0, 1.0 ) ) * 0.65;
+        ${colorVar} += vec3( 1.0, 0.99, 0.98 ) * ( ( eyeGlint1 + eyeGlint2 ) * uEyeSpecStrength * 0.42 * shimmer );
       }
     } else {
       if ( uEyeEnabled > 0.5 ) {
         vec3 N = normalize( normal );
         vec3 V = normalize( vViewPosition );
         vec3 L = normalize( vEyeKeyDirView );
-        vec3 H = normalize( L + V );
+        float shimmer = 1.0 + uEyeShimmerStrength * 0.16 * sin( uEyeTimeSec * 2.4 );
         float fresnel = pow( 1.0 - clamp( dot( N, V ), 0.0, 1.0 ), 3.4 ) * uEyeCorneaFresnel * 0.32;
-        float primaryGlint = smoothstep( 0.955, 0.992, clamp( dot( N, H ), 0.0, 1.0 ) ) * uEyeSpecStrength * 0.95;
-        vec3 H2 = normalize( normalize( vec3( -L.x * 0.55, -0.35, 0.75 ) ) + V );
-        float secondaryGlint = smoothstep( 0.972, 0.995, clamp( dot( N, H2 ), 0.0, 1.0 ) ) * uEyeSpecStrength * 0.35;
+        vec3 H1 = normalize( normalize( vec3( -0.30, 0.44, 0.85 ) + L * 0.22 ) + V );
+        float primaryGlint = smoothstep( 0.955, 0.991, clamp( dot( N, H1 ), 0.0, 1.0 ) ) * uEyeSpecStrength * 1.15 * shimmer;
+        vec3 H2 = normalize( normalize( vec3( 0.36, -0.26, 0.89 ) ) + V );
+        float secondaryGlint = smoothstep( 0.974, 0.996, clamp( dot( N, H2 ), 0.0, 1.0 ) ) * uEyeSpecStrength * 0.55 * shimmer;
         vec3 glintColor = vec3( 0.88, 0.94, 1.0 ) * fresnel + vec3( 1.0, 0.99, 0.97 ) * ( primaryGlint + secondaryGlint );
         float fresnelAlpha = fresnel;
-        float glintAlpha = clamp( primaryGlint + secondaryGlint, 0.0, 0.92 );
+        float glintAlpha = clamp( primaryGlint + secondaryGlint, 0.0, 0.94 );
         ${colorVar} = glintColor;
-        diffuseColor.a = clamp( fresnelAlpha + glintAlpha, 0.0, 0.92 ) * uEyeEnabled;
+        diffuseColor.a = clamp( fresnelAlpha + glintAlpha, 0.0, 0.94 ) * uEyeEnabled;
       } else {
         diffuseColor.a = 0.0;
       }
@@ -139,7 +179,7 @@ function buildEyeOutputInject(colorVar: 'outgoingLight' | 'col'): string {
 const patchedMaterials = new WeakMap<MToonMaterial, EyeShaderHandle>();
 
 /**
- * Pure GLSL patcher for dedicated anime eye materials (`Neeko_Eye_Iris` and `Neeko_Eye_Cornea`).
+ * Pure GLSL patcher for dedicated anime eye materials (`Neeko_Eye_Iris`, `Neeko_Eye_Cornea`, `Mat_Sclera`).
  * Works both standalone (with `#include <map_fragment>` + `#include <opaque_fragment>`)
  * and on `@pixiv/three-vrm` `MToonMaterial` shaders chained after DesktopCel / AnimeMaterial.
  */
@@ -206,7 +246,14 @@ export function resolveEyeShaderRole(materialName: string): EyeShaderRole | null
   const n = materialName.toLowerCase();
   if (n.includes('eye_cornea')) return 'cornea';
   if (n.includes('eye_iris')) return 'iris';
+  if (n.includes('sclera')) return 'sclera';
   return null;
+}
+
+function roleToFloat(role: EyeShaderRole): number {
+  if (role === 'sclera') return 3;
+  if (role === 'cornea') return 2;
+  return 1;
 }
 
 export function patchMToonEyeShader(
@@ -226,21 +273,28 @@ export function patchMToonEyeShader(
   const existing = patchedMaterials.get(material);
   if (existing) {
     existing.uniforms.uEyeEnabled.value = resolved.enabled ? 1 : 0;
-    existing.uniforms.uEyeRole.value = role === 'cornea' ? 2 : 1;
+    existing.uniforms.uEyeRole.value = roleToFloat(role);
     existing.uniforms.uEyeIrisParallax.value = resolved.irisParallaxDepth;
     existing.uniforms.uEyeLimbalDarkening.value = resolved.limbalDarkening;
     existing.uniforms.uEyeSpecStrength.value = resolved.specularStrength;
     existing.uniforms.uEyeCorneaFresnel.value = resolved.corneaFresnel;
+    existing.uniforms.uEyeCrescentGlow.value = resolved.crescentGlow ?? 0;
+    existing.uniforms.uEyeScleraLift.value = resolved.scleraLift ?? 0;
+    existing.uniforms.uEyeShimmerStrength.value = resolved.shimmerStrength ?? 0;
     return existing;
   }
 
   const uniforms: EyeShaderUniforms = {
     uEyeEnabled: { value: resolved.enabled ? 1 : 0 },
-    uEyeRole: { value: role === 'cornea' ? 2 : 1 },
+    uEyeRole: { value: roleToFloat(role) },
     uEyeIrisParallax: { value: resolved.irisParallaxDepth },
     uEyeLimbalDarkening: { value: resolved.limbalDarkening },
     uEyeSpecStrength: { value: resolved.specularStrength },
     uEyeCorneaFresnel: { value: resolved.corneaFresnel },
+    uEyeCrescentGlow: { value: resolved.crescentGlow ?? 0 },
+    uEyeScleraLift: { value: resolved.scleraLift ?? 0 },
+    uEyeShimmerStrength: { value: resolved.shimmerStrength ?? 0 },
+    uEyeTimeSec: { value: 0 },
     uEyeKeyDirWorld: { value: new THREE.Vector3(0.45, 0.62, 0.64).normalize() },
   };
 
@@ -251,6 +305,10 @@ export function patchMToonEyeShader(
   matUniforms.uEyeLimbalDarkening = uniforms.uEyeLimbalDarkening;
   matUniforms.uEyeSpecStrength = uniforms.uEyeSpecStrength;
   matUniforms.uEyeCorneaFresnel = uniforms.uEyeCorneaFresnel;
+  matUniforms.uEyeCrescentGlow = uniforms.uEyeCrescentGlow;
+  matUniforms.uEyeScleraLift = uniforms.uEyeScleraLift;
+  matUniforms.uEyeShimmerStrength = uniforms.uEyeShimmerStrength;
+  matUniforms.uEyeTimeSec = uniforms.uEyeTimeSec;
   matUniforms.uEyeKeyDirWorld = uniforms.uEyeKeyDirWorld;
 
   const prevOnBeforeCompile = material.onBeforeCompile;
@@ -258,7 +316,7 @@ export function patchMToonEyeShader(
 
   material.customProgramCacheKey = () => {
     const baseKey = typeof prevCacheKey === 'function' ? prevCacheKey.call(material) : '';
-    return `${baseKey}|neekoEye:v1`;
+    return `${baseKey}|neekoEye:v2`;
   };
 
   material.onBeforeCompile = (
@@ -279,6 +337,10 @@ export function patchMToonEyeShader(
     shader.uniforms.uEyeLimbalDarkening = uniforms.uEyeLimbalDarkening;
     shader.uniforms.uEyeSpecStrength = uniforms.uEyeSpecStrength;
     shader.uniforms.uEyeCorneaFresnel = uniforms.uEyeCorneaFresnel;
+    shader.uniforms.uEyeCrescentGlow = uniforms.uEyeCrescentGlow;
+    shader.uniforms.uEyeScleraLift = uniforms.uEyeScleraLift;
+    shader.uniforms.uEyeShimmerStrength = uniforms.uEyeShimmerStrength;
+    shader.uniforms.uEyeTimeSec = uniforms.uEyeTimeSec;
     shader.uniforms.uEyeKeyDirWorld = uniforms.uEyeKeyDirWorld;
   };
 
@@ -337,6 +399,9 @@ export function syncEyeShaderConfig(
     handle.uniforms.uEyeLimbalDarkening.value = config.limbalDarkening;
     handle.uniforms.uEyeSpecStrength.value = config.specularStrength;
     handle.uniforms.uEyeCorneaFresnel.value = config.corneaFresnel;
+    handle.uniforms.uEyeCrescentGlow.value = config.crescentGlow ?? 0;
+    handle.uniforms.uEyeScleraLift.value = config.scleraLift ?? 0;
+    handle.uniforms.uEyeShimmerStrength.value = config.shimmerStrength ?? 0;
   }
 }
 
@@ -348,5 +413,19 @@ export function syncEyeShaderLighting(
     const handle = handles[i];
     if (!handle) continue;
     handle.uniforms.uEyeKeyDirWorld.value.copy(keyLightDirection).normalize();
+  }
+}
+
+/**
+ * Zero-allocation per-frame update of `uEyeTimeSec` for idle cornea catchlight micro-shimmer.
+ */
+export function syncEyeShaderTime(
+  handles: readonly EyeShaderHandle[],
+  elapsedSec: number,
+): void {
+  for (let i = 0; i < handles.length; i++) {
+    const handle = handles[i];
+    if (!handle) continue;
+    handle.uniforms.uEyeTimeSec.value = elapsedSec;
   }
 }

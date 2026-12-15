@@ -6,29 +6,38 @@ import {
   applyRenderingProfileToRoot,
   cloneRibbonMaterials,
   computeTurntableLightPosition,
+  DEFAULT_BROW_THROUGH_CONFIG,
   DEFAULT_EYE_SHADER_CONFIG,
+  DEFAULT_G7_ANIME_MATERIAL_CONFIG,
+  DEFAULT_G7_EYE_SHADER_CONFIG,
   DesktopCelProfile,
   injectAnimeMaterialGlsl,
+  injectBrowThroughGlsl,
   injectDesktopCelGlsl,
   injectEyeGlsl,
   injectFaceSdfGlsl,
+  injectOutlineDistanceGlsl,
   inspectModelMaterials,
   isMToonMaterial,
   NEEKO_ANIME_V1_CAL_ACES_PROFILE,
   NEEKO_ANIME_V1_CAL_AGX_PROFILE,
   NEEKO_BASELINE_PROFILE,
   NEEKO_G4_ANIME_PROFILE,
+  NEEKO_G7_ANIME_PROFILE,
   parseRenderingProfile,
   patchMToonFaceSdfShader,
   patchVrmEyeMaterials,
+  patchVrmOutlineMaterials,
   resolveAnimeMaterialRole,
   resolveDesktopCelProfile,
   resolveEyeShaderRole,
   serializeRenderingProfile,
   setFaceShadowMaskTexture,
+  setupBrowThroughBangs,
   snapshotMToonMaterials,
   syncEyeShaderConfig,
   syncEyeShaderLighting,
+  syncEyeShaderTime,
   type RenderingProfile,
 } from '../index.js';
 
@@ -571,6 +580,148 @@ describe('@neeko/rendering-core', () => {
       expect(NEEKO_BASELINE_PROFILE.materialRules.celExtension.eyeShader).toBeUndefined();
       expect(NEEKO_BASELINE_PROFILE.materialRules.celExtension.faceSdf.maskStrength).toBeUndefined();
       expect(NEEKO_BASELINE_PROFILE.materialRules.celExtension.faceSdf.bangShadowStrength).toBeUndefined();
+    });
+  });
+
+  describe('G7 Luminous Anime Shaders (BrowThrough, Sclera/Shimmer, OutlineDist, Horizontal SDF, ILM/Sock)', () => {
+    it('round-trips NEEKO_G7_ANIME_PROFILE cleanly', () => {
+      const json = serializeRenderingProfile(NEEKO_G7_ANIME_PROFILE);
+      const parsed = parseRenderingProfile(json);
+      expect(parsed).toEqual(NEEKO_G7_ANIME_PROFILE);
+      expect(parsed.name).toBe('neeko-g7-anime');
+      expect(parsed.renderer.exposure).toBe(1.08);
+      expect(parsed.renderer.maxDpr).toBe(2);
+      expect(parsed.materialRules.celExtension.faceSdf.horizontalProj).toBe(true);
+      expect(parsed.materialRules.celExtension.browThrough).toEqual(DEFAULT_BROW_THROUGH_CONFIG);
+      expect(parsed.materialRules.celExtension.outlineDistanceAdaptive).toBe(true);
+      expect(parsed.materialRules.celExtension.animeMaterial).toEqual(DEFAULT_G7_ANIME_MATERIAL_CONFIG);
+      expect(parsed.materialRules.celExtension.eyeShader).toEqual(DEFAULT_G7_EYE_SHADER_CONFIG);
+    });
+
+    it('resolves G7 sclera eye role and lip anime role', () => {
+      expect(resolveEyeShaderRole('Mat_Sclera')).toBe('sclera');
+      expect(resolveEyeShaderRole('Neeko_Eye_Sclera')).toBe('sclera');
+      expect(resolveAnimeMaterialRole(new MToonMaterial({ name: 'Mat_LipRim' }))).toBe('lip');
+    });
+
+    it('injects BrowThrough GLSL and sets up stencil-gated overlay sharing morphTargetInfluences', () => {
+      const frag = '#include <common>\nvoid main() {\n  #include <map_fragment>\n}';
+      const first = injectBrowThroughGlsl(frag);
+      expect(first.injected).toBe(true);
+      expect(first.fragmentShader).toContain('uBrowMaskMap');
+      expect(first.fragmentShader).toContain('uLashThroughOpacity');
+      expect(injectBrowThroughGlsl(first.fragmentShader).fragmentShader).toBe(first.fragmentShader);
+
+      const root = new THREE.Group();
+      const faceGeom = new THREE.BoxGeometry(1, 1, 1);
+      const faceMat = new MToonMaterial({ name: 'Neeko_Face_00_SKIN' });
+      const bangsMat = new MToonMaterial({ name: 'Neeko_Hair_Bangs' });
+      const faceMesh = new THREE.Mesh(faceGeom, faceMat);
+      faceMesh.morphTargetInfluences = [0.5, 0.2];
+      const bangsMesh = new THREE.Mesh(faceGeom, bangsMat);
+      root.add(faceMesh, bangsMesh);
+
+      const browMask = new THREE.DataTexture(new Uint8Array([255, 180, 255, 255]), 1, 1);
+      const handle = setupBrowThroughBangs(root, browMask, DEFAULT_BROW_THROUGH_CONFIG);
+      expect(handle).not.toBeNull();
+      expect(handle!.overlayMesh.name).toBe('Neeko_BrowThrough_Overlay');
+      expect(handle!.overlayMesh.visible).toBe(true);
+      expect(handle!.overlayMesh.morphTargetInfluences).toBe(faceMesh.morphTargetInfluences);
+      expect(bangsMat.stencilWrite).toBe(true);
+      expect(bangsMat.stencilRef).toBe(1);
+      expect(handle!.overlayMaterial.stencilFunc).toBe(THREE.EqualStencilFunc);
+
+      handle!.sync({ enabled: false });
+      expect(handle!.overlayMesh.visible).toBe(false);
+      expect(bangsMat.stencilWrite).toBe(false);
+
+      handle!.dispose();
+      expect(root.getObjectByName('Neeko_BrowThrough_Overlay')).toBeUndefined();
+      browMask.dispose();
+      faceGeom.dispose();
+      faceMat.dispose();
+      bangsMat.dispose();
+    });
+
+    it('injects camera-distance-adaptive outline GLSL on real MToon outline shaders and updates uniforms', () => {
+      const mtoonOutline = new MToonMaterial({ name: 'Neeko_Jacket (outline)' });
+      (mtoonOutline as unknown as { isOutline: boolean }).isOutline = true;
+      const res = injectOutlineDistanceGlsl(mtoonOutline.vertexShader);
+      expect(res.injected).toBe(true);
+      expect(res.vertexShader).toContain('uCelOutlineDistanceAdaptive');
+      expect(res.vertexShader).toContain('neekoOutlineDistScale');
+      expect(injectOutlineDistanceGlsl(res.vertexShader).vertexShader).toBe(res.vertexShader);
+
+      const root = new THREE.Group();
+      const geom = new THREE.BoxGeometry(1, 1, 1);
+      root.add(new THREE.Mesh(geom, mtoonOutline));
+      const handles = patchVrmOutlineMaterials(root, true);
+      expect(handles).toHaveLength(1);
+      expect(handles[0]!.uniforms.uCelOutlineDistanceAdaptive.value).toBe(1);
+
+      handles.forEach((h) => h.dispose());
+      geom.dispose();
+      mtoonOutline.dispose();
+    });
+
+    it('applies full G7 profile to root with sclera, brow-through, outlines, horizontal SDF, and eye shimmer', () => {
+      const root = new THREE.Group();
+      const geom = new THREE.BoxGeometry(1, 1, 1);
+      const faceMat = new MToonMaterial({ name: 'Neeko_Face_00_SKIN' });
+      const bangsMat = new MToonMaterial({ name: 'Neeko_Hair_Bangs' });
+      const scleraMat = new MToonMaterial({ name: 'Mat_Sclera' });
+      const irisMat = new MToonMaterial({ name: 'Neeko_Eye_Iris' });
+      const corneaMat = new MToonMaterial({ name: 'Neeko_Eye_Cornea', transparent: true });
+      const outlineMat = new MToonMaterial({ name: 'Neeko_Jacket (outline)' });
+      (outlineMat as unknown as { isOutline: boolean }).isOutline = true;
+
+      root.add(
+        new THREE.Mesh(geom, faceMat),
+        new THREE.Mesh(geom, bangsMat),
+        new THREE.Mesh(geom, scleraMat),
+        new THREE.Mesh(geom, irisMat),
+        new THREE.Mesh(geom, corneaMat),
+        new THREE.Mesh(geom, outlineMat),
+      );
+
+      const dummyTex = new THREE.DataTexture(new Uint8Array([180, 140, 200, 255]), 1, 1);
+      const applied = applyRenderingProfileToRoot(root, NEEKO_G7_ANIME_PROFILE, {
+        faceSdfTexture: dummyTex,
+        faceShadowMaskTexture: dummyTex,
+        faceBrowMaskTexture: dummyTex,
+        hairFlowMapTexture: dummyTex,
+        hairStrandMaskTexture: dummyTex,
+        hairShiftMapTexture: dummyTex,
+        upperIlmTexture: dummyTex,
+        lowerIlmTexture: dummyTex,
+      });
+
+      expect(applied.browThroughHandle).not.toBeNull();
+      expect(applied.outlineHandles).toHaveLength(1);
+      expect(applied.eyeShaderHandles).toHaveLength(3);
+      expect(applied.faceSdfHandles[0]!.uniforms.uSdfHorizontalProj.value).toBe(1);
+      expect(applied.animeMaterialController!.uniforms.uAnimeHasHairShiftMap.value).toBe(1);
+      expect(applied.animeMaterialController!.uniforms.uAnimeHasUpperIlmMap.value).toBe(1);
+      expect(applied.animeMaterialController!.uniforms.uAnimeHasLowerIlmMap.value).toBe(1);
+      expect(applied.animeMaterialController!.uniforms.uAnimeHairBackRimOnly.value).toBe(1);
+
+      syncEyeShaderTime(applied.eyeShaderHandles, 1.25);
+      expect(applied.eyeShaderHandles[0]!.uniforms.uEyeTimeSec.value).toBeCloseTo(1.25, 6);
+
+      applied.browThroughHandle?.dispose();
+      applied.outlineHandles.forEach((h) => h.dispose());
+      applied.animeMaterialController?.dispose();
+      applied.eyeShaderHandles.forEach((h) => h.dispose());
+      applied.faceSdfHandles.forEach((h) => h.dispose());
+      applied.desktopCelHandles.forEach((h) => h.dispose());
+      dummyTex.dispose();
+      geom.dispose();
+      faceMat.dispose();
+      bangsMat.dispose();
+      scleraMat.dispose();
+      irisMat.dispose();
+      corneaMat.dispose();
+      outlineMat.dispose();
     });
   });
 });
