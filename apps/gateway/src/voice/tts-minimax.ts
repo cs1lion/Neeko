@@ -11,6 +11,16 @@ export type MiniMaxTtsTransportMode = 'wss' | 'https';
 export interface MiniMaxTtsOptions {
   readonly apiKey: string;
   readonly transport?: MiniMaxTtsTransportMode;
+  /**
+   * When true, routes synthesis through per-segment HTTPS SSE so mid-turn
+   * `<seg voice/speed/>` prosody shifts take effect on every sentence (D-M8-2).
+   */
+  readonly segmentProsody?: boolean;
+  /**
+   * Optional window (ms) in WSS mode to wait for Segment 0's `voiceEmotion` /
+   * `speechSpeed` before sending `task_start` (clamped to `[0, 200]`, default `0`).
+   */
+  readonly firstSegmentWaitMs?: number;
   readonly model?: string;
   readonly wsUrl?: string;
   readonly httpUrl?: string;
@@ -93,6 +103,8 @@ export class MiniMaxTtsStreamProvider implements TtsStreamProvider {
   public readonly providerId = 'minimax-tts';
   private readonly apiKey: string;
   private readonly transport: MiniMaxTtsTransportMode;
+  private readonly segmentProsody: boolean;
+  private readonly firstSegmentWaitMs: number;
   private readonly model: string;
   private readonly wsUrl: string;
   private readonly httpUrl: string;
@@ -102,6 +114,11 @@ export class MiniMaxTtsStreamProvider implements TtsStreamProvider {
   constructor(options: MiniMaxTtsOptions) {
     this.apiKey = options.apiKey;
     this.transport = options.transport ?? 'wss';
+    this.segmentProsody = options.segmentProsody === true;
+    this.firstSegmentWaitMs =
+      typeof options.firstSegmentWaitMs === 'number' && Number.isFinite(options.firstSegmentWaitMs)
+        ? Math.min(200, Math.max(0, Math.floor(options.firstSegmentWaitMs)))
+        : 0;
     this.model = options.model || 'speech-2.6-turbo';
     this.wsUrl = options.wsUrl || DEFAULT_MINIMAX_WS_URL;
     this.httpUrl = options.httpUrl || DEFAULT_MINIMAX_HTTP_URL;
@@ -111,7 +128,7 @@ export class MiniMaxTtsStreamProvider implements TtsStreamProvider {
   }
 
   public async connect(turnId: number, config: TtsVoiceConfig): Promise<TtsStreamSession> {
-    if (this.transport === 'https') {
+    if (this.transport === 'https' || this.segmentProsody) {
       return this.connectHttpsStream(turnId, config);
     }
     return this.connectWsStream(turnId, config);
@@ -368,60 +385,107 @@ export class MiniMaxTtsStreamProvider implements TtsStreamProvider {
     sock.addEventListener('error', onError);
     sock.addEventListener('close', onClose);
 
-    sock.send(
-      JSON.stringify({
-        event: 'task_start',
-        model,
-        voice_setting: {
-          voice_id: config.voiceId,
-          speed: config.speed ?? 1,
-          ...(resolveMiniMaxEmotion(config.emotion)
-            ? { emotion: resolveMiniMaxEmotion(config.emotion) }
-            : {}),
-        },
-        audio_setting: {
-          sample_rate: sampleRate,
-          format: 'pcm',
-          channel: 1,
-        },
-      }),
-    );
+    let taskStartSent = false;
+    let startTimeout: ReturnType<typeof setTimeout> | null = null;
+    let firstSegWaitTimer: ReturnType<typeof setTimeout> | null = null;
 
-    const startTimeout = setTimeout(() => {
-      if (!started && !aborted && !finished) {
-        failStream(new Error('MiniMax WS task_start acknowledgement timed out'));
+    const sendTaskStartOnce = (segmentProsody?: { readonly emotion?: string; readonly speed?: number }) => {
+      if (taskStartSent || aborted || finished) return;
+      taskStartSent = true;
+      if (firstSegWaitTimer !== null) {
+        clearTimeout(firstSegWaitTimer);
+        firstSegWaitTimer = null;
       }
-    }, 3_000);
-    startTimeout.unref?.();
+      const resolvedEmotion =
+        resolveMiniMaxEmotion(segmentProsody?.emotion) ?? resolveMiniMaxEmotion(config.emotion);
+      const rawSpeed =
+        segmentProsody?.speed !== undefined && Number.isFinite(segmentProsody.speed)
+          ? segmentProsody.speed
+          : config.speed ?? 1;
+      const speed = Math.min(2, Math.max(0.5, rawSpeed));
+      sock.send(
+        JSON.stringify({
+          event: 'task_start',
+          model,
+          voice_setting: {
+            voice_id: config.voiceId,
+            speed,
+            ...(resolvedEmotion ? { emotion: resolvedEmotion } : {}),
+          },
+          audio_setting: {
+            sample_rate: sampleRate,
+            format: 'pcm',
+            channel: 1,
+          },
+        }),
+      );
+      startTimeout = setTimeout(() => {
+        if (!started && !aborted && !finished) {
+          failStream(new Error('MiniMax WS task_start acknowledgement timed out'));
+        }
+      }, 3_000);
+      startTimeout.unref?.();
+    };
 
-    try {
-      await startedPromise;
-    } finally {
-      clearTimeout(startTimeout);
+    const ensureTaskStarted = async (segmentProsody?: { readonly emotion?: string; readonly speed?: number }) => {
+      sendTaskStartOnce(segmentProsody);
+      try {
+        await startedPromise;
+      } finally {
+        if (startTimeout !== null) {
+          clearTimeout(startTimeout);
+          startTimeout = null;
+        }
+      }
+    };
+
+    if (this.firstSegmentWaitMs > 0) {
+      firstSegWaitTimer = setTimeout(() => {
+        firstSegWaitTimer = null;
+        sendTaskStartOnce();
+      }, this.firstSegmentWaitMs);
+      firstSegWaitTimer.unref?.();
+    } else {
+      await ensureTaskStarted();
     }
 
     return {
       turnId,
-      pushTextDelta: async (delta, _segmentProsody) => {
+      pushTextDelta: async (delta, segmentProsody) => {
         if (aborted || finished || !delta) return;
+        await ensureTaskStarted(segmentProsody);
+        if (aborted || finished) return;
         sock.send(JSON.stringify({ event: 'task_continue', text: delta }));
       },
       finishText: async () => {
         if (aborted) return;
         if (streamError) throw streamError;
         if (finished) return;
+        if (!taskStartSent) {
+          await ensureTaskStarted();
+        }
+        if (aborted || finished) return;
         sock.send(JSON.stringify({ event: 'task_finish' }));
         await donePromise;
       },
       abort: async () => {
         if (aborted) return;
         aborted = true;
+        if (firstSegWaitTimer !== null) {
+          clearTimeout(firstSegWaitTimer);
+          firstSegWaitTimer = null;
+        }
+        if (startTimeout !== null) {
+          clearTimeout(startTimeout);
+          startTimeout = null;
+        }
         cleanupListeners();
         try {
           sock.close(1000, 'barge-in');
         } catch {
           // ignore
         }
+        if (!started) resolveStarted();
         resolveDone();
       },
       onPcmChunk: (cb) => {

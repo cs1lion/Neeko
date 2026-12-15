@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import type { CameraPresetId } from '../live2d/live/pointer-tracker';
-import { createNeekoLive2DPlayer, type NeekoLive2DPlayer } from '../live2d/runtime';
+import type { CameraPresetId, NeekoLive2DPlayer } from '@neeko/live2d';
+import { createNeekoLive2DPlayer } from '@neeko/live2d';
 
 export interface Live2DStageProps {
   gazeFollow: boolean;

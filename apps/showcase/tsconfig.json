@@ -8,7 +8,8 @@
     "noEmit": true,
     "types": ["vite/client", "node"],
     "paths": {
-      "@neeko/client": ["../client/src/index.ts"]
+      "@neeko/client": ["../client/src/index.ts"],
+      "@neeko/live2d": ["../../packages/live2d/src/index.ts"]
     }
   },
   "include": ["src/**/*.ts", "src/**/*.tsx", "vite.config.ts"]

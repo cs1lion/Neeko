@@ -13,6 +13,7 @@ import { EmotionStateSchema } from './emotion.js';
 import { RoomInteractionPayloadSchema, RoomWeatherStateSchema } from './room.js';
 import { VoiceTaskCompletedDeltaSchema } from './voice.js';
 import { AgentSessionRecordSchema, ProjectionEventSchema } from './agent-session.js';
+import { PerformanceCueSchema } from './performance.js';
 import {
   PreVerbalSomaticPrimingSchema,
   SomaticBiasProfileSchema,
@@ -168,6 +169,7 @@ export const SessionMilestoneDeltaSchema = z.object({
   utterance: z.string().min(1),
   fallbackText: z.string().min(1),
   priority: z.enum(['low', 'normal', 'high']).optional(),
+  performanceCue: PerformanceCueSchema.optional(),
   untrusted: z.boolean().default(true),
   idempotencyKey: z.string().min(1),
   traceparent: TraceparentSchema.optional(),

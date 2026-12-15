@@ -73,7 +73,7 @@ export interface DualTrackSegmentSplit {
   readonly avatarRawAttrs: Record<string, string>;
 }
 
-const VALID_FIT_POLICIES = new Set<SegmentFitPolicy>(['fit_audio', 'hold', 'oneshot']);
+const VALID_FIT_POLICIES = new Set<SegmentFitPolicy>(['auto', 'fit_audio', 'hold', 'oneshot']);
 
 /**
  * Splits a parsed `<seg .../>` / `<act .../>` attribute map into two disjoint tracks:

@@ -277,7 +277,11 @@ export class GovernedBrain extends AlwaysOnBrain {
           recentMessages: [],
           nowIso: request.timestamp,
         });
-        return { utterance: personaOut.utterance, priority: personaOut.priority };
+        return {
+          utterance: personaOut.utterance,
+          priority: personaOut.priority,
+          ...(personaOut.performanceCue ? { performanceCue: personaOut.performanceCue } : {}),
+        };
       },
       onLog: (line) => console.warn(`[brain][milestone] ${line}`),
     });
@@ -836,6 +840,7 @@ export class GovernedBrain extends AlwaysOnBrain {
       voiceMemoryTokensEst: combinedTokens,
       anticipatoryCards: [...speculative.anticipatoryCards],
       somaticPriming: speculative.somaticPriming,
+      somaticBias: speculative.somaticBias,
       ...(ambientState ? { ambientState } : {}),
     });
   }
@@ -2541,6 +2546,9 @@ export class GovernedBrain extends AlwaysOnBrain {
         content: fallbackText,
         topicKey: `voice_fallback:${event.id}`,
         dedupKey: `voice_fallback:${event.idempotencyKey}`,
+        ...(event.payload.performanceCue !== undefined
+          ? this.performanceCueMetadataField({ performanceCue: event.payload.performanceCue })
+          : {}),
       });
       if (outMsg) {
         deltas.push({ kind: 'outbox.message', message: outMsg, timestamp: nowIso });

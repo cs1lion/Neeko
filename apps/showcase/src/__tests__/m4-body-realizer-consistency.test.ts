@@ -11,10 +11,12 @@ import { VrmBodyRealizer, createSceneBridge } from '@neeko/client';
 import { describe, expect, it } from 'vitest';
 import {
   Live2DBodyRealizer,
+  type ExpressionId,
+  type GestureId,
+  type LipSyncSample,
   type Live2DBodyTarget,
-} from '../adapters/live2d-body-realizer.js';
-import type { ExpressionId, GestureId, RigParameters } from '../live2d/engine/types';
-import type { LipSyncSample } from '../live2d/live/audio-lipsync';
+  type RigParameters,
+} from '@neeko/live2d';
 
 class FakeLive2DTarget implements Live2DBodyTarget {
   public readonly expressions: ExpressionId[] = [];

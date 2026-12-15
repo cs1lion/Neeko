@@ -696,4 +696,40 @@ describe('Monorepo architecture invariants', () => {
     expect(missingCritical).toEqual([]);
     expect(protectedPatterns.size).toBeGreaterThanOrEqual(23);
   });
+
+  it('Rule 14: packages/live2d stays isolated from apps/*, AI SDKs, telemetry, three, and React', () => {
+    const live2dRoot = path.join(REPO_ROOT, 'packages/live2d/src');
+    expect(fs.existsSync(live2dRoot)).toBe(true);
+    const files = walkTsFiles(live2dRoot, { includeTests: true });
+    expect(files.length).toBeGreaterThan(0);
+
+    const forbiddenPrefixes = [
+      'apps/',
+      '@neeko/client',
+      '@neeko/gateway',
+      '@neeko/brain',
+      '@neeko/mcp-host',
+      '@neeko/telemetry',
+      '@opentelemetry/',
+      'three',
+      'react',
+      'react-dom',
+      '@react-three/',
+      '@pixiv/',
+      ...FORBIDDEN_AI_SDK_SPECIFIERS,
+    ];
+
+    const violations: string[] = [];
+    for (const filePath of files) {
+      const sf = parseSourceFile(filePath);
+      const imports = extractImportSpecifiers(sf);
+      for (const imp of imports) {
+        if (forbiddenPrefixes.some((prefix) => imp.specifier === prefix || imp.specifier.startsWith(prefix))) {
+          violations.push(`${rel(filePath)}:${imp.line} forbidden import "${imp.specifier}"`);
+        }
+      }
+    }
+
+    expect(violations).toEqual([]);
+  });
 });

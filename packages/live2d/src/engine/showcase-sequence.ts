@@ -1,4 +1,4 @@
-import type { ExpressionId, LiveSignalFrame, VowelWeights } from "./types";
+import type { ExpressionId, LiveSignalFrame, VowelWeights } from "./types.js";
 
 /**
  * 3D-Portable Expressive Character Showcase Specification (Pure Headless, Zero DOM, Zero RNG).

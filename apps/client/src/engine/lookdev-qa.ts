@@ -2,6 +2,7 @@ export {
   clampAnimationTimeScale,
   computeFovCompensatedDistance,
   computeTurntableLightPosition,
+  computeTurntableLightPositionInto,
   createDefaultLookDevQaState,
   DEFAULT_LOOKDEV_QA_STATE,
   LOOKDEV_LIGHTING_MATRIX,
@@ -13,4 +14,5 @@ export {
   type LookDevQaState,
   type LookDevToneMappingMode,
   type LookDevViewMode,
+  type MutableVec3Like,
 } from '@neeko/rendering-core';

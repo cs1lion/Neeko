@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@neeko/client": "workspace:*",
+    "@neeko/live2d": "workspace:*",
     "@neeko/protocol": "workspace:*",
     "@pixiv/three-vrm": "^3.5.5",
     "@pixiv/three-vrm-animation": "^3.5.5",

@@ -295,6 +295,8 @@ async function main(): Promise<void> {
         : new MiniMaxTtsStreamProvider({
             apiKey: ttsApiKey,
             transport: process.env.NEEKO_TTS_TRANSPORT === 'https' ? 'https' : 'wss',
+            segmentProsody: process.env.NEEKO_MINIMAX_SEGMENT_PROSODY === 'true',
+            firstSegmentWaitMs: 80,
             model: process.env.NEEKO_TTS_MODEL?.trim() || 'speech-2.6-turbo',
             wsUrl: process.env.NEEKO_TTS_WS_URL?.trim() || undefined,
             httpUrl: process.env.NEEKO_TTS_HTTP_URL?.trim() || undefined,
@@ -366,11 +368,20 @@ async function main(): Promise<void> {
     );
   }
 
+  const cloudSleepMode = singleBoxMode || process.env.NEEKO_CLOUD_SLEEP_MODE === 'true';
+  const wsIdleTimeoutMs =
+    process.env.NEEKO_WS_IDLE_TIMEOUT_MS !== undefined
+      ? Math.max(0, Number(process.env.NEEKO_WS_IDLE_TIMEOUT_MS) || 0)
+      : cloudSleepMode
+        ? 20 * 60_000
+        : 0;
+
   const server = new GatewayServer({
     brainTransport: transport,
     internalToken,
     host,
     port,
+    wsIdleTimeoutMs,
     ownerAuth,
     clientDistDir: process.env.NEEKO_CLIENT_DIST_DIR?.trim() || undefined,
     emailProxy,

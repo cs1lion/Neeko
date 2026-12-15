@@ -3,7 +3,10 @@ import { useFrame, useThree } from '@react-three/fiber';
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { computeTurntableLightPosition } from '../engine/lookdev-qa.js';
+import {
+  computeTurntableLightPosition,
+  computeTurntableLightPositionInto,
+} from '../engine/lookdev-qa.js';
 import {
   buildCyberLoftGeometries,
   LOFT_ROOF_PITCH_RAD,
@@ -465,13 +468,13 @@ export function CyberCreamLoft({
         : animeLayeredLighting
           ? lighting.keyIntensity * (1.25 / 1.15)
           : lighting.keyIntensity;
-      const [kx, ky, kz] = computeTurntableLightPosition(
+      computeTurntableLightPositionInto(
+        keyLightRef.current.position,
         bridge.lookDevQa.turntableAzimuthDeg,
         bridge.lookDevQa.turntableElevationDeg,
         3.4,
         1.1,
       );
-      keyLightRef.current.position.set(kx, ky, kz);
     }
     if (fillLightRef.current) {
       if (g7LayeredLighting) {

@@ -2,6 +2,7 @@ import { DEFAULT_CYBER_CREAM_LOFT_BLUEPRINT } from '@neeko/protocol';
 import {
   ActivityDirector,
   resolveInitialLoftSpawn,
+  type ActivityStepInputs,
   type InitialSpawnDecision,
   type InitialSpawnParams,
 } from './activity-director.js';
@@ -10,6 +11,7 @@ import { BreathingEngine } from './breathing-engine.js';
 import {
   CameraAwarenessEngine,
   type CameraAwarenessReaction,
+  type CameraAwarenessStepInput,
 } from './camera-awareness.js';
 import {
   CatEarEngine,
@@ -127,6 +129,29 @@ export class AvatarRuntime {
   private readonly lipSyncResultScratch: LipSyncStepResult = {
     activeSource: 'idle',
     amplitude: 0,
+  };
+
+  private readonly activityStepInputScratch: ActivityStepInputs = {
+    ambientState: undefined,
+    weatherCondition: 'clear',
+    beijingHour: 14,
+    stageActive: false,
+    autonomousRoam: true,
+    currentZone: 'stage',
+    isMoving: false,
+    isSeated: false,
+  };
+
+  private readonly cameraAwareStepInputScratch: CameraAwarenessStepInput = {
+    cameraPos: { x: 0, y: 1.24, z: 2.2 },
+    avatarHeadPos: { x: 0, y: 1.24, z: 0 },
+    avatarYaw: 0,
+    cameraMode: 'auto',
+    touchDragActive: false,
+    speakingActive: false,
+    stageActive: false,
+    callInviteActive: false,
+    closenessBias: 0,
   };
 
   private readonly microLifeInputScratch: FacialMicroLifeStepInput = {
@@ -535,18 +560,17 @@ export class AvatarRuntime {
 
     // 4. Activity Director + Waypoint Locomotion (step first so Gaze AttentionArbiter reads fresh posture/focus)
     const stageMotion = inputs.stageMotion ?? this.defaultStageMotion;
+    this.activityStepInputScratch.ambientState = inputs.ambientState;
+    this.activityStepInputScratch.weatherCondition = inputs.environment?.weatherCondition ?? 'clear';
+    this.activityStepInputScratch.beijingHour = inputs.environment?.beijingHour ?? 14;
+    this.activityStepInputScratch.stageActive = stageMotion.active;
+    this.activityStepInputScratch.autonomousRoam = inputs.autonomousRoam ?? true;
+    this.activityStepInputScratch.currentZone = this.frame.locomotion.zone;
+    this.activityStepInputScratch.isMoving = this.frame.locomotion.isMoving;
+    this.activityStepInputScratch.isSeated = this.frame.locomotion.posture === 'sit';
     const activityTarget = this.activityDirector.step(
       dt,
-      {
-        ambientState: inputs.ambientState,
-        weatherCondition: inputs.environment?.weatherCondition ?? 'clear',
-        beijingHour: inputs.environment?.beijingHour ?? 14,
-        stageActive: stageMotion.active,
-        autonomousRoam: inputs.autonomousRoam ?? true,
-        currentZone: this.frame.locomotion.zone,
-        isMoving: this.frame.locomotion.isMoving,
-        isSeated: this.frame.locomotion.posture === 'sit',
-      },
+      this.activityStepInputScratch,
       this.frame.activity,
     );
     this.navigator.setDestination(activityTarget.waypointId);
@@ -570,17 +594,16 @@ export class AvatarRuntime {
     this.headPosScratch.z = this.frame.locomotion.z;
 
     if (inputs.cameraWorldPos || inputs.cameraMode) {
-      const reaction = this.cameraAwareness.step(dt, {
-        cameraPos: inputs.cameraWorldPos ?? this.defaultCameraPosScratch,
-        avatarHeadPos: this.headPosScratch,
-        avatarYaw: this.frame.locomotion.yaw,
-        cameraMode: inputs.cameraMode ?? 'auto',
-        touchDragActive: inputs.touchDragActive,
-        speakingActive: inputs.simulatedSpeechActive || inputs.micActive,
-        stageActive: stageMotion.active,
-        callInviteActive: inputs.callInviteActive ?? false,
-        closenessBias: this.somaticBiasCloseness,
-      });
+      this.cameraAwareStepInputScratch.cameraPos = inputs.cameraWorldPos ?? this.defaultCameraPosScratch;
+      this.cameraAwareStepInputScratch.avatarHeadPos = this.headPosScratch;
+      this.cameraAwareStepInputScratch.avatarYaw = this.frame.locomotion.yaw;
+      this.cameraAwareStepInputScratch.cameraMode = inputs.cameraMode ?? 'auto';
+      this.cameraAwareStepInputScratch.touchDragActive = inputs.touchDragActive;
+      this.cameraAwareStepInputScratch.speakingActive = inputs.simulatedSpeechActive || inputs.micActive;
+      this.cameraAwareStepInputScratch.stageActive = stageMotion.active;
+      this.cameraAwareStepInputScratch.callInviteActive = inputs.callInviteActive ?? false;
+      this.cameraAwareStepInputScratch.closenessBias = this.somaticBiasCloseness;
+      const reaction = this.cameraAwareness.step(dt, this.cameraAwareStepInputScratch);
       if (reaction) {
         this.frame.cameraReactionSeq += 1;
         this.frame.latestCameraReaction = reaction;

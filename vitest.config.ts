@@ -8,6 +8,7 @@ export default defineConfig({
   resolve: {
     alias: {
       '@neeko/client': path.resolve(ROOT_DIR, 'apps/client/src/index.ts'),
+      '@neeko/live2d': path.resolve(ROOT_DIR, 'packages/live2d/src/index.ts'),
     },
   },
   test: {

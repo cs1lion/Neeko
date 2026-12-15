@@ -38,6 +38,7 @@ import {
 } from '../live/room-interaction-aggregator.js';
 import { applyRoomEntrySomaticPriming } from '../live/room-entry-priming.js';
 import type { BinarySocketLike } from '../live/voice-ws-client.js';
+import type { BodyRealizer } from './body-realizer.js';
 
 export interface SessionDirectiveOutcome {
   readonly accepted: boolean;
@@ -88,6 +89,8 @@ export interface SessionScenePort {
   clearMomentLipSyncBurst?(): void;
   applySomaticBias?(bias: SomaticBiasProfile | null): void;
   applyImPerformanceCue?(cue: PerformanceCue): SessionDirectiveOutcome;
+  getBodyRealizer?(): BodyRealizer;
+  setBodyRealizer?(realizer: BodyRealizer): void;
 }
 
 export interface ClientSessionOrchestratorOptions {
@@ -292,6 +295,14 @@ export class ClientSessionOrchestrator {
     return this.aggregator;
   }
 
+  public getBodyRealizer(): BodyRealizer | null {
+    return this.scene.getBodyRealizer?.() ?? null;
+  }
+
+  public setBodyRealizer(realizer: BodyRealizer): void {
+    this.scene.setBodyRealizer?.(realizer);
+  }
+
   public isOnline(): boolean {
     return this.connectionState.mode === 'online';
   }
@@ -459,7 +470,10 @@ export class ClientSessionOrchestrator {
 
   private handleOutboxMessage(message: OutboxMessage): void {
     if (message.channel === 'silent_log') return;
-    this.scene.triggerMomentLipSyncBurst?.(2.5);
+    const burstSec = computeAdaptiveImLipSyncDurationSec(message.content);
+    if (burstSec > 0) {
+      this.scene.triggerMomentLipSyncBurst?.(burstSec);
+    }
     this.scene.markActivity();
     this.options.onOutboxMessage?.(message);
 
@@ -507,4 +521,18 @@ export class ClientSessionOrchestrator {
     this.voiceController.dispose();
     this.turnBus.dispose();
   }
+}
+
+/**
+ * Computes text-adaptive IM lip-sync burst duration (seconds) from spoken character
+ * count (~4.8 chars/sec, clamped to `[0.8, 4.5]`). Pure punctuation/whitespace returns `0`.
+ */
+export function computeAdaptiveImLipSyncDurationSec(content: string): number {
+  const clean = content
+    .replace(/[\s\p{P}\p{S}]/gu, '')
+    .trim();
+  const charCount = Array.from(clean).length;
+  if (charCount === 0) return 0;
+  const rawSec = charCount / 4.8;
+  return Math.round(Math.min(4.5, Math.max(0.8, rawSec)) * 100) / 100;
 }

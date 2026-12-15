@@ -46,6 +46,9 @@ const CreatorDrawer = lazy(() =>
 const DeskBriefDrawer = lazy(() =>
   import('./components/DeskBriefDrawer.js').then((m) => ({ default: m.DeskBriefDrawer })),
 );
+const Live2DCanvas = lazy(() =>
+  import('./scene/Live2DCanvas.js').then((m) => ({ default: m.Live2DCanvas })),
+);
 import { OrbitControlsBar } from './components/OrbitControlsBar.js';
 import { OwnerAuthOverlay } from './components/OwnerAuthOverlay.js';
 import { StatusToast, type ToastMessage } from './components/StatusToast.js';
@@ -101,6 +104,13 @@ import {
   type TelemetrySnapshot,
 } from './scene/scene-bridge.js';
 import { ClientSessionOrchestrator } from './session/client-session-orchestrator.js';
+import type { NeekoLive2DPlayer } from '@neeko/live2d';
+import type { FoleyCategory } from './audio/foley-bank.js';
+import {
+  BodyHotSwapController,
+  mapAvatarCommandToLive2D,
+  syncLive2DLipSyncFromBridge,
+} from './session/body-hotswap.js';
 import { createSceneBridgeSessionPort } from './session/scene-bridge-port.js';
 import {
   disposeLoadedVrm,
@@ -113,7 +123,11 @@ import {
   loadVrmaLibraryProgressive,
   type LoadedVrmaLibrary,
 } from './scene/vrma-loader.js';
-import { loadClientPreferences, saveClientPreferences } from './storage/preferences.js';
+import {
+  loadClientPreferences,
+  saveClientPreferences,
+  type ClientBodyMode,
+} from './storage/preferences.js';
 
 const INITIAL_TELEMETRY: TelemetrySnapshot = {
   fps: 60,
@@ -122,6 +136,18 @@ const INITIAL_TELEMETRY: TelemetrySnapshot = {
   drawCalls: 0,
   triangles: 0,
 };
+
+function resolveInitialBodyMode(prefMode: ClientBodyMode): ClientBodyMode {
+  if (typeof window === 'undefined') return prefMode;
+  try {
+    const raw = new URLSearchParams(window.location.search).get('body')?.trim().toLowerCase();
+    if (raw === 'live2d' || raw === '2d') return 'live2d';
+    if (raw === 'vrm3d' || raw === '3d') return 'vrm3d';
+  } catch {
+    // Ignore malformed query string
+  }
+  return prefMode;
+}
 
 /** True while a desktop drag carries files (as opposed to text/selections). */
 function isFileDragEvent(event: ReactDragEvent<HTMLDivElement>): boolean {
@@ -216,6 +242,13 @@ export function App({ onCallAccepted }: AppProps = {}) {
   const [neonTheme, setNeonTheme] = useState<RoomNeonTheme>(initialPrefs.neonTheme);
   const [weatherOverride, setWeatherOverride] = useState<RoomWeatherCondition | null>(null);
   const [showTelemetry, setShowTelemetry] = useState<boolean>(initialPrefs.showTelemetry);
+  const [bodyMode, setBodyMode] = useState<ClientBodyMode>(() =>
+    resolveInitialBodyMode(initialPrefs.bodyMode),
+  );
+  const bodyModeRef = useRef<ClientBodyMode>(bodyMode);
+  bodyModeRef.current = bodyMode;
+  const hotSwapRef = useRef<BodyHotSwapController | null>(null);
+  const live2dPlayerRef = useRef<NeekoLive2DPlayer | null>(null);
   const [outfitVisibility, setOutfitVisibility] = useState<OutfitVisibilityMap>(() => ({
     ...DEFAULT_WORK_OUTFIT,
   }));
@@ -361,6 +394,10 @@ export function App({ onCallAccepted }: AppProps = {}) {
 
   const preloadCreatorDrawer = useCallback(() => {
     void import('./components/CreatorDrawer.js');
+  }, []);
+
+  const preloadLive2DCanvas = useCallback(() => {
+    void import('./scene/Live2DCanvas.js');
   }, []);
 
   const triggerOrbitPreset = useCallback((preset: OrbitFocusPreset) => {
@@ -525,6 +562,34 @@ export function App({ onCallAccepted }: AppProps = {}) {
       getLastInteractionSec: () =>
         Math.max(0, Math.round((Date.now() - lastInteractionAtMsRef.current) / 1000)),
     });
+    const vrmRealizer = scene.getBodyRealizer?.();
+    const hotSwap = vrmRealizer
+      ? new BodyHotSwapController({
+          vrmRealizer,
+          port: scene,
+          initialMode: bodyModeRef.current,
+          getBodyState: () => ({
+            posture: bridge.runtime.frame.locomotion.posture,
+            outfit: bridge.inputs.outfit ?? 'work',
+            lastInteractionSec: Math.max(
+              0,
+              Math.round((Date.now() - lastInteractionAtMsRef.current) / 1000),
+            ),
+          }),
+          onFoley: (category) => {
+            const controller = bridge.voiceController;
+            if (!controller) return;
+            void controller.playFoley(
+              category as FoleyCategory,
+              bridge.inputs.outfit ?? 'work',
+            );
+          },
+        })
+      : null;
+    hotSwapRef.current = hotSwap;
+    if (hotSwap && live2dPlayerRef.current) {
+      hotSwap.attachLive2DTarget(live2dPlayerRef.current);
+    }
     const orchestrator = new ClientSessionOrchestrator({
       scene,
       getPerformanceGuardCapabilities: () => capabilitiesManifestRef.current ?? undefined,
@@ -590,11 +655,34 @@ export function App({ onCallAccepted }: AppProps = {}) {
     return () => {
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('pagehide', onPageHide);
+      hotSwap?.dispose();
+      hotSwapRef.current = null;
       orchestrator.dispose();
       orchestratorRef.current = null;
       voiceControllerRef.current = null;
     };
   }, [showToast, showLiveCaption, clearCaptionTimer]);
+
+  useEffect(() => {
+    hotSwapRef.current?.setMode(bodyMode);
+    if (bodyMode === 'live2d') {
+      setContextLost(false);
+    }
+  }, [bodyMode]);
+
+  const syncLive2DAmbientExpression = useCallback(
+    (player: NeekoLive2DPlayer | null) => {
+      if (!player) return;
+      const { weights, eyeVfx } = mapAvatarCommandToLive2D(avatarCommand, vfxOverride);
+      player.setExpressionWeights(weights, { eyeVfx });
+    },
+    [avatarCommand, vfxOverride],
+  );
+
+  useEffect(() => {
+    if (bodyMode !== 'live2d') return;
+    syncLive2DAmbientExpression(live2dPlayerRef.current);
+  }, [bodyMode, syncLive2DAmbientExpression]);
 
   // Never keep a sheet stacked with the owner auth gate modal or the blocking
   // context-lost dialog (their Escape / focus handlers would stay live behind it).
@@ -951,8 +1039,9 @@ export function App({ onCallAccepted }: AppProps = {}) {
       qualityTier,
       neonTheme,
       showTelemetry,
+      bodyMode,
     });
-  }, [lookTuning, initialPrefs.cameraPreset, cameraMode, qualityTier, neonTheme, showTelemetry]);
+  }, [lookTuning, initialPrefs.cameraPreset, cameraMode, qualityTier, neonTheme, showTelemetry, bodyMode]);
 
   // Cross-visit continuity spawn + last-visit timestamp tracking
   useEffect(() => {
@@ -1218,6 +1307,9 @@ export function App({ onCallAccepted }: AppProps = {}) {
     (type: EmotionMomentType) => {
       const preset = getMomentPresetMeta(type);
       bridgeRef.current.runtime.triggerMomentLipSyncBurst(preset.lipSyncBurstSec);
+      if (bodyModeRef.current === 'live2d') {
+        hotSwapRef.current?.getLive2DRealizer()?.triggerMomentLipSyncBurst(preset.lipSyncBurstSec);
+      }
       bridgeRef.current.scheduler.markActivity(performance.now());
 
       showActiveMoment(preset);
@@ -1255,6 +1347,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
 
   const handleResetEmotion = useCallback(() => {
     bridgeRef.current.runtime.clearMomentLipSyncBurst();
+    hotSwapRef.current?.getLive2DRealizer()?.clearMomentLipSyncBurst();
     bridgeRef.current.scheduler.markActivity(performance.now());
     clearCaptionTimer();
     prevVoiceCaptionRef.current = null;
@@ -1523,6 +1616,14 @@ export function App({ onCallAccepted }: AppProps = {}) {
     if (!res.accepted) return;
     setActiveChoreography(runtime.choreography.getActiveComboId());
     runtime.triggerMomentLipSyncBurst(1.6);
+    if (bodyModeRef.current === 'live2d') {
+      const l2d = hotSwapRef.current?.getLive2DRealizer();
+      l2d?.applyPerformanceCue(
+        { source: 'im_stage_b', combo: id, turnId },
+        { turnId, source: 'llm', priority: 2 },
+      );
+      l2d?.triggerMomentLipSyncBurst(1.6);
+    }
     if (meta) {
       showLiveCaption(`Neeko · ${meta.label}`, meta.summary, meta.accentHex, 4200);
     }
@@ -1534,6 +1635,48 @@ export function App({ onCallAccepted }: AppProps = {}) {
     clearTransientLiveCaption();
     bridgeRef.current.scheduler.markActivity(performance.now());
   }, [clearTransientLiveCaption]);
+
+  const handleLive2DPlayerReady = useCallback(
+    (player: NeekoLive2DPlayer | null) => {
+      live2dPlayerRef.current = player;
+      hotSwapRef.current?.attachLive2DTarget(player);
+      if (player) {
+        syncLive2DAmbientExpression(player);
+      }
+    },
+    [syncLive2DAmbientExpression],
+  );
+
+  const handleLive2DPoke = useCallback((zone: 'head' | 'body') => {
+    hotSwapRef.current?.getLive2DRealizer()?.triggerPokeReaction(zone);
+    bridgeRef.current.onPokeVisualCallback?.(zone);
+  }, []);
+
+  const handleLive2DFrameTick = useCallback(() => {
+    const l2d = hotSwapRef.current?.getLive2DRealizer();
+    if (!l2d) return;
+    const bridge = bridgeRef.current;
+    const liveAudioActive =
+      Boolean(bridge.voiceController?.isPlaybackLipSyncActive()) || bridge.micAnalyzer.isActive();
+    if (l2d.isMomentLipSyncBurstActive() && !liveAudioActive) {
+      return;
+    }
+    syncLive2DLipSyncFromBridge(bridge, l2d);
+  }, []);
+
+  const handleToggleBodyMode = useCallback(() => {
+    setBodyMode((prev) => {
+      const next: ClientBodyMode = prev === 'vrm3d' ? 'live2d' : 'vrm3d';
+      showToast(
+        next === 'live2d'
+          ? '已热切换为 2D Live2D 身体（连接与语音保持不断开）'
+          : '已热切换回 3D 房间身体（连接与语音保持不断开）',
+        'info',
+        2400,
+      );
+      return next;
+    });
+  }, [showToast]);
 
   const handleDragEnter = useCallback((e: ReactDragEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -1597,22 +1740,41 @@ export function App({ onCallAccepted }: AppProps = {}) {
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
     >
-      {/* Fullscreen 3D Canvas */}
-      <NeekoCanvas
-        bridge={bridgeRef.current}
-        vrmAsset={vrmAsset}
-        vrmaLibrary={vrmaLibrary}
-        qualityTier={qualityTier}
-        weatherCondition={effectiveWeatherCondition}
-        moodLabel={moodLabel}
-        pendingApprovalCount={isOnline ? (liveState?.pendingApprovals.length ?? 0) : 0}
-        freeOrbit={cameraMode === 'free_orbit'}
-        renderingProfileId={renderingProfileId}
-        grayscale={lookDevQa.grayscale}
-        onContextLost={handleContextLost}
-        onContextRestored={handleContextRestored}
-        onRendererReady={handleRendererReady}
-      />
+      {/* Fullscreen Stage Canvas (hot-swappable 3D VRM / 2D Live2D without tearing down session) */}
+      {bodyMode === 'live2d' ? (
+        <Suspense
+          fallback={
+            <div className="flex h-full w-full items-center justify-center bg-slate-950 text-xs text-slate-300">
+              正在准备 2D Live2D 舞台…
+            </div>
+          }
+        >
+          <Live2DCanvas
+            showTelemetry={showTelemetry}
+            onPlayerReady={handleLive2DPlayerReady}
+            onPoke={handleLive2DPoke}
+            onTelemetryPush={setTelemetry}
+            onFrameTick={handleLive2DFrameTick}
+            onFallbackTo3D={() => setBodyMode('vrm3d')}
+          />
+        </Suspense>
+      ) : (
+        <NeekoCanvas
+          bridge={bridgeRef.current}
+          vrmAsset={vrmAsset}
+          vrmaLibrary={vrmaLibrary}
+          qualityTier={qualityTier}
+          weatherCondition={effectiveWeatherCondition}
+          moodLabel={moodLabel}
+          pendingApprovalCount={isOnline ? (liveState?.pendingApprovals.length ?? 0) : 0}
+          freeOrbit={cameraMode === 'free_orbit'}
+          renderingProfileId={renderingProfileId}
+          grayscale={lookDevQa.grayscale}
+          onContextLost={handleContextLost}
+          onContextRestored={handleContextRestored}
+          onRendererReady={handleRendererReady}
+        />
+      )}
 
       {/* Top-left throttled Telemetry Pill (kept mounted so toggling fades continuously) */}
       <TelemetryPill visible={showTelemetry} snapshot={telemetry} />
@@ -1707,7 +1869,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
         className="neeko-dock pointer-events-none fixed inset-x-3 bottom-0 z-20 flex flex-col items-end gap-2 neeko-safe-bottom sm:inset-x-4"
       >
         <OrbitControlsBar
-          visible={cameraMode === 'free_orbit'}
+          visible={bodyMode === 'vrm3d' && cameraMode === 'free_orbit'}
           activePreset={activeOrbitPreset}
           onSelectPreset={handleSelectOrbitPreset}
           onExit={toggleFreeOrbit}
@@ -1734,6 +1896,26 @@ export function App({ onCallAccepted }: AppProps = {}) {
             onToggleCamera={() => void voiceControllerRef.current?.toggleCamera()}
             onSnapVision={() => void voiceControllerRef.current?.snapVisionFrame()}
           />
+          <button
+            type="button"
+            onClick={handleToggleBodyMode}
+            onPointerEnter={preloadLive2DCanvas}
+            onFocus={preloadLive2DCanvas}
+            aria-pressed={bodyMode === 'live2d'}
+            aria-label={bodyMode === 'live2d' ? '切回3D房间身体' : '切换为2D Live2D身体'}
+            className={`neeko-pill-glass neeko-tap pointer-events-auto flex items-center gap-1.5 rounded-full border px-2.5 py-2 text-xs font-medium shadow-lg sm:px-3 ${
+              bodyMode === 'live2d'
+                ? 'border-sky-300/65 bg-sky-500/25 text-sky-100 shadow-[0_0_18px_rgba(56,189,248,0.4)] hover:border-sky-200/80 hover:bg-sky-500/30'
+                : 'border-white/15 bg-slate-950/55 text-slate-100 hover:border-sky-300/35 hover:bg-slate-900/60'
+            }`}
+          >
+            <span className="text-[11px] text-sky-200">身体</span>
+            <span key={bodyMode} className="neeko-text-enter min-w-[2.75rem] text-center">
+              {bodyMode === 'live2d' ? '2D 立绘' : '3D 房间'}
+            </span>
+          </button>
+          {bodyMode === 'vrm3d' && (
+            <>
           <button
             type="button"
             disabled={!rendererReady || modelSwitching}
@@ -1792,6 +1974,8 @@ export function App({ onCallAccepted }: AppProps = {}) {
             />
             <span>自由视角</span>
           </button>
+            </>
+          )}
           <button
             ref={creatorTriggerRef}
             type="button"

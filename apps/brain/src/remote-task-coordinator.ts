@@ -704,3 +704,96 @@ function statusToEventKind(
       return 'cancelled';
   }
 }
+
+export interface RemoteTaskReconcileSchedulerOptions {
+  readonly hasActiveTasks: () => boolean;
+  readonly reconcile: () => Promise<unknown>;
+  readonly intervalMs: number;
+  readonly projectionBus?: UnifiedProjectionBusPort;
+  readonly onError?: (err: unknown) => void;
+}
+
+/**
+ * On-demand remote-task reconcile timer (InstaBox 30-min idle sleep safe).
+ * Runs an interval ONLY while at least one non-terminal remote task exists,
+ * and stops immediately once all tasks drain so idle Brain performs zero
+ * periodic SQLite wakeups.
+ */
+export class RemoteTaskReconcileScheduler {
+  private readonly hasActiveTasks: () => boolean;
+  private readonly reconcile: () => Promise<unknown>;
+  private readonly intervalMs: number;
+  private readonly onError?: (err: unknown) => void;
+
+  private timer: ReturnType<typeof setInterval> | null = null;
+  private runningTick = false;
+  private disposed = false;
+  private unsubscribeBus: (() => void) | null = null;
+
+  constructor(options: RemoteTaskReconcileSchedulerOptions) {
+    this.hasActiveTasks = options.hasActiveTasks;
+    this.reconcile = options.reconcile;
+    this.intervalMs = Math.max(50, Math.floor(options.intervalMs));
+    this.onError = options.onError;
+    if (options.projectionBus) {
+      this.unsubscribeBus = options.projectionBus.subscribe(() => {
+        this.syncRunningState();
+      });
+    }
+  }
+
+  public isRunning(): boolean {
+    return this.timer !== null;
+  }
+
+  public syncRunningState(): boolean {
+    if (this.disposed) {
+      this.stop();
+      return false;
+    }
+    if (this.hasActiveTasks()) {
+      this.start();
+    } else {
+      this.stop();
+    }
+    return this.timer !== null;
+  }
+
+  private start(): void {
+    if (this.timer !== null || this.disposed) return;
+    this.timer = setInterval(() => {
+      void this.tickOnce();
+    }, this.intervalMs);
+    this.timer.unref?.();
+  }
+
+  private stop(): void {
+    if (this.timer === null) return;
+    clearInterval(this.timer);
+    this.timer = null;
+  }
+
+  public async tickOnce(): Promise<void> {
+    if (this.disposed || this.runningTick) return;
+    if (!this.hasActiveTasks()) {
+      this.stop();
+      return;
+    }
+    this.runningTick = true;
+    try {
+      await this.reconcile();
+    } catch (err) {
+      this.onError?.(err);
+    } finally {
+      this.runningTick = false;
+      this.syncRunningState();
+    }
+  }
+
+  public dispose(): void {
+    this.disposed = true;
+    this.stop();
+    this.unsubscribeBus?.();
+    this.unsubscribeBus = null;
+  }
+}

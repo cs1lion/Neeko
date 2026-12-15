@@ -225,6 +225,9 @@ function isEyeChannelKey(key: string): boolean {
  */
 export const StageBPerformanceCueSchema = z.object({
   mood: z.string().min(1).max(40).optional(),
+  eye: z.string().min(1).max(40).optional(),
+  vfx: z.string().min(1).max(40).optional(),
+  motion: z.string().min(1).max(40).optional(),
   gaze: z.string().min(1).max(24).optional(),
   gesture: AvatarGestureSchema.optional(),
   foleyCategory: z.string().min(1).max(40).optional(),
@@ -378,6 +381,9 @@ export function stageBPerformanceCueToPerformanceCue(
   if (meta.priority !== undefined) cue.priority = meta.priority;
   if (meta.atMs !== undefined) cue.atMs = meta.atMs;
   if (parsed.mood !== undefined) cue.mood = parsed.mood;
+  if (parsed.eye !== undefined) cue.eye = parsed.eye;
+  if (parsed.vfx !== undefined) cue.vfx = parsed.vfx;
+  if (parsed.motion !== undefined) cue.motion = parsed.motion;
   if (parsed.gaze !== undefined) cue.gaze = parsed.gaze;
   if (parsed.gesture !== undefined) cue.gesture = parsed.gesture;
   if (parsed.foleyCategory !== undefined) cue.foleyCategory = parsed.foleyCategory;
@@ -642,7 +648,13 @@ function buildLookup(options: {
       }
     }
   } else {
-    for (const key of PERFORMANCE_EYE_VFX_SET) {
+    for (const key of [
+      ...PERFORMANCE_EYE_VFX_SET,
+      'EyeDilate',
+      'EyeShrink',
+      'EyeSquint',
+      'EyeCross',
+    ]) {
       eyes.add(key);
       eyeByLower.set(key.toLowerCase(), key);
     }

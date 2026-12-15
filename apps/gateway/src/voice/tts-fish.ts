@@ -465,8 +465,9 @@ export class FishAudioTtsStreamProvider implements TtsStreamProvider {
         const rawEmotion =
           segmentProsody?.emotion !== undefined ? segmentProsody.emotion : config.emotion;
         const tag = resolveFishEmotionTag(rawEmotion);
+        const alreadyHasInlineTag = /^\[[a-z_ -]+\]/i.test(safeText);
         const withEmotion =
-          tag && !safeText.toLowerCase().startsWith(`[${tag}]`)
+          tag && !alreadyHasInlineTag
             ? `[${tag}] ${safeText}`
             : safeText;
         sock.send(encodeMsgpack({ event: 'text', text: withEmotion }));

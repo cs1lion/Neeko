@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SceneBridge } from '@neeko/client';
 import { VRMAnimation } from '@pixiv/three-vrm-animation';
 import * as THREE from 'three';
-import { sampleShowcaseAt, SHOWCASE_CLIP_V1 } from '../live2d/engine/showcase-sequence';
+import { sampleShowcaseAt, SHOWCASE_CLIP_V1 } from '@neeko/live2d';
 import {
   applyShowcaseSampleTo3DBridge,
   attachShowcaseVoiceControllerAdapter,

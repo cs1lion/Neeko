@@ -106,11 +106,12 @@ export type EmbodimentSnapshot = z.infer<typeof EmbodimentSnapshotSchema>;
 /**
  * Duration-alignment policy controlling how a 3D motion clip adapts to its segment's
  * real spoken audio duration:
+ * - `auto`: deterministic solver picking `fit_audio`, `hold`, or `oneshot` from clip loop & ratio
  * - `fit_audio`: scale clip speed within safe bounds `[0.85, 1.35]`, hold or early-release at audio end
  * - `hold`: play at `1.0x` then sustain with co-speech micro-beats until audio finishes
  * - `oneshot`: play once at `1.0x` and release naturally
  */
-export const SegmentFitPolicySchema = z.enum(['fit_audio', 'hold', 'oneshot']);
+export const SegmentFitPolicySchema = z.enum(['auto', 'fit_audio', 'hold', 'oneshot']);
 export type SegmentFitPolicy = z.infer<typeof SegmentFitPolicySchema>;
 
 export const SAFE_TIME_WARP_MIN = 0.85 as const;

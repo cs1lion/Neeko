@@ -268,7 +268,8 @@ describe('M4.3 headless ClientSessionOrchestrator', () => {
       message: validOutbox,
     });
     expect(outboxSeen).toHaveLength(1);
-    expect(scene.momentBursts).toEqual([2.5]);
+    // M8.3 adaptive IM lip-sync burst: '好啦，这就来～' -> 5 clean chars / 4.8 = 1.04s
+    expect(scene.momentBursts).toEqual([1.04]);
     expect(scene.cues).toHaveLength(1);
     expect(scene.cues[0]).toMatchObject({
       source: 'im_stage_b',

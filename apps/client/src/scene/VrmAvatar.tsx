@@ -54,7 +54,7 @@ import {
   disposeAvatarQaMaterialCache,
   type AvatarQaMaterialCache,
 } from './lookdev-qa-materials.js';
-import { computeTurntableLightPosition, type LookDevViewMode } from '../engine/lookdev-qa.js';
+import { computeTurntableLightPositionInto, type LookDevViewMode } from '../engine/lookdev-qa.js';
 import { applyLookTuningToMToonSnapshots, type LoadedVrmAsset } from './vrm-loader.js';
 import {
   bindMultiChannelVrmaClipsToVrm,
@@ -1167,13 +1167,15 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
       asset.browThroughHandle !== null ||
       (asset.faceSdfHandles.length > 0 && cachedBones.headTrackingNode)
     ) {
-      const [kx, ky, kz] = computeTurntableLightPosition(
+      const keyLightDir = computeTurntableLightPositionInto(
+        sdfLightDirScratchRef.current,
         qa.turntableAzimuthDeg,
         qa.turntableElevationDeg,
         3.4,
         1.1,
       );
-      const keyLightDir = sdfLightDirScratchRef.current.set(kx, ky - 1.45, kz).normalize();
+      keyLightDir.y -= 1.45;
+      keyLightDir.normalize();
       if (asset.desktopCelHandles.length > 0) {
         syncDesktopCelLighting(asset.desktopCelHandles, keyLightDir, cachedBones.headTrackingNode);
       }

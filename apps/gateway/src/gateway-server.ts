@@ -43,6 +43,12 @@ export interface GatewayServerOptions {
   readonly host?: string;
   readonly port?: number;
   readonly heartbeatIntervalMs?: number;
+  /**
+   * Optional idle timeout (ms) for `/ws` sockets with no real business activity.
+   * Protocol `ping`/`pong` frames never refresh this timer (InstaBox 30-min sleep safe).
+   * Set to `0` or omit to disable.
+   */
+  readonly wsIdleTimeoutMs?: number;
   readonly ownerAuth?: OwnerAuthManager;
   readonly clientDistDir?: string;
   readonly emailProxy?: EmailProxyService;
@@ -84,7 +90,14 @@ const CronPatrolRequestSchema = z
 interface TrackedSocket {
   readonly ws: WebSocket;
   missedPongs: number;
+  lastBusinessActivityMs: number;
+  lastPingSentMs: number;
+  snapshotInFlight: boolean;
+  snapshotPending: boolean;
+  readonly bufferedDeltas: Array<{ readonly seq: number; readonly serialized: string }>;
 }
+
+const MAX_SNAPSHOT_BUFFERED_DELTAS = 256;
 
 export class GatewayServer {
   public readonly serverEpoch: string;
@@ -93,6 +106,7 @@ export class GatewayServer {
   private readonly host: string;
   private readonly port: number;
   private readonly heartbeatIntervalMs: number;
+  private readonly wsIdleTimeoutMs: number;
   private readonly ownerAuth: OwnerAuthManager;
   private readonly clientDistDir?: string;
   private readonly emailProxy?: EmailProxyService;
@@ -128,6 +142,10 @@ export class GatewayServer {
     this.host = options.host ?? '127.0.0.1';
     this.port = options.port ?? 4100;
     this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? 25_000;
+    this.wsIdleTimeoutMs =
+      options.wsIdleTimeoutMs !== undefined && Number.isFinite(options.wsIdleTimeoutMs)
+        ? Math.max(0, Math.floor(options.wsIdleTimeoutMs))
+        : 0;
     this.ownerAuth = options.ownerAuth ?? new OwnerAuthManager({ nodeEnv: 'development' });
     this.clientDistDir = options.clientDistDir;
     this.emailProxy = options.emailProxy;
@@ -247,14 +265,40 @@ export class GatewayServer {
 
   private ensureHeartbeatTimer(): void {
     if (this.heartbeatTimer !== null || this.clients.size === 0) return;
+    const tickIntervalMs =
+      this.wsIdleTimeoutMs > 0
+        ? Math.min(this.heartbeatIntervalMs, Math.max(25, Math.floor(this.wsIdleTimeoutMs / 2)))
+        : this.heartbeatIntervalMs;
     this.heartbeatTimer = setInterval(() => {
+      const nowMs = Date.now();
       for (const client of this.clients) {
+        if (
+          this.wsIdleTimeoutMs > 0 &&
+          nowMs - client.lastBusinessActivityMs >= this.wsIdleTimeoutMs
+        ) {
+          this.clients.delete(client);
+          if (
+            client.ws.readyState === client.ws.OPEN ||
+            client.ws.readyState === client.ws.CONNECTING
+          ) {
+            try {
+              client.ws.close(1000, 'Idle timeout');
+            } catch {
+              client.ws.terminate();
+            }
+          }
+          continue;
+        }
+        if (client.lastPingSentMs > 0 && nowMs - client.lastPingSentMs < this.heartbeatIntervalMs) {
+          continue;
+        }
         if (client.missedPongs >= 2) {
           client.ws.terminate();
           this.clients.delete(client);
           continue;
         }
         client.missedPongs += 1;
+        client.lastPingSentMs = nowMs;
         if (client.ws.readyState === client.ws.OPEN) {
           client.ws.ping();
         }
@@ -262,7 +306,7 @@ export class GatewayServer {
       if (this.clients.size === 0) {
         this.stopHeartbeatTimer();
       }
-    }, this.heartbeatIntervalMs);
+    }, tickIntervalMs);
     this.heartbeatTimer.unref?.();
   }
 
@@ -319,12 +363,23 @@ export class GatewayServer {
   }
 
   private handleWsConnection(ws: WebSocket): void {
-    const tracked: TrackedSocket = { ws, missedPongs: 0 };
+    const nowMs = Date.now();
+    const tracked: TrackedSocket = {
+      ws,
+      missedPongs: 0,
+      lastBusinessActivityMs: nowMs,
+      lastPingSentMs: 0,
+      snapshotInFlight: false,
+      snapshotPending: false,
+      bufferedDeltas: [],
+    };
     this.clients.add(tracked);
     this.ensureHeartbeatTimer();
 
     const removeClient = () => {
       this.clients.delete(tracked);
+      tracked.bufferedDeltas.length = 0;
+      tracked.snapshotPending = false;
       if (this.clients.size === 0) {
         this.stopHeartbeatTimer();
       }
@@ -339,39 +394,69 @@ export class GatewayServer {
     ws.on('error', removeClient);
 
     ws.on('message', (rawData) => {
-      void this.handleWsMessage(ws, rawData.toString());
+      void this.handleWsMessage(tracked, rawData.toString());
     });
 
-    void this.sendAuthoritativeSnapshot(ws);
+    void this.sendAuthoritativeSnapshot(tracked);
   }
 
-  private async sendAuthoritativeSnapshot(ws: WebSocket): Promise<void> {
+  private async sendAuthoritativeSnapshot(tracked: TrackedSocket): Promise<void> {
+    if (tracked.snapshotInFlight) {
+      tracked.snapshotPending = true;
+      return;
+    }
+    const ws = tracked.ws;
+    tracked.snapshotInFlight = true;
     try {
-      // Gateway always passes through directly to Brain without maintaining a stale snapshot cache
-      const snapshot = await this.brainTransport.getSnapshot();
-      if (ws.readyState !== ws.OPEN) return;
+      do {
+        tracked.snapshotPending = false;
+        // Anchor seq BEFORE awaiting Brain snapshot, and buffer concurrent deltas
+        // so they replay strictly AFTER the snapshot instead of being clobbered.
+        const baseSeq = this.seq;
+        tracked.bufferedDeltas.length = 0;
 
-      const msg: ServerToClientMessage = {
-        type: 'session.snapshot',
-        protocolVersion: PROTOCOL_VERSION,
-        serverEpoch: this.serverEpoch,
-        seq: this.seq,
-        timestamp: new Date().toISOString(),
-        snapshot,
-      };
-      ws.send(JSON.stringify(msg));
+        const snapshot = await this.brainTransport.getSnapshot();
+        if (ws.readyState !== ws.OPEN) return;
+
+        const msg: ServerToClientMessage = {
+          type: 'session.snapshot',
+          protocolVersion: PROTOCOL_VERSION,
+          serverEpoch: this.serverEpoch,
+          seq: baseSeq,
+          timestamp: new Date().toISOString(),
+          snapshot,
+        };
+        ws.send(JSON.stringify(msg));
+
+        if (tracked.bufferedDeltas.length > 0) {
+          const pending = tracked.bufferedDeltas.splice(0, tracked.bufferedDeltas.length);
+          for (const item of pending) {
+            if (ws.readyState !== ws.OPEN) return;
+            if (item.seq > baseSeq) {
+              ws.send(item.serialized);
+            }
+          }
+        }
+      } while (tracked.snapshotPending && ws.readyState === ws.OPEN);
     } catch {
       // If Brain is unreachable during connect, close with retryable code so client reconnects cleanly
       if (ws.readyState === ws.OPEN) {
         ws.close(1013, 'Brain temporarily unavailable');
       }
+    } finally {
+      tracked.snapshotInFlight = false;
+      tracked.bufferedDeltas.length = 0;
     }
   }
 
-  private async handleWsMessage(ws: WebSocket, rawText: string): Promise<void> {
+  private async handleWsMessage(tracked: TrackedSocket, rawText: string): Promise<void> {
+    const ws = tracked.ws;
     try {
       const parsed = ClientToServerMessageSchema.parse(JSON.parse(rawText));
       const nowIso = new Date().toISOString();
+      if (parsed.type !== 'ping') {
+        tracked.lastBusinessActivityMs = Date.now();
+      }
 
       switch (parsed.type) {
         case 'ping': {
@@ -389,7 +474,7 @@ export class GatewayServer {
           break;
         }
         case 'snapshot.request': {
-          await this.sendAuthoritativeSnapshot(ws);
+          await this.sendAuthoritativeSnapshot(tracked);
           break;
         }
         case 'approval.decide': {
@@ -449,12 +534,19 @@ export class GatewayServer {
   }
 
   private broadcastDeltaEvents(events: readonly BrainDeltaEvent[]): void {
+    const nowMs = Date.now();
     for (const delta of events) {
       const msg = this.mapDeltaToServerMessage(delta);
       if (!msg) continue;
       const serialized = JSON.stringify(msg);
       for (const client of this.clients) {
-        if (client.ws.readyState === client.ws.OPEN) {
+        if (client.ws.readyState !== client.ws.OPEN) continue;
+        client.lastBusinessActivityMs = nowMs;
+        if (client.snapshotInFlight) {
+          if (client.bufferedDeltas.length < MAX_SNAPSHOT_BUFFERED_DELTAS) {
+            client.bufferedDeltas.push({ seq: msg.seq, serialized });
+          }
+        } else {
           client.ws.send(serialized);
         }
       }

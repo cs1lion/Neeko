@@ -441,7 +441,7 @@ export class VoiceActionGuard {
 
     return [
       `【3D控制头】posture=${bodyState.posture}, outfit=${bodyState.outfit}(${constraint})。`,
-      `需演出变化时在句首输出<act .../>或分段编排<seg .../>（单回合最多3段），支持属性:mood/vfx/eye/motion/combo/outfit/upper/leftArm/rightArm/lower/ear/beat及对齐/声学属性fit[fit_audio|hold|oneshot]、pause(100-600ms停顿)、voice/speed。例：<seg mood="shy" pause="180" fit="hold" upper="nod"/>等一下哦，<seg mood="happy" fit="fit_audio" motion="wave"/>我帮你想好了！`,
+      `需演出变化时在句首输出<act .../>或分段编排<seg .../>（单回合最多3段），支持属性:mood/vfx/eye/motion/combo/outfit/upper/leftArm/rightArm/lower/ear/beat及对齐/声学属性fit[auto|fit_audio|hold|oneshot]、pause(100-600ms停顿)、voice/speed。例：<seg mood="blush" pause="160" motion="shy_fidget" foley="emotion_shy"/>等一下哦，<seg mood="CatSmile" eye="EyeDilate" motion="eureka_point" foley="emotion_giggle"/>我帮你想好了！`,
       `枚举:mood[${moods}] vfx[${headVfx}] eye[${eyeVfx}] motion[${motions}] upper[${upperMotions}] leftArm[${leftArmMotions}] rightArm[${rightArmMotions}] lower[${lowerMotions}] ear[${ears}] beat[off|subtle|auto|emphatic] combo[${combos}] outfit[work|off_duty]。禁自造属性。`,
     ].join('');
   }
@@ -699,7 +699,9 @@ export class VoiceActionGuard {
 
     const rawFit = typeof rawRec.fitPolicy === 'string' ? rawRec.fitPolicy.trim() : undefined;
     const fitPolicy: SegmentFitPolicy | undefined =
-      rawFit === 'fit_audio' || rawFit === 'hold' || rawFit === 'oneshot' ? rawFit : undefined;
+      rawFit === 'auto' || rawFit === 'fit_audio' || rawFit === 'hold' || rawFit === 'oneshot'
+        ? rawFit
+        : undefined;
     const rawAnticipation =
       typeof rawRec.anticipationMs === 'number'
         ? rawRec.anticipationMs

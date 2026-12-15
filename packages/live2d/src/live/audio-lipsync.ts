@@ -1,4 +1,4 @@
-import type { VowelWeights } from "../engine/types";
+import type { VowelWeights } from "../engine/types.js";
 
 export interface LipSyncSample {
   speaking: boolean;

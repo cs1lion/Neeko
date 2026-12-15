@@ -35,9 +35,9 @@ const REPLAY_SCENARIOS: readonly ReplayScenario[] = [
     rateErrorFactor: 1.35,
     clipDurationMs: 1800,
     script:
-      '<seg mood="shy" voice="whisper" pause="180" fit="hold" upper="nod"/>等一下哦，' +
-      '<seg mood="happy" voice="cheerful" speed="1.1" fit="fit_audio" motion="wave" foley="giggle"/>我帮你把今晚的安排都理清楚啦！' +
-      '<seg mood="relaxed" fit="oneshot" gaze="camera"/>我们先看最紧要的那一项吧。',
+      '<seg mood="blush" voice="whisper" pause="180" fit="auto" motion="shy_fidget"/>等一下哦，' +
+      '<seg mood="CatSmile" eye="EyeDilate" voice="cheerful" speed="1.1" fit="auto" motion="eureka_point" foley="emotion_giggle"/>我帮你把今晚的安排都理清楚啦！' +
+      '<seg mood="relaxed" fit="auto" gaze="camera"/>我们先看最紧要的那一项吧。',
   },
   {
     id: 'work_sit_2seg_fast_tts',
@@ -47,8 +47,8 @@ const REPLAY_SCENARIOS: readonly ReplayScenario[] = [
     rateErrorFactor: 0.65,
     clipDurationMs: 2200,
     script:
-      '<seg mood="focused" voice="calm" fit="fit_audio" motion="typing_desk" anticipation="100"/>我看了一下最新的日志，问题出在队列刷新时机。' +
-      '<seg mood="happy" voice="warm" pause="120" fit="hold" upper="nod"/>我已经把修复方案写好，可以直接跑一遍验证。',
+      '<seg mood="neutral" voice="calm" fit="auto" motion="typing_desk" anticipation="100"/>我看了一下最新的日志，问题出在队列刷新时机。' +
+      '<seg mood="happy" voice="warm" pause="120" fit="auto" ear="happy_flick"/>我已经把修复方案写好，可以直接跑一遍验证。',
   },
   {
     id: 'off_duty_4seg_extreme_jitter',
@@ -58,10 +58,21 @@ const REPLAY_SCENARIOS: readonly ReplayScenario[] = [
     rateErrorFactor: 1.4,
     clipDurationMs: 1200,
     script:
-      '<seg mood="sleepy" voice="soft" pause="250" fit="hold" motion="trip_recover" rightArm="adjust_glasses"/>唔……今天真的好忙呀。' +
-      '<seg mood="relaxed" fit="fit_audio" gaze="camera"/>不过能和你聊会儿天感觉轻松多了。' +
-      '<seg mood="happy" voice="cheerful" fit="fit_audio" foley="giggle"/>明天早上我再提醒你那件事。' +
-      '<seg mood="relaxed" fit="oneshot" upper="nod"/>早点休息吧。',
+      '<seg mood="relaxed" eye="EyeSquint" voice="soft" pause="250" fit="auto" ear="droop" foley="off_duty_yawn"/>唔……今天真的好忙呀。' +
+      '<seg mood="WinkTongue" fit="auto" gaze="camera"/>不过能和你聊会儿天感觉轻松多了。' +
+      '<seg mood="TongueOut" eye="EyeCross" voice="cheerful" fit="auto" foley="emotion_giggle"/>明天早上我再提醒你那件事。' +
+      '<seg mood="relaxed" eye="EyeShrink" fit="auto"/>早点休息吧。',
+  },
+  {
+    id: 'auto_fit_long_clip_oneshot_guard',
+    posture: 'stand',
+    outfit: 'work',
+    chunkSize: 2,
+    rateErrorFactor: 0.85,
+    clipDurationMs: 7270,
+    script:
+      '<seg mood="happy" motion="wave" foley="emotion_giggle"/>早安呀，今天也要元气满满！' +
+      '<seg mood="smirk" motion="hands_on_hips"/>交给我来处理就好。',
   },
 ];
 

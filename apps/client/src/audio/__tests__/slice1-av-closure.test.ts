@@ -329,7 +329,16 @@ describe('Slice 1 AV Closure (AV-1, AV-2, AV-4, AV-5, AV-7 client)', () => {
     });
     expect(playSpy).not.toHaveBeenCalled();
 
-    // Even when assistant TTS is already speaking during segment 1, segment 0 & 1 foley play at onSegmentStart
+    // Segment 0 arrives before TTS starts: plays cleanly at onSegmentStart (idle oral channel)
+    priv.handleSegmentStartFoley(1, 0);
+    await vi.waitFor(() => expect(startSpy).toHaveBeenCalledTimes(1));
+    expect(playSpy).toHaveBeenCalledWith(
+      'emotion_pout',
+      'work',
+      expect.objectContaining({ cooldownMs: 6_000 }),
+    );
+
+    // Once assistant TTS is actively speaking, voiced_foley (emotion_shy) is queued/blocked by OralAudioArbiter (M8.3)
     priv.assistantPlaying = true;
     priv.handleServerMessage({
       type: 'voice.assistant.directive',
@@ -339,25 +348,19 @@ describe('Slice 1 AV Closure (AV-1, AV-2, AV-4, AV-5, AV-7 client)', () => {
       priority: 2,
       directive: { blush: true },
     });
-    expect(playSpy).not.toHaveBeenCalled();
-
-    priv.handleSegmentStartFoley(1, 0);
-    await vi.waitFor(() => expect(startSpy).toHaveBeenCalledTimes(1));
-    expect(playSpy).toHaveBeenCalledWith(
-      'emotion_pout',
-      'work',
-      expect.objectContaining({ allowDuringTts: true }),
-    );
+    expect(playSpy).toHaveBeenCalledTimes(1);
 
     now += 3_000;
     priv.handleSegmentStartFoley(1, 1);
     expect(playSpy).toHaveBeenCalledWith(
       'emotion_shy',
       'work',
-      expect.objectContaining({ allowDuringTts: true }),
+      expect.objectContaining({ cooldownMs: 6_000 }),
     );
+    // Still only 1 audio buffer started because voiced_foley is muted during active TTS
+    expect(startSpy).toHaveBeenCalledTimes(1);
 
-    // Multi-sentence segment >= 2 with no explicit foley triggers gentle breath_inhale
+    // Multi-sentence segment >= 2 with no explicit foley triggers gentle non_verbal_micro breath_inhale
     now += 3_000;
     priv.handleSegmentStartFoley(1, 2);
     expect(playSpy).toHaveBeenCalledWith(
