@@ -2,17 +2,24 @@ import { NeekoMeshDeformer } from "./deformer.js";
 import { MicroLifeController } from "./micro-life.js";
 import { solveMouthPose } from "./mouth-solver.js";
 import { PendulumPhysicsEngine } from "./pendulum-physics.js";
-import type {
-  CompiledPartMesh,
-  EngineSettings,
-  ExpressionId,
-  FrameSnapshot,
-  GestureId,
-  LiveSignalFrame,
-  RigManifest,
-  RigParameters,
-  StudioMeshBundle,
-  VowelWeights,
+import {
+  LIVE2D_EXPRESSION_CHANNELS,
+  createNeutralLive2DExpressionWeights,
+  createZeroLive2DExpressionWeights,
+  expressionIdToLive2DWeights,
+  type CompiledPartMesh,
+  type EngineSettings,
+  type ExpressionId,
+  type FrameSnapshot,
+  type GestureId,
+  type Live2DEarPoseMode,
+  type Live2DExpressionWeights,
+  type Live2DEyeVfxMode,
+  type LiveSignalFrame,
+  type RigManifest,
+  type RigParameters,
+  type StudioMeshBundle,
+  type VowelWeights,
 } from "./types.js";
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -85,6 +92,8 @@ export function createDefaultSettings(): EngineSettings {
     bangShadowEnabled: true,
     bangShadowOpacity: 0.28,
     lipSyncGain: 1.0,
+    smileBaseline: 0.0,
+    blushSensitivity: 1.0,
     hiddenPartIds: [],
   };
 }
@@ -168,6 +177,10 @@ export class NeekoLive2DRuntime {
     shy: 0,
   };
 
+  private channelWeights: Live2DExpressionWeights = createNeutralLive2DExpressionWeights();
+  private eyeVfx: Live2DEyeVfxMode = "none";
+  private earMode: Live2DEarPoseMode = "neutral";
+
   private smoothVowels: VowelWeights = { a: 0, e: 0, i: 0, u: 0, o: 0 };
 
   constructor(
@@ -209,6 +222,9 @@ export class NeekoLive2DRuntime {
     this.physics.reset();
     this.microLife.reset();
     this.exprWeights = { neutral: 1, happy: 0, surprised: 0, shy: 0 };
+    this.channelWeights = createNeutralLive2DExpressionWeights();
+    this.eyeVfx = "none";
+    this.earMode = "neutral";
     this.smoothVowels = { a: 0, e: 0, i: 0, u: 0, o: 0 };
     for (const s of Object.values(this.springs)) {
       s.value = 0;
@@ -250,10 +266,49 @@ export class NeekoLive2DRuntime {
       this.activeTurnId = signal.turnId;
     }
 
-    const exprIds: ExpressionId[] = ["neutral", "happy", "surprised", "shy"];
-    for (const eid of exprIds) {
-      const target = signal.expression === eid ? 1 : 0;
-      this.exprWeights[eid] = lerpExp(this.exprWeights[eid], target, 9.0, safeDt);
+    const targetChannels = signal.expressionTargets
+      ? createZeroLive2DExpressionWeights()
+      : expressionIdToLive2DWeights(signal.expression);
+    if (signal.expressionTargets) {
+      let sum = 0;
+      for (const ch of LIVE2D_EXPRESSION_CHANNELS) {
+        const raw = signal.expressionTargets[ch];
+        if (typeof raw === "number" && Number.isFinite(raw)) {
+          const v = clamp(raw, 0, 1);
+          targetChannels[ch] = v;
+          sum += v;
+        }
+      }
+      if (sum < 1e-4) {
+        targetChannels.neutral = 1;
+      }
+    }
+    for (const ch of LIVE2D_EXPRESSION_CHANNELS) {
+      const rate =
+        ch === "blink" || ch === "blinkLeft" || ch === "blinkRight" ? 18.0 : 9.5;
+      this.channelWeights[ch] = lerpExp(this.channelWeights[ch], targetChannels[ch], rate, safeDt);
+    }
+    this.eyeVfx = signal.eyeVfx ?? "none";
+    this.earMode = signal.earMode ?? "neutral";
+
+    if (signal.expressionTargets) {
+      this.exprWeights.happy = this.channelWeights.happy;
+      this.exprWeights.surprised = this.channelWeights.surprised;
+      this.exprWeights.shy = clamp(
+        Math.max(
+          this.channelWeights.blush * (1 - this.channelWeights.happy * 0.5),
+          this.channelWeights.pout * 0.65,
+        ),
+        0,
+        1,
+      );
+      this.exprWeights.neutral = this.channelWeights.neutral;
+    } else {
+      const exprIds: ExpressionId[] = ["neutral", "happy", "surprised", "shy"];
+      for (const eid of exprIds) {
+        const target = signal.expression === eid ? 1 : 0;
+        this.exprWeights[eid] = lerpExp(this.exprWeights[eid], target, 9.0, safeDt);
+      }
     }
 
     const micro = this.microLife.step(
@@ -330,19 +385,43 @@ export class NeekoLive2DRuntime {
     const targetEyeX = ov.eyeBallX ?? clamp(px * 0.92 + micro.saccadeX, -1, 1);
     const targetEyeY = ov.eyeBallY ?? clamp(py * 0.85 + micro.saccadeY, -1, 1);
 
-    const targetEyeOpenR = ov.eyeOpenR ?? micro.blinkOpenR * gBlinkMul;
-    const targetEyeOpenL = ov.eyeOpenL ?? micro.blinkOpenL * gBlinkMul;
-    const targetEyeSmile = ov.eyeSmile ?? this.exprWeights.happy;
-    const targetBrowY = ov.browY ?? clamp(py * 0.3, -1, 1);
+    const ch = this.channelWeights;
+    const channelBlinkBoth = 1 - clamp(ch.blink, 0, 1);
+    const channelBlinkR = 1 - clamp(ch.blinkRight, 0, 1);
+    const channelBlinkL = 1 - clamp(Math.max(ch.blinkLeft, ch.WinkTongue), 0, 1);
+    const targetEyeOpenR = ov.eyeOpenR ?? clamp(micro.blinkOpenR * gBlinkMul * channelBlinkBoth * channelBlinkR, 0, 1);
+    const targetEyeOpenL = ov.eyeOpenL ?? clamp(micro.blinkOpenL * gBlinkMul * channelBlinkBoth * channelBlinkL, 0, 1);
+    const targetEyeSmile =
+      ov.eyeSmile ??
+      clamp(
+        Math.max(this.exprWeights.happy, ch.CatSmile * 0.7, ch.relaxed * 0.35, ch.smirk * 0.25),
+        0,
+        1,
+      );
+    const targetBrowY =
+      ov.browY ??
+      clamp(
+        py * 0.3 + ch.surprised * 0.45 + ch.happy * 0.15 - ch.angry * 0.5 - ch.sad * 0.25 - ch.EyeSquint * 0.2,
+        -1,
+        1,
+      );
 
     const lipGain = clamp(this.settings.lipSyncGain, 0.4, 1.8);
     const rawSpeechOpen = signal.speaking ? clamp(signal.mouthOpenY * lipGain, 0, 1) : 0;
     const targetMouthOpen = staleTurn ? 0 : (ov.mouthOpenY ?? rawSpeechOpen);
-    const targetMouthForm = staleTurn ? 0.2 : (ov.mouthForm ?? signal.mouthForm);
+    const smileBias = clamp(this.settings.smileBaseline, -0.5, 0.5);
+    const targetMouthForm = staleTurn
+      ? clamp(0.2 + smileBias * 0.5, -1, 1)
+      : (ov.mouthForm ?? clamp(signal.mouthForm + smileBias * 0.4, -1, 1));
+    const happyTailEnergy = Math.max(this.exprWeights.happy, ch.CatSmile * 0.8, ch.WinkTongue * 0.65);
+    const angryTailFlick = ch.angry * 0.55 * Math.sin(this.timeSec * 7.5);
     const targetTailWag =
       ov.tailWag ??
       clamp(
-        micro.idleTailWag + this.exprWeights.happy * 0.45 * Math.sin(this.timeSec * 4.5) + gTail,
+        micro.idleTailWag * (1 - ch.sad * 0.45) +
+          happyTailEnergy * 0.45 * Math.sin(this.timeSec * 4.5) +
+          angryTailFlick +
+          gTail,
         -1.4,
         1.4,
       );
@@ -401,6 +480,7 @@ export class NeekoLive2DRuntime {
       this.smoothVowels,
       this.exprWeights,
       !staleTurn && signal.speaking,
+      this.channelWeights,
     );
 
     const parts = this.deformer.deformAll(
@@ -411,6 +491,9 @@ export class NeekoLive2DRuntime {
       combinedMicro,
       this.settings,
       this.timeSec,
+      this.channelWeights,
+      this.eyeVfx,
+      this.earMode,
     );
 
     const skirtInnerPhy = physMap["skirt_inner"];
@@ -420,6 +503,9 @@ export class NeekoLive2DRuntime {
       turnId: this.activeTurnId,
       params: { ...this.params },
       expressionWeights: { ...this.exprWeights },
+      expressionChannels: { ...this.channelWeights },
+      eyeVfx: this.eyeVfx,
+      earMode: this.earMode,
       vowels: { ...this.smoothVowels },
       parts,
       holoUniforms: {

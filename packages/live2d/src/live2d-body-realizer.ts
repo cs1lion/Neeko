@@ -9,10 +9,15 @@ import {
   type VoiceBodyPosture,
   type VoiceBodyState,
 } from '@neeko/protocol';
-import type {
-  ExpressionId,
-  GestureId,
-  RigParameters,
+import {
+  createZeroLive2DExpressionWeights,
+  type ExpressionId,
+  type GestureId,
+  type Live2DEarPoseMode,
+  type Live2DExpressionSetOptions,
+  type Live2DExpressionWeights,
+  type Live2DEyeVfxMode,
+  type RigParameters,
 } from './engine/types.js';
 import type { LipSyncSample } from './live/audio-lipsync.js';
 
@@ -97,6 +102,12 @@ export interface Live2DTurnBusLike {
 /** Narrow structural target matching `NeekoLive2DPlayer` (also mockable in tests). */
 export interface Live2DBodyTarget {
   setExpression(expr: ExpressionId): void;
+  setExpressionWeights?(
+    weights: Partial<Live2DExpressionWeights> | null,
+    options?: Live2DExpressionSetOptions,
+  ): void;
+  setEyeVfx?(vfx: Live2DEyeVfxMode): void;
+  setEarMode?(earMode: Live2DEarPoseMode): void;
   triggerGesture(gesture: GestureId): void;
   setParamOverride<K extends keyof RigParameters>(
     key: K,
@@ -118,6 +129,16 @@ export interface Live2DBodyRealizerOptions {
   readonly onSomaticBias?: (bias: SomaticBiasProfile) => void;
 }
 
+export interface ResolvedLive2DCueExpression {
+  readonly weights: Live2DExpressionWeights;
+  readonly fallbackPreset: ExpressionId;
+  readonly eyeVfx: Live2DEyeVfxMode;
+  readonly earMode: Live2DEarPoseMode;
+  readonly hasExpression: boolean;
+  readonly hasEyeVfx: boolean;
+  readonly hasEarMode: boolean;
+}
+
 const DEFAULT_GAZE_TTL_MS = 4_200;
 
 const LIVE2D_MOOD_EXPRESSION: Readonly<Record<string, ExpressionId>> = {
@@ -127,8 +148,11 @@ const LIVE2D_MOOD_EXPRESSION: Readonly<Record<string, ExpressionId>> = {
   excited: 'happy',
   smile: 'happy',
   catsmile: 'happy',
+  cat_smile: 'happy',
   winktongue: 'happy',
+  wink_tongue: 'happy',
   tongueout: 'happy',
+  tongue_out: 'happy',
   shy: 'shy',
   blush: 'shy',
   pout: 'shy',
@@ -178,6 +202,346 @@ export function mapPerformanceCueMoodToLive2DExpression(
   return LIVE2D_MOOD_EXPRESSION[trimmed.toLowerCase()] ?? null;
 }
 
+export function mapPerformanceCueEarToLive2D(
+  ear: string | undefined,
+): Live2DEarPoseMode | null {
+  if (!ear) return null;
+  switch (ear.trim().toLowerCase()) {
+    case 'perk':
+    case 'alert':
+    case 'task_focus':
+    case 'focus':
+      return 'perk';
+    case 'droop':
+    case 'sad':
+    case 'dark':
+      return 'droop';
+    case 'airplane':
+    case 'flat':
+    case 'quiver':
+    case 'pout':
+    case 'angry':
+      return 'flat';
+    case 'happy_flick':
+    case 'flutter':
+    case 'flick':
+    case 'happy':
+    case 'shy':
+      return 'flick';
+    case 'neutral':
+    case 'idle':
+      return 'neutral';
+    default:
+      return null;
+  }
+}
+
+function applyEyeTokenToState(
+  raw: string | undefined,
+  weights: Live2DExpressionWeights,
+): { eyeVfx: Live2DEyeVfxMode | null; matchedChannel: boolean } {
+  if (!raw) return { eyeVfx: null, matchedChannel: false };
+  let eyeVfx: Live2DEyeVfxMode | null = null;
+  let matchedChannel = false;
+  for (const token of raw.split(/[,\s|]+/).filter(Boolean)) {
+    const lower = token.trim().toLowerCase();
+    if (lower === 'star_eyes' || lower === 'star' || lower === 'stars') {
+      eyeVfx = 'star_eyes';
+    } else if (lower === 'dark_eyes' || lower === 'dark' || lower === 'yandere') {
+      eyeVfx = 'dark_eyes';
+    } else if (lower === 'spiral_eyes' || lower === 'spiral' || lower === 'dizzy') {
+      eyeVfx = 'spiral_eyes';
+    } else if (
+      lower === 'eyedilate' ||
+      lower === 'eye_dilate' ||
+      lower === 'dilate' ||
+      lower === 'dilated' ||
+      lower === 'pupil_dilate'
+    ) {
+      weights.EyeDilate = Math.max(weights.EyeDilate, 0.92);
+      matchedChannel = true;
+    } else if (
+      lower === 'eyeshrink' ||
+      lower === 'eye_shrink' ||
+      lower === 'shrink' ||
+      lower === 'shrunk' ||
+      lower === 'pupil_focus'
+    ) {
+      weights.EyeShrink = Math.max(weights.EyeShrink, 0.92);
+      matchedChannel = true;
+    } else if (
+      lower === 'eyesquint' ||
+      lower === 'eye_squint' ||
+      lower === 'squint' ||
+      lower === 'jito_half_lid'
+    ) {
+      weights.EyeSquint = Math.max(weights.EyeSquint, 0.92);
+      matchedChannel = true;
+    } else if (
+      lower === 'eyecross' ||
+      lower === 'eye_cross' ||
+      lower === 'cross' ||
+      lower === 'crossed'
+    ) {
+      weights.EyeCross = Math.max(weights.EyeCross, 0.92);
+      matchedChannel = true;
+    }
+  }
+  return { eyeVfx, matchedChannel };
+}
+
+function inferFallbackPresetFromWeights(
+  weights: Live2DExpressionWeights,
+  eyeVfx: Live2DEyeVfxMode,
+  mood?: string,
+): ExpressionId {
+  const fromMood = mapPerformanceCueMoodToLive2DExpression(mood);
+  if (fromMood) return fromMood;
+  if (eyeVfx === 'star_eyes' || eyeVfx === 'spiral_eyes') return 'surprised';
+  const happy = Math.max(weights.happy, weights.CatSmile, weights.WinkTongue, weights.TongueOut);
+  const surprised = Math.max(weights.surprised, weights.angry * 0.75);
+  const shy = Math.max(weights.blush, weights.pout, weights.smirk * 0.75);
+  if (happy >= 0.35 && happy >= surprised && happy >= shy) return 'happy';
+  if (surprised >= 0.35 && surprised >= shy) return 'surprised';
+  if (shy >= 0.35) return 'shy';
+  return 'neutral';
+}
+
+/**
+ * Losslessly maps a SAIBA `PerformanceCue` (`mood`, `eye`, `vfx`, `blush`, `ear`, `combo`)
+ * into the 19-dim continuous Live2D expression weights, eye VFX mode, and cat-ear pose.
+ */
+export function mapPerformanceCueToLive2DExpression(
+  cue: Pick<PerformanceCue, 'mood' | 'eye' | 'vfx' | 'blush' | 'ear' | 'combo'>,
+): ResolvedLive2DCueExpression {
+  const weights = createZeroLive2DExpressionWeights();
+  let hasExpression = false;
+  let eyeVfx: Live2DEyeVfxMode = 'none';
+  let hasEyeVfx = false;
+  let earMode: Live2DEarPoseMode = 'neutral';
+  let hasEarMode = false;
+
+  if (cue.combo) {
+    switch (cue.combo.trim().toLowerCase()) {
+      case 'tsundere_retort':
+        weights.pout = 1.0;
+        weights.blush = 0.9;
+        earMode = 'flat';
+        hasExpression = true;
+        hasEarMode = true;
+        break;
+      case 'eureka_flash':
+        weights.happy = 0.68;
+        eyeVfx = 'star_eyes';
+        earMode = 'perk';
+        hasExpression = true;
+        hasEyeVfx = true;
+        hasEarMode = true;
+        break;
+      case 'blank_out':
+        weights.surprised = 0.3;
+        eyeVfx = 'spiral_eyes';
+        earMode = 'droop';
+        hasExpression = true;
+        hasEyeVfx = true;
+        hasEarMode = true;
+        break;
+      case 'flustered_intern':
+        weights.blush = 0.95;
+        weights.surprised = 0.62;
+        earMode = 'flick';
+        hasExpression = true;
+        hasEarMode = true;
+        break;
+      case 'off_duty_ritual':
+        weights.relaxed = 0.78;
+        weights.happy = 0.35;
+        earMode = 'neutral';
+        hasExpression = true;
+        hasEarMode = true;
+        break;
+      default:
+        break;
+    }
+  }
+
+  if (cue.mood) {
+    const lower = cue.mood.trim().toLowerCase();
+    switch (lower) {
+      case 'happy':
+      case 'joy':
+      case 'cheerful':
+      case 'excited':
+      case 'smile':
+        weights.happy = Math.max(weights.happy, 0.85);
+        hasExpression = true;
+        break;
+      case 'happy_bright':
+        weights.happy = Math.max(weights.happy, 0.92);
+        weights.blush = Math.max(weights.blush, 0.42);
+        hasExpression = true;
+        break;
+      case 'angry':
+      case 'mad':
+      case 'annoyed':
+      case 'furious':
+        weights.angry = Math.max(weights.angry, 0.85);
+        hasExpression = true;
+        break;
+      case 'sad':
+      case 'down':
+      case 'upset':
+        weights.sad = Math.max(weights.sad, 0.78);
+        hasExpression = true;
+        break;
+      case 'relaxed':
+      case 'calm':
+      case 'chill':
+      case 'cozy':
+        weights.relaxed = Math.max(weights.relaxed, 0.8);
+        hasExpression = true;
+        break;
+      case 'surprised':
+      case 'shocked':
+      case 'amazed':
+      case 'curious':
+      case 'confused':
+        weights.surprised = Math.max(weights.surprised, 0.82);
+        hasExpression = true;
+        break;
+      case 'neutral':
+        weights.neutral = Math.max(weights.neutral, 1.0);
+        hasExpression = true;
+        break;
+      case 'neutral_warm':
+        weights.neutral = Math.max(weights.neutral, 0.35);
+        weights.happy = Math.max(weights.happy, 0.32);
+        weights.relaxed = Math.max(weights.relaxed, 0.35);
+        hasExpression = true;
+        break;
+      case 'gentle_curious':
+        weights.relaxed = Math.max(weights.relaxed, 0.48);
+        weights.surprised = Math.max(weights.surprised, 0.28);
+        hasExpression = true;
+        break;
+      case 'blush':
+      case 'shy':
+      case 'embarrassed':
+        weights.blush = Math.max(weights.blush, 0.95);
+        weights.relaxed = Math.max(weights.relaxed, 0.2);
+        hasExpression = true;
+        break;
+      case 'flustered':
+        weights.blush = Math.max(weights.blush, 0.92);
+        weights.surprised = Math.max(weights.surprised, 0.38);
+        hasExpression = true;
+        break;
+      case 'pout':
+      case 'tsundere':
+      case 'sulky':
+      case 'grumpy':
+        weights.pout = Math.max(weights.pout, 0.95);
+        weights.blush = Math.max(weights.blush, 0.48);
+        hasExpression = true;
+        break;
+      case 'pout_blush':
+        weights.pout = Math.max(weights.pout, 0.92);
+        weights.blush = Math.max(weights.blush, 0.9);
+        hasExpression = true;
+        break;
+      case 'smirk':
+      case 'smug':
+      case 'confident':
+      case 'teasing':
+        weights.smirk = Math.max(weights.smirk, 0.92);
+        hasExpression = true;
+        break;
+      case "catsmile":
+      case "cat_smile":
+        weights.CatSmile = Math.max(weights.CatSmile, 0.95);
+        weights.happy = Math.max(weights.happy, 0.35);
+        hasExpression = true;
+        break;
+      case "winktongue":
+      case "wink_tongue":
+        weights.WinkTongue = Math.max(weights.WinkTongue, 0.95);
+        weights.blinkLeft = Math.max(weights.blinkLeft, 0.95);
+        weights.TongueOut = Math.max(weights.TongueOut, 0.85);
+        weights.blush = Math.max(weights.blush, 0.45);
+        hasExpression = true;
+        break;
+      case "tongueout":
+      case "tongue_out":
+        weights.TongueOut = Math.max(weights.TongueOut, 0.95);
+        weights.happy = Math.max(weights.happy, 0.25);
+        hasExpression = true;
+        break;
+      default: {
+        const moodEye = applyEyeTokenToState(cue.mood, weights);
+        if (moodEye.eyeVfx) {
+          eyeVfx = moodEye.eyeVfx;
+          hasEyeVfx = true;
+        }
+        if (moodEye.matchedChannel) {
+          hasExpression = true;
+        }
+        break;
+      }
+    }
+  }
+
+  const eyeFromVfx = applyEyeTokenToState(cue.vfx, weights);
+  if (eyeFromVfx.eyeVfx) {
+    eyeVfx = eyeFromVfx.eyeVfx;
+    hasEyeVfx = true;
+  }
+  if (eyeFromVfx.matchedChannel) {
+    hasExpression = true;
+  }
+
+  const eyeFromField = applyEyeTokenToState(cue.eye, weights);
+  if (eyeFromField.eyeVfx) {
+    eyeVfx = eyeFromField.eyeVfx;
+    hasEyeVfx = true;
+  }
+  if (eyeFromField.matchedChannel) {
+    hasExpression = true;
+  }
+
+  if (cue.blush === true) {
+    weights.blush = Math.max(weights.blush, 0.9);
+    hasExpression = true;
+  }
+
+  const mappedEar = mapPerformanceCueEarToLive2D(cue.ear);
+  if (mappedEar) {
+    earMode = mappedEar;
+    hasEarMode = true;
+  }
+
+  if (eyeVfx === "star_eyes") {
+    weights.EyeShrink = 0;
+    weights.EyeCross = 0;
+  } else if (eyeVfx === "dark_eyes") {
+    weights.EyeDilate = 0;
+    weights.EyeCross = 0;
+  }
+  if (weights.EyeDilate > 0.05 && weights.EyeShrink > 0.05) {
+    weights.EyeShrink = 0;
+  }
+
+  const fallbackPreset = inferFallbackPresetFromWeights(weights, eyeVfx, cue.mood);
+  return {
+    weights,
+    fallbackPreset,
+    eyeVfx,
+    earMode,
+    hasExpression: hasExpression || hasEyeVfx,
+    hasEyeVfx,
+    hasEarMode,
+  };
+}
+
 export function mapPerformanceCueGazeToLive2D(
   gaze: string | undefined,
 ): {
@@ -186,13 +550,13 @@ export function mapPerformanceCueGazeToLive2D(
 } | null {
   if (!gaze) return null;
   switch (gaze.trim().toLowerCase()) {
-    case 'camera':
+    case "camera":
       return { angleX: undefined, eyeBallX: undefined };
-    case 'avoid':
+    case "avoid":
       return { angleX: -18, eyeBallX: -0.65 };
-    case 'wander':
+    case "wander":
       return { angleX: 8, eyeBallX: 0.35 };
-    case 'point':
+    case "point":
       return { angleX: 0, eyeBallX: 0.5 };
     default:
       return null;
@@ -200,7 +564,7 @@ export function mapPerformanceCueGazeToLive2D(
 }
 
 export function mapPerformanceCueGestureToLive2D(
-  cue: Pick<PerformanceCue, 'gesture' | 'motion'>,
+  cue: Pick<PerformanceCue, "gesture" | "motion">,
 ): GestureId | null {
   if (cue.gesture) {
     const mapped = LIVE2D_GESTURE_MAP[cue.gesture as AvatarGesture];
@@ -283,10 +647,6 @@ interface QueuedLive2DSegmentCue {
   readonly context: Live2DBodyCueContext;
 }
 
-/**
- * Headless 2D choreography adapter owning segment cue queueing, turn fencing,
- * anticipation, TTS-wait state, and TTL gaze release (M8.4).
- */
 export class Live2DChoreographyAdapter {
   private readonly queue: QueuedLive2DSegmentCue[] = [];
   private activeTurnId = 0;
@@ -299,27 +659,11 @@ export class Live2DChoreographyAdapter {
     this.gazeTtlMs = Math.max(50, Math.round(gazeTtlMs));
   }
 
-  public getActiveTurnId(): number {
-    return this.activeTurnId;
-  }
-
-  public isWaitingForTts(): boolean {
-    return this.waitingForTts;
-  }
-
-  public getPendingQueueLength(): number {
-    return this.queue.length;
-  }
-
-  public setWaitingForTts(waiting: boolean): void {
-    this.waitingForTts = waiting;
-  }
-
-  public syncTurn(turnId: number): void {
-    if (turnId > this.activeTurnId) {
-      this.activeTurnId = turnId;
-    }
-  }
+  public getActiveTurnId(): number { return this.activeTurnId; }
+  public isWaitingForTts(): boolean { return this.waitingForTts; }
+  public getPendingQueueLength(): number { return this.queue.length; }
+  public setWaitingForTts(waiting: boolean): void { this.waitingForTts = waiting; }
+  public syncTurn(turnId: number): void { if (turnId > this.activeTurnId) this.activeTurnId = turnId; }
 
   public resetSessionTurn(turnId: number): void {
     this.activeTurnId = Math.max(0, turnId);
@@ -337,39 +681,25 @@ export class Live2DChoreographyAdapter {
     return this.activeSegmentKey !== `${turnId}:${segmentId}`;
   }
 
-  public enqueueSegmentCue(
-    turnId: number,
-    segmentId: number,
-    cue: PerformanceCue,
-    context: Live2DBodyCueContext,
-  ): void {
-    const idx = this.queue.findIndex(
-      (item) => item.turnId === turnId && item.segmentId === segmentId,
-    );
+  public enqueueSegmentCue(turnId: number, segmentId: number, cue: PerformanceCue, context: Live2DBodyCueContext): void {
+    const idx = this.queue.findIndex((item) => item.turnId === turnId && item.segmentId === segmentId);
     const entry: QueuedLive2DSegmentCue = { turnId, segmentId, cue, context };
-    if (idx >= 0) {
-      this.queue[idx] = entry;
-    } else {
-      this.queue.push(entry);
-    }
+    if (idx >= 0) this.queue[idx] = entry;
+    else this.queue.push(entry);
   }
 
   public startSegment(turnId: number, segmentId: number): QueuedLive2DSegmentCue | null {
     this.syncTurn(turnId);
     this.waitingForTts = false;
     this.activeSegmentKey = `${turnId}:${segmentId}`;
-    const idx = this.queue.findIndex(
-      (item) => item.turnId === turnId && item.segmentId === segmentId,
-    );
+    const idx = this.queue.findIndex((item) => item.turnId === turnId && item.segmentId === segmentId);
     if (idx < 0) return null;
     const [matched] = this.queue.splice(idx, 1);
     return matched ?? null;
   }
 
   public endSegment(turnId: number, segmentId: number): Live2DAlignmentSnapshot | null {
-    if (this.activeSegmentKey === `${turnId}:${segmentId}`) {
-      this.activeSegmentKey = null;
-    }
+    if (this.activeSegmentKey === `${turnId}:${segmentId}`) this.activeSegmentKey = null;
     return { appliedTimeScale: 1, endOverflowMs: 0 };
   }
 
@@ -379,11 +709,7 @@ export class Live2DChoreographyAdapter {
       this.gazeReleaseTimer = null;
       onRelease();
     }, this.gazeTtlMs);
-    if (
-      typeof this.gazeReleaseTimer === 'object' &&
-      this.gazeReleaseTimer !== null &&
-      'unref' in this.gazeReleaseTimer
-    ) {
+    if (typeof this.gazeReleaseTimer === "object" && this.gazeReleaseTimer !== null && "unref" in this.gazeReleaseTimer) {
       (this.gazeReleaseTimer as { unref?: () => void }).unref?.();
     }
   }
@@ -405,12 +731,8 @@ export class Live2DChoreographyAdapter {
   }
 }
 
-/**
- * 2D Live2D body realizer (BodyRealizer v2) consuming the shared SAIBA `PerformanceCue`
- * IR, segment timeline events, turn interruption fence, and `SomaticBiasProfile`.
- */
 export class Live2DBodyRealizer {
-  public readonly kind = 'live2d' as const;
+  public readonly kind = "live2d" as const;
   public readonly characterId?: string;
 
   private readonly target: Live2DBodyTarget;
@@ -423,34 +745,24 @@ export class Live2DBodyRealizer {
   private lastCue: PerformanceCue | null = null;
   private lastContext: Live2DBodyCueContext | null = null;
   private somaticBias: SomaticBiasProfile = clampSomaticBiasProfile({});
-  private trackedOutfit: VoiceBodyOutfit = 'work';
-  private trackedPosture: VoiceBodyPosture = 'stand';
+  private trackedOutfit: VoiceBodyOutfit = "work";
+  private trackedPosture: VoiceBodyPosture = "stand";
   private momentBurstTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(options: Live2DBodyRealizerOptions) {
     this.target = options.target;
-    if (options.characterId !== undefined) {
-      this.characterId = options.characterId;
-    }
+    if (options.characterId !== undefined) this.characterId = options.characterId;
     this.getBodyStateFn = options.getBodyState;
     this.onFoley = options.onFoley;
     this.onSomaticBias = options.onSomaticBias;
     this.adapter = new Live2DChoreographyAdapter(options.gazeTtlMs);
   }
 
-  public getAdapter(): Live2DChoreographyAdapter {
-    return this.adapter;
-  }
+  public getAdapter(): Live2DChoreographyAdapter { return this.adapter; }
 
   public getBodyState(): VoiceBodyState {
-    if (this.getBodyStateFn) {
-      return this.getBodyStateFn();
-    }
-    return {
-      posture: this.trackedPosture,
-      outfit: this.trackedOutfit,
-      lastInteractionSec: 0,
-    };
+    if (this.getBodyStateFn) return this.getBodyStateFn();
+    return { posture: this.trackedPosture, outfit: this.trackedOutfit, lastInteractionSec: 0 };
   }
 
   public attachTurnBus(bus: Live2DTurnBusLike): () => void {
@@ -473,44 +785,24 @@ export class Live2DBodyRealizer {
     const detach = () => {
       unsub();
       unsubReset?.();
-      if (this.turnBus === bus) {
-        this.turnBus = null;
-      }
-      if (this.detachTurnBusFn === detach) {
-        this.detachTurnBusFn = null;
-      }
+      if (this.turnBus === bus) this.turnBus = null;
+      if (this.detachTurnBusFn === detach) this.detachTurnBusFn = null;
     };
     this.detachTurnBusFn = detach;
     return detach;
   }
 
-  public applyPerformanceCue(
-    cue: PerformanceCue,
-    context: Live2DBodyCueContext = {},
-  ): Live2DCueOutcome {
+  public applyPerformanceCue(cue: PerformanceCue, context: Live2DBodyCueContext = {}): Live2DCueOutcome {
     const turnId = context.turnId ?? cue.turnId ?? this.turnBus?.getCurrentTurnId();
     const baseFlags = context.guardFlags ? [...context.guardFlags] : [];
-    if (
-      (turnId !== undefined && this.turnBus?.isStale(turnId)) ||
-      this.adapter.isStaleTurn(turnId)
-    ) {
-      return {
-        accepted: false,
-        reason: 'stale_turn',
-        clientGuardFlags: [...baseFlags, 'stale_turn_dropped'],
-      };
+    if ((turnId !== undefined && this.turnBus?.isStale(turnId)) || this.adapter.isStaleTurn(turnId)) {
+      return { accepted: false, reason: "stale_turn", clientGuardFlags: [...baseFlags, "stale_turn_dropped"] };
     }
-
     const segmentId = cue.segmentId ?? context.segmentId;
-    if (
-      segmentId !== undefined &&
-      turnId !== undefined &&
-      this.adapter.shouldQueueSegment(turnId, segmentId)
-    ) {
+    if (segmentId !== undefined && turnId !== undefined && this.adapter.shouldQueueSegment(turnId, segmentId)) {
       this.adapter.enqueueSegmentCue(turnId, segmentId, cue, context);
       return { accepted: true, clientGuardFlags: baseFlags };
     }
-
     this.executeCueNow(cue, context);
     return { accepted: true, clientGuardFlags: baseFlags };
   }
@@ -518,38 +810,35 @@ export class Live2DBodyRealizer {
   private executeCueNow(cue: PerformanceCue, context: Live2DBodyCueContext): void {
     this.lastCue = cue;
     this.lastContext = context;
-    if (cue.outfit) {
-      this.trackedOutfit = cue.outfit;
-    }
+    if (cue.outfit) this.trackedOutfit = cue.outfit;
 
-    const expression = mapPerformanceCueMoodToLive2DExpression(cue.mood);
-    if (expression) {
-      this.target.setExpression(expression);
-    } else if (cue.blush) {
-      this.target.setExpression('shy');
+    const resolved = mapPerformanceCueToLive2DExpression(cue);
+    if (resolved.hasExpression) {
+      this.target.setExpression(resolved.fallbackPreset);
+      this.target.setExpressionWeights?.(resolved.weights, {
+        fallbackPreset: resolved.fallbackPreset,
+        eyeVfx: resolved.eyeVfx,
+        ...(resolved.hasEarMode ? { earMode: resolved.earMode } : {}),
+      });
+    } else {
+      if (resolved.hasEyeVfx) this.target.setEyeVfx?.(resolved.eyeVfx);
+      if (resolved.hasEarMode) this.target.setEarMode?.(resolved.earMode);
     }
 
     const gaze = mapPerformanceCueGazeToLive2D(cue.gaze);
     if (gaze) {
-      this.target.setParamOverride('angleX', gaze.angleX);
-      this.target.setParamOverride('eyeBallX', gaze.eyeBallX);
+      this.target.setParamOverride("angleX", gaze.angleX);
+      this.target.setParamOverride("eyeBallX", gaze.eyeBallX);
       if (gaze.angleX !== undefined || gaze.eyeBallX !== undefined) {
-        this.adapter.scheduleGazeRelease(() => {
-          this.clearGazeOverrides();
-        });
+        this.adapter.scheduleGazeRelease(() => { this.clearGazeOverrides(); });
       } else {
         this.adapter.clearGazeTimer();
       }
     }
 
     const gesture = mapPerformanceCueGestureToLive2D(cue);
-    if (gesture) {
-      this.target.triggerGesture(gesture);
-    }
-
-    if (cue.foleyCategory) {
-      this.onFoley?.(cue.foleyCategory);
-    }
+    if (gesture) this.target.triggerGesture(gesture);
+    if (cue.foleyCategory) this.onFoley?.(cue.foleyCategory);
   }
 
   public applySegmentAnticipation(
@@ -557,14 +846,10 @@ export class Live2DBodyRealizer {
     segmentId: number,
     _leadMs: number,
   ): Live2DAnticipationOutcome | null {
-    if (this.turnBus?.isStale(turnId) || this.adapter.isStaleTurn(turnId)) {
-      return null;
-    }
+    if (this.turnBus?.isStale(turnId) || this.adapter.isStaleTurn(turnId)) return null;
     this.adapter.syncTurn(turnId);
-    if (segmentId === 0) {
-      this.target.triggerGesture('earTwitch');
-    }
-    return { accepted: true, foleyCue: segmentId === 0 ? 'breath_inhale' : null };
+    if (segmentId === 0) this.target.triggerGesture("earTwitch");
+    return { accepted: true, foleyCue: segmentId === 0 ? "breath_inhale" : null };
   }
 
   public onSegmentStart(
@@ -573,26 +858,14 @@ export class Live2DBodyRealizer {
     _timing: Live2DSegmentTiming = {},
   ): Live2DCueOutcome | null {
     if (this.turnBus?.isStale(turnId) || this.adapter.isStaleTurn(turnId)) {
-      return {
-        accepted: false,
-        reason: 'stale_turn',
-        clientGuardFlags: ['stale_turn_dropped'],
-      };
+      return { accepted: false, reason: "stale_turn", clientGuardFlags: ["stale_turn_dropped"] };
     }
     const queued = this.adapter.startSegment(turnId, segmentId);
-    if (queued) {
-      this.executeCueNow(queued.cue, queued.context);
-    }
+    if (queued) this.executeCueNow(queued.cue, queued.context);
     return { accepted: true, clientGuardFlags: [] };
   }
 
-  public onSegmentTimingUpdate(
-    _turnId: number,
-    _segmentId: number,
-    _actualDurationMs: number,
-  ): void {
-    // 2D procedural gestures and lip-sync adapt continuously to live audio stream.
-  }
+  public onSegmentTimingUpdate(_turnId: number, _segmentId: number, _actualDurationMs: number): void {}
 
   public onSegmentEnd(turnId: number, segmentId: number): Live2DAlignmentSnapshot | null {
     return this.adapter.endSegment(turnId, segmentId);
@@ -601,9 +874,9 @@ export class Live2DBodyRealizer {
   public setWaitingForTts(waiting: boolean): void {
     this.adapter.setWaitingForTts(waiting);
     if (waiting) {
-      this.target.setParamOverride('angleX', 6);
-      this.target.setParamOverride('eyeBallX', 0.25);
-      this.target.triggerGesture('nod');
+      this.target.setParamOverride("angleX", 6);
+      this.target.setParamOverride("eyeBallX", 0.25);
+      this.target.triggerGesture("nod");
     } else {
       this.clearGazeOverrides();
     }
@@ -611,7 +884,7 @@ export class Live2DBodyRealizer {
 
   public applySomaticPriming(priming: PreVerbalSomaticPriming): void {
     const cue = somaticPrimingToPerformanceCue(priming);
-    this.executeCueNow(cue, { source: 'filler', priority: 1 });
+    this.executeCueNow(cue, { source: "filler", priority: 1 });
   }
 
   public applySomaticBias(bias: SomaticBiasProfile | null): void {
@@ -620,15 +893,23 @@ export class Live2DBodyRealizer {
     this.onSomaticBias?.(this.somaticBias);
   }
 
-  public triggerPokeReaction(zone: 'head' | 'body'): void {
-    if (zone === 'head') {
-      this.target.setExpression('shy');
-      this.target.triggerGesture('earTwitch');
+  public triggerPokeReaction(zone: "head" | "body"): void {
+    if (zone === "head") {
+      this.target.setExpression("shy");
+      this.target.setExpressionWeights?.(
+        { blush: 0.92, happy: 0.32, relaxed: 0.25 },
+        { fallbackPreset: "shy", earMode: "flick" },
+      );
+      this.target.triggerGesture("earTwitch");
       this.target.triggerGust?.(0.95, -0.45);
     } else {
-      this.target.setExpression('surprised');
-      this.target.triggerGesture('earTwitch');
-      this.target.triggerGesture('tailSwish');
+      this.target.setExpression("surprised");
+      this.target.setExpressionWeights?.(
+        { surprised: 0.82, blush: 0.52 },
+        { fallbackPreset: "surprised", earMode: "perk" },
+      );
+      this.target.triggerGesture("earTwitch");
+      this.target.triggerGesture("tailSwish");
       this.target.triggerGust?.(1.1, -0.2);
     }
   }
@@ -663,13 +944,13 @@ export class Live2DBodyRealizer {
 
     emitPulse();
     this.momentBurstTimer = setInterval(emitPulse, 60);
-    if (
-      typeof this.momentBurstTimer === 'object' &&
-      this.momentBurstTimer !== null &&
-      'unref' in this.momentBurstTimer
-    ) {
+    if (typeof this.momentBurstTimer === "object" && this.momentBurstTimer !== null && "unref" in this.momentBurstTimer) {
       (this.momentBurstTimer as { unref?: () => void }).unref?.();
     }
+  }
+
+  public isMomentLipSyncBurstActive(): boolean {
+    return this.momentBurstTimer !== null;
   }
 
   public clearMomentLipSyncBurst(): void {
@@ -681,8 +962,8 @@ export class Live2DBodyRealizer {
 
   private clearGazeOverrides(): void {
     this.adapter.clearGazeTimer();
-    this.target.setParamOverride('angleX', undefined);
-    this.target.setParamOverride('eyeBallX', undefined);
+    this.target.setParamOverride("angleX", undefined);
+    this.target.setParamOverride("eyeBallX", undefined);
   }
 
   public resetTurn(): void {
@@ -700,21 +981,11 @@ export class Live2DBodyRealizer {
     this.applyLipSync(null);
   }
 
-  public getLastPerformanceCue(): PerformanceCue | null {
-    return this.lastCue;
-  }
-
-  public getLastContext(): Live2DBodyCueContext | null {
-    return this.lastContext;
-  }
-
-  public getSomaticBias(): SomaticBiasProfile {
-    return this.somaticBias;
-  }
+  public getLastPerformanceCue(): PerformanceCue | null { return this.lastCue; }
+  public getLastContext(): Live2DBodyCueContext | null { return this.lastContext; }
+  public getSomaticBias(): SomaticBiasProfile { return this.somaticBias; }
 }
 
-export function createLive2DBodyRealizer(
-  options: Live2DBodyRealizerOptions,
-): Live2DBodyRealizer {
+export function createLive2DBodyRealizer(options: Live2DBodyRealizerOptions): Live2DBodyRealizer {
   return new Live2DBodyRealizer(options);
 }

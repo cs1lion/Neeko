@@ -6,11 +6,16 @@ import {
   sampleShowcaseAt,
   showcaseSampleToSignal,
 } from "./engine/showcase-sequence.js";
+import type { SomaticBiasProfile } from "@neeko/protocol";
 import type {
   EngineSettings,
   ExpressionId,
   FrameSnapshot,
   GestureId,
+  Live2DEarPoseMode,
+  Live2DExpressionSetOptions,
+  Live2DExpressionWeights,
+  Live2DEyeVfxMode,
   RigManifest,
   RigParameters,
   StudioMeshBundle,
@@ -44,6 +49,13 @@ export interface NeekoLive2DPlayer {
   readonly lipSync: AudioLipSyncDriver;
   readonly signalBus: SignalBus;
   setExpression: (expr: ExpressionId) => void;
+  setExpressionWeights: (
+    weights: Partial<Live2DExpressionWeights> | null,
+    options?: Live2DExpressionSetOptions,
+  ) => void;
+  setEyeVfx: (vfx: Live2DEyeVfxMode) => void;
+  setEarMode: (earMode: Live2DEarPoseMode) => void;
+  setSomaticBias: (bias: SomaticBiasProfile) => void;
   triggerGesture: (gesture: GestureId) => void;
   setCameraPreset: (preset: CameraPresetId) => void;
   setParamOverride: <K extends keyof RigParameters>(key: K, value: RigParameters[K] | undefined) => void;
@@ -199,7 +211,20 @@ export async function createNeekoLive2DPlayer(
     lipSync,
     signalBus,
     setExpression(expr) {
-      signalBus.expression = expr;
+      signalBus.setExpression(expr);
+    },
+    setExpressionWeights(weights, options) {
+      signalBus.setExpressionWeights(weights, options);
+    },
+    setEyeVfx(vfx) {
+      signalBus.setEyeVfx(vfx);
+    },
+    setEarMode(earMode) {
+      signalBus.setEarMode(earMode);
+    },
+    setSomaticBias(bias) {
+      runtime.settings.smileBaseline = Math.max(-0.5, Math.min(0.5, bias.smileBaseline));
+      runtime.settings.blushSensitivity = Math.max(0.5, Math.min(1.8, 1 + bias.blushSensitivity * 0.6));
     },
     triggerGesture(gesture) {
       runtime.triggerGesture(gesture);

@@ -2,6 +2,9 @@ import type {
   CompiledPartMesh,
   EngineSettings,
   ExpressionId,
+  Live2DEarPoseMode,
+  Live2DExpressionWeights,
+  Live2DEyeVfxMode,
   PartFrameState,
   PartManifestEntry,
   RigManifest,
@@ -143,8 +146,13 @@ function deformMouthBoundary(
     ny = restLipY + dy * (0.72 + 0.16 * mouth.openY) + mouth.upperArchPx * centerEnv;
   }
 
-  // Cute upturned corners shared identically across cavity & both lips
+  // Cute upturned corners, sly smirk asymmetry & cat-smile W-arch
   ny -= mouth.cornerLiftPx * u2 * 0.58;
+  ny -= mouth.asymmetryPx * u * 0.52;
+  if (mouth.catArchBoost > 0.01) {
+    const centerDip = Math.exp(-u2 * 7.5);
+    ny -= mouth.catArchBoost * 3.4 * centerDip;
+  }
   return [nx, ny];
 }
 
@@ -227,6 +235,9 @@ export class NeekoMeshDeformer {
     micro: MicroLifeFrame,
     settings: EngineSettings,
     timeSec: number,
+    channels?: Live2DExpressionWeights,
+    eyeVfx: Live2DEyeVfxMode = "none",
+    earMode: Live2DEarPoseMode = "neutral",
   ): PartFrameState[] {
     const nx = clamp(params.angleX / 30, -1, 1);
     const ny = clamp(params.angleY / 30, -1, 1);
@@ -329,27 +340,79 @@ export class NeekoMeshDeformer {
     const neckPitchUpTuck = Math.max(0, sinPitch) * 34.0;
     const neckYawMicroShift = sinYaw * 4.0;
 
-    // Expression & per-eye wink / closed-happy transition states
-    const happyW = exprWeights.happy;
-    const surpW = exprWeights.surprised;
-    const shyW = exprWeights.shy;
+    // 19-dim continuous expression + eyeVfx + per-eye wink transition states
+    const happyW = channels ? channels.happy : exprWeights.happy;
+    const surpW = channels ? channels.surprised : exprWeights.surprised;
+    const shyW = channels ? channels.blush : exprWeights.shy;
+    const angryW = channels ? channels.angry : 0;
+    const sadW = channels ? channels.sad : 0;
+    const relaxedW = channels ? channels.relaxed : 0;
+    const poutW = channels ? channels.pout : 0;
+    const smirkW = channels ? channels.smirk : 0;
+    const catSmileW = channels ? channels.CatSmile : 0;
+    const winkTongueW = channels ? channels.WinkTongue : 0;
+    const eyeDilateW = channels ? channels.EyeDilate : 0;
+    const eyeShrinkW = channels ? channels.EyeShrink : 0;
+    const eyeSquintW = channels ? channels.EyeSquint : 0;
+    const eyeCrossW = channels ? channels.EyeCross : 0;
+    const blinkLeftW = channels ? channels.blinkLeft : 0;
+    const blinkRightW = channels ? channels.blinkRight : 0;
+    const isStarEyes = eyeVfx === "star_eyes";
+    const isDarkEyes = eyeVfx === "dark_eyes";
+    const isSpiralEyes = eyeVfx === "spiral_eyes";
 
-    const happyEyeAlpha = smoothstep(0.32, 0.72, happyW);
-    const preHappyClose = 1 - smoothstep(0.0, 0.48, happyW);
+    const keepOpenForEyeChannel = clamp(
+      Math.max(
+        isStarEyes ? 1 : 0,
+        isDarkEyes ? 1 : 0,
+        isSpiralEyes ? 1 : 0,
+        eyeDilateW,
+        eyeShrinkW,
+        eyeSquintW,
+        eyeCrossW,
+        winkTongueW,
+        catSmileW * 0.65,
+      ),
+      0,
+      1,
+    );
+    const effectiveHappyClosed = happyW * (1 - keepOpenForEyeChannel * 0.85);
+    const happyEyeAlpha = smoothstep(0.32, 0.72, effectiveHappyClosed);
+    const preHappyClose = 1 - smoothstep(0.0, 0.48, effectiveHappyClosed);
 
-    // Crisp, expressive one-eye wink detection: when one eye closes while the other stays open,
-    // crossfade ONLY the winking eye into the hand-drawn crescent happy-closed art (Expr_Eye_Closed_Happy_*)
-    // instead of squashing sclera+iris into a harsh flat slit!
-    const winkR = smoothstep(0.42, 0.08, params.eyeOpenR) * smoothstep(0.50, 0.85, params.eyeOpenL);
-    const winkL = smoothstep(0.42, 0.08, params.eyeOpenL) * smoothstep(0.50, 0.85, params.eyeOpenR);
+    const paramWinkR = smoothstep(0.42, 0.08, params.eyeOpenR) * smoothstep(0.50, 0.85, params.eyeOpenL);
+    const paramWinkL = smoothstep(0.42, 0.08, params.eyeOpenL) * smoothstep(0.50, 0.85, params.eyeOpenR);
+    const explicitWinkR = blinkRightW * (1 - blinkLeftW * 0.75);
+    const explicitWinkL = Math.max(blinkLeftW, winkTongueW) * (1 - blinkRightW * 0.75);
+    const winkR = clamp(Math.max(paramWinkR, explicitWinkR), 0, 1);
+    const winkL = clamp(Math.max(paramWinkL, explicitWinkL), 0, 1);
     const closedHappyAlphaR = clamp(Math.max(happyEyeAlpha, winkR), 0, 1);
     const closedHappyAlphaL = clamp(Math.max(happyEyeAlpha, winkL), 0, 1);
     const openEyeVisR = 1 - closedHappyAlphaR;
     const openEyeVisL = 1 - closedHappyAlphaL;
 
-    const effEyeOpenR = clamp(params.eyeOpenR * preHappyClose, 0, 1);
-    const effEyeOpenL = clamp(params.eyeOpenL * preHappyClose, 0, 1);
-    const effEyeSmile = clamp(Math.max(params.eyeSmile, happyW, winkR * 0.75, winkL * 0.75), 0, 1);
+    const lidSquintMod = clamp(
+      1 - eyeSquintW * 0.42 - relaxedW * 0.24 - angryW * 0.14 - sadW * 0.12 + surpW * 0.1,
+      0.35,
+      1.08,
+    );
+    const effEyeOpenR = clamp(params.eyeOpenR * preHappyClose * lidSquintMod, 0, 1);
+    const effEyeOpenL = clamp(params.eyeOpenL * preHappyClose * lidSquintMod, 0, 1);
+    const effEyeSmile = clamp(
+      Math.max(
+        params.eyeSmile,
+        happyW,
+        catSmileW * 0.72,
+        relaxedW * 0.35,
+        smirkW * 0.25,
+        winkR * 0.75,
+        winkL * 0.75,
+      ),
+      0,
+      1,
+    );
+    const starEyeStrength = clamp(Math.max(isStarEyes ? 1 : 0, surpW, eyeCrossW * 0.85), 0, 1);
+    const highlightDim = isDarkEyes ? 0.06 : 1 - starEyeStrength * 0.85;
 
     const hiddenSet = settings.hiddenPartIds.length > 0 ? new Set(settings.hiddenPartIds) : null;
     const results: PartFrameState[] = [];
@@ -376,11 +439,16 @@ export class NeekoMeshDeformer {
           opacity = settings.bangShadowOpacity;
         } else if (id === "Expr_Blush_R" || id === "Expr_Blush_L") {
           const winkBoost = Math.max(winkR, winkL) * 0.72;
-          const blushStrength = clamp(
-            Math.max(happyW * 0.92, shyW * 1.0, surpW * 0.25, winkBoost),
-            0,
-            1,
+          const blushBase = Math.max(
+            happyW * 0.92,
+            shyW * 1.0,
+            surpW * 0.25,
+            poutW * 0.72,
+            catSmileW * 0.45,
+            winkTongueW * 0.65,
+            winkBoost,
           );
+          const blushStrength = clamp(blushBase * clamp(settings.blushSensitivity, 0.5, 1.8), 0, 1);
           opacity = (part.opacity / 255.0) * blushStrength;
           visible = opacity > 0.01;
         } else if (id === "Mouth_Skin_Mask_Upper" || id === "Mouth_Skin_Mask_Lower") {
@@ -392,9 +460,11 @@ export class NeekoMeshDeformer {
         } else if (id === "Mouth_Teeth_Upper") {
           opacity = mouth.rigAlpha * mouth.teethVisibility;
           visible = opacity > 0.01;
+        } else if (id === "Mouth_Tongue") {
+          opacity = mouth.tongueAlpha;
+          visible = opacity > 0.01;
         } else if (
           id === "Mouth_Cavity" ||
-          id === "Mouth_Tongue" ||
           id === "Mouth_Lip_Lower" ||
           id === "Mouth_Lip_Upper"
         ) {
@@ -413,16 +483,16 @@ export class NeekoMeshDeformer {
           opacity = closedHappyAlphaL;
           visible = opacity > 0.01;
         } else if (id === "Expr_Eye_Star_R") {
-          opacity = surpW * openEyeVisR;
+          opacity = starEyeStrength * openEyeVisR;
           visible = opacity > 0.01;
         } else if (id === "Expr_Eye_Star_L") {
-          opacity = surpW * openEyeVisL;
+          opacity = starEyeStrength * openEyeVisL;
           visible = opacity > 0.01;
         } else if (id === "Eye_Highlight_Main_R" || id === "Eye_Highlight_Sub_R") {
-          opacity = openEyeVisR * (1 - surpW * 0.85);
+          opacity = openEyeVisR * highlightDim;
           visible = opacity > 0.01;
         } else if (id === "Eye_Highlight_Main_L" || id === "Eye_Highlight_Sub_L") {
-          opacity = openEyeVisL * (1 - surpW * 0.85);
+          opacity = openEyeVisL * highlightDim;
           visible = opacity > 0.01;
         } else if (
           id === "Eye_Sclera_R" ||
@@ -546,7 +616,26 @@ export class NeekoMeshDeformer {
           y += phys.bounce * 3.5;
         } else if (id === "Ear_Cat_R" || id === "Ear_Cat_L") {
           const twitch = isRightSide ? micro.earTwitchR : micro.earTwitchL;
-          const emotionRot = sideSign * (shyW * 0.14 - surpW * 0.1 + happyW * 0.05);
+          const earPoseRot =
+            earMode === "perk"
+              ? -0.14
+              : earMode === "droop"
+                ? 0.22
+                : earMode === "flat"
+                  ? 0.34
+                  : earMode === "flick"
+                    ? Math.sin(timeSec * 14.0) * 0.14
+                    : 0;
+          const emotionRot =
+            sideSign *
+            (shyW * 0.14 -
+              surpW * 0.1 +
+              happyW * 0.05 -
+              catSmileW * 0.08 +
+              sadW * 0.2 +
+              angryW * 0.28 +
+              poutW * 0.12 +
+              earPoseRot);
           const physRot = phys ? phys.seg[0] * 0.14 + phys.bounce * sideSign * 0.08 : 0;
           const totalRot = emotionRot + physRot + sideSign * twitch * 0.16;
           const tipBend = totalRot * (0.45 + 0.75 * t);
@@ -651,16 +740,19 @@ export class NeekoMeshDeformer {
         } else if (id === "Eye_Sclera_R" || id === "Eye_Sclera_L") {
           const open = isRightSide ? effEyeOpenR : effEyeOpenL;
           const [, ecy] = isRightSide ? this.eyeCenters.R : this.eyeCenters.L;
-          const closeLineY = ecy + 12.0 - effEyeSmile * 17.0;
+          const closeLineY = ecy + 12.0 - effEyeSmile * 17.0 + eyeSquintW * 6.0;
           const scaleY = 0.03 + 0.97 * open;
           y = closeLineY + (y - closeLineY) * scaleY;
+          if (y < ecy && eyeSquintW > 0.01) {
+            y += eyeSquintW * 12.0 * (1 - 0.3 * lat * lat);
+          }
           if (y > ecy && effEyeSmile > 0.01) {
             y -= effEyeSmile * 6.0 * Math.max(0, 1 - lat * lat);
           }
         } else if (id === "Eye_Lash_Upper_R" || id === "Eye_Lash_Upper_L") {
           const open = isRightSide ? effEyeOpenR : effEyeOpenL;
           const [, ecy] = isRightSide ? this.eyeCenters.R : this.eyeCenters.L;
-          const closeLineY = ecy + 12.0 - effEyeSmile * 17.0;
+          const closeLineY = ecy + 12.0 - effEyeSmile * 17.0 + eyeSquintW * 6.0;
           const closeAmt = 1 - open;
           const archCurve = Math.max(0, 1 - lat * lat);
           const rebound = phys ? phys.bounce * 2.2 : 0;
@@ -668,7 +760,7 @@ export class NeekoMeshDeformer {
             closeLineY +
             (y - (ecy - 26)) * (0.28 + 0.72 * open) -
             effEyeSmile * 5.5 * archCurve * closeAmt;
-          y = y * open + targetY * closeAmt + rebound;
+          y = y * open + targetY * closeAmt + rebound + eyeSquintW * 11.5 * archCurve;
         } else if (id === "Eye_Lash_Lower_R" || id === "Eye_Lash_Lower_L") {
           const archCurve = Math.max(0, 1 - lat * lat);
           const open = isRightSide ? effEyeOpenR : effEyeOpenL;
@@ -687,8 +779,19 @@ export class NeekoMeshDeformer {
           const jellyX = phys ? 1.0 + clamp(phys.seg[0] * 0.035, -0.05, 0.05) : 1.0;
           const jellyY = phys ? 1.0 - clamp(phys.bounce * 0.04, -0.06, 0.06) : 1.0;
           const starPulse = id.startsWith("Expr_Eye_Star_") ? 1.0 + 0.045 * Math.sin(timeSec * 6.5) : 1.0;
-          x = ecx + gx + (x - ecx) * jellyX * starPulse * winkSparkle;
-          y = ecy + gy + (y - ecy) * jellyY * starPulse * winkSparkle;
+          const pupilScale = clamp(
+            1.0 + eyeDilateW * 0.16 - eyeShrinkW * 0.22 - (isDarkEyes ? 0.06 : 0),
+            0.72,
+            1.22,
+          );
+          const crossShiftX = -sideSign * eyeCrossW * 5.5;
+          const spiralDx = isSpiralEyes ? Math.cos(timeSec * 9.0 + (isRightSide ? 0 : Math.PI)) * 3.8 : 0;
+          const spiralDy = isSpiralEyes ? Math.sin(timeSec * 9.0 + (isRightSide ? 0 : Math.PI)) * 3.8 : 0;
+          if (eyeCrossW > 0.05 && id.startsWith("Expr_Eye_Star_")) {
+            [x, y] = rotate2D(x, y, ecx, ecy, eyeCrossW * 0.785);
+          }
+          x = ecx + gx + crossShiftX + spiralDx + (x - ecx) * jellyX * starPulse * winkSparkle * pupilScale;
+          y = ecy + gy + spiralDy + (y - ecy) * jellyY * starPulse * winkSparkle * pupilScale;
         } else if (
           id === "Eye_Highlight_Main_R" ||
           id === "Eye_Highlight_Sub_R" ||
@@ -718,15 +821,31 @@ export class NeekoMeshDeformer {
         } else if (id === "Eyebrow_R" || id === "Eyebrow_L") {
           const winkSide = isRightSide ? winkR : winkL;
           const winkOther = isRightSide ? winkL : winkR;
+          const smirkShiftY = (isLeftSide ? -5.0 : 2.5) * smirkW;
           const browShiftY =
             -params.browY * 12.0 +
             this.happyBrowDy * happyW -
             10.5 * surpW +
             3.0 * shyW +
+            10.0 * angryW +
+            4.5 * sadW +
+            4.5 * poutW +
+            5.5 * eyeSquintW -
+            2.5 * relaxedW +
+            smirkShiftY +
             11.0 * winkSide -
             4.5 * winkOther;
           const browRot =
-            sideSign * (happyW * -0.045 + surpW * 0.06 - shyW * 0.11 - winkSide * 0.065 + winkOther * 0.035);
+            sideSign *
+            (happyW * -0.045 +
+              surpW * 0.06 -
+              shyW * 0.11 -
+              angryW * 0.22 +
+              sadW * 0.19 -
+              poutW * 0.1 +
+              (isLeftSide ? 0.08 : -0.05) * smirkW -
+              winkSide * 0.065 +
+              winkOther * 0.035);
           [x, y] = rotate2D(x, y, px, py, browRot);
           y += browShiftY;
         } else if (id === "Expr_Blush_R" || id === "Expr_Blush_L") {
@@ -735,9 +854,22 @@ export class NeekoMeshDeformer {
         } else if (id === "Mouth_Closed_Smile") {
           const [mcx, mcy] = this.mouthCenter;
           const dx = x - mcx;
-          const u2 = clamp((dx / 40.0) * (dx / 40.0), 0, 1);
-          x = mcx + dx * (0.94 + 0.08 * mouth.widthX);
-          y = mcy + (y - mcy) - mouth.cornerLiftPx * u2 * 0.55 + mouth.openRaw * 2.5 * (1 - u2);
+          const u = clamp(dx / 40.0, -1.25, 1.25);
+          const u2 = clamp(u * u, 0, 1);
+          const poutWidthMul = 1.0 - mouth.poutFactor * 0.28;
+          x = mcx + dx * (0.94 + 0.08 * mouth.widthX) * poutWidthMul;
+          const catWCurve = mouth.catArchBoost > 0.01
+            ? -3.8 * mouth.catArchBoost * Math.exp(-u2 * 7.0) + 2.8 * mouth.catArchBoost * u2 * (1 - u2) * 4.0
+            : 0;
+          const poutLift = -mouth.poutFactor * 3.5 * (1 - u2 * 0.7);
+          y =
+            mcy +
+            (y - mcy) -
+            mouth.cornerLiftPx * u2 * 0.55 -
+            mouth.asymmetryPx * u * 0.52 +
+            catWCurve +
+            poutLift +
+            mouth.openRaw * 2.5 * (1 - u2);
         } else if (
           id === "Mouth_Cavity" ||
           id === "Mouth_Lip_Upper" ||

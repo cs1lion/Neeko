@@ -1,32 +1,30 @@
-import type { ExpressionId, VowelWeights } from "./types.js";
+import type { ExpressionId, Live2DExpressionWeights, VowelWeights } from "./types.js";
 
 export interface MouthPose {
   /** Opacities for each mouth layer (0..1) */
   closedSmileAlpha: number;
   rigAlpha: number;
+  tongueAlpha: number;
   exprHappyAlpha: number;
   exprSurprisedOAlpha: number;
   /** Petite anime AEIOU curvilinear deformation controls */
   openRaw: number; // 0..1 raw speech openness
-  openY: number; // 0.14..0.88 effective cavity vertical scale
-  widthX: number; // 0.36..0.96 petite anime horizontal width scale
-  roundness: number; // 0..1 corner rounding & cute oval shape for O/U
-  cornerLiftPx: number; // positive = cute upturned smile corners
+  openY: number; // 0.12..0.88 effective cavity vertical scale
+  widthX: number; // 0.28..1.04 petite anime horizontal width scale
+  roundness: number; // 0..1 corner rounding & cute oval shape for O/U/pout
+  cornerLiftPx: number; // positive = cute upturned smile corners, negative = frown/angry
+  asymmetryPx: number; // positive = sly smirk lifting one corner
+  catArchBoost: number; // 0..1 cute "w" cat-smile upper-lip arch
+  poutFactor: number; // 0..1 puffed pout pursing
   upperArchPx: number; // subtle cat-smile / bow arch on upper lip
   lowerDropPx: number; // soft lower-lip belly curve
   teethShiftY: number;
-  teethVisibility: number; // 0..1 hides teeth cleanly on cute O/U
+  teethVisibility: number; // 0..1 hides teeth cleanly on cute O/U/pout/tongue
   tongueShiftY: number;
   tongueScaleY: number;
 }
 
-/**
- * Petite, kawaii anime VTuber AEIOU vowel targets.
- * Base Mouth_Cavity art is a large 102x61px open laugh, so speech targets scale it
- * into delicate, expressive anime proportions (small cute O/U, sweet smiling I/E, peach-shaped A).
- */
 const VOWEL_SHAPES = {
-  //        openScale  widthX  roundness  cornerLift  upperArch  teethY  teethVis  tongueY
   a: { openScale: 0.86, widthX: 0.74, roundness: 0.22, cornerLift: 3.2, upperArch: -1.4, teethY: 0.0, teethVis: 0.95, tongueY: 1.5 },
   e: { openScale: 0.48, widthX: 0.82, roundness: 0.06, cornerLift: 5.5, upperArch: -0.8, teethY: -1.0, teethVis: 1.0, tongueY: 0.5 },
   i: { openScale: 0.30, widthX: 0.88, roundness: 0.0, cornerLift: 6.8, upperArch: -0.4, teethY: -1.6, teethVis: 0.92, tongueY: -0.5 },
@@ -44,7 +42,7 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
 }
 
 /**
- * Continuous petite anime AEIOU lip-sync & expression mouth solver.
+ * Continuous petite anime AEIOU lip-sync & 19-dim expression mouth solver.
  */
 export function solveMouthPose(
   mouthOpenY: number,
@@ -52,9 +50,21 @@ export function solveMouthPose(
   vowels: VowelWeights,
   exprWeights: Record<ExpressionId, number>,
   speaking: boolean,
+  channels?: Live2DExpressionWeights,
 ): MouthPose {
   const openRaw = clamp(mouthOpenY, 0, 1);
   const form = clamp(mouthForm, -1, 1);
+
+  const happyW = channels ? channels.happy : exprWeights.happy;
+  const surpW = channels ? channels.surprised : exprWeights.surprised;
+  const shyW = channels ? channels.blush : exprWeights.shy;
+  const angryW = channels ? channels.angry : 0;
+  const sadW = channels ? channels.sad : 0;
+  const relaxedW = channels ? channels.relaxed : 0;
+  const poutW = channels ? channels.pout : 0;
+  const smirkW = channels ? channels.smirk : 0;
+  const catSmileW = channels ? channels.CatSmile : 0;
+  const tongueOutW = channels ? Math.max(channels.TongueOut, channels.WinkTongue) : 0;
 
   const vSum = vowels.a + vowels.e + vowels.i + vowels.u + vowels.o;
   const wa = vSum > 1e-4 ? vowels.a / vSum : 0.72;
@@ -112,54 +122,90 @@ export function solveMouthPose(
     wu * VOWEL_SHAPES.u.teethVis +
     wo * VOWEL_SHAPES.o.teethVis;
 
-  const tongueShiftY =
+  const tongueShiftYBase =
     wa * VOWEL_SHAPES.a.tongueY +
     we * VOWEL_SHAPES.e.tongueY +
     wi * VOWEL_SHAPES.i.tongueY +
     wu * VOWEL_SHAPES.u.tongueY +
     wo * VOWEL_SHAPES.o.tongueY;
 
-  // Blend in emotional mouthForm + expression bias (keep cute upturned corners)
-  const happyBias = exprWeights.happy * 0.4;
-  const surpBias = exprWeights.surprised * 0.45;
-  const shyBias = exprWeights.shy * 0.25;
-  const effForm = clamp(form + happyBias - surpBias * 0.4 - shyBias * 0.12, -1, 1);
+  const happyBias = happyW * 0.4 + catSmileW * 0.35 + relaxedW * 0.16;
+  const surpBias = surpW * 0.45;
+  const shyBias = shyW * 0.2;
+  const negativeBias = angryW * 0.55 + sadW * 0.45 + poutW * 0.35;
+  const effForm = clamp(
+    form + happyBias + smirkW * 0.18 - surpBias * 0.4 - shyBias * 0.1 - negativeBias,
+    -1,
+    1,
+  );
 
-  widthX = clamp(widthX + effForm * 0.08 - surpBias * 0.1, 0.36, 0.96);
-  roundness = clamp(roundness + surpBias * 0.35 - Math.max(0, effForm) * 0.14, 0, 1);
-  cornerLiftPx += effForm * 3.8;
+  widthX = clamp(
+    widthX + effForm * 0.08 + catSmileW * 0.1 + smirkW * 0.05 - surpBias * 0.1 - poutW * 0.26 - sadW * 0.07,
+    0.28,
+    1.04,
+  );
+  roundness = clamp(
+    roundness + surpBias * 0.35 + poutW * 0.42 - Math.max(0, effForm) * 0.14 - angryW * 0.18,
+    0,
+    1,
+  );
+  cornerLiftPx +=
+    effForm * 3.8 +
+    catSmileW * 5.0 +
+    relaxedW * 2.0 +
+    smirkW * 1.8 -
+    angryW * 5.2 -
+    sadW * 4.6 -
+    poutW * 2.8;
 
-  // Tight, clean handoff between closed smile and open AEIOU rig (zero double-mouth ghosting!)
-  const speakActive = speaking || openRaw > 0.035;
-  const closedFadeOut = 1 - smoothstep(0.025, 0.07, openRaw);
-  const rigFadeIn = smoothstep(0.04, 0.105, openRaw);
+  const asymmetryPx = smirkW * 6.5;
 
-  const speakYield = speakActive ? smoothstep(0.03, 0.12, openRaw) : 0;
-  const exprHappyAlpha = exprWeights.happy * (1 - speakYield);
-  const exprSurprisedOAlpha = exprWeights.surprised * (1 - speakYield);
+  const effectiveOpenRaw = Math.max(openRaw, tongueOutW * 0.46);
+  const speakActive = speaking || effectiveOpenRaw > 0.035;
+  const closedFadeOut = 1 - smoothstep(0.025, 0.07, effectiveOpenRaw);
+  const rigFadeIn = smoothstep(0.04, 0.105, effectiveOpenRaw);
+
+  const speakYield = speakActive ? smoothstep(0.03, 0.12, effectiveOpenRaw) : 0;
+  const specializedSuppress = clamp(
+    Math.max(catSmileW * 0.9, poutW * 0.95, smirkW * 0.9, tongueOutW, angryW * 0.8, sadW * 0.8),
+    0,
+    1,
+  );
+  const exprHappyAlpha = happyW * (1 - speakYield) * (1 - specializedSuppress);
+  const exprSurprisedOAlpha = surpW * (1 - speakYield) * (1 - tongueOutW);
   const staticExprCover = clamp(exprHappyAlpha + exprSurprisedOAlpha, 0, 1);
 
   const closedSmileAlpha = closedFadeOut * (1 - staticExprCover);
   const rigAlpha = rigFadeIn * (1 - staticExprCover * (1 - speakYield));
+  const tongueAlpha = clamp(Math.max(rigAlpha, tongueOutW * (1 - exprSurprisedOAlpha * 0.8)), 0, 1);
 
-  const shapedOpen = Math.pow(openRaw, 0.9);
+  const shapedOpen = Math.pow(effectiveOpenRaw, 0.9);
   const effectiveOpenY = clamp(0.12 + shapedOpen * targetOpenScale * 0.84, 0.12, 0.88);
+  const teethVis = clamp(
+    teethVisBase * smoothstep(0.16, 0.32, effectiveOpenY) * (1 - poutW * 0.85) * (1 - tongueOutW * 0.55),
+    0,
+    1,
+  );
 
   return {
     closedSmileAlpha,
     rigAlpha,
+    tongueAlpha,
     exprHappyAlpha,
     exprSurprisedOAlpha,
-    openRaw,
+    openRaw: effectiveOpenRaw,
     openY: effectiveOpenY,
     widthX,
     roundness,
     cornerLiftPx,
-    upperArchPx: upperArchBase * shapedOpen,
-    lowerDropPx: 2.6 * shapedOpen * (0.55 + 0.65 * roundness),
+    asymmetryPx,
+    catArchBoost: clamp(catSmileW, 0, 1),
+    poutFactor: clamp(poutW, 0, 1),
+    upperArchPx: upperArchBase * shapedOpen - catSmileW * 2.8,
+    lowerDropPx: 2.6 * shapedOpen * (0.55 + 0.65 * roundness) + tongueOutW * 2.4,
     teethShiftY: teethShiftY * shapedOpen,
-    teethVisibility: clamp(teethVisBase * smoothstep(0.16, 0.32, effectiveOpenY), 0, 1),
-    tongueShiftY: tongueShiftY * shapedOpen + (1 - effectiveOpenY) * 5.0,
-    tongueScaleY: clamp(0.52 + 0.42 * effectiveOpenY, 0.44, 0.96),
+    teethVisibility: teethVis,
+    tongueShiftY: tongueShiftYBase * shapedOpen + (1 - effectiveOpenY) * 5.0 + tongueOutW * 9.5,
+    tongueScaleY: clamp(0.52 + 0.42 * effectiveOpenY + tongueOutW * 0.26, 0.44, 1.18),
   };
 }

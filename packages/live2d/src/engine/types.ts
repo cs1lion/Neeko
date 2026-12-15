@@ -1,5 +1,98 @@
 export type ExpressionId = "neutral" | "happy" | "surprised" | "shy";
 
+/**
+ * 19-dim continuous expression channels aligned 1:1 with the 3D VRM
+ * `EXPRESSION_CHANNELS` vocabulary (12 base + 7 M8.2 custom channels).
+ */
+export const LIVE2D_EXPRESSION_CHANNELS = [
+  "happy",
+  "angry",
+  "sad",
+  "relaxed",
+  "surprised",
+  "neutral",
+  "blink",
+  "blinkLeft",
+  "blinkRight",
+  "blush",
+  "pout",
+  "smirk",
+  "CatSmile",
+  "WinkTongue",
+  "TongueOut",
+  "EyeDilate",
+  "EyeShrink",
+  "EyeSquint",
+  "EyeCross",
+] as const;
+
+export type Live2DExpressionChannel = (typeof LIVE2D_EXPRESSION_CHANNELS)[number];
+
+export type Live2DExpressionWeights = Record<Live2DExpressionChannel, number>;
+
+export type Live2DEyeVfxMode = "none" | "star_eyes" | "dark_eyes" | "spiral_eyes";
+
+export type Live2DEarPoseMode = "neutral" | "perk" | "droop" | "flat" | "flick";
+
+export interface Live2DExpressionSetOptions {
+  readonly eyeVfx?: Live2DEyeVfxMode;
+  readonly earMode?: Live2DEarPoseMode;
+  readonly fallbackPreset?: ExpressionId;
+}
+
+export function createZeroLive2DExpressionWeights(): Live2DExpressionWeights {
+  return {
+    happy: 0,
+    angry: 0,
+    sad: 0,
+    relaxed: 0,
+    surprised: 0,
+    neutral: 0,
+    blink: 0,
+    blinkLeft: 0,
+    blinkRight: 0,
+    blush: 0,
+    pout: 0,
+    smirk: 0,
+    CatSmile: 0,
+    WinkTongue: 0,
+    TongueOut: 0,
+    EyeDilate: 0,
+    EyeShrink: 0,
+    EyeSquint: 0,
+    EyeCross: 0,
+  };
+}
+
+export function createNeutralLive2DExpressionWeights(): Live2DExpressionWeights {
+  const weights = createZeroLive2DExpressionWeights();
+  weights.neutral = 1;
+  return weights;
+}
+
+export function expressionIdToLive2DWeights(id: ExpressionId): Live2DExpressionWeights {
+  const weights = createZeroLive2DExpressionWeights();
+  switch (id) {
+    case "happy":
+      weights.happy = 1;
+      weights.blush = 0.72;
+      return weights;
+    case "surprised":
+      weights.surprised = 1;
+      weights.EyeDilate = 0.35;
+      return weights;
+    case "shy":
+      weights.neutral = 0.35;
+      weights.blush = 1;
+      weights.relaxed = 0.2;
+      return weights;
+    case "neutral":
+    default:
+      weights.neutral = 1;
+      return weights;
+  }
+}
+
 export type GestureId = "blink" | "nod" | "shake" | "earTwitch" | "tailSwish";
 
 export interface VowelWeights {
@@ -115,8 +208,14 @@ export interface LiveSignalFrame {
   mouthOpenY: number;
   mouthForm: number;
   vowels: VowelWeights;
-  /** Target expression */
+  /** Target legacy 4-dim expression preset (kept for backward compatibility) */
   expression: ExpressionId;
+  /** Optional 19-dim continuous expression targets (overrides legacy preset when provided) */
+  expressionTargets?: Partial<Live2DExpressionWeights>;
+  /** Optional eye VFX overlay mode */
+  eyeVfx?: Live2DEyeVfxMode;
+  /** Optional cat-ear pose mode */
+  earMode?: Live2DEarPoseMode;
   /** Optional turn interruption fence for voice agents */
   turnId: number;
   /** Manual parameter overrides (undefined keys use autonomous + pointer values) */
@@ -167,6 +266,8 @@ export interface EngineSettings {
   bangShadowEnabled: boolean;
   bangShadowOpacity: number; // 0..1
   lipSyncGain: number; // 0.4..1.8
+  smileBaseline: number; // -0.5..0.5 somatic smile baseline bias
+  blushSensitivity: number; // 0.5..1.8 somatic blush sensitivity multiplier
   hiddenPartIds: string[];
 }
 
@@ -186,6 +287,9 @@ export interface FrameSnapshot {
   turnId: number;
   params: RigParameters;
   expressionWeights: Record<ExpressionId, number>;
+  expressionChannels: Live2DExpressionWeights;
+  eyeVfx: Live2DEyeVfxMode;
+  earMode: Live2DEarPoseMode;
   vowels: VowelWeights;
   parts: PartFrameState[];
   holoUniforms: {
