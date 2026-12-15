@@ -37,7 +37,7 @@ const DEFAULT_CHROME =
       : '/usr/bin/google-chrome');
 
 const USAGE =
-  'Usage: node scripts/rendering-lab/qa-capture.mjs [--start-dev] [--out <dir>] [--url <url>] [--chrome <path>] [--only case_a,case_b] [--settle <ms>] [--load-timeout <ms>] [--hair-spec <0..2>] [--mtoon-rim <0..2>] [--mtoon-soft <-0.3..0.3>] [--keep-browser]';
+  'Usage: node scripts/rendering-lab/qa-capture.mjs [--start-dev] [--out <dir>] [--url <url>] [--chrome <path>] [--only case_a,case_b] [--settle <ms>] [--load-timeout <ms>] [--hair-spec <0..2>] [--mtoon-rim <0..2>] [--mtoon-soft <-0.3..0.3>] [--profile-button <label>] [--keep-browser]';
 
 function parseNumberOption(flag, raw, { allowZero }) {
   const value = Number(raw);
@@ -59,6 +59,7 @@ function parseArgs(argv) {
     hairSpecDefault: 1,
     mtoonRimDefault: 1,
     mtoonSoftDefault: 0,
+    profileButton: null,
     keepBrowser: false,
   };
   for (let i = 0; i < argv.length; i++) {
@@ -112,6 +113,8 @@ function parseArgs(argv) {
         throw new Error(`--mtoon-soft expects a finite value in [-0.3, 0.3], got: ${softRaw}`);
       }
       opts.mtoonSoftDefault = soft;
+    } else if (flag === '--profile-button') {
+      opts.profileButton = value();
     }
     else throw new Error(`Unknown option: ${flag}`);
   }
@@ -614,6 +617,13 @@ async function main() {
       if (!ok) throw new Error(`Button not found: ${label}`);
     };
 
+    if (opts.profileButton) {
+      await clickButton(opts.profileButton);
+      await sleep(800);
+      await waitLoaded();
+      await sleep(1200);
+    }
+
     const setSliderByLabel = async (label, value) => {
       const ok = await cdp.eval(`(() => {
         const lab = [...document.querySelectorAll('label')].find((l) => {
@@ -640,11 +650,16 @@ async function main() {
       await clickButton('基线');
       await clickButton('Normal');
       await clickButton('自动');
-      await setSliderByLabel('方位角', 36);
-      await setSliderByLabel('仰角', 44);
-      await setSliderByLabel('头发高光强度', opts.hairSpecDefault);
-      await setSliderByLabel('Rim 强度', opts.mtoonRimDefault);
-      await setSliderByLabel('明暗柔和度', opts.mtoonSoftDefault);
+      if (opts.profileButton) {
+        await clickButton(opts.profileButton);
+        await sleep(250);
+      } else {
+        await setSliderByLabel('方位角', 36);
+        await setSliderByLabel('仰角', 44);
+        await setSliderByLabel('头发高光强度', opts.hairSpecDefault);
+        await setSliderByLabel('Rim 强度', opts.mtoonRimDefault);
+        await setSliderByLabel('明暗柔和度', opts.mtoonSoftDefault);
+      }
       await sleep(300);
     };
 

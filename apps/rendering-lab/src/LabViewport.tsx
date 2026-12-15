@@ -6,9 +6,14 @@ import {
   computeTurntableLightPosition,
   createAvatarQaMaterialCache,
   createLookDevComposerPipeline,
+  DEFAULT_ANIME_MATERIAL_CONFIG,
+  DEFAULT_EYE_SHADER_CONFIG,
   disposeAvatarQaMaterialCache,
   LOOKDEV_LIGHTING_MATRIX,
+  syncAnimeMaterialController,
   syncDesktopCelLighting,
+  syncEyeShaderConfig,
+  syncEyeShaderLighting,
   syncFaceSdfFromHeadObject,
   TONE_MAPPING_EXPOSURE,
   type AvatarQaMaterialCache,
@@ -54,7 +59,10 @@ import { collectLabTextureRows, type LabTextureRow } from './texture-inspector.j
 
 export const DEFAULT_NEEKO_VRM_URL = '/models/neeko.vrm';
 export const DEFAULT_FACE_SDF_URL = '/models/neeko_face_sdf.png';
+export const DEFAULT_FACE_SHADOW_MASK_URL = '/models/neeko_g4_face_shadow_mask.png';
 export const DEFAULT_HAIR_SPEC_MASK_URL = '/models/neeko_hair_spec_mask.png';
+export const DEFAULT_HAIR_FLOW_MAP_URL = '/models/neeko_hair_flow_map.png';
+export const DEFAULT_HAIR_STRAND_MASK_URL = '/models/neeko_hair_strand_mask.png';
 
 /**
  * Resolves the default model URL from the optional `?model=/models/<file>.vrm`
@@ -232,6 +240,7 @@ function buildLabModelInspection(asset: NormalizedVrmAsset): LabModelInspection 
 
   const textureRows = collectLabTextureRows(asset.vrm.scene, {
     faceSdfTexture: asset.faceSdfTexture,
+    faceShadowMaskTexture: asset.faceShadowMaskTexture,
     hairSpecMaskTexture: asset.hairSpecMaskTexture,
   });
 
@@ -276,6 +285,7 @@ function LabScene({
   const measurementRef = useRef<VrmMeasurement>(DEFAULT_VRM_MEASUREMENT);
 
   const keyLightRef = useRef<THREE.DirectionalLight | null>(null);
+  const fillLightRef = useRef<THREE.DirectionalLight | null>(null);
   const rimLightRef = useRef<THREE.DirectionalLight | null>(null);
   const hemiLightRef = useRef<THREE.HemisphereLight | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
@@ -314,11 +324,14 @@ function LabScene({
   // Resolve effective lighting colors & intensities from preset + profile overrides
   const resolvedLighting = useMemo(() => {
     if (lightingPreset === 'default') {
+      const fill = profile.lighting.fillLight;
       return {
         bgColorHex: 0x131622,
         floorTintHex: 0x262b3d,
         keyColor: new THREE.Color(profile.lighting.keyLight.colorHex),
         keyIntensity: profile.lighting.keyLight.intensity,
+        fillColor: new THREE.Color(fill?.colorHex ?? '#bcc8ff'),
+        fillIntensity: fill?.enabled ? fill.intensity : 0,
         rimColor: new THREE.Color(profile.lighting.rimLight.colorHex),
         rimIntensity: profile.lighting.rimLight.intensity,
         hemiSkyHex: 0xf4ecff,
@@ -334,6 +347,8 @@ function LabScene({
       floorTintHex: matrix.floorTintHex,
       keyColor: new THREE.Color(matrix.keyColorHex),
       keyIntensity: matrix.keyIntensity * keyScale,
+      fillColor: new THREE.Color('#bcc8ff'),
+      fillIntensity: 0,
       rimColor: new THREE.Color(matrix.rimColorHex),
       rimIntensity: matrix.rimIntensity,
       hemiSkyHex: matrix.hemiSkyHex,
@@ -470,6 +485,8 @@ function LabScene({
     applyPresetToCamera(activePreset);
   }, [activePreset, presetRequestSeq, fovOverride]);
 
+  const animeMaterialEnabled = Boolean(profile.materialRules.celExtension.animeMaterial?.enabled);
+
   // 5. Load / swap VRM model via @neeko/vrm-adapter and strictly dispose previous GPU resources
   useEffect(() => {
     let cancelled = false;
@@ -486,7 +503,10 @@ function LabScene({
                   profile: profileRef.current,
                   sidecarMaps: {
                     faceSdfUrl: DEFAULT_FACE_SDF_URL,
+                    faceShadowMaskUrl: DEFAULT_FACE_SHADOW_MASK_URL,
                     hairSpecMaskUrl: DEFAULT_HAIR_SPEC_MASK_URL,
+                    hairFlowMapUrl: DEFAULT_HAIR_FLOW_MAP_URL,
+                    hairStrandMaskUrl: DEFAULT_HAIR_STRAND_MASK_URL,
                   },
                   displayName: defaultUrl.split('/').pop() ?? 'neeko.vrm',
                 });
@@ -494,6 +514,11 @@ function LabScene({
             : await loadVrmFromFile(modelSource.file, {
                 renderer: gl,
                 profile: profileRef.current,
+                sidecarMaps: {
+                  faceShadowMaskUrl: DEFAULT_FACE_SHADOW_MASK_URL,
+                  hairFlowMapUrl: DEFAULT_HAIR_FLOW_MAP_URL,
+                  hairStrandMaskUrl: DEFAULT_HAIR_STRAND_MASK_URL,
+                },
               });
 
         if (cancelled) {
@@ -550,7 +575,7 @@ function LabScene({
     return () => {
       cancelled = true;
     };
-  }, [gl, modelSource]);
+  }, [gl, modelSource, animeMaterialEnabled]);
 
   // Cleanup active VRM + QA cache on unmount
   useEffect(() => {
@@ -620,8 +645,33 @@ function LabScene({
       handle.uniforms.uSdfSoftness.value = sdf.softness;
       handle.uniforms.uSdfSssIntensity.value = sdf.sssIntensity;
       handle.uniforms.uSdfShadowStrength.value = sdf.enabled ? sdf.shadowStrength : 0;
+      handle.uniforms.uHasFaceShadowMaskMap.value =
+        handle.uniforms.uFaceShadowMaskMap.value ? 1 : 0;
+      handle.uniforms.uFaceShadowMaskStrength.value = sdf.maskStrength ?? 0.7;
+      handle.uniforms.uBangShadowStrength.value = sdf.bangShadowStrength ?? 0.42;
     }
   }, [profile.materialRules.celExtension.faceSdf]);
+
+  // 7b. Sync Anime Material live uniforms when attached
+  useEffect(() => {
+    const ctrl = assetRef.current?.animeMaterialController;
+    if (!ctrl) return;
+    const animeCfg = profile.materialRules.celExtension.animeMaterial;
+    syncAnimeMaterialController(
+      ctrl,
+      animeCfg ?? { ...DEFAULT_ANIME_MATERIAL_CONFIG, enabled: false },
+    );
+  }, [profile.materialRules.celExtension.animeMaterial]);
+
+  // 7c. Sync G4 Eye Shader live uniforms when attached
+  useEffect(() => {
+    const handles = assetRef.current?.eyeShaderHandles;
+    if (!handles || handles.length === 0) return;
+    syncEyeShaderConfig(
+      handles,
+      profile.materialRules.celExtension.eyeShader ?? DEFAULT_EYE_SHADER_CONFIG,
+    );
+  }, [profile.materialRules.celExtension.eyeShader, modelSource]);
 
   // 8. Low-frequency telemetry publisher (outside useFrame to obey Rule 5c)
   useEffect(() => {
@@ -661,6 +711,16 @@ function LabScene({
     if (keyLightRef.current) {
       keyLightRef.current.position.set(keyPos[0], keyPos[1], keyPos[2]);
     }
+    if (fillLightRef.current && currentProfile.lighting.fillLight?.enabled) {
+      const fill = currentProfile.lighting.fillLight;
+      const fillPos = computeTurntableLightPosition(
+        fill.azimuthDeg + spinOffsetDegRef.current,
+        fill.elevationDeg,
+        3.2,
+        1.1,
+      );
+      fillLightRef.current.position.set(fillPos[0], fillPos[1], fillPos[2]);
+    }
     if (rimLightRef.current) {
       const rimPos = computeTurntableLightPosition(effectiveAzimuth + 150, 28, 3.2, 1.2);
       rimLightRef.current.position.set(rimPos[0], rimPos[1], rimPos[2]);
@@ -695,6 +755,10 @@ function LabScene({
 
       if (asset.desktopCelHandles.length > 0) {
         syncDesktopCelLighting(asset.desktopCelHandles, keyDirScratchRef.current, headNode);
+      }
+
+      if (asset.eyeShaderHandles && asset.eyeShaderHandles.length > 0) {
+        syncEyeShaderLighting(asset.eyeShaderHandles, keyDirScratchRef.current);
       }
     }
 
@@ -749,6 +813,13 @@ function LabScene({
         shadow-camera-right={1.8}
         shadow-camera-top={2.2}
         shadow-camera-bottom={-0.6}
+      />
+
+      <directionalLight
+        ref={fillLightRef}
+        position={[-2.4, 2.0, 1.8]}
+        color={resolvedLighting.fillColor}
+        intensity={resolvedLighting.fillIntensity}
       />
 
       <directionalLight

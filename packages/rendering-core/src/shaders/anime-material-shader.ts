@@ -838,6 +838,7 @@ function attachSingleMaterial(
   mesh: THREE.Object3D,
 ): boolean {
   if (material.isOutline === true) return false;
+  if (material.name.toLowerCase().includes('eye_cornea')) return false;
   if (controller.attachedMaterials.has(material)) return false;
 
   const role = resolveAnimeMaterialRole(material, mesh);
@@ -914,6 +915,9 @@ export function attachAnimeMaterialToRoot(
       seen.add(mat);
       if (mat.isOutline === true) {
         skippedOutlineCount += 1;
+        continue;
+      }
+      if (mat.name.toLowerCase().includes('eye_cornea')) {
         continue;
       }
       if (attachSingleMaterial(controller, mat, obj)) {

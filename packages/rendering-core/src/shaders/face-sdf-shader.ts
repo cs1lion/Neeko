@@ -16,6 +16,10 @@ export interface FaceSdfUniforms {
   uSdfSssInnerColor: { value: THREE.Color };
   uSdfSssIntensity: { value: number };
   uSdfShadowStrength: { value: number };
+  uFaceShadowMaskMap: { value: THREE.Texture | null };
+  uHasFaceShadowMaskMap: { value: number };
+  uFaceShadowMaskStrength: { value: number };
+  uBangShadowStrength: { value: number };
 }
 
 export interface FaceSdfShaderOptions {
@@ -35,6 +39,12 @@ export interface FaceSdfShaderOptions {
   shadowStrength?: number;
   /** Initial world-space light direction vector (from surface toward light). */
   lightDirection?: THREE.Vector3;
+  /** Optional G4 Face Shadow Mask texture (R: eye/nose shadow protection, G: forehead bang shadow). */
+  shadowMaskTexture?: THREE.Texture | null;
+  /** Eye/nose shadow protection strength [0, 1] (default 0.70). */
+  maskStrength?: number;
+  /** Forehead bang shadow attenuation strength [0, 1] (default 0.42). */
+  bangShadowStrength?: number;
 }
 
 export interface FaceSdfShaderHandle {
@@ -76,6 +86,10 @@ uniform vec3 uSdfSssOuterColor;
 uniform vec3 uSdfSssInnerColor;
 uniform float uSdfSssIntensity;
 uniform float uSdfShadowStrength;
+uniform sampler2D uFaceShadowMaskMap;
+uniform float uHasFaceShadowMaskMap;
+uniform float uFaceShadowMaskStrength;
+uniform float uBangShadowStrength;
 varying vec2 vFaceSdfUv;
 
 void computeFaceSdfShading(
@@ -109,6 +123,11 @@ const FACE_SDF_SHADING_INJECT = /* glsl */ `
         float sdfLit = shading;
         computeFaceSdfShading( shadow, sdfLit, faceSdfSss );
         shading = mix( shading, sdfLit, clamp( uSdfShadowStrength, 0.0, 1.0 ) );
+      }
+      if ( uHasFaceShadowMaskMap > 0.5 ) {
+        vec2 maskRg = texture2D( uFaceShadowMaskMap, vFaceSdfUv ).rg;
+        shading = mix( shading, 1.0, clamp( maskRg.r * uFaceShadowMaskStrength, 0.0, 0.85 ) );
+        shading = min( shading, 1.0 - clamp( maskRg.g * uBangShadowStrength, 0.0, 0.85 ) * 0.72 );
       }
     #endif
 
@@ -170,6 +189,11 @@ export function injectFaceSdfGlsl(
         computeFaceSdfShading( shadow, sdfLit, faceSdfSss );
         shading = mix( shading, sdfLit, clamp( uSdfShadowStrength, 0.0, 1.0 ) );
       }
+      if ( uHasFaceShadowMaskMap > 0.5 ) {
+        vec2 maskRg = texture2D( uFaceShadowMaskMap, vFaceSdfUv ).rg;
+        shading = mix( shading, 1.0, clamp( maskRg.r * uFaceShadowMaskStrength, 0.0, 0.85 ) );
+        shading = min( shading, 1.0 - clamp( maskRg.g * uBangShadowStrength, 0.0, 0.85 ) * 0.72 );
+      }
     #endif`,
     );
     patchedFrag = patchedFrag.replaceAll(
@@ -227,10 +251,20 @@ export function patchMToonFaceSdfShader(
     if (options.lightDirection) {
       existing.uniforms.uSdfLightDir.value.copy(options.lightDirection).normalize();
     }
+    if (options.shadowMaskTexture !== undefined) {
+      setFaceShadowMaskTexture(existing, options.shadowMaskTexture);
+    }
+    if (options.maskStrength !== undefined) {
+      existing.uniforms.uFaceShadowMaskStrength.value = options.maskStrength;
+    }
+    if (options.bangShadowStrength !== undefined) {
+      existing.uniforms.uBangShadowStrength.value = options.bangShadowStrength;
+    }
     return existing;
   }
 
   const sdfTexture = options.sdfTexture ?? null;
+  const shadowMaskTexture = options.shadowMaskTexture ?? null;
   const uniforms: FaceSdfUniforms = {
     uFaceSdfMap: { value: sdfTexture },
     uHasFaceSdfMap: { value: sdfTexture ? 1 : 0 },
@@ -245,6 +279,10 @@ export function patchMToonFaceSdfShader(
     uSdfSssInnerColor: { value: new THREE.Color(options.sssInnerColor ?? DEFAULT_FACE_SDF_SSS_INNER_HEX) },
     uSdfSssIntensity: { value: options.sssIntensity ?? 0.38 },
     uSdfShadowStrength: { value: options.shadowStrength ?? 1.0 },
+    uFaceShadowMaskMap: { value: shadowMaskTexture },
+    uHasFaceShadowMaskMap: { value: shadowMaskTexture ? 1 : 0 },
+    uFaceShadowMaskStrength: { value: options.maskStrength ?? 0.7 },
+    uBangShadowStrength: { value: options.bangShadowStrength ?? 0.42 },
   };
 
   const matUniforms = material.uniforms as Record<string, { value: unknown }>;
@@ -259,13 +297,17 @@ export function patchMToonFaceSdfShader(
   matUniforms.uSdfSssInnerColor = uniforms.uSdfSssInnerColor;
   matUniforms.uSdfSssIntensity = uniforms.uSdfSssIntensity;
   matUniforms.uSdfShadowStrength = uniforms.uSdfShadowStrength;
+  matUniforms.uFaceShadowMaskMap = uniforms.uFaceShadowMaskMap;
+  matUniforms.uHasFaceShadowMaskMap = uniforms.uHasFaceShadowMaskMap;
+  matUniforms.uFaceShadowMaskStrength = uniforms.uFaceShadowMaskStrength;
+  matUniforms.uBangShadowStrength = uniforms.uBangShadowStrength;
 
   const prevOnBeforeCompile = material.onBeforeCompile;
   const prevCacheKey = material.customProgramCacheKey;
 
   material.customProgramCacheKey = () => {
     const baseKey = typeof prevCacheKey === 'function' ? prevCacheKey.call(material) : '';
-    return `${baseKey}|neekoFaceSdf:v1`;
+    return `${baseKey}|neekoFaceSdf:v2`;
   };
 
   material.onBeforeCompile = (
@@ -291,6 +333,10 @@ export function patchMToonFaceSdfShader(
     shader.uniforms.uSdfSssInnerColor = uniforms.uSdfSssInnerColor;
     shader.uniforms.uSdfSssIntensity = uniforms.uSdfSssIntensity;
     shader.uniforms.uSdfShadowStrength = uniforms.uSdfShadowStrength;
+    shader.uniforms.uFaceShadowMaskMap = uniforms.uFaceShadowMaskMap;
+    shader.uniforms.uHasFaceShadowMaskMap = uniforms.uHasFaceShadowMaskMap;
+    shader.uniforms.uFaceShadowMaskStrength = uniforms.uFaceShadowMaskStrength;
+    shader.uniforms.uBangShadowStrength = uniforms.uBangShadowStrength;
   };
 
   material.needsUpdate = true;
@@ -323,6 +369,18 @@ export function setFaceSdfTexture(
   if (dualChannel !== undefined) {
     handle.uniforms.uSdfDualChannel.value = dualChannel ? 1 : 0;
   }
+}
+
+/**
+ * Binds or clears the G4 Face Shadow Mask texture (R: eye/nose protection, G: bang shadow)
+ * at runtime without reallocating shader programs.
+ */
+export function setFaceShadowMaskTexture(
+  handle: FaceSdfShaderHandle,
+  texture: THREE.Texture | null,
+): void {
+  handle.uniforms.uFaceShadowMaskMap.value = texture;
+  handle.uniforms.uHasFaceShadowMaskMap.value = texture ? 1 : 0;
 }
 
 /**

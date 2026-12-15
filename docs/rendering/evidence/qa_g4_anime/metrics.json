@@ -1,0 +1,1793 @@
+{
+  "qaDir": "docs/rendering/evidence/qa_g4_anime",
+  "capturedAt": "2026-12-15T02:46:26.296Z",
+  "runtimeErrors": {
+    "consoleErrors": [],
+    "exceptions": []
+  },
+  "method": {
+    "foregroundMask": "max-channel abs diff from top-left median background > 14; scene background-diff statistic (Loft floor/glow included), NOT a character matte",
+    "legacyKeys": "foregroundPct / foreground / bboxForegroundPct use the scene background-diff mask described above",
+    "regionBoxes": {
+      "faceSkin": [
+        0.38,
+        0.52,
+        0.62,
+        0.66
+      ],
+      "hairCrownDefault": [
+        0.3,
+        0.12,
+        0.7,
+        0.38
+      ],
+      "hairCrownHairCloseup": [
+        0.2,
+        0.25,
+        0.8,
+        0.68
+      ],
+      "jacket": [
+        0.3,
+        0.34,
+        0.7,
+        0.6
+      ]
+    },
+    "hairCrownNote": "mean over ALL pixels in the fixed normalized rectangle (luma>0.42 and saturation<0.38 for neutralBrightPct); includes background / cat-ear / face-skin pixels, not hair-only segmentation",
+    "calibratedForCanvas": [
+      1080,
+      852
+    ]
+  },
+  "cases": [
+    {
+      "id": "front_full",
+      "file": "docs/rendering/evidence/qa_g4_anime/front_full.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        4.0,
+        5.0,
+        14.0
+      ],
+      "foregroundPct": 42.89,
+      "bboxForegroundPct": {
+        "x": [
+          0.0,
+          100.0
+        ],
+        "y": [
+          9.2,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 394646,
+        "meanRGB": [
+          61.73,
+          64.28,
+          88.74
+        ],
+        "medianRGB": [
+          41.0,
+          48.0,
+          74.0
+        ],
+        "meanLuma": 0.2569,
+        "p95Luma": 0.6001,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 75.181,
+        "neutralBrightPct": 17.191,
+        "meanSaturation": 0.4093
+      },
+      "telemetry": {
+        "fps": 104,
+        "dc": 65,
+        "tris": "167,293"
+      },
+      "jacket": {
+        "pixels": 95472,
+        "meanRGB": [
+          51.7,
+          50.7,
+          68.01
+        ],
+        "medianRGB": [
+          10.0,
+          10.0,
+          28.0
+        ],
+        "meanLuma": 0.2046,
+        "p95Luma": 0.6152,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 65.806,
+        "neutralBrightPct": 24.343,
+        "meanSaturation": 0.5226
+      }
+    },
+    {
+      "id": "face_closeup",
+      "file": "docs/rendering/evidence/qa_g4_anime/face_closeup.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        4.0,
+        5.0,
+        14.0
+      ],
+      "foregroundPct": 47.93,
+      "bboxForegroundPct": {
+        "x": [
+          0.0,
+          100.0
+        ],
+        "y": [
+          6.9,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 441072,
+        "meanRGB": [
+          97.53,
+          92.91,
+          116.54
+        ],
+        "medianRGB": [
+          92.0,
+          90.0,
+          125.0
+        ],
+        "meanLuma": 0.3749,
+        "p95Luma": 0.6436,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 35.773,
+        "neutralBrightPct": 41.712,
+        "meanSaturation": 0.3686
+      },
+      "telemetry": {
+        "fps": 92,
+        "dc": 65,
+        "tris": "167,293"
+      },
+      "faceSkin": {
+        "pixels": 30940,
+        "meanRGB": [
+          140.79,
+          119.68,
+          114.96
+        ],
+        "medianRGB": [
+          173.0,
+          140.0,
+          127.0
+        ],
+        "meanLuma": 0.4856,
+        "p95Luma": 0.673,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 15.802,
+        "neutralBrightPct": 64.835,
+        "meanSaturation": 0.3557
+      },
+      "hairCrown": {
+        "pixels": 95904,
+        "meanRGB": [
+          54.04,
+          53.12,
+          82.47
+        ],
+        "medianRGB": [
+          48.0,
+          46.0,
+          77.0
+        ],
+        "meanLuma": 0.2174,
+        "p95Luma": 0.5793,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 62.528,
+        "neutralBrightPct": 9.911,
+        "meanSaturation": 0.4788
+      }
+    },
+    {
+      "id": "left_45",
+      "file": "docs/rendering/evidence/qa_g4_anime/left_45.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        4.0,
+        5.0,
+        14.0
+      ],
+      "foregroundPct": 42.44,
+      "bboxForegroundPct": {
+        "x": [
+          0.0,
+          100.0
+        ],
+        "y": [
+          4.3,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 390492,
+        "meanRGB": [
+          67.02,
+          66.63,
+          91.15
+        ],
+        "medianRGB": [
+          38.0,
+          44.0,
+          67.0
+        ],
+        "meanLuma": 0.2686,
+        "p95Luma": 0.6092,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 67.528,
+        "neutralBrightPct": 22.173,
+        "meanSaturation": 0.4009
+      },
+      "telemetry": {
+        "fps": 104,
+        "dc": 65,
+        "tris": "167,293"
+      },
+      "jacket": {
+        "pixels": 95472,
+        "meanRGB": [
+          65.15,
+          65.29,
+          91.16
+        ],
+        "medianRGB": [
+          38.0,
+          41.0,
+          89.0
+        ],
+        "meanLuma": 0.2633,
+        "p95Luma": 0.6224,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 55.635,
+        "neutralBrightPct": 30.806,
+        "meanSaturation": 0.4835
+      }
+    },
+    {
+      "id": "right_45",
+      "file": "docs/rendering/evidence/qa_g4_anime/right_45.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        4.0,
+        5.0,
+        14.0
+      ],
+      "foregroundPct": 42.98,
+      "bboxForegroundPct": {
+        "x": [
+          0.0,
+          100.0
+        ],
+        "y": [
+          4.3,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 395487,
+        "meanRGB": [
+          69.53,
+          68.66,
+          92.25
+        ],
+        "medianRGB": [
+          37.0,
+          43.0,
+          67.0
+        ],
+        "meanLuma": 0.2767,
+        "p95Luma": 0.6129,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 64.585,
+        "neutralBrightPct": 23.504,
+        "meanSaturation": 0.3998
+      },
+      "telemetry": {
+        "fps": 91,
+        "dc": 65,
+        "tris": "167,293"
+      },
+      "jacket": {
+        "pixels": 95472,
+        "meanRGB": [
+          65.59,
+          65.1,
+          88.33
+        ],
+        "medianRGB": [
+          42.0,
+          43.0,
+          85.0
+        ],
+        "meanLuma": 0.2623,
+        "p95Luma": 0.6398,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 54.811,
+        "neutralBrightPct": 29.807,
+        "meanSaturation": 0.4673
+      }
+    },
+    {
+      "id": "left_side",
+      "file": "docs/rendering/evidence/qa_g4_anime/left_side.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        4.0,
+        5.0,
+        14.0
+      ],
+      "foregroundPct": 38.14,
+      "bboxForegroundPct": {
+        "x": [
+          0.0,
+          100.0
+        ],
+        "y": [
+          7.3,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 350906,
+        "meanRGB": [
+          52.19,
+          54.1,
+          78.4
+        ],
+        "medianRGB": [
+          42.0,
+          46.0,
+          66.0
+        ],
+        "meanLuma": 0.2176,
+        "p95Luma": 0.528,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 83.916,
+        "neutralBrightPct": 9.157,
+        "meanSaturation": 0.3965
+      },
+      "telemetry": {
+        "fps": 108,
+        "dc": 65,
+        "tris": "167,293"
+      }
+    },
+    {
+      "id": "right_side",
+      "file": "docs/rendering/evidence/qa_g4_anime/right_side.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        4.0,
+        5.0,
+        14.0
+      ],
+      "foregroundPct": 38.4,
+      "bboxForegroundPct": {
+        "x": [
+          0.0,
+          100.0
+        ],
+        "y": [
+          7.3,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 353352,
+        "meanRGB": [
+          51.28,
+          54.04,
+          78.73
+        ],
+        "medianRGB": [
+          39.0,
+          44.0,
+          66.0
+        ],
+        "meanLuma": 0.2165,
+        "p95Luma": 0.57,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 83.062,
+        "neutralBrightPct": 9.892,
+        "meanSaturation": 0.4162
+      },
+      "telemetry": {
+        "fps": 104,
+        "dc": 65,
+        "tris": "167,293"
+      }
+    },
+    {
+      "id": "back",
+      "file": "docs/rendering/evidence/qa_g4_anime/back.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        4.0,
+        5.0,
+        14.0
+      ],
+      "foregroundPct": 41.96,
+      "bboxForegroundPct": {
+        "x": [
+          0.0,
+          100.0
+        ],
+        "y": [
+          10.9,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 386144,
+        "meanRGB": [
+          58.5,
+          60.49,
+          84.87
+        ],
+        "medianRGB": [
+          49.0,
+          52.0,
+          71.0
+        ],
+        "meanLuma": 0.2425,
+        "p95Luma": 0.5213,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 80.506,
+        "neutralBrightPct": 10.785,
+        "meanSaturation": 0.355
+      },
+      "telemetry": {
+        "fps": 108,
+        "dc": 65,
+        "tris": "167,293"
+      },
+      "jacket": {
+        "pixels": 95472,
+        "meanRGB": [
+          38.65,
+          40.38,
+          61.1
+        ],
+        "medianRGB": [
+          4.0,
+          5.0,
+          14.0
+        ],
+        "meanLuma": 0.1628,
+        "p95Luma": 0.5874,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 71.777,
+        "neutralBrightPct": 18.523,
+        "meanSaturation": 0.6061
+      }
+    },
+    {
+      "id": "hair_closeup",
+      "file": "docs/rendering/evidence/qa_g4_anime/hair_closeup.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        4.0,
+        5.0,
+        14.0
+      ],
+      "foregroundPct": 40.32,
+      "bboxForegroundPct": {
+        "x": [
+          0.0,
+          100.0
+        ],
+        "y": [
+          23.8,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 371031,
+        "meanRGB": [
+          78.97,
+          77.61,
+          104.04
+        ],
+        "medianRGB": [
+          59.0,
+          59.0,
+          99.0
+        ],
+        "meanLuma": 0.313,
+        "p95Luma": 0.6302,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 51.207,
+        "neutralBrightPct": 28.847,
+        "meanSaturation": 0.4058
+      },
+      "telemetry": {
+        "fps": 104,
+        "dc": 65,
+        "tris": "167,293"
+      },
+      "hairCrown": {
+        "pixels": 237168,
+        "meanRGB": [
+          36.67,
+          35.93,
+          57.6
+        ],
+        "medianRGB": [
+          15.0,
+          14.0,
+          32.0
+        ],
+        "meanLuma": 0.1477,
+        "p95Luma": 0.5098,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 75.138,
+        "neutralBrightPct": 6.28,
+        "meanSaturation": 0.5771
+      }
+    },
+    {
+      "id": "eye_closeup",
+      "file": "docs/rendering/evidence/qa_g4_anime/eye_closeup.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        4.0,
+        5.0,
+        14.0
+      ],
+      "foregroundPct": 74.35,
+      "bboxForegroundPct": {
+        "x": [
+          0.0,
+          100.0
+        ],
+        "y": [
+          0.0,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 684147,
+        "meanRGB": [
+          92.29,
+          86.6,
+          111.05
+        ],
+        "medianRGB": [
+          77.0,
+          75.0,
+          115.0
+        ],
+        "meanLuma": 0.3511,
+        "p95Luma": 0.6276,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 41.456,
+        "neutralBrightPct": 33.929,
+        "meanSaturation": 0.4186
+      },
+      "telemetry": {
+        "fps": 100,
+        "dc": 65,
+        "tris": "167,293"
+      }
+    },
+    {
+      "id": "expr_happy",
+      "file": "docs/rendering/evidence/qa_g4_anime/expr_happy.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        4.0,
+        5.0,
+        14.0
+      ],
+      "foregroundPct": 47.9,
+      "bboxForegroundPct": {
+        "x": [
+          0.0,
+          100.0
+        ],
+        "y": [
+          6.9,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 440774,
+        "meanRGB": [
+          97.46,
+          92.67,
+          116.41
+        ],
+        "medianRGB": [
+          92.0,
+          90.0,
+          124.0
+        ],
+        "meanLuma": 0.3741,
+        "p95Luma": 0.6431,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 35.812,
+        "neutralBrightPct": 41.568,
+        "meanSaturation": 0.3691
+      },
+      "telemetry": {
+        "fps": 112,
+        "dc": 65,
+        "tris": "167,293"
+      },
+      "faceSkin": {
+        "pixels": 30940,
+        "meanRGB": [
+          141.79,
+          119.39,
+          114.67
+        ],
+        "medianRGB": [
+          173.0,
+          139.0,
+          126.0
+        ],
+        "meanLuma": 0.4855,
+        "p95Luma": 0.6295,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 15.653,
+        "neutralBrightPct": 65.281,
+        "meanSaturation": 0.3562
+      },
+      "hairCrown": {
+        "pixels": 95904,
+        "meanRGB": [
+          54.04,
+          53.12,
+          82.47
+        ],
+        "medianRGB": [
+          48.0,
+          46.0,
+          77.0
+        ],
+        "meanLuma": 0.2174,
+        "p95Luma": 0.5793,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 62.528,
+        "neutralBrightPct": 9.911,
+        "meanSaturation": 0.4788
+      }
+    },
+    {
+      "id": "expr_blink",
+      "file": "docs/rendering/evidence/qa_g4_anime/expr_blink.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        4.0,
+        5.0,
+        14.0
+      ],
+      "foregroundPct": 47.99,
+      "bboxForegroundPct": {
+        "x": [
+          0.0,
+          100.0
+        ],
+        "y": [
+          6.9,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 441604,
+        "meanRGB": [
+          98.39,
+          93.18,
+          116.58
+        ],
+        "medianRGB": [
+          94.0,
+          92.0,
+          124.0
+        ],
+        "meanLuma": 0.3764,
+        "p95Luma": 0.6397,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 35.393,
+        "neutralBrightPct": 42.565,
+        "meanSaturation": 0.3673
+      },
+      "telemetry": {
+        "fps": 112,
+        "dc": 65,
+        "tris": "167,293"
+      },
+      "faceSkin": {
+        "pixels": 30940,
+        "meanRGB": [
+          154.8,
+          126.09,
+          117.93
+        ],
+        "medianRGB": [
+          173.0,
+          140.0,
+          123.0
+        ],
+        "meanLuma": 0.5161,
+        "p95Luma": 0.6096,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 9.541,
+        "neutralBrightPct": 77.628,
+        "meanSaturation": 0.3297
+      },
+      "hairCrown": {
+        "pixels": 95904,
+        "meanRGB": [
+          54.04,
+          53.12,
+          82.47
+        ],
+        "medianRGB": [
+          48.0,
+          46.0,
+          77.0
+        ],
+        "meanLuma": 0.2174,
+        "p95Luma": 0.5793,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 62.528,
+        "neutralBrightPct": 9.911,
+        "meanSaturation": 0.4788
+      }
+    },
+    {
+      "id": "expr_mouth_aa",
+      "file": "docs/rendering/evidence/qa_g4_anime/expr_mouth_aa.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        4.0,
+        5.0,
+        14.0
+      ],
+      "foregroundPct": 47.9,
+      "bboxForegroundPct": {
+        "x": [
+          0.0,
+          100.0
+        ],
+        "y": [
+          6.9,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 440756,
+        "meanRGB": [
+          97.47,
+          92.82,
+          116.51
+        ],
+        "medianRGB": [
+          92.0,
+          90.0,
+          125.0
+        ],
+        "meanLuma": 0.3746,
+        "p95Luma": 0.6437,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 35.8,
+        "neutralBrightPct": 41.589,
+        "meanSaturation": 0.3688
+      },
+      "telemetry": {
+        "fps": 112,
+        "dc": 65,
+        "tris": "167,293"
+      },
+      "faceSkin": {
+        "pixels": 30940,
+        "meanRGB": [
+          140.79,
+          119.68,
+          114.96
+        ],
+        "medianRGB": [
+          173.0,
+          140.0,
+          127.0
+        ],
+        "meanLuma": 0.4856,
+        "p95Luma": 0.673,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 15.802,
+        "neutralBrightPct": 64.835,
+        "meanSaturation": 0.3557
+      },
+      "hairCrown": {
+        "pixels": 95904,
+        "meanRGB": [
+          54.04,
+          53.12,
+          82.47
+        ],
+        "medianRGB": [
+          48.0,
+          46.0,
+          77.0
+        ],
+        "meanLuma": 0.2174,
+        "p95Luma": 0.5793,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 62.528,
+        "neutralBrightPct": 9.911,
+        "meanSaturation": 0.4788
+      }
+    },
+    {
+      "id": "face_light_sweep_neg60",
+      "file": "docs/rendering/evidence/qa_g4_anime/face_light_sweep_neg60.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        4.0,
+        5.0,
+        14.0
+      ],
+      "foregroundPct": 49.73,
+      "bboxForegroundPct": {
+        "x": [
+          0.0,
+          100.0
+        ],
+        "y": [
+          6.9,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 457596,
+        "meanRGB": [
+          97.64,
+          94.92,
+          126.11
+        ],
+        "medianRGB": [
+          90.0,
+          90.0,
+          139.0
+        ],
+        "meanLuma": 0.3833,
+        "p95Luma": 0.683,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 37.658,
+        "neutralBrightPct": 41.323,
+        "meanSaturation": 0.3961
+      },
+      "telemetry": {
+        "fps": 100,
+        "dc": 65,
+        "tris": "167,293"
+      },
+      "faceSkin": {
+        "pixels": 30940,
+        "meanRGB": [
+          148.21,
+          127.8,
+          132.06
+        ],
+        "medianRGB": [
+          183.0,
+          148.0,
+          147.0
+        ],
+        "meanLuma": 0.5194,
+        "p95Luma": 0.7097,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 15.223,
+        "neutralBrightPct": 70.068,
+        "meanSaturation": 0.3069
+      },
+      "hairCrown": {
+        "pixels": 95904,
+        "meanRGB": [
+          56.43,
+          57.04,
+          94.25
+        ],
+        "medianRGB": [
+          49.0,
+          49.0,
+          90.0
+        ],
+        "meanLuma": 0.2337,
+        "p95Luma": 0.589,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 58.449,
+        "neutralBrightPct": 10.143,
+        "meanSaturation": 0.5211
+      }
+    },
+    {
+      "id": "face_light_sweep_pos60",
+      "file": "docs/rendering/evidence/qa_g4_anime/face_light_sweep_pos60.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        4.0,
+        5.0,
+        14.0
+      ],
+      "foregroundPct": 46.78,
+      "bboxForegroundPct": {
+        "x": [
+          0.0,
+          100.0
+        ],
+        "y": [
+          6.9,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 430463,
+        "meanRGB": [
+          97.36,
+          92.46,
+          116.47
+        ],
+        "medianRGB": [
+          92.0,
+          89.0,
+          123.0
+        ],
+        "meanLuma": 0.3735,
+        "p95Luma": 0.6428,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 36.009,
+        "neutralBrightPct": 41.474,
+        "meanSaturation": 0.3735
+      },
+      "telemetry": {
+        "fps": 113,
+        "dc": 65,
+        "tris": "167,293"
+      },
+      "faceSkin": {
+        "pixels": 30940,
+        "meanRGB": [
+          139.97,
+          116.7,
+          112.57
+        ],
+        "medianRGB": [
+          173.0,
+          134.0,
+          123.0
+        ],
+        "meanLuma": 0.4759,
+        "p95Luma": 0.67,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 16.189,
+        "neutralBrightPct": 63.575,
+        "meanSaturation": 0.3692
+      },
+      "hairCrown": {
+        "pixels": 95904,
+        "meanRGB": [
+          52.94,
+          51.84,
+          80.91
+        ],
+        "medianRGB": [
+          50.0,
+          46.0,
+          76.0
+        ],
+        "meanLuma": 0.2124,
+        "p95Luma": 0.5674,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 64.227,
+        "neutralBrightPct": 9.333,
+        "meanSaturation": 0.487
+      }
+    },
+    {
+      "id": "night_lamp_rim",
+      "file": "docs/rendering/evidence/qa_g4_anime/night_lamp_rim.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        1.0,
+        1.0,
+        5.0
+      ],
+      "foregroundPct": 41.78,
+      "bboxForegroundPct": {
+        "x": [
+          0.0,
+          100.0
+        ],
+        "y": [
+          4.3,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 384414,
+        "meanRGB": [
+          104.23,
+          90.54,
+          119.53
+        ],
+        "medianRGB": [
+          124.0,
+          114.0,
+          158.0
+        ],
+        "meanLuma": 0.3748,
+        "p95Luma": 0.4822,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 20.697,
+        "neutralBrightPct": 53.56,
+        "meanSaturation": 0.3612
+      },
+      "telemetry": {
+        "fps": 104,
+        "dc": 65,
+        "tris": "167,293"
+      },
+      "jacket": {
+        "pixels": 95472,
+        "meanRGB": [
+          52.23,
+          43.16,
+          54.72
+        ],
+        "medianRGB": [
+          28.0,
+          24.0,
+          47.0
+        ],
+        "meanLuma": 0.1801,
+        "p95Luma": 0.4595,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 63.288,
+        "neutralBrightPct": 8.408,
+        "meanSaturation": 0.5342
+      }
+    },
+    {
+      "id": "mobile_390x844_silhouette",
+      "file": "docs/rendering/evidence/qa_g4_anime/mobile_390x844_silhouette.png",
+      "width": 386,
+      "height": 840,
+      "backgroundRGB": [
+        4.0,
+        5.0,
+        14.0
+      ],
+      "foregroundPct": 23.97,
+      "bboxForegroundPct": {
+        "x": [
+          0.0,
+          100.0
+        ],
+        "y": [
+          67.0,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 77728,
+        "meanRGB": [
+          39.47,
+          46.76,
+          71.53
+        ],
+        "medianRGB": [
+          40.0,
+          48.0,
+          73.0
+        ],
+        "meanLuma": 0.1843,
+        "p95Luma": 0.2085,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 100.0,
+        "neutralBrightPct": 0.0,
+        "meanSaturation": 0.4515
+      },
+      "telemetry": {
+        "fps": 112,
+        "dc": 48,
+        "tris": "167,559"
+      }
+    },
+    {
+      "id": "relaxed_front_full",
+      "file": "docs/rendering/evidence/qa_g4_anime/relaxed_front_full.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        4.0,
+        5.0,
+        14.0
+      ],
+      "foregroundPct": 40.45,
+      "bboxForegroundPct": {
+        "x": [
+          0.0,
+          100.0
+        ],
+        "y": [
+          8.9,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 372177,
+        "meanRGB": [
+          58.22,
+          61.23,
+          85.47
+        ],
+        "medianRGB": [
+          41.0,
+          48.0,
+          73.0
+        ],
+        "meanLuma": 0.2445,
+        "p95Luma": 0.5963,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 79.197,
+        "neutralBrightPct": 14.519,
+        "meanSaturation": 0.4191
+      },
+      "telemetry": {
+        "fps": 112,
+        "dc": 65,
+        "tris": "167,293"
+      }
+    },
+    {
+      "id": "relaxed_left_45",
+      "file": "docs/rendering/evidence/qa_g4_anime/relaxed_left_45.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        4.0,
+        5.0,
+        14.0
+      ],
+      "foregroundPct": 38.9,
+      "bboxForegroundPct": {
+        "x": [
+          0.0,
+          100.0
+        ],
+        "y": [
+          4.6,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 357906,
+        "meanRGB": [
+          64.72,
+          64.48,
+          87.93
+        ],
+        "medianRGB": [
+          38.0,
+          43.0,
+          66.0
+        ],
+        "meanLuma": 0.2599,
+        "p95Luma": 0.6036,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 70.272,
+        "neutralBrightPct": 20.379,
+        "meanSaturation": 0.4009
+      },
+      "telemetry": {
+        "fps": 112,
+        "dc": 65,
+        "tris": "167,293"
+      }
+    },
+    {
+      "id": "relaxed_back",
+      "file": "docs/rendering/evidence/qa_g4_anime/relaxed_back.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        4.0,
+        5.0,
+        14.0
+      ],
+      "foregroundPct": 39.89,
+      "bboxForegroundPct": {
+        "x": [
+          0.0,
+          100.0
+        ],
+        "y": [
+          10.8,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 367097,
+        "meanRGB": [
+          56.69,
+          58.83,
+          82.04
+        ],
+        "medianRGB": [
+          49.0,
+          52.0,
+          71.0
+        ],
+        "meanLuma": 0.2355,
+        "p95Luma": 0.5101,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 83.631,
+        "neutralBrightPct": 9.605,
+        "meanSaturation": 0.3528
+      },
+      "telemetry": {
+        "fps": 112,
+        "dc": 65,
+        "tris": "167,293"
+      }
+    },
+    {
+      "id": "relaxed_hair_closeup",
+      "file": "docs/rendering/evidence/qa_g4_anime/relaxed_hair_closeup.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        4.0,
+        5.0,
+        14.0
+      ],
+      "foregroundPct": 40.13,
+      "bboxForegroundPct": {
+        "x": [
+          0.0,
+          100.0
+        ],
+        "y": [
+          24.8,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 369291,
+        "meanRGB": [
+          62.62,
+          63.49,
+          90.84
+        ],
+        "medianRGB": [
+          36.0,
+          41.0,
+          66.0
+        ],
+        "meanLuma": 0.256,
+        "p95Luma": 0.6193,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 64.992,
+        "neutralBrightPct": 16.119,
+        "meanSaturation": 0.4506
+      },
+      "telemetry": {
+        "fps": 104,
+        "dc": 65,
+        "tris": "167,293"
+      }
+    },
+    {
+      "id": "relaxed_head_yaw_pos35",
+      "file": "docs/rendering/evidence/qa_g4_anime/relaxed_head_yaw_pos35.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        4.0,
+        5.0,
+        14.0
+      ],
+      "foregroundPct": 37.57,
+      "bboxForegroundPct": {
+        "x": [
+          10.9,
+          85.6
+        ],
+        "y": [
+          4.1,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 345691,
+        "meanRGB": [
+          85.86,
+          83.41,
+          109.63
+        ],
+        "medianRGB": [
+          71.0,
+          71.0,
+          113.0
+        ],
+        "meanLuma": 0.3366,
+        "p95Luma": 0.6381,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 43.927,
+        "neutralBrightPct": 32.73,
+        "meanSaturation": 0.4173
+      },
+      "telemetry": {
+        "fps": 112,
+        "dc": 65,
+        "tris": "167,293"
+      }
+    },
+    {
+      "id": "relaxed_head_yaw_neg35",
+      "file": "docs/rendering/evidence/qa_g4_anime/relaxed_head_yaw_neg35.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        4.0,
+        5.0,
+        14.0
+      ],
+      "foregroundPct": 38.38,
+      "bboxForegroundPct": {
+        "x": [
+          15.4,
+          91.3
+        ],
+        "y": [
+          2.6,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 353142,
+        "meanRGB": [
+          82.28,
+          79.9,
+          106.26
+        ],
+        "medianRGB": [
+          65.0,
+          65.0,
+          106.0
+        ],
+        "meanLuma": 0.3228,
+        "p95Luma": 0.6352,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 47.294,
+        "neutralBrightPct": 30.294,
+        "meanSaturation": 0.4268
+      },
+      "telemetry": {
+        "fps": 112,
+        "dc": 65,
+        "tris": "167,293"
+      }
+    },
+    {
+      "id": "relaxed_head_pitch_down12",
+      "file": "docs/rendering/evidence/qa_g4_anime/relaxed_head_pitch_down12.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        4.0,
+        5.0,
+        14.0
+      ],
+      "foregroundPct": 38.79,
+      "bboxForegroundPct": {
+        "x": [
+          15.4,
+          85.6
+        ],
+        "y": [
+          6.3,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 356919,
+        "meanRGB": [
+          84.14,
+          80.63,
+          106.73
+        ],
+        "medianRGB": [
+          68.0,
+          68.0,
+          107.0
+        ],
+        "meanLuma": 0.3265,
+        "p95Luma": 0.6325,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 45.27,
+        "neutralBrightPct": 29.826,
+        "meanSaturation": 0.4219
+      },
+      "telemetry": {
+        "fps": 104,
+        "dc": 65,
+        "tris": "167,293"
+      }
+    },
+    {
+      "id": "g3_face_closeup_hair_spec0",
+      "file": "docs/rendering/evidence/qa_g4_anime/g3_face_closeup_hair_spec0.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        4.0,
+        5.0,
+        14.0
+      ],
+      "foregroundPct": 47.93,
+      "bboxForegroundPct": {
+        "x": [
+          0.0,
+          100.0
+        ],
+        "y": [
+          6.9,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 441077,
+        "meanRGB": [
+          97.53,
+          92.92,
+          116.55
+        ],
+        "medianRGB": [
+          92.0,
+          91.0,
+          125.0
+        ],
+        "meanLuma": 0.3749,
+        "p95Luma": 0.6436,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 35.767,
+        "neutralBrightPct": 41.709,
+        "meanSaturation": 0.3686
+      },
+      "telemetry": {
+        "fps": 112,
+        "dc": 65,
+        "tris": "167,293"
+      },
+      "faceSkin": {
+        "pixels": 30940,
+        "meanRGB": [
+          140.79,
+          119.68,
+          114.96
+        ],
+        "medianRGB": [
+          173.0,
+          140.0,
+          127.0
+        ],
+        "meanLuma": 0.4856,
+        "p95Luma": 0.673,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 15.802,
+        "neutralBrightPct": 64.835,
+        "meanSaturation": 0.3557
+      },
+      "hairCrown": {
+        "pixels": 95904,
+        "meanRGB": [
+          54.04,
+          53.12,
+          82.47
+        ],
+        "medianRGB": [
+          48.0,
+          46.0,
+          77.0
+        ],
+        "meanLuma": 0.2174,
+        "p95Luma": 0.5793,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 62.528,
+        "neutralBrightPct": 9.911,
+        "meanSaturation": 0.4788
+      }
+    },
+    {
+      "id": "g3_hair_closeup_hair_spec0",
+      "file": "docs/rendering/evidence/qa_g4_anime/g3_hair_closeup_hair_spec0.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        4.0,
+        5.0,
+        14.0
+      ],
+      "foregroundPct": 40.32,
+      "bboxForegroundPct": {
+        "x": [
+          0.0,
+          100.0
+        ],
+        "y": [
+          23.8,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 371031,
+        "meanRGB": [
+          78.97,
+          77.61,
+          104.04
+        ],
+        "medianRGB": [
+          59.0,
+          59.0,
+          99.0
+        ],
+        "meanLuma": 0.313,
+        "p95Luma": 0.6302,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 51.206,
+        "neutralBrightPct": 28.847,
+        "meanSaturation": 0.4058
+      },
+      "telemetry": {
+        "fps": 100,
+        "dc": 65,
+        "tris": "167,293"
+      },
+      "hairCrown": {
+        "pixels": 237168,
+        "meanRGB": [
+          36.67,
+          35.93,
+          57.6
+        ],
+        "medianRGB": [
+          15.0,
+          14.0,
+          32.0
+        ],
+        "meanLuma": 0.1477,
+        "p95Luma": 0.5098,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 75.138,
+        "neutralBrightPct": 6.28,
+        "meanSaturation": 0.5771
+      }
+    },
+    {
+      "id": "g3_eye_closeup_hair_spec0",
+      "file": "docs/rendering/evidence/qa_g4_anime/g3_eye_closeup_hair_spec0.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        4.0,
+        5.0,
+        14.0
+      ],
+      "foregroundPct": 74.35,
+      "bboxForegroundPct": {
+        "x": [
+          0.0,
+          100.0
+        ],
+        "y": [
+          0.0,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 684144,
+        "meanRGB": [
+          92.29,
+          86.6,
+          111.05
+        ],
+        "medianRGB": [
+          77.0,
+          75.0,
+          115.0
+        ],
+        "meanLuma": 0.3511,
+        "p95Luma": 0.6276,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 41.455,
+        "neutralBrightPct": 33.929,
+        "meanSaturation": 0.4186
+      },
+      "telemetry": {
+        "fps": 96,
+        "dc": 65,
+        "tris": "167,293"
+      }
+    },
+    {
+      "id": "g3_relaxed_hair_closeup_hair_spec0",
+      "file": "docs/rendering/evidence/qa_g4_anime/g3_relaxed_hair_closeup_hair_spec0.png",
+      "width": 1080,
+      "height": 852,
+      "backgroundRGB": [
+        4.0,
+        5.0,
+        14.0
+      ],
+      "foregroundPct": 40.13,
+      "bboxForegroundPct": {
+        "x": [
+          0.0,
+          100.0
+        ],
+        "y": [
+          24.8,
+          100.0
+        ]
+      },
+      "foreground": {
+        "pixels": 369291,
+        "meanRGB": [
+          62.62,
+          63.49,
+          90.84
+        ],
+        "medianRGB": [
+          36.0,
+          41.0,
+          66.0
+        ],
+        "meanLuma": 0.256,
+        "p95Luma": 0.6193,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 64.99,
+        "neutralBrightPct": 16.118,
+        "meanSaturation": 0.4506
+      },
+      "telemetry": {
+        "fps": 112,
+        "dc": 65,
+        "tris": "167,293"
+      },
+      "hairCrown": {
+        "pixels": 237168,
+        "meanRGB": [
+          35.6,
+          35.0,
+          56.54
+        ],
+        "medianRGB": [
+          14.0,
+          13.0,
+          31.0
+        ],
+        "meanLuma": 0.1438,
+        "p95Luma": 0.4949,
+        "clippedAnyChannelPct": 0.0,
+        "clippedRedPct": 0.0,
+        "darkPct": 75.802,
+        "neutralBrightPct": 5.821,
+        "meanSaturation": 0.581
+      }
+    }
+  ],
+  "pairs": {
+    "face_closeup__vs__expr_happy": {
+      "comparable": true,
+      "meanAbsDiff": 0.427,
+      "maxDiff": 185.0,
+      "changedPixelsPct": 2.1
+    },
+    "face_closeup__vs__expr_blink": {
+      "comparable": true,
+      "meanAbsDiff": 0.775,
+      "maxDiff": 189.0,
+      "changedPixelsPct": 2.32
+    },
+    "face_closeup__vs__expr_mouth_aa": {
+      "comparable": true,
+      "meanAbsDiff": 0.116,
+      "maxDiff": 168.0,
+      "changedPixelsPct": 0.59
+    },
+    "face_closeup__vs__face_light_sweep_neg60": {
+      "comparable": true,
+      "meanAbsDiff": 8.546,
+      "maxDiff": 158.0,
+      "changedPixelsPct": 51.38
+    },
+    "face_closeup__vs__face_light_sweep_pos60": {
+      "comparable": true,
+      "meanAbsDiff": 2.738,
+      "maxDiff": 123.0,
+      "changedPixelsPct": 22.81
+    },
+    "face_light_sweep_neg60__vs__pos60": {
+      "comparable": true,
+      "meanAbsDiff": 9.902,
+      "maxDiff": 161.0,
+      "changedPixelsPct": 51.68
+    }
+  },
+  "pairsSkipped": []
+}

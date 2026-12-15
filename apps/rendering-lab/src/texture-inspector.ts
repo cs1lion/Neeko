@@ -2,6 +2,7 @@ import * as THREE from 'three';
 
 export interface LabTextureSidecars {
   readonly faceSdfTexture?: THREE.Texture | null;
+  readonly faceShadowMaskTexture?: THREE.Texture | null;
   readonly hairSpecMaskTexture?: THREE.Texture | null;
 }
 
@@ -107,9 +108,11 @@ function buildRow(
   const dims = textureDimensions(tex);
   const sidecarFallbackName = slots.includes('sidecar:faceSdf')
     ? 'neeko_face_sdf'
-    : slots.includes('sidecar:hairSpecMask')
-      ? 'neeko_hair_spec_mask'
-      : '';
+    : slots.includes('sidecar:faceShadowMask')
+      ? 'neeko_g4_face_shadow_mask'
+      : slots.includes('sidecar:hairSpecMask')
+        ? 'neeko_hair_spec_mask'
+        : '';
   return {
     id: tex.uuid,
     name: tex.name || sidecarFallbackName || '(unnamed texture)',
@@ -170,6 +173,7 @@ export function collectLabTextureRows(
 
   const sidecarEntries: Array<[THREE.Texture | null | undefined, string]> = [
     [sidecars.faceSdfTexture, 'sidecar:faceSdf'],
+    [sidecars.faceShadowMaskTexture, 'sidecar:faceShadowMask'],
     [sidecars.hairSpecMaskTexture, 'sidecar:hairSpecMask'],
   ];
   for (const [tex, slot] of sidecarEntries) {

@@ -13,6 +13,10 @@ import {
   type DesktopCelShaderHandle,
 } from '../shaders/desktop-cel-shader.js';
 import {
+  patchVrmEyeMaterials,
+  type EyeShaderHandle,
+} from '../shaders/eye-shader.js';
+import {
   patchVrmFaceMaterialsWithSdf,
   type FaceSdfShaderHandle,
 } from '../shaders/face-sdf-shader.js';
@@ -59,6 +63,7 @@ export interface ModelMaterialInspection {
 
 export interface SidecarTextures {
   readonly faceSdfTexture?: THREE.Texture | null;
+  readonly faceShadowMaskTexture?: THREE.Texture | null;
   readonly hairSpecMaskTexture?: THREE.Texture | null;
   readonly hairFlowMapTexture?: THREE.Texture | null;
   readonly hairStrandMaskTexture?: THREE.Texture | null;
@@ -69,6 +74,7 @@ export interface AppliedRenderingProfileResult {
   readonly mtoonSnapshots: readonly MToonMaterialSnapshot[];
   readonly desktopCelHandles: readonly DesktopCelShaderHandle[];
   readonly faceSdfHandles: readonly FaceSdfShaderHandle[];
+  readonly eyeShaderHandles: readonly EyeShaderHandle[];
   readonly animeMaterialController: AnimeMaterialController | null;
   readonly inspection: ModelMaterialInspection;
 }
@@ -312,6 +318,7 @@ export function applyRenderingProfileToRoot(
 
   let desktopCelHandles: DesktopCelShaderHandle[] = [];
   let faceSdfHandles: FaceSdfShaderHandle[] = [];
+  let eyeShaderHandles: EyeShaderHandle[] = [];
   let animeMaterialController: AnimeMaterialController | null = null;
 
   if (materialRules.celExtension.enabled) {
@@ -335,6 +342,9 @@ export function applyRenderingProfileToRoot(
         shadowStrength: materialRules.celExtension.faceSdf.shadowStrength,
         sssOuterColor: materialRules.celExtension.faceSdf.sssOuterHex,
         sssInnerColor: materialRules.celExtension.faceSdf.sssInnerHex,
+        shadowMaskTexture: sidecarTextures.faceShadowMaskTexture ?? null,
+        maskStrength: materialRules.celExtension.faceSdf.maskStrength,
+        bangShadowStrength: materialRules.celExtension.faceSdf.bangShadowStrength,
       });
     }
 
@@ -346,6 +356,8 @@ export function applyRenderingProfileToRoot(
         hairStrandMask: sidecarTextures.hairStrandMaskTexture ?? null,
       });
     }
+
+    eyeShaderHandles = patchVrmEyeMaterials(root, materialRules.celExtension.eyeShader);
   }
 
   if (materialRules.pbrOverrides) {
@@ -378,6 +390,7 @@ export function applyRenderingProfileToRoot(
     mtoonSnapshots,
     desktopCelHandles,
     faceSdfHandles,
+    eyeShaderHandles,
     animeMaterialController,
     inspection,
   };

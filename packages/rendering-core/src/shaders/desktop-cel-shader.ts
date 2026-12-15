@@ -337,7 +337,7 @@ export function patchMToonDesktopCelShader(
   material: MToonMaterial,
   options: DesktopCelOptions = {},
 ): DesktopCelShaderHandle | null {
-  if (material.isOutline) {
+  if (material.isOutline || material.name.toLowerCase().includes('eye_cornea')) {
     return null;
   }
 
@@ -479,6 +479,7 @@ export function patchVrmDesktopCelMaterials(
       const mat = mats[i] as MToonMaterial | undefined;
       if (!mat || (mat as { isMToonMaterial?: unknown }).isMToonMaterial !== true) continue;
       if (mat.isOutline || seen.has(mat)) continue;
+      if (mat.name.toLowerCase().includes('eye_cornea')) continue;
       seen.add(mat);
       const profile = resolveDesktopCelProfile(mat.name);
       const handle = patchMToonDesktopCelShader(mat, {

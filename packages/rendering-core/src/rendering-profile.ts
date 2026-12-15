@@ -6,6 +6,10 @@ import {
   type AnimeShadingProfileMode,
 } from './shaders/anime-material-shader.js';
 import {
+  DEFAULT_EYE_SHADER_CONFIG,
+  type EyeShaderConfig,
+} from './shaders/eye-shader.js';
+import {
   DEFAULT_FACE_SDF_SSS_INNER_HEX,
   DEFAULT_FACE_SDF_SSS_OUTER_HEX,
 } from './shaders/face-sdf-shader.js';
@@ -100,6 +104,8 @@ export interface FaceSdfProfileConfig {
   readonly shadowStrength: number;
   readonly sssOuterHex: string;
   readonly sssInnerHex: string;
+  readonly maskStrength?: number;
+  readonly bangShadowStrength?: number;
 }
 
 export interface CelExtensionProfileConfig {
@@ -118,6 +124,11 @@ export interface CelExtensionProfileConfig {
    * Omitted in `NEEKO_BASELINE_PROFILE` for zero-regression backward compatibility.
    */
   readonly animeMaterial?: AnimeMaterialExtensionConfig;
+  /**
+   * Optional G4 dedicated eye shader configuration (`Neeko_Eye_Iris` + `Neeko_Eye_Cornea`).
+   * Omitted in `NEEKO_BASELINE_PROFILE` for zero-regression backward compatibility.
+   */
+  readonly eyeShader?: EyeShaderConfig;
 }
 
 export interface MToonTuningProfileConfig {
@@ -294,6 +305,28 @@ export const NEEKO_ANIME_V1_CAL_AGX_PROFILE: RenderingProfile = {
   renderer: {
     ...NEEKO_ANIME_V1_CAL_ACES_PROFILE.renderer,
     toneMapping: 'AgX',
+  },
+};
+
+/**
+ * G4 Anime Final Profile (ACES Filmic @ 0.98):
+ * Extends `NEEKO_ANIME_V1_CAL_ACES_PROFILE` with G4 FaceShadowMask/BangShadow
+ * parameters and dedicated eye shader (`Neeko_Eye_Iris` + `Neeko_Eye_Cornea`).
+ */
+export const NEEKO_G4_ANIME_PROFILE: RenderingProfile = {
+  ...NEEKO_ANIME_V1_CAL_ACES_PROFILE,
+  name: 'neeko-g4-anime',
+  materialRules: {
+    ...NEEKO_ANIME_V1_CAL_ACES_PROFILE.materialRules,
+    celExtension: {
+      ...NEEKO_ANIME_V1_CAL_ACES_PROFILE.materialRules.celExtension,
+      faceSdf: {
+        ...NEEKO_ANIME_V1_CAL_ACES_PROFILE.materialRules.celExtension.faceSdf,
+        maskStrength: 0.7,
+        bangShadowStrength: 0.42,
+      },
+      eyeShader: { ...DEFAULT_EYE_SHADER_CONFIG },
+    },
   },
 };
 
@@ -574,6 +607,57 @@ export function parseRenderingProfile(input: string | unknown): RenderingProfile
     };
   }
 
+  let eyeShader: EyeShaderConfig | undefined;
+  if (celObj.eyeShader !== undefined) {
+    const eyeObj = expectObject(celObj, 'eyeShader', 'materialRules.celExtension');
+    eyeShader = {
+      enabled: expectBoolean(eyeObj, 'enabled', 'materialRules.celExtension.eyeShader'),
+      irisParallaxDepth: expectFiniteNumber(
+        eyeObj,
+        'irisParallaxDepth',
+        'materialRules.celExtension.eyeShader',
+        0,
+        1,
+      ),
+      limbalDarkening: expectFiniteNumber(
+        eyeObj,
+        'limbalDarkening',
+        'materialRules.celExtension.eyeShader',
+        0,
+        1,
+      ),
+      specularStrength: expectFiniteNumber(
+        eyeObj,
+        'specularStrength',
+        'materialRules.celExtension.eyeShader',
+        0,
+        3,
+      ),
+      corneaFresnel: expectFiniteNumber(
+        eyeObj,
+        'corneaFresnel',
+        'materialRules.celExtension.eyeShader',
+        0,
+        2,
+      ),
+    };
+  }
+
+  const faceMaskStrength = expectOptionalFiniteNumber(
+    faceSdfObj,
+    'maskStrength',
+    'materialRules.celExtension.faceSdf',
+    0,
+    1,
+  );
+  const faceBangShadowStrength = expectOptionalFiniteNumber(
+    faceSdfObj,
+    'bangShadowStrength',
+    'materialRules.celExtension.faceSdf',
+    0,
+    1,
+  );
+
   const materialRules: MaterialRulesProfileConfig = {
     shaderModel: shaderModel as MaterialShaderModel,
     maxAnisotropy: expectFiniteNumber(matObj, 'maxAnisotropy', 'materialRules', 1, 16),
@@ -591,8 +675,11 @@ export function parseRenderingProfile(input: string | unknown): RenderingProfile
         shadowStrength: expectFiniteNumber(faceSdfObj, 'shadowStrength', 'materialRules.celExtension.faceSdf', 0, 1),
         sssOuterHex: expectNonEmptyString(faceSdfObj, 'sssOuterHex', 'materialRules.celExtension.faceSdf'),
         sssInnerHex: expectNonEmptyString(faceSdfObj, 'sssInnerHex', 'materialRules.celExtension.faceSdf'),
+        ...(faceMaskStrength !== undefined ? { maskStrength: faceMaskStrength } : {}),
+        ...(faceBangShadowStrength !== undefined ? { bangShadowStrength: faceBangShadowStrength } : {}),
       },
       ...(animeMaterial ? { animeMaterial } : {}),
+      ...(eyeShader ? { eyeShader } : {}),
     },
     mtoonTuning: {
       rimLightIntensity: expectFiniteNumber(mtoonTuningObj, 'rimLightIntensity', 'materialRules.mtoonTuning', 0, 2),

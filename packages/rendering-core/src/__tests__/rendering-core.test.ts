@@ -6,18 +6,29 @@ import {
   applyRenderingProfileToRoot,
   cloneRibbonMaterials,
   computeTurntableLightPosition,
+  DEFAULT_EYE_SHADER_CONFIG,
   DesktopCelProfile,
   injectAnimeMaterialGlsl,
+  injectDesktopCelGlsl,
+  injectEyeGlsl,
+  injectFaceSdfGlsl,
   inspectModelMaterials,
   isMToonMaterial,
   NEEKO_ANIME_V1_CAL_ACES_PROFILE,
   NEEKO_ANIME_V1_CAL_AGX_PROFILE,
   NEEKO_BASELINE_PROFILE,
+  NEEKO_G4_ANIME_PROFILE,
   parseRenderingProfile,
+  patchMToonFaceSdfShader,
+  patchVrmEyeMaterials,
   resolveAnimeMaterialRole,
   resolveDesktopCelProfile,
+  resolveEyeShaderRole,
   serializeRenderingProfile,
+  setFaceShadowMaskTexture,
   snapshotMToonMaterials,
+  syncEyeShaderConfig,
+  syncEyeShaderLighting,
   type RenderingProfile,
 } from '../index.js';
 
@@ -400,6 +411,166 @@ describe('@neeko/rendering-core', () => {
       geom.dispose();
       hairMat.dispose();
       outlineMat.dispose();
+    });
+  });
+
+  describe('G4 Dedicated Anime Shaders (Eye Shader + FaceShadowMask/BangShadow)', () => {
+    it('resolves eye shader roles accurately', () => {
+      expect(resolveEyeShaderRole('Neeko_Eye_Iris')).toBe('iris');
+      expect(resolveEyeShaderRole('N00_000_Eye_Iris_01')).toBe('iris');
+      expect(resolveEyeShaderRole('Neeko_Eye_Cornea')).toBe('cornea');
+      expect(resolveEyeShaderRole('Face_00_SKIN')).toBeNull();
+      expect(resolveEyeShaderRole('Hair_Main')).toBeNull();
+    });
+
+    it('injects eye GLSL standalone (#include <opaque_fragment>) and on real MToonMaterial + DesktopCel chain', () => {
+      const vert = 'void main() {\n  gl_Position = vec4(0.0);\n}';
+      const frag = [
+        'struct MToonMaterial { vec3 diffuseColor; float shadingShift; };',
+        'void main() {',
+        '  #include <map_fragment>',
+        '  #include <opaque_fragment>',
+        '}',
+      ].join('\n');
+
+      const first = injectEyeGlsl(vert, frag);
+      expect(first.injected).toBe(true);
+      expect(first.vertexShader).toContain('varying vec2 vEyeUv;');
+      expect(first.vertexShader).toContain('varying vec3 vEyeKeyDirView;');
+      expect(first.fragmentShader).toContain('uEyeIrisParallax');
+      expect(first.fragmentShader).toContain('uEyeLimbalDarkening');
+      expect(first.fragmentShader).toContain('uEyeCorneaFresnel');
+      expect(first.fragmentShader).toContain('outgoingLight = glintColor;');
+
+      // Idempotent
+      const second = injectEyeGlsl(first.vertexShader, first.fragmentShader);
+      expect(second.injected).toBe(true);
+      expect(second.fragmentShader).toBe(first.fragmentShader);
+
+      // Chained on real MToonMaterial after DesktopCel
+      const mtoon = new MToonMaterial({ name: 'Neeko_Eye_Iris' });
+      const cel = injectDesktopCelGlsl(mtoon.vertexShader, mtoon.fragmentShader);
+      expect(cel.injected).toBe(true);
+      const chained = injectEyeGlsl(cel.vertexShader, cel.fragmentShader);
+      expect(chained.injected).toBe(true);
+      expect(chained.fragmentShader).toContain('col = glintColor;');
+      mtoon.dispose();
+    });
+
+    it('injects FaceShadowMask / BangShadow independently of uHasFaceSdfMap and updates via setFaceShadowMaskTexture', () => {
+      const vert = 'void main() {\n  gl_Position = vec4(0.0);\n}';
+      const frag = [
+        'struct MToonMaterial { vec3 diffuseColor; float shadingShift; };',
+        'void RE_Direct_MToon() {',
+        '  float shading = getShading( dotNL, shadow, material.shadingShift );',
+        '  reflectedLight.directDiffuse += getDiffuse( material, shading, directLight.color );',
+        '}',
+      ].join('\n');
+
+      const res = injectFaceSdfGlsl(vert, frag);
+      expect(res.injected).toBe(true);
+      expect(res.fragmentShader).toContain('uniform sampler2D uFaceShadowMaskMap;');
+      expect(res.fragmentShader).toContain('uFaceShadowMaskStrength');
+      expect(res.fragmentShader).toContain('uBangShadowStrength');
+      // uHasFaceShadowMaskMap check must not be nested inside uHasFaceSdfMap
+      const sdfBlockEnd = res.fragmentShader.indexOf('shading = mix( shading, sdfLit');
+      const maskBlockStart = res.fragmentShader.indexOf('if ( uHasFaceShadowMaskMap > 0.5 )');
+      expect(sdfBlockEnd).toBeGreaterThan(-1);
+      expect(maskBlockStart).toBeGreaterThan(sdfBlockEnd);
+
+      const faceMat = new MToonMaterial({ name: 'Face_00_SKIN' });
+      const maskTex = new THREE.DataTexture(new Uint8Array([255, 128, 0, 255]), 1, 1);
+      const handle = patchMToonFaceSdfShader(faceMat, {
+        shadowMaskTexture: maskTex,
+        maskStrength: 0.7,
+        bangShadowStrength: 0.42,
+      });
+      expect(handle).not.toBeNull();
+      expect(handle!.uniforms.uHasFaceSdfMap.value).toBe(0);
+      expect(handle!.uniforms.uHasFaceShadowMaskMap.value).toBe(1);
+      expect(handle!.uniforms.uFaceShadowMaskStrength.value).toBeCloseTo(0.7, 6);
+      expect(handle!.uniforms.uBangShadowStrength.value).toBeCloseTo(0.42, 6);
+      expect(faceMat.customProgramCacheKey()).toContain('|neekoFaceSdf:v2');
+
+      setFaceShadowMaskTexture(handle!, null);
+      expect(handle!.uniforms.uHasFaceShadowMaskMap.value).toBe(0);
+      setFaceShadowMaskTexture(handle!, maskTex);
+      expect(handle!.uniforms.uHasFaceShadowMaskMap.value).toBe(1);
+
+      handle!.dispose();
+      maskTex.dispose();
+      faceMat.dispose();
+    });
+
+    it('patches iris & cornea eye materials, skips cornea in DesktopCel/AnimeMaterial, and syncs live uniforms', () => {
+      const root = new THREE.Group();
+      const geom = new THREE.BoxGeometry(1, 1, 1);
+      const irisMat = new MToonMaterial({ name: 'Neeko_Eye_Iris' });
+      const corneaMat = new MToonMaterial({ name: 'Neeko_Eye_Cornea', transparent: true });
+      const faceMat = new MToonMaterial({ name: 'Face_00_SKIN' });
+      root.add(new THREE.Mesh(geom, irisMat));
+      root.add(new THREE.Mesh(geom, corneaMat));
+      root.add(new THREE.Mesh(geom, faceMat));
+
+      const maskTex = new THREE.DataTexture(new Uint8Array([200, 100, 0, 255]), 1, 1);
+      const applied = applyRenderingProfileToRoot(root, NEEKO_G4_ANIME_PROFILE, {
+        faceShadowMaskTexture: maskTex,
+      });
+
+      expect(applied.eyeShaderHandles).toHaveLength(2);
+      const irisHandle = applied.eyeShaderHandles.find((h) => h.role === 'iris');
+      const corneaHandle = applied.eyeShaderHandles.find((h) => h.role === 'cornea');
+      expect(irisHandle?.material).toBe(irisMat);
+      expect(corneaHandle?.material).toBe(corneaMat);
+      expect(irisHandle?.uniforms.uEyeRole.value).toBe(1);
+      expect(corneaHandle?.uniforms.uEyeRole.value).toBe(2);
+
+      // Cornea must be skipped by DesktopCel and AnimeMaterial
+      expect(applied.desktopCelHandles.some((h) => h.material === corneaMat)).toBe(false);
+      expect(applied.desktopCelHandles.some((h) => h.material === irisMat)).toBe(true);
+      expect(applied.animeMaterialController?.attachedMaterials.has(corneaMat)).toBe(false);
+
+      // Sync config & lighting
+      syncEyeShaderConfig(applied.eyeShaderHandles, {
+        ...DEFAULT_EYE_SHADER_CONFIG,
+        enabled: false,
+        specularStrength: 1.25,
+      });
+      expect(corneaHandle!.uniforms.uEyeEnabled.value).toBe(0);
+      expect(irisHandle!.uniforms.uEyeSpecStrength.value).toBeCloseTo(1.25, 6);
+
+      const dir = new THREE.Vector3(0, 3, 4);
+      syncEyeShaderLighting(applied.eyeShaderHandles, dir);
+      expect(corneaHandle!.uniforms.uEyeKeyDirWorld.value.length()).toBeCloseTo(1, 5);
+      expect(corneaHandle!.uniforms.uEyeKeyDirWorld.value.z).toBeCloseTo(0.8, 5);
+
+      // Standalone patchVrmEyeMaterials returns existing handles idempotently
+      expect(patchVrmEyeMaterials(root)).toHaveLength(2);
+
+      applied.animeMaterialController?.dispose();
+      applied.eyeShaderHandles.forEach((h) => h.dispose());
+      applied.faceSdfHandles.forEach((h) => h.dispose());
+      applied.desktopCelHandles.forEach((h) => h.dispose());
+      maskTex.dispose();
+      geom.dispose();
+      irisMat.dispose();
+      corneaMat.dispose();
+      faceMat.dispose();
+    });
+
+    it('round-trips NEEKO_G4_ANIME_PROFILE and keeps NEEKO_BASELINE_PROFILE untouched', () => {
+      const json = serializeRenderingProfile(NEEKO_G4_ANIME_PROFILE);
+      const parsed = parseRenderingProfile(json);
+      expect(parsed).toEqual(NEEKO_G4_ANIME_PROFILE);
+      expect(parsed.name).toBe('neeko-g4-anime');
+      expect(parsed.materialRules.celExtension.faceSdf.maskStrength).toBe(0.7);
+      expect(parsed.materialRules.celExtension.faceSdf.bangShadowStrength).toBe(0.42);
+      expect(parsed.materialRules.celExtension.eyeShader).toEqual(DEFAULT_EYE_SHADER_CONFIG);
+
+      // Baseline remains completely unchanged
+      expect(NEEKO_BASELINE_PROFILE.materialRules.celExtension.eyeShader).toBeUndefined();
+      expect(NEEKO_BASELINE_PROFILE.materialRules.celExtension.faceSdf.maskStrength).toBeUndefined();
+      expect(NEEKO_BASELINE_PROFILE.materialRules.celExtension.faceSdf.bangShadowStrength).toBeUndefined();
     });
   });
 });

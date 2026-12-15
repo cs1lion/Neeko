@@ -46,7 +46,7 @@ describe('desktop-cel-shader', () => {
     expect(shaderParams.fragmentShader).toContain('celIsKey');
     expect(shaderParams.fragmentShader).toContain('computeFaceSdfShading');
     expect(mat.customProgramCacheKey()).toContain('neekoDesktopCel:v1');
-    expect(mat.customProgramCacheKey()).toContain('neekoFaceSdf:v1');
+    expect(mat.customProgramCacheKey()).toContain('neekoFaceSdf:v2');
   });
 
   it('skips outline materials and leaves incompatible shaders untouched', () => {

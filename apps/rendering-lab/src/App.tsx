@@ -1,9 +1,14 @@
 import {
+  DEFAULT_EYE_SHADER_CONFIG,
   LOOKDEV_LIGHTING_MATRIX,
+  NEEKO_ANIME_V1_CAL_ACES_PROFILE,
+  NEEKO_ANIME_V1_CAL_AGX_PROFILE,
   NEEKO_BASELINE_PROFILE,
+  NEEKO_G4_ANIME_PROFILE,
   parseRenderingProfile,
   serializeRenderingProfile,
   TONE_MAPPING_EXPOSURE,
+  type EyeShaderConfig,
   type LookDevFovPreset,
   type LookDevLightingPreset,
   type LookDevToneMappingMode,
@@ -299,6 +304,22 @@ export function App() {
     }));
   }, []);
 
+  const updateEyeShader = useCallback((patch: Partial<EyeShaderConfig>) => {
+    setProfile((prev) => ({
+      ...prev,
+      materialRules: {
+        ...prev.materialRules,
+        celExtension: {
+          ...prev.materialRules.celExtension,
+          eyeShader: {
+            ...(prev.materialRules.celExtension.eyeShader ?? DEFAULT_EYE_SHADER_CONFIG),
+            ...patch,
+          },
+        },
+      },
+    }));
+  }, []);
+
   const updateMtoonTuning = useCallback(
     (patch: Partial<RenderingProfile['materialRules']['mtoonTuning']>) => {
       setProfile((prev) => ({
@@ -500,6 +521,9 @@ export function App() {
   const availableExpressionSet = new Set(inspection?.structure.expressions.names ?? []);
   const hairSpecScale = profile.materialRules.celExtension.hairSpecScale ?? 1;
   const mtoonTuning = profile.materialRules.mtoonTuning;
+  const eyeShader = profile.materialRules.celExtension.eyeShader ?? DEFAULT_EYE_SHADER_CONFIG;
+  const faceMaskStrength = profile.materialRules.celExtension.faceSdf.maskStrength ?? 0.7;
+  const faceBangShadowStrength = profile.materialRules.celExtension.faceSdf.bangShadowStrength ?? 0.42;
 
   return (
     <div className="flex h-screen w-screen flex-col bg-[#0d1018] text-slate-100">
@@ -1339,6 +1363,109 @@ export function App() {
                   {profile.materialRules.celExtension.faceSdf.sssIntensity.toFixed(2)}
                 </span>
               </label>
+
+              <label className="flex items-center gap-2">
+                <span className="w-16 shrink-0 text-[11px] text-slate-300">眼鼻保护</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.02}
+                  value={faceMaskStrength}
+                  onChange={(e) => updateFaceSdf({ maskStrength: Number(e.target.value) })}
+                  className="lab-slider flex-1"
+                />
+                <span className="w-10 text-right font-mono text-[10px] text-slate-400">
+                  {faceMaskStrength.toFixed(2)}
+                </span>
+              </label>
+
+              <label className="flex items-center gap-2">
+                <span className="w-16 shrink-0 text-[11px] text-slate-300">刘海投影</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.02}
+                  value={faceBangShadowStrength}
+                  onChange={(e) => updateFaceSdf({ bangShadowStrength: Number(e.target.value) })}
+                  className="lab-slider flex-1"
+                />
+                <span className="w-10 text-right font-mono text-[10px] text-slate-400">
+                  {faceBangShadowStrength.toFixed(2)}
+                </span>
+              </label>
+            </div>
+
+            <div className="mt-3 border-t border-slate-800 pt-2">
+              <div className="mb-1.5 flex items-center justify-between">
+                <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={eyeShader.enabled}
+                    onChange={(e) => updateEyeShader({ enabled: e.target.checked })}
+                    className="accent-indigo-500"
+                  />
+                  眼球着色器 (G4 Eye Shader)
+                </label>
+                <button
+                  type="button"
+                  onClick={() => updateEyeShader({ ...DEFAULT_EYE_SHADER_CONFIG })}
+                  className="text-[10px] text-indigo-300 hover:text-indigo-200"
+                >
+                  重置
+                </button>
+              </div>
+              <div className="space-y-2">
+                <label className="flex items-center gap-2">
+                  <span className="w-16 shrink-0 text-[11px] text-slate-300">虹膜视差</span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={0.4}
+                    step={0.01}
+                    disabled={!eyeShader.enabled}
+                    value={eyeShader.irisParallaxDepth}
+                    onChange={(e) => updateEyeShader({ irisParallaxDepth: Number(e.target.value) })}
+                    className="lab-slider flex-1 disabled:opacity-40"
+                  />
+                  <span className="w-10 text-right font-mono text-[10px] text-slate-400">
+                    {eyeShader.irisParallaxDepth.toFixed(2)}
+                  </span>
+                </label>
+                <label className="flex items-center gap-2">
+                  <span className="w-16 shrink-0 text-[11px] text-slate-300">眼神高光</span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={2}
+                    step={0.05}
+                    disabled={!eyeShader.enabled}
+                    value={eyeShader.specularStrength}
+                    onChange={(e) => updateEyeShader({ specularStrength: Number(e.target.value) })}
+                    className="lab-slider flex-1 disabled:opacity-40"
+                  />
+                  <span className="w-10 text-right font-mono text-[10px] text-slate-400">
+                    {eyeShader.specularStrength.toFixed(2)}
+                  </span>
+                </label>
+                <label className="flex items-center gap-2">
+                  <span className="w-16 shrink-0 text-[11px] text-slate-300">角膜菲涅尔</span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.02}
+                    disabled={!eyeShader.enabled}
+                    value={eyeShader.corneaFresnel}
+                    onChange={(e) => updateEyeShader({ corneaFresnel: Number(e.target.value) })}
+                    className="lab-slider flex-1 disabled:opacity-40"
+                  />
+                  <span className="w-10 text-right font-mono text-[10px] text-slate-400">
+                    {eyeShader.corneaFresnel.toFixed(2)}
+                  </span>
+                </label>
+              </div>
             </div>
 
             <div className="mt-3 border-t border-slate-800 pt-2">
@@ -1425,6 +1552,40 @@ export function App() {
             </div>
 
             <div className="mt-3 border-t border-slate-800 pt-2">
+              <div className="mb-1.5 flex items-center justify-between">
+                <span className="text-[11px] text-slate-400">内置 Profile 预设</span>
+                <span className="font-mono text-[10px] text-slate-500">{profile.name}</span>
+              </div>
+              <div className="mb-2 flex flex-wrap gap-1">
+                {(
+                  [
+                    { label: '基线 (AgX)', preset: NEEKO_BASELINE_PROFILE },
+                    { label: 'Anime v1 (ACES 冠军)', preset: NEEKO_ANIME_V1_CAL_ACES_PROFILE },
+                    { label: 'Anime v1 (AgX 兼容)', preset: NEEKO_ANIME_V1_CAL_AGX_PROFILE },
+                    { label: 'G4 终版 (ACES)', preset: NEEKO_G4_ANIME_PROFILE },
+                  ] as const
+                ).map((item) => {
+                  const active = profile.name === item.preset.name;
+                  return (
+                    <button
+                      key={item.preset.name}
+                      type="button"
+                      onClick={() => {
+                        setProfile(item.preset);
+                        setLightingPreset('default');
+                        showNotice(`已切换 Profile：${item.label}`);
+                      }}
+                      className={`rounded border px-2 py-0.5 text-[10px] transition ${
+                        active
+                          ? 'border-indigo-400 bg-indigo-500/20 text-indigo-200'
+                          : 'border-slate-700 bg-slate-800/80 text-slate-300 hover:bg-slate-700'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  );
+                })}
+              </div>
               <div className="mb-1.5 flex items-center justify-between">
                 <span className="text-[11px] text-slate-400">Profile 管理（本地槽位 / diff）</span>
                 <button
