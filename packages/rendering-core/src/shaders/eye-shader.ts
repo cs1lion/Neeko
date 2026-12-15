@@ -31,7 +31,7 @@ export const DEFAULT_G7_EYE_SHADER_CONFIG: EyeShaderConfig = {
   limbalDarkening: 0.32,
   specularStrength: 0.85,
   corneaFresnel: 0.38,
-  crescentGlow: 0.42,
+  crescentGlow: 0.46,
   scleraLift: 0.18,
   shimmerStrength: 0.55,
 };
@@ -141,23 +141,14 @@ function buildEyeOutputInject(colorVar: 'outgoingLight' | 'col'): string {
         ${colorVar} = ${colorVar} * lidTint * ( 1.0 + uEyeScleraLift * ( 0.45 + 0.55 * lowerClean ) );
       }
     } else if ( uEyeRole < 1.5 ) {
-      if ( uEyeEnabled > 0.5 ) {
-        vec3 eyeOutN = normalize( normal );
-        vec3 eyeOutV = normalize( vViewPosition );
-        vec3 eyeOutL = normalize( vEyeKeyDirView );
-        float shimmer = 1.0 + uEyeShimmerStrength * 0.14 * sin( uEyeTimeSec * 2.4 );
-        vec3 eyeH1 = normalize( normalize( vec3( -0.32, 0.42, 0.85 ) + eyeOutL * 0.25 ) + eyeOutV );
-        vec3 eyeH2 = normalize( normalize( vec3( 0.38, -0.22, 0.90 ) ) + eyeOutV );
-        float eyeGlint1 = smoothstep( 0.962, 0.990, clamp( dot( eyeOutN, eyeH1 ), 0.0, 1.0 ) );
-        float eyeGlint2 = smoothstep( 0.978, 0.996, clamp( dot( eyeOutN, eyeH2 ), 0.0, 1.0 ) ) * 0.65;
-        ${colorVar} += vec3( 1.0, 0.99, 0.98 ) * ( ( eyeGlint1 + eyeGlint2 ) * uEyeSpecStrength * 0.42 * shimmer );
-      }
+      // Iris catchlights are intentionally rendered via painted texture + cornea Fresnel/glint only
+      // to avoid overlapping double specular dots on closeups.
     } else {
       if ( uEyeEnabled > 0.5 ) {
         vec3 N = normalize( normal );
         vec3 V = normalize( vViewPosition );
         vec3 L = normalize( vEyeKeyDirView );
-        float shimmer = 1.0 + uEyeShimmerStrength * 0.16 * sin( uEyeTimeSec * 2.4 );
+        float shimmer = 1.0 + uEyeShimmerStrength * 0.36 * sin( uEyeTimeSec * 2.8 );
         float fresnel = pow( 1.0 - clamp( dot( N, V ), 0.0, 1.0 ), 3.4 ) * uEyeCorneaFresnel * 0.32;
         vec3 H1 = normalize( normalize( vec3( -0.30, 0.44, 0.85 ) + L * 0.22 ) + V );
         float primaryGlint = smoothstep( 0.955, 0.991, clamp( dot( N, H1 ), 0.0, 1.0 ) ) * uEyeSpecStrength * 1.15 * shimmer;

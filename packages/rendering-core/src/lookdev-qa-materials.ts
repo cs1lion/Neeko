@@ -40,7 +40,7 @@ export function createAvatarQaMaterialCache(root: THREE.Object3D): AvatarQaMater
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
     if (!mesh.isMesh) return;
-    if (mesh.name === 'Neeko_BrowThrough_Overlay') {
+    if (mesh.name === 'Neeko_BrowThrough_Overlay' || mesh.name === 'Neeko_BangsShadow_Overlay') {
       overlayOriginalVisible.set(mesh, mesh.visible);
       return;
     }

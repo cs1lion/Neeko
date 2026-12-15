@@ -808,6 +808,10 @@ function LabScene({
         syncEyeShaderLighting(asset.eyeShaderHandles, keyDirScratchRef.current);
         syncEyeShaderTime(asset.eyeShaderHandles, _state.clock.elapsedTime);
       }
+
+      if (asset.browThroughHandle) {
+        asset.browThroughHandle.syncLightDirection(keyDirScratchRef.current, headNode);
+      }
     }
 
     controlsRef.current?.update();

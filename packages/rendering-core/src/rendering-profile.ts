@@ -430,7 +430,7 @@ export const NEEKO_G7_ANIME_PROFILE: RenderingProfile = {
         sssOuterHex: '#FFAE73',
         sssInnerHex: '#FF7090',
         maskStrength: 0.42,
-        bangShadowStrength: 0.38,
+        bangShadowStrength: 0.1,
         horizontalProj: true,
       },
       animeMaterial: { ...DEFAULT_G7_ANIME_MATERIAL_CONFIG },
@@ -891,10 +891,27 @@ export function parseRenderingProfile(input: string | unknown): RenderingProfile
   let browThrough: BrowThroughConfig | undefined;
   if (celObj.browThrough !== undefined) {
     const browObj = expectObject(celObj, 'browThrough', 'materialRules.celExtension');
+    const realtimeBangsShadow =
+      browObj.realtimeBangsShadow === undefined
+        ? undefined
+        : expectBoolean(
+            browObj,
+            'realtimeBangsShadow',
+            'materialRules.celExtension.browThrough',
+          );
+    const bangsShadowStrength = expectOptionalFiniteNumber(
+      browObj,
+      'bangsShadowStrength',
+      'materialRules.celExtension.browThrough',
+      0,
+      1,
+    );
     browThrough = {
       enabled: expectBoolean(browObj, 'enabled', 'materialRules.celExtension.browThrough'),
       browOpacity: expectFiniteNumber(browObj, 'browOpacity', 'materialRules.celExtension.browThrough', 0, 1),
       lashOpacity: expectFiniteNumber(browObj, 'lashOpacity', 'materialRules.celExtension.browThrough', 0, 1),
+      ...(realtimeBangsShadow !== undefined ? { realtimeBangsShadow } : {}),
+      ...(bangsShadowStrength !== undefined ? { bangsShadowStrength } : {}),
     };
   }
 

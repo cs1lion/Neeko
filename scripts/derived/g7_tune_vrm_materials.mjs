@@ -71,30 +71,36 @@ function tuneMaterial(mat) {
     mtoon.outlineColorFactor = [0.48, 0.27, 0.24];
     mtoon.outlineWidthFactor = 0.00068;
   } else if (name === 'Neeko_Hair_00_HAIR' || name === 'Neeko_Hair_Bangs') {
-    // B1: eliminate stock MToon wireframe rim on overlapping hair locks; shader drives directional rim
+    // E1-a: Matte-velvet hair — strip lumpy normal map glare, plastic MatCap, and stock wireframe rim
+    delete mat.normalTexture;
     mtoon.parametricRimColorFactor = [0.0, 0.0, 0.0];
     mtoon.parametricRimLiftFactor = 0.0;
-    mtoon.matcapFactor = [0.20, 0.24, 0.38];
-    mtoon.shadeColorFactor = [0.54, 0.58, 0.88];
-    mtoon.outlineColorFactor = [0.07, 0.09, 0.22];
-    mtoon.outlineWidthFactor = 0.00078;
+    mtoon.matcapFactor = [0.0, 0.0, 0.0];
+    mtoon.shadeColorFactor = [0.46, 0.50, 0.84];
+    mtoon.giEqualizationFactor = 0.78;
+    mtoon.outlineColorFactor = [0.012, 0.015, 0.042];
+    mtoon.outlineWidthFactor = 0.00055;
   } else if (name === 'Neeko_CatEars') {
     mtoon.parametricRimColorFactor = [0.04, 0.05, 0.12];
-    mtoon.matcapFactor = [0.22, 0.24, 0.30];
-    mtoon.outlineColorFactor = [0.10, 0.11, 0.24];
-    mtoon.outlineWidthFactor = 0.00082;
+    mtoon.matcapFactor = [0.14, 0.16, 0.24];
+    mtoon.outlineColorFactor = [0.018, 0.020, 0.052];
+    mtoon.outlineWidthFactor = 0.00068;
   } else if (name === 'Neeko_Jacket_Upper' || name === 'Neeko_Jacket_Lower') {
-    mtoon.shadeColorFactor = [0.76, 0.81, 0.96];
+    // E3: Crisp sky-periwinkle jacket shadow tone
+    mtoon.shadeColorFactor = [0.74, 0.80, 0.98];
     mtoon.matcapFactor = [0.48, 0.50, 0.56];
     mtoon.parametricRimColorFactor = [0.12, 0.16, 0.32];
     mtoon.outlineColorFactor = [0.22, 0.26, 0.46];
     mtoon.outlineWidthFactor = 0.00092;
   } else if (name === 'Neeko_Cloth_Dark_Upper' || name === 'Neeko_Cloth_Dark_Lower') {
-    mtoon.shadeColorFactor = [0.56, 0.58, 0.86];
+    // E3: Richer lavender-indigo shade for pleated skirt & ribbons
+    mtoon.shadeColorFactor = [0.58, 0.62, 0.92];
     mtoon.matcapFactor = [0.52, 0.52, 0.62];
     mtoon.parametricRimColorFactor = [0.10, 0.14, 0.32];
-    mtoon.outlineColorFactor = [0.08, 0.09, 0.20];
-    mtoon.outlineWidthFactor = 0.00095;
+    mtoon.outlineColorFactor = [0.015, 0.018, 0.045];
+    mtoon.outlineWidthFactor = 0.00080;
+  } else if (name === 'Mat_LipRim') {
+    mtoon.shadingToonyFactor = 0.68;
   } else if (name === 'Neeko_Metal_Upper' || name === 'Neeko_Metal_Lower') {
     mtoon.matcapFactor = [0.85, 0.86, 0.92];
     mtoon.parametricRimColorFactor = [0.28, 0.38, 0.64];

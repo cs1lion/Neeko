@@ -1,5 +1,5 @@
 {
-  "capturedAt": "2026-12-15T12:30:56.094Z",
+  "capturedAt": "2026-12-15T14:21:05.179Z",
   "url": "http://127.0.0.1:5178/?model=/models/neeko_g4_v2.vrm",
   "viewport": {
     "width": 1440,
@@ -31,16 +31,16 @@
         "preset": "正面全身"
       },
       "file": "docs/rendering/evidence/qa_g7_anime/front_full.png",
-      "bytes": 487465,
+      "bytes": 482075,
       "png": {
         "width": 1080,
         "height": 852
       },
       "state": {
         "telemetry": {
-          "fps": 35,
-          "dc": 66,
-          "tris": "170,954"
+          "fps": 30,
+          "dc": 68,
+          "tris": "181,102"
         },
         "canvas": {
           "width": 1080,
@@ -55,7 +55,7 @@
           "Angry": "0",
           "Surprised": "0",
           "眼鼻保护": "0.42",
-          "刘海投影": "0.38",
+          "刘海投影": "0.1",
           "角膜菲涅尔": "0.38"
         },
         "azimuth": "24",
@@ -83,16 +83,16 @@
         "preset": "面部特写"
       },
       "file": "docs/rendering/evidence/qa_g7_anime/face_closeup.png",
-      "bytes": 968952,
+      "bytes": 873174,
       "png": {
         "width": 1080,
         "height": 852
       },
       "state": {
         "telemetry": {
-          "fps": 28,
-          "dc": 66,
-          "tris": "170,954"
+          "fps": 29,
+          "dc": 68,
+          "tris": "181,102"
         },
         "canvas": {
           "width": 1080,
@@ -107,7 +107,7 @@
           "Angry": "0",
           "Surprised": "0",
           "眼鼻保护": "0.42",
-          "刘海投影": "0.38",
+          "刘海投影": "0.1",
           "角膜菲涅尔": "0.38"
         },
         "azimuth": "24",
@@ -135,16 +135,16 @@
         "preset": "左 45°"
       },
       "file": "docs/rendering/evidence/qa_g7_anime/left_45.png",
-      "bytes": 609311,
+      "bytes": 602084,
       "png": {
         "width": 1080,
         "height": 852
       },
       "state": {
         "telemetry": {
-          "fps": 29,
-          "dc": 66,
-          "tris": "170,954"
+          "fps": 27,
+          "dc": 68,
+          "tris": "181,102"
         },
         "canvas": {
           "width": 1080,
@@ -159,7 +159,7 @@
           "Angry": "0",
           "Surprised": "0",
           "眼鼻保护": "0.42",
-          "刘海投影": "0.38",
+          "刘海投影": "0.1",
           "角膜菲涅尔": "0.38"
         },
         "azimuth": "24",
@@ -187,16 +187,16 @@
         "preset": "右 45°"
       },
       "file": "docs/rendering/evidence/qa_g7_anime/right_45.png",
-      "bytes": 622354,
+      "bytes": 607106,
       "png": {
         "width": 1080,
         "height": 852
       },
       "state": {
         "telemetry": {
-          "fps": 30,
-          "dc": 66,
-          "tris": "170,954"
+          "fps": 28,
+          "dc": 68,
+          "tris": "181,102"
         },
         "canvas": {
           "width": 1080,
@@ -211,7 +211,7 @@
           "Angry": "0",
           "Surprised": "0",
           "眼鼻保护": "0.42",
-          "刘海投影": "0.38",
+          "刘海投影": "0.1",
           "角膜菲涅尔": "0.38"
         },
         "azimuth": "24",
@@ -239,7 +239,7 @@
         "preset": "左侧面"
       },
       "file": "docs/rendering/evidence/qa_g7_anime/left_side.png",
-      "bytes": 381189,
+      "bytes": 376116,
       "png": {
         "width": 1080,
         "height": 852
@@ -247,8 +247,8 @@
       "state": {
         "telemetry": {
           "fps": 28,
-          "dc": 66,
-          "tris": "170,954"
+          "dc": 68,
+          "tris": "181,102"
         },
         "canvas": {
           "width": 1080,
@@ -263,7 +263,7 @@
           "Angry": "0",
           "Surprised": "0",
           "眼鼻保护": "0.42",
-          "刘海投影": "0.38",
+          "刘海投影": "0.1",
           "角膜菲涅尔": "0.38"
         },
         "azimuth": "24",
@@ -291,16 +291,16 @@
         "preset": "右侧面"
       },
       "file": "docs/rendering/evidence/qa_g7_anime/right_side.png",
-      "bytes": 401397,
+      "bytes": 393708,
       "png": {
         "width": 1080,
         "height": 852
       },
       "state": {
         "telemetry": {
-          "fps": 29,
-          "dc": 66,
-          "tris": "170,954"
+          "fps": 27,
+          "dc": 68,
+          "tris": "181,102"
         },
         "canvas": {
           "width": 1080,
@@ -315,7 +315,7 @@
           "Angry": "0",
           "Surprised": "0",
           "眼鼻保护": "0.42",
-          "刘海投影": "0.38",
+          "刘海投影": "0.1",
           "角膜菲涅尔": "0.38"
         },
         "azimuth": "24",
@@ -343,16 +343,16 @@
         "preset": "背面"
       },
       "file": "docs/rendering/evidence/qa_g7_anime/back.png",
-      "bytes": 460421,
+      "bytes": 450786,
       "png": {
         "width": 1080,
         "height": 852
       },
       "state": {
         "telemetry": {
-          "fps": 28,
-          "dc": 66,
-          "tris": "170,954"
+          "fps": 27,
+          "dc": 68,
+          "tris": "181,102"
         },
         "canvas": {
           "width": 1080,
@@ -367,7 +367,7 @@
           "Angry": "0",
           "Surprised": "0",
           "眼鼻保护": "0.42",
-          "刘海投影": "0.38",
+          "刘海投影": "0.1",
           "角膜菲涅尔": "0.38"
         },
         "azimuth": "24",
@@ -395,16 +395,16 @@
         "preset": "头发特写"
       },
       "file": "docs/rendering/evidence/qa_g7_anime/hair_closeup.png",
-      "bytes": 763316,
+      "bytes": 689087,
       "png": {
         "width": 1080,
         "height": 852
       },
       "state": {
         "telemetry": {
-          "fps": 28,
-          "dc": 66,
-          "tris": "170,954"
+          "fps": 26,
+          "dc": 68,
+          "tris": "181,102"
         },
         "canvas": {
           "width": 1080,
@@ -419,7 +419,7 @@
           "Angry": "0",
           "Surprised": "0",
           "眼鼻保护": "0.42",
-          "刘海投影": "0.38",
+          "刘海投影": "0.1",
           "角膜菲涅尔": "0.38"
         },
         "azimuth": "24",
@@ -447,7 +447,7 @@
         "preset": "眼部特写"
       },
       "file": "docs/rendering/evidence/qa_g7_anime/eye_closeup.png",
-      "bytes": 1281329,
+      "bytes": 1126175,
       "png": {
         "width": 1080,
         "height": 852
@@ -455,8 +455,8 @@
       "state": {
         "telemetry": {
           "fps": 25,
-          "dc": 66,
-          "tris": "170,954"
+          "dc": 68,
+          "tris": "181,102"
         },
         "canvas": {
           "width": 1080,
@@ -471,7 +471,7 @@
           "Angry": "0",
           "Surprised": "0",
           "眼鼻保护": "0.42",
-          "刘海投影": "0.38",
+          "刘海投影": "0.1",
           "角膜菲涅尔": "0.38"
         },
         "azimuth": "24",
@@ -502,16 +502,16 @@
         }
       },
       "file": "docs/rendering/evidence/qa_g7_anime/expr_happy.png",
-      "bytes": 969777,
+      "bytes": 874958,
       "png": {
         "width": 1080,
         "height": 852
       },
       "state": {
         "telemetry": {
-          "fps": 29,
-          "dc": 66,
-          "tris": "170,954"
+          "fps": 30,
+          "dc": 68,
+          "tris": "181,102"
         },
         "canvas": {
           "width": 1080,
@@ -526,7 +526,7 @@
           "Angry": "0",
           "Surprised": "0",
           "眼鼻保护": "0.42",
-          "刘海投影": "0.38",
+          "刘海投影": "0.1",
           "角膜菲涅尔": "0.38"
         },
         "azimuth": "24",
@@ -557,16 +557,16 @@
         }
       },
       "file": "docs/rendering/evidence/qa_g7_anime/expr_blink.png",
-      "bytes": 959807,
+      "bytes": 865174,
       "png": {
         "width": 1080,
         "height": 852
       },
       "state": {
         "telemetry": {
-          "fps": 29,
-          "dc": 66,
-          "tris": "170,954"
+          "fps": 27,
+          "dc": 68,
+          "tris": "181,102"
         },
         "canvas": {
           "width": 1080,
@@ -581,7 +581,7 @@
           "Angry": "0",
           "Surprised": "0",
           "眼鼻保护": "0.42",
-          "刘海投影": "0.38",
+          "刘海投影": "0.1",
           "角膜菲涅尔": "0.38"
         },
         "azimuth": "24",
@@ -612,16 +612,16 @@
         }
       },
       "file": "docs/rendering/evidence/qa_g7_anime/expr_mouth_aa.png",
-      "bytes": 969743,
+      "bytes": 874427,
       "png": {
         "width": 1080,
         "height": 852
       },
       "state": {
         "telemetry": {
-          "fps": 24,
-          "dc": 66,
-          "tris": "170,954"
+          "fps": 27,
+          "dc": 68,
+          "tris": "181,102"
         },
         "canvas": {
           "width": 1080,
@@ -636,7 +636,7 @@
           "Angry": "0",
           "Surprised": "0",
           "眼鼻保护": "0.42",
-          "刘海投影": "0.38",
+          "刘海投影": "0.1",
           "角膜菲涅尔": "0.38"
         },
         "azimuth": "24",
@@ -665,16 +665,16 @@
         "lightAzimuth": -60
       },
       "file": "docs/rendering/evidence/qa_g7_anime/face_light_sweep_neg60.png",
-      "bytes": 996862,
+      "bytes": 925031,
       "png": {
         "width": 1080,
         "height": 852
       },
       "state": {
         "telemetry": {
-          "fps": 28,
-          "dc": 66,
-          "tris": "170,954"
+          "fps": 30,
+          "dc": 68,
+          "tris": "181,102"
         },
         "canvas": {
           "width": 1080,
@@ -689,7 +689,7 @@
           "Angry": "0",
           "Surprised": "0",
           "眼鼻保护": "0.42",
-          "刘海投影": "0.38",
+          "刘海投影": "0.1",
           "角膜菲涅尔": "0.38"
         },
         "azimuth": "-60",
@@ -718,16 +718,16 @@
         "lightAzimuth": 60
       },
       "file": "docs/rendering/evidence/qa_g7_anime/face_light_sweep_pos60.png",
-      "bytes": 955273,
+      "bytes": 869452,
       "png": {
         "width": 1080,
         "height": 852
       },
       "state": {
         "telemetry": {
-          "fps": 28,
-          "dc": 66,
-          "tris": "170,954"
+          "fps": 30,
+          "dc": 68,
+          "tris": "181,102"
         },
         "canvas": {
           "width": 1080,
@@ -742,7 +742,7 @@
           "Angry": "0",
           "Surprised": "0",
           "眼鼻保护": "0.42",
-          "刘海投影": "0.38",
+          "刘海投影": "0.1",
           "角膜菲涅尔": "0.38"
         },
         "azimuth": "60",
@@ -771,16 +771,16 @@
         "lighting": "台灯夜景"
       },
       "file": "docs/rendering/evidence/qa_g7_anime/night_lamp_rim.png",
-      "bytes": 602356,
+      "bytes": 588625,
       "png": {
         "width": 1080,
         "height": 852
       },
       "state": {
         "telemetry": {
-          "fps": 28,
-          "dc": 66,
-          "tris": "170,954"
+          "fps": 27,
+          "dc": 68,
+          "tris": "181,102"
         },
         "canvas": {
           "width": 1080,
@@ -795,7 +795,7 @@
           "Angry": "0",
           "Surprised": "0",
           "眼鼻保护": "0.42",
-          "刘海投影": "0.38",
+          "刘海投影": "0.1",
           "角膜菲涅尔": "0.38"
         },
         "azimuth": "24",
@@ -825,14 +825,14 @@
         "frameMode": "390×844 竖屏"
       },
       "file": "docs/rendering/evidence/qa_g7_anime/mobile_390x844_silhouette.png",
-      "bytes": 37829,
+      "bytes": 37814,
       "png": {
         "width": 386,
         "height": 840
       },
       "state": {
         "telemetry": {
-          "fps": 108,
+          "fps": 83,
           "dc": 48,
           "tris": "167,559"
         },
@@ -849,7 +849,7 @@
           "Angry": "0",
           "Surprised": "0",
           "眼鼻保护": "0.42",
-          "刘海投影": "0.38",
+          "刘海投影": "0.1",
           "角膜菲涅尔": "0.38"
         },
         "azimuth": "24",
@@ -878,16 +878,16 @@
         "poseMode": "放松站姿"
       },
       "file": "docs/rendering/evidence/qa_g7_anime/relaxed_front_full.png",
-      "bytes": 433014,
+      "bytes": 425556,
       "png": {
         "width": 1080,
         "height": 852
       },
       "state": {
         "telemetry": {
-          "fps": 26,
-          "dc": 66,
-          "tris": "170,954"
+          "fps": 27,
+          "dc": 68,
+          "tris": "181,102"
         },
         "canvas": {
           "width": 1080,
@@ -902,7 +902,7 @@
           "Angry": "0",
           "Surprised": "0",
           "眼鼻保护": "0.42",
-          "刘海投影": "0.38",
+          "刘海投影": "0.1",
           "角膜菲涅尔": "0.38"
         },
         "azimuth": "24",
@@ -931,16 +931,16 @@
         "poseMode": "放松站姿"
       },
       "file": "docs/rendering/evidence/qa_g7_anime/relaxed_left_45.png",
-      "bytes": 532866,
+      "bytes": 530285,
       "png": {
         "width": 1080,
         "height": 852
       },
       "state": {
         "telemetry": {
-          "fps": 29,
-          "dc": 66,
-          "tris": "170,954"
+          "fps": 24,
+          "dc": 68,
+          "tris": "181,102"
         },
         "canvas": {
           "width": 1080,
@@ -955,7 +955,7 @@
           "Angry": "0",
           "Surprised": "0",
           "眼鼻保护": "0.42",
-          "刘海投影": "0.38",
+          "刘海投影": "0.1",
           "角膜菲涅尔": "0.38"
         },
         "azimuth": "24",
@@ -984,16 +984,16 @@
         "poseMode": "放松站姿"
       },
       "file": "docs/rendering/evidence/qa_g7_anime/relaxed_back.png",
-      "bytes": 410641,
+      "bytes": 400956,
       "png": {
         "width": 1080,
         "height": 852
       },
       "state": {
         "telemetry": {
-          "fps": 27,
-          "dc": 66,
-          "tris": "170,954"
+          "fps": 28,
+          "dc": 68,
+          "tris": "181,102"
         },
         "canvas": {
           "width": 1080,
@@ -1008,7 +1008,7 @@
           "Angry": "0",
           "Surprised": "0",
           "眼鼻保护": "0.42",
-          "刘海投影": "0.38",
+          "刘海投影": "0.1",
           "角膜菲涅尔": "0.38"
         },
         "azimuth": "24",
@@ -1037,16 +1037,16 @@
         "poseMode": "放松站姿"
       },
       "file": "docs/rendering/evidence/qa_g7_anime/relaxed_hair_closeup.png",
-      "bytes": 683314,
+      "bytes": 619195,
       "png": {
         "width": 1080,
         "height": 852
       },
       "state": {
         "telemetry": {
-          "fps": 29,
-          "dc": 66,
-          "tris": "170,954"
+          "fps": 26,
+          "dc": 68,
+          "tris": "181,102"
         },
         "canvas": {
           "width": 1080,
@@ -1061,7 +1061,7 @@
           "Angry": "0",
           "Surprised": "0",
           "眼鼻保护": "0.42",
-          "刘海投影": "0.38",
+          "刘海投影": "0.1",
           "角膜菲涅尔": "0.38"
         },
         "azimuth": "24",
@@ -1091,16 +1091,16 @@
         "headYaw": 35
       },
       "file": "docs/rendering/evidence/qa_g7_anime/relaxed_head_yaw_pos35.png",
-      "bytes": 831976,
+      "bytes": 761689,
       "png": {
         "width": 1080,
         "height": 852
       },
       "state": {
         "telemetry": {
-          "fps": 28,
-          "dc": 66,
-          "tris": "170,954"
+          "fps": 35,
+          "dc": 68,
+          "tris": "181,102"
         },
         "canvas": {
           "width": 1080,
@@ -1115,7 +1115,7 @@
           "Angry": "0",
           "Surprised": "0",
           "眼鼻保护": "0.42",
-          "刘海投影": "0.38",
+          "刘海投影": "0.1",
           "角膜菲涅尔": "0.38"
         },
         "azimuth": "24",
@@ -1145,7 +1145,7 @@
         "headYaw": -35
       },
       "file": "docs/rendering/evidence/qa_g7_anime/relaxed_head_yaw_neg35.png",
-      "bytes": 836688,
+      "bytes": 747554,
       "png": {
         "width": 1080,
         "height": 852
@@ -1153,8 +1153,8 @@
       "state": {
         "telemetry": {
           "fps": 29,
-          "dc": 66,
-          "tris": "170,954"
+          "dc": 68,
+          "tris": "181,102"
         },
         "canvas": {
           "width": 1080,
@@ -1169,7 +1169,7 @@
           "Angry": "0",
           "Surprised": "0",
           "眼鼻保护": "0.42",
-          "刘海投影": "0.38",
+          "刘海投影": "0.1",
           "角膜菲涅尔": "0.38"
         },
         "azimuth": "24",
@@ -1199,16 +1199,16 @@
         "headPitch": 12
       },
       "file": "docs/rendering/evidence/qa_g7_anime/relaxed_head_pitch_down12.png",
-      "bytes": 871034,
+      "bytes": 780272,
       "png": {
         "width": 1080,
         "height": 852
       },
       "state": {
         "telemetry": {
-          "fps": 29,
-          "dc": 66,
-          "tris": "170,954"
+          "fps": 25,
+          "dc": 68,
+          "tris": "181,102"
         },
         "canvas": {
           "width": 1080,
@@ -1223,7 +1223,7 @@
           "Angry": "0",
           "Surprised": "0",
           "眼鼻保护": "0.42",
-          "刘海投影": "0.38",
+          "刘海投影": "0.1",
           "角膜菲涅尔": "0.38"
         },
         "azimuth": "24",
@@ -1252,16 +1252,16 @@
         "hairSpecScale": 0
       },
       "file": "docs/rendering/evidence/qa_g7_anime/g3_face_closeup_hair_spec0.png",
-      "bytes": 968922,
+      "bytes": 873119,
       "png": {
         "width": 1080,
         "height": 852
       },
       "state": {
         "telemetry": {
-          "fps": 30,
-          "dc": 66,
-          "tris": "170,954"
+          "fps": 29,
+          "dc": 68,
+          "tris": "181,102"
         },
         "canvas": {
           "width": 1080,
@@ -1276,7 +1276,7 @@
           "Angry": "0",
           "Surprised": "0",
           "眼鼻保护": "0.42",
-          "刘海投影": "0.38",
+          "刘海投影": "0.1",
           "角膜菲涅尔": "0.38"
         },
         "azimuth": "24",
@@ -1305,16 +1305,16 @@
         "hairSpecScale": 0
       },
       "file": "docs/rendering/evidence/qa_g7_anime/g3_hair_closeup_hair_spec0.png",
-      "bytes": 763329,
+      "bytes": 689117,
       "png": {
         "width": 1080,
         "height": 852
       },
       "state": {
         "telemetry": {
-          "fps": 33,
-          "dc": 66,
-          "tris": "170,954"
+          "fps": 34,
+          "dc": 68,
+          "tris": "181,102"
         },
         "canvas": {
           "width": 1080,
@@ -1329,7 +1329,7 @@
           "Angry": "0",
           "Surprised": "0",
           "眼鼻保护": "0.42",
-          "刘海投影": "0.38",
+          "刘海投影": "0.1",
           "角膜菲涅尔": "0.38"
         },
         "azimuth": "24",
@@ -1358,16 +1358,16 @@
         "hairSpecScale": 0
       },
       "file": "docs/rendering/evidence/qa_g7_anime/g3_eye_closeup_hair_spec0.png",
-      "bytes": 1281402,
+      "bytes": 1126181,
       "png": {
         "width": 1080,
         "height": 852
       },
       "state": {
         "telemetry": {
-          "fps": 32,
-          "dc": 66,
-          "tris": "170,954"
+          "fps": 26,
+          "dc": 68,
+          "tris": "181,102"
         },
         "canvas": {
           "width": 1080,
@@ -1382,7 +1382,7 @@
           "Angry": "0",
           "Surprised": "0",
           "眼鼻保护": "0.42",
-          "刘海投影": "0.38",
+          "刘海投影": "0.1",
           "角膜菲涅尔": "0.38"
         },
         "azimuth": "24",
@@ -1412,16 +1412,16 @@
         "hairSpecScale": 0
       },
       "file": "docs/rendering/evidence/qa_g7_anime/g3_relaxed_hair_closeup_hair_spec0.png",
-      "bytes": 683261,
+      "bytes": 619217,
       "png": {
         "width": 1080,
         "height": 852
       },
       "state": {
         "telemetry": {
-          "fps": 30,
-          "dc": 66,
-          "tris": "170,954"
+          "fps": 28,
+          "dc": 68,
+          "tris": "181,102"
         },
         "canvas": {
           "width": 1080,
@@ -1436,7 +1436,7 @@
           "Angry": "0",
           "Surprised": "0",
           "眼鼻保护": "0.42",
-          "刘海投影": "0.38",
+          "刘海投影": "0.1",
           "角膜菲涅尔": "0.38"
         },
         "azimuth": "24",
