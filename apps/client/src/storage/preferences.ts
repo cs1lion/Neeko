@@ -4,6 +4,8 @@ import { DEFAULT_LOOK_TUNING, type CameraPreset, type LookTuning } from '../engi
 
 const STORAGE_KEY = 'neeko.client.preferences.v1';
 
+export type ClientBodyMode = 'vrm3d' | 'live2d';
+
 export interface ClientPreferences {
   lookTuning: LookTuning;
   cameraPreset: CameraPreset;
@@ -11,6 +13,7 @@ export interface ClientPreferences {
   qualityTier: RoomQualityTier;
   neonTheme: RoomNeonTheme;
   showTelemetry: boolean;
+  bodyMode: ClientBodyMode;
 }
 
 export const DEFAULT_CLIENT_PREFERENCES: Readonly<ClientPreferences> = {
@@ -20,6 +23,7 @@ export const DEFAULT_CLIENT_PREFERENCES: Readonly<ClientPreferences> = {
   qualityTier: 'standard',
   neonTheme: 'cream_daily',
   showTelemetry: false,
+  bodyMode: 'vrm3d',
 };
 
 function isValidPreset(value: unknown): value is CameraPreset {
@@ -49,6 +53,10 @@ function isValidNeonTheme(value: unknown): value is RoomNeonTheme {
   );
 }
 
+function isValidBodyMode(value: unknown): value is ClientBodyMode {
+  return value === 'vrm3d' || value === 'live2d';
+}
+
 function safeFiniteNumber(value: unknown, fallback: number, min: number, max: number): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) {
     return fallback;
@@ -64,6 +72,7 @@ function cloneDefaultPreferences(): ClientPreferences {
     qualityTier: DEFAULT_CLIENT_PREFERENCES.qualityTier,
     neonTheme: DEFAULT_CLIENT_PREFERENCES.neonTheme,
     showTelemetry: DEFAULT_CLIENT_PREFERENCES.showTelemetry,
+    bodyMode: DEFAULT_CLIENT_PREFERENCES.bodyMode,
   };
 }
 
@@ -131,6 +140,9 @@ export function loadClientPreferences(): ClientPreferences {
         typeof record.showTelemetry === 'boolean'
           ? record.showTelemetry
           : DEFAULT_CLIENT_PREFERENCES.showTelemetry,
+      bodyMode: isValidBodyMode(record.bodyMode)
+        ? record.bodyMode
+        : DEFAULT_CLIENT_PREFERENCES.bodyMode,
     };
   } catch {
     return cloneDefaultPreferences();

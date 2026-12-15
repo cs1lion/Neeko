@@ -1,11 +1,136 @@
+import fs from 'node:fs';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import tailwindcss from '@tailwindcss/vite';
 import basicSsl from '@vitejs/plugin-basic-ssl';
 import react from '@vitejs/plugin-react';
-import { defineConfig, type PluginOption } from 'vite';
+import { defineConfig, type Plugin, type PluginOption } from 'vite';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const LIVE2D_ROOT = path.resolve(process.env.NEEKO_LIVE2D_ROOT ?? 'D:/Neeko-Live2D');
+
+const LIVE2D_MIME_BY_EXT: Readonly<Record<string, string>> = {
+  '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+};
+
+function isPathInside(rootDir: string, candidatePath: string): boolean {
+  const rel = path.relative(rootDir, candidatePath);
+  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
+function resolveLive2DAssetFile(pathname: string): string | null {
+  if (pathname === '/neeko-assets/neeko_rig_manifest.json') {
+    return path.join(LIVE2D_ROOT, 'output', 'neeko_rig_manifest.json');
+  }
+  if (pathname === '/neeko-assets/neeko_studio_meshes.json') {
+    return path.join(LIVE2D_ROOT, 'output', 'neeko_studio_meshes.json');
+  }
+  const partsPrefix = '/neeko-assets/assets/parts/';
+  if (pathname.startsWith(partsPrefix) && pathname.toLowerCase().endsWith('.png')) {
+    const relName = pathname.slice(partsPrefix.length);
+    if (!relName || relName.includes("/") || relName.includes("\\")) return null;
+    const partsRoot = path.join(LIVE2D_ROOT, 'assets', 'parts');
+    const resolved = path.resolve(partsRoot, relName);
+    return isPathInside(partsRoot, resolved) ? resolved : null;
+  }
+  return null;
+}
+
+function sendStaticLive2DFile(res: ServerResponse, filePath: string): boolean {
+  if (!fs.existsSync(filePath)) return false;
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(filePath);
+  } catch {
+    return false;
+  }
+  if (!stat.isFile()) return false;
+
+  const ext = path.extname(filePath).toLowerCase();
+  const contentType = LIVE2D_MIME_BY_EXT[ext] ?? 'application/octet-stream';
+  res.statusCode = 200;
+  res.setHeader('Content-Type', contentType);
+  res.setHeader('Content-Length', String(stat.size));
+  res.setHeader('Cache-Control', 'no-cache');
+  fs.createReadStream(filePath).pipe(res);
+  return true;
+}
+
+function copyLive2DAssetsToDist(outDir: string): void {
+  const destRoot = path.resolve(outDir, 'neeko-assets');
+  const outputDir = path.join(LIVE2D_ROOT, 'output');
+  const partsDir = path.join(LIVE2D_ROOT, 'assets', 'parts');
+
+  if (!fs.existsSync(outputDir) && !fs.existsSync(partsDir)) {
+    return;
+  }
+
+  fs.mkdirSync(destRoot, { recursive: true });
+  for (const jsonName of ['neeko_rig_manifest.json', 'neeko_studio_meshes.json']) {
+    const src = path.join(outputDir, jsonName);
+    if (fs.existsSync(src)) {
+      fs.copyFileSync(src, path.join(destRoot, jsonName));
+    }
+  }
+
+  if (fs.existsSync(partsDir)) {
+    const destParts = path.join(destRoot, 'assets', 'parts');
+    fs.mkdirSync(destParts, { recursive: true });
+    for (const entry of fs.readdirSync(partsDir, { withFileTypes: true })) {
+      if (entry.isFile() && entry.name.toLowerCase().endsWith('.png')) {
+        fs.copyFileSync(path.join(partsDir, entry.name), path.join(destParts, entry.name));
+      }
+    }
+  }
+}
+
+function clientLive2DAssetsPlugin(): Plugin {
+  let resolvedOutDir = path.resolve(__dirname, 'dist');
+  const middleware = (req: IncomingMessage, res: ServerResponse, next: () => void) => {
+    if (!req.url || (req.method !== 'GET' && req.method !== 'HEAD')) {
+      next();
+      return;
+    }
+
+    let pathname: string;
+    try {
+      pathname = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
+    } catch {
+      next();
+      return;
+    }
+
+    const live2dFile = resolveLive2DAssetFile(pathname);
+    if (live2dFile && sendStaticLive2DFile(res, live2dFile)) {
+      return;
+    }
+
+    next();
+  };
+
+  return {
+    name: 'neeko-client-live2d-assets',
+    configResolved(config) {
+      resolvedOutDir = path.resolve(config.root, config.build.outDir);
+    },
+    configureServer(server) {
+      server.middlewares.use(middleware);
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use(middleware);
+    },
+    writeBundle(options) {
+      const targetOutDir = options.dir ? path.resolve(options.dir) : resolvedOutDir;
+      copyLive2DAssetsToDist(targetOutDir);
+    },
+  };
+}
 
 export default defineConfig(({ mode }) => {
   const enableHttps = mode === 'https';
-  const plugins: PluginOption[] = [react(), tailwindcss()];
+  const plugins: PluginOption[] = [react(), tailwindcss(), clientLive2DAssetsPlugin()];
 
   if (enableHttps) {
     plugins.push(basicSsl());
@@ -19,6 +144,9 @@ export default defineConfig(({ mode }) => {
       host: true,
       port: 5173,
       strictPort: false,
+      fs: {
+        allow: [path.resolve(__dirname, '../..'), LIVE2D_ROOT],
+      },
       proxy: {
         '/api': {
           target: gatewayTarget,
@@ -43,7 +171,12 @@ export default defineConfig(({ mode }) => {
         output: {
           manualChunks(id) {
             if (id.includes('@pixiv/three-vrm')) return 'vrm';
-            if (id.includes('three/build') || id.includes('three\\build') || id.includes('three/examples') || id.includes('three\\examples')) {
+            if (
+              id.includes('three/build') ||
+              id.includes("three\\build") ||
+              id.includes('three/examples') ||
+              id.includes("three\\examples")
+            ) {
               return 'three';
             }
             if (id.includes('@react-three/fiber')) return 'r3f';
