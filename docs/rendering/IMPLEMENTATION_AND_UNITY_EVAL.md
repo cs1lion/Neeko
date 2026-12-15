@@ -64,3 +64,11 @@
 
 ### 3.2 当前判定
 **暂不迁移**：G1 已证实当前差距主因是资产（PNG 体积/显存、烘焙刻面的 albedo、无 TANGENT/控制贴图、眼部未分层）与默认渲染配置，而非 Three.js 能力上限。按 G3 → G4 → 实测决定 G6 是否启动 Unity 对照原型。
+
+---
+
+## 4. G6 同模型实测收口（2026-12-15 [已核验]）
+
+G6 已在隔离目录 `experiments/unity-urp-eval/` 完成 **Unity `6000.6.11f1` + URP `17.6.0` + `UniVRM v0.131.5`** 对照原型（加载 `neeko_g4_v1_png.vrm`，`1080×852` 共 13 组视角/扫光/表情截图），实测数据与四维评估详见 [`G6_UNITY_URP_EVALUATION.md`](./G6_UNITY_URP_EVALUATION.md)：
+
+- **维持既有选型结论（不迁移 Unity）**：Three.js G4/G5 在 `FaceShadowMask` 刘海阴影（侧光扫脸变化幅度 `9.902` / `51.68%` vs Unity 原生 `MToon10` `4.504` / `23.53%`）、定制虹膜高光、KTX2 体积（`25.04 MiB` vs PNG `41.72 MiB`）与 React/WebSocket 零桥接成本上综合占优；Unity `4×MSAA + SMAA High`（`avgFrameMs = 1.071 ms`）留作离线 Lookdev 与未来原生端技术参考。

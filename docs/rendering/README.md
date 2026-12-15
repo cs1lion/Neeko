@@ -1,6 +1,6 @@
 # Neeko 角色渲染架构文档总索引 (`docs/rendering/`)
 
-> **阶段状态（2026-12-14）**：G0 渲染解耦与实验台地基完成；**G1 资产溯源与逆向审计完成**；**G2 渲染 Lab 基础工具完成**（Material/Texture Inspector、姿态与头部转角、Lighting Studio 保存加载、Before/After 开关对比、Profile 本地槽位与 diff、`qa-gate.mjs` 阈值门禁、23 例 QA 基线 `evidence/qa_g2/`）。下一步 G3 基础画质优化（进行中：G3 实验 #1 用 Lab 滑块 A/B 证实头发灰白油光斑块主因是 DesktopCel Hair Profile 各向异性高光；已落地向后兼容字段 `celExtension.hairSpecScale`（0..2，默认 1）、Lab 滑块绑定 Profile、候选 Profile `profiles/neeko-g3-hair-spec-off.profile.json`（`hairSpecScale: 0`）、27 例 QA 基线 `evidence/qa_g3/`（`qa-gate` 对 `qa_g2` PASS：23 例比较 0 失败 1 警告），详见 [`G3_HAIR_HIGHLIGHT_AB.md`](./G3_HAIR_HIGHLIGHT_AB.md)；**G3 合成候选**（掩码去刻面 + KTX2 + `hairSpecScale: 0`）已完成 27 例 QA 与自检门禁 214/214 PASS，对 `qa_g3` 211/214——3 项 pairs 相对阈值因有意关闭头发高光而变化，待拍板，详见 [`G3_COMPOSITE_CANDIDATE.md`](./G3_COMPOSITE_CANDIDATE.md)）。
+> **阶段状态（2026-12-15）**：**G0–G6 主线评估链路已闭环**。G0–G3 完成渲染解耦、资产审计、Lab 工具与 MatCap/MatID 基础校准；**G4** 完成 `neeko_g4_v1.vrm`（`25.04 MiB` KTX2）+ 拆眼/拆刘海/防穿模碰撞 + `FaceShadowMask`/`EyeShader`/`NEEKO_G4_ANIME_PROFILE`（见 [`G4_IMPLEMENTATION_REPORT.md`](./G4_IMPLEMENTATION_REPORT.md)）；**G5** 将 G4 默认集成至 `apps/client` Cyber-Cream Loft 并保留 `?profile=baseline&model=legacy` 回滚（见 [`G5_PRODUCTION_INTEGRATION_REPORT.md`](./G5_PRODUCTION_INTEGRATION_REPORT.md)）；**G6** 完成 Unity `6000.6.11f1` URP 同模型（`neeko_g4_v1_png.vrm`）13 机位实测对照与四维选型报告，结论为**现阶段继续保留 Three.js 生产底座、不迁移 Unity**（见 [`G6_UNITY_URP_EVALUATION.md`](./G6_UNITY_URP_EVALUATION.md)）。
 > **事实分级约定**：**源码确认**、**已核验（命令/文件哈希/截图指标实测）**、**资产检查结果**、**技术推断**、**待验证假设**、**尚未实施的建议**——禁止混同或虚构。遇到不确定内容进入各文档“待确认清单”。
 
 ---
@@ -33,6 +33,9 @@
 - [`G3_MATERIAL_REVIEW_AND_MATCAP.md`](./G3_MATERIAL_REVIEW_AND_MATCAP.md) — G3 专项回顾：眼睛/虹膜分层审计（虹膜画在脸部贴图、无独立 Iris/Cornea，需 G4 拆分）、恢复 lookdev_v3 四张 MatCap 的材质分层反光与头发天使环（`neeko_g3_composite_matcap_v1.vrm` 26.18 MB，9 例 0 error，水晶发夹彩虹切面/外套缎面/头发柔和环带）。
 - [`G3_MTOON_CALIBRATION.md`](./G3_MTOON_CALIBRATION.md) — G3 实验 #6：MToon 全局调参扫描（Rim 0 / 1.0 / 1.15 / 1.6、明暗柔和度 ±0.2）；默认 Rim 1.0 / 柔和 0 稳健，Rim 1.15 可选轻提亮，Rim 1.6 偏亮不推荐；Lab 新增实时「MToon 校准」面板与 `qa-capture --mtoon-rim/--mtoon-soft`。
 - [`G3_COMPOSITE_CANDIDATE.md`](./G3_COMPOSITE_CANDIDATE.md) — G3 合成候选 `neeko_g3_composite_v1`：Upper/Lower Desktop+Shade 掩码去刻面（`cool-light`，feather 10）+ KTX2 瘦身 + `hairSpecScale: 0`；26,139,464 B（24.93 MiB，解码显存 186.75→27.75 MB），27 例 QA 0 error，自检门禁 214/214 PASS、对 `qa_g3` 211/214（3 项 pairs 有意变化），9 张前后对比图；生产默认未动，待拍板。
+- [`G4_IMPLEMENTATION_REPORT.md`](./G4_IMPLEMENTATION_REPORT.md) — G4 专项重构：`neeko_g4_v1.vrm`（`25.04 MiB` KTX2）、飘带/尾巴穿模修复、眼部/刘海拆分（38 个形态键保留）、`neeko_g4_face_shadow_mask.png`、`eye-shader.ts`、`face-sdf-shader.ts` v2 与 `NEEKO_G4_ANIME_PROFILE`。
+- [`G5_PRODUCTION_INTEGRATION_REPORT.md`](./G5_PRODUCTION_INTEGRATION_REPORT.md) — G5 生产集成：将 `neeko_g4_v1.vrm` 与 `g4_anime` 默认接入 `apps/client` Cyber-Cream Loft，保留 `?profile=baseline&model=legacy` 回滚与 Loft 端到端验收。
+- [`G6_UNITY_URP_EVALUATION.md`](./G6_UNITY_URP_EVALUATION.md) — G6 Unity `6000.6.11f1` URP 同模型对照原型（`experiments/unity-urp-eval/`，`13` 机位截图 + `unity-metrics.json`）与四维选型评估（结论：暂不迁移 Unity）。
 
 **并行专项：二次元头发、多材质饰品与清透光照深度研究（`docs/rendering/anime-material-lighting/`）**
 - [`HAIR_RENDERING_RESEARCH.md`](./anime-material-lighting/HAIR_RENDERING_RESEARCH.md) — 头发拓扑/UV/贴图审计、6 方案实测对比（否决 PBR，推荐 `flow_single` / `flow_dual_color`）、色彩分层、GLSL 原型与 8 问评估。
@@ -59,10 +62,8 @@
 
 ---
 
-## 3. 后续入口
+## 3. 后续入口（G0–G6 完结后的可选深化）
 
-- **G3（当前候选，待拍板）**：`neeko_g3_composite_v1`（掩码去刻面 + KTX2 + `hairSpecScale: 0`）已完成 27 例 QA、审计与门禁，待负责人决定是否设为新基线/晋升及 pairs 口径，详见 [`G3_COMPOSITE_CANDIDATE.md`](./G3_COMPOSITE_CANDIDATE.md)。
-- **G3（下一步，基础画质优化）**：KTX2 衍生包 + Base Color 去烘焙刻面 + 重建 Shade/Shading Grade/头发高光遮罩 + MToon 参数校准（先做头发高光关闭/降权 A/B、Shade/Toony 对比，不先写新 Shader）；每次实验用 `qa-capture.mjs`（27 例）+ `qa-analyze.py` + `qa-gate.mjs` 留证。
-- **G3（基础画质）**：KTX2 衍生包 + Base Color 去烘焙刻面 + Shading Grade/Shade/MToon 参数校准 + 头发高光 A/B（先关/降权 DesktopCel 头发高光，重制 Highlight Mask 或 MatCap）+ 色彩/AA/清晰度核查。
-- **G4（条件触发）**：仅当 G3 不足再做 Face Shadow Mask/Bang Shadow/SDF 精校/真切线各向异性/Eye Shader。
-- **G5 生产集成 · G6 Unity URP 同模型对照**：见 `IMPLEMENTATION_AND_UNITY_EVAL.md`。
+- **G0–G6 已完结**：`apps/client` 默认渲染已升级至 G4/G5 管线，Unity 6 URP 对照评估（G6）已出具“暂不迁移、留作离线 Lookdev 参照”结论。
+- **后续可选精修（非阻塞）**：清理 `neeko_g4_v1` 皮肤贴图外侧大腿处遗留红色 UV 接缝条纹；或在 `apps/client` 桌面高端档位探索 TAA/SMAA 细发丝抗锯齿深化。
+- **G6 原型目录**：`experiments/unity-urp-eval/`（需本机 Unity `6000.6.11f1` 打开，不参与主仓 `pnpm build`）。

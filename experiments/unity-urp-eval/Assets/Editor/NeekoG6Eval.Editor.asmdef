@@ -1,0 +1,23 @@
+{
+  "name": "NeekoG6Eval.Editor",
+  "rootNamespace": "NeekoG6Eval",
+  "references": [
+    "UniGLTF",
+    "UniGLTF.Utils",
+    "VRM10",
+    "VRM10.MToon10",
+    "Unity.RenderPipelines.Core.Runtime",
+    "Unity.RenderPipelines.Universal.Runtime"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}

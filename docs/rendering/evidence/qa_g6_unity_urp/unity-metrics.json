@@ -1,0 +1,29 @@
+{
+  "unityVersion": "6000.6.11f1",
+  "renderPipeline": "UniversalRenderPipelineAsset",
+  "vrmPath": "D:\\Neeko-project\\.claude\\worktrees\\rendering-lab-g0-e7989f\\experiments\\unity-urp-eval\\Assets\\Models\\neeko_g4_v1_png.vrm",
+  "width": 1080,
+  "height": 852,
+  "loadMs": 952.77,
+  "avgFrameMs": 1.071,
+  "rendererCount": 8,
+  "uniqueMaterials": 21,
+  "modelTriangles": 84243,
+  "allocatedMemoryMB": 789.28,
+  "reservedMemoryMB": 1771.20,
+  "cases": [
+    {"id":"front_full","frameMs":1.730,"bytes":291491,"drawCalls":0,"setPassCalls":0,"tris":0},
+    {"id":"face_closeup","frameMs":0.857,"bytes":727262,"drawCalls":0,"setPassCalls":0,"tris":0},
+    {"id":"left_45","frameMs":0.772,"bytes":368977,"drawCalls":0,"setPassCalls":0,"tris":0},
+    {"id":"right_45","frameMs":1.335,"bytes":388645,"drawCalls":0,"setPassCalls":0,"tris":0},
+    {"id":"left_side","frameMs":1.347,"bytes":216272,"drawCalls":0,"setPassCalls":0,"tris":0},
+    {"id":"right_side","frameMs":1.241,"bytes":223225,"drawCalls":0,"setPassCalls":0,"tris":0},
+    {"id":"back","frameMs":0.848,"bytes":267496,"drawCalls":0,"setPassCalls":0,"tris":0},
+    {"id":"hair_closeup","frameMs":0.843,"bytes":558961,"drawCalls":0,"setPassCalls":0,"tris":0},
+    {"id":"eye_closeup","frameMs":0.819,"bytes":952641,"drawCalls":0,"setPassCalls":0,"tris":0},
+    {"id":"expr_happy","frameMs":0.943,"bytes":727262,"drawCalls":0,"setPassCalls":0,"tris":0},
+    {"id":"expr_blink","frameMs":1.422,"bytes":727262,"drawCalls":0,"setPassCalls":0,"tris":0},
+    {"id":"face_light_sweep_neg60","frameMs":0.872,"bytes":730689,"drawCalls":0,"setPassCalls":0,"tris":0},
+    {"id":"face_light_sweep_pos60","frameMs":0.900,"bytes":733423,"drawCalls":0,"setPassCalls":0,"tris":0}
+  ]
+}
