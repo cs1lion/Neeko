@@ -252,49 +252,77 @@ export function Vrm3DStage({
         onRendererReady={handleRendererReady}
       />
 
-      {/* Top-left stage label */}
-      <div className="pointer-events-none absolute top-3 left-3 flex items-center gap-2 rounded-full border border-violet-400/25 bg-slate-950/70 px-3 py-1 text-xs font-medium text-violet-200 backdrop-blur">
-        <span className="h-2 w-2 rounded-full bg-violet-400" />
-        <span>3D · VRM + VRMA</span>
+      {/* Top overlay row: stage label + 3D camera toolbar */}
+      <div className="pointer-events-none absolute inset-x-2 top-2 z-20 flex items-start justify-between gap-2 sm:inset-x-3 sm:top-3">
+        <div className="showcase-glass showcase-glass--violet pointer-events-none flex shrink-0 items-center gap-2 rounded-full px-2.5 py-1 text-[11px] font-medium text-violet-200 sm:px-3 sm:text-xs">
+          <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-violet-400" />
+          <span className="whitespace-nowrap">3D · VRM + VRMA</span>
+        </div>
+
+        <div
+          role="toolbar"
+          aria-label="3D 机位"
+          className="showcase-glass showcase-toolbar pointer-events-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-0.5 rounded-xl p-1 sm:gap-1"
+        >
+          {CAMERA_MODES.map((mode) => {
+            const selected = cameraMode === mode.id;
+            return (
+              <button
+                key={mode.id}
+                type="button"
+                aria-pressed={selected}
+                onClick={() => handleSelectCameraMode(mode.id)}
+                className={`showcase-option showcase-tap shrink-0 whitespace-nowrap rounded-lg border px-1.5 text-[11px] font-medium sm:px-2.5 sm:text-xs ${
+                  selected
+                    ? 'border-violet-400/50 bg-violet-500/80 text-white'
+                    : 'border-transparent text-slate-300 hover:bg-white/10 hover:text-slate-100'
+                }`}
+              >
+                {mode.label}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
-      {/* Top-right 3D camera mode presets */}
-      <div className="absolute top-3 right-3 flex items-center gap-1 rounded-lg border border-white/10 bg-slate-950/75 p-1 backdrop-blur">
-        {CAMERA_MODES.map((m) => (
-          <button
-            key={m.id}
-            type="button"
-            onClick={() => handleSelectCameraMode(m.id)}
-            className={`rounded-md px-2 py-1 text-xs transition ${
-              cameraMode === m.id
-                ? 'bg-violet-500/80 font-medium text-white'
-                : 'text-slate-300 hover:bg-white/10'
-            }`}
-          >
-            {m.label}
-          </button>
-        ))}
+      {/* Loading veil: stays mounted so completion fades instead of popping */}
+      <div
+        aria-hidden={!vrmLoading}
+        data-hidden={!vrmLoading}
+        className="showcase-overlay pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-slate-950/45 px-4 backdrop-blur-[2px]"
+      >
+        <div
+          role="status"
+          aria-live="polite"
+          className="showcase-glass showcase-glass--violet flex items-center gap-2 rounded-xl px-4 py-2 text-xs text-violet-100"
+        >
+          <span aria-hidden="true" className="showcase-spinner text-violet-300" />
+          <span>正在加载 neeko.vrm 与 VRMA 动作库…</span>
+        </div>
       </div>
 
-      {/* Loading badge */}
-      {vrmLoading && (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-slate-950/45 backdrop-blur-[2px]">
-          <div className="rounded-lg border border-violet-400/30 bg-slate-900/85 px-4 py-2 text-xs text-violet-100">
-            正在加载 neeko.vrm 与 VRMA 动作库…
+      {contextLost && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="showcase-enter-fade pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-slate-950/80 px-4"
+        >
+          <div className="showcase-enter-pop showcase-glass showcase-glass--amber rounded-xl px-4 py-2.5 text-xs font-medium leading-relaxed text-amber-200">
+            3D WebGL 上下文暂时丢失，等待恢复…
           </div>
         </div>
       )}
 
-      {contextLost && (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-slate-950/80 text-xs text-amber-200">
-          3D WebGL 上下文暂时丢失，等待恢复…
+      {/* Bottom hint re-enters smoothly per camera mode, truncating safely on narrow stages */}
+      <div className="pointer-events-none absolute bottom-2 left-2 right-2 z-20 flex sm:bottom-2.5 sm:left-3 sm:right-auto">
+        <div
+          key={cameraMode}
+          className="showcase-text-enter showcase-glass max-w-full truncate rounded-lg px-2.5 py-1 text-[11px] text-slate-300"
+        >
+          {cameraMode === 'free_orbit'
+            ? '自由环绕中：左键旋转 · 右键平移 · 滚轮缩放'
+            : '点击 3D 头部/身体触发同步互动 · 可切「自由环绕」拖拽缩放'}
         </div>
-      )}
-
-      <div className="pointer-events-none absolute bottom-2.5 left-3 rounded-md bg-slate-950/55 px-2 py-0.5 text-[11px] text-slate-400">
-        {cameraMode === 'free_orbit'
-          ? '自由环绕中：左键旋转 · 右键平移 · 滚轮缩放'
-          : '点击 3D 头部/身体触发同步互动 · 可切「自由环绕」拖拽缩放'}
       </div>
     </div>
   );

@@ -1,37 +1,778 @@
 @import "tailwindcss";
 
+/* ==========================================================================
+   Neeko Showcase Continuity System
+   Mirrors the Loft HUD continuity language (glass surfaces, motion tokens,
+   focus, touch targets) without importing apps/client's stylesheet.
+   Helpers are intentionally unlayered so they win over Tailwind utilities.
+   ========================================================================== */
+
+:root {
+  color-scheme: dark;
+  --showcase-focus: #c7d2fe;
+  --showcase-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --showcase-ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --showcase-ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+
+  /* Keep in sync with the client --neeko-* timing tokens */
+  --showcase-press-dur: 120ms;
+  --showcase-fast: 160ms;
+  --showcase-base: 220ms;
+  --showcase-enter: 240ms;
+  --showcase-exit: 220ms;
+  --showcase-sheet: 340ms;
+
+  --showcase-shadow-card: 0 18px 48px rgba(2, 6, 23, 0.46), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --showcase-safe-top: env(safe-area-inset-top, 0px);
+  --showcase-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --showcase-safe-left: env(safe-area-inset-left, 0px);
+  --showcase-safe-right: env(safe-area-inset-right, 0px);
+
+  --showcase-font-sans:
+    "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", system-ui, -apple-system,
+    "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --showcase-font-mono:
+    ui-monospace, "SFMono-Regular", "Cascadia Mono", "Segoe UI Mono", Menlo, Consolas, monospace;
+}
+
 @layer base {
   html,
   body,
   #root {
     width: 100%;
-    height: 100vh;
+    height: 100dvh;
     margin: 0;
     padding: 0;
     overflow: hidden;
+    overscroll-behavior: none;
     background-color: #0d101c;
     color: #f1f5f9;
-    font-family: "Inter", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+    font-family: var(--showcase-font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    -webkit-user-select: none;
     user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  input,
+  textarea {
+    -webkit-user-select: text;
+    user-select: text;
+  }
+
+  ::selection {
+    background: rgba(129, 140, 248, 0.38);
+    color: #f8fafc;
   }
 }
 
+/* --------------------------------------------------------------------------
+   Shared operable-element continuity
+   -------------------------------------------------------------------------- */
+
+button,
+[role="button"],
+select {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition-property: transform, color, background-color, border-color, box-shadow, opacity, filter;
+  transition-duration: var(--showcase-fast);
+  transition-timing-function: var(--showcase-ease-out);
+}
+
+button:not(:disabled):not([aria-disabled="true"]):active {
+  transform: scale(0.96);
+  transition-duration: var(--showcase-press-dur);
+}
+
+button:disabled,
+button[aria-disabled="true"] {
+  cursor: not-allowed;
+  opacity: 0.7;
+}
+
+button:focus-visible,
+[role="button"]:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--showcase-focus);
+  outline-offset: 2px;
+}
+
+/* Focus rings stay visible inside compact toolbars and tab tracks. */
+.showcase-toolbar :is(button, [role="button"]):focus-visible,
+.showcase-tabs-track button:focus-visible {
+  outline-offset: -2px;
+}
+
+/* Safe-area helpers for the full-bleed glass bars. */
+.showcase-safe-top {
+  padding-top: max(0.5rem, var(--showcase-safe-top));
+}
+
+.showcase-safe-bottom {
+  padding-bottom: max(0.5rem, var(--showcase-safe-bottom));
+}
+
+.showcase-safe-x {
+  padding-left: max(0.75rem, var(--showcase-safe-left));
+  padding-right: max(0.75rem, var(--showcase-safe-right));
+}
+
+@media (min-width: 768px) {
+  .showcase-safe-top {
+    padding-top: max(0.625rem, var(--showcase-safe-top));
+  }
+
+  .showcase-safe-bottom {
+    padding-bottom: max(0.625rem, var(--showcase-safe-bottom));
+  }
+
+  .showcase-safe-x {
+    padding-left: max(1rem, var(--showcase-safe-left));
+    padding-right: max(1rem, var(--showcase-safe-right));
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Materials
+   -------------------------------------------------------------------------- */
+
+.showcase-glass {
+  --showcase-glass-border: rgba(255, 255, 255, 0.1);
+  border: 1px solid var(--showcase-glass-border);
+  background-color: rgba(15, 23, 42, 0.78);
+  background-image: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.085) 0%,
+    rgba(255, 255, 255, 0.02) 55%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  backdrop-filter: blur(12px) saturate(1.25);
+  -webkit-backdrop-filter: blur(12px) saturate(1.25);
+  box-shadow:
+    0 10px 30px rgba(2, 6, 23, 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.showcase-glass--sky {
+  --showcase-glass-border: rgba(56, 189, 248, 0.28);
+}
+
+.showcase-glass--violet {
+  --showcase-glass-border: rgba(167, 139, 250, 0.28);
+}
+
+.showcase-glass--rose {
+  --showcase-glass-border: rgba(251, 113, 133, 0.35);
+}
+
+.showcase-glass--amber {
+  --showcase-glass-border: rgba(251, 191, 36, 0.32);
+}
+
+.showcase-bar {
+  border-radius: 0;
+  border-left: 0;
+  border-right: 0;
+  background-color: rgba(13, 16, 28, 0.82);
+  box-shadow: none;
+}
+
+.showcase-bar--top {
+  border-top: 0;
+}
+
+.showcase-bar--bottom {
+  border-bottom: 0;
+}
+
+/* Option cards / chips / solid controls: hover, elevation, transitions. */
+.showcase-option {
+  transition:
+    transform var(--showcase-press-dur) var(--showcase-ease-out),
+    color var(--showcase-fast) var(--showcase-ease-out),
+    background-color var(--showcase-base) var(--showcase-ease-out),
+    border-color var(--showcase-base) var(--showcase-ease-out),
+    box-shadow var(--showcase-base) var(--showcase-ease-out),
+    opacity var(--showcase-fast) var(--showcase-ease-out),
+    filter var(--showcase-fast) var(--showcase-ease-out);
+}
+
+.showcase-option[aria-pressed="true"],
+.showcase-option[aria-selected="true"] {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 6px 18px rgba(2, 6, 23, 0.26);
+}
+
+/* While a showcase is playing, keep the remembered expression subtly marked. */
+.showcase-option[data-playing="true"] {
+  box-shadow:
+    inset 0 0 0 1px rgba(167, 139, 250, 0.34),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .showcase-option:hover:not(:disabled):not([aria-disabled="true"]) {
+    filter: brightness(1.07);
+  }
+}
+
+/* Touch-friendly minimum targets for dense control strips. */
+.showcase-tap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+}
+
+@media (pointer: coarse) {
+  .showcase-tap {
+    min-height: 40px;
+  }
+}
+
+/* Press-and-hold controls: no scroll, selection or long-press callout. */
+.showcase-hold {
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* --------------------------------------------------------------------------
+   Segmented sliding tabs
+   -------------------------------------------------------------------------- */
+
+.showcase-tabs {
+  padding: 3px;
+  border-radius: 1rem;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background-color: rgba(255, 255, 255, 0.055);
+}
+
+.showcase-tabs-track {
+  position: relative;
+  display: grid;
+  align-items: stretch;
+}
+
+.showcase-tabs-thumb {
+  position: absolute;
+  z-index: 0;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 33.333%;
+  border-radius: 0.72rem;
+  background: linear-gradient(180deg, #3b82f6 0%, #1d4ed8 100%);
+  box-shadow:
+    0 4px 14px rgba(37, 99, 235, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  transition:
+    transform var(--showcase-base) var(--showcase-ease-out),
+    width var(--showcase-base) var(--showcase-ease-out);
+  pointer-events: none;
+  will-change: transform;
+}
+
+.showcase-tabs[data-tone="light"] .showcase-tabs-thumb {
+  background: linear-gradient(180deg, #f8fafc 0%, #cbd5e1 100%);
+  box-shadow:
+    0 4px 14px rgba(2, 6, 23, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.7);
+}
+
+.showcase-tabs button {
+  position: relative;
+  z-index: 1;
+  min-height: 36px;
+  border-radius: 0.72rem;
+  background-color: transparent;
+  transition:
+    transform var(--showcase-press-dur) var(--showcase-ease-out),
+    color var(--showcase-fast) var(--showcase-ease-out),
+    background-color var(--showcase-fast) var(--showcase-ease-out);
+}
+
+@media (pointer: coarse) {
+  .showcase-tabs button {
+    min-height: 40px;
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .showcase-tabs button[aria-pressed="false"]:hover {
+    background-color: rgba(255, 255, 255, 0.07);
+  }
+}
+
+.showcase-tabs button[aria-pressed="true"]:hover {
+  background-color: transparent;
+}
+
+/* Embedded variant: sits inside a .showcase-glass toolbar without double chrome. */
+.showcase-tabs--embedded {
+  padding: 0;
+  border-width: 0;
+  border-color: transparent;
+  background-color: transparent;
+  border-radius: 0.75rem;
+}
+
+.showcase-tabs--embedded .showcase-tabs-thumb,
+.showcase-tabs--embedded button {
+  border-radius: 0.55rem;
+}
+
+/* --------------------------------------------------------------------------
+   Timeline range: 28px hit height, filled track, accent thumb feedback
+   -------------------------------------------------------------------------- */
+
 input[type="range"].showcase-range {
+  --showcase-range-accent: var(--color-sky-400, #38bdf8);
+  --showcase-range-fill: 0%;
   -webkit-appearance: none;
   appearance: none;
+  width: 100%;
+  height: 28px;
+  margin: 0;
+  border-radius: 9999px;
+  background: transparent;
+  outline: none;
+  cursor: pointer;
+  touch-action: pan-y;
+  -webkit-tap-highlight-color: transparent;
+}
+
+input[type="range"].showcase-range::-webkit-slider-runnable-track {
   height: 6px;
   border-radius: 9999px;
-  background: rgba(148, 163, 184, 0.25);
-  outline: none;
+  background: linear-gradient(
+    90deg,
+    var(--showcase-range-accent) 0%,
+    var(--showcase-range-accent) var(--showcase-range-fill),
+    rgba(255, 255, 255, 0.16) var(--showcase-range-fill),
+    rgba(255, 255, 255, 0.16) 100%
+  );
+  box-shadow: inset 0 1px 2px rgba(2, 6, 23, 0.45);
 }
 
 input[type="range"].showcase-range::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 14px;
-  height: 14px;
+  width: 18px;
+  height: 18px;
+  margin-top: -6px;
   border-radius: 9999px;
-  background: #38bdf8;
-  border: 2px solid #f8fafc;
-  cursor: pointer;
+  background: #f8fafc;
+  border: 2px solid var(--showcase-range-accent);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+  transition:
+    transform var(--showcase-fast) var(--showcase-ease-out),
+    box-shadow var(--showcase-fast) var(--showcase-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  input[type="range"].showcase-range:hover::-webkit-slider-thumb {
+    transform: scale(1.08);
+  }
+}
+
+input[type="range"].showcase-range:active::-webkit-slider-thumb {
+  transform: scale(1.18);
+  box-shadow:
+    0 2px 12px rgba(0, 0, 0, 0.4),
+    0 0 0 6px rgba(56, 189, 248, 0.18);
+}
+
+input[type="range"].showcase-range:focus-visible {
+  outline: none;
+}
+
+input[type="range"].showcase-range:focus-visible::-webkit-slider-thumb {
+  box-shadow:
+    0 2px 10px rgba(0, 0, 0, 0.35),
+    0 0 0 4px rgba(199, 210, 254, 0.35);
+}
+
+input[type="range"].showcase-range::-moz-range-track {
+  height: 6px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 2px rgba(2, 6, 23, 0.45);
+}
+
+input[type="range"].showcase-range::-moz-range-progress {
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--showcase-range-accent);
+}
+
+input[type="range"].showcase-range::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background: #f8fafc;
+  border: 2px solid var(--showcase-range-accent);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+  transition:
+    transform var(--showcase-fast) var(--showcase-ease-out),
+    box-shadow var(--showcase-fast) var(--showcase-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  input[type="range"].showcase-range:hover::-moz-range-thumb {
+    transform: scale(1.08);
+  }
+}
+
+input[type="range"].showcase-range:active::-moz-range-thumb {
+  transform: scale(1.18);
+  box-shadow:
+    0 2px 12px rgba(0, 0, 0, 0.4),
+    0 0 0 6px rgba(56, 189, 248, 0.18);
+}
+
+input[type="range"].showcase-range:focus-visible::-moz-range-thumb {
+  box-shadow:
+    0 2px 10px rgba(0, 0, 0, 0.35),
+    0 0 0 4px rgba(199, 210, 254, 0.35);
+}
+
+/* --------------------------------------------------------------------------
+   Motion primitives — enter / exit / content transitions
+   -------------------------------------------------------------------------- */
+
+@keyframes showcase-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes showcase-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes showcase-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes showcase-pop-out {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+}
+
+@keyframes showcase-slide-down-in {
+  from {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes showcase-slide-down-out {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.98);
+  }
+}
+
+@keyframes showcase-sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(22px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes showcase-sheet-out {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+}
+
+@keyframes showcase-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes showcase-toast-out {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+}
+
+@keyframes showcase-content-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes showcase-text-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes showcase-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes showcase-skeleton {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0 0;
+  }
+}
+
+/* Enter animations use `backwards` (not `both`) so the final keyframe is not
+   retained: once the entrance ends, the shared `:active` press scale works again. */
+.showcase-enter-fade {
+  animation: showcase-fade-in var(--showcase-enter) var(--showcase-ease-out) backwards;
+}
+
+.showcase-exit-fade {
+  animation: showcase-fade-out var(--showcase-exit) var(--showcase-ease-in) both;
+}
+
+.showcase-enter-pop {
+  animation: showcase-pop-in var(--showcase-enter) var(--showcase-ease-out) backwards;
+}
+
+.showcase-exit-pop {
+  animation: showcase-pop-out var(--showcase-exit) var(--showcase-ease-in) both;
+}
+
+.showcase-enter-down {
+  animation: showcase-slide-down-in var(--showcase-enter) var(--showcase-ease-out) backwards;
+}
+
+.showcase-exit-down {
+  animation: showcase-slide-down-out var(--showcase-exit) var(--showcase-ease-in) both;
+}
+
+.showcase-enter-sheet {
+  animation: showcase-sheet-in var(--showcase-sheet) var(--showcase-ease-out) backwards;
+}
+
+.showcase-exit-sheet {
+  animation: showcase-sheet-out var(--showcase-exit) var(--showcase-ease-in) both;
+  pointer-events: none;
+}
+
+.showcase-enter-toast {
+  animation: showcase-toast-in var(--showcase-enter) var(--showcase-ease-out) backwards;
+}
+
+.showcase-exit-toast {
+  animation: showcase-toast-out var(--showcase-exit) var(--showcase-ease-in) both;
+  pointer-events: none;
+}
+
+.showcase-content-enter {
+  animation: showcase-content-in var(--showcase-enter) var(--showcase-ease-out) backwards;
+}
+
+.showcase-text-enter {
+  display: inline-block;
+  animation: showcase-text-in var(--showcase-fast) var(--showcase-ease-out) backwards;
+}
+
+.showcase-presence-exit {
+  pointer-events: none !important;
+}
+
+.showcase-spinner {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 0.85em;
+  height: 0.85em;
+  border-radius: 9999px;
+  border: 1.5px solid currentColor;
+  border-right-color: transparent;
+  opacity: 0.85;
+  animation: showcase-spin 0.75s linear infinite;
+}
+
+.showcase-skeleton {
+  border-radius: 0.75rem;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.05) 25%,
+    rgba(255, 255, 255, 0.12) 37%,
+    rgba(255, 255, 255, 0.05) 63%
+  );
+  background-size: 400% 100%;
+  animation: showcase-skeleton 1.4s ease infinite;
+}
+
+/* --------------------------------------------------------------------------
+   Stage overlays (fade through mounted state instead of popping)
+   -------------------------------------------------------------------------- */
+
+.showcase-overlay {
+  opacity: 1;
+  visibility: visible;
+  transition:
+    opacity var(--showcase-enter) var(--showcase-ease-out),
+    visibility 0s linear 0s;
+}
+
+.showcase-overlay[data-hidden="true"] {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity var(--showcase-exit) var(--showcase-ease-in),
+    visibility 0s linear var(--showcase-exit);
+}
+
+.showcase-overlay[data-hidden="true"] .showcase-spinner {
+  animation-play-state: paused;
+}
+
+.showcase-hint {
+  opacity: 1;
+  transform: translateY(0);
+  transition:
+    opacity var(--showcase-base) var(--showcase-ease-out),
+    transform var(--showcase-base) var(--showcase-ease-out);
+}
+
+.showcase-hint[data-hidden="true"] {
+  opacity: 0;
+  transform: translateY(4px);
+  pointer-events: none;
+}
+
+/* --------------------------------------------------------------------------
+   Action trigger feedback (transient glow + ripple)
+   -------------------------------------------------------------------------- */
+
+@keyframes showcase-action-ripple {
+  0% {
+    opacity: 0.9;
+    transform: scale(0.86);
+    background: radial-gradient(
+      circle at center,
+      rgba(125, 211, 252, 0.55) 0%,
+      rgba(125, 211, 252, 0) 70%
+    );
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.28);
+    background: radial-gradient(
+      circle at center,
+      rgba(125, 211, 252, 0) 0%,
+      rgba(125, 211, 252, 0) 70%
+    );
+  }
+}
+
+.showcase-action-ripple {
+  animation: showcase-action-ripple 480ms var(--showcase-ease-out) both;
+}
+
+.showcase-action[data-triggered="true"] {
+  border-color: rgba(56, 189, 248, 0.65);
+  background-color: rgba(14, 165, 233, 0.18);
+  color: #e0f2fe;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 0 0 1px rgba(56, 189, 248, 0.25),
+    0 0 18px rgba(56, 189, 248, 0.2);
+}
+
+/* --------------------------------------------------------------------------
+   Reduced motion: keep every state legible, drop the choreography
+   -------------------------------------------------------------------------- */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  button:not(:disabled):not([aria-disabled="true"]):active {
+    transform: none;
+  }
+
+  input[type="range"].showcase-range:hover::-webkit-slider-thumb,
+  input[type="range"].showcase-range:active::-webkit-slider-thumb,
+  input[type="range"].showcase-range:hover::-moz-range-thumb,
+  input[type="range"].showcase-range:active::-moz-range-thumb {
+    transform: none;
+  }
 }

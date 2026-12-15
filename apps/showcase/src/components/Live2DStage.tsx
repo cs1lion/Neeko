@@ -47,6 +47,14 @@ export function Live2DStage({
   const [wireframe, setWireframe] = useState(false);
   const [cameraPreset, setCameraPreset] = useState<CameraPresetId>('full');
 
+  // Mirror user choices so values picked before the player resolves are applied on ready.
+  const gazeFollowRef = useRef(gazeFollow);
+  gazeFollowRef.current = gazeFollow;
+  const wireframeRef = useRef(wireframe);
+  wireframeRef.current = wireframe;
+  const cameraPresetRef = useRef(cameraPreset);
+  cameraPresetRef.current = cameraPreset;
+
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -56,7 +64,7 @@ export function Live2DStage({
 
     void createNeekoLive2DPlayer(canvas, {
       assetBaseUrl: '/neeko-assets',
-      initialSettings: { gazeFollow },
+      initialSettings: { gazeFollow: gazeFollowRef.current },
       onProgress(loaded, total) {
         if (!cancelled) {
           setProgress({ loaded, total });
@@ -77,6 +85,9 @@ export function Live2DStage({
           return;
         }
         playerRef.current = player;
+        player.runtime.settings.gazeFollow = gazeFollowRef.current;
+        player.renderer.showWireframe = wireframeRef.current;
+        player.setCameraPreset(cameraPresetRef.current);
         setReady(true);
         setErrorMsg(null);
         onStatusChangeRef.current('2D 就绪');
@@ -104,14 +115,21 @@ export function Live2DStage({
     if (player) {
       player.runtime.settings.gazeFollow = gazeFollow;
     }
-  }, [gazeFollow]);
+  }, [gazeFollow, ready]);
 
   useEffect(() => {
     const player = playerRef.current;
     if (player) {
       player.renderer.showWireframe = wireframe;
     }
-  }, [wireframe]);
+  }, [wireframe, ready]);
+
+  useEffect(() => {
+    const player = playerRef.current;
+    if (player) {
+      player.setCameraPreset(cameraPreset);
+    }
+  }, [cameraPreset, ready]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -164,6 +182,11 @@ export function Live2DStage({
 
   const pct =
     progress.total > 0 ? Math.min(100, Math.round((progress.loaded / progress.total) * 100)) : 0;
+  const activePresetIndex = Math.max(
+    0,
+    CAMERA_PRESETS.findIndex((preset) => preset.id === cameraPreset),
+  );
+  const loadingHidden = ready || Boolean(errorMsg);
 
   return (
     <div
@@ -174,76 +197,123 @@ export function Live2DStage({
         ref={canvasRef}
         onPointerDown={handlePointerDown}
         onPointerUp={handlePointerUp}
-        className="h-full w-full cursor-pointer touch-none"
+        className="h-full w-full cursor-pointer touch-none active:cursor-grabbing"
       />
 
-      {/* Top-left stage label */}
-      <div className="pointer-events-none absolute top-3 left-3 flex items-center gap-2 rounded-full border border-sky-400/25 bg-slate-950/70 px-3 py-1 text-xs font-medium text-sky-200 backdrop-blur">
-        <span className="h-2 w-2 rounded-full bg-sky-400" />
-        <span>2D · Live2D WebGL2</span>
-      </div>
+      {/* Top overlay row: stage label + 2D camera toolbar (kept above loading veil) */}
+      <div className="pointer-events-none absolute inset-x-2 top-2 z-20 flex items-start justify-between gap-2 sm:inset-x-3 sm:top-3">
+        <div className="showcase-glass showcase-glass--sky pointer-events-none flex shrink-0 items-center gap-2 rounded-full px-2.5 py-1 text-[11px] font-medium text-sky-200 sm:px-3 sm:text-xs">
+          <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-sky-400" />
+          <span className="whitespace-nowrap">2D · Live2D WebGL2</span>
+        </div>
 
-      {/* Top-right 2D camera presets & wireframe toggle */}
-      <div className="absolute top-3 right-3 flex items-center gap-1 rounded-lg border border-white/10 bg-slate-950/75 p-1 backdrop-blur">
-        {CAMERA_PRESETS.map((p) => (
+        <div
+          role="toolbar"
+          aria-label="2D 舞台控制"
+          className="showcase-glass showcase-toolbar pointer-events-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1 rounded-xl p-1"
+        >
+          <div className="showcase-tabs showcase-tabs--embedded shrink-0">
+            <div className="showcase-tabs-track grid-cols-3">
+              <span
+                aria-hidden="true"
+                className="showcase-tabs-thumb"
+                style={{
+                  width: '33.333%',
+                  transform: `translateX(${activePresetIndex * 100}%)`,
+                }}
+              />
+              {CAMERA_PRESETS.map((preset) => {
+                const selected = cameraPreset === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => handleSelectPreset(preset.id)}
+                    className={`showcase-tap whitespace-nowrap px-2 text-xs font-medium sm:px-3 ${
+                      selected ? 'text-white' : 'text-slate-300 hover:text-slate-100'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-white/15" />
+
           <button
-            key={p.id}
             type="button"
-            onClick={() => handleSelectPreset(p.id)}
-            className={`rounded-md px-2 py-1 text-xs transition ${
-              cameraPreset === p.id
-                ? 'bg-sky-500/80 font-medium text-white'
-                : 'text-slate-300 hover:bg-white/10'
+            aria-pressed={wireframe}
+            onClick={() => setWireframe((prev) => !prev)}
+            className={`showcase-option showcase-tap shrink-0 whitespace-nowrap rounded-lg border px-2.5 text-[11px] font-medium sm:text-xs ${
+              wireframe
+                ? 'border-amber-400/50 bg-amber-500/20 text-amber-200 hover:bg-amber-500/25'
+                : 'border-transparent text-slate-300 hover:bg-white/10 hover:text-slate-100'
             }`}
           >
-            {p.label}
+            线框
           </button>
-        ))}
-        <div className="mx-0.5 h-4 w-px bg-white/15" />
-        <button
-          type="button"
-          onClick={() => setWireframe((prev) => !prev)}
-          className={`rounded-md px-2 py-1 text-xs transition ${
-            wireframe
-              ? 'bg-amber-500/80 font-medium text-slate-950'
-              : 'text-slate-300 hover:bg-white/10'
-          }`}
-        >
-          线框
-        </button>
+        </div>
       </div>
 
-      {/* Loading overlay */}
-      {!ready && !errorMsg && (
-        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3 bg-slate-950/60 backdrop-blur-sm">
-          <div className="text-sm font-medium text-slate-200">
-            加载 Live2D 部件纹理 ({progress.loaded}/{progress.total || '…'})
+      {/* Loading overlay: stays mounted so readiness fades instead of popping */}
+      <div
+        aria-hidden={loadingHidden}
+        data-hidden={loadingHidden}
+        className="showcase-overlay pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-slate-950/55 px-4 backdrop-blur-sm"
+      >
+        <div className="showcase-glass flex w-full max-w-[20rem] flex-col items-center gap-3 rounded-2xl px-5 py-4">
+          <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-xs font-medium text-slate-100 sm:text-sm">
+            <span aria-hidden="true" className="showcase-spinner text-sky-300" />
+            <span>加载 Live2D 部件纹理</span>
+            <span className="font-mono text-[11px] tabular-nums text-sky-200 sm:text-xs">
+              ({progress.loaded}/{progress.total || '…'})
+            </span>
           </div>
-          <div className="h-1.5 w-48 overflow-hidden rounded-full bg-slate-800">
+          <div
+            role="progressbar"
+            aria-label="Live2D 部件纹理加载进度"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={pct}
+            className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800/90"
+          >
             <div
-              className="h-full rounded-full bg-sky-400 transition-all duration-150"
-              style={{ width: `${pct}%` }}
+              className="h-full rounded-full bg-linear-to-r from-sky-400 to-indigo-400 transition-[width] duration-200"
+              style={{
+                width: `${pct}%`,
+                transitionTimingFunction: 'var(--showcase-ease-out)',
+              }}
             />
           </div>
         </div>
-      )}
+      </div>
 
       {/* Error overlay */}
       {errorMsg && (
-        <div className="absolute inset-0 flex items-center justify-center bg-slate-950/80 p-6">
-          <div className="max-w-sm rounded-xl border border-rose-400/30 bg-slate-900/90 p-4 text-center text-xs text-rose-200">
-            <div className="mb-1 font-semibold text-rose-300">Live2D 资源未加载</div>
-            <div className="text-slate-400">{errorMsg}</div>
+        <div className="showcase-enter-fade absolute inset-0 z-30 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm">
+          <div
+            role="alert"
+            className="showcase-enter-pop showcase-glass showcase-glass--rose max-w-sm rounded-2xl px-5 py-4 text-center"
+          >
+            <div className="mb-1 text-sm font-semibold text-rose-200">Live2D 资源未加载</div>
+            <div className="text-xs leading-relaxed text-slate-300">{errorMsg}</div>
           </div>
         </div>
       )}
 
-      {/* Bottom hint */}
-      {ready && (
-        <div className="pointer-events-none absolute bottom-2.5 left-3 rounded-md bg-slate-950/55 px-2 py-0.5 text-[11px] text-slate-400">
+      {/* Bottom hint: fades in once the player is ready */}
+      <div className="pointer-events-none absolute bottom-2 left-2 right-2 z-20 flex sm:bottom-2.5 sm:left-3 sm:right-auto">
+        <div
+          aria-hidden={!ready}
+          data-hidden={!ready}
+          className="showcase-hint max-w-full truncate rounded-lg border border-white/10 bg-slate-950/60 px-2 py-0.5 text-[11px] text-slate-300 backdrop-blur-sm"
+        >
           点击头部/躯干互动 · 滚轮缩放 · 拖拽平移 · 双击复位
         </div>
-      )}
+      </div>
     </div>
   );
 }

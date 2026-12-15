@@ -6,7 +6,7 @@ import {
   type SceneBridge,
   type VisemeWeightMap,
 } from '@neeko/client';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import {
   applyShowcaseSampleTo3DBridge,
   applySyncedExpression,
@@ -34,6 +34,15 @@ import type { NeekoLive2DPlayer } from './live2d/runtime';
 
 type ViewMode = 'dual' | '2d' | '3d';
 type LipSyncDriverMode = 'off' | 'simulated' | 'mic';
+
+type ShowcaseRangeStyle = CSSProperties & {
+  '--showcase-range-fill': string;
+};
+
+interface TriggeredActionFeedback {
+  readonly id: ShowcaseActionId;
+  readonly nonce: number;
+}
 
 const VIEW_MODES: ReadonlyArray<{ readonly id: ViewMode; readonly label: string }> = [
   { id: 'dual', label: '双屏对照' },
@@ -74,6 +83,10 @@ export function App() {
   const [activeExpression, setActiveExpression] = useState<ExpressionId>('neutral');
   const [lipMode, setLipMode] = useState<LipSyncDriverMode>('off');
   const [micError, setMicError] = useState<string | null>(null);
+  const [micPending, setMicPending] = useState(false);
+  const [lastTriggeredAction, setLastTriggeredAction] = useState<TriggeredActionFeedback | null>(
+    null,
+  );
 
   const [showcasePlaying, setShowcasePlaying] = useState(false);
   const [showcaseLoop, setShowcaseLoop] = useState(true);
@@ -99,11 +112,18 @@ export function App() {
   const foleyBankRef = useRef<FoleySoundBank | null>(null);
   const foleyDirectorRef = useRef<FoleyDirector | null>(null);
 
+  const mountedRef = useRef(true);
   const micPipelineRef = useRef<MicPipeline | null>(null);
+  const micRequestTokenRef = useRef(0);
+  const micPendingRef = useRef(false);
+  const showcasePlayingRef = useRef(false);
   const showcaseLoopRef = useRef(showcaseLoop);
   showcaseLoopRef.current = showcaseLoop;
   const showcaseTimeRef = useRef(showcaseTimeSec);
   showcaseTimeRef.current = showcaseTimeSec;
+  const seekRevisionRef = useRef(0);
+  const actionNonceRef = useRef(0);
+  const actionFeedbackTimerRef = useRef<number | null>(null);
 
   // Lazy Foley sound bank & director (shared across 2D & 3D pokes / actions)
   const ensureAudioContextUnlocked = useCallback((): AudioContext | null => {
@@ -161,8 +181,25 @@ export function App() {
     void mic.ctx.close().catch(() => {});
   }, []);
 
+  // Invalidate an in-flight permission request (and release any half-built pipeline).
+  const cancelPendingMicRequest = useCallback(() => {
+    if (!micPendingRef.current) return;
+    micRequestTokenRef.current += 1;
+    micPendingRef.current = false;
+    setMicPending(false);
+    stopMicPipeline();
+  }, [stopMicPipeline]);
+
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
+      micRequestTokenRef.current += 1;
+      micPendingRef.current = false;
+      if (actionFeedbackTimerRef.current !== null) {
+        window.clearTimeout(actionFeedbackTimerRef.current);
+        actionFeedbackTimerRef.current = null;
+      }
       cancelPendingSyncedActionReset();
       stopMicPipeline();
       foleyBankRef.current?.clear();
@@ -250,11 +287,18 @@ export function App() {
     let rafId = 0;
     let lastNow = performance.now();
     let prevT = showcaseTimeRef.current;
+    let lastSeekRevision = seekRevisionRef.current;
     let lastUiSyncMs = 0;
 
     const step = (now: number) => {
       const dt = Math.min(0.05, Math.max(0.001, (now - lastNow) / 1000));
       lastNow = now;
+
+      // Rebasing after a scrub keeps phase sampling and 2D events continuous across the jump.
+      if (lastSeekRevision !== seekRevisionRef.current) {
+        lastSeekRevision = seekRevisionRef.current;
+        prevT = showcaseTimeRef.current;
+      }
 
       const live2d = live2dRef.current;
       const bridge = bridgeRef.current;
@@ -322,6 +366,7 @@ export function App() {
           feeder: lipSyncFeederRef.current,
         });
         reset3DBridgeToCalmIdle(bridge, activeExpressionRef.current);
+        showcasePlayingRef.current = false;
         setShowcasePlaying(false);
         return;
       }
@@ -391,7 +436,9 @@ export function App() {
   }, [lipMode, showcasePlaying]);
 
   const stopShowcasePlayback = useCallback(() => {
+    cancelPendingMicRequest();
     cancelPendingSyncedActionReset();
+    showcasePlayingRef.current = false;
     setShowcasePlaying(false);
     live2dRef.current?.stopShowcase();
     live2dRef.current?.setExpression(activeExpressionRef.current);
@@ -401,7 +448,7 @@ export function App() {
       feeder: lipSyncFeederRef.current,
     });
     reset3DBridgeToCalmIdle(bridgeRef.current, activeExpressionRef.current);
-  }, []);
+  }, [cancelPendingMicRequest]);
 
   const handleToggleShowcase = () => {
     ensureAudioContextUnlocked();
@@ -410,6 +457,7 @@ export function App() {
       return;
     }
 
+    cancelPendingMicRequest();
     cancelPendingSyncedActionReset();
     if (lipMode !== 'off') {
       stopMicPipeline();
@@ -428,11 +476,14 @@ export function App() {
         live2d.seekShowcase(startAt);
       }
     }
+    showcasePlayingRef.current = true;
     setShowcasePlaying(true);
   };
 
   const handleToggleLoop = () => {
+    cancelPendingMicRequest();
     const next = !showcaseLoop;
+    showcaseLoopRef.current = next;
     setShowcaseLoop(next);
     if (showcasePlaying && live2dRef.current) {
       const currentT = live2dRef.current.getShowcaseState().timeSec;
@@ -444,6 +495,7 @@ export function App() {
   const handleSeekShowcase = (nextTime: number) => {
     const clamped = Math.max(0, Math.min(SHOWCASE_CLIP_V1.durationSec, nextTime));
     showcaseTimeRef.current = clamped;
+    seekRevisionRef.current += 1;
     setShowcaseTimeSec(clamped);
 
     const sample = sampleShowcaseAt(clamped, false, SHOWCASE_CLIP_V1);
@@ -458,6 +510,7 @@ export function App() {
 
   const handleSelectExpression = (expr: ExpressionId) => {
     ensureAudioContextUnlocked();
+    cancelPendingMicRequest();
     if (showcasePlaying) {
       stopShowcasePlayback();
     }
@@ -470,6 +523,7 @@ export function App() {
 
   const handleAction = (action: ShowcaseActionId) => {
     ensureAudioContextUnlocked();
+    cancelPendingMicRequest();
     if (showcasePlaying) {
       stopShowcasePlayback();
     }
@@ -478,11 +532,22 @@ export function App() {
       bridge: bridgeRef.current,
       onFoley: triggerFoley,
     });
+
+    actionNonceRef.current += 1;
+    setLastTriggeredAction({ id: action, nonce: actionNonceRef.current });
+    if (actionFeedbackTimerRef.current !== null) {
+      window.clearTimeout(actionFeedbackTimerRef.current);
+    }
+    actionFeedbackTimerRef.current = window.setTimeout(() => {
+      actionFeedbackTimerRef.current = null;
+      setLastTriggeredAction(null);
+    }, 520);
   };
 
   const handleToggleSimulatedSpeech = () => {
     ensureAudioContextUnlocked();
     setMicError(null);
+    cancelPendingMicRequest();
     if (showcasePlaying) {
       stopShowcasePlayback();
     }
@@ -497,11 +562,13 @@ export function App() {
   const handleToggleMic = async () => {
     ensureAudioContextUnlocked();
     setMicError(null);
+    if (micPendingRef.current) return;
     if (showcasePlaying) {
       stopShowcasePlayback();
     }
 
     if (lipMode === 'mic') {
+      micRequestTokenRef.current += 1;
       stopMicPipeline();
       setLipMode('off');
       return;
@@ -512,8 +579,20 @@ export function App() {
       return;
     }
 
+    // Before starting a new request: release the old pipeline and claim a fresh token.
+    stopMicPipeline();
+    const token = micRequestTokenRef.current + 1;
+    micRequestTokenRef.current = token;
+    micPendingRef.current = true;
+    setMicPending(true);
+
+    const isRequestCurrent = () =>
+      token === micRequestTokenRef.current && mountedRef.current && !showcasePlayingRef.current;
+
+    let stream: MediaStream | null = null;
+    let ctx: AudioContext | null = null;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
+      const acquiredStream = await navigator.mediaDevices.getUserMedia({
         audio: {
           echoCancellation: true,
           noiseSuppression: true,
@@ -521,35 +600,47 @@ export function App() {
         },
         video: false,
       });
+      stream = acquiredStream;
+      if (!isRequestCurrent()) {
+        for (const t of acquiredStream.getTracks()) t.stop();
+        stream = null;
+        return;
+      }
 
       const AudioCtxCtor =
         window.AudioContext ??
         (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtxCtor) {
-        for (const t of stream.getTracks()) t.stop();
+        for (const t of acquiredStream.getTracks()) t.stop();
+        stream = null;
         setMicError('当前环境不支持 Web Audio API。');
         return;
       }
 
-      const ctx = new AudioCtxCtor();
-      if (ctx.state === 'suspended') {
-        await ctx.resume();
+      const audioCtx = new AudioCtxCtor();
+      ctx = audioCtx;
+      if (audioCtx.state === 'suspended') {
+        await audioCtx.resume();
       }
-      const analyser = ctx.createAnalyser();
+      if (!isRequestCurrent()) {
+        return;
+      }
+
+      const analyser = audioCtx.createAnalyser();
       analyser.fftSize = 512;
       analyser.smoothingTimeConstant = 0.55;
-      const source = ctx.createMediaStreamSource(stream);
+      const source = audioCtx.createMediaStreamSource(acquiredStream);
       source.connect(analyser);
 
       const mfcc = new MfccLipSyncAnalyzer({
-        sampleRateHz: ctx.sampleRate,
+        sampleRateHz: audioCtx.sampleRate,
         fftBinCount: analyser.frequencyBinCount,
         smoothingAlpha: 0.45,
       });
 
       micPipelineRef.current = {
-        ctx,
-        stream,
+        ctx: audioCtx,
+        stream: acquiredStream,
         source,
         analyser,
         mfcc,
@@ -557,10 +648,30 @@ export function App() {
         freqDb: new Float32Array(new ArrayBuffer(analyser.frequencyBinCount * 4)),
         weightsScratch: { aa: 0, ee: 0, ih: 0, ou: 0, oh: 0 },
       };
+      stream = null;
+      ctx = null;
+      micPendingRef.current = false;
+      setMicPending(false);
       setLipMode('mic');
     } catch {
-      stopMicPipeline();
-      setMicError('麦克风权限未授予或设备不可用。');
+      if (isRequestCurrent()) {
+        stopMicPipeline();
+        setMicError('麦克风权限未授予或设备不可用。');
+      }
+    } finally {
+      // Release anything that was not handed off to the live pipeline (stale, unmounted or failed).
+      if (stream) {
+        for (const t of stream.getTracks()) t.stop();
+      }
+      if (ctx) {
+        void ctx.close().catch(() => {});
+      }
+      if (token === micRequestTokenRef.current) {
+        micPendingRef.current = false;
+        if (mountedRef.current) {
+          setMicPending(false);
+        }
+      }
     }
   };
 
@@ -596,64 +707,120 @@ export function App() {
     }
   }, []);
 
+  const showcaseDuration = SHOWCASE_CLIP_V1.durationSec;
+  const showcaseProgressPct =
+    showcaseDuration > 0
+      ? Math.max(0, Math.min(100, (showcaseTimeSec / showcaseDuration) * 100))
+      : 0;
+  const rangeFillStyle: ShowcaseRangeStyle = {
+    '--showcase-range-fill': `${showcaseProgressPct}%`,
+  };
+  const viewModeIndex = Math.max(
+    0,
+    VIEW_MODES.findIndex((mode) => mode.id === viewMode),
+  );
+  const showcaseEnded = !showcasePlaying && showcaseTimeSec >= showcaseDuration - 0.05;
+  const showcasePausedMidway = !showcasePlaying && !showcaseEnded && showcaseTimeSec > 0.05;
+  const showcasePlayLabel = showcasePlaying
+    ? '暂停演出'
+    : showcaseEnded
+      ? '重播 20s 演出'
+      : showcasePausedMidway
+        ? '继续演出'
+        : '播放 20s 同期演出';
+
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#0d101c] text-slate-100">
+    <div className="flex h-dvh w-full flex-col overflow-hidden bg-[#0d101c] text-slate-100">
       {/* Top Bar */}
-      <header className="flex h-13 shrink-0 items-center justify-between border-b border-white/10 bg-slate-950/90 px-4">
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2">
-            <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-sky-400 to-violet-500 text-xs font-bold text-slate-950">
+      <header className="showcase-glass showcase-bar showcase-bar--top showcase-safe-top showcase-safe-x relative z-20 flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 pb-2 md:pb-2.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-2 sm:gap-x-3">
+          <div className="flex shrink-0 items-center gap-2">
+            <span
+              aria-hidden="true"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-linear-to-br from-sky-400 to-violet-500 text-xs font-bold text-slate-950 shadow-[0_4px_14px_rgba(56,189,248,0.25)]"
+            >
               N
             </span>
-            <div>
-              <h1 className="text-sm font-semibold tracking-tight text-slate-100">
-                Neeko 同屏对比舞台
-              </h1>
-            </div>
+            <h1 className="whitespace-nowrap text-[13px] font-semibold tracking-tight text-slate-100 sm:text-sm">
+              Neeko 同屏对比舞台
+            </h1>
           </div>
 
-          <div className="ml-2 flex items-center rounded-lg border border-white/10 bg-slate-900/90 p-0.5">
-            {VIEW_MODES.map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => setViewMode(m.id)}
-                className={`rounded-md px-3 py-1 text-xs transition ${
-                  viewMode === m.id
-                    ? 'bg-slate-100 font-semibold text-slate-950'
-                    : 'text-slate-300 hover:bg-white/10'
-                }`}
-              >
-                {m.label}
-              </button>
-            ))}
+          <div
+            role="group"
+            aria-label="视图模式"
+            data-tone="light"
+            className="showcase-tabs shrink-0"
+          >
+            <div className="showcase-tabs-track grid-cols-3">
+              <span
+                aria-hidden="true"
+                className="showcase-tabs-thumb"
+                style={{
+                  width: '33.333%',
+                  transform: `translateX(${viewModeIndex * 100}%)`,
+                }}
+              />
+              {VIEW_MODES.map((m) => {
+                const selected = viewMode === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    aria-pressed={selected}
+                    aria-label={`视图：${m.label}`}
+                    onClick={() => setViewMode(m.id)}
+                    className={`showcase-tap whitespace-nowrap px-2 text-xs font-medium sm:px-3 ${
+                      selected ? 'text-slate-950' : 'text-slate-300 hover:text-slate-100'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-3 text-xs">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs sm:gap-3">
           <button
             type="button"
             onClick={() => setUnifiedGazeFollow((prev) => !prev)}
-            className={`flex items-center gap-1.5 rounded-full border px-3 py-1 transition ${
+            aria-pressed={unifiedGazeFollow}
+            className={`showcase-option showcase-tap shrink-0 gap-1.5 rounded-full border px-2.5 text-xs font-medium sm:px-3 ${
               unifiedGazeFollow
-                ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200'
-                : 'border-white/15 bg-slate-900 text-slate-400'
+                ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/20'
+                : 'border-white/15 bg-slate-900/80 text-slate-400 hover:border-white/25 hover:bg-slate-800/90 hover:text-slate-200'
             }`}
           >
             <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                unifiedGazeFollow ? 'bg-emerald-400' : 'bg-slate-500'
+              aria-hidden="true"
+              className={`h-1.5 w-1.5 rounded-full transition-colors duration-200 ${
+                unifiedGazeFollow
+                  ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.75)]'
+                  : 'bg-slate-500'
               }`}
             />
             <span>统一视线跟随</span>
           </button>
 
-          <div className="flex items-center gap-2 rounded-full border border-white/10 bg-slate-900/80 px-3 py-1 font-mono text-[11px] text-slate-300">
-            <span className="text-sky-300">2D {fps2d} FPS</span>
-            <span className="text-slate-600">|</span>
-            <span className="text-violet-300">3D {fps3d} FPS</span>
-            <span className="text-slate-600">|</span>
-            <span className="font-sans text-slate-400">
+          <div
+            role="status"
+            aria-live="polite"
+            className="showcase-glass flex max-w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 rounded-full px-2.5 py-1 font-mono text-[11px] tabular-nums text-slate-300 sm:px-3"
+          >
+            <span className="shrink-0 text-sky-300">2D {fps2d} FPS</span>
+            <span aria-hidden="true" className="text-slate-600">
+              |
+            </span>
+            <span className="shrink-0 text-violet-300">3D {fps3d} FPS</span>
+            <span aria-hidden="true" className="text-slate-600">
+              |
+            </span>
+            <span
+              key={`${status2d}|${status3d}`}
+              className="showcase-text-enter w-[8.5rem] shrink-0 truncate font-sans text-slate-300 sm:w-[10.5rem]"
+            >
               {status2d} · {status3d}
             </span>
           </div>
@@ -665,17 +832,23 @@ export function App() {
         ref={stageRef}
         onPointerMove={handleStagePointerMove}
         onPointerLeave={handleStagePointerLeave}
-        className="relative flex min-h-0 flex-1 overflow-hidden"
+        className="relative flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row"
       >
         <section
-          className={`relative min-w-0 flex-1 ${
+          className={`relative min-h-0 min-w-0 flex-1 overflow-hidden ${
             viewMode === '3d' ? 'hidden' : 'block'
-          } ${viewMode === 'dual' ? 'border-r border-white/10' : ''}`}
+          } ${
+            viewMode === 'dual' ? 'border-b border-white/10 md:border-b-0 md:border-r' : ''
+          }`}
         >
           <Live2DStage
             gazeFollow={unifiedGazeFollow && !showcasePlaying}
             onPlayerReady={(p) => {
               live2dRef.current = p;
+              if (p && showcasePlayingRef.current) {
+                p.startShowcase(showcaseLoopRef.current);
+                p.seekShowcase(showcaseTimeRef.current);
+              }
             }}
             onFpsChange={setFps2d}
             onStatusChange={setStatus2d}
@@ -685,7 +858,9 @@ export function App() {
 
         <section
           ref={vrmSectionRef}
-          className={`relative min-w-0 flex-1 ${viewMode === '2d' ? 'hidden' : 'block'}`}
+          className={`relative min-h-0 min-w-0 flex-1 overflow-hidden ${
+            viewMode === '2d' ? 'hidden' : 'block'
+          }`}
         >
           <Vrm3DStage
             gazeFollow={unifiedGazeFollow && !showcasePlaying}
@@ -703,100 +878,180 @@ export function App() {
       </main>
 
       {/* Bottom Compact Control Bar */}
-      <footer className="shrink-0 border-t border-white/10 bg-slate-950/95 px-4 py-2.5">
+      <footer className="showcase-glass showcase-bar showcase-bar--bottom showcase-safe-bottom showcase-safe-x relative z-20 shrink-0 pt-2 md:pt-2.5">
         <div className="mx-auto flex max-w-[1600px] flex-col gap-2">
           {/* Row 1: 20s SHOWCASE_CLIP_V1 synchronized performance timeline */}
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={handleToggleShowcase}
-                className={`rounded-md px-3 py-1.5 text-xs font-semibold transition ${
+                aria-pressed={showcasePlaying}
+                aria-label={showcasePlayLabel}
+                className={`showcase-option showcase-tap min-w-[9rem] whitespace-nowrap rounded-lg border px-3 text-xs font-semibold ${
                   showcasePlaying
-                    ? 'bg-rose-500 text-white hover:bg-rose-400'
-                    : 'bg-sky-500 text-slate-950 hover:bg-sky-400'
+                    ? 'border-rose-300/50 bg-rose-500/90 text-white hover:border-rose-200/70 hover:bg-rose-400'
+                    : 'border-sky-300/50 bg-sky-400 text-slate-950 hover:border-sky-200/70 hover:bg-sky-300'
                 }`}
               >
-                {showcasePlaying ? '暂停演出' : '播放 20s 同期演出'}
+                {showcasePlayLabel}
               </button>
               <button
                 type="button"
                 onClick={handleToggleLoop}
-                className={`rounded-md border px-2.5 py-1.5 text-xs transition ${
+                aria-pressed={showcaseLoop}
+                className={`showcase-option showcase-tap gap-1.5 rounded-lg border px-2.5 text-xs font-medium ${
                   showcaseLoop
-                    ? 'border-sky-400/50 bg-sky-500/20 text-sky-200'
-                    : 'border-white/15 bg-slate-900 text-slate-400 hover:bg-white/10'
+                    ? 'border-sky-400/50 bg-sky-500/20 text-sky-200 hover:bg-sky-500/25'
+                    : 'border-white/10 bg-slate-900/80 text-slate-400 hover:border-white/20 hover:bg-slate-800/90 hover:text-slate-200'
                 }`}
               >
-                循环
+                <span
+                  aria-hidden="true"
+                  className={`h-1.5 w-1.5 rounded-full transition-colors duration-200 ${
+                    showcaseLoop
+                      ? 'bg-sky-300 shadow-[0_0_8px_rgba(125,211,252,0.75)]'
+                      : 'bg-slate-500'
+                  }`}
+                />
+                <span>循环</span>
               </button>
             </div>
 
-            <div className="flex min-w-[220px] flex-1 items-center gap-2.5">
-              <span className="w-24 shrink-0 font-mono text-[11px] text-slate-300">
-                {showcaseTimeSec.toFixed(1)}s / {SHOWCASE_CLIP_V1.durationSec.toFixed(1)}s
+            <div className="relative flex min-w-[210px] flex-1 items-center gap-2 sm:gap-2.5">
+              <span className="w-[5.75rem] shrink-0 whitespace-nowrap font-mono text-[11px] tabular-nums text-slate-300 sm:w-24">
+                {showcaseTimeSec.toFixed(1)}s / {showcaseDuration.toFixed(1)}s
               </span>
-              <input
-                type="range"
-                min={0}
-                max={SHOWCASE_CLIP_V1.durationSec}
-                step={0.05}
-                value={showcaseTimeSec}
-                onChange={(e) => handleSeekShowcase(Number(e.target.value))}
-                className="showcase-range flex-1"
-              />
-              <span className="min-w-[140px] truncate rounded bg-slate-900 px-2 py-0.5 text-right text-xs font-medium text-sky-200">
-                {showcasePhase}
+              <div className="relative min-w-0 flex-1">
+                <input
+                  type="range"
+                  min={0}
+                  max={showcaseDuration}
+                  step={0.05}
+                  value={showcaseTimeSec}
+                  onChange={(e) => handleSeekShowcase(Number(e.target.value))}
+                  aria-label="演出时间轴"
+                  aria-valuetext={`${showcaseTimeSec.toFixed(1)} 秒 · ${showcasePhase}`}
+                  className="showcase-range relative z-[1] block w-full"
+                  style={rangeFillStyle}
+                />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-3 bottom-[3px] h-0.5 overflow-hidden rounded-full bg-sky-400/10"
+                >
+                  <div
+                    className="h-full rounded-full bg-sky-300/70 transition-[width] duration-150 ease-linear"
+                    style={{ width: `${showcaseProgressPct}%` }}
+                  />
+                </div>
+              </div>
+              <span className="flex w-[7rem] shrink-0 justify-end sm:w-[9.75rem]">
+                <span
+                  key={showcasePhase}
+                  className="showcase-text-enter max-w-full truncate rounded-md border border-sky-400/20 bg-slate-900/70 px-2 py-0.5 text-xs font-medium text-sky-200"
+                >
+                  {showcasePhase}
+                </span>
               </span>
             </div>
           </div>
 
           {/* Row 2: Expressions + Actions + Lip-Sync */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/5 pt-2">
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-white/5 pt-2">
             {/* 4 synced expressions */}
-            <div className="flex items-center gap-1.5">
-              <span className="mr-1 text-[11px] font-medium text-slate-400">表情</span>
-              {EXPRESSIONS.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => handleSelectExpression(item.id)}
-                  className={`rounded-md px-2.5 py-1 text-xs transition ${
-                    activeExpression === item.id && !showcasePlaying
-                      ? 'bg-violet-500 font-medium text-white'
-                      : 'bg-slate-900 text-slate-300 hover:bg-slate-800'
-                  }`}
-                >
-                  {item.label}
-                </button>
-              ))}
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span
+                id="showcase-expression-label"
+                className="shrink-0 text-[11px] font-medium text-slate-400"
+              >
+                表情
+              </span>
+              <div
+                role="group"
+                aria-labelledby="showcase-expression-label"
+                className="showcase-glass flex items-center gap-1 rounded-xl p-0.5"
+              >
+                {EXPRESSIONS.map((item) => {
+                  const isActive = activeExpression === item.id;
+                  const isSelected = isActive && !showcasePlaying;
+                  const isPlayingSelection = isActive && showcasePlaying;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      aria-pressed={isSelected}
+                      data-playing={isPlayingSelection ? 'true' : undefined}
+                      onClick={() => handleSelectExpression(item.id)}
+                      className={`showcase-option showcase-tap rounded-lg px-2.5 text-xs font-medium ${
+                        isSelected
+                          ? 'bg-violet-500 text-white'
+                          : isPlayingSelection
+                            ? 'bg-violet-500/15 text-violet-200/80'
+                            : 'text-slate-300 hover:bg-white/10 hover:text-slate-100'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             {/* 6 synced actions */}
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="mr-1 text-[11px] font-medium text-slate-400">动作</span>
-              {ACTIONS.map((act) => (
-                <button
-                  key={act.id}
-                  type="button"
-                  onClick={() => handleAction(act.id)}
-                  className="rounded-md border border-white/10 bg-slate-900 px-2.5 py-1 text-xs text-slate-200 transition hover:border-sky-400/40 hover:bg-slate-800 active:scale-95"
-                >
-                  {act.label}
-                </button>
-              ))}
+            <div
+              role="group"
+              aria-labelledby="showcase-actions-label"
+              className="flex min-w-0 flex-wrap items-center gap-1.5"
+            >
+              <span
+                id="showcase-actions-label"
+                className="shrink-0 text-[11px] font-medium text-slate-400"
+              >
+                动作
+              </span>
+              {ACTIONS.map((act) => {
+                const triggered = lastTriggeredAction?.id === act.id;
+                return (
+                  <button
+                    key={act.id}
+                    type="button"
+                    data-triggered={triggered ? 'true' : undefined}
+                    onClick={() => handleAction(act.id)}
+                    className="showcase-option showcase-action showcase-tap relative overflow-hidden rounded-lg border border-white/10 bg-slate-900/80 px-2.5 text-xs font-medium text-slate-200 hover:border-sky-400/40 hover:bg-slate-800/90"
+                  >
+                    {triggered && lastTriggeredAction && (
+                      <span
+                        key={lastTriggeredAction.nonce}
+                        aria-hidden="true"
+                        className="showcase-action-ripple pointer-events-none absolute inset-0 rounded-lg"
+                      />
+                    )}
+                    <span className="relative z-[1]">{act.label}</span>
+                  </button>
+                );
+              })}
             </div>
 
             {/* Lip-sync controls */}
-            <div className="flex items-center gap-1.5">
-              <span className="mr-1 text-[11px] font-medium text-slate-400">口型</span>
+            <div
+              role="group"
+              aria-labelledby="showcase-lipsync-label"
+              className="flex min-w-0 flex-wrap items-center gap-1.5"
+            >
+              <span
+                id="showcase-lipsync-label"
+                className="shrink-0 text-[11px] font-medium text-slate-400"
+              >
+                口型
+              </span>
               <button
                 type="button"
                 onClick={handleToggleSimulatedSpeech}
-                className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
+                aria-pressed={lipMode === 'simulated'}
+                className={`showcase-option showcase-tap min-w-[6rem] whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium ${
                   lipMode === 'simulated'
-                    ? 'bg-emerald-500 text-slate-950'
-                    : 'bg-slate-900 text-slate-200 hover:bg-slate-800'
+                    ? 'border-emerald-300/50 bg-emerald-500 text-slate-950 hover:bg-emerald-400'
+                    : 'border-white/10 bg-slate-900/80 text-slate-200 hover:border-emerald-300/40 hover:bg-slate-800/90'
                 }`}
               >
                 {lipMode === 'simulated' ? '停止模拟说话' : '模拟说话'}
@@ -804,15 +1059,41 @@ export function App() {
               <button
                 type="button"
                 onClick={() => void handleToggleMic()}
-                className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
+                disabled={micPending}
+                aria-busy={micPending || undefined}
+                aria-pressed={lipMode === 'mic'}
+                className={`showcase-option showcase-tap min-w-[7rem] gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium ${
                   lipMode === 'mic'
-                    ? 'bg-amber-400 text-slate-950'
-                    : 'bg-slate-900 text-slate-200 hover:bg-slate-800'
+                    ? 'border-amber-300/60 bg-amber-400 text-slate-950 hover:bg-amber-300'
+                    : micPending
+                      ? 'border-amber-300/30 bg-slate-900/80 text-amber-100'
+                      : 'border-white/10 bg-slate-900/80 text-slate-200 hover:border-amber-300/40 hover:bg-slate-800/90'
                 }`}
               >
-                {lipMode === 'mic' ? '关闭麦克风口型' : '麦克风口型'}
+                {micPending ? (
+                  <>
+                    <span aria-hidden="true" className="showcase-spinner text-amber-200" />
+                    <span>等待授权…</span>
+                  </>
+                ) : lipMode === 'mic' ? (
+                  '关闭麦克风口型'
+                ) : (
+                  '麦克风口型'
+                )}
               </button>
-              {micError && <span className="text-[11px] text-rose-300">{micError}</span>}
+              {micError && (
+                <span
+                  role="alert"
+                  aria-live="assertive"
+                  className="showcase-enter-pop showcase-glass showcase-glass--rose inline-flex max-w-full items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium text-rose-200"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="h-1.5 w-1.5 shrink-0 rounded-full bg-rose-400"
+                  />
+                  <span className="min-w-0 leading-snug">{micError}</span>
+                </span>
+              )}
             </div>
           </div>
         </div>

@@ -10,7 +10,14 @@ import type {
   SimulationScenario,
   VoiceBodyOutfit,
 } from '@neeko/protocol';
-import { useEffect, useRef, useState } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type UIEvent as ReactUIEvent,
+} from 'react';
 import type { VoiceSessionUiState } from '../audio/voice-session-controller.js';
 import { CHOREOGRAPHY_PRESETS } from '../engine/choreography-engine.js';
 import {
@@ -40,9 +47,17 @@ import {
 } from '../engine/types.js';
 import type { ConnectionMode } from '../live/connection-machine.js';
 import type { LoadedVrmAsset } from '../scene/vrm-loader.js';
+import {
+  rangeFillStyle,
+  useEscapeToClose,
+  useFocusReturn,
+  useHoldGesture,
+} from '../ui/continuity.js';
 
 interface CreatorDrawerProps {
   open: boolean;
+  exiting?: boolean;
+  micPending?: boolean;
   activeTab: CreatorTab;
   onTabChange: (tab: CreatorTab) => void;
   onClose: () => void;
@@ -244,29 +259,67 @@ function MoodBar({
 }) {
   const pct = Math.max(0, Math.min(100, ((value - min) / (max - min)) * 100));
   return (
-    <div className="space-y-1">
-      <div className="flex items-center justify-between text-[11px]">
-        <span className="text-slate-300">{label}</span>
-        <span className="font-mono text-slate-200">{value.toFixed(2)}</span>
+    <div className="min-w-0 space-y-1">
+      <div className="flex items-center justify-between gap-1 text-[11px]">
+        <span className="min-w-0 text-slate-300">{label}</span>
+        <span className="min-w-[2.25rem] shrink-0 text-right font-mono text-slate-200 tabular-nums">
+          {value.toFixed(2)}
+        </span>
       </div>
       <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
         <div
-          className={`h-full rounded-full transition-all duration-300 ${colorClass}`}
-          style={{ width: `${pct}%` }}
+          className={`h-full w-full origin-left rounded-full transition-transform duration-300 ease-out ${colorClass}`}
+          style={{ transform: `scaleX(${pct / 100})` }}
         />
       </div>
     </div>
   );
 }
 
+function HoldVowelButton({
+  vowel,
+  active,
+  enabled,
+  onManualVisemeChange,
+}: {
+  vowel: VowelViseme;
+  active: boolean;
+  enabled: boolean;
+  onManualVisemeChange: (viseme: VowelViseme | null) => void;
+}) {
+  const { holding, bindings } = useHoldGesture<HTMLButtonElement>(
+    () => onManualVisemeChange(vowel),
+    () => onManualVisemeChange(null),
+    { enabled },
+  );
+  const pressed = active || holding;
+  return (
+    <button
+      type="button"
+      {...bindings}
+      aria-pressed={pressed}
+      aria-label={`按住发 ${vowel.toUpperCase()} 音`}
+      className={`neeko-hold neeko-option neeko-tap flex items-center justify-center rounded-xl border py-2 font-mono text-xs font-semibold uppercase ${
+        pressed
+          ? 'border-pink-300 bg-pink-500/40 text-white'
+          : 'border-white/12 bg-white/8 text-slate-200 hover:bg-white/12'
+      }`}
+    >
+      {vowel}
+    </button>
+  );
+}
+
 /**
  * Half-height frosted Bottom Sheet Creator Drawer (~44dvh).
- * - Unmounts completely when closed so `backdrop-filter` costs 0 GPU on iOS idle.
+ * - Enters/exits continuously; unmounts after the exit animation so `backdrop-filter` costs 0 GPU on iOS idle.
  * - Blocks pointer propagation to the 3D canvas and uses `overscroll-behavior: contain`.
- * - Guarantees 5-vowel test buttons always release on pointerup/cancel/leave/blur/tab-switch/close.
+ * - Guarantees 5-vowel test buttons always release on pointerup/cancel/lost-capture/blur/tab-switch/close.
  */
 export function CreatorDrawer({
   open,
+  exiting = false,
+  micPending = false,
   activeTab,
   onTabChange,
   onClose,
@@ -327,7 +380,44 @@ export function CreatorDrawer({
   onResetLookDevQa,
 }: CreatorDrawerProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const closeBtnRef = useRef<HTMLButtonElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const scrollPositionsRef = useRef<Map<CreatorTab, number>>(new Map());
+  const restoringScrollRef = useRef(false);
+  const tabButtonRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [qaOpen, setQaOpen] = useState(false);
+  const activeIndex = Math.max(
+    0,
+    TABS.findIndex((tab) => tab.id === activeTab),
+  );
+
+  useEscapeToClose(open, onClose);
+  useFocusReturn(open);
+
+  useEffect(() => {
+    if (!open) return;
+    closeBtnRef.current?.focus({ preventScroll: true });
+  }, [open]);
+
+  // Restore each tab's remembered scroll offset after switching (or reopening).
+  useLayoutEffect(() => {
+    if (!open) return;
+    const container = scrollRef.current;
+    if (!container) return;
+    const target = scrollPositionsRef.current.get(activeTab) ?? 0;
+    restoringScrollRef.current = true;
+    container.scrollTop = target;
+    const frame = window.requestAnimationFrame(() => {
+      restoringScrollRef.current = false;
+      if (scrollRef.current) {
+        scrollPositionsRef.current.set(activeTab, scrollRef.current.scrollTop);
+      }
+    });
+    return () => {
+      window.cancelAnimationFrame(frame);
+      restoringScrollRef.current = false;
+    };
+  }, [activeTab, open]);
 
   // Release any held manual viseme if drawer closes, tab changes, or browser loses focus
   useEffect(() => {
@@ -346,7 +436,7 @@ export function CreatorDrawer({
     };
   }, [open, onManualVisemeChange]);
 
-  if (!open) {
+  if (!open && !exiting) {
     return null;
   }
 
@@ -354,10 +444,92 @@ export function CreatorDrawer({
     e.stopPropagation();
   };
 
+  const selectTab = (nextTab: CreatorTab) => {
+    if (nextTab !== activeTab && scrollRef.current) {
+      scrollPositionsRef.current.set(activeTab, scrollRef.current.scrollTop);
+    }
+    onTabChange(nextTab);
+  };
+
+  const handleScroll = (event: ReactUIEvent<HTMLDivElement>) => {
+    if (restoringScrollRef.current) return;
+    scrollPositionsRef.current.set(activeTab, event.currentTarget.scrollTop);
+  };
+
+  const handleTabListKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    let nextIndex: number | null = null;
+    switch (event.key) {
+      case 'ArrowRight':
+        nextIndex = (activeIndex + 1) % TABS.length;
+        break;
+      case 'ArrowLeft':
+        nextIndex = (activeIndex - 1 + TABS.length) % TABS.length;
+        break;
+      case 'Home':
+        nextIndex = 0;
+        break;
+      case 'End':
+        nextIndex = TABS.length - 1;
+        break;
+      default:
+        return;
+    }
+    if (nextIndex === null) return;
+    const nextTab = TABS[nextIndex];
+    if (!nextTab) return;
+    event.preventDefault();
+    selectTab(nextTab.id);
+    tabButtonRefs.current[nextIndex]?.focus({ preventScroll: true });
+  };
+
+  const stageDanceSection =
+    onStageDanceChange && stageDanceOptions.length > 0 ? (
+      <div className="space-y-1.5 rounded-2xl border border-white/10 bg-white/5 p-2.5">
+        <div className="flex items-center justify-between gap-2 text-[11px] text-slate-300">
+          <span>中央舞台经典舞蹈（`.vmd` 转制）</span>
+          {activeStageDance && (
+            <button
+              type="button"
+              onClick={() => onStageDanceChange(null)}
+              className="neeko-option neeko-tap inline-flex shrink-0 items-center justify-center rounded-lg px-2 py-0.5 text-[11px] text-rose-300 hover:text-rose-200"
+            >
+              停止舞台
+            </button>
+          )}
+        </div>
+        <div className="grid grid-cols-3 gap-1">
+          {stageDanceOptions.map((item) => {
+            const active = activeStageDance === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => onStageDanceChange(active ? null : item.id)}
+                className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-xl border py-1 text-[11px] font-medium ${
+                  active
+                    ? 'border-fuchsia-300/70 bg-fuchsia-500/30 text-white'
+                    : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+                }`}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    ) : null;
+
   return (
     <section
+      role="dialog"
+      aria-modal="false"
       aria-label="造物主调试抽屉"
-      className="neeko-drawer-sheet fixed inset-x-0 bottom-0 z-30 flex h-[44dvh] max-h-[430px] min-h-[300px] flex-col rounded-t-3xl border-t border-white/15 bg-slate-950/76 shadow-2xl neeko-safe-bottom"
+      aria-hidden={exiting ? true : undefined}
+      inert={!open || exiting ? true : undefined}
+      className={`neeko-drawer-sheet fixed inset-x-0 bottom-0 z-30 mx-auto flex h-[44dvh] max-h-[430px] min-h-[300px] w-full max-w-3xl flex-col rounded-t-3xl border-t border-white/15 bg-slate-950/76 shadow-2xl neeko-safe-bottom ${
+        exiting ? 'neeko-exit-sheet neeko-presence-exit' : 'neeko-enter-sheet'
+      }`}
       onPointerDown={stopCanvasPointer}
       onPointerMove={stopCanvasPointer}
       onPointerUp={stopCanvasPointer}
@@ -367,29 +539,56 @@ export function CreatorDrawer({
       <div className="shrink-0 px-4 pt-2.5 pb-2">
         <div className="mx-auto mb-2 h-1 w-9 rounded-full bg-white/25" />
         <div className="flex items-center justify-between gap-2">
-          <div className="neeko-drawer-scroll flex min-w-0 flex-1 items-center gap-1 overflow-x-auto whitespace-nowrap rounded-2xl bg-white/8 p-1">
-            {TABS.map((tab) => {
-              const active = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => onTabChange(tab.id)}
-                  className={`shrink-0 rounded-xl px-2.5 py-1 text-xs font-medium transition-colors ${
-                    active
-                      ? 'bg-indigo-500 text-white shadow-sm'
-                      : 'text-slate-300 active:bg-white/10'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
+          <div
+            role="tablist"
+            aria-label="造物主调试分区"
+            className="neeko-tabs min-w-0 flex-1"
+            onKeyDown={handleTabListKeyDown}
+          >
+            <div
+              role="presentation"
+              className="neeko-tabs-track"
+              style={{ gridTemplateColumns: `repeat(${TABS.length}, minmax(0, 1fr))` }}
+            >
+              <div
+                className="neeko-tabs-thumb"
+                style={{
+                  width: `${100 / TABS.length}%`,
+                  transform: `translateX(${activeIndex * 100}%)`,
+                }}
+                aria-hidden="true"
+              />
+              {TABS.map((tab, index) => {
+                const active = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    ref={(node) => {
+                      tabButtonRefs.current[index] = node;
+                    }}
+                    id={`creator-tab-${tab.id}`}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    aria-controls={active ? `creator-panel-${tab.id}` : undefined}
+                    tabIndex={active ? 0 : -1}
+                    onClick={() => selectTab(tab.id)}
+                    className={`px-1.5 py-1 text-xs font-medium ${
+                      active ? 'text-white' : 'text-slate-300'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
           <button
+            ref={closeBtnRef}
             type="button"
             onClick={onClose}
-            className="shrink-0 rounded-xl border border-white/12 bg-white/8 px-2.5 py-1 text-xs font-medium text-slate-200 active:bg-white/15"
+            aria-label="收起造物主调试"
+            className="neeko-tap neeko-option inline-flex shrink-0 items-center justify-center rounded-xl border border-white/12 bg-white/8 px-3 py-1 text-xs font-medium text-slate-200 hover:bg-white/15 active:bg-white/20"
           >
             收起
           </button>
@@ -398,9 +597,18 @@ export function CreatorDrawer({
 
       {/* Scrollable Tab Content */}
       <div
+        ref={scrollRef}
+        onScroll={handleScroll}
         className="neeko-drawer-scroll flex-1 overflow-y-auto px-4 pb-3 pt-1"
         style={{ overscrollBehavior: 'contain' }}
       >
+        <div
+          key={activeTab}
+          role="tabpanel"
+          id={`creator-panel-${activeTab}`}
+          aria-labelledby={`creator-tab-${activeTab}`}
+          className="neeko-content-enter"
+        >
         {activeTab === 'emotion' && (
           <div className="space-y-3">
             {/* Choreographed Linked Presets */}
@@ -412,7 +620,7 @@ export function CreatorDrawer({
                     <button
                       type="button"
                       onClick={onStopChoreography}
-                      className="rounded-lg border border-white/15 bg-white/10 px-2 py-0.5 text-[10px] text-slate-200 hover:bg-white/20"
+                      className="neeko-option neeko-tap inline-flex items-center justify-center rounded-lg border border-white/15 bg-white/10 px-2.5 py-0.5 text-[11px] text-slate-200 hover:bg-white/20"
                     >
                       停止演出
                     </button>
@@ -425,8 +633,9 @@ export function CreatorDrawer({
                       <button
                         key={preset.id}
                         type="button"
+                        aria-pressed={isActive}
                         onClick={() => onTriggerChoreography(preset.id)}
-                        className={`flex flex-col items-start rounded-xl border px-2.5 py-2 text-left transition-all active:scale-[0.98] ${
+                        className={`neeko-option flex flex-col items-start rounded-xl border px-2.5 py-2 text-left ${
                           idx === 4 ? 'col-span-2' : ''
                         } ${
                           isActive
@@ -441,7 +650,7 @@ export function CreatorDrawer({
                             style={{ backgroundColor: preset.accentHex }}
                           />
                         </div>
-                        <span className="mt-0.5 text-[10px] text-slate-300/85">{preset.hint}</span>
+                        <span className="mt-0.5 text-[11px] text-slate-300/85">{preset.hint}</span>
                       </button>
                     );
                   })}
@@ -456,8 +665,9 @@ export function CreatorDrawer({
                   <button
                     key={preset.type}
                     type="button"
+                    aria-pressed={isActive}
                     onClick={() => onTriggerMoment(preset.type)}
-                    className={`flex flex-col items-start rounded-2xl border px-3 py-2 text-left transition-all active:scale-[0.98] ${
+                    className={`neeko-option flex flex-col items-start rounded-2xl border px-3 py-2 text-left ${
                       isActive
                         ? 'border-indigo-300/70 bg-indigo-500/25 text-white shadow-md'
                         : 'border-white/10 bg-white/6 text-slate-200 hover:bg-white/10'
@@ -470,7 +680,7 @@ export function CreatorDrawer({
                         style={{ backgroundColor: preset.accentHex }}
                       />
                     </div>
-                    <span className="mt-0.5 text-[10px] text-slate-300/85">
+                    <span className="mt-0.5 text-[11px] text-slate-300/85">
                       {preset.shortTag}
                     </span>
                   </button>
@@ -483,7 +693,7 @@ export function CreatorDrawer({
                 <span className="font-medium text-slate-200">
                   当前状态：{emotionState.activeMoment ? emotionState.activeMoment.type : '基线待机'}
                 </span>
-                <span className="font-mono text-[10px] text-indigo-200/90">
+                <span className="font-mono text-[11px] text-indigo-200/90 tabular-nums">
                   {avatarCommand.gesture} · {avatarCommand.roomLighting.preset}
                 </span>
               </div>
@@ -516,14 +726,14 @@ export function CreatorDrawer({
               <button
                 type="button"
                 onClick={onFastForwardDecay}
-                className="flex-1 rounded-xl border border-white/12 bg-white/8 py-2 text-xs font-medium text-slate-100 active:bg-white/15"
+                className="neeko-option neeko-tap inline-flex flex-1 items-center justify-center rounded-xl border border-white/12 bg-white/8 py-2 text-xs font-medium text-slate-100 hover:bg-white/12 active:bg-white/15"
               >
                 时间快进衰减 +15m
               </button>
               <button
                 type="button"
                 onClick={onResetEmotion}
-                className="rounded-xl border border-white/12 bg-white/8 px-3.5 py-2 text-xs font-medium text-slate-300 active:bg-white/15"
+                className="neeko-option neeko-tap inline-flex items-center justify-center rounded-xl border border-white/12 bg-white/8 px-3.5 py-2 text-xs font-medium text-slate-300 hover:bg-white/12 active:bg-white/15"
               >
                 重置基线
               </button>
@@ -551,23 +761,34 @@ export function CreatorDrawer({
                     key={item.id}
                     type="button"
                     disabled={simulatingScenario !== null}
+                    aria-busy={busy || undefined}
                     onClick={() => onSimulateScenario(item.id)}
-                    className="flex flex-col items-start rounded-2xl border border-white/10 bg-white/6 px-3 py-2 text-left text-slate-200 transition-all active:scale-[0.98] hover:bg-white/10 disabled:opacity-50"
+                    className={`neeko-option flex flex-col items-start rounded-2xl border border-white/10 bg-white/6 px-3 py-2 text-left text-slate-200 ${
+                      busy
+                        ? 'neeko-busy'
+                        : 'hover:bg-white/10 disabled:opacity-50'
+                    }`}
                   >
                     <div className="flex w-full items-center justify-between gap-1">
-                      <span className="text-xs font-semibold">
-                        {busy ? '投递中…' : item.label}
+                      <span className="flex min-w-0 items-center gap-1.5 text-xs font-semibold">
+                        {busy && <span className="neeko-spinner" aria-hidden="true" />}
+                        <span
+                          key={busy ? 'busy' : 'idle'}
+                          className={busy ? 'neeko-text-enter' : undefined}
+                        >
+                          {busy ? '投递中…' : item.label}
+                        </span>
                       </span>
                       <span className={`h-2 w-2 shrink-0 rounded-full ${item.accentClass}`} />
                     </div>
-                    <span className="mt-0.5 text-[10px] text-slate-300/85">{item.hint}</span>
+                    <span className="mt-0.5 text-[11px] text-slate-300/85">{item.hint}</span>
                   </button>
                 );
               })}
             </div>
 
             <div className="rounded-2xl border border-white/10 bg-white/5 p-3 text-[11px] text-slate-300">
-              <div className="mb-1.5 flex items-center justify-between font-medium text-slate-100">
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5 font-medium text-slate-100">
                 <span>Brain 持久记忆摘要</span>
                 <div className="flex items-center gap-2">
                   {onOpenDeskBrief && (
@@ -577,12 +798,12 @@ export function CreatorDrawer({
                         onClose();
                         onOpenDeskBrief();
                       }}
-                      className="rounded-lg border border-sky-300/35 bg-sky-500/20 px-2 py-0.5 text-[10px] font-medium text-sky-100 active:bg-sky-500/35"
+                      className="neeko-option neeko-tap inline-flex items-center justify-center rounded-lg border border-sky-300/35 bg-sky-500/20 px-2 py-0.5 text-[11px] font-medium text-sky-100 hover:bg-sky-500/30 active:bg-sky-500/35"
                     >
                       查看桌面日记
                     </button>
                   )}
-                  <span className="font-mono text-[10px] text-slate-400">
+                  <span className="whitespace-nowrap font-mono text-[11px] text-slate-400 tabular-nums">
                     {connectionMode === 'online' ? '已联机同步' : '离线未同步'}
                   </span>
                 </div>
@@ -590,26 +811,26 @@ export function CreatorDrawer({
               {memorySummary ? (
                 <div className="grid grid-cols-3 gap-2 text-center">
                   <div className="rounded-xl bg-white/5 py-1.5">
-                    <div className="font-mono text-xs font-semibold text-white">
+                    <div className="font-mono text-xs font-semibold text-white tabular-nums">
                       {memorySummary.diaryCount}
                     </div>
-                    <div className="text-[10px] text-slate-400">观察日记</div>
+                    <div className="text-[11px] text-slate-400">观察日记</div>
                   </div>
                   <div className="rounded-xl bg-white/5 py-1.5">
-                    <div className="font-mono text-xs font-semibold text-white">
+                    <div className="font-mono text-xs font-semibold text-white tabular-nums">
                       {memorySummary.noteCount}
                     </div>
-                    <div className="text-[10px] text-slate-400">主题笔记</div>
+                    <div className="text-[11px] text-slate-400">主题笔记</div>
                   </div>
                   <div className="rounded-xl bg-white/5 py-1.5">
-                    <div className="font-mono text-xs font-semibold text-white">
+                    <div className="font-mono text-xs font-semibold text-white tabular-nums">
                       {memorySummary.pendingApprovalCount}
                     </div>
-                    <div className="text-[10px] text-slate-400">待审批单</div>
+                    <div className="text-[11px] text-slate-400">待审批单</div>
                   </div>
                 </div>
               ) : (
-                <p className="text-[10px] text-slate-400">
+                <p className="text-[11px] text-slate-400">
                   连上 Gateway 后将在此实时展示日记、主题笔记与挂起审批数量。
                 </p>
               )}
@@ -621,9 +842,9 @@ export function CreatorDrawer({
           <div className="space-y-3">
             {/* 5-Mode Telephoto Camera Director */}
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-[11px] text-slate-300">
+              <div className="flex items-center justify-between gap-2 text-[11px] text-slate-300">
                 <span>多机位导演（长焦人像构图）</span>
-                <span className="text-[10px] text-slate-400">
+                <span className="min-w-[6.5rem] shrink-0 text-right font-mono text-[11px] text-slate-400 tabular-nums">
                   {cameraMode === 'wide' ? 'FOV 46° 全景' : cameraMode === 'free_orbit' ? '360° 自由环绕' : 'FOV 30°–32°'}
                 </span>
               </div>
@@ -634,13 +855,14 @@ export function CreatorDrawer({
                     <button
                       key={item.id}
                       type="button"
+                      aria-pressed={selected}
                       onClick={() => onCameraModeChange(item.id)}
-                      className={`rounded-xl border py-1.5 text-xs font-medium transition-colors ${
+                      className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-xl border py-1.5 text-xs font-medium ${
                         selected
                           ? item.id === 'free_orbit'
                             ? 'border-emerald-300/60 bg-emerald-500/25 text-emerald-100'
                             : 'border-indigo-300/60 bg-indigo-500/30 text-white'
-                          : 'border-white/10 bg-white/6 text-slate-300'
+                          : 'border-white/10 bg-white/6 text-slate-300 hover:bg-white/10'
                       }`}
                     >
                       {item.label}
@@ -653,9 +875,9 @@ export function CreatorDrawer({
             {/* Sliders */}
             <div className="space-y-2.5 rounded-2xl border border-white/10 bg-white/5 p-3">
               <label className="block space-y-1">
-                <div className="flex justify-between text-[11px] text-slate-300">
+                <div className="flex items-center justify-between gap-2 text-[11px] text-slate-300">
                   <span>灯光色温偏移（冷 ↔ 暖）</span>
-                  <span className="font-mono text-slate-200">
+                  <span className="min-w-[3.25rem] shrink-0 text-right font-mono text-slate-200 tabular-nums">
                     {lookTuning.warmthOffset >= 0 ? '+' : ''}
                     {lookTuning.warmthOffset.toFixed(2)}
                   </span>
@@ -669,14 +891,15 @@ export function CreatorDrawer({
                   onChange={(e) =>
                     onLookTuningChange({ ...lookTuning, warmthOffset: Number(e.target.value) })
                   }
+                  style={rangeFillStyle(lookTuning.warmthOffset, -1, 1, '#fbbf24')}
                   className="neeko-slider"
                 />
               </label>
 
               <label className="block space-y-1">
-                <div className="flex justify-between text-[11px] text-slate-300">
+                <div className="flex items-center justify-between gap-2 text-[11px] text-slate-300">
                   <span>边缘光 Rim Light 强度</span>
-                  <span className="font-mono text-slate-200">
+                  <span className="min-w-[3.25rem] shrink-0 text-right font-mono text-slate-200 tabular-nums">
                     {lookTuning.rimLightIntensity.toFixed(2)}x
                   </span>
                 </div>
@@ -692,14 +915,15 @@ export function CreatorDrawer({
                       rimLightIntensity: Number(e.target.value),
                     })
                   }
+                  style={rangeFillStyle(lookTuning.rimLightIntensity, 0, 2, '#a5b4fc')}
                   className="neeko-slider"
                 />
               </label>
 
               <label className="block space-y-1">
-                <div className="flex justify-between text-[11px] text-slate-300">
+                <div className="flex items-center justify-between gap-2 text-[11px] text-slate-300">
                   <span>环境亮度倍率</span>
-                  <span className="font-mono text-slate-200">
+                  <span className="min-w-[3.25rem] shrink-0 text-right font-mono text-slate-200 tabular-nums">
                     {lookTuning.brightnessMultiplier.toFixed(2)}x
                   </span>
                 </div>
@@ -715,14 +939,15 @@ export function CreatorDrawer({
                       brightnessMultiplier: Number(e.target.value),
                     })
                   }
+                  style={rangeFillStyle(lookTuning.brightnessMultiplier, 0.5, 1.5, '#fde68a')}
                   className="neeko-slider"
                 />
               </label>
 
               <label className="block space-y-1">
-                <div className="flex justify-between text-[11px] text-slate-300">
+                <div className="flex items-center justify-between gap-2 text-[11px] text-slate-300">
                   <span>MToon 阴影软硬度（硬 ↔ 柔）</span>
-                  <span className="font-mono text-slate-200">
+                  <span className="min-w-[3.25rem] shrink-0 text-right font-mono text-slate-200 tabular-nums">
                     {lookTuning.shadeSoftnessOffset >= 0 ? '+' : ''}
                     {lookTuning.shadeSoftnessOffset.toFixed(2)}
                   </span>
@@ -739,6 +964,7 @@ export function CreatorDrawer({
                       shadeSoftnessOffset: Number(e.target.value),
                     })
                   }
+                  style={rangeFillStyle(lookTuning.shadeSoftnessOffset, -0.5, 0.5, '#c4b5fd')}
                   className="neeko-slider"
                 />
               </label>
@@ -747,33 +973,35 @@ export function CreatorDrawer({
             {/* Work / Off-Duty Outfit & Accessories + VFX */}
             {outfitVisibility && onOutfitVisibilityChange && (
               <div className="space-y-2 rounded-2xl border border-white/10 bg-white/5 p-2.5">
-                <div className="flex items-center justify-between text-[11px] text-slate-200">
+                <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px] text-slate-200">
                   <span>工作 / 下班换装与饰品</span>
-                  <div className="flex gap-1.5">
+                  <div className="flex flex-wrap gap-1.5">
                     <button
                       type="button"
+                      aria-pressed={outfit === 'work'}
                       onClick={() => {
                         onOutfitVisibilityChange({ ...DEFAULT_WORK_OUTFIT });
                         onOutfitChange?.('work');
                       }}
-                      className={`rounded-lg border px-2 py-0.5 text-[10px] font-medium transition-colors ${
+                      className={`neeko-option neeko-tap inline-flex items-center justify-center whitespace-nowrap rounded-lg border px-2 py-0.5 text-[11px] font-medium ${
                         outfit === 'work'
                           ? 'border-indigo-300/70 bg-indigo-500/35 text-white'
-                          : 'border-indigo-300/30 bg-indigo-500/15 text-indigo-100'
+                          : 'border-indigo-300/30 bg-indigo-500/15 text-indigo-100 hover:bg-indigo-500/25'
                       }`}
                     >
                       极客写码 (work)
                     </button>
                     <button
                       type="button"
+                      aria-pressed={outfit === 'off_duty'}
                       onClick={() => {
                         onOutfitVisibilityChange({ ...DEFAULT_OFF_DUTY_OUTFIT });
                         onOutfitChange?.('off_duty');
                       }}
-                      className={`rounded-lg border px-2 py-0.5 text-[10px] font-medium transition-colors ${
+                      className={`neeko-option neeko-tap inline-flex items-center justify-center whitespace-nowrap rounded-lg border px-2 py-0.5 text-[11px] font-medium ${
                         outfit === 'off_duty'
                           ? 'border-amber-300/70 bg-amber-500/35 text-white'
-                          : 'border-amber-300/30 bg-amber-500/15 text-amber-100'
+                          : 'border-amber-300/30 bg-amber-500/15 text-amber-100 hover:bg-amber-500/25'
                       }`}
                     >
                       电竞休闲 (off_duty)
@@ -788,16 +1016,17 @@ export function CreatorDrawer({
                       <button
                         key={item.id}
                         type="button"
+                        aria-pressed={active}
                         onClick={() =>
                           onOutfitVisibilityChange({
                             ...outfitVisibility,
                             [item.id]: !active,
                           })
                         }
-                        className={`rounded-xl border py-1 text-[10px] font-medium transition-colors ${
+                        className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-xl border py-1 text-[11px] font-medium ${
                           active
                             ? 'border-emerald-300/60 bg-emerald-500/25 text-emerald-100'
-                            : 'border-white/10 bg-white/5 text-slate-400'
+                            : 'border-white/10 bg-white/5 text-slate-400 hover:bg-white/10'
                         }`}
                       >
                         {item.label}
@@ -807,11 +1036,12 @@ export function CreatorDrawer({
                   {onBadgeThinkingPulseChange && (
                     <button
                       type="button"
+                      aria-pressed={badgeThinkingPulse}
                       onClick={() => onBadgeThinkingPulseChange(!badgeThinkingPulse)}
-                      className={`rounded-xl border py-1 text-[10px] font-medium transition-colors ${
+                      className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-xl border py-1 text-[11px] font-medium ${
                         badgeThinkingPulse
                           ? 'border-teal-300/70 bg-teal-500/30 text-teal-100'
-                          : 'border-white/10 bg-white/5 text-slate-400'
+                          : 'border-white/10 bg-white/5 text-slate-400 hover:bg-white/10'
                       }`}
                     >
                       工牌呼吸
@@ -819,7 +1049,7 @@ export function CreatorDrawer({
                   )}
                 </div>
                 ) : (
-                  <p className="text-[10px] text-slate-400">
+                  <p className="text-[11px] text-slate-400">
                     当前模型未配置独立饰品或工牌开关节点
                   </p>
                 )}
@@ -833,7 +1063,7 @@ export function CreatorDrawer({
                         onClick={() =>
                           onVfxOverrideChange({ eye: null, head: null, forceBlushPout: false })
                         }
-                        className="text-[10px] text-slate-400 hover:text-slate-200"
+                        className="neeko-option neeko-tap inline-flex items-center justify-center rounded-lg px-2 py-0.5 text-[11px] text-slate-400 hover:text-slate-200"
                       >
                         清除特效
                       </button>
@@ -845,16 +1075,17 @@ export function CreatorDrawer({
                           <button
                             key={item.id}
                             type="button"
+                            aria-pressed={active}
                             onClick={() =>
                               onVfxOverrideChange({
                                 ...vfxOverride,
                                 eye: active ? null : item.id,
                               })
                             }
-                            className={`rounded-xl border py-1 text-[10px] font-medium transition-colors ${
+                            className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-xl border py-1 text-[11px] font-medium ${
                               active
                                 ? 'border-pink-300/70 bg-pink-500/30 text-white'
-                                : 'border-white/10 bg-white/5 text-slate-300'
+                                : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
                             }`}
                           >
                             {item.label}
@@ -863,16 +1094,17 @@ export function CreatorDrawer({
                       })}
                       <button
                         type="button"
+                        aria-pressed={vfxOverride.forceBlushPout}
                         onClick={() =>
                           onVfxOverrideChange({
                             ...vfxOverride,
                             forceBlushPout: !vfxOverride.forceBlushPout,
                           })
                         }
-                        className={`rounded-xl border py-1 text-[10px] font-medium transition-colors ${
+                        className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-xl border py-1 text-[11px] font-medium ${
                           vfxOverride.forceBlushPout
                             ? 'border-rose-300/70 bg-rose-500/30 text-white'
-                            : 'border-white/10 bg-white/5 text-slate-300'
+                            : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
                         }`}
                       >
                         脸红+嘟嘴
@@ -883,16 +1115,17 @@ export function CreatorDrawer({
                           <button
                             key={item.id}
                             type="button"
+                            aria-pressed={active}
                             onClick={() =>
                               onVfxOverrideChange({
                                 ...vfxOverride,
                                 head: active ? null : item.id,
                               })
                             }
-                            className={`rounded-xl border py-1 text-[10px] font-medium transition-colors ${
+                            className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-xl border py-1 text-[11px] font-medium ${
                               active
                                 ? 'border-amber-300/70 bg-amber-500/30 text-white'
-                                : 'border-white/10 bg-white/5 text-slate-300'
+                                : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
                             }`}
                           >
                             {item.label}
@@ -913,47 +1146,12 @@ export function CreatorDrawer({
                           <button
                             key={item.id}
                             type="button"
+                            aria-pressed={active}
                             onClick={() => onMotionSlotChange(item.id)}
-                            className={`rounded-xl border py-1 text-[10px] font-medium transition-colors ${
+                            className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-xl border py-1 text-[11px] font-medium ${
                               active
                                 ? 'border-indigo-300/70 bg-indigo-500/30 text-white'
-                                : 'border-white/10 bg-white/5 text-slate-300'
-                            }`}
-                          >
-                            {item.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                {onStageDanceChange && stageDanceOptions.length > 0 && (
-                  <div className="space-y-1.5 pt-1 border-t border-white/10">
-                    <div className="flex items-center justify-between text-[11px] text-slate-300">
-                      <span>中央舞台经典舞蹈（`.vmd` 转制）</span>
-                      {activeStageDance && (
-                        <button
-                          type="button"
-                          onClick={() => onStageDanceChange(null)}
-                          className="text-[10px] text-rose-300 hover:text-rose-200"
-                        >
-                          停止舞台
-                        </button>
-                      )}
-                    </div>
-                    <div className="grid grid-cols-3 gap-1">
-                      {stageDanceOptions.map((item) => {
-                        const active = activeStageDance === item.id;
-                        return (
-                          <button
-                            key={item.id}
-                            type="button"
-                            onClick={() => onStageDanceChange(active ? null : item.id)}
-                            className={`rounded-xl border py-1 text-[10px] font-medium transition-colors ${
-                              active
-                                ? 'border-fuchsia-300/70 bg-fuchsia-500/30 text-white'
-                                : 'border-white/10 bg-white/5 text-slate-300'
+                                : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
                             }`}
                           >
                             {item.label}
@@ -966,6 +1164,8 @@ export function CreatorDrawer({
               </div>
             )}
 
+            {stageDanceSection}
+
             {/* Neon Theme & Weather Preview */}
             <div className="space-y-2 rounded-2xl border border-white/10 bg-white/5 p-2.5">
               <div className="text-[11px] text-slate-300">赛博奶油灯带主题</div>
@@ -974,11 +1174,12 @@ export function CreatorDrawer({
                   <button
                     key={item.id}
                     type="button"
+                    aria-pressed={neonTheme === item.id}
                     onClick={() => onNeonThemeChange(item.id)}
-                    className={`rounded-xl border py-1 text-[11px] font-medium transition-colors ${
+                    className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-xl border py-1 text-[11px] font-medium ${
                       neonTheme === item.id
                         ? 'border-pink-300/70 bg-pink-500/25 text-white'
-                        : 'border-white/10 bg-white/6 text-slate-300'
+                        : 'border-white/10 bg-white/6 text-slate-300 hover:bg-white/10'
                     }`}
                   >
                     {item.label}
@@ -991,11 +1192,12 @@ export function CreatorDrawer({
                   <button
                     key={item.id ?? 'auto'}
                     type="button"
+                    aria-pressed={weatherOverride === item.id}
                     onClick={() => onWeatherOverrideChange(item.id)}
-                    className={`rounded-xl border py-1 text-[10px] font-medium transition-colors ${
+                    className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-xl border py-1 text-[11px] font-medium ${
                       weatherOverride === item.id
                         ? 'border-sky-300/70 bg-sky-500/25 text-white'
-                        : 'border-white/10 bg-white/6 text-slate-300'
+                        : 'border-white/10 bg-white/6 text-slate-300 hover:bg-white/10'
                     }`}
                   >
                     {item.label}
@@ -1010,25 +1212,51 @@ export function CreatorDrawer({
                 <button
                   type="button"
                   aria-expanded={qaOpen}
+                  aria-controls="creator-lookdev-qa-panel"
                   onClick={() => setQaOpen((prev) => !prev)}
-                  className="flex w-full items-center justify-between text-left"
+                  className="neeko-option neeko-tap flex w-full items-center justify-between gap-2 rounded-xl px-2 py-1 text-left"
                 >
-                  <div className="flex items-center gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
                     <span className="text-[11px] font-semibold text-amber-100">
                       质感验收（LookDev QA）
                     </span>
-                    <span className="rounded-full bg-amber-400/15 px-1.5 py-0.5 text-[9px] text-amber-200">
+                    <span className="shrink-0 rounded-full bg-amber-400/15 px-1.5 py-0.5 text-[10px] text-amber-200">
                       9合1审片
                     </span>
                   </div>
-                  <span className="text-xs text-slate-300">{qaOpen ? '▾' : '▸'}</span>
+                  <svg
+                    viewBox="0 0 12 12"
+                    aria-hidden="true"
+                    className={`h-3 w-3 shrink-0 text-slate-300 transition-transform duration-300 ${
+                      qaOpen ? 'rotate-90' : 'rotate-0'
+                    }`}
+                  >
+                    <path
+                      d="M4 2.5 8 6l-4 3.5"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.6"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
                 </button>
 
-                {qaOpen && (
-                  <div className="mt-2.5 space-y-2.5 border-t border-white/10 pt-2.5">
+                <div
+                  className={`grid transition-[grid-template-rows] duration-300 ease-out ${
+                    qaOpen ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'
+                  }`}
+                >
+                  <div
+                    id="creator-lookdev-qa-panel"
+                    className="min-h-0 overflow-hidden"
+                    inert={!qaOpen ? true : undefined}
+                    aria-hidden={!qaOpen}
+                  >
+                    <div className="mt-2.5 space-y-2.5 border-t border-white/10 pt-2.5">
                     {/* 1. Room Lighting Preset */}
                     <div>
-                      <div className="mb-1 text-[10px] text-slate-300">布光环境预设</div>
+                      <div className="mb-1 text-[11px] text-slate-300">布光环境预设</div>
                       <div className="grid grid-cols-4 gap-1">
                         {(
                           [
@@ -1041,16 +1269,17 @@ export function CreatorDrawer({
                           <button
                             key={item.id}
                             type="button"
+                            aria-pressed={lookDevQa.lightingPreset === item.id}
                             onClick={() =>
                               onLookDevQaChange({
                                 ...lookDevQa,
                                 lightingPreset: item.id as LookDevLightingPreset,
                               })
                             }
-                            className={`rounded-lg border py-1 text-[10px] font-medium transition-colors ${
+                            className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-lg border py-1 text-[11px] font-medium ${
                               lookDevQa.lightingPreset === item.id
                                 ? 'border-amber-300/75 bg-amber-400/25 text-white'
-                                : 'border-white/10 bg-white/5 text-slate-300'
+                                : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
                             }`}
                           >
                             {item.label}
@@ -1061,17 +1290,18 @@ export function CreatorDrawer({
 
                     {/* 2. ToneMapping Switch */}
                     <div>
-                      <div className="mb-1 text-[10px] text-slate-300">ToneMapping 色调映射</div>
+                      <div className="mb-1 text-[11px] text-slate-300">ToneMapping 色调映射</div>
                       <div className="grid grid-cols-3 gap-1.5">
                         {(['AgX', 'Neutral', 'ACES'] as const).map((tm: LookDevToneMappingMode) => (
                           <button
                             key={tm}
                             type="button"
+                            aria-pressed={lookDevQa.toneMapping === tm}
                             onClick={() => onLookDevQaChange({ ...lookDevQa, toneMapping: tm })}
-                            className={`rounded-lg border py-1 text-[10px] font-medium transition-colors ${
+                            className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-lg border py-1 text-[11px] font-medium ${
                               lookDevQa.toneMapping === tm
                                 ? 'border-emerald-300/75 bg-emerald-400/25 text-white'
-                                : 'border-white/10 bg-white/5 text-slate-300'
+                                : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
                             }`}
                           >
                             {tm}
@@ -1082,24 +1312,25 @@ export function CreatorDrawer({
 
                     {/* 3. Turntable Key Light */}
                     <div className="space-y-1.5 rounded-xl bg-black/20 p-2">
-                      <div className="flex items-center justify-between text-[10px]">
-                        <span className="text-slate-300">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+                        <span className="text-slate-300 tabular-nums">
                           打光转盘方位 {Math.round(lookDevQa.turntableAzimuthDeg)}° / 仰角{' '}
                           {Math.round(lookDevQa.turntableElevationDeg)}°
                         </span>
                         <div className="flex gap-1">
                           <button
                             type="button"
+                            aria-pressed={lookDevQa.turntableAutoSpin}
                             onClick={() =>
                               onLookDevQaChange({
                                 ...lookDevQa,
                                 turntableAutoSpin: !lookDevQa.turntableAutoSpin,
                               })
                             }
-                            className={`rounded-md px-1.5 py-0.5 text-[10px] ${
+                            className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-md px-1.5 py-0.5 text-[11px] ${
                               lookDevQa.turntableAutoSpin
                                 ? 'bg-amber-400/30 text-amber-100'
-                                : 'bg-white/10 text-slate-300'
+                                : 'bg-white/10 text-slate-300 hover:bg-white/15'
                             }`}
                           >
                             {lookDevQa.turntableAutoSpin ? '转盘旋转中' : '自动旋转'}
@@ -1114,7 +1345,7 @@ export function CreatorDrawer({
                                 turntableAutoSpin: false,
                               })
                             }
-                            className="rounded-md bg-white/10 px-1.5 py-0.5 text-[10px] text-slate-300"
+                            className="neeko-option neeko-tap inline-flex items-center justify-center rounded-md bg-white/10 px-1.5 py-0.5 text-[11px] text-slate-300 hover:bg-white/15"
                           >
                             3/4角
                           </button>
@@ -1134,7 +1365,8 @@ export function CreatorDrawer({
                             turntableAutoSpin: false,
                           })
                         }
-                        className="h-1.5 w-full accent-amber-300"
+                        style={rangeFillStyle(lookDevQa.turntableAzimuthDeg, 0, 360, '#fcd34d')}
+                        className="neeko-slider"
                       />
                       <input
                         type="range"
@@ -1149,13 +1381,14 @@ export function CreatorDrawer({
                             turntableElevationDeg: Number(e.target.value),
                           })
                         }
-                        className="h-1.5 w-full accent-amber-300"
+                        style={rangeFillStyle(lookDevQa.turntableElevationDeg, 10, 75, '#fcd34d')}
+                        className="neeko-slider"
                       />
                     </div>
 
                     {/* 4. Camera FOV Compare */}
                     <div>
-                      <div className="mb-1 text-[10px] text-slate-300">相机焦段 (等距补偿)</div>
+                      <div className="mb-1 text-[11px] text-slate-300">相机焦段 (等距补偿)</div>
                       <div className="grid grid-cols-4 gap-1">
                         {(
                           [
@@ -1168,11 +1401,12 @@ export function CreatorDrawer({
                           <button
                             key={String(item.id)}
                             type="button"
+                            aria-pressed={lookDevQa.fovOverride === item.id}
                             onClick={() => onLookDevQaChange({ ...lookDevQa, fovOverride: item.id })}
-                            className={`rounded-lg border py-1 text-[10px] font-medium transition-colors ${
+                            className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-lg border py-1 text-[11px] font-medium ${
                               lookDevQa.fovOverride === item.id
                                 ? 'border-sky-300/75 bg-sky-400/25 text-white'
-                                : 'border-white/10 bg-white/5 text-slate-300'
+                                : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
                             }`}
                           >
                             {item.label}
@@ -1183,7 +1417,7 @@ export function CreatorDrawer({
 
                     {/* 5 & 6. View Mode & Grayscale Value Check */}
                     <div>
-                      <div className="mb-1 text-[10px] text-slate-300">审片视图 & 素描明度</div>
+                      <div className="mb-1 text-[11px] text-slate-300">审片视图 & 素描明度</div>
                       <div className="grid grid-cols-4 gap-1">
                         {(
                           [
@@ -1195,11 +1429,12 @@ export function CreatorDrawer({
                           <button
                             key={item.id}
                             type="button"
+                            aria-pressed={lookDevQa.viewMode === item.id}
                             onClick={() => onLookDevQaChange({ ...lookDevQa, viewMode: item.id })}
-                            className={`rounded-lg border py-1 text-[10px] font-medium transition-colors ${
+                            className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-lg border py-1 text-[11px] font-medium ${
                               lookDevQa.viewMode === item.id
                                 ? 'border-purple-300/75 bg-purple-400/25 text-white'
-                                : 'border-white/10 bg-white/5 text-slate-300'
+                                : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
                             }`}
                           >
                             {item.label}
@@ -1207,13 +1442,14 @@ export function CreatorDrawer({
                         ))}
                         <button
                           type="button"
+                          aria-pressed={lookDevQa.grayscale}
                           onClick={() =>
                             onLookDevQaChange({ ...lookDevQa, grayscale: !lookDevQa.grayscale })
                           }
-                          className={`rounded-lg border py-1 text-[10px] font-medium transition-colors ${
+                          className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-lg border py-1 text-[11px] font-medium ${
                             lookDevQa.grayscale
                               ? 'border-white/80 bg-white/30 text-white'
-                              : 'border-white/10 bg-white/5 text-slate-300'
+                              : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
                           }`}
                         >
                           黑白素描
@@ -1225,29 +1461,31 @@ export function CreatorDrawer({
                     <div className="grid grid-cols-2 gap-1.5">
                       <button
                         type="button"
+                        aria-pressed={!lookDevQa.faceReceiveShadow}
                         onClick={() =>
                           onLookDevQaChange({
                             ...lookDevQa,
                             faceReceiveShadow: !lookDevQa.faceReceiveShadow,
                           })
                         }
-                        className={`rounded-lg border py-1 text-[10px] font-medium transition-colors ${
+                        className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-lg border py-1 text-[11px] font-medium ${
                           !lookDevQa.faceReceiveShadow
                             ? 'border-pink-300/70 bg-pink-400/20 text-white'
-                            : 'border-white/10 bg-white/5 text-slate-300'
+                            : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
                         }`}
                       >
                         脸部影遮罩：{lookDevQa.faceReceiveShadow ? '开影' : '隔离'}
                       </button>
                       <button
                         type="button"
+                        aria-pressed={lookDevQa.bloomGuard}
                         onClick={() =>
                           onLookDevQaChange({ ...lookDevQa, bloomGuard: !lookDevQa.bloomGuard })
                         }
-                        className={`rounded-lg border py-1 text-[10px] font-medium transition-colors ${
+                        className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-lg border py-1 text-[11px] font-medium ${
                           lookDevQa.bloomGuard
                             ? 'border-cyan-300/70 bg-cyan-400/25 text-white'
-                            : 'border-white/10 bg-white/5 text-slate-300'
+                            : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
                         }`}
                       >
                         Bloom护盾：{lookDevQa.bloomGuard ? '限幅中' : '关闭'}
@@ -1258,32 +1496,34 @@ export function CreatorDrawer({
                     <div className="grid grid-cols-2 gap-1.5">
                       <button
                         type="button"
+                        aria-pressed={lookDevQa.faceSdfEnabled}
                         onClick={() =>
                           onLookDevQaChange({
                             ...lookDevQa,
                             faceSdfEnabled: !lookDevQa.faceSdfEnabled,
                           })
                         }
-                        className={`rounded-lg border py-1 text-[10px] font-medium transition-colors ${
+                        className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-lg border py-1 text-[11px] font-medium ${
                           lookDevQa.faceSdfEnabled
                             ? 'border-rose-300/70 bg-rose-400/25 text-white'
-                            : 'border-white/10 bg-white/5 text-slate-300'
+                            : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
                         }`}
                       >
                         Face SDF：{lookDevQa.faceSdfEnabled ? '开启' : '关闭'}
                       </button>
                       <button
                         type="button"
+                        aria-pressed={lookDevQa.iblEnabled}
                         onClick={() =>
                           onLookDevQaChange({
                             ...lookDevQa,
                             iblEnabled: !lookDevQa.iblEnabled,
                           })
                         }
-                        className={`rounded-lg border py-1 text-[10px] font-medium transition-colors ${
+                        className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-lg border py-1 text-[11px] font-medium ${
                           lookDevQa.iblEnabled
                             ? 'border-sky-300/70 bg-sky-400/25 text-white'
-                            : 'border-white/10 bg-white/5 text-slate-300'
+                            : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
                         }`}
                       >
                         环境 IBL：{lookDevQa.iblEnabled ? '开启' : '关闭'}
@@ -1292,10 +1532,10 @@ export function CreatorDrawer({
 
                     {lookDevQa.faceSdfEnabled && (
                       <div className="grid grid-cols-2 gap-2">
-                        <label className="flex flex-col gap-0.5 text-[10px] text-slate-300">
-                          <span className="flex justify-between">
+                        <label className="flex flex-col gap-0.5 text-[11px] text-slate-300">
+                          <span className="flex justify-between gap-1">
                             <span>SDF 柔度</span>
-                            <span className="font-mono text-slate-200">
+                            <span className="min-w-[2.75rem] text-right font-mono text-slate-200 tabular-nums">
                               {lookDevQa.faceSdfSoftness.toFixed(3)}
                             </span>
                           </span>
@@ -1311,13 +1551,14 @@ export function CreatorDrawer({
                                 faceSdfSoftness: Number(e.target.value),
                               })
                             }
-                            className="accent-rose-300"
+                            style={rangeFillStyle(lookDevQa.faceSdfSoftness, 0.01, 0.2, '#fda4af')}
+                            className="neeko-slider"
                           />
                         </label>
-                        <label className="flex flex-col gap-0.5 text-[10px] text-slate-300">
-                          <span className="flex justify-between">
+                        <label className="flex flex-col gap-0.5 text-[11px] text-slate-300">
+                          <span className="flex justify-between gap-1">
                             <span>2D SSS 强度</span>
-                            <span className="font-mono text-slate-200">
+                            <span className="min-w-[2.75rem] text-right font-mono text-slate-200 tabular-nums">
                               {lookDevQa.faceSdfSssIntensity.toFixed(2)}
                             </span>
                           </span>
@@ -1333,7 +1574,8 @@ export function CreatorDrawer({
                                 faceSdfSssIntensity: Number(e.target.value),
                               })
                             }
-                            className="accent-amber-300"
+                            style={rangeFillStyle(lookDevQa.faceSdfSssIntensity, 0, 0.8, '#fcd34d')}
+                            className="neeko-slider"
                           />
                         </label>
                       </div>
@@ -1341,17 +1583,18 @@ export function CreatorDrawer({
 
                     {/* 9. Physics & CrossFade TimeScale */}
                     <div className="flex items-center justify-between gap-1.5">
-                      <span className="shrink-0 text-[10px] text-slate-300">慢放验收</span>
-                      <div className="grid flex-1 grid-cols-4 gap-1">
+                      <span className="shrink-0 text-[11px] text-slate-300">慢放验收</span>
+                      <div className="grid min-w-0 flex-1 grid-cols-4 gap-1">
                         {([1, 0.5, 0.2, 0.1] as const).map((ts) => (
                           <button
                             key={ts}
                             type="button"
+                            aria-pressed={Math.abs(lookDevQa.timeScale - ts) < 0.01}
                             onClick={() => onLookDevQaChange({ ...lookDevQa, timeScale: ts })}
-                            className={`rounded-lg border py-1 text-[10px] font-medium transition-colors ${
+                            className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-lg border py-1 text-[11px] font-medium ${
                               Math.abs(lookDevQa.timeScale - ts) < 0.01
                                 ? 'border-indigo-300/75 bg-indigo-400/25 text-white'
-                                : 'border-white/10 bg-white/5 text-slate-300'
+                                : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
                             }`}
                           >
                             {ts}x
@@ -1362,65 +1605,30 @@ export function CreatorDrawer({
                         <button
                           type="button"
                           onClick={onResetLookDevQa}
-                          className="shrink-0 rounded-lg border border-white/15 bg-white/10 px-2 py-1 text-[10px] text-slate-200 active:bg-white/20"
+                          className="neeko-option neeko-tap inline-flex shrink-0 items-center justify-center rounded-lg border border-white/15 bg-white/10 px-2 py-1 text-[11px] text-slate-200 hover:bg-white/20 active:bg-white/25"
                         >
                           重置验收
                         </button>
                       )}
                     </div>
-                  </div>
-                )}
-
-                {onStageDanceChange && stageDanceOptions.length > 0 && (
-                  <div className="space-y-1.5 pt-1 border-t border-white/10">
-                    <div className="flex items-center justify-between text-[11px] text-slate-300">
-                      <span>中央舞台经典舞蹈（`.vmd` 转制）</span>
-                      {activeStageDance && (
-                        <button
-                          type="button"
-                          onClick={() => onStageDanceChange(null)}
-                          className="text-[10px] text-rose-300 hover:text-rose-200"
-                        >
-                          停止舞台
-                        </button>
-                      )}
-                    </div>
-                    <div className="grid grid-cols-3 gap-1">
-                      {stageDanceOptions.map((item) => {
-                        const active = activeStageDance === item.id;
-                        return (
-                          <button
-                            key={item.id}
-                            type="button"
-                            onClick={() => onStageDanceChange(active ? null : item.id)}
-                            className={`rounded-xl border py-1 text-[10px] font-medium transition-colors ${
-                              active
-                                ? 'border-fuchsia-300/70 bg-fuchsia-500/30 text-white'
-                                : 'border-white/10 bg-white/5 text-slate-300'
-                            }`}
-                          >
-                            {item.label}
-                          </button>
-                        );
-                      })}
                     </div>
                   </div>
-                )}
+                </div>
               </div>
             )}
 
             {/* Local VRM Hot-Swap */}
             <div className="rounded-2xl border border-white/10 bg-white/5 p-3 space-y-2">
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="text-slate-300">当前躯体</span>
-                <span className="max-w-[65%] truncate font-medium text-slate-100">
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <span className="shrink-0 text-slate-300">当前躯体</span>
+                <span className="max-w-[65%] truncate font-medium text-slate-100 tabular-nums">
                   {vrmAsset
                     ? `VRM ${vrmAsset.metaVersion}.x · ${vrmAsset.name}`
                     : '内置三渲二风格化占位体'}
                 </span>
               </div>
               {vrmAsset && (
-                <div className="text-[10px] text-slate-400">
+                <div className="text-[11px] text-slate-400 tabular-nums">
                   身高 {vrmAsset.metrics.height.toFixed(2)}m · MToon 材质 {vrmAsset.mtoonSnapshots.length} 个
                   {vrmAsset.expressionBindings.hasNativeBlush
                     ? ` · 脸红表情已匹配 (${vrmAsset.expressionBindings.channels.blush})`
@@ -1445,22 +1653,24 @@ export function CreatorDrawer({
                 <button
                   type="button"
                   disabled={vrmLoading}
+                  aria-busy={vrmLoading}
                   onClick={() => fileInputRef.current?.click()}
-                  className="flex-1 rounded-xl border border-indigo-300/40 bg-indigo-500/25 py-2 text-xs font-medium text-indigo-100 active:bg-indigo-500/35 disabled:opacity-50"
+                  className="neeko-option neeko-tap inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-indigo-300/40 bg-indigo-500/25 py-2 text-xs font-medium text-indigo-100 hover:bg-indigo-500/35 active:bg-indigo-500/40 disabled:opacity-50"
                 >
-                  {vrmLoading ? '解析模型中…' : '选择本地 .vrm 试穿'}
+                  {vrmLoading && <span className="neeko-spinner" aria-hidden="true" />}
+                  <span>{vrmLoading ? '解析模型中…' : '选择本地 .vrm 试穿'}</span>
                 </button>
                 {vrmAsset && (
                   <button
                     type="button"
                     onClick={onResetToPlaceholder}
-                    className="rounded-xl border border-white/12 bg-white/8 px-3 py-2 text-xs font-medium text-slate-300 active:bg-white/15"
+                    className="neeko-option neeko-tap inline-flex items-center justify-center rounded-xl border border-white/12 bg-white/8 px-3 py-2 text-xs font-medium text-slate-300 hover:bg-white/12 active:bg-white/15"
                   >
                     还原占位体
                   </button>
                 )}
               </div>
-              <p className="text-[10px] text-slate-400">
+              <p className="text-[11px] text-slate-400">
                 支持 VRM 1.0 / 0.x 原子热替换；桌面端也可直接拖入 .vrm 文件，或放置至 public/models/neeko.vrm。
               </p>
             </div>
@@ -1468,7 +1678,7 @@ export function CreatorDrawer({
             <button
               type="button"
               onClick={onResetLookTuning}
-              className="w-full rounded-xl border border-white/12 bg-white/8 py-2 text-xs font-medium text-slate-200 active:bg-white/15"
+              className="neeko-option neeko-tap inline-flex w-full items-center justify-center rounded-xl border border-white/12 bg-white/8 py-2 text-xs font-medium text-slate-200 hover:bg-white/12 active:bg-white/15"
             >
               恢复默认质感参数
             </button>
@@ -1481,90 +1691,84 @@ export function CreatorDrawer({
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
+                aria-pressed={simulatedSpeech}
                 onClick={() => onSimulatedSpeechChange(!simulatedSpeech)}
-                className={`rounded-2xl border px-3 py-2.5 text-left transition-colors ${
+                className={`neeko-option rounded-2xl border px-3 py-2.5 text-left ${
                   simulatedSpeech
                     ? 'border-indigo-300/70 bg-indigo-500/30 text-white'
-                    : 'border-white/10 bg-white/6 text-slate-200'
+                    : 'border-white/10 bg-white/6 text-slate-200 hover:bg-white/10'
                 }`}
               >
                 <div className="text-xs font-semibold">模拟说话口型</div>
-                <div className="mt-0.5 text-[10px] text-slate-300">
+                <div className="mt-0.5 text-[11px] text-slate-300">
                   {simulatedSpeech ? '运行中（纯静音语流）' : '纯离线 · HTTP 可用'}
                 </div>
               </button>
 
               <button
                 type="button"
+                disabled={micPending}
+                aria-busy={micPending || undefined}
+                aria-pressed={micActive}
                 onClick={onToggleMic}
-                className={`rounded-2xl border px-3 py-2.5 text-left transition-colors ${
-                  micActive
-                    ? 'border-emerald-300/70 bg-emerald-500/25 text-emerald-100'
-                    : 'border-white/10 bg-white/6 text-slate-200'
+                className={`neeko-option rounded-2xl border px-3 py-2.5 text-left ${
+                  micPending
+                    ? 'neeko-busy border-emerald-300/40 bg-emerald-500/15 text-emerald-50 disabled:opacity-80'
+                    : micActive
+                      ? 'border-emerald-300/70 bg-emerald-500/25 text-emerald-100'
+                      : 'border-white/10 bg-white/6 text-slate-200 hover:bg-white/10'
                 }`}
               >
                 <div className="text-xs font-semibold">麦克风实时口型</div>
-                <div className="mt-0.5 text-[10px] text-slate-300">
-                  {micActive ? '采集中（点击关闭）' : '需 HTTPS / localhost'}
+                <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-300">
+                  {micPending && <span className="neeko-spinner" aria-hidden="true" />}
+                  <span>
+                    {micPending
+                      ? '请求麦克风…'
+                      : micActive
+                        ? '采集中（点击关闭）'
+                        : '需 HTTPS / localhost'}
+                  </span>
                 </div>
               </button>
             </div>
 
             {/* 5-Vowel Hold-to-Test Strip (Guaranteed Release on Interrupt) */}
             <div className="rounded-2xl border border-white/10 bg-white/5 p-2.5">
-              <div className="mb-2 flex items-center justify-between text-[11px] text-slate-300">
+              <div className="mb-2 flex items-center justify-between gap-2 text-[11px] text-slate-300">
                 <span>单音素按住验收（松手自动闭合）</span>
-                <span className="font-mono text-[10px] text-indigo-200">
+                <span
+                  key={activeManualViseme ?? 'sil'}
+                  className="neeko-text-enter min-w-[2rem] text-right font-mono text-[11px] text-indigo-200 tabular-nums"
+                >
                   {activeManualViseme ?? 'sil'}
                 </span>
               </div>
               <div className="grid grid-cols-5 gap-1.5">
-                {VOWEL_VISEMES.map((vowel) => {
-                  const pressed = activeManualViseme === vowel;
-                  return (
-                    <button
-                      key={vowel}
-                      type="button"
-                      onPointerDown={(e) => {
-                        e.stopPropagation();
-                        e.currentTarget.setPointerCapture(e.pointerId);
-                        onManualVisemeChange(vowel);
-                      }}
-                      onPointerUp={(e) => {
-                        e.stopPropagation();
-                        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-                          e.currentTarget.releasePointerCapture(e.pointerId);
-                        }
-                        onManualVisemeChange(null);
-                      }}
-                      onPointerCancel={() => onManualVisemeChange(null)}
-                      onPointerLeave={() => onManualVisemeChange(null)}
-                      onLostPointerCapture={() => onManualVisemeChange(null)}
-                      className={`rounded-xl border py-2 font-mono text-xs font-semibold uppercase transition-colors ${
-                        pressed
-                          ? 'border-pink-300 bg-pink-500/40 text-white'
-                          : 'border-white/12 bg-white/8 text-slate-200'
-                      }`}
-                    >
-                      {vowel}
-                    </button>
-                  );
-                })}
+                {VOWEL_VISEMES.map((vowel) => (
+                  <HoldVowelButton
+                    key={vowel}
+                    vowel={vowel}
+                    active={activeManualViseme === vowel}
+                    enabled={open && activeTab === 'voice'}
+                    onManualVisemeChange={onManualVisemeChange}
+                  />
+                ))}
               </div>
             </div>
 
             {voiceState && (
               <div className="rounded-2xl border border-white/10 bg-white/5 p-3 space-y-2 text-[11px]">
-                <div className="flex items-center justify-between font-medium text-slate-100">
-                  <span>语音编排遥测</span>
-                  <span className="font-mono text-[10px] text-emerald-300">
+                <div className="flex items-center justify-between gap-2 font-medium text-slate-100">
+                  <span className="shrink-0">语音编排遥测</span>
+                  <span className="min-w-0 max-w-[62%] truncate text-right font-mono text-[11px] text-emerald-300 tabular-nums">
                     turnId #{voiceState.telemetry.turnId} · {voiceState.status}
                   </span>
                 </div>
-                <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[10px] text-slate-300">
+                <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] text-slate-300">
                   <div>
                     气口词触发：
-                    <span className="font-mono text-slate-100">
+                    <span className="font-mono text-slate-100 tabular-nums">
                       {voiceState.telemetry.fillerTriggered
                         ? `是 (${voiceState.telemetry.fillerId ?? '-'})`
                         : '否'}
@@ -1572,13 +1776,24 @@ export function CreatorDrawer({
                   </div>
                   <div>
                     首声耗时：
-                    <span className="font-mono text-slate-100">
-                      气口 {voiceState.telemetry.fillerFirstSoundMs !== null ? `${voiceState.telemetry.fillerFirstSoundMs}ms` : '--'} / TTS {voiceState.telemetry.ttsFirstPacketMs !== null ? `${voiceState.telemetry.ttsFirstPacketMs}ms` : '--'}
+                    <span className="font-mono text-slate-100 tabular-nums">
+                      气口{' '}
+                      <span className="inline-block min-w-[2.75rem]">
+                        {voiceState.telemetry.fillerFirstSoundMs !== null
+                          ? `${voiceState.telemetry.fillerFirstSoundMs}ms`
+                          : '--'}
+                      </span>{' '}
+                      / TTS{' '}
+                      <span className="inline-block min-w-[2.75rem]">
+                        {voiceState.telemetry.ttsFirstPacketMs !== null
+                          ? `${voiceState.telemetry.ttsFirstPacketMs}ms`
+                          : '--'}
+                      </span>
                     </span>
                   </div>
                   <div className="col-span-2 truncate">
                     3D Directive ({voiceState.telemetry.directiveSource ?? 'none'})：
-                    <span className="font-mono text-indigo-200">
+                    <span className="font-mono text-indigo-200 tabular-nums">
                       {voiceState.telemetry.directive
                         ? JSON.stringify(voiceState.telemetry.directive)
                         : '—'}
@@ -1586,32 +1801,32 @@ export function CreatorDrawer({
                   </div>
                   <div className="col-span-2">
                     护栏拦截/降级：
-                    <span className="font-mono text-amber-200">
+                    <span className="font-mono text-amber-200 tabular-nums">
                       {voiceState.telemetry.guardFlags.length > 0
                         ? voiceState.telemetry.guardFlags.join(', ')
                         : '无'}
                     </span>
                     {voiceState.telemetry.insertedPauseMs !== null && (
-                      <span className="ml-2 font-mono text-slate-400">
+                      <span className="ml-2 inline-block min-w-[4.5rem] font-mono text-slate-400 tabular-nums">
                         (换气 {voiceState.telemetry.insertedPauseMs}ms)
                       </span>
                     )}
                   </div>
                   <div>
                     网关路由原因：
-                    <span className="font-mono text-slate-100">
+                    <span className="font-mono text-slate-100 tabular-nums">
                       {voiceState.telemetry.fillerRouteReason ?? '—'}
                     </span>
                   </div>
                   <div>
                     播放结果：
-                    <span className="font-mono text-emerald-200">
+                    <span className="font-mono text-emerald-200 tabular-nums">
                       {voiceState.telemetry.fillerPlaybackReason ?? '—'}
                     </span>
                   </div>
                   <div className="col-span-2">
                     预热缓存：
-                    <span className="font-mono text-indigo-200">
+                    <span className="font-mono text-indigo-200 tabular-nums">
                       已预热 {voiceState.telemetry.warmupCachedCount}/{voiceState.telemetry.warmupTotalCount} · {voiceState.telemetry.warmupState}
                     </span>
                   </div>
@@ -1631,15 +1846,16 @@ export function CreatorDrawer({
                   <button
                     key={tier.id}
                     type="button"
+                    aria-pressed={qualityTier === tier.id}
                     onClick={() => onQualityTierChange(tier.id)}
-                    className={`rounded-xl border px-2 py-1.5 text-left transition-colors ${
+                    className={`neeko-option neeko-tap rounded-xl border px-2 py-1.5 text-left ${
                       qualityTier === tier.id
                         ? 'border-indigo-300/70 bg-indigo-500/30 text-white'
-                        : 'border-white/10 bg-white/6 text-slate-300'
+                        : 'border-white/10 bg-white/6 text-slate-300 hover:bg-white/10'
                     }`}
                   >
                     <div className="text-xs font-semibold">{tier.label}</div>
-                    <div className="text-[9px] text-slate-300/80">{tier.hint}</div>
+                    <div className="text-[10px] text-slate-300/80 tabular-nums">{tier.hint}</div>
                   </button>
                 ))}
               </div>
@@ -1648,30 +1864,32 @@ export function CreatorDrawer({
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
+                aria-pressed={showTelemetry}
                 onClick={() => onShowTelemetryChange(!showTelemetry)}
-                className={`rounded-2xl border px-3 py-2.5 text-left transition-colors ${
+                className={`neeko-option rounded-2xl border px-3 py-2.5 text-left ${
                   showTelemetry
                     ? 'border-indigo-300/70 bg-indigo-500/30 text-white'
-                    : 'border-white/10 bg-white/6 text-slate-200'
+                    : 'border-white/10 bg-white/6 text-slate-200 hover:bg-white/10'
                 }`}
               >
                 <div className="text-xs font-semibold">性能悬浮监视条</div>
-                <div className="mt-0.5 text-[10px] text-slate-300">
+                <div className="mt-0.5 text-[11px] text-slate-300">
                   {showTelemetry ? '已开启（~3Hz 节流）' : 'FPS / Draw Calls'}
                 </div>
               </button>
 
               <button
                 type="button"
+                aria-pressed={force30fps}
                 onClick={() => onForce30fpsChange(!force30fps)}
-                className={`rounded-2xl border px-3 py-2.5 text-left transition-colors ${
+                className={`neeko-option rounded-2xl border px-3 py-2.5 text-left ${
                   force30fps
                     ? 'border-amber-300/70 bg-amber-500/25 text-amber-100'
-                    : 'border-white/10 bg-white/6 text-slate-200'
+                    : 'border-white/10 bg-white/6 text-slate-200 hover:bg-white/10'
                 }`}
               >
                 <div className="text-xs font-semibold">强制 30fps 省电</div>
-                <div className="mt-0.5 text-[10px] text-slate-300">
+                <div className="mt-0.5 text-[11px] text-slate-300">
                   {force30fps ? '已锁定 30Hz 档位' : '自动 60Hz ↔ 30Hz'}
                 </div>
               </button>
@@ -1686,6 +1904,7 @@ export function CreatorDrawer({
             </div>
           </div>
         )}
+        </div>
       </div>
     </section>
   );

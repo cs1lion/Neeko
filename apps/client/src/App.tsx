@@ -16,11 +16,21 @@ import {
   type SimulationScenario,
   type VoiceBodyOutfit,
 } from '@neeko/protocol';
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent as ReactDragEvent,
+} from 'react';
 import { ApprovalCardOverlay } from './components/ApprovalCardOverlay.js';
 import { CallInviteOverlay } from './components/CallInviteOverlay.js';
 import { ConnectionBadge } from './components/ConnectionBadge.js';
 import { MomentCaptionPill, type LiveCaptionMeta } from './components/MomentCaptionPill.js';
+import { MOTION_DURATION, useFocusTrap, usePresence } from './ui/continuity.js';
 
 const CreatorDrawer = lazy(() =>
   import('./components/CreatorDrawer.js').then((m) => ({ default: m.CreatorDrawer })),
@@ -101,6 +111,39 @@ const INITIAL_TELEMETRY: TelemetrySnapshot = {
   triangles: 0,
 };
 
+/** True while a desktop drag carries files (as opposed to text/selections). */
+function isFileDragEvent(event: ReactDragEvent<HTMLDivElement>): boolean {
+  const types = event.dataTransfer?.types;
+  return types ? Array.from(types).includes('Files') : false;
+}
+
+/** Lightweight glass sheet silhouette shown while a lazy drawer chunk loads. */
+function SheetFallback({ className }: { readonly className: string }) {
+  return (
+    <div
+      aria-hidden="true"
+      className={`neeko-drawer-sheet neeko-enter-sheet pointer-events-none fixed inset-x-0 bottom-0 mx-auto flex w-full max-w-3xl flex-col overflow-hidden rounded-t-3xl border-t border-white/15 bg-slate-950/76 shadow-2xl neeko-safe-bottom ${className}`}
+    >
+      <div className="shrink-0 px-4 pt-2.5 pb-3">
+        <div className="mx-auto mb-3 h-1 w-9 rounded-full bg-white/25" />
+        <div className="flex items-center gap-2">
+          <div className="neeko-skeleton h-8 w-28" />
+          <div className="neeko-skeleton ml-auto h-6 w-12" />
+        </div>
+      </div>
+      <div className="min-h-0 flex-1 space-y-2.5 px-4 pb-5">
+        <div className="neeko-skeleton h-3.5 w-11/12" />
+        <div className="neeko-skeleton h-3.5 w-4/5" />
+        <div className="neeko-skeleton h-3.5 w-2/3" />
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          <div className="neeko-skeleton h-16" />
+          <div className="neeko-skeleton h-16" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export interface AppProps {
   onCallAccepted?: (invite: ActiveCallInvite) => void;
 }
@@ -170,6 +213,8 @@ export function App({ onCallAccepted }: AppProps = {}) {
 
   const [simulatedSpeech, setSimulatedSpeech] = useState(false);
   const [micActive, setMicActive] = useState(false);
+  const [micPending, setMicPending] = useState(false);
+  const micPendingRef = useRef(false);
   const [manualViseme, setManualViseme] = useState<VowelViseme | null>(null);
   const [outfit, setOutfit] = useState<VoiceBodyOutfit>('work');
   const outfitRef = useRef<VoiceBodyOutfit>('work');
@@ -199,6 +244,9 @@ export function App({ onCallAccepted }: AppProps = {}) {
 
   const toastTimerRef = useRef<number | null>(null);
   const captionTimerRef = useRef<number | null>(null);
+  const captionSeqRef = useRef(0);
+  const liveCaptionVisibleRef = useRef(false);
+  const dragDepthRef = useRef(0);
   const toastIdRef = useRef(0);
   const [activeModelPreset, setActiveModelPreset] = useState<'sample' | 'neeko'>(() => {
     if (typeof window === 'undefined') return 'neeko';
@@ -208,6 +256,22 @@ export function App({ onCallAccepted }: AppProps = {}) {
   });
   const [modelSwitching, setModelSwitching] = useState(false);
   const vrmAssetRef = useRef<LoadedVrmAsset | null>(null);
+
+  const hudDockRef = useRef<HTMLDivElement | null>(null);
+  const creatorTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const contextLostDialogRef = useRef<HTMLDivElement | null>(null);
+  // Blocking recovery dialog: keep Tab inside it while the context is lost.
+  useFocusTrap(contextLost, contextLostDialogRef);
+  const drawerWasOpenRef = useRef(false);
+  const deskBriefWasOpenRef = useRef(false);
+  const drawerPresence = usePresence(drawerOpen, MOTION_DURATION.exit);
+  const deskBriefPresence = usePresence(deskBriefOpen, MOTION_DURATION.exit);
+  const drawerMounted = drawerOpen || drawerPresence.mounted;
+  const deskBriefMounted = deskBriefOpen || deskBriefPresence.mounted;
+  const hudHidden = drawerOpen || deskBriefOpen;
+  const cameraModeLabel =
+    CAMERA_MODE_CYCLE.find((m) => m.id === cameraMode)?.label ??
+    (cameraMode === 'free_orbit' ? '自由' : '自动');
 
   const bridgeRef = useRef(
     createSceneBridge(
@@ -240,10 +304,15 @@ export function App({ onCallAccepted }: AppProps = {}) {
   }, []);
 
   const handleOpenDeskBrief = useCallback(() => {
+    void import('./components/DeskBriefDrawer.js');
     setDrawerOpen(false);
     setDeskBriefOpen(true);
     void refreshDeskBrief();
   }, [refreshDeskBrief]);
+
+  const preloadCreatorDrawer = useCallback(() => {
+    void import('./components/CreatorDrawer.js');
+  }, []);
 
   const triggerOrbitPreset = useCallback((preset: OrbitFocusPreset) => {
     const bridge = bridgeRef.current;
@@ -345,6 +414,60 @@ export function App({ onCallAccepted }: AppProps = {}) {
   const voiceControllerRef = useRef<VoiceSessionController | null>(null);
   const prevVoiceCaptionRef = useRef<string | null>(null);
 
+  const clearCaptionTimer = useCallback(() => {
+    captionSeqRef.current += 1;
+    if (captionTimerRef.current !== null) {
+      window.clearTimeout(captionTimerRef.current);
+      captionTimerRef.current = null;
+    }
+  }, []);
+
+  const showLiveCaption = useCallback(
+    (label: string, text: string, accentHex: string, ttlMs?: number) => {
+      clearCaptionTimer();
+      const seq = captionSeqRef.current;
+      prevVoiceCaptionRef.current = null;
+      liveCaptionVisibleRef.current = true;
+      setActiveCaption(null);
+      setLiveCaption({ label, text, accentHex });
+      if (ttlMs !== undefined) {
+        captionTimerRef.current = window.setTimeout(() => {
+          if (captionSeqRef.current !== seq) return;
+          captionTimerRef.current = null;
+          prevVoiceCaptionRef.current = null;
+          liveCaptionVisibleRef.current = false;
+          setLiveCaption(null);
+        }, ttlMs);
+      }
+    },
+    [clearCaptionTimer],
+  );
+
+  const showActiveMoment = useCallback(
+    (preset: MomentPresetMeta) => {
+      clearCaptionTimer();
+      const seq = captionSeqRef.current;
+      prevVoiceCaptionRef.current = null;
+      liveCaptionVisibleRef.current = false;
+      setLiveCaption(null);
+      setActiveCaption(preset);
+      captionTimerRef.current = window.setTimeout(() => {
+        if (captionSeqRef.current !== seq) return;
+        captionTimerRef.current = null;
+        setActiveCaption(null);
+      }, 4800);
+    },
+    [clearCaptionTimer],
+  );
+
+  /** Drops a non-voice transient caption + timer, never touching a voice caption or active moment. */
+  const clearTransientLiveCaption = useCallback(() => {
+    if (prevVoiceCaptionRef.current !== null || !liveCaptionVisibleRef.current) return;
+    clearCaptionTimer();
+    liveCaptionVisibleRef.current = false;
+    setLiveCaption(null);
+  }, [clearCaptionTimer]);
+
   // M4.3: headless ClientSessionOrchestrator owns /ws, /ws/voice, turn bus,
   // room-interaction aggregation, room-entry somatic priming/bias and scene glue.
   useEffect(() => {
@@ -360,53 +483,45 @@ export function App({ onCallAccepted }: AppProps = {}) {
       onVoiceState: (next) => {
         setVoiceState(next);
         if (next.lastCaption) {
-          prevVoiceCaptionRef.current = next.lastCaption;
-          setActiveCaption(null);
-          setLiveCaption({
-            label: next.activeToolLabel
+          showLiveCaption(
+            next.activeToolLabel
               ? `Neeko · ${next.activeToolLabel}`
               : next.waitingForTts
                 ? 'Neeko · 思考续接中…'
                 : 'Neeko · 语音连麦',
-            text: next.lastCaption,
-            accentHex: next.waitingForTts ? '#fbbf24' : '#34d399',
-          });
+            next.lastCaption,
+            next.waitingForTts ? '#fbbf24' : '#34d399',
+          );
+          prevVoiceCaptionRef.current = next.lastCaption;
         } else if (prevVoiceCaptionRef.current !== null) {
           prevVoiceCaptionRef.current = null;
+          clearCaptionTimer();
+          liveCaptionVisibleRef.current = false;
           setLiveCaption(null);
         }
       },
       onAuthGateChange: (locked) => setAuthGateLocked(locked),
       onVoiceEnabledChange: (enabled) => setVoiceEnabled(enabled),
       onBeforeOnlineTakeover: () => {
-        if (captionTimerRef.current !== null) {
-          window.clearTimeout(captionTimerRef.current);
-          captionTimerRef.current = null;
-        }
+        clearCaptionTimer();
+        prevVoiceCaptionRef.current = null;
+        liveCaptionVisibleRef.current = false;
         setActiveCaption(null);
         setLiveCaption(null);
         setSimulatedSpeech(false);
         setManualViseme(null);
       },
       onOutboxMessage: (message) => {
-        setActiveCaption(null);
-        setLiveCaption({
-          label:
-            message.priority === 'urgent'
-              ? 'Neeko · 紧急提示'
-              : message.channel === 'call_invite'
-                ? 'Neeko · 来电提醒'
-                : 'Neeko',
-          text: message.content,
-          accentHex: message.priority === 'urgent' ? '#f43f5e' : '#818cf8',
-        });
-        if (captionTimerRef.current !== null) {
-          window.clearTimeout(captionTimerRef.current);
-        }
-        captionTimerRef.current = window.setTimeout(() => {
-          setLiveCaption(null);
-          captionTimerRef.current = null;
-        }, 5200);
+        showLiveCaption(
+          message.priority === 'urgent'
+            ? 'Neeko · 紧急提示'
+            : message.channel === 'call_invite'
+              ? 'Neeko · 来电提醒'
+              : 'Neeko',
+          message.content,
+          message.priority === 'urgent' ? '#f43f5e' : '#818cf8',
+          5200,
+        );
       },
       onErrorToast: (message) => showToast(message, 'error', 4200),
       onNotice: (message, kind = 'info') => showToast(message, kind, 3200),
@@ -430,7 +545,99 @@ export function App({ onCallAccepted }: AppProps = {}) {
       orchestratorRef.current = null;
       voiceControllerRef.current = null;
     };
-  }, [showToast]);
+  }, [showToast, showLiveCaption, clearCaptionTimer]);
+
+  // Never keep a sheet stacked with the owner auth gate modal or the blocking
+  // context-lost dialog (their Escape / focus handlers would stay live behind it).
+  useEffect(() => {
+    if (!authGateLocked && !contextLost) return;
+    setDrawerOpen(false);
+    setDeskBriefOpen(false);
+  }, [authGateLocked, contextLost]);
+
+  // Opening a sheet makes the HUD inert (which blurs the trigger), so capture
+  // the "was open" edge and return focus to the trigger once the sheet closes.
+  useEffect(() => {
+    if (drawerOpen) {
+      drawerWasOpenRef.current = true;
+      return;
+    }
+    if (!drawerWasOpenRef.current) return;
+    drawerWasOpenRef.current = false;
+    if (deskBriefOpen || authGateLocked || contextLost) return;
+    // The dock is already non-inert in this commit: focus the trigger now, then
+    // re-assert next frame in case a late sheet cleanup moved focus elsewhere.
+    creatorTriggerRef.current?.focus({ preventScroll: true });
+    const frame = window.requestAnimationFrame(() => {
+      creatorTriggerRef.current?.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [drawerOpen, deskBriefOpen, authGateLocked, contextLost]);
+
+  useEffect(() => {
+    if (deskBriefOpen) {
+      deskBriefWasOpenRef.current = true;
+      return;
+    }
+    if (!deskBriefWasOpenRef.current) return;
+    deskBriefWasOpenRef.current = false;
+    if (drawerOpen || authGateLocked || contextLost) return;
+    // The dock is already non-inert in this commit: focus the trigger now, then
+    // re-assert next frame in case a late sheet cleanup moved focus elsewhere.
+    creatorTriggerRef.current?.focus({ preventScroll: true });
+    const frame = window.requestAnimationFrame(() => {
+      creatorTriggerRef.current?.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [deskBriefOpen, drawerOpen, authGateLocked, contextLost]);
+
+  // Publish the live bottom HUD dock height so approval/toast lanes glide with it.
+  // Re-runs whenever the dock's content structure changes (voice capsule expands,
+  // orbit bar appears) so the measured lane always reflects the current dock.
+  const hudContentKey = `${voiceState.status}|${voiceState.cameraActive}|${cameraMode === 'free_orbit'}|${drawerMounted}|${deskBriefMounted}`;
+  useEffect(() => {
+    const el = hudDockRef.current;
+    if (!el) return;
+    const root = document.documentElement;
+    const applyHeight = () => {
+      const height = Math.ceil(el.getBoundingClientRect().height);
+      if (height <= 0) return;
+      root.style.setProperty('--neeko-hud-height', `${height}px`);
+    };
+    applyHeight();
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver === 'function') {
+      observer = new ResizeObserver(applyHeight);
+      observer.observe(el);
+    }
+    window.addEventListener('resize', applyHeight);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', applyHeight);
+      root.style.removeProperty('--neeko-hud-height');
+    };
+  }, [hudContentKey]);
+
+  // Drag-and-drop safety net: clear the overlay when a drag ends or leaves the window.
+  useEffect(() => {
+    const resetDrag = () => {
+      dragDepthRef.current = 0;
+      setDragHoverVrm(false);
+    };
+    const onWindowDragLeave = (event: DragEvent) => {
+      if (event.relatedTarget === null) resetDrag();
+    };
+    window.addEventListener('dragend', resetDrag);
+    window.addEventListener('drop', resetDrag);
+    window.addEventListener('dragleave', onWindowDragLeave);
+    window.addEventListener('blur', resetDrag);
+    return () => {
+      window.removeEventListener('dragend', resetDrag);
+      window.removeEventListener('drop', resetDrag);
+      window.removeEventListener('dragleave', onWindowDragLeave);
+      window.removeEventListener('blur', resetDrag);
+    };
+  }, []);
 
   useEffect(() => {
     if (!isOnline || !deepLinkCallIdRef.current) return;
@@ -512,15 +719,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
     const showQuickQuip = (label: string, text: string, accentHex: string) => {
       bridge.runtime.triggerMomentLipSyncBurst(1.4);
       bridge.scheduler.markActivity(performance.now());
-      setActiveCaption(null);
-      setLiveCaption({ label, text, accentHex });
-      if (captionTimerRef.current !== null) {
-        window.clearTimeout(captionTimerRef.current);
-      }
-      captionTimerRef.current = window.setTimeout(() => {
-        setLiveCaption(null);
-        captionTimerRef.current = null;
-      }, 4200);
+      showLiveCaption(label, text, accentHex, 4200);
     };
 
     bridge.onTelemetryPush = (snapshot) => {
@@ -683,7 +882,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
       bridge.onBodyPostureChange = null;
       bridge.onChoreographyOutfitChange = null;
     };
-  }, [flushReadyRoomInteractions, handleOpenDeskBrief]);
+  }, [flushReadyRoomInteractions, handleOpenDeskBrief, showLiveCaption]);
 
   // Persist visual preferences safely in localStorage
   useEffect(() => {
@@ -887,15 +1086,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
       bridgeRef.current.runtime.triggerMomentLipSyncBurst(preset.lipSyncBurstSec);
       bridgeRef.current.scheduler.markActivity(performance.now());
 
-      setLiveCaption(null);
-      setActiveCaption(preset);
-      if (captionTimerRef.current !== null) {
-        window.clearTimeout(captionTimerRef.current);
-      }
-      captionTimerRef.current = window.setTimeout(() => {
-        setActiveCaption(null);
-        captionTimerRef.current = null;
-      }, 4800);
+      showActiveMoment(preset);
 
       if (isOnline) {
         void postDebugEmotion({ action: 'trigger_moment', momentType: type }).catch(() => {
@@ -907,7 +1098,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
       const nowIso = new Date().toISOString();
       setEmotionState((prev) => evaluateEmotionMoment(prev, preset.buildSignal(nowIso)));
     },
-    [isOnline, showToast],
+    [isOnline, showToast, showActiveMoment],
   );
 
   const handleFastForwardDecay = useCallback(() => {
@@ -931,6 +1122,9 @@ export function App({ onCallAccepted }: AppProps = {}) {
   const handleResetEmotion = useCallback(() => {
     bridgeRef.current.runtime.clearMomentLipSyncBurst();
     bridgeRef.current.scheduler.markActivity(performance.now());
+    clearCaptionTimer();
+    prevVoiceCaptionRef.current = null;
+    liveCaptionVisibleRef.current = false;
     setActiveCaption(null);
     setLiveCaption(null);
 
@@ -942,12 +1136,12 @@ export function App({ onCallAccepted }: AppProps = {}) {
     }
 
     setEmotionState(createInitialEmotionState(new Date().toISOString()));
-  }, [isOnline, showToast]);
+  }, [isOnline, showToast, clearCaptionTimer]);
 
   const handleApprovalDecision = useCallback(
-    (approvalId: string, decision: ApprovalDecision) => {
+    (approvalId: string, decision: ApprovalDecision): boolean => {
       const orchestrator = orchestratorRef.current;
-      if (!orchestrator) return;
+      if (!orchestrator) return false;
       const clientRequestId =
         typeof crypto.randomUUID === 'function'
           ? crypto.randomUUID()
@@ -956,6 +1150,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
       if (!sent) {
         showToast('当前连接未就绪，稍后重连再试', 'error', 2600);
       }
+      return sent;
     },
     [showToast],
   );
@@ -974,12 +1169,12 @@ export function App({ onCallAccepted }: AppProps = {}) {
 
       if (!canUseVoice || !voiceCtrl) {
         bridgeRef.current.runtime.triggerMomentLipSyncBurst(2.8);
-        setActiveCaption(null);
-        setLiveCaption({
-          label: 'Neeko · 文字频道接通',
-          text: invite.content || '喂喂？听得到吗！其实刚才就在等你接电话呢。',
-          accentHex: '#34d399',
-        });
+        showLiveCaption(
+          'Neeko · 文字频道接通',
+          invite.content || '喂喂？听得到吗！其实刚才就在等你接电话呢。',
+          '#34d399',
+          4200,
+        );
         return;
       }
 
@@ -989,16 +1184,11 @@ export function App({ onCallAccepted }: AppProps = {}) {
           if (!res.ok) {
             // Graceful fallback to text channel + caption burst when mic/WS fails
             bridgeRef.current.runtime.triggerMomentLipSyncBurst(2.8);
-            setActiveCaption(null);
-            setLiveCaption({
-              label: 'Neeko · 文字频道接通',
-              text: invite.content,
-              accentHex: '#34d399',
-            });
+            showLiveCaption('Neeko · 文字频道接通', invite.content, '#34d399', 4200);
           }
         });
     },
-    [onCallAccepted, voiceEnabled],
+    [onCallAccepted, voiceEnabled, showLiveCaption],
   );
 
   const handleDeclineCall = useCallback((invite: ActiveCallInvite) => {
@@ -1034,6 +1224,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
   );
 
   const handleToggleMic = useCallback(async () => {
+    if (micPendingRef.current) return;
     const bridge = bridgeRef.current;
     if (bridge.micAnalyzer.isActive()) {
       bridge.micAnalyzer.stop();
@@ -1042,16 +1233,26 @@ export function App({ onCallAccepted }: AppProps = {}) {
       return;
     }
 
-    const res = await bridge.micAnalyzer.start();
-    if (!res.ok) {
-      setMicActive(false);
-      showToast(res.message, 'error', 5200);
-      return;
-    }
+    micPendingRef.current = true;
+    setMicPending(true);
+    try {
+      const res = await bridge.micAnalyzer.start();
+      if (!res.ok) {
+        setMicActive(false);
+        showToast(res.message, 'error', 5200);
+        return;
+      }
 
-    setMicActive(true);
-    bridge.scheduler.markActivity(performance.now());
-    showToast('麦克风口型已开启，对着手机说话试试吧', 'success', 2800);
+      setMicActive(true);
+      bridge.scheduler.markActivity(performance.now());
+      showToast('麦克风口型已开启，对着手机说话试试吧', 'success', 2800);
+    } catch {
+      setMicActive(bridge.micAnalyzer.isActive());
+      showToast('麦克风口型启动失败，请稍后重试', 'error', 4200);
+    } finally {
+      micPendingRef.current = false;
+      setMicPending(false);
+    }
   }, [showToast]);
 
   // Atomic VRM hot-swap: only commits and disposes old model AFTER new VRM passes full load & validation
@@ -1120,9 +1321,10 @@ export function App({ onCallAccepted }: AppProps = {}) {
       bridgeRef.current.runtime.choreography.stop();
       setActiveChoreography(null);
     }
+    clearTransientLiveCaption();
     bridgeRef.current.scheduler.markActivity(performance.now());
     setVfxOverride(next);
-  }, []);
+  }, [clearTransientLiveCaption]);
 
   const handleMotionSlotChange = useCallback((slot: BaseMotionSlot) => {
     if (bridgeRef.current.runtime.frame.choreography.isActive) {
@@ -1133,10 +1335,11 @@ export function App({ onCallAccepted }: AppProps = {}) {
       bridgeRef.current.roomInteraction.stopStagePerformance();
       setActiveStageDance(null);
     }
+    clearTransientLiveCaption();
     bridgeRef.current.runtime.setPreviewMotionPosture(slot);
     bridgeRef.current.scheduler.markActivity(performance.now());
     setActiveMotionSlot(slot);
-  }, []);
+  }, [clearTransientLiveCaption]);
 
   const handleStageDanceChange = useCallback((clipName: string | null) => {
     if (bridgeRef.current.runtime.frame.choreography.isActive) {
@@ -1178,47 +1381,47 @@ export function App({ onCallAccepted }: AppProps = {}) {
         lastInteractionSec: 0,
       },
     });
-    if (res.accepted) {
-      setActiveChoreography(runtime.choreography.getActiveComboId());
-    }
-    runtime.triggerMomentLipSyncBurst(1.6);
     bridgeRef.current.scheduler.markActivity(performance.now());
+    if (!res.accepted) return;
+    setActiveChoreography(runtime.choreography.getActiveComboId());
+    runtime.triggerMomentLipSyncBurst(1.6);
     if (meta) {
-      setLiveCaption({
-        label: `Neeko · ${meta.label}`,
-        text: meta.summary,
-        accentHex: meta.accentHex,
-      });
-      if (captionTimerRef.current !== null) {
-        window.clearTimeout(captionTimerRef.current);
-      }
-      captionTimerRef.current = window.setTimeout(() => {
-        setLiveCaption(null);
-        captionTimerRef.current = null;
-      }, 4200);
+      showLiveCaption(`Neeko · ${meta.label}`, meta.summary, meta.accentHex, 4200);
     }
-  }, []);
+  }, [showLiveCaption]);
 
   const handleStopChoreography = useCallback(() => {
     bridgeRef.current.runtime.choreography.stop();
     setActiveChoreography(null);
+    clearTransientLiveCaption();
     bridgeRef.current.scheduler.markActivity(performance.now());
+  }, [clearTransientLiveCaption]);
+
+  const handleDragEnter = useCallback((e: ReactDragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    if (!isFileDragEvent(e)) return;
+    dragDepthRef.current += 1;
+    setDragHoverVrm(true);
   }, []);
 
-  const handleDragOver = useCallback((e: React.DragEvent<HTMLDivElement>) => {
+  const handleDragOver = useCallback((e: ReactDragEvent<HTMLDivElement>) => {
     e.preventDefault();
-    if (!dragHoverVrm) setDragHoverVrm(true);
-  }, [dragHoverVrm]);
-
-  const handleDragLeave = useCallback((e: React.DragEvent<HTMLDivElement>) => {
-    if (e.currentTarget === e.target) {
-      setDragHoverVrm(false);
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    if (isFileDragEvent(e) && dragDepthRef.current === 0) {
+      dragDepthRef.current = 1;
+      setDragHoverVrm(true);
     }
+  }, []);
+
+  const handleDragLeave = useCallback(() => {
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) setDragHoverVrm(false);
   }, []);
 
   const handleDrop = useCallback(
     (e: React.DragEvent<HTMLDivElement>) => {
       e.preventDefault();
+      dragDepthRef.current = 0;
       setDragHoverVrm(false);
       const file = e.dataTransfer.files?.[0];
       if (!file) return;
@@ -1232,9 +1435,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
               nextLoops.set(name, true);
               return { animations: nextMap, loopByKey: nextLoops };
             });
-            bridgeRef.current.roomInteraction.startStagePerformance(name, 16);
-            setNeonTheme('party_pulse');
-            bridgeRef.current.scheduler.markActivity(performance.now());
+            handleStageDanceChange(name);
             showToast(`已载入 .vrma 动作「${name}」`, 'success', 2800);
           })
           .catch((err) => {
@@ -1244,7 +1445,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
       }
       void handlePickVrmFile(file);
     },
-    [handlePickVrmFile, showToast],
+    [handlePickVrmFile, handleStageDanceChange, showToast],
   );
 
   return (
@@ -1253,6 +1454,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
       onPointerDownCapture={() => {
         voiceControllerRef.current?.unlockAudioContextOnGesture();
       }}
+      onDragEnter={handleDragEnter}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
@@ -1273,7 +1475,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
         onRendererReady={handleRendererReady}
       />
 
-      {/* Top-left throttled Telemetry Pill (mounted only when toggled on) */}
+      {/* Top-left throttled Telemetry Pill (kept mounted so toggling fades continuously) */}
       <TelemetryPill visible={showTelemetry} snapshot={telemetry} />
 
       {/* Top-right compact Connection & Ambient Pill */}
@@ -1284,27 +1486,34 @@ export function App({ onCallAccepted }: AppProps = {}) {
 
       {/* Upper-mid Proactive Call Invite Overlay */}
       <CallInviteOverlay
-        invite={isOnline ? (liveState?.activeCallInvite ?? null) : null}
+        invite={liveState?.activeCallInvite ?? null}
         isOnline={isOnline}
         onAccept={handleAcceptCall}
         onDecline={handleDeclineCall}
       />
 
       {/* Top safe-area Moment / Live Caption Pill */}
-      <MomentCaptionPill preset={activeCaption} liveCaption={liveCaption} />
+      <MomentCaptionPill
+        preset={activeCaption}
+        liveCaption={liveCaption}
+        suppressed={Boolean(liveState?.activeCallInvite)}
+      />
 
-      {/* Bottom non-intrusive DeferredApproval Card (collapses to pill when drawer opens) */}
+      {/* Bottom non-intrusive DeferredApproval Card (collapses to pill when any sheet is open) */}
       <ApprovalCardOverlay
         pendingApprovals={liveState?.pendingApprovals ?? []}
         submittingIds={liveState?.submittingApprovalIds ?? new Set<string>()}
         isOnline={isOnline}
-        drawerOpen={drawerOpen}
+        drawerOpen={drawerOpen || deskBriefOpen}
         onDecide={handleApprovalDecision}
-        onExpandFromDrawer={() => setDrawerOpen(false)}
+        onExpandFromDrawer={() => {
+          setDeskBriefOpen(false);
+          setDrawerOpen(false);
+        }}
       />
 
       {/* Transient status/error Toast */}
-      <StatusToast toast={toast} drawerOpen={drawerOpen} />
+      <StatusToast toast={toast} drawerOpen={drawerMounted || deskBriefMounted} />
 
       {/* Owner Access Token unlock gate when Gateway auth is required */}
       <OwnerAuthOverlay
@@ -1312,18 +1521,28 @@ export function App({ onCallAccepted }: AppProps = {}) {
         onAuthenticated={handleOwnerAuthenticated}
       />
 
-      {/* WebGL Context Lost recovery banner */}
+      {/* WebGL Context Lost recovery dialog */}
       {contextLost && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 px-6 text-center">
-          <div className="max-w-xs space-y-2 rounded-3xl border border-white/15 bg-slate-900/90 p-5">
-            <div className="text-sm font-semibold text-white">3D 画面暂停恢复中</div>
-            <p className="text-xs leading-relaxed text-slate-300">
+        <div
+          ref={contextLostDialogRef}
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="neeko-context-lost-title"
+          aria-describedby="neeko-context-lost-desc"
+          className="neeko-enter-fade fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/85 px-6 text-center"
+        >
+          <div className="neeko-enter-pop max-w-xs space-y-2 rounded-3xl border border-white/15 bg-slate-900/90 p-5 shadow-2xl">
+            <div id="neeko-context-lost-title" className="text-sm font-semibold text-white">
+              3D 画面暂停恢复中
+            </div>
+            <p id="neeko-context-lost-desc" className="text-xs leading-relaxed text-slate-300">
               系统临时回收了 WebGL 渲染上下文，稍等片刻即可自动恢复，或轻点下方刷新页面。
             </p>
             <button
               type="button"
+              autoFocus
               onClick={() => window.location.reload()}
-              className="mt-2 rounded-xl bg-indigo-500 px-4 py-1.5 text-xs font-medium text-white"
+              className="neeko-tap neeko-option mt-2 rounded-xl border border-indigo-300/35 bg-indigo-500 px-4 py-2 text-xs font-medium text-white shadow-lg hover:bg-indigo-400"
             >
               重新加载房间
             </button>
@@ -1333,109 +1552,147 @@ export function App({ onCallAccepted }: AppProps = {}) {
 
       {/* Desktop drag-and-drop overlay */}
       {dragHoverVrm && (
-        <div className="pointer-events-none fixed inset-0 z-40 flex items-center justify-center bg-indigo-950/60">
-          <div className="rounded-3xl border-2 border-dashed border-indigo-300/70 bg-slate-950/75 px-6 py-4 text-sm font-medium text-indigo-100">
-            松开手即可为 Neeko 热替换试穿本地 `.vrm` 模型
+        <div className="neeko-enter-fade pointer-events-none fixed inset-0 z-40 flex items-center justify-center bg-indigo-950/60 px-6">
+          <div className="neeko-enter-pop rounded-3xl border-2 border-dashed border-indigo-300/70 bg-slate-950/75 px-6 py-4 text-center text-sm font-medium text-indigo-100 shadow-2xl">
+            松开手即可为 Neeko 热替换试穿本地 `.vrm` 模型，或载入 `.vrma` 动作片段
           </div>
         </div>
       )}
 
       {/* Bottom floating Orbit quick-focus bar + Voice, Camera & Creator Drawer triggers */}
-      {!drawerOpen && (
-        <div className="pointer-events-none fixed inset-x-3 bottom-0 z-20 flex flex-col items-end gap-2 neeko-safe-bottom sm:inset-x-4">
-          <OrbitControlsBar
-            visible={cameraMode === 'free_orbit'}
-            activePreset={activeOrbitPreset}
-            onSelectPreset={handleSelectOrbitPreset}
-            onExit={toggleFreeOrbit}
+      <div
+        ref={hudDockRef}
+        data-hidden={hudHidden ? 'true' : 'false'}
+        aria-hidden={hudHidden || undefined}
+        inert={hudHidden ? true : undefined}
+        className="neeko-dock pointer-events-none fixed inset-x-3 bottom-0 z-20 flex flex-col items-end gap-2 neeko-safe-bottom sm:inset-x-4"
+      >
+        <OrbitControlsBar
+          visible={cameraMode === 'free_orbit'}
+          activePreset={activeOrbitPreset}
+          onSelectPreset={handleSelectOrbitPreset}
+          onExit={toggleFreeOrbit}
+        />
+        <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2">
+          <VoiceCallCapsule
+            voiceState={voiceState}
+            isOnline={isOnline}
+            voiceEnabled={voiceEnabled}
+            onStartCall={() => {
+              const voiceCtrl = voiceControllerRef.current;
+              if (!voiceCtrl) return;
+              voiceCtrl.unlockAudioContextSync();
+              void voiceCtrl.startCall();
+            }}
+            onHangup={() => voiceControllerRef.current?.stopCall()}
+            onToggleMute={() =>
+              voiceControllerRef.current?.setMuted(!voiceControllerRef.current.getState().muted)
+            }
+            onVadProfileChange={(profile) => voiceControllerRef.current?.setVadProfile(profile)}
+            onInterrupt={() => voiceControllerRef.current?.triggerBargeIn()}
+            onStartPtt={() => voiceControllerRef.current?.startPtt()}
+            onStopPtt={() => voiceControllerRef.current?.stopPtt()}
+            onToggleCamera={() => void voiceControllerRef.current?.toggleCamera()}
+            onSnapVision={() => void voiceControllerRef.current?.snapVisionFrame()}
           />
-          <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2">
-            <VoiceCallCapsule
-              voiceState={voiceState}
-              isOnline={isOnline}
-              voiceEnabled={voiceEnabled}
-              onStartCall={() => {
-                const voiceCtrl = voiceControllerRef.current;
-                if (!voiceCtrl) return;
-                voiceCtrl.unlockAudioContextSync();
-                void voiceCtrl.startCall();
-              }}
-              onHangup={() => voiceControllerRef.current?.stopCall()}
-              onToggleMute={() =>
-                voiceControllerRef.current?.setMuted(!voiceControllerRef.current.getState().muted)
-              }
-              onVadProfileChange={(profile) => voiceControllerRef.current?.setVadProfile(profile)}
-              onInterrupt={() => voiceControllerRef.current?.triggerBargeIn()}
-              onStartPtt={() => voiceControllerRef.current?.startPtt()}
-              onStopPtt={() => voiceControllerRef.current?.stopPtt()}
-              onToggleCamera={() => void voiceControllerRef.current?.toggleCamera()}
-              onSnapVision={() => void voiceControllerRef.current?.snapVisionFrame()}
-            />
-            <button
-              type="button"
-              disabled={modelSwitching}
-              onClick={() =>
-                void handleSwitchBuiltInModel(activeModelPreset === 'sample' ? 'neeko' : 'sample')
-              }
-              aria-label="切换3D角色模型"
-              className="neeko-pill-glass pointer-events-auto flex items-center gap-1.5 rounded-full border border-white/15 bg-slate-950/55 px-2.5 py-2 text-xs font-medium text-slate-100 shadow-lg transition-transform active:scale-95 disabled:opacity-50 sm:px-3"
-            >
-              <span className="text-[11px] text-fuchsia-200">模型</span>
-              <span>
-                {modelSwitching
-                  ? '切换中…'
-                  : activeModelPreset === 'neeko'
-                    ? 'Neeko'
-                    : '标准样模'}
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={cycleCameraMode}
-              aria-label="切换机位"
-              className="neeko-pill-glass pointer-events-auto flex items-center gap-1.5 rounded-full border border-white/15 bg-slate-950/55 px-2.5 py-2 text-xs font-medium text-slate-100 shadow-lg transition-transform active:scale-95 sm:px-3"
-            >
-              <span className="text-[11px] text-indigo-200">机位</span>
-              <span>
-                {CAMERA_MODE_CYCLE.find((m) => m.id === cameraMode)?.label ??
-                  (cameraMode === 'free_orbit' ? '自由' : '自动')}
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={toggleFreeOrbit}
-              aria-pressed={cameraMode === 'free_orbit'}
-              aria-label={cameraMode === 'free_orbit' ? '退出自由视角' : '进入自由视角'}
-              className={`neeko-pill-glass pointer-events-auto flex items-center gap-1.5 rounded-full border px-2.5 py-2 text-xs font-medium transition-all active:scale-95 sm:px-3 ${
+          <button
+            type="button"
+            disabled={!rendererReady || modelSwitching}
+            aria-busy={modelSwitching}
+            onClick={() =>
+              void handleSwitchBuiltInModel(activeModelPreset === 'sample' ? 'neeko' : 'sample')
+            }
+            aria-label="切换3D角色模型"
+            className="neeko-pill-glass neeko-tap pointer-events-auto flex items-center gap-1.5 rounded-full border border-white/15 bg-slate-950/55 px-2.5 py-2 text-xs font-medium text-slate-100 shadow-lg enabled:hover:border-white/25 enabled:hover:bg-slate-900/60 disabled:opacity-55 sm:px-3"
+          >
+            <span className="text-[11px] text-fuchsia-200">模型</span>
+            <span className="inline-flex min-w-[4.5rem] items-center justify-center gap-1">
+              {modelSwitching ? (
+                <>
+                  <span className="neeko-spinner" aria-hidden="true" />
+                  <span key="switching" className="neeko-text-enter">
+                    切换中…
+                  </span>
+                </>
+              ) : (
+                <span key={activeModelPreset} className="neeko-text-enter">
+                  {activeModelPreset === 'neeko' ? 'Neeko' : '标准样模'}
+                </span>
+              )}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={cycleCameraMode}
+            aria-label="切换机位"
+            className="neeko-pill-glass neeko-tap pointer-events-auto flex items-center gap-1.5 rounded-full border border-white/15 bg-slate-950/55 px-2.5 py-2 text-xs font-medium text-slate-100 shadow-lg enabled:hover:border-white/25 enabled:hover:bg-slate-900/60 sm:px-3"
+          >
+            <span className="text-[11px] text-indigo-200">机位</span>
+            <span key={cameraModeLabel} className="neeko-text-enter min-w-[2.25rem] text-center">
+              {cameraModeLabel}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={toggleFreeOrbit}
+            aria-pressed={cameraMode === 'free_orbit'}
+            aria-label={cameraMode === 'free_orbit' ? '退出自由视角' : '进入自由视角'}
+            className={`neeko-pill-glass neeko-tap pointer-events-auto flex items-center gap-1.5 rounded-full border px-2.5 py-2 text-xs font-medium sm:px-3 ${
+              cameraMode === 'free_orbit'
+                ? 'border-cyan-300/65 bg-cyan-500/25 text-cyan-100 shadow-[0_0_18px_rgba(34,211,238,0.45)] hover:border-cyan-200/80 hover:bg-cyan-500/30'
+                : 'border-white/15 bg-slate-950/55 text-slate-100 shadow-lg hover:border-cyan-300/35 hover:bg-slate-900/60'
+            }`}
+          >
+            <span
+              aria-hidden="true"
+              className={`inline-block h-2 w-2 rounded-full transition-colors duration-200 ${
                 cameraMode === 'free_orbit'
-                  ? 'border-cyan-300/65 bg-cyan-500/25 text-cyan-100 shadow-[0_0_18px_rgba(34,211,238,0.45)]'
-                  : 'border-white/15 bg-slate-950/55 text-slate-100 shadow-lg hover:border-cyan-300/35'
+                  ? 'bg-cyan-300 shadow-[0_0_8px_#67e8f9]'
+                  : 'bg-cyan-400/75'
               }`}
-            >
-              <span
-                className={`inline-block h-2 w-2 rounded-full ${
-                  cameraMode === 'free_orbit' ? 'bg-cyan-300 shadow-[0_0_8px_#67e8f9]' : 'bg-cyan-400/75'
-                }`}
-              />
-              <span>自由视角</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setDrawerOpen(true)}
-              className="neeko-pill-glass pointer-events-auto flex items-center gap-1.5 rounded-full border border-white/15 bg-slate-950/60 px-3 py-2 text-xs font-medium text-slate-100 shadow-lg transition-transform active:scale-95 sm:gap-2 sm:px-3.5"
-            >
-              <span className="inline-block h-2 w-2 rounded-full bg-indigo-400" />
-              <span>造物主调试</span>
-            </button>
-          </div>
+            />
+            <span>自由视角</span>
+          </button>
+          <button
+            ref={creatorTriggerRef}
+            type="button"
+            onClick={() => {
+              preloadCreatorDrawer();
+              setDrawerOpen(true);
+            }}
+            onPointerEnter={preloadCreatorDrawer}
+            onFocus={preloadCreatorDrawer}
+            onTouchStart={preloadCreatorDrawer}
+            aria-haspopup="dialog"
+            aria-expanded={drawerOpen}
+            className={`neeko-pill-glass neeko-tap pointer-events-auto flex items-center gap-1.5 rounded-full border px-3 py-2 text-xs font-medium text-slate-100 shadow-lg sm:gap-2 sm:px-3.5 ${
+              drawerMounted
+                ? 'border-indigo-300/45 bg-indigo-500/20'
+                : 'border-white/15 bg-slate-950/60 hover:border-indigo-300/35 hover:bg-slate-900/65'
+            }`}
+          >
+            <span
+              aria-hidden="true"
+              className={`inline-block h-2 w-2 rounded-full transition-colors duration-200 ${
+                drawerMounted
+                  ? 'bg-indigo-300 shadow-[0_0_8px_rgba(129,140,248,0.9)]'
+                  : 'bg-indigo-400'
+              }`}
+            />
+            <span>造物主调试</span>
+          </button>
         </div>
-      )}
+      </div>
 
-      {/* Half-height Bottom Sheet Creator Drawer (lazy-loaded & unmounted when closed) */}
-      {drawerOpen && (
-        <Suspense fallback={null}>
+      {/* Half-height Bottom Sheet Creator Drawer (lazy-loaded; exits smoothly, then unmounts) */}
+      {drawerMounted && (
+        <Suspense
+          fallback={<SheetFallback className="z-30 h-[44dvh] max-h-[430px] min-h-[300px]" />}
+        >
           <CreatorDrawer
         open={drawerOpen}
+        exiting={!drawerOpen}
+        micPending={micPending}
         activeTab={activeTab}
         onTabChange={setActiveTab}
         onClose={() => setDrawerOpen(false)}
@@ -1505,11 +1762,14 @@ export function App({ onCallAccepted }: AppProps = {}) {
         </Suspense>
       )}
 
-      {/* Read-only Retro Monitor Desk Brief Sheet (lazy-loaded when opened) */}
-      {deskBriefOpen && (
-        <Suspense fallback={null}>
+      {/* Read-only Retro Monitor Desk Brief Sheet (lazy-loaded; exits smoothly, then unmounts) */}
+      {deskBriefMounted && (
+        <Suspense
+          fallback={<SheetFallback className="z-40 h-[46dvh] max-h-[450px] min-h-[290px]" />}
+        >
           <DeskBriefDrawer
             open={deskBriefOpen}
+            exiting={!deskBriefOpen}
             isOnline={isOnline}
             loading={deskBriefLoading}
             brief={deskBrief}
