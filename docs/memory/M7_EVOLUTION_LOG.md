@@ -62,6 +62,7 @@
 | :---: | :--- | :--- |
 | **B2 · 在线 3D 刷新 + 语音卡片重置** | `memory.updated`（`BrainDeltaEventSchema` + `ServerToClientMessageSchema`）携带可选 `somaticPriming` / `somaticBias`；Gateway `mapBrainDeltaToServerMessage` 原样透传；Client `LiveConnectionMachine` 实时刷新在线 3D 习惯；Brain 各写路径（IM / 语音挂断 / 房间 / 定时 / 回调）发出的 `memory.updated` 均附带体觉场；`VoiceSessionCoordinator` 重拉 `VoiceContextSnapshot` 时比对卡片内容签名，对变更或新增卡片清除 `firedCardIds` 允许同场通话重激活 | `packages/protocol/src/realtime.ts`<br>`apps/gateway/src/brain-event-mapping.ts`<br>`apps/client/src/live/connection-machine.ts`<br>`apps/gateway/src/voice/voice-coordinator.ts`<br>`apps/brain/src/{brain-core,governed-brain}.ts` |
 | **B3 · 语音污点传播 + 原话微巩固 + 模糊冷却** | `VoiceSessionCoordinator` 新增 `callTainted`，受污染后台任务/里程碑进入通话即置位并在 `voice_call_summary` 传播 `turnTainted: true`；挂断后洁净通话提取 `transcriptHighlights` 中主人原话与 `summaryText` 共同驱动 `applyLiveDelta`；持久化单调 `memory_turn_index` 透传至 `applyLiveDelta` / `runImMindReasoner` / `recordMention`；`recordMentionsFromReply` 升级为 `extractSimpleCjkBigrams` 模糊重叠匹配，覆盖 IM 回复与语音助手高亮 | `apps/gateway/src/voice/voice-coordinator.ts`<br>`apps/brain/src/governed-brain.ts` |
+| **B4 · 3D 体觉双轨聚合与即时习惯偏置** (`245a0a8`) | ① `VoiceCallSummaryPayloadSchema` 新增可选 `somaticEvents`（`VoiceCallSomaticAggregateSchema`，最多 8 项）；② `VoiceSessionCoordinator` 在 4s 节流内按 `kind:zone` 聚合计数与最高 `escalationLevel`，挂断时附带上报（0 轮通话但有体觉互动也落盘且 0 LLM 消耗）；③ `applyLiveDeltaCore` 按 `situationalScope = somatic:<kind>:<zone>` 原地去重更新 `user.somatic_trace`（保留无 scope 基线条目），并即时重编 `workingSelf` 推动 `SomaticBiasProfile` 变化；④ `GovernedBrain` 房间 `silent_remember`/`reply_in_room` 与洁净通话挂断均即时触发微巩固并通过 `memory.updated` 推送最新体觉偏置，污点通话严格阻断 | `packages/protocol/src/voice.ts`<br>`packages/memory/src/contracts/schemas.ts`<br>`packages/memory/src/engine/live-delta.ts`<br>`apps/gateway/src/voice/voice-coordinator.ts`<br>`apps/brain/src/governed-brain.ts` |
 | **B5 · 远端任务协作回忆（零外部原文泄露）** | 保留原有审计情节 `ep_collab_task_*`（`tainted: true`）守住红队 R01 契约，新增严格结构化控制面事实情节 `ep_collab_fact_${jobKey}_${status}`（`tainted: false`, `source: 'remote_task_control_plane'`, `modeAffinity: 'work'`），仅含 `jobId`/`mode`/`status` 与经 `scanPromptInjection` 清洗的 `toolName`/合法 `artifact` 短标题，绝不落入外部 `summary`/`errorMessage` 正文 | `apps/brain/src/projection-subscribers.ts`<br>`apps/brain/src/__tests__/projection-subscribers.test.ts` |
 | **B7 · Open-Loop 重算摘要 + 角色隔离 + 自动提醒** | `resolveOpenLoopItemsFromText` 消解条目后按剩余未解条目重算 `summaryText`（全部消解清空）并透传 `characterId` / `visibilityScope`；IM 显式承诺写入新待办（`addedOpenLoopCount > 0`）时自动按内容哈希幂等注册 `scheduleOpenLoopFollowUp` 定时器（默认 +4h，静默窗顺延至 07:05） | `packages/memory/src/engine/open-loop.ts`<br>`apps/brain/src/governed-brain.ts` |
 | **B8 · Dreaming 全景防盲视 + 基线保护 + 防自证** | 移除 `existingSlotPreview` 的 `.slice(0, 12)` 截断并附带活跃条目与 `situationalScope`；非默认角色按 `dreaming_state:${characterId}` 拆游标；局部 scoped 更新同时保留其他 scope 与**无 scope 基线条目**；`user.*` / `relationship.*` 槽位 R02 门禁拒绝仅引用 `role='assistant' / origin='agent_inferred'` 的自证 provenance | `packages/memory/src/engine/dreaming-v2.ts` |
@@ -108,10 +109,18 @@
 | `eval-memory-l3.ts --dry-run`（20 场景） | **PASS** | `FastOnly grounding=43/44 (97.7%)` · `ActiveMind would escalate=2/20 (10.0%)`（`recency_conflict=1, premise_assertion=1, bare_greeting_fast_pass=1, fast_high_confidence=17`） |
 | `eval-memory-l3.ts --probes --dry-run`（50 SMR 探针） | **PASS** | `SMR axes: FR=10 WC=10 RR=10 RoR=10 PI=10` · `FastOnly grounding=46/66 (69.7%)` · `ActiveMind would escalate=5/50 (10.0%)`（`premise_assertion=2, mixed_entity_uncovered=2, recency_conflict=1, bare_greeting_fast_pass=1, fast_high_confidence=44`） |
 
+### 5.1 B4 闭环增量复验（commit `245a0a8`，2026-12-15）
+
+- `pnpm typecheck`：**PASS**（8/8 workspace packages + `tsconfig.scripts.json` + `tsconfig.tests.json`，`45.4s`）
+- `pnpm lint:arch`：**PASS**（`13/13` 架构不变量）
+- 核心定向单测（`memory-flow-v2`、`memory-flow-wiring`、`fast-recall-somatic`、`room-memory-loop`、`voice-coordinator`、`voice-brain`）：**PASS**（`6/6` 文件、`39/39` 用例，`4.76s`）
+- `pnpm verify:closure`：**PASS**（`6/6` 幕、`73/73` checks、`0` failures）
+- `pnpm verify:all`：**PASS**（`5/5` 支柱全绿：`memory` `27/27·30/30` `fast_recall_p95_ms=1.7643ms`、`sync` `32/32·11/11` `skew=6ms`、`chaos` `6/6·7/7` `p99_overhead=44.14ms`、`agent` `6/6·6/6`、`self_evo` `4/4·4/4`）
+
 ---
 
 ## 6. 如实标注的边界与后续条件触发项
 
 1. **真实商业 LLM `controlled_live` 四臂 SMR 跑分未在本机执行**：当前已完成 0-LLM `--dry-run` 校验与四臂/配对 DQA 代码闭环；需在具备真实生成器 + 独立裁判（`NEEKO_L3_JUDGE_*`）额度时执行 `pnpm exec tsx scripts/eval-memory-l3.ts --probes --split=dev --label m73-smr-4arm` 产出真实 SMR 与 Knowing–Using Gap 基线报告。
 2. **21 → ~28–30 槽扩展与小模型蒸馏/外置向量库按规则延后**：依据 `AGENTS.md` 防过度设计铁律，先以实测 SMR 五维短板数据决定增补哪些高价值槽位，不盲目凑满 40 槽；不引入外置向量库，暂不启动 SFT/GRPO 训练。
-3. **可选后续收敛项**：`GovernedBrain` 进一步收敛剩余直调点至统一 `MemoryEngine` 端口（B1）及 `voice.somatic_event` 聚合入 `voice_call_summary`（B4）可在下一独立小 PR 中按需收口。
+3. **可选后续收敛项**：`GovernedBrain` 进一步收敛剩余直调点至统一 `MemoryEngine` 端口（B1）在当前单角色稳跑阶段暂缓，待接入多角色（Helia/Aris）或新独立通道时按需立项收口。
