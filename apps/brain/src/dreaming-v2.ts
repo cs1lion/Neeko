@@ -54,6 +54,7 @@ function wrapReasoningProviderWithTracing(
 ): LlmAdapter {
   return {
     providerId: provider.providerId,
+    ...(provider.modelId ? { modelId: provider.modelId } : {}),
     async generateStructured<TOutput>(
       request: ReasoningStructuredRequest<TOutput>,
     ): Promise<ReasoningStructuredResponse<TOutput>> {
@@ -68,6 +69,7 @@ function wrapReasoningProviderWithTracing(
             kind: SpanKind.CLIENT,
             attributes: {
               [ATTR.GEN_AI_SYSTEM]: provider.providerId,
+              ...(provider.modelId ? { [ATTR.GEN_AI_REQUEST_MODEL]: provider.modelId } : {}),
               [ATTR.NEEKO_PROMPT_HASH]: hashContent(systemPrompt),
               'neeko.brain.stage': 'dreaming',
             },

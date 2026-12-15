@@ -19,6 +19,7 @@ export * from './reverse-pusher.js';
 export * from './http-server.js';
 export * from './soul-loader.js';
 export * from './openai-compatible-provider.js';
+export * from './memory-model-routing.js';
 export * from './memory-context.js';
 export * from './fast-mind-engine.js';
 export * from './mind-reasoner.js';

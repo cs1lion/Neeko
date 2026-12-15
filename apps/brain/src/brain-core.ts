@@ -14,9 +14,11 @@ import {
 } from '@neeko/telemetry';
 import {
   FileMemoryStore,
+  SPECULATIVE_WORKING_SELF_STATE_KEY,
   parseFrontmatterDocument,
   StubReasoningProvider,
   type DreamingEventInput,
+  type WorkingSelfBundle,
 } from '@neeko/memory';
 import { runChunkedDreamingV2, type ChunkedDreamingV2Result } from './dreaming-v2.js';
 import {
@@ -53,6 +55,11 @@ import { getLocalDateParts } from './cron.js';
 import { expressWithGuardrails, StubPersonaProvider } from './persona.js';
 import { compileSpeculativeWorkingSelf } from './speculative-working-self.js';
 import { combineSoulAndRules, loadSoulDocument, type SoulLoadResult } from './soul-loader.js';
+import {
+  toPublicMemoryModelRoute,
+  type MemoryModelRole,
+  type MemoryModelRouteInfo,
+} from './memory-model-routing.js';
 
 export const DEFAULT_NIGHTLY_DREAMING_TIMER_ID = 'tmr_nightly_dreaming' as const;
 export const DEFAULT_DAILY_TOKEN_BUDGET = 2_000_000 as const;
@@ -70,6 +77,14 @@ export interface AlwaysOnBrainOptions {
   readonly clock?: Clock;
   readonly personaProvider?: PersonaExpressionProvider;
   readonly reasoningProvider?: ReasoningModelProvider;
+  /** Optional role-specific provider for online Mind recall (inherits reasoningProvider). */
+  readonly memoryMindProvider?: ReasoningModelProvider;
+  /** Optional role-specific provider for nightly Dreaming consolidation (inherits reasoningProvider). */
+  readonly memoryDreamingProvider?: ReasoningModelProvider;
+  /** Secret-free memory model route metadata exposed on `/internal/health`. */
+  readonly memoryModelRoutes?: Readonly<Record<MemoryModelRole, MemoryModelRouteInfo>>;
+  /** Optional explicit timeout budget (ms) for online Mind LLM escalation. */
+  readonly mindTimeoutMs?: number;
   /** Provider model identifier surfaced on `gen_ai.chat` spans. */
   readonly modelId?: string;
   readonly workerId?: string;
@@ -119,6 +134,10 @@ export class AlwaysOnBrain {
   protected readonly clock: Clock;
   protected readonly personaProvider: PersonaExpressionProvider;
   protected readonly reasoningProvider: ReasoningModelProvider;
+  protected readonly memoryMindProvider: ReasoningModelProvider;
+  protected readonly memoryDreamingProvider: ReasoningModelProvider;
+  protected readonly memoryModelRoutes?: Readonly<Record<MemoryModelRole, MemoryModelRouteInfo>>;
+  protected readonly mindTimeoutMs?: number;
   protected readonly modelId?: string;
   protected readonly workerId: string;
   protected readonly leaseTtlMs: number;
@@ -161,6 +180,18 @@ export class AlwaysOnBrain {
     this.clock = options.clock ?? systemClock;
     this.personaProvider = options.personaProvider ?? new StubPersonaProvider();
     this.reasoningProvider = options.reasoningProvider ?? new StubReasoningProvider();
+    this.memoryMindProvider = options.memoryMindProvider ?? this.reasoningProvider;
+    this.memoryDreamingProvider = options.memoryDreamingProvider ?? this.reasoningProvider;
+    this.memoryModelRoutes = options.memoryModelRoutes
+      ? {
+          mind: toPublicMemoryModelRoute(options.memoryModelRoutes.mind),
+          dreaming: toPublicMemoryModelRoute(options.memoryModelRoutes.dreaming),
+        }
+      : undefined;
+    this.mindTimeoutMs =
+      options.mindTimeoutMs !== undefined && Number.isFinite(options.mindTimeoutMs)
+        ? Math.max(250, Math.floor(options.mindTimeoutMs))
+        : undefined;
     this.modelId = options.modelId?.trim() || undefined;
     this.workerId = options.workerId ?? `pid-${process.pid}`;
     this.leaseTtlMs = options.leaseTtlMs ?? 30_000;
@@ -197,6 +228,20 @@ export class AlwaysOnBrain {
     this.brainStore.addDailyTokenUsage(this.getLocalDateStr(), inputTokens, outputTokens);
   }
 
+  protected readCachedWorkingSelfSomaticFields(): {
+    readonly somaticPriming?: WorkingSelfBundle['somaticPriming'];
+    readonly somaticBias?: WorkingSelfBundle['somaticBias'];
+  } {
+    const cached = this.brainStore.getSystemState<WorkingSelfBundle>(
+      SPECULATIVE_WORKING_SELF_STATE_KEY,
+    );
+    if (!cached || typeof cached !== 'object') return {};
+    return {
+      ...(cached.somaticPriming ? { somaticPriming: cached.somaticPriming } : {}),
+      ...(cached.somaticBias ? { somaticBias: cached.somaticBias } : {}),
+    };
+  }
+
   public async getHealthStatus(): Promise<BrainHealthStatus> {
     let dataDirWritable = false;
     try {
@@ -231,6 +276,7 @@ export class AlwaysOnBrain {
       dailyTokenBudget: this.dailyTokenBudget,
       budgetExhausted: usage.totalTokens >= this.dailyTokenBudget,
       envReady,
+      ...(this.memoryModelRoutes ? { memoryModelRoutes: this.memoryModelRoutes } : {}),
     });
   }
 
@@ -761,13 +807,14 @@ export class AlwaysOnBrain {
       try {
         const dreamingReasoningProvider = this.isDailyBudgetExhausted()
           ? new StubReasoningProvider()
-          : this.reasoningProvider;
+          : this.memoryDreamingProvider;
         dreamResult = await this.withTimeout(
           runChunkedDreamingV2({
             brainStore: this.brainStore,
             memoryStore: this.memoryStore,
             reasoningProvider: dreamingReasoningProvider,
             clock: this.clock,
+            diaryDate: this.getLocalDateStr(),
             soulExcerpt: this.soulState.content,
             dailyTokenBudget: this.dailyTokenBudget,
             batchTimeoutMs: this.dreamingTimeoutMs,
@@ -910,6 +957,7 @@ export class AlwaysOnBrain {
       memorySummary: await this.memoryStore.getMemorySummary(
         this.brainStore.listPendingApprovals().length,
       ),
+      ...this.readCachedWorkingSelfSomaticFields(),
       timestamp: nowIso,
     });
 

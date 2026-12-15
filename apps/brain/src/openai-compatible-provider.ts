@@ -19,8 +19,39 @@ import {
   type ToolFact,
 } from '@neeko/protocol';
 import { stripBannedCustomerServicePhrases, StubPersonaProvider } from './persona.js';
+import {
+  MEMORY_MODEL_ROLES,
+  resolveMemoryModelRoutes,
+  type BaseReasoningEndpoint,
+  type MemoryModelRole,
+  type MemoryModelRouteInfo,
+  type MemoryProviderFactory,
+} from './memory-model-routing.js';
 
 export type LlmJsonMode = 'auto' | 'json_object' | 'prompt_only';
+export type ThinkingDisableStyle = 'none' | 'thinking_object' | 'enable_thinking_false';
+
+export function resolveThinkingDisableStyle(
+  baseUrl: string,
+  model: string,
+  disableThinking?: boolean | 'auto',
+): ThinkingDisableStyle {
+  if (disableThinking === undefined || disableThinking === false) {
+    return 'none';
+  }
+  const isQwenOrBailian = /qwen/i.test(model) || /aliyuncs\.com|dashscope/i.test(baseUrl);
+  const isSparkOrGlm = /spark|glm-4/i.test(model);
+  if (isQwenOrBailian) {
+    return 'enable_thinking_false';
+  }
+  if (isSparkOrGlm) {
+    return 'thinking_object';
+  }
+  if (disableThinking === true) {
+    return 'thinking_object';
+  }
+  return 'none';
+}
 
 export interface OpenAICompatibleProviderOptions {
   readonly baseUrl: string;
@@ -30,10 +61,14 @@ export interface OpenAICompatibleProviderOptions {
   readonly personaApiKey?: string;
   readonly personaModel?: string;
   readonly jsonMode?: LlmJsonMode;
+  readonly disableThinking?: boolean | 'auto';
   readonly timeoutMs?: number;
   readonly fetchFn?: typeof fetch;
-  readonly onUsage?: (usage: ReasoningUsage) => void;
-  readonly onStructuredUsage?: (usage: ReasoningUsage) => void;
+  readonly onUsage?: (usage: ReasoningUsage, meta?: { readonly model?: string }) => void;
+  readonly onStructuredUsage?: (
+    usage: ReasoningUsage,
+    meta?: { readonly model?: string },
+  ) => void;
   /** Optional OTel tracer for the Stage B `gen_ai.chat` span (#77). */
   readonly tracer?: Tracer;
 }
@@ -324,6 +359,7 @@ export function buildPersonaPromptMessages(input: PersonaExpressionInput): {
     'You are Neeko. Express the given calm structured facts in Neeko’s authentic voice according to CORE.md.',
     'NEVER use robotic customer-service phrases ("好的，我明白了", "请问还有什么可以帮您", "非常抱歉给您带来不便", "感谢您的耐心等待", "为您查询到").',
     'When Mind Director Guidance or retrieved memories are provided in the user context, weave the directly relevant facts naturally into Neeko’s voice as things you already know — answer concretely with the relevant detail (never vague filler) and never sound like a database printout; if a Recency Override is present, always obey it over older hypotheses.',
+    'MEMORY REALIZATION CONTRACT: Treat `tentativeIntent` as a hypothesis to verify against the cited evidence and the user’s explicit current request, not as a script or established fact. Realize memory through concrete detail, action, tone, boundary, or preference — not by parroting the trigger word or dumping notes. If evidence is missing or contradicts the current request, follow the current request/correction and hedge or gently correct the premise instead of inventing.',
     'MEMORY DISCRETION HARD RULES: (1) NEVER reveal memory provenance or mechanism — do not say "根据记忆/记录/档案", "你之前说过", "之前说过", "我记得你X天前/三周前…", and do not cite dates from stored notes; (2) if silentInformCues are present, NEVER mention, quote, hint at, or explain them — only subtly adjust warmth, conciseness, and pacing; (3) in work mode stay crisp and task-focused with zero clingy/affectionate emotional spillover and never bring up private mood or companion cues; (4) if the user’s premise contradicts the known facts (e.g. "we did X together" when the owner actually went alone), gently and clearly correct the facts instead of playing along; (5) never invent shared experiences or details absent from the facts/memories; (6) by default keep replies short and conversational (1-3 sentences) unless the user explicitly asks for a list or format — when they do ask for a format, produce the concrete list directly instead of only promising to do so.',
     `Return a single JSON object with fields: utterance (1-600 chars), channel (${channelOptions}), priority ("low"|"normal"|"high"|"urgent"), optional suggestedMoment ("late_night_coding"|"long_time_no_see"|"milestone_celebration"|"caught_bluffing"|null), optional affectDelta {"dValence": number, "dArousal": number, "dAffection": number} (each in [-0.2, 0.2], only when this turn meaningfully shifts mood), and optional performanceCue {"mood": string, "gaze": "camera"|"avoid"|"wander"|"point", "gesture": "idle"|"wave"|"nod"|"shake_head"|"shrug"|"cheer"|"peek"|"think"|"flustered", "foleyCategory": string, "fitPolicy": "fit_audio"|"hold"|"oneshot"} (only when a subtle embodied expression/Foley cue genuinely fits this reply; keep it minimal and omit otherwise). Omit avatarCommand.`,
     `CORE & Boundaries:\n${input.soulExcerpt}`,
@@ -351,26 +387,56 @@ export function buildPersonaPromptMessages(input: PersonaExpressionInput): {
     );
   }
   if (input.mindGuidance) {
+    if (input.mindGuidance.recencyOverrideNote) {
+      contextLines.push(
+        `最新显式纠偏（最高优先级，覆盖旧假说）：${input.mindGuidance.recencyOverrideNote}`,
+      );
+    }
     contextLines.push(
       `互动导演提示（${input.mindGuidance.interactionMode}）：${input.mindGuidance.directorNote}`,
     );
+    if (input.mindGuidance.tentativeIntent) {
+      contextLines.push(
+        `试探性回应意图（仅为待核验假设，须对照证据与主人当前请求决定是否采用）：${input.mindGuidance.tentativeIntent}`,
+      );
+    }
+    if (
+      input.mindGuidance.uncertainty ||
+      (input.mindGuidance.evidenceGaps && input.mindGuidance.evidenceGaps.length > 0)
+    ) {
+      contextLines.push(
+        `记忆不确定度：${input.mindGuidance.uncertainty ?? '未标注'}${input.mindGuidance.evidenceGaps?.length ? `；证据缺口：${input.mindGuidance.evidenceGaps.join('；')}` : ''}`,
+      );
+    }
+    const keepDatePrefix =
+      /(?:哪天|哪一天|什么时候|几月几[日号]?|日期|哪年|几号|when|what date|\d{4}[-/年]\d{1,2})/i.test(
+        userMessage ?? '',
+      );
+    const stripDatePrefix = (text: string): string =>
+      keepDatePrefix ? text.trim() : text.replace(/^\[\d{4}-\d{2}-\d{2}\]\s*/, '').trim();
     if (input.mindGuidance.explicitMemories.length > 0) {
       const memLines: string[] = [];
       for (const m of input.mindGuidance.explicitMemories) {
         const summary = m.summary.trim();
+        const isHypothesis =
+          m.epistemicKind === 'hypothesis' ||
+          (typeof m.confidence === 'number' && m.confidence < 0.7);
+        const label = isHypothesis
+          ? '待确认假设（仅作推测，不要当成既成事实）'
+          : '焦点事实';
         const excerpts = m.linkedExcerpts
-          .map((e) => e.trim())
+          .map((e) => stripDatePrefix(e))
           .filter((e) => e.length > 0)
           .slice(0, 3);
         if (excerpts.length > 0) {
           for (const excerpt of excerpts) {
-            memLines.push(`- 焦点事实：${excerpt}`);
+            memLines.push(`- ${label}：${excerpt}`);
           }
           if (summary) {
             memLines.push(`  背景摘要（仅作补充，与当前请求无关的条目不要提起）：${summary}`);
           }
         } else if (summary) {
-          memLines.push(`- 相关背景：${summary}`);
+          memLines.push(`- ${isHypothesis ? label : '相关背景'}：${summary}`);
         }
       }
       if (memLines.length > 0) {
@@ -381,12 +447,7 @@ export function buildPersonaPromptMessages(input: PersonaExpressionInput): {
     }
     if (input.mindGuidance.dqaExcerpts && input.mindGuidance.dqaExcerpts.length > 0) {
       contextLines.push(
-        `直接相关过往记录（可用于准确回应具体事实）：\n${input.mindGuidance.dqaExcerpts.map((e) => `- ${e}`).join('\n')}`,
-      );
-    }
-    if (input.mindGuidance.recencyOverrideNote) {
-      contextLines.push(
-        `最新显式纠偏（最高优先级，覆盖旧假说）：${input.mindGuidance.recencyOverrideNote}`,
+        `直接相关过往记录（可用于准确回应具体事实）：\n${input.mindGuidance.dqaExcerpts.map((e) => `- ${stripDatePrefix(e)}`).join('\n')}`,
       );
     }
     if (input.mindGuidance.silentInformCues.length > 0) {
@@ -420,6 +481,7 @@ export class OpenAICompatibleProvider
   implements ReasoningModelProvider, PersonaExpressionProvider
 {
   public readonly providerId = 'openai-compatible';
+  public readonly modelId: string;
 
   private readonly baseUrl: string;
   private readonly apiKey: string;
@@ -428,10 +490,14 @@ export class OpenAICompatibleProvider
   private readonly personaApiKey: string;
   private readonly personaModel: string;
   private readonly jsonMode: LlmJsonMode;
+  private readonly disableThinking?: boolean | 'auto';
   private readonly timeoutMs: number;
   private readonly fetchFn: typeof fetch;
-  private readonly onUsage?: (usage: ReasoningUsage) => void;
-  private readonly onStructuredUsage?: (usage: ReasoningUsage) => void;
+  private readonly onUsage?: (usage: ReasoningUsage, meta?: { readonly model?: string }) => void;
+  private readonly onStructuredUsage?: (
+    usage: ReasoningUsage,
+    meta?: { readonly model?: string },
+  ) => void;
   private readonly tracer: Tracer;
 
   private supportsJsonObject = true;
@@ -440,10 +506,12 @@ export class OpenAICompatibleProvider
     this.baseUrl = normalizeBaseUrl(options.baseUrl);
     this.apiKey = options.apiKey;
     this.model = options.model;
+    this.modelId = options.model;
     this.personaBaseUrl = normalizeBaseUrl(options.personaBaseUrl ?? options.baseUrl);
     this.personaApiKey = options.personaApiKey ?? options.apiKey;
     this.personaModel = options.personaModel ?? options.model;
     this.jsonMode = options.jsonMode ?? 'auto';
+    this.disableThinking = options.disableThinking;
     this.timeoutMs = options.timeoutMs ?? 30_000;
     this.fetchFn = options.fetchFn ?? fetch;
     this.onUsage = options.onUsage;
@@ -460,14 +528,28 @@ export class OpenAICompatibleProvider
     const signal = callerSignal
       ? AbortSignal.any([timeoutSignal, callerSignal])
       : timeoutSignal;
+    const headers: Record<string, string> = {
+      'content-type': 'application/json',
+    };
+    if (endpoint.apiKey.trim().length > 0) {
+      headers.authorization = `Bearer ${endpoint.apiKey}`;
+    }
+    const thinkingStyle =
+      this.disableThinking !== undefined
+        ? resolveThinkingDisableStyle(endpoint.baseUrl, endpoint.model, this.disableThinking)
+        : 'none';
+    const thinkingFields =
+      thinkingStyle === 'enable_thinking_false'
+        ? { enable_thinking: false }
+        : thinkingStyle === 'thinking_object'
+          ? { thinking: { type: 'disabled' } }
+          : {};
     const res = await this.fetchFn(`${endpoint.baseUrl}/chat/completions`, {
       method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        authorization: `Bearer ${endpoint.apiKey}`,
-      },
+      headers,
       body: JSON.stringify({
         model: endpoint.model,
+        ...thinkingFields,
         ...payload,
       }),
       signal,
@@ -487,7 +569,7 @@ export class OpenAICompatibleProvider
     const json = (await res.json()) as ChatCompletionApiResponse;
     const usage = readReasoningUsage(json.usage);
     if (usage.inputTokens > 0 || usage.outputTokens > 0) {
-      this.onUsage?.(usage);
+      this.onUsage?.(usage, { model: endpoint.model });
     }
     return { response: json, usage };
   }
@@ -569,7 +651,7 @@ export class OpenAICompatibleProvider
           (totalUsage.cachedInputTokens ?? 0) + completion.usage.cachedInputTokens;
       }
       if (completion.usage.inputTokens > 0 || completion.usage.outputTokens > 0) {
-        this.onStructuredUsage?.(completion.usage);
+        this.onStructuredUsage?.(completion.usage, { model: endpoint.model });
       }
 
       const rawText = completion.response.choices?.[0]?.message?.content ?? '';
@@ -734,15 +816,26 @@ export interface ConfiguredProviders {
   readonly personaProvider: PersonaExpressionProvider;
   readonly providerId: string;
   readonly llmKeyPresent: boolean;
+  /** Per-role providers for online Mind recall and offline Dreaming consolidation. */
+  readonly memoryProviders: Readonly<Record<MemoryModelRole, ReasoningModelProvider>>;
+  /** Secret-free route metadata for startup logs/health/telemetry. */
+  readonly memoryModelRoutes: Readonly<Record<MemoryModelRole, MemoryModelRouteInfo>>;
 }
 
 export function createConfiguredProvidersFromEnv(
   env: Record<string, string | undefined>,
   options: {
     readonly fetchFn?: typeof fetch;
-    readonly onUsage?: (usage: ReasoningUsage) => void;
-    readonly onStructuredUsage?: (usage: ReasoningUsage) => void;
+    readonly onUsage?: (usage: ReasoningUsage, meta?: { readonly model?: string }) => void;
+    readonly onStructuredUsage?: (
+      usage: ReasoningUsage,
+      meta?: { readonly model?: string },
+    ) => void;
     readonly tracer?: Tracer;
+    /** Programmatic per-role providers override env resolution. */
+    readonly memoryProviders?: Partial<Record<MemoryModelRole, ReasoningModelProvider>>;
+    /** Programmatic factory for env-resolved memory endpoints (custom transport/adapters). */
+    readonly memoryProviderFactory?: MemoryProviderFactory;
   } = {},
 ): ConfiguredProviders {
   const apiKey = env.NEEKO_LLM_API_KEY?.trim() ?? '';
@@ -755,49 +848,135 @@ export function createConfiguredProvidersFromEnv(
   ).toLowerCase();
   const llmKeyPresent = apiKey.length > 0;
 
-  if (mode === 'stub' || !llmKeyPresent || !baseUrl || !model) {
-    const reasoning = new StubReasoningProvider();
-    const persona = new StubPersonaProvider();
-    return {
-      reasoningProvider: reasoning,
-      personaProvider: persona,
-      providerId: reasoning.providerId,
-      llmKeyPresent,
-    };
-  }
-
   const rawJsonMode = (env.NEEKO_LLM_JSON_MODE ?? 'auto').trim();
   const jsonMode: LlmJsonMode =
     rawJsonMode === 'json_object' || rawJsonMode === 'prompt_only' ? rawJsonMode : 'auto';
+  const rawTimeout = env.NEEKO_LLM_TIMEOUT_MS ? Number(env.NEEKO_LLM_TIMEOUT_MS) : 30_000;
+  const timeoutMs =
+    Number.isFinite(rawTimeout) && rawTimeout >= 100 ? Math.floor(rawTimeout) : 30_000;
 
-  const provider = new OpenAICompatibleProvider({
+  const baseLive = mode !== 'stub' && llmKeyPresent && baseUrl.length > 0 && model.length > 0;
+  let reasoningProvider: ReasoningModelProvider;
+  let personaProvider: PersonaExpressionProvider;
+  if (!baseLive) {
+    reasoningProvider = new StubReasoningProvider();
+    personaProvider = new StubPersonaProvider();
+  } else {
+    const provider = new OpenAICompatibleProvider({
+      baseUrl,
+      apiKey,
+      model,
+      personaBaseUrl:
+        env.NEEKO_PERSONA_BASE_URL?.trim() ||
+        env.NEEKO_LLM_PERSONA_BASE_URL?.trim() ||
+        undefined,
+      personaApiKey:
+        env.NEEKO_PERSONA_API_KEY?.trim() ||
+        env.NEEKO_LLM_PERSONA_API_KEY?.trim() ||
+        undefined,
+      personaModel:
+        env.NEEKO_PERSONA_MODEL?.trim() ||
+        env.NEEKO_LLM_PERSONA_MODEL?.trim() ||
+        undefined,
+      jsonMode,
+      timeoutMs,
+      fetchFn: options.fetchFn,
+      onUsage: options.onUsage,
+      onStructuredUsage: options.onStructuredUsage,
+      tracer: options.tracer,
+    });
+    reasoningProvider = provider;
+    personaProvider = provider;
+  }
+
+  const baseEndpoint: BaseReasoningEndpoint = {
+    providerId: reasoningProvider.providerId,
     baseUrl,
     apiKey,
     model,
-    personaBaseUrl:
-      env.NEEKO_PERSONA_BASE_URL?.trim() ||
-      env.NEEKO_LLM_PERSONA_BASE_URL?.trim() ||
-      undefined,
-    personaApiKey:
-      env.NEEKO_PERSONA_API_KEY?.trim() ||
-      env.NEEKO_LLM_PERSONA_API_KEY?.trim() ||
-      undefined,
-    personaModel:
-      env.NEEKO_PERSONA_MODEL?.trim() ||
-      env.NEEKO_LLM_PERSONA_MODEL?.trim() ||
-      undefined,
     jsonMode,
-    timeoutMs: env.NEEKO_LLM_TIMEOUT_MS ? Number(env.NEEKO_LLM_TIMEOUT_MS) : 30_000,
-    fetchFn: options.fetchFn,
-    onUsage: options.onUsage,
-    onStructuredUsage: options.onStructuredUsage,
-    tracer: options.tracer,
-  });
+    timeoutMs,
+    live: baseLive,
+  };
+  const resolvedRoutes = resolveMemoryModelRoutes(env, baseEndpoint);
+  const memoryProviders = {} as Record<MemoryModelRole, ReasoningModelProvider>;
+  const memoryModelRoutes = {} as Record<MemoryModelRole, MemoryModelRouteInfo>;
+  for (const role of MEMORY_MODEL_ROLES) {
+    const injected = options.memoryProviders?.[role];
+    if (injected) {
+      memoryProviders[role] = injected;
+      memoryModelRoutes[role] = {
+        role,
+        mode: 'custom',
+        providerId: injected.providerId,
+        model: null,
+        reason: 'injected_provider',
+        hasApiKey: false,
+        timeoutMs: null,
+      };
+      continue;
+    }
+    const resolved = resolvedRoutes[role];
+    if (resolved.endpoint) {
+      const factoryProvider = options.memoryProviderFactory
+        ? options.memoryProviderFactory(resolved.endpoint)
+        : new OpenAICompatibleProvider({
+            baseUrl: resolved.endpoint.baseUrl,
+            apiKey: resolved.endpoint.apiKey,
+            model: resolved.endpoint.model,
+            jsonMode: resolved.endpoint.jsonMode,
+            disableThinking: resolved.endpoint.disableThinking,
+            timeoutMs: resolved.endpoint.timeoutMs,
+            fetchFn: options.fetchFn,
+            onUsage: options.onUsage,
+            onStructuredUsage: options.onStructuredUsage,
+            tracer: options.tracer,
+          });
+      memoryProviders[role] = factoryProvider;
+      memoryModelRoutes[role] = {
+        role,
+        mode: 'override',
+        providerId: factoryProvider.providerId,
+        model: resolved.endpoint.model,
+        reason: resolved.reason,
+        hasApiKey: resolved.endpoint.apiKey.length > 0,
+        timeoutMs: resolved.endpoint.timeoutMs,
+        disableThinking: resolved.endpoint.disableThinking,
+      };
+      continue;
+    }
+    if (resolved.mode === 'stub') {
+      const stub = new StubReasoningProvider();
+      memoryProviders[role] = stub;
+      memoryModelRoutes[role] = {
+        role,
+        mode: 'stub',
+        providerId: stub.providerId,
+        model: null,
+        reason: resolved.reason,
+        hasApiKey: false,
+        timeoutMs: null,
+      };
+      continue;
+    }
+    memoryProviders[role] = reasoningProvider;
+    memoryModelRoutes[role] = {
+      role,
+      mode: 'inherit',
+      providerId: reasoningProvider.providerId,
+      model: resolved.model,
+      reason: resolved.reason,
+      hasApiKey: resolved.hasApiKey,
+      timeoutMs: resolved.timeoutMs,
+    };
+  }
 
   return {
-    reasoningProvider: provider,
-    personaProvider: provider,
-    providerId: provider.providerId,
+    reasoningProvider,
+    personaProvider,
+    providerId: reasoningProvider.providerId,
     llmKeyPresent,
+    memoryProviders,
+    memoryModelRoutes,
   };
 }

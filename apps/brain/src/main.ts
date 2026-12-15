@@ -9,6 +9,7 @@ import { GovernedBrain } from './governed-brain.js';
 import { BrainHttpServer } from './http-server.js';
 import { resolveInternalToken } from './http-utils.js';
 import { createConfiguredProvidersFromEnv } from './openai-compatible-provider.js';
+import { resolveExplicitMemoryTimeoutMs } from './memory-model-routing.js';
 import { SerialReversePusher } from './reverse-pusher.js';
 import { RemoteTaskCoordinator } from './remote-task-coordinator.js';
 import { UnifiedProjectionBus } from './projection-bus.js';
@@ -307,10 +308,21 @@ async function main(): Promise<void> {
 
   const providers = createConfiguredProvidersFromEnv(process.env, {
     tracer: telemetry.tracer,
-    onStructuredUsage: (usage) => {
+    onStructuredUsage: (usage, meta) => {
       brainRef?.recordTokenUsage(usage.inputTokens, usage.outputTokens);
+      const estimatedUsdMicros = GovernedBrain.estimateReasoningUsdMicros(
+        meta?.model ?? process.env.NEEKO_LLM_MODEL?.trim() ?? providers.providerId,
+        usage.inputTokens,
+        usage.outputTokens,
+      );
+      brainRef?.recordUsdUsage(estimatedUsdMicros);
     },
   });
+
+  const mindTimeoutMs = resolveExplicitMemoryTimeoutMs('mind', process.env);
+  const dreamingTimeoutMs =
+    resolveExplicitMemoryTimeoutMs('dreaming', process.env) ??
+    Number(process.env.NEEKO_DREAMING_TIMEOUT_MS ?? 25_000);
 
   const brain = new GovernedBrain({
     brainStore,
@@ -319,6 +331,10 @@ async function main(): Promise<void> {
     remoteTaskCoordinator: remoteTaskCoordinator ?? undefined,
     workerId: `brain-${process.pid}`,
     reasoningProvider: providers.reasoningProvider,
+    memoryMindProvider: providers.memoryProviders.mind,
+    memoryDreamingProvider: providers.memoryProviders.dreaming,
+    memoryModelRoutes: providers.memoryModelRoutes,
+    ...(mindTimeoutMs !== undefined ? { mindTimeoutMs } : {}),
     modelId: process.env.NEEKO_LLM_MODEL?.trim() || undefined,
     personaProvider: providers.personaProvider,
     timezone,
@@ -326,7 +342,7 @@ async function main(): Promise<void> {
     dailyUsdBudgetMicros: dailyUsdBudgetMicros > 0 ? dailyUsdBudgetMicros : undefined,
     projectionBus,
     sessionMonitor,
-    dreamingTimeoutMs: Number(process.env.NEEKO_DREAMING_TIMEOUT_MS ?? 25_000),
+    dreamingTimeoutMs,
     maxToolTurns,
     dataDir: dataRoot,
     tracer: telemetry.tracer,
@@ -458,6 +474,13 @@ async function main(): Promise<void> {
   console.log(
     `[brain] Listening on ${addr.url} (data=${dataRoot}, provider=${providers.providerId})`,
   );
+  const routeSummary = (['mind', 'dreaming'] as const)
+    .map((role) => {
+      const route = providers.memoryModelRoutes[role];
+      return `${role}=${route.mode}:${route.providerId}/${route.model ?? 'inherited'}`;
+    })
+    .join(' ');
+  console.log(`[brain] Memory model routes: ${routeSummary}`);
 
   process.on('SIGINT', () => void shutdown('SIGINT'));
   process.on('SIGTERM', () => void shutdown('SIGTERM'));

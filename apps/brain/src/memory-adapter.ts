@@ -21,6 +21,11 @@ export interface BrainMemoryAdapterOptions {
   readonly llmAdapter?: LlmAdapter;
   readonly llm?: LlmAdapter;
   readonly reasoningProvider?: ReasoningModelProvider;
+  /** Optional role-specific providers; both inherit `reasoningProvider`/`llmAdapter` when omitted. */
+  readonly mindLlmAdapter?: LlmAdapter;
+  readonly dreamingLlmAdapter?: LlmAdapter;
+  readonly mindReasoningProvider?: ReasoningModelProvider;
+  readonly dreamingReasoningProvider?: ReasoningModelProvider;
   readonly traceSink?: MemoryTraceSink;
   readonly clock?: Clock;
   readonly characterId?: string;
@@ -63,11 +68,25 @@ export function createBrainMemoryAdapter(options: BrainMemoryAdapterOptions): Br
     (options.reasoningProvider
       ? createLlmAdapterFromReasoningProvider(options.reasoningProvider)
       : undefined);
+  const mindAdapter =
+    options.mindLlmAdapter ??
+    (options.mindReasoningProvider
+      ? createLlmAdapterFromReasoningProvider(options.mindReasoningProvider)
+      : undefined) ??
+    llmAdapter;
+  const dreamingAdapter =
+    options.dreamingLlmAdapter ??
+    (options.dreamingReasoningProvider
+      ? createLlmAdapterFromReasoningProvider(options.dreamingReasoningProvider)
+      : undefined) ??
+    llmAdapter;
   const engine = createMemoryEngine({
     repository,
     ...(options.memoryStore ? { memoryStore: options.memoryStore } : {}),
     lexicon: options.lexicon ?? NEEKO_DOMAIN_LEXICON,
     ...(llmAdapter ? { llmAdapter } : {}),
+    ...(mindAdapter ? { mindLlmAdapter: mindAdapter } : {}),
+    ...(dreamingAdapter ? { dreamingLlmAdapter: dreamingAdapter } : {}),
     ...(options.traceSink ? { traceSink: options.traceSink } : {}),
     clock: options.clock ?? systemClock,
     ...(options.characterId ? { characterId: options.characterId } : {}),
@@ -120,6 +139,10 @@ export interface StandaloneMemoryAdapterOptions {
   readonly llmAdapter?: LlmAdapter;
   readonly llm?: LlmAdapter;
   readonly reasoningProvider?: ReasoningModelProvider;
+  readonly mindLlmAdapter?: LlmAdapter;
+  readonly dreamingLlmAdapter?: LlmAdapter;
+  readonly mindReasoningProvider?: ReasoningModelProvider;
+  readonly dreamingReasoningProvider?: ReasoningModelProvider;
   readonly traceSink?: MemoryTraceSink;
   readonly clock?: Clock;
   readonly characterId?: string;
@@ -167,11 +190,25 @@ export function createStandaloneMemoryAdapter(
     (options.reasoningProvider
       ? createLlmAdapterFromReasoningProvider(options.reasoningProvider)
       : undefined);
+  const mindAdapter =
+    options.mindLlmAdapter ??
+    (options.mindReasoningProvider
+      ? createLlmAdapterFromReasoningProvider(options.mindReasoningProvider)
+      : undefined) ??
+    llmAdapter;
+  const dreamingAdapter =
+    options.dreamingLlmAdapter ??
+    (options.dreamingReasoningProvider
+      ? createLlmAdapterFromReasoningProvider(options.dreamingReasoningProvider)
+      : undefined) ??
+    llmAdapter;
   const engine = createMemoryEngine({
     repository,
     ...(options.memoryStore ? { memoryStore: options.memoryStore } : {}),
     lexicon: options.lexicon ?? NEEKO_DOMAIN_LEXICON,
     ...(llmAdapter ? { llmAdapter } : {}),
+    ...(mindAdapter ? { mindLlmAdapter: mindAdapter } : {}),
+    ...(dreamingAdapter ? { dreamingLlmAdapter: dreamingAdapter } : {}),
     ...(options.traceSink ? { traceSink: options.traceSink } : {}),
     clock,
     ...(options.characterId ? { characterId: options.characterId } : {}),

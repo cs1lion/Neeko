@@ -34,6 +34,8 @@ export interface RunImMindReasonerOptions {
   readonly fastConfidenceThreshold?: number;
   readonly allowedVisibilityScopes?: readonly string[];
   readonly excludeEpisodeIds?: readonly string[];
+  /** Optional ISO-8601 causal cutoff: excludes future episodes and future slot items. */
+  readonly asOfIso?: string;
   readonly traceSink?: MemoryTraceSink;
   readonly turnIndex?: number;
 }
@@ -44,6 +46,7 @@ function wrapReasoningProviderWithTracing(
 ): LlmAdapter {
   return {
     providerId: provider.providerId,
+    ...(provider.modelId ? { modelId: provider.modelId } : {}),
     async generateStructured<TOutput>(
       request: ReasoningStructuredRequest<TOutput>,
     ): Promise<ReasoningStructuredResponse<TOutput>> {
@@ -58,6 +61,7 @@ function wrapReasoningProviderWithTracing(
             kind: SpanKind.CLIENT,
             attributes: {
               [ATTR.GEN_AI_SYSTEM]: provider.providerId,
+              ...(provider.modelId ? { [ATTR.GEN_AI_REQUEST_MODEL]: provider.modelId } : {}),
               [ATTR.NEEKO_PROMPT_HASH]: hashContent(systemPrompt),
               'neeko.brain.stage': 'mind_reasoner',
             },
@@ -155,6 +159,7 @@ export async function runImMindReasoner(
           span.setAttribute('neeko.memory.engine', result.engine ?? 'fast_clock');
           span.setAttribute('neeko.memory.latency_ms', result.latencyMs ?? 0);
           span.setAttribute('neeko.memory.confidence', result.confidence ?? 0);
+          span.setAttribute('neeko.memory.interaction_mode', result.interactionMode);
           span.setAttribute('neeko.memory.slots_selected', result.explicitMemories.length);
           span.setAttribute(
             'neeko.memory.evidence_count',
@@ -180,6 +185,12 @@ export async function runImMindReasoner(
             'neeko.memory.escalated',
             recallTrace.escalatedToLlm || result?.engine === 'llm_escalated',
           );
+          if (recallTrace.escalationReason) {
+            span.setAttribute('neeko.memory.escalation_reason', recallTrace.escalationReason);
+          }
+          if (typeof recallTrace.escalationBenefit === 'number') {
+            span.setAttribute('neeko.memory.escalation_benefit', recallTrace.escalationBenefit);
+          }
         } else if (result) {
           span.setAttribute(
             'neeko.memory.escalated',
