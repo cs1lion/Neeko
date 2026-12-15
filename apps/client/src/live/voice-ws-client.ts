@@ -110,7 +110,26 @@ export class VoiceWsClient {
     this.openSocket();
   }
 
+  private detachAndCloseSocket(sock: BinarySocketLike | null): void {
+    if (!sock) return;
+    sock.onopen = null;
+    sock.onmessage = null;
+    sock.onclose = null;
+    sock.onerror = null;
+    try {
+      if (sock.readyState === 0 || sock.readyState === 1) {
+        sock.close(1000, 'replaced_locally');
+      }
+    } catch {
+      // ignore close failure on superseded socket
+    }
+  }
+
   private openSocket(): void {
+    const prev = this.socket;
+    this.socket = null;
+    this.detachAndCloseSocket(prev);
+
     const sock = this.createSocket(this.wsUrl);
     sock.binaryType = 'arraybuffer';
     this.socket = sock;
@@ -168,9 +187,10 @@ export class VoiceWsClient {
     };
 
     sock.onclose = (ev) => {
-      if (this.socket === sock) {
-        this.socket = null;
+      if (this.socket !== sock) {
+        return;
       }
+      this.socket = null;
       this.onClose?.(ev.code, ev.reason);
 
       if (this.manuallyClosed || ev.code === 1000 || ev.code === VOICE_CLOSE_CODE_REPLACED) {
@@ -185,7 +205,8 @@ export class VoiceWsClient {
       const delayMs = Math.min(8_000, 1_000 * Math.pow(2, this.reconnectAttempts));
       this.reconnectAttempts += 1;
       this.reconnectTimer = setTimeout(() => {
-        if (!this.manuallyClosed) {
+        this.reconnectTimer = null;
+        if (!this.manuallyClosed && this.socket === null) {
           this.openSocket();
         }
       }, delayMs);
@@ -217,6 +238,10 @@ export class VoiceWsClient {
     const sock = this.socket;
     this.socket = null;
     if (sock) {
+      sock.onopen = null;
+      sock.onmessage = null;
+      sock.onclose = null;
+      sock.onerror = null;
       try {
         if (!skipBye && sock.readyState === 1) {
           sock.send(JSON.stringify({ type: 'voice.bye', reason: 'user_hangup' }));

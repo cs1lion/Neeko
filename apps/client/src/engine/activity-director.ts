@@ -126,7 +126,7 @@ const LAYER_RANK: Readonly<Record<ActivityLayer, number>> = {
  * focused task execution, prop/camera reactions, and exclusive stage performances.
  */
 export class ActivityPriorityStack {
-  private entries: Partial<Record<ActivityLayer, ActivityDirective>> = {
+  private readonly slots: Record<ActivityLayer, ActivityDirective> = {
     autonomous_routine: {
       layer: 'autonomous_routine',
       waypointId: 'wp_stage_center',
@@ -134,28 +134,82 @@ export class ActivityPriorityStack {
       focusKind: 'camera',
       dwellDurationSec: 22,
     },
+    task_focus: {
+      layer: 'task_focus',
+      waypointId: 'wp_desk_seat',
+      motion: 'typing_desk',
+      focusKind: 'monitor',
+    },
+    prop_reaction: {
+      layer: 'prop_reaction',
+      waypointId: 'wp_stage_center',
+      motion: 'idle',
+      focusKind: 'camera',
+    },
+    camera_reflex: {
+      layer: 'camera_reflex',
+      waypointId: 'wp_stage_center',
+      motion: 'idle',
+      focusKind: 'camera',
+    },
+    stage_activity: {
+      layer: 'stage_activity',
+      waypointId: 'wp_stage_center',
+      motion: 'stage_perform',
+      focusKind: 'camera',
+    },
   };
 
+  private readonly active: Record<ActivityLayer, boolean> = {
+    autonomous_routine: true,
+    task_focus: false,
+    prop_reaction: false,
+    camera_reflex: false,
+    stage_activity: false,
+  };
+
+  /** Zero-allocation in-place slot update for 60fps hot paths. */
+  public setLayer(
+    layer: ActivityLayer,
+    waypointId: string,
+    motion: BaseMotionSlot,
+    focusKind: ActivityFocusKind,
+    dwellDurationSec?: number,
+  ): void {
+    const slot = this.slots[layer];
+    slot.waypointId = waypointId;
+    slot.motion = motion;
+    slot.focusKind = focusKind;
+    slot.dwellDurationSec = dwellDurationSec;
+    this.active[layer] = true;
+  }
+
   public push(directive: ActivityDirective): void {
-    this.entries[directive.layer] = directive;
+    this.setLayer(
+      directive.layer,
+      directive.waypointId,
+      directive.motion,
+      directive.focusKind,
+      directive.dwellDurationSec,
+    );
   }
 
   public clear(layer: ActivityLayer): void {
     if (layer === 'autonomous_routine') return;
-    delete this.entries[layer];
+    this.active[layer] = false;
   }
 
   public getActive(): ActivityDirective {
-    if (this.entries.stage_activity) return this.entries.stage_activity;
-    if (this.entries.camera_reflex && this.entries.prop_reaction) {
+    if (this.active.stage_activity) return this.slots.stage_activity;
+    if (this.active.camera_reflex && this.active.prop_reaction) {
       return LAYER_RANK.camera_reflex >= LAYER_RANK.prop_reaction
-        ? this.entries.camera_reflex
-        : this.entries.prop_reaction;
+        ? this.slots.camera_reflex
+        : this.slots.prop_reaction;
     }
-    if (this.entries.camera_reflex) return this.entries.camera_reflex;
-    if (this.entries.prop_reaction) return this.entries.prop_reaction;
-    if (this.entries.task_focus) return this.entries.task_focus;
-    return this.entries.autonomous_routine!;
+    if (this.active.camera_reflex) return this.slots.camera_reflex;
+    if (this.active.prop_reaction) return this.slots.prop_reaction;
+    if (this.active.task_focus) return this.slots.task_focus;
+    return this.slots.autonomous_routine;
   }
 }
 
@@ -251,13 +305,13 @@ export class ActivityDirector {
     this.currentRoutineDwellSec = decision.reunionTriggered ? 18 : 22 + this.rng() * 12;
     this.routineRemainingSec = this.currentRoutineDwellSec;
 
-    this.stack.push({
-      layer: 'autonomous_routine',
-      waypointId: this.currentRoutineWaypoint,
-      motion: this.currentRoutineMotion,
-      focusKind: this.currentRoutineFocus,
-      dwellDurationSec: this.currentRoutineDwellSec,
-    });
+    this.stack.setLayer(
+      'autonomous_routine',
+      this.currentRoutineWaypoint,
+      this.currentRoutineMotion,
+      this.currentRoutineFocus,
+      this.currentRoutineDwellSec,
+    );
   }
 
   public requestOverride(
@@ -269,12 +323,7 @@ export class ActivityDirector {
   ): void {
     this.activeOverrideLayer = layer;
     this.overrideRemainingSec = Math.max(0.5, durationSec);
-    this.stack.push({
-      layer,
-      waypointId,
-      motion,
-      focusKind,
-    });
+    this.stack.setLayer(layer, waypointId, motion, focusKind);
   }
 
   public clearOverride(layer: 'prop_reaction' | 'camera_reflex'): void {
@@ -292,12 +341,7 @@ export class ActivityDirector {
   ): ActivityStepTarget {
     // 1. Exclusive StageActivity (highest priority)
     if (inputs.stageActive) {
-      this.stack.push({
-        layer: 'stage_activity',
-        waypointId: 'wp_stage_center',
-        motion: 'stage_perform',
-        focusKind: 'camera',
-      });
+      this.stack.setLayer('stage_activity', 'wp_stage_center', 'stage_perform', 'camera');
     } else {
       this.stack.clear('stage_activity');
     }
@@ -318,12 +362,7 @@ export class ActivityDirector {
 
     if (isTaskRunning) {
       this.toolCooldownSec = 4.0;
-      this.stack.push({
-        layer: 'task_focus',
-        waypointId: 'wp_desk_seat',
-        motion: 'typing_desk',
-        focusKind: 'monitor',
-      });
+      this.stack.setLayer('task_focus', 'wp_desk_seat', 'typing_desk', 'monitor');
     } else if (this.toolCooldownSec > 0 && dt > 0) {
       this.toolCooldownSec = Math.max(0, this.toolCooldownSec - dt);
       if (this.toolCooldownSec === 0) {
@@ -341,13 +380,13 @@ export class ActivityDirector {
       }
     }
 
-    this.stack.push({
-      layer: 'autonomous_routine',
-      waypointId: this.currentRoutineWaypoint,
-      motion: this.currentRoutineMotion,
-      focusKind: this.currentRoutineFocus,
-      dwellDurationSec: this.currentRoutineDwellSec,
-    });
+    this.stack.setLayer(
+      'autonomous_routine',
+      this.currentRoutineWaypoint,
+      this.currentRoutineMotion,
+      this.currentRoutineFocus,
+      this.currentRoutineDwellSec,
+    );
 
     const active = this.stack.getActive();
     out.layer = active.layer;

@@ -48,6 +48,7 @@ interface ActiveVoiceEntry {
   readonly handle: VoiceWsConnectionHandle;
   missedPongs: number;
   closed: boolean;
+  messageQueue: Promise<void>;
 }
 
 function rawDataToUint8Array(raw: RawData): Uint8Array {
@@ -130,6 +131,7 @@ export class VoiceWsServer {
       handle,
       missedPongs: 0,
       closed: false,
+      messageQueue: Promise.resolve(),
     };
 
     // Grant the mutex synchronously to the new connection before kicking/settling prior.
@@ -158,8 +160,35 @@ export class VoiceWsServer {
     });
 
     ws.on('message', (raw, isBinary) => {
-      void this.dispatchMessage(entry, raw, isBinary);
+      if (entry.closed) return;
+      if (!isBinary && this.tryHandleImmediatePing(entry, raw)) {
+        return;
+      }
+      entry.messageQueue = entry.messageQueue
+        .then(() => this.dispatchMessage(entry, raw, isBinary))
+        .catch((err) => {
+          this.onDiagnosticError?.(sanitizeDiagnosticError(err));
+        });
     });
+  }
+
+  private tryHandleImmediatePing(entry: ActiveVoiceEntry, raw: RawData): boolean {
+    try {
+      const text =
+        typeof raw === 'string'
+          ? raw
+          : Buffer.from(rawDataToUint8Array(raw)).toString('utf8');
+      if (!text.includes('voice.ping')) return false;
+      const parsed = VoiceClientMessageSchema.parse(JSON.parse(text));
+      if (parsed.type !== 'voice.ping') return false;
+      entry.sender.sendJson({
+        type: 'voice.pong',
+        clientTimeMs: parsed.clientTimeMs,
+      });
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   private async dispatchMessage(

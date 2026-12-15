@@ -37,7 +37,7 @@ export function createBrowserSocket(url: string): SocketLike {
       adapter.onmessage?.({ data: ev.data });
     }
   });
-  ws.addEventListener('close', () => adapter.onclose?.());
+  ws.addEventListener('close', (ev) => adapter.onclose?.({ code: ev.code, reason: ev.reason }));
   ws.addEventListener('error', () => adapter.onerror?.());
 
   return adapter;

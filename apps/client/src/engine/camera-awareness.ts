@@ -39,6 +39,14 @@ export const CAMERA_AWARENESS_COOLDOWNS_SEC: Readonly<Record<CameraAwarenessKind
   long_stare: 40,
 };
 
+const CAMERA_AWARENESS_KINDS: readonly CameraAwarenessKind[] = [
+  'closeup_intrude',
+  'behind_peek',
+  'topdown_stare',
+  'rapid_switch',
+  'long_stare',
+];
+
 export interface CameraAwarenessStepInput {
   cameraPos: { readonly x: number; readonly y: number; readonly z: number };
   avatarHeadPos: { readonly x: number; readonly y: number; readonly z: number };
@@ -134,15 +142,8 @@ export class CameraAwarenessEngine {
       if (this.globalCooldownRemainingSec > 0) {
         this.globalCooldownRemainingSec = Math.max(0, this.globalCooldownRemainingSec - dt);
       }
-      const kinds: readonly CameraAwarenessKind[] = [
-        'closeup_intrude',
-        'behind_peek',
-        'topdown_stare',
-        'rapid_switch',
-        'long_stare',
-      ];
-      for (let i = 0; i < kinds.length; i++) {
-        const k = kinds[i]!;
+      for (let i = 0; i < CAMERA_AWARENESS_KINDS.length; i++) {
+        const k = CAMERA_AWARENESS_KINDS[i]!;
         if (this.kindCooldownRemaining[k] > 0) {
           this.kindCooldownRemaining[k] = Math.max(0, this.kindCooldownRemaining[k] - dt);
         }

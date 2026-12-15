@@ -11,7 +11,7 @@ import { resolveInternalToken } from './http-utils.js';
 import { createConfiguredProvidersFromEnv } from './openai-compatible-provider.js';
 import { resolveExplicitMemoryTimeoutMs } from './memory-model-routing.js';
 import { SerialReversePusher } from './reverse-pusher.js';
-import { RemoteTaskCoordinator } from './remote-task-coordinator.js';
+import { RemoteTaskCoordinator, RemoteTaskReconcileScheduler } from './remote-task-coordinator.js';
 import { UnifiedProjectionBus } from './projection-bus.js';
 import { attachProjectionSubscribers } from './projection-subscribers.js';
 import {
@@ -422,30 +422,46 @@ async function main(): Promise<void> {
       }, 2_000);
   tickInterval?.unref?.();
 
-  // Remote MCP task reconciliation runs OUT OF BAND from tick() (P1 hardening).
-  // It is pure network I/O against a possibly unreachable host, so awaiting it
-  // inside BrainCore's serialized tick chain starved flush()/IM processing.
-  // In cloud-sleep / single-box modes tick() itself is off, yet remote tasks
-  // still need expiry and lost-callback settlement — hence a slower timer.
+  // Remote MCP task reconciliation runs OUT OF BAND from tick() (P1 hardening)
+  // and strictly ON DEMAND (P0-2): zero active remote tasks => zero timer
+  // wakeups and zero idle SQLite queries (InstaBox 30-min sleep safe).
   const reconcileBaseMs = Number(process.env.NEEKO_MCP_RECONCILE_INTERVAL_MS ?? '') || 60_000;
   const reconcileIntervalMs = cloudSleepMode ? Math.max(reconcileBaseMs, 300_000) : reconcileBaseMs;
-  const reconcileInterval = remoteTaskCoordinator
-    ? setInterval(() => {
-        void brain.reconcileRemoteTasks().catch((err: unknown) => {
+  const remoteReconciler = remoteTaskCoordinator
+    ? new RemoteTaskReconcileScheduler({
+        hasActiveTasks: () => brainStore.listActiveRemoteTasks().length > 0,
+        reconcile: () => brain.reconcileRemoteTasks(),
+        intervalMs: reconcileIntervalMs,
+        projectionBus,
+        onError: (err: unknown) => {
           console.warn(
             `[brain] remote task reconcile failed: ${err instanceof Error ? err.message : String(err)}`,
           );
-        });
-      }, reconcileIntervalMs)
+        },
+      })
     : null;
-  reconcileInterval?.unref?.();
+  if (remoteReconciler) {
+    remoteReconciler.syncRunningState();
+    brain.onDelta((events) => {
+      if (
+        events.some(
+          (e) =>
+            e.kind === 'session.projected' ||
+            e.kind === 'ambient.updated' ||
+            e.kind === 'approval.updated',
+        )
+      ) {
+        remoteReconciler.syncRunningState();
+      }
+    });
+  }
 
   const shutdown = async (signal: string) => {
     if (shuttingDown) return;
     shuttingDown = true;
     console.log(`[brain] Received ${signal}, releasing worker lease...`);
     if (tickInterval) clearInterval(tickInterval);
-    if (reconcileInterval) clearInterval(reconcileInterval);
+    remoteReconciler?.dispose();
     if (callSweepTimer) clearTimeout(callSweepTimer);
     projectionSubscribers.dispose();
     sessionMonitor.dispose();

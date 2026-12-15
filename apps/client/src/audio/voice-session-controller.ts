@@ -179,6 +179,12 @@ export interface VoiceSessionControllerOptions {
    * Passed through to `AdaptiveVadEngine` (defaults to 550ms).
    */
   readonly vadHangoverMs?: number;
+  /**
+   * Auto-pause periodic 3s camera capture after this many ms without voice
+   * interaction so idle camera streams cannot burn bandwidth or block sleep (P0-3).
+   * Defaults to 300_000 (5 minutes).
+   */
+  readonly visionIdleStopMs?: number;
 }
 
 const PRE_ROLL_CHUNK_LIMIT = 13; // ~260ms @ 20ms/chunk
@@ -218,6 +224,7 @@ export class VoiceSessionController {
   private readonly createVoiceSocket?: (url: string) => BinarySocketLike;
   private readonly workletVersionTag: string;
   private readonly readyTimeoutMs: number;
+  private readonly visionIdleStopMs: number;
   private readonly nowMs: () => number;
   private readonly getBodyState?: () => VoiceBodyState;
   private readonly onStateChange?: (state: VoiceSessionUiState) => void;
@@ -269,6 +276,7 @@ export class VoiceSessionController {
   private pagehideListener: (() => void) | null = null;
 
   private callSessionId = 0;
+  private lastVoiceActivityMs = 0;
   private readonly lastSomaticEventAtMs = new Map<string, number>();
   private cameraOpId = 0;
   private cameraStarting = false;
@@ -324,6 +332,7 @@ export class VoiceSessionController {
     this.createVoiceSocket = options.createVoiceSocket;
     this.workletVersionTag = options.workletVersionTag ?? WORKLET_VERSION_DEFAULT;
     this.readyTimeoutMs = options.readyTimeoutMs ?? 6_000;
+    this.visionIdleStopMs = Math.max(0, options.visionIdleStopMs ?? 300_000);
     this.nowMs =
       options.nowMs ?? (() => (typeof performance !== 'undefined' ? performance.now() : Date.now()));
     this.getBodyState = options.getBodyState;
@@ -1072,6 +1081,7 @@ export class VoiceSessionController {
 
     if (this.state.inputMode === 'ptt') {
       if (this.pttPressed && this.inputTurnId > 0) {
+        this.lastVoiceActivityMs = this.nowMs();
         this.wsClient.sendAudioUp(this.inputTurnId, pcm16Bytes);
       }
       return;
@@ -1095,6 +1105,7 @@ export class VoiceSessionController {
     });
 
     if (transition === 'speech_start') {
+      this.lastVoiceActivityMs = this.nowMs();
       this.clearInterruptedFoleyTimer();
       this.vadSpeechStartMs = this.nowMs();
       this.vadQuietMsInTurn = 0;
@@ -1386,6 +1397,7 @@ export class VoiceSessionController {
 
       case 'voice.assistant.text_delta': {
         if (!this.acceptIncomingTurn(msg.turnId)) break;
+        this.lastVoiceActivityMs = this.nowMs();
         this.turnEndPendingDrain = false;
         const sameCaptionTurn =
           this.captionTurnId === msg.turnId &&
@@ -1737,6 +1749,7 @@ export class VoiceSessionController {
       this.cameraStarting = false;
       this.videoStream = stream;
       this.videoElement = video;
+      this.lastVoiceActivityMs = this.nowMs();
       this.updateState({
         cameraActive: true,
         visionHint: '镜头已开启 · 每 3 秒自动抓拍，点“看一眼”可立即抓拍',
@@ -1745,6 +1758,14 @@ export class VoiceSessionController {
 
       void this.snapVisionFrame({ manual: false });
       this.visionTimer = setInterval(() => {
+        if (
+          this.visionIdleStopMs > 0 &&
+          this.nowMs() - this.lastVoiceActivityMs >= this.visionIdleStopMs
+        ) {
+          this.stopCamera();
+          this.updateState({ visionHint: '长时间无语音互动，已自动暂停摄像头抓拍' });
+          return;
+        }
         void this.snapVisionFrame({ manual: false });
       }, 3_000);
     } catch (err) {
@@ -1780,6 +1801,9 @@ export class VoiceSessionController {
 
   public async snapVisionFrame(options: { manual?: boolean } = {}): Promise<boolean> {
     const manual = options.manual ?? true;
+    if (manual) {
+      this.lastVoiceActivityMs = this.nowMs();
+    }
     const opId = this.cameraOpId;
     const videoEl = this.videoElement;
     if (!this.state.cameraActive || !videoEl) {

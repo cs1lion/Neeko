@@ -110,6 +110,32 @@ export function createDefaultLookDevQaState(): LookDevQaState {
   return { ...DEFAULT_LOOKDEV_QA_STATE };
 }
 
+export interface MutableVec3Like {
+  x: number;
+  y: number;
+  z: number;
+}
+
+/**
+ * Zero-allocation variant of `computeTurntableLightPosition` for 60fps `useFrame` loops.
+ * Writes spherical directional light coordinates directly into `out` and returns it.
+ */
+export function computeTurntableLightPositionInto<T extends MutableVec3Like>(
+  out: T,
+  azimuthDeg: number,
+  elevationDeg: number,
+  radius = 3.4,
+  targetY = 1.1
+): T {
+  const az = (azimuthDeg * Math.PI) / 180;
+  const el = (Math.max(5, Math.min(82, elevationDeg)) * Math.PI) / 180;
+  const cosEl = Math.cos(el);
+  out.x = radius * cosEl * Math.sin(az);
+  out.y = targetY + radius * Math.sin(el);
+  out.z = radius * cosEl * Math.cos(az);
+  return out;
+}
+
 /**
  * Compute spherical directional light coordinates around character center `[0, 1.1, 0]`
  * so 0° illuminates straight front (+Z), +90° side (+X), +180° pure rim (-Z).

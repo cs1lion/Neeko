@@ -16,6 +16,7 @@ import {
 import {
   SegmentDurationTracker,
   type SegmentAlignmentSnapshot,
+  type SegmentStepOutput,
 } from './duration-aligner.js';
 import {
   createInitialEmbodimentFrameOutput,
@@ -103,7 +104,7 @@ interface ComboStepSpec {
   readonly atMs: number;
   readonly gazeAversion?: { readonly x: number; readonly y: number };
   readonly headTilt?: { readonly x: number; readonly y: number };
-  readonly expressions?: Partial<Record<ExpressionChannel, number>>;
+  readonly expressions?: readonly (readonly [ExpressionChannel, number])[];
   readonly motion?: ChoreographyMotionSlot;
   readonly gesture?: AvatarGesture;
   readonly headVfx?: HeadVfxChannel;
@@ -135,14 +136,14 @@ const VOICE_COMBO_PRESETS: Readonly<Record<string, ComboPresetSpec>> = {
     durationSec: 3.8,
     steps: [
       { atMs: 0, gazeAversion: { x: 0.62, y: 0.08 } },
-      { atMs: 80, expressions: { pout: 1.0, blush: 0.9 } },
+      { atMs: 80, expressions: [['pout', 1.0], ['blush', 0.9]] },
       { atMs: 150, motion: 'hands_on_hips', headVfx: 'vfx_anger', gesture: 'shrug' },
     ],
   },
   eureka_flash: {
     durationSec: 4.2,
     steps: [
-      { atMs: 0, eyeVfx: 'star_eyes', expressions: { happy: 0.65 } },
+      { atMs: 0, eyeVfx: 'star_eyes', expressions: [['happy', 0.65]] },
       { atMs: 80, headVfx: 'vfx_bulb', badgeState: 'eureka' },
       { atMs: 150, motion: 'wave', gesture: 'cheer' },
     ],
@@ -150,21 +151,21 @@ const VOICE_COMBO_PRESETS: Readonly<Record<string, ComboPresetSpec>> = {
   blank_out: {
     durationSec: 3.6,
     steps: [
-      { atMs: 0, eyeVfx: 'spiral_eyes', expressions: { surprised: 0.28 } },
+      { atMs: 0, eyeVfx: 'spiral_eyes', expressions: [['surprised', 0.28]] },
       { atMs: 100, headVfx: 'vfx_question', headTilt: { x: 0.16, y: -0.05 }, gesture: 'think' },
     ],
   },
   flustered_intern: {
     durationSec: 3.2,
     steps: [
-      { atMs: 0, expressions: { blush: 0.95, surprised: 0.62 } },
+      { atMs: 0, expressions: [['blush', 0.95], ['surprised', 0.62]] },
       { atMs: 50, motion: 'trip_recover', gesture: 'flustered' },
     ],
   },
   off_duty_ritual: {
     durationSec: 3.4,
     steps: [
-      { atMs: 0, outfitPreset: 'off_duty', expressions: { relaxed: 0.75, happy: 0.35 } },
+      { atMs: 0, outfitPreset: 'off_duty', expressions: [['relaxed', 0.75], ['happy', 0.35]] },
       { atMs: 180, motion: 'stretch', gesture: 'idle' },
     ],
   },
@@ -353,6 +354,11 @@ export class ChoreographyEngine {
   private readonly pendingSegmentCues = new Map<number, ApplyDirectiveInput>();
   private readonly startedSegments = new Set<number>();
   private readonly durationTracker = new SegmentDurationTracker();
+  private readonly durationStepScratch: SegmentStepOutput = {
+    timeScale: 1,
+    holdActive: false,
+    shouldRelease: false,
+  };
   private activeSegmentTimeScale = 1;
   private activeSegmentHold = false;
   private readonly mutexAdjacency = new Int32Array(EXPRESSION_MUTEX_CHANNELS.length);
@@ -1057,10 +1063,9 @@ export class ChoreographyEngine {
       }
       if (step.expressions) {
         this.hasExpressionOverride = true;
-        for (const [k, v] of Object.entries(step.expressions)) {
-          if (typeof v === 'number') {
-            this.expressionOverrides[k as ExpressionChannel] = clamp(v, 0, 1);
-          }
+        for (let i = 0; i < step.expressions.length; i++) {
+          const pair = step.expressions[i]!;
+          this.expressionOverrides[pair[0]] = clamp(pair[1], 0, 1);
         }
         this.expressionTtlSec = remainingSec;
       }
@@ -1395,7 +1400,7 @@ export class ChoreographyEngine {
     this.lastKnownOutfit = effectiveOutfit;
 
     if (dt > 0) {
-      const alignStep = this.durationTracker.step(dt);
+      const alignStep = this.durationTracker.stepInto(dt, this.durationStepScratch);
       this.activeSegmentTimeScale = alignStep.timeScale;
       this.activeSegmentHold = alignStep.holdActive;
       if (alignStep.shouldRelease && this.gestureTtlSec > 0.16) {

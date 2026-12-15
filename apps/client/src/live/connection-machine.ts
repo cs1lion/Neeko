@@ -24,11 +24,16 @@ import { createW3CTraceparent } from './traceparent.js';
 
 export type ConnectionMode = 'offline' | 'connecting' | 'online' | 'reconnecting';
 
+export interface SocketCloseEventLike {
+  readonly code?: number;
+  readonly reason?: string;
+}
+
 export interface SocketLike {
   readonly readyState: number;
   onopen: (() => void) | null;
   onmessage: ((ev: { data: string }) => void) | null;
-  onclose: (() => void) | null;
+  onclose: ((ev?: SocketCloseEventLike) => void) | null;
   onerror: (() => void) | null;
   send(data: string): void;
   close(): void;
@@ -65,6 +70,8 @@ export interface LiveConnectionMachineOptions {
   readonly timers?: TimerSchedulerLike;
   readonly baseBackoffMs?: number;
   readonly maxBackoffMs?: number;
+  /** Grace period (ms) before disconnecting `/ws` while page is hidden (default 30s). */
+  readonly hiddenDisconnectMs?: number;
   readonly onBeforeOnlineTakeover?: () => void;
   readonly onOutboxMessage?: (message: OutboxMessage) => void;
 }
@@ -146,6 +153,7 @@ export class LiveConnectionMachine {
   private readonly timers: TimerSchedulerLike;
   private readonly baseBackoffMs: number;
   private readonly maxBackoffMs: number;
+  private readonly hiddenDisconnectMs: number;
   private readonly onBeforeOnlineTakeover?: () => void;
   private readonly onOutboxMessage?: (message: OutboxMessage) => void;
 
@@ -172,6 +180,7 @@ export class LiveConnectionMachine {
   private readonly listeners = new Set<(state: LiveConnectionState) => void>();
   private socket: SocketLike | null = null;
   private reconnectTimerId: number | null = null;
+  private hiddenDisconnectTimerId: number | null = null;
   private reconnectAttempt = 0;
   private hasEverBeenOnline = false;
   private running = false;
@@ -183,6 +192,7 @@ export class LiveConnectionMachine {
     this.timers = options.timers ?? DEFAULT_TIMERS;
     this.baseBackoffMs = options.baseBackoffMs ?? 1_000;
     this.maxBackoffMs = options.maxBackoffMs ?? 30_000;
+    this.hiddenDisconnectMs = Math.max(0, options.hiddenDisconnectMs ?? 30_000);
     this.onBeforeOnlineTakeover = options.onBeforeOnlineTakeover;
     this.onOutboxMessage = options.onOutboxMessage;
   }
@@ -217,15 +227,8 @@ export class LiveConnectionMachine {
   public stop(): void {
     this.running = false;
     this.clearReconnectTimer();
-    if (this.socket) {
-      const s = this.socket;
-      this.socket = null;
-      s.onopen = null;
-      s.onmessage = null;
-      s.onclose = null;
-      s.onerror = null;
-      s.close();
-    }
+    this.clearHiddenDisconnectTimer();
+    this.closeSocketSilently();
     this.setState({
       mode: 'offline',
       submittingApprovalIds: new Set<string>(),
@@ -238,9 +241,22 @@ export class LiveConnectionMachine {
 
     if (hidden) {
       this.clearReconnectTimer();
+      if (this.socket) {
+        if (this.hiddenDisconnectMs === 0) {
+          this.disconnectForBackground();
+        } else if (this.hiddenDisconnectTimerId === null) {
+          this.hiddenDisconnectTimerId = this.timers.setTimeout(() => {
+            this.hiddenDisconnectTimerId = null;
+            if (this.hidden && this.socket) {
+              this.disconnectForBackground();
+            }
+          }, this.hiddenDisconnectMs);
+        }
+      }
       return;
     }
 
+    this.clearHiddenDisconnectTimer();
     if (!this.running) return;
     if (this.socket && this.socket.readyState === 1) {
       this.sendClientMessage({
@@ -252,6 +268,32 @@ export class LiveConnectionMachine {
     } else if (!this.socket) {
       this.clearReconnectTimer();
       this.connect();
+    }
+  }
+
+  private closeSocketSilently(): void {
+    if (!this.socket) return;
+    const s = this.socket;
+    this.socket = null;
+    s.onopen = null;
+    s.onmessage = null;
+    s.onclose = null;
+    s.onerror = null;
+    s.close();
+  }
+
+  private disconnectForBackground(): void {
+    this.closeSocketSilently();
+    this.setState({
+      mode: 'offline',
+      submittingApprovalIds: new Set<string>(),
+    });
+  }
+
+  private clearHiddenDisconnectTimer(): void {
+    if (this.hiddenDisconnectTimerId !== null) {
+      this.timers.clearTimeout(this.hiddenDisconnectTimerId);
+      this.hiddenDisconnectTimerId = null;
     }
   }
 
@@ -286,14 +328,18 @@ export class LiveConnectionMachine {
       // Handled by onclose
     };
 
-    sock.onclose = () => {
+    sock.onclose = (ev) => {
       if (this.socket !== sock) return;
       this.socket = null;
+      this.clearHiddenDisconnectTimer();
+      const isServerIdleClose = ev?.code === 1000 && ev?.reason === 'Idle timeout';
       this.setState({
-        mode: this.hasEverBeenOnline ? 'reconnecting' : 'offline',
+        mode: isServerIdleClose ? 'offline' : this.hasEverBeenOnline ? 'reconnecting' : 'offline',
         submittingApprovalIds: new Set<string>(),
       });
-      this.scheduleReconnect();
+      if (!isServerIdleClose) {
+        this.scheduleReconnect();
+      }
     };
   }
 
@@ -470,6 +516,11 @@ export class LiveConnectionMachine {
   }
 
   private applySnapshot(serverEpoch: string, seq: number, snapshot: SessionSnapshot): void {
+    // Reject stale snapshots from the same server epoch so out-of-order
+    // responses can never roll back newer already-applied deltas (P0-4).
+    if (this.state.serverEpoch === serverEpoch && seq < this.state.lastSeq) {
+      return;
+    }
     const enteringOnline = this.state.mode !== 'online';
     this.hasEverBeenOnline = true;
     if (enteringOnline) {

@@ -366,11 +366,20 @@ async function main(): Promise<void> {
     );
   }
 
+  const cloudSleepMode = singleBoxMode || process.env.NEEKO_CLOUD_SLEEP_MODE === 'true';
+  const wsIdleTimeoutMs =
+    process.env.NEEKO_WS_IDLE_TIMEOUT_MS !== undefined
+      ? Math.max(0, Number(process.env.NEEKO_WS_IDLE_TIMEOUT_MS) || 0)
+      : cloudSleepMode
+        ? 20 * 60_000
+        : 0;
+
   const server = new GatewayServer({
     brainTransport: transport,
     internalToken,
     host,
     port,
+    wsIdleTimeoutMs,
     ownerAuth,
     clientDistDir: process.env.NEEKO_CLIENT_DIST_DIR?.trim() || undefined,
     emailProxy,

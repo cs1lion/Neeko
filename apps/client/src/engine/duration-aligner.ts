@@ -117,6 +117,12 @@ interface TrackedSegment {
   endOverflowMs: number;
 }
 
+export interface SegmentStepOutput {
+  timeScale: number;
+  holdActive: boolean;
+  shouldRelease: boolean;
+}
+
 /**
  * Headless runtime tracker that keeps the active 3D segment synchronized with
  * the speaker clock, dynamically recomputing time-warp & release boundaries when
@@ -187,16 +193,14 @@ export class SegmentDurationTracker {
   }
 
   /**
-   * Advances elapsed time on the active segment. Returns `{ shouldRelease: true }`
-   * once when the segment reaches its aligned release boundary.
+   * Zero-allocation hot-path step: writes alignment outputs into caller-owned `out`.
    */
-  public step(dtSec: number): {
-    readonly timeScale: number;
-    readonly holdActive: boolean;
-    readonly shouldRelease: boolean;
-  } {
+  public stepInto(dtSec: number, out: SegmentStepOutput): SegmentStepOutput {
     if (!this.active) {
-      return { timeScale: 1, holdActive: false, shouldRelease: false };
+      out.timeScale = 1;
+      out.holdActive = false;
+      out.shouldRelease = false;
+      return out;
     }
     if (dtSec > 0 && Number.isFinite(dtSec)) {
       this.active.elapsedMs += dtSec * 1000;
@@ -213,11 +217,22 @@ export class SegmentDurationTracker {
       !this.active.released &&
       this.active.elapsedMs >= this.active.plan.scaledClipDurationMs * 0.85;
 
-    return {
-      timeScale: this.active.plan.timeScale,
-      holdActive: inHoldPhase,
-      shouldRelease,
-    };
+    out.timeScale = this.active.plan.timeScale;
+    out.holdActive = inHoldPhase;
+    out.shouldRelease = shouldRelease;
+    return out;
+  }
+
+  /**
+   * Advances elapsed time on the active segment. Returns `{ shouldRelease: true }`
+   * once when the segment reaches its aligned release boundary.
+   */
+  public step(dtSec: number): {
+    readonly timeScale: number;
+    readonly holdActive: boolean;
+    readonly shouldRelease: boolean;
+  } {
+    return this.stepInto(dtSec, { timeScale: 1, holdActive: false, shouldRelease: false });
   }
 
   /** Called when the audio stitcher signals the segment's audio has ended. */
