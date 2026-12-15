@@ -2,6 +2,12 @@ import type { MToonMaterial } from '@pixiv/three-vrm';
 import * as THREE from 'three';
 import type { RenderingProfile } from '../rendering-profile.js';
 import {
+  attachAnimeMaterialToRoot,
+  createAnimeMaterialController,
+  syncAnimeMaterialController,
+  type AnimeMaterialController,
+} from '../shaders/anime-material-shader.js';
+import {
   applyDesktopCelHairSpecScale,
   patchVrmDesktopCelMaterials,
   type DesktopCelShaderHandle,
@@ -54,6 +60,8 @@ export interface ModelMaterialInspection {
 export interface SidecarTextures {
   readonly faceSdfTexture?: THREE.Texture | null;
   readonly hairSpecMaskTexture?: THREE.Texture | null;
+  readonly hairFlowMapTexture?: THREE.Texture | null;
+  readonly hairStrandMaskTexture?: THREE.Texture | null;
   readonly faceSdfDualChannel?: boolean;
 }
 
@@ -61,6 +69,7 @@ export interface AppliedRenderingProfileResult {
   readonly mtoonSnapshots: readonly MToonMaterialSnapshot[];
   readonly desktopCelHandles: readonly DesktopCelShaderHandle[];
   readonly faceSdfHandles: readonly FaceSdfShaderHandle[];
+  readonly animeMaterialController: AnimeMaterialController | null;
   readonly inspection: ModelMaterialInspection;
 }
 
@@ -303,6 +312,7 @@ export function applyRenderingProfileToRoot(
 
   let desktopCelHandles: DesktopCelShaderHandle[] = [];
   let faceSdfHandles: FaceSdfShaderHandle[] = [];
+  let animeMaterialController: AnimeMaterialController | null = null;
 
   if (materialRules.celExtension.enabled) {
     desktopCelHandles = patchVrmDesktopCelMaterials(
@@ -325,6 +335,15 @@ export function applyRenderingProfileToRoot(
         shadowStrength: materialRules.celExtension.faceSdf.shadowStrength,
         sssOuterColor: materialRules.celExtension.faceSdf.sssOuterHex,
         sssInnerColor: materialRules.celExtension.faceSdf.sssInnerHex,
+      });
+    }
+
+    if (materialRules.celExtension.animeMaterial?.enabled) {
+      animeMaterialController = createAnimeMaterialController();
+      attachAnimeMaterialToRoot(root, animeMaterialController);
+      syncAnimeMaterialController(animeMaterialController, materialRules.celExtension.animeMaterial, {
+        hairFlowMap: sidecarTextures.hairFlowMapTexture ?? null,
+        hairStrandMask: sidecarTextures.hairStrandMaskTexture ?? null,
       });
     }
   }
@@ -359,6 +378,7 @@ export function applyRenderingProfileToRoot(
     mtoonSnapshots,
     desktopCelHandles,
     faceSdfHandles,
+    animeMaterialController,
     inspection,
   };
 }

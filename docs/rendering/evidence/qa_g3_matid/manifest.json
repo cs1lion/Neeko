@@ -1,0 +1,1353 @@
+{
+  "capturedAt": "2026-12-15T02:14:17.891Z",
+  "url": "http://127.0.0.1:5178/?model=/models/neeko_g3_matid_v1.vrm",
+  "viewport": {
+    "width": 1440,
+    "height": 900,
+    "deviceScaleFactor": 1
+  },
+  "chrome": "chrome.exe",
+  "hairSpecDefault": 0,
+  "mtoonRimDefault": 1,
+  "mtoonShadeSoftnessDefault": 0,
+  "initialLoad": {
+    "loading": false,
+    "ready": true,
+    "dc": 61,
+    "tris": 167293,
+    "totalTris": 83959,
+    "canvas": {
+      "w": 1080,
+      "h": 852
+    }
+  },
+  "consoleErrors": [],
+  "exceptions": [],
+  "cases": [
+    {
+      "id": "front_full",
+      "request": {
+        "id": "front_full",
+        "preset": "正面全身"
+      },
+      "file": "docs/rendering/evidence/qa_g3_matid/front_full.png",
+      "bytes": 501422,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "state": {
+        "telemetry": {
+          "fps": 112,
+          "dc": 61,
+          "tris": "167,293"
+        },
+        "canvas": {
+          "width": 1080,
+          "height": 852
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0",
+          "Blink": "0",
+          "Mouth Aa": "0",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "36",
+        "headYaw": "0",
+        "headPitch": "0",
+        "hairSpecScale": "0",
+        "mtoonRim": "1",
+        "mtoonShadeSoftness": "0",
+        "activeControls": [
+          "桌面全屏",
+          "正面全身",
+          "自动",
+          "T-Pose（原生）",
+          "基线",
+          "AgX",
+          "Normal"
+        ]
+      }
+    },
+    {
+      "id": "face_closeup",
+      "request": {
+        "id": "face_closeup",
+        "preset": "面部特写"
+      },
+      "file": "docs/rendering/evidence/qa_g3_matid/face_closeup.png",
+      "bytes": 986270,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "state": {
+        "telemetry": {
+          "fps": 108,
+          "dc": 61,
+          "tris": "167,293"
+        },
+        "canvas": {
+          "width": 1080,
+          "height": 852
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0",
+          "Blink": "0",
+          "Mouth Aa": "0",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "36",
+        "headYaw": "0",
+        "headPitch": "0",
+        "hairSpecScale": "0",
+        "mtoonRim": "1",
+        "mtoonShadeSoftness": "0",
+        "activeControls": [
+          "桌面全屏",
+          "面部特写",
+          "自动",
+          "T-Pose（原生）",
+          "基线",
+          "AgX",
+          "Normal"
+        ]
+      }
+    },
+    {
+      "id": "left_45",
+      "request": {
+        "id": "left_45",
+        "preset": "左 45°"
+      },
+      "file": "docs/rendering/evidence/qa_g3_matid/left_45.png",
+      "bytes": 637394,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "state": {
+        "telemetry": {
+          "fps": 108,
+          "dc": 61,
+          "tris": "167,293"
+        },
+        "canvas": {
+          "width": 1080,
+          "height": 852
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0",
+          "Blink": "0",
+          "Mouth Aa": "0",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "36",
+        "headYaw": "0",
+        "headPitch": "0",
+        "hairSpecScale": "0",
+        "mtoonRim": "1",
+        "mtoonShadeSoftness": "0",
+        "activeControls": [
+          "桌面全屏",
+          "左 45°",
+          "自动",
+          "T-Pose（原生）",
+          "基线",
+          "AgX",
+          "Normal"
+        ]
+      }
+    },
+    {
+      "id": "right_45",
+      "request": {
+        "id": "right_45",
+        "preset": "右 45°"
+      },
+      "file": "docs/rendering/evidence/qa_g3_matid/right_45.png",
+      "bytes": 650777,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "state": {
+        "telemetry": {
+          "fps": 111,
+          "dc": 61,
+          "tris": "167,293"
+        },
+        "canvas": {
+          "width": 1080,
+          "height": 852
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0",
+          "Blink": "0",
+          "Mouth Aa": "0",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "36",
+        "headYaw": "0",
+        "headPitch": "0",
+        "hairSpecScale": "0",
+        "mtoonRim": "1",
+        "mtoonShadeSoftness": "0",
+        "activeControls": [
+          "桌面全屏",
+          "右 45°",
+          "自动",
+          "T-Pose（原生）",
+          "基线",
+          "AgX",
+          "Normal"
+        ]
+      }
+    },
+    {
+      "id": "left_side",
+      "request": {
+        "id": "left_side",
+        "preset": "左侧面"
+      },
+      "file": "docs/rendering/evidence/qa_g3_matid/left_side.png",
+      "bytes": 365336,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "state": {
+        "telemetry": {
+          "fps": 108,
+          "dc": 61,
+          "tris": "167,293"
+        },
+        "canvas": {
+          "width": 1080,
+          "height": 852
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0",
+          "Blink": "0",
+          "Mouth Aa": "0",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "36",
+        "headYaw": "0",
+        "headPitch": "0",
+        "hairSpecScale": "0",
+        "mtoonRim": "1",
+        "mtoonShadeSoftness": "0",
+        "activeControls": [
+          "桌面全屏",
+          "左侧面",
+          "自动",
+          "T-Pose（原生）",
+          "基线",
+          "AgX",
+          "Normal"
+        ]
+      }
+    },
+    {
+      "id": "right_side",
+      "request": {
+        "id": "right_side",
+        "preset": "右侧面"
+      },
+      "file": "docs/rendering/evidence/qa_g3_matid/right_side.png",
+      "bytes": 358091,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "state": {
+        "telemetry": {
+          "fps": 112,
+          "dc": 61,
+          "tris": "167,293"
+        },
+        "canvas": {
+          "width": 1080,
+          "height": 852
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0",
+          "Blink": "0",
+          "Mouth Aa": "0",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "36",
+        "headYaw": "0",
+        "headPitch": "0",
+        "hairSpecScale": "0",
+        "mtoonRim": "1",
+        "mtoonShadeSoftness": "0",
+        "activeControls": [
+          "桌面全屏",
+          "右侧面",
+          "自动",
+          "T-Pose（原生）",
+          "基线",
+          "AgX",
+          "Normal"
+        ]
+      }
+    },
+    {
+      "id": "back",
+      "request": {
+        "id": "back",
+        "preset": "背面"
+      },
+      "file": "docs/rendering/evidence/qa_g3_matid/back.png",
+      "bytes": 459954,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "state": {
+        "telemetry": {
+          "fps": 110,
+          "dc": 61,
+          "tris": "167,293"
+        },
+        "canvas": {
+          "width": 1080,
+          "height": 852
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0",
+          "Blink": "0",
+          "Mouth Aa": "0",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "36",
+        "headYaw": "0",
+        "headPitch": "0",
+        "hairSpecScale": "0",
+        "mtoonRim": "1",
+        "mtoonShadeSoftness": "0",
+        "activeControls": [
+          "桌面全屏",
+          "背面",
+          "自动",
+          "T-Pose（原生）",
+          "基线",
+          "AgX",
+          "Normal"
+        ]
+      }
+    },
+    {
+      "id": "hair_closeup",
+      "request": {
+        "id": "hair_closeup",
+        "preset": "头发特写"
+      },
+      "file": "docs/rendering/evidence/qa_g3_matid/hair_closeup.png",
+      "bytes": 780128,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "state": {
+        "telemetry": {
+          "fps": 108,
+          "dc": 61,
+          "tris": "167,293"
+        },
+        "canvas": {
+          "width": 1080,
+          "height": 852
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0",
+          "Blink": "0",
+          "Mouth Aa": "0",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "36",
+        "headYaw": "0",
+        "headPitch": "0",
+        "hairSpecScale": "0",
+        "mtoonRim": "1",
+        "mtoonShadeSoftness": "0",
+        "activeControls": [
+          "桌面全屏",
+          "头发特写",
+          "自动",
+          "T-Pose（原生）",
+          "基线",
+          "AgX",
+          "Normal"
+        ]
+      }
+    },
+    {
+      "id": "eye_closeup",
+      "request": {
+        "id": "eye_closeup",
+        "preset": "眼部特写"
+      },
+      "file": "docs/rendering/evidence/qa_g3_matid/eye_closeup.png",
+      "bytes": 1287884,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "state": {
+        "telemetry": {
+          "fps": 112,
+          "dc": 61,
+          "tris": "167,293"
+        },
+        "canvas": {
+          "width": 1080,
+          "height": 852
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0",
+          "Blink": "0",
+          "Mouth Aa": "0",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "36",
+        "headYaw": "0",
+        "headPitch": "0",
+        "hairSpecScale": "0",
+        "mtoonRim": "1",
+        "mtoonShadeSoftness": "0",
+        "activeControls": [
+          "桌面全屏",
+          "眼部特写",
+          "自动",
+          "T-Pose（原生）",
+          "基线",
+          "AgX",
+          "Normal"
+        ]
+      }
+    },
+    {
+      "id": "expr_happy",
+      "request": {
+        "id": "expr_happy",
+        "preset": "面部特写",
+        "expressions": {
+          "Happy": 0.85
+        }
+      },
+      "file": "docs/rendering/evidence/qa_g3_matid/expr_happy.png",
+      "bytes": 987603,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "state": {
+        "telemetry": {
+          "fps": 108,
+          "dc": 61,
+          "tris": "167,293"
+        },
+        "canvas": {
+          "width": 1080,
+          "height": 852
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0.85",
+          "Blink": "0",
+          "Mouth Aa": "0",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "36",
+        "headYaw": "0",
+        "headPitch": "0",
+        "hairSpecScale": "0",
+        "mtoonRim": "1",
+        "mtoonShadeSoftness": "0",
+        "activeControls": [
+          "桌面全屏",
+          "面部特写",
+          "自动",
+          "T-Pose（原生）",
+          "基线",
+          "AgX",
+          "Normal"
+        ]
+      }
+    },
+    {
+      "id": "expr_blink",
+      "request": {
+        "id": "expr_blink",
+        "preset": "面部特写",
+        "expressions": {
+          "Blink": 1
+        }
+      },
+      "file": "docs/rendering/evidence/qa_g3_matid/expr_blink.png",
+      "bytes": 976564,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "state": {
+        "telemetry": {
+          "fps": 107,
+          "dc": 61,
+          "tris": "167,293"
+        },
+        "canvas": {
+          "width": 1080,
+          "height": 852
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0",
+          "Blink": "1",
+          "Mouth Aa": "0",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "36",
+        "headYaw": "0",
+        "headPitch": "0",
+        "hairSpecScale": "0",
+        "mtoonRim": "1",
+        "mtoonShadeSoftness": "0",
+        "activeControls": [
+          "桌面全屏",
+          "面部特写",
+          "自动",
+          "T-Pose（原生）",
+          "基线",
+          "AgX",
+          "Normal"
+        ]
+      }
+    },
+    {
+      "id": "expr_mouth_aa",
+      "request": {
+        "id": "expr_mouth_aa",
+        "preset": "面部特写",
+        "expressions": {
+          "Mouth Aa": 0.8
+        }
+      },
+      "file": "docs/rendering/evidence/qa_g3_matid/expr_mouth_aa.png",
+      "bytes": 987009,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "state": {
+        "telemetry": {
+          "fps": 112,
+          "dc": 61,
+          "tris": "167,293"
+        },
+        "canvas": {
+          "width": 1080,
+          "height": 852
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0",
+          "Blink": "0",
+          "Mouth Aa": "0.8",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "36",
+        "headYaw": "0",
+        "headPitch": "0",
+        "hairSpecScale": "0",
+        "mtoonRim": "1",
+        "mtoonShadeSoftness": "0",
+        "activeControls": [
+          "桌面全屏",
+          "面部特写",
+          "自动",
+          "T-Pose（原生）",
+          "基线",
+          "AgX",
+          "Normal"
+        ]
+      }
+    },
+    {
+      "id": "face_light_sweep_neg60",
+      "request": {
+        "id": "face_light_sweep_neg60",
+        "preset": "面部特写",
+        "lightAzimuth": -60
+      },
+      "file": "docs/rendering/evidence/qa_g3_matid/face_light_sweep_neg60.png",
+      "bytes": 986434,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "state": {
+        "telemetry": {
+          "fps": 104,
+          "dc": 61,
+          "tris": "167,293"
+        },
+        "canvas": {
+          "width": 1080,
+          "height": 852
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0",
+          "Blink": "0",
+          "Mouth Aa": "0",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "-60",
+        "headYaw": "0",
+        "headPitch": "0",
+        "hairSpecScale": "0",
+        "mtoonRim": "1",
+        "mtoonShadeSoftness": "0",
+        "activeControls": [
+          "桌面全屏",
+          "面部特写",
+          "自动",
+          "T-Pose（原生）",
+          "基线",
+          "AgX",
+          "Normal"
+        ]
+      }
+    },
+    {
+      "id": "face_light_sweep_pos60",
+      "request": {
+        "id": "face_light_sweep_pos60",
+        "preset": "面部特写",
+        "lightAzimuth": 60
+      },
+      "file": "docs/rendering/evidence/qa_g3_matid/face_light_sweep_pos60.png",
+      "bytes": 988065,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "state": {
+        "telemetry": {
+          "fps": 104,
+          "dc": 61,
+          "tris": "167,293"
+        },
+        "canvas": {
+          "width": 1080,
+          "height": 852
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0",
+          "Blink": "0",
+          "Mouth Aa": "0",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "60",
+        "headYaw": "0",
+        "headPitch": "0",
+        "hairSpecScale": "0",
+        "mtoonRim": "1",
+        "mtoonShadeSoftness": "0",
+        "activeControls": [
+          "桌面全屏",
+          "面部特写",
+          "自动",
+          "T-Pose（原生）",
+          "基线",
+          "AgX",
+          "Normal"
+        ]
+      }
+    },
+    {
+      "id": "night_lamp_rim",
+      "request": {
+        "id": "night_lamp_rim",
+        "preset": "左 45°",
+        "lighting": "台灯夜景"
+      },
+      "file": "docs/rendering/evidence/qa_g3_matid/night_lamp_rim.png",
+      "bytes": 636219,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "state": {
+        "telemetry": {
+          "fps": 107,
+          "dc": 61,
+          "tris": "167,293"
+        },
+        "canvas": {
+          "width": 1080,
+          "height": 852
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0",
+          "Blink": "0",
+          "Mouth Aa": "0",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "36",
+        "headYaw": "0",
+        "headPitch": "0",
+        "hairSpecScale": "0",
+        "mtoonRim": "1",
+        "mtoonShadeSoftness": "0",
+        "activeControls": [
+          "桌面全屏",
+          "左 45°",
+          "自动",
+          "T-Pose（原生）",
+          "台灯夜景",
+          "AgX",
+          "Normal"
+        ]
+      }
+    },
+    {
+      "id": "mobile_390x844_silhouette",
+      "request": {
+        "id": "mobile_390x844_silhouette",
+        "preset": "正面全身",
+        "viewMode": "Silhouette",
+        "frameMode": "390×844 竖屏"
+      },
+      "file": "docs/rendering/evidence/qa_g3_matid/mobile_390x844_silhouette.png",
+      "bytes": 33153,
+      "png": {
+        "width": 386,
+        "height": 840
+      },
+      "state": {
+        "telemetry": {
+          "fps": 94,
+          "dc": 43,
+          "tris": "167,275"
+        },
+        "canvas": {
+          "width": 386,
+          "height": 840
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0",
+          "Blink": "0",
+          "Mouth Aa": "0",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "36",
+        "headYaw": "0",
+        "headPitch": "0",
+        "hairSpecScale": "0",
+        "mtoonRim": "1",
+        "mtoonShadeSoftness": "0",
+        "activeControls": [
+          "390×844 竖屏",
+          "正面全身",
+          "自动",
+          "T-Pose（原生）",
+          "基线",
+          "AgX",
+          "Silhouette"
+        ]
+      }
+    },
+    {
+      "id": "relaxed_front_full",
+      "request": {
+        "id": "relaxed_front_full",
+        "preset": "正面全身",
+        "poseMode": "放松站姿"
+      },
+      "file": "docs/rendering/evidence/qa_g3_matid/relaxed_front_full.png",
+      "bytes": 439721,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "state": {
+        "telemetry": {
+          "fps": 109,
+          "dc": 61,
+          "tris": "167,293"
+        },
+        "canvas": {
+          "width": 1080,
+          "height": 852
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0",
+          "Blink": "0",
+          "Mouth Aa": "0",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "36",
+        "headYaw": "0",
+        "headPitch": "0",
+        "hairSpecScale": "0",
+        "mtoonRim": "1",
+        "mtoonShadeSoftness": "0",
+        "activeControls": [
+          "桌面全屏",
+          "正面全身",
+          "自动",
+          "放松站姿",
+          "基线",
+          "AgX",
+          "Normal"
+        ]
+      }
+    },
+    {
+      "id": "relaxed_left_45",
+      "request": {
+        "id": "relaxed_left_45",
+        "preset": "左 45°",
+        "poseMode": "放松站姿"
+      },
+      "file": "docs/rendering/evidence/qa_g3_matid/relaxed_left_45.png",
+      "bytes": 554232,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "state": {
+        "telemetry": {
+          "fps": 108,
+          "dc": 61,
+          "tris": "167,293"
+        },
+        "canvas": {
+          "width": 1080,
+          "height": 852
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0",
+          "Blink": "0",
+          "Mouth Aa": "0",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "36",
+        "headYaw": "0",
+        "headPitch": "0",
+        "hairSpecScale": "0",
+        "mtoonRim": "1",
+        "mtoonShadeSoftness": "0",
+        "activeControls": [
+          "桌面全屏",
+          "左 45°",
+          "自动",
+          "放松站姿",
+          "基线",
+          "AgX",
+          "Normal"
+        ]
+      }
+    },
+    {
+      "id": "relaxed_back",
+      "request": {
+        "id": "relaxed_back",
+        "preset": "背面",
+        "poseMode": "放松站姿"
+      },
+      "file": "docs/rendering/evidence/qa_g3_matid/relaxed_back.png",
+      "bytes": 410711,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "state": {
+        "telemetry": {
+          "fps": 106,
+          "dc": 61,
+          "tris": "167,293"
+        },
+        "canvas": {
+          "width": 1080,
+          "height": 852
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0",
+          "Blink": "0",
+          "Mouth Aa": "0",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "36",
+        "headYaw": "0",
+        "headPitch": "0",
+        "hairSpecScale": "0",
+        "mtoonRim": "1",
+        "mtoonShadeSoftness": "0",
+        "activeControls": [
+          "桌面全屏",
+          "背面",
+          "自动",
+          "放松站姿",
+          "基线",
+          "AgX",
+          "Normal"
+        ]
+      }
+    },
+    {
+      "id": "relaxed_hair_closeup",
+      "request": {
+        "id": "relaxed_hair_closeup",
+        "preset": "头发特写",
+        "poseMode": "放松站姿"
+      },
+      "file": "docs/rendering/evidence/qa_g3_matid/relaxed_hair_closeup.png",
+      "bytes": 697600,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "state": {
+        "telemetry": {
+          "fps": 105,
+          "dc": 61,
+          "tris": "167,293"
+        },
+        "canvas": {
+          "width": 1080,
+          "height": 852
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0",
+          "Blink": "0",
+          "Mouth Aa": "0",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "36",
+        "headYaw": "0",
+        "headPitch": "0",
+        "hairSpecScale": "0",
+        "mtoonRim": "1",
+        "mtoonShadeSoftness": "0",
+        "activeControls": [
+          "桌面全屏",
+          "头发特写",
+          "自动",
+          "放松站姿",
+          "基线",
+          "AgX",
+          "Normal"
+        ]
+      }
+    },
+    {
+      "id": "relaxed_head_yaw_pos35",
+      "request": {
+        "id": "relaxed_head_yaw_pos35",
+        "preset": "面部特写",
+        "poseMode": "放松站姿",
+        "headYaw": 35
+      },
+      "file": "docs/rendering/evidence/qa_g3_matid/relaxed_head_yaw_pos35.png",
+      "bytes": 850618,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "state": {
+        "telemetry": {
+          "fps": 90,
+          "dc": 61,
+          "tris": "167,293"
+        },
+        "canvas": {
+          "width": 1080,
+          "height": 852
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0",
+          "Blink": "0",
+          "Mouth Aa": "0",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "36",
+        "headYaw": "35",
+        "headPitch": "0",
+        "hairSpecScale": "0",
+        "mtoonRim": "1",
+        "mtoonShadeSoftness": "0",
+        "activeControls": [
+          "桌面全屏",
+          "面部特写",
+          "自动",
+          "放松站姿",
+          "基线",
+          "AgX",
+          "Normal"
+        ]
+      }
+    },
+    {
+      "id": "relaxed_head_yaw_neg35",
+      "request": {
+        "id": "relaxed_head_yaw_neg35",
+        "preset": "面部特写",
+        "poseMode": "放松站姿",
+        "headYaw": -35
+      },
+      "file": "docs/rendering/evidence/qa_g3_matid/relaxed_head_yaw_neg35.png",
+      "bytes": 856063,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "state": {
+        "telemetry": {
+          "fps": 108,
+          "dc": 61,
+          "tris": "167,293"
+        },
+        "canvas": {
+          "width": 1080,
+          "height": 852
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0",
+          "Blink": "0",
+          "Mouth Aa": "0",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "36",
+        "headYaw": "-35",
+        "headPitch": "0",
+        "hairSpecScale": "0",
+        "mtoonRim": "1",
+        "mtoonShadeSoftness": "0",
+        "activeControls": [
+          "桌面全屏",
+          "面部特写",
+          "自动",
+          "放松站姿",
+          "基线",
+          "AgX",
+          "Normal"
+        ]
+      }
+    },
+    {
+      "id": "relaxed_head_pitch_down12",
+      "request": {
+        "id": "relaxed_head_pitch_down12",
+        "preset": "面部特写",
+        "poseMode": "放松站姿",
+        "headPitch": 12
+      },
+      "file": "docs/rendering/evidence/qa_g3_matid/relaxed_head_pitch_down12.png",
+      "bytes": 878011,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "state": {
+        "telemetry": {
+          "fps": 108,
+          "dc": 61,
+          "tris": "167,293"
+        },
+        "canvas": {
+          "width": 1080,
+          "height": 852
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0",
+          "Blink": "0",
+          "Mouth Aa": "0",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "36",
+        "headYaw": "0",
+        "headPitch": "12",
+        "hairSpecScale": "0",
+        "mtoonRim": "1",
+        "mtoonShadeSoftness": "0",
+        "activeControls": [
+          "桌面全屏",
+          "面部特写",
+          "自动",
+          "放松站姿",
+          "基线",
+          "AgX",
+          "Normal"
+        ]
+      }
+    },
+    {
+      "id": "g3_face_closeup_hair_spec0",
+      "request": {
+        "id": "g3_face_closeup_hair_spec0",
+        "preset": "面部特写",
+        "hairSpecScale": 0
+      },
+      "file": "docs/rendering/evidence/qa_g3_matid/g3_face_closeup_hair_spec0.png",
+      "bytes": 986270,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "state": {
+        "telemetry": {
+          "fps": 104,
+          "dc": 61,
+          "tris": "167,293"
+        },
+        "canvas": {
+          "width": 1080,
+          "height": 852
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0",
+          "Blink": "0",
+          "Mouth Aa": "0",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "36",
+        "headYaw": "0",
+        "headPitch": "0",
+        "hairSpecScale": "0",
+        "mtoonRim": "1",
+        "mtoonShadeSoftness": "0",
+        "activeControls": [
+          "桌面全屏",
+          "面部特写",
+          "自动",
+          "T-Pose（原生）",
+          "基线",
+          "AgX",
+          "Normal"
+        ]
+      }
+    },
+    {
+      "id": "g3_hair_closeup_hair_spec0",
+      "request": {
+        "id": "g3_hair_closeup_hair_spec0",
+        "preset": "头发特写",
+        "hairSpecScale": 0
+      },
+      "file": "docs/rendering/evidence/qa_g3_matid/g3_hair_closeup_hair_spec0.png",
+      "bytes": 780128,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "state": {
+        "telemetry": {
+          "fps": 104,
+          "dc": 61,
+          "tris": "167,293"
+        },
+        "canvas": {
+          "width": 1080,
+          "height": 852
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0",
+          "Blink": "0",
+          "Mouth Aa": "0",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "36",
+        "headYaw": "0",
+        "headPitch": "0",
+        "hairSpecScale": "0",
+        "mtoonRim": "1",
+        "mtoonShadeSoftness": "0",
+        "activeControls": [
+          "桌面全屏",
+          "头发特写",
+          "自动",
+          "T-Pose（原生）",
+          "基线",
+          "AgX",
+          "Normal"
+        ]
+      }
+    },
+    {
+      "id": "g3_eye_closeup_hair_spec0",
+      "request": {
+        "id": "g3_eye_closeup_hair_spec0",
+        "preset": "眼部特写",
+        "hairSpecScale": 0
+      },
+      "file": "docs/rendering/evidence/qa_g3_matid/g3_eye_closeup_hair_spec0.png",
+      "bytes": 1287884,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "state": {
+        "telemetry": {
+          "fps": 104,
+          "dc": 61,
+          "tris": "167,293"
+        },
+        "canvas": {
+          "width": 1080,
+          "height": 852
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0",
+          "Blink": "0",
+          "Mouth Aa": "0",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "36",
+        "headYaw": "0",
+        "headPitch": "0",
+        "hairSpecScale": "0",
+        "mtoonRim": "1",
+        "mtoonShadeSoftness": "0",
+        "activeControls": [
+          "桌面全屏",
+          "眼部特写",
+          "自动",
+          "T-Pose（原生）",
+          "基线",
+          "AgX",
+          "Normal"
+        ]
+      }
+    },
+    {
+      "id": "g3_relaxed_hair_closeup_hair_spec0",
+      "request": {
+        "id": "g3_relaxed_hair_closeup_hair_spec0",
+        "preset": "头发特写",
+        "poseMode": "放松站姿",
+        "hairSpecScale": 0
+      },
+      "file": "docs/rendering/evidence/qa_g3_matid/g3_relaxed_hair_closeup_hair_spec0.png",
+      "bytes": 697600,
+      "png": {
+        "width": 1080,
+        "height": 852
+      },
+      "state": {
+        "telemetry": {
+          "fps": 104,
+          "dc": 61,
+          "tris": "167,293"
+        },
+        "canvas": {
+          "width": 1080,
+          "height": 852
+        },
+        "expressions": {
+          "Neutral": "0",
+          "Happy": "0",
+          "Blink": "0",
+          "Mouth Aa": "0",
+          "Sad": "0",
+          "Angry": "0",
+          "Surprised": "0"
+        },
+        "azimuth": "36",
+        "headYaw": "0",
+        "headPitch": "0",
+        "hairSpecScale": "0",
+        "mtoonRim": "1",
+        "mtoonShadeSoftness": "0",
+        "activeControls": [
+          "桌面全屏",
+          "头发特写",
+          "自动",
+          "放松站姿",
+          "基线",
+          "AgX",
+          "Normal"
+        ]
+      }
+    }
+  ]
+}

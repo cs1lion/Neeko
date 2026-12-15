@@ -1,7 +1,9 @@
 import {
   applyRenderingProfileToRoot,
+  cloneRibbonMaterials,
   inspectModelMaterials,
   NEEKO_BASELINE_PROFILE,
+  type AnimeMaterialController,
   type DesktopCelShaderHandle,
   type FaceSdfShaderHandle,
   type ModelMaterialInspection,
@@ -28,6 +30,8 @@ export interface VrmModelMetrics {
 export interface VrmSidecarMaps {
   readonly faceSdfUrl?: string;
   readonly hairSpecMaskUrl?: string;
+  readonly hairFlowMapUrl?: string;
+  readonly hairStrandMaskUrl?: string;
 }
 
 export interface NormalizeVrmOptions {
@@ -35,6 +39,8 @@ export interface NormalizeVrmOptions {
   readonly profile?: RenderingProfile;
   readonly faceSdfTexture?: THREE.Texture | null;
   readonly hairSpecMaskTexture?: THREE.Texture | null;
+  readonly hairFlowMapTexture?: THREE.Texture | null;
+  readonly hairStrandMaskTexture?: THREE.Texture | null;
   readonly faceSdfDualChannel?: boolean;
   /** Optional hook invoked before Box3 height measurement & SpringBone reset (e.g. to apply a relaxed idle pose). */
   readonly onBeforeMeasurePose?: (vrm: VRM) => void;
@@ -43,7 +49,10 @@ export interface NormalizeVrmOptions {
 }
 
 export interface LoadVrmOptions
-  extends Omit<NormalizeVrmOptions, 'faceSdfTexture' | 'hairSpecMaskTexture'> {
+  extends Omit<
+    NormalizeVrmOptions,
+    'faceSdfTexture' | 'hairSpecMaskTexture' | 'hairFlowMapTexture' | 'hairStrandMaskTexture'
+  > {
   readonly basisPath?: string;
   readonly sidecarMaps?: VrmSidecarMaps;
   readonly displayName?: string;
@@ -57,8 +66,11 @@ export interface NormalizedVrmAsset {
   readonly mtoonSnapshots: readonly MToonMaterialSnapshot[];
   readonly desktopCelHandles: readonly DesktopCelShaderHandle[];
   readonly faceSdfHandles: readonly FaceSdfShaderHandle[];
+  readonly animeMaterialController?: AnimeMaterialController | null;
   readonly faceSdfTexture: THREE.Texture | null;
   readonly hairSpecMaskTexture: THREE.Texture | null;
+  readonly hairFlowMapTexture?: THREE.Texture | null;
+  readonly hairStrandMaskTexture?: THREE.Texture | null;
   readonly materials: ModelMaterialInspection;
 }
 
@@ -257,15 +269,28 @@ export function initializeNormalizedVrm(
 
   const metaVersion: '0' | '1' = vrm.meta?.metaVersion === '0' ? '0' : '1';
   const metrics: VrmModelMetrics = { height, headY, chestY };
+  const profile = options.profile ?? NEEKO_BASELINE_PROFILE;
   const faceSdfTexture = options.faceSdfTexture ?? null;
   const hairSpecMaskTexture = options.hairSpecMaskTexture ?? null;
+  const hairFlowMapTexture = options.hairFlowMapTexture ?? null;
+  const hairStrandMaskTexture = options.hairStrandMaskTexture ?? null;
+
+  if (
+    profile.materialRules.celExtension.enabled &&
+    profile.materialRules.celExtension.animeMaterial?.enabled &&
+    profile.materialRules.celExtension.animeMaterial.accessoryStylized
+  ) {
+    cloneRibbonMaterials(vrm.scene);
+  }
 
   const applied = applyRenderingProfileToRoot(
     vrm.scene,
-    options.profile ?? NEEKO_BASELINE_PROFILE,
+    profile,
     {
       faceSdfTexture,
       hairSpecMaskTexture,
+      hairFlowMapTexture,
+      hairStrandMaskTexture,
       faceSdfDualChannel: options.faceSdfDualChannel,
     },
     options.renderer,
@@ -283,8 +308,11 @@ export function initializeNormalizedVrm(
     mtoonSnapshots: applied.mtoonSnapshots,
     desktopCelHandles: applied.desktopCelHandles,
     faceSdfHandles: applied.faceSdfHandles,
+    animeMaterialController: applied.animeMaterialController,
     faceSdfTexture,
     hairSpecMaskTexture,
+    hairFlowMapTexture,
+    hairStrandMaskTexture,
     materials: applied.inspection,
   };
 }
@@ -315,25 +343,36 @@ export async function loadVrmFromUrl(
     const blobUrl = URL.createObjectURL(new Blob([buffer], { type: 'model/gltf-binary' }));
     try {
       const loader = createVrmGltfLoader(options.renderer, options.basisPath);
-      const [gltf, faceSdfTex, hairSpecMaskTex] = await Promise.all([
-        loader.loadAsync(blobUrl),
-        options.sidecarMaps?.faceSdfUrl
-          ? loadNoColorTexture(options.sidecarMaps.faceSdfUrl)
-          : Promise.resolve(null),
-        options.sidecarMaps?.hairSpecMaskUrl
-          ? loadNoColorTexture(options.sidecarMaps.hairSpecMaskUrl)
-          : Promise.resolve(null),
-      ]);
+      const [gltf, faceSdfTex, hairSpecMaskTex, hairFlowMapTex, hairStrandMaskTex] =
+        await Promise.all([
+          loader.loadAsync(blobUrl),
+          options.sidecarMaps?.faceSdfUrl
+            ? loadNoColorTexture(options.sidecarMaps.faceSdfUrl)
+            : Promise.resolve(null),
+          options.sidecarMaps?.hairSpecMaskUrl
+            ? loadNoColorTexture(options.sidecarMaps.hairSpecMaskUrl)
+            : Promise.resolve(null),
+          options.sidecarMaps?.hairFlowMapUrl
+            ? loadNoColorTexture(options.sidecarMaps.hairFlowMapUrl)
+            : Promise.resolve(null),
+          options.sidecarMaps?.hairStrandMaskUrl
+            ? loadNoColorTexture(options.sidecarMaps.hairStrandMaskUrl)
+            : Promise.resolve(null),
+        ]);
       const vrm = (gltf.userData as { vrm?: VRM }).vrm;
       if (!vrm) {
         faceSdfTex?.dispose();
         hairSpecMaskTex?.dispose();
+        hairFlowMapTex?.dispose();
+        hairStrandMaskTex?.dispose();
         return null;
       }
       return initializeNormalizedVrm(vrm, options.displayName ?? inferDisplayNameFromUrl(url), {
         ...options,
         faceSdfTexture: faceSdfTex,
         hairSpecMaskTexture: hairSpecMaskTex,
+        hairFlowMapTexture: hairFlowMapTex,
+        hairStrandMaskTexture: hairStrandMaskTex,
       });
     } finally {
       URL.revokeObjectURL(blobUrl);
@@ -359,25 +398,36 @@ export async function loadVrmFromFile(
   const blobUrl = URL.createObjectURL(file);
   try {
     const loader = createVrmGltfLoader(options.renderer, options.basisPath);
-    const [gltf, faceSdfTex, hairSpecMaskTex] = await Promise.all([
-      loader.loadAsync(blobUrl),
-      options.sidecarMaps?.faceSdfUrl
-        ? loadNoColorTexture(options.sidecarMaps.faceSdfUrl)
-        : Promise.resolve(null),
-      options.sidecarMaps?.hairSpecMaskUrl
-        ? loadNoColorTexture(options.sidecarMaps.hairSpecMaskUrl)
-        : Promise.resolve(null),
-    ]);
+    const [gltf, faceSdfTex, hairSpecMaskTex, hairFlowMapTex, hairStrandMaskTex] =
+      await Promise.all([
+        loader.loadAsync(blobUrl),
+        options.sidecarMaps?.faceSdfUrl
+          ? loadNoColorTexture(options.sidecarMaps.faceSdfUrl)
+          : Promise.resolve(null),
+        options.sidecarMaps?.hairSpecMaskUrl
+          ? loadNoColorTexture(options.sidecarMaps.hairSpecMaskUrl)
+          : Promise.resolve(null),
+        options.sidecarMaps?.hairFlowMapUrl
+          ? loadNoColorTexture(options.sidecarMaps.hairFlowMapUrl)
+          : Promise.resolve(null),
+        options.sidecarMaps?.hairStrandMaskUrl
+          ? loadNoColorTexture(options.sidecarMaps.hairStrandMaskUrl)
+          : Promise.resolve(null),
+      ]);
     const vrm = (gltf.userData as { vrm?: VRM }).vrm;
     if (!vrm) {
       faceSdfTex?.dispose();
       hairSpecMaskTex?.dispose();
+      hairFlowMapTex?.dispose();
+      hairStrandMaskTex?.dispose();
       throw new Error('模型已读取，但不包含合法的 VRM 0.x / 1.0 人形扩展数据。');
     }
     return initializeNormalizedVrm(vrm, options.displayName ?? file.name, {
       ...options,
       faceSdfTexture: faceSdfTex,
       hairSpecMaskTexture: hairSpecMaskTex,
+      hairFlowMapTexture: hairFlowMapTex,
+      hairStrandMaskTexture: hairStrandMaskTex,
     });
   } finally {
     URL.revokeObjectURL(blobUrl);
@@ -465,6 +515,7 @@ export function inspectVrmStructure(vrm: VRM): VrmStructureInspection {
  */
 export function disposeNormalizedVrm(asset: NormalizedVrmAsset | null | undefined): void {
   if (!asset) return;
+  asset.animeMaterialController?.dispose();
   for (let i = 0; i < asset.faceSdfHandles.length; i++) {
     asset.faceSdfHandles[i]?.dispose();
   }
@@ -473,6 +524,8 @@ export function disposeNormalizedVrm(asset: NormalizedVrmAsset | null | undefine
   }
   asset.faceSdfTexture?.dispose();
   asset.hairSpecMaskTexture?.dispose();
+  asset.hairFlowMapTexture?.dispose();
+  asset.hairStrandMaskTexture?.dispose();
   try {
     VRMUtils.deepDispose(asset.vrm.scene);
   } catch {

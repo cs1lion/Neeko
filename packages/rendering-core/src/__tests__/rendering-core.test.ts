@@ -4,12 +4,17 @@ import { describe, expect, it } from 'vitest';
 import {
   applyLookTuningToMToonSnapshots,
   applyRenderingProfileToRoot,
+  cloneRibbonMaterials,
   computeTurntableLightPosition,
   DesktopCelProfile,
+  injectAnimeMaterialGlsl,
   inspectModelMaterials,
   isMToonMaterial,
+  NEEKO_ANIME_V1_CAL_ACES_PROFILE,
+  NEEKO_ANIME_V1_CAL_AGX_PROFILE,
   NEEKO_BASELINE_PROFILE,
   parseRenderingProfile,
+  resolveAnimeMaterialRole,
   resolveDesktopCelProfile,
   serializeRenderingProfile,
   snapshotMToonMaterials,
@@ -222,6 +227,179 @@ describe('@neeko/rendering-core', () => {
       expect(resolveDesktopCelProfile('Jacket_Outer')).toBe(DesktopCelProfile.Cloth);
       expect(resolveDesktopCelProfile('CatEars_Headband')).toBe(DesktopCelProfile.Cloth);
       expect(resolveDesktopCelProfile('Face_00_SKIN')).toBe(DesktopCelProfile.Skin);
+    });
+  });
+
+  describe('Anime Material & Lighting v1 integration', () => {
+    it('round-trips NEEKO_ANIME_V1_CAL_ACES_PROFILE and NEEKO_ANIME_V1_CAL_AGX_PROFILE cleanly', () => {
+      expect(parseRenderingProfile(serializeRenderingProfile(NEEKO_ANIME_V1_CAL_ACES_PROFILE))).toEqual(
+        NEEKO_ANIME_V1_CAL_ACES_PROFILE,
+      );
+      expect(parseRenderingProfile(serializeRenderingProfile(NEEKO_ANIME_V1_CAL_AGX_PROFILE))).toEqual(
+        NEEKO_ANIME_V1_CAL_AGX_PROFILE,
+      );
+      expect(NEEKO_ANIME_V1_CAL_ACES_PROFILE.renderer.toneMapping).toBe('ACES');
+      expect(NEEKO_ANIME_V1_CAL_AGX_PROFILE.renderer.toneMapping).toBe('AgX');
+      expect(NEEKO_ANIME_V1_CAL_ACES_PROFILE.lighting.fillLight?.enabled).toBe(true);
+      expect(NEEKO_ANIME_V1_CAL_ACES_PROFILE.materialRules.celExtension.hairSpecScale).toBe(0);
+      expect(NEEKO_ANIME_V1_CAL_ACES_PROFILE.materialRules.celExtension.animeMaterial?.hairMode).toBe(
+        'flow_dual_color',
+      );
+      // Baseline remains strictly opt-out / unchanged
+      expect(NEEKO_BASELINE_PROFILE.lighting.fillLight).toBeUndefined();
+      expect(NEEKO_BASELINE_PROFILE.materialRules.celExtension.animeMaterial).toBeUndefined();
+    });
+
+    it('rejects invalid animeMaterial hairMode or shadingProfileMode', () => {
+      expect(() =>
+        parseRenderingProfile({
+          ...NEEKO_ANIME_V1_CAL_ACES_PROFILE,
+          materialRules: {
+            ...NEEKO_ANIME_V1_CAL_ACES_PROFILE.materialRules,
+            celExtension: {
+              ...NEEKO_ANIME_V1_CAL_ACES_PROFILE.materialRules.celExtension,
+              animeMaterial: {
+                ...NEEKO_ANIME_V1_CAL_ACES_PROFILE.materialRules.celExtension.animeMaterial!,
+                hairMode: 'invalid_mode' as never,
+              },
+            },
+          },
+        }),
+      ).toThrow(/hairMode/);
+
+      expect(() =>
+        parseRenderingProfile({
+          ...NEEKO_ANIME_V1_CAL_ACES_PROFILE,
+          materialRules: {
+            ...NEEKO_ANIME_V1_CAL_ACES_PROFILE.materialRules,
+            celExtension: {
+              ...NEEKO_ANIME_V1_CAL_ACES_PROFILE.materialRules.celExtension,
+              animeMaterial: {
+                ...NEEKO_ANIME_V1_CAL_ACES_PROFILE.materialRules.celExtension.animeMaterial!,
+                shadingProfileMode: 'hard_step' as never,
+              },
+            },
+          },
+        }),
+      ).toThrow(/shadingProfileMode/);
+    });
+
+    it('clones ribbon materials with zero extra slots and resolves anime roles cleanly', () => {
+      const root = new THREE.Group();
+      const geom = new THREE.BoxGeometry(1, 1, 1);
+      const sharedCloth = new MToonMaterial({ name: 'Cloth_Dark' });
+      const metalMat = new MToonMaterial({ name: 'Hair_Metal_Clip' });
+      const crystalMat = new MToonMaterial({ name: 'Chest_Crystal' });
+      const hairMat = new MToonMaterial({ name: 'Hair_Front' });
+
+      const skirtMesh = new THREE.Mesh(geom, sharedCloth);
+      skirtMesh.name = 'Skirt_Main';
+      const ribbonMesh = new THREE.Mesh(geom, [sharedCloth, sharedCloth]);
+      ribbonMesh.name = 'Spring_04_ribbons';
+
+      root.add(skirtMesh, ribbonMesh);
+
+      const summary = cloneRibbonMaterials(root);
+      expect(summary.meshNames).toEqual(['Spring_04_ribbons']);
+      expect(summary.slotCount).toBe(2);
+      expect(Array.isArray(ribbonMesh.material)).toBe(true);
+      const clonedSlots = ribbonMesh.material as THREE.Material[];
+      expect(clonedSlots).toHaveLength(2);
+      expect(clonedSlots[0]).not.toBe(sharedCloth);
+      expect(resolveAnimeMaterialRole(clonedSlots[0], ribbonMesh)).toBe('ribbon');
+      expect(resolveAnimeMaterialRole(sharedCloth, skirtMesh)).toBe('cloth');
+      expect(resolveAnimeMaterialRole(metalMat)).toBe('metal');
+      expect(resolveAnimeMaterialRole(crystalMat)).toBe('crystal');
+      expect(resolveAnimeMaterialRole(hairMat)).toBe('hair');
+
+      // Idempotent on second call
+      expect(cloneRibbonMaterials(root).slotCount).toBe(0);
+
+      geom.dispose();
+      sharedCloth.dispose();
+      clonedSlots.forEach((m) => m.dispose());
+      metalMat.dispose();
+      crystalMat.dispose();
+      hairMat.dispose();
+    });
+
+    it('injects anime material GLSL onto DesktopCel anchors and is idempotent', () => {
+      const vert = 'void main() {\n  gl_Position = vec4(0.0);\n}';
+      const frag = [
+        'struct MToonMaterial { vec3 diffuseColor; float shadingShift; };',
+        'void RE_Direct_MToon() {',
+        '  float shading = getShading( dotNL, shadow, material.shadingShift );',
+        '  reflectedLight.directDiffuse += computeDesktopCelSpecular( geometryNormal, geometryViewDir, directLight.direction, directLight.color, shading, material.diffuseColor );',
+        '}',
+      ].join('\n');
+
+      const first = injectAnimeMaterialGlsl(vert, frag);
+      expect(first.injected).toBe(true);
+      expect(first.alreadyInjected).toBe(false);
+      expect(first.fragmentShader).toContain('animeMatApplyShading(');
+      expect(first.fragmentShader).toContain('animeMatSpecular(');
+
+      const second = injectAnimeMaterialGlsl(first.vertexShader, first.fragmentShader);
+      expect(second.injected).toBe(true);
+      expect(second.alreadyInjected).toBe(true);
+    });
+
+    it('attaches animeMaterialController only when enabled and restores cleanly on dispose', () => {
+      const root = new THREE.Group();
+      const geom = new THREE.BoxGeometry(1, 1, 1);
+      const hairMat = new MToonMaterial({ name: 'Hair_Main' });
+      const outlineMat = new MToonMaterial({ name: 'Hair_Main (outline)' });
+      (outlineMat as unknown as { isOutline: boolean }).isOutline = true;
+      const origShift = hairMat.shadingShiftFactor;
+      const origShade = hairMat.shadeColorFactor.clone();
+
+      root.add(new THREE.Mesh(geom, hairMat));
+      root.add(new THREE.Mesh(geom, outlineMat));
+
+      const baselineRes = applyRenderingProfileToRoot(root, NEEKO_BASELINE_PROFILE);
+      expect(baselineRes.animeMaterialController).toBeNull();
+      baselineRes.faceSdfHandles.forEach((h) => h.dispose());
+      baselineRes.desktopCelHandles.forEach((h) => h.dispose());
+
+      const flowTex = new THREE.DataTexture(new Uint8Array([128, 128, 255, 255]), 1, 1);
+      const strandTex = new THREE.DataTexture(new Uint8Array([200, 200, 200, 255]), 1, 1);
+      const animeRes = applyRenderingProfileToRoot(root, NEEKO_ANIME_V1_CAL_ACES_PROFILE, {
+        hairFlowMapTexture: flowTex,
+        hairStrandMaskTexture: strandTex,
+      });
+
+      expect(animeRes.animeMaterialController).not.toBeNull();
+      const ctrl = animeRes.animeMaterialController!;
+      expect(ctrl.attachedMaterials.has(hairMat)).toBe(true);
+      expect(ctrl.attachedMaterials.has(outlineMat)).toBe(false);
+      expect(ctrl.skippedOutlineCount).toBe(1);
+      expect(ctrl.uniforms.uAnimeHairMode.value).toBe(4);
+      expect(ctrl.uniforms.uAnimeShadeMode.value).toBe(1);
+      expect(ctrl.uniforms.uAnimeHasHairFlowMap.value).toBe(1);
+      expect(ctrl.uniforms.uAnimeHasHairStrandMask.value).toBe(1);
+      expect(ctrl.uniforms.uAnimeAccMetal.value).toBe(1);
+      expect(ctrl.uniforms.uAnimeAccCrystal.value).toBe(1);
+      expect(ctrl.uniforms.uAnimeAccRibbon.value).toBe(1);
+      // Legacy DesktopCel hair specular is disabled when hairSpecScale === 0
+      const hairCelHandle = animeRes.desktopCelHandles.find((h) => h.material === hairMat);
+      expect(hairCelHandle?.uniforms.uCelSpecIntensity.value).toBe(0);
+      // Hair shift adjusted by flow_dual_color
+      expect(hairMat.shadingShiftFactor).toBeCloseTo(origShift + 0.06, 5);
+
+      // Dispose restores hair shade & shift cleanly
+      ctrl.dispose();
+      expect(hairMat.shadingShiftFactor).toBeCloseTo(origShift, 6);
+      expect(hairMat.shadeColorFactor.r).toBeCloseTo(origShade.r, 6);
+      expect(hairMat.shadeColorFactor.g).toBeCloseTo(origShade.g, 6);
+      expect(hairMat.shadeColorFactor.b).toBeCloseTo(origShade.b, 6);
+
+      animeRes.faceSdfHandles.forEach((h) => h.dispose());
+      animeRes.desktopCelHandles.forEach((h) => h.dispose());
+      flowTex.dispose();
+      strandTex.dispose();
+      geom.dispose();
+      hairMat.dispose();
+      outlineMat.dispose();
     });
   });
 });

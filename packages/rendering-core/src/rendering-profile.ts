@@ -1,5 +1,11 @@
 import type { LookDevToneMappingMode } from './lookdev-qa.js';
 import {
+  DEFAULT_ANIME_MATERIAL_CONFIG,
+  type AnimeHairMode,
+  type AnimeMaterialExtensionConfig,
+  type AnimeShadingProfileMode,
+} from './shaders/anime-material-shader.js';
+import {
   DEFAULT_FACE_SDF_SSS_INNER_HEX,
   DEFAULT_FACE_SDF_SSS_OUTER_HEX,
 } from './shaders/face-sdf-shader.js';
@@ -36,8 +42,17 @@ export interface IblProfileConfig {
   readonly intensity: number;
 }
 
+export interface FillLightProfileConfig {
+  readonly enabled: boolean;
+  readonly azimuthDeg: number;
+  readonly elevationDeg: number;
+  readonly intensity: number;
+  readonly colorHex: string;
+}
+
 export interface LightingProfileConfig {
   readonly keyLight: KeyLightProfileConfig;
+  readonly fillLight?: FillLightProfileConfig;
   readonly rimLight: RimLightProfileConfig;
   readonly ambient: AmbientLightProfileConfig;
   readonly ibl: IblProfileConfig;
@@ -97,6 +112,12 @@ export interface CelExtensionProfileConfig {
    */
   readonly hairSpecScale?: number;
   readonly faceSdf: FaceSdfProfileConfig;
+  /**
+   * Optional calibrated Anime Material extension (flow-map dual-lobe hair,
+   * stylized metal/crystal/ribbon accessories, and role-aware soft-profile shading).
+   * Omitted in `NEEKO_BASELINE_PROFILE` for zero-regression backward compatibility.
+   */
+  readonly animeMaterial?: AnimeMaterialExtensionConfig;
 }
 
 export interface MToonTuningProfileConfig {
@@ -212,8 +233,84 @@ export const NEEKO_BASELINE_PROFILE: RenderingProfile = {
   },
 };
 
+/**
+ * Calibrated Anime Material & Lighting v1 Champion Profile (ACES Filmic @ 0.98):
+ * - Layered key (1.25 @ 32°/32°) + cool fill (0.42 @ -55°/18°) + rim (1.45) + lowered ambient (0.42) & IBL (0.20)
+ * - Flow-map dual-lobe anisotropic hair (`flow_dual_color`) + legacy DesktopCel hairSpecScale disabled (0)
+ * - Stylized multi-material accessories (metal, translucent crystal, satin/fuzz ribbons) + soft_profile shading
+ */
+export const NEEKO_ANIME_V1_CAL_ACES_PROFILE: RenderingProfile = {
+  ...NEEKO_BASELINE_PROFILE,
+  name: 'neeko-anime-v1-cal-aces',
+  renderer: {
+    ...NEEKO_BASELINE_PROFILE.renderer,
+    toneMapping: 'ACES',
+    exposure: 0.98,
+  },
+  lighting: {
+    keyLight: {
+      azimuthDeg: 32,
+      elevationDeg: 32,
+      intensity: 1.25,
+      colorHex: '#fff0dc',
+    },
+    fillLight: {
+      enabled: true,
+      azimuthDeg: -55,
+      elevationDeg: 18,
+      intensity: 0.42,
+      colorHex: '#bcc8ff',
+    },
+    rimLight: {
+      intensity: 1.45,
+      colorHex: '#9fc2ff',
+    },
+    ambient: {
+      intensity: 0.42,
+      colorHex: '#f2eeff',
+    },
+    ibl: {
+      enabled: true,
+      intensity: 0.2,
+    },
+  },
+  materialRules: {
+    ...NEEKO_BASELINE_PROFILE.materialRules,
+    celExtension: {
+      ...NEEKO_BASELINE_PROFILE.materialRules.celExtension,
+      hairSpecScale: 0,
+      animeMaterial: { ...DEFAULT_ANIME_MATERIAL_CONFIG },
+    },
+  },
+};
+
+/**
+ * AgX-compatible variant of `NEEKO_ANIME_V1_CAL_ACES_PROFILE` for scenes or
+ * render targets locked to AgX tone mapping.
+ */
+export const NEEKO_ANIME_V1_CAL_AGX_PROFILE: RenderingProfile = {
+  ...NEEKO_ANIME_V1_CAL_ACES_PROFILE,
+  name: 'neeko-anime-v1-cal-agx',
+  renderer: {
+    ...NEEKO_ANIME_V1_CAL_ACES_PROFILE.renderer,
+    toneMapping: 'AgX',
+  },
+};
+
 const VALID_TONE_MAPPINGS = new Set<LookDevToneMappingMode>(['AgX', 'Neutral', 'ACES']);
 const VALID_SHADER_MODELS = new Set<MaterialShaderModel>(['mtoon', 'pbr']);
+const VALID_ANIME_HAIR_MODES = new Set<AnimeHairMode>([
+  'off',
+  'art_mask',
+  'flow_single',
+  'flow_dual',
+  'flow_dual_color',
+]);
+const VALID_ANIME_SHADING_MODES = new Set<AnimeShadingProfileMode>([
+  'stock',
+  'soft_profile',
+  'ramp3',
+]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -319,6 +416,18 @@ export function parseRenderingProfile(input: string | unknown): RenderingProfile
   const ambientObj = expectObject(lightingObj, 'ambient', 'lighting');
   const iblObj = expectObject(lightingObj, 'ibl', 'lighting');
 
+  let fillLight: FillLightProfileConfig | undefined;
+  if (lightingObj.fillLight !== undefined) {
+    const fillObj = expectObject(lightingObj, 'fillLight', 'lighting');
+    fillLight = {
+      enabled: expectBoolean(fillObj, 'enabled', 'lighting.fillLight'),
+      azimuthDeg: expectFiniteNumber(fillObj, 'azimuthDeg', 'lighting.fillLight', -360, 360),
+      elevationDeg: expectFiniteNumber(fillObj, 'elevationDeg', 'lighting.fillLight', 0, 90),
+      intensity: expectFiniteNumber(fillObj, 'intensity', 'lighting.fillLight', 0, 10),
+      colorHex: expectNonEmptyString(fillObj, 'colorHex', 'lighting.fillLight'),
+    };
+  }
+
   const lighting: LightingProfileConfig = {
     keyLight: {
       azimuthDeg: expectFiniteNumber(keyLightObj, 'azimuthDeg', 'lighting.keyLight', -360, 360),
@@ -326,6 +435,7 @@ export function parseRenderingProfile(input: string | unknown): RenderingProfile
       intensity: expectFiniteNumber(keyLightObj, 'intensity', 'lighting.keyLight', 0, 10),
       colorHex: expectNonEmptyString(keyLightObj, 'colorHex', 'lighting.keyLight'),
     },
+    ...(fillLight ? { fillLight } : {}),
     rimLight: {
       intensity: expectFiniteNumber(rimLightObj, 'intensity', 'lighting.rimLight', 0, 10),
       colorHex: expectNonEmptyString(rimLightObj, 'colorHex', 'lighting.rimLight'),
@@ -392,6 +502,78 @@ export function parseRenderingProfile(input: string | unknown): RenderingProfile
     };
   }
 
+  let animeMaterial: AnimeMaterialExtensionConfig | undefined;
+  if (celObj.animeMaterial !== undefined) {
+    const animeObj = expectObject(celObj, 'animeMaterial', 'materialRules.celExtension');
+    const hairMode = animeObj.hairMode;
+    if (typeof hairMode !== 'string' || !VALID_ANIME_HAIR_MODES.has(hairMode as AnimeHairMode)) {
+      throw new Error(
+        'Invalid RenderingProfile: "materialRules.celExtension.animeMaterial.hairMode" must be off | art_mask | flow_single | flow_dual | flow_dual_color',
+      );
+    }
+    const shadingProfileMode = animeObj.shadingProfileMode;
+    if (
+      typeof shadingProfileMode !== 'string' ||
+      !VALID_ANIME_SHADING_MODES.has(shadingProfileMode as AnimeShadingProfileMode)
+    ) {
+      throw new Error(
+        'Invalid RenderingProfile: "materialRules.celExtension.animeMaterial.shadingProfileMode" must be stock | soft_profile | ramp3',
+      );
+    }
+    animeMaterial = {
+      enabled: expectBoolean(animeObj, 'enabled', 'materialRules.celExtension.animeMaterial'),
+      hairMode: hairMode as AnimeHairMode,
+      hairLobe1Strength: expectFiniteNumber(
+        animeObj,
+        'hairLobe1Strength',
+        'materialRules.celExtension.animeMaterial',
+        0,
+        3,
+      ),
+      hairLobe2Strength: expectFiniteNumber(
+        animeObj,
+        'hairLobe2Strength',
+        'materialRules.celExtension.animeMaterial',
+        0,
+        3,
+      ),
+      hairColorRimStrength: expectFiniteNumber(
+        animeObj,
+        'hairColorRimStrength',
+        'materialRules.celExtension.animeMaterial',
+        0,
+        3,
+      ),
+      accessoryStylized: expectBoolean(
+        animeObj,
+        'accessoryStylized',
+        'materialRules.celExtension.animeMaterial',
+      ),
+      crystalTranslucencyStrength: expectFiniteNumber(
+        animeObj,
+        'crystalTranslucencyStrength',
+        'materialRules.celExtension.animeMaterial',
+        0,
+        4,
+      ),
+      ribbonSheenStrength: expectFiniteNumber(
+        animeObj,
+        'ribbonSheenStrength',
+        'materialRules.celExtension.animeMaterial',
+        0,
+        3,
+      ),
+      ribbonFuzzStrength: expectFiniteNumber(
+        animeObj,
+        'ribbonFuzzStrength',
+        'materialRules.celExtension.animeMaterial',
+        0,
+        3,
+      ),
+      shadingProfileMode: shadingProfileMode as AnimeShadingProfileMode,
+    };
+  }
+
   const materialRules: MaterialRulesProfileConfig = {
     shaderModel: shaderModel as MaterialShaderModel,
     maxAnisotropy: expectFiniteNumber(matObj, 'maxAnisotropy', 'materialRules', 1, 16),
@@ -410,6 +592,7 @@ export function parseRenderingProfile(input: string | unknown): RenderingProfile
         sssOuterHex: expectNonEmptyString(faceSdfObj, 'sssOuterHex', 'materialRules.celExtension.faceSdf'),
         sssInnerHex: expectNonEmptyString(faceSdfObj, 'sssInnerHex', 'materialRules.celExtension.faceSdf'),
       },
+      ...(animeMaterial ? { animeMaterial } : {}),
     },
     mtoonTuning: {
       rimLightIntensity: expectFiniteNumber(mtoonTuningObj, 'rimLightIntensity', 'materialRules.mtoonTuning', 0, 2),
