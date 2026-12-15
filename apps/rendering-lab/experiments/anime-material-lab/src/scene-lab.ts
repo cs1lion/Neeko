@@ -519,14 +519,19 @@ export class AnimeMaterialLab {
       slotCount: 0,
     };
 
-    const vrmPromise = loadVrmFromUrl(DEFAULT_VRM_URL, {
+    const queryModel = new URLSearchParams(window.location.search).get('model');
+    const vrmUrl =
+      queryModel && /^\/models\/[a-zA-Z0-9._-]+\.vrm$/.test(queryModel) ? queryModel : DEFAULT_VRM_URL;
+    const displayName = vrmUrl.split('/').pop() ?? 'neeko.vrm';
+
+    const vrmPromise = loadVrmFromUrl(vrmUrl, {
       renderer: this.renderer,
       profile: NEEKO_BASELINE_PROFILE,
       sidecarMaps: {
         faceSdfUrl: FACE_SDF_URL,
         hairSpecMaskUrl: HAIR_SPEC_MASK_URL,
       },
-      displayName: 'neeko.vrm',
+      displayName,
       onBeforeMeasurePose: (vrm) => {
         ribbonSummary = cloneRibbonMaterials(vrm.scene);
         // Measure/normalize in the native rest stance (matching the production

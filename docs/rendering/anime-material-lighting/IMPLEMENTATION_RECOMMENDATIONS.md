@@ -13,8 +13,8 @@
    - 保持 `celExtension.hairSpecScale: 0`（已由主线 G3 实验 #1 与本专项 `hair__off` 双重证实），彻底消除旧稀疏贴图灰白斑块。
 2. **锁定清晰度后处理守则**：
    - 保持 **SMAA ON**、**纹理各向异性 8×（移动端 4×）**、**Bloom threshold ≥ 1.8**；严禁通过提高 AgX 曝光（已证伪）或拉高 CAS 锐化掩盖材质问题。
-3. **主线 Tone Mapping 评审拍板（高优先级）**：
-   - 提交 `04_color_clarity_tonemapping.png` 与量化指标供主线评审：在 **ACES Filmic @ 0.98**（即开即用，外套跨度 `+0.1438`、肤色色相 Δ+0.2°、0% 过曝）与 **Khronos Neutral @ ~1.07（需补一轮等亮度复测）** 之间决策，替代当前导致白衣发灰的 AgX @ 0.98。
+3. **主线 Tone Mapping 评审拍板（高优先级 — 已完结标定复测）**：
+   - 提交 `04_color_clarity_tonemapping.png` 与 `06_calibrated_v2_and_neutral_sweep.png` 供主线评审：**明确推荐 ACES Filmic @ 0.98**。`calibration_v2` 40 帧实测已证伪“Neutral 提曝光更优”假设（Neutral 1.10 仍偏暗且 1.07 在金属/宝石特写引入 0.07–0.14% 微截顶），而 `v1_cal_aces` 在全视角与三背景下均保持 **`0.000%` 过曝**，同时将白外套跨度拉升至 `0.4667`、正面头发 NB 压至 `4.40%`。
 
 ### Phase P1：核心材质与光照升级（零额外 Draw Call，合入 `DesktopCel` v1.1）
 1. **头发双层各向异性光带（`flow_single` / `flow_dual_color`）**：
@@ -66,9 +66,12 @@ export interface CelExtensionV1_1 {
 
 本专项不自行假设未完成的主线接口，以下 4 项必须在合入生产前与主线 Rendering Core 联调确认：
 
-1. **主线 G3 资产基线拍板依赖**：主线目前有 `neeko_g3_composite_v1.vrm`（KTX2 + 外套去刻面 + `hairSpecScale: 0`）与 `neeko_g3_composite_matcap_v1.vrm` 两个待拍板候选。本专项所有 Shader 注入均基于标准 MToon 结构，完全兼容 KTX2 衍生包，但需在主线定版衍生资产后，用最终资产重跑一次 `matrix_v1` 回归确认参数标定。
+1. **主线 G3 资产基线兼容性（`neeko_g3_composite_v1.vrm` 已完成实测交叉验证 `[已核验]`）**：
+   - 已在隔离实验台通过 `?model=/models/neeko_g3_composite_v1.vrm`（KTX2 + 外套去刻面衍生包，26.14 MB）实跑 12 帧 `g3_composite_xval` 回归（证据：`docs/rendering/evidence/anime_material_lab/g3_composite_xval/metrics_g3_xval.md` 与接触表 `07_g3_composite_xval.png`）：**0 错误、61 DC / 167,293 tris 守恒、全帧 `0.000%` 过曝**；头发（`3/4 NB 3.74%`）、脸部（`Y 0.5647`）、宝石（`Peak 0.2548` / 逆光 `0.1484`）、金属（`P95 0.8487`）与丝带（`Span 0.6794`）指标与原版 `neeko.vrm` 高度一致，去刻面外套在 ACES 0.98 下跨度仍从 `0.3057` 提升至 `0.4368`。
+   - 两份可直接供主线加载的候选 Profile 已落盘：`docs/rendering/profiles/neeko-anime-v1-cal-aces.profile.json`（主推）与 `docs/rendering/profiles/neeko-anime-v1-cal-agx.profile.json`（AgX 保守兼容档）。
+   - 仅余与 `neeko_g3_composite_matcap_v1.vrm` 的互斥/融合路线待主线拍板。
 2. **客户端实时阴影（Shadow Caster）与刘海投影联调**：实验台 `scene-lab.ts` 当前关闭了角色自身投影（`rawShadow = 1.0`），而 `apps/client/src/components/VrmAvatar.tsx` 开启了非描边网格 `castShadow / receiveShadow` 且 Skin Profile 对硬件阴影做了 32% 衰减。合入客户端后必须实测“刘海投射到额头 + FaceSDF 85% 融合”的阴影偏移与观感，防止出现阴影粉刺或额头黑斑。
-3. **Tone Mapping 与 UI/背景生态协同**：切换 ACES @ 0.98 或 Khronos Neutral（待补测 `1.05–1.10` 等亮度曲线）会影响整个 WebGL Canvas（含场景地面、背景图或粒子特效）。需由主线确认背景/房间场景在 ACES/Neutral 下的曝光匹配，避免角色清透但背景过暗/过艳。
+3. **Tone Mapping 与 UI/背景生态协同**：切换 **ACES @ 0.98**（已通过 `calibration_v2` 锁定优于 Neutral 1.05–1.10）会影响整个 WebGL Canvas（含场景地面、背景图或粒子特效）。需由主线确认背景/房间场景在 ACES 下的曝光匹配，避免角色清透但背景过暗/过艳。
 4. **Desktop iGPU Tier-B 实机帧时验证**：虽然 `matrix_v1` 已证实 0 额外 Draw Call 且 ALU 增量极小（单片段合计 +20–30 ALU，+2 次 1K 贴图采样），合入前仍需在目标核显设备上跑 60 fps 稳态帧时测试（与 SpringBone 物理更新、表情 Morph 及 SMAA+CAS 全链路并发）。
 
 ---

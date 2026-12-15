@@ -94,3 +94,14 @@
 | `combined__v1_no_hair` / `_no_acc` / `_no_light` / `_no_shade` | 单模块剔除消融 | 逐项验证各模块独立贡献：`no_hair` Hair NB `15.3%→7.3%`；`no_light` Jacket NB `82.0%→76.1%`；`no_acc` 饰品回退基线 | **PASS（因果闭环）** |
 | `combined__v1_lightbg` / `_loftbg` | 综合方案 + 浅色/室内背景 | `lightbg` SilContrast `0.3245`（3/4）/ `0.3482`（正面）；`loftbg` `0.3369` — 远高于 `0.12` 阈值 | **PASS（三背景可读）** |
 | `combined__v2` | 综合变体（含 `flow_single` / `ramp3` / 逆光等组合对照） | 全程 0% Clip、61 DC 守恒，验证不同风格档可无缝切换 | **PASS（可选风格档）** |
+
+### Suite G（补充标定批次 `calibration_v2`：40 例，0 错误，61 DC / 167,293 tris 守恒） `[实测]`
+证据目录：`docs/rendering/evidence/anime_material_lab/calibration_v2/`（`metrics_calibration.json/md` + 接触表 `06_calibrated_v2_and_neutral_sweep.png`）
+
+| 实验 ID | 变更变量 | 关键实测（`three_quarter` / `front_bust` / 特写） | 判定 |
+| :--- | :--- | :--- | :---: |
+| `calibration__neutral_exp105 / 107 / 110` | Khronos Neutral 曝光扫描（`1.05 / 1.07 / 1.10`） | `three_quarter`: Face Y `0.4710 → 0.4759 → 0.4832`（仍低于 AgX `0.5248` / ACES `0.5432`），Jacket Span `0.4334 → 0.4399`，NB `47.1% → 50.0%`，0% Clip | **SUPERSEDED（整体偏暗）** |
+| `calibration__v1_cal_agx` | 标定组合（`hair 0.75×` + `key 1.25` + `crystal backlit 1.0`）@ AgX 0.98 | `front_bust` Hair NB 从 `19.3%` 降至 **`12.72%`**，`three_quarter` Hair NB **`10.72%`**，0% Clip；但 AgX 下白外套 NB 仍为 `80.05%`（Span `0.3202`） | **PASS（AgX 兼容安全档）** |
+| `calibration__v1_cal_neutral107` | 标定组合 @ Neutral 1.07 | `three_quarter`: Hair NB `0.10%`, Jacket Span `0.4381` (NB `53.62%`), Face Y `0.4966`；但特写下 Metal 出现 `0.14%`、Crystal 出现 `0.072%` 轻微过曝 | **CONDITIONAL** |
+| `calibration__v1_cal_aces`（含 `lightbg`/`loftbg`） | **标定组合 @ ACES 0.98** | `front_bust`: Hair NB **`4.40%`** (Span `0.4919`), Face Y `0.5497` (Sat `0.3202`)；`three_quarter`: Hair NB **`3.73%`**, Jacket Span **`0.4667`**, NB **`66.63%`**, RimΔ **`+0.1898`**（light/loft 背景 `+0.1970/+0.1966`）；Metal P95 `0.8472`、Crystal Peak `0.2610`、Ribbon Span `0.6797`；**全视角 `0.000%` 过曝** | **FINAL CHAMPION（主推候选）** |
+| `calibration__v1_cal_backlit_agx / _aces` | 逆光宝石透射钳位（`1.5 → 1.0`） | `accessory_head`: AgX 下 Crystal Y 从 `0.6089` 回落至 `0.5790`；ACES 下 Crystal Peak 由 `0.1029` 恢复至 **`0.1500`**（Span `0.2680`，P95 `0.7173`，0% Clip） | **PASS（逆光钳位生效）** |
