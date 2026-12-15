@@ -3,6 +3,7 @@ import {
   createIdleAmbientState,
   emotionToAvatarHint,
   evaluateEmotionMoment,
+  guardPerformanceCue,
   isTerminalAgentSessionStatus,
   systemClock,
   type AgentSessionMode,
@@ -12,6 +13,7 @@ import {
   type Clock,
   type EmotionState,
   type InboxEventSource,
+  type PerformanceCue,
   type ProjectionEvent,
   type RemoteTaskArtifactRef,
   type RoomAmbientState,
@@ -748,6 +750,49 @@ export interface MilestoneNarrationRequest {
 export interface MilestoneNarrationOutput {
   readonly utterance: string;
   readonly priority?: 'low' | 'normal' | 'high' | 'urgent';
+  readonly performanceCue?: unknown;
+}
+
+/**
+ * Default embodied performance cue for remote-task milestones when Stage B
+ * omits an explicit `performanceCue` (M8.3).
+ */
+export function defaultMilestonePerformanceCue(kind: SessionMilestoneKind): PerformanceCue {
+  switch (kind) {
+    case 'completed':
+      return {
+        source: 'im_stage_b',
+        mood: 'happy',
+        eye: 'star_eyes',
+        motion: 'eureka_point',
+        foleyCategory: 'aha_found',
+        fitPolicy: 'auto',
+      };
+    case 'waiting_approval':
+      return {
+        source: 'im_stage_b',
+        mood: 'surprised',
+        vfx: 'vfx_question',
+        gaze: 'camera',
+        fitPolicy: 'auto',
+      };
+    case 'failed':
+    case 'budget_exceeded':
+      return {
+        source: 'im_stage_b',
+        mood: 'pout',
+        foleyCategory: 'sigh_pout',
+        ear: 'droop',
+        fitPolicy: 'auto',
+      };
+    case 'cancelled':
+      return {
+        source: 'im_stage_b',
+        mood: 'relaxed',
+        gaze: 'camera',
+        fitPolicy: 'auto',
+      };
+  }
 }
 
 export type MilestoneNarrator = (
@@ -929,6 +974,11 @@ export class MilestoneNarrationQueue {
                 request.kind === 'waiting_approval'
               ? 'high'
               : (out.priority ?? 'normal');
+        const guardedCue =
+          out.performanceCue !== undefined
+            ? guardPerformanceCue(out.performanceCue, { source: 'im_stage_b' }).cue
+            : null;
+        const resolvedPerformanceCue = guardedCue ?? defaultMilestonePerformanceCue(request.kind);
         const delta: BrainDeltaEvent = {
           kind: 'session.milestone',
           milestoneKind: request.kind,
@@ -939,6 +989,7 @@ export class MilestoneNarrationQueue {
           utterance,
           fallbackText: utterance,
           priority: resolvedPriority,
+          performanceCue: resolvedPerformanceCue,
           untrusted: request.untrusted ?? true,
           idempotencyKey: key,
           ...(request.traceparent ? { traceparent: request.traceparent } : {}),

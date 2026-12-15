@@ -398,6 +398,7 @@ export class VoiceSessionController {
       fetchFn: options.fetchFn,
       nowMs: this.nowMs,
       cooldownMs: 2_500,
+      getOutputNode: () => this.playbackAnalyser,
     });
     this.foleyDirector = new FoleyDirector({
       bank: this.foleyBank,
@@ -434,7 +435,7 @@ export class VoiceSessionController {
     if (ctx && ctx.state === 'suspended') {
       await ctx.resume().catch(() => {});
     }
-    const played = await this.foleyDirector.trigger(category, {
+    const outcome = await this.foleyDirector.triggerWithOutcome(category, {
       outfit: outfit ?? this.getCurrentBodyState().outfit,
       categoryCooldownMs: options.cooldownMs,
       bypassGlobalCooldown: options.bypassGlobalCooldown,
@@ -445,10 +446,10 @@ export class VoiceSessionController {
       turnId: this.turnBus.getCurrentTurnId(),
       eventKind: 'foley_outcome',
       foleyCategory: category,
-      foleyPlayed: played,
-      foleyReason: played ? 'played' : 'skipped_or_blocked',
+      foleyPlayed: outcome.played,
+      foleyReason: outcome.reason,
     });
-    return played;
+    return outcome.played;
   }
 
   private clearSegmentFoleyState(): void {
@@ -474,7 +475,6 @@ export class VoiceSessionController {
       this.pendingSegmentFoley.delete(segmentId);
       void this.playFoley(queued.category, queued.outfit, {
         cooldownMs: queued.cooldownMs,
-        allowDuringTts: true,
       });
       return;
     }
@@ -1355,7 +1355,6 @@ export class VoiceSessionController {
             if (this.startedSegmentFoleyIds.has(msg.segmentId)) {
               void this.playFoley(candidate.category, candidate.outfit, {
                 ...(candidate.cooldownMs !== undefined ? { cooldownMs: candidate.cooldownMs } : {}),
-                allowDuringTts: true,
               });
             } else {
               this.pendingSegmentFoley.set(msg.segmentId, candidate);

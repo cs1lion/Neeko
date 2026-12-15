@@ -11,6 +11,7 @@ import { EmotionStateSchema } from './emotion.js';
 import {
   AnticipatoryTriggerCardSchema,
   PreVerbalSomaticPrimingSchema,
+  SomaticBiasProfileSchema,
 } from './memory-v2.js';
 import { TraceparentSchema } from './traceparent.js';
 
@@ -478,6 +479,7 @@ export const VoiceContextSnapshotSchema = z.object({
   voiceMemoryTokensEst: z.number().int().nonnegative().optional(),
   anticipatoryCards: z.array(AnticipatoryTriggerCardSchema).max(5).optional(),
   somaticPriming: PreVerbalSomaticPrimingSchema.nullable().optional(),
+  somaticBias: SomaticBiasProfileSchema.nullable().optional(),
   ambientState: RoomAmbientStateSchema.optional(),
 });
 export type VoiceContextSnapshot = z.infer<typeof VoiceContextSnapshotSchema>;

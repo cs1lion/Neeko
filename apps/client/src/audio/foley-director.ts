@@ -10,6 +10,32 @@ export const GLOBAL_FOLEY_COOLDOWN_MS = 1_800;
 export const DEFAULT_VAD_GUARD_MARGIN_MS = 250;
 export const DEFAULT_FOLEY_CLIP_DURATION_MS = 900;
 
+export type FoleyOralTrack = 'non_verbal_micro' | 'voiced_foley';
+
+export type FoleyTriggerReason =
+  | 'played'
+  | 'oral_channel_busy'
+  | 'fish_inline_tag_active'
+  | 'global_cooldown'
+  | 'bank_skipped';
+
+export interface FoleyTriggerOutcome {
+  readonly played: boolean;
+  readonly reason: FoleyTriggerReason;
+  readonly track: FoleyOralTrack;
+}
+
+const NON_VERBAL_MICRO_FOLEY = new Set<FoleyCategory>(['breath_inhale', 'breath_exhale']);
+
+/**
+ * Classifies a Foley category for single-oral-track arbitration (M8.3):
+ * - `non_verbal_micro` (`breath_inhale` / `breath_exhale`): allowed in anticipation/pause gaps
+ * - `voiced_foley` (all 15 other categories): strictly mutually exclusive with active TTS speech
+ */
+export function classifyFoleyOralTrack(category: FoleyCategory): FoleyOralTrack {
+  return NON_VERBAL_MICRO_FOLEY.has(category) ? 'non_verbal_micro' : 'voiced_foley';
+}
+
 /**
  * Clean extension interface reserved for future playback-clock / somatic-priming hooks
  * without baking a multi-stem audio bus or heavy state machine.
@@ -38,6 +64,8 @@ export interface FoleyTriggerOptions {
   readonly bypassGlobalCooldown?: boolean;
   readonly audioContext?: AudioContext | null;
   readonly allowDuringTts?: boolean;
+  /** When true, Fish TTS inline acting tags already own vocal acting for this segment. */
+  readonly hasFishInlineTag?: boolean;
 }
 
 const SOMATIC_FOLEY_ALIAS_MAP: Readonly<Record<string, FoleyCategory>> = {
@@ -120,14 +148,21 @@ export class FoleyDirector {
     return this.isVadGuardActive(now);
   }
 
-  public async trigger(
+  public async triggerWithOutcome(
     category: FoleyCategory,
     options: FoleyTriggerOptions = {},
-  ): Promise<boolean> {
-    const allowDuringTts = options.allowDuringTts === true;
+  ): Promise<FoleyTriggerOutcome> {
+    const track = classifyFoleyOralTrack(category);
+    if (options.hasFishInlineTag === true && track === 'voiced_foley') {
+      return { played: false, reason: 'fish_inline_tag_active', track };
+    }
+
+    // OralAudioArbiter (M8.3): voiced Foley can NEVER overlap active TTS speech.
+    // Only non-verbal micro breaths may bridge pre-segment anticipation windows.
+    const allowDuringTts = options.allowDuringTts === true && track === 'non_verbal_micro';
     if (!allowDuringTts && this.isTtsSpeaking()) {
       this.stop();
-      return false;
+      return { played: false, reason: 'oral_channel_busy', track };
     }
 
     const now = this.nowMs();
@@ -136,7 +171,7 @@ export class FoleyDirector {
       this.lastPlayedAtMs !== null &&
       now - this.lastPlayedAtMs < this.globalCooldownMs
     ) {
-      return false;
+      return { played: false, reason: 'global_cooldown', track };
     }
 
     const audioContext =
@@ -151,13 +186,13 @@ export class FoleyDirector {
     );
 
     if (!res.played) {
-      return false;
+      return { played: false, reason: 'bank_skipped', track };
     }
 
     // Re-check TTS exclusion after async fetch/decode: if TTS started while fetching, fade out immediately
     if (!allowDuringTts && this.isTtsSpeaking()) {
       this.stop();
-      return false;
+      return { played: false, reason: 'oral_channel_busy', track };
     }
 
     this.activeAllowsDuringTts = allowDuringTts;
@@ -169,7 +204,15 @@ export class FoleyDirector {
       startedAt + clipMs + this.vadGuardMarginMs,
     );
     this.clockExtension?.onFoleyStarted?.(category, clipMs, this.foleyGuardUntilMs);
-    return true;
+    return { played: true, reason: 'played', track };
+  }
+
+  public async trigger(
+    category: FoleyCategory,
+    options: FoleyTriggerOptions = {},
+  ): Promise<boolean> {
+    const outcome = await this.triggerWithOutcome(category, options);
+    return outcome.played;
   }
 
   public async handleFastReaction(

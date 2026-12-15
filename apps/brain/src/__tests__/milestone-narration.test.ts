@@ -178,6 +178,11 @@ describe('M1.3 Deferred Stage B milestone narration', () => {
       expect(waitingDelta.idempotencyKey).toBe(`sess_m13_1:waiting_approval:${approval.id}`);
       expect(waitingDelta.utterance).toContain('准备推送修复分支');
       expect(waitingDelta.untrusted).toBe(true);
+      expect(waitingDelta.performanceCue).toMatchObject({
+        source: 'im_stage_b',
+        mood: 'surprised',
+        vfx: 'vfx_question',
+      });
     }
     // Mechanical template retired: no outbox chat line for the milestone itself.
     expect(deltas.filter((d) => d.kind === 'outbox.message')).toHaveLength(0);

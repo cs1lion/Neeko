@@ -23,6 +23,7 @@ import { extractDualTrackSegment, DirectiveStreamParser, parseActAttributes } fr
 import { loadRepoEnvFile } from '../apps/gateway/src/env-file.js';
 import {
   buildVoiceSystemPrompt,
+  DEFAULT_VOICE_STYLE_CONSTRAINTS,
   OpenAiFastVoiceLlmClient,
   type VoiceHistoryTurn,
 } from '../apps/gateway/src/voice/fast-voice-llm.js';
@@ -46,6 +47,7 @@ interface CliOptions {
   readonly outDir: string;
   readonly writeReport: boolean;
   readonly preload: readonly FailureCluster[];
+  readonly useDefaultStyle: boolean;
 }
 
 const ALL_FAILURE_CLUSTERS: readonly FailureCluster[] = [
@@ -80,6 +82,7 @@ function parseCliOptions(argv: readonly string[]): CliOptions {
   let outDir = 'docs/audit';
   let writeReport = true;
   let preload: FailureCluster[] = [];
+  let useDefaultStyle = false;
   for (const arg of argv) {
     if (arg.startsWith('--max-rounds=')) {
       maxRounds = Math.max(1, Number.parseInt(arg.slice('--max-rounds='.length), 10) || 3);
@@ -94,6 +97,8 @@ function parseCliOptions(argv: readonly string[]): CliOptions {
       outDir = arg.slice('--out-dir='.length).trim() || outDir;
     } else if (arg === '--no-report') {
       writeReport = false;
+    } else if (arg === '--use-default-style') {
+      useDefaultStyle = true;
     } else if (arg.startsWith('--preload=')) {
       const requested = arg
         .slice('--preload='.length)
@@ -105,7 +110,7 @@ function parseCliOptions(argv: readonly string[]): CliOptions {
       );
     }
   }
-  return { maxRounds, concurrency, limit, only, outDir, writeReport, preload };
+  return { maxRounds, concurrency, limit, only, outDir, writeReport, preload, useDefaultStyle };
 }
 
 const CLI = parseCliOptions(process.argv.slice(2));
@@ -2522,9 +2527,15 @@ async function runRound(params: {
 }): Promise<RoundResult> {
   const { round, activeConstraints, refinedClusters, scenarios, config, baseFetch, actionGuard } =
     params;
-  const overlayText = computeOverlayText(activeConstraints, refinedClusters);
+  const baseStyle = CLI.useDefaultStyle ? DEFAULT_VOICE_STYLE_CONSTRAINTS : '';
+  const evoOverlay = computeOverlayText(activeConstraints, refinedClusters);
+  const overlayText = baseStyle && evoOverlay ? `${baseStyle}\n${evoOverlay}` : baseStyle || evoOverlay;
   const promptVersion =
-    round === 1 && activeConstraints.length === 0 ? 'baseline' : `v${round}`;
+    round === 1 && activeConstraints.length === 0
+      ? CLI.useDefaultStyle
+        ? 'default-style'
+        : 'baseline'
+      : `v${round}`;
 
   const prefixCheck = verifyStaticPrefixStability(scenarios, actionGuard, overlayText);
 
@@ -3156,6 +3167,32 @@ async function main(): Promise<void> {
     for (const cluster of round.clusters) {
       console.log(`  ${cluster.cluster} x${cluster.count} samples=${cluster.sampleScenarios.join('; ')}`);
     }
+    const v24Expressions = [
+      'CatSmile',
+      'WinkTongue',
+      'TongueOut',
+      'EyeDilate',
+      'EyeShrink',
+      'EyeSquint',
+      'EyeCross',
+    ] as const;
+    const v24Counts: Record<string, number> = Object.fromEntries(v24Expressions.map((k) => [k, 0]));
+    let v24Total = 0;
+    for (const sr of round.scenarioResults) {
+      for (const rec of sr.pipeline.records) {
+        const mood = typeof rec.directive.mood === 'string' ? rec.directive.mood : '';
+        const eye = typeof rec.directive.eye === 'string' ? rec.directive.eye : '';
+        for (const k of v24Expressions) {
+          if (mood.toLowerCase() === k.toLowerCase() || eye.toLowerCase() === k.toLowerCase()) {
+            v24Counts[k] = (v24Counts[k] ?? 0) + 1;
+            v24Total += 1;
+          }
+        }
+      }
+    }
+    console.log(
+      `--- Round ${round.round} v2.4.0 new expressions (total=${v24Total}) ---: ${JSON.stringify(v24Counts)}`,
+    );
   }
 
   const boundaryCandidates = buildBoundaryCandidates(winnerRound);

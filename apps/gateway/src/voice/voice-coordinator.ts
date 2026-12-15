@@ -31,6 +31,7 @@ import {
   type FillerRouteReason,
   type InboxEvent,
   type SessionMilestoneDelta,
+  type SomaticBiasProfile,
   type TtsStreamProvider,
   type TtsStreamSession,
   type TtsSegmentProsody,
@@ -147,6 +148,7 @@ interface SentenceAudioWindow {
 interface TurnSegmentTimingPlan {
   readonly segmentId: number;
   readonly cleanedChars: number;
+  readonly prosodyWeight: number;
   readonly estDurationMs: number;
   readonly estStartMs: number;
   readonly spokenText: string;
@@ -155,6 +157,42 @@ interface TurnSegmentTimingPlan {
   pushed: boolean;
   emitted: boolean;
   audioEndByte: number;
+  lastWordEndMs: number | null;
+}
+
+/**
+ * Computes prosody-equivalent spoken duration weight for a segment so WSS PCM
+ * byte partitioning accounts for CJK syllables, English words, ellipses, and
+ * clause/sentence pauses rather than uniform raw character counts (M8.3).
+ */
+export function computeProsodyDurationWeight(text: string): number {
+  if (!text) return 1;
+  let weight = 0;
+  let rest = text;
+
+  const ellipses = rest.match(/……|\.{3,}|…/g);
+  if (ellipses) {
+    weight += ellipses.length * 2.6;
+    rest = rest.replace(/……|\.{3,}|…/g, ' ');
+  }
+  const engWords = rest.match(/[A-Za-z0-9]+(?:'[A-Za-z]+)?/g);
+  if (engWords) {
+    weight += engWords.length * 1.4;
+    rest = rest.replace(/[A-Za-z0-9]+(?:'[A-Za-z]+)?/g, ' ');
+  }
+  for (const ch of rest) {
+    if (/\s/.test(ch)) continue;
+    if (/[\u4e00-\u9fff\u3400-\u4dbf]/.test(ch)) {
+      weight += 1.0;
+    } else if (/[，、；,;]/.test(ch)) {
+      weight += 0.8;
+    } else if (/[。！？.!?]/.test(ch)) {
+      weight += 1.2;
+    } else {
+      weight += 0.5;
+    }
+  }
+  return Math.max(1, Math.round(weight * 100) / 100);
 }
 
 interface SegmentTimingEmitted {
@@ -206,9 +244,11 @@ export class TurnSegmentTimingTracker {
   }): void {
     if (this.plans.some((p) => p.segmentId === params.segmentId)) return;
     const prevSilence = this.plans.length > 0 ? this.plans[this.plans.length - 1]!.cumulativeSilenceBytes : 0;
+    const computedWeight = computeProsodyDurationWeight(params.spokenText);
     this.plans.push({
       segmentId: params.segmentId,
       cleanedChars: Math.max(1, params.cleanedChars),
+      prosodyWeight: Math.max(1, computedWeight),
       estDurationMs: Math.max(1, params.estDurationMs),
       estStartMs: Math.max(0, params.estStartMs),
       spokenText: params.spokenText,
@@ -217,7 +257,15 @@ export class TurnSegmentTimingTracker {
       pushed: false,
       emitted: false,
       audioEndByte: 0,
+      lastWordEndMs: null,
     });
+  }
+
+  /** Reserved hook for future vendor word/subtitle timestamps (M8.3进阶预留). */
+  public noteWordTimestamp(segmentId: number, wordEndMs: number): void {
+    const plan = this.plans.find((p) => p.segmentId === segmentId);
+    if (!plan || !Number.isFinite(wordEndMs) || wordEndMs < 0) return;
+    plan.lastWordEndMs = Math.max(plan.lastWordEndMs ?? 0, Math.round(wordEndMs));
   }
 
   public markPushed(segmentId: number): void {
@@ -301,9 +349,9 @@ export class TurnSegmentTimingTracker {
       finalAudioEnd = prevAudioEnd + Math.max(minBytes, Math.round(estimatedTotalBytes));
     }
 
-    let totalPendingChars = 0;
-    for (const p of pending) totalPendingChars += p.cleanedChars;
-    if (totalPendingChars <= 0) totalPendingChars = pendingCount;
+    let totalPendingWeight = 0;
+    for (const p of pending) totalPendingWeight += p.prosodyWeight;
+    if (totalPendingWeight <= 0) totalPendingWeight = pendingCount;
 
     let cursor = prevAudioEnd;
     for (let i = 0; i < pendingCount; i += 1) {
@@ -314,7 +362,7 @@ export class TurnSegmentTimingTracker {
       } else {
         const remainingAfter = pendingCount - i - 1;
         const share = Math.round(
-          (finalAudioEnd - prevAudioEnd) * (plan.cleanedChars / totalPendingChars),
+          (finalAudioEnd - prevAudioEnd) * (plan.prosodyWeight / totalPendingWeight),
         );
         const maxAllowed = finalAudioEnd - cursor - remainingAfter * 2;
         endByte = Math.max(cursor + 2, Math.min(cursor + share, maxAllowed));
@@ -395,9 +443,15 @@ function clampSpeed(value: number): number {
   return Math.round(Math.min(1.28, Math.max(0.85, value)) * 100) / 100;
 }
 
+export interface DynamicTtsProsodyContext {
+  readonly somaticBias?: SomaticBiasProfile | null;
+  readonly interactionMode?: 'work' | 'companion';
+}
+
 export function resolveDynamicTtsProsody(
   emotionState: EmotionState | undefined,
   bodyState: VoiceBodyState,
+  prosodyContext?: DynamicTtsProsodyContext,
 ): { readonly speed?: number; readonly emotion?: string } {
   if (!emotionState) return {};
   const { valence, arousal } = emotionState.current;
@@ -422,6 +476,24 @@ export function resolveDynamicTtsProsody(
     emotion = 'sad';
   } else if (arousal >= 0.76) {
     emotion = 'surprised';
+  }
+
+  const softnessBias = prosodyContext?.somaticBias?.voiceSoftnessBias;
+  if (typeof softnessBias === 'number' && Number.isFinite(softnessBias)) {
+    const clampedBias = Math.min(0.3, Math.max(-0.3, softnessBias));
+    speed -= clampedBias * 0.14;
+  }
+
+  if (emotionState.activeMoment?.type === 'late_night_coding') {
+    speed = Math.min(speed, 0.94);
+    if (emotion === 'neutral' || emotion === 'angry') {
+      emotion = 'relaxed';
+    }
+  }
+
+  if (prosodyContext?.interactionMode === 'work') {
+    speed = Math.max(speed, 1.08);
+    emotion = 'neutral';
   }
 
   return { speed: clampSpeed(speed), emotion };
@@ -1206,7 +1278,12 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
       idempotencyKey: `milestone_im:${delta.idempotencyKey}`,
       timestamp: this.clock.nowIso(),
       trustLevel: 'trusted',
-      payload: { kind: 'voice_fallback_im', text, channelId: 'im' },
+      payload: {
+        kind: 'voice_fallback_im',
+        text,
+        channelId: 'im',
+        ...(delta.performanceCue ? { performanceCue: delta.performanceCue } : {}),
+      },
     });
   }
 
@@ -2444,7 +2521,14 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
       abortCtrl.addEventListener('abort', onExternalAbort, { once: true });
     }
 
-    const prosody = resolveDynamicTtsProsody(state.context?.emotionState, state.bodyState);
+    const inferredWorkMode =
+      state.context?.ambientState?.activeTool?.status === 'running'
+        ? 'work'
+        : 'companion';
+    const prosody = resolveDynamicTtsProsody(state.context?.emotionState, state.bodyState, {
+      somaticBias: state.context?.somaticBias,
+      interactionMode: inferredWorkMode,
+    });
     // Parallelize TTS WebSocket handshake with FastVoiceLlm streamTurn so Fish WS RTT overlaps LLM TTFT
     const ttsConnectPromise = this.ttsProvider
       .connect(turnId, {

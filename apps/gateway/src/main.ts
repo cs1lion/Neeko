@@ -295,6 +295,8 @@ async function main(): Promise<void> {
         : new MiniMaxTtsStreamProvider({
             apiKey: ttsApiKey,
             transport: process.env.NEEKO_TTS_TRANSPORT === 'https' ? 'https' : 'wss',
+            segmentProsody: process.env.NEEKO_MINIMAX_SEGMENT_PROSODY === 'true',
+            firstSegmentWaitMs: 80,
             model: process.env.NEEKO_TTS_MODEL?.trim() || 'speech-2.6-turbo',
             wsUrl: process.env.NEEKO_TTS_WS_URL?.trim() || undefined,
             httpUrl: process.env.NEEKO_TTS_HTTP_URL?.trim() || undefined,

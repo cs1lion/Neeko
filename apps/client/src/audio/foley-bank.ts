@@ -63,6 +63,11 @@ export interface FoleySoundBankOptions {
   readonly cooldownMs?: number;
   readonly fetchFn?: typeof fetch;
   readonly nowMs?: () => number;
+  /**
+   * Optional shared audio sink (e.g. `playbackAnalyser`) so Foley playback
+   * drives the same 5-vowel lip-sync AnalyserNode without extra FFT work (M8.3).
+   */
+  readonly getOutputNode?: () => AudioNode | null;
 }
 
 /**
@@ -106,6 +111,7 @@ export class FoleySoundBank {
   private readonly cooldownMs: number;
   private readonly fetchFn: typeof fetch;
   private readonly nowMs: () => number;
+  private readonly getOutputNode?: () => AudioNode | null;
 
   private entries: FoleyManifestEntry[] = [];
   private manifestLoaded = false;
@@ -122,6 +128,7 @@ export class FoleySoundBank {
     this.cooldownMs = options.cooldownMs ?? 2_200;
     this.fetchFn = options.fetchFn ?? ((...args) => globalThis.fetch(...args));
     this.nowMs = options.nowMs ?? (() => (typeof performance !== 'undefined' ? performance.now() : Date.now()));
+    this.getOutputNode = options.getOutputNode;
   }
 
   public async prefetchManifest(): Promise<readonly FoleyManifestEntry[]> {
@@ -299,6 +306,7 @@ export class FoleySoundBank {
     audioContext: AudioContext | null,
     outfit?: VoiceBodyOutfit,
     cooldownOverrideMs?: number,
+    outputNodeOverride?: AudioNode | null,
   ): Promise<FoleyPlayResult> {
     if (!audioContext || audioContext.state !== 'running') {
       return { played: false, durationMs: 0, entry: null };
@@ -329,6 +337,8 @@ export class FoleySoundBank {
     const source = audioContext.createBufferSource();
     source.buffer = buffer;
 
+    const targetSink: AudioNode =
+      outputNodeOverride ?? this.getOutputNode?.() ?? audioContext.destination;
     let gainNode: GainNode | null = null;
     if (typeof audioContext.createGain === 'function') {
       gainNode = audioContext.createGain();
@@ -343,9 +353,9 @@ export class FoleySoundBank {
         gainNode.gain.value = linearGain;
       }
       source.connect(gainNode);
-      gainNode.connect(audioContext.destination);
+      gainNode.connect(targetSink);
     } else {
-      source.connect(audioContext.destination);
+      source.connect(targetSink);
     }
 
     const handle: ActiveFoleyPlayback = {
