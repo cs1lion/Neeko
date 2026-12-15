@@ -8,6 +8,7 @@ import type { MemoryConversationTurn } from '../contracts/schemas.js';
 import type { MemoryRepository } from '../contracts/ports.js';
 import type { FileMemoryStore } from '../memory-store.js';
 import { NEEKO_DOMAIN_LEXICON } from '../presets/neeko-lexicon.js';
+import { isSlotItemExpired, selectableSlotItems } from './evidence.js';
 
 export const USER_NOTES_FTS_VERSIONS_KEY = 'user_notes_fts_versions' as const;
 
@@ -138,10 +139,13 @@ export function formatCleanRecentTurns(
   return formatted.slice(-limit);
 }
 
-function formatSlotLine(slot: MentalStateSlotRecord): string {
+function formatSlotLine(slot: MentalStateSlotRecord, nowMs?: number): string {
   const tag =
     slot.epistemicKind === 'hypothesis' ? `hypothesis:${slot.confidence.toFixed(2)}` : 'observation';
-  const activeItems = slot.items.filter((item) => item.superseded !== true);
+  const activeItems =
+    nowMs !== undefined
+      ? selectableSlotItems(slot, nowMs)
+      : slot.items.filter((item) => item.superseded !== true);
   const body =
     slot.summaryText.trim() ||
     activeItems
@@ -159,6 +163,7 @@ function formatSlotLine(slot: MentalStateSlotRecord): string {
 export function buildImHotContext(options: {
   readonly slots: readonly MentalStateSlotRecord[];
   readonly maxTokens?: number;
+  readonly nowMs?: number;
 }): string {
   const maxTokens = options.maxTokens ?? TARGET_IM_HOT_CONTEXT_MAX_TOKENS;
   if (options.slots.length === 0) {
@@ -178,10 +183,14 @@ export function buildImHotContext(options: {
   const lines = [...header];
 
   for (const slot of ordered) {
-    if (slot.items.length > 0 && slot.items.every((i) => i.superseded === true) && !slot.summaryText.trim()) {
+    const remainingItems =
+      options.nowMs !== undefined
+        ? selectableSlotItems(slot, options.nowMs)
+        : slot.items.filter((i) => i.superseded !== true);
+    if (slot.items.length > 0 && remainingItems.length === 0 && !slot.summaryText.trim()) {
       continue;
     }
-    const line = formatSlotLine(slot);
+    const line = formatSlotLine(slot, options.nowMs);
     const candidate = [...lines, line].join('\n');
     if (estimateTokens(candidate) > maxTokens) {
       break;
@@ -209,7 +218,9 @@ export function buildVoiceCompactMemoryContext(options: {
   readonly recentDiarySummary: string;
   readonly recentTurns: readonly string[];
   readonly maxTokens?: number;
+  readonly nowMs?: number;
 }): { readonly text: string; readonly tokensEst: number } {
+  const nowMs = options.nowMs ?? Date.now();
   const cap = Math.min(MAX_VOICE_MEMORY_TOKENS, options.maxTokens ?? MAX_VOICE_MEMORY_TOKENS);
   const sections: string[] = [];
 
@@ -236,7 +247,7 @@ export function buildVoiceCompactMemoryContext(options: {
   });
 
   for (const slot of prioritizedSlots.slice(0, 6)) {
-    const activeItems = slot.items.filter((i) => i.superseded !== true);
+    const activeItems = selectableSlotItems(slot, nowMs);
     const summary =
       slot.summaryText.trim() ||
       activeItems
@@ -278,6 +289,7 @@ export function buildVoiceCompactMemoryContext(options: {
  */
 export function renderDeterministicPrefixContext(
   slots: readonly MentalStateSlotRecord[],
+  options?: { readonly nowMs?: number },
 ): string {
   const ordered = [...slots].sort((a, b) => {
     if (a.family !== b.family) return a.family < b.family ? -1 : 1;
@@ -293,7 +305,12 @@ export function renderDeterministicPrefixContext(
 
   for (const slot of ordered) {
     const activeItems = slot.items
-      .filter((item) => item.superseded !== true && item.resolved !== true)
+      .filter(
+        (item) =>
+          item.superseded !== true &&
+          item.resolved !== true &&
+          (options?.nowMs === undefined || !isSlotItemExpired(item, options.nowMs)),
+      )
       .map((item) => item.text.replace(/\s+/g, ' ').trim())
       .filter((text) => text.length > 0)
       .sort();

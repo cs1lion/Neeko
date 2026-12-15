@@ -173,9 +173,13 @@ export type MindSelection = z.infer<typeof MindSelectionSchema>;
 
 export const MindReasonerOutputSchema = z.object({
   thinking: z.string().min(1),
+  /** Optional tentative response intention (τ): hypothesis to verify, never a historical fact. */
+  tentativeIntent: z.string().min(1).max(240).optional(),
   interactionMode: MemoryModeAffinitySchema,
   selectedSlots: z.array(MindSelectionSchema).default([]),
   ftsHints: z.array(z.string().min(1)).max(5).optional(),
+  uncertainty: z.enum(['low', 'medium', 'high']).optional(),
+  evidenceGaps: z.array(z.string().min(1)).max(5).optional(),
   /** LLM-picked episode IDs from the Top-8 compact FTS candidates (merged & capped at 16). */
   selectedEpisodeIds: z.array(z.string().min(1)).default([]),
 });
@@ -185,6 +189,11 @@ export const MindExplicitMemorySchema = z.object({
   slotKey: z.string().min(1),
   summary: z.string(),
   linkedExcerpts: z.array(z.string()),
+  /** Optional epistemic metadata preserved from the source slot for calibrated rendering. */
+  epistemicKind: EpistemicKindSchema.optional(),
+  confidence: z.number().min(0).max(1).optional(),
+  validUntil: z.string().datetime().optional(),
+  provenanceEpisodeIds: z.array(z.string().min(1)).max(16).optional(),
 });
 export type MindExplicitMemory = z.infer<typeof MindExplicitMemorySchema>;
 
@@ -208,6 +217,10 @@ export type MindReasonerEngine = z.infer<typeof MindReasonerEngineSchema>;
 export const MindPersonaGuidanceSchema = z.object({
   interactionMode: MemoryModeAffinitySchema,
   directorNote: z.string().min(1),
+  /** Optional tentative response intention; generator must verify against evidence/current request. */
+  tentativeIntent: z.string().min(1).max(240).optional(),
+  uncertainty: z.enum(['low', 'medium', 'high']).optional(),
+  evidenceGaps: z.array(z.string().min(1)).max(5).optional(),
   explicitMemories: z.array(MindExplicitMemorySchema),
   silentInformCues: z.array(z.string()),
   recencyOverrideNote: z.string().optional(),

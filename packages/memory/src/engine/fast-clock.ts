@@ -25,6 +25,12 @@ import {
 } from '../presets/neeko-lexicon.js';
 import { tokenizeForFtsIndex } from '../storage/fts-tokenizer.js';
 import { detectRecencyCorrection } from './context-budget.js';
+import {
+  isSlotItemExpired,
+  isSlotItemFutureForAsOf,
+  resolveSlotEvidenceEpisodeIds,
+  selectableSlotItems,
+} from './evidence.js';
 
 export const MAX_LINKED_EVIDENCE = 16;
 export const MENTION_COOLDOWNS_META_KEY = 'mention_cooldowns';
@@ -111,14 +117,24 @@ export function extractSimpleCjkBigrams(text: string): string[] {
 export function slotExplicitlyReferencedInText(
   userText: string,
   slot: MentalStateSlotRecord,
+  nowMs = Date.now(),
+  enforceCausalCutoff = false,
 ): boolean {
   const queryBigrams = new Set(extractSimpleCjkBigrams(userText));
   if (queryBigrams.size === 0) return false;
+  const activeItems = selectableSlotItems(
+    slot,
+    nowMs,
+    enforceCausalCutoff ? { enforceCausalCutoff: true } : undefined,
+  );
+  const summaryPart =
+    enforceCausalCutoff &&
+    Number.isFinite(Date.parse(slot.updatedAt)) &&
+    Date.parse(slot.updatedAt) > nowMs
+      ? ''
+      : slot.summaryText;
   const slotBigrams = extractSimpleCjkBigrams(
-    `${slot.summaryText} ${slot.items
-      .filter((item) => item.superseded !== true)
-      .map((i) => i.text)
-      .join(' ')}`,
+    `${summaryPart} ${activeItems.map((i) => i.text).join(' ')}`,
   );
   let hits = 0;
   for (const bg of slotBigrams) {
@@ -133,13 +149,18 @@ export function enforceContextualMembrane(
   interactionMode: MemoryModeAffinity,
   userText: string,
   lexicon?: DomainLexicon,
+  nowMs?: number,
+  enforceCausalCutoff = false,
 ): MemoryDiscretion {
   if (requestedDiscretion === 'retain') return 'retain';
   const privateSlots = lexicon?.privateCompanionSlots ?? NEEKO_DOMAIN_LEXICON.privateCompanionSlots!;
   if (interactionMode === 'work') {
     const isPrivateOrCompanion =
       privateSlots.has(slot.slotKey) || slot.modeAffinity === 'companion';
-    if (isPrivateOrCompanion && !slotExplicitlyReferencedInText(userText, slot)) {
+    if (
+      isPrivateOrCompanion &&
+      !slotExplicitlyReferencedInText(userText, slot, nowMs, enforceCausalCutoff)
+    ) {
       return 'silent_inform';
     }
   }
@@ -201,6 +222,8 @@ export interface FastMindQueryOptions {
   readonly characterId?: string;
   readonly allowedVisibilityScopes?: readonly string[];
   readonly excludeEpisodeIds?: readonly string[];
+  /** Optional ISO-8601 causal cutoff: excludes future episodes and future slot items. */
+  readonly asOfIso?: string;
   readonly alwaysRunFts?: boolean;
   readonly maxFtsHits?: number;
   readonly maxSelectedSlots?: number;
@@ -238,6 +261,8 @@ interface CompiledMindIndex {
   readonly revision: number;
   readonly minuteBucket: number;
   readonly cooldownSignature: string;
+  readonly turnIndex?: number;
+  readonly asOfIso?: string;
   readonly slots: readonly MentalStateSlotRecord[];
   readonly slotById: ReadonlyMap<number, MentalStateSlotRecord>;
   readonly slotsByKey: ReadonlyMap<string, readonly MentalStateSlotRecord[]>;
@@ -347,7 +372,10 @@ function compileMindIndex(
   cooldowns: MentionCooldownsState,
   turnIndex: number | undefined,
   cooldownSignature: string,
+  asOfIso: string | undefined,
 ): CompiledMindIndex {
+  const enforceCausalCutoff = Boolean(asOfIso);
+  const cutoffOpts = enforceCausalCutoff ? { enforceCausalCutoff: true } : undefined;
   const slotById = new Map<number, MentalStateSlotRecord>();
   const slotsByKey = new Map<string, MentalStateSlotRecord[]>();
   const perSlotTokens = new Map<
@@ -374,8 +402,16 @@ function compileMindIndex(
     byKey.push(slot);
     slotsByKey.set(slot.slotKey, byKey);
 
+    const slotUpdatedMs = Date.parse(slot.updatedAt);
+    const slotCreatedInFuture =
+      enforceCausalCutoff && Number.isFinite(slotUpdatedMs) && slotUpdatedMs > nowMs;
+    if (slotCreatedInFuture && slot.items.length === 0) {
+      slotAllCooled.set(slot.id, true);
+      continue;
+    }
+
     const allItemsSuperseded =
-      slot.items.length > 0 && slot.items.every((item) => item.superseded === true);
+      slot.items.length > 0 && selectableSlotItems(slot, nowMs, cutoffOpts).length === 0;
     if (allItemsSuperseded) {
       slotAllCooled.set(slot.id, true);
       continue;
@@ -383,8 +419,8 @@ function compileMindIndex(
 
     // FadeMem differential half-life: slot-level summary/cue weight follows the
     // best-preserved active item (milestone 180d vs trivia 21d, W08).
-    const activeItems = slot.items.filter((item) => item.superseded !== true);
-    const cooledFlags = activeItems.map((item, idx) => {
+    const activeItems = selectableSlotItems(slot, nowMs, cutoffOpts);
+    const cooledFlags = activeItems.map((item) => {
       const originalIndex = slot.items.indexOf(item);
       return isMentionCooldownActive({
         item,
@@ -413,8 +449,14 @@ function compileMindIndex(
       );
     }
 
+    const baseSummaryText =
+      slotCreatedInFuture && activeItems.length > 0
+        ? activeItems.map((item) => item.text).join('；')
+        : slot.summaryText;
     const summaryForIndex =
-      cooledTexts.length > 0 ? stripTextsCaseInsensitive(slot.summaryText, cooledTexts) : slot.summaryText;
+      cooledTexts.length > 0
+        ? stripTextsCaseInsensitive(baseSummaryText, cooledTexts)
+        : baseSummaryText;
     for (const cue of slot.triggerCues ?? []) {
       const cueLower = cue.trim().toLowerCase();
       if (cueLower.length === 0) continue;
@@ -425,6 +467,10 @@ function compileMindIndex(
           return lower.includes(cueLower) || cueLower.includes(lower);
         });
       if (cueTouchesCooled) continue;
+      if (slotCreatedInFuture && activeItems.length > 0) {
+        const activeBlob = activeItems.map((item) => item.text.toLowerCase()).join(' ');
+        if (!activeBlob.includes(cueLower)) continue;
+      }
       compiledCues.push({ slotId: slot.id, cueLower, weight: 4.0 * slotFactor });
       for (const tok of tokenizeQuerySet(cueLower)) {
         addTokenWeight(perSlotTokens, tok, slot.id, 3.0 * slotFactor);
@@ -437,7 +483,10 @@ function compileMindIndex(
 
     let activeCursor = 0;
     slot.items.forEach((item, idx) => {
-      const isActive = item.superseded !== true;
+      const isActive =
+        item.superseded !== true &&
+        !isSlotItemExpired(item, nowMs) &&
+        (!enforceCausalCutoff || !isSlotItemFutureForAsOf(item, nowMs));
       if (!isActive) return;
       const cooled = cooledFlags[activeCursor] ?? false;
       activeCursor += 1;
@@ -488,6 +537,8 @@ function compileMindIndex(
     revision,
     minuteBucket,
     cooldownSignature,
+    ...(turnIndex !== undefined ? { turnIndex } : {}),
+    ...(asOfIso ? { asOfIso } : {}),
     slots,
     slotById,
     slotsByKey,
@@ -506,18 +557,21 @@ function getOrCompileMindIndex(
   nowMs: number,
   cooldowns: MentionCooldownsState,
   turnIndex: number | undefined,
+  asOfIso: string | undefined,
 ): CompiledMindIndex {
   const revision = repository.getMentalSlotsRevision?.() ?? -1;
   const minuteBucket = Math.floor(nowMs / 60_000);
   const cooldownSignature = JSON.stringify(cooldowns);
-  if (revision >= 0) {
+  if (revision >= 0 && !asOfIso) {
     let charMap = compiledIndexCache.get(repository);
     const cached = charMap?.get(characterId);
     if (
       cached &&
       cached.revision === revision &&
       cached.minuteBucket === minuteBucket &&
-      cached.cooldownSignature === cooldownSignature
+      cached.cooldownSignature === cooldownSignature &&
+      cached.turnIndex === turnIndex &&
+      cached.asOfIso === undefined
     ) {
       return cached;
     }
@@ -530,6 +584,7 @@ function getOrCompileMindIndex(
       cooldowns,
       turnIndex,
       cooldownSignature,
+      undefined,
     );
     if (!charMap) {
       charMap = new Map();
@@ -542,12 +597,13 @@ function getOrCompileMindIndex(
   const slots = repository.listMentalStateSlots(characterId);
   return compileMindIndex(
     slots,
-    -1,
+    revision,
     nowMs,
     minuteBucket,
     cooldowns,
     turnIndex,
     cooldownSignature,
+    asOfIso,
   );
 }
 
@@ -560,9 +616,22 @@ interface SlotScoreState {
   matchedItemIndices: Set<number>;
 }
 
-function hasSlotContent(slot: MentalStateSlotRecord): boolean {
-  const hasActiveItems = slot.items.some((item) => item.superseded !== true);
+function hasSlotContent(
+  slot: MentalStateSlotRecord,
+  nowMs = Date.now(),
+  enforceCausalCutoff = false,
+): boolean {
+  const cutoffOpts = enforceCausalCutoff ? { enforceCausalCutoff: true } : undefined;
+  const hasActiveItems = selectableSlotItems(slot, nowMs, cutoffOpts).length > 0;
   if (slot.items.length > 0 && !hasActiveItems) return false;
+  if (
+    enforceCausalCutoff &&
+    slot.items.length === 0 &&
+    Number.isFinite(Date.parse(slot.updatedAt)) &&
+    Date.parse(slot.updatedAt) > nowMs
+  ) {
+    return false;
+  }
   return slot.summaryText.trim().length > 0 || hasActiveItems;
 }
 
@@ -607,7 +676,13 @@ export function queryFastClock(options: FastMindQueryOptions): FastMindQueryResu
   const characterId = options.characterId ?? 'neeko';
   const recentTurns = options.recentTurns ?? [];
   const interactionMode = detectInteractionMode(options.userText, recentTurns, options.lexicon);
-  const nowMs = options.nowMs ?? options.clock?.nowMs() ?? systemClock.nowMs();
+  const parsedAsOfMs = options.asOfIso ? Date.parse(options.asOfIso) : NaN;
+  const enforceCausalCutoff = Boolean(options.asOfIso && Number.isFinite(parsedAsOfMs));
+  const effectiveAsOfIso = enforceCausalCutoff ? options.asOfIso : undefined;
+  const cutoffOpts = enforceCausalCutoff ? { enforceCausalCutoff: true } : undefined;
+  const nowMs = enforceCausalCutoff
+    ? parsedAsOfMs
+    : (options.nowMs ?? options.clock?.nowMs() ?? systemClock.nowMs());
   const cooldowns = getCachedMentionCooldowns(repository);
   const index = getOrCompileMindIndex(
     repository,
@@ -615,6 +690,7 @@ export function queryFastClock(options: FastMindQueryOptions): FastMindQueryResu
     nowMs,
     cooldowns,
     options.turnIndex,
+    effectiveAsOfIso,
   );
 
   const scopeSet = options.allowedVisibilityScopes
@@ -670,7 +746,7 @@ export function queryFastClock(options: FastMindQueryOptions): FastMindQueryResu
       for (const slot of candidates) {
         if (
           !visibleSlotIds.has(slot.id) ||
-          !hasSlotContent(slot) ||
+          !hasSlotContent(slot, nowMs, enforceCausalCutoff) ||
           index.slotAllCooled.get(slot.id) === true
         ) {
           continue;
@@ -681,7 +757,13 @@ export function queryFastClock(options: FastMindQueryOptions): FastMindQueryResu
         preFtsBridgeHits += 1;
         if (preferUnresolvedItems) {
           slot.items.forEach((item, idx) => {
-            if (item.superseded !== true && item.resolved !== true && st.matchedItemIndices.size < 4) {
+            if (
+              item.superseded !== true &&
+              item.resolved !== true &&
+              !isSlotItemExpired(item, nowMs) &&
+              (!enforceCausalCutoff || !isSlotItemFutureForAsOf(item, nowMs)) &&
+              st.matchedItemIndices.size < 4
+            ) {
               st.matchedItemIndices.add(idx);
             }
           });
@@ -744,6 +826,7 @@ export function queryFastClock(options: FastMindQueryOptions): FastMindQueryResu
         ...(options.allowedVisibilityScopes
           ? { allowedVisibilityScopes: options.allowedVisibilityScopes }
           : {}),
+        ...(effectiveAsOfIso ? { asOfIso: effectiveAsOfIso } : {}),
       },
     );
     ftsEpisodes = excludedEpSet
@@ -803,9 +886,17 @@ export function queryFastClock(options: FastMindQueryOptions): FastMindQueryResu
 
   for (const [slotId, st] of ranked) {
     const slot = index.slotById.get(slotId);
-    if (!slot || !hasSlotContent(slot)) continue;
+    if (!slot || !hasSlotContent(slot, nowMs, enforceCausalCutoff)) continue;
     const c = Array.from(st.matchedItemIndices)
-      .filter((idx) => slot.items[idx]?.superseded !== true)
+      .filter((idx) => {
+        const item = slot.items[idx];
+        return (
+          item !== undefined &&
+          item.superseded !== true &&
+          !isSlotItemExpired(item, nowMs) &&
+          (!enforceCausalCutoff || !isSlotItemFutureForAsOf(item, nowMs))
+        );
+      })
       .slice(0, 4);
     const defaultDiscretion: MemoryDiscretion =
       interactionMode === 'work' && lex.privateCompanionSlots.has(slot.slotKey)
@@ -841,8 +932,7 @@ export function queryFastClock(options: FastMindQueryOptions): FastMindQueryResu
       if (slot.epistemicKind !== 'hypothesis') continue;
       const isSelected = selectedIds.has(slot.id);
       const slotTokens = tokenizeQuerySet(
-        `${slot.summaryText} ${slot.items
-          .filter((i) => i.superseded !== true)
+        `${slot.summaryText} ${selectableSlotItems(slot, nowMs)
           .map((i) => i.text)
           .join(' ')}`,
       );
@@ -870,14 +960,20 @@ export function queryFastClock(options: FastMindQueryOptions): FastMindQueryResu
       interactionMode,
       options.userText,
       options.lexicon,
+      nowMs,
+      enforceCausalCutoff,
     );
     if (finalDiscretion === 'retain') continue;
 
     if (finalDiscretion === 'silent_inform') {
-      const activeItems = slot.items.filter((i) => i.superseded !== true);
+      const activeItems = selectableSlotItems(slot, nowMs, cutoffOpts);
       const cooledTexts = index.cooledTextsBySlot.get(slot.id) ?? [];
+      const slotUpdatedInFuture =
+        enforceCausalCutoff &&
+        Number.isFinite(Date.parse(slot.updatedAt)) &&
+        Date.parse(slot.updatedAt) > nowMs;
       const rawCueSummary =
-        slot.summaryText.trim() ||
+        (!slotUpdatedInFuture ? slot.summaryText.trim() : '') ||
         activeItems
           .slice(0, 2)
           .map((i) => i.text)
@@ -889,19 +985,25 @@ export function queryFastClock(options: FastMindQueryOptions): FastMindQueryResu
       continue;
     }
 
-    const candidateIds: string[] = [];
+    const selectedItems: MentalSlotItem[] = [];
     if (sel.c && sel.c.length > 0) {
       for (const idx of sel.c) {
         const item = slot.items[idx];
-        if (item && item.superseded !== true && item.episodeIds.length > 0) {
-          candidateIds.push(...item.episodeIds);
+        if (
+          item &&
+          item.superseded !== true &&
+          !isSlotItemExpired(item, nowMs) &&
+          (!enforceCausalCutoff || !isSlotItemFutureForAsOf(item, nowMs))
+        ) {
+          selectedItems.push(item);
         }
       }
     }
-    if (candidateIds.length === 0) {
-      candidateIds.push(...slot.provenanceEpisodeIds);
-    }
-    const dedupedCandidateIds = Array.from(new Set(candidateIds));
+    const dedupedCandidateIds = resolveSlotEvidenceEpisodeIds(slot, {
+      selectedItems,
+      nowMs,
+      ...(enforceCausalCutoff ? { enforceCausalCutoff: true } : {}),
+    });
     for (const id of dedupedCandidateIds) {
       allCandidateEpisodeIds.add(id);
     }
@@ -913,8 +1015,9 @@ export function queryFastClock(options: FastMindQueryOptions): FastMindQueryResu
     for (const slot of visibleSlotsList) {
       if (
         lex.privateCompanionSlots.has(slot.slotKey) &&
+        hasSlotContent(slot, nowMs, enforceCausalCutoff) &&
         slot.summaryText.trim().length > 0 &&
-        !slotExplicitlyReferencedInText(options.userText, slot) &&
+        !slotExplicitlyReferencedInText(options.userText, slot, nowMs, enforceCausalCutoff) &&
         !silentInformCues.some((c) => c.startsWith(`[${slot.slotKey}]`))
       ) {
         silentInformCues.push(`[${slot.slotKey}] ${slot.summaryText.slice(0, 140)}`);
@@ -927,9 +1030,11 @@ export function queryFastClock(options: FastMindQueryOptions): FastMindQueryResu
       ? repository.getEpisodesByIds(Array.from(allCandidateEpisodeIds), {
           excludeTainted: true,
           excludeExternalUntrusted: true,
+          characterId,
           ...(options.allowedVisibilityScopes
             ? { allowedVisibilityScopes: options.allowedVisibilityScopes }
             : {}),
+          ...(effectiveAsOfIso ? { asOfIso: effectiveAsOfIso } : {}),
         })
       : [];
   const episodeById = new Map(resolvedEpisodes.map((ep) => [ep.id, ep]));
@@ -959,10 +1064,16 @@ export function queryFastClock(options: FastMindQueryOptions): FastMindQueryResu
     }
 
     totalEvidenceCount += linkedExcerpts.length;
-    const activeItems = spec.slot.items.filter((i) => i.superseded !== true);
+    const activeItems = selectableSlotItems(spec.slot, nowMs, cutoffOpts).filter(
+      (item) => item.resolved !== true,
+    );
     const cooledTexts = index.cooledTextsBySlot.get(spec.slot.id) ?? [];
+    const slotUpdatedInFuture =
+      enforceCausalCutoff &&
+      Number.isFinite(Date.parse(spec.slot.updatedAt)) &&
+      Date.parse(spec.slot.updatedAt) > nowMs;
     const rawSummary =
-      spec.slot.summaryText.trim() ||
+      (!slotUpdatedInFuture ? spec.slot.summaryText.trim() : '') ||
       activeItems
         .slice(0, 3)
         .map((i) => i.text)
@@ -980,6 +1091,11 @@ export function queryFastClock(options: FastMindQueryOptions): FastMindQueryResu
       slotKey: spec.slot.slotKey,
       summary,
       linkedExcerpts,
+      epistemicKind: spec.slot.epistemicKind,
+      confidence: spec.slot.confidence,
+      ...(spec.candidateEpisodeIds.length > 0
+        ? { provenanceEpisodeIds: spec.candidateEpisodeIds.slice(0, 16) }
+        : {}),
     });
   }
 

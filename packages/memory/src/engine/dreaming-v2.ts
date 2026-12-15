@@ -225,9 +225,12 @@ export async function runChunkedDreamingV2(
     lastDigestedEpisodeSeq: 0,
   };
 
-  const dreamState = memoryStore
-    ? await memoryStore.loadDreamingState()
-    : repository.getSystemState<typeof fallbackState>('dreaming_state') ?? fallbackState;
+  const dreamStateMetaKey =
+    characterId === 'neeko' ? 'dreaming_state' : `dreaming_state:${characterId}`;
+  const useFileDreamState = Boolean(memoryStore) && characterId === 'neeko';
+  const dreamState = useFileDreamState
+    ? await memoryStore!.loadDreamingState()
+    : repository.getSystemState<typeof fallbackState>(dreamStateMetaKey) ?? fallbackState;
   const moodFile = memoryStore ? await memoryStore.loadLiveMoodState(clock) : null;
   const existingNotes = memoryStore ? await memoryStore.listUserNoteIndex() : [];
 
@@ -238,6 +241,7 @@ export async function runChunkedDreamingV2(
     limit: batchSize * maxBatches,
     excludeTainted: true,
     excludeExternalUntrusted: true,
+    characterId,
   });
 
   // Track clean episodes already representing an inbox event across ALL seqs.
@@ -252,6 +256,7 @@ export async function runChunkedDreamingV2(
       limit: 500,
       excludeTainted: true,
       excludeExternalUntrusted: true,
+      characterId,
     });
     for (const ep of page) {
       if (ep.sourceEventId) epSourceIds.add(ep.sourceEventId);
@@ -348,8 +353,17 @@ export async function runChunkedDreamingV2(
 
   const existingSlotPreview = repository
     .listMentalStateSlots(characterId)
-    .slice(0, 12)
-    .map((s) => `* ${s.slotKey}: ${s.summaryText.slice(0, 100)}`)
+    .map((s) => {
+      const activeItemsPreview = s.items
+        .filter((it) => it.superseded !== true)
+        .slice(0, 4)
+        .map(
+          (it) =>
+            `${it.text.slice(0, 60)}${it.situationalScope ? ` [scope=${it.situationalScope}]` : ''}${it.resolved ? ' (resolved)' : ''}`,
+        )
+        .join(' | ');
+      return `* ${s.slotKey}: ${s.summaryText.slice(0, 120)}${activeItemsPreview ? ` :: items=[${activeItemsPreview}]` : ''}`;
+    })
     .join('\n');
 
   const existingNoteSummaries = await Promise.all(
@@ -536,12 +550,24 @@ export async function runChunkedDreamingV2(
       const providedEpisodes = repository.getEpisodesByIds(cleanProvenance, {
         excludeTainted: true,
         excludeExternalUntrusted: true,
+        characterId,
       });
       const validCleanProvenance = cleanProvenance.filter((id) => {
         if (batchEpisodeById.has(id)) return true;
         return providedEpisodes.some((ep) => ep.id === id);
       });
-      if (validCleanProvenance.length === 0) {
+      const isPersonalOrRelationshipSlot =
+        slotUpd.slotKey.startsWith('user.') || slotUpd.slotKey.startsWith('relationship.');
+      const resolvedProvEpisodes = validCleanProvenance
+        .map((id) => batchEpisodeById.get(id) ?? providedEpisodes.find((ep) => ep.id === id))
+        .filter((ep): ep is EpisodeRecord => ep !== undefined);
+      const hasOnlyAssistantOrInferredEvidence =
+        isPersonalOrRelationshipSlot &&
+        resolvedProvEpisodes.length > 0 &&
+        resolvedProvEpisodes.every(
+          (ep) => ep.role === 'assistant' || ep.origin === 'agent_inferred',
+        );
+      if (validCleanProvenance.length === 0 || hasOnlyAssistantOrInferredEvidence) {
         const audit: ProvenanceAuditRecord = {
           slotKey: slotUpd.slotKey,
           reason: 'missing_or_invalid_provenance',
@@ -561,6 +587,7 @@ export async function runChunkedDreamingV2(
       const allProvenanceEpisodes = repository.getEpisodesByIds(mergedProvenanceIds, {
         excludeTainted: true,
         excludeExternalUntrusted: true,
+        characterId,
       });
       const provenanceEpisodeMap = new Map(
         allProvenanceEpisodes.map((ep) => [ep.id, ep]),
@@ -630,26 +657,30 @@ export async function runChunkedDreamingV2(
           decayHalfLifeDays: halfLife,
         };
       });
-      // Situational coexistence: preserve active items that belong to a different
-      // explicit situationalScope when the incoming update is scoped.
-      const existingScopedActive = (existingSlot?.items ?? []).filter(
-        (item) => item.superseded !== true && typeof item.situationalScope === 'string',
+      // Situational coexistence (B8): preserve active items from other explicit
+      // situationalScopes AND protect unscoped baseline items when an incoming
+      // update only supplies scoped situational items.
+      const existingActiveItems = (existingSlot?.items ?? []).filter(
+        (item) => item.superseded !== true,
       );
       const incomingScopes = new Set(
         mappedItems
           .map((item) => item.situationalScope)
           .filter((scope): scope is string => typeof scope === 'string'),
       );
-      const preservedOtherScopeItems =
-        existingScopedActive.length > 0
-          ? existingScopedActive.filter(
-              (item) =>
-                !incomingScopes.has(item.situationalScope!) &&
-                !mappedItems.some(
-                  (incoming) => incoming.text.trim() === item.text.trim(),
-                ),
-            )
-          : [];
+      const incomingHasUnscopedItem = mappedItems.some(
+        (item) => typeof item.situationalScope !== 'string',
+      );
+      const incomingOnlyScoped = incomingScopes.size > 0 && !incomingHasUnscopedItem;
+      const preservedOtherScopeItems = existingActiveItems.filter((item) => {
+        if (mappedItems.some((incoming) => incoming.text.trim() === item.text.trim())) {
+          return false;
+        }
+        if (typeof item.situationalScope === 'string') {
+          return !incomingScopes.has(item.situationalScope);
+        }
+        return incomingOnlyScoped;
+      });
       const baseStoredItems: MentalSlotItem[] =
         mappedItems.length > 0
           ? mappedItems
@@ -708,7 +739,7 @@ export async function runChunkedDreamingV2(
     totalDigested += batch.length;
     batchesExecuted += 1;
 
-    if (memoryStore) {
+    if (useFileDreamState && memoryStore) {
       await memoryStore.saveDreamingState({
         lastDigestedEventId: batch.at(-1)?.id ?? dreamState.lastDigestedEventId,
         lastDigestedAt: batchNowIso,
@@ -718,7 +749,7 @@ export async function runChunkedDreamingV2(
         lastDigestedEpisodeSeq: cursorSeq,
       });
     } else {
-      repository.setSystemState('dreaming_state', {
+      repository.setSystemState(dreamStateMetaKey, {
         lastDigestedEventId: batch.at(-1)?.id ?? dreamState.lastDigestedEventId,
         lastDigestedAt: batchNowIso,
         lastDiaryDate: diaryDate,

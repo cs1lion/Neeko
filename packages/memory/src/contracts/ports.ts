@@ -61,6 +61,8 @@ export interface EpisodeQueryOptions {
   readonly excludeExternalUntrusted?: boolean;
   readonly characterId?: string;
   readonly allowedVisibilityScopes?: readonly string[];
+  /** Optional ISO-8601 causal cutoff (`created_at <= asOfIso`) for replay/evaluation. */
+  readonly asOfIso?: string;
 }
 
 export interface UserNoteFtsHit {
@@ -99,7 +101,11 @@ export interface MemoryRepository {
     ids: readonly string[],
     options?: Pick<
       EpisodeQueryOptions,
-      'excludeTainted' | 'excludeExternalUntrusted' | 'allowedVisibilityScopes'
+      | 'excludeTainted'
+      | 'excludeExternalUntrusted'
+      | 'characterId'
+      | 'allowedVisibilityScopes'
+      | 'asOfIso'
     >,
   ): EpisodeRecord[];
   searchEpisodesFts(
@@ -190,6 +196,8 @@ export interface DomainLexicon {
 
 export interface LlmAdapter {
   readonly providerId: string;
+  /** Optional model identifier surfaced on OTel `gen_ai.chat` spans. */
+  readonly modelId?: string;
   generateStructured<TOutput>(
     request: ReasoningStructuredRequest<TOutput>,
   ): Promise<ReasoningStructuredResponse<TOutput>>;
@@ -223,6 +231,8 @@ export interface RecallTrace {
   readonly selectedSlotIds: readonly number[];
   readonly escalatedToLlm: boolean;
   readonly escalationReason?: string;
+  /** Pure numeric outcome signal for offline telemetry calibration: +1 improved, 0 neutral, -1 fallback/error. */
+  readonly escalationBenefit?: -1 | 0 | 1;
   readonly ftsCandidateIds?: readonly string[];
   readonly selectedEpisodeIds?: readonly string[];
   readonly linkedEvidenceCount?: number;

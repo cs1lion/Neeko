@@ -13,6 +13,12 @@ import type { DomainLexicon, MemoryRepository } from '../contracts/ports.js';
 import type { WorkingSelfBundle } from '../contracts/schemas.js';
 import { resolveLexicon } from '../presets/neeko-lexicon.js';
 import {
+  activeUnresolvedSlotItems,
+  isSlotItemExpired,
+  resolveSlotEvidenceEpisodeIds,
+  selectableSlotItems,
+} from './evidence.js';
+import {
   MAX_VOICE_MEMORY_TOKENS,
   computePrefixSha256,
   estimateTokens,
@@ -37,6 +43,7 @@ export interface CompileSpeculativeWorkingSelfOptions {
   readonly clock?: Clock;
   readonly voiceMemoryTokensUsed?: number;
   readonly characterId?: string;
+  readonly allowedVisibilityScopes?: readonly string[];
   readonly turnIndex?: number;
   readonly turn?: number;
   readonly nowMs?: number;
@@ -57,6 +64,7 @@ const SLOT_PRIORITY_ORDER: readonly string[] = [
 function extractSituationalCues(
   slot: MentalStateSlotRecord,
   lexicon?: DomainLexicon,
+  nowMs = Date.now(),
 ): string[] {
   const cues = new Set<string>();
   for (const compiledCue of slot.triggerCues ?? []) {
@@ -66,7 +74,7 @@ function extractSituationalCues(
     }
     if (cues.size >= 8) break;
   }
-  const activeItems = slot.items.filter((item) => item.superseded !== true);
+  const activeItems = selectableSlotItems(slot, nowMs);
   const combined = `${slot.summaryText} ${activeItems.map((i) => i.text).join(' ')}`;
 
   // Extract 2-3 char CJK chunks & alphanumeric terms from slot summary
@@ -94,9 +102,6 @@ function extractSituationalCues(
     }
   }
 
-  if (cues.size === 0) {
-    cues.add('最近');
-  }
   return Array.from(cues).slice(0, 12);
 }
 
@@ -142,9 +147,8 @@ function estimateCardsTokens(cards: readonly AnticipatoryTriggerCard[]): number 
   );
 }
 
-function activeSlotText(slot: MentalStateSlotRecord): string {
-  return `${slot.summaryText} ${slot.items
-    .filter((item) => item.superseded !== true)
+function activeSlotText(slot: MentalStateSlotRecord, nowMs = Date.now()): string {
+  return `${slot.summaryText} ${selectableSlotItems(slot, nowMs)
     .map((item) => item.text)
     .join(' ')}`.toLowerCase();
 }
@@ -156,7 +160,9 @@ function activeSlotText(slot: MentalStateSlotRecord): string {
 export function computeSomaticBiasProfile(options: {
   readonly slots: readonly MentalStateSlotRecord[];
   readonly moodState?: EmotionState;
+  readonly nowMs?: number;
 }): SomaticBiasProfile {
+  const nowMs = options.nowMs ?? Date.now();
   const raw: Record<string, number> = {
     gazeDwellBias: 0,
     closenessBias: 0,
@@ -171,7 +177,7 @@ export function computeSomaticBiasProfile(options: {
 
   for (const slot of options.slots) {
     const confidenceWeight = 0.5 + Math.max(0, Math.min(1, slot.confidence)) * 0.5;
-    const text = activeSlotText(slot);
+    const text = activeSlotText(slot, nowMs);
     if (!text.trim()) continue;
 
     if (slot.slotKey === 'relationship.stage') {
@@ -246,9 +252,7 @@ export function computeSomaticBiasProfile(options: {
       }
     }
     if (slot.slotKey === 'relationship.open_loop') {
-      const hasUnresolved = slot.items.some(
-        (item) => item.superseded !== true && item.resolved !== true,
-      );
+      const hasUnresolved = activeUnresolvedSlotItems(slot, nowMs).length > 0;
       if (hasUnresolved) {
         add('closenessBias', 0.05 * confidenceWeight);
         add('gazeDwellBias', 0.03 * confidenceWeight);
@@ -328,7 +332,13 @@ export function compileSpeculativeWorkingSelf(
   }
   const nowIso = options.nowIso ?? options.clock?.nowIso() ?? new Date().toISOString();
   const nowMs = options.nowMs ?? options.clock?.nowMs() ?? Date.parse(nowIso);
-  const slots = repository.listMentalStateSlots(options.characterId ?? 'neeko');
+  const characterId = options.characterId ?? 'neeko';
+  const slots = repository.listMentalStateSlots(
+    characterId,
+    options.allowedVisibilityScopes
+      ? { allowedVisibilityScopes: options.allowedVisibilityScopes }
+      : undefined,
+  );
   const cooldowns = readMentionCooldowns(repository);
 
   const prioritized = [...slots].sort((a, b) => {
@@ -350,8 +360,16 @@ export function compileSpeculativeWorkingSelf(
     if (cards.length >= 5) break;
     const activeItemsWithIdx = slot.items
       .map((item, idx) => ({ item, idx }))
-      .filter(({ item }) => item.superseded !== true);
-    if (slot.items.length > 0 && activeItemsWithIdx.length === 0) continue;
+      .filter(
+        ({ item }) => item.superseded !== true && !isSlotItemExpired(item, nowMs),
+      );
+    if (
+      slot.items.length > 0 &&
+      (activeItemsWithIdx.length === 0 ||
+        activeItemsWithIdx.every(({ item }) => item.resolved === true))
+    ) {
+      continue;
+    }
 
     const uncooledItems = activeItemsWithIdx.filter(({ item, idx }) => {
       const turnIndex = options.turnIndex ?? options.turn;
@@ -367,19 +385,25 @@ export function compileSpeculativeWorkingSelf(
       continue;
     }
 
+    if (slot.items.length === 0 && slot.summaryText.trim().length === 0) {
+      continue;
+    }
     const unresolvedItems = uncooledItems
       .map(({ item }) => item)
       .filter((i) => i.resolved !== true);
-    const epIds = Array.from(
-      new Set([
-        ...unresolvedItems.flatMap((i) => i.episodeIds),
-        ...slot.provenanceEpisodeIds,
-      ]),
-    ).slice(0, 3);
+    if (slot.items.length > 0 && unresolvedItems.length === 0) continue;
+    const epIds = resolveSlotEvidenceEpisodeIds(slot, {
+      selectedItems: unresolvedItems,
+      nowMs,
+    }).slice(0, 3);
 
     const linkedEpisodes = repository.getEpisodesByIds(epIds, {
       excludeTainted: true,
       excludeExternalUntrusted: true,
+      characterId,
+      ...(options.allowedVisibilityScopes
+        ? { allowedVisibilityScopes: options.allowedVisibilityScopes }
+        : {}),
     });
     const cooledTexts = activeItemsWithIdx
       .filter(({ item, idx }) => {
@@ -395,12 +419,13 @@ export function compileSpeculativeWorkingSelf(
 
     const rawEvidence =
       linkedEpisodes[0]?.summary ?? unresolvedItems[0]?.text ?? slot.summaryText;
+    const cleanedRaw = rawEvidence;
     const cleanedEvidence =
       cooledTexts.length > 0
-        ? stripCooledText(rawEvidence, cooledTexts) ||
+        ? stripCooledText(cleanedRaw, cooledTexts) ||
           unresolvedItems[0]?.text ||
           stripCooledText(slot.summaryText, cooledTexts)
-        : rawEvidence;
+        : cleanedRaw;
     const evidenceSummary =
       cleanedEvidence.replace(/\s+/g, ' ').trim().slice(0, 68) || slot.slotKey;
     const { directorNote, discretion, somaticHint } = buildDirectorNoteForSlot(slot);
@@ -409,7 +434,7 @@ export function compileSpeculativeWorkingSelf(
       cardId: `card_${slot.id}_${slot.slotKey.replace(/[^a-z0-9]/gi, '_')}`,
       slotKey: slot.slotKey,
       title: slot.slotKey,
-      situationCues: extractSituationalCues(slot, options.lexicon),
+      situationCues: extractSituationalCues(slot, options.lexicon, nowMs),
       evidenceSummary,
       directorNote: directorNote.slice(0, 64),
       discretion,
@@ -446,9 +471,12 @@ export function compileSpeculativeWorkingSelf(
     foleyCueHint = 'sigh_warm';
   }
 
-  const topOpenLoopItem =
-    openLoopSlot?.items.find((i) => i.superseded !== true && i.resolved !== true)?.text ?? null;
-  const topOpenLoop = topOpenLoopItem ?? (openLoopSlot?.summaryText.trim() || null);
+  const openLoopHasItems = (openLoopSlot?.items.length ?? 0) > 0;
+  const topOpenLoopItem = openLoopSlot
+    ? (activeUnresolvedSlotItems(openLoopSlot, nowMs)[0]?.text ?? null)
+    : null;
+  const topOpenLoop =
+    topOpenLoopItem ?? (!openLoopHasItems ? (openLoopSlot?.summaryText.trim() || null) : null);
 
   const somaticPriming: PreVerbalSomaticPriming = {
     emotionalResidue:
@@ -466,6 +494,7 @@ export function compileSpeculativeWorkingSelf(
   const somaticBias = computeSomaticBiasProfile({
     slots,
     moodState: options.moodState,
+    nowMs,
   });
   const { prefixContext, prefixSha256 } = renderWorkingSelfPrefix(slots);
 

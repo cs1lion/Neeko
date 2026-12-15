@@ -16,6 +16,7 @@ import type {
 } from '../contracts/schemas.js';
 import { resolveLexicon } from '../presets/neeko-lexicon.js';
 import { resolveOpenLoopItemsFromText } from './open-loop.js';
+import { isSlotItemExpired } from './evidence.js';
 import {
   DEFAULT_MENTION_COOLDOWN_MINUTES,
   DEFAULT_MENTION_COOLDOWN_TURNS,
@@ -183,6 +184,8 @@ export function applyLiveDeltaCore(options: ApplyLiveDeltaCoreOptions): ApplyLiv
   const lex = resolveLexicon(options.lexicon);
   const clock = options.clock;
   const nowIso = options.nowIso ?? clock?.nowIso() ?? new Date().toISOString();
+  const parsedNowMs = Date.parse(nowIso);
+  const nowMs = Number.isFinite(parsedNowMs) ? parsedNowMs : (clock?.nowMs() ?? Date.now());
   const characterId = options.characterId ?? 'neeko';
   const userText = (options.userText ?? options.text ?? '').trim();
   const provenanceIds = Array.from(
@@ -232,13 +235,21 @@ export function applyLiveDeltaCore(options: ApplyLiveDeltaCoreOptions): ApplyLiv
         : null;
 
       const scopeConflicts = (item: MentalSlotItem): boolean => {
-        if (!item.situationalScope || !situationalScope) return true;
-        return item.situationalScope === situationalScope;
+        // A scoped statement (e.g. "during interview prep I want company") must
+        // coexist with an unscoped baseline preference (e.g. "usually prefer solitude").
+        if (situationalScope) {
+          return item.situationalScope === undefined
+            ? false
+            : item.situationalScope === situationalScope;
+        }
+        // An unscoped global correction may supersede matching items at any scope.
+        return true;
       };
 
       const existingItems = existing?.items ?? [];
       const activeItems = existingItems.filter(
-        (item) => item.superseded !== true && item.resolved !== true,
+        (item) =>
+          item.superseded !== true && item.resolved !== true && !isSlotItemExpired(item, nowMs),
       );
 
       const supersedeTargets = new Set<MentalSlotItem>();
@@ -303,7 +314,8 @@ export function applyLiveDeltaCore(options: ApplyLiveDeltaCoreOptions): ApplyLiv
 
       if (supersededItemCount > 0 || addedNew) {
         const activeNext = nextItems.filter(
-          (item) => item.superseded !== true && item.resolved !== true,
+          (item) =>
+            item.superseded !== true && item.resolved !== true && !isSlotItemExpired(item, nowMs),
         );
         const nextCues = phrase
           ? buildPreferenceTriggerCues(phrase, lex, situationalScope)

@@ -202,6 +202,20 @@ export const BrainEnvReadySchema = z
   .strict();
 export type BrainEnvReady = z.infer<typeof BrainEnvReadySchema>;
 
+export const MemoryModelRouteSummarySchema = z
+  .object({
+    role: z.enum(['mind', 'dreaming']),
+    mode: z.enum(['inherit', 'stub', 'override', 'custom']),
+    providerId: z.string().min(1),
+    model: z.string().nullable(),
+    reason: z.string().min(1),
+    hasApiKey: z.boolean(),
+    timeoutMs: z.number().int().positive().nullable(),
+    disableThinking: z.union([z.literal('auto'), z.boolean()]).optional(),
+  })
+  .strict();
+export type MemoryModelRouteSummary = z.infer<typeof MemoryModelRouteSummarySchema>;
+
 export const BrainHealthStatusSchema = z.object({
   ok: z.boolean(),
   service: z.literal('neeko-brain'),
@@ -211,6 +225,12 @@ export const BrainHealthStatusSchema = z.object({
   dailyTokenBudget: z.number().int().positive(),
   budgetExhausted: z.boolean(),
   envReady: BrainEnvReadySchema,
+  memoryModelRoutes: z
+    .object({
+      mind: MemoryModelRouteSummarySchema,
+      dreaming: MemoryModelRouteSummarySchema,
+    })
+    .optional(),
 });
 export type BrainHealthStatus = z.infer<typeof BrainHealthStatusSchema>;
 

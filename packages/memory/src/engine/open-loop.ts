@@ -187,13 +187,25 @@ export function resolveOpenLoopItemsFromText(
       return item;
     });
     if (changed) {
+      const remainingLabels = nextItems
+        .filter((item) => item.resolved !== true && item.superseded !== true)
+        .map((item) => item.text.trim())
+        .filter((itemText) => itemText.length > 0);
+      const nextSummaryText =
+        remainingLabels.length > 0
+          ? slot.slotKey === 'relationship.open_loop'
+            ? `未完待办：${remainingLabels.slice(0, 4).join('；')}`.slice(0, 240)
+            : remainingLabels.slice(0, 4).join('；').slice(0, 240)
+          : '';
       repository.upsertMentalStateSlot({
         slotKey: slot.slotKey,
-        summaryText: slot.summaryText,
+        summaryText: nextSummaryText,
         items: nextItems,
         epistemicKind: slot.epistemicKind,
         confidence: slot.confidence,
         modeAffinity: slot.modeAffinity,
+        characterId: slot.characterId,
+        visibilityScope: slot.visibilityScope,
         triggerCues: slot.triggerCues,
         provenanceEpisodeIds: slot.provenanceEpisodeIds,
         updatedAt: nowIso,
@@ -214,6 +226,7 @@ export function cancelResolvedOpenLoopsFromText(
   text: string,
   nowIso: string,
   lexicon?: DomainLexicon,
+  options?: { readonly characterId?: string },
 ): string[] {
   const lex = resolveLexicon(lexicon);
   if (!lex.resolutionCueRegex.test(text)) {
@@ -247,7 +260,10 @@ export function cancelResolvedOpenLoopsFromText(
   }
 
   // Always resolve matching slot items — independent of cancelledIds length.
-  resolveOpenLoopItemsFromText(brainStore, text, nowIso, { lexicon });
+  resolveOpenLoopItemsFromText(brainStore, text, nowIso, {
+    lexicon,
+    ...(options?.characterId ? { characterId: options.characterId } : {}),
+  });
 
   return cancelledIds;
 }

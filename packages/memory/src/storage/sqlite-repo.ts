@@ -471,6 +471,10 @@ export class SqliteMemoryRepository implements MemoryRepository {
       clauses.push('visibility_scope IN (SELECT value FROM json_each(?))');
       params.push(JSON.stringify(options.allowedVisibilityScopes));
     }
+    if (options.asOfIso) {
+      clauses.push('created_at <= ?');
+      params.push(options.asOfIso);
+    }
 
     const limit = Math.max(1, options.limit ?? 100);
     params.push(limit);
@@ -489,7 +493,11 @@ export class SqliteMemoryRepository implements MemoryRepository {
     ids: readonly string[],
     options: Pick<
       EpisodeQueryOptions,
-      'excludeTainted' | 'excludeExternalUntrusted' | 'allowedVisibilityScopes'
+      | 'excludeTainted'
+      | 'excludeExternalUntrusted'
+      | 'characterId'
+      | 'allowedVisibilityScopes'
+      | 'asOfIso'
     > = {},
   ): EpisodeRecord[] {
     if (ids.length === 0) return [];
@@ -500,9 +508,17 @@ export class SqliteMemoryRepository implements MemoryRepository {
     const params: Array<string | number> = [JSON.stringify(ids)];
     if (options.excludeTainted) clauses.push('tainted = 0');
     if (options.excludeExternalUntrusted) clauses.push("origin != 'external_untrusted'");
+    if (options.characterId) {
+      clauses.push('character_id = ?');
+      params.push(options.characterId);
+    }
     if (options.allowedVisibilityScopes) {
       clauses.push('visibility_scope IN (SELECT value FROM json_each(?))');
       params.push(JSON.stringify(options.allowedVisibilityScopes));
+    }
+    if (options.asOfIso) {
+      clauses.push('created_at <= ?');
+      params.push(options.asOfIso);
     }
     const rows = this.prepareCached(
       `SELECT * FROM episodes WHERE ${clauses.join(' AND ')} ORDER BY seq ASC, rowid ASC`,
@@ -534,6 +550,10 @@ export class SqliteMemoryRepository implements MemoryRepository {
     if (options.allowedVisibilityScopes) {
       clauses.push('e.visibility_scope IN (SELECT value FROM json_each(?))');
       params.push(JSON.stringify(options.allowedVisibilityScopes));
+    }
+    if (options.asOfIso) {
+      clauses.push('e.created_at <= ?');
+      params.push(options.asOfIso);
     }
     params.push(limit);
 
@@ -729,9 +749,6 @@ export class SqliteMemoryRepository implements MemoryRepository {
     const modeAffinity: MemoryModeAffinity =
       input.modeAffinity ?? catalogMeta?.defaultModeAffinity ?? 'companion';
     const characterId = input.characterId ?? 'neeko';
-    const visibilityScope = input.visibilityScope ?? `private:${characterId}`;
-    const epistemicKind: EpistemicKind = input.epistemicKind ?? 'observation';
-    const confidence = Math.max(0, Math.min(1, input.confidence ?? 0.85));
     const updatedAt = input.updatedAt ?? this.clock.nowIso();
 
     return this.runInTransaction(() => {
@@ -740,10 +757,19 @@ export class SqliteMemoryRepository implements MemoryRepository {
       ).get(characterId, input.slotKey) as
         | Parameters<SqliteMemoryRepository['mapMentalSlotRow']>[0]
         | undefined;
+      // Preserve existing visibility scope when an update omits it; only a new
+      // slot falls back to private:<characterId>.
+      const visibilityScope =
+        input.visibilityScope ??
+        (existingRow ? existingRow.visibility_scope : `private:${characterId}`);
+      const epistemicKind: EpistemicKind = input.epistemicKind ?? 'observation';
+      const confidence = Math.max(0, Math.min(1, input.confidence ?? 0.85));
 
       const existingProvenance = existingRow
         ? (JSON.parse(existingRow.provenance_episode_ids_json) as string[])
         : [];
+      // Preserve chronological append order for provenance audit trail;
+      // resolveSlotEvidenceEpisodeIds reads newest-first when selecting excerpts.
       const mergedProvenance = Array.from(
         new Set([...existingProvenance, ...(input.provenanceEpisodeIds ?? [])]),
       );

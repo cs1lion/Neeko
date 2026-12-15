@@ -122,6 +122,8 @@ export interface ReasoningToolResponse {
  */
 export interface ReasoningModelProvider {
   readonly providerId: string;
+  /** Optional active model identifier surfaced on OTel `gen_ai.chat` spans and usage accounting. */
+  readonly modelId?: string;
   generateStructured<TOutput>(
     request: ReasoningStructuredRequest<TOutput>,
   ): Promise<ReasoningStructuredResponse<TOutput>>;

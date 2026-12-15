@@ -44,6 +44,7 @@ export * from './storage/fts-tokenizer.js';
 export * from './storage/sqlite-repo.js';
 export * from './storage/migrate-from-brain.js';
 export * from './engine/fast-clock.js';
+export * from './engine/evidence.js';
 export * from './engine/context-budget.js';
 export * from './engine/working-self.js';
 export * from './engine/open-loop.js';
@@ -54,9 +55,11 @@ export {
   DEFAULT_MIND_REASONER_TIMEOUT_MS,
   DEFAULT_FAST_CONFIDENCE_THRESHOLD,
   TOP_LLM_CANDIDATE_EPISODES,
+  evaluateMindEscalationGate,
   recallWithMindReasoner,
   runDualClockRecall,
   runImMindReasoner,
+  type MindEscalationDecision,
   type RunImMindReasonerOptions,
 } from './engine/mind-reasoner.js';
 export {
@@ -72,6 +75,13 @@ export interface MemoryEngineOptions {
   readonly llm?: LlmAdapter;
   /** Legacy alias accepted for ReasoningModelProvider callers. */
   readonly reasoningProvider?: LlmAdapter;
+  /**
+   * Optional per-role LLM adapters. `mindLlmAdapter` serves online recall
+   * reasoning; `dreamingLlmAdapter` serves offline consolidation. Both fall
+   * back to `llmAdapter` / `llm` / `reasoningProvider` when omitted.
+   */
+  readonly mindLlmAdapter?: LlmAdapter;
+  readonly dreamingLlmAdapter?: LlmAdapter;
   readonly traceSink?: MemoryTraceSink;
   readonly clock?: Clock;
   readonly characterId?: string;
@@ -88,7 +98,9 @@ export interface MemoryEngineOptions {
 export function createMemoryEngine(options: MemoryEngineOptions): MemoryEngine {
   const { repository } = options;
   const characterId = options.characterId ?? 'neeko';
-  const llmAdapter = options.reasoningProvider ?? options.llmAdapter ?? options.llm;
+  const baseLlmAdapter = options.llmAdapter ?? options.llm ?? options.reasoningProvider;
+  const mindLlmAdapter = options.mindLlmAdapter ?? baseLlmAdapter;
+  const dreamingLlmAdapter = options.dreamingLlmAdapter ?? baseLlmAdapter;
 
   return {
     ingestEpisode(input: IngestEpisodeInput): EpisodeRecord {
@@ -101,7 +113,7 @@ export function createMemoryEngine(options: MemoryEngineOptions): MemoryEngine {
         repository,
         characterId: input.characterId ?? characterId,
         ...(options.lexicon ? { lexicon: options.lexicon } : {}),
-        ...(llmAdapter ? { llmAdapter } : {}),
+        ...(mindLlmAdapter ? { llmAdapter: mindLlmAdapter } : {}),
         ...(options.traceSink ? { traceSink: options.traceSink } : {}),
         ...(options.clock ? { clock: options.clock } : {}),
         ...input,
@@ -146,7 +158,7 @@ export function createMemoryEngine(options: MemoryEngineOptions): MemoryEngine {
         repository,
         memoryStore: input.memoryStore ?? options.memoryStore,
         ...(options.lexicon ? { lexicon: options.lexicon } : {}),
-        ...(llmAdapter ? { llmAdapter } : {}),
+        ...(dreamingLlmAdapter ? { llmAdapter: dreamingLlmAdapter } : {}),
         ...(options.clock ? { clock: options.clock } : {}),
         traceSink: input.traceSink ?? options.traceSink,
         characterId: input.characterId ?? characterId,

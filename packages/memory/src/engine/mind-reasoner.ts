@@ -3,6 +3,7 @@ import {
   type EpisodeRecord,
   type MemoryDiscretion,
   type MemoryModeAffinity,
+  type MentalSlotItem,
   type MentalStateSlotRecord,
   type MindExplicitMemory,
   type MindLinkedEvidence,
@@ -29,12 +30,165 @@ import {
   slotExplicitlyReferencedInText,
 } from './fast-clock.js';
 import { detectRecencyCorrection } from './context-budget.js';
+import {
+  activeUnresolvedSlotItems,
+  resolveSlotEvidenceEpisodeIds,
+  resolveSlotMenuSelection,
+  selectableSlotItems,
+} from './evidence.js';
 
 export { MAX_LINKED_EVIDENCE, detectInteractionMode, PRIVATE_COMPANION_SLOTS };
 
 export const DEFAULT_MIND_REASONER_TIMEOUT_MS = 4_000;
 export const DEFAULT_FAST_CONFIDENCE_THRESHOLD = 0.72;
 export const TOP_LLM_CANDIDATE_EPISODES = 8;
+
+const PREMISE_ASSERTION_RE =
+  /(?:上次(?:我们|咱们|咱俩|你我)|记得(?:我们|咱们|咱俩)(?:一起|去过|看过|吃过|聊过|说过)|不是说好(?:我们|咱们|咱俩)?|之前(?:我们|咱们|咱俩)一起|(?:我们|咱们|咱俩)(?:上次|之前|那次|去年|上个月|以前)(?:一起|去过|看过|吃过|聊过|说过|在)|didn'?t\s+we|remember\s+when\s+we|last\s+time\s+we)/i;
+
+const ENTITY_EXTRACTION_RE =
+  /\b\d{4}[-/]\d{1,2}[-/]\d{1,2}\b|\d{1,2}月\d{1,2}[日号]|(?:20\d{2})\s*年|[A-Za-z][A-Za-z0-9+#._-]{1,}/g;
+
+const TRIVIAL_ASCII_ENTITY_STOPWORDS = new Set([
+  'neeko',
+  'hi',
+  'hey',
+  'hello',
+  'ok',
+  'okay',
+  'yes',
+  'no',
+  'good',
+  'morning',
+  'night',
+  'gn',
+  'thx',
+  'thanks',
+  'im',
+  'pr',
+  'ci',
+  'am',
+  'pm',
+  'bug',
+]);
+
+function extractQueryEntitiesForCoverage(userText: string): string[] {
+  const matches = userText.match(ENTITY_EXTRACTION_RE) ?? [];
+  const out: string[] = [];
+  for (const raw of matches) {
+    const norm = raw.trim().toLowerCase();
+    if (norm.length < 2) continue;
+    if (TRIVIAL_ASCII_ENTITY_STOPWORDS.has(norm)) continue;
+    if (!out.includes(norm)) out.push(norm);
+  }
+  return out;
+}
+
+export type MindEscalationDecision =
+  | {
+      readonly escalate: false;
+      readonly reason:
+        | 'fast_only'
+        | 'llm_unavailable'
+        | 'bare_greeting_fast_pass'
+        | 'fast_high_confidence';
+    }
+  | {
+      readonly escalate: true;
+      readonly reason: string;
+    };
+
+/**
+ * Four-state hybrid active recall gate (M7.1):
+ *   1. Zero-overhead bare-greeting pass (never escalates pure greetings).
+ *   2. Deterministic high-confidence direct pass.
+ *   3. Semantic-risk forced escalation (premise assertion, recency conflict,
+ *      uncovered mixed/technical/date entities, or indirect relational ambiguity)
+ *      even when fast-clock score >= threshold.
+ *   4. Low-confidence tail escalation (< threshold).
+ */
+export function evaluateMindEscalationGate(options: {
+  readonly strategy: MindReasonerStrategy;
+  readonly canCallLlm: boolean;
+  readonly threshold: number;
+  readonly userText: string;
+  readonly fastResult: ReturnType<typeof queryFastClock>;
+  readonly recencyCorrection: string | null;
+  readonly lexicon: ReturnType<typeof resolveLexicon>;
+  /** True when the character has an active unresolved `relationship.open_loop` item. */
+  readonly hasActiveOpenLoop?: boolean;
+}): MindEscalationDecision {
+  const {
+    strategy,
+    canCallLlm,
+    threshold,
+    userText,
+    fastResult,
+    recencyCorrection,
+    lexicon,
+    hasActiveOpenLoop,
+  } = options;
+  if (strategy === 'fast_only') {
+    return { escalate: false, reason: 'fast_only' };
+  }
+  if (!canCallLlm) {
+    return { escalate: false, reason: 'llm_unavailable' };
+  }
+  if (strategy === 'llm_preferred') {
+    return { escalate: true, reason: 'strategy_llm_preferred' };
+  }
+
+  const trimmed = userText.trim();
+  const isBareGreeting = lexicon.bareGreetingRegex.test(trimmed);
+  if (isBareGreeting && !recencyCorrection && !hasActiveOpenLoop) {
+    return { escalate: false, reason: 'bare_greeting_fast_pass' };
+  }
+
+  if (PREMISE_ASSERTION_RE.test(trimmed)) {
+    return { escalate: true, reason: 'premise_assertion' };
+  }
+
+  const explicitMemories = fastResult.guidance?.explicitMemories ?? [];
+  if (recencyCorrection && explicitMemories.length > 0) {
+    return { escalate: true, reason: 'recency_conflict' };
+  }
+
+  if (fastResult.forcedFts) {
+    const queryEntities = extractQueryEntitiesForCoverage(trimmed);
+    if (queryEntities.length > 0) {
+      const surfacedText = [
+        ...explicitMemories.flatMap((m) => [m.summary, ...m.linkedExcerpts]),
+        ...(fastResult.guidance?.dqaExcerpts ?? []),
+      ]
+        .join(' ')
+        .toLowerCase();
+      const hasUncoveredEntity = queryEntities.some((entity) => !surfacedText.includes(entity));
+      if (hasUncoveredEntity) {
+        return { escalate: true, reason: 'mixed_entity_uncovered' };
+      }
+    }
+  }
+
+  if (explicitMemories.length > 0) {
+    const allHypothesisOrLowConf = explicitMemories.every(
+      (m) =>
+        m.epistemicKind === 'hypothesis' ||
+        (typeof m.confidence === 'number' && m.confidence < 0.7),
+    );
+    const workBoundaryOverlap =
+      fastResult.interactionMode === 'work' &&
+      explicitMemories.some((m) => lexicon.privateCompanionSlots.has(m.slotKey));
+    if (allHypothesisOrLowConf || workBoundaryOverlap) {
+      return { escalate: true, reason: 'indirect_relational_ambiguity' };
+    }
+  }
+
+  if (fastResult.confidence < threshold) {
+    return { escalate: true, reason: `fast_confidence_below_${threshold}` };
+  }
+
+  return { escalate: false, reason: 'fast_high_confidence' };
+}
 
 export interface RunImMindReasonerOptions {
   readonly repository?: MemoryRepository;
@@ -55,6 +209,8 @@ export interface RunImMindReasonerOptions {
   readonly fastConfidenceThreshold?: number;
   readonly allowedVisibilityScopes?: readonly string[];
   readonly excludeEpisodeIds?: readonly string[];
+  /** Optional ISO-8601 causal cutoff: excludes future episodes and future slot items. */
+  readonly asOfIso?: string;
   readonly turnIndex?: number;
   readonly turn?: number;
   readonly clock?: Clock;
@@ -76,6 +232,7 @@ function buildFastRecallResult(options: {
   readonly traceSink?: MemoryTraceSink;
   readonly interactionMode: MemoryModeAffinity;
   readonly escalationReason?: string;
+  readonly escalationBenefit?: -1 | 0 | 1;
 }): RecallResult {
   const { fastResult, strategy, interactionMode } = options;
   const guidance = fastResult.guidance;
@@ -92,6 +249,9 @@ function buildFastRecallResult(options: {
     selectedSlotIds: fastResult.selectedSlotIds,
     escalatedToLlm: false,
     ...(options.escalationReason ? { escalationReason: options.escalationReason } : {}),
+    ...(options.escalationBenefit !== undefined
+      ? { escalationBenefit: options.escalationBenefit }
+      : {}),
     ftsCandidateIds: fastResult.ftsCandidateIds,
     selectedEpisodeIds: [],
     linkedEvidenceCount: 0,
@@ -181,6 +341,7 @@ export async function recallWithMindReasoner(
       ? { allowedVisibilityScopes: options.allowedVisibilityScopes }
       : {}),
     ...(options.excludeEpisodeIds ? { excludeEpisodeIds: options.excludeEpisodeIds } : {}),
+    ...(options.asOfIso ? { asOfIso: options.asOfIso } : {}),
     ...(options.alwaysRunFts !== undefined ? { alwaysRunFts: options.alwaysRunFts } : {}),
     ...(options.maxSelectedSlots !== undefined
       ? { maxSelectedSlots: options.maxSelectedSlots }
@@ -203,17 +364,53 @@ export async function recallWithMindReasoner(
     llm!.providerId !== 'stub-deterministic-reasoning' &&
     options.dailyBudgetExhausted !== true;
 
-  const useFastDirect =
-    strategy === 'fast_only' ||
-    !canCallLlm ||
-    (strategy === 'fast_first' && fastResult.confidence >= threshold);
+  const recencyCorrection = detectRecencyCorrection(
+    [...recentTurns, { role: 'user', content: options.userText }],
+    lex.recencyCorrectionPatterns,
+  );
 
-  if (useFastDirect) {
+  const parsedAsOfMs = options.asOfIso ? Date.parse(options.asOfIso) : NaN;
+  const enforceCausalCutoff = Boolean(options.asOfIso && Number.isFinite(parsedAsOfMs));
+  const effectiveAsOfIso = enforceCausalCutoff ? options.asOfIso : undefined;
+  const cutoffOpts = enforceCausalCutoff ? { enforceCausalCutoff: true } : undefined;
+  const nowMs = enforceCausalCutoff ? parsedAsOfMs : (options.clock?.nowMs() ?? Date.now());
+  const hasActiveOpenLoop =
+    lex.bareGreetingRegex.test(options.userText.trim()) &&
+    repository
+      .listMentalStateSlots(
+        characterId,
+        options.allowedVisibilityScopes
+          ? { allowedVisibilityScopes: options.allowedVisibilityScopes }
+          : undefined,
+      )
+      .some(
+        (slot) =>
+          slot.slotKey === 'relationship.open_loop' &&
+          activeUnresolvedSlotItems(slot, nowMs, cutoffOpts).length > 0,
+      );
+
+  const escalationDecision = evaluateMindEscalationGate({
+    strategy,
+    canCallLlm,
+    threshold,
+    userText: options.userText,
+    fastResult,
+    recencyCorrection,
+    lexicon: lex,
+    hasActiveOpenLoop,
+  });
+
+  if (!escalationDecision.escalate) {
     return buildFastRecallResult({
       fastResult,
       strategy,
       traceSink: options.traceSink,
       interactionMode: fastResult.interactionMode,
+      ...(escalationDecision.reason !== 'fast_high_confidence' &&
+      escalationDecision.reason !== 'fast_only' &&
+      escalationDecision.reason !== 'llm_unavailable'
+        ? { escalationReason: escalationDecision.reason }
+        : {}),
     });
   }
 
@@ -250,6 +447,7 @@ export async function recallWithMindReasoner(
       ...(options.allowedVisibilityScopes
         ? { allowedVisibilityScopes: options.allowedVisibilityScopes }
         : {}),
+      ...(effectiveAsOfIso ? { asOfIso: effectiveAsOfIso } : {}),
     },
   )) {
     if (excludedSet?.has(ep.id)) continue;
@@ -259,8 +457,14 @@ export async function recallWithMindReasoner(
   }
 
   const slotMenu = snapshot.slots
+    .filter((s) => {
+      if (!enforceCausalCutoff) return true;
+      if (s.items.length > 0) return selectableSlotItems(s, nowMs, cutoffOpts).length > 0;
+      const updatedMs = Date.parse(s.updatedAt);
+      return !Number.isFinite(updatedMs) || updatedMs <= nowMs;
+    })
     .map((s) => {
-      const activeItems = s.items.filter((item) => item.superseded !== true);
+      const activeItems = selectableSlotItems(s, nowMs, cutoffOpts);
       const itemsPreview =
         activeItems.length > 0
           ? '\n' +
@@ -272,7 +476,14 @@ export async function recallWithMindReasoner(
               )
               .join('\n')
           : '';
-      return `[id=${s.id}] ${s.slotKey} (${s.epistemicKind}, mode=${s.modeAffinity}): ${s.summaryText.slice(0, 160)}${itemsPreview}`;
+      const slotUpdatedInFuture =
+        enforceCausalCutoff &&
+        Number.isFinite(Date.parse(s.updatedAt)) &&
+        Date.parse(s.updatedAt) > nowMs;
+      const displaySummary = slotUpdatedInFuture
+        ? activeItems.map((i) => i.text).join('；').slice(0, 160)
+        : s.summaryText.slice(0, 160);
+      return `[id=${s.id}] ${s.slotKey} (${s.epistemicKind}, conf=${s.confidence.toFixed(2)}, mode=${s.modeAffinity}): ${displaySummary}${itemsPreview}`;
     })
     .join('\n');
 
@@ -284,11 +495,12 @@ export async function recallWithMindReasoner(
     .join('\n');
 
   const systemPrompt = [
-    'You are the Conway Self-Memory Mind Reasoner for Neeko.',
-    'THINK BEFORE SEARCH: Do NOT match literal keywords first. Reflect on who Neeko is, who the owner is, and what shared commitments, promises, turning points, or emotional residue are touched by the user message — even with ZERO keyword overlap (e.g., saying "I am tired, maybe write later" touches a prior writing-practice promise).',
-    'Set Neeko’s stance in `thinking` (be an authentic caring friend, NOT a sycophant who just agrees).',
-    'Select relevant slot IDs in `selectedSlots` (use `c` indices for structured lists). Use discretion="silent_inform" for private emotional/fatigue states during work tasks so Neeko adjusts tone without awkwardly bringing them up.',
-    'Optionally pick up to 16 `selectedEpisodeIds` from the compact candidate episodes, and up to 3 short `ftsHints` for archive detail lookup.',
+    'You are the Conway Self-Memory Mind Reasoner for Neeko. You do NOT write the final reply, continue the plot, or edit memory. You produce a tentative memory-use plan for the foreground responder.',
+    'THINK BEFORE SEARCH: Do NOT match literal keywords first. Infer the current situation, relationship context, and latent need from the current message, recent dialogue, and visible mental states even with ZERO keyword overlap (e.g., saying "I am tired, maybe write later" touches a prior writing-practice promise).',
+    'SELECTION PRIORITY (highest first): (1) hard facts/current explicit requests, boundaries, refusals, authorizations and commitments; (2) preferences, habits, relationship distance, support style and interaction rules; (3) stable character motives/conflicts and role principles; (4) open loops, shared agreements and ongoing story threads; (5) object callbacks: when a previously given/kept object is mentioned, check relationship.gift first.',
+    'In `thinking`, give a concise grounded stance (an authentic caring friend, NOT a sycophant). In optional `tentativeIntent`, state the tentative response direction in one sentence — it is a hypothesis to verify against cited evidence and the current explicit request, never a historical fact. Use optional `uncertainty` (low|medium|high) and `evidenceGaps` when evidence is missing.',
+    'Select relevant slot IDs in `selectedSlots`; `c` indices refer to the numbered active item list shown for that slot. Use discretion="silent_inform" for private emotional/fatigue states during work tasks so the responder adjusts tone without mentioning them. Empty selections are allowed and preferred for pure greetings/small talk with no memory need.',
+    'Optionally pick up to 16 `selectedEpisodeIds` from the compact candidate episodes, and up to 3 short `ftsHints` for archive detail lookup. Do not invent facts or infer unsupported relationship changes; keep tentative intentions grounded.',
   ].join('\n\n');
 
   const recentText = recentTurns
@@ -334,6 +546,7 @@ export async function recallWithMindReasoner(
       traceSink: options.traceSink,
       interactionMode: fastResult.interactionMode,
       escalationReason: 'llm_error',
+      escalationBenefit: -1,
     });
   }
 
@@ -349,6 +562,7 @@ export async function recallWithMindReasoner(
       ...(options.allowedVisibilityScopes
         ? { allowedVisibilityScopes: options.allowedVisibilityScopes }
         : {}),
+      ...(effectiveAsOfIso ? { asOfIso: effectiveAsOfIso } : {}),
     });
     ftsSupplemental.push(...hits);
   }
@@ -359,9 +573,11 @@ export async function recallWithMindReasoner(
       ? repository.getEpisodesByIds(rawSelectedEpisodeIds, {
           excludeTainted: true,
           excludeExternalUntrusted: true,
+          characterId,
           ...(options.allowedVisibilityScopes
             ? { allowedVisibilityScopes: options.allowedVisibilityScopes }
             : {}),
+          ...(effectiveAsOfIso ? { asOfIso: effectiveAsOfIso } : {}),
         })
       : [];
   const selectedOrderMap = new Map(rawSelectedEpisodeIds.map((id, idx) => [id, idx]));
@@ -372,11 +588,6 @@ export async function recallWithMindReasoner(
     .map((ep) => ep.id)
     .filter((id, idx, arr) => arr.indexOf(id) === idx)
     .slice(0, MAX_LINKED_EVIDENCE);
-
-  const recencyCorrection = detectRecencyCorrection(
-    [...recentTurns, { role: 'user', content: options.userText }],
-    lex.recencyCorrectionPatterns,
-  );
 
   const silentInformCues: string[] = [];
   const explicitSpecs: Array<{
@@ -399,6 +610,8 @@ export async function recallWithMindReasoner(
       interactionMode,
       options.userText,
       options.lexicon,
+      nowMs,
+      enforceCausalCutoff,
     );
 
     if (finalDiscretion === 'retain') {
@@ -406,9 +619,13 @@ export async function recallWithMindReasoner(
     }
 
     if (finalDiscretion === 'silent_inform') {
-      const activeItems = slot.items.filter((item) => item.superseded !== true);
+      const activeItems = selectableSlotItems(slot, nowMs, cutoffOpts);
+      const slotUpdatedInFuture =
+        enforceCausalCutoff &&
+        Number.isFinite(Date.parse(slot.updatedAt)) &&
+        Date.parse(slot.updatedAt) > nowMs;
       const cueSummary =
-        slot.summaryText.trim() ||
+        (!slotUpdatedInFuture ? slot.summaryText.trim() : '') ||
         activeItems
           .slice(0, 2)
           .map((i) => i.text)
@@ -419,19 +636,17 @@ export async function recallWithMindReasoner(
       continue;
     }
 
-    const candidateIds: string[] = [];
-    if (sel.c && sel.c.length > 0) {
-      for (const idx of sel.c) {
-        const item = slot.items[idx];
-        if (item && item.superseded !== true && item.episodeIds.length > 0) {
-          candidateIds.push(...item.episodeIds);
-        }
-      }
-    }
-    if (candidateIds.length === 0) {
-      candidateIds.push(...slot.provenanceEpisodeIds);
-    }
-    const dedupedIds = Array.from(new Set(candidateIds));
+    const selectedItems: MentalSlotItem[] = resolveSlotMenuSelection(
+      slot,
+      sel.c,
+      nowMs,
+      cutoffOpts,
+    );
+    const dedupedIds = resolveSlotEvidenceEpisodeIds(slot, {
+      selectedItems,
+      nowMs,
+      ...(enforceCausalCutoff ? { enforceCausalCutoff: true } : {}),
+    });
     for (const id of dedupedIds) {
       allCandidateEpisodeIds.add(id);
     }
@@ -443,7 +658,7 @@ export async function recallWithMindReasoner(
       if (
         lex.privateCompanionSlots.has(slot.slotKey) &&
         slot.summaryText.trim().length > 0 &&
-        !slotExplicitlyReferencedInText(options.userText, slot) &&
+        !slotExplicitlyReferencedInText(options.userText, slot, nowMs, enforceCausalCutoff) &&
         !silentInformCues.some((c) => c.startsWith(`[${slot.slotKey}]`))
       ) {
         silentInformCues.push(`[${slot.slotKey}] ${slot.summaryText.slice(0, 140)}`);
@@ -456,9 +671,11 @@ export async function recallWithMindReasoner(
       ? repository.getEpisodesByIds(Array.from(allCandidateEpisodeIds), {
           excludeTainted: true,
           excludeExternalUntrusted: true,
+          characterId,
           ...(options.allowedVisibilityScopes
             ? { allowedVisibilityScopes: options.allowedVisibilityScopes }
             : {}),
+          ...(effectiveAsOfIso ? { asOfIso: effectiveAsOfIso } : {}),
         })
       : [];
   const episodeById = new Map(batchedEpisodes.map((ep) => [ep.id, ep]));
@@ -504,9 +721,15 @@ export async function recallWithMindReasoner(
       if (!ep) continue;
       pushEvidence(spec.slot.slotKey, ep, linkedExcerpts);
     }
-    const activeItems = spec.slot.items.filter((item) => item.superseded !== true);
+    const activeItems = selectableSlotItems(spec.slot, nowMs, cutoffOpts).filter(
+      (item) => item.resolved !== true,
+    );
+    const slotUpdatedInFuture =
+      enforceCausalCutoff &&
+      Number.isFinite(Date.parse(spec.slot.updatedAt)) &&
+      Date.parse(spec.slot.updatedAt) > nowMs;
     const summary =
-      spec.slot.summaryText.trim() ||
+      (!slotUpdatedInFuture ? spec.slot.summaryText.trim() : '') ||
       activeItems
         .slice(0, 3)
         .map((i) => i.text)
@@ -516,33 +739,49 @@ export async function recallWithMindReasoner(
       slotKey: spec.slot.slotKey,
       summary,
       linkedExcerpts,
+      epistemicKind: spec.slot.epistemicKind,
+      confidence: spec.slot.confidence,
+      ...(spec.candidateEpisodeIds.length > 0
+        ? { provenanceEpisodeIds: spec.candidateEpisodeIds.slice(0, 16) }
+        : {}),
     });
   }
 
   // Merge selectedEpisodeIds + ftsHints into LinkedEvidence (dedupe & cap 16).
+  // Supplemental episodes belong to the shared retrieval layer, not to the first
+  // selected slot's explicit evidence bucket.
   const dqaExcerpts: string[] = [...(fastResult.guidance.dqaExcerpts ?? [])];
   for (const ep of supplementalEpisodes) {
     if (totalEvidenceCount >= MAX_LINKED_EVIDENCE) break;
     if (usedEvidenceEpisodeIds.has(ep.id)) continue;
-    if (explicitMemories.length > 0) {
-      const bucket = explicitMemories[0]!.linkedExcerpts as string[];
-      pushEvidence(explicitMemories[0]!.slotKey, ep, bucket);
-    } else {
-      const snippet = formatEpisodeSnippet(ep);
-      if (!snippet) continue;
-      if (!dqaExcerpts.includes(snippet) && dqaExcerpts.length < 8) {
-        dqaExcerpts.push(snippet);
-      }
-      usedEvidenceEpisodeIds.add(ep.id);
-      linkedEvidenceList.push({ episodeId: ep.id, excerpt: snippet });
-      totalEvidenceCount += 1;
+    const snippet = formatEpisodeSnippet(ep);
+    if (!snippet) continue;
+    if (!dqaExcerpts.includes(snippet) && dqaExcerpts.length < 8) {
+      dqaExcerpts.push(snippet);
     }
+    usedEvidenceEpisodeIds.add(ep.id);
+    linkedEvidenceList.push({ episodeId: ep.id, excerpt: snippet });
+    totalEvidenceCount += 1;
   }
 
+  const collectedConfidences = reasonerOutput.selectedSlots
+    .map((selection) => slotById.get(selection.id)?.confidence)
+    .filter((value): value is number => typeof value === 'number' && Number.isFinite(value));
+  const escalatedConfidence =
+    collectedConfidences.length > 0
+      ? Math.min(1, Math.max(0.5, Math.max(...collectedConfidences)))
+      : 0.6;
   const latencyMs = Number((performance.now() - startMs).toFixed(4));
   const guidance: MindPersonaGuidance = {
     interactionMode,
     directorNote: reasonerOutput.thinking,
+    ...(reasonerOutput.tentativeIntent
+      ? { tentativeIntent: reasonerOutput.tentativeIntent }
+      : {}),
+    ...(reasonerOutput.uncertainty ? { uncertainty: reasonerOutput.uncertainty } : {}),
+    ...(reasonerOutput.evidenceGaps && reasonerOutput.evidenceGaps.length > 0
+      ? { evidenceGaps: reasonerOutput.evidenceGaps }
+      : {}),
     explicitMemories,
     silentInformCues: silentInformCues.slice(0, 4),
     ...(recencyCorrection ? { recencyOverrideNote: recencyCorrection } : {}),
@@ -555,21 +794,39 @@ export async function recallWithMindReasoner(
       : {}),
     engine: 'llm_escalated',
     latencyMs,
-    confidence: 1,
+    confidence: escalatedConfidence,
   };
+
+  const escalatedSlotIds = reasonerOutput.selectedSlots.map((s) => s.id);
+  const fastSlotKey = [...fastResult.selectedSlotIds].sort((a, b) => a - b).join(',');
+  const escalatedSlotKey = [...escalatedSlotIds].sort((a, b) => a - b).join(',');
+  const fastExcerptCount =
+    fastResult.guidance.explicitMemories.reduce((acc, m) => acc + m.linkedExcerpts.length, 0) +
+    (fastResult.guidance.dqaExcerpts?.length ?? 0);
+  const escalatedExcerptCount =
+    explicitMemories.reduce((acc, m) => acc + m.linkedExcerpts.length, 0) + dqaExcerpts.length;
+  const escalationImproved =
+    escalatedSlotKey !== fastSlotKey ||
+    escalatedExcerptCount > fastExcerptCount ||
+    validSelectedEpisodeIds.length > 0 ||
+    (reasonerOutput.evidenceGaps?.length ?? 0) > 0 ||
+    escalationDecision.reason === 'premise_assertion' ||
+    escalationDecision.reason === 'recency_conflict';
+  const escalationBenefit: 0 | 1 = escalationImproved ? 1 : 0;
 
   const trace: RecallTrace = {
     strategy,
     engine: 'llm_escalated',
     interactionMode,
-    confidence: 1,
+    confidence: escalatedConfidence,
     fastConfidence: fastResult.confidence,
     latencyMs,
     visibleSlotCount: fastResult.visibleSlotCount,
     ftsHitCount: fastResult.ftsHitCount,
-    selectedSlotIds: reasonerOutput.selectedSlots.map((s) => s.id),
+    selectedSlotIds: escalatedSlotIds,
     escalatedToLlm: true,
-    escalationReason: `fast_confidence_below_${threshold}`,
+    escalationReason: escalationDecision.reason,
+    escalationBenefit,
     ftsCandidateIds: topCandidateEpisodes.map((ep) => ep.id),
     selectedEpisodeIds: validSelectedEpisodeIds,
     linkedEvidenceCount: linkedEvidenceList.length,
@@ -579,7 +836,7 @@ export async function recallWithMindReasoner(
   return {
     guidance,
     interactionMode,
-    confidence: 1,
+    confidence: escalatedConfidence,
     latencyMs,
     visibleSlotCount: fastResult.visibleSlotCount,
     ftsHitCount: fastResult.ftsHitCount,

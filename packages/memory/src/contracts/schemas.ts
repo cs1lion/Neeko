@@ -154,6 +154,8 @@ export interface RecallInput {
   readonly maxSelectedSlots?: number;
   readonly allowedVisibilityScopes?: readonly string[];
   readonly excludeEpisodeIds?: readonly string[];
+  /** Optional ISO-8601 causal cutoff: excludes future episodes and future slot items. */
+  readonly asOfIso?: string;
   readonly turnIndex?: number;
   readonly turn?: number;
   readonly moodState?: EmotionState;
@@ -248,6 +250,7 @@ export interface WorkingSelfBundle {
 
 export interface CompileWorkingSelfInput {
   readonly characterId?: string;
+  readonly allowedVisibilityScopes?: readonly string[];
   readonly moodState?: EmotionState;
   readonly voiceMemoryTokensUsed?: number;
   readonly turnIndex?: number;

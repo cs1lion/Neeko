@@ -88,6 +88,8 @@ export const ServerToClientMessageSchema = z.discriminatedUnion('type', [
     ...BaseServerEnvelopeFields,
     type: z.literal('memory.updated'),
     memorySummary: MemorySummarySchema,
+    somaticPriming: PreVerbalSomaticPrimingSchema.optional(),
+    somaticBias: SomaticBiasProfileSchema.optional(),
   }),
   z.object({
     ...BaseServerEnvelopeFields,
@@ -213,6 +215,8 @@ export const BrainDeltaEventSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('memory.updated'),
     memorySummary: MemorySummarySchema,
+    somaticPriming: PreVerbalSomaticPrimingSchema.optional(),
+    somaticBias: SomaticBiasProfileSchema.optional(),
     timestamp: z.string().datetime(),
   }),
   z.object({
