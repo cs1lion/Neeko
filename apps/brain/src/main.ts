@@ -132,6 +132,7 @@ async function main(): Promise<void> {
     new BuiltinActionRegistry({
       memoryStore,
       brainStore,
+      allowedImportRoots: [path.join(dataRoot, 'imports')],
       excludeActionNames: resolveExcludedBuiltinStubNames({
         githubEnabled,
         emailEnabled,

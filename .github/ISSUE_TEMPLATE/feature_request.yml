@@ -1,0 +1,31 @@
+name: Feature / Enhancement
+description: 提出一个聚焦的能力增强或工程改进（见 .agents/skills/lean-issue-design）
+title: "feat: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: pain
+    attributes:
+      label: 先讲人话
+      description: 修什么真实痛点、不做会怎样、为什么不能用更简单的办法
+    validations:
+      required: true
+  - type: textarea
+    id: p0
+    attributes:
+      label: P0 必做核心项
+      description: 最小可用方案（精确文件 / 行为），以及本切片明确不做什么
+    validations:
+      required: true
+  - type: textarea
+    id: later
+    attributes:
+      label: 进阶规格 / 条件触发（暂不排期）
+      description: 保留的设计与触发条件；重算力或长周期项同步记入 docs/IDEAS_BACKLOG.md
+  - type: textarea
+    id: accept
+    attributes:
+      label: 验收标准
+      description: 仅列 P0 可直接验证项（命令 + 预期结果）
+    validations:
+      required: true

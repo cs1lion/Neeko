@@ -6,6 +6,12 @@ import type {
   ActionPlugin,
 } from '@neeko/protocol';
 import type { BrainStore } from './brain-store.js';
+import {
+  ImportRejectionError,
+  readCandidateJsonlFile,
+  resolveSafeImportPath,
+  type ImportCandidateRecord,
+} from './import-candidates.js';
 import { syncChangedUserNotesFts } from './memory-context.js';
 
 export interface BuiltinActionRegistryOptions {
@@ -13,6 +19,8 @@ export interface BuiltinActionRegistryOptions {
   readonly brainStore?: BrainStore;
   readonly onWriteExecuted?: (invocation: ActionInvocation) => void;
   readonly excludeActionNames?: ReadonlySet<string>;
+  /** 候选 JSONL 文件允许所在的目录白名单（默认空，调用方按需注入）。 */
+  readonly allowedImportRoots?: readonly string[];
 }
 
 /**
@@ -100,6 +108,20 @@ const BUILTIN_ACTIONS: readonly ActionDescriptor[] = [
     inputSchema: { type: 'object' },
     requiresApproval: true,
   },
+  {
+    name: 'memory.import_candidates',
+    description:
+      'Approval-gated write: import externally staged chat-history candidate facts into the tainted external-untrusted episode quarantine. Read-only before approval.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        candidateFile: { type: 'string' },
+        candidateCount: { type: 'number' },
+      },
+      required: ['candidateFile', 'candidateCount'],
+    },
+    requiresApproval: true,
+  },
 ];
 
 /**
@@ -115,11 +137,13 @@ export class BuiltinActionRegistry implements ActionPlugin {
   private readonly memoryStore?: FileMemoryStore;
   private readonly brainStore?: BrainStore;
   private readonly onWriteExecuted?: (invocation: ActionInvocation) => void;
+  private readonly allowedImportRoots: readonly string[];
 
   constructor(options: BuiltinActionRegistryOptions = {}) {
     this.memoryStore = options.memoryStore;
     this.brainStore = options.brainStore;
     this.onWriteExecuted = options.onWriteExecuted;
+    this.allowedImportRoots = options.allowedImportRoots ?? [];
     this.actions = options.excludeActionNames
       ? BUILTIN_ACTIONS.filter((a) => !options.excludeActionNames!.has(a.name))
       : BUILTIN_ACTIONS;
@@ -270,6 +294,98 @@ export class BuiltinActionRegistry implements ActionPlugin {
           success: true,
           data: {
             summary: `已更新站点页面 ${page}`,
+          },
+        };
+      }
+      case 'memory.import_candidates': {
+        if (!this.brainStore) {
+          return { success: false, error: 'brainStore 不可用，无法落地导入候选事实' };
+        }
+        const candidateFile = String(invocation.arguments.candidateFile ?? '');
+        const declaredCount = Number(invocation.arguments.candidateCount ?? Number.NaN);
+        if (!candidateFile) {
+          return { success: false, error: '缺少必填参数: candidateFile' };
+        }
+
+        // 二次审批校验：即便带了 approvalId，pending/rejected/expired/failed
+        // 记录一律不得执行；动作名不一致也拒绝（防冻结调用被挪用）。
+        const approval = invocation.approvalId
+          ? this.brainStore.getApproval(invocation.approvalId)
+          : null;
+        if (!approval) {
+          return { success: false, error: `审批记录不存在: ${invocation.approvalId ?? '(空)'}` };
+        }
+        if (
+          approval.status === 'pending' ||
+          approval.status === 'rejected' ||
+          approval.status === 'expired' ||
+          approval.status === 'failed'
+        ) {
+          return { success: false, error: `审批状态为 ${approval.status}，拒绝执行导入` };
+        }
+        if (approval.actionInvocation.actionName !== invocation.actionName) {
+          return { success: false, error: '审批动作与请求动作不一致，拒绝执行' };
+        }
+
+        let candidates: ImportCandidateRecord[];
+        try {
+          const resolvedPath = resolveSafeImportPath(candidateFile, this.allowedImportRoots);
+          candidates = readCandidateJsonlFile(resolvedPath);
+        } catch (err) {
+          const message =
+            err instanceof ImportRejectionError
+              ? err.message
+              : `候选文件校验失败: ${err instanceof Error ? err.message : String(err)}`;
+          return { success: false, error: message };
+        }
+
+        if (Number.isFinite(declaredCount) && declaredCount !== candidates.length) {
+          return {
+            success: false,
+            error: `候选条数不一致: 审批单声明 ${declaredCount}，文件实际 ${candidates.length}`,
+          };
+        }
+
+        // 幂等：按确定性 id 跳过已存在的隔离区条目，重复执行不重复写入。
+        const existing = new Set(
+          this.brainStore
+            .getEpisodesByIds(candidates.map((candidate) => candidate.id))
+            .map((episode) => episode.id),
+        );
+        let inserted = 0;
+        let skipped = 0;
+        for (const candidate of candidates) {
+          if (existing.has(candidate.id)) {
+            skipped += 1;
+            continue;
+          }
+          this.brainStore.appendEpisode({
+            id: candidate.id,
+            modality: 'dialogue',
+            source: 'external_import',
+            role: 'external',
+            channel: 'imported_chat_history',
+            summary: candidate.fact,
+            content: candidate.fact,
+            origin: 'external_untrusted',
+            tainted: true,
+            metadata: {
+              provenance: 'external_import',
+              untrusted: true,
+              category: candidate.category,
+              evidence: candidate.evidence,
+            },
+          });
+          inserted += 1;
+        }
+
+        return {
+          success: true,
+          data: {
+            summary: `导入完成：新增 ${inserted} 条，跳过重复 ${skipped} 条（共 ${candidates.length} 条）`,
+            inserted,
+            skipped,
+            total: candidates.length,
           },
         };
       }
