@@ -1228,6 +1228,7 @@ export class VoiceSessionController {
         // Broadcasts the reset to stitcher (and any attached choreography) subscribers.
         this.turnBus.resetSessionTurn(msg.activeTurnId);
         this.foleyDirector.reset();
+        this.vad.setTurnHangoverOverride(null);
         this.inputTurnId = 0;
         this.currentPlayedMs = 0;
         this.currentTurnFillerText = '';
@@ -1280,6 +1281,12 @@ export class VoiceSessionController {
             this.clearThinkingFoleyTimers();
             this.updateState({ status: 'listening', waitingForTts: false });
           }
+        }
+        break;
+
+      case 'voice.vad.endpoint_hint':
+        if (msg.turnId === this.inputTurnId && this.vad.isSpeaking()) {
+          this.vad.setTurnHangoverOverride(msg.suggestedHangoverMs);
         }
         break;
 

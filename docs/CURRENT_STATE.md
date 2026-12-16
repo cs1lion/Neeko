@@ -2,14 +2,14 @@
 
 > **Rule**: Strictly ≤80 lines. Update at the end of every session/PR so any new session recovers exact progress in <2 minutes.
 
-- **Last Updated**: 2026-12-16 (`main` integrates PR #86/#87 + Fast Brain v2 P0 `b4f5161`; P1 typed decision adapters on `feat/fast-brain-v2-p1`)
-- **Active Plan**: **Fast Brain v2** ([docs/FAST_BRAIN_V2_PLAN.md](FAST_BRAIN_V2_PLAN.md)) P0 merged on `main`, P1 hosted typed decision adapters (`GeminiDecisionProvider` / `OpenAiDecisionsProvider` + `VoiceBudgetTracker` billing) complete; M8 (`900f59b`) & CI governance ([ecosystem review](audit/ecosystem-enhancement-review-2026-12-16.md), [growth review](audit/growth-architecture-review-2026-12-16.md)) merged on `main`.
-- **Current Slice**: **Fast Brain v2 P1 Adapters** `[x]` (`wrapPcm16LeAsWav`, `GeminiDecisionProvider`, `OpenAiDecisionsProvider`, `VoiceBudgetTracker.recordDecisionTokens`, `main.ts` & `.env.example` wiring, zero AI SDKs). Prior P0 (`b4f5161`) delivered Change-Gate, early tool dispatch, 0ms instant commands & partial `fast-recall` prewarm.
+- **Last Updated**: 2026-12-16 (`main` integrates PR #86/#87 + Fast Brain v2 P0 `b4f5161` + P1 voice adapters & adaptive VAD endpoint)
+- **Active Plan**: **Fast Brain v2** ([docs/FAST_BRAIN_V2_PLAN.md](FAST_BRAIN_V2_PLAN.md)) P0 & P1 voice track complete (`GeminiDecisionProvider` / `OpenAiDecisionsProvider`, `VoiceBudgetTracker` billing, opt-in adaptive VAD endpoint `voice.vad.endpoint_hint`); M8 (`900f59b`) & CI governance ([ecosystem review](audit/ecosystem-enhancement-review-2026-12-16.md), [growth review](audit/growth-architecture-review-2026-12-16.md)) merged on `main`.
+- **Current Slice**: **Fast Brain v2 P1 Voice Complete** `[x]` (hosted typed decision adapters + billing + opt-in adaptive VAD endpoint narrowing when `intentCompleteProb >= 0.85`). Prior P0 (`b4f5161`) delivered Change-Gate, early tool dispatch, 0ms instant commands & partial `fast-recall` prewarm.
 - **Project Board (SSOT)**: [Neeko Evolution Board #1](https://github.com/users/cs1lion/projects/1) (sync at M-stage milestones per D-07)
-- **Green Gate Baseline**: `pnpm typecheck` PASS; `pnpm lint:arch` 14/14; `pnpm ci:hygiene` PASS; `pnpm capabilities:check` PASS; `pnpm test` PASS (183 files / 1047 tests incl. Fast Brain v2 17/17); `pnpm eval:golden` 29/29; `pnpm verify:all` 5/5 pillars; `pnpm verify:closure` 6/6 acts·73 checks; `eval-memory-l3.ts --dry-run` PASS.
+- **Green Gate Baseline**: `pnpm typecheck` PASS; `pnpm lint:arch` 14/14; `pnpm ci:hygiene` PASS; `pnpm capabilities:check` PASS; `pnpm test` PASS (183 files / 1050 tests incl. Fast Brain v2 20/20); `pnpm eval:golden` 29/29; `pnpm verify:all` 5/5 pillars; `pnpm verify:closure` 6/6 acts·73 checks; `eval-memory-l3.ts --dry-run` PASS.
 - **Workspace Snapshot**:
-  - `D:\Neeko-project` on `main` — integration tree with PR #86/#87 + Fast Brain v2 P0 merged
-  - Registered worktrees: project, `D:\Neeko-fast-brain` (`feat/fast-brain-v2`, merged into `main`, safe to prune), and 3 dirty retained worktrees (`agent-a6da4053522e9c45a`, `agent-ab45f82c9638f1014`, `rendering-lab-g0-e7989f`); stash `m12-wip-projection-subscribers` retained
+  - `D:\Neeko-project` on `main` — integration tree with PR #86/#87 + Fast Brain v2 P0 & P1 voice merged
+  - Registered worktrees: project + 3 dirty retained worktrees (`agent-a6da4053522e9c45a`, `agent-ab45f82c9638f1014`, `rendering-lab-g0-e7989f`); merged `D:\Neeko-fast-brain` pruned; stash `m12-wip-projection-subscribers` retained
   - Legacy unregistered `D:\Neeko-*` data/experiment dirs and `D:\neeko-p0-backup` bundles retained untouched (no git metadata; cannot prove superseded)
 
 ## 1. Completed Flow-Closure Slices
@@ -25,11 +25,11 @@
 - **G0–G8 Rendering LookDev** `[x]`: `neeko_g4_v2.vrm` LookDev polish, KTX2 textures, bangs shadow, material/outline fixes (`4a9749d`, `e9ea099`, `83ea2d6`).
 - **CI Governance & P0 Borrowings** `[x]`: PR #86 (`ceed618`) + Dependabot PR #87 (`b75fe0a`).
 - **Fast Brain v2 P0** `[x]`: Slice 1 (`8e56920`), Slice 2 & 3 (`6155730`), docs (`b08d4aa`) merged into `main` (`b4f5161`).
-- **Fast Brain v2 P1 Adapters** `[x]`: `GeminiDecisionProvider` (`audio/wav` + text), `OpenAiDecisionsProvider` (text-only), `VoiceBudgetTracker.recordDecisionTokens` & env wiring (`feat/fast-brain-v2-p1`).
+- **Fast Brain v2 P1 Voice** `[x]`: `GeminiDecisionProvider` (`audio/wav` + text), `OpenAiDecisionsProvider` (text-only), `VoiceBudgetTracker.recordDecisionTokens`, and opt-in adaptive VAD endpoint narrowing (`voice.vad.endpoint_hint`, `NEEKO_VOICE_ADAPTIVE_ENDPOINT`) merged into `main`.
 
 ## 2. Next Concrete Step
-1. Merge `feat/fast-brain-v2-p1` into `main` & optionally run live calibration against Chinese voice samples (`NEEKO_FAST_DECISION_PROVIDER=gemini-decision`).
-2. Optional P1 follow-ups: adaptive VAD endpoint shortening (`intentCompleteProb >= 0.85`) and optional IM 10% escalation Decision API adapter in `apps/brain`.
+1. Optional live calibration of `NEEKO_FAST_DECISION_PROVIDER=gemini-decision` + `NEEKO_VOICE_ADAPTIVE_ENDPOINT=true` against Chinese voice samples.
+2. Optional P1 follow-up: evaluate IM 10% escalation Decision API adapter in `apps/brain` (zero changes to `packages/memory`).
 3. Act on [growth review](audit/growth-architecture-review-2026-12-16.md): triage Dependabot PRs #88–#92 and the 3 dirty retained worktrees / legacy `D:\Neeko-*` dirs with owner.
 
 ## 3. Reserved Span Inventory

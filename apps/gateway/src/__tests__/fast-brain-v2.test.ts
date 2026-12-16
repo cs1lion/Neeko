@@ -966,4 +966,105 @@ describe('Fast Brain v2 P1 — Hosted Typed Decision Adapters & Budget Tracking'
     expect(tracker.getSnapshot().monthlyDecisionInputTokens).toBe(2_000_000);
     expect(tracker.getSnapshot().monthlyEstimatedCny).toBeCloseTo(0.72 + 0.1368, 6);
   });
+
+  it('VoiceSessionCoordinator emits voice.vad.endpoint_hint at most once per turn when enabled and intentCompleteProb >= 0.85', async () => {
+    const asr = createControllableAsr();
+    const { sender, jsonMessages } = createFakeSender();
+    let currentIntentProb = 0.6;
+    let decideCalls = 0;
+
+    const decisionProvider: FastDecisionProvider = {
+      providerId: 'gemini-decision',
+      async decide(): Promise<FastDecisionOutput> {
+        decideCalls += 1;
+        return {
+          turnAction: 'yield_and_listen',
+          escalateToSlowBrain: false,
+          confidence: 0.9,
+          intentCompleteProb: currentIntentProb,
+          latencyMs: 12,
+          source: 'remote',
+        };
+      },
+    };
+
+    const transport: BrainTransport = {
+      healthCheck: async () => true,
+      getSnapshot: async () => {
+        throw new Error('unused');
+      },
+      enqueueEvent: async () => ({ inserted: true }),
+      simulate: async () => ({ eventId: 'e1', inserted: true }),
+      debugEmotion: async () => ({}),
+      debugDreaming: async () => ({}),
+    };
+
+    const llmClient: FastVoiceLlmClient = {
+      async streamTurn(input): Promise<VoiceTurnStreamResult> {
+        input.onTextDelta('好呀。');
+        return { fullText: '好呀。', toolDispatchRequests: [] };
+      },
+      async summarizeCall() {
+        return { summaryText: 'summary', todos: [] };
+      },
+    };
+
+    const coordinator = new VoiceSessionCoordinator({
+      brainTransport: transport,
+      asrProvider: asr.provider,
+      ttsProvider: createSilentTts(),
+      llmClient,
+      fastDecisionProvider: decisionProvider,
+      enableAdaptiveEndpoint: true,
+      adaptiveEndpointThreshold: 0.85,
+      adaptiveEndpointHangoverMs: 280,
+      budgetTracker: new VoiceBudgetTracker({ monthlyBudgetCny: 50 }),
+      clock: createFixedClock('2026-12-16T08:00:00.000Z'),
+      fillerDelayGateMs: 0,
+    });
+
+    const handle = coordinator.onConnect({
+      sessionId: 'sess-adaptive-endpoint',
+      socket: sender,
+      replacedPrior: false,
+    });
+    await handle.onClientMessage!({
+      type: 'voice.hello',
+      protocolVersion: PROTOCOL_VERSION,
+      clientSampleRateHz: 16_000,
+      vadProfile: 'headset',
+      mode: 'vad',
+    });
+
+    await handle.onClientMessage!({ type: 'voice.utterance.start', turnId: 1 });
+    // First partial has intentCompleteProb=0.60 < 0.85 -> no hint
+    asr.emitPartial(1, '帮我看看今天下午的');
+    await vi.waitFor(() => expect(decideCalls).toBe(1));
+    await coordinator.waitForIdle();
+    expect(jsonMessages.filter((m) => m.type === 'voice.vad.endpoint_hint')).toHaveLength(0);
+
+    // Second partial reaches intentCompleteProb=0.91 >= 0.85 -> emits hint once
+    currentIntentProb = 0.91;
+    asr.emitPartial(1, '帮我看看今天下午的天气怎么样');
+    await vi.waitFor(() =>
+      expect(jsonMessages.filter((m) => m.type === 'voice.vad.endpoint_hint')).toHaveLength(1),
+    );
+    const hint = jsonMessages.find((m) => m.type === 'voice.vad.endpoint_hint');
+    expect(hint).toEqual({
+      type: 'voice.vad.endpoint_hint',
+      turnId: 1,
+      suggestedHangoverMs: 280,
+      intentCompleteProb: 0.91,
+    });
+
+    // Third partial in same turn must not emit duplicate hints
+    asr.emitPartial(1, '帮我看看今天下午的天气怎么样啊');
+    await coordinator.waitForIdle();
+    expect(jsonMessages.filter((m) => m.type === 'voice.vad.endpoint_hint')).toHaveLength(1);
+    expect(decideCalls).toBe(2);
+
+    asr.resolveFinal(1, '帮我看看今天下午的天气怎么样啊');
+    await handle.onClientMessage!({ type: 'voice.utterance.end', turnId: 1 });
+    await coordinator.waitForIdle();
+  });
 });
