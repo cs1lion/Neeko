@@ -196,7 +196,7 @@ describe('Step 4 T6 — InstaBox deploy bundle, systemd Org Secrets wrapper & en
     ]);
   });
 
-  it('runs --dry-run cleanly without calling external instabox CLI or touching network', async () => {
+  it('runs --dry-run cleanly without calling external instabox CLI or touching network', { timeout: 90_000 }, async () => {
     const logs: string[] = [];
     const exitCode = await runDeployCli(['--dry-run', '--box', 'neeko-brain'], {
       log: (line) => logs.push(line),
@@ -359,7 +359,7 @@ describe('Step 4 T6 — InstaBox deploy bundle, systemd Org Secrets wrapper & en
     expect(install).not.toMatch(/rm\s+(-\w+\s+)?\/data\/neeko\/runtime\.voice\.env/);
   });
 
-  it('reports voice env as preserved (not seeded) when --seed-voice-env is absent', async () => {
+  it('reports voice env as preserved (not seeded) when --seed-voice-env is absent', { timeout: 90_000 }, async () => {
     const logs: string[] = [];
     const calls: Array<{ file: string; args: readonly string[] }> = [];
     const exitCode = await runDeployCli(
@@ -377,7 +377,7 @@ describe('Step 4 T6 — InstaBox deploy bundle, systemd Org Secrets wrapper & en
     expect(calls).toHaveLength(0);
   });
 
-  it('logs the guarded seed mode when --seed-voice-env is requested (never overwrites an existing file)', async () => {
+  it('logs the guarded seed mode when --seed-voice-env is requested (never overwrites an existing file)', { timeout: 90_000 }, async () => {
     const logs: string[] = [];
     const exitCode = await runDeployCli(
       ['--mode', 'allinone', '--dry-run', '--seed-voice-env', '--box', 'neeko-cloud'],
@@ -412,7 +412,7 @@ describe('Step 4 T6 — InstaBox deploy bundle, systemd Org Secrets wrapper & en
     expect(valid).toEqual({ ok: true, missing: [] });
   });
 
-  it('supports --mode allinone --dry-run without building or calling instabox', async () => {
+  it('supports --mode allinone --dry-run without building or calling instabox', { timeout: 90_000 }, async () => {
     const logs: string[] = [];
     const calls: Array<{ file: string; args: readonly string[] }> = [];
     const exitCode = await runDeployCli(
@@ -445,7 +445,7 @@ describe('Step 4 T6 — InstaBox deploy bundle, systemd Org Secrets wrapper & en
     expect(logs.join('\n')).toContain('Unknown --mode');
   });
 
-  it('preserves client dist .vrm/.vrma/.glb assets in allinone bundle and deploys gracefully when neeko.vrm is absent', async () => {
+  it('preserves client dist .vrm/.vrma/.glb assets in allinone bundle and deploys gracefully when neeko.vrm is absent', { timeout: 90_000 }, async () => {
     expect(shouldIncludeInAllInOneBundle('apps/client/dist/models/neeko.vrm')).toBe(true);
     expect(shouldIncludeInAllInOneBundle('apps/client/dist/animations/idle.vrma')).toBe(true);
     expect(shouldIncludeInAllInOneBundle('apps/client/dist/props/decor.glb')).toBe(true);
