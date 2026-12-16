@@ -25,8 +25,7 @@ export type FastDecisionSource = z.infer<typeof FastDecisionSourceSchema>;
 
 /**
  * 0ms deterministic voice control commands routed prior to LLM generation.
- * Reserved contract for Fast Brain v2 Slice 3 (`docs/FAST_BRAIN_V2_PLAN.md`).
- * TODO(fast-brain-v2/slice-3): wire `InstantCommandRouter` in `apps/gateway/src/voice`.
+ * Consumed by `InstantCommandRouter` and `VoiceSessionCoordinator`.
  */
 export const InstantCommandKindSchema = z.enum([
   'barge_in_stop',
@@ -83,8 +82,7 @@ export const FastDecisionOutputSchema = z.object({
   source: FastDecisionSourceSchema,
   /**
    * Optional calibrated probability [0, 1] that the utterance is addressed to Neeko.
-   * Reserved for speaker/multi-person gating (Q4=B: disabled by default via env flag).
-   * TODO(fast-brain-v2/slice-3): consume when `NEEKO_FAST_DECISION_REQUIRE_ADDRESSED=true`.
+   * Consumed when `NEEKO_FAST_DECISION_REQUIRE_ADDRESSED=true` (Q4=B: disabled by default).
    */
   addressedToAgentProb: z.number().min(0).max(1).optional(),
   /**
@@ -94,12 +92,10 @@ export const FastDecisionOutputSchema = z.object({
   intentCompleteProb: z.number().min(0).max(1).optional(),
   /**
    * Optional 0ms deterministic instant command matched before remote/LLM invocation.
-   * TODO(fast-brain-v2/slice-3): emit from `InstantCommandRouter` / fallback classifier.
    */
   instantCommand: InstantCommandKindSchema.optional(),
   /**
    * Optional memory/task domain hint for read-only partial `fast-recall` prewarming.
-   * TODO(fast-brain-v2/slice-3): consume during partial prewarm & P1 typed providers.
    */
   memoryHintDomain: FastDecisionMemoryHintDomainSchema.optional(),
 });

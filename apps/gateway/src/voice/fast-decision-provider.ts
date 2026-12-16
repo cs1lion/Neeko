@@ -646,20 +646,38 @@ export class QwenAudioJevProvider implements FastDecisionProvider {
   }
 }
 
+export interface FastDecisionProviderFactoryContext {
+  readonly providerKind: string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly endpointUrl: string;
+  readonly apiKey?: string;
+  readonly model?: string;
+  readonly timeoutMs: number;
+  readonly fetchFn?: typeof fetch;
+  readonly fallback: FastDecisionProvider;
+  readonly onLog?: (line: string) => void;
+  readonly tracer?: Tracer;
+}
+
+export type FastDecisionProviderFactory = (
+  ctx: FastDecisionProviderFactoryContext,
+) => FastDecisionProvider;
+
 export interface FastDecisionEnvConfigOptions {
   readonly fetchFn?: typeof fetch;
   readonly onLog?: (line: string) => void;
   readonly tracer?: Tracer;
+  /**
+   * Pluggable factory registry keyed by lowercase `NEEKO_FAST_DECISION_PROVIDER`
+   * (e.g. `gemini-decision`, `openai-decisions`) so future typed decision models
+   * drop in cleanly without modifying coordinator logic.
+   */
+  readonly customProviders?: Readonly<Record<string, FastDecisionProviderFactory>>;
 }
 
 /**
  * Resolves the production `FastDecisionProvider` from Gateway env vars,
  * defaulting safely to `DeterministicFastDecisionFallback` when unset.
- *
- * TODO(fast-brain-v2/slice-3 & P1): add optional `customProviders` factory registry
- * and future P1 typed-decision backends (`gemini-decision` / `openai-decisions`) so
- * external decision models plug in cleanly via env without modifying coordinator logic.
- * See `docs/FAST_BRAIN_V2_PLAN.md`.
  */
 export function createFastDecisionProviderFromEnv(
   env: Readonly<Record<string, string | undefined>>,
@@ -669,6 +687,41 @@ export function createFastDecisionProviderFromEnv(
   const endpointUrl =
     env.NEEKO_FAST_DECISION_URL?.trim() || env.NEEKO_JEV_ENDPOINT_URL?.trim() || '';
   const fallback = new DeterministicFastDecisionFallback();
+
+  const rawTimeout = Number(env.NEEKO_FAST_DECISION_TIMEOUT_MS);
+  const timeoutMs =
+    Number.isFinite(rawTimeout) && rawTimeout >= 10 ? rawTimeout : DEFAULT_FAST_DECISION_TIMEOUT_MS;
+  const apiKey = env.NEEKO_FAST_DECISION_API_KEY?.trim() || undefined;
+  const model = env.NEEKO_FAST_DECISION_MODEL?.trim() || undefined;
+
+  if (
+    providerKind !== 'fallback' &&
+    options.customProviders &&
+    Object.hasOwn(options.customProviders, providerKind)
+  ) {
+    const customFactory = options.customProviders[providerKind];
+    if (customFactory) {
+      return customFactory({
+        providerKind,
+        env,
+        endpointUrl,
+        apiKey,
+        model,
+        timeoutMs,
+        fetchFn: options.fetchFn,
+        fallback,
+        onLog: options.onLog,
+        tracer: options.tracer,
+      });
+    }
+  }
+
+  if (providerKind === 'gemini-decision' || providerKind === 'openai-decisions') {
+    options.onLog?.(
+      `NEEKO_FAST_DECISION_PROVIDER=${providerKind} has no registered adapter yet; using deterministic fallback.`,
+    );
+    return fallback;
+  }
 
   if (providerKind === 'fallback' || !endpointUrl) {
     if (
@@ -682,13 +735,8 @@ export function createFastDecisionProviderFromEnv(
     return fallback;
   }
 
-  const rawTimeout = Number(env.NEEKO_FAST_DECISION_TIMEOUT_MS);
-  const timeoutMs =
-    Number.isFinite(rawTimeout) && rawTimeout >= 10 ? rawTimeout : DEFAULT_FAST_DECISION_TIMEOUT_MS;
-  const apiKey = env.NEEKO_FAST_DECISION_API_KEY?.trim() || undefined;
-
   if (providerKind === 'qwen-audio-jev' || providerKind === 'jev') {
-    const rawVariant = env.NEEKO_JEV_VARIANT?.trim() || env.NEEKO_FAST_DECISION_MODEL?.trim();
+    const rawVariant = env.NEEKO_JEV_VARIANT?.trim() || model;
     const variant =
       rawVariant === 'qwen-audio-3.1-jev' ? 'qwen-audio-3.1-jev' : 'qwen-audio-3.1-jev-tiny';
     return new QwenAudioJevProvider({
@@ -713,7 +761,7 @@ export function createFastDecisionProviderFromEnv(
   return new HttpFastDecisionProvider({
     endpointUrl,
     apiKey,
-    model: env.NEEKO_FAST_DECISION_MODEL?.trim() || undefined,
+    model,
     mode,
     jsonMode,
     timeoutMs,

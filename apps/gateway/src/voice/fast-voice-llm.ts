@@ -21,6 +21,8 @@ export interface VoiceToolDispatchRequest {
   readonly toolName: string;
   readonly query: string;
   readonly label: string;
+  /** Optional SSE `tool_calls[].index` for streaming early-dispatch deduplication. */
+  readonly toolCallIndex?: number;
 }
 
 export interface VoiceTurnStreamInput {
@@ -34,9 +36,15 @@ export interface VoiceTurnStreamInput {
   readonly signal: AbortSignal;
   readonly onTextDelta: (delta: string) => void;
   readonly onDirective?: (attrs: Record<string, string>) => void;
-  // TODO(fast-brain-v2/slice-2): add `onToolCallReady?: (req: VoiceToolDispatchRequest, index: number) => void`
-  // so `dispatch_brain_task` fires as soon as tool_call JSON arguments close during SSE streaming.
-  // See `docs/FAST_BRAIN_V2_PLAN.md#2-slice-2`.
+  /**
+   * Fires as soon as a `dispatch_brain_task` tool call's JSON arguments close
+   * (or on `finish_reason === 'tool_calls'`) during SSE streaming, at most once
+   * per `toolCallIndex`.
+   */
+  readonly onToolCallReady?: (
+    request: VoiceToolDispatchRequest,
+    toolCallIndex: number,
+  ) => void;
 }
 
 export interface VoiceTurnStreamResult {
@@ -513,7 +521,50 @@ export class OpenAiFastVoiceLlmClient implements FastVoiceLlmClient {
       { maxBodyChars: this.maxReplyChars, allowMultiSegment: true },
     );
     const toolAcc = new Map<number, { name: string; args: string }>();
+    const emittedToolIndices = new Set<number>();
+    const parsedToolRequestsByIdx = new Map<number, VoiceToolDispatchRequest>();
     let streamUsage: ChatCompletionUsage | undefined;
+
+    const tryParseDispatchTool = (
+      idx: number,
+      entry: { name: string; args: string },
+    ): VoiceToolDispatchRequest | null => {
+      if (entry.name !== 'dispatch_brain_task') return null;
+      const trimmedArgs = entry.args.trim();
+      if (!trimmedArgs.startsWith('{') || !trimmedArgs.endsWith('}')) return null;
+      try {
+        const parsedArgs = JSON.parse(trimmedArgs) as { query?: unknown; label?: unknown };
+        if (typeof parsedArgs.query === 'string' && parsedArgs.query.trim().length > 0) {
+          return {
+            toolName: 'dispatch_brain_task',
+            query: parsedArgs.query,
+            label:
+              typeof parsedArgs.label === 'string' && parsedArgs.label.trim().length > 0
+                ? parsedArgs.label
+                : '后台处理中',
+            toolCallIndex: idx,
+          };
+        }
+      } catch {
+        // Incomplete JSON arguments — keep accumulating subsequent SSE chunks.
+      }
+      return null;
+    };
+
+    const maybeEmitReadyTool = (idx: number): void => {
+      if (emittedToolIndices.has(idx) || input.signal.aborted) return;
+      const entry = toolAcc.get(idx);
+      if (!entry) return;
+      const req = tryParseDispatchTool(idx, entry);
+      if (!req) return;
+      emittedToolIndices.add(idx);
+      parsedToolRequestsByIdx.set(idx, req);
+      try {
+        input.onToolCallReady?.(req, idx);
+      } catch {
+        // Listener errors must never break the voice turn stream.
+      }
+    };
 
     while (!input.signal.aborted) {
       const { done, value } = await reader.read();
@@ -530,6 +581,7 @@ export class OpenAiFastVoiceLlmClient implements FastVoiceLlmClient {
         try {
           const parsed = JSON.parse(payload) as {
             choices?: Array<{
+              finish_reason?: string | null;
               delta?: {
                 content?: string;
                 tool_calls?: Array<{
@@ -543,20 +595,24 @@ export class OpenAiFastVoiceLlmClient implements FastVoiceLlmClient {
           if (parsed.usage) {
             streamUsage = parsed.usage;
           }
-          const delta = parsed.choices?.[0]?.delta;
+          const choice = parsed.choices?.[0];
+          const delta = choice?.delta;
           if (delta?.content) {
             parser.push(delta.content);
           }
           if (Array.isArray(delta?.tool_calls)) {
-            // TODO(fast-brain-v2/slice-2): parse completed `dispatch_brain_task` JSON args
-            // incrementally (or on `finish_reason === 'tool_calls'`) and invoke
-            // `input.onToolCallReady(req, idx)` once per index before SSE finishes.
             for (const tc of delta.tool_calls) {
               const idx = tc.index ?? 0;
               const cur = toolAcc.get(idx) ?? { name: '', args: '' };
               if (tc.function?.name) cur.name += tc.function.name;
               if (tc.function?.arguments) cur.args += tc.function.arguments;
               toolAcc.set(idx, cur);
+              maybeEmitReadyTool(idx);
+            }
+          }
+          if (choice?.finish_reason === 'tool_calls') {
+            for (const idx of toolAcc.keys()) {
+              maybeEmitReadyTool(idx);
             }
           }
         } catch {
@@ -575,19 +631,10 @@ export class OpenAiFastVoiceLlmClient implements FastVoiceLlmClient {
     }
 
     const toolDispatchRequests: VoiceToolDispatchRequest[] = [];
-    for (const tc of toolAcc.values()) {
-      if (tc.name !== 'dispatch_brain_task') continue;
-      try {
-        const parsedArgs = JSON.parse(tc.args) as { query?: string; label?: string };
-        if (parsedArgs.query) {
-          toolDispatchRequests.push({
-            toolName: 'dispatch_brain_task',
-            query: parsedArgs.query,
-            label: parsedArgs.label || '后台处理中',
-          });
-        }
-      } catch {
-        // ignore unparseable tool args
+    for (const [idx, tc] of toolAcc.entries()) {
+      const req = parsedToolRequestsByIdx.get(idx) ?? tryParseDispatchTool(idx, tc);
+      if (req) {
+        toolDispatchRequests.push(req);
       }
     }
 
