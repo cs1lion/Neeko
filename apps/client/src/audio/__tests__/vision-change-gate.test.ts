@@ -337,4 +337,84 @@ describe('Fast Brain v2 P1 — Adaptive VAD Endpoint Narrowing', () => {
 
     controller.dispose();
   });
+
+  it('VoiceSessionController executes voice.instant_command (mute without thinking lock, body/outfit forwarding) and keeps listening on handledByInstantCommand', () => {
+    const forwarded: Array<Record<string, unknown>> = [];
+    const sentControls: Array<Record<string, unknown>> = [];
+    const notices: string[] = [];
+
+    const controller = new VoiceSessionController({
+      wsUrl: 'wss://neeko.example.com/ws/voice',
+      onInstantCommand: (ev) => forwarded.push({ ...ev }),
+      onNotice: (msg) => notices.push(msg),
+    });
+
+    const internal = controller as unknown as {
+      vad: AdaptiveVadEngine;
+      inputTurnId: number;
+      wsClient: {
+        isConnected: () => boolean;
+        sendControl: (m: Record<string, unknown>) => void;
+        disconnect: () => void;
+      } | null;
+      handleServerMessage: (msg: Record<string, unknown>) => void;
+      updateState: (patch: { status?: 'listening' | 'thinking' }) => void;
+    };
+
+    internal.wsClient = {
+      isConnected: () => true,
+      sendControl: (m) => sentControls.push(m),
+      disconnect: vi.fn(),
+    };
+    internal.updateState({ status: 'listening' });
+    internal.inputTurnId = 4;
+    for (let i = 0; i < 9; i += 1) {
+      internal.vad.step(0.08, 20, { assistantPlaying: false });
+    }
+    expect(internal.vad.isSpeaking()).toBe(true);
+
+    // 1. toggle_mute mutes cleanly without emitting utterance.end or locking in thinking
+    internal.handleServerMessage({
+      type: 'voice.instant_command',
+      turnId: 4,
+      command: 'toggle_mute',
+      muted: true,
+    });
+    expect(controller.getState().muted).toBe(true);
+    expect(controller.getState().status).toBe('listening');
+    expect(sentControls.some((m) => m.type === 'voice.utterance.end')).toBe(false);
+    expect(sentControls.some((m) => m.type === 'voice.mode.update' && m.muted === true)).toBe(true);
+    expect(notices.some((n) => n.includes('静音'))).toBe(true);
+
+    // 2. switch_body_mode & switch_outfit forward to onInstantCommand
+    internal.handleServerMessage({
+      type: 'voice.instant_command',
+      turnId: 5,
+      command: 'switch_body_mode',
+      bodyMode: 'live2d',
+    });
+    internal.handleServerMessage({
+      type: 'voice.instant_command',
+      turnId: 6,
+      command: 'switch_outfit',
+      outfit: 'off_duty',
+    });
+    expect(forwarded).toEqual([
+      { turnId: 5, command: 'switch_body_mode', bodyMode: 'live2d' },
+      { turnId: 6, command: 'switch_outfit', outfit: 'off_duty' },
+    ]);
+
+    // 3. handledByInstantCommand final transcript stays in listening (never enters thinking)
+    internal.handleServerMessage({
+      type: 'voice.asr.transcript',
+      turnId: 6,
+      text: '换睡衣',
+      isFinal: true,
+      handledByInstantCommand: true,
+    });
+    expect(controller.getState().status).toBe('listening');
+    expect(controller.getState().lastCaption).toBe('你: 换睡衣');
+
+    controller.dispose();
+  });
 });

@@ -196,6 +196,17 @@ export const VoiceServerMessageSchema = z.discriminatedUnion('type', [
     turnId: z.number().int().positive(),
     text: z.string(),
     isFinal: z.boolean(),
+    /** True when the utterance was silently consumed by a 0ms instant command (no LLM turn). */
+    handledByInstantCommand: z.boolean().optional(),
+  }),
+  z.object({
+    type: z.literal('voice.instant_command'),
+    turnId: z.number().int().positive(),
+    command: z.enum(['toggle_mute', 'toggle_camera', 'switch_body_mode', 'switch_outfit']),
+    muted: z.boolean().optional(),
+    cameraEnabled: z.boolean().optional(),
+    bodyMode: z.enum(['vrm3d', 'live2d']).optional(),
+    outfit: VoiceBodyOutfitSchema.optional(),
   }),
   z.object({
     type: z.literal('voice.vad.endpoint_hint'),

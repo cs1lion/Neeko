@@ -2,11 +2,11 @@
 
 > **Rule**: Strictly ≤80 lines. Update at the end of every session/PR so any new session recovers exact progress in <2 minutes.
 
-- **Last Updated**: 2026-12-16 (`main` integrates PR #86/#87 + Fast Brain v2 P0 `b4f5161` + P1 voice adapters & adaptive VAD endpoint)
-- **Active Plan**: **Fast Brain v2** ([docs/FAST_BRAIN_V2_PLAN.md](FAST_BRAIN_V2_PLAN.md)) P0 & P1 voice track complete (`GeminiDecisionProvider` / `OpenAiDecisionsProvider`, `VoiceBudgetTracker` billing, opt-in adaptive VAD endpoint `voice.vad.endpoint_hint`); M8 (`900f59b`) & CI governance ([ecosystem review](audit/ecosystem-enhancement-review-2026-12-16.md), [growth review](audit/growth-architecture-review-2026-12-16.md)) merged on `main`.
-- **Current Slice**: **Fast Brain v2 P1 Voice Complete** `[x]` (hosted typed decision adapters + billing + opt-in adaptive VAD endpoint narrowing when `intentCompleteProb >= 0.85`). Prior P0 (`b4f5161`) delivered Change-Gate, early tool dispatch, 0ms instant commands & partial `fast-recall` prewarm.
+- **Last Updated**: 2026-12-16 (`main` integrates PR #86/#87 + Fast Brain v2 P0 `b4f5161` + P1 voice `99e650d` + instant-command/prewarm hotfixes)
+- **Active Plan**: **Fast Brain v2** ([docs/FAST_BRAIN_V2_PLAN.md](FAST_BRAIN_V2_PLAN.md)) P0 & P1 voice track complete (`GeminiDecisionProvider` / `OpenAiDecisionsProvider`, `VoiceBudgetTracker` billing, `voice.vad.endpoint_hint`, `voice.instant_command` end-to-end); M8 (`900f59b`) & CI governance ([ecosystem review](audit/ecosystem-enhancement-review-2026-12-16.md), [growth review](audit/growth-architecture-review-2026-12-16.md)) merged on `main`.
+- **Current Slice**: **Fast Brain v2 Hotfixes** `[x]` (`voice.instant_command` wired for mute/camera/2D↔3D/outfit, pure `barge_in_stop` silence without re-triggering LLM, 350ms partial prewarm window with in-flight reuse & fresh client dist build). Prior P0/P1 (`b4f5161`, `99e650d`) delivered Change-Gate, early tool dispatch, hosted typed adapters & adaptive VAD endpoint.
 - **Project Board (SSOT)**: [Neeko Evolution Board #1](https://github.com/users/cs1lion/projects/1) (sync at M-stage milestones per D-07)
-- **Green Gate Baseline**: `pnpm typecheck` PASS; `pnpm lint:arch` 14/14; `pnpm ci:hygiene` PASS; `pnpm capabilities:check` PASS; `pnpm test` PASS (183 files / 1050 tests incl. Fast Brain v2 20/20); `pnpm eval:golden` 29/29; `pnpm verify:all` 5/5 pillars; `pnpm verify:closure` 6/6 acts·73 checks; `eval-memory-l3.ts --dry-run` PASS.
+- **Green Gate Baseline**: `pnpm typecheck` PASS; `pnpm lint:arch` 14/14; `pnpm ci:hygiene` PASS; `pnpm capabilities:check` PASS; `pnpm test` PASS (183 files / 1054 tests incl. Fast Brain v2 24/24); `@neeko/client build` PASS; `pnpm eval:golden` 29/29; `pnpm verify:all` 5/5 pillars; `pnpm verify:closure` 6/6 acts·73 checks; `eval-memory-l3.ts --dry-run` PASS.
 - **Workspace Snapshot**:
   - `D:\Neeko-project` on `main` — integration tree with PR #86/#87 + Fast Brain v2 P0 & P1 voice merged
   - Registered worktrees: project + 3 dirty retained worktrees (`agent-a6da4053522e9c45a`, `agent-ab45f82c9638f1014`, `rendering-lab-g0-e7989f`); merged `D:\Neeko-fast-brain` pruned; stash `m12-wip-projection-subscribers` retained
@@ -25,7 +25,7 @@
 - **G0–G8 Rendering LookDev** `[x]`: `neeko_g4_v2.vrm` LookDev polish, KTX2 textures, bangs shadow, material/outline fixes (`4a9749d`, `e9ea099`, `83ea2d6`).
 - **CI Governance & P0 Borrowings** `[x]`: PR #86 (`ceed618`) + Dependabot PR #87 (`b75fe0a`).
 - **Fast Brain v2 P0** `[x]`: Slice 1 (`8e56920`), Slice 2 & 3 (`6155730`), docs (`b08d4aa`) merged into `main` (`b4f5161`).
-- **Fast Brain v2 P1 Voice** `[x]`: `GeminiDecisionProvider` (`audio/wav` + text), `OpenAiDecisionsProvider` (text-only), `VoiceBudgetTracker.recordDecisionTokens`, and opt-in adaptive VAD endpoint narrowing (`voice.vad.endpoint_hint`, `NEEKO_VOICE_ADAPTIVE_ENDPOINT`) merged into `main`.
+- **Fast Brain v2 P1 Voice** `[x]`: `GeminiDecisionProvider` (`audio/wav` + text), `OpenAiDecisionsProvider` (text-only), `VoiceBudgetTracker.recordDecisionTokens`, adaptive VAD endpoint (`voice.vad.endpoint_hint`), and hotfixes (`voice.instant_command` E2E, pure `barge_in_stop` silence, 350ms partial prewarm window) merged into `main`.
 
 ## 2. Next Concrete Step
 1. Optional live calibration of `NEEKO_FAST_DECISION_PROVIDER=gemini-decision` + `NEEKO_VOICE_ADAPTIVE_ENDPOINT=true` against Chinese voice samples.

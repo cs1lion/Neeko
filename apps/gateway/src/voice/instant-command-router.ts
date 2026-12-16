@@ -1,4 +1,4 @@
-import type { InstantCommandKind } from '@neeko/protocol';
+import type { InstantCommandKind, VoiceBodyOutfit } from '@neeko/protocol';
 
 export const INSTANT_COMMAND_MAX_CHARS = 10;
 
@@ -12,15 +12,36 @@ const BARGE_IN_STOP_RE =
 
 const TOGGLE_MUTE_RE =
   /^(?:静音|闭麦|先静音|帮我静音|开启静音|取消静音|开麦|mute|unmute)$/i;
+const UNMUTE_RE = /^(?:取消静音|开麦|unmute)$/i;
 
 const TOGGLE_CAMERA_RE =
   /^(?:开镜头|关镜头|打开摄像头|关闭摄像头|看镜头|关掉镜头|别看镜头)$/i;
+const CAMERA_OFF_RE = /^(?:关镜头|关闭摄像头|关掉镜头|别看镜头)$/i;
 
 const SWITCH_BODY_MODE_RE =
   /^(?:切2d|切3d|切换2d|切换3d|换live2d|切live2d|换3d|切回3d|切回2d)$/i;
+const BODY_MODE_LIVE2D_RE = /(?:2d|live2d)/i;
 
 const SWITCH_OUTFIT_RE =
   /^(?:换睡衣|换日常服|换休闲装|换工作服|下班装|切工作模式|切下班模式)$/i;
+const OUTFIT_WORK_RE = /(?:工作)/i;
+
+export type ClientControlInstantCommandKind =
+  | 'toggle_mute'
+  | 'toggle_camera'
+  | 'switch_body_mode'
+  | 'switch_outfit';
+
+export function isClientControlInstantCommand(
+  command: InstantCommandKind | undefined,
+): command is ClientControlInstantCommandKind {
+  return (
+    command === 'toggle_mute' ||
+    command === 'toggle_camera' ||
+    command === 'switch_body_mode' ||
+    command === 'switch_outfit'
+  );
+}
 
 export interface InstantCommandContext {
   readonly assistantBusy: boolean;
@@ -30,6 +51,10 @@ export interface InstantCommandContext {
 export interface InstantCommandMatch {
   readonly command: InstantCommandKind;
   readonly compactText: string;
+  readonly muted?: boolean;
+  readonly cameraEnabled?: boolean;
+  readonly bodyMode?: 'vrm3d' | 'live2d';
+  readonly outfit?: VoiceBodyOutfit;
 }
 
 /** Strips whitespace and punctuation for deterministic fast-brain matching. */
@@ -60,19 +85,31 @@ export function matchInstantCommand(
   }
 
   if (TOGGLE_MUTE_RE.test(compact)) {
-    return { command: 'toggle_mute', compactText: compact };
+    return { command: 'toggle_mute', compactText: compact, muted: !UNMUTE_RE.test(compact) };
   }
 
   if (TOGGLE_CAMERA_RE.test(compact)) {
-    return { command: 'toggle_camera', compactText: compact };
+    return {
+      command: 'toggle_camera',
+      compactText: compact,
+      cameraEnabled: !CAMERA_OFF_RE.test(compact),
+    };
   }
 
   if (SWITCH_BODY_MODE_RE.test(compact)) {
-    return { command: 'switch_body_mode', compactText: compact };
+    return {
+      command: 'switch_body_mode',
+      compactText: compact,
+      bodyMode: BODY_MODE_LIVE2D_RE.test(compact) ? 'live2d' : 'vrm3d',
+    };
   }
 
   if (SWITCH_OUTFIT_RE.test(compact)) {
-    return { command: 'switch_outfit', compactText: compact };
+    return {
+      command: 'switch_outfit',
+      compactText: compact,
+      outfit: OUTFIT_WORK_RE.test(compact) ? 'work' : 'off_duty',
+    };
   }
 
   return null;
