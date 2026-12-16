@@ -44,6 +44,12 @@ jobs:
       - name: CI guardrail self-tests
         run: node --test scripts/ci/check-hygiene.test.mjs
 
+      - name: Capabilities manifest drift gate
+        run: node scripts/ci/check-capabilities.mjs
+
+      - name: Capabilities gate self-tests
+        run: node --test scripts/ci/check-capabilities.test.mjs
+
   verify:
     name: Typecheck, test, eval & client build
     runs-on: ubuntu-latest
@@ -74,6 +80,9 @@ jobs:
 
       - name: Repository hygiene gate
         run: pnpm ci:hygiene
+
+      - name: Capabilities manifest gate
+        run: pnpm capabilities:check
 
       - name: Validate memory L2 dataset
         run: pnpm validate:memory-dataset

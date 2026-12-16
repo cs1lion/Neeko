@@ -8,6 +8,8 @@ import {
   normalizeNotionDatabaseId,
   parseInlineRichText,
   resolvePropertyMapping,
+  sanitizeDevlogDocument,
+  sanitizeNotionText,
   scanDevlogFiles,
   syncDevsToNotion,
   type NotionSyncClient,
@@ -504,5 +506,213 @@ describe('syncDevsToNotion', () => {
       }),
     ).rejects.toThrow(/no rich_text column for the devlog id/);
     expect(mockClient.pages.create).not.toHaveBeenCalled();
+  });
+});
+
+// Concatenated so no literal personal home path appears in this source file.
+const HOME_USER = 'zhang' + 'wei';
+
+function flattenStrings(value: unknown, acc: string[]): void {
+  if (typeof value === 'string') {
+    acc.push(value);
+    return;
+  }
+  if (Array.isArray(value)) {
+    value.forEach((v) => flattenStrings(v, acc));
+    return;
+  }
+  if (value && typeof value === 'object') {
+    Object.values(value as Record<string, unknown>).forEach((v) => flattenStrings(v, acc));
+  }
+}
+
+describe('sanitizeNotionText', () => {
+  it('redacts personal home prefixes on Windows and Unix paths', () => {
+    const win = `C:\\Users\\${HOME_USER}\\work\\app\\config.json`;
+    const winOther = `D:\\Users\\${HOME_USER}\\backup`;
+    const unix = `/home/${HOME_USER}/backup`;
+    const mac = `/Users/${HOME_USER}/Library/Application Support`;
+
+    expect(sanitizeNotionText(win)).toBe('<home>\\work\\app\\config.json');
+    expect(sanitizeNotionText(winOther)).toBe('<home>\\backup');
+    expect(sanitizeNotionText(unix)).toBe('<home>/backup');
+    expect(sanitizeNotionText(mac)).toBe('<home>/Library/Application Support');
+  });
+
+  it('redacts email addresses', () => {
+    expect(sanitizeNotionText(`联系 ${HOME_USER}@example.com 跟进`)).toBe('联系 <email> 跟进');
+  });
+
+  it('redacts 11+ digit long ids but keeps years, versions and short numbers', () => {
+    expect(sanitizeNotionText('手机 13812345678，QQ 12345678901')).toBe(
+      '手机 <redacted-id>，QQ <redacted-id>',
+    );
+    // Boundary: 10 digits kept, 11 digits redacted.
+    expect(sanitizeNotionText('1234567890')).toBe('1234567890');
+    expect(sanitizeNotionText('12345678901')).toBe('<redacted-id>');
+    // Years / version numbers / short ids are untouched.
+    expect(sanitizeNotionText('发布于 2026，版本 v2.3.1，编号 001，共 42 条')).toBe(
+      '发布于 2026，版本 v2.3.1，编号 001，共 42 条',
+    );
+  });
+
+  it('keeps digits inside http(s) URLs intact', () => {
+    const url = 'https://example.com/orders/13812345678?ref=12345678901';
+    expect(sanitizeNotionText(url)).toBe(url);
+    expect(sanitizeNotionText(`查看 [工单](${url})`)).toBe(`查看 [工单](${url})`);
+  });
+
+  it('redacts common secret shapes', () => {
+    expect(sanitizeNotionText('sk-proj-abcdefghij1234567890')).toBe('<redacted-secret>');
+    expect(sanitizeNotionText('ghp_0123456789abcdefghij')).toBe('<redacted-secret>');
+    expect(sanitizeNotionText('github_pat_11AABCDEFGHIJKLMNOPQRSTUVWX')).toBe('<redacted-secret>');
+    expect(sanitizeNotionText('Authorization: Bearer AbCdEf1234567890Xy')).toBe(
+      'Authorization: <redacted-secret>',
+    );
+  });
+
+  it('is idempotent: a second pass leaves the output unchanged', () => {
+    const raw = [
+      `路径 C:\\Users\\${HOME_USER}\\work`,
+      `邮件 ${HOME_USER}@example.com`,
+      '手机 13812345678',
+      'sk-proj-abcdefghij1234567890',
+      '普通文本 **粗体** `代码` 与 [链接](https://example.com/page?id=13812345678)',
+    ].join('\n');
+    const once = sanitizeNotionText(raw);
+    expect(sanitizeNotionText(once)).toBe(once);
+  });
+
+  it('preserves markdown structure, newlines and non-sensitive prose', () => {
+    const md = [
+      '# 标题',
+      '',
+      '段落 **粗体** 和 `行内代码` 以及 [文档](https://example.com/x.md)。',
+      '',
+      '- 列表项',
+    ].join('\n');
+    expect(sanitizeNotionText(md)).toBe(md);
+  });
+});
+
+describe('Notion outbound sanitization', () => {
+  it('sanitizes code block content sent to Notion', () => {
+    const blocks = markdownToNotionBlocks(
+      [
+        '```bash',
+        `export TOKEN="ghp_0123456789abcdefghij"`,
+        `export HOME=/home/${HOME_USER}/backup`,
+        '```',
+      ].join('\n'),
+    );
+    const blob = JSON.stringify(blocks);
+    expect(blob).not.toContain('ghp_0123456789abcdefghij');
+    expect(blob).not.toContain(HOME_USER);
+    expect(blob).toContain('<redacted-secret>');
+    expect(blob).toContain('<home>');
+  });
+
+  it('never leaks sensitive raw values into page properties or blocks', async () => {
+    const repo = createTempRepo();
+    fs.mkdirSync(path.join(repo, 'devlog'), { recursive: true });
+    fs.writeFileSync(
+      path.join(repo, 'devlog', '007-sanitize.md'),
+      [
+        '---',
+        'id: "007"',
+        `title: "排查 C:\\Users\\${HOME_USER}\\work 备忘"`,
+        'date: "2026-11-22"',
+        'phase: "Phase 1"',
+        'status: "Done"',
+        `topics: ["${HOME_USER}@example.com", "笔记"]`,
+        '---',
+        '',
+        '# 排查记录',
+        '',
+        `邮箱 ${HOME_USER}@example.com，手机 13812345678。`,
+        '',
+        `配置路径 C:\\Users\\${HOME_USER}\\work\\app\\config.json`,
+        '',
+        '```bash',
+        'export TOKEN="ghp_0123456789abcdefghij"',
+        '```',
+        '',
+        '<details>',
+        `<summary>内部备忘 ${HOME_USER}@example.com</summary>`,
+        '',
+        `- 备份路径 /home/${HOME_USER}/backup`,
+        '',
+        '</details>',
+        '',
+        '参考 [工单](https://example.com/ticket/42)',
+      ].join('\n'),
+    );
+
+    const outbound: unknown[] = [];
+    const mockClient: NotionSyncClient = {
+      databases: {
+        retrieve: vi.fn(async () => ({
+          data_sources: [{ id: 'ds_sanitize' }],
+          properties: FULL_SCHEMA,
+        })),
+      },
+      dataSources: {
+        retrieve: vi.fn(async () => ({ properties: FULL_SCHEMA })),
+        query: vi.fn(async () => ({ results: [] })),
+      },
+      pages: {
+        create: vi.fn(async (args) => {
+          outbound.push(args);
+          return { id: 'page_sanitized' };
+        }),
+        update: vi.fn(async (args) => {
+          outbound.push(args);
+          return { id: 'page_sanitized' };
+        }),
+      },
+      blocks: {
+        delete: vi.fn(async () => ({})),
+        children: {
+          list: vi.fn(async () => ({ results: [], has_more: false, next_cursor: null })),
+          append: vi.fn(async (args) => {
+            outbound.push(args);
+            return {};
+          }),
+        },
+      },
+    };
+
+    const summary = await syncDevsToNotion({
+      rootDir: repo,
+      dryRun: false,
+      env: { NOTION_TOKEN: 'secret_test', NOTION_DATABASE_ID: '1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d' },
+      notionClient: mockClient,
+    });
+
+    expect(summary.scanned).toBe(1);
+    expect(summary.results[0]?.action).toBe('create');
+
+    const outboundStrings: string[] = [];
+    outbound.forEach((arg) => flattenStrings(arg, outboundStrings));
+    const blob = outboundStrings.join('\n');
+
+    // Raw sensitive values must not reach Notion in properties or blocks.
+    expect(blob).not.toContain(HOME_USER);
+    expect(blob).not.toContain('13812345678');
+    expect(blob).not.toContain('ghp_0123456789abcdefghij');
+    expect(blob).not.toContain('@example.com');
+
+    // Placeholders are applied across title / topics / body / code / toggle.
+    expect(blob).toContain('<home>');
+    expect(blob).toContain('<email>');
+    expect(blob).toContain('<redacted-id>');
+    expect(blob).toContain('<redacted-secret>');
+
+    // sanitizeDevlogDocument returns a sanitized copy without mutating input.
+    const raw = scanDevlogFiles(repo)[0]!;
+    const safe = sanitizeDevlogDocument(raw);
+    expect(safe.title).not.toContain(HOME_USER);
+    expect(safe.body).not.toContain(HOME_USER);
+    expect(raw.title).toContain(HOME_USER);
   });
 });

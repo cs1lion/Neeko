@@ -184,6 +184,104 @@ function asStringArray(value: FrontmatterValue | undefined): string[] {
 }
 
 /**
+ * Outbound sanitization guard for content sent to Notion.
+ *
+ * Deterministic, zero-dependency, idempotent pure functions. The rules are
+ * deliberately conservative: only well-known sensitive shapes are redacted;
+ * ordinary prose, years, version numbers, short numbers and markdown link
+ * targets are preserved.
+ */
+
+const SECRET_PATTERNS: ReadonlyArray<{ re: RegExp; replacement: string }> = [
+  // GitHub fine-grained / classic OAuth tokens.
+  { re: /github_pat_[A-Za-z0-9_]{20,}/g, replacement: '<redacted-secret>' },
+  { re: /\bghp_[A-Za-z0-9]{20,}/g, replacement: '<redacted-secret>' },
+  { re: /\bgh[ousr]_[A-Za-z0-9]{20,}/g, replacement: '<redacted-secret>' },
+  // OpenAI-style `sk-...` and generic bearer credentials.
+  { re: /\bsk-[A-Za-z0-9_-]{16,}/g, replacement: '<redacted-secret>' },
+  { re: /Bearer\s+[A-Za-z0-9._~+/=-]+/g, replacement: '<redacted-secret>' },
+];
+
+/** Personal home prefixes; the username is removed together with the prefix. */
+const HOME_PATH_RE =
+  /(?:[A-Za-z]:\\Users\\[A-Za-z0-9._-]+|\/(?:Users|home)\/[A-Za-z0-9._-]+)/g;
+const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+/** Phone / QQ / long numeric id: 11+ consecutive digits. */
+const LONG_ID_RE = /\d{11,}/g;
+
+/** A markdown link `[label](url)` or a bare `http(s)` URL, kept intact. */
+const LINK_OR_URL_RE = /\[[^\]]*\]\(https?:\/\/[^)\s]+\)|https?:\/\/[^)\s]+/g;
+
+function sanitizePlainText(text: string): string {
+  let out = text;
+  for (const pattern of SECRET_PATTERNS) {
+    out = out.replace(pattern.re, pattern.replacement);
+  }
+  out = out.replace(HOME_PATH_RE, '<home>');
+  out = out.replace(EMAIL_RE, '<email>');
+  out = out.replace(LONG_ID_RE, '<redacted-id>');
+  return out;
+}
+
+function sanitizeMarkdownToken(token: string): string {
+  const linkMatch = token.match(/^\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)$/);
+  if (!linkMatch) return token; // bare URL: leave untouched
+  const safeLabel = sanitizePlainText(linkMatch[1]!);
+  return `[${safeLabel}](${linkMatch[2]!})`;
+}
+
+/**
+ * Redacts well-known sensitive shapes before content leaves for Notion.
+ *
+ * Rules, applied in this order (the second pass is a no-op, i.e. idempotent):
+ * 1. Secret material — `github_pat_...`, `ghp_/gho_/ghu_/ghs_/ghr_...`,
+ *    `sk-...`, `Bearer <token>` → `<redacted-secret>`.
+ * 2. Personal home prefixes — `C:\Users\<name>\...`, `D:\Users\<name>\...`,
+ *    `/Users/<name>/...`, `/home/<name>/...` → `<home>` (the username and
+ *    the prefix are removed; the remainder of the path is kept).
+ * 3. Email addresses → `<email>`.
+ * 4. Runs of 11+ consecutive digits (phone / QQ / long numeric id) →
+ *    `<redacted-id>`. Years, version numbers and short ids are untouched.
+ *
+ * Markdown link targets and bare `http(s)` URLs are preserved verbatim; only
+ * the link label is sanitized. Other markdown structure (`**bold**`,
+ * `` `code` ``, headings, fences) is left intact.
+ */
+export function sanitizeNotionText(text: string): string {
+  let out = '';
+  let lastIndex = 0;
+  for (const match of text.matchAll(LINK_OR_URL_RE)) {
+    const idx = match.index ?? 0;
+    if (idx > lastIndex) {
+      out += sanitizePlainText(text.slice(lastIndex, idx));
+    }
+    out += sanitizeMarkdownToken(match[0]);
+    lastIndex = idx + match[0].length;
+  }
+  if (lastIndex < text.length) {
+    out += sanitizePlainText(text.slice(lastIndex));
+  }
+  return out;
+}
+
+/**
+ * Returns a copy of a devlog document with every outbound text field
+ * sanitized. The internal sequence `id` is kept unchanged because it doubles
+ * as the idempotency lookup key; short sequence numbers are never matched by
+ * the long-id rule anyway.
+ */
+export function sanitizeDevlogDocument(doc: DevlogDocument): DevlogDocument {
+  return {
+    ...doc,
+    title: sanitizeNotionText(doc.title),
+    phase: sanitizeNotionText(doc.phase),
+    status: sanitizeNotionText(doc.status),
+    topics: doc.topics.map((topic) => sanitizeNotionText(topic)),
+    body: sanitizeNotionText(doc.body),
+  };
+}
+
+/**
  * Scans `devlog/[0-9][0-9][0-9]-*.md` (explicitly ignoring TEMPLATE.md).
  */
 export function scanDevlogFiles(rootDir: string): DevlogDocument[] {
@@ -510,7 +608,7 @@ function convertMarkdownLines(lines: string[], allowToggle: boolean): BlockObjec
  * into Notion API BlockObjectRequest[].
  */
 export function markdownToNotionBlocks(markdown: string): BlockObjectRequest[] {
-  return convertMarkdownLines(markdown.split(/\r?\n/), true);
+  return convertMarkdownLines(sanitizeNotionText(markdown).split(/\r?\n/), true);
 }
 
 /**
@@ -613,28 +711,28 @@ export function buildNotionProperties(
 ): NonNullable<CreatePageParameters['properties']> {
   const properties: NonNullable<CreatePageParameters['properties']> = {
     [mapping.title]: {
-      title: [{ type: 'text', text: { content: doc.title } }],
+      title: [{ type: 'text', text: { content: sanitizeNotionText(doc.title) } }],
     },
   };
 
   if (mapping.issue) {
     properties[mapping.issue] = {
-      rich_text: [{ type: 'text', text: { content: doc.id } }],
+      rich_text: [{ type: 'text', text: { content: sanitizeNotionText(doc.id) } }],
     };
   }
   if (mapping.tags) {
     properties[mapping.tags] = {
-      multi_select: doc.topics.map((name) => ({ name })),
+      multi_select: doc.topics.map((name) => ({ name: sanitizeNotionText(name) })),
     };
   }
   if (doc.date && mapping.date) {
     properties[mapping.date] = { date: { start: doc.date } };
   }
   if (doc.phase && mapping.phase) {
-    properties[mapping.phase] = { select: { name: doc.phase } };
+    properties[mapping.phase] = { select: { name: sanitizeNotionText(doc.phase) } };
   }
   if (doc.status && mapping.status) {
-    properties[mapping.status] = { select: { name: doc.status } };
+    properties[mapping.status] = { select: { name: sanitizeNotionText(doc.status) } };
   }
 
   return properties;
