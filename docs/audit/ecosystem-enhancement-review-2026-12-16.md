@@ -6,7 +6,8 @@
 ## 1. 一句话结论
 
 - **本轮已落地**：仓库卫生门禁 `pnpm ci:hygiene`（零依赖 + 自测）、CI 双 job 拆分（hygiene / verify）、action 锁 SHA、`sync-notion.yml` 补权限/并发/超时、CI 增跑 `eval:golden` 与 `verify:all`、修复 `pnpm test` 并发必现 1 失败的延迟评估抖动、补齐 README / CONTRIBUTING / SECURITY / PR 与 Issue 模板 / Dependabot。
-- **最值得做的能力增强（P1，未实现）**：AIRI `chat-importers` 式「历史对话 / 用户画像导入」给记忆冷启动；qqbot 式「只读记忆 MCP 服务」把 Neeko 的笔记 / 日记开放给主人的 coding agent；`neeko_capabilities.json` 清单漂移守卫。
+- **P0 能力增强已落地**：能力清单漂移门禁 `pnpm capabilities:check`（`scripts/ci/check-capabilities.mjs` + 32 条自测，校验清单 ↔ protocol 常量 ↔ 客户端引擎 ↔ 网关守卫，并接入 CI）；`scripts/sync-notion.ts` 出站脱敏（主目录路径 / 邮箱 / 长数字 ID / 常见密钥，25 条单测）；记忆冷启动导入最小切片（`scripts/import-chat-history.ts extract|stage` → pending `DeferredApproval` → `memory.import_candidates` 审批后写入 `external_untrusted + tainted` 的 episode 隔离区，幂等）；每周摘要 `pnpm memory:weekly-digest`（只读聚合 Dreaming diary 并复用脱敏器）。
+- **仍未实现（P1 / 条件触发）**：AIRI `chat-importers` 多格式/UI 扩展、qqbot 式只读记忆 MCP 服务；`neeko_capabilities.json` 清单漂移守卫已由 P0 门禁覆盖；沙箱化 HTML→PNG、摄像头 MediaPipe、插件 manifest、trace 查看页按条件触发。完整架构健康度审视见 `docs/audit/growth-architecture-review-2026-12-16.md`。
 - **其余按条件触发**：沙箱化 HTML→PNG 卡片、摄像头 MediaPipe 驱动、插件 manifest、trace 查看页。
 
 ## 2. 借鉴 qqbot 的功能点
@@ -51,10 +52,10 @@
 
 ## 5. 后续路线（按 lean-issue-design 分层）
 
-**P0（下一轮建议直接做）**
-1. **Q3 能力清单漂移门禁**：新增 `pnpm capabilities:check`，校验 `apps/client/public/models/neeko_capabilities.json` 的 expressions / animationSlots / combos 与 `apps/client` 注册表、`packages/protocol` 枚举一致。
-2. **A1 记忆冷启动导入（最小切片）**：先做 `scripts/import-chat-history.ts`，只支持 Claude / ChatGPT 导出 + 输出「候选事实 JSONL（带 evidence + provenance=external_import）」，写入必须走既有 `DeferredApproval`；不做 UI、不做多格式。
-3. **Q2 同步链脱敏**：给 `scripts/sync-notion.ts` 的文本落地加脱敏函数（主目录路径、邮箱、长数字 ID）并补单测；每周摘要复用 `Dreaming` 产出的 diary 列表。
+**P0（已于 2026-12-16 同分支落地，见 §7）**
+1. **Q3 能力清单漂移门禁**：`pnpm capabilities:check` 校验 `neeko_capabilities.json` 与 protocol 常量 / `apps/client` 注册表 / 网关守卫一致。
+2. **A1 记忆冷启动导入（最小切片）**：`scripts/import-chat-history.ts` 支持 Claude / ChatGPT 导出 → 候选事实 JSONL（带 evidence、`provenance=external_import`、untrusted、tainted）；写入经 `stage` 生成 pending `DeferredApproval`，审批后由 `memory.import_candidates` 写入 `external_untrusted` 隔离区；不做 UI、不做多格式扩展。
+3. **Q2 同步链脱敏 + 每周摘要**：`scripts/sync-notion.ts` 出站脱敏（主目录路径 / 邮箱 / 长数字 ID / 常见密钥）+ 25 条单测；`scripts/weekly-digest.ts` 只读聚合 Dreaming diary 并复用同一脱敏器。
 
 **进阶规格（保留设计，暂不排期）**
 - Q1 只读记忆 MCP（`memory.search` / `memory.read_note` 两个工具足够，Streamable HTTP，owner Bearer，tainted 过滤）；范围与 `docs/ARCHITECTURE.md` §4 信任边界对齐。
