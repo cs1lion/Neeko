@@ -7,11 +7,176 @@ export const VISION_CAPTURE_TARGET_BYTES = 48 * 1024;
 /** Fallback quality ladder applied only when the frame still exceeds the budget. */
 export const VISION_CAPTURE_QUALITY_LADDER = [0.72, 0.6, 0.5] as const;
 
+/** Default 96x60 grayscale MAD change-gate budget (Fast Brain v2 Slice 1). */
+export const VISION_CHANGE_GATE_WIDTH = 96;
+export const VISION_CHANGE_GATE_HEIGHT = 60;
+export const VISION_CHANGE_GATE_MAD_THRESHOLD = 1.5;
+export const VISION_CHANGE_GATE_HEARTBEAT_MS = 9_000;
+
 export type VisionCaptureFailureReason =
   | 'video_not_ready'
   | 'canvas_unavailable'
   | 'encode_failed'
-  | 'payload_too_large';
+  | 'payload_too_large'
+  | 'unchanged_skipped';
+
+export interface VisionChangeGateOptions {
+  readonly width?: number;
+  readonly height?: number;
+  readonly madThreshold?: number;
+  readonly heartbeatMs?: number;
+}
+
+export type VisionChangeGateReason =
+  | 'manual'
+  | 'first_frame'
+  | 'changed'
+  | 'heartbeat'
+  | 'unchanged'
+  | 'unavailable';
+
+export interface VisionChangeGateDecision {
+  readonly allow: boolean;
+  readonly reason: VisionChangeGateReason;
+  readonly mad: number;
+}
+
+/** Converts packed RGBA pixels into a preallocated luma buffer (BT.601 integer approximation). */
+export function rgbaToGrayscaleInto(
+  rgba: Uint8ClampedArray | Uint8Array,
+  out: Uint8Array,
+): void {
+  const pixelCount = Math.min(out.length, rgba.length >>> 2);
+  for (let i = 0, p = 0; i < pixelCount; i += 1, p += 4) {
+    out[i] = (77 * rgba[p]! + 150 * rgba[p + 1]! + 29 * rgba[p + 2]!) >>> 8;
+  }
+}
+
+/** Computes mean absolute pixel difference [0..255] between two equal-sized luma buffers. */
+export function computeGrayscaleMad(prev: Uint8Array, curr: Uint8Array): number {
+  const len = Math.min(prev.length, curr.length);
+  if (len <= 0) return 0;
+  let sum = 0;
+  for (let i = 0; i < len; i += 1) {
+    const d = curr[i]! - prev[i]!;
+    sum += d < 0 ? -d : d;
+  }
+  return sum / len;
+}
+
+/**
+ * Reusable 96x60 grayscale MAD change-gate placed before 512px JPEG encoding.
+ * Drops static automatic frames while honoring a periodic heartbeat and
+ * unconditional manual captures.
+ */
+export class VisionFrameChangeGate {
+  public readonly width: number;
+  public readonly height: number;
+  public readonly madThreshold: number;
+  public readonly heartbeatMs: number;
+
+  private prevLuma: Uint8Array;
+  private currLuma: Uint8Array;
+  private hasBaseline = false;
+  private lastAcceptedAtMs = Number.NEGATIVE_INFINITY;
+  private scratchCanvas: HTMLCanvasElement | null = null;
+  private scratchCtx: CanvasRenderingContext2D | null = null;
+
+  constructor(options: VisionChangeGateOptions = {}) {
+    this.width = Math.max(8, Math.round(options.width ?? VISION_CHANGE_GATE_WIDTH));
+    this.height = Math.max(8, Math.round(options.height ?? VISION_CHANGE_GATE_HEIGHT));
+    this.madThreshold = Math.max(0, options.madThreshold ?? VISION_CHANGE_GATE_MAD_THRESHOLD);
+    this.heartbeatMs = Math.max(0, options.heartbeatMs ?? VISION_CHANGE_GATE_HEARTBEAT_MS);
+    const size = this.width * this.height;
+    this.prevLuma = new Uint8Array(size);
+    this.currLuma = new Uint8Array(size);
+  }
+
+  public reset(): void {
+    this.hasBaseline = false;
+    this.lastAcceptedAtMs = Number.NEGATIVE_INFINITY;
+  }
+
+  private commitBaseline(source: Uint8Array, nowMs: number): void {
+    if (source === this.currLuma) {
+      const tmp = this.prevLuma;
+      this.prevLuma = this.currLuma;
+      this.currLuma = tmp;
+    } else {
+      this.prevLuma.set(source.subarray(0, this.prevLuma.length));
+    }
+    this.hasBaseline = true;
+    this.lastAcceptedAtMs = nowMs;
+  }
+
+  public evaluateGrayscale(
+    luma: Uint8Array,
+    options: { readonly manual?: boolean; readonly nowMs?: number } = {},
+  ): VisionChangeGateDecision {
+    const manual = options.manual ?? false;
+    const nowMs = options.nowMs ?? Date.now();
+
+    if (!this.hasBaseline) {
+      this.commitBaseline(luma, nowMs);
+      return { allow: true, reason: manual ? 'manual' : 'first_frame', mad: 255 };
+    }
+
+    const mad = computeGrayscaleMad(this.prevLuma, luma);
+
+    if (manual) {
+      this.commitBaseline(luma, nowMs);
+      return { allow: true, reason: 'manual', mad };
+    }
+
+    if (mad >= this.madThreshold) {
+      this.commitBaseline(luma, nowMs);
+      return { allow: true, reason: 'changed', mad };
+    }
+
+    if (this.heartbeatMs > 0 && nowMs - this.lastAcceptedAtMs >= this.heartbeatMs) {
+      this.commitBaseline(luma, nowMs);
+      return { allow: true, reason: 'heartbeat', mad };
+    }
+
+    return { allow: false, reason: 'unchanged', mad };
+  }
+
+  public shouldCaptureVideo(
+    video: HTMLVideoElement,
+    options: { readonly manual?: boolean; readonly nowMs?: number } = {},
+  ): VisionChangeGateDecision {
+    const manual = options.manual ?? false;
+    const nowMs = options.nowMs ?? Date.now();
+
+    if (typeof document === 'undefined') {
+      if (manual) this.lastAcceptedAtMs = nowMs;
+      return { allow: true, reason: manual ? 'manual' : 'unavailable', mad: 255 };
+    }
+
+    if (!this.scratchCanvas || !this.scratchCtx) {
+      const canvas = document.createElement('canvas');
+      canvas.width = this.width;
+      canvas.height = this.height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx || typeof ctx.getImageData !== 'function') {
+        if (manual) this.lastAcceptedAtMs = nowMs;
+        return { allow: true, reason: manual ? 'manual' : 'unavailable', mad: 255 };
+      }
+      this.scratchCanvas = canvas;
+      this.scratchCtx = ctx;
+    }
+
+    try {
+      this.scratchCtx.drawImage(video, 0, 0, this.width, this.height);
+      const imageData = this.scratchCtx.getImageData(0, 0, this.width, this.height);
+      rgbaToGrayscaleInto(imageData.data, this.currLuma);
+      return this.evaluateGrayscale(this.currLuma, { manual, nowMs });
+    } catch {
+      if (manual) this.lastAcceptedAtMs = nowMs;
+      return { allow: true, reason: manual ? 'manual' : 'unavailable', mad: 255 };
+    }
+  }
+}
 
 export interface VisionCaptureResult {
   readonly jpegBytes: Uint8Array;
@@ -47,6 +212,8 @@ export function describeVisionFailure(reason: VisionCaptureFailureReason): strin
       return '画面编码失败';
     case 'payload_too_large':
       return '画面压缩后仍超过 120KB';
+    case 'unchanged_skipped':
+      return '画面无明显变化，已跳过';
     default:
       return '未知错误';
   }
@@ -119,10 +286,23 @@ export async function captureVisionFrameDetailed(
     maxEdgePx?: number;
     targetBytes?: number;
     quality?: number;
+    manual?: boolean;
+    changeGate?: VisionFrameChangeGate;
+    nowMs?: number;
   } = {},
 ): Promise<VisionCaptureOutcome> {
   if (video.readyState < 2 || video.videoWidth <= 0 || video.videoHeight <= 0) {
     return { ok: false, reason: 'video_not_ready' };
+  }
+
+  if (options.changeGate) {
+    const decision = options.changeGate.shouldCaptureVideo(video, {
+      manual: options.manual,
+      nowMs: options.nowMs,
+    });
+    if (!decision.allow) {
+      return { ok: false, reason: 'unchanged_skipped' };
+    }
   }
 
   const maxEdgePx = options.maxEdgePx ?? VISION_CAPTURE_MAX_EDGE_PX;

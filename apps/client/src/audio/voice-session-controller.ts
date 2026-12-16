@@ -20,6 +20,7 @@ import { AudioLipSyncSampler, type LipSyncSampleMutable } from './audio-lipsync.
 import { FoleySoundBank, isFoleyCategory, type FoleyCategory } from './foley-bank.js';
 import { FoleyDirector } from './foley-director.js';
 import {
+  VisionFrameChangeGate,
   captureVisionFrameDetailed,
   describeCameraError,
   describeVisionFailure,
@@ -185,6 +186,13 @@ export interface VoiceSessionControllerOptions {
    * Defaults to 300_000 (5 minutes).
    */
   readonly visionIdleStopMs?: number;
+  /**
+   * Enables the 96x60 grayscale MAD change-gate before 512px JPEG encoding on
+   * periodic 3s camera captures (manual snaps always bypass). Defaults to true.
+   */
+  readonly visionChangeGateEnabled?: boolean;
+  /** Optional injected change-gate instance (for custom thresholds or unit tests). */
+  readonly visionChangeGate?: VisionFrameChangeGate;
 }
 
 const PRE_ROLL_CHUNK_LIMIT = 13; // ~260ms @ 20ms/chunk
@@ -225,6 +233,7 @@ export class VoiceSessionController {
   private readonly workletVersionTag: string;
   private readonly readyTimeoutMs: number;
   private readonly visionIdleStopMs: number;
+  private readonly visionChangeGate: VisionFrameChangeGate | null;
   private readonly nowMs: () => number;
   private readonly getBodyState?: () => VoiceBodyState;
   private readonly onStateChange?: (state: VoiceSessionUiState) => void;
@@ -333,6 +342,9 @@ export class VoiceSessionController {
     this.workletVersionTag = options.workletVersionTag ?? WORKLET_VERSION_DEFAULT;
     this.readyTimeoutMs = options.readyTimeoutMs ?? 6_000;
     this.visionIdleStopMs = Math.max(0, options.visionIdleStopMs ?? 300_000);
+    this.visionChangeGate =
+      options.visionChangeGate ??
+      (options.visionChangeGateEnabled === false ? null : new VisionFrameChangeGate());
     this.nowMs =
       options.nowMs ?? (() => (typeof performance !== 'undefined' ? performance.now() : Date.now()));
     this.getBodyState = options.getBodyState;
@@ -1814,7 +1826,11 @@ export class VoiceSessionController {
       return false;
     }
 
-    const outcome = await captureVisionFrameDetailed(videoEl);
+    const outcome = await captureVisionFrameDetailed(videoEl, {
+      manual,
+      changeGate: this.visionChangeGate ?? undefined,
+      nowMs: this.nowMs(),
+    });
     if (
       opId !== this.cameraOpId ||
       !this.state.cameraActive ||
@@ -1824,6 +1840,9 @@ export class VoiceSessionController {
       return false;
     }
     if (!outcome.ok) {
+      if (outcome.reason === 'unchanged_skipped') {
+        return false;
+      }
       const message = describeVisionFailure(outcome.reason);
       if (manual) this.onErrorToast?.(`抓拍失败：${message}`);
       this.updateState({ visionHint: `抓拍失败：${message}` });
@@ -1855,6 +1874,7 @@ export class VoiceSessionController {
   private stopCamera(): void {
     this.cameraOpId += 1;
     this.cameraStarting = false;
+    this.visionChangeGate?.reset();
     if (this.visionTimer !== null) {
       clearInterval(this.visionTimer);
       this.visionTimer = null;

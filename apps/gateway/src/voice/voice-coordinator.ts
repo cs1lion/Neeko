@@ -25,11 +25,13 @@ import {
   type DecodedVoiceBinaryFrame,
   type EmotionState,
   type FastDecisionInput,
+  type FastDecisionMemoryHintDomain,
   type FastDecisionOutput,
   type FastDecisionProvider,
   type FastReaction,
   type FillerRouteReason,
   type InboxEvent,
+  type InstantCommandKind,
   type SessionMilestoneDelta,
   type SomaticBiasProfile,
   type TtsStreamProvider,
@@ -53,8 +55,14 @@ import {
   buildVoiceSystemPrompt,
   type FastVoiceLlmClient,
   type VoiceHistoryTurn,
+  type VoiceToolDispatchRequest,
 } from './fast-voice-llm.js';
 import { FillerRouter, type FillerCategory, type FillerRouteResult } from './filler-router.js';
+import {
+  computeCjkBigramOverlap,
+  matchInstantCommand,
+  stripForFastMatch,
+} from './instant-command-router.js';
 import { SentenceChunker, stripSpokenMarkdown } from './sentence-chunker.js';
 import { sanitizeTtsText, StreamingBracketCueStripper } from './tts-text-sanitizer.js';
 import { VoiceActionGuard } from './voice-action-guard.js';
@@ -112,6 +120,19 @@ export interface VoiceSessionCoordinatorOptions {
   readonly fastDecisionProvider?: FastDecisionProvider;
   /** Delay before emitting spoken filler so fast TTS turns skip it (default 250ms). */
   readonly fillerDelayGateMs?: number;
+  /** Enable 0ms deterministic instant commands on partial transcripts (default true). */
+  readonly enableInstantCommands?: boolean;
+  /** Enable read-only `fast-recall` prewarming on partial transcripts (default true). */
+  readonly enablePartialPrewarm?: boolean;
+  /** Dispatch `dispatch_brain_task` as soon as SSE tool JSON closes (default true). */
+  readonly enableEarlyToolDispatch?: boolean;
+  /**
+   * When true, drop utterances whose calibrated `addressedToAgentProb` falls below
+   * `addressedToAgentThreshold` (Q4=B: defaults to false for private 1-on-1 calls).
+   */
+  readonly requireAddressedToAgent?: boolean;
+  /** Probability threshold in [0, 1] when `requireAddressedToAgent` is true (default 0.5). */
+  readonly addressedToAgentThreshold?: number;
   readonly onFallbackToIm?: (sessionId: string, text: string) => Promise<void>;
   readonly onTurnLatencyMetrics?: (metrics: VoiceTurnLatencyMetrics) => void;
   readonly onTurnTelemetry?: (telemetry: VoiceTurnTelemetry) => void;
@@ -671,6 +692,18 @@ interface ActiveSessionState {
   readonly audioWindowChunks: Uint8Array[];
   audioWindowBytes: number;
   readonly pendingDecisionPromises: Set<Promise<void>>;
+  readonly pendingPrewarmPromises: Set<Promise<void>>;
+  /** Read-only partial `fast-recall` cache bound to `inputTurnId` (never written to memory). */
+  prefetchedRecall: {
+    readonly inputTurnId: number;
+    readonly partialText: string;
+    readonly note: string;
+    readonly explicitSlotKeys: readonly string[];
+  } | null;
+  partialPrewarmCount: number;
+  lastPartialPrewarmText: string;
+  partialPrewarmAbort: AbortController | null;
+  instantCancelTriggeredForInputTurnId: number | null;
   /** Background Jev reaction from prior idle turn, applied on next turn without blocking (#74). */
   latestAsyncFastReaction?: FastReaction;
   /** True when untrusted background task/milestone payloads entered this call (propagated to voice_call_summary). */
@@ -687,6 +720,10 @@ const MAX_PENDING_TASK_TELEMETRY = 64;
 const MAX_CANCELLED_TASK_IDS = 256;
 const MAX_PROCESSED_VOICE_TASK_IDS = 500;
 const FAST_RECALL_TIMEOUT_MS = 25;
+const PARTIAL_PREWARM_MIN_CHARS = 6;
+const PARTIAL_PREWARM_MAX_PER_TURN = 2;
+const PARTIAL_PREWARM_OVERLAP_THRESHOLD = 0.75;
+const DEFAULT_ADDRESSED_THRESHOLD = 0.5;
 /** Rolling 480ms @ 16kHz 16-bit mono PCM window for acoustic Jev decision models. */
 const MAX_JEV_AUDIO_WINDOW_BYTES = 15_360;
 const VOICE_TASK_CANCEL_RE =
@@ -826,6 +863,11 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
   private readonly fastDecisionProvider: FastDecisionProvider;
   private readonly localFallbackDecisionProvider = new DeterministicFastDecisionFallback();
   private readonly fillerDelayGateMs: number;
+  private readonly enableInstantCommands: boolean;
+  private readonly enablePartialPrewarm: boolean;
+  private readonly enableEarlyToolDispatch: boolean;
+  private readonly requireAddressedToAgent: boolean;
+  private readonly addressedToAgentThreshold: number;
   private readonly onFallbackToIm?: (sessionId: string, text: string) => Promise<void>;
   private readonly onTurnLatencyMetrics?: (metrics: VoiceTurnLatencyMetrics) => void;
   private readonly onTurnTelemetry?: (telemetry: VoiceTurnTelemetry) => void;
@@ -858,6 +900,14 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
     this.fillerDelayGateMs = Math.max(
       0,
       options.fillerDelayGateMs ?? DEFAULT_FILLER_DELAY_GATE_MS,
+    );
+    this.enableInstantCommands = options.enableInstantCommands ?? true;
+    this.enablePartialPrewarm = options.enablePartialPrewarm ?? true;
+    this.enableEarlyToolDispatch = options.enableEarlyToolDispatch ?? true;
+    this.requireAddressedToAgent = options.requireAddressedToAgent ?? false;
+    this.addressedToAgentThreshold = Math.min(
+      1,
+      Math.max(0, options.addressedToAgentThreshold ?? DEFAULT_ADDRESSED_THRESHOLD),
     );
     this.onFallbackToIm = options.onFallbackToIm;
     this.onTurnLatencyMetrics = options.onTurnLatencyMetrics;
@@ -946,6 +996,10 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
       readonly fillerPath?: string;
       readonly fillerReason?: string;
       readonly hasFastReaction?: boolean;
+      readonly escalateToSlowBrain?: boolean;
+      readonly instantCommand?: InstantCommandKind;
+      readonly addressedToAgentProb?: number;
+      readonly memoryHintDomain?: FastDecisionMemoryHintDomain;
       readonly parentCtx?: Context;
     },
   ): void {
@@ -970,6 +1024,16 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
             ...(opts.fillerReason ? { 'neeko.jev.filler_reason': opts.fillerReason } : {}),
             ...(opts.hasFastReaction !== undefined
               ? { 'neeko.jev.has_fast_reaction': opts.hasFastReaction }
+              : {}),
+            ...(opts.escalateToSlowBrain !== undefined
+              ? { 'neeko.jev.escalate_to_slow_brain': opts.escalateToSlowBrain }
+              : {}),
+            ...(opts.instantCommand ? { 'neeko.jev.instant_command': opts.instantCommand } : {}),
+            ...(opts.addressedToAgentProb !== undefined
+              ? { 'neeko.jev.addressed_prob': opts.addressedToAgentProb }
+              : {}),
+            ...(opts.memoryHintDomain
+              ? { 'neeko.jev.memory_hint_domain': opts.memoryHintDomain }
               : {}),
           },
         },
@@ -1060,10 +1124,14 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
     if (!state) return;
     while (
       state.pendingDecisionPromises.size > 0 ||
+      state.pendingPrewarmPromises.size > 0 ||
       state.downlinkRunner.isActive()
     ) {
       if (state.pendingDecisionPromises.size > 0) {
         await Promise.all([...state.pendingDecisionPromises]).catch(() => {});
+      }
+      if (state.pendingPrewarmPromises.size > 0) {
+        await Promise.all([...state.pendingPrewarmPromises]).catch(() => {});
       }
       if (state.downlinkRunner.isActive()) {
         await state.downlinkRunner.waitForCurrent();
@@ -1119,6 +1187,12 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
       audioWindowChunks: [],
       audioWindowBytes: 0,
       pendingDecisionPromises: new Set(),
+      pendingPrewarmPromises: new Set(),
+      prefetchedRecall: null,
+      partialPrewarmCount: 0,
+      lastPartialPrewarmText: '',
+      partialPrewarmAbort: null,
+      instantCancelTriggeredForInputTurnId: null,
       callTainted: false,
       idleTimer: null,
       closed: false,
@@ -1492,6 +1566,10 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
         state.bargeInTriggeredForInputTurnId = null;
         state.audioWindowChunks.length = 0;
         state.audioWindowBytes = 0;
+        this.cancelPartialPrewarm(state, true);
+        state.partialPrewarmCount = 0;
+        state.lastPartialPrewarmText = '';
+        state.instantCancelTriggeredForInputTurnId = null;
         const inputTurnId = msg.turnId;
 
         if (state.activeAsr) {
@@ -1515,6 +1593,65 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
               isFinal: false,
             });
             const trimmed = text.trim();
+            if (this.enableInstantCommands && trimmed.length > 0) {
+              const hasActiveBgTasks =
+                state.activeVoiceToolTaskIds.size > 0 || state.pendingTaskQueue.length > 0;
+              const instant = matchInstantCommand(trimmed, {
+                assistantBusy: state.assistantBusy,
+                hasActiveBgTasks,
+              });
+              if (
+                instant?.command === 'cancel_bg_task' &&
+                state.instantCancelTriggeredForInputTurnId !== inputTurnId
+              ) {
+                state.instantCancelTriggeredForInputTurnId = inputTurnId;
+                this.cancelVoiceToolTasks(state);
+                this.recordJevRouteSpan(state, {
+                  turnId: inputTurnId,
+                  source: 'fallback',
+                  latencyMs: 0,
+                  instantCommand: 'cancel_bg_task',
+                });
+              } else if (
+                instant?.command === 'barge_in_stop' &&
+                state.assistantBusy &&
+                state.bargeInTriggeredForInputTurnId !== inputTurnId
+              ) {
+                state.bargeInTriggeredForInputTurnId = inputTurnId;
+                state.lastPartialDecisionText = trimmed;
+                state.partialDecisionSeq += 1;
+                this.recordJevRouteSpan(state, {
+                  turnId: inputTurnId,
+                  turnAction: 'interrupt_and_reply',
+                  source: 'fallback',
+                  latencyMs: 0,
+                  instantCommand: 'barge_in_stop',
+                });
+                const stopP = this.handleBargeIn(
+                  state,
+                  state.activeOutputTurnId,
+                  state.latestPlayedMs,
+                ).catch(() => {});
+                state.pendingDecisionPromises.add(stopP);
+                void stopP.finally(() => {
+                  state.pendingDecisionPromises.delete(stopP);
+                });
+                return;
+              }
+            }
+            if (
+              this.enablePartialPrewarm &&
+              !state.assistantBusy &&
+              trimmed.length > 0 &&
+              typeof this.brainTransport.fastRecall === 'function' &&
+              state.partialPrewarmCount < PARTIAL_PREWARM_MAX_PER_TURN &&
+              trimmed !== state.lastPartialPrewarmText &&
+              stripForFastMatch(trimmed).length >= PARTIAL_PREWARM_MIN_CHARS
+            ) {
+              state.partialPrewarmCount += 1;
+              state.lastPartialPrewarmText = trimmed;
+              this.startPartialFastRecallPrewarm(state, inputTurnId, trimmed);
+            }
             if (
               state.assistantBusy &&
               trimmed.length > 0 &&
@@ -1670,11 +1807,31 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
               confidence: decision.confidence,
               latencyMs: decision.latencyMs,
               hasFastReaction: Boolean(decision.fastReaction),
+              escalateToSlowBrain: decision.escalateToSlowBrain,
+              instantCommand: decision.instantCommand,
+              addressedToAgentProb: decision.addressedToAgentProb,
+              memoryHintDomain: decision.memoryHintDomain,
               parentCtx: turnTrace?.ctx,
             });
 
             if (state.closed || state.activeInputTurnId !== inputTurnId) {
               turnTrace?.end('superseded');
+              return;
+            }
+
+            if (
+              decision.instantCommand === 'cancel_bg_task' &&
+              (state.activeVoiceToolTaskIds.size > 0 || state.pendingTaskQueue.length > 0)
+            ) {
+              this.cancelVoiceToolTasks(state);
+            }
+
+            if (
+              this.requireAddressedToAgent &&
+              typeof decision.addressedToAgentProb === 'number' &&
+              decision.addressedToAgentProb < this.addressedToAgentThreshold
+            ) {
+              turnTrace?.end('not_addressed');
               return;
             }
 
@@ -1712,6 +1869,7 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
               decision.fastReaction,
               turnTrace,
               utteranceEndAtMs,
+              decision.escalateToSlowBrain,
             );
           } else {
             // #74: On idle turns (!assistantBusy or already barged in), never block
@@ -1725,6 +1883,10 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
               confidence: localDecision.confidence,
               latencyMs: localDecision.latencyMs,
               hasFastReaction: Boolean(localDecision.fastReaction),
+              escalateToSlowBrain: localDecision.escalateToSlowBrain,
+              instantCommand: localDecision.instantCommand,
+              addressedToAgentProb: localDecision.addressedToAgentProb,
+              memoryHintDomain: localDecision.memoryHintDomain,
               parentCtx: turnTrace?.ctx,
             });
             const priorAsyncReaction = state.latestAsyncFastReaction;
@@ -1758,6 +1920,17 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
               return;
             }
 
+            if (
+              this.requireAddressedToAgent &&
+              !alreadyBargedIn &&
+              typeof localDecision.addressedToAgentProb === 'number' &&
+              localDecision.addressedToAgentProb < this.addressedToAgentThreshold
+            ) {
+              turnTrace?.end('not_addressed');
+              this.drainPendingTaskQueue(state);
+              return;
+            }
+
             if (localDecision.turnAction === 'ignore_noise' && !alreadyBargedIn) {
               turnTrace?.end('ignore_noise');
               this.drainPendingTaskQueue(state);
@@ -1773,6 +1946,7 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
               mergedReaction,
               turnTrace,
               utteranceEndAtMs,
+              localDecision.escalateToSlowBrain,
             );
           }
         } catch (err) {
@@ -2034,6 +2208,85 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
     return slice.toString('base64');
   }
 
+  private cancelPartialPrewarm(state: ActiveSessionState, clearCache = true): void {
+    if (state.partialPrewarmAbort) {
+      state.partialPrewarmAbort.abort(new Error('prewarm_cancelled'));
+      state.partialPrewarmAbort = null;
+    }
+    if (clearCache) {
+      state.prefetchedRecall = null;
+    }
+  }
+
+  /**
+   * Read-only partial ASR `fast-recall` prewarm: strictly fenced by `inputTurnId`
+   * and a dedicated 25ms `AbortController`, never mutating `@neeko/memory`.
+   */
+  private startPartialFastRecallPrewarm(
+    state: ActiveSessionState,
+    inputTurnId: number,
+    partialText: string,
+  ): void {
+    const fastRecallFn = this.brainTransport.fastRecall;
+    if (!fastRecallFn || state.closed || state.activeInputTurnId !== inputTurnId) {
+      return;
+    }
+    this.cancelPartialPrewarm(state, false);
+    const abortCtrl = new AbortController();
+    state.partialPrewarmAbort = abortCtrl;
+    const timer = setTimeout(
+      () => abortCtrl.abort(new Error('partial_prewarm_timeout')),
+      FAST_RECALL_TIMEOUT_MS,
+    );
+    timer.unref?.();
+
+    const prewarmPromise = Promise.resolve()
+      .then(() =>
+        fastRecallFn(
+          {
+            userText: partialText,
+            recentTurns: state.history.slice(-6).map((turn) => ({
+              role: turn.role,
+              text: turn.text,
+            })),
+          },
+          { signal: abortCtrl.signal },
+        ),
+      )
+      .then((recall) => {
+        if (
+          state.closed ||
+          state.activeInputTurnId !== inputTurnId ||
+          abortCtrl.signal.aborted ||
+          state.partialPrewarmAbort !== abortCtrl
+        ) {
+          return;
+        }
+        if (recall.hit && recall.note.trim().length > 0) {
+          state.prefetchedRecall = {
+            inputTurnId,
+            partialText,
+            note: recall.note.trim().slice(0, 800),
+            explicitSlotKeys: (recall.guidance?.explicitMemories ?? []).map((mem) => mem.slotKey),
+          };
+        }
+      })
+      .catch(() => {
+        // 25ms fuse or cancellation: silently ignore, final turn falls back to live fast-recall.
+      })
+      .finally(() => {
+        clearTimeout(timer);
+        if (state.partialPrewarmAbort === abortCtrl) {
+          state.partialPrewarmAbort = null;
+        }
+      });
+
+    state.pendingPrewarmPromises.add(prewarmPromise);
+    void prewarmPromise.finally(() => {
+      state.pendingPrewarmPromises.delete(prewarmPromise);
+    });
+  }
+
   private async evaluatePartialFastDecision(
     state: ActiveSessionState,
     inputTurnId: number,
@@ -2067,9 +2320,33 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
       ) {
         return;
       }
+      if (
+        decision.instantCommand === 'cancel_bg_task' &&
+        (state.activeVoiceToolTaskIds.size > 0 || state.pendingTaskQueue.length > 0)
+      ) {
+        this.cancelVoiceToolTasks(state);
+      }
+      if (
+        this.requireAddressedToAgent &&
+        typeof decision.addressedToAgentProb === 'number' &&
+        decision.addressedToAgentProb < this.addressedToAgentThreshold
+      ) {
+        return;
+      }
       if (decision.turnAction === 'interrupt_and_reply') {
         state.bargeInTriggeredForInputTurnId = inputTurnId;
         await this.handleBargeIn(state, state.activeOutputTurnId, state.latestPlayedMs);
+        if (
+          this.enablePartialPrewarm &&
+          (decision.escalateToSlowBrain ||
+            (decision.memoryHintDomain !== undefined && decision.memoryHintDomain !== 'none')) &&
+          stripForFastMatch(partialText).length >= PARTIAL_PREWARM_MIN_CHARS &&
+          state.partialPrewarmCount < PARTIAL_PREWARM_MAX_PER_TURN
+        ) {
+          state.partialPrewarmCount += 1;
+          state.lastPartialPrewarmText = partialText;
+          this.startPartialFastRecallPrewarm(state, inputTurnId, partialText);
+        }
       } else if (
         decision.turnAction === 'backchannel_only' &&
         state.partialBackchannelEmittedTurnId !== inputTurnId
@@ -2123,6 +2400,7 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
     fastReaction?: FastReaction,
     turnTrace?: VoiceTurnTrace | null,
     userSpeechEndMs?: number,
+    escalateToSlowBrain?: boolean,
   ): void {
     if (state.closed) {
       turnTrace?.end('session_closed');
@@ -2224,6 +2502,7 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
         routeReason: route.reason,
         turnTrace: turnTrace ?? null,
         userSpeechEndMs,
+        ...(escalateToSlowBrain !== undefined ? { escalateToSlowBrain } : {}),
       }),
     );
   }
@@ -2233,6 +2512,8 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
     interruptedTurnId: number,
     playedMs: number,
   ): Promise<void> {
+    // Abort any in-flight partial memory prewarm so barge-in never leaks stale recall across turns.
+    this.cancelPartialPrewarm(state, true);
     // Track rapid barge-ins (>=3 inside any 60s window) for the Brain affective
     // appraisal stimulus returned with voice_call_summary.
     const nowMs = this.clock.nowMs();
@@ -2309,6 +2590,7 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
       turnTrace?: VoiceTurnTrace | null;
       userSpeechEndMs?: number;
       originUserSpeechEndMs?: number;
+      escalateToSlowBrain?: boolean;
     } = {},
   ): Promise<void> {
     const turnTrace = options.turnTrace ?? null;
@@ -2341,11 +2623,22 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
       turnTrace?: VoiceTurnTrace | null;
       userSpeechEndMs?: number;
       originUserSpeechEndMs?: number;
+      escalateToSlowBrain?: boolean;
     },
     outcome: { reason: string; error?: unknown },
   ): Promise<void> {
     const turnId = turnCtx.turnId;
     const abortCtrl = turnCtx.signal;
+    if (options.escalateToSlowBrain !== undefined && options.turnTrace) {
+      try {
+        options.turnTrace.span.setAttribute(
+          'neeko.voice.turn.escalate_to_slow_brain',
+          options.escalateToSlowBrain,
+        );
+      } catch {
+        // non-fatal
+      }
+    }
     if (state.closed || turnId !== state.activeOutputTurnId) {
       outcome.reason = state.closed ? 'session_closed' : 'superseded';
       return;
@@ -2638,7 +2931,25 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
         !options.isSyntheticGreeting &&
         !options.isBackgroundTask &&
         typeof this.brainTransport.fastRecall === 'function';
-      if (shouldFastRecall && this.brainTransport.fastRecall) {
+      let reusedPrefetchedRecall = false;
+      if (shouldFastRecall && state.prefetchedRecall) {
+        const prefetched = state.prefetchedRecall;
+        state.prefetchedRecall = null;
+        if (
+          prefetched.note.length > 0 &&
+          computeCjkBigramOverlap(prefetched.partialText, userText) >=
+            PARTIAL_PREWARM_OVERLAP_THRESHOLD
+        ) {
+          fastRecallNote = prefetched.note;
+          for (const slotKey of prefetched.explicitSlotKeys) {
+            fastRecallExplicitSlotKeys.add(slotKey);
+          }
+          reusedPrefetchedRecall = true;
+        }
+      } else if (state.prefetchedRecall) {
+        state.prefetchedRecall = null;
+      }
+      if (shouldFastRecall && !reusedPrefetchedRecall && this.brainTransport.fastRecall) {
         const recallAbort = new AbortController();
         const recallTimer = setTimeout(
           () => recallAbort.abort(new Error('fast_recall_timeout')),
@@ -2764,6 +3075,71 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
       };
       const pendingPrePauseMsBySegment = new Map<number, number>();
 
+      const turnTraceparent = options.turnTrace?.traceparent ?? state.turnTraceparent;
+      const dispatchedToolIndices = new Set<number>();
+      const dispatchVoiceToolRequest = (
+        toolReq: VoiceToolDispatchRequest,
+        indexKey: number,
+      ): void => {
+        if (
+          dispatchedToolIndices.has(indexKey) ||
+          turnEnded ||
+          state.closed ||
+          turnId !== state.activeOutputTurnId
+        ) {
+          return;
+        }
+        dispatchedToolIndices.add(indexKey);
+        if (firstToolEnqueuedAtMs === null) {
+          firstToolEnqueuedAtMs = this.clock.nowMs();
+        }
+        const taskId = `evt_vtool_${crypto.randomUUID()}`;
+        state.activeVoiceToolTaskIds.add(taskId);
+        try {
+          state.socket.sendJson({
+            type: 'voice.tool.queued',
+            turnId,
+            taskId,
+            toolName: toolReq.toolName,
+            label: toolReq.label,
+          });
+        } catch (err) {
+          this.onLog?.(`Failed to emit voice.tool.queued: ${sanitizeDiagnosticError(err)}`);
+        }
+        if (state.pendingTaskTelemetry.size >= MAX_PENDING_TASK_TELEMETRY) {
+          const oldestKey = state.pendingTaskTelemetry.keys().next().value;
+          if (oldestKey !== undefined) state.pendingTaskTelemetry.delete(oldestKey);
+        }
+        state.pendingTaskTelemetry.set(taskId, {
+          userSpeechEndMs,
+          ...(turnTraceparent ? { traceparent: turnTraceparent } : {}),
+        });
+        const inboxEvent: InboxEvent = {
+          id: taskId,
+          source: 'user_im',
+          idempotencyKey: `voice_tool:${state.sessionId}:${turnId}:${crypto.randomUUID()}`,
+          timestamp: this.clock.nowIso(),
+          trustLevel: 'trusted',
+          payload: {
+            text: toolReq.query,
+            channelId: 'voice',
+            callScoped: true,
+            voiceSessionId: state.sessionId,
+            origin: 'voice_llm',
+          },
+          ...(turnTraceparent ? { traceparent: turnTraceparent } : {}),
+        };
+        try {
+          void Promise.resolve(this.brainTransport.enqueueEvent(inboxEvent)).catch((err) => {
+            state.pendingTaskTelemetry.delete(taskId);
+            this.onLog?.(`Failed to dispatch voice tool: ${sanitizeDiagnosticError(err)}`);
+          });
+        } catch (err) {
+          state.pendingTaskTelemetry.delete(taskId);
+          this.onLog?.(`Failed to dispatch voice tool: ${sanitizeDiagnosticError(err)}`);
+        }
+      };
+
       const runStreamTurn = () =>
         this.llmClient.streamTurn({
           systemPrompt,
@@ -2775,6 +3151,13 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
           visionJpegBase64,
           disableTools: options.disableTools,
           signal: internalAbortCtrl.signal,
+          ...(this.enableEarlyToolDispatch
+            ? {
+                onToolCallReady: (toolReq, toolCallIndex) => {
+                  dispatchVoiceToolRequest(toolReq, toolCallIndex);
+                },
+              }
+            : {}),
           onDirective: (rawAttrs) => {
             if (state.closed || turnId !== state.activeOutputTurnId) return;
             // Mid-turn `<seg .../>` boundary: flush prior segment text before binding the new segmentId
@@ -2885,58 +3268,11 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
         });
       }
 
-      // Dispatch background tools immediately once Fast LLM finishes streaming,
+      // Dispatch any remaining background tools not already emitted via `onToolCallReady`,
       // without waiting for TTS synthesis/playback (`ttsSendChain` / `finishText`).
-      const turnTraceparent = options.turnTrace?.traceparent ?? state.turnTraceparent;
-      for (const toolReq of streamRes.toolDispatchRequests) {
-        if (firstToolEnqueuedAtMs === null) {
-          firstToolEnqueuedAtMs = this.clock.nowMs();
-        }
-        const taskId = `evt_vtool_${crypto.randomUUID()}`;
-        state.activeVoiceToolTaskIds.add(taskId);
-        try {
-          state.socket.sendJson({
-            type: 'voice.tool.queued',
-            turnId,
-            taskId,
-            toolName: toolReq.toolName,
-            label: toolReq.label,
-          });
-        } catch (err) {
-          this.onLog?.(`Failed to emit voice.tool.queued: ${sanitizeDiagnosticError(err)}`);
-        }
-        if (state.pendingTaskTelemetry.size >= MAX_PENDING_TASK_TELEMETRY) {
-          const oldestKey = state.pendingTaskTelemetry.keys().next().value;
-          if (oldestKey !== undefined) state.pendingTaskTelemetry.delete(oldestKey);
-        }
-        state.pendingTaskTelemetry.set(taskId, {
-          userSpeechEndMs,
-          ...(turnTraceparent ? { traceparent: turnTraceparent } : {}),
-        });
-        const inboxEvent: InboxEvent = {
-          id: taskId,
-          source: 'user_im',
-          idempotencyKey: `voice_tool:${state.sessionId}:${turnId}:${crypto.randomUUID()}`,
-          timestamp: this.clock.nowIso(),
-          trustLevel: 'trusted',
-          payload: {
-            text: toolReq.query,
-            channelId: 'voice',
-            callScoped: true,
-            voiceSessionId: state.sessionId,
-            origin: 'voice_llm',
-          },
-          ...(turnTraceparent ? { traceparent: turnTraceparent } : {}),
-        };
-        try {
-          void Promise.resolve(this.brainTransport.enqueueEvent(inboxEvent)).catch((err) => {
-            state.pendingTaskTelemetry.delete(taskId);
-            this.onLog?.(`Failed to dispatch voice tool: ${sanitizeDiagnosticError(err)}`);
-          });
-        } catch (err) {
-          state.pendingTaskTelemetry.delete(taskId);
-          this.onLog?.(`Failed to dispatch voice tool: ${sanitizeDiagnosticError(err)}`);
-        }
+      for (let i = 0; i < streamRes.toolDispatchRequests.length; i += 1) {
+        const toolReq = streamRes.toolDispatchRequests[i]!;
+        dispatchVoiceToolRequest(toolReq, toolReq.toolCallIndex ?? i);
       }
 
       for (const rest of chunker.flush()) {
@@ -3154,6 +3490,7 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
     }
 
     state.queuedUserTurn = null;
+    this.cancelPartialPrewarm(state, true);
     state.pendingTaskTelemetry.clear();
     state.downlinkRunner.abort();
     if (state.activeTts) {

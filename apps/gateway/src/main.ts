@@ -360,6 +360,10 @@ async function main(): Promise<void> {
           : process.env.NEEKO_TTS_MODEL?.trim() || 'speech-2.6-turbo',
       maxReplyChars,
       idleTimeoutMs: parsePositiveNumberEnv(process.env.NEEKO_VOICE_IDLE_TIMEOUT_MS, 300_000, 1_000),
+      enableInstantCommands: process.env.NEEKO_VOICE_INSTANT_COMMANDS !== 'false',
+      enablePartialPrewarm: process.env.NEEKO_VOICE_PARTIAL_PREWARM !== 'false',
+      enableEarlyToolDispatch: process.env.NEEKO_VOICE_EARLY_TOOL_DISPATCH !== 'false',
+      requireAddressedToAgent: process.env.NEEKO_FAST_DECISION_REQUIRE_ADDRESSED === 'true',
       onLog: (line) => console.log(`[gateway][voice] ${line}`),
     });
   } else if (voiceEnabled) {

@@ -2,14 +2,14 @@
 
 > **Rule**: Strictly ≤80 lines. Update at the end of every session/PR so any new session recovers exact progress in <2 minutes.
 
-- **Last Updated**: 2026-12-16 (`main` = `origin/main` = `ceed618`, PR #86 merged; M8.1–M8.5 already merged)
-- **Active Plan**: M8 Language × Voice × 2D/3D Orchestration Finale is merged on `main`; ecosystem/CI governance hardening ([ecosystem review](audit/ecosystem-enhancement-review-2026-12-16.md)) and architecture health review ([growth review](audit/growth-architecture-review-2026-12-16.md)) are merged via PR #86.
-- **Current Slice**: repo hygiene gate (`pnpm ci:hygiene`), CI dual-job + SHA-pinned actions, governance docs/templates + Dependabot; P0 borrowings: capabilities drift gate (`pnpm capabilities:check`), Notion outbound sanitization, memory cold-start import (`scripts/import-chat-history.ts` → pending `DeferredApproval` → `memory.import_candidates` into `external_untrusted` + `tainted` episodes), weekly diary digest (`pnpm memory:weekly-digest`).
+- **Last Updated**: 2026-12-16 (`main` integrates PR #86, PR #87, and **Fast Brain v2 P0** from `feat/fast-brain-v2`)
+- **Active Plan**: **Fast Brain v2 P0** ([docs/FAST_BRAIN_V2_PLAN.md](FAST_BRAIN_V2_PLAN.md)) merged into `main`; M8 Language × Voice × 2D/3D Orchestration Finale (`900f59b`), ecosystem/CI governance hardening ([ecosystem review](audit/ecosystem-enhancement-review-2026-12-16.md)) and architecture health review ([growth review](audit/growth-architecture-review-2026-12-16.md)) are merged on `main`.
+- **Current Slice**: **Fast Brain v2 P0** `[x]` merged on `main` (Slice 1 `VisionFrameChangeGate` 96×60 MAD + 9s heartbeat + manual bypass; Slice 2 `onToolCallReady` SSE early tool dispatch + index dedup; Slice 3 0ms `InstantCommandRouter` + partial read-only `fast-recall` prewarm + `escalateToSlowBrain` / `addressedToAgentProb` / `customProviders` factory slot + `.env.example` flags). Prior PR #86 delivered `pnpm ci:hygiene`, `pnpm capabilities:check`, SHA-pinned CI, Notion outbound sanitization, cold-start chat import, and weekly diary digest.
 - **Project Board (SSOT)**: [Neeko Evolution Board #1](https://github.com/users/cs1lion/projects/1) (sync at M-stage milestones per D-07)
-- **Green Gate Baseline**: `pnpm typecheck` PASS; `pnpm lint:arch` 14/14; `pnpm ci:hygiene` PASS (+14 self-tests); `pnpm capabilities:check` PASS (+32 self-tests); `pnpm test` PASS 181 files / 1030 tests (`test:unit` + `test:platform` isolated); `pnpm eval:golden` 29/29; `pnpm verify:all` 5/5 pillars (memory 27/27·30 gates, sync 32/32·11 gates, chaos 6/6, agent 6/6, self_evo 4/4); `pnpm verify:closure` 6/6 acts·73 checks; `eval-memory-l3.ts --dry-run` PASS.
+- **Green Gate Baseline**: `pnpm typecheck` PASS; `pnpm lint:arch` 14/14; `pnpm ci:hygiene` PASS; `pnpm capabilities:check` PASS; `pnpm test` PASS (183 files / 1042 tests incl. Fast Brain v2 12/12); `pnpm eval:golden` 29/29; `pnpm verify:all` 5/5 pillars; `pnpm verify:closure` 6/6 acts·73 checks; `eval-memory-l3.ts --dry-run` PASS.
 - **Workspace Snapshot**:
-  - `D:\Neeko-project` on `main` — integration tree clean at `ceed618` (= `origin/main`)
-  - Registered worktrees reduced to 5 after merged-agent cleanup: project, `D:\Neeko-fast-brain` (unmerged `feat/fast-brain-v2`), and 3 dirty retained worktrees (`agent-a6da4053522e9c45a`, `agent-ab45f82c9638f1014`, `rendering-lab-g0-e7989f`); local branches 6 incl. `backup/main-pre-m8-merge` (ancestor of `main`); stash `m12-wip-projection-subscribers` retained
+  - `D:\Neeko-project` on `main` — integration tree with PR #86/#87 + Fast Brain v2 P0 merged
+  - Registered worktrees: project, `D:\Neeko-fast-brain` (`feat/fast-brain-v2`, merged into `main`, safe to prune), and 3 dirty retained worktrees (`agent-a6da4053522e9c45a`, `agent-ab45f82c9638f1014`, `rendering-lab-g0-e7989f`); stash `m12-wip-projection-subscribers` retained
   - Legacy unregistered `D:\Neeko-*` data/experiment dirs and `D:\neeko-p0-backup` bundles retained untouched (no git metadata; cannot prove superseded)
 
 ## 1. Completed Flow-Closure Slices
@@ -23,10 +23,12 @@
 - **M7** `[x]`: evidence view/provenance, flexible mind routing, hybrid escalation gate, cross-channel closure, Dreaming preview/baseline guards, causal `asOfIso`, 50-probe SMR benchmark (`c47cd55`…`52c73b6`, see [M7 evolution log](memory/M7_EVOLUTION_LOG.md)).
 - **M8** `[x]`: M8.1 flow-race fixes + M8.2 prompt/expressions + M8.3 OralAudioArbiter + M8.4 `@neeko/live2d` + M8.5 Live2D canvas/hot-swap merged on `main` (`900f59b`, `4d0b4f4`).
 - **G0–G8 Rendering LookDev** `[x]`: `neeko_g4_v2.vrm` LookDev polish, KTX2 textures, bangs shadow, material/outline fixes (`4a9749d`, `e9ea099`, `83ea2d6`).
+- **CI Governance & P0 Borrowings** `[x]`: PR #86 (`ceed618`) + Dependabot PR #87 (`b75fe0a`).
+- **Fast Brain v2 P0** `[x]`: Slice 1 (`8e56920`), Slice 2 & 3 (`6155730`), docs (`b08d4aa`) merged into `main`.
 
 ## 2. Next Concrete Step
-1. PR #86 (CI governance + P0 borrowings) is merged into `main`; Dependabot PRs #87–#92 are open for triage.
-2. Act on [growth review](audit/growth-architecture-review-2026-12-16.md): triage/retire the 3 dirty retained worktrees and legacy `D:\Neeko-*` dirs with owner, brain↔memory dual-store ownership, script→app boundary guard.
+1. Optional P1 typed decision model drop-in (`GeminiDecisionProvider` / `OpenAiDecisionsProvider`) via `customProviders` / `NEEKO_FAST_DECISION_PROVIDER` with zero coordinator changes.
+2. Act on [growth review](audit/growth-architecture-review-2026-12-16.md): triage Dependabot PRs #88–#92, prune merged `D:\Neeko-fast-brain` worktree, and triage the 3 dirty retained worktrees / legacy `D:\Neeko-*` dirs with owner.
 3. Only after real triggers: read-only memory MCP, changed-scope CI skip, knip + diff-mode secret scan, trace viewer; keep P0/P1/conditional layering per `AGENTS.md` Rule 4.
 
 ## 3. Reserved Span Inventory
