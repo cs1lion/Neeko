@@ -1,0 +1,29 @@
+name: Bug Report
+description: 报告可复现的缺陷
+title: "fix: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: 发生了什么
+      description: 现象、期望行为与最小复现步骤
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 证据
+      description: 报错日志 / 截图 / 精确文件路径与行号 / 复现命令
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: 环境
+      placeholder: "Node 22.x · pnpm 11.21.0 · Windows / macOS / Linux"
+  - type: textarea
+    id: tried
+    attributes:
+      label: 已尝试的排查
+      description: 已排除的原因、相关 Issue 或 commit

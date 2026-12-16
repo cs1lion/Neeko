@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/cs1lion/Neeko/security/advisories/new
+    about: 请走私密安全公告，不要在公开 Issue 中粘贴密钥或真实聊天记录。

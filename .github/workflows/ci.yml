@@ -1,5 +1,10 @@
 name: CI
 
+# Secretless checks for every PR and for main. Models, IM channels and deployment are never touched here.
+# - `hygiene` is a zero-install gate (scripts/ci/check-hygiene.mjs): repository guardrails + self-tests.
+# - `verify` runs the full deterministic green gate. Every job has a timeout, least-privilege
+#   permissions and commit-SHA-pinned actions (enforced by the hygiene gate itself).
+
 on:
   push:
     branches:
@@ -15,19 +20,45 @@ permissions:
   contents: read
 
 jobs:
-  verify:
-    name: Typecheck, test & client build
+  hygiene:
+    name: Repository hygiene
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 5
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      # Zero-dependency on purpose: runs before `pnpm install` so a broken lockfile
+      # or dependency resolution cannot hide a repository hygiene problem.
+      - name: Repository hygiene gate
+        run: node scripts/ci/check-hygiene.mjs
+
+      - name: CI guardrail self-tests
+        run: node --test scripts/ci/check-hygiene.test.mjs
+
+  verify:
+    name: Typecheck, test, eval & client build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: "22"
           cache: "pnpm"
@@ -41,6 +72,9 @@ jobs:
       - name: Architecture lint
         run: pnpm lint:arch
 
+      - name: Repository hygiene gate
+        run: pnpm ci:hygiene
+
       - name: Validate memory L2 dataset
         run: pnpm validate:memory-dataset
 
@@ -50,8 +84,14 @@ jobs:
       - name: Memory L2 30-day replay
         run: pnpm eval:l2
 
-      - name: Test
+      - name: Golden eval
+        run: pnpm eval:golden
+
+      - name: Test (unit + isolated latency eval)
         run: pnpm test
+
+      - name: Verification platform (5 pillars)
+        run: pnpm verify:all
 
       - name: Build 3D client
         run: pnpm --filter @neeko/client build
