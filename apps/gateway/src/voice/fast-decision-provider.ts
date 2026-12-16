@@ -655,6 +655,11 @@ export interface FastDecisionEnvConfigOptions {
 /**
  * Resolves the production `FastDecisionProvider` from Gateway env vars,
  * defaulting safely to `DeterministicFastDecisionFallback` when unset.
+ *
+ * TODO(fast-brain-v2/slice-3 & P1): add optional `customProviders` factory registry
+ * and future P1 typed-decision backends (`gemini-decision` / `openai-decisions`) so
+ * external decision models plug in cleanly via env without modifying coordinator logic.
+ * See `docs/FAST_BRAIN_V2_PLAN.md`.
  */
 export function createFastDecisionProviderFromEnv(
   env: Readonly<Record<string, string | undefined>>,

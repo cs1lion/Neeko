@@ -1515,6 +1515,13 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
               isFinal: false,
             });
             const trimmed = text.trim();
+            // TODO(fast-brain-v2/slice-3):
+            // 1) Run 0ms `InstantCommandRouter` (<=10 chars + session context guard) to
+            //    immediately cancel active bg tasks or stop busy output on explicit commands.
+            // 2) When `!state.assistantBusy` and `trimmed.length >= 6` (max 2/turn, 25ms fuse,
+            //    fenced by `inputTurnId` + dedicated `AbortController`), run read-only
+            //    `fast-recall` prewarm into `state.prefetchedRecall` (zero memory writes).
+            // See `docs/FAST_BRAIN_V2_PLAN.md#3-slice-3`.
             if (
               state.assistantBusy &&
               trimmed.length > 0 &&
@@ -1661,6 +1668,9 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
           if (state.assistantBusy && !alreadyBargedIn) {
             // FastDecision runs under the voice-turn span so its `gen_ai.chat`
             // child never becomes an orphan root span.
+            // TODO(fast-brain-v2/slice-3): wire dormant `decision.escalateToSlowBrain`,
+            // `decision.instantCommand`, and opt-in `decision.addressedToAgentProb` gating
+            // (default off per Q4=B) so future P1 typed models plug in with zero coordinator rewrites.
             const decide = () => this.fastDecisionProvider.decide(decisionInput);
             const decision = turnTrace ? await context.with(turnTrace.ctx, decide) : await decide();
             this.recordJevRouteSpan(state, {
@@ -2634,6 +2644,8 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
 
       let fastRecallNote = '';
       const fastRecallExplicitSlotKeys = new Set<string>();
+      // TODO(fast-brain-v2/slice-3): check `state.prefetchedRecall` first; reuse at 0ms when
+      // CJK bigram overlap with final `userText` >= 0.75, otherwise fall through to live fast-recall.
       const shouldFastRecall =
         !options.isSyntheticGreeting &&
         !options.isBackgroundTask &&
@@ -2887,6 +2899,8 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
 
       // Dispatch background tools immediately once Fast LLM finishes streaming,
       // without waiting for TTS synthesis/playback (`ttsSendChain` / `finishText`).
+      // TODO(fast-brain-v2/slice-2): extract shared dispatch helper wired to
+      // `streamTurn({ onToolCallReady })` and skip already-dispatched indices here.
       const turnTraceparent = options.turnTrace?.traceparent ?? state.turnTraceparent;
       for (const toolReq of streamRes.toolDispatchRequests) {
         if (firstToolEnqueuedAtMs === null) {

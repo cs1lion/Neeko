@@ -64,3 +64,8 @@
   - `session_hud_consistency_rate == 100%`（`Unified Projection Bus` 与 3D 工位 HUD / IM 卡片状态一致性）
   - `session_lesson_retention_rate >= 90%`（长程 `agent_session` 终态经验经 `Dreaming v2` 沉淀并在后续 `MemReal-Bench` 检索命中的留存率）
 
+### 快脑全双工与类型化决策条件触发储备（2026-12-16 · Fast Brain v2 P2）
+- **[2026-12-16]** `[voice, fast-brain, speculative]` **半句激进抢跑 LLM 生成与偏离回滚（`NEEKO_VOICE_SPECULATIVE_LLM_START`）** — 仅当 Fast Brain v2 P0（视觉 Change-Gate + 流式提前派发 + 0ms 瞬时指令 + 半句只读预热）与 P1 托管类型化快裁落地后，实测真机 TTFA 仍无法满足交互体感时再立项，避免重复 Token 消耗与抢答闪回违和感。
+- **[2026-12-16]** `[mcp-host, freefall, desktop-gui, co-working]` **本机桌面 GUI 伴随操控（Freefall MCP 思路借鉴）** — 将桌面级 Change-Gate 屏幕流与坐标动作执行严格隔离在 `apps/mcp-host` 独立域并强制走 `DeferredApproval` / 三级策略，仅在正式立项「赛博合租 Co-working」独立 Epic 时启动，绝不混入语音快脑主线。
+- **[2026-12-16]** `[voice, realtime-e2e, npu]` **端到端原生多模态实时语音（`RealtimeSessionProvider`）与端侧 NPU/ONNX 定长快裁前端** — 待端到端模型开放专属克隆音色、结构化 `<seg/>` 副通道与单主人可控月费，或明确投入本地端侧模型运维时再触发。
+

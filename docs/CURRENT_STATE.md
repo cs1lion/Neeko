@@ -2,15 +2,15 @@
 
 > **Rule**: Strictly ≤80 lines. Update at the end of every session/PR so any new session recovers exact progress in <2 minutes.
 
-- **Last Updated**: 2026-12-15 (G8 Hair/Mesh/Bangs-Shadow/LookDev polish merged on `main`; M8 orchestration in `D:\Neeko-m8-orchestration`)
-- **Active Plan**: M8 Language × Voice × 2D/3D Orchestration Finale (`M8.0`–`M8.6`, `D-M8-1=A`, `D-M8-2=A`, `D-M8-3=worktree`) · prior [docs/memory/M7_EVOLUTION_LOG.md](memory/M7_EVOLUTION_LOG.md) & [docs/FLOW_CLOSURE_PLAN.md](FLOW_CLOSURE_PLAN.md)
-- **Current Slice**: **M8.0** complete on `main` → entering **M8.1** (11 flow-race/sleep/zero-alloc fixes) on `feat/m8-orchestration-finale` (`D:\Neeko-m8-orchestration`).
+- **Last Updated**: 2026-12-16 (M8 orchestration finale merged on `main @ 900f59b`; Fast Brain v2 kickoff scaffold started on `feat/fast-brain-v2`)
+- **Active Plan**: **Fast Brain v2** (`Slice 1–3`, `Q1=A, Q2=D+pluggable, Q3=A, Q4=B, Q5=A, Q6=A` — see [docs/FAST_BRAIN_V2_PLAN.md](FAST_BRAIN_V2_PLAN.md)) · prior M8 orchestration (`900f59b`), [docs/memory/M7_EVOLUTION_LOG.md](memory/M7_EVOLUTION_LOG.md) & [docs/FLOW_CLOSURE_PLAN.md](FLOW_CLOSURE_PLAN.md)
+- **Current Slice**: **Fast Brain v2 Kickoff** `[~]` (plan, protocol schema reservations, env placeholders & `TODO(fast-brain-v2)` code markers committed; **implementation pending** for Slice 1 → 2 → 3) on `feat/fast-brain-v2` (`D:\Neeko-fast-brain`).
 - **Project Board (SSOT)**: [Neeko Evolution Board #1](https://github.com/users/cs1lion/projects/1) (sync at M-stage milestones per D-07)
-- **Green Gate Baseline**: `pnpm typecheck` PASS; `pnpm lint:arch` 13/13; `pnpm test` 155 files / 882 tests (154/155 concurrent + `platform.test.ts` 5/5 isolated PASS); `pnpm eval:golden` 29/29; `pnpm eval:l1` 6/6 (`5k p95=2.81ms`); `pnpm eval:memory` PASS (`1159x` vs 2B); `pnpm verify:all` 5/5 pillars PASS (memory 27/27·30 gates, sync 32/32·11 gates, chaos 6/6, agent 6/6, self_evo 4/4); `pnpm verify:closure` 6/6 acts·73 checks; `eval-memory-l3.ts --dry-run` (20 scenarios & 50 SMR probes) PASS.
+- **Green Gate Baseline**: `pnpm typecheck` PASS; `pnpm lint:arch` 14/14; `vitest --maxWorkers=2` 1000/1000 PASS; `pnpm eval:golden` 29/29; `pnpm eval:l1` 6/6 (`5k p95=2.81ms`); `pnpm eval:memory` PASS (`1159x` vs 2B); `pnpm verify:all` 5/5 pillars PASS; `pnpm verify:closure` 6/6 acts·73 checks; `eval-memory-l3.ts --dry-run` (20 scenarios & 50 SMR probes) PASS.
 - **Workspace Snapshot**:
-  - `D:\Neeko-project` (`main`) — clean integration tree (M7 + B4 + G0–G7 LookDev)
-  - `D:\Neeko-m8-orchestration` (`feat/m8-orchestration-finale`) — M8 active worktree
-  - `D:\Neeko-agent-base` (`feat/agent-base-v2` @ `c5be89f`) & `D:\Neeko-orchestrator` (`feat/performance-orchestrator` @ `3f575f9`) — merged
+  - `D:\Neeko-project` (`main @ 900f59b`) — clean integration tree (M0–M8 + G0–G8 LookDev)
+  - `D:\Neeko-fast-brain` (`feat/fast-brain-v2`) — Fast Brain v2 active worktree (kickoff / WIP)
+  - `D:\Neeko-m8-orchestration` (`feat/m8-orchestration-finale`), `D:\Neeko-agent-base`, `D:\Neeko-orchestrator` — merged into `main`
   - `D:\Neeko-Mem` — docs archived to `docs/memory/`; `D:\Neeko-rendering-lab` removed (G0–G7 merged)
 
 ## 1. Completed Flow-Closure Slices
@@ -25,10 +25,13 @@
 
 - **G0–G8 Rendering LookDev** `[x]`: G0–G7 (`4a9749d`, `e9ea099`, `83ea2d6`) + **G8 Hair/Mesh/LookDev Polish** (`neeko_g4_v2.vrm` `24.1 MiB` / `16.32 MiB` KTX2 textures / 37 morph targets; 673 bare-shoulder tris reassigned `Body_Upper_SKIN`; de-oiled matte velvet hair + Nano Banana strand brush + sleek crown-gated dual-color angel ring + rear-hemisphere rim; E2-a 3-bit hardware stencil real-time bangs cast shadow; Crystal Bloom glint + lower-lip gloss + nose highlight + eye catchlight deduplication + C3 sheer stocking + skirt iridescence + cat-ear/tail backlit fur glow; jacket hem & neck/calf texture cleanup; facing-aware Loft D2 fill; desktop `68 DC`, mobile `48 DC`, `0.0%` skin clip).
 
+- **M8** `[x]` (`900f59b`): M8.1–M8.5 integrated (11 flow-race/sleep/zero-alloc fixes, prompt slimming + 7 expressions + `fit="auto"`, `OralAudioArbiter` + TTS prosody + IM cues, extracted `@neeko/live2d` + `BodyRealizer v2`, 2D 19-dim solver + client VRM3D↔Live2D hot-swap & `bodyMode` persistence, AST Rule 14).
+- **Fast Brain v2** `[~]` (`feat/fast-brain-v2`, `D:\Neeko-fast-brain`): Kickoff ledger ([docs/FAST_BRAIN_V2_PLAN.md](FAST_BRAIN_V2_PLAN.md)), optional protocol fields, `.env.example` placeholders & `TODO(fast-brain-v2)` hook markers placed; implementation not yet started.
+
 ## 2. Next Concrete Step
-1. Execute **M8.1** (11 flow-race, InstaBox sleep & `useFrame` zero-alloc fixes) on `feat/m8-orchestration-finale` (`D:\Neeko-m8-orchestration`).
-2. Continue sequentially through `M8.2` (Prompt slimming + 7 new expressions + `fit="auto"`), `M8.3` (OralAudioArbiter + TTS prosody + IM cues), `M8.4` (`@neeko/live2d` + `BodyRealizer v2`), `M8.5` (2D 19-dim + client hot-switch), `M8.6` (2D/3D parity ratchet & 390×844 visual audit).
-3. Optional `controlled_live` 4-arm SMR run & M6.2 Docker compose rebuild when quota/network allow.
+1. Implement **Fast Brain v2 Slice 1** (`VisionFrameChangeGate` 96×60 grayscale MAD + 9s heartbeat + manual bypass) on `feat/fast-brain-v2`.
+2. Implement **Slice 2** (`onToolCallReady` streaming early tool dispatch + index dedup) and **Slice 3** (`InstantCommandRouter` + partial read-only `fast-recall` prewarm + `escalateToSlowBrain` wiring + pluggable provider factory slot).
+3. Optional P1 typed decision model drop-in (`gemini-decision-1` / `gpt-6-luna`), `controlled_live` 4-arm SMR run & M6.2 Docker compose rebuild when quota/network allow.
 
 ## 3. Reserved Span Inventory
 - Emitted now: `neeko.client.turn`, `neeko.im.turn`, `neeko.system.turn`, `neeko.voice.turn`, `gen_ai.chat`, `gen_ai.tool.call`, `neeko.mcp.execute`, `neeko.mcp.callback`, `neeko.memory.retrieve`, `neeko.memory.consolidate`, `neeko.jev.route`, `neeko.embodiment.act`.

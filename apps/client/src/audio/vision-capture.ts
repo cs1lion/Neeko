@@ -12,6 +12,10 @@ export type VisionCaptureFailureReason =
   | 'canvas_unavailable'
   | 'encode_failed'
   | 'payload_too_large';
+// TODO(fast-brain-v2/slice-1): add `'unchanged_skipped'` failure/skip reason and
+// `VisionFrameChangeGate` (reusable 96x60 grayscale buffer, MAD threshold 1.5,
+// 9_000ms static heartbeat, unconditional manual bypass) before 512px JPEG encode.
+// See `docs/FAST_BRAIN_V2_PLAN.md#1-slice-1`.
 
 export interface VisionCaptureResult {
   readonly jpegBytes: Uint8Array;

@@ -34,6 +34,9 @@ export interface VoiceTurnStreamInput {
   readonly signal: AbortSignal;
   readonly onTextDelta: (delta: string) => void;
   readonly onDirective?: (attrs: Record<string, string>) => void;
+  // TODO(fast-brain-v2/slice-2): add `onToolCallReady?: (req: VoiceToolDispatchRequest, index: number) => void`
+  // so `dispatch_brain_task` fires as soon as tool_call JSON arguments close during SSE streaming.
+  // See `docs/FAST_BRAIN_V2_PLAN.md#2-slice-2`.
 }
 
 export interface VoiceTurnStreamResult {
@@ -545,6 +548,9 @@ export class OpenAiFastVoiceLlmClient implements FastVoiceLlmClient {
             parser.push(delta.content);
           }
           if (Array.isArray(delta?.tool_calls)) {
+            // TODO(fast-brain-v2/slice-2): parse completed `dispatch_brain_task` JSON args
+            // incrementally (or on `finish_reason === 'tool_calls'`) and invoke
+            // `input.onToolCallReady(req, idx)` once per index before SSE finishes.
             for (const tc of delta.tool_calls) {
               const idx = tc.index ?? 0;
               const cur = toolAcc.get(idx) ?? { name: '', args: '' };

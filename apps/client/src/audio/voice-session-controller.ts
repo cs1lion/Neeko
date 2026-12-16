@@ -1814,6 +1814,10 @@ export class VoiceSessionController {
       return false;
     }
 
+    // TODO(fast-brain-v2/slice-1): pass `VisionFrameChangeGate` + `{ manual }` into
+    // `captureVisionFrameDetailed`, and silently return false without error toast/hint
+    // when `outcome.reason === 'unchanged_skipped'`. Reset gate on `stopCamera()`.
+    // See `docs/FAST_BRAIN_V2_PLAN.md#1-slice-1`.
     const outcome = await captureVisionFrameDetailed(videoEl);
     if (
       opId !== this.cameraOpId ||
