@@ -17,6 +17,10 @@ import { VoiceBudgetTracker } from '../voice/budget-tracker.js';
 import {
   createFastDecisionProviderFromEnv,
   DeterministicFastDecisionFallback,
+  GeminiDecisionProvider,
+  OpenAiDecisionsProvider,
+  wrapPcm16LeAsWav,
+  type FastDecisionUsageEvent,
 } from '../voice/fast-decision-provider.js';
 import {
   OpenAiFastVoiceLlmClient,
@@ -725,5 +729,241 @@ describe('Fast Brain v2 Slice 3 — Instant Commands, Partial Prewarm & Pluggabl
     await handle.onClientMessage!({ type: 'voice.utterance.end', turnId: 2 });
     await coordinator.waitForIdle();
     expect(llmTurns).toHaveLength(2);
+  });
+});
+
+describe('Fast Brain v2 P1 — Hosted Typed Decision Adapters & Budget Tracking', () => {
+  const sampleDecisionInput: FastDecisionInput = {
+    sessionId: 'sess-p1',
+    inputTurnId: 2,
+    activeOutputTurnId: 1,
+    transcript: '等等，帮我查一下昨天那个 PR 的 CI',
+    isFinal: false,
+    assistantBusy: true,
+    playedMs: 650,
+    assistantTextSoFar: '我刚才说到今天的安排……',
+    vadProfile: 'headset',
+    recentHistory: [
+      { role: 'user', text: '今天有什么安排' },
+      { role: 'assistant', text: '下午有个复盘会。' },
+    ],
+    audioClip16kPcmBase64: Buffer.from(new Uint8Array([0x01, 0x02, 0x03, 0x04])).toString('base64'),
+    audioSampleRateHz: 16_000,
+  };
+
+  it('wrapPcm16LeAsWav prepends a valid 44-byte RIFF/WAVE PCM16 header and preserves raw bytes', () => {
+    const pcm = new Uint8Array([0x10, 0x20, 0x30, 0x40, 0x50, 0x60]);
+    const wav = wrapPcm16LeAsWav(pcm, 16_000, 1);
+    expect(wav.byteLength).toBe(44 + pcm.byteLength);
+
+    const text = new TextDecoder().decode(wav.subarray(0, 12));
+    expect(text.slice(0, 4)).toBe('RIFF');
+    expect(text.slice(8, 12)).toBe('WAVE');
+    expect(new TextDecoder().decode(wav.subarray(12, 16))).toBe('fmt ');
+    expect(new TextDecoder().decode(wav.subarray(36, 40))).toBe('data');
+
+    const view = new DataView(wav.buffer, wav.byteOffset, 44);
+    expect(view.getUint32(4, true)).toBe(36 + pcm.byteLength);
+    expect(view.getUint16(20, true)).toBe(1); // PCM
+    expect(view.getUint16(22, true)).toBe(1); // mono
+    expect(view.getUint32(24, true)).toBe(16_000);
+    expect(view.getUint32(28, true)).toBe(32_000); // byteRate = 16000 * 2
+    expect(view.getUint16(32, true)).toBe(2); // blockAlign
+    expect(view.getUint16(34, true)).toBe(16); // bitsPerSample
+    expect(view.getUint32(40, true)).toBe(pcm.byteLength);
+    expect(Array.from(wav.subarray(44))).toEqual(Array.from(pcm));
+  });
+
+  it('GeminiDecisionProvider sends x-goog-api-key, wraps PCM as audio/wav, parses typed results, and reports usage', async () => {
+    const captured: Array<{ url: string; headers: Record<string, string>; body: Record<string, unknown> }> = [];
+    const usageEvents: FastDecisionUsageEvent[] = [];
+
+    const provider = new GeminiDecisionProvider({
+      apiKey: 'goog-test-key',
+      fetchFn: async (input, init) => {
+        captured.push({
+          url: String(input),
+          headers: (init?.headers ?? {}) as Record<string, string>,
+          body: JSON.parse(String(init?.body)) as Record<string, unknown>,
+        });
+        return new Response(
+          JSON.stringify({
+            results: [
+              { id: 'turn_action', choice: 'interrupt_and_reply', probability: 0.94 },
+              { id: 'need_slow_brain', probability: 0.88 },
+              { id: 'addressed_to_agent', probability: 0.97 },
+              { id: 'intent_complete', probability: 0.91 },
+              { id: 'user_fatigue', score: 3.8 },
+              { id: 'memory_domain', choice: 'work', probability: 0.86 },
+            ],
+            usageMetadata: {
+              promptTokenCount: 540,
+              cachedContentTokenCount: 140,
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      },
+      onUsage: (u) => usageEvents.push(u),
+    });
+
+    expect(provider.providerId).toBe('gemini-decision');
+    expect(provider.acceptsAudioWindow).toBe(true);
+
+    const out = await provider.decide(sampleDecisionInput);
+    expect(out.source).toBe('remote');
+    expect(out.turnAction).toBe('interrupt_and_reply');
+    expect(out.escalateToSlowBrain).toBe(true);
+    expect(out.confidence).toBeCloseTo(0.94, 5);
+    expect(out.addressedToAgentProb).toBeCloseTo(0.97, 5);
+    expect(out.intentCompleteProb).toBeCloseTo(0.91, 5);
+    expect(out.memoryHintDomain).toBe('work');
+    expect(out.fastReaction).toEqual({
+      immediateMood: 'sad',
+      foleyCategory: 'backchannel_empathy',
+      gazeShift: 'camera',
+    });
+
+    expect(captured).toHaveLength(1);
+    expect(captured[0]!.headers['x-goog-api-key']).toBe('goog-test-key');
+    expect(captured[0]!.headers.Authorization).toBeUndefined();
+    const parts = captured[0]!.body.input as Array<{ type: string; mime_type?: string; data?: string }>;
+    expect(parts).toHaveLength(2);
+    expect(parts[0]!.type).toBe('text');
+    expect(parts[1]!.type).toBe('audio');
+    expect(parts[1]!.mime_type).toBe('audio/wav');
+    const wavBytes = Buffer.from(parts[1]!.data!, 'base64');
+    expect(wavBytes.subarray(0, 4).toString('ascii')).toBe('RIFF');
+    expect(wavBytes.byteLength).toBe(48); // 44 header + 4 pcm bytes
+
+    expect(usageEvents).toEqual([
+      { vendor: 'gemini-decision', inputTokens: 540, cachedInputTokens: 140 },
+    ]);
+  });
+
+  it('GeminiDecisionProvider falls back cleanly on HTTP error, timeout, or invalid payload', async () => {
+    const httpErrProvider = new GeminiDecisionProvider({
+      endpointUrl: 'https://openrouter.ai/api/v1/decisions',
+      apiKey: 'or-key',
+      fetchFn: async (_url, init) => {
+        const headers = (init?.headers ?? {}) as Record<string, string>;
+        expect(headers.Authorization).toBe('Bearer or-key');
+        return new Response('upstream error', { status: 503 });
+      },
+    });
+    const fb1 = await httpErrProvider.decide(sampleDecisionInput);
+    expect(fb1.source).toBe('fallback');
+    expect(fb1.turnAction).toBe('interrupt_and_reply');
+
+    const badPayloadProvider = new GeminiDecisionProvider({
+      apiKey: 'goog-key',
+      fetchFn: async () =>
+        new Response(JSON.stringify({ results: [{ id: 'turn_action', choice: 'unknown_action' }] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+    });
+    const fb2 = await badPayloadProvider.decide(sampleDecisionInput);
+    expect(fb2.source).toBe('fallback');
+
+    const slowProvider = new GeminiDecisionProvider({
+      apiKey: 'goog-key',
+      timeoutMs: 25,
+      fetchFn: (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+        }),
+    });
+    const fb3 = await slowProvider.decide(sampleDecisionInput);
+    expect(fb3.source).toBe('fallback');
+  });
+
+  it('OpenAiDecisionsProvider stays strictly text-only (no audio), parses object results, and reports cached usage', async () => {
+    const sentBodies: Array<Record<string, unknown>> = [];
+    const usageEvents: FastDecisionUsageEvent[] = [];
+
+    const provider = new OpenAiDecisionsProvider({
+      apiKey: 'sk-test-openai',
+      fetchFn: async (_url, init) => {
+        const headers = (init?.headers ?? {}) as Record<string, string>;
+        expect(headers.Authorization).toBe('Bearer sk-test-openai');
+        sentBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        return new Response(
+          JSON.stringify({
+            decisions: {
+              turn_action: { choice: 'backchannel_only', probability: 0.92 },
+              need_slow_brain: { probability: 0.1 },
+              addressed_to_agent: { probability: 0.89 },
+              intent_complete: { probability: 0.78 },
+              user_fatigue: { score: 1.0 },
+              memory_domain: { choice: 'companion', probability: 0.81 },
+            },
+            usage: {
+              input_tokens: 500,
+              input_tokens_details: { cached_tokens: 300 },
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      },
+      onUsage: (u) => usageEvents.push(u),
+    });
+
+    expect(provider.providerId).toBe('openai-decisions');
+    expect(provider.acceptsAudioWindow).toBe(false);
+
+    const out = await provider.decide(sampleDecisionInput);
+    expect(out.source).toBe('remote');
+    expect(out.turnAction).toBe('backchannel_only');
+    expect(out.escalateToSlowBrain).toBe(false);
+    expect(out.addressedToAgentProb).toBeCloseTo(0.89, 5);
+    expect(out.intentCompleteProb).toBeCloseTo(0.78, 5);
+    expect(out.memoryHintDomain).toBe('companion');
+    expect(out.fastReaction).toEqual({ immediateMood: 'relaxed', gazeShift: 'camera' });
+
+    // Strictly string text input, zero audio payload leaked
+    expect(typeof sentBodies[0]!.input).toBe('string');
+    expect(JSON.stringify(sentBodies[0])).not.toContain('audio/wav');
+    expect(JSON.stringify(sentBodies[0])).not.toContain(sampleDecisionInput.audioClip16kPcmBase64!);
+
+    expect(usageEvents).toEqual([
+      { vendor: 'openai-decisions', inputTokens: 500, cachedInputTokens: 300 },
+    ]);
+  });
+
+  it('createFastDecisionProviderFromEnv wires built-in gemini-decision & openai-decisions and VoiceBudgetTracker records spend', () => {
+    const gemini = createFastDecisionProviderFromEnv({
+      NEEKO_FAST_DECISION_PROVIDER: 'gemini-decision',
+      NEEKO_FAST_DECISION_API_KEY: 'goog-key',
+    });
+    expect(gemini).toBeInstanceOf(GeminiDecisionProvider);
+
+    const openai = createFastDecisionProviderFromEnv({
+      NEEKO_FAST_DECISION_PROVIDER: 'openai-decisions',
+      NEEKO_FAST_DECISION_API_KEY: 'sk-key',
+    });
+    expect(openai).toBeInstanceOf(OpenAiDecisionsProvider);
+
+    // Keyless + URL-less stays safe on deterministic fallback
+    expect(
+      createFastDecisionProviderFromEnv({ NEEKO_FAST_DECISION_PROVIDER: 'openai-decisions' }),
+    ).toBeInstanceOf(DeterministicFastDecisionFallback);
+
+    // Budget accounting for 0-output-token decision calls
+    const tracker = new VoiceBudgetTracker({
+      monthlyBudgetCny: 50,
+      clock: createFixedClock('2026-12-16T08:00:00.000Z'),
+    });
+    // 1,000,000 uncached gemini-decision tokens = $0.10 * 7.2 = 0.72 CNY
+    tracker.recordDecisionTokens(1_000_000, 'gemini-decision', 0);
+    expect(tracker.getSnapshot().dailyDecisionInputTokens).toBe(1_000_000);
+    expect(tracker.getSnapshot().monthlyDecisionInputTokens).toBe(1_000_000);
+    expect(tracker.getSnapshot().monthlyEstimatedCny).toBeCloseTo(0.72, 6);
+
+    // 1,000,000 openai-decisions tokens with 900,000 cached:
+    // 100k * 0.72/1M + 900k * 0.072/1M = 0.072 + 0.0648 = 0.1368 CNY
+    tracker.recordDecisionTokens(1_000_000, 'openai-decisions', 900_000);
+    expect(tracker.getSnapshot().monthlyDecisionInputTokens).toBe(2_000_000);
+    expect(tracker.getSnapshot().monthlyEstimatedCny).toBeCloseTo(0.72 + 0.1368, 6);
   });
 });

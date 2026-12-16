@@ -341,6 +341,9 @@ async function main(): Promise<void> {
     const fastDecisionProvider = createFastDecisionProviderFromEnv(process.env, {
       fetchFn: proxyFetch,
       tracer: telemetry.tracer,
+      onUsage: ({ vendor, inputTokens, cachedInputTokens }) => {
+        budgetTracker.recordDecisionTokens(inputTokens, vendor, cachedInputTokens);
+      },
       onLog: (line) => console.log(`[gateway][voice][fast-decision] ${line}`),
     });
 
