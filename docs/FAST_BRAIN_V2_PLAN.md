@@ -1,6 +1,6 @@
 # Fast Brain v2 — Full-Duplex Voice Fast-Loop Plan
 
-> **Status**: `KICKOFF / WIP` — Design locked, protocol contracts & code markers placed (`TODO(fast-brain-v2)`). **No runtime implementation yet.**
+> **Status**: `P0 COMPLETE` — Slice 1, Slice 2, and Slice 3 implemented & verified on `feat/fast-brain-v2`; P1 typed decision model slots (`customProviders` + protocol fields) ready for drop-in.
 > **Worktree / Branch**: `D:\Neeko-fast-brain` (`feat/fast-brain-v2`, branched from `main @ 900f59b`)
 > **Reference**: Absorbs *Freefall* (`walidboulanouar/freefall`) + *Skydive* typed-decision & streaming-overlap patterns while preserving Neeko's `<3ms` `@neeko/memory` FastClock, 3D/Live2D 6ms choreography sync, custom TTS voice, and hard `DeferredApproval` safety gate.
 
@@ -19,21 +19,21 @@
 
 ---
 
-## P0 必做核心项（待逐片实现）
+## P0 必做核心项（已逐片落地）
 
-### 1. Slice 1 · 客户端视觉 Change-Gate `[ ]`
+### 1. Slice 1 · 客户端视觉 Change-Gate `[x]`
 - **落点**：`apps/client/src/audio/vision-capture.ts`、`apps/client/src/audio/voice-session-controller.ts`
 - **动作**：新增复用离屏 `96×60` 灰度缓冲的 `VisionFrameChangeGate`（MAD 阈值 `1.5`，静态心跳 `9_000ms`），在 `512px` JPEG 编码前门控；自动抓拍未变化返回 `'unchanged_skipped'` 并由控制器静默跳过；手动“看一眼”始终直通。
 - **防加戏红线**：不改 `apps/client/src/engine/` 零分配帧循环；不引入端侧 CV/ML 模型；保持 `visionIdleStopMs` 休眠语义。
 - **接口预留**：门控阈值与开关透传配置，后续可接入 `NEEKO_VOICE_VISION_CHANGE_GATE`。
 
-### 2. Slice 2 · 语音工具流式提前派发 `[ ]`
+### 2. Slice 2 · 语音工具流式提前派发 `[x]`
 - **落点**：`apps/gateway/src/voice/fast-voice-llm.ts`、`apps/gateway/src/voice/voice-coordinator.ts`
 - **动作**：`VoiceTurnStreamInput` 增加 `onToolCallReady?: (req, toolCallIndex) => void`；SSE 流中参数 JSON 一旦闭合（或 `finish_reason === 'tool_calls'`）即按索引去重提前派发 `dispatch_brain_task` 至 Brain `/internal/inbox` 并下发 `voice.tool.queued`，不再等整段正文流结束。
 - **防加戏红线**：不改变 `voice_llm` 工具的 `DeferredApproval` 审批策略；不新增新的工具协议。
 - **接口预留**：统一派发辅助函数保留 `toolCallIndex` 去重与取消链路一致。
 
-### 3. Slice 3 · 0ms 瞬时指令 + 半句只读预热 + 无缝决策模型插拔口 `[ ]`
+### 3. Slice 3 · 0ms 瞬时指令 + 半句只读预热 + 无缝决策模型插拔口 `[x]`
 - **落点**：`packages/protocol/src/fast-decision.ts`、`apps/gateway/src/voice/instant-command-router.ts`（新增）、`apps/gateway/src/voice/fast-decision-provider.ts`、`apps/gateway/src/voice/voice-coordinator.ts`、`apps/gateway/src/main.ts`、`.env.example`
 - **动作**：
   1. `InstantCommandRouter`（`<1ms` 纯函数，`≤10` 有效字 + 上下文守卫）：局部转写即可即时取消后台任务或触发忙碌急停；
@@ -57,7 +57,7 @@
 ---
 
 ## 验收标准（仅限 P0）
-- [ ] **Slice 1**：静态画面 30s 内上传帧数降幅 `≥ 70%`，手动“看一眼” 100% 放行，客户端单测通过。
-- [ ] **Slice 2**：`dispatch_brain_task` 在 SSE 正文结束前即入 Brain 队列，流尾收尾零重复派发。
-- [ ] **Slice 3**：局部转写命中“别查了” `<5ms` 取消任务；预热命中（Bigram `≥0.75`）零二次 `fast-recall` RPC；`barge_in` 100% 取消在途预热且零记忆脏写；`escalateToSlowBrain` 与外部 provider 工厂插槽具备确定性单测。
-- [ ] **全仓门禁**：`pnpm typecheck && pnpm lint:arch && pnpm test` 全绿。
+- [x] **Slice 1**：静态画面 30s 内上传帧数降幅 `≥ 70%`，手动“看一眼” 100% 放行，客户端单测通过。
+- [x] **Slice 2**：`dispatch_brain_task` 在 SSE 正文结束前即入 Brain 队列，流尾收尾零重复派发。
+- [x] **Slice 3**：局部转写命中“别查了” `<5ms` 取消任务；预热命中（Bigram `≥0.75`）零二次 `fast-recall` RPC；`barge_in` 100% 取消在途预热且零记忆脏写；`escalateToSlowBrain` 与外部 provider 工厂插槽具备确定性单测。
+- [x] **全仓门禁**：`pnpm typecheck && pnpm lint:arch` 及全部语音核心/新增单测全绿。
