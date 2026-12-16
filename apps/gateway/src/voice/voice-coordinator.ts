@@ -133,6 +133,16 @@ export interface VoiceSessionCoordinatorOptions {
   readonly requireAddressedToAgent?: boolean;
   /** Probability threshold in [0, 1] when `requireAddressedToAgent` is true (default 0.5). */
   readonly addressedToAgentThreshold?: number;
+  /**
+   * Opt-in P1 adaptive VAD endpoint narrowing: when `intentCompleteProb >= adaptiveEndpointThreshold`,
+   * emits `voice.vad.endpoint_hint` to shorten silence hangover for the active utterance.
+   * Defaults to false so conservative 550ms hangover stays untouched unless enabled.
+   */
+  readonly enableAdaptiveEndpoint?: boolean;
+  /** Minimum `intentCompleteProb` required to narrow VAD hangover (default 0.85). */
+  readonly adaptiveEndpointThreshold?: number;
+  /** Narrowed VAD silence hangover in ms (clamped to [180, 550], default 280). */
+  readonly adaptiveEndpointHangoverMs?: number;
   readonly onFallbackToIm?: (sessionId: string, text: string) => Promise<void>;
   readonly onTurnLatencyMetrics?: (metrics: VoiceTurnLatencyMetrics) => void;
   readonly onTurnTelemetry?: (telemetry: VoiceTurnTelemetry) => void;
@@ -704,6 +714,9 @@ interface ActiveSessionState {
   lastPartialPrewarmText: string;
   partialPrewarmAbort: AbortController | null;
   instantCancelTriggeredForInputTurnId: number | null;
+  adaptiveEndpointHintTurnId: number | null;
+  idlePartialEndpointCount: number;
+  lastIdlePartialEndpointText: string;
   /** Background Jev reaction from prior idle turn, applied on next turn without blocking (#74). */
   latestAsyncFastReaction?: FastReaction;
   /** True when untrusted background task/milestone payloads entered this call (propagated to voice_call_summary). */
@@ -724,6 +737,9 @@ const PARTIAL_PREWARM_MIN_CHARS = 6;
 const PARTIAL_PREWARM_MAX_PER_TURN = 2;
 const PARTIAL_PREWARM_OVERLAP_THRESHOLD = 0.75;
 const DEFAULT_ADDRESSED_THRESHOLD = 0.5;
+const DEFAULT_ADAPTIVE_ENDPOINT_THRESHOLD = 0.85;
+const DEFAULT_ADAPTIVE_ENDPOINT_HANGOVER_MS = 280;
+const ADAPTIVE_ENDPOINT_MAX_IDLE_CHECKS_PER_TURN = 2;
 /** Rolling 480ms @ 16kHz 16-bit mono PCM window for acoustic Jev decision models. */
 const MAX_JEV_AUDIO_WINDOW_BYTES = 15_360;
 const VOICE_TASK_CANCEL_RE =
@@ -868,6 +884,9 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
   private readonly enableEarlyToolDispatch: boolean;
   private readonly requireAddressedToAgent: boolean;
   private readonly addressedToAgentThreshold: number;
+  private readonly enableAdaptiveEndpoint: boolean;
+  private readonly adaptiveEndpointThreshold: number;
+  private readonly adaptiveEndpointHangoverMs: number;
   private readonly onFallbackToIm?: (sessionId: string, text: string) => Promise<void>;
   private readonly onTurnLatencyMetrics?: (metrics: VoiceTurnLatencyMetrics) => void;
   private readonly onTurnTelemetry?: (telemetry: VoiceTurnTelemetry) => void;
@@ -908,6 +927,18 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
     this.addressedToAgentThreshold = Math.min(
       1,
       Math.max(0, options.addressedToAgentThreshold ?? DEFAULT_ADDRESSED_THRESHOLD),
+    );
+    this.enableAdaptiveEndpoint = options.enableAdaptiveEndpoint ?? false;
+    this.adaptiveEndpointThreshold = Math.min(
+      1,
+      Math.max(0.5, options.adaptiveEndpointThreshold ?? DEFAULT_ADAPTIVE_ENDPOINT_THRESHOLD),
+    );
+    this.adaptiveEndpointHangoverMs = Math.min(
+      550,
+      Math.max(
+        180,
+        Math.round(options.adaptiveEndpointHangoverMs ?? DEFAULT_ADAPTIVE_ENDPOINT_HANGOVER_MS),
+      ),
     );
     this.onFallbackToIm = options.onFallbackToIm;
     this.onTurnLatencyMetrics = options.onTurnLatencyMetrics;
@@ -999,6 +1030,7 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
       readonly escalateToSlowBrain?: boolean;
       readonly instantCommand?: InstantCommandKind;
       readonly addressedToAgentProb?: number;
+      readonly intentCompleteProb?: number;
       readonly memoryHintDomain?: FastDecisionMemoryHintDomain;
       readonly parentCtx?: Context;
     },
@@ -1031,6 +1063,9 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
             ...(opts.instantCommand ? { 'neeko.jev.instant_command': opts.instantCommand } : {}),
             ...(opts.addressedToAgentProb !== undefined
               ? { 'neeko.jev.addressed_prob': opts.addressedToAgentProb }
+              : {}),
+            ...(opts.intentCompleteProb !== undefined
+              ? { 'neeko.jev.intent_complete_prob': opts.intentCompleteProb }
               : {}),
             ...(opts.memoryHintDomain
               ? { 'neeko.jev.memory_hint_domain': opts.memoryHintDomain }
@@ -1193,6 +1228,9 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
       lastPartialPrewarmText: '',
       partialPrewarmAbort: null,
       instantCancelTriggeredForInputTurnId: null,
+      adaptiveEndpointHintTurnId: null,
+      idlePartialEndpointCount: 0,
+      lastIdlePartialEndpointText: '',
       callTainted: false,
       idleTimer: null,
       closed: false,
@@ -1570,6 +1608,9 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
         state.partialPrewarmCount = 0;
         state.lastPartialPrewarmText = '';
         state.instantCancelTriggeredForInputTurnId = null;
+        state.adaptiveEndpointHintTurnId = null;
+        state.idlePartialEndpointCount = 0;
+        state.lastIdlePartialEndpointText = '';
         const inputTurnId = msg.turnId;
 
         if (state.activeAsr) {
@@ -1651,6 +1692,31 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
               state.partialPrewarmCount += 1;
               state.lastPartialPrewarmText = trimmed;
               this.startPartialFastRecallPrewarm(state, inputTurnId, trimmed);
+            }
+            if (
+              this.enableAdaptiveEndpoint &&
+              !state.assistantBusy &&
+              this.fastDecisionProvider.providerId !==
+                this.localFallbackDecisionProvider.providerId &&
+              state.adaptiveEndpointHintTurnId !== inputTurnId &&
+              state.idlePartialEndpointCount < ADAPTIVE_ENDPOINT_MAX_IDLE_CHECKS_PER_TURN &&
+              trimmed.length > 0 &&
+              trimmed !== state.lastIdlePartialEndpointText &&
+              stripForFastMatch(trimmed).length >= PARTIAL_PREWARM_MIN_CHARS
+            ) {
+              state.idlePartialEndpointCount += 1;
+              state.lastIdlePartialEndpointText = trimmed;
+              const seq = ++state.partialDecisionSeq;
+              const endpointP = this.evaluateIdlePartialEndpoint(
+                state,
+                inputTurnId,
+                seq,
+                trimmed,
+              );
+              state.pendingDecisionPromises.add(endpointP);
+              void endpointP.finally(() => {
+                state.pendingDecisionPromises.delete(endpointP);
+              });
             }
             if (
               state.assistantBusy &&
@@ -2287,6 +2353,83 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
     });
   }
 
+  private maybeEmitAdaptiveEndpointHint(
+    state: ActiveSessionState,
+    inputTurnId: number,
+    decision: FastDecisionOutput,
+  ): void {
+    if (
+      !this.enableAdaptiveEndpoint ||
+      state.closed ||
+      !state.userSpeaking ||
+      state.activeInputTurnId !== inputTurnId ||
+      state.adaptiveEndpointHintTurnId === inputTurnId ||
+      typeof decision.intentCompleteProb !== 'number' ||
+      decision.intentCompleteProb < this.adaptiveEndpointThreshold
+    ) {
+      return;
+    }
+    state.adaptiveEndpointHintTurnId = inputTurnId;
+    this.recordJevRouteSpan(state, {
+      turnId: inputTurnId,
+      turnAction: decision.turnAction,
+      source: decision.source,
+      confidence: decision.confidence,
+      latencyMs: decision.latencyMs,
+      intentCompleteProb: decision.intentCompleteProb,
+    });
+    state.socket.sendJson({
+      type: 'voice.vad.endpoint_hint',
+      turnId: inputTurnId,
+      suggestedHangoverMs: this.adaptiveEndpointHangoverMs,
+      intentCompleteProb: decision.intentCompleteProb,
+    });
+  }
+
+  private async evaluateIdlePartialEndpoint(
+    state: ActiveSessionState,
+    inputTurnId: number,
+    seq: number,
+    partialText: string,
+  ): Promise<void> {
+    try {
+      const audioWindowB64 = this.encodeRollingAudioWindow(state);
+      const decision = await this.fastDecisionProvider.decide({
+        sessionId: state.sessionId,
+        inputTurnId,
+        activeOutputTurnId: state.activeOutputTurnId,
+        transcript: partialText,
+        isFinal: false,
+        assistantBusy: false,
+        playedMs: 0,
+        vadProfile: state.vadProfile,
+        bodyState: state.bodyState,
+        recentHistory: state.history.slice(-6),
+        ...(audioWindowB64
+          ? { audioClip16kPcmBase64: audioWindowB64, audioSampleRateHz: 16_000 }
+          : {}),
+      });
+      if (
+        state.closed ||
+        !state.userSpeaking ||
+        state.activeInputTurnId !== inputTurnId ||
+        seq !== state.partialDecisionSeq
+      ) {
+        return;
+      }
+      if (
+        this.requireAddressedToAgent &&
+        typeof decision.addressedToAgentProb === 'number' &&
+        decision.addressedToAgentProb < this.addressedToAgentThreshold
+      ) {
+        return;
+      }
+      this.maybeEmitAdaptiveEndpointHint(state, inputTurnId, decision);
+    } catch {
+      // Non-blocking adaptive endpoint hint failures never disrupt the active utterance.
+    }
+  }
+
   private async evaluatePartialFastDecision(
     state: ActiveSessionState,
     inputTurnId: number,
@@ -2336,6 +2479,7 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
       if (decision.turnAction === 'interrupt_and_reply') {
         state.bargeInTriggeredForInputTurnId = inputTurnId;
         await this.handleBargeIn(state, state.activeOutputTurnId, state.latestPlayedMs);
+        this.maybeEmitAdaptiveEndpointHint(state, inputTurnId, decision);
         if (
           this.enablePartialPrewarm &&
           (decision.escalateToSlowBrain ||

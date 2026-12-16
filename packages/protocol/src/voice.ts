@@ -198,6 +198,12 @@ export const VoiceServerMessageSchema = z.discriminatedUnion('type', [
     isFinal: z.boolean(),
   }),
   z.object({
+    type: z.literal('voice.vad.endpoint_hint'),
+    turnId: z.number().int().positive(),
+    suggestedHangoverMs: z.number().int().min(180).max(550),
+    intentCompleteProb: z.number().min(0).max(1),
+  }),
+  z.object({
     type: z.literal('voice.assistant.text_delta'),
     turnId: z.number().int().positive(),
     seq: z.number().int().nonnegative(),

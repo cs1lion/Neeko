@@ -15,6 +15,8 @@ export interface AdaptiveVadOptions {
  * - `speaker` profile while assistant is playing: conservative ~320ms window &
  *   higher RMS threshold (0.068) to reject speaker-to-mic acoustic bleed.
  */
+export const MIN_ADAPTIVE_VAD_HANGOVER_MS = 180;
+
 export class AdaptiveVadEngine {
   private profile: VoiceVadProfile;
   private readonly hangoverMs: number;
@@ -24,6 +26,7 @@ export class AdaptiveVadEngine {
   private activeSpeechMs = 0;
   private silenceMs = 0;
   private noiseFloorRms = 0;
+  private turnHangoverMsOverride: number | null = null;
 
   constructor(options: AdaptiveVadOptions = {}) {
     this.profile = options.profile ?? 'headset';
@@ -47,11 +50,29 @@ export class AdaptiveVadEngine {
     return this.noiseFloorRms;
   }
 
+  /**
+   * Temporarily narrows the silence hangover for the current utterance only
+   * (clamped to `[180, hangoverMs]`), automatically cleared on utterance end/start/reset.
+   */
+  public setTurnHangoverOverride(hangoverMs: number | null): void {
+    if (hangoverMs === null || !Number.isFinite(hangoverMs)) {
+      this.turnHangoverMsOverride = null;
+      return;
+    }
+    const minMs = Math.min(MIN_ADAPTIVE_VAD_HANGOVER_MS, this.hangoverMs);
+    this.turnHangoverMsOverride = Math.max(minMs, Math.min(this.hangoverMs, Math.round(hangoverMs)));
+  }
+
+  public getEffectiveHangoverMs(): number {
+    return this.turnHangoverMsOverride ?? this.hangoverMs;
+  }
+
   public reset(): void {
     this.speaking = false;
     this.activeSpeechMs = 0;
     this.silenceMs = 0;
     this.noiseFloorRms = 0;
+    this.turnHangoverMsOverride = null;
   }
 
   public step(
@@ -73,6 +94,7 @@ export class AdaptiveVadEngine {
           this.speaking = true;
           this.activeSpeechMs = 0;
           this.silenceMs = 0;
+          this.turnHangoverMsOverride = null;
           return 'speech_start';
         }
       } else {
@@ -96,10 +118,11 @@ export class AdaptiveVadEngine {
     }
 
     this.silenceMs += frameDurationMs;
-    if (this.silenceMs >= this.hangoverMs) {
+    if (this.silenceMs >= this.getEffectiveHangoverMs()) {
       this.speaking = false;
       this.silenceMs = 0;
       this.activeSpeechMs = 0;
+      this.turnHangoverMsOverride = null;
       return 'speech_end';
     }
     return null;

@@ -11,6 +11,7 @@ import {
   rgbaToGrayscaleInto,
 } from '../vision-capture.js';
 import { VoiceSessionController } from '../voice-session-controller.js';
+import { AdaptiveVadEngine, MIN_ADAPTIVE_VAD_HANGOVER_MS } from '../voice-vad.js';
 
 function makeSolidLuma(value: number, width = VISION_CHANGE_GATE_WIDTH, height = VISION_CHANGE_GATE_HEIGHT): Uint8Array {
   const buf = new Uint8Array(width * height);
@@ -261,6 +262,78 @@ describe('Fast Brain v2 Slice 1 — VisionFrameChangeGate', () => {
     expect(await controller.snapVisionFrame({ manual: true })).toBe(true);
     expect(sentFrames).toHaveLength(2);
     expect(toasts).toHaveLength(0);
+
+    controller.dispose();
+  });
+});
+
+describe('Fast Brain v2 P1 — Adaptive VAD Endpoint Narrowing', () => {
+  it('AdaptiveVadEngine narrows hangover for the active utterance only and resets to 550ms on speech_end', () => {
+    const vad = new AdaptiveVadEngine({ profile: 'headset', hangoverMs: 550, adaptiveNoiseFloor: false });
+    expect(vad.getEffectiveHangoverMs()).toBe(550);
+
+    // Trigger speech_start (180ms of active speech)
+    let ev = null;
+    for (let i = 0; i < 9; i += 1) {
+      ev = vad.step(0.08, 20, { assistantPlaying: false });
+    }
+    expect(ev).toBe('speech_start');
+    expect(vad.isSpeaking()).toBe(true);
+
+    // Clamp below floor -> 180ms, above base -> 550ms, normal -> 280ms
+    vad.setTurnHangoverOverride(50);
+    expect(vad.getEffectiveHangoverMs()).toBe(MIN_ADAPTIVE_VAD_HANGOVER_MS);
+    vad.setTurnHangoverOverride(900);
+    expect(vad.getEffectiveHangoverMs()).toBe(550);
+    vad.setTurnHangoverOverride(280);
+    expect(vad.getEffectiveHangoverMs()).toBe(280);
+
+    // 260ms of silence should not end yet; 280ms ends immediately
+    for (let i = 0; i < 13; i += 1) {
+      expect(vad.step(0.001, 20, { assistantPlaying: false })).toBeNull();
+    }
+    expect(vad.step(0.001, 20, { assistantPlaying: false })).toBe('speech_end');
+    expect(vad.isSpeaking()).toBe(false);
+
+    // Override auto-clears back to 550ms so the next utterance is never cut early
+    expect(vad.getEffectiveHangoverMs()).toBe(550);
+  });
+
+  it('VoiceSessionController applies voice.vad.endpoint_hint only for the active speaking inputTurnId', () => {
+    const controller = new VoiceSessionController({
+      wsUrl: 'wss://neeko.example.com/ws/voice',
+      vadHangoverMs: 550,
+    });
+    const internal = controller as unknown as {
+      vad: AdaptiveVadEngine;
+      inputTurnId: number;
+      handleServerMessage: (msg: Record<string, unknown>) => void;
+    };
+
+    // Start speech on inputTurnId = 3
+    internal.inputTurnId = 3;
+    for (let i = 0; i < 9; i += 1) {
+      internal.vad.step(0.08, 20, { assistantPlaying: false });
+    }
+    expect(internal.vad.isSpeaking()).toBe(true);
+
+    // Stale turnId hint is ignored
+    internal.handleServerMessage({
+      type: 'voice.vad.endpoint_hint',
+      turnId: 2,
+      suggestedHangoverMs: 280,
+      intentCompleteProb: 0.92,
+    });
+    expect(internal.vad.getEffectiveHangoverMs()).toBe(550);
+
+    // Matching active turnId narrows hangover to 280ms
+    internal.handleServerMessage({
+      type: 'voice.vad.endpoint_hint',
+      turnId: 3,
+      suggestedHangoverMs: 280,
+      intentCompleteProb: 0.92,
+    });
+    expect(internal.vad.getEffectiveHangoverMs()).toBe(280);
 
     controller.dispose();
   });

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { systemClock, type Clock } from '@neeko/protocol';
 
 export type VoiceTtsVendor = 'minimax' | 'fish';
+export type VoiceDecisionVendor = 'gemini-decision' | 'openai-decisions' | 'jev' | 'http';
 
 export interface VoiceUsageSnapshot {
   readonly dailyDate: string;
@@ -12,6 +13,8 @@ export interface VoiceUsageSnapshot {
   readonly monthlyAsrSeconds: number;
   readonly monthlyTtsChars: number;
   readonly monthlyEstimatedCny: number;
+  readonly dailyDecisionInputTokens?: number;
+  readonly monthlyDecisionInputTokens?: number;
 }
 
 export interface VoiceBudgetTrackerOptions {
@@ -25,6 +28,19 @@ export interface VoiceBudgetTrackerOptions {
 const PARAFORMER_CNY_PER_SEC = 0.00024;
 const MINIMAX_CNY_PER_EFFECTIVE_CHAR = 2 / 10_000;
 const FISH_CNY_PER_UTF8_BYTE = (15 / 1_000_000) * 7.2;
+const USD_TO_CNY = 7.2;
+const DECISION_CNY_PER_INPUT_TOKEN: Readonly<Record<VoiceDecisionVendor, number>> = {
+  'gemini-decision': (0.10 / 1_000_000) * USD_TO_CNY,
+  'openai-decisions': (0.10 / 1_000_000) * USD_TO_CNY,
+  jev: (0.042 / 1_000_000) * USD_TO_CNY,
+  http: (0.10 / 1_000_000) * USD_TO_CNY,
+};
+const DECISION_CACHED_INPUT_MULTIPLIER: Readonly<Record<VoiceDecisionVendor, number>> = {
+  'gemini-decision': 0.25,
+  'openai-decisions': 0.1,
+  jev: 1,
+  http: 1,
+};
 
 function getTimezoneDateKeys(date: Date, timezone: string): { dailyDate: string; monthKey: string } {
   const formatted = new Intl.DateTimeFormat('en-CA', {
@@ -99,6 +115,12 @@ export class VoiceBudgetTracker {
           monthlyAsrSeconds: Number(parsed.monthlyAsrSeconds ?? 0),
           monthlyTtsChars: Number(parsed.monthlyTtsChars ?? 0),
           monthlyEstimatedCny: Number(parsed.monthlyEstimatedCny ?? 0),
+          ...(typeof parsed.dailyDecisionInputTokens === 'number'
+            ? { dailyDecisionInputTokens: Number(parsed.dailyDecisionInputTokens) }
+            : {}),
+          ...(typeof parsed.monthlyDecisionInputTokens === 'number'
+            ? { monthlyDecisionInputTokens: Number(parsed.monthlyDecisionInputTokens) }
+            : {}),
         };
       }
     } catch {
@@ -128,6 +150,9 @@ export class VoiceBudgetTracker {
         dailyDate: keys.dailyDate,
         dailyAsrSeconds: 0,
         dailyTtsChars: 0,
+        ...(this.state.dailyDecisionInputTokens !== undefined
+          ? { dailyDecisionInputTokens: 0 }
+          : {}),
       };
       this.dirty = true;
     }
@@ -180,6 +205,39 @@ export class VoiceBudgetTracker {
       ...this.state,
       dailyTtsChars: this.state.dailyTtsChars + effectiveChars,
       monthlyTtsChars: this.state.monthlyTtsChars + effectiveChars,
+      monthlyEstimatedCny: Number((this.state.monthlyEstimatedCny + cost).toFixed(6)),
+    };
+    this.dirty = true;
+  }
+
+  /**
+   * Records input tokens for zero-output-token typed fast decision APIs
+   * (`gemini-decision`, `openai-decisions`, `jev`, `http`) into the unified
+   * monthly voice spend cap.
+   */
+  public recordDecisionTokens(
+    inputTokens: number,
+    vendor: VoiceDecisionVendor,
+    cachedInputTokens = 0,
+  ): void {
+    if (!Number.isFinite(inputTokens) || inputTokens <= 0) return;
+    this.rolloverIfNeeded();
+    const total = Math.max(0, Math.round(inputTokens));
+    const cached = Math.min(
+      total,
+      Number.isFinite(cachedInputTokens) && cachedInputTokens > 0
+        ? Math.round(cachedInputTokens)
+        : 0,
+    );
+    const uncached = Math.max(0, total - cached);
+    const baseRate = DECISION_CNY_PER_INPUT_TOKEN[vendor] ?? DECISION_CNY_PER_INPUT_TOKEN.http;
+    const cacheRate = baseRate * (DECISION_CACHED_INPUT_MULTIPLIER[vendor] ?? 1);
+    const cost = uncached * baseRate + cached * cacheRate;
+
+    this.state = {
+      ...this.state,
+      dailyDecisionInputTokens: (this.state.dailyDecisionInputTokens ?? 0) + total,
+      monthlyDecisionInputTokens: (this.state.monthlyDecisionInputTokens ?? 0) + total,
       monthlyEstimatedCny: Number((this.state.monthlyEstimatedCny + cost).toFixed(6)),
     };
     this.dirty = true;

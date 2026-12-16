@@ -1,6 +1,6 @@
 # Fast Brain v2 — Full-Duplex Voice Fast-Loop Plan
 
-> **Status**: `P0 COMPLETE` — Slice 1, Slice 2, and Slice 3 implemented & verified on `feat/fast-brain-v2`; P1 typed decision model slots (`customProviders` + protocol fields) ready for drop-in.
+> **Status**: `P0 + P1 VOICE COMPLETE` — P0 (Slice 1–3) merged on `main @ b4f5161`; P1 hosted typed decision adapters (`GeminiDecisionProvider` / `OpenAiDecisionsProvider` + `VoiceBudgetTracker` billing) and opt-in adaptive VAD endpoint narrowing (`voice.vad.endpoint_hint`) completed on `feat/fast-brain-v2-p1`.
 > **Worktree / Branch**: `D:\Neeko-fast-brain` (`feat/fast-brain-v2`, branched from `main @ 900f59b`)
 > **Reference**: Absorbs *Freefall* (`walidboulanouar/freefall`) + *Skydive* typed-decision & streaming-overlap patterns while preserving Neeko's `<3ms` `@neeko/memory` FastClock, 3D/Live2D 6ms choreography sync, custom TTS voice, and hard `DeferredApproval` safety gate.
 
@@ -44,10 +44,10 @@
 
 ---
 
-## 进阶规格（P1 保留设计，暂不阻塞 P0）
-- **托管类型化快决策适配器**：原生 `fetch`（零 AI SDK）新增 `GeminiDecisionProvider`（`gemini-decision-1`，支持 16kHz WAV 音频切片 + 文本单次多问）与 `OpenAiDecisionsProvider`（`gpt-6-luna`，纯文本/JSON），挂载至 `createFastDecisionProviderFromEnv` 与 `VoiceBudgetTracker`。
-- **自适应端点收窄**：在 `intentCompleteProb >= 0.85` 时按开关安全缩短尾静音等待。
-- **IM 10% 升级记忆选槽可选适配**：独立评估是否在 `apps/brain` 适配层对接 Decision API（零改动 `packages/memory`）。
+## 进阶规格（P1 进展）
+- [x] **托管类型化快决策适配器**：原生 `fetch`（零 AI SDK）新增 `wrapPcm16LeAsWav`、`GeminiDecisionProvider`（`gemini-decision-1`，支持 16kHz `audio/wav` 音频切片 + 文本单次多问）与 `OpenAiDecisionsProvider`（`gpt-6-luna`，纯文本/JSON），已接入 `createFastDecisionProviderFromEnv` 与 `VoiceBudgetTracker.recordDecisionTokens`。
+- [x] **自适应端点收窄**：`NEEKO_VOICE_ADAPTIVE_ENDPOINT=true` 时，在 `intentCompleteProb >= 0.85` 触发单次 `voice.vad.endpoint_hint` 将客户端当前轮次 `AdaptiveVadEngine` 尾静音安全收窄至 `280ms`（钳制 `[180, 550]`，轮末自动复位 `550ms`）。
+- [ ] **IM 10% 升级记忆选槽可选适配**：独立评估是否在 `apps/brain` 适配层对接 Decision API（零改动 `packages/memory`）。
 
 ## 条件触发，暂不排期（已同步记入 `docs/IDEAS_BACKLOG.md`）
 - 激进半句抢跑 LLM 生成与闪回回滚（仅当 P0+P1 实测 TTFA 仍不达标时触发）。

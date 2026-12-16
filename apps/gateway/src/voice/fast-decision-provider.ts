@@ -1,15 +1,82 @@
 import { SpanKind, SpanStatusCode, trace, type Span, type Tracer } from '@opentelemetry/api';
 import { ATTR, SPAN_NAMES } from '@neeko/telemetry';
 import {
+  FastDecisionMemoryHintDomainSchema,
   FastDecisionOutputSchema,
   type FastDecisionInput,
+  type FastDecisionMemoryHintDomain,
   type FastDecisionOutput,
   type FastDecisionProvider,
   type FastReaction,
 } from '@neeko/protocol';
+import type { VoiceDecisionVendor } from './budget-tracker.js';
 import { recordChatUsage } from './fast-voice-llm.js';
 
 export const DEFAULT_FAST_DECISION_TIMEOUT_MS = 220;
+export const DEFAULT_HOSTED_DECISION_TIMEOUT_MS = 260;
+export const DEFAULT_GEMINI_DECISION_URL =
+  'https://generativelanguage.googleapis.com/v1beta/decisions';
+export const DEFAULT_GEMINI_DECISION_MODEL = 'gemini-decision-1';
+export const DEFAULT_OPENAI_DECISIONS_URL = 'https://api.openai.com/v1/decisions';
+export const DEFAULT_OPENAI_DECISIONS_MODEL = 'gpt-6-luna';
+
+export interface FastDecisionUsageEvent {
+  readonly vendor: VoiceDecisionVendor;
+  readonly inputTokens: number;
+  readonly cachedInputTokens?: number;
+}
+
+/**
+ * Wraps raw signed 16-bit little-endian PCM bytes in a standard 44-byte RIFF/WAV
+ * container so hosted audio-capable decision APIs receive an explicit `audio/wav` payload.
+ */
+export function wrapPcm16LeAsWav(
+  pcm16Le: Uint8Array,
+  sampleRateHz = 16_000,
+  channels = 1,
+): Uint8Array {
+  const safeRate = Math.max(8_000, Math.round(sampleRateHz));
+  const safeChannels = Math.max(1, Math.min(2, Math.round(channels)));
+  const bitsPerSample = 16;
+  const blockAlign = (safeChannels * bitsPerSample) >>> 3;
+  const byteRate = safeRate * blockAlign;
+  const dataSize = pcm16Le.byteLength;
+
+  const wav = new Uint8Array(44 + dataSize);
+  const view = new DataView(wav.buffer, wav.byteOffset, 44);
+
+  // "RIFF"
+  wav[0] = 0x52;
+  wav[1] = 0x49;
+  wav[2] = 0x46;
+  wav[3] = 0x46;
+  view.setUint32(4, 36 + dataSize, true);
+  // "WAVE"
+  wav[8] = 0x57;
+  wav[9] = 0x41;
+  wav[10] = 0x56;
+  wav[11] = 0x45;
+  // "fmt "
+  wav[12] = 0x66;
+  wav[13] = 0x6d;
+  wav[14] = 0x74;
+  wav[15] = 0x20;
+  view.setUint32(16, 16, true); // PCM fmt chunk size
+  view.setUint16(20, 1, true); // PCM format = 1
+  view.setUint16(22, safeChannels, true);
+  view.setUint32(24, safeRate, true);
+  view.setUint32(28, byteRate, true);
+  view.setUint16(32, blockAlign, true);
+  view.setUint16(34, bitsPerSample, true);
+  // "data"
+  wav[36] = 0x64;
+  wav[37] = 0x61;
+  wav[38] = 0x74;
+  wav[39] = 0x61;
+  view.setUint32(40, dataSize, true);
+  wav.set(pcm16Le, 44);
+  return wav;
+}
 
 /**
  * Lightweight `gen_ai.chat` span for the sub-220ms decision calls (#77).
@@ -646,6 +713,662 @@ export class QwenAudioJevProvider implements FastDecisionProvider {
   }
 }
 
+export interface TypedDecisionProviderBaseOptions {
+  readonly endpointUrl?: string;
+  readonly apiKey?: string;
+  readonly model?: string;
+  readonly headers?: Readonly<Record<string, string>>;
+  /** Strict timeout budget in ms (defaults to 260ms for hosted decision APIs). */
+  readonly timeoutMs?: number;
+  readonly fetchFn?: typeof fetch;
+  readonly fallback?: FastDecisionProvider;
+  readonly nowMs?: () => number;
+  readonly onLog?: (line: string) => void;
+  readonly onUsage?: (usage: FastDecisionUsageEvent) => void;
+  readonly tracer?: Tracer;
+}
+
+export type GeminiDecisionProviderOptions = TypedDecisionProviderBaseOptions;
+export type OpenAiDecisionsProviderOptions = TypedDecisionProviderBaseOptions;
+
+function buildTypedDecisionContextText(input: FastDecisionInput): string {
+  const historyLines = (input.recentHistory ?? [])
+    .slice(-3)
+    .map((h) => `${h.role === 'user' ? 'U' : 'A'}: ${h.text.slice(0, 120)}`);
+  const parts = [
+    `assistant_busy=${input.assistantBusy} is_final=${input.isFinal} played_ms=${Math.round(input.playedMs)}`,
+    ...(input.vadProfile ? [`vad_profile=${input.vadProfile}`] : []),
+    ...(input.assistantTextSoFar
+      ? [`assistant_saying=${input.assistantTextSoFar.slice(0, 160)}`]
+      : []),
+    ...(historyLines.length > 0 ? [`recent:\n${historyLines.join('\n')}`] : []),
+    `user_transcript=${input.transcript}`,
+  ];
+  return parts.join('\n');
+}
+
+interface RawTypedDecisionItem {
+  readonly id?: string;
+  readonly choice?: string;
+  readonly value?: unknown;
+  readonly probability?: number;
+  readonly score?: number;
+  readonly confidence?: number;
+  readonly probabilities?: Readonly<Record<string, number>>;
+}
+
+function indexTypedDecisionResults(raw: unknown): Map<string, RawTypedDecisionItem> {
+  const map = new Map<string, RawTypedDecisionItem>();
+  if (!raw || typeof raw !== 'object') return map;
+  const obj = raw as Record<string, unknown>;
+  const container = obj.results ?? obj.decisions ?? obj.outputs;
+
+  if (Array.isArray(container)) {
+    for (const item of container) {
+      if (item && typeof item === 'object') {
+        const rec = item as RawTypedDecisionItem;
+        if (typeof rec.id === 'string' && rec.id.length > 0) {
+          map.set(rec.id, rec);
+        }
+      }
+    }
+    return map;
+  }
+
+  if (container && typeof container === 'object') {
+    for (const [key, val] of Object.entries(container as Record<string, unknown>)) {
+      if (val && typeof val === 'object') {
+        map.set(key, { id: key, ...(val as RawTypedDecisionItem) });
+      } else {
+        map.set(key, { id: key, value: val });
+      }
+    }
+  }
+  return map;
+}
+
+function readChoiceValue(item: RawTypedDecisionItem | undefined): {
+  readonly value: string | null;
+  readonly prob?: number;
+} {
+  if (!item) return { value: null };
+  const rawChoice =
+    typeof item.choice === 'string'
+      ? item.choice
+      : typeof item.value === 'string'
+        ? item.value
+        : null;
+  if (rawChoice) {
+    const probFromMap =
+      item.probabilities && typeof item.probabilities[rawChoice] === 'number'
+        ? item.probabilities[rawChoice]
+        : undefined;
+    const prob =
+      typeof item.probability === 'number'
+        ? item.probability
+        : typeof item.confidence === 'number'
+          ? item.confidence
+          : probFromMap;
+    return { value: rawChoice.trim().toLowerCase(), prob };
+  }
+  if (item.probabilities && typeof item.probabilities === 'object') {
+    let bestKey: string | null = null;
+    let bestProb = -1;
+    for (const [k, v] of Object.entries(item.probabilities)) {
+      if (typeof v === 'number' && v > bestProb) {
+        bestProb = v;
+        bestKey = k;
+      }
+    }
+    if (bestKey) {
+      return { value: bestKey.trim().toLowerCase(), prob: bestProb };
+    }
+  }
+  return { value: null };
+}
+
+function readProbabilityValue(item: RawTypedDecisionItem | undefined): number | undefined {
+  if (!item) return undefined;
+  const candidate =
+    typeof item.probability === 'number'
+      ? item.probability
+      : typeof item.score === 'number'
+        ? item.score
+        : typeof item.value === 'number'
+          ? item.value
+          : typeof item.value === 'boolean'
+            ? item.value
+              ? 1
+              : 0
+            : undefined;
+  if (candidate === undefined || !Number.isFinite(candidate)) return undefined;
+  return Math.max(0, Math.min(1, candidate));
+}
+
+function readScoreValue(item: RawTypedDecisionItem | undefined): number | undefined {
+  if (!item) return undefined;
+  const candidate =
+    typeof item.score === 'number'
+      ? item.score
+      : typeof item.value === 'number'
+        ? item.value
+        : undefined;
+  if (candidate === undefined || !Number.isFinite(candidate)) return undefined;
+  return candidate;
+}
+
+function extractTypedDecisionUsage(raw: unknown): {
+  readonly inputTokens: number;
+  readonly cachedInputTokens: number;
+} {
+  if (!raw || typeof raw !== 'object') {
+    return { inputTokens: 0, cachedInputTokens: 0 };
+  }
+  const obj = raw as {
+    usage?: {
+      input_tokens?: number;
+      prompt_tokens?: number;
+      input_tokens_details?: { cached_tokens?: number };
+      prompt_tokens_details?: { cached_tokens?: number };
+      cached_tokens?: number;
+    };
+    usageMetadata?: {
+      promptTokenCount?: number;
+      cachedContentTokenCount?: number;
+    };
+  };
+  const inputTokens = Number(
+    obj.usage?.input_tokens ??
+      obj.usage?.prompt_tokens ??
+      obj.usageMetadata?.promptTokenCount ??
+      0,
+  );
+  const cachedInputTokens = Number(
+    obj.usage?.input_tokens_details?.cached_tokens ??
+      obj.usage?.prompt_tokens_details?.cached_tokens ??
+      obj.usage?.cached_tokens ??
+      obj.usageMetadata?.cachedContentTokenCount ??
+      0,
+  );
+  return {
+    inputTokens: Number.isFinite(inputTokens) && inputTokens > 0 ? Math.round(inputTokens) : 0,
+    cachedInputTokens:
+      Number.isFinite(cachedInputTokens) && cachedInputTokens > 0
+        ? Math.round(cachedInputTokens)
+        : 0,
+  };
+}
+
+function mapTypedDecisionPayloadToOutput(
+  raw: unknown,
+  input: FastDecisionInput,
+  elapsedMs: number,
+): FastDecisionOutput | null {
+  if (raw && typeof raw === 'object') {
+    const direct = FastDecisionOutputSchema.safeParse({
+      ...(raw as Record<string, unknown>),
+      latencyMs: elapsedMs,
+      source: 'remote',
+    });
+    if (direct.success) {
+      return direct.data;
+    }
+  }
+
+  const results = indexTypedDecisionResults(raw);
+  if (results.size === 0) return null;
+
+  const turnChoice = readChoiceValue(results.get('turn_action'));
+  if (!turnChoice.value || !Object.hasOwn(JEV_CHOICE_TO_ACTION, turnChoice.value)) {
+    return null;
+  }
+  let turnAction = JEV_CHOICE_TO_ACTION[turnChoice.value]!;
+  if (!input.assistantBusy && turnAction === 'backchannel_only' && input.isFinal) {
+    turnAction = 'interrupt_and_reply';
+  }
+
+  const needSlowBrainProb = readProbabilityValue(results.get('need_slow_brain'));
+  const addressedToAgentProb = readProbabilityValue(results.get('addressed_to_agent'));
+  const intentCompleteProb = readProbabilityValue(results.get('intent_complete'));
+  const fatigueScore = readScoreValue(results.get('user_fatigue'));
+
+  const memChoice = readChoiceValue(results.get('memory_domain'));
+  const parsedMemDomain = memChoice.value
+    ? FastDecisionMemoryHintDomainSchema.safeParse(memChoice.value)
+    : null;
+  const memoryHintDomain: FastDecisionMemoryHintDomain | undefined =
+    parsedMemDomain?.success ? parsedMemDomain.data : undefined;
+
+  const confidence = Math.max(0, Math.min(1, turnChoice.prob ?? 0.85));
+  const escalateToSlowBrain =
+    needSlowBrainProb !== undefined
+      ? needSlowBrainProb >= 0.55
+      : turnAction === 'interrupt_and_reply' ||
+        (!input.assistantBusy && input.isFinal && turnAction !== 'ignore_noise');
+
+  let fastReaction: FastReaction | undefined;
+  if (fatigueScore !== undefined && fatigueScore >= 3.5) {
+    fastReaction = {
+      immediateMood: 'sad',
+      foleyCategory: 'backchannel_empathy',
+      gazeShift: 'camera',
+    };
+  } else if (turnAction === 'backchannel_only') {
+    fastReaction = { immediateMood: 'relaxed', gazeShift: 'camera' };
+  } else if (turnAction === 'interrupt_and_reply') {
+    fastReaction = {
+      immediateMood: 'surprised',
+      foleyCategory: 'interrupted_oh',
+      gazeShift: 'camera',
+    };
+  }
+
+  const parsed = FastDecisionOutputSchema.safeParse({
+    turnAction,
+    ...(fastReaction ? { fastReaction } : {}),
+    escalateToSlowBrain,
+    confidence,
+    latencyMs: elapsedMs,
+    source: 'remote',
+    ...(addressedToAgentProb !== undefined ? { addressedToAgentProb } : {}),
+    ...(intentCompleteProb !== undefined ? { intentCompleteProb } : {}),
+    ...(memoryHintDomain ? { memoryHintDomain } : {}),
+  });
+  return parsed.success ? parsed.data : null;
+}
+
+/**
+ * Native-fetch adapter for Google Gemini Decisions API (`gemini-decision-1`).
+ * Supports parallel single-forward-pass typed decisions over text + 16kHz WAV audio slices
+ * with zero AI vendor SDK imports, strict timeout fusing, and 0ms deterministic fallback.
+ */
+export class GeminiDecisionProvider implements FastDecisionProvider {
+  public readonly providerId = 'gemini-decision';
+  public readonly acceptsAudioWindow = true;
+
+  private readonly endpointUrl: string;
+  private readonly apiKey?: string;
+  private readonly model: string;
+  private readonly headers: Readonly<Record<string, string>>;
+  private readonly timeoutMs: number;
+  private readonly fetchFn: typeof fetch;
+  private readonly fallback: FastDecisionProvider;
+  private readonly nowMs: () => number;
+  private readonly onLog?: (line: string) => void;
+  private readonly onUsage?: (usage: FastDecisionUsageEvent) => void;
+  private readonly tracer: Tracer;
+
+  constructor(options: GeminiDecisionProviderOptions = {}) {
+    this.endpointUrl = options.endpointUrl?.trim() || DEFAULT_GEMINI_DECISION_URL;
+    this.apiKey = options.apiKey;
+    this.model = options.model?.trim() || DEFAULT_GEMINI_DECISION_MODEL;
+    this.headers = options.headers ?? {};
+    this.timeoutMs = Math.max(10, options.timeoutMs ?? DEFAULT_HOSTED_DECISION_TIMEOUT_MS);
+    this.fetchFn = options.fetchFn ?? fetch;
+    this.fallback = options.fallback ?? new DeterministicFastDecisionFallback();
+    this.nowMs = options.nowMs ?? (() => performance.now());
+    this.onLog = options.onLog;
+    this.onUsage = options.onUsage;
+    this.tracer = options.tracer ?? trace.getTracer('@neeko/gateway');
+  }
+
+  public async decide(
+    input: FastDecisionInput,
+    externalSignal?: AbortSignal,
+  ): Promise<FastDecisionOutput> {
+    return withDecisionSpan(
+      this.tracer,
+      {
+        [ATTR.GEN_AI_SYSTEM]: this.providerId,
+        [ATTR.GEN_AI_REQUEST_MODEL]: this.model,
+        'neeko.fast_decision.mode': 'gemini_decision',
+      },
+      (span) => this.decideWithSpan(input, externalSignal, span),
+    );
+  }
+
+  private async decideWithSpan(
+    input: FastDecisionInput,
+    externalSignal: AbortSignal | undefined,
+    span: Span,
+  ): Promise<FastDecisionOutput> {
+    const startedAt = this.nowMs();
+    const timeoutSignal = AbortSignal.timeout(this.timeoutMs);
+    const signal = externalSignal
+      ? AbortSignal.any([timeoutSignal, externalSignal])
+      : timeoutSignal;
+
+    try {
+      const headers: Record<string, string> = {
+        'content-type': 'application/json',
+        ...this.headers,
+      };
+      if (this.apiKey) {
+        const isGoogleNative = /generativelanguage\.googleapis\.com/i.test(this.endpointUrl);
+        if (isGoogleNative) {
+          if (!headers['x-goog-api-key'] && !headers['X-Goog-Api-Key']) {
+            headers['x-goog-api-key'] = this.apiKey;
+          }
+        } else if (!headers.Authorization && !headers.authorization) {
+          headers.Authorization = `Bearer ${this.apiKey}`;
+        }
+      }
+
+      const inputParts: Array<Record<string, unknown>> = [
+        { type: 'text', text: buildTypedDecisionContextText(input) },
+      ];
+      if (input.audioClip16kPcmBase64) {
+        const pcmBytes = Buffer.from(input.audioClip16kPcmBase64, 'base64');
+        if (pcmBytes.byteLength > 0) {
+          const wavBytes = wrapPcm16LeAsWav(pcmBytes, input.audioSampleRateHz ?? 16_000, 1);
+          inputParts.push({
+            type: 'audio',
+            mime_type: 'audio/wav',
+            data: Buffer.from(wavBytes).toString('base64'),
+          });
+        }
+      }
+
+      const res = await this.fetchFn(this.endpointUrl, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          model: this.model,
+          input: inputParts,
+          decisions: [
+            {
+              id: 'turn_action',
+              type: 'choice',
+              prompt:
+                'Classify user turn intent during voice call (backchannel_only, interrupt_and_reply, yield_and_listen, ignore_noise).',
+              choices: [
+                'backchannel_only',
+                'interrupt_and_reply',
+                'yield_and_listen',
+                'ignore_noise',
+              ],
+            },
+            {
+              id: 'need_slow_brain',
+              type: 'noul',
+              prompt:
+                'Does the user request require background tools, memory lookup, or multi-step reasoning?',
+            },
+            {
+              id: 'addressed_to_agent',
+              type: 'noul',
+              prompt: 'Is the speaker directly addressing the assistant Neeko?',
+            },
+            {
+              id: 'intent_complete',
+              type: 'noul',
+              prompt: 'Has the speaker completed their full thought or request?',
+            },
+            {
+              id: 'user_fatigue',
+              type: 'score',
+              prompt: 'Estimate speaker fatigue/low-energy score from 0 (energetic) to 4 (exhausted).',
+              min: 0,
+              max: 4,
+            },
+            {
+              id: 'memory_domain',
+              type: 'choice',
+              prompt: 'Select the most relevant memory domain.',
+              choices: ['none', 'companion', 'work', 'open_loop'],
+            },
+          ],
+        }),
+        signal,
+      });
+
+      if (!res.ok) {
+        this.onLog?.(`gemini-decision failed status=${res.status}; falling back.`);
+        return await this.runFallback(input, startedAt);
+      }
+
+      const raw = (await res.json()) as unknown;
+      const usage = extractTypedDecisionUsage(raw);
+      if (usage.inputTokens > 0) {
+        try {
+          recordChatUsage(span, {
+            prompt_tokens: usage.inputTokens,
+            completion_tokens: 0,
+            ...(usage.cachedInputTokens > 0
+              ? { prompt_tokens_details: { cached_tokens: usage.cachedInputTokens } }
+              : {}),
+          });
+        } catch {
+          // best-effort telemetry
+        }
+        try {
+          this.onUsage?.({
+            vendor: 'gemini-decision',
+            inputTokens: usage.inputTokens,
+            ...(usage.cachedInputTokens > 0
+              ? { cachedInputTokens: usage.cachedInputTokens }
+              : {}),
+          });
+        } catch {
+          // best-effort budget tracking
+        }
+      }
+
+      const elapsedMs = Math.max(0, Math.round(this.nowMs() - startedAt));
+      const mapped = mapTypedDecisionPayloadToOutput(raw, input, elapsedMs);
+      if (!mapped) {
+        this.onLog?.('gemini-decision payload failed schema mapping; falling back.');
+        return await this.runFallback(input, startedAt);
+      }
+      return mapped;
+    } catch (err) {
+      recordDecisionFailure(span, err);
+      this.onLog?.(
+        `gemini-decision error (${err instanceof Error ? err.name : 'unknown'}); falling back.`,
+      );
+      return await this.runFallback(input, startedAt);
+    }
+  }
+
+  private async runFallback(
+    input: FastDecisionInput,
+    startedAt: number,
+  ): Promise<FastDecisionOutput> {
+    const fb = await this.fallback.decide(input);
+    const elapsedMs = Math.max(0, Math.round(this.nowMs() - startedAt));
+    return {
+      ...fb,
+      latencyMs: elapsedMs,
+      source: 'fallback',
+    };
+  }
+}
+
+/**
+ * Native-fetch adapter for OpenAI Decisions API (`gpt-6-luna`).
+ * Strictly text/JSON only (`acceptsAudioWindow = false`), parallel single-forward-pass
+ * `choice`/`predicate`/`score` evaluation with zero AI SDK dependencies.
+ */
+export class OpenAiDecisionsProvider implements FastDecisionProvider {
+  public readonly providerId = 'openai-decisions';
+  public readonly acceptsAudioWindow = false;
+
+  private readonly endpointUrl: string;
+  private readonly apiKey?: string;
+  private readonly model: string;
+  private readonly headers: Readonly<Record<string, string>>;
+  private readonly timeoutMs: number;
+  private readonly fetchFn: typeof fetch;
+  private readonly fallback: FastDecisionProvider;
+  private readonly nowMs: () => number;
+  private readonly onLog?: (line: string) => void;
+  private readonly onUsage?: (usage: FastDecisionUsageEvent) => void;
+  private readonly tracer: Tracer;
+
+  constructor(options: OpenAiDecisionsProviderOptions = {}) {
+    this.endpointUrl = options.endpointUrl?.trim() || DEFAULT_OPENAI_DECISIONS_URL;
+    this.apiKey = options.apiKey;
+    this.model = options.model?.trim() || DEFAULT_OPENAI_DECISIONS_MODEL;
+    this.headers = options.headers ?? {};
+    this.timeoutMs = Math.max(10, options.timeoutMs ?? DEFAULT_HOSTED_DECISION_TIMEOUT_MS);
+    this.fetchFn = options.fetchFn ?? fetch;
+    this.fallback = options.fallback ?? new DeterministicFastDecisionFallback();
+    this.nowMs = options.nowMs ?? (() => performance.now());
+    this.onLog = options.onLog;
+    this.onUsage = options.onUsage;
+    this.tracer = options.tracer ?? trace.getTracer('@neeko/gateway');
+  }
+
+  public async decide(
+    input: FastDecisionInput,
+    externalSignal?: AbortSignal,
+  ): Promise<FastDecisionOutput> {
+    return withDecisionSpan(
+      this.tracer,
+      {
+        [ATTR.GEN_AI_SYSTEM]: this.providerId,
+        [ATTR.GEN_AI_REQUEST_MODEL]: this.model,
+        'neeko.fast_decision.mode': 'openai_decisions',
+      },
+      (span) => this.decideWithSpan(input, externalSignal, span),
+    );
+  }
+
+  private async decideWithSpan(
+    input: FastDecisionInput,
+    externalSignal: AbortSignal | undefined,
+    span: Span,
+  ): Promise<FastDecisionOutput> {
+    const startedAt = this.nowMs();
+    const timeoutSignal = AbortSignal.timeout(this.timeoutMs);
+    const signal = externalSignal
+      ? AbortSignal.any([timeoutSignal, externalSignal])
+      : timeoutSignal;
+
+    try {
+      const headers: Record<string, string> = {
+        'content-type': 'application/json',
+        ...this.headers,
+      };
+      if (this.apiKey && !headers.Authorization && !headers.authorization) {
+        headers.Authorization = `Bearer ${this.apiKey}`;
+      }
+
+      const res = await this.fetchFn(this.endpointUrl, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          model: this.model,
+          input: buildTypedDecisionContextText(input),
+          decisions: [
+            {
+              id: 'turn_action',
+              type: 'choice',
+              question:
+                'Classify user turn intent during voice call (backchannel_only, interrupt_and_reply, yield_and_listen, ignore_noise).',
+              choices: [
+                'backchannel_only',
+                'interrupt_and_reply',
+                'yield_and_listen',
+                'ignore_noise',
+              ],
+            },
+            {
+              id: 'need_slow_brain',
+              type: 'predicate',
+              question:
+                'Does the user request require background tools, memory lookup, or multi-step reasoning?',
+            },
+            {
+              id: 'addressed_to_agent',
+              type: 'predicate',
+              question: 'Is the speaker directly addressing the assistant Neeko?',
+            },
+            {
+              id: 'intent_complete',
+              type: 'predicate',
+              question: 'Has the speaker completed their full thought or request?',
+            },
+            {
+              id: 'user_fatigue',
+              type: 'score',
+              question: 'Estimate speaker fatigue/low-energy score from 0 (energetic) to 4 (exhausted).',
+              min: 0,
+              max: 4,
+            },
+            {
+              id: 'memory_domain',
+              type: 'choice',
+              question: 'Select the most relevant memory domain.',
+              choices: ['none', 'companion', 'work', 'open_loop'],
+            },
+          ],
+        }),
+        signal,
+      });
+
+      if (!res.ok) {
+        this.onLog?.(`openai-decisions failed status=${res.status}; falling back.`);
+        return await this.runFallback(input, startedAt);
+      }
+
+      const raw = (await res.json()) as unknown;
+      const usage = extractTypedDecisionUsage(raw);
+      if (usage.inputTokens > 0) {
+        try {
+          recordChatUsage(span, {
+            prompt_tokens: usage.inputTokens,
+            completion_tokens: 0,
+            ...(usage.cachedInputTokens > 0
+              ? { prompt_tokens_details: { cached_tokens: usage.cachedInputTokens } }
+              : {}),
+          });
+        } catch {
+          // best-effort telemetry
+        }
+        try {
+          this.onUsage?.({
+            vendor: 'openai-decisions',
+            inputTokens: usage.inputTokens,
+            ...(usage.cachedInputTokens > 0
+              ? { cachedInputTokens: usage.cachedInputTokens }
+              : {}),
+          });
+        } catch {
+          // best-effort budget tracking
+        }
+      }
+
+      const elapsedMs = Math.max(0, Math.round(this.nowMs() - startedAt));
+      const mapped = mapTypedDecisionPayloadToOutput(raw, input, elapsedMs);
+      if (!mapped) {
+        this.onLog?.('openai-decisions payload failed schema mapping; falling back.');
+        return await this.runFallback(input, startedAt);
+      }
+      return mapped;
+    } catch (err) {
+      recordDecisionFailure(span, err);
+      this.onLog?.(
+        `openai-decisions error (${err instanceof Error ? err.name : 'unknown'}); falling back.`,
+      );
+      return await this.runFallback(input, startedAt);
+    }
+  }
+
+  private async runFallback(
+    input: FastDecisionInput,
+    startedAt: number,
+  ): Promise<FastDecisionOutput> {
+    const fb = await this.fallback.decide(input);
+    const elapsedMs = Math.max(0, Math.round(this.nowMs() - startedAt));
+    return {
+      ...fb,
+      latencyMs: elapsedMs,
+      source: 'fallback',
+    };
+  }
+}
+
 export interface FastDecisionProviderFactoryContext {
   readonly providerKind: string;
   readonly env: Readonly<Record<string, string | undefined>>;
@@ -656,6 +1379,7 @@ export interface FastDecisionProviderFactoryContext {
   readonly fetchFn?: typeof fetch;
   readonly fallback: FastDecisionProvider;
   readonly onLog?: (line: string) => void;
+  readonly onUsage?: (usage: FastDecisionUsageEvent) => void;
   readonly tracer?: Tracer;
 }
 
@@ -666,11 +1390,12 @@ export type FastDecisionProviderFactory = (
 export interface FastDecisionEnvConfigOptions {
   readonly fetchFn?: typeof fetch;
   readonly onLog?: (line: string) => void;
+  readonly onUsage?: (usage: FastDecisionUsageEvent) => void;
   readonly tracer?: Tracer;
   /**
    * Pluggable factory registry keyed by lowercase `NEEKO_FAST_DECISION_PROVIDER`
-   * (e.g. `gemini-decision`, `openai-decisions`) so future typed decision models
-   * drop in cleanly without modifying coordinator logic.
+   * (e.g. `gemini-decision`, `openai-decisions`) so custom typed decision models
+   * can override or extend built-in adapters without modifying coordinator logic.
    */
   readonly customProviders?: Readonly<Record<string, FastDecisionProviderFactory>>;
 }
@@ -689,8 +1414,12 @@ export function createFastDecisionProviderFromEnv(
   const fallback = new DeterministicFastDecisionFallback();
 
   const rawTimeout = Number(env.NEEKO_FAST_DECISION_TIMEOUT_MS);
+  const defaultTimeout =
+    providerKind === 'gemini-decision' || providerKind === 'openai-decisions'
+      ? DEFAULT_HOSTED_DECISION_TIMEOUT_MS
+      : DEFAULT_FAST_DECISION_TIMEOUT_MS;
   const timeoutMs =
-    Number.isFinite(rawTimeout) && rawTimeout >= 10 ? rawTimeout : DEFAULT_FAST_DECISION_TIMEOUT_MS;
+    Number.isFinite(rawTimeout) && rawTimeout >= 10 ? rawTimeout : defaultTimeout;
   const apiKey = env.NEEKO_FAST_DECISION_API_KEY?.trim() || undefined;
   const model = env.NEEKO_FAST_DECISION_MODEL?.trim() || undefined;
 
@@ -711,16 +1440,50 @@ export function createFastDecisionProviderFromEnv(
         fetchFn: options.fetchFn,
         fallback,
         onLog: options.onLog,
+        onUsage: options.onUsage,
         tracer: options.tracer,
       });
     }
   }
 
-  if (providerKind === 'gemini-decision' || providerKind === 'openai-decisions') {
-    options.onLog?.(
-      `NEEKO_FAST_DECISION_PROVIDER=${providerKind} has no registered adapter yet; using deterministic fallback.`,
-    );
-    return fallback;
+  if (providerKind === 'gemini-decision') {
+    if (!apiKey && !endpointUrl) {
+      options.onLog?.(
+        'NEEKO_FAST_DECISION_PROVIDER=gemini-decision set without NEEKO_FAST_DECISION_API_KEY or NEEKO_FAST_DECISION_URL; using deterministic fallback.',
+      );
+      return fallback;
+    }
+    return new GeminiDecisionProvider({
+      endpointUrl: endpointUrl || DEFAULT_GEMINI_DECISION_URL,
+      apiKey,
+      model,
+      timeoutMs,
+      fetchFn: options.fetchFn,
+      fallback,
+      onLog: options.onLog,
+      onUsage: options.onUsage,
+      tracer: options.tracer,
+    });
+  }
+
+  if (providerKind === 'openai-decisions') {
+    if (!apiKey && !endpointUrl) {
+      options.onLog?.(
+        'NEEKO_FAST_DECISION_PROVIDER=openai-decisions set without NEEKO_FAST_DECISION_API_KEY or NEEKO_FAST_DECISION_URL; using deterministic fallback.',
+      );
+      return fallback;
+    }
+    return new OpenAiDecisionsProvider({
+      endpointUrl: endpointUrl || DEFAULT_OPENAI_DECISIONS_URL,
+      apiKey,
+      model,
+      timeoutMs,
+      fetchFn: options.fetchFn,
+      fallback,
+      onLog: options.onLog,
+      onUsage: options.onUsage,
+      tracer: options.tracer,
+    });
   }
 
   if (providerKind === 'fallback' || !endpointUrl) {

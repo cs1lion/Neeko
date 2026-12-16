@@ -341,6 +341,9 @@ async function main(): Promise<void> {
     const fastDecisionProvider = createFastDecisionProviderFromEnv(process.env, {
       fetchFn: proxyFetch,
       tracer: telemetry.tracer,
+      onUsage: ({ vendor, inputTokens, cachedInputTokens }) => {
+        budgetTracker.recordDecisionTokens(inputTokens, vendor, cachedInputTokens);
+      },
       onLog: (line) => console.log(`[gateway][voice][fast-decision] ${line}`),
     });
 
@@ -364,6 +367,7 @@ async function main(): Promise<void> {
       enablePartialPrewarm: process.env.NEEKO_VOICE_PARTIAL_PREWARM !== 'false',
       enableEarlyToolDispatch: process.env.NEEKO_VOICE_EARLY_TOOL_DISPATCH !== 'false',
       requireAddressedToAgent: process.env.NEEKO_FAST_DECISION_REQUIRE_ADDRESSED === 'true',
+      enableAdaptiveEndpoint: process.env.NEEKO_VOICE_ADAPTIVE_ENDPOINT === 'true',
       onLog: (line) => console.log(`[gateway][voice] ${line}`),
     });
   } else if (voiceEnabled) {
