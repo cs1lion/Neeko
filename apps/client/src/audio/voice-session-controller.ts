@@ -121,6 +121,15 @@ export interface VoiceDirectiveEvent {
   readonly segmentId?: number;
 }
 
+export interface VoiceInstantCommandEvent {
+  readonly turnId: number;
+  readonly command: 'toggle_mute' | 'toggle_camera' | 'switch_body_mode' | 'switch_outfit';
+  readonly muted?: boolean;
+  readonly cameraEnabled?: boolean;
+  readonly bodyMode?: 'vrm3d' | 'live2d';
+  readonly outfit?: VoiceBodyOutfit;
+}
+
 export interface VoiceSessionControllerOptions {
   readonly wsUrl?: string;
   readonly createVoiceSocket?: (url: string) => BinarySocketLike;
@@ -134,6 +143,8 @@ export interface VoiceSessionControllerOptions {
   readonly onNotice?: (message: string, kind?: 'info' | 'success') => void;
   readonly onReplaced?: () => void;
   readonly onDirective?: (event: VoiceDirectiveEvent) => void;
+  /** Fired when a 0ms voice instant command requests an app-level switch (bodyMode/outfit). */
+  readonly onInstantCommand?: (event: VoiceInstantCommandEvent) => void;
   readonly onWaitingTtsChange?: (waiting: boolean) => void;
   readonly onBargeInChoreography?: (nextTurnId: number) => void;
   readonly onSessionReady?: (activeTurnId: number) => void;
@@ -241,6 +252,7 @@ export class VoiceSessionController {
   private readonly onNotice?: (message: string, kind?: 'info' | 'success') => void;
   private readonly onReplaced?: () => void;
   private readonly onDirective?: (event: VoiceDirectiveEvent) => void;
+  private readonly onInstantCommand?: (event: VoiceInstantCommandEvent) => void;
   private readonly onWaitingTtsChange?: (waiting: boolean) => void;
   private readonly onBargeInChoreography?: (nextTurnId: number) => void;
   private readonly onSessionReady?: (activeTurnId: number) => void;
@@ -353,6 +365,7 @@ export class VoiceSessionController {
     this.onNotice = options.onNotice;
     this.onReplaced = options.onReplaced;
     this.onDirective = options.onDirective;
+    this.onInstantCommand = options.onInstantCommand;
     this.onWaitingTtsChange = options.onWaitingTtsChange;
     this.onBargeInChoreography = options.onBargeInChoreography;
     this.onSessionReady = options.onSessionReady;
@@ -1265,7 +1278,17 @@ export class VoiceSessionController {
 
       case 'voice.asr.transcript':
         if (msg.isFinal) {
-          if (msg.text.trim().length > 0) {
+          if (msg.handledByInstantCommand) {
+            this.clearThinkingFoleyTimers();
+            this.clearInterruptedFoleyTimer();
+            if (!this.assistantPlaying && this.state.status !== 'speaking') {
+              this.updateState({
+                status: 'listening',
+                waitingForTts: false,
+                ...(msg.text.trim().length > 0 ? { lastCaption: `你: ${msg.text}` } : {}),
+              });
+            }
+          } else if (msg.text.trim().length > 0) {
             if (!this.assistantPlaying && this.state.status !== 'speaking') {
               this.currentTurnAnchorMs = this.nowMs();
               this.captionTurnId = null;
@@ -1281,6 +1304,26 @@ export class VoiceSessionController {
             this.clearThinkingFoleyTimers();
             this.updateState({ status: 'listening', waitingForTts: false });
           }
+        }
+        break;
+
+      case 'voice.instant_command':
+        if (msg.command === 'toggle_mute') {
+          const nextMuted = msg.muted ?? !this.state.muted;
+          this.setMuted(nextMuted, { skipUtteranceEnd: true });
+          this.onNotice?.(nextMuted ? '已语音静音' : '已取消静音', 'info');
+        } else if (msg.command === 'toggle_camera') {
+          const nextCamera = msg.cameraEnabled ?? !this.state.cameraActive;
+          void this.toggleCamera(nextCamera);
+        } else {
+          this.onInstantCommand?.({
+            turnId: msg.turnId,
+            command: msg.command,
+            ...(msg.muted !== undefined ? { muted: msg.muted } : {}),
+            ...(msg.cameraEnabled !== undefined ? { cameraEnabled: msg.cameraEnabled } : {}),
+            ...(msg.bodyMode !== undefined ? { bodyMode: msg.bodyMode } : {}),
+            ...(msg.outfit !== undefined ? { outfit: msg.outfit } : {}),
+          });
         }
         break;
 
@@ -1620,20 +1663,31 @@ export class VoiceSessionController {
     }
   }
 
-  public setMuted(muted: boolean): void {
+  public setMuted(muted: boolean, options: { readonly skipUtteranceEnd?: boolean } = {}): void {
     if (muted && (this.vad.isSpeaking() || this.pttPressed) && this.inputTurnId > 0) {
       this.vad.reset();
       this.pttPressed = false;
       this.preRollChunks.length = 0;
-      this.currentTurnAnchorMs = this.nowMs();
-      this.wsClient?.sendControl({
-        type: 'voice.utterance.end',
-        turnId: this.inputTurnId,
-        ...(this.inputTurnTraceparent
-          ? { traceparent: createW3CTraceparent(this.inputTurnTraceparent) }
-          : {}),
-      });
-      this.updateState({ muted, status: 'thinking', inputMode: 'vad' });
+      if (options.skipUtteranceEnd) {
+        this.clearThinkingFoleyTimers();
+        this.updateState({
+          muted,
+          inputMode: 'vad',
+          ...(!this.assistantPlaying && this.state.status !== 'speaking'
+            ? { status: 'listening', waitingForTts: false }
+            : {}),
+        });
+      } else {
+        this.currentTurnAnchorMs = this.nowMs();
+        this.wsClient?.sendControl({
+          type: 'voice.utterance.end',
+          turnId: this.inputTurnId,
+          ...(this.inputTurnTraceparent
+            ? { traceparent: createW3CTraceparent(this.inputTurnTraceparent) }
+            : {}),
+        });
+        this.updateState({ muted, status: 'thinking', inputMode: 'vad' });
+      }
     } else {
       this.updateState({ muted });
     }

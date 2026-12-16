@@ -1068,3 +1068,279 @@ describe('Fast Brain v2 P1 — Hosted Typed Decision Adapters & Budget Tracking'
     await coordinator.waitForIdle();
   });
 });
+
+describe('Fast Brain v2 Hotfixes — Instant Commands, Pure Stop Silence & Prewarm Window', () => {
+  it('barge_in_stop silences pure stop utterances without launching a new LLM reply, while continuing when user appends a new request', async () => {
+    const asr = createControllableAsr();
+    const { sender, jsonMessages } = createFakeSender();
+    const turn1Gate = createDeferred<void>();
+    const llmTurns: string[] = [];
+
+    const transport: BrainTransport = {
+      healthCheck: async () => true,
+      getSnapshot: async () => {
+        throw new Error('unused');
+      },
+      enqueueEvent: async () => ({ inserted: true }),
+      simulate: async () => ({ eventId: 'e1', inserted: true }),
+      debugEmotion: async () => ({}),
+      debugDreaming: async () => ({}),
+    };
+
+    const llmClient: FastVoiceLlmClient = {
+      async streamTurn(input): Promise<VoiceTurnStreamResult> {
+        llmTurns.push(input.userText);
+        input.onTextDelta('我继续说……');
+        if (llmTurns.length === 1) {
+          await turn1Gate.promise;
+        }
+        return { fullText: '我继续说……', toolDispatchRequests: [] };
+      },
+      async summarizeCall() {
+        return { summaryText: 'summary', todos: [] };
+      },
+    };
+
+    const coordinator = new VoiceSessionCoordinator({
+      brainTransport: transport,
+      asrProvider: asr.provider,
+      ttsProvider: createSilentTts(),
+      llmClient,
+      budgetTracker: new VoiceBudgetTracker({ monthlyBudgetCny: 50 }),
+      clock: createFixedClock('2026-12-16T08:00:00.000Z'),
+      fillerDelayGateMs: 0,
+    });
+
+    const handle = coordinator.onConnect({
+      sessionId: 'sess-pure-stop',
+      socket: sender,
+      replacedPrior: false,
+    });
+    await handle.onClientMessage!({
+      type: 'voice.hello',
+      protocolVersion: PROTOCOL_VERSION,
+      clientSampleRateHz: 16_000,
+      vadProfile: 'headset',
+      mode: 'vad',
+    });
+
+    // Turn 1 starts assistant speech and remains busy
+    await handle.onClientMessage!({ type: 'voice.utterance.start', turnId: 1 });
+    asr.resolveFinal(1, '帮我讲一个很长的故事');
+    await handle.onClientMessage!({ type: 'voice.utterance.end', turnId: 1 });
+    await vi.waitFor(() => expect(llmTurns).toHaveLength(1));
+
+    // Turn 2: pure "别说了" interrupts immediately on partial and does NOT launch LLM on utterance.end
+    await handle.onClientMessage!({ type: 'voice.utterance.start', turnId: 2 });
+    asr.emitPartial(2, '别说了');
+    await vi.waitFor(() =>
+      expect(jsonMessages.some((m) => m.type === 'voice.turn_aborted')).toBe(true),
+    );
+    turn1Gate.resolve();
+    asr.resolveFinal(2, '别说了');
+    await handle.onClientMessage!({ type: 'voice.utterance.end', turnId: 2 });
+    await coordinator.waitForIdle();
+
+    expect(llmTurns).toHaveLength(1);
+    const stopFinal = jsonMessages.find(
+      (m) => m.type === 'voice.asr.transcript' && m.turnId === 2 && m.isFinal,
+    );
+    expect(stopFinal).toMatchObject({
+      type: 'voice.asr.transcript',
+      turnId: 2,
+      text: '别说了',
+      isFinal: true,
+      handledByInstantCommand: true,
+    });
+
+    // Turn 3: user starts with "停一下" then appends a real request -> LLM MUST reply
+    const turn3Gate = createDeferred<void>();
+    let blockTurn3 = true;
+    const llmClient2 = llmClient as unknown as {
+      streamTurn: FastVoiceLlmClient['streamTurn'];
+    };
+    const origStream = llmClient2.streamTurn;
+    llmClient2.streamTurn = async (input) => {
+      if (blockTurn3 && llmTurns.length === 1) {
+        blockTurn3 = false;
+        llmTurns.push(input.userText);
+        input.onTextDelta('好的我开始了。');
+        await turn3Gate.promise;
+        return { fullText: '好的我开始了。', toolDispatchRequests: [] };
+      }
+      return origStream(input);
+    };
+
+    await handle.onClientMessage!({ type: 'voice.utterance.start', turnId: 3 });
+    asr.resolveFinal(3, '再讲一个故事');
+    await handle.onClientMessage!({ type: 'voice.utterance.end', turnId: 3 });
+    await vi.waitFor(() => expect(llmTurns).toHaveLength(2));
+
+    await handle.onClientMessage!({ type: 'voice.utterance.start', turnId: 4 });
+    asr.emitPartial(4, '停一下');
+    turn3Gate.resolve();
+    asr.resolveFinal(4, '停一下帮我查今天天气');
+    await handle.onClientMessage!({ type: 'voice.utterance.end', turnId: 4 });
+    await coordinator.waitForIdle();
+
+    expect(llmTurns).toHaveLength(3);
+    expect(llmTurns[2]).toBe('停一下帮我查今天天气');
+  });
+
+  it('dispatches all 4 client control instant commands with resolved targets once per turn without invoking LLM', async () => {
+    const asr = createControllableAsr();
+    const { sender, jsonMessages } = createFakeSender();
+    const llmTurns: string[] = [];
+
+    const transport: BrainTransport = {
+      healthCheck: async () => true,
+      getSnapshot: async () => {
+        throw new Error('unused');
+      },
+      enqueueEvent: async () => ({ inserted: true }),
+      simulate: async () => ({ eventId: 'e1', inserted: true }),
+      debugEmotion: async () => ({}),
+      debugDreaming: async () => ({}),
+    };
+
+    const llmClient: FastVoiceLlmClient = {
+      async streamTurn(input): Promise<VoiceTurnStreamResult> {
+        llmTurns.push(input.userText);
+        return { fullText: '不应触发', toolDispatchRequests: [] };
+      },
+      async summarizeCall() {
+        return { summaryText: 'summary', todos: [] };
+      },
+    };
+
+    const coordinator = new VoiceSessionCoordinator({
+      brainTransport: transport,
+      asrProvider: asr.provider,
+      ttsProvider: createSilentTts(),
+      llmClient,
+      budgetTracker: new VoiceBudgetTracker({ monthlyBudgetCny: 50 }),
+      clock: createFixedClock('2026-12-16T08:00:00.000Z'),
+      fillerDelayGateMs: 0,
+    });
+
+    const handle = coordinator.onConnect({
+      sessionId: 'sess-client-cmds',
+      socket: sender,
+      replacedPrior: false,
+    });
+    await handle.onClientMessage!({
+      type: 'voice.hello',
+      protocolVersion: PROTOCOL_VERSION,
+      clientSampleRateHz: 16_000,
+      vadProfile: 'headset',
+      mode: 'vad',
+    });
+
+    const cases = [
+      { turnId: 1, partial: '静音', final: '静音', expected: { command: 'toggle_mute', muted: true } },
+      { turnId: 2, partial: '关镜头', final: '关镜头', expected: { command: 'toggle_camera', cameraEnabled: false } },
+      { turnId: 3, partial: '切2D', final: '切2D', expected: { command: 'switch_body_mode', bodyMode: 'live2d' } },
+      { turnId: 4, partial: '', final: '换睡衣', expected: { command: 'switch_outfit', outfit: 'off_duty' } },
+    ] as const;
+
+    for (const c of cases) {
+      await handle.onClientMessage!({ type: 'voice.utterance.start', turnId: c.turnId });
+      if (c.partial) {
+        asr.emitPartial(c.turnId, c.partial);
+      }
+      asr.resolveFinal(c.turnId, c.final);
+      await handle.onClientMessage!({ type: 'voice.utterance.end', turnId: c.turnId });
+      await coordinator.waitForIdle();
+    }
+
+    const instantMsgs = jsonMessages.filter((m) => m.type === 'voice.instant_command');
+    expect(instantMsgs).toEqual([
+      { type: 'voice.instant_command', turnId: 1, command: 'toggle_mute', muted: true },
+      { type: 'voice.instant_command', turnId: 2, command: 'toggle_camera', cameraEnabled: false },
+      { type: 'voice.instant_command', turnId: 3, command: 'switch_body_mode', bodyMode: 'live2d' },
+      { type: 'voice.instant_command', turnId: 4, command: 'switch_outfit', outfit: 'off_duty' },
+    ]);
+    expect(llmTurns).toHaveLength(0);
+  });
+
+  it('allows partial fast-recall prewarm to survive >25ms latency and awaits matching in-flight prewarm on final turn without duplicate RPC', async () => {
+    const asr = createControllableAsr();
+    const { sender } = createFakeSender();
+    const capturedPrompts: string[] = [];
+    const recallCalls: string[] = [];
+
+    const transport: BrainTransport = {
+      healthCheck: async () => true,
+      getSnapshot: async () => {
+        throw new Error('unused');
+      },
+      enqueueEvent: async () => ({ inserted: true }),
+      fastRecall: async (req, opts) => {
+        recallCalls.push(req.userText);
+        // Simulate 45ms local HTTP RTT (> 25ms old fuse, < 350ms new prewarm fuse)
+        await new Promise<void>((resolve, reject) => {
+          const t = setTimeout(resolve, 45);
+          opts?.signal?.addEventListener('abort', () => {
+            clearTimeout(t);
+            reject(opts.signal?.reason ?? new Error('aborted'));
+          });
+        });
+        return {
+          latencyMs: 45,
+          hit: true,
+          note: `预热成功:${req.userText}`,
+          guidance: null,
+        };
+      },
+      simulate: async () => ({ eventId: 'e1', inserted: true }),
+      debugEmotion: async () => ({}),
+      debugDreaming: async () => ({}),
+    };
+
+    const llmClient: FastVoiceLlmClient = {
+      async streamTurn(input): Promise<VoiceTurnStreamResult> {
+        capturedPrompts.push(input.systemPrompt);
+        input.onTextDelta('好的。');
+        return { fullText: '好的。', toolDispatchRequests: [] };
+      },
+      async summarizeCall() {
+        return { summaryText: 'summary', todos: [] };
+      },
+    };
+
+    const coordinator = new VoiceSessionCoordinator({
+      brainTransport: transport,
+      asrProvider: asr.provider,
+      ttsProvider: createSilentTts(),
+      llmClient,
+      budgetTracker: new VoiceBudgetTracker({ monthlyBudgetCny: 50 }),
+      clock: createFixedClock('2026-12-16T08:00:00.000Z'),
+      fillerDelayGateMs: 0,
+    });
+
+    const handle = coordinator.onConnect({
+      sessionId: 'sess-prewarm-window',
+      socket: sender,
+      replacedPrior: false,
+    });
+    await handle.onClientMessage!({
+      type: 'voice.hello',
+      protocolVersion: PROTOCOL_VERSION,
+      clientSampleRateHz: 16_000,
+      vadProfile: 'headset',
+      mode: 'vad',
+    });
+
+    // Partial starts a 45ms prewarm; utterance finishes at +35ms (10ms before prewarm completes)
+    await handle.onClientMessage!({ type: 'voice.utterance.start', turnId: 1 });
+    asr.emitPartial(1, '帮我看看昨天那个部署脚本');
+    await new Promise((r) => setTimeout(r, 35));
+    asr.resolveFinal(1, '帮我看看昨天那个部署脚本怎么样');
+    await handle.onClientMessage!({ type: 'voice.utterance.end', turnId: 1 });
+    await coordinator.waitForIdle();
+
+    // Must await & reuse the matching in-flight prewarm instead of aborting at 25ms or calling twice
+    expect(recallCalls).toHaveLength(1);
+    expect(capturedPrompts[0]).toContain('预热成功:帮我看看昨天那个部署脚本');
+  });
+});

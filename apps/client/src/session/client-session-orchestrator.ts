@@ -109,6 +109,7 @@ export interface ClientSessionOrchestratorOptions {
   readonly getPerformanceGuardCapabilities?: () => PerformanceGuardCapabilities | undefined;
   readonly onConnectionState?: (state: LiveConnectionState) => void;
   readonly onVoiceState?: (state: VoiceSessionUiState) => void;
+  readonly onInstantCommand?: VoiceSessionControllerOptions['onInstantCommand'];
   readonly onAuthGateChange?: (locked: boolean) => void;
   readonly onVoiceEnabledChange?: (enabled: boolean) => void;
   readonly onBeforeOnlineTakeover?: () => void;
@@ -207,6 +208,7 @@ export class ClientSessionOrchestrator {
       turnBus: this.turnBus,
       getBodyState: () => this.scene.getBodyState(),
       onDirective: (event) => this.handleVoiceDirective(event),
+      ...(options.onInstantCommand ? { onInstantCommand: options.onInstantCommand } : {}),
       onSegmentAnticipation: (turnId, segmentId, leadMs) => {
         const anticipation = this.scene.applySegmentAnticipation(turnId, segmentId, leadMs);
         if (anticipation?.accepted && anticipation.foleyCue === 'breath_inhale') {

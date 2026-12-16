@@ -614,6 +614,39 @@ export function App({ onCallAccepted }: AppProps = {}) {
           setLiveCaption(null);
         }
       },
+      onInstantCommand: (event) => {
+        if (event.command === 'switch_body_mode') {
+          setBodyMode((prev) => {
+            const next: ClientBodyMode = event.bodyMode ?? (prev === 'vrm3d' ? 'live2d' : 'vrm3d');
+            if (next !== prev) {
+              showToast(
+                next === 'live2d'
+                  ? '已语音热切换为 2D Live2D 身体'
+                  : '已语音热切换回 3D 房间身体',
+                'info',
+                2400,
+              );
+            }
+            return next;
+          });
+        } else if (event.command === 'switch_outfit') {
+          const nextOutfit: VoiceBodyOutfit =
+            event.outfit ?? (outfitRef.current === 'work' ? 'off_duty' : 'work');
+          bridgeRef.current.outfitTransitionSeq += 1;
+          bridgeRef.current.scheduler.markActivity(performance.now());
+          setOutfit(nextOutfit);
+          setOutfitVisibility(
+            nextOutfit === 'off_duty'
+              ? { ...DEFAULT_OFF_DUTY_OUTFIT }
+              : { ...DEFAULT_WORK_OUTFIT },
+          );
+          showToast(
+            nextOutfit === 'off_duty' ? '已语音切换为下班休闲装' : '已语音切换为工作服',
+            'info',
+            2400,
+          );
+        }
+      },
       onAuthGateChange: (locked) => setAuthGateLocked(locked),
       onVoiceEnabledChange: (enabled) => setVoiceEnabled(enabled),
       onBeforeOnlineTakeover: () => {
