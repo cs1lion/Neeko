@@ -19,12 +19,9 @@ import {
   type Live2DEyeVfxMode,
   type RigParameters,
 } from './engine/types.js';
+import { clampUnit } from './engine/math.js';
 import type { LipSyncSample } from './live/audio-lipsync.js';
 
-function clampUnit(value: number): number {
-  if (!Number.isFinite(value)) return 0;
-  return value < 0 ? 0 : value > 1 ? 1 : value;
-}
 
 function clampSigned(value: number): number {
   if (!Number.isFinite(value)) return 0;

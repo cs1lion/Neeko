@@ -8,13 +8,10 @@ import {
   type LiveSignalFrame,
   type RigParameters,
 } from "../engine/types.js";
+import { clampUnit } from "../engine/math.js";
 import type { AudioLipSyncDriver } from "./audio-lipsync.js";
 import type { PointerTracker } from "./pointer-tracker.js";
 
-function clampUnit(value: number): number {
-  if (!Number.isFinite(value)) return 0;
-  return value < 0 ? 0 : value > 1 ? 1 : value;
-}
 
 function inferFallbackPreset(weights: Partial<Live2DExpressionWeights>): ExpressionId {
   const happy = Math.max(weights.happy ?? 0, weights.CatSmile ?? 0, weights.WinkTongue ?? 0);

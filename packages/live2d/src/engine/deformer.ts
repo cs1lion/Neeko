@@ -10,20 +10,11 @@ import type {
   RigManifest,
   RigParameters,
 } from "./types.js";
+import { clamp, smoothstep } from "./math.js";
 import type { PhysicsStateMap } from "./pendulum-physics.js";
 import type { MouthPose } from "./mouth-solver.js";
 import type { MicroLifeFrame } from "./micro-life.js";
 
-function clamp(v: number, lo: number, hi: number): number {
-  return v < lo ? lo : v > hi ? hi : v;
-}
-
-function smoothstep(e0: number, e1: number, x: number): number {
-  const denom = e1 - e0;
-  if (Math.abs(denom) < 1e-5) return x >= e1 ? 1 : 0;
-  const t = clamp((x - e0) / denom, 0, 1);
-  return t * t * (3 - 2 * t);
-}
 
 /**
  * Soft-knee ergonomic saturation curve: keeps natural 0..70% range lively while smoothly

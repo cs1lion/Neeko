@@ -1,3 +1,4 @@
+import { clamp } from "../engine/math.js";
 import type { VowelWeights } from "../engine/types.js";
 
 export interface LipSyncSample {
@@ -9,9 +10,6 @@ export interface LipSyncSample {
 
 export type LipSyncMode = "off" | "mic" | "demo" | "file" | "manual" | "external";
 
-function clamp(v: number, lo: number, hi: number): number {
-  return v < lo ? lo : v > hi ? hi : v;
-}
 
 /**
  * Signal Layer: Real-time Web Audio AEIOU Formant Lip-Sync Analyzer.

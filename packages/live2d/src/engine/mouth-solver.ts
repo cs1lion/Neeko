@@ -1,3 +1,4 @@
+import { clamp, smoothstep } from "./math.js";
 import type { ExpressionId, Live2DExpressionWeights, VowelWeights } from "./types.js";
 
 export interface MouthPose {
@@ -32,14 +33,6 @@ const VOWEL_SHAPES = {
   o: { openScale: 0.68, widthX: 0.46, roundness: 0.95, cornerLift: 0.8, upperArch: -1.6, teethY: -3.8, teethVis: 0.16, tongueY: 4.0 },
 } as const;
 
-function clamp(v: number, lo: number, hi: number): number {
-  return v < lo ? lo : v > hi ? hi : v;
-}
-
-function smoothstep(edge0: number, edge1: number, x: number): number {
-  const t = clamp((x - edge0) / Math.max(1e-5, edge1 - edge0), 0, 1);
-  return t * t * (3 - 2 * t);
-}
 
 /**
  * Continuous petite anime AEIOU lip-sync & 19-dim expression mouth solver.

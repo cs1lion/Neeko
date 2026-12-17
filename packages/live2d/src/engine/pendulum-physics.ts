@@ -1,3 +1,4 @@
+import { clamp } from "./math.js";
 import type { RigParameters } from "./types.js";
 
 interface PendulumSegment {
@@ -46,9 +47,6 @@ interface ChainSpec {
   ) => { driveX: number; driveY: number };
 }
 
-function clamp(v: number, lo: number, hi: number): number {
-  return v < lo ? lo : v > hi ? hi : v;
-}
 
 function softLimit(v: number, limit: number): number {
   if (limit <= 0) return 0;

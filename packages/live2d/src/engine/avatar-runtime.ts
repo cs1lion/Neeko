@@ -1,4 +1,5 @@
 import { NeekoMeshDeformer } from "./deformer.js";
+import { clamp } from "./math.js";
 import { MicroLifeController } from "./micro-life.js";
 import { solveMouthPose } from "./mouth-solver.js";
 import { PendulumPhysicsEngine } from "./pendulum-physics.js";
@@ -22,9 +23,6 @@ import {
   type VowelWeights,
 } from "./types.js";
 
-function clamp(v: number, lo: number, hi: number): number {
-  return v < lo ? lo : v > hi ? hi : v;
-}
 
 function lerpExp(cur: number, target: number, rate: number, dt: number): number {
   const k = 1 - Math.exp(-rate * Math.max(0, dt));
