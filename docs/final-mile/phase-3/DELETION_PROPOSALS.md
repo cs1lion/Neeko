@@ -32,16 +32,27 @@
 
 ---
 
-## Batch P3-3（待执行，低风险）：收敛 `packages/live2d` 内部重复数学函数
+## Batch P3-3（已完成，Commit `d78daba`）：收敛 `packages/live2d` 内部重复数学函数
 
-- **范围**：在 `packages/live2d/src/engine/math.ts` 统一 `clamp`、`clampUnit`、`smoothstep`，替换 `deformer.ts`、`pendulum-physics.ts`、`avatar-runtime.ts`、`audio-lipsync.ts`、`mouth-solver.ts`、`live2d-body-realizer.ts`、`signal-bus.ts` 中的 9 处局部重复定义。
+- **范围**：新增 `packages/live2d/src/engine/math.ts` 统一 `clamp`、`clampUnit`、`smoothstep`，替换 `deformer.ts`、`pendulum-physics.ts`、`avatar-runtime.ts`、`audio-lipsync.ts`、`mouth-solver.ts`、`live2d-body-realizer.ts`、`signal-bus.ts` 中的 9 处局部重复定义（`+22 / -35` 行）。
 - **风险等级**：**低**
-- **验证命令**：`node scripts/ci/run-typecheck.mjs`、`vitest run packages/live2d`
-- **回滚方法**：单 commit `git revert`
+- **验证命令**：`vitest run packages/live2d`（4/4 PASS）、`node scripts/ci/run-typecheck.mjs`（14/14 PASS，`23.05s`）
+- **回滚方法**：`git revert d78daba`
 
 ---
 
-## Batch P3-4（需用户审批，中–高风险）：离线资产脚本与历史材质实验归档迁移
+## Batch P3-4（已完成，Commit `2b1ef1f`）：移除 `apps/brain` 剩余记忆转发薄层并合并重复 LLM OTel 包装
+
+- **范围**：
+  - 删除 `apps/brain/src/speculative-working-self.ts` 与 `apps/brain/src/open-loop-engine.ts`（纯 `@neeko/memory` 转发层），更新 `brain-core.ts`、`governed-brain.ts`、`memreal-bench-kit.ts`、`speculative-open-loop.test.ts` 与 `index.ts`（保持公共导出 100% 兼容）
+  - 将 `mind-reasoner.ts` 与 `dreaming-v2.ts` 中两份几乎完全一致的 70+ 行 `wrapReasoningProviderWithTracing` 参数化为 `stage: 'mind_reasoner' | 'dreaming'` 统一复用（`+26 / -108` 行）
+- **风险等级**：**低**
+- **验证命令**：`node scripts/ci/run-typecheck.mjs`（14/14 PASS，`29.17s`）、`vitest run apps/brain/src/__tests__/speculative-open-loop.test.ts`（3/3 PASS）、`node --disable-warning=ExperimentalWarning --import tsx scripts/verify.ts --pillar=all`（5/5 PASS，chaos C4 `11.32ms`）
+- **回滚方法**：`git revert 2b1ef1f`
+
+---
+
+## Batch P3-5（需用户审批，中–高风险）：离线资产脚本与历史材质实验归档迁移
 
 - **范围**：`scripts/derived/`、`scripts/blender/` 历史一次性烘焙脚本（~20,000+ 行）及 `apps/rendering-lab/experiments/anime-material-lab/`（~3,500+ 行）。
 - **为何需审批**：不参与在线运行与 CI，但可能被用于人工复现 3D VRM 烘焙或 LookDev 对比；删除前需用户确认保留清单或目标归档仓库（如 `D:\Neeko-Live2D`）。

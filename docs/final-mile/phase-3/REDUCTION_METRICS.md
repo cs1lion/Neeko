@@ -1,7 +1,7 @@
 # Phase 3 精简量化指标对照（REDUCTION_METRICS）
 
 - **基线 Commit**：`main @ 93ea739`（Phase 2 完成态）
-- **当前已完成批次**：`Batch P3-1`（`c89f5a6`）+ `Batch P3-2`（`284da92`）
+- **当前已完成批次**：`Batch P3-1`（`c89f5a6`）+ `Batch P3-2`（`284da92`）+ `Batch P3-3`（`d78daba`）+ `Batch P3-4`（`2b1ef1f`）
 
 ---
 
@@ -27,17 +27,17 @@
 
 ---
 
-## 2. 已落地批次前后对照（P3-1 + P3-2）
+## 2. 已落地批次前后对照（P3-1 ~ P3-4）
 
-| 指标 | 基线（`93ea739`） | 当前（`284da92`） | 变化 | 实质复杂度收益 |
+| 指标 | 基线（`93ea739`） | 当前（`2b1ef1f`） | 变化 | 实质复杂度收益 |
 | :--- | ---: | ---: | ---: | :--- |
-| 删除重复/薄转发文件数 | 0 | **3** | **-3 文件** | 移除 `apps/brain/src/{sqlite-compat,fts-tokenizer,fast-mind-engine}.ts` |
-| 净代码行数变化（`P3-1` + `P3-2`） | 165,023 | **164,815** | **-208 行**（`+103 / -311`） | 消除 12 处跨文件重复实现 + 5 个零引用别名 |
-| `DRIFT-04` 架构漂移（Phase 1） | 存在（双份 `fts-tokenizer` 行为分叉） | **已闭环清零** | **-1 架构漂移** | `apps/brain` 与 `@neeko/memory` 共享同一 FTS5 分词器与 SQLite 告警过滤 |
+| 净删除冗余/薄转发文件数 | 0 | **-4 文件**（删 5 增 1） | **-4 文件** | 移除 `apps/brain/src/{sqlite-compat,fts-tokenizer,fast-mind-engine,speculative-working-self,open-loop-engine}.ts`，新增 `packages/live2d/src/engine/math.ts` |
+| 净代码行数变化（`P3-1`–`P3-4`） | 165,023 | **164,720** | **-303 行**（`+151 / -454`） | 消除 22 处跨文件重复实现（含 73 行 OTel LLM 包装）+ 5 个零引用别名 |
+| `DRIFT-04` 架构漂移（Phase 1） | 存在（双份 `fts-tokenizer` 行为分叉） | **已闭环清零** | **-1 架构漂移** | `apps/brain` 与 `@neeko/memory` 共享同一 FTS5 分词器、SQLite 告警过滤与记忆引擎 |
 | `apps/gateway` 重复 `sha256` / `asRecord` | 5 份 / 3 份 | **1 份 / 1 份** | **-6 处重复** | 统一由 `apps/gateway/src/http-utils.ts` 维护 |
-| `apps/brain` 重复 `parseControlPayload` | 3 份 | **1 份** | **-2 处重复** | 统一由 `apps/brain/src/http-utils.ts` 维护 |
-| 渲染端重复 `resolveThreeToneMapping` | 2 份（`client` + `rendering-lab`） | **1 份** | **-1 处重复** | 统一由 `@neeko/rendering-core` 维护 |
-| 门禁回归 | `verify:all` 5/5、`typecheck` 14/14 | **全绿**（chaos C4 `7.28ms`、`typecheck` `23.92s`） | **零退化** | 行为与性能完全等价 |
+| `apps/brain` 重复 `parseControlPayload` / `wrapReasoningProviderWithTracing` | 3 份 / 2 份 | **1 份 / 1 份** | **-3 处重复** | 分别统一至 `http-utils.ts` 与 `mind-reasoner.ts` |
+| 渲染端重复 `resolveThreeToneMapping` / `live2d` 数学函数 | 2 份 / 9 份 | **1 份 / 1 份** | **-9 处重复** | 分别统一至 `@neeko/rendering-core` 与 `packages/live2d/src/engine/math.ts` |
+| 门禁回归 | `verify:all` 5/5、`typecheck` 14/14 | **全绿**（chaos C4 `7.28–11.32ms`、`typecheck` `23.05–29.17s`） | **零退化** | 行为与性能完全等价 |
 
 ---
 
@@ -45,5 +45,4 @@
 
 | 候选批次 | 预计削减规模 | 占非测试总行数比例 | 说明 |
 | :--- | ---: | ---: | :--- |
-| `P3-3`（`packages/live2d` 数学函数去重） | ~40 行 / -9 处重复 | `< 0.1%` | 纯低风险代码质量收敛 |
-| `P3-4`（历史离线 Blender/G3–G8 脚本 + `anime-material-lab` 归档迁移） | **~21,500 – 25,000 行** | **~13% – 15%** | 需用户拍板归档策略后执行 |
+| `P3-5`（历史离线 Blender/G3–G8 脚本 + `anime-material-lab` 归档迁移） | **~21,500 – 25,000 行** | **~13% – 15%** | 需用户拍板归档策略后执行 |

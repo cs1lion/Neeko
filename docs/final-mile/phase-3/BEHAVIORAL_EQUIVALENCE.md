@@ -12,6 +12,8 @@
 | **Phase 2 基线 (`93ea739`)** | **14/14 PASS** (`28.02s`) | **14/14 PASS** (`5.39s`) | **5/5 PASS**（chaos C4 `8.59ms`） | `l2_recall_at_k=0.9571`、`l2_noise_ratio=0`、`golden_pass_rate=1` |
 | **Batch P3-1 (`c89f5a6`)** | **14/14 PASS** (`40.09s`) | 继承通过 | **5/5 PASS**（chaos C4 **`7.55ms`**） | `l2_recall_at_k=0.9571`（逐位一致）、`l2_noise_ratio=0`、`l1_cjk_special_recall_rate=1`、`fast_recall_p95_ms=1.678ms` |
 | **Batch P3-2 (`284da92`)** | **14/14 PASS** (`23.92s`) | **14/14 PASS** (`6.82s`) | **5/5 PASS**（chaos C4 **`7.28ms`**） | `l2_recall_at_k=0.9571`（逐位一致）、`golden_pass_rate=1`、`avg_fast_decision_latency_ms=0.19ms`、`sandbox_secret_leak_count=0` |
+| **Batch P3-3 (`d78daba`)** | **14/14 PASS** (`23.05s`) | 继承通过 | `packages/live2d` 4/4 PASS | `m8-live2d-19dim.test.ts` 全绿，9 处重复数学函数收敛至 `engine/math.ts` |
+| **Batch P3-4 (`2b1ef1f`)** | **14/14 PASS** (`29.17s`) | 继承通过 | **5/5 PASS**（chaos C4 **`11.32ms`**）+ `speculative-open-loop.test.ts` 3/3 PASS | `l2_recall_at_k=0.9571`、`golden_pass_rate=1`、`fast_recall_p95_ms=1.5741ms`、`avg_fast_decision_latency_ms=0.16ms` |
 
 ---
 
