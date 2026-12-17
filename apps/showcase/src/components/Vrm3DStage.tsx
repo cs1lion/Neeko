@@ -20,8 +20,16 @@ import {
   type ShowcaseLipSyncFeeder,
 } from '../adapters/showcase-sync';
 
+export type ShowcaseVrmModelId = 'v3' | 'g7';
+
+const SHOWCASE_VRM_FALLBACKS: Readonly<Record<ShowcaseVrmModelId, readonly string[]>> = {
+  v3: ['/models/neeko_v3.vrm', '/models/neeko_g4_v2.vrm', '/models/neeko.vrm'],
+  g7: ['/models/neeko_g4_v2.vrm', '/models/neeko_g4_v1.vrm', '/models/neeko.vrm'],
+};
+
 export interface Vrm3DStageProps {
   gazeFollow: boolean;
+  vrmModelId?: ShowcaseVrmModelId;
   lipSyncFeeder: ShowcaseLipSyncFeeder;
   onBridgeReady: (bridge: SceneBridge | null) => void;
   onFpsChange: (fps: number) => void;
@@ -47,6 +55,7 @@ const SHOWCASE_LOOK_TUNING = {
 
 export function Vrm3DStage({
   gazeFollow,
+  vrmModelId = 'v3',
   lipSyncFeeder,
   onBridgeReady,
   onFpsChange,
@@ -161,33 +170,39 @@ export function Vrm3DStage({
     };
   }, []);
 
-  // Load default VRM once WebGLRenderer is ready (allows KTX2 transcoder detection)
+  // Load selected VRM once WebGLRenderer is ready (allows KTX2 transcoder detection)
   useEffect(() => {
     if (!rendererReady) return;
     let cancelled = false;
     setVrmLoading(true);
     onStatusChangeRef.current('3D 加载中…');
 
-    void tryLoadDefaultVrm('/models/neeko_v3.vrm', rendererRef.current ?? undefined)
-      .then(async (primary) =>
-        primary ??
-        (await tryLoadDefaultVrm('/models/neeko_g4_v2.vrm', rendererRef.current ?? undefined)) ??
-        (await tryLoadDefaultVrm('/models/neeko.vrm', rendererRef.current ?? undefined)),
-      )
+    const urls = SHOWCASE_VRM_FALLBACKS[vrmModelId];
+    void (async () => {
+      for (const url of urls) {
+        const loaded = await tryLoadDefaultVrm(url, rendererRef.current ?? undefined);
+        if (loaded) return loaded;
+      }
+      return null;
+    })()
       .then((asset) => {
         if (cancelled) {
           disposeLoadedVrm(asset);
           return;
         }
+        const previous = vrmAssetRef.current;
         vrmAssetRef.current = asset;
         setVrmAsset(asset);
         setVrmLoading(false);
+        if (previous && previous !== asset) {
+          disposeLoadedVrm(previous);
+        }
         if (asset) {
           bridge.modelMetrics = { ...asset.metrics };
           bridge.runtime.setHeadHeightOffsetM(asset.metrics.headY);
           bridge.runtime.setModelLacksNativeBlush(!asset.expressionBindings.hasNativeBlush);
           bridge.scheduler.markActivity(performance.now());
-          onStatusChangeRef.current('3D VRM 就绪');
+          onStatusChangeRef.current(vrmModelId === 'g7' ? '3D G7 就绪' : '3D v3 就绪');
         } else {
           onStatusChangeRef.current('3D 回退模型');
         }
@@ -202,7 +217,7 @@ export function Vrm3DStage({
     return () => {
       cancelled = true;
     };
-  }, [bridge, rendererReady]);
+  }, [bridge, rendererReady, vrmModelId]);
 
   // Dispose VRM GPU assets on unmount
   useEffect(() => {

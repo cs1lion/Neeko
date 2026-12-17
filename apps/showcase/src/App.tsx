@@ -23,7 +23,7 @@ import {
   type ShowcaseActionId,
 } from './adapters/showcase-sync';
 import { Live2DStage } from './components/Live2DStage';
-import { Vrm3DStage } from './components/Vrm3DStage';
+import { Vrm3DStage, type ShowcaseVrmModelId } from './components/Vrm3DStage';
 import {
   collectShowcaseEvents,
   DEFAULT_LIVE2D_SET_ID,
@@ -90,6 +90,11 @@ export function App() {
     return normalizeLive2DSetId(raw) ?? DEFAULT_LIVE2D_SET_ID;
   });
   const live2dAssetBaseUrl = resolveLive2DSet(live2dSetId).assetBaseUrl;
+  const [vrmModelId, setVrmModelId] = useState<ShowcaseVrmModelId>(() => {
+    if (typeof window === 'undefined') return 'v3';
+    const raw = new URLSearchParams(window.location.search).get('model')?.trim().toLowerCase();
+    return raw === 'g7' ? 'g7' : 'v3';
+  });
   const [unifiedGazeFollow, setUnifiedGazeFollow] = useState(false);
   const [activeExpression, setActiveExpression] = useState<ExpressionId>('neutral');
   const [lipMode, setLipMode] = useState<LipSyncDriverMode>('off');
@@ -843,6 +848,38 @@ export function App() {
           </div>
 
           <div
+            role="group"
+            aria-label="3D 模型版本"
+            data-tone="light"
+            className="showcase-glass flex shrink-0 items-center gap-0.5 rounded-full p-0.5 text-xs"
+          >
+            <span className="px-1.5 text-[11px] text-slate-400">3D 模型</span>
+            {(
+              [
+                { id: 'v3', label: 'Neeko v3' },
+                { id: 'g7', label: 'G7 经典' },
+              ] as const
+            ).map((option) => {
+              const selected = vrmModelId === option.id;
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => setVrmModelId(option.id)}
+                  className={`showcase-tap rounded-full px-2 py-1 text-xs font-medium transition-colors sm:px-2.5 ${
+                    selected
+                      ? 'bg-sky-400 text-slate-950'
+                      : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  {option.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div
             role="status"
             aria-live="polite"
             className="showcase-glass flex max-w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 rounded-full px-2.5 py-1 font-mono text-[11px] tabular-nums text-slate-300 sm:px-3"
@@ -903,6 +940,7 @@ export function App() {
         >
           <Vrm3DStage
             gazeFollow={unifiedGazeFollow && !showcasePlaying}
+            vrmModelId={vrmModelId}
             lipSyncFeeder={lipSyncFeederRef.current}
             onBridgeReady={(b) => {
               bridgeRef.current = b;

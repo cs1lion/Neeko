@@ -1363,8 +1363,8 @@ export function App({ onCallAccepted }: AppProps = {}) {
       setModelSwitching(true);
       try {
         const activeProfile = resolveClientRenderingProfile(renderingProfileIdRef.current);
-        const loaded = await tryLoadVrmChain(
-          NEEKO_VRM_FALLBACK_CHAINS[nextId],
+        const loaded = await tryLoadDefaultVrm(
+          NEEKO_VRM_URLS[nextId],
           renderer,
           activeProfile,
         );
