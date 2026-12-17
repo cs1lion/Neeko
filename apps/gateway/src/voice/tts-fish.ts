@@ -31,6 +31,8 @@ export interface FishAudioTtsOptions {
   readonly createSocket?: ProxyWebSocketFactory;
   /** Prosody speed multiplier (0.5–2.0). Defaults to 1.15. */
   readonly speed?: number | string;
+  readonly connectTimeoutMs?: number;
+  readonly finishTimeoutMs?: number;
 }
 
 const DEFAULT_FISH_WS_URL = 'wss://api.fish.audio/v1/tts/live';
@@ -228,6 +230,11 @@ export function decodeMsgpack(input: Uint8Array): unknown {
         offset += 4;
         return v;
       }
+      case 0xcf: {
+        const v = view.getBigUint64(offset, false);
+        offset += 8;
+        return Number(v);
+      }
       case 0xd0: {
         const v = view.getInt8(offset);
         offset += 1;
@@ -242,6 +249,11 @@ export function decodeMsgpack(input: Uint8Array): unknown {
         const v = view.getInt32(offset, false);
         offset += 4;
         return v;
+      }
+      case 0xd3: {
+        const v = view.getBigInt64(offset, false);
+        offset += 8;
+        return Number(v);
       }
       case 0xd9:
         return readStr(input[offset++]!);
@@ -294,6 +306,8 @@ export class FishAudioTtsStreamProvider implements TtsStreamProvider {
   private readonly wsUrl: string;
   private readonly createSocket: ProxyWebSocketFactory;
   private readonly speed: number;
+  private readonly connectTimeoutMs: number;
+  private readonly finishTimeoutMs: number;
 
   constructor(options: FishAudioTtsOptions) {
     const model = options.model?.trim() || 's2-pro';
@@ -304,6 +318,8 @@ export class FishAudioTtsStreamProvider implements TtsStreamProvider {
     this.model = model;
     this.wsUrl = options.wsUrl || DEFAULT_FISH_WS_URL;
     this.speed = resolveFishSpeechSpeed(options.speed);
+    this.connectTimeoutMs = Math.max(50, options.connectTimeoutMs ?? 5_000);
+    this.finishTimeoutMs = Math.max(50, options.finishTimeoutMs ?? 8_000);
     this.createSocket =
       options.createSocket ?? ((url, init) => createProxyAwareWebSocket(url, init));
   }
@@ -327,11 +343,28 @@ export class FishAudioTtsStreamProvider implements TtsStreamProvider {
       candidate.binaryType = 'arraybuffer';
       try {
         await new Promise<void>((resolve, reject) => {
+          let settled = false;
+          const timer = setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            try {
+              candidate.close(1000, 'connect_timeout');
+            } catch {
+              // ignore
+            }
+            reject(new Error(`Fish Audio WS handshake timed out after ${this.connectTimeoutMs}ms`));
+          }, this.connectTimeoutMs);
+          timer.unref?.();
           const onOpen = () => {
+            if (settled) return;
+            settled = true;
             cleanup();
             resolve();
           };
           const onError = (ev: unknown) => {
+            if (settled) return;
+            settled = true;
             cleanup();
             reject(
               classifyFishWsError(
@@ -341,10 +374,13 @@ export class FishAudioTtsStreamProvider implements TtsStreamProvider {
             );
           };
           const onClose = () => {
+            if (settled) return;
+            settled = true;
             cleanup();
             reject(new Error('Fish Audio WS closed during handshake'));
           };
           const cleanup = () => {
+            clearTimeout(timer);
             candidate.removeEventListener('open', onOpen);
             candidate.removeEventListener('error', onError);
             candidate.removeEventListener('close', onClose);
@@ -428,7 +464,13 @@ export class FishAudioTtsStreamProvider implements TtsStreamProvider {
       }
     };
 
+    let finishTimer: ReturnType<typeof setTimeout> | null = null;
+
     const cleanupListeners = () => {
+      if (finishTimer !== null) {
+        clearTimeout(finishTimer);
+        finishTimer = null;
+      }
       sock.removeEventListener('message', onMessage);
       sock.removeEventListener('error', onError);
       sock.removeEventListener('close', onClose);
@@ -477,6 +519,19 @@ export class FishAudioTtsStreamProvider implements TtsStreamProvider {
         if (streamError) throw streamError;
         if (finished) return;
         sock.send(encodeMsgpack({ event: 'stop' }));
+        if (finishTimer === null) {
+          finishTimer = setTimeout(() => {
+            if (!finished && !aborted) {
+              failStream(new Error(`Fish Audio finish timed out after ${this.finishTimeoutMs}ms`));
+              try {
+                sock.close(1000, 'finish_timeout');
+              } catch {
+                // ignore
+              }
+            }
+          }, this.finishTimeoutMs);
+          finishTimer.unref?.();
+        }
         await donePromise;
       },
       abort: async () => {
