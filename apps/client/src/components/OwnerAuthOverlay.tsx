@@ -109,7 +109,7 @@ export function OwnerAuthOverlay({ open, onAuthenticated }: OwnerAuthOverlayProp
             setToken(e.target.value);
             setError(null);
           }}
-          placeholder="输入 NEEKO_OWNER_ACCESS_TOKEN"
+          placeholder="输入 NEEKO_OWNER_TOKEN"
           disabled={submitting}
           aria-invalid={error ? true : undefined}
           aria-describedby={error ? 'neeko-owner-auth-error' : undefined}

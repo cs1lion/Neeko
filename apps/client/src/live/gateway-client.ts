@@ -94,7 +94,7 @@ export async function postOwnerLogin(
     return {
       ok: false,
       rateLimited: false,
-      error: '口令无效，请核对 NEEKO_OWNER_ACCESS_TOKEN',
+      error: '口令无效，请核对 NEEKO_OWNER_TOKEN',
     };
   }
 

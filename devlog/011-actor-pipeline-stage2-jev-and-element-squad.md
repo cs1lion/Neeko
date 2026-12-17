@@ -38,7 +38,7 @@ topics: ["stage2-cel-vrm", "motion-compositor", "full-duplex-voice", "qwen-audio
   - 5 通道 `.vrma` 编排、口型钳制与 18 槽位动作清单扩展：`apps/client/public/models/neeko_capabilities.json`、`apps/client/public/animations/`；
   - 协议与全双工网关/客户端语音管线：[packages/protocol/src/fast-decision.ts](../packages/protocol/src/fast-decision.ts)、[apps/gateway/src/voice/fast-decision-provider.ts](../apps/gateway/src/voice/fast-decision-provider.ts)、[apps/gateway/src/voice/voice-coordinator.ts](../apps/gateway/src/voice/voice-coordinator.ts)。
 - **Colab Pro `NVIDIA L4` 实测结果（[scripts/colab/qwen_audio_jev_lab.ipynb](../scripts/colab/qwen_audio_jev_lab.ipynb)）**：
-  - 在 `gy59321508@gmail.com`（Colab Pro、`L4 23034 MiB` + High-RAM）实跑常驻显存加载 `FunAudioLLM/Qwen-Audio-3.1-Jev-Tiny`（`torch.bfloat16`，冷加载 `14.2s`）；
+  - 在 Colab Pro（`L4 23034 MiB` + High-RAM）实跑常驻显存加载 `FunAudioLLM/Qwen-Audio-3.1-Jev-Tiny`（`torch.bfloat16`，冷加载 `14.2s`）；
   - 480ms 合成噪声音频常驻前向：`NOUL` `295.0ms`（人声概率 `0.0067`），`CHOICE` `302.5ms`（识别 `'noise'` 置信度 `0.9546`），`SCORE` `290.2ms`；
   - `JevStreamingSession` 160ms 步进（15 步，2.40s）在 PyTorch 回退路径（未编装 `flash-linear-attention` / `causal-conv1d`）下实测 **`P50 = 204.0ms`、`P95 = 274.3ms`**（首步冷启动 `418.4ms`，稳态 `195–212ms`）。
 - **混元 3D 全部 5 次低模产出验证（Blender 5.3 无头导出检视）**：
@@ -68,8 +68,8 @@ topics: ["stage2-cel-vrm", "motion-compositor", "full-duplex-voice", "qwen-audio
 <details>
 <summary>沟通细节与技术备忘</summary>
 
-- **双 Colab 账号对比实测**：`cs1lion2026@gmail.com` 仅开放免费 T4；`gy59321508@gmail.com` 实为已订阅 `Colab Pro`（剩余 `199.69` 计算单元），完整解锁 `L4` / `A100` / 高 RAM，且本轮测试完已主动断开 L4 运行时以节省额度。
-- **混元 3D 与 Google Flow 分工边界**：放弃了用全身图再抽混元 3D 的做法，改用 Google Flow `cs1lion2026@gmail.com` PRO 通道生成高洁净度原画与纯白底单件，再将当日 5/5 混元低模次数全部精准投向分指手套、桌面道具与两位新元素猫娘初版胚（`Xenia` / `Kira`）。
+- **双 Colab 账号对比实测**：免费账号仅开放免费 T4；已订阅 `Colab Pro` 的账号（剩余 `199.69` 计算单元），完整解锁 `L4` / `A100` / 高 RAM，且本轮测试完已主动断开 L4 运行时以节省额度。
+- **混元 3D 与 Google Flow 分工边界**：放弃了用全身图再抽混元 3D 的做法，改用 Google Flow PRO 通道生成高洁净度原画与纯白底单件，再将当日 5/5 混元低模次数全部精准投向分指手套、桌面道具与两位新元素猫娘初版胚（`Xenia` / `Kira`）。
 - **Notion 同步机制**：本地 `.env` 不存放私密 `NOTION_TOKEN` / `NOTION_DATABASE_ID`；仓库通过 `.github/workflows/sync-notion.yml` 在合入 `main`（改动 `devlog/**`）或手动触发时利用 GitHub Secrets 完成真实写入，本机通过 `pnpm devlog:sync -- --dry-run` 做结构零错验证。
 
 </details>
