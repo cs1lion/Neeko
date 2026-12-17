@@ -7,6 +7,10 @@
  *   M2: SelfEvo 2-Run Concurrent Orchestrator (fixed vs. pre-fix CE-01)
  *   M3: DeferredApproval CAS + Crash Recovery (fixed vs. pre-fix CE-03)
  *   M4: Worker Lease + Fencing 2-Worker Interleaving (safety + renewLease boundary)
+ *
+ * Usage:
+ *   node tests/regression/run-model-checks.mjs          # stdout JSON + exit code only
+ *   node tests/regression/run-model-checks.mjs --write  # also write model-check-results.json
  */
 
 import fs from 'node:fs';
@@ -406,8 +410,11 @@ const results = {
   ],
 };
 
-const outPath = path.join(__dirname, 'model-check-results.json');
-fs.writeFileSync(outPath, `${JSON.stringify(results, null, 2)}\n`, 'utf8');
+const shouldWrite = process.argv.includes('--write');
+if (shouldWrite) {
+  const outPath = path.join(__dirname, 'model-check-results.json');
+  fs.writeFileSync(outPath, `${JSON.stringify(results, null, 2)}\n`, 'utf8');
+}
 console.log(JSON.stringify(results, null, 2));
 
 const fixedModels = results.models.filter((m) => !m.model.includes('PREFIX'));

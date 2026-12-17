@@ -25,19 +25,24 @@ Neeko is an always-on 3D digital lifeform running in a cloud microVM (`instabox.
 
 ## 2. Monorepo Boundaries (STRICT)
 
-Node 22+ `pnpm` workspace with TypeScript `strict: true`:
+Node 22+ `pnpm` workspace with TypeScript `strict: true` — **12 workspace modules** (`6 packages` + `6 apps`), plus top-level `soul/` and `devlog/`:
 
 | Package / Dir | Responsibility | Strict Boundary |
 | :--- | :--- | :--- |
-| `packages/protocol` | Single source of truth for Zod schemas (`avatar`, `emotion`, `always-on`, `providers`, `realtime`, `remote-task`, `room`, `voice`), deterministic `emotion-engine.ts`, and provider/adapter/plugin interfaces | **Zero** network I/O, **zero** AI vendor SDK imports |
-| `packages/memory` | Markdown + YAML frontmatter durable memory (`memory-store.ts`, `dreaming.ts`, `atomic-fs.ts`) and structured JSON mood/task state | 100% unit-testable offline without LLMs |
+| `packages/protocol` | Single source of truth for Zod schemas (`avatar`, `emotion`, `always-on`, `providers`, `realtime`, `remote-task`, `room`, `voice`, `fast-decision`), deterministic `emotion-engine.ts`, and provider/adapter/plugin interfaces | **Zero** network I/O, **zero** AI vendor SDK imports (`zod` only) |
+| `packages/memory` | Markdown + YAML frontmatter durable memory (`memory-store.ts`, `dreaming.ts`, `atomic-fs.ts`), `hot_state.sqlite` WAL hot-state store + JSON checkpoint export, and SQLite memory repository (`storage/sqlite-repo.ts`, `engine/`) | 100% unit-testable offline without LLMs; depends only on `protocol` + `zod` |
+| `packages/live2d` | 2D Live2D runtime engine, 19-dimensional expression/deformer controller, and procedural motion sequencing | Isolated from `three`, React, and `@pixiv/*`; depends only on `protocol` |
+| `packages/rendering-core` | Shared Three.js / VRM anime shaders (Face SDF, eye parallax, desktop cel) and `RenderingProfile` definitions (`g4_anime`, etc.) | Rendering primitives only (`three`, `@pixiv/three-vrm`); zero app or network coupling |
+| `packages/vrm-adapter` | VRM 1.0 pose presets, idle retargeting, model normalizer, and sidecar map adapter | Thin adapter over `rendering-core` + Three/VRM; zero app or network coupling |
 | `packages/telemetry` | OTel Node tracer bootstrap (`init.ts`), async per-service JSONL (`jsonl-exporter.ts`), optional Phoenix OTLP dual-write, W3C `traceparent` helpers, and record redaction | Zero AI vendor SDK imports; consumed by Gateway/Brain/MCP Host only. `apps/client` stays zero-OTel-SDK with its local `createW3CTraceparent()` |
-| `apps/client` | Mobile-first (iOS Safari/PWA) 3D VRM room: headless `src/engine/` (`AvatarRuntime`), R3F adapter `src/scene/`, WebAudio/Worklets `src/audio/`, HUD `src/components/` | **Never** import AI vendor SDKs or store secrets; follow [apps/client/AGENTS.md](../apps/client/AGENTS.md) |
-| `apps/gateway` | Always-online public edge server: owner auth/CSRF, static asset streaming, IM adapters (`ChannelHub`), `/ws` & `/ws/voice` bridges, `VoiceSessionCoordinator`, email proxy, InstaBox wake & cron patrol | Stateless edge; holds Tier 2 credentials; follow [apps/gateway/AGENTS.md](../apps/gateway/AGENTS.md) |
-| `apps/brain` | Always-on core inside `instabox.sh` (or local): `node:sqlite` Inbox/Timers/Outbox/Approvals/RemoteTasks (`brain-core.ts`, `governed-brain.ts`), OpenAI-Compatible dual brain, SSRF-pinned tools, nightly Dreaming | **Never** stores raw long-lived third-party keys on disk; follow [apps/brain/AGENTS.md](../apps/brain/AGENTS.md) |
-| `apps/mcp-host` (Epic #25 complete — Phases 1–5) | Remote execution machine: standalone stateless Streamable-HTTP MCP Server (`tasks.submit/status/cancel/steer/approve`) for long-horizon coding-agent tasks and the isolated social browser domain, speaking the `remote-task` protocol (short submit + HMAC-signed webhook callbacks + `tasks.status` fallback polling); fail-closed Bearer auth, sanitized subprocess env, three-tier `BrowserActionPolicy` for social actions | Physically isolated deployment via `deploy/mcp-host/docker-compose.yml`; `coding-sandbox` (no persisted personal credentials) and `browser-runtime` (own persistent login volume, private CDP, loopback-only noVNC first-login) live on disjoint networks and volumes with zero shared secrets |
-| `soul/` | Human-readable evolving persona & rules (`SOUL.md`) dynamically loaded by Brain | Versioned in Git |
-| `devlog/` | Numbered development diaries (`001-xxx.md`) optionally synced to Notion via `pnpm devlog:sync` | Narrative + verification log |
+| `apps/client` | Mobile-first (iOS Safari/PWA) 3D VRM + 2D Live2D hot-swappable room: headless `src/engine/` (`AvatarRuntime`), R3F adapter `src/scene/`, Live2D canvas, WebAudio/Worklets `src/audio/`, HUD `src/components/` | **Never** import AI vendor SDKs or store secrets; depends on `live2d`, `protocol`, `rendering-core`, `vrm-adapter`; follow [apps/client/AGENTS.md](../apps/client/AGENTS.md) |
+| `apps/gateway` | Always-online public edge server: owner auth/CSRF, static asset streaming, IM adapters (`ChannelHub`), `/ws` & `/ws/voice` bridges, `VoiceSessionCoordinator` (with Fast Brain v2 instant commands, partial prewarm, early tool dispatch & adaptive endpointing), email proxy, InstaBox wake & cron patrol | Stateless edge; holds Tier 2 credentials; depends on `protocol`, `telemetry`; follow [apps/gateway/AGENTS.md](../apps/gateway/AGENTS.md) |
+| `apps/brain` | Always-on core inside `instabox.sh` (or local): `node:sqlite` Inbox/Timers/Outbox/Approvals/RemoteTasks (`brain-core.ts`, `governed-brain.ts`, `brain-store.ts` + `split-brain-store.ts` routing to `@neeko/memory`), OpenAI-Compatible dual brain, SSRF-pinned tools, nightly Dreaming | **Never** stores raw long-lived third-party keys on disk; depends on `memory`, `protocol`, `telemetry`; follow [apps/brain/AGENTS.md](../apps/brain/AGENTS.md) |
+| `apps/mcp-host` (Epic #25 complete — Phases 1–5) | Remote execution machine: standalone stateless Streamable-HTTP MCP Server (`tasks.submit/status/cancel/steer/approve`) for long-horizon coding-agent tasks and the isolated social browser domain, speaking the `remote-task` protocol (short submit + HMAC-signed webhook callbacks + `tasks.status` fallback polling); fail-closed Bearer auth, sanitized subprocess env, three-tier `BrowserActionPolicy` for social actions | Physically isolated deployment via `deploy/mcp-host/docker-compose.yml`; `coding-sandbox` (no persisted personal credentials) and `browser-runtime` (own persistent login volume, private CDP, loopback-only noVNC first-login) live on disjoint networks and volumes with zero shared secrets; depends on `protocol`, `telemetry` |
+| `apps/rendering-lab` | Offline LookDev viewport & shader QA bench for G0–G6 material/lighting iteration | Dev/offline rendering tool; depends on `rendering-core`, `vrm-adapter` |
+| `apps/showcase` | Zero-API-key side-by-side 2D Live2D + 3D VRM comparison showcase shell | Presentation shell wrapping `client`, `live2d`, `protocol`; zero backend secrets |
+| `soul/` | Human-readable evolving persona & rules (`SOUL.md`) dynamically loaded by Brain | Versioned in Git (non-workspace) |
+| `devlog/` | Numbered development diaries (`001-xxx.md`) optionally synced to Notion via `pnpm devlog:sync` | Narrative + verification log (non-workspace) |
 
 ---
 
@@ -109,4 +114,39 @@ Node 22+ `pnpm` workspace with TypeScript `strict: true`:
 - **Three isolation domains, three secret sets**: `mcp-host` (control plane: `NEEKO_MCP_HOST_AUTH_TOKEN`, `NEEKO_MCP_CALLBACK_SECRET`, `state/`), `coding-sandbox` (only `NEEKO_SANDBOX_WORKER_TOKEN` + the CLI's own model key), `browser-runtime` (profile volume only). They meet on separate compose networks; the coding CLI's cwd is `<workspace>/<jobId>`, never the state directory.
 - **Env allowlist is a denylist-backed opt-in**: `sanitizeChildEnv()` forwards `BASE_ENV_ALLOWLIST` plus operator-listed names, and unconditionally drops `NEEKO_MCP_*` / `NEEKO_SANDBOX_*` / `NEEKO_LLM_*` / `NEEKO_GITHUB_*` / `X11VNC_*` etc. — third-party keys like `OPENAI_API_KEY` reach the CLI only when explicitly listed.
 - **Browser request guard**: every request inside the page context passes `assertBrowserUrlSafe()` (scheme, credentials, private/CGNAT/metadata IPs, sensitive paths, optional domain allowlist); a public URL that redirects into the intranet is aborted mid-flight, and CDP sessions never close the shared browser.
+
+---
+
+## 5. Formalized System Invariants & Counterexample Guardrails (Phase 5 SSOT)
+
+> **Single Source of Truth**: Invariant numbering (`INV-01..INV-12`) and counterexample regression probes (`CE-01..CE-05`) are canonically defined by the executable suite `tests/regression/system-invariants.test.ts` and the zero-dependency explicit-state BFS model checker `tests/regression/run-model-checks.mjs` (stdout-only by default; pass `--write` to emit `model-check-results.json`).
+
+### 5.1 System Invariants (`INV-01..INV-12`)
+
+| ID | Module / Scope | Invariant | Verification Level | Linked CE / Model |
+| :--- | :--- | :--- | :---: | :---: |
+| `INV-01` | `packages/protocol` · `apps/brain` | RemoteTask FSM enforces absorbing terminal states (`completed`/`failed`/`cancelled`), no regression to `queued`, and SQLite rejects post-terminal transitions | `MODEL_CHECKED` | `M1` (6 states / 36 pairs) |
+| `INV-02` | `apps/brain/src/self-evo-orchestrator.ts` | Self-Evo FSM has no self-loops or post-terminal exits; synchronous pre-`await` reservations block concurrent `startDevRun`/`openPullRequest` TOCTOU races and enforce `maxConcurrentSelfDev` | `MODEL_CHECKED` | `CE-01` · `M2` |
+| `INV-03` | `apps/brain/src/self-evo-orchestrator.ts` | Self-Evo cost accounting fails closed on `NaN`, negative, or non-finite `costUsdMicros`, aborting the run before opening any PR | `PROPERTY_TESTED` | `CE-02` |
+| `INV-04` | `apps/brain/src/brain-store.ts` | DeferredApproval CAS allows at most one execution claim (`WHERE status = 'pending'`), and terminal states (`executed`/`rejected`/`expired`/`failed`) are immutable under `finalizeApproval` | `MODEL_CHECKED` | `CE-03` · `M3` |
+| `INV-05` | `apps/gateway/src/webhook-verify.ts` · `apps/mcp-host/src/auth.ts` | GitHub/MCP-Host HMAC verifiers, Email webhook secret check, and MCP-Host Bearer auth fail closed on empty/whitespace secrets and reject stale replay timestamps | `PROPERTY_TESTED` | `CE-04` |
+| `INV-06` | `apps/brain/src/brain-store.ts` | Single-active worker lease ownership and fencing: superseded leases are rejected on `renewLease`, `claimPendingEvents`, and `completeEvent`; reclaimed events cannot double-commit | `MODEL_CHECKED` | `M4` (2-worker BFS) |
+| `INV-07` | `packages/memory/src/memory-store.ts` | `hot_state.sqlite` WAL is authoritative across crash-without-export restarts; recovering WAL rows marks snapshot dirty flags so the next clean `close({ exportSnapshots: true })` flushes `mood_state.json` | `TESTED_BUT_NOT_PROVEN` | `CE-05` |
+| `INV-08` | `apps/brain/src/security.ts` · `apps/brain/src/self-evo-guard.ts` | Exhaustive finite-domain zero-trust proof: `UNTRUSTED_EVENT_SOURCES` are unconditionally coerced to `untrusted` (`16` combinations) and `evaluateTaintFirewall` permits only untainted `owner_instruction` or anonymized `telemetry_aggregate` (`84` combinations) | `PROVEN` | `100` finite-domain cases |
+| `INV-09` | `packages/memory` | Voice compact context strictly obeys `min(MAX_VOICE_MEMORY_TOKENS, maxTokens)`, `truncateToTokenBudget` is monotonic, and deterministic prefix / IM hot-context renderers are permutation-invariant | `PROPERTY_TESTED` | — |
+| `INV-10` | `apps/brain/src/outbox.ts` | Outbox enforces `00:00–07:00` quiet-hours downgrade to `silent_log` (except `urgent`), topic dedup throttling, and single-active call invite + post-expiry cooldown | `TESTED_BUT_NOT_PROVEN` | — |
+| `INV-11` | `apps/gateway/src/owner-auth.ts` | `OwnerAuthManager` enforces production token floor (`>= 24` chars), tamper-evident 30-day HMAC cookies, login rate-limiting (10 attempts / 15m), and same-origin / `X-Neeko-Client` CSRF protection | `PROPERTY_TESTED` | — |
+| `INV-12` | `apps/brain/src/remote-task-coordinator.ts` | `RemoteTaskReconcileScheduler` is non-reentrant (never overlaps concurrent ticks) and stops its timer immediately when idle or disposed | `TESTED_BUT_NOT_PROVEN` | — |
+
+### 5.2 Closed Counterexamples (`CE-01..CE-05`, Reproducible on `main@a2605da`)
+
+| CE | Invariant | Module | Baseline Defect | Root-Cause Fix |
+| :--- | :---: | :--- | :--- | :--- |
+| `CE-01` | `INV-02` | `apps/brain/src/self-evo-orchestrator.ts` | Concurrent `startDevRun`/`openPullRequest` bypassed async guards before the first `await`, double-starting runs and exceeding `maxConcurrentSelfDev` | Added synchronous in-flight reservations (`inFlightRunIds`, `inFlightStartDevCount`, `inFlightOpenPrCount`) released in `finally` |
+| `CE-02` | `INV-03` | `apps/brain/src/self-evo-orchestrator.ts` | `costUsdMicros: NaN` bypassed `>` budget checks (`NaN > limit === false`) and opened a PR with zero recorded cost | Added fail-closed guard `!Number.isFinite(costUsdMicros) \|\| costUsdMicros < 0` -> `abortAndThrow('invalid_cost_usd_micros')` |
+| `CE-03` | `INV-04` | `apps/brain/src/brain-store.ts` | `finalizeApproval` lacked a non-terminal SQL guard, letting late timeouts overwrite `executed` approvals to `failed` and wipe `executionSummary` | Added `AND status IN ('pending', 'executing')` CAS guard; returns `null` when `changes !== 1` |
+| `CE-04` | `INV-05` | `apps/gateway/src/webhook-verify.ts` | Empty secret `""` was treated as a valid HMAC key, allowing forged signatures to pass verification | Added fail-closed empty/whitespace secret guard across `verifyGitHubSignature256`, `verifyEmailWebhookSecret`, and `verifyMcpHostSignature` |
+| `CE-05` | `INV-07` | `packages/memory/src/memory-store.ts` | After a crash with committed WAL rows but no JSON export, restarting and cleanly closing skipped `mood_state.json` export because dirty flags stayed `false` | `FileMemoryStore.init()` sets `pastMessagesDirty` / `moodStateDirty` when loading existing `hot_state.sqlite` WAL rows |
+
+> **Documented `M4` Boundary**: `renewLease(holder)` in `SqliteBrainStore` can refresh a holder's own expired lease if no other worker has acquired it yet (preserved for fake-clock compatibility); `completeEvent` fencing (`assertLeaseActive` + owner match) still guarantees zero double-commits across all 21 reachable 2-worker states.
 

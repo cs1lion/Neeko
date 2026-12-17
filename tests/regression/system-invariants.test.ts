@@ -55,7 +55,7 @@ import {
  * Encodes INV-01..INV-12 across state machines, concurrency/fencing, security
  * boundaries, crash-recovery WAL/checkpoint consistency, budget bounds, and
  * resource lifecycle guarantees. Includes regression probes for real
- * counterexamples discovered on main@a2605da (CE-01..CE-04).
+ * counterexamples discovered on main@a2605da (CE-01..CE-05).
  */
 
 class ManualClock implements Clock {
@@ -510,9 +510,9 @@ describe('Phase 5 — System Invariants & Counterexample Verification (INV-01..I
   });
 
   // ---------------------------------------------------------------------------
-  // INV-07: Hot-State SQLite WAL Authority & Crash-Without-Export Recovery
+  // INV-07 & CE-05: Hot-State SQLite WAL Authority & Crash-Without-Export Recovery
   // ---------------------------------------------------------------------------
-  it('INV-07: FileMemoryStore recovers authoritative state from hot_state.sqlite even after ungraceful close without JSON export', async () => {
+  it('INV-07 (CE-05): FileMemoryStore recovers authoritative state from hot_state.sqlite even after ungraceful close without JSON export', async () => {
     const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'neeko-inv07-'));
     const clock = new ManualClock('2026-12-17T06:00:00.000Z');
     try {
