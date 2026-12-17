@@ -13,7 +13,7 @@
     "dev:mcp-host": "pnpm --filter @neeko/mcp-host dev",
     "dev:showcase": "pnpm --filter @neeko/showcase dev",
     "dev:live": "tsx scripts/dev-live.ts",
-    "typecheck": "pnpm -r typecheck && tsc -p tsconfig.scripts.json --noEmit && tsc -p tsconfig.tests.json --noEmit",
+    "typecheck": "node scripts/ci/run-typecheck.mjs",
     "lint:arch": "vitest run tests/architecture/invariants.test.ts",
     "ci:hygiene": "node scripts/ci/check-hygiene.mjs && node --test scripts/ci/check-hygiene.test.mjs",
     "capabilities:check": "node scripts/ci/check-capabilities.mjs && node --test scripts/ci/check-capabilities.test.mjs",

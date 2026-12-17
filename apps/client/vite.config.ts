@@ -170,20 +170,42 @@ export default defineConfig(({ mode }) => {
       target: 'es2022',
       sourcemap: false,
       chunkSizeWarningLimit: 900,
-      rollupOptions: {
+      rolldownOptions: {
         output: {
-          manualChunks(id) {
-            if (id.includes('@pixiv/three-vrm')) return 'vrm';
-            if (
-              id.includes('three/build') ||
-              id.includes("three\\build") ||
-              id.includes('three/examples') ||
-              id.includes("three\\examples")
-            ) {
-              return 'three';
-            }
-            if (id.includes('@react-three/fiber')) return 'r3f';
-            return undefined;
+          codeSplitting: {
+            includeDependenciesRecursively: false,
+            groups: [
+              {
+                name: 'vrm',
+                test: /@pixiv[\\/]three-vrm/,
+                priority: 40,
+              },
+              {
+                name: 'three-addons',
+                test: /three[\\/]examples[\\/]/,
+                priority: 35,
+              },
+              {
+                name: 'three-core',
+                test: /[\\/]node_modules[\\/](?:\.pnpm[\\/][^\\/]+[\\/]node_modules[\\/])?three[\\/]build[\\/]/,
+                priority: 30,
+              },
+              {
+                name: 'r3f',
+                test: /@react-three[\\/]|react-reconciler/,
+                priority: 25,
+              },
+              {
+                name: 'react-vendor',
+                test: /[\\/]node_modules[\\/](?:\.pnpm[\\/][^\\/]+[\\/]node_modules[\\/])?(?:react|react-dom|scheduler)[\\/]/,
+                priority: 20,
+              },
+              {
+                name: 'protocol-vendor',
+                test: /[\\/]node_modules[\\/](?:\.pnpm[\\/][^\\/]+[\\/]node_modules[\\/])?zod[\\/]/,
+                priority: 15,
+              },
+            ],
           },
         },
       },

@@ -3,10 +3,7 @@ import { useFrame, useThree } from '@react-three/fiber';
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import {
-  computeTurntableLightPosition,
-  computeTurntableLightPositionInto,
-} from '../engine/lookdev-qa.js';
+import { computeTurntableLightPositionInto } from '../engine/lookdev-qa.js';
 import {
   buildCyberLoftGeometries,
   LOFT_ROOF_PITCH_RAD,
@@ -480,23 +477,23 @@ export function CyberCreamLoft({
       if (g7LayeredLighting) {
         // D2: Facing-aware warm front-left fill lifts skin & separates Neeko from dark Loft backdrop
         const avatarFacingDeg = (frame.locomotion.yaw * 180) / Math.PI;
-        const [fx, fy, fz] = computeTurntableLightPosition(
+        computeTurntableLightPositionInto(
+          fillLightRef.current.position,
           avatarFacingDeg - 38,
           16,
           3.2,
           1.1,
         );
-        fillLightRef.current.position.set(fx, fy, fz);
         fillLightRef.current.color.setRGB(1.0, 0.9333, 0.9647);
         fillLightRef.current.intensity = 0.56;
       } else if (animeLayeredLighting) {
-        const [fx, fy, fz] = computeTurntableLightPosition(
+        computeTurntableLightPositionInto(
+          fillLightRef.current.position,
           bridge.lookDevQa.turntableAzimuthDeg - 95,
           18,
           3.2,
           1.1,
         );
-        fillLightRef.current.position.set(fx, fy, fz);
         fillLightRef.current.color.setRGB(0.7373, 0.7843, 1.0);
         fillLightRef.current.intensity = 0.42;
       } else {

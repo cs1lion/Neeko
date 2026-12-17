@@ -3,6 +3,9 @@ import {
   createInitialEmotionState,
   emotionToAvatarHint,
 } from '@neeko/protocol';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { ActivityDirector, ActivityPriorityStack } from '../activity-director.js';
 import { AvatarRuntime } from '../avatar-runtime.js';
@@ -149,5 +152,13 @@ describe('M8.1 useFrame zero-allocation contracts (P1-4, P1-5, P1-6)', () => {
     expect(out.x).toBeCloseTo(ex, 10);
     expect(out.y).toBeCloseTo(ey, 10);
     expect(out.z).toBeCloseTo(ez, 10);
+  });
+
+  it('P1-6: CyberCreamLoft.tsx never calls allocating computeTurntableLightPosition in useFrame', () => {
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    const loftPath = path.resolve(here, '../../scene/CyberCreamLoft.tsx');
+    const source = fs.readFileSync(loftPath, 'utf8');
+    expect(source).not.toMatch(/\bcomputeTurntableLightPosition\s*\(/);
+    expect(source).toMatch(/\bcomputeTurntableLightPositionInto\s*\(/);
   });
 });
