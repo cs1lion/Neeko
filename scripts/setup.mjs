@@ -5,7 +5,7 @@
  *   2. Bootstraps `.env` from `.env.example` (only if absent) with a generated local
  *      `NEEKO_INTERNAL_TOKEN` and zero-lockout dev auth defaults
  *   3. Verifies bundled 2D Live2D runtime assets in `apps/client/public/neeko-assets/`
- *   4. Verifies or downloads the default G7 3D VRM model (`neeko_g4_v2.vrm`)
+ *   4. Verifies or downloads the default Neeko v3 3D VRM model (`neeko_v3.vrm`)
  *   5. Prints the exact next commands to launch Neeko
  */
 import crypto from 'node:crypto';
