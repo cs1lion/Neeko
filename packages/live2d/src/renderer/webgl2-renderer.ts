@@ -91,13 +91,16 @@ export class NeekoWebGL2Renderer {
   private readonly canvas: HTMLCanvasElement;
   private readonly gl: WebGL2RenderingContext;
   private readonly manifest: RigManifest;
+  private readonly meshes: Map<string, CompiledPartMesh>;
+  private readonly texturesByPartId: Map<string, HTMLImageElement | ImageBitmap>;
   private readonly partsGpu = new Map<string, GpuPartResource>();
+  private readonly stateById = new Map<string, PartFrameState>();
 
-  private readonly mainProg: WebGLProgram;
-  private readonly maskProg: WebGLProgram;
-  private readonly wireProg: WebGLProgram;
+  private mainProg!: WebGLProgram;
+  private maskProg!: WebGLProgram;
+  private wireProg!: WebGLProgram;
 
-  private readonly mainLoc: Record<
+  private mainLoc!: Record<
     | "uCanvasSize"
     | "uViewportSize"
     | "uCameraPan"
@@ -118,11 +121,11 @@ export class NeekoWebGL2Renderer {
     | "uHeadYawPitch",
     WebGLUniformLocation | null
   >;
-  private readonly maskLoc: Record<
+  private maskLoc!: Record<
     "uCanvasSize" | "uViewportSize" | "uCameraPan" | "uCameraZoom" | "uTex" | "uOpacity",
     WebGLUniformLocation | null
   >;
-  private readonly wireLoc: Record<
+  private wireLoc!: Record<
     "uCanvasSize" | "uViewportSize" | "uCameraPan" | "uCameraZoom" | "uWireColor",
     WebGLUniformLocation | null
   >;
@@ -153,7 +156,15 @@ export class NeekoWebGL2Renderer {
     }
     this.gl = gl;
     this.manifest = manifest;
+    this.meshes = meshes;
+    this.texturesByPartId = texturesByPartId;
 
+    this.initGpuResources();
+    this.resize();
+  }
+
+  private initGpuResources(): void {
+    const gl = this.gl;
     this.mainProg = createProgram(gl, MAIN_VERTEX_SHADER, MAIN_FRAGMENT_SHADER);
     this.maskProg = createProgram(gl, MAIN_VERTEX_SHADER, MASK_FRAGMENT_SHADER);
     this.wireProg = createProgram(gl, MAIN_VERTEX_SHADER, WIREFRAME_FRAGMENT_SHADER);
@@ -196,16 +207,29 @@ export class NeekoWebGL2Renderer {
       uWireColor: gl.getUniformLocation(this.wireProg, "uWireColor"),
     };
 
-    for (const part of manifest.parts) {
-      const mesh = meshes.get(part.id);
-      const img = texturesByPartId.get(part.id);
+    this.partsGpu.clear();
+    for (const part of this.manifest.parts) {
+      const mesh = this.meshes.get(part.id);
+      const img = this.texturesByPartId.get(part.id);
       if (!mesh || !img) {
         throw new Error(`Missing mesh or texture for part: ${part.id}`);
       }
       this.partsGpu.set(part.id, this.createPartGpuResource(mesh, img));
     }
+  }
 
+  /** Rebuilds all WebGL2 programs, textures, buffers, and mask FBO after `webglcontextrestored`. */
+  restoreContext(): boolean {
+    if (this.gl.isContextLost()) {
+      return false;
+    }
+    this.maskFbo = null;
+    this.maskTex = null;
+    this.fboWidth = 0;
+    this.fboHeight = 0;
+    this.initGpuResources();
     this.resize();
+    return true;
   }
 
   private createPartGpuResource(
@@ -266,6 +290,7 @@ export class NeekoWebGL2Renderer {
   }
 
   resize(): void {
+    if (this.gl.isContextLost()) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const rect = this.canvas.getBoundingClientRect();
     const w = Math.max(1, Math.round(rect.width * dpr));
@@ -312,9 +337,56 @@ export class NeekoWebGL2Renderer {
     return this.canvas.toDataURL("image/png");
   }
 
+  private rasterizeClipBaseToFbo(
+    baseId: string,
+    cw: number,
+    ch: number,
+    vw: number,
+    vh: number,
+    panX: number,
+    panY: number,
+    zoom: number,
+  ): boolean {
+    const baseState = this.stateById.get(baseId);
+    const baseGpu = this.partsGpu.get(baseId);
+    if (!baseState || !baseState.visible || !baseGpu) {
+      return false;
+    }
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.maskFbo);
+    gl.viewport(0, 0, vw, vh);
+    gl.disable(gl.BLEND);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+
+    gl.useProgram(this.maskProg);
+    gl.uniform2f(this.maskLoc.uCanvasSize, cw, ch);
+    gl.uniform2f(this.maskLoc.uViewportSize, vw, vh);
+    gl.uniform2f(this.maskLoc.uCameraPan, panX, panY);
+    gl.uniform1f(this.maskLoc.uCameraZoom, zoom);
+    gl.uniform1f(this.maskLoc.uOpacity, baseState.opacity);
+
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, baseGpu.texture);
+    gl.uniform1i(this.maskLoc.uTex, 0);
+
+    gl.bindVertexArray(baseGpu.vao);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, baseGpu.indexBuffer);
+    gl.drawElements(gl.TRIANGLES, baseGpu.indexCount, gl.UNSIGNED_SHORT, 0);
+    gl.bindVertexArray(null);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, vw, vh);
+    gl.enable(gl.BLEND);
+    return true;
+  }
+
   render(snapshot: FrameSnapshot, camera: CameraState): void {
     const gl = this.gl;
-    this.resize();
+    if (gl.isContextLost()) return;
+    if (this.canvas.width <= 0 || this.canvas.height <= 0 || !this.maskFbo) {
+      this.resize();
+    }
     const vw = this.canvas.width;
     const vh = this.canvas.height;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -324,9 +396,9 @@ export class NeekoWebGL2Renderer {
     const cw = this.manifest.canvas.width;
     const ch = this.manifest.canvas.height;
 
-    const stateById = new Map<string, PartFrameState>();
+    this.stateById.clear();
     for (const ps of snapshot.parts) {
-      stateById.set(ps.id, ps);
+      this.stateById.set(ps.id, ps);
       if (!ps.visible) continue;
       const gpu = this.partsGpu.get(ps.id);
       if (!gpu) continue;
@@ -343,41 +415,6 @@ export class NeekoWebGL2Renderer {
     gl.clear(gl.COLOR_BUFFER_BIT);
 
     let activeMaskBase: string | null = null;
-
-    const rasterizeClipBaseToFbo = (baseId: string): boolean => {
-      const baseState = stateById.get(baseId);
-      const baseGpu = this.partsGpu.get(baseId);
-      if (!baseState || !baseState.visible || !baseGpu) {
-        return false;
-      }
-      gl.bindFramebuffer(gl.FRAMEBUFFER, this.maskFbo);
-      gl.viewport(0, 0, vw, vh);
-      gl.disable(gl.BLEND);
-      gl.clearColor(0, 0, 0, 0);
-      gl.clear(gl.COLOR_BUFFER_BIT);
-
-      gl.useProgram(this.maskProg);
-      gl.uniform2f(this.maskLoc.uCanvasSize, cw, ch);
-      gl.uniform2f(this.maskLoc.uViewportSize, vw, vh);
-      gl.uniform2f(this.maskLoc.uCameraPan, panX, panY);
-      gl.uniform1f(this.maskLoc.uCameraZoom, zoom);
-      gl.uniform1f(this.maskLoc.uOpacity, baseState.opacity);
-
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, baseGpu.texture);
-      gl.uniform1i(this.maskLoc.uTex, 0);
-
-      gl.bindVertexArray(baseGpu.vao);
-      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, baseGpu.indexBuffer);
-      gl.drawElements(gl.TRIANGLES, baseGpu.indexCount, gl.UNSIGNED_SHORT, 0);
-      gl.bindVertexArray(null);
-
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      gl.viewport(0, 0, vw, vh);
-      gl.enable(gl.BLEND);
-      activeMaskBase = baseId;
-      return true;
-    };
 
     gl.useProgram(this.mainProg);
     gl.uniform2f(this.mainLoc.uCanvasSize, cw, ch);
@@ -403,8 +440,9 @@ export class NeekoWebGL2Renderer {
       let useClip = 0;
       if (ps.clipping && ps.clipBase) {
         if (activeMaskBase !== ps.clipBase) {
-          const ok = rasterizeClipBaseToFbo(ps.clipBase);
+          const ok = this.rasterizeClipBaseToFbo(ps.clipBase, cw, ch, vw, vh, panX, panY, zoom);
           if (!ok) continue;
+          activeMaskBase = ps.clipBase;
           gl.useProgram(this.mainProg);
         }
         useClip = 1;

@@ -53,6 +53,7 @@ export function Live2DCanvas({
     total: 0,
   });
   const [ready, setReady] = useState(false);
+  const [contextLost, setContextLost] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [cameraPreset, setCameraPreset] = useState<CameraPresetId>('bust');
   const cameraPresetRef = useRef<CameraPresetId>(cameraPreset);
@@ -72,6 +73,16 @@ export function Live2DCanvas({
       onProgress(loaded, total) {
         if (!cancelled) {
           setProgress({ loaded, total });
+        }
+      },
+      onContextLost() {
+        if (!cancelled) {
+          setContextLost(true);
+        }
+      },
+      onContextRestored() {
+        if (!cancelled) {
+          setContextLost(false);
         }
       },
       onFrame(snapshot, fps) {
@@ -165,6 +176,10 @@ export function Live2DCanvas({
     onPokeRef.current?.(zone);
   };
 
+  const handlePointerCancel = () => {
+    pointerDownRef.current = null;
+  };
+
   const pct =
     progress.total > 0 ? Math.min(100, Math.round((progress.loaded / progress.total) * 100)) : 0;
 
@@ -177,11 +192,12 @@ export function Live2DCanvas({
         ref={canvasRef}
         onPointerDown={handlePointerDown}
         onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerCancel}
         className="h-full w-full cursor-pointer touch-none active:cursor-grabbing"
       />
 
       {/* Compact 2D camera framing pill (top-left below telemetry pill) */}
-      <div className="pointer-events-none fixed left-3 top-14 z-20 flex items-center gap-1.5 sm:left-4">
+      <div className="pointer-events-none fixed left-3 top-14 z-20 flex items-center gap-1.5 neeko-safe-top sm:left-4">
         <div
           role="toolbar"
           aria-label="2D Live2D 镜头"
@@ -233,6 +249,16 @@ export function Live2DCanvas({
                 style={{ width: `${pct}%` }}
               />
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* WebGL2 context-lost recovery veil */}
+      {contextLost && !errorMsg && (
+        <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-slate-950/70 px-4 backdrop-blur-sm">
+          <div className="neeko-pill-glass flex items-center gap-2 rounded-2xl border border-amber-300/25 bg-slate-900/90 px-4 py-3 text-xs font-medium text-amber-100 shadow-2xl">
+            <span className="neeko-spinner" aria-hidden="true" />
+            <span>正在恢复 2D 渲染上下文…</span>
           </div>
         </div>
       )}

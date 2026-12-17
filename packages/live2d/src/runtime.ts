@@ -30,6 +30,8 @@ export interface NeekoPlayerOptions {
   initialSettings?: Partial<EngineSettings>;
   onProgress?: (loaded: number, total: number) => void;
   onFrame?: (snapshot: FrameSnapshot, fps: number) => void;
+  onContextLost?: () => void;
+  onContextRestored?: () => void;
 }
 
 export interface ShowcasePlaybackState {
@@ -132,17 +134,62 @@ export async function createNeekoLive2DPlayer(
   let fpsFrames = 0;
   let currentFps = 60;
   let disposed = false;
+  let hidden = typeof document !== "undefined" ? Boolean(document.hidden) : false;
+  let contextLost = false;
   let latestSnapshot: FrameSnapshot | null = null;
   let showcasePlaying = false;
   let showcaseLoop = false;
   let showcaseTimeSec = 0;
   let showcasePhase = SHOWCASE_CLIP_V1.keyframes[0]?.phase ?? "";
 
+  const stopLoop = () => {
+    if (rafId !== 0) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+  };
+
+  const scheduleNextFrame = () => {
+    if (disposed || hidden || contextLost || rafId !== 0) return;
+    rafId = requestAnimationFrame(loop);
+  };
+
   const onResize = () => renderer.resize();
   window.addEventListener("resize", onResize);
 
+  const onVisibilityChange = () => {
+    hidden = typeof document !== "undefined" ? Boolean(document.hidden) : false;
+    if (hidden) {
+      stopLoop();
+      return;
+    }
+    lastTime = performance.now();
+    scheduleNextFrame();
+  };
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", onVisibilityChange);
+  }
+
+  const onContextLost = (ev: Event) => {
+    ev.preventDefault();
+    contextLost = true;
+    stopLoop();
+    options.onContextLost?.();
+  };
+  const onContextRestored = () => {
+    contextLost = false;
+    if (renderer.restoreContext()) {
+      lastTime = performance.now();
+      scheduleNextFrame();
+      options.onContextRestored?.();
+    }
+  };
+  canvas.addEventListener("webglcontextlost", onContextLost);
+  canvas.addEventListener("webglcontextrestored", onContextRestored);
+
   const loop = (now: number) => {
-    if (disposed) return;
+    rafId = 0;
+    if (disposed || hidden || contextLost) return;
     const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
     lastTime = now;
 
@@ -198,9 +245,9 @@ export async function createNeekoLive2DPlayer(
     renderer.render(snapshot, pointer.camera);
     options.onFrame?.(snapshot, currentFps);
 
-    rafId = requestAnimationFrame(loop);
+    scheduleNextFrame();
   };
-  rafId = requestAnimationFrame(loop);
+  scheduleNextFrame();
 
   return {
     manifest,
@@ -301,8 +348,13 @@ export async function createNeekoLive2DPlayer(
     },
     dispose() {
       disposed = true;
-      cancelAnimationFrame(rafId);
+      stopLoop();
       window.removeEventListener("resize", onResize);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+      }
+      canvas.removeEventListener("webglcontextlost", onContextLost);
+      canvas.removeEventListener("webglcontextrestored", onContextRestored);
       lipSync.stop();
       pointer.dispose();
       renderer.dispose();
