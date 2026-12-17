@@ -93,7 +93,7 @@ export async function createNeekoLive2DPlayer(
   canvas: HTMLCanvasElement,
   options: NeekoPlayerOptions = {},
 ): Promise<NeekoLive2DPlayer> {
-  const baseUrl = (options.assetBaseUrl ?? "/neeko-assets").replace(/\/$/, "");
+  const baseUrl = (options.assetBaseUrl ?? "/neeko-assets/v3").replace(/\/$/, "");
 
   const [manifestRes, meshesRes] = await Promise.all([
     fetch(`${baseUrl}/neeko_rig_manifest.json`),

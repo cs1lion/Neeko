@@ -60,6 +60,8 @@ describe('Client preferences storage fault tolerance', () => {
       expect(sanitized.lookTuning.brightnessMultiplier).toBe(0.5);
       expect(sanitized.lookTuning.rimLightIntensity).toBe(1);
       expect(sanitized.lookTuning.shadeSoftnessOffset).toBe(-0.25);
+      expect(sanitized.live2dSetId).toBe('v3');
+      expect(sanitized.neekoModelId).toBe('v3');
     } finally {
       Object.defineProperty(globalThis, 'window', {
         configurable: true,
@@ -89,11 +91,15 @@ describe('Client preferences storage fault tolerance', () => {
         cameraMode: 'follow',
         qualityTier: 'ultra',
         neonTheme: 'sakura_glow',
+        live2dSetId: 'classic-v2',
+        neekoModelId: 'g7',
       });
       const loaded = loadClientPreferences();
       expect(loaded.cameraMode).toBe('follow');
       expect(loaded.qualityTier).toBe('ultra');
       expect(loaded.neonTheme).toBe('sakura_glow');
+      expect(loaded.live2dSetId).toBe('classic-v2');
+      expect(loaded.neekoModelId).toBe('g7');
     } finally {
       Object.defineProperty(globalThis, 'window', {
         configurable: true,

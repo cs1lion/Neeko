@@ -104,7 +104,12 @@ import {
   type TelemetrySnapshot,
 } from './scene/scene-bridge.js';
 import { ClientSessionOrchestrator } from './session/client-session-orchestrator.js';
-import type { NeekoLive2DPlayer } from '@neeko/live2d';
+import {
+  normalizeLive2DSetId,
+  resolveLive2DSet,
+  type Live2DAssetSetId,
+  type NeekoLive2DPlayer,
+} from '@neeko/live2d';
 import type { FoleyCategory } from './audio/foley-bank.js';
 import {
   BodyHotSwapController,
@@ -147,6 +152,73 @@ function resolveInitialBodyMode(prefMode: ClientBodyMode): ClientBodyMode {
     // Ignore malformed query string
   }
   return prefMode;
+}
+
+type NeekoVrmModelId = 'v3' | 'g7' | 'g4' | 'legacy';
+type RequestedVrmModel = 'sample' | NeekoVrmModelId;
+
+const NEEKO_VRM_URLS: Readonly<Record<NeekoVrmModelId, string>> = {
+  v3: '/models/neeko_v3.vrm',
+  g7: '/models/neeko_g4_v2.vrm',
+  g4: '/models/neeko_g4_v1.vrm',
+  legacy: '/models/neeko.vrm',
+};
+
+const NEEKO_VRM_FALLBACK_CHAINS: Readonly<Record<NeekoVrmModelId, readonly string[]>> = {
+  v3: [NEEKO_VRM_URLS.v3, NEEKO_VRM_URLS.g7, NEEKO_VRM_URLS.g4, NEEKO_VRM_URLS.legacy],
+  g7: [NEEKO_VRM_URLS.g7, NEEKO_VRM_URLS.g4, NEEKO_VRM_URLS.legacy],
+  g4: [NEEKO_VRM_URLS.g4, NEEKO_VRM_URLS.legacy],
+  legacy: [NEEKO_VRM_URLS.legacy],
+};
+
+type CharacterPresetId = 'v3' | 'classic';
+type NeekoModelAvailability = 'unknown' | 'available' | 'missing';
+
+function parseRequestedCharacterPreset(): CharacterPresetId | null {
+  if (typeof window === 'undefined') return null;
+  const raw = new URLSearchParams(window.location.search).get('character')?.trim().toLowerCase();
+  if (raw === 'v3' || raw === 'new' || raw === 'latest') return 'v3';
+  if (raw === 'classic' || raw === 'v2' || raw === 'g7' || raw === 'old') return 'classic';
+  return null;
+}
+
+function parseRequestedVrmModel(): RequestedVrmModel | null {
+  if (typeof window === 'undefined') return null;
+  const raw = new URLSearchParams(window.location.search).get('model')?.trim().toLowerCase();
+  if (raw === 'sample' || raw === 'v3' || raw === 'g7' || raw === 'g4' || raw === 'legacy') {
+    return raw;
+  }
+  const preset = parseRequestedCharacterPreset();
+  if (preset === 'v3') return 'v3';
+  if (preset === 'classic') return 'g7';
+  return null;
+}
+
+function resolveInitialLive2DSetId(prefSetId: Live2DAssetSetId): Live2DAssetSetId {
+  if (typeof window === 'undefined') return prefSetId;
+  try {
+    const raw = new URLSearchParams(window.location.search).get('live2d');
+    const explicit = normalizeLive2DSetId(raw);
+    if (explicit) return explicit;
+    const preset = parseRequestedCharacterPreset();
+    if (preset === 'v3') return 'v3';
+    if (preset === 'classic') return 'classic-v2';
+    return prefSetId;
+  } catch {
+    return prefSetId;
+  }
+}
+
+async function tryLoadVrmChain(
+  urls: readonly string[],
+  renderer: Parameters<typeof tryLoadDefaultVrm>[1],
+  profile: RenderingProfile,
+): Promise<LoadedVrmAsset | null> {
+  for (const url of urls) {
+    const loaded = await tryLoadDefaultVrm(url, renderer, profile);
+    if (loaded) return loaded;
+  }
+  return null;
 }
 
 /** True while a desktop drag carries files (as opposed to text/selections). */
@@ -247,6 +319,10 @@ export function App({ onCallAccepted }: AppProps = {}) {
   );
   const bodyModeRef = useRef<ClientBodyMode>(bodyMode);
   bodyModeRef.current = bodyMode;
+  const [live2dSetId, setLive2dSetId] = useState<Live2DAssetSetId>(() =>
+    resolveInitialLive2DSetId(initialPrefs.live2dSetId),
+  );
+  const selectedLive2DSet = resolveLive2DSet(live2dSetId);
   const hotSwapRef = useRef<BodyHotSwapController | null>(null);
   const live2dPlayerRef = useRef<NeekoLive2DPlayer | null>(null);
   const [outfitVisibility, setOutfitVisibility] = useState<OutfitVisibilityMap>(() => ({
@@ -331,12 +407,20 @@ export function App({ onCallAccepted }: AppProps = {}) {
   const dragDepthRef = useRef(0);
   const toastIdRef = useRef(0);
   const [activeModelPreset, setActiveModelPreset] = useState<'sample' | 'neeko'>(() => {
-    if (typeof window === 'undefined') return 'neeko';
-    return new URLSearchParams(window.location.search).get('model') === 'sample'
-      ? 'sample'
-      : 'neeko';
+    return parseRequestedVrmModel() === 'sample' ? 'sample' : 'neeko';
+  });
+  const [neekoVrmModelId, setNeekoVrmModelId] = useState<NeekoVrmModelId>(() => {
+    const requested = parseRequestedVrmModel();
+    if (requested === 'v3' || requested === 'g7' || requested === 'g4' || requested === 'legacy') {
+      return requested;
+    }
+    if (requested === 'sample') return 'v3';
+    return initialPrefs.neekoModelId;
   });
   const [modelSwitching, setModelSwitching] = useState(false);
+  const [neekoModelAvailability, setNeekoModelAvailability] = useState<
+    Readonly<Record<'v3' | 'g7', NeekoModelAvailability>>
+  >({ v3: 'unknown', g7: 'unknown' });
   const vrmAssetRef = useRef<LoadedVrmAsset | null>(null);
 
   const hudDockRef = useRef<HTMLDivElement | null>(null);
@@ -1095,8 +1179,20 @@ export function App({ onCallAccepted }: AppProps = {}) {
       neonTheme,
       showTelemetry,
       bodyMode,
+      live2dSetId,
+      neekoModelId: neekoVrmModelId === 'g7' ? 'g7' : 'v3',
     });
-  }, [lookTuning, initialPrefs.cameraPreset, cameraMode, qualityTier, neonTheme, showTelemetry, bodyMode]);
+  }, [
+    lookTuning,
+    initialPrefs.cameraPreset,
+    cameraMode,
+    qualityTier,
+    neonTheme,
+    showTelemetry,
+    bodyMode,
+    live2dSetId,
+    neekoVrmModelId,
+  ]);
 
   // Cross-visit continuity spawn + last-visit timestamp tracking
   useEffect(() => {
@@ -1153,38 +1249,22 @@ export function App({ onCallAccepted }: AppProps = {}) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Load default `/models/neeko.vrm` and progressive `/animations/manifest.json` independently
-  // so VRM mounts immediately without waiting for ~4.4 MB of optional gesture/dance clips.
+  // Load the default 3D VRM (Neeko v3, with classic G7 / G4 / legacy fallback chain)
+  // and progressive `/animations/manifest.json` independently so VRM mounts immediately
+  // without waiting for ~4.4 MB of optional gesture/dance clips.
   useEffect(() => {
     if (!rendererReady) return;
     const renderer = bridgeRef.current.glRenderer;
     if (!renderer) return;
     let cancelled = false;
-    const requestedModel = new URLSearchParams(window.location.search).get('model');
-    const defaultVrmUrl =
+    const requestedModel = parseRequestedVrmModel();
+    const defaultVrmUrls =
       requestedModel === 'sample'
-        ? '/models/sample_anime.vrm'
-        : requestedModel === 'legacy'
-          ? '/models/neeko.vrm'
-          : requestedModel === 'g4'
-            ? '/models/neeko_g4_v1.vrm'
-            : '/models/neeko_g4_v2.vrm';
+        ? ['/models/sample_anime.vrm']
+        : NEEKO_VRM_FALLBACK_CHAINS[neekoVrmModelId];
 
     const activeProfile = resolveClientRenderingProfile(renderingProfileIdRef.current);
-    void tryLoadDefaultVrm(defaultVrmUrl, renderer, activeProfile)
-      .then((asset) =>
-        asset ??
-        (defaultVrmUrl === '/models/neeko_g4_v2.vrm'
-          ? tryLoadDefaultVrm('/models/neeko_g4_v1.vrm', renderer, activeProfile)
-          : null),
-      )
-      .then((asset) =>
-        asset ??
-        (defaultVrmUrl !== '/models/neeko.vrm'
-          ? tryLoadDefaultVrm('/models/neeko.vrm', renderer, activeProfile)
-          : null),
-      )
-      .then((loaded) => {
+    void tryLoadVrmChain(defaultVrmUrls, renderer, activeProfile).then((loaded) => {
       if (cancelled) {
         disposeLoadedVrm(loaded);
         return;
@@ -1264,14 +1344,11 @@ export function App({ onCallAccepted }: AppProps = {}) {
       if (!renderer) return;
       setModelSwitching(true);
       try {
-        const url = target === 'neeko' ? '/models/neeko_g4_v2.vrm' : '/models/sample_anime.vrm';
         const activeProfile = resolveClientRenderingProfile(renderingProfileIdRef.current);
         const loaded =
-          (await tryLoadDefaultVrm(url, renderer, activeProfile)) ??
-          (target === 'neeko'
-            ? (await tryLoadDefaultVrm('/models/neeko_g4_v1.vrm', renderer, activeProfile)) ??
-              (await tryLoadDefaultVrm('/models/neeko.vrm', renderer, activeProfile))
-            : null);
+          target === 'neeko'
+            ? await tryLoadVrmChain(NEEKO_VRM_FALLBACK_CHAINS[neekoVrmModelId], renderer, activeProfile)
+            : await tryLoadDefaultVrm('/models/sample_anime.vrm', renderer, activeProfile);
         if (!loaded) {
           showToast('模型加载失败，请检查模型文件是否存在', 'error', 3000);
           return;
@@ -1284,7 +1361,11 @@ export function App({ onCallAccepted }: AppProps = {}) {
         setActiveModelPreset(target);
         disposeLoadedVrm(previous);
         showToast(
-          target === 'neeko' ? '已切换至 Neeko 模型' : '已切换至标准二次元样模',
+          target === 'neeko'
+            ? neekoVrmModelId === 'g7'
+              ? '已切换至 Neeko G7 经典模型'
+              : '已切换至 Neeko v3 模型'
+            : '已切换至标准二次元样模',
           'success',
           2200,
         );
@@ -1292,7 +1373,138 @@ export function App({ onCallAccepted }: AppProps = {}) {
         setModelSwitching(false);
       }
     },
-    [modelSwitching, showToast],
+    [modelSwitching, neekoVrmModelId, showToast],
+  );
+
+  const handleSwitchNeekoModel = useCallback(
+    async (nextId: 'v3' | 'g7') => {
+      if (modelSwitching) return;
+      if (nextId === neekoVrmModelId && activeModelPreset === 'neeko') return;
+      const renderer = bridgeRef.current.glRenderer;
+      if (!renderer) return;
+      setModelSwitching(true);
+      try {
+        const activeProfile = resolveClientRenderingProfile(renderingProfileIdRef.current);
+        const loaded = await tryLoadDefaultVrm(
+          NEEKO_VRM_URLS[nextId],
+          renderer,
+          activeProfile,
+        );
+        if (!loaded) {
+          showToast(
+            nextId === 'v3'
+              ? 'Neeko v3 模型加载失败，可先执行 pnpm assets:vrm'
+              : 'G7 经典模型加载失败，可执行 pnpm assets:vrm --set g7',
+            'error',
+            3200,
+          );
+          return;
+        }
+        const previous = vrmAssetRef.current;
+        vrmAssetRef.current = loaded;
+        bridgeRef.current.modelMetrics = loaded.metrics;
+        bridgeRef.current.scheduler.markActivity(performance.now());
+        setVrmAsset(loaded);
+        setNeekoVrmModelId(nextId);
+        setActiveModelPreset('neeko');
+        disposeLoadedVrm(previous);
+        showToast(
+          nextId === 'v3' ? '已切换至 Neeko v3' : '已切换至 G7 经典模型',
+          'success',
+          2200,
+        );
+      } finally {
+        setModelSwitching(false);
+      }
+    },
+    [activeModelPreset, modelSwitching, neekoVrmModelId, showToast],
+  );
+
+  // Probe local VRM file availability so CreatorDrawer can show a clear "未下载" badge
+  useEffect(() => {
+    if (!drawerOpen) return;
+    let cancelled = false;
+    const probe = async (url: string): Promise<NeekoModelAvailability> => {
+      try {
+        const res = await fetch(url, { method: 'HEAD', cache: 'no-cache' });
+        if (!res.ok) return 'missing';
+        const contentType = (res.headers.get('content-type') ?? '').toLowerCase();
+        return contentType.includes('text/html') ? 'missing' : 'available';
+      } catch {
+        return 'missing';
+      }
+    };
+    void Promise.all([probe(NEEKO_VRM_URLS.v3), probe(NEEKO_VRM_URLS.g7)]).then(([v3, g7]) => {
+      if (!cancelled) {
+        setNeekoModelAvailability({ v3, g7 });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [drawerOpen]);
+
+  const handleSwitchCharacterSet = useCallback(
+    async (preset: CharacterPresetId) => {
+      const target2d: Live2DAssetSetId = preset === 'classic' ? 'classic-v2' : 'v3';
+      const target3d: 'v3' | 'g7' = preset === 'classic' ? 'g7' : 'v3';
+      setLive2dSetId(target2d);
+      const renderer = bridgeRef.current.glRenderer;
+      if (!renderer || modelSwitching) {
+        setNeekoVrmModelId(target3d);
+        showToast(
+          preset === 'classic' ? '已切换至经典套装' : '已切换至 Neeko v3 套装',
+          'success',
+          2200,
+        );
+        return;
+      }
+      if (target3d === neekoVrmModelId && activeModelPreset === 'neeko') {
+        showToast(
+          preset === 'classic' ? '已切换至经典套装（2D + 3D）' : '已切换至 Neeko v3 套装（2D + 3D）',
+          'success',
+          2200,
+        );
+        return;
+      }
+      setModelSwitching(true);
+      try {
+        const activeProfile = resolveClientRenderingProfile(renderingProfileIdRef.current);
+        const loaded = await tryLoadDefaultVrm(
+          NEEKO_VRM_URLS[target3d],
+          renderer,
+          activeProfile,
+        );
+        if (!loaded) {
+          setNeekoModelAvailability((prev) => ({ ...prev, [target3d]: 'missing' }));
+          showToast(
+            target3d === 'g7'
+              ? '2D 已切至经典 v2；3D G7 未下载（可执行 pnpm assets:vrm --set g7）'
+              : '2D 已切至 Neeko v3；3D v3 未下载（可执行 pnpm assets:vrm）',
+            'error',
+            3600,
+          );
+          return;
+        }
+        const previous = vrmAssetRef.current;
+        vrmAssetRef.current = loaded;
+        bridgeRef.current.modelMetrics = loaded.metrics;
+        bridgeRef.current.scheduler.markActivity(performance.now());
+        setVrmAsset(loaded);
+        setNeekoVrmModelId(target3d);
+        setActiveModelPreset('neeko');
+        setNeekoModelAvailability((prev) => ({ ...prev, [target3d]: 'available' }));
+        disposeLoadedVrm(previous);
+        showToast(
+          preset === 'classic' ? '已联动切换至经典套装（2D + 3D）' : '已联动切换至 Neeko v3 套装（2D + 3D）',
+          'success',
+          2400,
+        );
+      } finally {
+        setModelSwitching(false);
+      }
+    },
+    [activeModelPreset, modelSwitching, neekoVrmModelId, showToast],
   );
 
   const handleRenderingProfileChange = useCallback(
@@ -1311,25 +1523,11 @@ export function App({ onCallAccepted }: AppProps = {}) {
       if (!renderer) return;
       setModelSwitching(true);
       try {
-        const requestedModel =
-          typeof window !== 'undefined'
-            ? new URLSearchParams(window.location.search).get('model')
-            : null;
-        const neekoDefaultUrl =
-          requestedModel === 'legacy'
-            ? '/models/neeko.vrm'
-            : requestedModel === 'g4'
-              ? '/models/neeko_g4_v1.vrm'
-              : '/models/neeko_g4_v2.vrm';
-        const url = activeModelPreset === 'neeko' ? neekoDefaultUrl : '/models/sample_anime.vrm';
-        const loaded =
-          (await tryLoadDefaultVrm(url, renderer, nextProfile)) ??
-          (url === '/models/neeko_g4_v2.vrm'
-            ? (await tryLoadDefaultVrm('/models/neeko_g4_v1.vrm', renderer, nextProfile)) ??
-              (await tryLoadDefaultVrm('/models/neeko.vrm', renderer, nextProfile))
-            : url === '/models/neeko_g4_v1.vrm'
-              ? await tryLoadDefaultVrm('/models/neeko.vrm', renderer, nextProfile)
-              : null);
+        const urls =
+          activeModelPreset === 'neeko'
+            ? NEEKO_VRM_FALLBACK_CHAINS[neekoVrmModelId]
+            : ['/models/sample_anime.vrm'];
+        const loaded = await tryLoadVrmChain(urls, renderer, nextProfile);
         if (!loaded) {
           showToast('渲染管线切换后模型重载失败', 'error', 3000);
           return;
@@ -1357,7 +1555,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
         setModelSwitching(false);
       }
     },
-    [activeModelPreset, modelSwitching, showToast],
+    [activeModelPreset, modelSwitching, neekoVrmModelId, showToast],
   );
 
   const handleRendererReady = useCallback(() => {
@@ -1708,6 +1906,16 @@ export function App({ onCallAccepted }: AppProps = {}) {
     [syncLive2DAmbientExpression],
   );
 
+  const handleLive2DSetChange = useCallback(
+    (nextId: Live2DAssetSetId) => {
+      if (nextId === live2dSetId) return;
+      setLive2dSetId(nextId);
+      const nextSet = resolveLive2DSet(nextId);
+      showToast(`2D 立绘已切换至 ${nextSet.label}`, 'success', 2000);
+    },
+    [live2dSetId, showToast],
+  );
+
   const handleLive2DPoke = useCallback((zone: 'head' | 'body') => {
     hotSwapRef.current?.getLive2DRealizer()?.triggerPokeReaction(zone);
     bridgeRef.current.onPokeVisualCallback?.(zone);
@@ -1811,6 +2019,9 @@ export function App({ onCallAccepted }: AppProps = {}) {
           }
         >
           <Live2DCanvas
+            assetBaseUrl={selectedLive2DSet.assetBaseUrl}
+            assetSetId={live2dSetId}
+            onAssetSetChange={handleLive2DSetChange}
             showTelemetry={showTelemetry}
             onPlayerReady={handleLive2DPlayerReady}
             onPoke={handleLive2DPoke}
@@ -2106,6 +2317,11 @@ export function App({ onCallAccepted }: AppProps = {}) {
         voiceState={voiceState}
         vrmAsset={vrmAsset}
         vrmLoading={vrmLoading}
+        live2dSetId={live2dSetId}
+        onCharacterSetChange={(preset) => void handleSwitchCharacterSet(preset)}
+        neekoModelId={neekoVrmModelId === 'g7' ? 'g7' : 'v3'}
+        neekoModelAvailability={neekoModelAvailability}
+        onNeekoModelChange={(id) => void handleSwitchNeekoModel(id)}
         onPickVrmFile={(file) => void handlePickVrmFile(file)}
         onResetToPlaceholder={handleResetToPlaceholder}
         showTelemetry={showTelemetry}

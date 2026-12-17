@@ -8,7 +8,7 @@ Neeko 是一个 always-on 的 3D/2D 数字生命体：运行在 InstaBox 云微�
 
 ```bash
 pnpm install
-pnpm setup          # 自动生成本地 .env、校验内置 Live2D 资产、拉取默认 G7 3D VRM 模型
+pnpm setup          # 自动生成本地 .env、校验内置双套 Live2D 资产、拉取默认 Neeko v3 3D VRM 模型
 # 打开根目录 .env，在 Tier 1 必填区填入 NEEKO_LLM_API_KEY（支持 DeepSeek / OpenRouter / Gemini）
 pnpm dev:live       # 单终端一键启动 Brain + Gateway + Web 客户端（http://localhost:5173）
 ```
@@ -18,16 +18,26 @@ pnpm dev:live       # 单终端一键启动 Brain + Gateway + Web 客户端（ht
 > - 本地开发模式默认关闭登录弹窗；若需公网部署或启用鉴权，请在 `.env` 中取消注释 `NEEKO_OWNER_TOKEN`（≥24 位随机字符）并按需配置 `NEEKO_TRUST_PROXY=true`（仅在受信任反向代理后开启）。
 > - **零 API Key 体验 2D Live2D + 3D VRM 对照舞台**：直接运行 `pnpm dev:showcase` 并打开 `http://localhost:5180`。
 
-### 角色资产说明
-- **2D Live2D（开箱内置）**：完整 64 个运行时资产（清单 + 62 张部件 PNG，共 10.66 MiB）已内置在 `apps/client/public/neeko-assets/`，外机克隆即可切换 2D 模式。仅在本地重绘外部 rig 工作区时才需设置 `NEEKO_LIVE2D_ROOT`。
-- **3D VRM（Release 按需拉取）**：默认 G7 模型 `neeko_g4_v2.vrm`（24.10 MiB）不入 Git 历史，由 `pnpm setup` 或 `pnpm assets:vrm` 自动从 GitHub Release 拉取并校验 SHA-256；离线或未拉取时客户端会自动降级为内置 3D 角色 `FallbackNeeko`，也支持直接拖入本地 `.vrm` 文件热切换。
+### 角色资产说明（双版本并存，默认新版）
+
+| 资产 | 默认（新） | 可切换经典版 | 切换入口 |
+| :--- | :--- | :--- | :--- |
+| **3D VRM** | `neeko_v3.vrm`（19,792,976 B / 18.88 MiB，Release `assets-vrm-v3`） | `neeko_g4_v2.vrm`（G7，25,271,104 B / 24.10 MiB，Release `assets-vrm-g7`） | 造物主调试 → 外观 → 角色形象套装（2D+3D 联动）或独立 3D 模型（带未下载体积角标）；URL `?character=v3\|classic` / `?model=v3\|g7` |
+| **2D Live2D** | `apps/client/public/neeko-assets/v3/`（v3.6，46 部件，单文件均 < 2 MiB） | `apps/client/public/neeko-assets/classic-v2/`（经典 v2，59 运行时部件 / 62 PNG，10.66 MiB） | 2D 模式左上角「立绘」胶囊；或 URL `?live2d=v3` / `?live2d=classic-v2`（showcase 同步支持联动与拆切） |
+
+- **2D Live2D（开箱内置两套）**：`apps/client/public/neeko-assets/sets.json` 声明平级目录（`v3/` 与 `classic-v2/`）及默认项（`default: "v3"`），`Live2DCanvas` / `Live2DStage` 按 `assetBaseUrl` 加载。仅在外部工作区实时预览时设置 `NEEKO_LIVE2D_V3_ROOT=D:/Neeko-Live2D/v3`（新版）或 `NEEKO_LIVE2D_ROOT=D:/Neeko-Live2D`（经典版）。
+- **3D VRM（统一清单 + Release 按需拉取）**：`.vrm` 不入 Git 历史，`apps/client/public/models/vrm-manifest.json` 作为单点真相源；`pnpm setup` / `pnpm assets:vrm` 默认拉取 `neeko_v3.vrm` 并校验 SHA-256（支持单 Tag `assets-vrm` 自动回退），`pnpm assets:vrm --set g7` 拉取经典 G7。启动加载链为 `v3 → g7 → g4 → legacy → FallbackNeeko`，显式切换不误回退，也支持直接拖入本地 `.vrm` 热切换。
+- **以后在外面优化后如何更新回 Neeko**：
+  - 2D：在 `D:\Neeko-Live2D\v3` 重新导出后执行 `pnpm assets:live2d -- --set v3 --from D:/Neeko-Live2D/v3`（只同步 manifest/meshes 与被引用 PNG，自动清理多余 PNG），再用 `--check` 复核并提交。
+  - 3D：在 `D:\charakuru-2.0.0\neeko_v3_base` 导出新 VRM 后覆盖 `apps/client/public/models/neeko_v3.vrm`，上传 `gh release upload assets-vrm-v3 apps/client/public/models/neeko_v3.vrm --clobber`，更新 `apps/client/public/models/vrm-manifest.json` 的 `bytes` / `sha256`，最后 `pnpm assets:vrm --set v3 --check`。
 
 常用门禁与工具命令：
 
 | 命令 | 作用 |
 | :--- | :--- |
-| `pnpm setup` | 一键初始化 `.env`、校验内置 Live2D 资产并拉取默认 VRM |
-| `pnpm assets:vrm` | 单独拉取或校验 `apps/client/public/models/neeko_g4_v2.vrm`（支持 `--check` / `--force`） |
+| `pnpm setup` | 一键初始化 `.env`、校验内置双套 Live2D 资产并拉取默认 `neeko_v3.vrm` |
+| `pnpm assets:vrm` | 拉取/校验 3D VRM（默认 `v3`；支持 `--set v3\|g7\|all`、`--check`、`--force`） |
+| `pnpm assets:live2d` | 从外部 Live2D 工作区同步内置 2D 资产（默认 `v3`；支持 `--set v3\|classic-v2\|all`、`--from <dir>`、`--check`） |
 | `pnpm typecheck` | 全仓 TypeScript 严格类型检查（含 scripts / tests / showcase） |
 | `pnpm lint:arch` | 架构不变量测试（`tests/architecture/invariants.test.ts`） |
 | `pnpm ci:hygiene` | 零依赖仓库卫生门禁 + 门禁自测（无需安装依赖） |

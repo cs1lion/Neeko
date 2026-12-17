@@ -416,7 +416,11 @@ export class NeekoMeshDeformer {
 
       // 1. Determine dynamic visibility & opacity
       let opacity = part.opacity / 255.0;
-      let visible = !(hiddenSet && hiddenSet.has(id));
+      // Only manifest-declared pose overlays (v3 `role: "pose"`, e.g. Pose_Heart_Hands)
+      // start hidden. Classic v2 also marks its dynamic layers (blush / mouth rig /
+      // expression eye layers / bang shadow) `visible: false`, but their visibility is
+      // driven explicitly below, so do not blanket-hide `visible: false` parts.
+      let visible = part.role !== "pose" && !(hiddenSet && hiddenSet.has(id));
 
       if (visible) {
         if (id === "Head_Neck") {

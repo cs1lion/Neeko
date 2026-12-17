@@ -93,6 +93,11 @@ interface CreatorDrawerProps {
 
   vrmAsset: LoadedVrmAsset | null;
   vrmLoading: boolean;
+  live2dSetId?: 'v3' | 'classic-v2';
+  onCharacterSetChange?: (preset: 'v3' | 'classic') => void;
+  neekoModelId?: 'v3' | 'g7';
+  neekoModelAvailability?: Readonly<Record<'v3' | 'g7', 'unknown' | 'available' | 'missing'>>;
+  onNeekoModelChange?: (id: 'v3' | 'g7') => void;
   onPickVrmFile: (file: File) => void;
   onResetToPlaceholder: () => void;
 
@@ -352,6 +357,11 @@ export function CreatorDrawer({
   voiceState,
   vrmAsset,
   vrmLoading,
+  live2dSetId = 'v3',
+  onCharacterSetChange,
+  neekoModelId = 'v3',
+  neekoModelAvailability,
+  onNeekoModelChange,
   onPickVrmFile,
   onResetToPlaceholder,
   showTelemetry,
@@ -1672,6 +1682,89 @@ export function CreatorDrawer({
                 </div>
               )}
 
+              {onCharacterSetChange && (
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px] text-slate-400">
+                    <span>角色形象套装（2D + 3D 联动）</span>
+                    {((live2dSetId === 'v3' && neekoModelId === 'g7') ||
+                      (live2dSetId === 'classic-v2' && neekoModelId === 'v3')) && (
+                      <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-amber-200">
+                        当前混搭
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(
+                      [
+                        { id: 'v3', label: 'Neeko v3（默认）' },
+                        { id: 'classic', label: '经典版（v2 + G7）' },
+                      ] as const
+                    ).map((preset) => {
+                      const selected =
+                        preset.id === 'v3'
+                          ? live2dSetId === 'v3' && neekoModelId === 'v3'
+                          : live2dSetId === 'classic-v2' && neekoModelId === 'g7';
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          disabled={vrmLoading}
+                          aria-pressed={selected}
+                          onClick={() => onCharacterSetChange(preset.id)}
+                          className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-xl border py-1.5 text-[11px] font-medium disabled:opacity-50 ${
+                            selected
+                              ? 'border-sky-300/70 bg-sky-500/25 text-white'
+                              : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {onNeekoModelChange && (
+                <div className="space-y-1">
+                  <div className="text-[11px] text-slate-400">独立切换 3D VRM 模型</div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(
+                      [
+                        { id: 'v3', label: 'Neeko v3（默认）', sizeLabel: '19 MB' },
+                        { id: 'g7', label: 'G7 经典', sizeLabel: '24 MB' },
+                      ] as const
+                    ).map((option) => {
+                      const selected = neekoModelId === option.id;
+                      const missing = neekoModelAvailability?.[option.id] === 'missing';
+                      return (
+                        <button
+                          key={option.id}
+                          type="button"
+                          disabled={vrmLoading}
+                          aria-pressed={selected}
+                          onClick={() => onNeekoModelChange(option.id)}
+                          className={`neeko-option neeko-tap inline-flex flex-col items-center justify-center gap-0.5 rounded-xl border py-1.5 text-[11px] font-medium disabled:opacity-50 ${
+                            selected
+                              ? 'border-indigo-300/70 bg-indigo-500/30 text-white'
+                              : missing
+                                ? 'border-amber-400/25 bg-amber-500/10 text-amber-100 hover:bg-amber-500/15'
+                                : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+                          }`}
+                        >
+                          <span>{option.label}</span>
+                          {missing && (
+                            <span className="text-[10px] font-normal text-amber-300/90">
+                              未下载 · {option.sizeLabel}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               <input
                 ref={fileInputRef}
                 type="file"
@@ -1707,7 +1800,7 @@ export function CreatorDrawer({
                 )}
               </div>
               <p className="text-[11px] text-slate-400">
-                支持 VRM 1.0 / 0.x 原子热替换；桌面端也可直接拖入 .vrm 文件，或放置至 public/models/neeko.vrm。
+                支持 VRM 1.0 / 0.x 原子热替换；桌面端也可直接拖入 .vrm 文件，或放置至 public/models/neeko_v3.vrm（经典 G7 为 neeko_g4_v2.vrm）。
               </p>
             </div>
 

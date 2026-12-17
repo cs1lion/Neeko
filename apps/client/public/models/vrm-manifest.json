@@ -1,0 +1,32 @@
+{
+  "schema_version": "1.0.0",
+  "default": "v3",
+  "repo": "cs1lion/Neeko",
+  "unifiedReleaseTag": "assets-vrm",
+  "models": [
+    {
+      "id": "v3",
+      "label": "Neeko v3 (Cream Celestial Cat-Girl)",
+      "shortLabel": "Neeko v3（默认）",
+      "filename": "neeko_v3.vrm",
+      "url": "/models/neeko_v3.vrm",
+      "bytes": 19792976,
+      "sizeMb": 18.9,
+      "sha256": "88a5b528a1f443f1638cd32340b5eee24932635c7f7dfe57f72ac4ddc86dd03e",
+      "releaseTag": "assets-vrm-v3",
+      "downloadCommand": "pnpm assets:vrm"
+    },
+    {
+      "id": "g7",
+      "label": "G7 经典 (Neeko_Devil_Catgirl)",
+      "shortLabel": "G7 经典",
+      "filename": "neeko_g4_v2.vrm",
+      "url": "/models/neeko_g4_v2.vrm",
+      "bytes": 25271104,
+      "sizeMb": 24.1,
+      "sha256": "22d908ac4aff6532694737aa4e64adda1ce82af9a7d4a735b5b7b80beade347d",
+      "releaseTag": "assets-vrm-g7",
+      "downloadCommand": "pnpm assets:vrm --set g7"
+    }
+  ]
+}

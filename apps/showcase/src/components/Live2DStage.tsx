@@ -4,6 +4,7 @@ import { createNeekoLive2DPlayer } from '@neeko/live2d';
 
 export interface Live2DStageProps {
   gazeFollow: boolean;
+  assetBaseUrl?: string;
   onPlayerReady: (player: NeekoLive2DPlayer | null) => void;
   onFpsChange: (fps: number) => void;
   onStatusChange: (status: string) => void;
@@ -18,6 +19,7 @@ const CAMERA_PRESETS: ReadonlyArray<{ readonly id: CameraPresetId; readonly labe
 
 export function Live2DStage({
   gazeFollow,
+  assetBaseUrl = '/neeko-assets/v3',
   onPlayerReady,
   onFpsChange,
   onStatusChange,
@@ -60,10 +62,13 @@ export function Live2DStage({
     if (!canvas) return;
 
     let cancelled = false;
+    setReady(false);
+    setErrorMsg(null);
+    setProgress({ loaded: 0, total: 0 });
     onStatusChangeRef.current('2D 加载中…');
 
     void createNeekoLive2DPlayer(canvas, {
-      assetBaseUrl: '/neeko-assets',
+      assetBaseUrl,
       initialSettings: { gazeFollow: gazeFollowRef.current },
       onProgress(loaded, total) {
         if (!cancelled) {
@@ -108,7 +113,7 @@ export function Live2DStage({
       onPlayerReadyRef.current(null);
       p?.dispose();
     };
-  }, []);
+  }, [assetBaseUrl]);
 
   useEffect(() => {
     const player = playerRef.current;

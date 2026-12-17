@@ -2,7 +2,7 @@
 
 > **Rule**: Strictly ≤80 lines. Update at the end of every session/PR so any new session recovers exact progress in <2 minutes.
 
-- **Last Updated**: 2026-12-16 (`main` integrates PR #86/#87 + Fast Brain v2 P0 `b4f5161` + P1 voice `99e650d` + instant-command/prewarm hotfixes)
+- **Last Updated**: 2026-12-17 (`main` integrates turnkey assets onboarding + dual-character asset sets on `feat/dual-character-assets`: default `neeko_v3.vrm` + 2D Live2D v3 bundled, classic G7 / classic-v2 switchable)
 - **Active Plan**: **Fast Brain v2** ([docs/FAST_BRAIN_V2_PLAN.md](FAST_BRAIN_V2_PLAN.md)) P0 & P1 voice track complete (`GeminiDecisionProvider` / `OpenAiDecisionsProvider`, `VoiceBudgetTracker` billing, `voice.vad.endpoint_hint`, `voice.instant_command` end-to-end); M8 (`900f59b`) & CI governance ([ecosystem review](audit/ecosystem-enhancement-review-2026-12-16.md), [growth review](audit/growth-architecture-review-2026-12-16.md)) merged on `main`.
 - **Current Slice**: **Fast Brain v2 Hotfixes** `[x]` (`voice.instant_command` wired for mute/camera/2D↔3D/outfit, pure `barge_in_stop` silence without re-triggering LLM, 350ms partial prewarm window with in-flight reuse & fresh client dist build). Prior P0/P1 (`b4f5161`, `99e650d`) delivered Change-Gate, early tool dispatch, hosted typed adapters & adaptive VAD endpoint.
 - **Project Board (SSOT)**: [Neeko Evolution Board #1](https://github.com/users/cs1lion/projects/1) (sync at M-stage milestones per D-07)
@@ -26,11 +26,13 @@
 - **CI Governance & P0 Borrowings** `[x]`: PR #86 (`ceed618`) + Dependabot PR #87 (`b75fe0a`).
 - **Fast Brain v2 P0** `[x]`: Slice 1 (`8e56920`), Slice 2 & 3 (`6155730`), docs (`b08d4aa`) merged into `main` (`b4f5161`).
 - **Fast Brain v2 P1 Voice** `[x]`: `GeminiDecisionProvider` (`audio/wav` + text), `OpenAiDecisionsProvider` (text-only), `VoiceBudgetTracker.recordDecisionTokens`, adaptive VAD endpoint (`voice.vad.endpoint_hint`), and hotfixes (`voice.instant_command` E2E, pure `barge_in_stop` silence, 350ms partial prewarm window) merged into `main`.
+- **Dual Character Assets** `[x]`: `feat/dual-character-assets` bundles symmetric Live2D `v3/` (46 parts, lossless <2 MiB, default) & `classic-v2/` (59 parts) + `sets.json`; unified `vrm-manifest.json` (`neeko_v3.vrm` default + G7 classic, dual/single Release fallback, missing-model UI badge) + 2D/3D linked & independent toggles in client + showcase (`?character=`, `?live2d=`, `?model=`).
 
 ## 2. Next Concrete Step
-1. Optional live calibration of `NEEKO_FAST_DECISION_PROVIDER=gemini-decision` + `NEEKO_VOICE_ADAPTIVE_ENDPOINT=true` against Chinese voice samples.
-2. Optional P1 follow-up: evaluate IM 10% escalation Decision API adapter in `apps/brain` (zero changes to `packages/memory`).
-3. Act on [growth review](audit/growth-architecture-review-2026-12-16.md): triage Dependabot PRs #88–#92 and the 3 dirty retained worktrees / legacy `D:\Neeko-*` dirs with owner.
+1. Merge `feat/dual-character-assets` (dual asset sets default v3 + classic switchable) after review; verify v3 VRM/Live2D in real iPhone Safari.
+2. Optional live calibration of `NEEKO_FAST_DECISION_PROVIDER=gemini-decision` + `NEEKO_VOICE_ADAPTIVE_ENDPOINT=true` against Chinese voice samples.
+3. Optional P1 follow-up: evaluate IM 10% escalation Decision API adapter in `apps/brain` (zero changes to `packages/memory`).
+4. Act on [growth review](audit/growth-architecture-review-2026-12-16.md): triage Dependabot PRs #88–#92 and the 3 dirty retained worktrees / legacy `D:\Neeko-*` dirs with owner.
 
 ## 3. Reserved Span Inventory
 - Emitted now: `neeko.client.turn`, `neeko.im.turn`, `neeko.system.turn`, `neeko.voice.turn`, `gen_ai.chat`, `gen_ai.tool.call`, `neeko.mcp.execute`, `neeko.mcp.callback`, `neeko.memory.retrieve`, `neeko.memory.consolidate`, `neeko.jev.route`, `neeko.embodiment.act`.

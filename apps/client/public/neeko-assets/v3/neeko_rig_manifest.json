@@ -1,0 +1,1349 @@
+{
+  "schema_version": "1.0.0",
+  "character": "Neeko v3 (Cream Celestial Cat-Girl)",
+  "canvas": {
+    "width": 1752,
+    "height": 2336,
+    "mid_x": 876.0
+  },
+  "face_crop": {
+    "x0": 556,
+    "y0": 300,
+    "x1": 1196,
+    "y1": 940,
+    "crop_w": 640,
+    "crop_h": 640,
+    "base_w": 1752,
+    "base_h": 2336
+  },
+  "naming_convention": "Live2D_character_perspective (viewer_left=_R, viewer_right=_L, ASCII_only)",
+  "refinements": {
+    "closed_eyes_calibration": {
+      "enabled": true,
+      "preset": "v3_arc",
+      "dy_main": 30.0,
+      "squish_y": 0.89,
+      "outer_lift_main": 6.0,
+      "inner_lift_main": 2.5,
+      "happy_expr_brow_dy": 6.0,
+      "happy_expr_blush_dy": -6.0,
+      "closed_eye_y_span": [
+        578,
+        650
+      ],
+      "closed_eye_centroid_y": 606.0
+    },
+    "mouth_rig_parts": 5,
+    "v3_campaign": {
+      "base": "portrait_front.png",
+      "transform": {
+        "scale": 1.32,
+        "tx": 16.68,
+        "ty": 50.4
+      }
+    }
+  },
+  "groups_bottom_to_top": [
+    "Back_Layer",
+    "Body_Skirt",
+    "Torso_Accessories",
+    "Arms",
+    "Head_Base",
+    "Eye_R",
+    "Eye_L",
+    "Eyebrows",
+    "Mouth",
+    "Hair_Front"
+  ],
+  "part_count": 46,
+  "parts": [
+    {
+      "id": "Hair_Back_Main",
+      "file": "assets/parts/Hair_Back_Main.png",
+      "group": "Back_Layer",
+      "source_plate": "v3_procedural",
+      "bbox": [
+        675,
+        638,
+        1077,
+        911
+      ],
+      "width": 402,
+      "height": 273,
+      "opaque_pixels": 35684,
+      "pivot": [
+        876.0,
+        654.4
+      ],
+      "visible": true,
+      "clipping": false,
+      "clip_base": null,
+      "blend_mode": "normal",
+      "opacity": 255,
+      "parent_bone": "Head",
+      "physics_group": "hair_back",
+      "role": "default",
+      "z_index": 0.0
+    },
+    {
+      "id": "Cat_Tail",
+      "file": "assets/parts/Cat_Tail.png",
+      "group": "Back_Layer",
+      "source_plate": "v3_procedural",
+      "bbox": [
+        1380,
+        983,
+        1752,
+        1705
+      ],
+      "width": 372,
+      "height": 722,
+      "opaque_pixels": 118316,
+      "pivot": [
+        1497.0,
+        1686.0
+      ],
+      "visible": true,
+      "clipping": false,
+      "clip_base": null,
+      "blend_mode": "normal",
+      "opacity": 255,
+      "parent_bone": "Hip",
+      "physics_group": "tail",
+      "role": "extra_asset",
+      "z_index": 1.0
+    },
+    {
+      "id": "Skirt_Outer",
+      "file": "assets/parts/Skirt_Outer.png",
+      "group": "Body_Skirt",
+      "source_plate": "v3_procedural",
+      "bbox": [
+        247,
+        1528,
+        1534,
+        2336
+      ],
+      "width": 1287,
+      "height": 808,
+      "opaque_pixels": 681159,
+      "pivot": [
+        876.0,
+        1562.0
+      ],
+      "visible": true,
+      "clipping": false,
+      "clip_base": null,
+      "blend_mode": "normal",
+      "opacity": 255,
+      "parent_bone": "Hip",
+      "physics_group": "skirt_outer",
+      "role": "default",
+      "z_index": 2.0
+    },
+    {
+      "id": "Torso_Upper",
+      "file": "assets/parts/Torso_Upper.png",
+      "group": "Body_Skirt",
+      "source_plate": "v3_procedural",
+      "bbox": [
+        507,
+        723,
+        1292,
+        1693
+      ],
+      "width": 785,
+      "height": 970,
+      "opaque_pixels": 471082,
+      "pivot": [
+        876.0,
+        1667.0
+      ],
+      "visible": true,
+      "clipping": false,
+      "clip_base": null,
+      "blend_mode": "normal",
+      "opacity": 255,
+      "parent_bone": "Body",
+      "physics_group": null,
+      "role": "default",
+      "z_index": 3.0
+    },
+    {
+      "id": "Acc_Chest_Star_Brooch",
+      "file": "assets/parts/Acc_Chest_Star_Brooch.png",
+      "group": "Torso_Accessories",
+      "source_plate": "v3_procedural",
+      "bbox": [
+        824,
+        1122,
+        934,
+        1239
+      ],
+      "width": 110,
+      "height": 117,
+      "opaque_pixels": 4394,
+      "pivot": [
+        879.0,
+        1180.5
+      ],
+      "visible": true,
+      "clipping": false,
+      "clip_base": null,
+      "blend_mode": "normal",
+      "opacity": 255,
+      "parent_bone": "Body",
+      "physics_group": null,
+      "role": "default",
+      "z_index": 4.0
+    },
+    {
+      "id": "Acc_Choker_Pendant",
+      "file": "assets/parts/Acc_Choker_Pendant.png",
+      "group": "Torso_Accessories",
+      "source_plate": "v3_procedural",
+      "bbox": [
+        766,
+        846,
+        987,
+        973
+      ],
+      "width": 221,
+      "height": 127,
+      "opaque_pixels": 8090,
+      "pivot": [
+        876.5,
+        876.0
+      ],
+      "visible": true,
+      "clipping": false,
+      "clip_base": null,
+      "blend_mode": "normal",
+      "opacity": 255,
+      "parent_bone": "Neck",
+      "physics_group": "pendant",
+      "role": "default",
+      "z_index": 5.0
+    },
+    {
+      "id": "Arm_Forearm_R",
+      "file": "assets/parts/Arm_Forearm_R.png",
+      "group": "Arms",
+      "source_plate": "v3_procedural",
+      "bbox": [
+        181,
+        1140,
+        616,
+        2036
+      ],
+      "width": 435,
+      "height": 896,
+      "opaque_pixels": 201379,
+      "pivot": [
+        398.5,
+        1158.0
+      ],
+      "visible": true,
+      "clipping": false,
+      "clip_base": null,
+      "blend_mode": "normal",
+      "opacity": 255,
+      "parent_bone": "Arm_R",
+      "physics_group": "arm",
+      "role": "default",
+      "z_index": 6.0
+    },
+    {
+      "id": "Hand_R",
+      "file": "assets/parts/Hand_R.png",
+      "group": "Arms",
+      "source_plate": "v3_procedural",
+      "bbox": [
+        41,
+        2027,
+        351,
+        2259
+      ],
+      "width": 310,
+      "height": 232,
+      "opaque_pixels": 34334,
+      "pivot": [
+        196.0,
+        2039.0
+      ],
+      "visible": true,
+      "clipping": false,
+      "clip_base": null,
+      "blend_mode": "normal",
+      "opacity": 255,
+      "parent_bone": "Wrist_R",
+      "physics_group": "hand",
+      "role": "default",
+      "z_index": 7.0
+    },
+    {
+      "id": "Arm_Forearm_L",
+      "file": "assets/parts/Arm_Forearm_L.png",
+      "group": "Arms",
+      "source_plate": "v3_procedural",
+      "bbox": [
+        1130,
+        1151,
+        1563,
+        2011
+      ],
+      "width": 433,
+      "height": 860,
+      "opaque_pixels": 199078,
+      "pivot": [
+        1346.5,
+        1169.0
+      ],
+      "visible": true,
+      "clipping": false,
+      "clip_base": null,
+      "blend_mode": "normal",
+      "opacity": 255,
+      "parent_bone": "Arm_L",
+      "physics_group": "arm",
+      "role": "default",
+      "z_index": 8.0
+    },
+    {
+      "id": "Hand_L",
+      "file": "assets/parts/Hand_L.png",
+      "group": "Arms",
+      "source_plate": "v3_procedural",
+      "bbox": [
+        1407,
+        2002,
+        1716,
+        2255
+      ],
+      "width": 309,
+      "height": 253,
+      "opaque_pixels": 31415,
+      "pivot": [
+        1561.5,
+        2014.0
+      ],
+      "visible": true,
+      "clipping": false,
+      "clip_base": null,
+      "blend_mode": "normal",
+      "opacity": 255,
+      "parent_bone": "Wrist_L",
+      "physics_group": "hand",
+      "role": "default",
+      "z_index": 9.0
+    },
+    {
+      "id": "Pose_Heart_Hands",
+      "file": "assets/parts/Pose_Heart_Hands.png",
+      "group": "Pose",
+      "source_plate": "v3_procedural",
+      "bbox": [
+        526,
+        1023,
+        1226,
+        1584
+      ],
+      "width": 700,
+      "height": 561,
+      "opaque_pixels": 494700,
+      "pivot": [
+        876.0,
+        1303.5
+      ],
+      "visible": false,
+      "clipping": false,
+      "clip_base": null,
+      "blend_mode": "normal",
+      "opacity": 255,
+      "parent_bone": "Body",
+      "physics_group": null,
+      "role": "pose",
+      "z_index": 900.1
+    },
+    {
+      "id": "Head_Face",
+      "file": "assets/parts/Head_Face.png",
+      "group": "Head_Base",
+      "source_plate": "v3_procedural",
+      "bbox": [
+        529,
+        450,
+        1221,
+        849
+      ],
+      "width": 692,
+      "height": 399,
+      "opaque_pixels": 215903,
+      "pivot": [
+        876.0,
+        824.0
+      ],
+      "visible": true,
+      "clipping": false,
+      "clip_base": null,
+      "blend_mode": "normal",
+      "opacity": 255,
+      "parent_bone": "Head",
+      "physics_group": null,
+      "role": "default",
+      "z_index": 11.0
+    },
+    {
+      "id": "Expr_Blush_R",
+      "file": "assets/parts/Expr_Blush_R.png",
+      "group": "Head_Base",
+      "source_plate": "v3_procedural",
+      "bbox": [
+        671,
+        680,
+        744,
+        721
+      ],
+      "width": 73,
+      "height": 41,
+      "opaque_pixels": 232,
+      "pivot": [
+        707.5,
+        700.5
+      ],
+      "visible": false,
+      "clipping": false,
+      "clip_base": null,
+      "blend_mode": "normal",
+      "opacity": 210,
+      "parent_bone": "Head",
+      "physics_group": null,
+      "role": "expression",
+      "z_index": 12.0
+    },
+    {
+      "id": "Expr_Blush_L",
+      "file": "assets/parts/Expr_Blush_L.png",
+      "group": "Head_Base",
+      "source_plate": "v3_procedural",
+      "bbox": [
+        1012,
+        675,
+        1085,
+        716
+      ],
+      "width": 73,
+      "height": 41,
+      "opaque_pixels": 228,
+      "pivot": [
+        1048.5,
+        695.5
+      ],
+      "visible": false,
+      "clipping": false,
+      "clip_base": null,
+      "blend_mode": "normal",
+      "opacity": 210,
+      "parent_bone": "Head",
+      "physics_group": null,
+      "role": "expression",
+      "z_index": 13.0
+    },
+    {
+      "id": "Eye_Sclera_R",
+      "file": "assets/parts/Eye_Sclera_R.png",
+      "group": "Eye_R",
+      "source_plate": "v3_procedural",
+      "bbox": [
+        675,
+        562,
+        844,
+        663
+      ],
+      "width": 169,
+      "height": 101,
+      "opaque_pixels": 10807,
+      "pivot": [
+        759.8,
+        611.9
+      ],
+      "visible": true,
+      "clipping": false,
+      "clip_base": null,
+      "blend_mode": "normal",
+      "opacity": 255,
+      "parent_bone": "Head",
+      "physics_group": null,
+      "role": "default",
+      "z_index": 14.0
+    },
+    {
+      "id": "Eye_Iris_R",
+      "file": "assets/parts/Eye_Iris_R.png",
+      "group": "Eye_R",
+      "source_plate": "v3_procedural",
+      "bbox": [
+        712,
+        563,
+        809,
+        660
+      ],
+      "width": 97,
+      "height": 97,
+      "opaque_pixels": 6880,
+      "pivot": [
+        759.8,
+        611.9
+      ],
+      "visible": true,
+      "clipping": true,
+      "clip_base": "Eye_Sclera_R",
+      "blend_mode": "normal",
+      "opacity": 255,
+      "parent_bone": "EyeBall_R",
+      "physics_group": "eye_jelly",
+      "role": "default",
+      "z_index": 15.0
+    },
+    {
+      "id": "Expr_Eye_Star_R",
+      "file": "assets/parts/Expr_Eye_Star_R.png",
+      "group": "Eye_R",
+      "source_plate": "v3_procedural",
+      "bbox": [
+        723,
+        569,
+        798,
+        654
+      ],
+      "width": 75,
+      "height": 85,
+      "opaque_pixels": 1162,
+      "pivot": [
+        759.8,
+        611.9
+      ],
+      "visible": false,
+      "clipping": true,
+      "clip_base": "Eye_Sclera_R",
+      "blend_mode": "normal",
+      "opacity": 255,
+      "parent_bone": "EyeBall_R",
+      "physics_group": "eye_highlight_main",
+      "role": "expression",
+      "z_index": 16.0
+    },
+    {
+      "id": "Eye_Lash_Lower_R",
+      "file": "assets/parts/Eye_Lash_Lower_R.png",
+      "group": "Eye_R",
+      "source_plate": "v3_procedural",
+      "bbox": [
+        683,
+        620,
+        699,
+        637
+      ],
+      "width": 16,
+      "height": 17,
+      "opaque_pixels": 19,
+      "pivot": [
+        691.0,
+        628.5
+      ],
+      "visible": true,
+      "clipping": false,
+      "clip_base": null,
+      "blend_mode": "normal",
+      "opacity": 255,
+      "parent_bone": "Head",
+      "physics_group": null,
+      "role": "default",
+      "z_index": 17.0
+    },
+    {
+      "id": "Eye_Lash_Upper_R",
+      "file": "assets/parts/Eye_Lash_Upper_R.png",
+      "group": "Eye_R",
+      "source_plate": "v3_procedural",
+      "bbox": [
+        656,
+        553,
+        818,
+        621
+      ],
+      "width": 162,
+      "height": 68,
+      "opaque_pixels": 1553,
+      "pivot": [
+        737.0,
+        587.0
+      ],
+      "visible": true,
+      "clipping": false,
+      "clip_base": null,
+      "blend_mode": "normal",
+      "opacity": 255,
+      "parent_bone": "Head",
+      "physics_group": "eyelash",
+      "role": "default",
+      "z_index": 18.0
+    },
+    {
+      "id": "Expr_Eye_Closed_Happy_R",
+      "file": "assets/parts/Expr_Eye_Closed_Happy_R.png",
+      "group": "Eye_R",
+      "source_plate": "v3_procedural",
+      "bbox": [
+        680,
+        590,
+        838,
+        633
+      ],
+      "width": 158,
+      "height": 43,
+      "opaque_pixels": 1341,
+      "pivot": [
+        759.8,
+        611.9
+      ],
+      "visible": false,
+      "clipping": false,
+      "clip_base": null,
+      "blend_mode": "normal",
+      "opacity": 255,
+      "parent_bone": "Head",
+      "physics_group": null,
+      "role": "expression",
+      "z_index": 19.0
+    },
+    {
+      "id": "Eye_Sclera_L",
+      "file": "assets/parts/Eye_Sclera_L.png",
+      "group": "Eye_L",
+      "source_plate": "v3_procedural",
+      "bbox": [
+        907,
+        553,
+        1077,
+        654
+      ],
+      "width": 170,
+      "height": 101,
+      "opaque_pixels": 10829,
+      "pivot": [
+        991.7,
+        603.3
+      ],
+      "visible": true,
+      "clipping": false,
+      "clip_base": null,
+      "blend_mode": "normal",
+      "opacity": 255,
+      "parent_bone": "Head",
+      "physics_group": null,
+      "role": "default",
+      "z_index": 20.0
+    },
+    {
+      "id": "Eye_Iris_L",
+      "file": "assets/parts/Eye_Iris_L.png",
+      "group": "Eye_L",
+      "source_plate": "v3_procedural",
+      "bbox": [
+        944,
+        555,
+        1041,
+        652
+      ],
+      "width": 97,
+      "height": 97,
+      "opaque_pixels": 6881,
+      "pivot": [
+        991.7,
+        603.3
+      ],
+      "visible": true,
+      "clipping": true,
+      "clip_base": "Eye_Sclera_L",
+      "blend_mode": "normal",
+      "opacity": 255,
+      "parent_bone": "EyeBall_L",
+      "physics_group": "eye_jelly",
+      "role": "default",
+      "z_index": 21.0
+    },
+    {
+      "id": "Expr_Eye_Star_L",
+      "file": "assets/parts/Expr_Eye_Star_L.png",
+      "group": "Eye_L",
+      "source_plate": "v3_procedural",
+      "bbox": [
+        952,
+        564,
+        1033,
+        642
+      ],
+      "width": 81,
+      "height": 78,
+      "opaque_pixels": 1160,
+      "pivot": [
+        991.7,
+        603.3
+      ],
+      "visible": false,
+      "clipping": true,
+      "clip_base": "Eye_Sclera_L",
+      "blend_mode": "normal",
+      "opacity": 255,
+      "parent_bone": "EyeBall_L",
+      "physics_group": "eye_highlight_main",
+      "role": "expression",
+      "z_index": 22.0
+    },
+    {
+      "id": "Eye_Lash_Upper_L",
+      "file": "assets/parts/Eye_Lash_Upper_L.png",
+      "group": "Eye_L",
+      "source_plate": "v3_procedural",
+      "bbox": [
+        932,
+        545,
+        1098,
+        612
+      ],
+      "width": 166,
+      "height": 67,
+      "opaque_pixels": 1509,
+      "pivot": [
+        1015.0,
+        578.5
+      ],
+      "visible": true,
+      "clipping": false,
+      "clip_base": null,
+      "blend_mode": "normal",
+      "opacity": 255,
+      "parent_bone": "Head",
+      "physics_group": "eyelash",
+      "role": "default",
+      "z_index": 23.0
+    },
+    {
+      "id": "Expr_Eye_Closed_Happy_L",
+      "file": "assets/parts/Expr_Eye_Closed_Happy_L.png",
+      "group": "Eye_L",
+      "source_plate": "v3_procedural",
+      "bbox": [
+        914,
+        582,
+        1073,
+        625
+      ],
+      "width": 159,
+      "height": 43,
+      "opaque_pixels": 1404,
+      "pivot": [
+        991.7,
+        603.3
+      ],
+      "visible": false,
+      "clipping": false,
+      "clip_base": null,
+      "blend_mode": "normal",
+      "opacity": 255,
+      "parent_bone": "Head",
+      "physics_group": null,
+      "role": "expression",
+      "z_index": 24.0
+    },
+    {
+      "id": "Mouth_Closed_Smile",
+      "file": "assets/parts/Mouth_Closed_Smile.png",
+      "group": "Mouth",
+      "source_plate": "v3_procedural",
+      "bbox": [
+        837,
+        735,
+        916,
+        754
+      ],
+      "width": 79,
+      "height": 19,
+      "opaque_pixels": 494,
+      "pivot": [
+        875.3,
+        743.4
+      ],
+      "visible": true,
+      "clipping": false,
+      "clip_base": null,
+      "blend_mode": "normal",
+      "opacity": 255,
+      "parent_bone": "Head",
+      "physics_group": null,
+      "role": "mouth_default",
+      "z_index": 25.0
+    },
+    {
+      "id": "Mouth_Cavity",
+      "file": "assets/parts/Mouth_Cavity.png",
+      "group": "Mouth",
+      "source_plate": "v3_procedural",
+      "bbox": [
+        836,
+        728,
+        914,
+        774
+      ],
+      "width": 78,
+      "height": 46,
+      "opaque_pixels": 2547,
+      "pivot": [
+        875.3,
+        743.4
+      ],
+      "visible": false,
+      "clipping": false,
+      "clip_base": null,
+      "blend_mode": "normal",
+      "opacity": 255,
+      "parent_bone": "Head",
+      "physics_group": null,
+      "role": "mouth_rig",
+      "z_index": 26.0
+    },
+    {
+      "id": "Mouth_Tongue",
+      "file": "assets/parts/Mouth_Tongue.png",
+      "group": "Mouth",
+      "source_plate": "v3_procedural",
+      "bbox": [
+        856,
+        752,
+        895,
+        774
+      ],
+      "width": 39,
+      "height": 22,
+      "opaque_pixels": 466,
+      "pivot": [
+        875.3,
+        743.4
+      ],
+      "visible": false,
+      "clipping": false,
+      "clip_base": null,
+      "blend_mode": "normal",
+      "opacity": 255,
+      "parent_bone": "Head",
+      "physics_group": null,
+      "role": "mouth_rig",
+      "z_index": 27.0
+    },
+    {
+      "id": "Mouth_Teeth_Upper",
+      "file": "assets/parts/Mouth_Teeth_Upper.png",
+      "group": "Mouth",
+      "source_plate": "v3_procedural",
+      "bbox": [
+        845,
+        735,
+        906,
+        745
+      ],
+      "width": 61,
+      "height": 10,
+      "opaque_pixels": 134,
+      "pivot": [
+        875.3,
+        743.4
+      ],
+      "visible": false,
+      "clipping": false,
+      "clip_base": null,
+      "blend_mode": "normal",
+      "opacity": 255,
+      "parent_bone": "Head",
+      "physics_group": null,
+      "role": "mouth_rig",
+      "z_index": 28.0
+    },
+    {
+      "id": "Mouth_Lip_Lower",
+      "file": "assets/parts/Mouth_Lip_Lower.png",
+      "group": "Mouth",
+      "source_plate": "v3_procedural",
+      "bbox": [
+        832,
+        743,
+        921,
+        779
+      ],
+      "width": 89,
+      "height": 36,
+      "opaque_pixels": 399,
+      "pivot": [
+        875.3,
+        743.4
+      ],
+      "visible": false,
+      "clipping": false,
+      "clip_base": null,
+      "blend_mode": "normal",
+      "opacity": 255,
+      "parent_bone": "Head",
+      "physics_group": null,
+      "role": "mouth_rig",
+      "z_index": 29.0
+    },
+    {
+      "id": "Mouth_Lip_Upper",
+      "file": "assets/parts/Mouth_Lip_Upper.png",
+      "group": "Mouth",
+      "source_plate": "v3_procedural",
+      "bbox": [
+        832,
+        724,
+        921,
+        749
+      ],
+      "width": 89,
+      "height": 25,
+      "opaque_pixels": 373,
+      "pivot": [
+        875.3,
+        743.4
+      ],
+      "visible": false,
+      "clipping": false,
+      "clip_base": null,
+      "blend_mode": "normal",
+      "opacity": 255,
+      "parent_bone": "Head",
+      "physics_group": null,
+      "role": "mouth_rig",
+      "z_index": 30.0
+    },
+    {
+      "id": "Expr_Mouth_Open_Happy",
+      "file": "assets/parts/Expr_Mouth_Open_Happy.png",
+      "group": "Mouth",
+      "source_plate": "v3_procedural",
+      "bbox": [
+        824,
+        722,
+        928,
+        779
+      ],
+      "width": 104,
+      "height": 57,
+      "opaque_pixels": 3881,
+      "pivot": [
+        875.3,
+        743.4
+      ],
+      "visible": false,
+      "clipping": false,
+      "clip_base": null,
+      "blend_mode": "normal",
+      "opacity": 255,
+      "parent_bone": "Head",
+      "physics_group": null,
+      "role": "expression",
+      "z_index": 31.0
+    },
+    {
+      "id": "Expr_Mouth_Surprised_O",
+      "file": "assets/parts/Expr_Mouth_Surprised_O.png",
+      "group": "Mouth",
+      "source_plate": "v3_procedural",
+      "bbox": [
+        858,
+        731,
+        892,
+        771
+      ],
+      "width": 34,
+      "height": 40,
+      "opaque_pixels": 819,
+      "pivot": [
+        875.3,
+        743.4
+      ],
+      "visible": false,
+      "clipping": false,
+      "clip_base": null,
+      "blend_mode": "normal",
+      "opacity": 255,
+      "parent_bone": "Head",
+      "physics_group": null,
+      "role": "expression",
+      "z_index": 32.0
+    },
+    {
+      "id": "Hair_Side_R",
+      "file": "assets/parts/Hair_Side_R.png",
+      "group": "Hair_Front",
+      "source_plate": "v3_procedural",
+      "bbox": [
+        408,
+        369,
+        718,
+        910
+      ],
+      "width": 310,
+      "height": 541,
+      "opaque_pixels": 108989,
+      "pivot": [
+        700.0,
+        433.9
+      ],
+      "visible": true,
+      "clipping": false,
+      "clip_base": null,
+      "blend_mode": "normal",
+      "opacity": 255,
+      "parent_bone": "Head",
+      "physics_group": "hair_side",
+      "role": "default",
+      "z_index": 33.0
+    },
+    {
+      "id": "Hair_Side_L",
+      "file": "assets/parts/Hair_Side_L.png",
+      "group": "Hair_Front",
+      "source_plate": "v3_procedural",
+      "bbox": [
+        1034,
+        369,
+        1338,
+        911
+      ],
+      "width": 304,
+      "height": 542,
+      "opaque_pixels": 94912,
+      "pivot": [
+        1052.0,
+        434.0
+      ],
+      "visible": true,
+      "clipping": false,
+      "clip_base": null,
+      "blend_mode": "normal",
+      "opacity": 255,
+      "parent_bone": "Head",
+      "physics_group": "hair_side",
+      "role": "default",
+      "z_index": 34.0
+    },
+    {
+      "id": "Hair_Bang_R",
+      "file": "assets/parts/Hair_Bang_R.png",
+      "group": "Hair_Front",
+      "source_plate": "v3_procedural",
+      "bbox": [
+        551,
+        138,
+        822,
+        552
+      ],
+      "width": 271,
+      "height": 414,
+      "opaque_pixels": 40104,
+      "pivot": [
+        806.0,
+        179.4
+      ],
+      "visible": true,
+      "clipping": false,
+      "clip_base": null,
+      "blend_mode": "normal",
+      "opacity": 255,
+      "parent_bone": "Head",
+      "physics_group": "hair_front_side",
+      "role": "default",
+      "z_index": 35.0
+    },
+    {
+      "id": "Hair_Bang_L",
+      "file": "assets/parts/Hair_Bang_L.png",
+      "group": "Hair_Front",
+      "source_plate": "v3_procedural",
+      "bbox": [
+        928,
+        134,
+        1202,
+        550
+      ],
+      "width": 274,
+      "height": 416,
+      "opaque_pixels": 65059,
+      "pivot": [
+        944.0,
+        175.6
+      ],
+      "visible": true,
+      "clipping": false,
+      "clip_base": null,
+      "blend_mode": "normal",
+      "opacity": 255,
+      "parent_bone": "Head",
+      "physics_group": "hair_front_side",
+      "role": "default",
+      "z_index": 36.0
+    },
+    {
+      "id": "Hair_Bang_Center",
+      "file": "assets/parts/Hair_Bang_Center.png",
+      "group": "Hair_Front",
+      "source_plate": "v3_procedural",
+      "bbox": [
+        800,
+        134,
+        953,
+        575
+      ],
+      "width": 153,
+      "height": 441,
+      "opaque_pixels": 61647,
+      "pivot": [
+        876.0,
+        169.3
+      ],
+      "visible": true,
+      "clipping": false,
+      "clip_base": null,
+      "blend_mode": "normal",
+      "opacity": 255,
+      "parent_bone": "Head",
+      "physics_group": "hair_front_center",
+      "role": "default",
+      "z_index": 37.0
+    },
+    {
+      "id": "Ear_Cat_R",
+      "file": "assets/parts/Ear_Cat_R.png",
+      "group": "Head_Base",
+      "source_plate": "v3_procedural",
+      "bbox": [
+        516,
+        84,
+        797,
+        385
+      ],
+      "width": 281,
+      "height": 301,
+      "opaque_pixels": 50646,
+      "pivot": [
+        656.5,
+        369.0
+      ],
+      "visible": true,
+      "clipping": false,
+      "clip_base": null,
+      "blend_mode": "normal",
+      "opacity": 255,
+      "parent_bone": "Head",
+      "physics_group": "ear",
+      "role": "default",
+      "z_index": 38.0
+    },
+    {
+      "id": "Ear_Cat_L",
+      "file": "assets/parts/Ear_Cat_L.png",
+      "group": "Head_Base",
+      "source_plate": "v3_procedural",
+      "bbox": [
+        1060,
+        84,
+        1212,
+        341
+      ],
+      "width": 152,
+      "height": 257,
+      "opaque_pixels": 21951,
+      "pivot": [
+        1136.0,
+        325.0
+      ],
+      "visible": true,
+      "clipping": false,
+      "clip_base": null,
+      "blend_mode": "normal",
+      "opacity": 255,
+      "parent_bone": "Head",
+      "physics_group": "ear",
+      "role": "default",
+      "z_index": 39.0
+    },
+    {
+      "id": "Eyebrow_R",
+      "file": "assets/parts/Eyebrow_R.png",
+      "group": "Hair_Front",
+      "source_plate": "v3_procedural",
+      "bbox": [
+        724,
+        489,
+        772,
+        505
+      ],
+      "width": 48,
+      "height": 16,
+      "opaque_pixels": 159,
+      "pivot": [
+        748.0,
+        497.0
+      ],
+      "visible": true,
+      "clipping": false,
+      "clip_base": null,
+      "blend_mode": "normal",
+      "opacity": 255,
+      "parent_bone": "Head",
+      "physics_group": null,
+      "role": "default",
+      "z_index": 40.0
+    },
+    {
+      "id": "Eyebrow_L",
+      "file": "assets/parts/Eyebrow_L.png",
+      "group": "Hair_Front",
+      "source_plate": "v3_procedural",
+      "bbox": [
+        972,
+        480,
+        1060,
+        505
+      ],
+      "width": 88,
+      "height": 25,
+      "opaque_pixels": 271,
+      "pivot": [
+        1016.0,
+        492.5
+      ],
+      "visible": true,
+      "clipping": false,
+      "clip_base": null,
+      "blend_mode": "normal",
+      "opacity": 255,
+      "parent_bone": "Head",
+      "physics_group": null,
+      "role": "default",
+      "z_index": 41.0
+    },
+    {
+      "id": "Hair_Star_Clip",
+      "file": "assets/parts/Hair_Star_Clip.png",
+      "group": "Hair_Front",
+      "source_plate": "v3_procedural",
+      "bbox": [
+        1031,
+        357,
+        1155,
+        485
+      ],
+      "width": 124,
+      "height": 128,
+      "opaque_pixels": 4949,
+      "pivot": [
+        1093.0,
+        421.0
+      ],
+      "visible": true,
+      "clipping": false,
+      "clip_base": null,
+      "blend_mode": "normal",
+      "opacity": 255,
+      "parent_bone": "Head",
+      "physics_group": "hair_clip",
+      "role": "default",
+      "z_index": 42.0
+    },
+    {
+      "id": "Pose_Wave_Hand_L",
+      "file": "assets/parts/Pose_Wave_Hand_L.png",
+      "group": "Pose",
+      "source_plate": "v3_procedural",
+      "bbox": [
+        1093,
+        526,
+        1485,
+        993
+      ],
+      "width": 392,
+      "height": 467,
+      "opaque_pixels": 236287,
+      "pivot": [
+        1289.0,
+        759.5
+      ],
+      "visible": false,
+      "clipping": false,
+      "clip_base": null,
+      "blend_mode": "normal",
+      "opacity": 255,
+      "parent_bone": "Head",
+      "physics_group": null,
+      "role": "pose",
+      "z_index": 900.43
+    },
+    {
+      "id": "Pose_Peace_Hand_L",
+      "file": "assets/parts/Pose_Peace_Hand_L.png",
+      "group": "Pose",
+      "source_plate": "v3_procedural",
+      "bbox": [
+        1043,
+        446,
+        1285,
+        854
+      ],
+      "width": 242,
+      "height": 408,
+      "opaque_pixels": 152779,
+      "pivot": [
+        1164.0,
+        650.0
+      ],
+      "visible": false,
+      "clipping": false,
+      "clip_base": null,
+      "blend_mode": "normal",
+      "opacity": 255,
+      "parent_bone": "Head",
+      "physics_group": null,
+      "role": "pose",
+      "z_index": 900.44
+    },
+    {
+      "id": "Pose_Kiss_Hand_R",
+      "file": "assets/parts/Pose_Kiss_Hand_R.png",
+      "group": "Pose",
+      "source_plate": "v3_procedural",
+      "bbox": [
+        501,
+        569,
+        818,
+        940
+      ],
+      "width": 317,
+      "height": 371,
+      "opaque_pixels": 158865,
+      "pivot": [
+        659.5,
+        754.5
+      ],
+      "visible": false,
+      "clipping": false,
+      "clip_base": null,
+      "blend_mode": "normal",
+      "opacity": 255,
+      "parent_bone": "Head",
+      "physics_group": null,
+      "role": "pose",
+      "z_index": 900.45
+    }
+  ]
+}

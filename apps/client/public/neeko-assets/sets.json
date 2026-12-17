@@ -1,0 +1,18 @@
+{
+  "schema_version": "1.0.0",
+  "default": "v3",
+  "sets": [
+    {
+      "id": "v3",
+      "label": "Neeko v3",
+      "assetBaseUrl": "/neeko-assets/v3",
+      "character": "Neeko v3 (Cream Celestial Cat-Girl)"
+    },
+    {
+      "id": "classic-v2",
+      "label": "经典 v2",
+      "assetBaseUrl": "/neeko-assets/classic-v2",
+      "character": "Neeko"
+    }
+  ]
+}

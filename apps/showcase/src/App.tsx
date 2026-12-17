@@ -23,12 +23,17 @@ import {
   type ShowcaseActionId,
 } from './adapters/showcase-sync';
 import { Live2DStage } from './components/Live2DStage';
-import { Vrm3DStage } from './components/Vrm3DStage';
+import { Vrm3DStage, type ShowcaseVrmModelId } from './components/Vrm3DStage';
 import {
   collectShowcaseEvents,
+  DEFAULT_LIVE2D_SET_ID,
+  LIVE2D_ASSET_SETS,
+  normalizeLive2DSetId,
+  resolveLive2DSet,
   sampleShowcaseAt,
   SHOWCASE_CLIP_V1,
   type ExpressionId,
+  type Live2DAssetSetId,
   type NeekoLive2DPlayer,
 } from '@neeko/live2d';
 
@@ -79,6 +84,25 @@ interface MicPipeline {
 
 export function App() {
   const [viewMode, setViewMode] = useState<ViewMode>('dual');
+  const [live2dSetId, setLive2dSetId] = useState<Live2DAssetSetId>(() => {
+    if (typeof window === 'undefined') return DEFAULT_LIVE2D_SET_ID;
+    const params = new URLSearchParams(window.location.search);
+    const explicit = normalizeLive2DSetId(params.get('live2d'));
+    if (explicit) return explicit;
+    const charParam = params.get('character')?.trim().toLowerCase();
+    if (charParam === 'classic' || charParam === 'v2' || charParam === 'g7') return 'classic-v2';
+    return DEFAULT_LIVE2D_SET_ID;
+  });
+  const live2dAssetBaseUrl = resolveLive2DSet(live2dSetId).assetBaseUrl;
+  const [vrmModelId, setVrmModelId] = useState<ShowcaseVrmModelId>(() => {
+    if (typeof window === 'undefined') return 'v3';
+    const params = new URLSearchParams(window.location.search);
+    const raw = params.get('model')?.trim().toLowerCase();
+    if (raw === 'g7') return 'g7';
+    if (raw === 'v3') return 'v3';
+    const charParam = params.get('character')?.trim().toLowerCase();
+    return charParam === 'classic' || charParam === 'v2' || charParam === 'g7' ? 'g7' : 'v3';
+  });
   const [unifiedGazeFollow, setUnifiedGazeFollow] = useState(false);
   const [activeExpression, setActiveExpression] = useState<ExpressionId>('neutral');
   const [lipMode, setLipMode] = useState<LipSyncDriverMode>('off');
@@ -805,6 +829,103 @@ export function App() {
           </button>
 
           <div
+            role="group"
+            aria-label="角色套装联动"
+            data-tone="light"
+            className="showcase-glass flex shrink-0 items-center gap-0.5 rounded-full p-0.5 text-xs"
+          >
+            <span className="px-1.5 text-[11px] text-slate-400">套装</span>
+            {(
+              [
+                { id: 'v3', label: 'v3 全套' },
+                { id: 'classic', label: '经典全套' },
+              ] as const
+            ).map((preset) => {
+              const selected =
+                preset.id === 'v3'
+                  ? live2dSetId === 'v3' && vrmModelId === 'v3'
+                  : live2dSetId === 'classic-v2' && vrmModelId === 'g7';
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => {
+                    setLive2dSetId(preset.id === 'classic' ? 'classic-v2' : 'v3');
+                    setVrmModelId(preset.id === 'classic' ? 'g7' : 'v3');
+                  }}
+                  className={`showcase-tap rounded-full px-2 py-1 text-xs font-medium transition-colors sm:px-2.5 ${
+                    selected
+                      ? 'bg-emerald-400 text-slate-950'
+                      : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div
+            role="group"
+            aria-label="2D 立绘版本"
+            data-tone="light"
+            className="showcase-glass flex shrink-0 items-center gap-0.5 rounded-full p-0.5 text-xs"
+          >
+            <span className="px-1.5 text-[11px] text-slate-400">2D 立绘</span>
+            {LIVE2D_ASSET_SETS.map((set) => {
+              const selected = live2dSetId === set.id;
+              return (
+                <button
+                  key={set.id}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => setLive2dSetId(set.id)}
+                  className={`showcase-tap rounded-full px-2 py-1 text-xs font-medium transition-colors sm:px-2.5 ${
+                    selected
+                      ? 'bg-sky-400 text-slate-950'
+                      : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  {set.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div
+            role="group"
+            aria-label="3D 模型版本"
+            data-tone="light"
+            className="showcase-glass flex shrink-0 items-center gap-0.5 rounded-full p-0.5 text-xs"
+          >
+            <span className="px-1.5 text-[11px] text-slate-400">3D 模型</span>
+            {(
+              [
+                { id: 'v3', label: 'Neeko v3' },
+                { id: 'g7', label: 'G7 经典' },
+              ] as const
+            ).map((option) => {
+              const selected = vrmModelId === option.id;
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => setVrmModelId(option.id)}
+                  className={`showcase-tap rounded-full px-2 py-1 text-xs font-medium transition-colors sm:px-2.5 ${
+                    selected
+                      ? 'bg-sky-400 text-slate-950'
+                      : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  {option.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div
             role="status"
             aria-live="polite"
             className="showcase-glass flex max-w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 rounded-full px-2.5 py-1 font-mono text-[11px] tabular-nums text-slate-300 sm:px-3"
@@ -843,6 +964,7 @@ export function App() {
         >
           <Live2DStage
             gazeFollow={unifiedGazeFollow && !showcasePlaying}
+            assetBaseUrl={live2dAssetBaseUrl}
             onPlayerReady={(p) => {
               live2dRef.current = p;
               if (p && showcasePlayingRef.current) {
@@ -864,6 +986,7 @@ export function App() {
         >
           <Vrm3DStage
             gazeFollow={unifiedGazeFollow && !showcasePlaying}
+            vrmModelId={vrmModelId}
             lipSyncFeeder={lipSyncFeederRef.current}
             onBridgeReady={(b) => {
               bridgeRef.current = b;

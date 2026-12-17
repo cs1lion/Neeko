@@ -1,6 +1,8 @@
 import {
+  LIVE2D_ASSET_SETS,
   createNeekoLive2DPlayer,
   type CameraPresetId,
+  type Live2DAssetSetId,
   type NeekoLive2DPlayer,
 } from '@neeko/live2d';
 import { useEffect, useRef, useState } from 'react';
@@ -8,6 +10,8 @@ import type { TelemetrySnapshot } from './scene-bridge.js';
 
 export interface Live2DCanvasProps {
   readonly assetBaseUrl?: string;
+  readonly assetSetId?: Live2DAssetSetId;
+  readonly onAssetSetChange?: (id: Live2DAssetSetId) => void;
   readonly showTelemetry?: boolean;
   readonly onPlayerReady: (player: NeekoLive2DPlayer | null) => void;
   readonly onPoke?: (zone: 'head' | 'body') => void;
@@ -23,7 +27,9 @@ const CAMERA_PRESETS: ReadonlyArray<{ readonly id: CameraPresetId; readonly labe
 ];
 
 export function Live2DCanvas({
-  assetBaseUrl = '/neeko-assets',
+  assetBaseUrl = '/neeko-assets/v3',
+  assetSetId,
+  onAssetSetChange,
   showTelemetry = false,
   onPlayerReady,
   onPoke,
@@ -66,6 +72,7 @@ export function Live2DCanvas({
     let cancelled = false;
     setReady(false);
     setErrorMsg(null);
+    setProgress({ loaded: 0, total: 0 });
 
     void createNeekoLive2DPlayer(canvas, {
       assetBaseUrl,
@@ -196,8 +203,35 @@ export function Live2DCanvas({
         className="h-full w-full cursor-pointer touch-none active:cursor-grabbing"
       />
 
-      {/* Compact 2D camera framing pill (top-left below telemetry pill) */}
-      <div className="pointer-events-none fixed left-3 top-14 z-20 flex items-center gap-1.5 neeko-safe-top sm:left-4">
+      {/* Compact 2D set + camera framing pills (top-left below telemetry pill) */}
+      <div className="pointer-events-none fixed left-3 top-14 z-20 flex flex-col items-start gap-1.5 neeko-safe-top sm:left-4">
+        {onAssetSetChange && (
+          <div
+            role="toolbar"
+            aria-label="2D Live2D 立绘版本"
+            className="neeko-pill-glass pointer-events-auto flex items-center gap-0.5 rounded-full border border-white/15 bg-slate-950/60 p-1 shadow-lg"
+          >
+            <span className="px-2 text-[11px] font-medium text-sky-200">立绘</span>
+            {LIVE2D_ASSET_SETS.map((set) => {
+              const selected = assetSetId === set.id;
+              return (
+                <button
+                  key={set.id}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => onAssetSetChange(set.id)}
+                  className={`neeko-tap rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                    selected
+                      ? 'bg-sky-500/30 text-white'
+                      : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  {set.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
         <div
           role="toolbar"
           aria-label="2D Live2D 镜头"
