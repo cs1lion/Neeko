@@ -422,7 +422,7 @@ describe('M4.3 headless ClientSessionOrchestrator', () => {
 
     const getSentRoomInteractions = (sock: FakeSocket) =>
       sock.sent
-        .map((raw) => JSON.parse(raw) as { type: string; payload?: { interactionKind: string } })
+        .map((raw) => JSON.parse(raw) as { type: string; interaction?: { interactionKind: string } })
         .filter((msg) => msg.type === 'room.interaction');
 
     // 1. Enqueue visit_reunion (reply_in_room) BEFORE online: should flush immediately upon online transition.
@@ -448,7 +448,7 @@ describe('M4.3 headless ClientSessionOrchestrator', () => {
     });
 
     expect(getSentRoomInteractions(sock)).toHaveLength(1);
-    expect(getSentRoomInteractions(sock)[0]!.payload?.interactionKind).toBe('visit_reunion');
+    expect(getSentRoomInteractions(sock)[0]!.interaction?.interactionKind).toBe('visit_reunion');
     expect(controller.hasPendingRoomInteractions()).toBe(false);
     expect(pendingTimers.size).toBe(0);
 
@@ -465,7 +465,7 @@ describe('M4.3 headless ClientSessionOrchestrator', () => {
     expect(getSentRoomInteractions(sock)).toHaveLength(1);
     advanceBy(ROOM_INTERACTION_FLUSH_INTERVAL_MS);
     expect(getSentRoomInteractions(sock)).toHaveLength(2);
-    expect(getSentRoomInteractions(sock)[1]!.payload?.interactionKind).toBe('camera_reflex');
+    expect(getSentRoomInteractions(sock)[1]!.interaction?.interactionKind).toBe('camera_reflex');
     expect(controller.hasPendingRoomInteractions()).toBe(false);
     expect(pendingTimers.size).toBe(0);
 
@@ -483,7 +483,7 @@ describe('M4.3 headless ClientSessionOrchestrator', () => {
     hidden = false;
     controller.setHidden(false);
     expect(getSentRoomInteractions(sock)).toHaveLength(3);
-    expect(getSentRoomInteractions(sock)[2]!.payload?.interactionKind).toBe('poke');
+    expect(getSentRoomInteractions(sock)[2]!.interaction?.interactionKind).toBe('poke');
     expect(pendingTimers.size).toBe(0);
 
     // 4. Idle silence stops the timer; recordActivity() re-arms and allows flushing.
