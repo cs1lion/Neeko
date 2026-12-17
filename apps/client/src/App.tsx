@@ -720,6 +720,9 @@ export function App({ onCallAccepted }: AppProps = {}) {
     hotSwapRef.current?.setMode(bodyMode);
     if (bodyMode === 'live2d') {
       setContextLost(false);
+      // Unmounting `<NeekoCanvas>` destroys the 3D WebGLRenderer; reset readiness so
+      // returning 3D -> 2D -> 3D re-initializes the VRM asset against the fresh context.
+      setRendererReady(false);
     }
   }, [bodyMode]);
 
@@ -1217,8 +1220,15 @@ export function App({ onCallAccepted }: AppProps = {}) {
       }
     });
 
-    // Load capabilities v2.4.0 once so the runtime preallocates its fixed custom
-    // expression Float32Array slots, spring state, and integer mutex adjacency.
+    return () => {
+      cancelled = true;
+    };
+  }, [rendererReady]);
+
+  // Load capabilities v2.4.0 independently of the 3D WebGLRenderer so 2D Live2D
+  // cold starts also preallocate fixed custom expression slots and mutex adjacency.
+  useEffect(() => {
+    let cancelled = false;
     void fetch('/models/neeko_capabilities.json')
       .then((res) => (res.ok ? (res.json() as Promise<ExpressionCapabilitiesManifestLike>) : null))
       .then((capabilities) => {
@@ -1230,11 +1240,10 @@ export function App({ onCallAccepted }: AppProps = {}) {
       .catch(() => {
         // Built-in capability v2.4.0 defaults remain active when manifest fetch fails.
       });
-
     return () => {
       cancelled = true;
     };
-  }, [rendererReady]);
+  }, []);
 
   // Cleanup on unmount
   useEffect(() => {
@@ -2135,10 +2144,10 @@ export function App({ onCallAccepted }: AppProps = {}) {
         onResetLookDevQa={() => {
           setLookDevQa({
             ...createDefaultLookDevQaState(),
-            toneMapping: NEEKO_G4_ANIME_PROFILE.renderer.toneMapping,
+            toneMapping: NEEKO_G7_ANIME_PROFILE.renderer.toneMapping,
           });
-          if (renderingProfileIdRef.current !== 'g4_anime') {
-            void handleRenderingProfileChange('g4_anime');
+          if (renderingProfileIdRef.current !== 'g7_anime') {
+            void handleRenderingProfileChange('g7_anime');
           }
         }}
         renderingProfileId={renderingProfileId}

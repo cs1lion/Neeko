@@ -954,7 +954,7 @@ export class VoiceSessionController {
           this.readyWaiter = null;
           const timeoutMsg = '实时语音握手超时，已保留文字频道。';
           this.onErrorToast?.(timeoutMsg);
-          this.stopCall({ skipBye: true, reasonText: timeoutMsg });
+          this.stopCall({ skipBye: true, reasonText: timeoutMsg, asError: true });
           resolve({ ok: false, error: timeoutMsg });
         }, this.readyTimeoutMs);
 
@@ -1003,14 +1003,18 @@ export class VoiceSessionController {
           if (code === 1000 || code === 1001 || code === 1008) {
             const msg = reason || '实时语音通话已结束';
             this.resolveReadyWaiter({ ok: false, error: msg });
-            this.stopCall({ skipBye: true, reasonText: code === 1000 ? undefined : msg });
+            this.stopCall({
+              skipBye: true,
+              reasonText: code === 1000 ? undefined : msg,
+              asError: code !== 1000,
+            });
           }
         },
         onReconnectExhausted: () => {
           const msg = '实时语音连接已断开，请稍后重试';
           this.onErrorToast?.(msg);
           this.resolveReadyWaiter({ ok: false, error: msg });
-          this.stopCall({ skipBye: true, reasonText: msg });
+          this.stopCall({ skipBye: true, reasonText: msg, asError: true });
         },
       });
       this.wsClient = wsClient;
@@ -1570,7 +1574,7 @@ export class VoiceSessionController {
         this.onErrorToast?.(displayMessage);
         if (!msg.recoverable) {
           this.resolveReadyWaiter({ ok: false, error: displayMessage });
-          this.stopCall({ skipBye: true, reasonText: displayMessage });
+          this.stopCall({ skipBye: true, reasonText: displayMessage, asError: true });
           break;
         }
         const wasPlayingOrWaiting =
@@ -2066,7 +2070,9 @@ export class VoiceSessionController {
     }
   }
 
-  public stopCall(options: { skipBye?: boolean; reasonText?: string } = {}): void {
+  public stopCall(
+    options: { skipBye?: boolean; reasonText?: string; asError?: boolean } = {},
+  ): void {
     this.callSessionId += 1;
     this.playbackEpoch += 1;
     this.captionTurnId = null;
@@ -2129,7 +2135,7 @@ export class VoiceSessionController {
     );
 
     this.updateState({
-      status: 'idle',
+      status: options.asError ? 'error' : 'idle',
       waitingForTts: false,
       activeToolLabel: null,
       lastCaption: null,
