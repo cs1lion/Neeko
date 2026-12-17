@@ -44,21 +44,21 @@
 ## 四、施工明细
 
 ### G4-A 资产管线与 Blender 自动化升级
-- [g4_upgrade_neeko_assets.py](file:///D:/Neeko-project/.claude/worktrees/rendering-lab-g0-e7989f/scripts/blender/g4_upgrade_neeko_assets.py)：只读打开 `neeko_desktop_cel.blend` 并导出 `neeko_g4_raw.vrm` 与原始遮罩数组：
+- [g4_upgrade_neeko_assets.py](../../scripts/blender/g4_upgrade_neeko_assets.py)：只读打开 `neeko_desktop_cel.blend` 并导出 `neeko_g4_raw.vrm` 与原始遮罩数组：
   - 修复 `Ribbon_Cuff_R`（28 顶 / 3 骨）与 `Ribbon_Wrist_L`（92 顶 / 4 骨）缩进袖口内部；
   - `Spring_03_tail`（815 顶 / 5 骨）整体移至 `(0, +0.025, -0.105)`，并在 `VRMC_springBone` 添加 `HoodieGuard`（`radius=0.165`）及补齐 `tail` 后摆/躯干 5 组碰撞；
   - 原位划分 `Neeko_Eye_Iris`（284 面）、新建 `Eye_Cornea`（838 顶 / 284 面）、原位划分 `Neeko_Hair_Bangs`（5074 / 10102 面）；
   - 烘焙 `Head` 面部 UV 阴影遮罩与刘海投射遮罩。
-- [g4_bake_mask_feather.py](file:///D:/Neeko-project/.claude/worktrees/rendering-lab-g0-e7989f/scripts/rendering-lab/g4_bake_mask_feather.py)：10px UV 接缝扩张 + 高斯羽化，生成 `apps/client/public/models/neeko_g4_face_shadow_mask.png`（`512×512`，`R max=145, G max=230`）。
+- [g4_bake_mask_feather.py](../../scripts/rendering-lab/g4_bake_mask_feather.py)：10px UV 接缝扩张 + 高斯羽化，生成 `apps/client/public/models/neeko_g4_face_shadow_mask.png`（`512×512`，`R max=145, G max=230`）。
 - 下游无损后处理链：`swap-vrm-textures.mjs`（注入 G3 MatID 2K 上下装基础/阴影图）→ `cleanup-doublesided.mjs`（8 个封闭实体 `doubleSided=false` + `Neeko_Eye_Iris` 去轮廓 + `Neeko_Eye_Cornea` 去 Rim）→ `slim-neeko-vrm.mjs`（KTX2）→ `attach-matcap-materials.mjs`（含 `Neeko_Hair_Bangs=hair_angel:0.48,0.52,0.65`）→ 输出 `assets/derived/neeko_g4_v1/neeko_g4_v1.vrm`（`26,260,136 B` / `25.04 MiB`）与审计 `docs/rendering/evidence/audit/neeko_vrm_g4_v1.json`。
 
 ### G4-B 专用二次元 Shader 与 Rendering Lab 接入
-- [eye-shader.ts](file:///D:/Neeko-project/.claude/worktrees/rendering-lab-g0-e7989f/packages/rendering-core/src/shaders/eye-shader.ts)：新增虹膜微视差/瞳环对比度/高光与角膜 Fresnel + 锐利聚光高光着色器（支持独立 GLSL 与 `@pixiv/three-vrm` 实时输出锚点）。
-- [face-sdf-shader.ts](file:///D:/Neeko-project/.claude/worktrees/rendering-lab-g0-e7989f/packages/rendering-core/src/shaders/face-sdf-shader.ts)：扩展 `uFaceShadowMaskMap`、`uFaceShadowMaskStrength`、`uBangShadowStrength`（独立于 SDF 主贴图开关也可工作），程序缓存键升级为 `neekoFaceSdf:v2`。
-- [desktop-cel-shader.ts](file:///D:/Neeko-project/.claude/worktrees/rendering-lab-g0-e7989f/packages/rendering-core/src/shaders/desktop-cel-shader.ts) & [anime-material-shader.ts](file:///D:/Neeko-project/.claude/worktrees/rendering-lab-g0-e7989f/packages/rendering-core/src/shaders/anime-material-shader.ts)：跳过 `Neeko_Eye_Cornea` 以保证透明角膜玻璃罩纯净度。
-- [rendering-profile.ts](file:///D:/Neeko-project/.claude/worktrees/rendering-lab-g0-e7989f/packages/rendering-core/src/rendering-profile.ts) & [neeko-g4-anime.profile.json](file:///D:/Neeko-project/.claude/worktrees/rendering-lab-g0-e7989f/docs/rendering/profiles/neeko-g4-anime.profile.json)：新增可选字段并导出预设 `NEEKO_G4_ANIME_PROFILE`（`NEEKO_BASELINE_PROFILE` 零改动）。
-- [vrm-normalizer.ts](file:///D:/Neeko-project/.claude/worktrees/rendering-lab-g0-e7989f/packages/vrm-adapter/src/vrm-normalizer.ts)：支持 `sidecarMaps.faceShadowMaskUrl` 自动加载、`applyRenderingProfileToRoot` 绑定及 `disposeNormalizedVrm` 释放。
-- [LabViewport.tsx](file:///D:/Neeko-project/.claude/worktrees/rendering-lab-g0-e7989f/apps/rendering-lab/src/LabViewport.tsx)、[App.tsx](file:///D:/Neeko-project/.claude/worktrees/rendering-lab-g0-e7989f/apps/rendering-lab/src/App.tsx)、[texture-inspector.ts](file:///D:/Neeko-project/.claude/worktrees/rendering-lab-g0-e7989f/apps/rendering-lab/src/texture-inspector.ts)：接入 `DEFAULT_FACE_SHADOW_MASK_URL`、新增「G4 终版 (ACES)」预设按钮与眼鼻保护/刘海投影/眼球着色器实时滑条；[qa-capture.mjs](file:///D:/Neeko-project/.claude/worktrees/rendering-lab-g0-e7989f/scripts/rendering-lab/qa-capture.mjs) 新增 `--profile-button`。
+- [eye-shader.ts](../../packages/rendering-core/src/shaders/eye-shader.ts)：新增虹膜微视差/瞳环对比度/高光与角膜 Fresnel + 锐利聚光高光着色器（支持独立 GLSL 与 `@pixiv/three-vrm` 实时输出锚点）。
+- [face-sdf-shader.ts](../../packages/rendering-core/src/shaders/face-sdf-shader.ts)：扩展 `uFaceShadowMaskMap`、`uFaceShadowMaskStrength`、`uBangShadowStrength`（独立于 SDF 主贴图开关也可工作），程序缓存键升级为 `neekoFaceSdf:v2`。
+- [desktop-cel-shader.ts](../../packages/rendering-core/src/shaders/desktop-cel-shader.ts) & [anime-material-shader.ts](../../packages/rendering-core/src/shaders/anime-material-shader.ts)：跳过 `Neeko_Eye_Cornea` 以保证透明角膜玻璃罩纯净度。
+- [rendering-profile.ts](../../packages/rendering-core/src/rendering-profile.ts) & [neeko-g4-anime.profile.json](profiles/neeko-g4-anime.profile.json)：新增可选字段并导出预设 `NEEKO_G4_ANIME_PROFILE`（`NEEKO_BASELINE_PROFILE` 零改动）。
+- [vrm-normalizer.ts](../../packages/vrm-adapter/src/vrm-normalizer.ts)：支持 `sidecarMaps.faceShadowMaskUrl` 自动加载、`applyRenderingProfileToRoot` 绑定及 `disposeNormalizedVrm` 释放。
+- [LabViewport.tsx](../../apps/rendering-lab/src/LabViewport.tsx)、[App.tsx](../../apps/rendering-lab/src/App.tsx)、[texture-inspector.ts](../../apps/rendering-lab/src/texture-inspector.ts)：接入 `DEFAULT_FACE_SHADOW_MASK_URL`、新增「G4 终版 (ACES)」预设按钮与眼鼻保护/刘海投影/眼球着色器实时滑条；[qa-capture.mjs](../../scripts/rendering-lab/qa-capture.mjs) 新增 `--profile-button`。
 
 ---
 

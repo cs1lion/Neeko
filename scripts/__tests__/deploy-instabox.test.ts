@@ -445,8 +445,16 @@ describe('Step 4 T6 — InstaBox deploy bundle, systemd Org Secrets wrapper & en
     expect(logs.join('\n')).toContain('Unknown --mode');
   });
 
-  it('preserves client dist .vrm/.vrma/.glb assets in allinone bundle and deploys gracefully when neeko.vrm is absent', { timeout: 90_000 }, async () => {
-    expect(shouldIncludeInAllInOneBundle('apps/client/dist/models/neeko.vrm')).toBe(true);
+  it('preserves client dist .vrm/.vrma/.glb assets in allinone bundle and deploys gracefully when default VRM is absent', { timeout: 90_000 }, async () => {
+    expect(shouldIncludeInBrainBundle('packages/telemetry/src/index.ts')).toBe(true);
+    expect(shouldIncludeInAllInOneBundle('packages/telemetry/src/index.ts')).toBe(true);
+    expect(VOICE_RUNTIME_ENV_KEYS).toContain('NEEKO_FAST_DECISION_PROVIDER');
+    expect(VOICE_RUNTIME_ENV_KEYS).toContain('NEEKO_VOICE_INSTANT_COMMANDS');
+    expect(VOICE_RUNTIME_ENV_KEYS).toContain('NEEKO_VOICE_PARTIAL_PREWARM');
+    expect(VOICE_RUNTIME_ENV_KEYS).toContain('NEEKO_VOICE_EARLY_TOOL_DISPATCH');
+    expect(VOICE_RUNTIME_ENV_KEYS).toContain('NEEKO_VOICE_ADAPTIVE_ENDPOINT');
+    expect(VOICE_RUNTIME_ENV_KEYS).toContain('NEEKO_MINIMAX_SEGMENT_PROSODY');
+    expect(shouldIncludeInAllInOneBundle('apps/client/dist/models/neeko_g4_v2.vrm')).toBe(true);
     expect(shouldIncludeInAllInOneBundle('apps/client/dist/animations/idle.vrma')).toBe(true);
     expect(shouldIncludeInAllInOneBundle('apps/client/dist/props/decor.glb')).toBe(true);
 
@@ -458,6 +466,6 @@ describe('Step 4 T6 — InstaBox deploy bundle, systemd Org Secrets wrapper & en
       },
     );
     expect(exitCode).toBe(0);
-    expect(logs.join('\n')).toMatch(/neeko\.vrm|fallback|placeholder/i);
+    expect(logs.join('\n')).toMatch(/neeko(?:_g4_v[12])?\.vrm|fallback|placeholder/i);
   });
 });

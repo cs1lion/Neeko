@@ -7,12 +7,20 @@ RUN corepack enable && corepack prepare pnpm@11.21.0 --activate
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY packages/protocol/package.json ./packages/protocol/package.json
+COPY packages/telemetry/package.json ./packages/telemetry/package.json
+COPY packages/live2d/package.json ./packages/live2d/package.json
+COPY packages/rendering-core/package.json ./packages/rendering-core/package.json
+COPY packages/vrm-adapter/package.json ./packages/vrm-adapter/package.json
 COPY apps/client/package.json ./apps/client/package.json
 COPY apps/gateway/package.json ./apps/gateway/package.json
 
 RUN pnpm install --frozen-lockfile --filter @neeko/client... --filter @neeko/gateway... --filter neeko-monorepo
 
 COPY packages/protocol ./packages/protocol
+COPY packages/telemetry ./packages/telemetry
+COPY packages/live2d ./packages/live2d
+COPY packages/rendering-core ./packages/rendering-core
+COPY packages/vrm-adapter ./packages/vrm-adapter
 COPY apps/client ./apps/client
 COPY apps/gateway ./apps/gateway
 
@@ -29,6 +37,10 @@ ENV NEEKO_CLIENT_DIST_DIR=/app/apps/client/dist
 COPY --from=builder /app/package.json /app/pnpm-workspace.yaml /app/tsconfig.base.json ./
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/packages/protocol ./packages/protocol
+COPY --from=builder /app/packages/telemetry ./packages/telemetry
+COPY --from=builder /app/packages/live2d ./packages/live2d
+COPY --from=builder /app/packages/rendering-core ./packages/rendering-core
+COPY --from=builder /app/packages/vrm-adapter ./packages/vrm-adapter
 COPY --from=builder /app/apps/gateway ./apps/gateway
 COPY --from=builder /app/apps/client/dist ./apps/client/dist
 

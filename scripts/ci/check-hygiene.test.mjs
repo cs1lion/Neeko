@@ -115,10 +115,11 @@ describe('personal paths', () => {
 describe('dead markdown links', () => {
   const exists = (p) => p === 'docs/REAL.md';
 
-  it('flags dead local .md links and ignores urls, anchors, images and code fences', () => {
+  it('flags dead local .md links and non-portable file: links while ignoring urls, anchors, and code fences', () => {
     const text = [
       '[ok](./REAL.md)',
       '[bad](./MISSING.md#part)',
+      '[abs](file:///d:/Neeko-project/docs/REAL.md)',
       '[site](https://example.com/x.md)',
       '[anchor](#section)',
       '```md',
@@ -126,7 +127,10 @@ describe('dead markdown links', () => {
       '```',
     ].join('\n');
     const problems = deadMarkdownLinkProblems([{ path: 'docs/a.md', text }], exists, { allowlist: [] });
-    assert.deepEqual(problems, ['docs/a.md:2: dead local markdown link -> ./MISSING.md#part']);
+    assert.deepEqual(problems, [
+      'docs/a.md:2: dead local markdown link -> ./MISSING.md#part',
+      'docs/a.md:3: non-portable file: link -> file:///d:/Neeko-project/docs/REAL.md (use a repo-relative path)',
+    ]);
   });
 
   it('honours the allowlist and reports stale entries', () => {

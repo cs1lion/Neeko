@@ -2,7 +2,7 @@
 
 > **Status**: Pre-Sculpting Master Architecture Spec (Phase 5C / Gemini Catgirl Redesign)
 > **Pipeline Target**: Blender 5.3+ → `neeko_gemini_lookdev.blend` → `neeko.vrm` (VRM 1.0) → Three.js / R3F
-> **Companion Specs**: [docs/FACIAL_EYE_RIG_SPEC.md](file:///d:/Neeko-project/docs/FACIAL_EYE_RIG_SPEC.md) · [docs/ASSET_GUIDE.md](file:///d:/Neeko-project/docs/ASSET_GUIDE.md)
+> **Companion Specs**: [docs/FACIAL_EYE_RIG_SPEC.md](FACIAL_EYE_RIG_SPEC.md) · [docs/ASSET_GUIDE.md](ASSET_GUIDE.md)
 > **Guiding Principle**: **表现力优先 (Expressiveness First)** — Keep `DC <= 90`, `TRI <= 65k` on `390×844` mobile as honest telemetry guardrails while allocating geometric and shader density where the eye actually looks (face, eyes, hair silhouette, upper torso).
 
 ---

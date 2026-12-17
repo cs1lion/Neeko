@@ -52,6 +52,7 @@ const ROOT_ALLOWED_FILES = new Set([
 const BRAIN_ALLOWED_DIR_PREFIXES = [
   'packages/protocol/',
   'packages/memory/',
+  'packages/telemetry/',
   'apps/brain/',
   'soul/',
 ] as const;
@@ -59,6 +60,7 @@ const BRAIN_ALLOWED_DIR_PREFIXES = [
 const ALL_IN_ONE_ALLOWED_DIR_PREFIXES = [
   'packages/protocol/',
   'packages/memory/',
+  'packages/telemetry/',
   'apps/brain/',
   'apps/gateway/',
   'apps/client/dist/',
@@ -440,6 +442,20 @@ export const VOICE_RUNTIME_ENV_KEYS = [
   'NEEKO_VOICE_MONTHLY_BUDGET_CNY',
   'NEEKO_VOICE_MAX_REPLY_CHARS',
   'NEEKO_VOICE_IDLE_TIMEOUT_MS',
+  'NEEKO_FAST_DECISION_PROVIDER',
+  'NEEKO_FAST_DECISION_URL',
+  'NEEKO_FAST_DECISION_API_KEY',
+  'NEEKO_FAST_DECISION_MODEL',
+  'NEEKO_FAST_DECISION_TIMEOUT_MS',
+  'NEEKO_FAST_DECISION_MODE',
+  'NEEKO_FAST_DECISION_JSON_MODE',
+  'NEEKO_FAST_DECISION_REQUIRE_ADDRESSED',
+  'NEEKO_JEV_ENDPOINT_URL',
+  'NEEKO_VOICE_INSTANT_COMMANDS',
+  'NEEKO_VOICE_PARTIAL_PREWARM',
+  'NEEKO_VOICE_EARLY_TOOL_DISPATCH',
+  'NEEKO_VOICE_ADAPTIVE_ENDPOINT',
+  'NEEKO_MINIMAX_SEGMENT_PROSODY',
 ] as const;
 
 export type VoiceRuntimeEnvKey = (typeof VOICE_RUNTIME_ENV_KEYS)[number];
@@ -907,12 +923,15 @@ function execCommandSync(file: string, args: readonly string[]): string {
   }
 
   const bundleFiles = await collectBundleFiles(repoRoot, allInOne ? 'allinone' : 'brain');
-  const hasDefaultVrm = existsSync(path.join(repoRoot, 'apps', 'client', 'public', 'models', 'neeko.vrm'));
+  const modelsDir = path.join(repoRoot, 'apps', 'client', 'public', 'models');
+  const defaultVrmName = ['neeko_g4_v2.vrm', 'neeko_g4_v1.vrm', 'neeko.vrm'].find((name) =>
+    existsSync(path.join(modelsDir, name)),
+  );
   if (allInOne) {
     log(
-      hasDefaultVrm
-        ? `${prefix} Found apps/client/public/models/neeko.vrm (included via client/dist).`
-        : `${prefix} No local neeko.vrm found; client will gracefully render built-in stylized placeholder avatar.`,
+      defaultVrmName
+        ? `${prefix} Found apps/client/public/models/${defaultVrmName} (included via client/dist).`
+        : `${prefix} No local default VRM (neeko_g4_v2.vrm / neeko.vrm) found; client will gracefully render built-in stylized placeholder avatar.`,
     );
   }
   const runtimeEnv = allInOne

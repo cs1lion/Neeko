@@ -15,11 +15,13 @@ const REPO_ROOT = path.resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const WORKSPACE_PACKAGE_DIRS = [
   'packages/protocol',
   'packages/memory',
+  'packages/live2d',
   'packages/telemetry',
   'packages/rendering-core',
   'packages/vrm-adapter',
   'apps/client',
   'apps/rendering-lab',
+  'apps/showcase',
   'apps/gateway',
   'apps/brain',
   'apps/mcp-host',

@@ -163,7 +163,14 @@ async function main(): Promise<void> {
   let feishuAdapter: FeishuChannelAdapter | null = null;
   let feishuWebhookReceiver: FeishuWebhookReceiver | null = null;
 
+  const singleBoxMode = process.env.NEEKO_SINGLE_BOX_MODE === 'true';
+
   if (feishuAppId && feishuAppSecret && feishuOwnerOpenId) {
+    if (singleBoxMode && feishuConnectionMode !== 'webhook') {
+      console.warn(
+        '[gateway] Feishu is running in WebSocket (ws) mode while NEEKO_SINGLE_BOX_MODE=true; the persistent connection will prevent InstaBox 30m idle sleep (set FEISHU_CONNECTION_MODE=webhook for single-box sleep).',
+      );
+    }
     feishuAdapter = new FeishuChannelAdapter({
       allowedOpenId: feishuOwnerOpenId,
       transport: new LarkSdkFeishuTransport({
@@ -190,8 +197,6 @@ async function main(): Promise<void> {
       });
     }
   }
-
-  const singleBoxMode = process.env.NEEKO_SINGLE_BOX_MODE === 'true';
   const tgBotToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
   const tgAllowedUserId = process.env.TELEGRAM_ALLOWED_USER_ID?.trim();
   let telegramAdapter: TelegramChannelAdapter | null = null;

@@ -22,13 +22,13 @@
 
 ## 三、方案与施工明细
 
-- [scene-bridge.ts](file:///D:/Neeko-project/.claude/worktrees/rendering-lab-g0-e7989f/apps/client/src/scene/scene-bridge.ts)：`ClientRenderingProfileId` 新增 `'g4_anime'`，`createSceneBridge()` 初始值设为 `'g4_anime'`。
-- [vrm-loader.ts](file:///D:/Neeko-project/.claude/worktrees/rendering-lab-g0-e7989f/apps/client/src/scene/vrm-loader.ts)：扩展 `LoadedVrmAsset`（`eyeShaderHandles`、`faceShadowMaskTexture`）；`tryLoadDefaultVrm` 默认地址更新为 `/models/neeko_g4_v1.vrm` 并加载 `/models/neeko_g4_face_shadow_mask.png`；`loadVrmFromFile` 在 `animeMaterial` 开启时同步加载对应 sidecar 贴图；`disposeLoadedVrm` 完整释放所有 G4 Handle 与纹理。
-- [VrmAvatar.tsx](file:///D:/Neeko-project/.claude/worktrees/rendering-lab-g0-e7989f/apps/client/src/scene/VrmAvatar.tsx)：`useFrame` 接入 `syncEyeShaderLighting`，并随 `qa.faceSdfEnabled` 与 `bridge.renderingProfileId` 动态同步 `uFaceShadowMaskStrength` 和 `uBangShadowStrength`。
-- [App.tsx](file:///D:/Neeko-project/.claude/worktrees/rendering-lab-g0-e7989f/apps/client/src/App.tsx) & [CreatorDrawer.tsx](file:///D:/Neeko-project/.claude/worktrees/rendering-lab-g0-e7989f/apps/client/src/components/CreatorDrawer.tsx)：
+- [scene-bridge.ts](../../apps/client/src/scene/scene-bridge.ts)：`ClientRenderingProfileId` 新增 `'g4_anime'`，`createSceneBridge()` 初始值设为 `'g4_anime'`。
+- [vrm-loader.ts](../../apps/client/src/scene/vrm-loader.ts)：扩展 `LoadedVrmAsset`（`eyeShaderHandles`、`faceShadowMaskTexture`）；`tryLoadDefaultVrm` 默认地址更新为 `/models/neeko_g4_v1.vrm` 并加载 `/models/neeko_g4_face_shadow_mask.png`；`loadVrmFromFile` 在 `animeMaterial` 开启时同步加载对应 sidecar 贴图；`disposeLoadedVrm` 完整释放所有 G4 Handle 与纹理。
+- [VrmAvatar.tsx](../../apps/client/src/scene/VrmAvatar.tsx)：`useFrame` 接入 `syncEyeShaderLighting`，并随 `qa.faceSdfEnabled` 与 `bridge.renderingProfileId` 动态同步 `uFaceShadowMaskStrength` 和 `uBangShadowStrength`。
+- [App.tsx](../../apps/client/src/App.tsx) & [CreatorDrawer.tsx](../../apps/client/src/components/CreatorDrawer.tsx)：
   - 默认启用 `g4_anime`（`NEEKO_G4_ANIME_PROFILE` + `ACES`）与 `/models/neeko_g4_v1.vrm`（带 `/models/neeko.vrm` 自动回退及 `?model=legacy`、`?profile=baseline` 支持）；
   - `CreatorDrawer` 管线预设升级为 4 键网格（`G4 终版 (ACES)` / `Anime v1 (ACES)` / `Anime v1 (AgX)` / `基线 (AgX)`）。
-- [public-assets-integrity.test.ts](file:///D:/Neeko-project/.claude/worktrees/rendering-lab-g0-e7989f/apps/client/src/scene/__tests__/public-assets-integrity.test.ts)：在保留 `neeko.vrm` 原有用例基础上，新增 `neeko_g4_v1.vrm`（VRM 1.0、`KHR_texture_basisu`、`>= 37` 面部形态键、`Neeko_Eye_Iris`/`Neeko_Eye_Cornea`/`Neeko_Hair_Bangs` 材质存在性）与 `neeko_g4_face_shadow_mask.png` 完整性断言。
+- [public-assets-integrity.test.ts](../../apps/client/src/scene/__tests__/public-assets-integrity.test.ts)：在保留 `neeko.vrm` 原有用例基础上，新增 `neeko_g4_v1.vrm`（VRM 1.0、`KHR_texture_basisu`、`>= 37` 面部形态键、`Neeko_Eye_Iris`/`Neeko_Eye_Cornea`/`Neeko_Hair_Bangs` 材质存在性）与 `neeko_g4_face_shadow_mask.png` 完整性断言。
 
 ---
 
@@ -39,7 +39,7 @@
    - `pnpm test`：131 文件 / 806 用例 **全部通过**（含 `tests/architecture/invariants.test.ts` 与 `public-assets-integrity.test.ts`）；
    - `pnpm --filter @neeko/client build`：Vite 生产构建 **PASS**（`805ms`）。
 2. **`apps/client` 生产构建包真实 Chrome WebGL Loft E2E（`vite preview` @ `127.0.0.1:5179`）**：
-   - 证据清单：[loft-verify.json](file:///D:/Neeko-project/.claude/worktrees/rendering-lab-g0-e7989f/docs/rendering/evidence/g5_client_loft/loft-verify.json)（桌面 `1280×800`、移动竖屏 `390×844` 初帧 & `+2.2s` 隔帧、`?profile=baseline&model=legacy` 回滚入口）。
+   - 证据清单：[loft-verify.json](evidence/g5_client_loft/loft-verify.json)（桌面 `1280×800`、移动竖屏 `390×844` 初帧 & `+2.2s` 隔帧、`?profile=baseline&model=legacy` 回滚入口）。
    - 网络加载：`neeko_g4_v1.vrm` 及 5 张 sidecar 贴图均返回 HTTP `200`；回滚入口正确加载 `neeko.vrm` 返回 HTTP `200`。
    - 运行时错误：`exceptions: []`、`consoleErrors: []`（0 报错）。
    - 目视比对结果（`g5_loft_mobile_390x844_g4.png` vs `g5_loft_mobile_390x844_baseline_legacy.png`）：

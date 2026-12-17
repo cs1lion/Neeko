@@ -2,7 +2,7 @@
 
 > **Status**: Design & Pre-Sculpt Specification (Phase 5C / Gemini Catgirl Redesign)
 > **Pipeline Target**: Blender 5.3+ → VRM 1.0 (`VRMC_vrm`) → Three.js / React Three Fiber (`@pixiv/three-vrm`)
-> **Companion Spec**: [docs/VRM_3D_LOOKDEV_PLAN.md](file:///d:/Neeko-project/docs/VRM_3D_LOOKDEV_PLAN.md)
+> **Companion Spec**: [docs/VRM_3D_LOOKDEV_PLAN.md](VRM_3D_LOOKDEV_PLAN.md)
 > **Guiding Principle**: **表现力优先 (Expressiveness First)** — Telemetry targets (`DC <= 90`, `TRI <= 65k` on `390×844` mobile) are observation guardrails, never excuses to flatten eye life, micro-expressions, or catgirl silhouette aliveness.
 
 ---
@@ -10,7 +10,7 @@
 ## 1. Visual & Runtime Baseline
 
 ### 1.1 Canonical Gemini Catgirl Face Identity
-Derived from [ref_gemini_catgirl_portrait.jpg](file:///d:/Neeko-project/assets/redesign/gemini_catgirl_refs/ref_gemini_catgirl_portrait.jpg) and [gemini_neeko_v5_ornate_unified.jpg](file:///d:/Neeko-project/assets/redesign/proposals/gemini_neeko_v5_ornate_unified.jpg):
+Derived from `assets/redesign/gemini_catgirl_refs/ref_gemini_catgirl_portrait.jpg` and `assets/redesign/proposals/gemini_neeko_v5_ornate_unified.jpg`:
 - **Heterochromia (Strict Left/Right Convention)**:
   - **Viewer's Left / Character's Right (`J_Adj_R_FaceEye`)**: **Magenta-Pink** (`#F43F98` mid-iris, `#FFE1F0` lower crescent glow, deep plum-indigo `#2A1238` limbal ring, inner nebula flecks).
   - **Viewer's Right / Character's Left (`J_Adj_L_FaceEye`)**: **Amber-Gold** (`#F5A623` mid-iris, `#FFF3B0` lower crescent glow, deep burnt-umber `#3B1A0E` limbal ring, inner nebula flecks).
@@ -19,10 +19,10 @@ Derived from [ref_gemini_catgirl_portrait.jpg](file:///d:/Neeko-project/assets/r
 - **Framing & Brow-Peek Silhouette**: 3-tier periwinkle-lavender-pink hair with **wispy translucent front bangs (`透眉透眼`)** revealing eyebrow expressions & `二重` (double-eyelid) creases cleanly, twin coiled side buns, prominent curved top **ahoge**, and articulated **cat ears** (one ear accented with a delicate **iridescent 4-point star ear-cuff/earring**).
 
 ### 1.2 Current Codebase Hooks (Verified Baseline)
-- **LookAt & Gaze Cascade**: [gaze-engine.ts](file:///d:/Neeko-project/apps/client/src/engine/gaze-engine.ts) runs a `0.01s` ring-buffer biomechanical chain (`80ms eye -> 200ms head -> 400ms torso`), clamping eye rotation to `MAX_EYE_YAW_RAD = 0.28` (`~16°`) and `MAX_EYE_PITCH_RAD = 0.20` (`~11.5°`), plus micro-saccades (`saccadeTimerSec = 0.85–3.2s`, amplitude `±0.11` X / `±0.07` Y normalized). [VrmAvatar.tsx](file:///d:/Neeko-project/apps/client/src/scene/VrmAvatar.tsx#L774-L778) disables `vrm.lookAt.autoUpdate` and writes `vrm.lookAt.yaw` / `pitch` in degrees.
-- **Facial Micro-Life**: [facial-micro-life.ts](file:///d:/Neeko-project/apps/client/src/engine/facial-micro-life.ts) layers warm baseline (`relaxed: 0.08`, `happy: 0.065`), breathing-synced `±5%` channel modulation, downward gaze eyelid droop (`0.10–0.22` into `blink`), upward eye brighten (`+0.045` into `surprised`), mouse proximity micro-reaction (`0.25s`), idle ripples (`squint`, `sigh`, `mouth_uptick` every `6–12s`), and `asymmetryPhase` eyelid offset.
-- **Expression Synthesis & VFX**: [expression-mapper.ts](file:///d:/Neeko-project/apps/client/src/engine/expression-mapper.ts) maps 12 logical channels (`neutral`, `happy`, `angry`, `sad`, `relaxed`, `surprised`, `blink`, `blinkLeft`, `blinkRight`, `blush`, `pout`, `smirk`), 5 vowel visemes (`aa`, `ih`, `ou`, `ee`, `oh`), 3 eye VFX (`star_eyes`, `dark_eyes`, `spiral_eyes`), and 3 head VFX (`vfx_anger`, `vfx_question`, `vfx_bulb`).
-- **LookDev V2 Blender Rules**: [lookdev_v2_neeko_v2.py](file:///d:/Neeko-project/scripts/blender/lookdev_v2_neeko_v2.py) and [ASSET_GUIDE.md](file:///d:/Neeko-project/docs/ASSET_GUIDE.md) enforce shape-key-safe `VG_FaceNormalSmooth` custom normal transfer on pure skin only, `Neeko_Face_OutlineMask`, `faceReceiveShadow = false`, and `AgXToneMapping` (`exposure = 1.02`) + `UnrealBloomPass` (`threshold = 1.35`).
+- **LookAt & Gaze Cascade**: [gaze-engine.ts](../apps/client/src/engine/gaze-engine.ts) runs a `0.01s` ring-buffer biomechanical chain (`80ms eye -> 200ms head -> 400ms torso`), clamping eye rotation to `MAX_EYE_YAW_RAD = 0.28` (`~16°`) and `MAX_EYE_PITCH_RAD = 0.20` (`~11.5°`), plus micro-saccades (`saccadeTimerSec = 0.85–3.2s`, amplitude `±0.11` X / `±0.07` Y normalized). [VrmAvatar.tsx](../apps/client/src/scene/VrmAvatar.tsx#L774-L778) disables `vrm.lookAt.autoUpdate` and writes `vrm.lookAt.yaw` / `pitch` in degrees.
+- **Facial Micro-Life**: [facial-micro-life.ts](../apps/client/src/engine/facial-micro-life.ts) layers warm baseline (`relaxed: 0.08`, `happy: 0.065`), breathing-synced `±5%` channel modulation, downward gaze eyelid droop (`0.10–0.22` into `blink`), upward eye brighten (`+0.045` into `surprised`), mouse proximity micro-reaction (`0.25s`), idle ripples (`squint`, `sigh`, `mouth_uptick` every `6–12s`), and `asymmetryPhase` eyelid offset.
+- **Expression Synthesis & VFX**: [expression-mapper.ts](../apps/client/src/engine/expression-mapper.ts) maps 12 logical channels (`neutral`, `happy`, `angry`, `sad`, `relaxed`, `surprised`, `blink`, `blinkLeft`, `blinkRight`, `blush`, `pout`, `smirk`), 5 vowel visemes (`aa`, `ih`, `ou`, `ee`, `oh`), 3 eye VFX (`star_eyes`, `dark_eyes`, `spiral_eyes`), and 3 head VFX (`vfx_anger`, `vfx_question`, `vfx_bulb`).
+- **LookDev V2 Blender Rules**: [lookdev_v2_neeko_v2.py](../scripts/blender/lookdev_v2_neeko_v2.py) and [ASSET_GUIDE.md](ASSET_GUIDE.md) enforce shape-key-safe `VG_FaceNormalSmooth` custom normal transfer on pure skin only, `Neeko_Face_OutlineMask`, `faceReceiveShadow = false`, and `AgXToneMapping` (`exposure = 1.02`) + `UnrealBloomPass` (`threshold = 1.35`).
 
 ---
 
@@ -49,7 +49,7 @@ Pure convex anime eye spheres look flat and clip eyelids at `±16°` yaw / `±11
   - In `ref_gemini_catgirl_portrait.jpg` and `v6`, wispy front bangs drape over the upper brow/eyelid zone. Keep the center/inner bang tips semi-translucent (`alpha 0.42–0.65` via gradient alpha mask on the inner-bang `HairFront` material slot, or thin alpha-cutout hair strands with `alphaMode: BLEND` on **only** the `~4–6` forehead tip strips, keeping `depthWrite: true` above threshold / `renderOrder` after `Face`) so **eyebrow tilt and `二重` creases read clearly through the hair** at both closeup and mobile `390×844` distances!
 
 ### 2.3 Vertex-Color Outline Masking & Deep-Indigo Tinting
-Thick pure-black `(0,0,0)` outlines break delicate anime faces. Upgrade [lookdev_v2_neeko_v2.py](file:///d:/Neeko-project/scripts/blender/lookdev_v2_neeko_v2.py)'s outline pipeline as follows:
+Thick pure-black `(0,0,0)` outlines break delicate anime faces. Upgrade [lookdev_v2_neeko_v2.py](../scripts/blender/lookdev_v2_neeko_v2.py)'s outline pipeline as follows:
 - **Colored Outlines (NO Pure Black)**:
   - **Skin (`Face_00_SKIN`, `Body_00_SKIN`)**: Warm plum-cocoa outline `(0.24, 0.14, 0.20)`, `outline_width_factor = 0.00050`.
   - **Hair & Astral Cloth (`Hair`, `Tops`, `Skirt`)**: Deep midnight-navy / dark-violet outline `(0.10, 0.09, 0.22)` — harmonizes with the Gemini `#1A1B3A`–`#9B72CB` palette without harsh ink halos.
@@ -65,7 +65,7 @@ Thick pure-black `(0,0,0)` outlines break delicate anime faces. Upgrade [lookdev
 ## 3. VRM 1.0 Presets, Micro-Channels & Full 52-ARKit Parity Roadmap
 
 ### 3.1 Required VRM 1.0 Standard Presets
-All 18 VRM 1.0 presets in [neeko_capabilities.json](file:///d:/Neeko-project/apps/client/public/models/neeko_capabilities.json) remain mandatory:
+All 18 VRM 1.0 presets in [neeko_capabilities.json](../apps/client/public/models/neeko_capabilities.json) remain mandatory:
 - **Emotions (6)**: `neutral`, `happy`, `angry`, `sad`, `relaxed`, `surprised`
 - **Blinks (3)**: `blink`, `blinkLeft`, `blinkRight`
 - **Lip-Sync Visemes (5)**: `aa`, `ih`, `ou`, `ee`, `oh`

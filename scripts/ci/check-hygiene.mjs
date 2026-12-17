@@ -27,7 +27,13 @@ export const LARGE_FILE_PREFIX_ALLOWLIST = Object.freeze([
 
 // Legacy tracked files that predate a rule. One-way ratchet, same as above.
 export const PERSONAL_PATH_ALLOWLIST = Object.freeze(['devlog/001-neeko-genesis.md']);
-export const DEAD_LINK_ALLOWLIST = Object.freeze(['devlog/007-lookdev-v2-and-qa-tooling.md']);
+export const DEAD_LINK_ALLOWLIST = Object.freeze([
+  'devlog/001-neeko-genesis.md',
+  'devlog/002-step2-3d-body-and-ios-room.md',
+  'devlog/003-step3-always-on-brain-and-live-bridge.md',
+  'devlog/004-step4-cloud-house-and-senses.md',
+  'devlog/007-lookdev-v2-and-qa-tooling.md',
+]);
 
 const TEXT_FILE_RE = /\.(?:[cm]?[jt]sx?|jsonc?|md|ya?ml|py|sh|css|html|txt)$/i;
 const CONTROL_CHAR_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/;
@@ -174,7 +180,15 @@ export function deadMarkdownLinkProblems(files, exists, options = {}) {
       let match;
       while ((match = MARKDOWN_LINK_RE.exec(line)) !== null) {
         const raw = match[1];
-        if (/^(?:https?:|mailto:|#|app:|file:)/i.test(raw)) continue;
+        if (/^file:/i.test(raw)) {
+          if (allowed.has(file.path)) {
+            seenAllowlistHit.add(file.path);
+            continue;
+          }
+          problems.push(`${file.path}:${index + 1}: non-portable file: link -> ${raw} (use a repo-relative path)`);
+          continue;
+        }
+        if (/^(?:https?:|mailto:|#|app:)/i.test(raw)) continue;
         const withoutAnchor = raw.split('#')[0].split('?')[0];
         if (!withoutAnchor.endsWith('.md')) continue;
         if (withoutAnchor.includes('<') || withoutAnchor.includes('*') || withoutAnchor.includes('$')) continue;

@@ -75,6 +75,9 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
+      - name: Typecheck showcase
+        run: pnpm --filter @neeko/showcase typecheck
+
       - name: Architecture lint
         run: pnpm lint:arch
 
@@ -83,6 +86,9 @@ jobs:
 
       - name: Capabilities manifest gate
         run: pnpm capabilities:check
+
+      - name: Explicit-state FSM model checks
+        run: node tests/regression/run-model-checks.mjs
 
       - name: Validate memory L2 dataset
         run: pnpm validate:memory-dataset
