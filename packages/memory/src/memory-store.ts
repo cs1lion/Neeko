@@ -144,8 +144,10 @@ export class FileMemoryStore {
   private hotGetStmt: NodeSqlite.StatementSync | null = null;
   private hotSetStmt: NodeSqlite.StatementSync | null = null;
   private unregisterHotDbCleanup: (() => void) | null = null;
-  private pastMessagesDirty = false;
-  private moodStateDirty = false;
+  private pastMessagesWriteVersion = 0;
+  private pastMessagesExportedVersion = 0;
+  private moodStateWriteVersion = 0;
+  private moodStateExportedVersion = 0;
 
   // Write-through caches (updated only after durable WAL or atomicWrite succeeds).
   // All reads return defensive clones so callers cannot mutate cached state.
@@ -227,19 +229,25 @@ export class FileMemoryStore {
    */
   public async exportHotStateSnapshots(force = false): Promise<void> {
     const writes: Promise<void>[] = [];
-    if (force || this.pastMessagesDirty) {
+    if (force || this.pastMessagesWriteVersion > this.pastMessagesExportedVersion) {
+      const targetPastVersion = this.pastMessagesWriteVersion;
       const messages = await this.loadRawPastMessages();
       writes.push(
         atomicWriteJson(this.pastMessagesPath, { version: 1, messages }).then(() => {
-          this.pastMessagesDirty = false;
+          if (targetPastVersion > this.pastMessagesExportedVersion) {
+            this.pastMessagesExportedVersion = targetPastVersion;
+          }
         }),
       );
     }
-    if (force || this.moodStateDirty) {
+    if (force || this.moodStateWriteVersion > this.moodStateExportedVersion) {
+      const targetMoodVersion = this.moodStateWriteVersion;
       const mood = await this.loadMoodState();
       writes.push(
         atomicWriteJson(this.moodStatePath, mood).then(() => {
-          this.moodStateDirty = false;
+          if (targetMoodVersion > this.moodStateExportedVersion) {
+            this.moodStateExportedVersion = targetMoodVersion;
+          }
         }),
       );
     }
@@ -308,7 +316,7 @@ export class FileMemoryStore {
         if (walPast !== null) {
           this.cachedPastMessages = PastMessagesFileSchema.parse(JSON.parse(walPast)).messages;
           // A prior process may have crashed before exporting JSON; ensure next checkpoint/close reconciles.
-          this.pastMessagesDirty = true;
+          this.pastMessagesWriteVersion += 1;
         } else {
           const existingPast = await readFileIfExists(this.pastMessagesPath);
           if (existingPast === null) {
@@ -328,7 +336,7 @@ export class FileMemoryStore {
         if (walMood !== null) {
           this.cachedMoodFile = PersistedMoodFileSchema.parse(JSON.parse(walMood));
           // A prior process may have crashed before exporting JSON; ensure next checkpoint/close reconciles.
-          this.moodStateDirty = true;
+          this.moodStateWriteVersion += 1;
         } else {
           const existingMood = await readFileIfExists(this.moodStatePath);
           if (existingMood === null) {
@@ -609,7 +617,7 @@ export class FileMemoryStore {
     };
     const next = this.prunePastMessages([...current.filter((m) => m.id !== entry.id), entry]);
     this.writeHotStateJson('past_messages', { version: 1, messages: next });
-    this.pastMessagesDirty = true;
+    this.pastMessagesWriteVersion += 1;
     this.cachedPastMessages = next.map((m) => ({ ...m }));
     return entry;
   }
@@ -620,7 +628,7 @@ export class FileMemoryStore {
     const pruned = this.prunePastMessages(rawMessages);
     if (pruned.length !== rawMessages.length) {
       this.writeHotStateJson('past_messages', { version: 1, messages: pruned });
-      this.pastMessagesDirty = true;
+      this.pastMessagesWriteVersion += 1;
       this.cachedPastMessages = pruned.map((m) => ({ ...m }));
       await this.exportHotStateSnapshots();
     }
@@ -742,7 +750,7 @@ export class FileMemoryStore {
       lastAppliedEventIds: nextIds,
     };
     this.writeHotStateJson('mood_state', payload);
-    this.moodStateDirty = true;
+    this.moodStateWriteVersion += 1;
     this.cachedMoodFile = structuredClone(payload);
     return true;
   }

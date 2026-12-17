@@ -233,7 +233,7 @@ export class EmailProxyService {
   private readonly transport: EmailTransport;
   private readonly clock: Clock;
   private readonly hourlySendLimit: number;
-  private readonly sentTimestampsMs: number[] = [];
+  private readonly sentReservations: Array<{ readonly ts: number }> = [];
 
   constructor(options: EmailProxyServiceOptions) {
     this.transport = options.transport;
@@ -247,10 +247,10 @@ export class EmailProxyService {
     return { messages };
   }
 
-  public async read(rawBody: unknown): Promise<{ message: EmailMessageDetail } | null> {
+  public async read(rawBody: unknown): Promise<{ message: EmailMessageDetail | null }> {
     const req = EmailProxyReadRequestSchema.parse(rawBody);
     const message = await this.transport.readMessage(req.uid);
-    return message ? { message } : null;
+    return { message: message ?? null };
   }
 
   public async send(rawBody: unknown): Promise<{ sent: boolean; messageId: string }> {
@@ -258,16 +258,26 @@ export class EmailProxyService {
     const now = this.clock.nowMs();
     const oneHourAgo = now - 60 * 60_000;
 
-    while (this.sentTimestampsMs.length > 0 && this.sentTimestampsMs[0]! < oneHourAgo) {
-      this.sentTimestampsMs.shift();
+    while (this.sentReservations.length > 0 && this.sentReservations[0]!.ts < oneHourAgo) {
+      this.sentReservations.shift();
     }
 
-    if (this.sentTimestampsMs.length >= this.hourlySendLimit) {
+    if (this.sentReservations.length >= this.hourlySendLimit) {
       throw new EmailRateLimitError(this.hourlySendLimit);
     }
 
-    const res = await this.transport.sendMessage(req);
-    this.sentTimestampsMs.push(now);
-    return { sent: true, messageId: res.messageId };
+    // Reserve slot synchronously before awaiting SMTP I/O to block concurrent bypass.
+    const reservation = { ts: now };
+    this.sentReservations.push(reservation);
+    try {
+      const res = await this.transport.sendMessage(req);
+      return { sent: true, messageId: res.messageId };
+    } catch (err) {
+      const idx = this.sentReservations.indexOf(reservation);
+      if (idx !== -1) {
+        this.sentReservations.splice(idx, 1);
+      }
+      throw err;
+    }
   }
 }

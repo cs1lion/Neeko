@@ -6,8 +6,10 @@ import { z } from 'zod';
 import type { RemoteTaskArtifactRef } from '@neeko/protocol';
 import {
   assertBrowserUrlSafe,
+  assertBrowserUrlSafeWithDns,
   buildBrowserApprovalPreview,
   classifyBrowserAction,
+  type BrowserDnsLookupAllFn,
 } from './browser-policy.js';
 import type { CodingRunnerAdapter, CodingRunnerContext, CodingRunnerResult } from './coding-runner.js';
 import {
@@ -89,7 +91,10 @@ export async function runBrowserSteps(
   input: BrowserTaskInput,
   ctx: CodingRunnerContext,
   hooks: BrowserRunnerHooks,
-  guardOptions: { allowedDomains?: ReadonlySet<string> } = {},
+  guardOptions: {
+    allowedDomains?: ReadonlySet<string>;
+    lookupAll?: BrowserDnsLookupAllFn;
+  } = {},
 ): Promise<CodingRunnerResult> {
   const artifactRefs: RemoteTaskArtifactRef[] = [];
   const logLines: string[] = [];
@@ -120,13 +125,21 @@ export async function runBrowserSteps(
 
       // The URL guard applies to every step carrying a URL, read or write.
       if (step.url !== undefined) {
-        assertBrowserUrlSafe(step.url, {
-          allowedDomains:
-            guardOptions.allowedDomains ??
-            (input.allowedDomains && input.allowedDomains.length > 0
-              ? new Set(input.allowedDomains)
-              : undefined),
-        });
+        const resolvedAllowedDomains =
+          guardOptions.allowedDomains ??
+          (input.allowedDomains && input.allowedDomains.length > 0
+            ? new Set(input.allowedDomains)
+            : undefined);
+        if (guardOptions.lookupAll) {
+          await assertBrowserUrlSafeWithDns(step.url, {
+            allowedDomains: resolvedAllowedDomains,
+            lookupAll: guardOptions.lookupAll,
+          });
+        } else {
+          assertBrowserUrlSafe(step.url, {
+            allowedDomains: resolvedAllowedDomains,
+          });
+        }
       }
 
       if (!page) {
@@ -348,6 +361,8 @@ export interface PlaywrightBrowserRunnerOptions {
   readonly noWebMcp?: boolean;
   /** Test seam: defaults to the lazy `playwright-core` loader. */
   readonly loadChromium?: () => Promise<ChromiumLike>;
+  /** Test seam: defaults to `dns.lookup(host, { all: true })` for browser DNS SSRF checks. */
+  readonly lookupAll?: BrowserDnsLookupAllFn;
 }
 
 export class PlaywrightBrowserRunner implements CodingRunnerAdapter {
@@ -407,12 +422,19 @@ export class PlaywrightBrowserRunner implements CodingRunnerAdapter {
         page.setDefaultTimeout(timeoutMs);
         return {
           goto: async (target) => {
+            await assertBrowserUrlSafeWithDns(target, {
+              allowedDomains: this.options.allowedDomains,
+              lookupAll: this.options.lookupAll,
+            });
             await page.goto(target, { waitUntil: 'domcontentloaded' });
             // Redirect re-check: the guard intercepts every hop, but a final
             // explicit assertion keeps cached/service-worker navigations honest.
             const landed = page.url();
             if (landed.startsWith('http://') || landed.startsWith('https://')) {
-              assertBrowserUrlSafe(landed, { allowedDomains: this.options.allowedDomains });
+              await assertBrowserUrlSafeWithDns(landed, {
+                allowedDomains: this.options.allowedDomains,
+                lookupAll: this.options.lookupAll,
+              });
             }
           },
           currentUrl: () => page.url(),
@@ -455,6 +477,7 @@ export class PlaywrightBrowserRunner implements CodingRunnerAdapter {
     try {
       return await runBrowserSteps(input, ctx, hooks, {
         allowedDomains: this.options.allowedDomains,
+        lookupAll: this.options.lookupAll ?? ((hostname) => dns.lookup(hostname, { all: true })),
       });
     } finally {
       ctx.signal.removeEventListener('abort', abortClose);
@@ -476,6 +499,7 @@ export class PlaywrightBrowserRunner implements CodingRunnerAdapter {
     this.guardedContexts.add(context);
 
     const allowedDomains = this.options.allowedDomains;
+    const lookupAll = this.options.lookupAll;
     await context.route('**/*', (route) => {
       const target = route.request().url();
       let protocol = '';
@@ -488,12 +512,14 @@ export class PlaywrightBrowserRunner implements CodingRunnerAdapter {
         void route.continue().catch(() => undefined);
         return;
       }
-      try {
-        assertBrowserUrlSafe(target, { allowedDomains });
-        void route.continue().catch(() => undefined);
-      } catch {
-        void route.abort('blockedbyclient').catch(() => undefined);
-      }
+      void (async () => {
+        try {
+          await assertBrowserUrlSafeWithDns(target, { allowedDomains, lookupAll });
+          await route.continue().catch(() => undefined);
+        } catch {
+          await route.abort('blockedbyclient').catch(() => undefined);
+        }
+      })();
     });
   }
 }

@@ -270,7 +270,7 @@ export const EmailProxyReadRequestSchema = z.object({
 export type EmailProxyReadRequest = z.infer<typeof EmailProxyReadRequestSchema>;
 
 export const EmailProxyReadResponseSchema = z.object({
-  message: EmailMessageDetailSchema,
+  message: EmailMessageDetailSchema.nullable(),
 });
 export type EmailProxyReadResponse = z.infer<typeof EmailProxyReadResponseSchema>;
 

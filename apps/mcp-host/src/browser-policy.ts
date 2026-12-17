@@ -1,3 +1,4 @@
+import dns from 'node:dns/promises';
 import net from 'node:net';
 
 /**
@@ -149,8 +150,28 @@ const SENSITIVE_PATH_PATTERNS: ReadonlyArray<RegExp> = [
   /\/sign_?out/i,
 ];
 
+export interface BrowserDnsLookupRecord {
+  readonly address: string;
+  readonly family: number;
+}
+
+export type BrowserDnsLookupAllFn = (
+  hostname: string,
+) => Promise<readonly BrowserDnsLookupRecord[]>;
+
 export interface BrowserUrlGuardOptions {
   readonly allowedDomains?: ReadonlySet<string>;
+  readonly lookupAll?: BrowserDnsLookupAllFn;
+}
+
+const LOCAL_HOSTNAME_SUFFIXES = ['.localhost', '.local', '.internal', '.home.arpa'] as const;
+
+export function isDisallowedBrowserIp(rawIp: string): boolean {
+  const ip = rawIp.replace(/^\[|\]$/g, '').split('%')[0]?.trim() ?? '';
+  const family = net.isIP(ip);
+  if (family === 4) return isPrivateIpv4(ip);
+  if (family === 6) return isPrivateIpv6(ip);
+  return true;
 }
 
 function normalizeHost(host: string): string {
@@ -196,11 +217,17 @@ export function assertBrowserUrlSafe(
   if (!host) {
     throw new Error('Browser URL has an empty hostname');
   }
-  if (LOCAL_HOSTNAMES.has(host)) {
+  if (
+    LOCAL_HOSTNAMES.has(host) ||
+    LOCAL_HOSTNAME_SUFFIXES.some((suffix) => host.endsWith(suffix))
+  ) {
     throw new Error(`Browser URL targets a local host: ${host}`);
   }
 
   const ipVersion = net.isIP(host);
+  if (ipVersion === 0 && !host.includes('.')) {
+    throw new Error(`Browser URL targets a single-label internal host: ${host}`);
+  }
   if (ipVersion === 4 && isPrivateIpv4(host)) {
     throw new Error(`Browser URL targets a private/non-public IP: ${host}`);
   }
@@ -220,6 +247,37 @@ export function assertBrowserUrlSafe(
     }
   }
 
+  return url;
+}
+
+/**
+ * Async browser URL guard that enforces all lexical rules from
+ * `assertBrowserUrlSafe()` and additionally resolves DNS records to reject
+ * public-looking domains (e.g. `127.0.0.1.nip.io` or internal aliases) that
+ * point to loopback, RFC1918, CGNAT, link-local, or cloud metadata IPs.
+ */
+export async function assertBrowserUrlSafeWithDns(
+  rawUrl: string,
+  options: BrowserUrlGuardOptions = {},
+): Promise<URL> {
+  const url = assertBrowserUrlSafe(rawUrl, options);
+  const host = normalizeHost(url.hostname);
+  if (net.isIP(host) !== 0) {
+    return url;
+  }
+  const lookupAll: BrowserDnsLookupAllFn =
+    options.lookupAll ?? ((hostname) => dns.lookup(hostname, { all: true }));
+  const records = await lookupAll(host);
+  if (records.length === 0) {
+    throw new Error(`Browser URL DNS lookup returned no addresses for ${host}`);
+  }
+  for (const rec of records) {
+    if (isDisallowedBrowserIp(rec.address)) {
+      throw new Error(
+        `Browser URL resolved to private/non-public IP ${rec.address} for ${host}`,
+      );
+    }
+  }
   return url;
 }
 

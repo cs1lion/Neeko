@@ -26,6 +26,9 @@ export interface MiniMaxTtsOptions {
   readonly httpUrl?: string;
   readonly fetchFn?: typeof fetch;
   readonly createSocket?: ProxyWebSocketFactory;
+  readonly connectTimeoutMs?: number;
+  readonly finishTimeoutMs?: number;
+  readonly httpTimeoutMs?: number;
 }
 
 const DEFAULT_MINIMAX_WS_URL = 'wss://api.minimaxi.com/ws/v1/t2a_v2';
@@ -110,6 +113,9 @@ export class MiniMaxTtsStreamProvider implements TtsStreamProvider {
   private readonly httpUrl: string;
   private readonly fetchFn: typeof fetch;
   private readonly createSocket: ProxyWebSocketFactory;
+  private readonly connectTimeoutMs: number;
+  private readonly finishTimeoutMs: number;
+  private readonly httpTimeoutMs: number;
 
   constructor(options: MiniMaxTtsOptions) {
     this.apiKey = options.apiKey;
@@ -125,6 +131,9 @@ export class MiniMaxTtsStreamProvider implements TtsStreamProvider {
     this.fetchFn = options.fetchFn ?? fetch;
     this.createSocket =
       options.createSocket ?? ((url, init) => createProxyAwareWebSocket(url, init));
+    this.connectTimeoutMs = Math.max(50, options.connectTimeoutMs ?? 5_000);
+    this.finishTimeoutMs = Math.max(50, options.finishTimeoutMs ?? 8_000);
+    this.httpTimeoutMs = Math.max(50, options.httpTimeoutMs ?? 12_000);
   }
 
   public async connect(turnId: number, config: TtsVoiceConfig): Promise<TtsStreamSession> {
@@ -158,9 +167,13 @@ export class MiniMaxTtsStreamProvider implements TtsStreamProvider {
             ? segmentProsody.speed
             : config.speed ?? 1;
         const speed = Math.min(2, Math.max(0.5, rawSpeed));
+        const requestSignal =
+          typeof AbortSignal.any === 'function'
+            ? AbortSignal.any([abortCtrl.signal, AbortSignal.timeout(this.httpTimeoutMs)])
+            : abortCtrl.signal;
         const res = await this.fetchFn(this.httpUrl, {
           method: 'POST',
-          signal: abortCtrl.signal,
+          signal: requestSignal,
           headers: {
             'content-type': 'application/json',
             Authorization: `Bearer ${this.apiKey}`,
@@ -283,11 +296,28 @@ export class MiniMaxTtsStreamProvider implements TtsStreamProvider {
     donePromise.catch(() => {});
 
     await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        try {
+          sock.close(1000, 'connect_timeout');
+        } catch {
+          // ignore
+        }
+        reject(new Error(`MiniMax WS handshake timed out after ${this.connectTimeoutMs}ms`));
+      }, this.connectTimeoutMs);
+      timer.unref?.();
       const onOpen = () => {
+        if (settled) return;
+        settled = true;
         cleanup();
         resolve();
       };
       const onError = (ev: unknown) => {
+        if (settled) return;
+        settled = true;
         cleanup();
         reject(
           new Error(
@@ -296,10 +326,13 @@ export class MiniMaxTtsStreamProvider implements TtsStreamProvider {
         );
       };
       const onClose = () => {
+        if (settled) return;
+        settled = true;
         cleanup();
         reject(new Error('MiniMax WS closed during handshake'));
       };
       const cleanup = () => {
+        clearTimeout(timer);
         sock.removeEventListener('open', onOpen);
         sock.removeEventListener('error', onError);
         sock.removeEventListener('close', onClose);
@@ -375,7 +408,13 @@ export class MiniMaxTtsStreamProvider implements TtsStreamProvider {
       }
     };
 
+    let finishTimer: ReturnType<typeof setTimeout> | null = null;
+
     const cleanupListeners = () => {
+      if (finishTimer !== null) {
+        clearTimeout(finishTimer);
+        finishTimer = null;
+      }
       sock.removeEventListener('message', onMessage);
       sock.removeEventListener('error', onError);
       sock.removeEventListener('close', onClose);
@@ -466,6 +505,19 @@ export class MiniMaxTtsStreamProvider implements TtsStreamProvider {
         }
         if (aborted || finished) return;
         sock.send(JSON.stringify({ event: 'task_finish' }));
+        if (finishTimer === null) {
+          finishTimer = setTimeout(() => {
+            if (!finished && !aborted) {
+              failStream(new Error(`MiniMax WS task_finished timed out after ${this.finishTimeoutMs}ms`));
+              try {
+                sock.close(1000, 'finish_timeout');
+              } catch {
+                // ignore
+              }
+            }
+          }, this.finishTimeoutMs);
+          finishTimer.unref?.();
+        }
         await donePromise;
       },
       abort: async () => {

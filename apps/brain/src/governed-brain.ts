@@ -2316,7 +2316,7 @@ export class GovernedBrain extends AlwaysOnBrain {
 
   private async handleVoiceCallSummaryEvent(event: StoredInboxEvent): Promise<BrainDeltaEvent[]> {
     const summary = VoiceCallSummaryPayloadSchema.parse(event.payload);
-    if (summary.validTurnCount === 0) {
+    if (summary.validTurnCount === 0 && (summary.somaticEvents?.length ?? 0) === 0) {
       return [];
     }
 
@@ -3393,17 +3393,27 @@ export class GovernedBrain extends AlwaysOnBrain {
     });
 
     if (callScoped) {
+      const primaryFact = facts[0]!;
+      const turnInjectionSuspected = facts.some((f) => f.injectionSuspected);
+      const aggregatedFact: ToolFact =
+        turnTainted || turnInjectionSuspected
+          ? {
+              ...primaryFact,
+              untrusted: primaryFact.untrusted || turnTainted,
+              injectionSuspected: primaryFact.injectionSuspected || turnInjectionSuspected,
+            }
+          : primaryFact;
       await this.memoryStore.recordPastMessage({
         id: `voice_task_${event.id}`,
         channel: 'silent_log',
-        topicKey: facts[0]?.category ?? 'voice_task',
+        topicKey: primaryFact.category ?? 'voice_task',
         content: personaOut.utterance,
       });
       deltas.push({
         kind: 'voice.task_completed',
         voiceSessionId,
         taskId: event.id,
-        fact: facts[0]!,
+        fact: aggregatedFact,
         suggestedUtterance: personaOut.utterance,
         timestamp: nowIso,
         ...(event.traceparent ? { traceparent: event.traceparent } : {}),

@@ -12,6 +12,9 @@ export interface AliyunParaformerAsrOptions {
   readonly wsUrl?: string;
   readonly model?: string;
   readonly idleTimeoutMs?: number;
+  readonly connectTimeoutMs?: number;
+  readonly startTimeoutMs?: number;
+  readonly finishTimeoutMs?: number;
   readonly createSocket?: ProxyWebSocketFactory;
 }
 
@@ -32,6 +35,9 @@ export class AliyunParaformerAsrAdapter implements AsrStreamProvider {
   private readonly wsUrl: string;
   private readonly model: string;
   private readonly idleTimeoutMs: number;
+  private readonly connectTimeoutMs: number;
+  private readonly startTimeoutMs: number;
+  private readonly finishTimeoutMs: number;
   private readonly createSocket: ProxyWebSocketFactory;
 
   private socket: ReturnType<ProxyWebSocketFactory> | null = null;
@@ -44,6 +50,9 @@ export class AliyunParaformerAsrAdapter implements AsrStreamProvider {
     this.wsUrl = options.wsUrl || DEFAULT_DASHSCOPE_WS_URL;
     this.model = options.model || 'paraformer-realtime-v2';
     this.idleTimeoutMs = options.idleTimeoutMs ?? 18_000;
+    this.connectTimeoutMs = Math.max(50, options.connectTimeoutMs ?? 5_000);
+    this.startTimeoutMs = Math.max(50, options.startTimeoutMs ?? 5_000);
+    this.finishTimeoutMs = Math.max(50, options.finishTimeoutMs ?? 6_000);
     this.createSocket =
       options.createSocket ?? ((url, init) => createProxyAwareWebSocket(url, init));
   }
@@ -82,19 +91,39 @@ export class AliyunParaformerAsrAdapter implements AsrStreamProvider {
       });
 
       await new Promise<void>((resolve, reject) => {
+        let settled = false;
+        const timer = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          try {
+            sock.close(1000, 'connect_timeout');
+          } catch {
+            // ignore
+          }
+          reject(new Error(`Paraformer WS connect timed out after ${this.connectTimeoutMs}ms`));
+        }, this.connectTimeoutMs);
+        timer.unref?.();
         const onOpen = () => {
+          if (settled) return;
+          settled = true;
           cleanup();
           resolve();
         };
         const onError = (ev: unknown) => {
+          if (settled) return;
+          settled = true;
           cleanup();
           reject(new Error(sanitizeDiagnosticError(extractWebSocketErrorMessage(ev, 'Paraformer WS connect failed'))));
         };
         const onClose = () => {
+          if (settled) return;
+          settled = true;
           cleanup();
           reject(new Error('Paraformer WS closed during handshake'));
         };
         const cleanup = () => {
+          clearTimeout(timer);
           sock.removeEventListener('open', onOpen);
           sock.removeEventListener('error', onError);
           sock.removeEventListener('close', onClose);
@@ -174,8 +203,22 @@ export class AliyunParaformerAsrAdapter implements AsrStreamProvider {
     finishPromise.catch(() => {});
 
     let attachedSocket: ReturnType<ProxyWebSocketFactory> | null = null;
+    let startTimer: ReturnType<typeof setTimeout> | null = null;
+    let finishTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const clearTimers = () => {
+      if (startTimer !== null) {
+        clearTimeout(startTimer);
+        startTimer = null;
+      }
+      if (finishTimer !== null) {
+        clearTimeout(finishTimer);
+        finishTimer = null;
+      }
+    };
 
     const cleanup = () => {
+      clearTimers();
       if (attachedSocket) {
         attachedSocket.removeEventListener('message', onMessage);
         attachedSocket.removeEventListener('error', onError);
@@ -230,6 +273,10 @@ export class AliyunParaformerAsrAdapter implements AsrStreamProvider {
         const event = msg.header?.event;
         if (event === 'task-started') {
           taskStarted = true;
+          if (startTimer !== null) {
+            clearTimeout(startTimer);
+            startTimer = null;
+          }
           for (const chunk of bufferedPcm) {
             sock?.send(chunk);
           }
@@ -298,6 +345,21 @@ export class AliyunParaformerAsrAdapter implements AsrStreamProvider {
             },
           }),
         );
+        startTimer = setTimeout(() => {
+          if (!taskStarted && !aborted && !finished) {
+            const staleSock = attachedSocket;
+            if (staleSock && this.socket === staleSock) {
+              this.socket = null;
+            }
+            failAll(new Error(`Paraformer task-started timed out after ${this.startTimeoutMs}ms`));
+            try {
+              staleSock?.close(1000, 'start_timeout');
+            } catch {
+              // ignore
+            }
+          }
+        }, this.startTimeoutMs);
+        startTimer.unref?.();
       } catch (err) {
         failAll(err instanceof Error ? err : new Error(sanitizeDiagnosticError(err)));
       }
@@ -334,6 +396,23 @@ export class AliyunParaformerAsrAdapter implements AsrStreamProvider {
             payload: { input: {} },
           }),
         );
+        if (finishTimer === null) {
+          finishTimer = setTimeout(() => {
+            if (!finished && !aborted) {
+              const staleSock = attachedSocket;
+              if (staleSock && this.socket === staleSock) {
+                this.socket = null;
+              }
+              failAll(new Error(`Paraformer task-finished timed out after ${this.finishTimeoutMs}ms`));
+              try {
+                staleSock?.close(1000, 'finish_timeout');
+              } catch {
+                // ignore
+              }
+            }
+          }, this.finishTimeoutMs);
+          finishTimer.unref?.();
+        }
         return finishPromise;
       },
       abort: async () => {

@@ -107,6 +107,14 @@ function sendJson(res: http.ServerResponse, status: number, payload: unknown): v
   res.end(JSON.stringify(payload));
 }
 
+function safeDecodeUriComponent(raw: string): string | null {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
+}
+
 export async function startSandboxWorker(
   options: SandboxWorkerOptions,
 ): Promise<RunningSandboxWorker> {
@@ -312,7 +320,11 @@ export async function startSandboxWorker(
 
       const jobMatch = /^\/jobs\/([^/]+)(\/cancel)?$/.exec(url.pathname);
       if (jobMatch) {
-        const jobId = decodeURIComponent(jobMatch[1]!);
+        const jobId = safeDecodeUriComponent(jobMatch[1]!);
+        if (jobId === null) {
+          sendJson(res, 400, { error: 'invalid_path_encoding' });
+          return;
+        }
         const job = jobs.get(jobId);
         if (!job) {
           sendJson(res, 404, { error: 'job_not_found' });
@@ -415,7 +427,11 @@ export async function startSandboxWorker(
           sendJson(res, 501, { error: 'durable_sessions_not_configured' });
           return;
         }
-        const sessionId = decodeURIComponent(sessionMatch[1]!);
+        const sessionId = safeDecodeUriComponent(sessionMatch[1]!);
+        if (sessionId === null) {
+          sendJson(res, 400, { error: 'invalid_path_encoding' });
+          return;
+        }
         const action = sessionMatch[2];
         if (req.method === 'GET' && !action) {
           const snap = await options.driver.getSession(sessionId);

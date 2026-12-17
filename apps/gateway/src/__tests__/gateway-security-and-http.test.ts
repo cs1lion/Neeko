@@ -188,8 +188,12 @@ describe('Step 4 hardening — webhook fail-closed, WS origin, login rate-limit 
     });
   });
 
-  it('keys login rate limiting on the proxy-appended (rightmost) X-Forwarded-For hop', async () => {
-    const ownerAuth = new OwnerAuthManager({ nodeEnv: 'production', ownerAccessToken: PROD_TOKEN });
+  it('keys login rate limiting on the proxy-appended (rightmost) X-Forwarded-For hop when trustProxy is enabled', async () => {
+    const ownerAuth = new OwnerAuthManager({
+      nodeEnv: 'production',
+      ownerAccessToken: PROD_TOKEN,
+      trustProxy: true,
+    });
     const gateway = new GatewayServer({
       brainTransport: createStubTransport(),
       internalToken: 'internal-token-123',

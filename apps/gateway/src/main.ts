@@ -102,6 +102,8 @@ async function main(): Promise<void> {
       process.env.NEEKO_OWNER_ACCESS_TOKEN?.trim() ||
       undefined,
     publicOrigin: process.env.NEEKO_PUBLIC_ORIGIN,
+    trustProxy:
+      process.env.NEEKO_TRUST_PROXY === 'true' || process.env.NEEKO_TRUST_PROXY === '1',
     enableDebugRoutes:
       process.env.NEEKO_ENABLE_DEBUG_ROUTES === 'true'
         ? true

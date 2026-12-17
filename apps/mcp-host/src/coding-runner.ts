@@ -118,6 +118,16 @@ const DENIED_ENV_PREFIXES = [
   'NEEKO_INTERNAL_',
   'NEEKO_GITHUB_',
   'NEEKO_EMAIL_',
+  'NEEKO_VOICE_',
+  'NEEKO_ASR_',
+  'NEEKO_TTS_',
+  'NEEKO_PERSONA_',
+  'NEEKO_SELF_EVO_',
+  'NEEKO_FAST_DECISION_',
+  'FEISHU_',
+  'TELEGRAM_',
+  'INSTABOX_',
+  'BARK_',
   'X11VNC_',
 ] as const;
 

@@ -14,6 +14,8 @@ export interface OwnerAuthManagerOptions {
   readonly ownerAccessToken?: string;
   readonly publicOrigin?: string;
   readonly enableDebugRoutes?: boolean;
+  /** Trust `X-Forwarded-For` rightmost hop only when deployed behind a trusted reverse proxy. */
+  readonly trustProxy?: boolean;
   readonly clock?: Clock;
 }
 
@@ -49,6 +51,7 @@ export class OwnerAuthManager {
   private readonly ownerAccessToken: string;
   private readonly signingKey: Buffer;
   private readonly publicOrigin?: string;
+  private readonly trustProxy: boolean;
   private readonly clock: Clock;
   private readonly loginFailures = new Map<string, number[]>();
 
@@ -67,6 +70,7 @@ export class OwnerAuthManager {
     this.authRequired = rawToken.length > 0;
     this.debugRoutesEnabled = options.enableDebugRoutes ?? !this.isProduction;
     this.publicOrigin = options.publicOrigin?.replace(/\/+$/, '');
+    this.trustProxy = options.trustProxy === true;
     this.signingKey = crypto
       .createHmac('sha256', 'neeko-gateway-session-key')
       .update(rawToken || 'local-dev')
@@ -79,14 +83,16 @@ export class OwnerAuthManager {
    * rotate the leftmost, client-supplied hops to dodge the per-client limit.
    */
   public resolveClientKey(req: http.IncomingMessage): string {
-    const forwarded = req.headers['x-forwarded-for'];
-    if (typeof forwarded === 'string') {
-      const hops = forwarded
-        .split(',')
-        .map((hop) => hop.trim())
-        .filter((hop) => hop.length > 0);
-      const nearestHop = hops[hops.length - 1];
-      if (nearestHop) return nearestHop;
+    if (this.trustProxy) {
+      const forwarded = req.headers['x-forwarded-for'];
+      if (typeof forwarded === 'string') {
+        const hops = forwarded
+          .split(',')
+          .map((hop) => hop.trim())
+          .filter((hop) => hop.length > 0);
+        const nearestHop = hops[hops.length - 1];
+        if (nearestHop) return nearestHop;
+      }
     }
     return req.socket.remoteAddress ?? 'unknown';
   }
