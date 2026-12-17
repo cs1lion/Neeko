@@ -51,6 +51,12 @@ const Live2DCanvas = lazy(() =>
 );
 import { OrbitControlsBar } from './components/OrbitControlsBar.js';
 import { OwnerAuthOverlay } from './components/OwnerAuthOverlay.js';
+import {
+  RoomChatPanel,
+  RoomChatTrigger,
+  buildRoomChatEntries,
+  type RoomUserMessage,
+} from './components/RoomChatCapsule.js';
 import { StatusToast, type ToastMessage } from './components/StatusToast.js';
 import { TelemetryPill } from './components/TelemetryPill.js';
 import { VoiceCallCapsule } from './components/VoiceCallCapsule.js';
@@ -421,6 +427,12 @@ export function App({ onCallAccepted }: AppProps = {}) {
   const [neekoModelAvailability, setNeekoModelAvailability] = useState<
     Readonly<Record<'v3' | 'g7', NeekoModelAvailability>>
   >({ v3: 'unknown', g7: 'unknown' });
+  const [chatOpen, setChatOpen] = useState(false);
+  const [chatUnreadCount, setChatUnreadCount] = useState(0);
+  const [chatAwaitingReply, setChatAwaitingReply] = useState(false);
+  const [roomUserMessages, setRoomUserMessages] = useState<readonly RoomUserMessage[]>([]);
+  const chatOpenRef = useRef(false);
+  chatOpenRef.current = chatOpen;
   const vrmAssetRef = useRef<LoadedVrmAsset | null>(null);
 
   const hudDockRef = useRef<HTMLDivElement | null>(null);
@@ -740,6 +752,12 @@ export function App({ onCallAccepted }: AppProps = {}) {
         setManualViseme(null);
       },
       onOutboxMessage: (message) => {
+        if (message.channel !== 'silent_log') {
+          setChatAwaitingReply(false);
+          if (!chatOpenRef.current) {
+            setChatUnreadCount((count) => Math.min(99, count + 1));
+          }
+        }
         showLiveCaption(
           message.priority === 'urgent'
             ? 'Neeko · 紧急提示'
@@ -807,7 +825,56 @@ export function App({ onCallAccepted }: AppProps = {}) {
     if (!authGateLocked && !contextLost) return;
     setDrawerOpen(false);
     setDeskBriefOpen(false);
+    setChatOpen(false);
   }, [authGateLocked, contextLost]);
+
+  useEffect(() => {
+    if (chatOpen) {
+      setChatUnreadCount(0);
+    }
+  }, [chatOpen]);
+
+  useEffect(() => {
+    if (drawerOpen || deskBriefOpen) {
+      setChatOpen(false);
+    }
+  }, [drawerOpen, deskBriefOpen]);
+
+  useEffect(() => {
+    if (!chatAwaitingReply) return;
+    const timer = window.setTimeout(() => {
+      setChatAwaitingReply(false);
+    }, 25_000);
+    return () => window.clearTimeout(timer);
+  }, [chatAwaitingReply]);
+
+  const roomChatEntries = useMemo(
+    () => buildRoomChatEntries(roomUserMessages, liveState?.recentOutbox ?? []),
+    [roomUserMessages, liveState?.recentOutbox],
+  );
+
+  const handleSendRoomChat = useCallback(
+    (text: string): boolean => {
+      const orchestrator = orchestratorRef.current;
+      if (!orchestrator || !orchestrator.isOnline()) {
+        showToast('当前离线预览中，连上 Brain 后可在房间内文字对话', 'info', 2600);
+        return false;
+      }
+      const res = orchestrator.sendRoomChat(text);
+      if (!res.sent) {
+        showToast('文字消息发送失败，请检查网络连接', 'error', 2600);
+        return false;
+      }
+      const nowIso = new Date().toISOString();
+      setRoomUserMessages((prev) => [
+        ...prev.slice(-23),
+        { id: res.clientMessageId, text, createdAt: nowIso },
+      ]);
+      setChatAwaitingReply(true);
+      return true;
+    },
+    [showToast],
+  );
 
   // Opening a sheet makes the HUD inert (which blurs the trigger), so capture
   // the "was open" edge and return focus to the trigger once the sheet closes.
@@ -848,7 +915,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
   // Publish the live bottom HUD dock height so approval/toast lanes glide with it.
   // Re-runs whenever the dock's content structure changes (voice capsule expands,
   // orbit bar appears) so the measured lane always reflects the current dock.
-  const hudContentKey = `${voiceState.status}|${voiceState.cameraActive}|${cameraMode === 'free_orbit'}|${drawerMounted}|${deskBriefMounted}`;
+  const hudContentKey = `${voiceState.status}|${voiceState.cameraActive}|${cameraMode === 'free_orbit'}|${drawerMounted}|${deskBriefMounted}|${chatOpen}|${roomChatEntries.length}|${chatAwaitingReply}`;
   useEffect(() => {
     const el = hudDockRef.current;
     if (!el) return;
@@ -2116,6 +2183,14 @@ export function App({ onCallAccepted }: AppProps = {}) {
           onSelectPreset={handleSelectOrbitPreset}
           onExit={toggleFreeOrbit}
         />
+        <RoomChatPanel
+          open={chatOpen && !hudHidden}
+          isOnline={isOnline}
+          awaitingReply={chatAwaitingReply}
+          entries={roomChatEntries}
+          onSend={handleSendRoomChat}
+          onClose={() => setChatOpen(false)}
+        />
         <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2">
           <VoiceCallCapsule
             voiceState={voiceState}
@@ -2138,6 +2213,12 @@ export function App({ onCallAccepted }: AppProps = {}) {
             onToggleCamera={() => void voiceControllerRef.current?.toggleCamera()}
             onSnapVision={() => void voiceControllerRef.current?.snapVisionFrame()}
           />
+          <RoomChatTrigger
+            open={chatOpen}
+            isOnline={isOnline}
+            unreadCount={chatUnreadCount}
+            onToggle={() => setChatOpen((prev) => !prev)}
+          />
           <button
             type="button"
             onClick={handleToggleBodyMode}
@@ -2151,8 +2232,11 @@ export function App({ onCallAccepted }: AppProps = {}) {
                 : 'border-white/15 bg-slate-950/55 text-slate-100 hover:border-sky-300/35 hover:bg-slate-900/60'
             }`}
           >
-            <span className="text-[11px] text-sky-200">身体</span>
-            <span key={bodyMode} className="neeko-text-enter min-w-[2.75rem] text-center">
+            <span className="hidden text-[11px] text-sky-200 sm:inline">身体</span>
+            <span key={`${bodyMode}-sm`} className="neeko-text-enter sm:hidden">
+              {bodyMode === 'live2d' ? '2D' : '3D'}
+            </span>
+            <span key={bodyMode} className="neeko-text-enter hidden min-w-[2.75rem] text-center sm:inline">
               {bodyMode === 'live2d' ? '2D 立绘' : '3D 房间'}
             </span>
           </button>
@@ -2166,7 +2250,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
               void handleSwitchBuiltInModel(activeModelPreset === 'sample' ? 'neeko' : 'sample')
             }
             aria-label="切换3D角色模型"
-            className="neeko-pill-glass neeko-tap pointer-events-auto flex items-center gap-1.5 rounded-full border border-white/15 bg-slate-950/55 px-2.5 py-2 text-xs font-medium text-slate-100 shadow-lg enabled:hover:border-white/25 enabled:hover:bg-slate-900/60 disabled:opacity-55 sm:px-3"
+            className="neeko-pill-glass neeko-tap pointer-events-auto hidden items-center gap-1.5 rounded-full border border-white/15 bg-slate-950/55 px-2.5 py-2 text-xs font-medium text-slate-100 shadow-lg enabled:hover:border-white/25 enabled:hover:bg-slate-900/60 disabled:opacity-55 sm:flex sm:px-3"
           >
             <span className="text-[11px] text-fuchsia-200">模型</span>
             <span className="inline-flex min-w-[4.5rem] items-center justify-center gap-1">
@@ -2190,7 +2274,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
             aria-label="切换机位"
             className="neeko-pill-glass neeko-tap pointer-events-auto flex items-center gap-1.5 rounded-full border border-white/15 bg-slate-950/55 px-2.5 py-2 text-xs font-medium text-slate-100 shadow-lg enabled:hover:border-white/25 enabled:hover:bg-slate-900/60 sm:px-3"
           >
-            <span className="text-[11px] text-indigo-200">机位</span>
+            <span className="hidden text-[11px] text-indigo-200 sm:inline">机位</span>
             <span key={cameraModeLabel} className="neeko-text-enter min-w-[2.25rem] text-center">
               {cameraModeLabel}
             </span>
@@ -2200,10 +2284,10 @@ export function App({ onCallAccepted }: AppProps = {}) {
             onClick={toggleFreeOrbit}
             aria-pressed={cameraMode === 'free_orbit'}
             aria-label={cameraMode === 'free_orbit' ? '退出自由视角' : '进入自由视角'}
-            className={`neeko-pill-glass neeko-tap pointer-events-auto flex items-center gap-1.5 rounded-full border px-2.5 py-2 text-xs font-medium sm:px-3 ${
+            className={`neeko-pill-glass neeko-tap pointer-events-auto items-center gap-1.5 rounded-full border px-2.5 py-2 text-xs font-medium sm:flex sm:px-3 ${
               cameraMode === 'free_orbit'
-                ? 'border-cyan-300/65 bg-cyan-500/25 text-cyan-100 shadow-[0_0_18px_rgba(34,211,238,0.45)] hover:border-cyan-200/80 hover:bg-cyan-500/30'
-                : 'border-white/15 bg-slate-950/55 text-slate-100 shadow-lg hover:border-cyan-300/35 hover:bg-slate-900/60'
+                ? 'flex border-cyan-300/65 bg-cyan-500/25 text-cyan-100 shadow-[0_0_18px_rgba(34,211,238,0.45)] hover:border-cyan-200/80 hover:bg-cyan-500/30'
+                : 'hidden border-white/15 bg-slate-950/55 text-slate-100 shadow-lg hover:border-cyan-300/35 hover:bg-slate-900/60'
             }`}
           >
             <span
@@ -2230,7 +2314,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
             onTouchStart={preloadCreatorDrawer}
             aria-haspopup="dialog"
             aria-expanded={drawerOpen}
-            className={`neeko-pill-glass neeko-tap pointer-events-auto flex items-center gap-1.5 rounded-full border px-3 py-2 text-xs font-medium text-slate-100 shadow-lg sm:gap-2 sm:px-3.5 ${
+            className={`neeko-pill-glass neeko-tap pointer-events-auto flex items-center gap-1.5 rounded-full border px-2.5 py-2 text-xs font-medium text-slate-100 shadow-lg sm:gap-2 sm:px-3.5 ${
               drawerMounted
                 ? 'border-indigo-300/45 bg-indigo-500/20'
                 : 'border-white/15 bg-slate-950/60 hover:border-indigo-300/35 hover:bg-slate-900/65'
@@ -2244,7 +2328,8 @@ export function App({ onCallAccepted }: AppProps = {}) {
                   : 'bg-indigo-400'
               }`}
             />
-            <span>造物主调试</span>
+            <span className="sm:hidden">调试</span>
+            <span className="hidden sm:inline">造物主调试</span>
           </button>
         </div>
       </div>
@@ -2258,6 +2343,8 @@ export function App({ onCallAccepted }: AppProps = {}) {
         open={drawerOpen}
         exiting={!drawerOpen}
         micPending={micPending}
+        bodyMode={bodyMode}
+        onBodyModeChange={setBodyMode}
         activeTab={activeTab}
         onTabChange={setActiveTab}
         onClose={() => setDrawerOpen(false)}
@@ -2288,6 +2375,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
         vrmAsset={vrmAsset}
         vrmLoading={vrmLoading}
         live2dSetId={live2dSetId}
+        onLive2DSetChange={handleLive2DSetChange}
         onCharacterSetChange={(preset) => void handleSwitchCharacterSet(preset)}
         neekoModelId={neekoVrmModelId === 'g7' ? 'g7' : 'v3'}
         neekoModelAvailability={neekoModelAvailability}
