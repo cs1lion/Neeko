@@ -51,16 +51,10 @@ apps/rendering-lab/experiments/anime-material-lab/assets/
 docs/rendering/evidence/**/*.png
 .claude/
 
-# Unity G6 evaluation project caches & copied VRM binaries
-experiments/unity-urp-eval/Library/
-experiments/unity-urp-eval/Temp/
-experiments/unity-urp-eval/Obj/
-experiments/unity-urp-eval/Logs/
-experiments/unity-urp-eval/UserSettings/
-experiments/unity-urp-eval/.vs/
-experiments/unity-urp-eval/Builds/
-experiments/unity-urp-eval/Packages/com.vrmc.*/
-experiments/unity-urp-eval/Assets/**/*.vrm
-experiments/unity-urp-eval/Assets/**/*.vrm.meta
+# Rendering Lab texture & audit caches (kept local, untracked)
+apps/rendering-lab/experiments/anime-material-lab/.cache/
+
+# Unity G6 evaluation project (kept local, untracked)
+experiments/unity-urp-eval/
 *.unitypackage
 

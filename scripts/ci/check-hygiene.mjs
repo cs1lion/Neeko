@@ -17,38 +17,11 @@ export const CURRENT_STATE_MAX_LINES = 80;
 export const LARGE_FILE_LIMIT_BYTES = 2 * 1024 * 1024;
 export const MAX_LINES_REPORTED_PER_FILE = 5;
 
-// Frozen inventory of legacy tracked `.cache/` artifacts (42.7 MB of rendering-lab
-// texture caches committed before this gate existed). Shrink this list, never append.
-export const TRACKED_CACHE_ALLOWLIST = Object.freeze([
-  'apps/rendering-lab/experiments/anime-material-lab/.cache/asset-audit/hair_maps_stats.json',
-  'apps/rendering-lab/experiments/anime-material-lab/.cache/asset-audit/hair_uv_occupancy_1024.png',
-  'apps/rendering-lab/experiments/anime-material-lab/.cache/asset-audit/hair_uv_occupancy_512.png',
-  'apps/rendering-lab/experiments/anime-material-lab/.cache/asset-audit/hair_uv_triangles.json',
-  'apps/rendering-lab/experiments/anime-material-lab/.cache/neeko_textures/00_Neeko_Upper_Desktop_2K.png',
-  'apps/rendering-lab/experiments/anime-material-lab/.cache/neeko_textures/01_Neeko_Upper_Shade_2K.png',
-  'apps/rendering-lab/experiments/anime-material-lab/.cache/neeko_textures/02_Neeko_Upper_Normal_1K.png',
-  'apps/rendering-lab/experiments/anime-material-lab/.cache/neeko_textures/03_Neeko_Lower_Desktop_2K.png',
-  'apps/rendering-lab/experiments/anime-material-lab/.cache/neeko_textures/04_Neeko_Lower_Shade_2K.png',
-  'apps/rendering-lab/experiments/anime-material-lab/.cache/neeko_textures/05_Neeko_Lower_Normal_1K.png',
-  'apps/rendering-lab/experiments/anime-material-lab/.cache/neeko_textures/06_Neeko_Hair_Desktop_2K.png',
-  'apps/rendering-lab/experiments/anime-material-lab/.cache/neeko_textures/07_Neeko_Hair_Shade_2K.png',
-  'apps/rendering-lab/experiments/anime-material-lab/.cache/neeko_textures/08_Neeko_Hair_Normal_1K.png',
-  'apps/rendering-lab/experiments/anime-material-lab/.cache/neeko_textures/09_Neeko_Head_Desktop_2K.png',
-  'apps/rendering-lab/experiments/anime-material-lab/.cache/neeko_textures/10_Neeko_Head_Shade_2K.png',
-  'apps/rendering-lab/experiments/anime-material-lab/.cache/neeko_textures/11_Neeko_Face_OutlineMask.png',
-  'apps/rendering-lab/experiments/anime-material-lab/.cache/neeko_textures/_flow_overlay.png',
-  'apps/rendering-lab/experiments/anime-material-lab/.cache/neeko_textures/_hair_flow_triptych.png',
-  'apps/rendering-lab/experiments/anime-material-lab/.cache/neeko_textures/_hair_spec_mask_512.png',
-  'apps/rendering-lab/experiments/anime-material-lab/.cache/neeko_textures/_sheet_desktop.png',
-  'apps/rendering-lab/experiments/anime-material-lab/.cache/neeko_textures/_sheet_normals.png',
-  'apps/rendering-lab/experiments/anime-material-lab/.cache/neeko_textures/_sheet_shade.png',
-  'apps/rendering-lab/experiments/anime-material-lab/.cache/neeko_textures/hair_flow_rgba_v1.png',
-  'apps/rendering-lab/experiments/anime-material-lab/.cache/neeko_textures/hair_strand_mask_v1.png',
-]);
+// Frozen inventory of legacy tracked `.cache/` artifacts. Empty after chore/repo-slimming.
+export const TRACKED_CACHE_ALLOWLIST = Object.freeze([]);
 
 // Large binaries are only tolerated inside these evidence/research trees.
 export const LARGE_FILE_PREFIX_ALLOWLIST = Object.freeze([
-  'apps/rendering-lab/experiments/anime-material-lab/.cache/',
   'deepresearch/',
   'docs/rendering/evidence/',
 ]);
