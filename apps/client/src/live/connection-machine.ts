@@ -423,6 +423,28 @@ export class LiveConnectionMachine {
     });
   }
 
+  public sendRoomChat(
+    text: string,
+    clientMessageId?: string,
+  ): { readonly sent: boolean; readonly clientMessageId: string } {
+    const id =
+      clientMessageId && clientMessageId.trim().length > 0
+        ? clientMessageId.trim()
+        : `rchat_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const trimmed = text.trim();
+    if (this.state.mode !== 'online' || trimmed.length === 0 || trimmed.length > 2000) {
+      return { sent: false, clientMessageId: id };
+    }
+    const sent = this.sendClientMessage({
+      protocolVersion: PROTOCOL_VERSION,
+      type: 'room.chat',
+      text: trimmed,
+      clientMessageId: id,
+      traceparent: createW3CTraceparent(),
+    });
+    return { sent, clientMessageId: id };
+  }
+
   private handleRawMessage(rawText: string): void {
     let msg: ServerToClientMessage;
     try {

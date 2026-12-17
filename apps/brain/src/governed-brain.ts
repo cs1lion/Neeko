@@ -2564,6 +2564,17 @@ export class GovernedBrain extends AlwaysOnBrain {
       typeof event.payload.channelId === 'string' && event.payload.channelId.trim().length > 0
         ? event.payload.channelId.trim()
         : 'im';
+    const roomOnly = event.payload.roomOnly === true || channelId === 'web_room';
+    const roomChatMeta = roomOnly
+      ? {
+          roomOnly: true,
+          channelId,
+          ...(typeof event.payload.clientMessageId === 'string' &&
+          event.payload.clientMessageId.trim().length > 0
+            ? { replyToClientMessageId: event.payload.clientMessageId.trim() }
+            : {}),
+        }
+      : undefined;
 
     console.log(
       `[brain] user_im accepted event=${event.id} channel=${channelId} chars=${userText.length}`,
@@ -2651,7 +2662,7 @@ export class GovernedBrain extends AlwaysOnBrain {
         topicKey: `user_im:${event.id}`,
         dedupKey: `user_im:${event.idempotencyKey}`,
         allowQuietHoursBypass: true,
-        ...this.performanceCueMetadataField(personaOut),
+        ...this.performanceCueMetadataField(personaOut, roomChatMeta),
       });
       if (outMsg) {
         deltas.push({ kind: 'outbox.message', message: outMsg, timestamp: nowIso });
@@ -3427,7 +3438,7 @@ export class GovernedBrain extends AlwaysOnBrain {
         dedupKey: `user_im:${event.idempotencyKey}`,
         suggestedMoment: personaOut.suggestedMoment ?? null,
         allowQuietHoursBypass: true,
-        ...this.performanceCueMetadataField(personaOut),
+        ...this.performanceCueMetadataField(personaOut, roomChatMeta),
       });
       if (outMsg) {
         console.log(

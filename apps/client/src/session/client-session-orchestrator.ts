@@ -406,6 +406,17 @@ export class ClientSessionOrchestrator {
     return this.aggregator.hasPending();
   }
 
+  public sendRoomChat(
+    text: string,
+    clientMessageId?: string,
+  ): { readonly sent: boolean; readonly clientMessageId: string } {
+    const result = this.machine.sendRoomChat(text, clientMessageId);
+    if (result.sent) {
+      this.scene.markActivity();
+    }
+    return result;
+  }
+
   public flushReadyRoomInteractions(): void {
     if (this.disposed) return;
     const isHidden =

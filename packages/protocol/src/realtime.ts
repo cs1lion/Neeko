@@ -135,6 +135,13 @@ export const ClientToServerMessageSchema = z.discriminatedUnion('type', [
   }),
   z.object({
     protocolVersion: z.literal(PROTOCOL_VERSION),
+    type: z.literal('room.chat'),
+    text: z.string().trim().min(1).max(2000),
+    clientMessageId: z.string().min(1).max(128),
+    traceparent: TraceparentSchema.optional(),
+  }),
+  z.object({
+    protocolVersion: z.literal(PROTOCOL_VERSION),
     type: z.literal('snapshot.request'),
   }),
   z.object({
