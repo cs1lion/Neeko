@@ -383,6 +383,10 @@ export class ClientSessionOrchestrator {
     this.aggregator.enqueue(input, timestampMs);
   }
 
+  public hasPendingRoomInteractions(): boolean {
+    return this.aggregator.hasPending();
+  }
+
   public flushReadyRoomInteractions(): void {
     const isHidden =
       this.options.isDocumentHidden ??

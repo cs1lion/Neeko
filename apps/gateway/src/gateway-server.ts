@@ -428,7 +428,11 @@ export class GatewayServer {
         };
         ws.send(JSON.stringify(msg));
 
-        if (tracked.bufferedDeltas.length > 0) {
+        if (tracked.snapshotPending) {
+          // Overflow or newer snapshot requested while in flight: discard the
+          // potentially truncated delta buffer and immediately resync.
+          tracked.bufferedDeltas.length = 0;
+        } else if (tracked.bufferedDeltas.length > 0) {
           const pending = tracked.bufferedDeltas.splice(0, tracked.bufferedDeltas.length);
           for (const item of pending) {
             if (ws.readyState !== ws.OPEN) return;
@@ -545,6 +549,8 @@ export class GatewayServer {
         if (client.snapshotInFlight) {
           if (client.bufferedDeltas.length < MAX_SNAPSHOT_BUFFERED_DELTAS) {
             client.bufferedDeltas.push({ seq: msg.seq, serialized });
+          } else {
+            client.snapshotPending = true;
           }
         } else {
           client.ws.send(serialized);

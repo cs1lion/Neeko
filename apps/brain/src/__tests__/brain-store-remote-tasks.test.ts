@@ -120,4 +120,92 @@ describe('SqliteBrainStore remote_tasks (Migration v3)', () => {
 
     store.close();
   });
+
+  it('atomically creates remote_tasks + agent_sessions and transitions waiting_approval in single transactions', () => {
+    const { store } = setupStore('2026-11-28T00:00:00.000Z');
+
+    const rollbackTask: RemoteTask = {
+      jobId: 'job_rb',
+      requestId: 'req_rb',
+      hostId: 'mcp-host-1',
+      toolName: 'coding.run_task',
+      domain: 'coding',
+      status: 'queued',
+      summary: '',
+      artifactRefs: [],
+      createdAt: '2026-11-28T00:00:00.000Z',
+      updatedAt: '2026-11-28T00:00:00.000Z',
+      expiresAt: '2026-11-28T01:00:00.000Z',
+    };
+    expect(() =>
+      store.createRemoteTaskWithSession(rollbackTask, () => {
+        throw new Error('simulated session crash');
+      }),
+    ).toThrow('simulated session crash');
+    // Transaction rolled back: no orphan remote_tasks row left behind
+    expect(store.getRemoteTask('job_rb')).toBeNull();
+
+    const okTask: RemoteTask = { ...rollbackTask, jobId: 'job_atomic', requestId: 'req_atomic' };
+    const created = store.createRemoteTaskWithSession(okTask, (persisted) => ({
+      sessionId: `sess_${persisted.jobId}`,
+      jobId: persisted.jobId,
+      requestId: persisted.requestId,
+      hostId: persisted.hostId,
+      mode: 'coding',
+      status: persisted.status,
+      title: persisted.toolName,
+      summary: persisted.summary,
+      worktreePath: null,
+      approvalId: null,
+      costUsdMicros: 0,
+      budgetUsdMicros: null,
+      inputTokens: 0,
+      outputTokens: 0,
+      artifactRefs: [],
+      errorMessage: null,
+      createdAt: persisted.createdAt,
+      updatedAt: persisted.updatedAt,
+      endedAt: null,
+    }));
+    expect(created.created).toBe(true);
+    expect(created.sessionCreated).toBe(true);
+    expect(store.getAgentSessionByJobId('job_atomic')?.sessionId).toBe('sess_job_atomic');
+
+    const approvalResult = store.transitionRemoteTaskToWaitingApproval('job_atomic', '需要主人审批', {
+      id: 'appr_atomic_1',
+      actionType: 'mcp_host.approve',
+      target: 'coding.run_task',
+      summary: '需要主人审批',
+      riskLevel: 'high',
+      status: 'pending',
+      requestedAt: '2026-11-28T00:01:00.000Z',
+      expiresAt: '2026-11-29T00:01:00.000Z',
+      actionInvocation: { actionName: 'mcp_host.approve', arguments: { jobId: 'job_atomic' } },
+      taskProgressId: 'job_atomic',
+      sourceEventId: 'evt_1',
+    });
+    expect(approvalResult.applied).toBe(true);
+    expect(approvalResult.task?.status).toBe('waiting_approval');
+    expect(approvalResult.task?.approvalId).toBe('appr_atomic_1');
+    expect(store.getApproval('appr_atomic_1')?.status).toBe('pending');
+
+    // Duplicate waiting_approval must be rejected without inserting a second approval
+    const dupApproval = store.transitionRemoteTaskToWaitingApproval('job_atomic', '重复审批', {
+      id: 'appr_atomic_2',
+      actionType: 'mcp_host.approve',
+      target: 'coding.run_task',
+      summary: '重复审批',
+      riskLevel: 'high',
+      status: 'pending',
+      requestedAt: '2026-11-28T00:02:00.000Z',
+      expiresAt: '2026-11-29T00:02:00.000Z',
+      actionInvocation: { actionName: 'mcp_host.approve', arguments: { jobId: 'job_atomic' } },
+      taskProgressId: 'job_atomic',
+      sourceEventId: 'evt_2',
+    });
+    expect(dupApproval.applied).toBe(false);
+    expect(store.getApproval('appr_atomic_2')).toBeNull();
+
+    store.close();
+  });
 });

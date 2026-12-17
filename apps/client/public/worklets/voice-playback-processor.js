@@ -18,7 +18,7 @@ class VoicePlaybackProcessor extends AudioWorkletProcessor {
     this.wasPlaying = false;
     this.fadeInSamples = Math.round(sampleRate * 0.15);
     this.samplesSinceReport = 0;
-    this.reportIntervalSamples = Math.round(sampleRate * 0.2);
+    this.reportIntervalSamples = Math.round(sampleRate * 0.04);
 
     this.port.onmessage = (ev) => {
       const msg = ev.data;

@@ -310,7 +310,7 @@ export async function startHostHttpServer(
       }
     });
   });
-  httpServer.keepAliveTimeout = 0;
+  httpServer.keepAliveTimeout = 5_000;
 
   await new Promise<void>((resolve, reject) => {
     httpServer.once('error', reject);

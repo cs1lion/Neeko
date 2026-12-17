@@ -366,9 +366,29 @@ export function App({ onCallAccepted }: AppProps = {}) {
     ),
   );
 
+  const roomFlushTimerRef = useRef<number | null>(null);
+
+  const stopRoomFlushTimer = useCallback(() => {
+    if (roomFlushTimerRef.current !== null) {
+      window.clearInterval(roomFlushTimerRef.current);
+      roomFlushTimerRef.current = null;
+    }
+  }, []);
+
   const flushReadyRoomInteractions = useCallback(() => {
     orchestratorRef.current?.flushReadyRoomInteractions();
-  }, []);
+    if (!orchestratorRef.current?.hasPendingRoomInteractions()) {
+      stopRoomFlushTimer();
+    }
+  }, [stopRoomFlushTimer]);
+
+  const ensureRoomFlushTimer = useCallback(() => {
+    if (roomFlushTimerRef.current !== null) return;
+    if (!orchestratorRef.current?.hasPendingRoomInteractions()) return;
+    roomFlushTimerRef.current = window.setInterval(() => {
+      flushReadyRoomInteractions();
+    }, 15_000);
+  }, [flushReadyRoomInteractions]);
 
   const refreshDeskBrief = useCallback(async () => {
     const orchestrator = orchestratorRef.current;
@@ -979,6 +999,8 @@ export function App({ onCallAccepted }: AppProps = {}) {
       }
       if (outcome.requestCloudReplyInRoom) {
         flushReadyRoomInteractions();
+      } else {
+        ensureRoomFlushTimer();
       }
 
       showQuickQuip(
@@ -999,6 +1021,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
         summary: pokeSummary,
         deliveryMode: 'silent_remember',
       });
+      ensureRoomFlushTimer();
       voiceControllerRef.current?.sendSomaticEvent({
         kind: zone === 'head' ? 'head_pat' : 'cheek_poke',
         zone: pokeZone,
@@ -1035,13 +1058,9 @@ export function App({ onCallAccepted }: AppProps = {}) {
     };
     window.addEventListener('keydown', onKeyDown);
 
-    const flushTimer = window.setInterval(() => {
-      flushReadyRoomInteractions();
-    }, 15_000);
-
     return () => {
       window.removeEventListener('keydown', onKeyDown);
-      window.clearInterval(flushTimer);
+      stopRoomFlushTimer();
       bridge.onTelemetryPush = null;
       bridge.onCameraReaction = null;
       bridge.onRoomNotification = null;
@@ -1053,7 +1072,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
       bridge.onBodyPostureChange = null;
       bridge.onChoreographyOutfitChange = null;
     };
-  }, [flushReadyRoomInteractions, handleOpenDeskBrief, showLiveCaption]);
+  }, [ensureRoomFlushTimer, flushReadyRoomInteractions, handleOpenDeskBrief, showLiveCaption, stopRoomFlushTimer]);
 
   // Persist visual preferences safely in localStorage
   useEffect(() => {

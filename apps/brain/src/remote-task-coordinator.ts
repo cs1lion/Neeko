@@ -179,10 +179,15 @@ export class RemoteTaskCoordinator {
       expiresAt: new Date(this.clock.nowMs() + (input.ttlMs ?? this.defaultTtlMs)).toISOString(),
       traceparent: input.traceparent,
     });
-    // Idempotency: a retried submit for the same requestId keeps the FIRST
-    // persisted job (host-side dedup may return a different jobId string).
-    const { task: persisted, created } = this.brainStore.createRemoteTaskIdempotent(task);
-    this.ensureAgentSession(persisted, input.arguments, created);
+    // Idempotency + atomicity: persist `remote_tasks` and its 1:1 `agent_sessions`
+    // row in a single SQLite transaction so a crash cannot leave an orphan task.
+    const { task: persisted, session, created, sessionCreated } =
+      this.brainStore.createRemoteTaskWithSession(task, (savedTask, existingSession) =>
+        this.buildAgentSessionRecord(savedTask, input.arguments, existingSession),
+      );
+    if (sessionCreated) {
+      this.emitSessionStarted(session);
+    }
 
     return {
       jobId: persisted.jobId,
@@ -199,18 +204,11 @@ export class RemoteTaskCoordinator {
    * Emits `session.started` synchronously (<2ms) so SessionMonitor can wake
    * on demand and the 3D desk reflects the running task.
    */
-  private ensureAgentSession(
+  private buildAgentSessionRecord(
     task: RemoteTask,
     args: Record<string, unknown>,
-    created: boolean,
+    existing: AgentSessionRecord | null,
   ): AgentSessionRecord {
-    // Newly created task rows are guaranteed to have no linked session yet, so
-    // skip the extra SELECT on the hot submit path (<2ms projection gate).
-    const existing = created ? null : this.brainStore.getAgentSessionByJobId(task.jobId);
-    if (existing && !created) {
-      return existing;
-    }
-
     const nowIso = this.clock.nowIso();
     const sessionId = existing?.sessionId ?? `sess_${task.jobId}`;
     const rawBudget = args.budgetUsd;
@@ -218,7 +216,7 @@ export class RemoteTaskCoordinator {
       typeof rawBudget === 'number' && Number.isFinite(rawBudget) && rawBudget >= 0
         ? Math.floor(rawBudget * 1_000_000)
         : null;
-    const session: AgentSessionRecord = this.brainStore.upsertAgentSession({
+    return {
       sessionId,
       jobId: task.jobId,
       requestId: task.requestId,
@@ -238,8 +236,10 @@ export class RemoteTaskCoordinator {
       createdAt: existing?.createdAt ?? task.createdAt,
       updatedAt: nowIso,
       endedAt: existing?.endedAt ?? null,
-    });
+    };
+  }
 
+  private emitSessionStarted(session: AgentSessionRecord): void {
     this.projectionBus?.emit({
       kind: 'session.started',
       sessionId: session.sessionId,
@@ -248,9 +248,23 @@ export class RemoteTaskCoordinator {
       summary: session.summary.length > 0 ? session.summary : `${session.title} 已提交`,
       costUsdMicros: session.costUsdMicros,
       approvalId: session.approvalId,
-      timestamp: nowIso,
+      timestamp: session.updatedAt,
     });
+  }
 
+  private ensureAgentSession(
+    task: RemoteTask,
+    args: Record<string, unknown>,
+    created: boolean,
+  ): AgentSessionRecord {
+    const existing = created ? null : this.brainStore.getAgentSessionByJobId(task.jobId);
+    if (existing && !created) {
+      return existing;
+    }
+    const session = this.brainStore.upsertAgentSession(
+      this.buildAgentSessionRecord(task, args, existing),
+    );
+    this.emitSessionStarted(session);
     return session;
   }
 
@@ -330,25 +344,6 @@ export class RemoteTaskCoordinator {
     event: Extract<RemoteTaskEvent, { kind: 'need_approval' }>,
     notify?: RemoteTaskNotify,
   ): { applied: boolean; task: RemoteTask | null } {
-    const existing = this.brainStore.getRemoteTask(event.jobId);
-    if (!existing) {
-      // Callbacks for unknown jobs (e.g. submit response was lost) must not
-      // mint orphan approvals.
-      return { applied: false, task: null };
-    }
-    if (existing.status === 'waiting_approval') {
-      // Duplicate need_approval for the same job: keep the first approval.
-      return { applied: false, task: existing };
-    }
-
-    // Transition first so terminal/stale jobs never receive a dangling approval.
-    const transitioned = this.brainStore.transitionRemoteTaskStatus(event.jobId, 'waiting_approval', {
-      summary: event.summary,
-    });
-    if (!transitioned.applied) {
-      return transitioned;
-    }
-
     const nowIso = this.clock.nowIso();
     const approval: StoredApprovalRecord = {
       id: `appr_${crypto.randomUUID()}`,
@@ -373,13 +368,16 @@ export class RemoteTaskCoordinator {
       taskProgressId: event.jobId,
       sourceEventId: event.eventId,
     };
-    this.brainStore.createApproval(approval);
 
-    // Same-state idempotent patch to bind the approvalId onto the task row.
-    const { task } = this.brainStore.transitionRemoteTaskStatus(event.jobId, 'waiting_approval', {
-      summary: event.summary,
-      approvalId: approval.id,
-    });
+    // Atomic single-transaction transition: validate state -> insert approval -> bind approvalId.
+    const result = this.brainStore.transitionRemoteTaskToWaitingApproval(
+      event.jobId,
+      event.summary,
+      approval,
+    );
+    if (!result.applied) {
+      return result;
+    }
 
     notify?.({
       kind: 'waiting_approval',
@@ -389,7 +387,7 @@ export class RemoteTaskCoordinator {
       approvalId: approval.id,
       artifactRefs: [],
     });
-    return { applied: true, task: task ?? this.brainStore.getRemoteTask(event.jobId) };
+    return result;
   }
 
   private maybeNotifyProgress(
@@ -548,10 +546,17 @@ export class RemoteTaskCoordinator {
       });
     }
 
+    const activeTasks = this.brainStore.listActiveRemoteTasks();
+    for (const task of activeTasks) {
+      if (!this.brainStore.getAgentSessionByJobId(task.jobId)) {
+        this.ensureAgentSession(task, {}, false);
+      }
+    }
+
     const nowMs = this.clock.nowMs();
-    const stale = this.brainStore
-      .listActiveRemoteTasks()
-      .filter((task) => nowMs - Date.parse(task.updatedAt) >= this.stalePollAfterMs);
+    const stale = activeTasks.filter(
+      (task) => nowMs - Date.parse(task.updatedAt) >= this.stalePollAfterMs,
+    );
 
     let reconciled = 0;
     for (const task of stale) {

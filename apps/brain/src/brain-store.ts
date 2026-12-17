@@ -1540,6 +1540,197 @@ export class SqliteBrainStore implements BrainStore {
   }
 
   /**
+   * 原子写入 `remote_tasks`（按 requestId 幂等）与 1:1 `agent_sessions` 记录，
+   * 避免提交任务后半途崩溃留下无 session 的孤儿远程任务。
+   */
+  public createRemoteTaskWithSession(
+    task: RemoteTask,
+    buildSession: (persisted: RemoteTask, existingSession: AgentSessionRecord | null) => AgentSessionRecord,
+  ): { task: RemoteTask; session: AgentSessionRecord; created: boolean; sessionCreated: boolean } {
+    const validated = RemoteTaskSchema.parse(task);
+    return this.runInTransaction((db) => {
+      const existingTask = this.getRemoteTaskByRequestIdWithDb(db, validated.requestId);
+      let persisted: RemoteTask;
+      let created: boolean;
+
+      if (existingTask) {
+        persisted = existingTask;
+        created = false;
+      } else {
+        db.prepare(
+          `INSERT INTO remote_tasks (
+            job_id, request_id, host_id, tool_name, domain, status, summary,
+            artifact_refs_json, approval_id, error_message, created_at, updated_at, expires_at,
+            traceparent
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).run(
+          validated.jobId,
+          validated.requestId,
+          validated.hostId,
+          validated.toolName,
+          validated.domain,
+          validated.status,
+          validated.summary,
+          JSON.stringify(validated.artifactRefs),
+          validated.approvalId ?? null,
+          validated.errorMessage ?? null,
+          validated.createdAt,
+          validated.updatedAt,
+          validated.expiresAt ?? null,
+          validated.traceparent ?? null,
+        );
+        persisted = validated;
+        created = true;
+      }
+
+      let existingSession: AgentSessionRecord | null = null;
+      if (!created) {
+        const sessionRow = db
+          .prepare(
+            'SELECT * FROM agent_sessions WHERE job_id = ? ORDER BY updated_at DESC, rowid DESC LIMIT 1',
+          )
+          .get(persisted.jobId) as Parameters<SqliteBrainStore['mapAgentSessionRow']>[0] | undefined;
+        existingSession = sessionRow ? this.mapAgentSessionRow(sessionRow) : null;
+      }
+
+      if (existingSession && !created) {
+        return { task: persisted, session: existingSession, created: false, sessionCreated: false };
+      }
+
+      const session = AgentSessionRecordSchema.parse(buildSession(persisted, existingSession));
+      db.prepare(
+        `INSERT INTO agent_sessions (
+          session_id, job_id, request_id, host_id, mode, status,
+          title, summary, worktree_path, approval_id,
+          cost_usd_micros, budget_usd_micros, input_tokens, output_tokens,
+          artifact_refs_json, error_message, created_at, updated_at, ended_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(session_id) DO UPDATE SET
+          job_id = excluded.job_id,
+          request_id = excluded.request_id,
+          host_id = excluded.host_id,
+          mode = excluded.mode,
+          status = excluded.status,
+          title = excluded.title,
+          summary = excluded.summary,
+          worktree_path = excluded.worktree_path,
+          approval_id = excluded.approval_id,
+          cost_usd_micros = excluded.cost_usd_micros,
+          budget_usd_micros = excluded.budget_usd_micros,
+          input_tokens = excluded.input_tokens,
+          output_tokens = excluded.output_tokens,
+          artifact_refs_json = excluded.artifact_refs_json,
+          error_message = excluded.error_message,
+          updated_at = excluded.updated_at,
+          ended_at = excluded.ended_at`,
+      ).run(
+        session.sessionId,
+        session.jobId,
+        session.requestId,
+        session.hostId,
+        session.mode,
+        session.status,
+        session.title,
+        session.summary,
+        session.worktreePath,
+        session.approvalId,
+        session.costUsdMicros,
+        session.budgetUsdMicros,
+        session.inputTokens,
+        session.outputTokens,
+        JSON.stringify(session.artifactRefs),
+        session.errorMessage,
+        session.createdAt,
+        session.updatedAt,
+        session.endedAt,
+      );
+
+      return { task: persisted, session, created, sessionCreated: true };
+    });
+  }
+
+  /**
+   * 单事务原子完成 need_approval：状态机校验 -> 插入 deferred_approvals ->
+   * 更新 remote_tasks 为 waiting_approval 并绑定 approval_id，避免三步写入半途崩溃。
+   */
+  public transitionRemoteTaskToWaitingApproval(
+    jobId: string,
+    summary: string,
+    approval: StoredApprovalRecord,
+  ): { applied: boolean; task: RemoteTask | null } {
+    DeferredApprovalSchema.parse(approval);
+    return this.runInTransaction((db) => {
+      const row = db
+        .prepare(
+          `SELECT job_id, request_id, host_id, tool_name, domain, status, summary,
+                  artifact_refs_json, approval_id, error_message, created_at, updated_at, expires_at, traceparent
+           FROM remote_tasks WHERE job_id = ?`,
+        )
+        .get(jobId) as Parameters<SqliteBrainStore['mapRemoteTaskRow']>[0] | undefined;
+
+      if (!row) {
+        return { applied: false, task: null };
+      }
+
+      const current = this.mapRemoteTaskRow(row);
+      if (current.status === 'waiting_approval' || !canTransitionRemoteTaskStatus(current.status, 'waiting_approval')) {
+        return { applied: false, task: current };
+      }
+
+      db.prepare(
+        `INSERT INTO deferred_approvals (
+          id, action_type, target, summary, risk_level, status,
+          action_invocation_json, task_progress_id, source_event_id,
+          requested_at, expires_at, resolved_at, execution_summary, execution_error, payload_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(
+        approval.id,
+        approval.actionType,
+        approval.target,
+        approval.summary,
+        approval.riskLevel,
+        approval.status,
+        JSON.stringify(approval.actionInvocation),
+        approval.taskProgressId,
+        approval.sourceEventId,
+        approval.requestedAt,
+        approval.expiresAt ?? null,
+        approval.resolvedAt ?? null,
+        approval.executionSummary ?? null,
+        approval.executionError ?? null,
+        approval.payload ? JSON.stringify(approval.payload) : null,
+      );
+
+      const nowIso = this.clock.nowIso();
+      const updated = RemoteTaskSchema.parse({
+        ...current,
+        status: 'waiting_approval',
+        summary,
+        approvalId: approval.id,
+        updatedAt: nowIso,
+      });
+
+      db.prepare(
+        `UPDATE remote_tasks
+         SET status = ?, summary = ?, artifact_refs_json = ?, approval_id = ?,
+             error_message = ?, updated_at = ?, expires_at = ?
+         WHERE job_id = ?`,
+      ).run(
+        updated.status,
+        updated.summary,
+        JSON.stringify(updated.artifactRefs),
+        updated.approvalId ?? null,
+        updated.errorMessage ?? null,
+        updated.updatedAt,
+        updated.expiresAt ?? null,
+        updated.jobId,
+      );
+
+      return { applied: true, task: updated };
+    });
+  }
+
+  /**
    * 查询所有未进入终态的活跃远程任务，供 Timers 兜底巡检。
    */
   public listActiveRemoteTasks(): RemoteTask[] {

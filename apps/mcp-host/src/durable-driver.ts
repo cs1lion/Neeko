@@ -976,7 +976,7 @@ export class PiDurableSessionDriver implements DurableSessionDriver {
         );
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      if (/database is locked|SQLITE_BUSY/i.test(msg) && retryAttempt < 20) {
+      if (!this.closed && /database is locked|SQLITE_BUSY/i.test(msg) && retryAttempt < 20) {
         const delayMs = Math.min(100, 10 * (retryAttempt + 1));
         const timer = setTimeout(() => {
           this.pendingPersistTimers.delete(record.sessionId);

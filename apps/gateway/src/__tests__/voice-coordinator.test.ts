@@ -527,6 +527,187 @@ describe('Task 4B — VoiceSessionCoordinator (barge-in, 2.5s hot-inject, task q
     }
   });
 
+  it('N-05: degrades cleanly to text-only when TTS connect fails without aborting LLM streamTurn', async () => {
+    const clock = createFixedClock('2026-11-26T08:00:00.000Z');
+    const budget = new VoiceBudgetTracker({
+      usageFilePath: path.join(tmpDir, 'usage-n05.json'),
+      monthlyBudgetCny: 50,
+      clock,
+    });
+    await budget.init();
+
+    const transport: BrainTransport = {
+      healthCheck: async () => true,
+      getSnapshot: async () => {
+        throw new Error('unused');
+      },
+      enqueueEvent: async () => ({ inserted: true }),
+      simulate: async () => ({ eventId: 'e1', inserted: true }),
+      debugEmotion: async () => ({}),
+      debugDreaming: async () => ({}),
+    };
+
+    const asr = createFakeAsr();
+    const ttsProvider: TtsStreamProvider = {
+      providerId: 'failing-connect-tts',
+      async connect() {
+        throw new Error('TTS connect 503');
+      },
+    };
+    let llmAborted = false;
+    const llm: FastVoiceLlmClient = {
+      async streamTurn({ onTextDelta, signal }) {
+        await new Promise((r) => setTimeout(r, 15));
+        llmAborted = signal.aborted;
+        onTextDelta('即使语音合成挂了，文字回复也要完整送达。');
+        return { fullText: '即使语音合成挂了，文字回复也要完整送达。', toolDispatchRequests: [] };
+      },
+      async summarizeCall() {
+        return { summaryText: 'ok', todos: [] };
+      },
+    };
+
+    const coordinator = new VoiceSessionCoordinator({
+      brainTransport: transport,
+      asrProvider: asr.provider,
+      ttsProvider,
+      llmClient: llm,
+      budgetTracker: budget,
+      clock,
+    });
+
+    const { sender, jsonMessages } = createFakeSender();
+    const handle = coordinator.onConnect({
+      sessionId: 'vs_n05',
+      replacedPrior: false,
+      socket: sender,
+    });
+    await handle.onClientMessage?.({
+      type: 'voice.hello',
+      protocolVersion: PROTOCOL_VERSION,
+      clientSampleRateHz: 48_000,
+      vadProfile: 'headset',
+      mode: 'vad',
+    });
+
+    await handle.onClientMessage?.({ type: 'voice.utterance.start', turnId: 1 });
+    const end1 = handle.onClientMessage?.({ type: 'voice.utterance.end', turnId: 1 });
+    await new Promise((r) => setTimeout(r, 10));
+    asr.resolveUtterance(1, '你在吗');
+    await end1;
+    await coordinator.waitForIdle();
+
+    expect(llmAborted).toBe(false);
+    expect(jsonMessages.some((m) => m.type === 'voice.error' && m.code === 'TTS_STREAM_ERROR')).toBe(true);
+    const turnEnd = jsonMessages.find((m) => m.type === 'voice.assistant.turn_end' && m.turnId === 1);
+    expect(turnEnd).toMatchObject({
+      type: 'voice.assistant.turn_end',
+      turnId: 1,
+      fullPlayedText: '即使语音合成挂了，文字回复也要完整送达。',
+    });
+  });
+
+  it('N-06: toggle_mute instant command in onPartial resets userSpeaking and aborts activeAsr', async () => {
+    const clock = createFixedClock('2026-11-26T08:00:00.000Z');
+    const budget = new VoiceBudgetTracker({
+      usageFilePath: path.join(tmpDir, 'usage-n06.json'),
+      monthlyBudgetCny: 50,
+      clock,
+    });
+    await budget.init();
+
+    const transport: BrainTransport = {
+      healthCheck: async () => true,
+      getSnapshot: async () => {
+        throw new Error('unused');
+      },
+      enqueueEvent: async () => ({ inserted: true }),
+      simulate: async () => ({ eventId: 'e1', inserted: true }),
+      debugEmotion: async () => ({}),
+      debugDreaming: async () => ({}),
+    };
+
+    const partialHolder: { cb: ((text: string) => void) | null } = { cb: null };
+    let asrAbortCount = 0;
+    const asrProvider: AsrStreamProvider = {
+      providerId: 'partial-mute-asr',
+      async startUtterance(turnId) {
+        return {
+          turnId,
+          async pushPcm() {},
+          async finishUtterance() {
+            return '';
+          },
+          async abort() {
+            asrAbortCount += 1;
+          },
+          onPartial: (cb) => {
+            partialHolder.cb = cb;
+            return () => {};
+          },
+          onFinal: () => () => {},
+          onError: () => () => {},
+        };
+      },
+    };
+    const ttsProvider: TtsStreamProvider = {
+      providerId: 'noop-tts',
+      async connect(turnId) {
+        return {
+          turnId,
+          async pushTextDelta() {},
+          async finishText() {},
+          async abort() {},
+          onPcmChunk: () => () => {},
+          onError: () => () => {},
+        };
+      },
+    };
+    const llm: FastVoiceLlmClient = {
+      async streamTurn() {
+        return { fullText: 'ok', toolDispatchRequests: [] };
+      },
+      async summarizeCall() {
+        return { summaryText: 'ok', todos: [] };
+      },
+    };
+
+    const coordinator = new VoiceSessionCoordinator({
+      brainTransport: transport,
+      asrProvider,
+      ttsProvider,
+      llmClient: llm,
+      budgetTracker: budget,
+      clock,
+    });
+
+    const { sender, jsonMessages } = createFakeSender();
+    const handle = coordinator.onConnect({
+      sessionId: 'vs_n06',
+      replacedPrior: false,
+      socket: sender,
+    });
+    await handle.onClientMessage?.({
+      type: 'voice.hello',
+      protocolVersion: PROTOCOL_VERSION,
+      clientSampleRateHz: 48_000,
+      vadProfile: 'headset',
+      mode: 'vad',
+    });
+
+    await handle.onClientMessage?.({ type: 'voice.utterance.start', turnId: 1 });
+    partialHolder.cb?.('静音');
+    await new Promise((r) => setTimeout(r, 15));
+
+    expect(
+      jsonMessages.some(
+        (m) => m.type === 'voice.instant_command' && m.command === 'toggle_mute' && m.muted === true,
+      ),
+    ).toBe(true);
+    expect(asrAbortCount).toBe(1);
+    await handle.onClose?.('client_close');
+  });
+
   it('aborts late-resolving TTS session if llmClient.streamTurn() already threw before connect() finished', async () => {
     const clock = createFixedClock('2026-11-26T08:00:00.000Z');
     const budget = new VoiceBudgetTracker({

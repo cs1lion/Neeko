@@ -60,6 +60,10 @@ export class RoomInteractionAggregator {
     return now - this.lastActivityMs >= ROOM_IDLE_SILENCE_MS;
   }
 
+  public hasPending(): boolean {
+    return this.buckets.size > 0;
+  }
+
   public enqueue(input: AggregatorInteractionInput, timestampMs = this.nowMs()): void {
     this.recordActivity(timestampMs);
     const key = `${input.interactionKind}:${input.propId ?? 'none'}`;

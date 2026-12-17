@@ -1700,6 +1700,14 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
                 state.clientInstantCommandTurnId !== inputTurnId
               ) {
                 this.dispatchClientInstantCommand(state, inputTurnId, instant);
+                if (instant.command === 'toggle_mute') {
+                  state.userSpeaking = false;
+                  const asrToAbort = state.activeAsr;
+                  if (asrToAbort) {
+                    state.activeAsr = null;
+                    void asrToAbort.abort().catch(() => {});
+                  }
+                }
                 return;
               }
             }
@@ -3118,6 +3126,27 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
       somaticBias: state.context?.somaticBias,
       interactionMode: inferredWorkMode,
     });
+    let ttsErrorLogged = false;
+    const markTtsUnavailable = (err: unknown): void => {
+      const errorObj = err instanceof Error ? err : new Error(String(err));
+      ttsUnavailable = true;
+      ttsStreamError = errorObj;
+      turnCtx.clearFillerTimer();
+      const staleTts = ttsHolder.session;
+      ttsHolder.session = null;
+      if (state.activeTts === staleTts) {
+        state.activeTts = null;
+      }
+      if (staleTts) {
+        void staleTts.abort().catch(() => {});
+      }
+      if (!ttsErrorLogged && !turnEnded && !state.closed && turnId === state.activeOutputTurnId) {
+        ttsErrorLogged = true;
+        const sanitizedMessage = sanitizeDiagnosticError(errorObj);
+        this.onLog?.(`[voice] turn=${turnId} TTS_STREAM_ERROR (text fallback): ${sanitizedMessage}`);
+      }
+    };
+
     // Parallelize TTS WebSocket handshake with FastVoiceLlm streamTurn so Fish WS RTT overlaps LLM TTFT
     const ttsConnectPromise = this.ttsProvider
       .connect(turnId, {
@@ -3136,7 +3165,7 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
         ttsHolder.session = connected;
         state.activeTts = connected;
         connected.onPcmChunk((pcm) => {
-          if (turnEnded || state.closed || turnId !== state.activeOutputTurnId) return;
+          if (ttsUnavailable || turnEnded || state.closed || turnId !== state.activeOutputTurnId) return;
           if (firstPcmAtMs === null) {
             firstPcmAtMs = this.clock.nowMs();
             turnCtx.clearFillerTimer();
@@ -3147,19 +3176,12 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
         });
         connected.onError((err) => {
           if (turnEnded || state.closed || turnId !== state.activeOutputTurnId) return;
-          ttsUnavailable = true;
-          ttsStreamError = err;
-          turnCtx.clearFillerTimer();
-          internalAbortCtrl.abort(err);
+          markTtsUnavailable(err);
         });
         return connected;
       })
       .catch((err) => {
-        const errorObj = err instanceof Error ? err : new Error(String(err));
-        ttsUnavailable = true;
-        ttsStreamError = errorObj;
-        turnCtx.clearFillerTimer();
-        internalAbortCtrl.abort(errorObj);
+        markTtsUnavailable(err);
         return null;
       });
 
@@ -3293,6 +3315,7 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
       const pendingProsodyBySegment = new Map<number, TtsSegmentProsody>();
       let activeSegmentProsody: TtsSegmentProsody | undefined;
       const enqueueTtsSentence = (rawSentence: string) => {
+        if (ttsUnavailable) return;
         const sentence = sanitizeTtsText(rawSentence, { preserveFishEmotionTags: useFishTags });
         if (!sentence || turnEnded || state.closed || turnId !== state.activeOutputTurnId) return;
         const cleanSpokenSentence = useFishTags
@@ -3309,7 +3332,7 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
         const spokenText = cleanSpokenSentence || sentence;
         ttsSendChain = ttsSendChain.then(async () => {
           const activeTts = ttsHolder.session;
-          if (turnEnded || !activeTts || state.closed || turnId !== state.activeOutputTurnId) return;
+          if (ttsUnavailable || turnEnded || !activeTts || state.closed || turnId !== state.activeOutputTurnId) return;
           if (firstSentenceToTtsAtMs === null) {
             firstSentenceToTtsAtMs = this.clock.nowMs();
           }
@@ -3353,7 +3376,12 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
             textChars: segmentCharLen,
           });
           segmentTimingTracker.markPushed(segmentId);
-          await activeTts.pushTextDelta(sentence, segmentProsody);
+          try {
+            await activeTts.pushTextDelta(sentence, segmentProsody);
+          } catch (err) {
+            markTtsUnavailable(err);
+            return;
+          }
           segmentTimingTracker.tryEmitSynchronous(segmentId);
         });
         // Prevent unhandledRejection if streamTurn throws before ttsSendChain is awaited
@@ -3530,10 +3558,6 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
         ? await context.with(options.turnTrace.ctx, runStreamTurn)
         : await runStreamTurn();
 
-      if (ttsStreamError) {
-        throw ttsStreamError;
-      }
-
       if (state.closed || turnId !== state.activeOutputTurnId) {
         outcome.reason = state.closed ? 'session_closed' : 'barge_in';
         await ttsConnectPromise;
@@ -3565,19 +3589,16 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
         enqueueTtsSentence(rest);
       }
       await ttsSendChain;
-      if (ttsStreamError) {
-        throw ttsStreamError;
-      }
-      if (ttsHolder.session) {
+      if (ttsHolder.session && !ttsUnavailable) {
         segmentTimingTracker.beginFinish();
-        await ttsHolder.session.finishText();
+        try {
+          await ttsHolder.session.finishText();
+        } catch (err) {
+          markTtsUnavailable(err);
+        }
         segmentTimingTracker.finalize();
       } else {
         segmentTimingTracker.finalize();
-      }
-
-      if (ttsStreamError) {
-        throw ttsStreamError;
       }
 
       if (state.closed || turnId !== state.activeOutputTurnId) {
@@ -3640,6 +3661,15 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
         state.inFlightTask = null;
       }
 
+      if (ttsUnavailable && ttsStreamError) {
+        state.socket.sendJson({
+          type: 'voice.error',
+          code: 'TTS_STREAM_ERROR',
+          message: sanitizeDiagnosticError(ttsStreamError),
+          recoverable: true,
+        });
+      }
+
       state.socket.sendJson({
         type: 'voice.assistant.turn_end',
         turnId,
@@ -3661,13 +3691,12 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
       } else if (options.isBackgroundTask) {
         state.inFlightTask = null;
       }
-      if (ttsStreamError || (!internalAbortCtrl.signal.aborted && !state.closed && turnId === state.activeOutputTurnId)) {
-        const errorCode = ttsStreamError ? 'TTS_STREAM_ERROR' : 'VOICE_TURN_ERROR';
-        const sanitizedMessage = sanitizeDiagnosticError(ttsStreamError ?? err);
-        this.onLog?.(`[voice] turn=${turnId} ${errorCode}: ${sanitizedMessage}`);
+      if (!internalAbortCtrl.signal.aborted && !state.closed && turnId === state.activeOutputTurnId) {
+        const sanitizedMessage = sanitizeDiagnosticError(err);
+        this.onLog?.(`[voice] turn=${turnId} VOICE_TURN_ERROR: ${sanitizedMessage}`);
         state.socket.sendJson({
           type: 'voice.error',
-          code: errorCode,
+          code: 'VOICE_TURN_ERROR',
           message: sanitizedMessage,
           recoverable: true,
         });
