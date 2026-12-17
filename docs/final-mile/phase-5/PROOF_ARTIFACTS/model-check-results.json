@@ -1,0 +1,80 @@
+{
+  "generatedAt": "2026-12-17T05:10:55.919Z",
+  "models": [
+    {
+      "model": "M1_RemoteTask_FSM",
+      "statesExplored": 6,
+      "totalStates": 6,
+      "pairsChecked": 36,
+      "properties": {
+        "allStatesReachableFromQueued": true,
+        "terminalsAbsorbing": true,
+        "noRegressionToQueued": true
+      },
+      "passed": true
+    },
+    {
+      "model": "M2_SelfEvo_Concurrent_PREFIX_CE01",
+      "statesExplored": 10,
+      "passed": false,
+      "counterexample": {
+        "property": "atMostOneStartDevPerRun",
+        "state": {
+          "r1": "S",
+          "r2": "P",
+          "r1Starts": 2,
+          "r2Starts": 0,
+          "inFlightStart": 2
+        },
+        "trace": [
+          "begin_startDev(r1)",
+          "concurrent_reenter_startDev(r1)"
+        ]
+      }
+    },
+    {
+      "model": "M2_SelfEvo_Concurrent_FIXED",
+      "statesExplored": 21,
+      "passed": true,
+      "counterexample": null
+    },
+    {
+      "model": "M3_DeferredApproval_CAS_PREFIX_CE03",
+      "statesExplored": 34,
+      "passed": false,
+      "counterexample": {
+        "property": "terminalImmutability",
+        "state": {
+          "status": "executed",
+          "claims": 0,
+          "terminalSeen": "rejected",
+          "terminalOverwritten": true
+        },
+        "trace": [
+          "rejectApprovalIfPending",
+          "finalizeApproval(executed)"
+        ]
+      }
+    },
+    {
+      "model": "M3_DeferredApproval_CAS_FIXED",
+      "statesExplored": 10,
+      "passed": true,
+      "counterexample": null
+    },
+    {
+      "model": "M4_WorkerLease_Fencing_2Worker",
+      "statesExplored": 21,
+      "passed": true,
+      "doubleCommitViolation": null,
+      "documentedBoundaryWitness": {
+        "note": "renewLease(holder) can refresh an expired lease if no other worker acquired it yet; completeEvent fencing still prevents double-commit",
+        "trace": [
+          "acquireLease(A)",
+          "ttlExpire(A)",
+          "renewLease(A)"
+        ]
+      }
+    }
+  ]
+}
