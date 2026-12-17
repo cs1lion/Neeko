@@ -45,9 +45,13 @@ import {
   type RoomAmbientState,
   type Timer,
 } from '@neeko/protocol';
+import {
+  buildFtsMatchQuery,
+  openDatabaseSync,
+  tokenizeForFtsIndex,
+  type NodeSqlite,
+} from '@neeko/memory';
 import { computeNextCronFireAt } from './cron.js';
-import { buildFtsMatchQuery, tokenizeForFtsIndex } from './fts-tokenizer.js';
-import { openDatabaseSync, type NodeSqlite } from './sqlite-compat.js';
 
 export class LeaseLostError extends Error {
   constructor(message = 'Worker lease lost or superseded') {

@@ -20,7 +20,7 @@ import {
 } from './self-evo-adapters.js';
 import { SelfEvoOrchestrator } from './self-evo-orchestrator.js';
 import { SessionMonitor } from './session-monitor.js';
-import { installSqliteWarningFilter } from './sqlite-compat.js';
+import { installSqliteWarningFilter } from '@neeko/memory';
 import { CompositeActionRegistry } from './tools/composite-registry.js';
 import { RemoteTaskActionPlugin } from './tools/remote-task-plugin.js';
 import { EmailProxyActionPlugin } from './tools/email-proxy-plugin.js';

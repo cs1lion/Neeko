@@ -1,6 +1,10 @@
 export const BRAIN_APP_VERSION = '0.1.0' as const;
 
-export * from './sqlite-compat.js';
+export {
+  installSqliteWarningFilter,
+  openDatabaseSync,
+  type NodeSqlite,
+} from '@neeko/memory';
 export * from './cron.js';
 export * from './brain-store.js';
 export * from './split-brain-store.js';
@@ -21,7 +25,20 @@ export * from './soul-loader.js';
 export * from './openai-compatible-provider.js';
 export * from './memory-model-routing.js';
 export * from './memory-context.js';
-export * from './fast-mind-engine.js';
+export {
+  MAX_LINKED_EVIDENCE,
+  PRIVATE_COMPANION_SLOTS,
+  detectInteractionMode,
+  extractSimpleCjkBigrams,
+  slotExplicitlyReferencedInText,
+  enforceContextualMembrane,
+  formatEpisodeSnippet,
+  shouldForceFtsForMixedEntityQuery,
+  queryFastClock,
+  queryFastMindEngine,
+  type FastMindQueryOptions,
+  type FastMindQueryResult,
+} from '@neeko/memory';
 export * from './mind-reasoner.js';
 export * from './speculative-working-self.js';
 export * from './dreaming-v2.js';

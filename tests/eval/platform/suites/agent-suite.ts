@@ -1,4 +1,4 @@
-import '../../../../apps/brain/src/sqlite-compat.js';
+import '../../../../packages/memory/src/storage/sqlite-compat.js';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import http from 'node:http';

@@ -42,11 +42,11 @@ import {
 } from '../packages/protocol/src/index.js';
 import { SqliteBrainStore, type ConversationTurn } from '../apps/brain/src/brain-store.js';
 import { loadRepoEnvFile } from '../apps/brain/src/env-file.js';
-import { formatEpisodeSnippet } from '../apps/brain/src/fast-mind-engine.js';
 import { runImMindReasoner } from '../apps/brain/src/mind-reasoner.js';
 import {
   detectRecencyCorrection,
   evaluateMindEscalationGate,
+  formatEpisodeSnippet,
   queryFastClock,
   resolveLexicon,
   activeUnresolvedSlotItems,

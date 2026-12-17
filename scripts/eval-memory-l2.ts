@@ -28,7 +28,7 @@ import {
   type MindPersonaGuidance,
 } from '../packages/protocol/src/index.js';
 import { SqliteBrainStore } from '../apps/brain/src/brain-store.js';
-import { formatEpisodeSnippet, queryFastMindEngine } from '../apps/brain/src/fast-mind-engine.js';
+import { formatEpisodeSnippet, queryFastMindEngine } from '../packages/memory/src/index.js';
 import { estimateTokens } from '../apps/brain/src/memory-context.js';
 import { validateMemoryDataset } from './validate-memory-dataset.js';
 

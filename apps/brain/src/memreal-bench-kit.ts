@@ -7,8 +7,8 @@ import {
   type ReasoningStructuredResponse,
   type ReasoningToolResponse,
 } from '@neeko/protocol';
+import { queryFastMindEngine } from '@neeko/memory';
 import { SqliteBrainStore } from './brain-store.js';
-import { queryFastMindEngine } from './fast-mind-engine.js';
 import { runImMindReasoner } from './mind-reasoner.js';
 import { buildPersonaPromptMessages } from './openai-compatible-provider.js';
 import { compileSpeculativeWorkingSelf } from './speculative-working-self.js';

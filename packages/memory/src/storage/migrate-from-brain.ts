@@ -335,21 +335,6 @@ export function migrateFromBrainV7(options: BrainMigrationOptions): BrainMigrati
   }
 }
 
-export const migrateFromBrain = migrateFromBrainV7;
-export const migrateFromBrainToMemory = migrateFromBrainV7;
-export const runBrainMemoryMigration = migrateFromBrainV7;
-export const migrateBrainDatabase = migrateFromBrainV7;
-
-export function resolveMemoryPaths(dataRoot: string): {
-  readonly memoryDbPath: string;
-  readonly brainDbPath: string;
-} {
-  return {
-    memoryDbPath: path.join(dataRoot, 'memory', 'memory.sqlite'),
-    brainDbPath: path.join(dataRoot, 'brain', 'brain.sqlite'),
-  };
-}
-
 export function resolveMemoryDbPath(dataRoot: string = path.resolve('data')): string {
   return path.join(dataRoot, 'memory', 'memory.sqlite');
 }
