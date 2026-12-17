@@ -85,3 +85,36 @@ export function sendJson(res: http.ServerResponse, status: number, body: unknown
   });
   res.end(payload);
 }
+
+/**
+ * Control-plane MCP calls return a small JSON object. Prefer `structuredContent`
+ * or `structured` passthrough, then fall back to parsing the JSON text block.
+ */
+export function parseControlPayload(
+  result: {
+    readonly structured?: Record<string, unknown>;
+    readonly structuredContent?: Record<string, unknown>;
+    readonly text: string;
+  },
+  invalidMessage = 'Remote MCP host returned a non-object control payload',
+): Record<string, unknown> {
+  if (
+    result.structuredContent &&
+    typeof result.structuredContent === 'object' &&
+    !Array.isArray(result.structuredContent)
+  ) {
+    return result.structuredContent;
+  }
+  if (
+    result.structured &&
+    typeof result.structured === 'object' &&
+    !Array.isArray(result.structured)
+  ) {
+    return result.structured;
+  }
+  const parsed: unknown = JSON.parse(result.text);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error(invalidMessage);
+  }
+  return parsed as Record<string, unknown>;
+}

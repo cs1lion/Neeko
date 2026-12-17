@@ -12,7 +12,7 @@ import {
   type OutboxMessage,
 } from '@neeko/protocol';
 import type { BrainTransport } from '../brain-transport.js';
-import { InvalidJsonBodyError, PayloadTooLargeError, readJsonBody, sendJson } from '../http-utils.js';
+import { asRecord, InvalidJsonBodyError, PayloadTooLargeError, readJsonBody, sendJson, sha256 } from '../http-utils.js';
 import { createProxyAwareFetch } from '../proxy-fetch.js';
 import {
   buildCallDeepLink,
@@ -21,15 +21,6 @@ import {
   parseSlashCommand,
 } from './slash-commands.js';
 
-function sha256(value: string): Buffer {
-  return crypto.createHash('sha256').update(value, 'utf8').digest();
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
 
 export interface TelegramChannelAdapterOptions {
   readonly botToken: string;

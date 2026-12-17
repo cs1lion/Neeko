@@ -1,5 +1,8 @@
 import type { VoiceBodyOutfit, VoiceBodyPosture } from '@neeko/protocol';
-import { NEEKO_G7_ANIME_PROFILE } from '@neeko/rendering-core';
+import {
+  NEEKO_G7_ANIME_PROFILE,
+  resolveThreeToneMapping,
+} from '@neeko/rendering-core';
 import { useFrame, useThree } from '@react-three/fiber';
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
@@ -14,17 +17,6 @@ import {
   type SceneBridge,
 } from './scene-bridge.js';
 
-function resolveThreeToneMapping(mode: LookDevToneMappingMode): THREE.ToneMapping {
-  switch (mode) {
-    case 'ACES':
-      return THREE.ACESFilmicToneMapping;
-    case 'Neutral':
-      return THREE.NeutralToneMapping;
-    case 'AgX':
-    default:
-      return THREE.AgXToneMapping;
-  }
-}
 
 interface RenderControllerProps {
   bridge: SceneBridge;

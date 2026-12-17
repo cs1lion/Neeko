@@ -21,6 +21,7 @@ import {
   type UnifiedProjectionBusPort,
 } from '@neeko/protocol';
 import type { SqliteBrainStore, StoredApprovalRecord } from './brain-store.js';
+import { parseControlPayload } from './http-utils.js';
 import type { McpActionPlugin } from './tools/mcp-plugin.js';
 
 /**
@@ -658,23 +659,6 @@ export class RemoteTaskCoordinator {
   }
 }
 
-/**
- * Control-plane calls always return a small JSON object. Prefer the MCP
- * `structuredContent` passthrough, then fall back to the JSON text block.
- */
-function parseControlPayload(result: {
-  readonly structured?: Record<string, unknown>;
-  readonly text: string;
-}): Record<string, unknown> {
-  if (result.structured) {
-    return result.structured;
-  }
-  const parsed: unknown = JSON.parse(result.text);
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error('Remote MCP host returned a non-object payload');
-  }
-  return parsed as Record<string, unknown>;
-}
 
 function mapRemoteDomainToSessionMode(domain: RemoteTask['domain']): AgentSessionMode {
   switch (domain) {

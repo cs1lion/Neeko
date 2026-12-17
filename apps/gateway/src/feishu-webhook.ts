@@ -9,10 +9,12 @@ import {
   type FeishuInboundTextMessage,
 } from './channels/feishu-adapter.js';
 import {
+  asRecord,
   InvalidJsonBodyError,
   PayloadTooLargeError,
   readRawAndJsonBody,
   sendJson,
+  sha256,
 } from './http-utils.js';
 
 const MAX_FEISHU_BODY_BYTES = 256 * 1024;
@@ -36,11 +38,6 @@ export interface FeishuWebhookReceiverOptions {
   readonly maxSeenEvents?: number;
 }
 
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
 
 function headerValue(
   headers: http.IncomingHttpHeaders,
@@ -52,9 +49,6 @@ function headerValue(
   return undefined;
 }
 
-function sha256(value: string | Buffer): Buffer {
-  return crypto.createHash('sha256').update(value).digest();
-}
 
 function safeEqual(left: string, right: string): boolean {
   return crypto.timingSafeEqual(sha256(left), sha256(right));

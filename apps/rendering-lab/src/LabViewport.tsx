@@ -11,6 +11,7 @@ import {
   DEFAULT_EYE_SHADER_CONFIG,
   disposeAvatarQaMaterialCache,
   LOOKDEV_LIGHTING_MATRIX,
+  resolveThreeToneMapping,
   syncAnimeMaterialController,
   syncDesktopCelLighting,
   syncEyeShaderConfig,
@@ -164,17 +165,6 @@ interface TelemetryAccumulator {
   triangles: number;
 }
 
-function resolveThreeToneMapping(mode: LookDevToneMappingMode): THREE.ToneMapping {
-  switch (mode) {
-    case 'Neutral':
-      return THREE.NeutralToneMapping;
-    case 'ACES':
-      return THREE.ACESFilmicToneMapping;
-    case 'AgX':
-    default:
-      return THREE.AgXToneMapping;
-  }
-}
 
 interface RuntimeMaterialFacts {
   doubleSided: boolean;

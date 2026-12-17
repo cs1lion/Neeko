@@ -4,6 +4,7 @@ import {
   RemoteTaskSubmitOutputSchema,
   type RemoteTaskStatusOutput,
 } from '@neeko/protocol';
+import { parseControlPayload } from './http-utils.js';
 import type {
   SelfEvoExecutionPort,
   SelfEvoOpenPrRequest,
@@ -59,19 +60,6 @@ function defaultSleep(ms: number): Promise<void> {
   });
 }
 
-function parseControlPayload(result: {
-  readonly structured?: Record<string, unknown>;
-  readonly text: string;
-}): Record<string, unknown> {
-  if (result.structured && typeof result.structured === 'object') {
-    return result.structured;
-  }
-  const parsed: unknown = JSON.parse(result.text);
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error('self_dev_control_payload_invalid');
-  }
-  return parsed as Record<string, unknown>;
-}
 
 function buildSelfDevPrompt(req: SelfEvoStartDevRequest): string {
   const allowed =

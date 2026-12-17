@@ -1,4 +1,22 @@
+import {
+  ACESFilmicToneMapping,
+  AgXToneMapping,
+  NeutralToneMapping,
+  type ToneMapping,
+} from 'three';
 import type { LookDevToneMappingMode } from './lookdev-qa.js';
+
+export function resolveThreeToneMapping(mode: LookDevToneMappingMode): ToneMapping {
+  switch (mode) {
+    case 'ACES':
+      return ACESFilmicToneMapping;
+    case 'Neutral':
+      return NeutralToneMapping;
+    case 'AgX':
+    default:
+      return AgXToneMapping;
+  }
+}
 import {
   DEFAULT_ANIME_MATERIAL_CONFIG,
   DEFAULT_G7_ANIME_MATERIAL_CONFIG,

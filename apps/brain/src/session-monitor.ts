@@ -10,6 +10,7 @@ import {
   type UnifiedProjectionBusPort,
 } from '@neeko/protocol';
 import type { SqliteBrainStore } from './brain-store.js';
+import { parseControlPayload } from './http-utils.js';
 import { projectSessionUpdate } from './projection-bus.js';
 import type { McpActionCaller } from './remote-task-coordinator.js';
 
@@ -64,31 +65,6 @@ function isHighSignalMilestoneStatus(
   );
 }
 
-function parseControlPayload(result: {
-  readonly structured?: Record<string, unknown>;
-  readonly structuredContent?: Record<string, unknown>;
-  readonly text: string;
-}): Record<string, unknown> {
-  if (
-    result.structuredContent &&
-    typeof result.structuredContent === 'object' &&
-    !Array.isArray(result.structuredContent)
-  ) {
-    return result.structuredContent;
-  }
-  if (
-    result.structured &&
-    typeof result.structured === 'object' &&
-    !Array.isArray(result.structured)
-  ) {
-    return result.structured;
-  }
-  const parsed: unknown = JSON.parse(result.text);
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error('Remote MCP host returned a non-object control payload');
-  }
-  return parsed as Record<string, unknown>;
-}
 
 function readOptionalNonNegativeInt(
   record: Record<string, unknown>,

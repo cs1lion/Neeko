@@ -1,9 +1,6 @@
 import crypto from 'node:crypto';
 import type http from 'node:http';
-
-function sha256(val: string): Buffer {
-  return crypto.createHash('sha256').update(val, 'utf8').digest();
-}
+import { sha256 } from './http-utils.js';
 
 export function verifyGitHubSignature256(
   rawBody: Buffer,

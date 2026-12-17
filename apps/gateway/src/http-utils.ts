@@ -3,8 +3,14 @@ import type http from 'node:http';
 
 export const MAX_HTTP_BODY_BYTES = 1_048_576; // 1MB
 
-function sha256(value: string): Buffer {
-  return crypto.createHash('sha256').update(value, 'utf8').digest();
+export function sha256(value: string | Buffer): Buffer {
+  return crypto.createHash('sha256').update(value).digest();
+}
+
+export function asRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
 }
 
 export function verifyInternalToken(

@@ -13,6 +13,7 @@ import {
   type OutboxMessage,
 } from '@neeko/protocol';
 import type { BrainTransport } from '../brain-transport.js';
+import { asRecord } from '../http-utils.js';
 import {
   buildCallDeepLink,
   formatBrainCooldownMessage,
@@ -68,11 +69,6 @@ export interface LarkSdkFeishuTransportOptions {
   readonly domain?: 'feishu' | 'lark';
 }
 
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
 
 export function extractFeishuTextContent(rawContent: string): string {
   try {

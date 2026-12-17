@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type http from 'node:http';
 import { systemClock, type AuthStatus, type Clock } from '@neeko/protocol';
+import { sha256 } from './http-utils.js';
 
 export const OWNER_COOKIE_NAME = 'neeko_session' as const;
 const SESSION_TTL_MS = 30 * 24 * 60 * 60_000;
@@ -22,9 +23,6 @@ interface SessionPayload {
   readonly exp: number;
 }
 
-function sha256(val: string): Buffer {
-  return crypto.createHash('sha256').update(val, 'utf8').digest();
-}
 
 function parseCookies(cookieHeader: string | undefined): Map<string, string> {
   const map = new Map<string, string>();
