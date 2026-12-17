@@ -209,9 +209,10 @@ describe('Step 4 T6 — InstaBox deploy bundle, systemd Org Secrets wrapper & en
   it('filters all-in-one bundles to brain + gateway + built client dist, never source/secrets/tests', () => {
     expect(shouldIncludeInAllInOneBundle('package.json')).toBe(true);
     expect(shouldIncludeInAllInOneBundle('packages/protocol/src/always-on.ts')).toBe(true);
+    expect(shouldIncludeInAllInOneBundle('packages/telemetry/package.json')).toBe(true);
     expect(shouldIncludeInAllInOneBundle('apps/brain/src/main.ts')).toBe(true);
     expect(shouldIncludeInAllInOneBundle('apps/gateway/src/main.ts')).toBe(true);
-    expect(shouldIncludeInAllInOneBundle('apps/client/package.json')).toBe(true);
+    expect(shouldIncludeInAllInOneBundle('apps/client/package.json')).toBe(false);
     expect(shouldIncludeInAllInOneBundle('apps/client/dist/index.html')).toBe(true);
     expect(shouldIncludeInAllInOneBundle('apps/client/dist/assets/index-abc.js')).toBe(true);
 
@@ -247,6 +248,14 @@ describe('Step 4 T6 — InstaBox deploy bundle, systemd Org Secrets wrapper & en
       longitude: -80.1918,
       soulPath: '/data/neeko/soul/SOUL.md',
       githubAllowedRepos: 'cs1lion/Neeko',
+      mcpAllowedHosts: 'mcp.internal,localhost',
+      mcpCallbackUrl: '/api/webhooks/mcp_host',
+      mcpCallbackSecret: 'mcp-callback-secret',
+      trustProxy: 'true',
+      memoryEnv: {
+        NEEKO_MEMORY_MODEL: 'memory-model',
+        NEEKO_MEMORY_MAX_FACTS: '64',
+      },
     };
     const envFile = renderAllInOneRuntimeEnvFile(config);
     expect(envFile).toContain('NEEKO_SINGLE_BOX_MODE=true');
@@ -269,6 +278,12 @@ describe('Step 4 T6 — InstaBox deploy bundle, systemd Org Secrets wrapper & en
     expect(envFile).toContain('NEEKO_LON=-80.1918');
     expect(envFile).toContain('NEEKO_SOUL_PATH=/data/neeko/soul/SOUL.md');
     expect(envFile).toContain('NEEKO_GITHUB_ALLOWED_REPOS=cs1lion/Neeko');
+    expect(envFile).toContain('NEEKO_MCP_ALLOWED_HOSTS=mcp.internal,localhost');
+    expect(envFile).toContain('NEEKO_MCP_CALLBACK_URL=/api/webhooks/mcp_host');
+    expect(envFile).toContain('NEEKO_MCP_CALLBACK_SECRET=mcp-callback-secret');
+    expect(envFile).toContain('NEEKO_TRUST_PROXY=true');
+    expect(envFile).toContain('NEEKO_MEMORY_MODEL=memory-model');
+    expect(envFile).toContain('NEEKO_MEMORY_MAX_FACTS=64');
     expect(envFile).not.toContain('NEEKO_LLM_PERSONA_BASE_URL');
     expect(envFile).not.toContain('NEEKO_LLM_DAILY_TOKEN_BUDGET');
     expect(envFile).toContain('FEISHU_CONNECTION_MODE=webhook');
@@ -332,6 +347,7 @@ describe('Step 4 T6 — InstaBox deploy bundle, systemd Org Secrets wrapper & en
       NEEKO_FISH_SPEED: '1.15',
       NEEKO_TTS_VOICE_ID: 'voice-id-123',
       NEEKO_VOICE_VISION_MODEL: 'glm-4v-flash',
+      NEEKO_VOICE_USAGE_PATH: '/data/neeko/voice-usage.json',
       NEEKO_ASR_API_KEY: 'placeholder-asr-secret',
       // Unknown / non-voice keys are dropped by the whitelist.
       NEEKO_LLM_API_KEY: 'sk-must-not-be-here',
@@ -340,6 +356,7 @@ describe('Step 4 T6 — InstaBox deploy bundle, systemd Org Secrets wrapper & en
 
     expect(voiceEnv).toContain('NEEKO_VOICE_ENABLED=true');
     expect(voiceEnv).toContain('NEEKO_VOICE_VISION_MODEL=glm-4v-flash');
+    expect(voiceEnv).toContain('NEEKO_VOICE_USAGE_PATH=/data/neeko/voice-usage.json');
     expect(voiceEnv).toContain('NEEKO_FISH_SPEED=1.15');
     expect(voiceEnv).toContain('NEEKO_ASR_API_KEY=placeholder-asr-secret');
     expect(voiceEnv).not.toContain('sk-must-not-be-here');

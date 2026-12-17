@@ -48,7 +48,7 @@ Neeko 在 `packages/protocol/src/fast-decision.ts` 与 `apps/gateway/src/voice/f
 
 ## 4. Colab Pro (`NVIDIA L4 24GB`) 实测结果与工程结论（2026-12-01）
 
-在 Google Colab Pro（`gy59321508@gmail.com`，`NVIDIA L4 23034 MiB` + High-RAM）实跑 [`scripts/colab/qwen_audio_jev_lab.ipynb`](../scripts/colab/qwen_audio_jev_lab.ipynb)（`FunAudioLLM/Qwen-Audio-3.1-Jev-Tiny`, `torch.bfloat16`）获得以下实测观测：
+在 Google Colab Pro（`NVIDIA L4 23034 MiB` + High-RAM）实跑 [`scripts/colab/qwen_audio_jev_lab.ipynb`](../scripts/colab/qwen_audio_jev_lab.ipynb)（`FunAudioLLM/Qwen-Audio-3.1-Jev-Tiny`, `torch.bfloat16`）获得以下实测观测：
 
 1. **源码关键发现（避开每请求启子进程）**：
    - 官方 `JevModel.predict()`（`hf_runner.py`）定位为离线 CLI/单次验证工具，**每次调用都会 `subprocess.run` 启动独立 `worker` 并重新校验/加载权重**。

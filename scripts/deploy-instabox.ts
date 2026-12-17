@@ -67,8 +67,6 @@ const ALL_IN_ONE_ALLOWED_DIR_PREFIXES = [
   'soul/',
 ] as const;
 
-const ALL_IN_ONE_ALLOWED_FILES = new Set(['apps/client/package.json']);
-
 export function shouldIncludeInBrainBundle(rawRelPath: string): boolean {
   const normalized = rawRelPath.replace(/\\/g, '/').replace(/^\.\//, '').trim();
   if (!normalized) return false;
@@ -80,16 +78,31 @@ export function shouldIncludeInBrainBundle(rawRelPath: string): boolean {
 
 /**
  * All-in-one bundle includes Gateway and the prebuilt Client `dist` directory,
- * while still refusing secrets, tests, SQLite and tooling output.
+ * while still refusing secrets, tests, SQLite, unneeded client package manifests,
+ * and tooling output.
  */
 export function shouldIncludeInAllInOneBundle(rawRelPath: string): boolean {
   const normalized = rawRelPath.replace(/\\/g, '/').replace(/^\.\//, '').trim();
   if (!normalized) return false;
   if (isForbiddenBundlePath(normalized)) return false;
-  if (ROOT_ALLOWED_FILES.has(normalized) || ALL_IN_ONE_ALLOWED_FILES.has(normalized)) {
+  if (ROOT_ALLOWED_FILES.has(normalized)) {
     return true;
   }
   return ALL_IN_ONE_ALLOWED_DIR_PREFIXES.some((prefix) => normalized.startsWith(prefix));
+}
+
+export function collectMemoryRuntimeEnv(
+  env: Record<string, string | undefined> = process.env,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const key of Object.keys(env).sort()) {
+    if (!key.startsWith('NEEKO_MEMORY_') || !ENV_KEY_PATTERN.test(key)) continue;
+    const raw = env[key];
+    if (typeof raw === 'string' && raw.trim() !== '') {
+      out[key] = raw.trim();
+    }
+  }
+  return out;
 }
 
 function isForbiddenBundlePath(normalized: string): boolean {
@@ -142,8 +155,12 @@ export interface BrainRuntimeEnvConfig {
   readonly mcpHostUrl?: string;
   readonly mcpHostId?: string;
   readonly mcpAuthToken?: string;
+  readonly mcpAllowedHosts?: string;
+  readonly mcpCallbackUrl?: string;
+  readonly mcpCallbackSecret?: string;
   readonly mcpTimeoutMs?: number;
   readonly mcpMaxOutputChars?: number;
+  readonly memoryEnv?: Record<string, string>;
 }
 
 export function renderRuntimeEnvFile(config: BrainRuntimeEnvConfig): string {
@@ -199,6 +216,9 @@ export function renderRuntimeEnvFile(config: BrainRuntimeEnvConfig): string {
     ['NEEKO_MCP_HOST_URL', config.mcpHostUrl],
     ['NEEKO_MCP_HOST_ID', config.mcpHostId],
     ['NEEKO_MCP_AUTH_TOKEN', config.mcpAuthToken],
+    ['NEEKO_MCP_ALLOWED_HOSTS', config.mcpAllowedHosts],
+    ['NEEKO_MCP_CALLBACK_URL', config.mcpCallbackUrl],
+    ['NEEKO_MCP_CALLBACK_SECRET', config.mcpCallbackSecret],
     [
       'NEEKO_MCP_TIMEOUT_MS',
       config.mcpTimeoutMs !== undefined ? String(config.mcpTimeoutMs) : undefined,
@@ -207,6 +227,7 @@ export function renderRuntimeEnvFile(config: BrainRuntimeEnvConfig): string {
       'NEEKO_MCP_MAX_OUTPUT_CHARS',
       config.mcpMaxOutputChars !== undefined ? String(config.mcpMaxOutputChars) : undefined,
     ],
+    ...Object.entries(config.memoryEnv ?? {}).sort(([a], [b]) => a.localeCompare(b)),
   ];
 
   const lines = [
@@ -256,11 +277,16 @@ export interface AllInOneRuntimeEnvConfig {
   readonly soulPath?: string;
   readonly githubAllowedRepos?: string;
   readonly enableDebugRoutes?: boolean;
+  readonly trustProxy?: string;
   readonly mcpHostUrl?: string;
   readonly mcpHostId?: string;
   readonly mcpAuthToken?: string;
+  readonly mcpAllowedHosts?: string;
+  readonly mcpCallbackUrl?: string;
+  readonly mcpCallbackSecret?: string;
   readonly mcpTimeoutMs?: number;
   readonly mcpMaxOutputChars?: number;
+  readonly memoryEnv?: Record<string, string>;
 }
 
 export function listRuntimeEnvKeys(content: string): string[] {
@@ -381,11 +407,15 @@ export function renderAllInOneRuntimeEnvFile(config: AllInOneRuntimeEnvConfig): 
       'NEEKO_ENABLE_DEBUG_ROUTES',
       config.enableDebugRoutes === true ? 'true' : undefined,
     ],
+    ['NEEKO_TRUST_PROXY', config.trustProxy],
     // Remote MCP host (public or self-hosted). The AUTH token is an operator-
     // supplied header credential; runtime.env stays 0600 root-only.
     ['NEEKO_MCP_HOST_URL', config.mcpHostUrl],
     ['NEEKO_MCP_HOST_ID', config.mcpHostId],
     ['NEEKO_MCP_AUTH_TOKEN', config.mcpAuthToken],
+    ['NEEKO_MCP_ALLOWED_HOSTS', config.mcpAllowedHosts],
+    ['NEEKO_MCP_CALLBACK_URL', config.mcpCallbackUrl],
+    ['NEEKO_MCP_CALLBACK_SECRET', config.mcpCallbackSecret],
     [
       'NEEKO_MCP_TIMEOUT_MS',
       config.mcpTimeoutMs !== undefined ? String(config.mcpTimeoutMs) : undefined,
@@ -394,6 +424,7 @@ export function renderAllInOneRuntimeEnvFile(config: AllInOneRuntimeEnvConfig): 
       'NEEKO_MCP_MAX_OUTPUT_CHARS',
       config.mcpMaxOutputChars !== undefined ? String(config.mcpMaxOutputChars) : undefined,
     ],
+    ...Object.entries(config.memoryEnv ?? {}).sort(([a], [b]) => a.localeCompare(b)),
   ];
 
   const lines = [
@@ -440,6 +471,7 @@ export const VOICE_RUNTIME_ENV_KEYS = [
   'NEEKO_VOICE_VISION_API_KEY',
   'NEEKO_VOICE_VISION_DISABLE_THINKING',
   'NEEKO_VOICE_MONTHLY_BUDGET_CNY',
+  'NEEKO_VOICE_USAGE_PATH',
   'NEEKO_VOICE_MAX_REPLY_CHARS',
   'NEEKO_VOICE_IDLE_TIMEOUT_MS',
   'NEEKO_FAST_DECISION_PROVIDER',
@@ -812,16 +844,21 @@ export async function runDeployCli(
     longitude: process.env.NEEKO_LON ? Number(process.env.NEEKO_LON) : undefined,
     soulPath: process.env.NEEKO_SOUL_PATH,
     enableDebugRoutes: process.env.NEEKO_ENABLE_DEBUG_ROUTES === 'true',
+    trustProxy: process.env.NEEKO_TRUST_PROXY?.trim(),
     githubAllowedRepos: process.env.NEEKO_GITHUB_ALLOWED_REPOS,
     mcpHostUrl: process.env.NEEKO_MCP_HOST_URL?.trim(),
     mcpHostId: process.env.NEEKO_MCP_HOST_ID?.trim(),
     mcpAuthToken: process.env.NEEKO_MCP_AUTH_TOKEN?.trim(),
+    mcpAllowedHosts: process.env.NEEKO_MCP_ALLOWED_HOSTS?.trim(),
+    mcpCallbackUrl: process.env.NEEKO_MCP_CALLBACK_URL?.trim(),
+    mcpCallbackSecret: process.env.NEEKO_MCP_CALLBACK_SECRET?.trim(),
     mcpTimeoutMs: process.env.NEEKO_MCP_TIMEOUT_MS
       ? Number(process.env.NEEKO_MCP_TIMEOUT_MS)
       : undefined,
     mcpMaxOutputChars: process.env.NEEKO_MCP_MAX_OUTPUT_CHARS
       ? Number(process.env.NEEKO_MCP_MAX_OUTPUT_CHARS)
       : undefined,
+    memoryEnv: collectMemoryRuntimeEnv(),
   };
   const validation = allInOne
     ? validateAllInOneEnv(allInOneConfig)
@@ -978,12 +1015,16 @@ function execCommandSync(file: string, args: readonly string[]): string {
         mcpHostUrl: process.env.NEEKO_MCP_HOST_URL?.trim(),
         mcpHostId: process.env.NEEKO_MCP_HOST_ID?.trim(),
         mcpAuthToken: process.env.NEEKO_MCP_AUTH_TOKEN?.trim(),
+        mcpAllowedHosts: process.env.NEEKO_MCP_ALLOWED_HOSTS?.trim(),
+        mcpCallbackUrl: process.env.NEEKO_MCP_CALLBACK_URL?.trim(),
+        mcpCallbackSecret: process.env.NEEKO_MCP_CALLBACK_SECRET?.trim(),
         mcpTimeoutMs: process.env.NEEKO_MCP_TIMEOUT_MS
           ? Number(process.env.NEEKO_MCP_TIMEOUT_MS)
           : undefined,
         mcpMaxOutputChars: process.env.NEEKO_MCP_MAX_OUTPUT_CHARS
           ? Number(process.env.NEEKO_MCP_MAX_OUTPUT_CHARS)
           : undefined,
+        memoryEnv: collectMemoryRuntimeEnv(),
       });
   const systemdUnits = allInOne
     ? renderAllInOneSystemdUnits({
