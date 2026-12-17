@@ -168,7 +168,12 @@ export function Vrm3DStage({
     setVrmLoading(true);
     onStatusChangeRef.current('3D 加载中…');
 
-    void tryLoadDefaultVrm('/models/neeko.vrm', rendererRef.current ?? undefined)
+    void tryLoadDefaultVrm('/models/neeko_v3.vrm', rendererRef.current ?? undefined)
+      .then(async (primary) =>
+        primary ??
+        (await tryLoadDefaultVrm('/models/neeko_g4_v2.vrm', rendererRef.current ?? undefined)) ??
+        (await tryLoadDefaultVrm('/models/neeko.vrm', rendererRef.current ?? undefined)),
+      )
       .then((asset) => {
         if (cancelled) {
           disposeLoadedVrm(asset);
@@ -297,7 +302,7 @@ export function Vrm3DStage({
           className="showcase-glass showcase-glass--violet flex items-center gap-2 rounded-xl px-4 py-2 text-xs text-violet-100"
         >
           <span aria-hidden="true" className="showcase-spinner text-violet-300" />
-          <span>正在加载 neeko.vrm 与 VRMA 动作库…</span>
+          <span>正在加载 Neeko v3 与 VRMA 动作库…</span>
         </div>
       </div>
 

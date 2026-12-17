@@ -6,6 +6,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import {
   DEFAULT_VRM_FILENAME,
+  VRM_ASSETS,
   fetchVrmAsset,
   hasValidGltfMagic,
   resolveVrmDownloadUrl,
@@ -14,23 +15,40 @@ import {
 import { checkBundledLive2DAssets, ensureLocalEnvFile, REPO_ROOT } from '../setup.mjs';
 
 describe('PR-4 Turnkey Assets & Onboarding (fetch-vrm & setup)', () => {
-  it('verifies bundled 64 Live2D runtime assets under apps/client/public/neeko-assets', () => {
+  it('verifies bundled Live2D runtime asset sets (v3 default + classic-v2) under apps/client/public/neeko-assets', () => {
     const check = checkBundledLive2DAssets(REPO_ROOT);
     assert.equal(check.ok, true);
-    assert.equal(check.hasRig, true);
-    assert.equal(check.hasMeshes, true);
-    assert.equal(check.partCount, 62);
+    assert.equal(check.hasCatalog, true);
+    assert.equal(check.v3.hasRig, true);
+    assert.equal(check.v3.hasMeshes, true);
+    assert.equal(check.v3.manifestPartCount, 46);
+    assert.equal(check.v3.missingParts, 0);
+    assert.equal(check.v3.partCount, 46);
+    assert.equal(check.classic.hasRig, true);
+    assert.equal(check.classic.hasMeshes, true);
+    assert.equal(check.classic.manifestPartCount, 59);
+    assert.equal(check.classic.missingParts, 0);
+    assert.equal(check.classic.partCount, 62);
   });
 
-  it('resolves default GitHub Release URL and honors NEEKO_VRM_URL / tag overrides', () => {
+  it('resolves default GitHub Release URL (v3) and honors per-set / tag overrides', () => {
     const defaultUrl = resolveVrmDownloadUrl({});
-    assert.ok(defaultUrl.endsWith(`/cs1lion/Neeko/releases/download/assets-vrm-g7/${DEFAULT_VRM_FILENAME}`));
+    assert.ok(defaultUrl.endsWith(`/cs1lion/Neeko/releases/download/assets-vrm-v3/${DEFAULT_VRM_FILENAME}`));
+
+    const g7Url = resolveVrmDownloadUrl({}, 'g7');
+    assert.ok(g7Url.endsWith(`/cs1lion/Neeko/releases/download/assets-vrm-g7/${VRM_ASSETS.g7.filename}`));
 
     const taggedUrl = resolveVrmDownloadUrl({
       NEEKO_VRM_REPO: 'myorg/neeko-fork',
       NEEKO_VRM_RELEASE_TAG: 'v1.0.0',
     });
     assert.ok(taggedUrl.endsWith(`/myorg/neeko-fork/releases/download/v1.0.0/${DEFAULT_VRM_FILENAME}`));
+
+    for (const asset of Object.values(VRM_ASSETS)) {
+      assert.equal(asset.sha256.length, 64);
+      assert.ok(asset.bytes > 0);
+      assert.ok(resolveVrmDownloadUrl({}, asset.id).endsWith(`/${asset.releaseTag}/${asset.filename}`));
+    }
   });
 
   it('validates glTF magic header and SHA-256, and caches verified VRM downloads', async () => {

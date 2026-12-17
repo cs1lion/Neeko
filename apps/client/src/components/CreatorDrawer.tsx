@@ -93,6 +93,8 @@ interface CreatorDrawerProps {
 
   vrmAsset: LoadedVrmAsset | null;
   vrmLoading: boolean;
+  neekoModelId?: 'v3' | 'g7';
+  onNeekoModelChange?: (id: 'v3' | 'g7') => void;
   onPickVrmFile: (file: File) => void;
   onResetToPlaceholder: () => void;
 
@@ -352,6 +354,8 @@ export function CreatorDrawer({
   voiceState,
   vrmAsset,
   vrmLoading,
+  neekoModelId = 'v3',
+  onNeekoModelChange,
   onPickVrmFile,
   onResetToPlaceholder,
   showTelemetry,
@@ -1672,6 +1676,38 @@ export function CreatorDrawer({
                 </div>
               )}
 
+              {onNeekoModelChange && (
+                <div className="space-y-1">
+                  <div className="text-[11px] text-slate-400">内置 Neeko 3D 模型</div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(
+                      [
+                        { id: 'v3', label: 'Neeko v3（默认）' },
+                        { id: 'g7', label: 'G7 经典' },
+                      ] as const
+                    ).map((option) => {
+                      const selected = neekoModelId === option.id;
+                      return (
+                        <button
+                          key={option.id}
+                          type="button"
+                          disabled={vrmLoading}
+                          aria-pressed={selected}
+                          onClick={() => onNeekoModelChange(option.id)}
+                          className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-xl border py-1.5 text-[11px] font-medium disabled:opacity-50 ${
+                            selected
+                              ? 'border-indigo-300/70 bg-indigo-500/30 text-white'
+                              : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+                          }`}
+                        >
+                          {option.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               <input
                 ref={fileInputRef}
                 type="file"
@@ -1707,7 +1743,7 @@ export function CreatorDrawer({
                 )}
               </div>
               <p className="text-[11px] text-slate-400">
-                支持 VRM 1.0 / 0.x 原子热替换；桌面端也可直接拖入 .vrm 文件，或放置至 public/models/neeko.vrm。
+                支持 VRM 1.0 / 0.x 原子热替换；桌面端也可直接拖入 .vrm 文件，或放置至 public/models/neeko_v3.vrm（经典 G7 为 neeko_g4_v2.vrm）。
               </p>
             </div>
 

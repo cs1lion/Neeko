@@ -1,3 +1,4 @@
+import { DEFAULT_LIVE2D_SET_ID, normalizeLive2DSetId, type Live2DAssetSetId } from '@neeko/live2d';
 import type { CameraDirectorMode, RoomNeonTheme, RoomQualityTier } from '@neeko/protocol';
 import { clamp } from '../engine/math.js';
 import { DEFAULT_LOOK_TUNING, type CameraPreset, type LookTuning } from '../engine/types.js';
@@ -5,6 +6,7 @@ import { DEFAULT_LOOK_TUNING, type CameraPreset, type LookTuning } from '../engi
 const STORAGE_KEY = 'neeko.client.preferences.v1';
 
 export type ClientBodyMode = 'vrm3d' | 'live2d';
+export type ClientNeekoVrmModelId = 'v3' | 'g7';
 
 export interface ClientPreferences {
   lookTuning: LookTuning;
@@ -14,6 +16,8 @@ export interface ClientPreferences {
   neonTheme: RoomNeonTheme;
   showTelemetry: boolean;
   bodyMode: ClientBodyMode;
+  live2dSetId: Live2DAssetSetId;
+  neekoModelId: ClientNeekoVrmModelId;
 }
 
 export const DEFAULT_CLIENT_PREFERENCES: Readonly<ClientPreferences> = {
@@ -24,7 +28,13 @@ export const DEFAULT_CLIENT_PREFERENCES: Readonly<ClientPreferences> = {
   neonTheme: 'cream_daily',
   showTelemetry: false,
   bodyMode: 'vrm3d',
+  live2dSetId: DEFAULT_LIVE2D_SET_ID,
+  neekoModelId: 'v3',
 };
+
+function isValidNeekoModelId(value: unknown): value is ClientNeekoVrmModelId {
+  return value === 'v3' || value === 'g7';
+}
 
 function isValidPreset(value: unknown): value is CameraPreset {
   return value === 'bust' || value === 'closeup' || value === 'room';
@@ -73,6 +83,8 @@ function cloneDefaultPreferences(): ClientPreferences {
     neonTheme: DEFAULT_CLIENT_PREFERENCES.neonTheme,
     showTelemetry: DEFAULT_CLIENT_PREFERENCES.showTelemetry,
     bodyMode: DEFAULT_CLIENT_PREFERENCES.bodyMode,
+    live2dSetId: DEFAULT_CLIENT_PREFERENCES.live2dSetId,
+    neekoModelId: DEFAULT_CLIENT_PREFERENCES.neekoModelId,
   };
 }
 
@@ -143,6 +155,12 @@ export function loadClientPreferences(): ClientPreferences {
       bodyMode: isValidBodyMode(record.bodyMode)
         ? record.bodyMode
         : DEFAULT_CLIENT_PREFERENCES.bodyMode,
+      live2dSetId:
+        normalizeLive2DSetId(typeof record.live2dSetId === 'string' ? record.live2dSetId : null) ??
+        DEFAULT_CLIENT_PREFERENCES.live2dSetId,
+      neekoModelId: isValidNeekoModelId(record.neekoModelId)
+        ? record.neekoModelId
+        : DEFAULT_CLIENT_PREFERENCES.neekoModelId,
     };
   } catch {
     return cloneDefaultPreferences();

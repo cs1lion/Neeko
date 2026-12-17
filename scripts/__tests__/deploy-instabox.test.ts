@@ -471,6 +471,7 @@ describe('Step 4 T6 — InstaBox deploy bundle, systemd Org Secrets wrapper & en
     expect(VOICE_RUNTIME_ENV_KEYS).toContain('NEEKO_VOICE_EARLY_TOOL_DISPATCH');
     expect(VOICE_RUNTIME_ENV_KEYS).toContain('NEEKO_VOICE_ADAPTIVE_ENDPOINT');
     expect(VOICE_RUNTIME_ENV_KEYS).toContain('NEEKO_MINIMAX_SEGMENT_PROSODY');
+    expect(shouldIncludeInAllInOneBundle('apps/client/dist/models/neeko_v3.vrm')).toBe(true);
     expect(shouldIncludeInAllInOneBundle('apps/client/dist/models/neeko_g4_v2.vrm')).toBe(true);
     expect(shouldIncludeInAllInOneBundle('apps/client/dist/animations/idle.vrma')).toBe(true);
     expect(shouldIncludeInAllInOneBundle('apps/client/dist/props/decor.glb')).toBe(true);
@@ -483,6 +484,6 @@ describe('Step 4 T6 — InstaBox deploy bundle, systemd Org Secrets wrapper & en
       },
     );
     expect(exitCode).toBe(0);
-    expect(logs.join('\n')).toMatch(/neeko(?:_g4_v[12])?\.vrm|fallback|placeholder/i);
+    expect(logs.join('\n')).toMatch(/neeko(?:_v3|_g4_v[12])?\.vrm|fallback|placeholder/i);
   });
 });

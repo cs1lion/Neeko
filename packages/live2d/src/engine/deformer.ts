@@ -416,7 +416,7 @@ export class NeekoMeshDeformer {
 
       // 1. Determine dynamic visibility & opacity
       let opacity = part.opacity / 255.0;
-      let visible = !(hiddenSet && hiddenSet.has(id));
+      let visible = part.visible !== false && !(hiddenSet && hiddenSet.has(id));
 
       if (visible) {
         if (id === "Head_Neck") {

@@ -59,26 +59,55 @@ export function ensureLocalEnvFile(
   return { created: true, envPath, hasLlmKey: false };
 }
 
-export function checkBundledLive2DAssets(repoRoot = REPO_ROOT) {
-  const baseDir = path.join(repoRoot, 'apps', 'client', 'public', 'neeko-assets');
-  const rigManifest = path.join(baseDir, 'neeko_rig_manifest.json');
-  const studioMeshes = path.join(baseDir, 'neeko_studio_meshes.json');
-  const partsDir = path.join(baseDir, 'assets', 'parts');
-
+export function inspectLive2DAssetDir(dir) {
+  const rigManifest = path.join(dir, 'neeko_rig_manifest.json');
+  const studioMeshes = path.join(dir, 'neeko_studio_meshes.json');
+  const partsDir = path.join(dir, 'assets', 'parts');
   const hasRig = fs.existsSync(rigManifest);
   const hasMeshes = fs.existsSync(studioMeshes);
+  let manifestPartCount = 0;
+  let missingParts = 0;
+  if (hasRig) {
+    try {
+      const manifest = JSON.parse(fs.readFileSync(rigManifest, 'utf8'));
+      const parts = Array.isArray(manifest.parts) ? manifest.parts : [];
+      manifestPartCount = parts.length;
+      missingParts = parts.filter((part) => {
+        if (typeof part?.file !== 'string') return true;
+        const basename = path.basename(part.file);
+        return !fs.existsSync(path.join(partsDir, basename));
+      }).length;
+    } catch {
+      manifestPartCount = 0;
+      missingParts = 1;
+    }
+  }
   let partCount = 0;
   if (fs.existsSync(partsDir)) {
     partCount = fs
       .readdirSync(partsDir, { withFileTypes: true })
       .filter((e) => e.isFile() && e.name.toLowerCase().endsWith('.png')).length;
   }
-
   return {
-    ok: hasRig && hasMeshes && partCount > 0,
+    ok: hasRig && hasMeshes && manifestPartCount > 0 && missingParts === 0,
     hasRig,
     hasMeshes,
     partCount,
+    manifestPartCount,
+    missingParts,
+  };
+}
+
+export function checkBundledLive2DAssets(repoRoot = REPO_ROOT) {
+  const baseDir = path.join(repoRoot, 'apps', 'client', 'public', 'neeko-assets');
+  const hasCatalog = fs.existsSync(path.join(baseDir, 'sets.json'));
+  const classic = inspectLive2DAssetDir(baseDir);
+  const v3 = inspectLive2DAssetDir(path.join(baseDir, 'v3'));
+  return {
+    ok: hasCatalog && classic.ok && v3.ok,
+    hasCatalog,
+    classic,
+    v3,
   };
 }
 
@@ -103,7 +132,9 @@ export async function runSetup({
 
   const live2d = checkBundledLive2DAssets(repoRoot);
   if (live2d.ok) {
-    log(`[setup] Bundled 2D Live2D assets OK (2 manifests + ${live2d.partCount} PNG parts)`);
+    log(
+      `[setup] Bundled 2D Live2D assets OK (v3: ${live2d.v3.manifestPartCount} parts; classic-v2: ${live2d.classic.manifestPartCount} parts / ${live2d.classic.partCount} PNG)`,
+    );
   } else {
     log('[setup] Warning: bundled Live2D assets incomplete under apps/client/public/neeko-assets/');
   }

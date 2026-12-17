@@ -326,11 +326,11 @@ export async function loadVrmFromFile(
 }
 
 /**
- * Attempts to load the default `/models/neeko.vrm` asset if present.
+ * Attempts to load the default `/models/neeko_v3.vrm` asset if present.
  * Returns `null` silently if missing (even when Vite dev server returns SPA HTML 200 fallback).
  */
 export async function tryLoadDefaultVrm(
-  url = '/models/neeko_g4_v2.vrm',
+  url = '/models/neeko_v3.vrm',
   renderer?: THREE.WebGLRenderer,
   profile: RenderingProfile = NEEKO_BASELINE_PROFILE,
 ): Promise<LoadedVrmAsset | null> {
@@ -393,7 +393,7 @@ export async function tryLoadDefaultVrm(
         lowerIlmTex?.dispose();
         return null;
       }
-      const displayName = url.split('/').pop() || 'neeko_g4_v2.vrm';
+      const displayName = url.split('/').pop() || 'neeko_v3.vrm';
       return initializeNormalizedVrm(
         vrm,
         displayName,

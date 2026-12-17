@@ -961,14 +961,14 @@ function execCommandSync(file: string, args: readonly string[]): string {
 
   const bundleFiles = await collectBundleFiles(repoRoot, allInOne ? 'allinone' : 'brain');
   const modelsDir = path.join(repoRoot, 'apps', 'client', 'public', 'models');
-  const defaultVrmName = ['neeko_g4_v2.vrm', 'neeko_g4_v1.vrm', 'neeko.vrm'].find((name) =>
+  const defaultVrmName = ['neeko_v3.vrm', 'neeko_g4_v2.vrm', 'neeko_g4_v1.vrm', 'neeko.vrm'].find((name) =>
     existsSync(path.join(modelsDir, name)),
   );
   if (allInOne) {
     log(
       defaultVrmName
         ? `${prefix} Found apps/client/public/models/${defaultVrmName} (included via client/dist).`
-        : `${prefix} No local default VRM (neeko_g4_v2.vrm / neeko.vrm) found; client will gracefully render built-in stylized placeholder avatar.`,
+        : `${prefix} No local default VRM (neeko_v3.vrm / neeko_g4_v2.vrm / neeko.vrm) found; client will gracefully render built-in stylized placeholder avatar.`,
     );
   }
   const runtimeEnv = allInOne

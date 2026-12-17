@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { LIVE2D_ASSET_SETS } from '@neeko/live2d';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -10,9 +11,11 @@ const PUBLIC_DIR = path.resolve(__dirname, '../../../public');
 const ANIMATIONS_DIR = path.join(PUBLIC_DIR, 'animations');
 const BASIS_DIR = path.join(PUBLIC_DIR, 'basis');
 const MODELS_DIR = path.join(PUBLIC_DIR, 'models');
+const LIVE2D_ASSETS_DIR = path.join(PUBLIC_DIR, 'neeko-assets');
 const NEEKO_VRM_PATH = path.join(MODELS_DIR, 'neeko.vrm');
 const NEEKO_G4_VRM_PATH = path.join(MODELS_DIR, 'neeko_g4_v1.vrm');
 const NEEKO_G7_VRM_PATH = path.join(MODELS_DIR, 'neeko_g4_v2.vrm');
+const NEEKO_V3_VRM_PATH = path.join(MODELS_DIR, 'neeko_v3.vrm');
 const NEEKO_G4_FACE_SHADOW_MASK_PATH = path.join(MODELS_DIR, 'neeko_g4_face_shadow_mask.png');
 const NEEKO_G7_SIDECARS = [
   'neeko_face_brow_mask.png',
@@ -92,7 +95,10 @@ interface GlbJson {
   extensions?: {
     VRMC_vrm?: {
       specVersion?: string;
-      meta?: { thumbnailImage?: number };
+      meta?: { thumbnailImage?: number; name?: string };
+      humanoid?: {
+        humanBones?: Record<string, { node?: number }>;
+      };
       expressions?: {
         preset?: Record<string, unknown>;
         custom?: Record<string, unknown>;
@@ -547,5 +553,96 @@ describe('VRM KTX2 runtime & GPU VRAM budget guard', () => {
     expect(materialNames.has('Neeko_Hair_Bangs')).toBe(true);
     expect(materialNames.has('Mat_Sclera')).toBe(true);
     expect(materialNames.has('Mat_LipRim')).toBe(true);
+  });
+
+  it('verifies the Neeko v3 production VRM (neeko_v3.vrm if present)', () => {
+    if (!fs.existsSync(NEEKO_V3_VRM_PATH)) return;
+    const parsed = parseGlb(NEEKO_V3_VRM_PATH);
+    const extensionsUsed = parsed.json.extensionsUsed ?? [];
+    expect(extensionsUsed).toContain('VRMC_vrm');
+    expect(extensionsUsed).toContain('VRMC_materials_mtoon');
+    expect(extensionsUsed).toContain('VRMC_springBone');
+    expect(parsed.json.extensions?.VRMC_vrm?.specVersion).toBe('1.0');
+    expect(parsed.json.extensions?.VRMC_vrm?.meta?.name).toBe('Neeko v3 · Cream Celestial Cat-Girl');
+
+    const humanBones = Object.keys(parsed.json.extensions?.VRMC_vrm?.humanoid?.humanBones ?? {});
+    expect(humanBones.length).toBe(54);
+    const presets = Object.keys(parsed.json.extensions?.VRMC_vrm?.expressions?.preset ?? {});
+    const customs = Object.keys(parsed.json.extensions?.VRMC_vrm?.expressions?.custom ?? {});
+    expect(presets.length).toBe(18);
+    expect(customs.length).toBe(47);
+    expect(customs).toEqual(expect.arrayContaining(['pout', 'smirk', 'shy', 'joy_soft', 'thinking']));
+
+    const images = parsed.json.images ?? [];
+    expect(images.length).toBe(4);
+    for (const img of images) {
+      const bv = parsed.json.bufferViews?.[img.bufferView ?? -1];
+      expect(bv).toBeDefined();
+      const bytes = parsed.bin.subarray(bv!.byteOffset ?? 0, (bv!.byteOffset ?? 0) + bv!.byteLength);
+      const header = parseImageHeader(bytes);
+      expect(header.width).toBeGreaterThan(0);
+      expect(header.height).toBeGreaterThan(0);
+      expect(img.mimeType).toBe('image/jpeg');
+    }
+
+    const meshes = parsed.json.meshes ?? [];
+    let totalMorphTargets = 0;
+    let maxFaceMorphTargets = 0;
+    for (const mesh of meshes) {
+      const count = mesh.primitives?.[0]?.targets?.length ?? 0;
+      totalMorphTargets += count;
+      if (/face|head/i.test(mesh.name ?? '')) {
+        maxFaceMorphTargets = Math.max(maxFaceMorphTargets, count);
+      }
+    }
+    expect(maxFaceMorphTargets).toBe(26);
+    expect(totalMorphTargets).toBe(26);
+
+    const materialNames = (parsed.json.materials ?? []).map((m) => m.name ?? '');
+    expect(materialNames.length).toBe(4);
+    expect(materialNames.every((name) => name.startsWith('tripo_mat_'))).toBe(true);
+  });
+
+  it('verifies bundled Live2D asset sets (v3 default + classic-v2) match sets.json and stay runtime-complete', () => {
+    const catalogPath = path.join(LIVE2D_ASSETS_DIR, 'sets.json');
+    expect(fs.existsSync(catalogPath)).toBe(true);
+    const catalog = JSON.parse(fs.readFileSync(catalogPath, 'utf8')) as {
+      default: string;
+      sets: Array<{ id: string; label: string; assetBaseUrl: string; character: string }>;
+    };
+    expect(catalog.default).toBe('v3');
+    expect(catalog.sets).toEqual(LIVE2D_ASSET_SETS);
+
+    for (const set of catalog.sets) {
+      const dir = path.join(PUBLIC_DIR, set.assetBaseUrl.replace(/^\/+/, ''));
+      const manifest = JSON.parse(
+        fs.readFileSync(path.join(dir, 'neeko_rig_manifest.json'), 'utf8'),
+      ) as {
+        schema_version: string;
+        character: string;
+        part_count: number;
+        parts: Array<{ id: string; file: string }>;
+      };
+      const meshes = JSON.parse(
+        fs.readFileSync(path.join(dir, 'neeko_studio_meshes.json'), 'utf8'),
+      ) as { schema_version: string; part_count: number; meshes: Record<string, unknown> };
+      expect(manifest.schema_version).toBe('1.0.0');
+      expect(meshes.schema_version).toBe('1.0.0');
+      expect(manifest.character).toBe(set.character);
+      expect(manifest.part_count).toBe(manifest.parts.length);
+      expect(meshes.part_count).toBe(manifest.parts.length);
+      expect(Object.keys(meshes.meshes).sort()).toEqual(manifest.parts.map((p) => p.id).sort());
+      for (const part of manifest.parts) {
+        expect(part.file).toMatch(/^assets\/parts\/[^/\\]+\.png$/);
+        expect(fs.existsSync(path.join(dir, part.file))).toBe(true);
+      }
+      const pngCount = fs
+        .readdirSync(path.join(dir, 'assets', 'parts'))
+        .filter((name) => name.toLowerCase().endsWith('.png')).length;
+      expect(pngCount).toBeGreaterThanOrEqual(manifest.parts.length);
+    }
+
+    const v3 = catalog.sets.find((set) => set.id === 'v3');
+    expect(v3?.character).toBe('Neeko v3 (Cream Celestial Cat-Girl)');
   });
 });
