@@ -1371,11 +1371,16 @@ export class SqliteBrainStore implements BrainStore {
     executionError?: string,
   ): StoredApprovalRecord | null {
     const db = this.getDb();
-    db.prepare(
-      `UPDATE deferred_approvals
-       SET status = ?, resolved_at = ?, execution_summary = ?, execution_error = ?
-       WHERE id = ?`,
-    ).run(status, resolvedAt, executionSummary ?? null, executionError ?? null, approvalId);
+    const res = db
+      .prepare(
+        `UPDATE deferred_approvals
+         SET status = ?, resolved_at = ?, execution_summary = ?, execution_error = ?
+         WHERE id = ? AND status IN ('pending', 'executing')`,
+      )
+      .run(status, resolvedAt, executionSummary ?? null, executionError ?? null, approvalId);
+    if (Number(res.changes) !== 1) {
+      return null;
+    }
     return this.getApproval(approvalId);
   }
 

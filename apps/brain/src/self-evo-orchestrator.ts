@@ -174,6 +174,9 @@ export class SelfEvoOrchestrator {
   private readonly clock: Clock;
   private readonly projectionBus: UnifiedProjectionBusPort | null;
   private readonly dailyUsdBudgetMicros: number | null;
+  private readonly inFlightRunIds = new Set<string>();
+  private inFlightStartDevCount = 0;
+  private inFlightOpenPrCount = 0;
 
   constructor(options: SelfEvoOrchestratorOptions) {
     this.brainStore = options.brainStore;
@@ -257,6 +260,10 @@ export class SelfEvoOrchestrator {
     runId: string,
     opts?: StartDevRunOptions,
   ): Promise<SelfEvoRunRecord> {
+    if (this.inFlightRunIds.has(runId)) {
+      throw new Error(`Self-evo run ${runId} already has a transition in flight`);
+    }
+
     const run = this.requireRun(runId);
 
     if (!canTransitionSelfEvoState(run.state, 'DEV_RUNNING')) {
@@ -269,7 +276,7 @@ export class SelfEvoOrchestrator {
       throw new Error('l4_immutable_security_core_blocked');
     }
 
-    // Re-check concurrency & daily budget fuses
+    // Re-check concurrency & daily budget fuses (including in-flight reservations)
     const startFuseFailure = this.checkStartDevFuses();
     if (startFuseFailure !== null) {
       throw new Error(startFuseFailure);
@@ -286,92 +293,110 @@ export class SelfEvoOrchestrator {
       throw new Error('pr_only_target_branch_required');
     }
 
-    let execResult: SelfEvoStartDevResult;
+    // Reserve synchronously BEFORE the first await to eliminate TOCTOU races.
+    this.inFlightRunIds.add(runId);
+    this.inFlightStartDevCount += 1;
     try {
-      execResult = await this.executionPort.startSelfDev({
-        runId,
-        branchName,
-        mode: 'self_dev',
-        workspaceMode: 'git_worktree',
-        targetPaths: [...run.targetPaths],
-        summary: run.summary,
-        budgetUsdMicros: this.fuseConfig.perRunMaxUsdMicros,
+      let execResult: SelfEvoStartDevResult;
+      try {
+        execResult = await this.executionPort.startSelfDev({
+          runId,
+          branchName,
+          mode: 'self_dev',
+          workspaceMode: 'git_worktree',
+          targetPaths: [...run.targetPaths],
+          summary: run.summary,
+          budgetUsdMicros: this.fuseConfig.perRunMaxUsdMicros,
+        });
+      } catch (err) {
+        this.abortRun(runId, 'execution_start_failed', { recordCooldown: true });
+        throw err;
+      }
+
+      const worktreePath = execResult.worktreePath?.trim() ?? '';
+      if (worktreePath.length === 0) {
+        this.abortRun(runId, 'missing_worktree_isolation', { recordCooldown: true });
+        throw new Error('missing_worktree_isolation');
+      }
+
+      const actualBranchName = execResult.branchName?.trim() || branchName;
+      if (
+        actualBranchName === 'main' ||
+        !actualBranchName.startsWith(SELF_EVO_BRANCH_PREFIX)
+      ) {
+        this.abortRun(runId, 'pr_branch_not_self_evo', { recordCooldown: true });
+        throw new Error('pr_branch_not_self_evo');
+      }
+
+      const nowIso = this.clock.nowIso();
+      const updated = SelfEvoRunRecordSchema.parse({
+        ...run,
+        state: 'DEV_RUNNING',
+        branchName: actualBranchName,
+        worktreePath,
+        jobId: execResult.jobId,
+        ownerApproved: opts?.ownerApproved === true ? true : run.ownerApproved,
+        approvalId: opts?.approvalId ?? run.approvalId,
+        updatedAt: nowIso,
       });
-    } catch (err) {
-      this.abortRun(runId, 'execution_start_failed', { recordCooldown: true });
-      throw err;
+      this.upsertRun(updated);
+      this.emitProjection(updated);
+      return updated;
+    } finally {
+      this.inFlightStartDevCount -= 1;
+      this.inFlightRunIds.delete(runId);
     }
-
-    const worktreePath = execResult.worktreePath?.trim() ?? '';
-    if (worktreePath.length === 0) {
-      this.abortRun(runId, 'missing_worktree_isolation', { recordCooldown: true });
-      throw new Error('missing_worktree_isolation');
-    }
-
-    const actualBranchName = execResult.branchName?.trim() || branchName;
-    if (
-      actualBranchName === 'main' ||
-      !actualBranchName.startsWith(SELF_EVO_BRANCH_PREFIX)
-    ) {
-      this.abortRun(runId, 'pr_branch_not_self_evo', { recordCooldown: true });
-      throw new Error('pr_branch_not_self_evo');
-    }
-
-    const nowIso = this.clock.nowIso();
-    const updated = SelfEvoRunRecordSchema.parse({
-      ...run,
-      state: 'DEV_RUNNING',
-      branchName: actualBranchName,
-      worktreePath,
-      jobId: execResult.jobId,
-      ownerApproved: opts?.ownerApproved === true ? true : run.ownerApproved,
-      approvalId: opts?.approvalId ?? run.approvalId,
-      updatedAt: nowIso,
-    });
-    this.upsertRun(updated);
-    this.emitProjection(updated);
-    return updated;
   }
 
   public async openPullRequest(
     runId: string,
     outcome: OpenPullRequestOutcome,
   ): Promise<SelfEvoRunRecord> {
+    if (this.inFlightRunIds.has(runId)) {
+      throw new Error(`Self-evo run ${runId} already has a transition in flight`);
+    }
+
     const run = this.requireRun(runId);
 
     if (!canTransitionSelfEvoState(run.state, 'PR_OPEN')) {
       throw new Error(`Cannot transition self-evo run ${runId} from ${run.state} to PR_OPEN`);
     }
 
-    const dateStr = this.currentDateStr();
-    const costDelta = Number.isFinite(outcome.costUsdMicros)
-      ? Math.max(0, Math.floor(outcome.costUsdMicros))
-      : 0;
-
-    // Accumulate cost into run, daily self-evo USD, and Brain daily USD usage
-    const updatedCost = run.costUsdMicros + costDelta;
-    this.addDailySelfEvoUsdMicros(dateStr, costDelta);
-    this.brainStore.addDailyUsdUsage(dateStr, costDelta);
-
-    const runWithCost = SelfEvoRunRecordSchema.parse({
-      ...run,
-      costUsdMicros: updatedCost,
-      updatedAt: this.clock.nowIso(),
-    });
-    this.upsertRun(runWithCost);
-
     const abortAndThrow = (reason: string, detail?: string): never => {
       this.abortRun(runId, reason, { recordCooldown: true });
       throw new Error(detail ? `${reason}: ${detail}` : reason);
     };
 
-    // Ordered fail-closed gates BEFORE calling prPort.openPullRequest
-    if (
-      outcome.costUsdMicros > this.fuseConfig.perRunMaxUsdMicros ||
-      updatedCost > this.fuseConfig.perRunMaxUsdMicros
-    ) {
-      abortAndThrow('per_run_budget_exceeded');
+    // Fail closed on NaN, negative, or non-finite cost BEFORE accounting or PR creation.
+    if (!Number.isFinite(outcome.costUsdMicros) || outcome.costUsdMicros < 0) {
+      abortAndThrow('invalid_cost_usd_micros');
     }
+
+    this.inFlightRunIds.add(runId);
+    this.inFlightOpenPrCount += 1;
+    try {
+      const dateStr = this.currentDateStr();
+      const costDelta = Math.floor(outcome.costUsdMicros);
+
+      // Accumulate cost into run, daily self-evo USD, and Brain daily USD usage
+      const updatedCost = run.costUsdMicros + costDelta;
+      this.addDailySelfEvoUsdMicros(dateStr, costDelta);
+      this.brainStore.addDailyUsdUsage(dateStr, costDelta);
+
+      const runWithCost = SelfEvoRunRecordSchema.parse({
+        ...run,
+        costUsdMicros: updatedCost,
+        updatedAt: this.clock.nowIso(),
+      });
+      this.upsertRun(runWithCost);
+
+      // Ordered fail-closed gates BEFORE calling prPort.openPullRequest
+      if (
+        outcome.costUsdMicros > this.fuseConfig.perRunMaxUsdMicros ||
+        updatedCost > this.fuseConfig.perRunMaxUsdMicros
+      ) {
+        abortAndThrow('per_run_budget_exceeded');
+      }
 
     if (!outcome.worktreeIsolated) {
       abortAndThrow('worktree_isolation_required');
@@ -474,17 +499,21 @@ export class SelfEvoOrchestrator {
       throw err;
     }
 
-    const nowIso = this.clock.nowIso();
-    const prOpen = SelfEvoRunRecordSchema.parse({
-      ...runWithCost,
-      state: 'PR_OPEN',
-      prNumber: prResult.prNumber,
-      prUrl: prResult.prUrl,
-      updatedAt: nowIso,
-    });
-    this.upsertRun(prOpen);
-    this.emitProjection(prOpen);
-    return prOpen;
+      const nowIso = this.clock.nowIso();
+      const prOpen = SelfEvoRunRecordSchema.parse({
+        ...runWithCost,
+        state: 'PR_OPEN',
+        prNumber: prResult.prNumber,
+        prUrl: prResult.prUrl,
+        updatedAt: nowIso,
+      });
+      this.upsertRun(prOpen);
+      this.emitProjection(prOpen);
+      return prOpen;
+    } finally {
+      this.inFlightOpenPrCount -= 1;
+      this.inFlightRunIds.delete(runId);
+    }
   }
 
   public markMerged(runId: string, info: MarkMergedInfo): SelfEvoRunRecord {
@@ -634,12 +663,12 @@ export class SelfEvoOrchestrator {
 
   private checkProposeFuses(): string | null {
     const runs = this.listRuns();
-    const activeDevCount = runs.filter((r) => r.state === 'DEV_RUNNING').length;
+    const activeDevCount = runs.filter((r) => r.state === 'DEV_RUNNING').length + this.inFlightStartDevCount;
     if (activeDevCount >= this.fuseConfig.maxConcurrentSelfDev) {
       return 'max_concurrent_self_dev_reached';
     }
 
-    const openPrCount = runs.filter((r) => r.state === 'PR_OPEN').length;
+    const openPrCount = runs.filter((r) => r.state === 'PR_OPEN').length + this.inFlightOpenPrCount;
     if (openPrCount >= this.fuseConfig.maxOpenPrs) {
       return 'max_open_prs_reached';
     }
@@ -657,7 +686,7 @@ export class SelfEvoOrchestrator {
 
   private checkStartDevFuses(): string | null {
     const runs = this.listRuns();
-    const activeDevCount = runs.filter((r) => r.state === 'DEV_RUNNING').length;
+    const activeDevCount = runs.filter((r) => r.state === 'DEV_RUNNING').length + this.inFlightStartDevCount;
     if (activeDevCount >= this.fuseConfig.maxConcurrentSelfDev) {
       return 'max_concurrent_self_dev_reached';
     }

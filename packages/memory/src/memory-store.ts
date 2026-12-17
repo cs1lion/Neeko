@@ -307,6 +307,8 @@ export class FileMemoryStore {
         const walPast = this.readHotStateJson('past_messages');
         if (walPast !== null) {
           this.cachedPastMessages = PastMessagesFileSchema.parse(JSON.parse(walPast)).messages;
+          // A prior process may have crashed before exporting JSON; ensure next checkpoint/close reconciles.
+          this.pastMessagesDirty = true;
         } else {
           const existingPast = await readFileIfExists(this.pastMessagesPath);
           if (existingPast === null) {
@@ -325,6 +327,8 @@ export class FileMemoryStore {
         const walMood = this.readHotStateJson('mood_state');
         if (walMood !== null) {
           this.cachedMoodFile = PersistedMoodFileSchema.parse(JSON.parse(walMood));
+          // A prior process may have crashed before exporting JSON; ensure next checkpoint/close reconciles.
+          this.moodStateDirty = true;
         } else {
           const existingMood = await readFileIfExists(this.moodStatePath);
           if (existingMood === null) {

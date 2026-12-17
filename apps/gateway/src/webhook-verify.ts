@@ -7,6 +7,9 @@ export function verifyGitHubSignature256(
   headerValue: string | string[] | undefined,
   secret: string,
 ): boolean {
+  if (!secret || secret.trim().length === 0) {
+    return false;
+  }
   if (typeof headerValue !== 'string' || !headerValue.startsWith('sha256=')) {
     return false;
   }
@@ -18,6 +21,9 @@ export function verifyEmailWebhookSecret(
   headers: http.IncomingHttpHeaders,
   secret: string,
 ): boolean {
+  if (!secret || secret.trim().length === 0) {
+    return false;
+  }
   const candidate =
     typeof headers['x-neeko-webhook-secret'] === 'string'
       ? headers['x-neeko-webhook-secret']
@@ -50,6 +56,9 @@ export function verifyMcpHostSignature(
   secret: string,
   options: McpHostSignatureOptions = {},
 ): boolean {
+  if (!secret || secret.trim().length === 0) {
+    return false;
+  }
   const rawTimestamp = typeof timestampHeader === 'string' ? timestampHeader.trim() : '';
   const rawSignature = typeof signatureHeader === 'string' ? signatureHeader.trim() : '';
   if (!rawTimestamp || !rawSignature || !rawSignature.startsWith('sha256=')) {
