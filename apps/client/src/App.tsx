@@ -450,29 +450,6 @@ export function App({ onCallAccepted }: AppProps = {}) {
     ),
   );
 
-  const roomFlushTimerRef = useRef<number | null>(null);
-
-  const stopRoomFlushTimer = useCallback(() => {
-    if (roomFlushTimerRef.current !== null) {
-      window.clearInterval(roomFlushTimerRef.current);
-      roomFlushTimerRef.current = null;
-    }
-  }, []);
-
-  const flushReadyRoomInteractions = useCallback(() => {
-    orchestratorRef.current?.flushReadyRoomInteractions();
-    if (!orchestratorRef.current?.hasPendingRoomInteractions()) {
-      stopRoomFlushTimer();
-    }
-  }, [stopRoomFlushTimer]);
-
-  const ensureRoomFlushTimer = useCallback(() => {
-    if (roomFlushTimerRef.current !== null) return;
-    if (!orchestratorRef.current?.hasPendingRoomInteractions()) return;
-    roomFlushTimerRef.current = window.setInterval(() => {
-      flushReadyRoomInteractions();
-    }, 15_000);
-  }, [flushReadyRoomInteractions]);
 
   const refreshDeskBrief = useCallback(async () => {
     const orchestrator = orchestratorRef.current;
@@ -1084,11 +1061,6 @@ export function App({ onCallAccepted }: AppProps = {}) {
           escalationLevel: outcome.escalationLevel,
         });
       }
-      if (outcome.requestCloudReplyInRoom) {
-        flushReadyRoomInteractions();
-      } else {
-        ensureRoomFlushTimer();
-      }
 
       showQuickQuip(
         propId === 'stage_rug' ? 'Neeko · 中央舞台' : 'Neeko · 小房间互动',
@@ -1108,7 +1080,6 @@ export function App({ onCallAccepted }: AppProps = {}) {
         summary: pokeSummary,
         deliveryMode: 'silent_remember',
       });
-      ensureRoomFlushTimer();
       voiceControllerRef.current?.sendSomaticEvent({
         kind: zone === 'head' ? 'head_pat' : 'cheek_poke',
         zone: pokeZone,
@@ -1147,7 +1118,6 @@ export function App({ onCallAccepted }: AppProps = {}) {
 
     return () => {
       window.removeEventListener('keydown', onKeyDown);
-      stopRoomFlushTimer();
       bridge.onTelemetryPush = null;
       bridge.onCameraReaction = null;
       bridge.onRoomNotification = null;
@@ -1159,7 +1129,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
       bridge.onBodyPostureChange = null;
       bridge.onChoreographyOutfitChange = null;
     };
-  }, [ensureRoomFlushTimer, flushReadyRoomInteractions, handleOpenDeskBrief, showLiveCaption, stopRoomFlushTimer]);
+  }, [handleOpenDeskBrief, showLiveCaption]);
 
   // Persist visual preferences safely in localStorage
   useEffect(() => {

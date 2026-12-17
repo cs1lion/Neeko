@@ -136,6 +136,13 @@ const INITIAL_VOICE_STATE: VoiceSessionUiState = {
   telemetry: INITIAL_VOICE_TELEMETRY,
 };
 
+export const ROOM_INTERACTION_FLUSH_INTERVAL_MS = 15_000;
+
+const DEFAULT_TIMERS: TimerSchedulerLike = {
+  setTimeout: (fn, delayMs) => globalThis.setTimeout(fn, delayMs) as unknown as number,
+  clearTimeout: (id) => globalThis.clearTimeout(id),
+};
+
 function resolveWsUrl(path: '/ws' | '/ws/voice', explicit?: string): string {
   if (explicit) return explicit;
   if (typeof window !== 'undefined') {
@@ -163,6 +170,7 @@ function collectArbiterFlags(flags: readonly string[]): string[] {
 export class ClientSessionOrchestrator {
   private readonly scene: SessionScenePort;
   private readonly options: ClientSessionOrchestratorOptions;
+  private readonly timers: TimerSchedulerLike;
   private readonly machine: LiveConnectionMachine;
   private readonly aggregator: RoomInteractionAggregator;
   private readonly turnBus: TurnInterruptBus;
@@ -173,12 +181,14 @@ export class ClientSessionOrchestrator {
   private voiceState: VoiceSessionUiState = INITIAL_VOICE_STATE;
   private lastRoomEntryPrimingAt: string | null = null;
   private lastSomaticBias: SomaticBiasProfile | null = null;
+  private roomFlushTimerId: number | null = null;
   private started = false;
   private disposed = false;
 
   constructor(options: ClientSessionOrchestratorOptions) {
     this.options = options;
     this.scene = options.scene;
+    this.timers = options.timers ?? DEFAULT_TIMERS;
     const nowMs = options.nowMs ?? (() => Date.now());
     this.aggregator = new RoomInteractionAggregator({ nowMs });
     this.turnBus = new DefaultTurnInterruptBus(0);
@@ -374,13 +384,22 @@ export class ClientSessionOrchestrator {
   public recordActivity(timestampMs?: number): void {
     this.aggregator.recordActivity(timestampMs);
     this.scene.markActivity();
+    if (this.roomFlushTimerId === null && this.aggregator.hasPending()) {
+      this.scheduleRoomFlushIfPending();
+    }
   }
 
   public enqueueRoomInteraction(
     input: AggregatorInteractionInput,
     timestampMs?: number,
   ): void {
+    if (this.disposed) return;
     this.aggregator.enqueue(input, timestampMs);
+    if (input.deliveryMode === 'reply_in_room') {
+      this.flushReadyRoomInteractions();
+      return;
+    }
+    this.scheduleRoomFlushIfPending();
   }
 
   public hasPendingRoomInteractions(): boolean {
@@ -388,20 +407,51 @@ export class ClientSessionOrchestrator {
   }
 
   public flushReadyRoomInteractions(): void {
+    if (this.disposed) return;
     const isHidden =
       this.options.isDocumentHidden ??
       (() => typeof document !== 'undefined' && document.hidden);
-    if (isHidden()) return;
+    if (isHidden()) {
+      this.scheduleRoomFlushIfPending();
+      return;
+    }
     const machine = this.machine;
-    if (machine.getState().mode !== 'online') return;
+    if (machine.getState().mode !== 'online') {
+      this.scheduleRoomFlushIfPending();
+      return;
+    }
     const ready = this.aggregator.drainReady();
     for (const payload of ready) {
       machine.sendRoomInteraction(payload);
     }
+    this.scheduleRoomFlushIfPending();
+  }
+
+  private stopRoomFlushTimer(): void {
+    if (this.roomFlushTimerId !== null) {
+      this.timers.clearTimeout(this.roomFlushTimerId);
+      this.roomFlushTimerId = null;
+    }
+  }
+
+  private scheduleRoomFlushIfPending(): void {
+    if (this.disposed) return;
+    if (!this.aggregator.hasPending() || this.aggregator.isUserIdleSilent()) {
+      this.stopRoomFlushTimer();
+      return;
+    }
+    if (this.roomFlushTimerId !== null) return;
+    this.roomFlushTimerId = this.timers.setTimeout(() => {
+      this.roomFlushTimerId = null;
+      this.flushReadyRoomInteractions();
+    }, ROOM_INTERACTION_FLUSH_INTERVAL_MS);
   }
 
   public setHidden(hidden: boolean): void {
     this.machine.setHidden(hidden);
+    if (!hidden && this.aggregator.hasPending()) {
+      this.flushReadyRoomInteractions();
+    }
   }
 
   public releaseHardwareOnBackground(): void {
@@ -487,6 +537,7 @@ export class ClientSessionOrchestrator {
   }
 
   private handleConnectionState(state: LiveConnectionState): void {
+    const prevMode = this.connectionState.mode;
     this.connectionState = state;
     const onlineBias = state.mode === 'online' ? state.somaticBias : null;
     if (onlineBias !== this.lastSomaticBias) {
@@ -512,11 +563,15 @@ export class ClientSessionOrchestrator {
       }
     }
     this.options.onConnectionState?.(state);
+    if (prevMode !== 'online' && state.mode === 'online' && this.aggregator.hasPending()) {
+      this.flushReadyRoomInteractions();
+    }
   }
 
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.stopRoomFlushTimer();
     this.unsubscribeMachine();
     this.machine.stop();
     this.detachTurnBus();

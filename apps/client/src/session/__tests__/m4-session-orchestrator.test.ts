@@ -15,10 +15,15 @@ import {
 import { describe, expect, it } from 'vitest';
 import { VoiceSessionController } from '../../audio/voice-session-controller.js';
 import type { VoiceDirectiveEvent } from '../../audio/voice-session-controller.js';
-import type { SocketLike } from '../../live/connection-machine.js';
+import type { SocketLike, TimerSchedulerLike } from '../../live/connection-machine.js';
+import {
+  INTERACTION_AGGREGATE_WINDOW_MS,
+  ROOM_IDLE_SILENCE_MS,
+} from '../../live/room-interaction-aggregator.js';
 import { createSceneBridge } from '../../scene/scene-bridge.js';
 import {
   ClientSessionOrchestrator,
+  ROOM_INTERACTION_FLUSH_INTERVAL_MS,
   type SessionAlignmentSnapshot,
   type SessionAnticipationOutcome,
   type SessionDirectiveOutcome,
@@ -339,6 +344,179 @@ describe('M4.3 headless ClientSessionOrchestrator', () => {
     expect(dropped).toBeNull();
     expect(scene.cues).toHaveLength(1);
     controller.dispose();
+  });
+
+  it('auto-schedules room interaction flushes on enqueue, flushes reply_in_room on connect, and respects visibility/idle/dispose', async () => {
+    let now = 1_000_000;
+    let hidden = false;
+    let nextTimerId = 1;
+    const pendingTimers = new Map<number, { fn: () => void; fireAt: number }>();
+    const timers: TimerSchedulerLike = {
+      setTimeout: (fn, delayMs) => {
+        const id = nextTimerId++;
+        pendingTimers.set(id, { fn, fireAt: now + delayMs });
+        return id;
+      },
+      clearTimeout: (id) => {
+        pendingTimers.delete(id);
+      },
+    };
+    const advanceBy = (ms: number) => {
+      const target = now + ms;
+      while (true) {
+        let earliestId: number | null = null;
+        let earliestAt = Infinity;
+        for (const [id, entry] of pendingTimers.entries()) {
+          if (entry.fireAt <= target && entry.fireAt < earliestAt) {
+            earliestAt = entry.fireAt;
+            earliestId = id;
+          }
+        }
+        if (earliestId === null) break;
+        const entry = pendingTimers.get(earliestId)!;
+        pendingTimers.delete(earliestId);
+        now = entry.fireAt;
+        entry.fn();
+      }
+      now = target;
+    };
+
+    const scene = new FakeScenePort();
+    const sockets: FakeSocket[] = [];
+    const authStatus: AuthStatus = {
+      authenticated: true,
+      authRequired: false,
+      debugRoutesEnabled: false,
+      voiceEnabled: true,
+    };
+    const priming: PreVerbalSomaticPriming = {
+      emotionalResidue: '开心',
+      topOpenLoop: null,
+      openingPostureHint: 'relaxed',
+      openingExpressionHint: 'neutral',
+      generatedAt: '2026-12-17T12:00:00.000Z',
+    };
+    const bias: SomaticBiasProfile = {
+      gazeDwellBias: 0,
+      closenessBias: 0,
+      blushSensitivity: 0,
+      smileBaseline: 0,
+      gestureTempoBias: 0,
+      voiceSoftnessBias: 0,
+    };
+
+    const controller = new ClientSessionOrchestrator({
+      scene,
+      wsUrl: 'ws://orchestrator.local/ws',
+      voiceWsUrl: 'ws://orchestrator.local/ws/voice',
+      createSocket: () => {
+        const sock = new FakeSocket();
+        sockets.push(sock);
+        return sock;
+      },
+      fetchAuthStatus: async () => authStatus,
+      timers,
+      nowMs: () => now,
+      isDocumentHidden: () => hidden,
+    });
+
+    const getSentRoomInteractions = (sock: FakeSocket) =>
+      sock.sent
+        .map((raw) => JSON.parse(raw) as { type: string; interaction?: { interactionKind: string } })
+        .filter((msg) => msg.type === 'room.interaction');
+
+    // 1. Enqueue visit_reunion (reply_in_room) BEFORE online: should flush immediately upon online transition.
+    controller.enqueueRoomInteraction({
+      interactionKind: 'visit_reunion',
+      zone: 'stage',
+      escalationLevel: 1,
+      summary: '主人隔了 12 小时重新走进小房间',
+      deliveryMode: 'reply_in_room',
+    });
+    expect(controller.hasPendingRoomInteractions()).toBe(true);
+
+    await controller.start();
+    const sock = sockets[0]!;
+    sock.open();
+    sock.deliver({
+      protocolVersion: PROTOCOL_VERSION,
+      serverEpoch: 'epoch-room-flush',
+      seq: 1,
+      timestamp: '2026-12-17T12:00:00.000Z',
+      type: 'session.snapshot',
+      snapshot: makeSnapshot(priming, bias),
+    });
+
+    expect(getSentRoomInteractions(sock)).toHaveLength(1);
+    expect(getSentRoomInteractions(sock)[0]!.interaction?.interactionKind).toBe('visit_reunion');
+    expect(controller.hasPendingRoomInteractions()).toBe(false);
+    expect(pendingTimers.size).toBe(0);
+
+    // 2. Enqueue silent_remember (camera_reflex): auto-arms 15s timer, flushes at 3-min window, then stops timer.
+    controller.enqueueRoomInteraction({
+      interactionKind: 'camera_reflex',
+      zone: 'desk',
+      escalationLevel: 0,
+      summary: 'Neeko 触发镜头感知',
+      deliveryMode: 'silent_remember',
+    });
+    expect(pendingTimers.size).toBe(1);
+    advanceBy(INTERACTION_AGGREGATE_WINDOW_MS - ROOM_INTERACTION_FLUSH_INTERVAL_MS);
+    expect(getSentRoomInteractions(sock)).toHaveLength(1);
+    advanceBy(ROOM_INTERACTION_FLUSH_INTERVAL_MS);
+    expect(getSentRoomInteractions(sock)).toHaveLength(2);
+    expect(getSentRoomInteractions(sock)[1]!.interaction?.interactionKind).toBe('camera_reflex');
+    expect(controller.hasPendingRoomInteractions()).toBe(false);
+    expect(pendingTimers.size).toBe(0);
+
+    // 3. Returning to foreground (setHidden(false)) immediately flushes matured pending interactions.
+    hidden = true;
+    controller.enqueueRoomInteraction({
+      interactionKind: 'poke',
+      zone: 'stage',
+      escalationLevel: 0,
+      summary: '主人轻轻摸了摸 Neeko 的头',
+      deliveryMode: 'silent_remember',
+    });
+    now += INTERACTION_AGGREGATE_WINDOW_MS;
+    expect(getSentRoomInteractions(sock)).toHaveLength(2);
+    hidden = false;
+    controller.setHidden(false);
+    expect(getSentRoomInteractions(sock)).toHaveLength(3);
+    expect(getSentRoomInteractions(sock)[2]!.interaction?.interactionKind).toBe('poke');
+    expect(pendingTimers.size).toBe(0);
+
+    // 4. Idle silence stops the timer; recordActivity() re-arms and allows flushing.
+    hidden = true;
+    controller.enqueueRoomInteraction({
+      interactionKind: 'prop_toggle',
+      zone: 'desk',
+      propId: 'desk_lamp',
+      escalationLevel: 0,
+      summary: '开关了台灯',
+      deliveryMode: 'silent_remember',
+    });
+    advanceBy(ROOM_IDLE_SILENCE_MS);
+    // Timer should have stopped once user became idle-silent.
+    expect(pendingTimers.size).toBe(0);
+    hidden = false;
+    controller.recordActivity();
+    expect(pendingTimers.size).toBe(1);
+    advanceBy(ROOM_INTERACTION_FLUSH_INTERVAL_MS);
+    expect(getSentRoomInteractions(sock)).toHaveLength(4);
+    expect(pendingTimers.size).toBe(0);
+
+    // 5. dispose() clears any pending room flush timer.
+    controller.enqueueRoomInteraction({
+      interactionKind: 'poke',
+      zone: 'stage',
+      escalationLevel: 0,
+      summary: '临走前戳了一下',
+      deliveryMode: 'silent_remember',
+    });
+    expect(pendingTimers.size).toBe(1);
+    controller.dispose();
+    expect(pendingTimers.size).toBe(0);
   });
 });
 
