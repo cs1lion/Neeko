@@ -69,6 +69,23 @@ const SelfEvoAbortBodySchema = z.object({
   recordCooldown: z.boolean().optional(),
 });
 
+const SelfEvoMarkMergedBodySchema = z.object({
+  prNumber: z.number().int().positive(),
+  prUrl: z.string().min(1).max(2_000),
+});
+
+const SelfEvoMarkDeployedVerifiedBodySchema = z.object({
+  postDeployVerifyPassed: z.boolean(),
+});
+
+function safeDecodePathParam(raw: string): string | null {
+  try {
+    return decodeURIComponent(raw).trim();
+  } catch {
+    return null;
+  }
+}
+
 export class BrainHttpServer {
   private readonly brain: GovernedBrain;
   private readonly internalToken: string;
@@ -180,7 +197,7 @@ export class BrainHttpServer {
         url.pathname.endsWith('/cancel')
       ) {
         const rawId = url.pathname.slice('/internal/inbox/'.length, -'/cancel'.length);
-        const eventId = decodeURIComponent(rawId).trim();
+        const eventId = safeDecodePathParam(rawId);
         if (!eventId || eventId.includes('/')) {
           sendJson(res, 400, { error: 'Invalid inbox event id' });
           return;
@@ -265,7 +282,7 @@ export class BrainHttpServer {
         if (url.pathname.startsWith(runPrefix)) {
           const rest = url.pathname.slice(runPrefix.length);
           const slash = rest.indexOf('/');
-          const runId = decodeURIComponent(slash === -1 ? rest : rest.slice(0, slash)).trim();
+          const runId = safeDecodePathParam(slash === -1 ? rest : rest.slice(0, slash));
           const action = slash === -1 ? '' : rest.slice(slash + 1);
           if (!runId || runId.includes('/')) {
             sendJson(res, 400, { error: 'Invalid self-evo run id' });
@@ -294,6 +311,20 @@ export class BrainHttpServer {
               const body = SelfEvoOpenPrBodySchema.parse(await readJsonBody(req));
               const run = await selfEvo.openPullRequest(runId, body);
               sendJson(res, 201, run);
+              return;
+            }
+
+            if (method === 'POST' && action === 'mark-merged') {
+              const body = SelfEvoMarkMergedBodySchema.parse(await readJsonBody(req));
+              const run = selfEvo.markMerged(runId, body);
+              sendJson(res, 200, run);
+              return;
+            }
+
+            if (method === 'POST' && action === 'mark-deployed-verified') {
+              const body = SelfEvoMarkDeployedVerifiedBodySchema.parse(await readJsonBody(req));
+              const run = selfEvo.markDeployedVerified(runId, body);
+              sendJson(res, 200, run);
               return;
             }
 

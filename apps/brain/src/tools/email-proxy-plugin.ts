@@ -133,6 +133,12 @@ export class EmailProxyActionPlugin implements ActionPlugin {
           const req = EmailProxyReadRequestSchema.parse(invocation.arguments);
           const raw = await this.postProxy('/internal/proxy/email/read', req);
           const parsed = EmailProxyReadResponseSchema.parse(raw);
+          if (!parsed.message) {
+            return {
+              success: false,
+              error: `Email message not found (uid=${req.uid})`,
+            };
+          }
           return {
             success: true,
             data: {

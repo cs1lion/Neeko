@@ -391,11 +391,28 @@ export class SelfEvoOrchestrator {
       this.upsertRun(runWithCost);
 
       // Ordered fail-closed gates BEFORE calling prPort.openPullRequest
+      const openPrCount =
+        this.listRuns().filter((r) => r.state === 'PR_OPEN').length + this.inFlightOpenPrCount;
+      if (openPrCount > this.fuseConfig.maxOpenPrs) {
+        abortAndThrow('max_open_prs_reached');
+      }
+
       if (
         outcome.costUsdMicros > this.fuseConfig.perRunMaxUsdMicros ||
         updatedCost > this.fuseConfig.perRunMaxUsdMicros
       ) {
         abortAndThrow('per_run_budget_exceeded');
+      }
+
+      if (this.getDailySelfEvoUsdMicros(dateStr) > this.fuseConfig.dailyMaxUsdMicros) {
+        abortAndThrow('daily_self_evo_budget_exceeded');
+      }
+
+      if (this.dailyUsdBudgetMicros !== null) {
+        const brainUsd = this.brainStore.getDailyUsdUsage(dateStr).costUsdMicros;
+        if (brainUsd > this.dailyUsdBudgetMicros) {
+          abortAndThrow('daily_brain_usd_budget_exceeded');
+        }
       }
 
     if (!outcome.worktreeIsolated) {

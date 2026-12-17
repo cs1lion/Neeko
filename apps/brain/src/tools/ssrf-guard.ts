@@ -382,11 +382,26 @@ export async function ssrfSafeFetch(
       };
     }
 
-    const pinnedRes = await pinnedDirectRequest(currentUrl, records[0]!, {
-      headers: requestHeaders,
-      timeoutMs,
-      maxBodyBytes,
-    });
+    let pinnedRes: Awaited<ReturnType<typeof pinnedDirectRequest>> | null = null;
+    let lastErr: unknown = null;
+    for (const record of records) {
+      try {
+        pinnedRes = await pinnedDirectRequest(currentUrl, record, {
+          headers: requestHeaders,
+          timeoutMs,
+          maxBodyBytes,
+        });
+        break;
+      } catch (err) {
+        lastErr = err;
+        if (err instanceof Error && err.message.includes('Response body exceeds')) {
+          throw err;
+        }
+      }
+    }
+    if (!pinnedRes) {
+      throw lastErr instanceof Error ? lastErr : new Error('SSRF pinned request failed');
+    }
 
     if (pinnedRes.status >= 300 && pinnedRes.status < 400) {
       if (!pinnedRes.location) {
