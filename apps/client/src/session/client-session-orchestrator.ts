@@ -402,9 +402,6 @@ export class ClientSessionOrchestrator {
 
   public setHidden(hidden: boolean): void {
     this.machine.setHidden(hidden);
-    if (hidden) {
-      this.voiceController.releaseHardwareOnBackground();
-    }
   }
 
   public releaseHardwareOnBackground(): void {
