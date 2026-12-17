@@ -3,6 +3,52 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 const RETRYABLE_RENAME_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
+const MAX_KNOWN_DIRS = 256;
+const knownDirs = new Set<string>();
+
+interface RegisteredTreeHandle {
+  readonly rootDir: string;
+  readonly closeSync: () => void;
+}
+
+const registeredTreeHandles = new Set<RegisteredTreeHandle>();
+
+/**
+ * Registers a synchronous handle-closing hook (e.g. SQLite WAL handle) under `rootDir`
+ * so `removeTreeRobust` can release Windows file locks before deleting a temp directory.
+ */
+export function registerTreeCleanupHandle(rootDir: string, closeSync: () => void): () => void {
+  const entry: RegisteredTreeHandle = {
+    rootDir: path.resolve(rootDir),
+    closeSync,
+  };
+  registeredTreeHandles.add(entry);
+  return () => {
+    registeredTreeHandles.delete(entry);
+  };
+}
+
+function releaseHandlesUnderDir(dirPath: string): void {
+  const resolvedDir = path.resolve(dirPath);
+  for (const entry of Array.from(registeredTreeHandles)) {
+    const rel = path.relative(resolvedDir, entry.rootDir);
+    if (rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))) {
+      try {
+        entry.closeSync();
+      } catch {
+        // Best-effort cleanup before recursive removal.
+      }
+      registeredTreeHandles.delete(entry);
+    }
+  }
+}
+
+function rememberDir(dir: string): void {
+  if (knownDirs.size >= MAX_KNOWN_DIRS) {
+    knownDirs.clear();
+  }
+  knownDirs.add(dir);
+}
 
 function isErrnoWithCode(err: unknown): err is NodeJS.ErrnoException {
   return typeof err === 'object' && err !== null && 'code' in err;
@@ -12,6 +58,20 @@ function sleepMs(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+async function openTempFile(dir: string, tmpPath: string): Promise<fs.FileHandle> {
+  try {
+    return await fs.open(tmpPath, 'w', 0o600);
+  } catch (err) {
+    if (isErrnoWithCode(err) && err.code === 'ENOENT') {
+      knownDirs.delete(dir);
+      await fs.mkdir(dir, { recursive: true });
+      rememberDir(dir);
+      return await fs.open(tmpPath, 'w', 0o600);
+    }
+    throw err;
+  }
+}
+
 /**
  * Atomically writes UTF-8 text using a same-directory temp file, explicit `fsync`,
  * and `rename` with short exponential backoff retries for Windows file locks.
@@ -19,14 +79,18 @@ function sleepMs(ms: number): Promise<void> {
 export async function atomicWriteFile(filePath: string, content: string): Promise<void> {
   const dir = path.dirname(filePath);
   const base = path.basename(filePath);
-  await fs.mkdir(dir, { recursive: true });
+  if (!knownDirs.has(dir)) {
+    await fs.mkdir(dir, { recursive: true });
+    rememberDir(dir);
+  }
 
   const tmpName = `.${base}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
   const tmpPath = path.join(dir, tmpName);
 
   let handle: fs.FileHandle | null = null;
+  let renamed = false;
   try {
-    handle = await fs.open(tmpPath, 'w', 0o600);
+    handle = await openTempFile(dir, tmpPath);
     await handle.writeFile(content, 'utf8');
     await handle.sync();
     await handle.close();
@@ -36,6 +100,7 @@ export async function atomicWriteFile(filePath: string, content: string): Promis
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       try {
         await fs.rename(tmpPath, filePath);
+        renamed = true;
         return;
       } catch (err) {
         const retryable = isErrnoWithCode(err) && err.code !== undefined && RETRYABLE_RENAME_CODES.has(err.code);
@@ -49,7 +114,9 @@ export async function atomicWriteFile(filePath: string, content: string): Promis
     if (handle !== null) {
       await handle.close().catch(() => {});
     }
-    await fs.unlink(tmpPath).catch(() => {});
+    if (!renamed) {
+      await fs.unlink(tmpPath).catch(() => {});
+    }
   }
 }
 
@@ -99,6 +166,8 @@ export async function removeTreeRobust(
 ): Promise<void> {
   const attempts = Math.max(1, options.attempts ?? DEFAULT_REMOVE_ATTEMPTS);
   const retryDelayMs = Math.max(0, options.retryDelayMs ?? DEFAULT_REMOVE_RETRY_DELAY_MS);
+  releaseHandlesUnderDir(dirPath);
+  knownDirs.clear();
 
   let lastError: unknown;
   for (let attempt = 0; attempt < attempts; attempt++) {

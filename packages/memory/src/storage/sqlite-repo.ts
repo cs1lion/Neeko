@@ -126,6 +126,11 @@ export class SqliteMemoryRepository implements MemoryRepository {
     db.exec('PRAGMA busy_timeout = 5000;');
     db.exec('PRAGMA foreign_keys = ON;');
     db.exec('PRAGMA synchronous = NORMAL;');
+    db.exec('PRAGMA temp_store = MEMORY;');
+    db.exec('PRAGMA cache_size = -16384;');
+    if (this.dbPath !== ':memory:') {
+      db.exec('PRAGMA mmap_size = 67108864;');
+    }
 
     this.migrateSchema(db);
 
@@ -286,6 +291,20 @@ export class SqliteMemoryRepository implements MemoryRepository {
         db.exec(`ALTER TABLE mental_state_slots ADD COLUMN ${col} ${def};`);
       }
     }
+
+    // Ensure episodes_fts.rowid is aligned 1:1 with episodes.seq for INTEGER PRIMARY KEY joins.
+    // Legacy databases with unaligned rowids auto-heal once on open with zero schema breakage.
+    const misalignedFts = db
+      .prepare(
+        `SELECT 1 FROM episodes_fts f
+         LEFT JOIN episodes e ON e.seq = f.rowid
+         WHERE e.id IS NULL OR e.id != f.episode_id
+         LIMIT 1`,
+      )
+      .get();
+    if (misalignedFts) {
+      this.rebuildEpisodesFts();
+    }
   }
 
   public runInTransaction<T>(fn: (db: NodeSqlite.DatabaseSync) => T): T {
@@ -417,34 +436,36 @@ export class SqliteMemoryRepository implements MemoryRepository {
         return this.mapEpisodeRow(existing);
       }
 
-      db.prepare(
-        `INSERT INTO episodes (
-          id, modality, source, role, channel, summary, content,
-          origin, tainted, mode_affinity, character_id, visibility_scope,
-          source_event_id, metadata_json, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      ).run(
-        id,
-        input.modality,
-        input.source,
-        input.role,
-        input.channel,
-        input.summary,
-        input.content,
-        input.origin,
-        taintedInt,
-        modeAffinity,
-        characterId,
-        visibilityScope,
-        input.sourceEventId ?? null,
-        metadataJson,
-        createdAt,
-      );
+      const insertResult = db
+        .prepare(
+          `INSERT INTO episodes (
+            id, modality, source, role, channel, summary, content,
+            origin, tainted, mode_affinity, character_id, visibility_scope,
+            source_event_id, metadata_json, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          id,
+          input.modality,
+          input.source,
+          input.role,
+          input.channel,
+          input.summary,
+          input.content,
+          input.origin,
+          taintedInt,
+          modeAffinity,
+          characterId,
+          visibilityScope,
+          input.sourceEventId ?? null,
+          metadataJson,
+          createdAt,
+        );
+      const insertedSeq = Number(insertResult.lastInsertRowid);
 
-      db.prepare('INSERT INTO episodes_fts (episode_id, search_tokens) VALUES (?, ?)').run(
-        id,
-        searchTokens,
-      );
+      db.prepare(
+        'INSERT INTO episodes_fts (rowid, episode_id, search_tokens) VALUES (?, ?, ?)',
+      ).run(insertedSeq, id, searchTokens);
 
       const inserted = db.prepare('SELECT * FROM episodes WHERE id = ?').get(id) as Parameters<
         SqliteMemoryRepository['mapEpisodeRow']
@@ -558,12 +579,18 @@ export class SqliteMemoryRepository implements MemoryRepository {
     params.push(limit);
 
     const rows = this.prepareCached(
-      `SELECT e.*
-       FROM episodes_fts
-       JOIN episodes e ON e.id = episodes_fts.episode_id
-       WHERE ${clauses.join(' AND ')}
-       ORDER BY bm25(episodes_fts) ASC, e.seq DESC
-       LIMIT ?`,
+      `WITH matched AS (
+         SELECT e.seq AS _seq, bm25(episodes_fts) AS _rank
+         FROM episodes_fts
+         JOIN episodes e ON e.seq = episodes_fts.rowid
+         WHERE ${clauses.join(' AND ')}
+         ORDER BY _rank ASC, e.seq DESC
+         LIMIT ?
+       )
+       SELECT e.*
+       FROM matched m
+       JOIN episodes e ON e.seq = m._seq
+       ORDER BY m._rank ASC, m._seq DESC`,
     ).all(...params) as Array<Parameters<SqliteMemoryRepository['mapEpisodeRow']>[0]>;
 
     return rows.map((row) => this.mapEpisodeRow(row));
@@ -577,11 +604,14 @@ export class SqliteMemoryRepository implements MemoryRepository {
     return this.runInTransaction((db) => {
       db.prepare('DELETE FROM episodes_fts').run();
       const rows = db
-        .prepare('SELECT id, summary, content, created_at FROM episodes ORDER BY seq ASC, rowid ASC')
-        .all() as Array<{ id: string; summary: string; content: string; created_at: string }>;
-      const insert = db.prepare('INSERT INTO episodes_fts (episode_id, search_tokens) VALUES (?, ?)');
+        .prepare('SELECT seq, id, summary, content, created_at FROM episodes ORDER BY seq ASC, rowid ASC')
+        .all() as Array<{ seq: number; id: string; summary: string; content: string; created_at: string }>;
+      const insert = db.prepare(
+        'INSERT INTO episodes_fts (rowid, episode_id, search_tokens) VALUES (?, ?, ?)',
+      );
       for (const row of rows) {
         insert.run(
+          row.seq,
           row.id,
           tokenizeForFtsIndex(`${row.summary}\n${row.content}\n${row.created_at}`),
         );

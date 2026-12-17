@@ -395,6 +395,7 @@ export class AlwaysOnBrain {
     }
 
     this.brainStore.close();
+    await this.memoryStore.close();
     this.started = false;
   }
 

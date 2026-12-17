@@ -275,13 +275,14 @@ export function migrateFromBrainV7(options: BrainMigrationOptions): BrainMigrati
       // 5) Rebuild episodes_fts deterministically from target episodes.
       targetDb.prepare('DELETE FROM episodes_fts').run();
       const allEpisodes = targetDb
-        .prepare('SELECT id, summary, content, created_at FROM episodes ORDER BY seq ASC, rowid ASC')
-        .all() as Array<{ id: string; summary: string; content: string; created_at: string }>;
+        .prepare('SELECT seq, id, summary, content, created_at FROM episodes ORDER BY seq ASC, rowid ASC')
+        .all() as Array<{ seq: number; id: string; summary: string; content: string; created_at: string }>;
       const insertFts = targetDb.prepare(
-        'INSERT INTO episodes_fts (episode_id, search_tokens) VALUES (?, ?)',
+        'INSERT INTO episodes_fts (rowid, episode_id, search_tokens) VALUES (?, ?, ?)',
       );
       for (const ep of allEpisodes) {
         insertFts.run(
+          ep.seq,
           ep.id,
           tokenizeForFtsIndex(`${ep.summary}\n${ep.content}\n${ep.created_at}`),
         );

@@ -229,6 +229,39 @@ describe('@neeko/memory', () => {
     expect(summary.pendingApprovalCount).toBe(1);
   });
 
+  it('persists hot mood_state & past_messages to SQLite WAL across restart and exports JSON snapshots on close', async () => {
+    const clock = createFixedClock('2026-12-17T08:00:00.000Z');
+    const store1 = new FileMemoryStore({ rootDir: tmpDir, clock });
+    await store1.init();
+
+    await store1.recordPastMessage({
+      id: 'm_wal_1',
+      channel: 'im',
+      topicKey: 'wal:test',
+      content: 'Hot WAL message',
+    });
+    const mood = createInitialEmotionState(clock.nowIso());
+    mood.current.valence = 0.77;
+    await store1.saveMoodState(mood, 'evt_wal_1');
+
+    // Simulate ungraceful restart (without calling store1.close()): a fresh store reads WAL state
+    const store2 = new FileMemoryStore({ rootDir: tmpDir, clock });
+    await store2.init();
+    const recoveredMessages = await store2.listPastMessages();
+    expect(recoveredMessages.map((m) => m.id)).toEqual(['m_wal_1']);
+    const recoveredMood = await store2.loadMoodState();
+    expect(recoveredMood.state.current.valence).toBeCloseTo(0.77, 4);
+    expect(recoveredMood.lastAppliedEventIds).toContain('evt_wal_1');
+
+    // Graceful close exports human-readable JSON snapshots
+    await store1.close();
+    await store2.close();
+    const pastJson = JSON.parse(await fs.readFile(path.join(tmpDir, 'past_messages.json'), 'utf8'));
+    const moodJson = JSON.parse(await fs.readFile(path.join(tmpDir, 'mood_state.json'), 'utf8'));
+    expect(pastJson.messages.map((m: { id: string }) => m.id)).toEqual(['m_wal_1']);
+    expect(moodJson.state.current.valence).toBeCloseTo(0.77, 4);
+  });
+
   describe('removeTreeRobust', () => {
     async function makePopulatedTree(root: string): Promise<void> {
       const nested = path.join(root, 'voice-fix', 'chunks', 'deeper');

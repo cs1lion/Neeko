@@ -398,11 +398,12 @@ export async function runNightlyDreaming(
   // Step 3: Compact past_messages.json
   const compactedPastMessages = await options.memoryStore.compactPastMessages();
 
-  // Step 4: Decay mood_state.json once and advance dreaming_state.json watermark
+  // Step 4: Decay mood_state once, export human-readable JSON checkpoint, and advance dreaming_state.json watermark
   await options.memoryStore.saveMoodState({
     ...decayedMood,
     updatedAt: nowIso,
   });
+  await options.memoryStore.exportHotStateSnapshots();
 
   const lastEvent = incrementalEvents[incrementalEvents.length - 1];
   await options.memoryStore.saveDreamingState({

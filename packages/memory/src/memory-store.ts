@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
@@ -11,7 +12,8 @@ import {
   type OutboxChannel,
   type TrustLevel,
 } from '@neeko/protocol';
-import { atomicWriteFile, atomicWriteJson } from './atomic-fs.js';
+import { atomicWriteFile, atomicWriteJson, registerTreeCleanupHandle } from './atomic-fs.js';
+import { openDatabaseSync, type NodeSqlite } from './storage/sqlite-compat.js';
 import { parseFrontmatterDocument, serializeFrontmatterDocument } from './frontmatter.js';
 import {
   DreamingStateSchema,
@@ -134,6 +136,25 @@ export class FileMemoryStore {
   private readonly moodStatePath: string;
   private readonly dreamingStatePath: string;
   private readonly diaryDir: string;
+  private readonly hotStateDbPath: string;
+
+  // SQLite WAL primary store for hot per-turn state (mood_state & past_messages),
+  // exported to human-readable JSON snapshots on checkpoint / graceful shutdown.
+  private hotDb: NodeSqlite.DatabaseSync | null = null;
+  private hotGetStmt: NodeSqlite.StatementSync | null = null;
+  private hotSetStmt: NodeSqlite.StatementSync | null = null;
+  private unregisterHotDbCleanup: (() => void) | null = null;
+  private pastMessagesDirty = false;
+  private moodStateDirty = false;
+
+  // Write-through caches (updated only after durable WAL or atomicWrite succeeds).
+  // All reads return defensive clones so callers cannot mutate cached state.
+  private cachedUserRules: string | undefined;
+  private cachedUserNoteIndex: UserNoteIndexEntry[] | undefined;
+  private cachedPastMessages: PastMessageEntry[] | undefined;
+  private cachedMoodFile: PersistedMoodFile | undefined;
+  private cachedDreamingState: DreamingState | undefined;
+  private cachedDiaryDates: string[] | undefined;
 
   constructor(options: FileMemoryStoreOptions) {
     this.rootDir = path.resolve(options.rootDir);
@@ -150,6 +171,101 @@ export class FileMemoryStore {
     this.moodStatePath = path.join(this.rootDir, 'mood_state.json');
     this.dreamingStatePath = path.join(this.rootDir, 'dreaming_state.json');
     this.diaryDir = path.join(this.rootDir, 'diary');
+    this.hotStateDbPath = path.join(this.rootDir, 'hot_state.sqlite');
+  }
+
+  private ensureHotDb(): void {
+    if (this.hotDb !== null) return;
+    fsSync.mkdirSync(this.rootDir, { recursive: true });
+    const db = openDatabaseSync(this.hotStateDbPath);
+    db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;');
+    db.exec(
+      'CREATE TABLE IF NOT EXISTS hot_state_kv (key TEXT PRIMARY KEY, payload_json TEXT NOT NULL, updated_at TEXT NOT NULL);',
+    );
+    this.hotDb = db;
+    this.hotGetStmt = db.prepare('SELECT payload_json FROM hot_state_kv WHERE key = ?');
+    this.hotSetStmt = db.prepare(
+      'INSERT INTO hot_state_kv (key, payload_json, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET payload_json = excluded.payload_json, updated_at = excluded.updated_at',
+    );
+    this.unregisterHotDbCleanup = registerTreeCleanupHandle(this.rootDir, () => {
+      this.closeHotDbSync();
+    });
+  }
+
+  private readHotStateJson(key: 'past_messages' | 'mood_state'): string | null {
+    this.ensureHotDb();
+    const row = this.hotGetStmt!.get(key) as { payload_json?: string } | undefined;
+    return typeof row?.payload_json === 'string' ? row.payload_json : null;
+  }
+
+  private writeHotStateJson(key: 'past_messages' | 'mood_state', value: unknown): void {
+    this.ensureHotDb();
+    this.hotSetStmt!.run(key, JSON.stringify(value), this.clock.nowIso());
+  }
+
+  private closeHotDbSync(): void {
+    if (this.unregisterHotDbCleanup) {
+      const unreg = this.unregisterHotDbCleanup;
+      this.unregisterHotDbCleanup = null;
+      unreg();
+    }
+    this.hotGetStmt = null;
+    this.hotSetStmt = null;
+    if (this.hotDb) {
+      try {
+        this.hotDb.close();
+      } catch {
+        // Already closed.
+      }
+      this.hotDb = null;
+    }
+  }
+
+  /**
+   * Exports human-readable `past_messages.json` and `mood_state.json` snapshots from
+   * the SQLite WAL hot-state store. Called on Dreaming checkpoints and graceful shutdown.
+   */
+  public async exportHotStateSnapshots(force = false): Promise<void> {
+    const writes: Promise<void>[] = [];
+    if (force || this.pastMessagesDirty) {
+      const messages = await this.loadRawPastMessages();
+      writes.push(
+        atomicWriteJson(this.pastMessagesPath, { version: 1, messages }).then(() => {
+          this.pastMessagesDirty = false;
+        }),
+      );
+    }
+    if (force || this.moodStateDirty) {
+      const mood = await this.loadMoodState();
+      writes.push(
+        atomicWriteJson(this.moodStatePath, mood).then(() => {
+          this.moodStateDirty = false;
+        }),
+      );
+    }
+    if (writes.length > 0) {
+      await Promise.all(writes);
+    }
+  }
+
+  /**
+   * Flushes any dirty hot-state JSON snapshots (unless `exportSnapshots: false`) and
+   * closes the SQLite WAL handle cleanly.
+   */
+  public async close(options?: { readonly exportSnapshots?: boolean }): Promise<void> {
+    if (options?.exportSnapshots !== false) {
+      await this.exportHotStateSnapshots();
+    }
+    this.closeHotDbSync();
+  }
+
+  public invalidateCache(): void {
+    this.cachedUserRules = undefined;
+    this.cachedUserNoteIndex = undefined;
+    this.cachedPastMessages = undefined;
+    this.cachedMoodFile = undefined;
+    this.cachedDreamingState = undefined;
+    this.cachedDiaryDates = undefined;
   }
 
   public async init(): Promise<void> {
@@ -160,50 +276,92 @@ export class FileMemoryStore {
       fs.mkdir(this.diaryDir, { recursive: true }),
     ]);
 
-    const existingRules = await readFileIfExists(this.userRulesPath);
-    if (existingRules === null) {
-      const doc = serializeFrontmatterDocument(
-        {
-          id: 'user_rules',
-          immutableByUntrusted: true,
-          updatedAt: this.clock.nowIso(),
-        },
-        DEFAULT_USER_RULES_BODY,
-      );
-      await atomicWriteFile(this.userRulesPath, doc);
-    }
-
-    const existingIndex = await readFileIfExists(this.userNotesIndexPath);
-    if (existingIndex === null) {
-      await atomicWriteJson(this.userNotesIndexPath, { version: 1, notes: [] });
-    }
-
-    const existingPast = await readFileIfExists(this.pastMessagesPath);
-    if (existingPast === null) {
-      await atomicWriteJson(this.pastMessagesPath, { version: 1, messages: [] });
-    }
-
-    const existingMood = await readFileIfExists(this.moodStatePath);
-    if (existingMood === null) {
-      await atomicWriteJson(this.moodStatePath, {
-        version: 1,
-        state: createInitialEmotionState(this.clock.nowIso()),
-        lastAppliedEventIds: [],
-      } satisfies PersistedMoodFile);
-    }
-
-    const existingDream = await readFileIfExists(this.dreamingStatePath);
-    if (existingDream === null) {
-      await atomicWriteJson(this.dreamingStatePath, {
-        version: 1,
-        lastDigestedEventId: null,
-        lastDigestedAt: null,
-        lastDiaryDate: null,
-        lastMoodDecayAt: null,
-        digestedEventIds: [],
-        lastDigestedEpisodeSeq: 0,
-      } satisfies DreamingState);
-    }
+    await Promise.all([
+      (async () => {
+        const existingRules = await readFileIfExists(this.userRulesPath);
+        if (existingRules === null) {
+          const doc = serializeFrontmatterDocument(
+            {
+              id: 'user_rules',
+              immutableByUntrusted: true,
+              updatedAt: this.clock.nowIso(),
+            },
+            DEFAULT_USER_RULES_BODY,
+          );
+          await atomicWriteFile(this.userRulesPath, doc);
+          this.cachedUserRules = doc;
+        } else {
+          this.cachedUserRules = existingRules;
+        }
+      })(),
+      (async () => {
+        const existingIndex = await readFileIfExists(this.userNotesIndexPath);
+        if (existingIndex === null) {
+          await atomicWriteJson(this.userNotesIndexPath, { version: 1, notes: [] });
+          this.cachedUserNoteIndex = [];
+        } else {
+          this.cachedUserNoteIndex = UserNoteIndexFileSchema.parse(JSON.parse(existingIndex)).notes;
+        }
+      })(),
+      (async () => {
+        const walPast = this.readHotStateJson('past_messages');
+        if (walPast !== null) {
+          this.cachedPastMessages = PastMessagesFileSchema.parse(JSON.parse(walPast)).messages;
+        } else {
+          const existingPast = await readFileIfExists(this.pastMessagesPath);
+          if (existingPast === null) {
+            const emptyPast = { version: 1 as const, messages: [] as PastMessageEntry[] };
+            this.writeHotStateJson('past_messages', emptyPast);
+            await atomicWriteJson(this.pastMessagesPath, emptyPast);
+            this.cachedPastMessages = [];
+          } else {
+            const parsed = PastMessagesFileSchema.parse(JSON.parse(existingPast));
+            this.writeHotStateJson('past_messages', parsed);
+            this.cachedPastMessages = parsed.messages;
+          }
+        }
+      })(),
+      (async () => {
+        const walMood = this.readHotStateJson('mood_state');
+        if (walMood !== null) {
+          this.cachedMoodFile = PersistedMoodFileSchema.parse(JSON.parse(walMood));
+        } else {
+          const existingMood = await readFileIfExists(this.moodStatePath);
+          if (existingMood === null) {
+            const initialMood: PersistedMoodFile = {
+              version: 1,
+              state: createInitialEmotionState(this.clock.nowIso()),
+              lastAppliedEventIds: [],
+            };
+            this.writeHotStateJson('mood_state', initialMood);
+            await atomicWriteJson(this.moodStatePath, initialMood);
+            this.cachedMoodFile = structuredClone(initialMood);
+          } else {
+            const parsed = PersistedMoodFileSchema.parse(JSON.parse(existingMood));
+            this.writeHotStateJson('mood_state', parsed);
+            this.cachedMoodFile = parsed;
+          }
+        }
+      })(),
+      (async () => {
+        const existingDream = await readFileIfExists(this.dreamingStatePath);
+        if (existingDream === null) {
+          const initialDream: DreamingState = {
+            version: 1,
+            lastDigestedEventId: null,
+            lastDigestedAt: null,
+            lastDiaryDate: null,
+            lastMoodDecayAt: null,
+            digestedEventIds: [],
+            lastDigestedEpisodeSeq: 0,
+          };
+          await atomicWriteJson(this.dreamingStatePath, initialDream);
+          this.cachedDreamingState = structuredClone(initialDream);
+        } else {
+          this.cachedDreamingState = DreamingStateSchema.parse(JSON.parse(existingDream));
+        }
+      })(),
+    ]);
   }
 
   // ---------------------------------------------------------------------------
@@ -211,8 +369,15 @@ export class FileMemoryStore {
   // ---------------------------------------------------------------------------
 
   public async readUserRules(): Promise<string> {
+    if (this.cachedUserRules !== undefined) {
+      return this.cachedUserRules;
+    }
     const raw = await readFileIfExists(this.userRulesPath);
-    return raw ?? DEFAULT_USER_RULES_BODY;
+    if (raw !== null) {
+      this.cachedUserRules = raw;
+      return raw;
+    }
+    return DEFAULT_USER_RULES_BODY;
   }
 
   public async updateUserRules(markdown: string, trustLevel: TrustLevel): Promise<void> {
@@ -220,6 +385,7 @@ export class FileMemoryStore {
       throw new Error('Refused to modify user_rules.md from untrusted input');
     }
     await atomicWriteFile(this.userRulesPath, markdown);
+    this.cachedUserRules = markdown;
   }
 
   // ---------------------------------------------------------------------------
@@ -237,10 +403,14 @@ export class FileMemoryStore {
   }
 
   public async listUserNoteIndex(): Promise<UserNoteIndexEntry[]> {
+    if (this.cachedUserNoteIndex !== undefined) {
+      return structuredClone(this.cachedUserNoteIndex);
+    }
     const raw = await readFileIfExists(this.userNotesIndexPath);
     if (!raw) return [];
     const parsed = UserNoteIndexFileSchema.parse(JSON.parse(raw));
-    return parsed.notes;
+    this.cachedUserNoteIndex = parsed.notes;
+    return structuredClone(parsed.notes);
   }
 
   public async readUserNoteBySlug(slug: string): Promise<UserNoteDocument | null> {
@@ -312,6 +482,7 @@ export class FileMemoryStore {
     nextIndex.push(entry);
     nextIndex.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     await atomicWriteJson(this.userNotesIndexPath, { version: 1, notes: nextIndex });
+    this.cachedUserNoteIndex = structuredClone(nextIndex);
 
     return {
       ...entry,
@@ -399,11 +570,27 @@ export class FileMemoryStore {
     return withinWindow;
   }
 
-  public async listPastMessages(): Promise<PastMessageEntry[]> {
+  private async loadRawPastMessages(): Promise<PastMessageEntry[]> {
+    if (this.cachedPastMessages !== undefined) {
+      return this.cachedPastMessages;
+    }
+    const walRaw = this.readHotStateJson('past_messages');
+    if (walRaw !== null) {
+      const parsed = PastMessagesFileSchema.parse(JSON.parse(walRaw));
+      this.cachedPastMessages = parsed.messages;
+      return parsed.messages;
+    }
     const raw = await readFileIfExists(this.pastMessagesPath);
     if (!raw) return [];
     const parsed = PastMessagesFileSchema.parse(JSON.parse(raw));
-    return this.prunePastMessages(parsed.messages);
+    this.writeHotStateJson('past_messages', parsed);
+    this.cachedPastMessages = parsed.messages;
+    return parsed.messages;
+  }
+
+  public async listPastMessages(): Promise<PastMessageEntry[]> {
+    const rawMessages = await this.loadRawPastMessages();
+    return this.prunePastMessages(rawMessages).map((m) => ({ ...m }));
   }
 
   public async recordPastMessage(input: RecordPastMessageInput): Promise<PastMessageEntry> {
@@ -417,19 +604,23 @@ export class FileMemoryStore {
       createdAt: this.clock.nowIso(),
     };
     const next = this.prunePastMessages([...current.filter((m) => m.id !== entry.id), entry]);
-    await atomicWriteJson(this.pastMessagesPath, { version: 1, messages: next });
+    this.writeHotStateJson('past_messages', { version: 1, messages: next });
+    this.pastMessagesDirty = true;
+    this.cachedPastMessages = next.map((m) => ({ ...m }));
     return entry;
   }
 
   public async compactPastMessages(): Promise<number> {
-    const raw = await readFileIfExists(this.pastMessagesPath);
-    if (!raw) return 0;
-    const parsed = PastMessagesFileSchema.parse(JSON.parse(raw));
-    const pruned = this.prunePastMessages(parsed.messages);
-    if (pruned.length !== parsed.messages.length) {
-      await atomicWriteJson(this.pastMessagesPath, { version: 1, messages: pruned });
+    const rawMessages = await this.loadRawPastMessages();
+    if (rawMessages.length === 0) return 0;
+    const pruned = this.prunePastMessages(rawMessages);
+    if (pruned.length !== rawMessages.length) {
+      this.writeHotStateJson('past_messages', { version: 1, messages: pruned });
+      this.pastMessagesDirty = true;
+      this.cachedPastMessages = pruned.map((m) => ({ ...m }));
+      await this.exportHotStateSnapshots();
     }
-    return parsed.messages.length - pruned.length;
+    return rawMessages.length - pruned.length;
   }
 
   public async hasRecentDuplicateMessage(
@@ -486,6 +677,15 @@ export class FileMemoryStore {
   // ---------------------------------------------------------------------------
 
   public async loadMoodState(): Promise<PersistedMoodFile> {
+    if (this.cachedMoodFile !== undefined) {
+      return structuredClone(this.cachedMoodFile);
+    }
+    const walRaw = this.readHotStateJson('mood_state');
+    if (walRaw !== null) {
+      const parsed = PersistedMoodFileSchema.parse(JSON.parse(walRaw));
+      this.cachedMoodFile = parsed;
+      return structuredClone(parsed);
+    }
     const raw = await readFileIfExists(this.moodStatePath);
     if (!raw) {
       return {
@@ -494,7 +694,10 @@ export class FileMemoryStore {
         lastAppliedEventIds: [],
       };
     }
-    return PersistedMoodFileSchema.parse(JSON.parse(raw));
+    const parsed = PersistedMoodFileSchema.parse(JSON.parse(raw));
+    this.writeHotStateJson('mood_state', parsed);
+    this.cachedMoodFile = parsed;
+    return structuredClone(parsed);
   }
 
   /**
@@ -515,8 +718,9 @@ export class FileMemoryStore {
   }
 
   /**
-   * Persists `EmotionState`. If `appliedEventId` is already present in the bounded
-   * `lastAppliedEventIds` window, skips writing and returns `false` for crash-replay idempotency.
+   * Persists `EmotionState` to the SQLite WAL hot-state store. If `appliedEventId`
+   * is already present in the bounded `lastAppliedEventIds` window, skips writing
+   * and returns `false` for crash-replay idempotency.
    */
   public async saveMoodState(state: EmotionState, appliedEventId?: string): Promise<boolean> {
     const existing = await this.loadMoodState();
@@ -533,7 +737,9 @@ export class FileMemoryStore {
       state,
       lastAppliedEventIds: nextIds,
     };
-    await atomicWriteJson(this.moodStatePath, payload);
+    this.writeHotStateJson('mood_state', payload);
+    this.moodStateDirty = true;
+    this.cachedMoodFile = structuredClone(payload);
     return true;
   }
 
@@ -542,6 +748,9 @@ export class FileMemoryStore {
   // ---------------------------------------------------------------------------
 
   public async loadDreamingState(): Promise<DreamingState> {
+    if (this.cachedDreamingState !== undefined) {
+      return structuredClone(this.cachedDreamingState);
+    }
     const raw = await readFileIfExists(this.dreamingStatePath);
     if (!raw) {
       return {
@@ -554,7 +763,9 @@ export class FileMemoryStore {
         lastDigestedEpisodeSeq: 0,
       };
     }
-    return DreamingStateSchema.parse(JSON.parse(raw));
+    const parsed = DreamingStateSchema.parse(JSON.parse(raw));
+    this.cachedDreamingState = parsed;
+    return structuredClone(parsed);
   }
 
   public async saveDreamingState(
@@ -579,6 +790,7 @@ export class FileMemoryStore {
       lastDigestedEpisodeSeq: next.lastDigestedEpisodeSeq ?? current.lastDigestedEpisodeSeq ?? 0,
     };
     await atomicWriteJson(this.dreamingStatePath, updated);
+    this.cachedDreamingState = structuredClone(updated);
     return updated;
   }
 
@@ -595,11 +807,16 @@ export class FileMemoryStore {
   }
 
   public async listDiaries(): Promise<string[]> {
+    if (this.cachedDiaryDates !== undefined) {
+      return [...this.cachedDiaryDates];
+    }
     const entries = await fs.readdir(this.diaryDir).catch(() => []);
-    return entries
+    const dates = entries
       .filter((name) => /^\d{4}-\d{2}-\d{2}\.md$/.test(name))
       .sort()
       .map((name) => name.slice(0, 10));
+    this.cachedDiaryDates = dates;
+    return [...dates];
   }
 
   public async writeOrAppendDiary(params: {
@@ -624,6 +841,9 @@ export class FileMemoryStore {
         `# ${params.title}\n\n${params.sectionBody.trim()}\n`,
       );
       await atomicWriteFile(filePath, content);
+      if (this.cachedDiaryDates !== undefined && !this.cachedDiaryDates.includes(params.dateStr)) {
+        this.cachedDiaryDates = [...this.cachedDiaryDates, params.dateStr].sort();
+      }
       return;
     }
 
@@ -642,6 +862,9 @@ export class FileMemoryStore {
       mergedBody,
     );
     await atomicWriteFile(filePath, updated);
+    if (this.cachedDiaryDates !== undefined && !this.cachedDiaryDates.includes(params.dateStr)) {
+      this.cachedDiaryDates = [...this.cachedDiaryDates, params.dateStr].sort();
+    }
   }
 
   public async getMemorySummary(pendingApprovalCount: number): Promise<MemorySummary> {
