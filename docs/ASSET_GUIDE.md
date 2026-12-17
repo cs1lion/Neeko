@@ -89,7 +89,7 @@ Run baking via:
 ```bash
 pnpm bake:vrma
 ```
-Config lives in [scripts/retarget_config.json](file:///d:/Neeko-project/scripts/retarget_config.json) (driven by [scripts/retarget_mocap_to_vrma.py](file:///d:/Neeko-project/scripts/retarget_mocap_to_vrma.py)).
+Config lives in [scripts/retarget_config.json](../scripts/retarget_config.json) (driven by [scripts/retarget_mocap_to_vrma.py](../scripts/retarget_mocap_to_vrma.py)).
 
 ### 2.1 Global Mixamo Export Settings
 
@@ -115,14 +115,14 @@ Config lives in [scripts/retarget_config.json](file:///d:/Neeko-project/scripts/
 
 ### 2.3 Capability & Asset Manifests
 
-- [apps/client/public/animations/manifest.json](file:///d:/Neeko-project/apps/client/public/animations/manifest.json) — declares the 8 animation slots above (`optional: true` so missing binaries fall back cleanly to procedural `MotionTrackEngine`).
-- [apps/client/public/models/neeko_capabilities.json](file:///d:/Neeko-project/apps/client/public/models/neeko_capabilities.json) (`v2.1.0`) — declares the 14 VRM 1.0 expression presets, 9 custom expressions/VFX (`blush`, `pout`, `smirk`, `star_eyes`, `dark_eyes`, `spiral_eyes`, `vfx_anger`, `vfx_question`, `vfx_bulb`), `work` / `off_duty` outfit nodes, badge emission states, animation slots, and the 5 choreographed combos (`tsundere_retort`, `eureka_flash`, `blank_out`, `flustered_intern`, `off_duty_ritual`).
+- [apps/client/public/animations/manifest.json](../apps/client/public/animations/manifest.json) — declares the 8 animation slots above (`optional: true` so missing binaries fall back cleanly to procedural `MotionTrackEngine`).
+- [apps/client/public/models/neeko_capabilities.json](../apps/client/public/models/neeko_capabilities.json) (`v2.1.0`) — declares the 14 VRM 1.0 expression presets, 9 custom expressions/VFX (`blush`, `pout`, `smirk`, `star_eyes`, `dark_eyes`, `spiral_eyes`, `vfx_anger`, `vfx_question`, `vfx_bulb`), `work` / `off_duty` outfit nodes, badge emission states, animation slots, and the 5 choreographed combos (`tsundere_retort`, `eureka_flash`, `blank_out`, `flustered_intern`, `off_duty_ritual`).
 
 ---
 
 ## 3. Stage 2 Cel VRM & Hunyuan3D Part Replacement Workflow
 
-- **Stage 2 Pipeline**: [scripts/blender/build_neeko_stage2_cel.py](file:///d:/Neeko-project/scripts/blender/build_neeko_stage2_cel.py) merges Route-B's body/outfits/hair (`assets/route-b/neeko_route_b_stage1_rigged.blend`) with clean quad face topology (`assets/redesign/gemini_catgirl_base.vrm`), builds the 3-part optical eye assembly, authors 18 VRM 1.0 presets + 23 custom expressions, and exports `assets/route-b/neeko_stage2_cel.vrm` (`<= 42k` tris per active outfit).
+- **Stage 2 Pipeline**: [scripts/blender/build_neeko_stage2_cel.py](../scripts/blender/build_neeko_stage2_cel.py) merges Route-B's body/outfits/hair (`assets/route-b/neeko_route_b_stage1_rigged.blend`) with clean quad face topology (`assets/redesign/gemini_catgirl_base.vrm`), builds the 3-part optical eye assembly, authors 18 VRM 1.0 presets + 23 custom expressions, and exports `assets/route-b/neeko_stage2_cel.vrm` (`<= 42k` tris per active outfit).
 - **Priority Hunyuan3D Browser Regen Candidates**:
   1. `OutfitB_Gloves` — fingerless cyber gloves with **clearly separated open fingers** (A-pose/T-pose, palm down, avoiding Stage 1 webbed-finger artifacts).
   2. `Core_Hair` *(optional polish)* — single-shell sculpted twin-buns + periwinkle-to-pink aurora strands avoiding double-walled crown crease artifacts.

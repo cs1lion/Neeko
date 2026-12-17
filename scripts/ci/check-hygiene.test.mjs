@@ -81,7 +81,7 @@ describe('large tracked files', () => {
   it('allows evidence trees and flags oversized files elsewhere', () => {
     const twoMiB = 2 * 1024 * 1024;
     const problems = largeFileProblems([
-      { path: 'deepresearch/paper.pdf', size: twoMiB + 1 },
+      { path: 'docs/rendering/evidence/g4/sample.bin', size: twoMiB + 1 },
       { path: 'apps/client/public/models/neeko.vrm', size: twoMiB + 1 },
       { path: 'docs/note.md', size: twoMiB },
     ]);

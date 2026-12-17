@@ -20,9 +20,8 @@ export const MAX_LINES_REPORTED_PER_FILE = 5;
 // Frozen inventory of legacy tracked `.cache/` artifacts. Empty after chore/repo-slimming.
 export const TRACKED_CACHE_ALLOWLIST = Object.freeze([]);
 
-// Large binaries are only tolerated inside these evidence/research trees.
+// Large binaries are only tolerated inside these evidence trees.
 export const LARGE_FILE_PREFIX_ALLOWLIST = Object.freeze([
-  'deepresearch/',
   'docs/rendering/evidence/',
 ]);
 

@@ -58,3 +58,6 @@ apps/rendering-lab/experiments/anime-material-lab/.cache/
 experiments/unity-urp-eval/
 *.unitypackage
 
+# Offline research archive (kept local, untracked)
+deepresearch/
+
