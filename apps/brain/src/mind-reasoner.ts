@@ -40,9 +40,10 @@ export interface RunImMindReasonerOptions {
   readonly turnIndex?: number;
 }
 
-function wrapReasoningProviderWithTracing(
+export function wrapReasoningProviderWithTracing(
   provider: ReasoningModelProvider,
   tracer: Tracer,
+  stage: 'mind_reasoner' | 'dreaming',
 ): LlmAdapter {
   return {
     providerId: provider.providerId,
@@ -63,7 +64,7 @@ function wrapReasoningProviderWithTracing(
               [ATTR.GEN_AI_SYSTEM]: provider.providerId,
               ...(provider.modelId ? { [ATTR.GEN_AI_REQUEST_MODEL]: provider.modelId } : {}),
               [ATTR.NEEKO_PROMPT_HASH]: hashContent(systemPrompt),
-              'neeko.brain.stage': 'mind_reasoner',
+              'neeko.brain.stage': stage,
             },
           },
           async (span) => {
@@ -88,7 +89,6 @@ function wrapReasoningProviderWithTracing(
                 const { serialized } = serializeAndTruncate(res.data);
                 span.setAttribute(ATTR.NEEKO_COMPLETION_CONTENT, serialized);
               }
-              span.end();
               return res;
             } catch (err) {
               try {
@@ -97,8 +97,13 @@ function wrapReasoningProviderWithTracing(
               } catch {
                 // ignore telemetry error
               }
-              span.end();
               throw err;
+            } finally {
+              try {
+                span.end();
+              } catch {
+                // ignore telemetry error
+              }
             }
           },
         );
@@ -115,7 +120,7 @@ export async function runImMindReasoner(
 ): Promise<MindPersonaGuidance | null> {
   const { tracer, reasoningProvider, ...rest } = options;
   const llmAdapter = tracer
-    ? wrapReasoningProviderWithTracing(reasoningProvider, tracer)
+    ? wrapReasoningProviderWithTracing(reasoningProvider, tracer, 'mind_reasoner')
     : reasoningProvider;
   const userTraceSink = options.traceSink;
   const recallTraceHolder: { value: RecallTrace | null } = { value: null };

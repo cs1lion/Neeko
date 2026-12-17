@@ -10,14 +10,13 @@ import {
   type ChunkedDreamingV2Result,
   type DreamingV2BatchOutput,
   type FileMemoryStore,
-  type LlmAdapter,
   type MemoryTraceSink,
   type DreamingEventInput,
 } from '@neeko/memory';
-import type { Clock, ReasoningModelProvider, ReasoningStructuredRequest, ReasoningStructuredResponse } from '@neeko/protocol';
-import { ATTR, hashContent, serializeAndTruncate, shouldCaptureContent, SPAN_NAMES } from '@neeko/telemetry';
-import { systemClock } from '@neeko/protocol';
+import { systemClock, type Clock, type ReasoningModelProvider } from '@neeko/protocol';
+import { SPAN_NAMES } from '@neeko/telemetry';
 import type { BrainStore } from './brain-store.js';
+import { wrapReasoningProviderWithTracing } from './mind-reasoner.js';
 
 export {
   DREAMING_V2_BATCH_SIZE,
@@ -48,86 +47,12 @@ export interface RunChunkedDreamingV2Options {
   readonly legacyCompletedEvents?: readonly DreamingEventInput[];
 }
 
-function wrapReasoningProviderWithTracing(
-  provider: ReasoningModelProvider,
-  tracer: Tracer,
-): LlmAdapter {
-  return {
-    providerId: provider.providerId,
-    ...(provider.modelId ? { modelId: provider.modelId } : {}),
-    async generateStructured<TOutput>(
-      request: ReasoningStructuredRequest<TOutput>,
-    ): Promise<ReasoningStructuredResponse<TOutput>> {
-      const systemPrompt = request.systemPrompt;
-      const userPrompt = request.messages.map((m) => m.content).join('\n');
-      const runCall = () => provider.generateStructured(request);
-      let started = false;
-      try {
-        return await tracer.startActiveSpan(
-          SPAN_NAMES.GEN_AI_CHAT,
-          {
-            kind: SpanKind.CLIENT,
-            attributes: {
-              [ATTR.GEN_AI_SYSTEM]: provider.providerId,
-              ...(provider.modelId ? { [ATTR.GEN_AI_REQUEST_MODEL]: provider.modelId } : {}),
-              [ATTR.NEEKO_PROMPT_HASH]: hashContent(systemPrompt),
-              'neeko.brain.stage': 'dreaming',
-            },
-          },
-          async (span) => {
-            started = true;
-            try {
-              if (shouldCaptureContent()) {
-                const { serialized } = serializeAndTruncate({ systemPrompt, userPrompt });
-                span.setAttribute(ATTR.NEEKO_PROMPT_CONTENT, serialized);
-              }
-              const res = await runCall();
-              if (res.usage) {
-                span.setAttribute(ATTR.GEN_AI_USAGE_INPUT_TOKENS, res.usage.inputTokens);
-                span.setAttribute(ATTR.GEN_AI_USAGE_OUTPUT_TOKENS, res.usage.outputTokens);
-                if (typeof res.usage.cachedInputTokens === 'number') {
-                  span.setAttribute(
-                    ATTR.GEN_AI_USAGE_CACHE_READ_INPUT_TOKENS,
-                    res.usage.cachedInputTokens,
-                  );
-                }
-              }
-              if (shouldCaptureContent()) {
-                const { serialized } = serializeAndTruncate(res.data);
-                span.setAttribute(ATTR.NEEKO_COMPLETION_CONTENT, serialized);
-              }
-              return res;
-            } catch (err) {
-              try {
-                span.recordException(err instanceof Error ? err : new Error(String(err)));
-                span.setStatus({ code: SpanStatusCode.ERROR });
-              } catch {
-                // ignore telemetry error
-              }
-              throw err;
-            } finally {
-              try {
-                span.end();
-              } catch {
-                // ignore telemetry error
-              }
-            }
-          },
-        );
-      } catch (err) {
-        if (started) throw err;
-        return runCall();
-      }
-    },
-  };
-}
-
 export async function runChunkedDreamingV2(
   options: RunChunkedDreamingV2Options,
 ): Promise<ChunkedDreamingV2Result> {
   const { tracer, reasoningProvider, ...rest } = options;
   const llmAdapter = tracer
-    ? wrapReasoningProviderWithTracing(reasoningProvider, tracer)
+    ? wrapReasoningProviderWithTracing(reasoningProvider, tracer, 'dreaming')
     : reasoningProvider;
   const run = () =>
     runChunkedDreamingV2Core({

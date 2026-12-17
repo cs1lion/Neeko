@@ -1,12 +1,11 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { FileMemoryStore, removeTreeRobust } from '@neeko/memory';
+import { FileMemoryStore, removeTreeRobust, scheduleOpenLoopFollowUp } from '@neeko/memory';
 import { createFixedClock } from '@neeko/protocol';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { SqliteBrainStore } from '../brain-store.js';
 import { GovernedBrain } from '../governed-brain.js';
-import { scheduleOpenLoopFollowUp } from '../open-loop-engine.js';
 
 describe('Wave 2.4 (#75): Speculative Working Self & Open-Loop Autonomy', () => {
   let tmpDir: string;

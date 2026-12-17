@@ -40,7 +40,13 @@ export {
   type FastMindQueryResult,
 } from '@neeko/memory';
 export * from './mind-reasoner.js';
-export * from './speculative-working-self.js';
+export {
+  SPECULATIVE_WORKING_SELF_STATE_KEY,
+  compileSpeculativeWorkingSelf,
+  computeSomaticBiasProfile,
+  renderWorkingSelfPrefix,
+  type SpeculativeWorkingSelfBundle,
+} from '@neeko/memory';
 export * from './dreaming-v2.js';
 export * from './tools/composite-registry.js';
 export * from './tools/github-plugin.js';

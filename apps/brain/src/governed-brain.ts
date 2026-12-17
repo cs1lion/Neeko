@@ -88,10 +88,10 @@ import {
 import { runImMindReasoner } from './mind-reasoner.js';
 import {
   cancelResolvedOpenLoopsFromText,
+  compileSpeculativeWorkingSelf,
   computeNextMorningResumeIso,
   scheduleOpenLoopFollowUp,
-} from './open-loop-engine.js';
-import { compileSpeculativeWorkingSelf } from './speculative-working-self.js';
+} from '@neeko/memory';
 import {
   enforceEventTrustLevel,
   scanPromptInjection,

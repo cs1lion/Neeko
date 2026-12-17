@@ -53,7 +53,7 @@ import type { BrainStore, StoredInboxEvent } from './brain-store.js';
 import { LeaseLostError } from './brain-store.js';
 import { getLocalDateParts } from './cron.js';
 import { expressWithGuardrails, StubPersonaProvider } from './persona.js';
-import { compileSpeculativeWorkingSelf } from './speculative-working-self.js';
+import { compileSpeculativeWorkingSelf } from '@neeko/memory';
 import { combineSoulAndRules, loadSoulDocument, type SoulLoadResult } from './soul-loader.js';
 import {
   toPublicMemoryModelRoute,
