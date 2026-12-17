@@ -275,6 +275,15 @@ describe('remote task end-to-end (real MCP server + real HMAC callbacks)', () =>
         }
         return saved;
       };
+      const baseCreateRemoteTaskWithSession =
+        brainStore.createRemoteTaskWithSession.bind(brainStore);
+      brainStore.createRemoteTaskWithSession = (task, buildSession) => {
+        const saved = baseCreateRemoteTaskWithSession(task, buildSession);
+        if (submitControlReturnedAtMs > 0 && saved.sessionCreated) {
+          sessionUpsertFinishedAtMs = performance.now();
+        }
+        return saved;
+      };
 
       let brain: GovernedBrain | null = null;
       const receiver = await startGatewayReceiver({
