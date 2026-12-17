@@ -244,36 +244,40 @@ export async function runChunkedDreamingV2(
     characterId,
   });
 
-  // Track clean episodes already representing an inbox event across ALL seqs.
-  const epSourceIds = new Set<string>();
-  for (const ep of cleanEpisodes) {
-    if (ep.sourceEventId) epSourceIds.add(ep.sourceEventId);
-  }
-  let scanAfterSeq = 0;
-  let scannedEpisodes = 0;
-  while (scannedEpisodes < 20_000) {
-    const page = repository.listEpisodesAfterSeq(scanAfterSeq, {
-      limit: 500,
-      excludeTainted: true,
-      excludeExternalUntrusted: true,
-      characterId,
-    });
-    for (const ep of page) {
-      if (ep.sourceEventId) epSourceIds.add(ep.sourceEventId);
-    }
-    scannedEpisodes += page.length;
-    if (page.length < 500) break;
-    const lastSeq = page[page.length - 1]?.seq ?? scanAfterSeq;
-    if (lastSeq <= scanAfterSeq) break;
-    scanAfterSeq = lastSeq;
-  }
-  const legacyEvents = (options.legacyCompletedEvents ?? []).filter(
+  const candidateLegacyEvents = (options.legacyCompletedEvents ?? []).filter(
     (evt) =>
       !digestedSet.has(evt.id) &&
-      !epSourceIds.has(evt.id) &&
       evt.tainted !== true &&
       evt.origin !== 'external_untrusted',
   );
+
+  // Track clean episodes already representing an inbox event ONLY when there are
+  // candidate legacyCompletedEvents that need deduplication.
+  const epSourceIds = new Set<string>();
+  if (candidateLegacyEvents.length > 0) {
+    for (const ep of cleanEpisodes) {
+      if (ep.sourceEventId) epSourceIds.add(ep.sourceEventId);
+    }
+    let scanAfterSeq = 0;
+    let scannedEpisodes = 0;
+    while (scannedEpisodes < 20_000) {
+      const page = repository.listEpisodesAfterSeq(scanAfterSeq, {
+        limit: 500,
+        excludeTainted: true,
+        excludeExternalUntrusted: true,
+        characterId,
+      });
+      for (const ep of page) {
+        if (ep.sourceEventId) epSourceIds.add(ep.sourceEventId);
+      }
+      scannedEpisodes += page.length;
+      if (page.length < 500) break;
+      const lastSeq = page[page.length - 1]?.seq ?? scanAfterSeq;
+      if (lastSeq <= scanAfterSeq) break;
+      scanAfterSeq = lastSeq;
+    }
+  }
+  const legacyEvents = candidateLegacyEvents.filter((evt) => !epSourceIds.has(evt.id));
 
   if (
     dreamState.lastDiaryDate === diaryDate &&

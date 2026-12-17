@@ -140,6 +140,13 @@ function fakeRoute(url: string): {
 
 const flushMicrotasks = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 
+const mockPublicDnsLookup = async (hostname: string) => {
+  if (hostname === 'rebind.example.com') {
+    return [{ address: '127.0.0.1', family: 4 }];
+  }
+  return [{ address: '93.184.216.34', family: 4 }];
+};
+
 describe('browser domain hardening', () => {
   const cleanups: Array<() => Promise<void>> = [];
 
@@ -164,6 +171,7 @@ describe('browser domain hardening', () => {
       profileDir: path.join(dir, 'profile'),
       cdpUrl: 'http://127.0.0.1:9222',
       loadChromium: async () => chromium,
+      lookupAll: mockPublicDnsLookup,
     });
 
     const result = await runner.run(
@@ -192,6 +200,12 @@ describe('browser domain hardening', () => {
     guard(metadata.route);
     await flushMicrotasks();
     expect(metadata.abortCalls()).toBe(1);
+
+    const dnsRebind = fakeRoute('https://rebind.example.com/admin');
+    guard(dnsRebind.route);
+    await flushMicrotasks();
+    expect(dnsRebind.abortCalls()).toBe(1);
+    expect(dnsRebind.continueCalls()).toBe(0);
 
     // ...while normal subresources and page-internal schemes still load.
     const cdn = fakeRoute('https://cdn.example.com/app.js');
@@ -223,6 +237,7 @@ describe('browser domain hardening', () => {
       profileDir: path.join(dir, 'profile'),
       cdpUrl: 'http://127.0.0.1:9222',
       loadChromium: async () => chromium,
+      lookupAll: mockPublicDnsLookup,
     });
 
     await expect(
@@ -249,6 +264,7 @@ describe('browser domain hardening', () => {
     const runner = new PlaywrightBrowserRunner({
       profileDir: path.join(dir, 'profile'),
       loadChromium: async () => chromium,
+      lookupAll: mockPublicDnsLookup,
     });
 
     await runner.run(
