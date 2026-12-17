@@ -8,6 +8,8 @@
     "node": ">=22.0.0"
   },
   "scripts": {
+    "setup": "node scripts/setup.mjs",
+    "assets:vrm": "node scripts/fetch-vrm.mjs",
     "dev:brain": "pnpm --filter @neeko/brain dev",
     "dev:gateway": "pnpm --filter @neeko/gateway dev",
     "dev:mcp-host": "pnpm --filter @neeko/mcp-host dev",

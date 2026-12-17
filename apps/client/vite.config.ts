@@ -8,7 +8,11 @@ import react from '@vitejs/plugin-react';
 import { defineConfig, type Plugin, type PluginOption } from 'vite';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const LIVE2D_ROOT = path.resolve(process.env.NEEKO_LIVE2D_ROOT ?? 'D:/Neeko-Live2D');
+// Bundled Live2D runtime assets live in `apps/client/public/neeko-assets/`.
+// Set `NEEKO_LIVE2D_ROOT` only when authoring live edits against an external rig workspace.
+const LIVE2D_OVERRIDE_ROOT = process.env.NEEKO_LIVE2D_ROOT?.trim()
+  ? path.resolve(process.env.NEEKO_LIVE2D_ROOT.trim())
+  : null;
 
 const LIVE2D_MIME_BY_EXT: Readonly<Record<string, string>> = {
   '.json': 'application/json; charset=utf-8',
@@ -21,17 +25,18 @@ function isPathInside(rootDir: string, candidatePath: string): boolean {
 }
 
 function resolveLive2DAssetFile(pathname: string): string | null {
+  if (!LIVE2D_OVERRIDE_ROOT) return null;
   if (pathname === '/neeko-assets/neeko_rig_manifest.json') {
-    return path.join(LIVE2D_ROOT, 'output', 'neeko_rig_manifest.json');
+    return path.join(LIVE2D_OVERRIDE_ROOT, 'output', 'neeko_rig_manifest.json');
   }
   if (pathname === '/neeko-assets/neeko_studio_meshes.json') {
-    return path.join(LIVE2D_ROOT, 'output', 'neeko_studio_meshes.json');
+    return path.join(LIVE2D_OVERRIDE_ROOT, 'output', 'neeko_studio_meshes.json');
   }
   const partsPrefix = '/neeko-assets/assets/parts/';
   if (pathname.startsWith(partsPrefix) && pathname.toLowerCase().endsWith('.png')) {
     const relName = pathname.slice(partsPrefix.length);
-    if (!relName || relName.includes("/") || relName.includes("\\")) return null;
-    const partsRoot = path.join(LIVE2D_ROOT, 'assets', 'parts');
+    if (!relName || relName.includes('/') || relName.includes('\\')) return null;
+    const partsRoot = path.join(LIVE2D_OVERRIDE_ROOT, 'assets', 'parts');
     const resolved = path.resolve(partsRoot, relName);
     return isPathInside(partsRoot, resolved) ? resolved : null;
   }
@@ -59,9 +64,10 @@ function sendStaticLive2DFile(res: ServerResponse, filePath: string): boolean {
 }
 
 function copyLive2DAssetsToDist(outDir: string): void {
+  if (!LIVE2D_OVERRIDE_ROOT) return;
   const destRoot = path.resolve(outDir, 'neeko-assets');
-  const outputDir = path.join(LIVE2D_ROOT, 'output');
-  const partsDir = path.join(LIVE2D_ROOT, 'assets', 'parts');
+  const outputDir = path.join(LIVE2D_OVERRIDE_ROOT, 'output');
+  const partsDir = path.join(LIVE2D_OVERRIDE_ROOT, 'assets', 'parts');
 
   if (!fs.existsSync(outputDir) && !fs.existsSync(partsDir)) {
     return;
@@ -148,7 +154,9 @@ export default defineConfig(({ mode }) => {
       port: 5173,
       strictPort: false,
       fs: {
-        allow: [path.resolve(__dirname, '../..'), LIVE2D_ROOT],
+        allow: LIVE2D_OVERRIDE_ROOT
+          ? [path.resolve(__dirname, '../..'), LIVE2D_OVERRIDE_ROOT]
+          : [path.resolve(__dirname, '../..')],
       },
       proxy: {
         '/api': {
