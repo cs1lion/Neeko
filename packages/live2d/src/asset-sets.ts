@@ -21,7 +21,7 @@ export const LIVE2D_ASSET_SETS: readonly Live2DAssetSet[] = [
   {
     id: 'classic-v2',
     label: '经典 v2',
-    assetBaseUrl: '/neeko-assets',
+    assetBaseUrl: '/neeko-assets/classic-v2',
     character: 'Neeko',
   },
 ];

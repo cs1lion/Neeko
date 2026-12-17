@@ -171,12 +171,26 @@ const NEEKO_VRM_FALLBACK_CHAINS: Readonly<Record<NeekoVrmModelId, readonly strin
   legacy: [NEEKO_VRM_URLS.legacy],
 };
 
+type CharacterPresetId = 'v3' | 'classic';
+type NeekoModelAvailability = 'unknown' | 'available' | 'missing';
+
+function parseRequestedCharacterPreset(): CharacterPresetId | null {
+  if (typeof window === 'undefined') return null;
+  const raw = new URLSearchParams(window.location.search).get('character')?.trim().toLowerCase();
+  if (raw === 'v3' || raw === 'new' || raw === 'latest') return 'v3';
+  if (raw === 'classic' || raw === 'v2' || raw === 'g7' || raw === 'old') return 'classic';
+  return null;
+}
+
 function parseRequestedVrmModel(): RequestedVrmModel | null {
   if (typeof window === 'undefined') return null;
   const raw = new URLSearchParams(window.location.search).get('model')?.trim().toLowerCase();
   if (raw === 'sample' || raw === 'v3' || raw === 'g7' || raw === 'g4' || raw === 'legacy') {
     return raw;
   }
+  const preset = parseRequestedCharacterPreset();
+  if (preset === 'v3') return 'v3';
+  if (preset === 'classic') return 'g7';
   return null;
 }
 
@@ -184,7 +198,12 @@ function resolveInitialLive2DSetId(prefSetId: Live2DAssetSetId): Live2DAssetSetI
   if (typeof window === 'undefined') return prefSetId;
   try {
     const raw = new URLSearchParams(window.location.search).get('live2d');
-    return normalizeLive2DSetId(raw) ?? prefSetId;
+    const explicit = normalizeLive2DSetId(raw);
+    if (explicit) return explicit;
+    const preset = parseRequestedCharacterPreset();
+    if (preset === 'v3') return 'v3';
+    if (preset === 'classic') return 'classic-v2';
+    return prefSetId;
   } catch {
     return prefSetId;
   }
@@ -399,6 +418,9 @@ export function App({ onCallAccepted }: AppProps = {}) {
     return initialPrefs.neekoModelId;
   });
   const [modelSwitching, setModelSwitching] = useState(false);
+  const [neekoModelAvailability, setNeekoModelAvailability] = useState<
+    Readonly<Record<'v3' | 'g7', NeekoModelAvailability>>
+  >({ v3: 'unknown', g7: 'unknown' });
   const vrmAssetRef = useRef<LoadedVrmAsset | null>(null);
 
   const hudDockRef = useRef<HTMLDivElement | null>(null);
@@ -1398,6 +1420,93 @@ export function App({ onCallAccepted }: AppProps = {}) {
     [activeModelPreset, modelSwitching, neekoVrmModelId, showToast],
   );
 
+  // Probe local VRM file availability so CreatorDrawer can show a clear "未下载" badge
+  useEffect(() => {
+    if (!drawerOpen) return;
+    let cancelled = false;
+    const probe = async (url: string): Promise<NeekoModelAvailability> => {
+      try {
+        const res = await fetch(url, { method: 'HEAD', cache: 'no-cache' });
+        if (!res.ok) return 'missing';
+        const contentType = (res.headers.get('content-type') ?? '').toLowerCase();
+        return contentType.includes('text/html') ? 'missing' : 'available';
+      } catch {
+        return 'missing';
+      }
+    };
+    void Promise.all([probe(NEEKO_VRM_URLS.v3), probe(NEEKO_VRM_URLS.g7)]).then(([v3, g7]) => {
+      if (!cancelled) {
+        setNeekoModelAvailability({ v3, g7 });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [drawerOpen]);
+
+  const handleSwitchCharacterSet = useCallback(
+    async (preset: CharacterPresetId) => {
+      const target2d: Live2DAssetSetId = preset === 'classic' ? 'classic-v2' : 'v3';
+      const target3d: 'v3' | 'g7' = preset === 'classic' ? 'g7' : 'v3';
+      setLive2dSetId(target2d);
+      const renderer = bridgeRef.current.glRenderer;
+      if (!renderer || modelSwitching) {
+        setNeekoVrmModelId(target3d);
+        showToast(
+          preset === 'classic' ? '已切换至经典套装' : '已切换至 Neeko v3 套装',
+          'success',
+          2200,
+        );
+        return;
+      }
+      if (target3d === neekoVrmModelId && activeModelPreset === 'neeko') {
+        showToast(
+          preset === 'classic' ? '已切换至经典套装（2D + 3D）' : '已切换至 Neeko v3 套装（2D + 3D）',
+          'success',
+          2200,
+        );
+        return;
+      }
+      setModelSwitching(true);
+      try {
+        const activeProfile = resolveClientRenderingProfile(renderingProfileIdRef.current);
+        const loaded = await tryLoadDefaultVrm(
+          NEEKO_VRM_URLS[target3d],
+          renderer,
+          activeProfile,
+        );
+        if (!loaded) {
+          setNeekoModelAvailability((prev) => ({ ...prev, [target3d]: 'missing' }));
+          showToast(
+            target3d === 'g7'
+              ? '2D 已切至经典 v2；3D G7 未下载（可执行 pnpm assets:vrm --set g7）'
+              : '2D 已切至 Neeko v3；3D v3 未下载（可执行 pnpm assets:vrm）',
+            'error',
+            3600,
+          );
+          return;
+        }
+        const previous = vrmAssetRef.current;
+        vrmAssetRef.current = loaded;
+        bridgeRef.current.modelMetrics = loaded.metrics;
+        bridgeRef.current.scheduler.markActivity(performance.now());
+        setVrmAsset(loaded);
+        setNeekoVrmModelId(target3d);
+        setActiveModelPreset('neeko');
+        setNeekoModelAvailability((prev) => ({ ...prev, [target3d]: 'available' }));
+        disposeLoadedVrm(previous);
+        showToast(
+          preset === 'classic' ? '已联动切换至经典套装（2D + 3D）' : '已联动切换至 Neeko v3 套装（2D + 3D）',
+          'success',
+          2400,
+        );
+      } finally {
+        setModelSwitching(false);
+      }
+    },
+    [activeModelPreset, modelSwitching, neekoVrmModelId, showToast],
+  );
+
   const handleRenderingProfileChange = useCallback(
     async (nextId: ClientRenderingProfileId) => {
       if (modelSwitching) return;
@@ -2208,7 +2317,10 @@ export function App({ onCallAccepted }: AppProps = {}) {
         voiceState={voiceState}
         vrmAsset={vrmAsset}
         vrmLoading={vrmLoading}
+        live2dSetId={live2dSetId}
+        onCharacterSetChange={(preset) => void handleSwitchCharacterSet(preset)}
         neekoModelId={neekoVrmModelId === 'g7' ? 'g7' : 'v3'}
+        neekoModelAvailability={neekoModelAvailability}
         onNeekoModelChange={(id) => void handleSwitchNeekoModel(id)}
         onPickVrmFile={(file) => void handlePickVrmFile(file)}
         onResetToPlaceholder={handleResetToPlaceholder}

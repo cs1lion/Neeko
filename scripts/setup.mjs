@@ -101,7 +101,7 @@ export function inspectLive2DAssetDir(dir) {
 export function checkBundledLive2DAssets(repoRoot = REPO_ROOT) {
   const baseDir = path.join(repoRoot, 'apps', 'client', 'public', 'neeko-assets');
   const hasCatalog = fs.existsSync(path.join(baseDir, 'sets.json'));
-  const classic = inspectLive2DAssetDir(baseDir);
+  const classic = inspectLive2DAssetDir(path.join(baseDir, 'classic-v2'));
   const v3 = inspectLive2DAssetDir(path.join(baseDir, 'v3'));
   return {
     ok: hasCatalog && classic.ok && v3.ok,

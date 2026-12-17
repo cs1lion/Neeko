@@ -80,7 +80,7 @@ describe('Live2D asset set sync (scripts/sync-live2d-assets.mjs)', () => {
       // A stray authoring artifact that is not referenced by the manifest must not be copied.
       fs.writeFileSync(path.join(src, 'assets', 'parts', 'parts_manifest.json'), '{}');
 
-      const targetDir = path.join(repo, 'apps', 'client', 'public', 'neeko-assets');
+      const targetDir = path.join(repo, 'apps', 'client', 'public', 'neeko-assets', 'classic-v2');
       fs.mkdirSync(path.join(targetDir, 'assets', 'parts'), { recursive: true });
       fs.writeFileSync(path.join(targetDir, 'assets', 'parts', 'Stale_Part.png'), ONE_PX_PNG);
 

@@ -86,14 +86,22 @@ export function App() {
   const [viewMode, setViewMode] = useState<ViewMode>('dual');
   const [live2dSetId, setLive2dSetId] = useState<Live2DAssetSetId>(() => {
     if (typeof window === 'undefined') return DEFAULT_LIVE2D_SET_ID;
-    const raw = new URLSearchParams(window.location.search).get('live2d');
-    return normalizeLive2DSetId(raw) ?? DEFAULT_LIVE2D_SET_ID;
+    const params = new URLSearchParams(window.location.search);
+    const explicit = normalizeLive2DSetId(params.get('live2d'));
+    if (explicit) return explicit;
+    const charParam = params.get('character')?.trim().toLowerCase();
+    if (charParam === 'classic' || charParam === 'v2' || charParam === 'g7') return 'classic-v2';
+    return DEFAULT_LIVE2D_SET_ID;
   });
   const live2dAssetBaseUrl = resolveLive2DSet(live2dSetId).assetBaseUrl;
   const [vrmModelId, setVrmModelId] = useState<ShowcaseVrmModelId>(() => {
     if (typeof window === 'undefined') return 'v3';
-    const raw = new URLSearchParams(window.location.search).get('model')?.trim().toLowerCase();
-    return raw === 'g7' ? 'g7' : 'v3';
+    const params = new URLSearchParams(window.location.search);
+    const raw = params.get('model')?.trim().toLowerCase();
+    if (raw === 'g7') return 'g7';
+    if (raw === 'v3') return 'v3';
+    const charParam = params.get('character')?.trim().toLowerCase();
+    return charParam === 'classic' || charParam === 'v2' || charParam === 'g7' ? 'g7' : 'v3';
   });
   const [unifiedGazeFollow, setUnifiedGazeFollow] = useState(false);
   const [activeExpression, setActiveExpression] = useState<ExpressionId>('neutral');
@@ -819,6 +827,44 @@ export function App() {
             />
             <span>统一视线跟随</span>
           </button>
+
+          <div
+            role="group"
+            aria-label="角色套装联动"
+            data-tone="light"
+            className="showcase-glass flex shrink-0 items-center gap-0.5 rounded-full p-0.5 text-xs"
+          >
+            <span className="px-1.5 text-[11px] text-slate-400">套装</span>
+            {(
+              [
+                { id: 'v3', label: 'v3 全套' },
+                { id: 'classic', label: '经典全套' },
+              ] as const
+            ).map((preset) => {
+              const selected =
+                preset.id === 'v3'
+                  ? live2dSetId === 'v3' && vrmModelId === 'v3'
+                  : live2dSetId === 'classic-v2' && vrmModelId === 'g7';
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => {
+                    setLive2dSetId(preset.id === 'classic' ? 'classic-v2' : 'v3');
+                    setVrmModelId(preset.id === 'classic' ? 'g7' : 'v3');
+                  }}
+                  className={`showcase-tap rounded-full px-2 py-1 text-xs font-medium transition-colors sm:px-2.5 ${
+                    selected
+                      ? 'bg-emerald-400 text-slate-950'
+                      : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
 
           <div
             role="group"

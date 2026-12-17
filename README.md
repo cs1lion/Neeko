@@ -22,14 +22,14 @@ pnpm dev:live       # 单终端一键启动 Brain + Gateway + Web 客户端（ht
 
 | 资产 | 默认（新） | 可切换经典版 | 切换入口 |
 | :--- | :--- | :--- | :--- |
-| **3D VRM** | `neeko_v3.vrm`（19,792,976 B / 18.88 MiB，Release `assets-vrm-v3`） | `neeko_g4_v2.vrm`（G7，25,271,104 B / 24.10 MiB，Release `assets-vrm-g7`） | 造物主调试 → 外观 → 内置 Neeko 3D 模型；或 URL `?model=v3` / `?model=g7` |
-| **2D Live2D** | `apps/client/public/neeko-assets/v3/`（v3.6，46 部件 / 13.78 MiB） | `apps/client/public/neeko-assets/`（经典 v2，59 运行时部件 / 62 PNG，10.66 MiB） | 2D 模式左上角「立绘」胶囊；或 URL `?live2d=v3` / `?live2d=classic-v2`（showcase 同步支持） |
+| **3D VRM** | `neeko_v3.vrm`（19,792,976 B / 18.88 MiB，Release `assets-vrm-v3`） | `neeko_g4_v2.vrm`（G7，25,271,104 B / 24.10 MiB，Release `assets-vrm-g7`） | 造物主调试 → 外观 → 角色形象套装（2D+3D 联动）或独立 3D 模型（带未下载体积角标）；URL `?character=v3\|classic` / `?model=v3\|g7` |
+| **2D Live2D** | `apps/client/public/neeko-assets/v3/`（v3.6，46 部件，单文件均 < 2 MiB） | `apps/client/public/neeko-assets/classic-v2/`（经典 v2，59 运行时部件 / 62 PNG，10.66 MiB） | 2D 模式左上角「立绘」胶囊；或 URL `?live2d=v3` / `?live2d=classic-v2`（showcase 同步支持联动与拆切） |
 
-- **2D Live2D（开箱内置两套）**：`apps/client/public/neeko-assets/sets.json` 声明版本目录与默认项（`default: "v3"`），`Live2DCanvas` / `Live2DStage` 按 `assetBaseUrl` 加载。仅在外部工作区实时预览时设置 `NEEKO_LIVE2D_V3_ROOT=D:/Neeko-Live2D/v3`（新版）或 `NEEKO_LIVE2D_ROOT=D:/Neeko-Live2D`（经典版）。
-- **3D VRM（Release 按需拉取）**：`.vrm` 不入 Git历史；`pnpm setup` / `pnpm assets:vrm` 默认拉取 `neeko_v3.vrm` 并校验 SHA-256，`pnpm assets:vrm --set g7` 拉取经典 G7。默认加载链为 `v3 → g7 → g4 → legacy → FallbackNeeko`；经典版缺失时自动降级，也支持直接拖入本地 `.vrm` 热切换。
+- **2D Live2D（开箱内置两套）**：`apps/client/public/neeko-assets/sets.json` 声明平级目录（`v3/` 与 `classic-v2/`）及默认项（`default: "v3"`），`Live2DCanvas` / `Live2DStage` 按 `assetBaseUrl` 加载。仅在外部工作区实时预览时设置 `NEEKO_LIVE2D_V3_ROOT=D:/Neeko-Live2D/v3`（新版）或 `NEEKO_LIVE2D_ROOT=D:/Neeko-Live2D`（经典版）。
+- **3D VRM（统一清单 + Release 按需拉取）**：`.vrm` 不入 Git 历史，`apps/client/public/models/vrm-manifest.json` 作为单点真相源；`pnpm setup` / `pnpm assets:vrm` 默认拉取 `neeko_v3.vrm` 并校验 SHA-256（支持单 Tag `assets-vrm` 自动回退），`pnpm assets:vrm --set g7` 拉取经典 G7。启动加载链为 `v3 → g7 → g4 → legacy → FallbackNeeko`，显式切换不误回退，也支持直接拖入本地 `.vrm` 热切换。
 - **以后在外面优化后如何更新回 Neeko**：
   - 2D：在 `D:\Neeko-Live2D\v3` 重新导出后执行 `pnpm assets:live2d -- --set v3 --from D:/Neeko-Live2D/v3`（只同步 manifest/meshes 与被引用 PNG，自动清理多余 PNG），再用 `--check` 复核并提交。
-  - 3D：在 `D:\charakuru-2.0.0\neeko_v3_base` 导出新 VRM 后覆盖 `apps/client/public/models/neeko_v3.vrm`，上传 `gh release upload assets-vrm-v3 apps/client/public/models/neeko_v3.vrm --clobber`，更新 `scripts/fetch-vrm.mjs` 中 `VRM_ASSETS.v3` 的 `bytes` / `sha256`，最后 `pnpm assets:vrm --set v3 --check`。
+  - 3D：在 `D:\charakuru-2.0.0\neeko_v3_base` 导出新 VRM 后覆盖 `apps/client/public/models/neeko_v3.vrm`，上传 `gh release upload assets-vrm-v3 apps/client/public/models/neeko_v3.vrm --clobber`，更新 `apps/client/public/models/vrm-manifest.json` 的 `bytes` / `sha256`，最后 `pnpm assets:vrm --set v3 --check`。
 
 常用门禁与工具命令：
 

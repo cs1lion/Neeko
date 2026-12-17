@@ -88,10 +88,10 @@ function resolveLive2DAssetFile(pathname: string): string | null {
       pathname.slice('/neeko-assets/v3/'.length),
     );
   }
-  if (LIVE2D_CLASSIC_OVERRIDE_ROOT && pathname.startsWith('/neeko-assets/')) {
+  if (LIVE2D_CLASSIC_OVERRIDE_ROOT && pathname.startsWith('/neeko-assets/classic-v2/')) {
     return resolveLive2DWorkspaceFile(
       LIVE2D_CLASSIC_OVERRIDE_ROOT,
-      pathname.slice('/neeko-assets/'.length),
+      pathname.slice('/neeko-assets/classic-v2/'.length),
     );
   }
   return null;
@@ -175,7 +175,7 @@ function copyLive2DAssetsToDist(outDir: string): void {
   const destRoot = path.resolve(outDir, 'neeko-assets');
   copyDirRecursive(BUNDLED_LIVE2D_DIR, destRoot);
   if (LIVE2D_CLASSIC_OVERRIDE_ROOT) {
-    copyLive2DWorkspaceToDir(LIVE2D_CLASSIC_OVERRIDE_ROOT, destRoot);
+    copyLive2DWorkspaceToDir(LIVE2D_CLASSIC_OVERRIDE_ROOT, path.join(destRoot, 'classic-v2'));
   }
   if (LIVE2D_V3_OVERRIDE_ROOT) {
     copyLive2DWorkspaceToDir(LIVE2D_V3_OVERRIDE_ROOT, path.join(destRoot, 'v3'));

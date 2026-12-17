@@ -10,12 +10,12 @@ Canonical reference for Neeko's VRM 1.0 character look-dev (`LookDev V2`), Blend
 
 | 维度 | 默认（新） | 经典（可切换） | 位置 / 切换入口 |
 | :--- | :--- | :--- | :--- |
-| **3D VRM** | `neeko_v3.vrm`：`Neeko v3 · Cream Celestial Cat-Girl`（18 预设 + 47 自定义表情，54 humanoid 骨，26 morph，4 `tripo_mat_*` 材质 / 4 张 JPEG，19,792,976 B，Release `assets-vrm-v3`，SHA-256 `88a5b528…dd03e`） | `neeko_g4_v2.vrm`：G7 LookDev（`Neeko_Devil_Catgirl`，KTX2，25,271,104 B，Release `assets-vrm-g7`，SHA-256 `22d908ac…347d`） | `apps/client/public/models/`（`.vrm` 不入 Git）；Creator Drawer「外观 → 内置 Neeko 3D 模型」、`?model=v3` / `?model=g7`；加载链 `v3 → g7 → g4 → legacy → FallbackNeeko` |
-| **2D Live2D** | `apps/client/public/neeko-assets/v3/`：v3.6（46 部件 / 3,741 顶点 / 5,942 三角，13.78 MiB） | `apps/client/public/neeko-assets/`：经典 v2（manifest 59 部件 / 6,503 顶点 / 10,196 三角，62 PNG，10.66 MiB） | `apps/client/public/neeko-assets/sets.json`（`default: "v3"`）；2D 舞台左上角「立绘」胶囊、`?live2d=v3` / `?live2d=classic-v2` |
+| **3D VRM** | `neeko_v3.vrm`：`Neeko v3 · Cream Celestial Cat-Girl`（18 预设 + 47 自定义表情，54 humanoid 骨，26 morph，4 `tripo_mat_*` 材质 / 4 张 JPEG，19,792,976 B，Release `assets-vrm-v3` / `assets-vrm`，SHA-256 `88a5b528…dd03e`） | `neeko_g4_v2.vrm`：G7 LookDev（`Neeko_Devil_Catgirl`，KTX2，25,271,104 B，Release `assets-vrm-g7` / `assets-vrm`，SHA-256 `22d908ac…347d`） | `apps/client/public/models/`（`vrm-manifest.json` 统一管理，`.vrm` 不入 Git）；Creator Drawer「外观 → 角色形象套装 / 独立 3D 模型」、`?character=v3\|classic` / `?model=v3\|g7` |
+| **2D Live2D** | `apps/client/public/neeko-assets/v3/`：v3.6（46 部件 / 3,741 顶点 / 5,942 三角，无损优化后单文件均 < 2 MiB） | `apps/client/public/neeko-assets/classic-v2/`：经典 v2（manifest 59 部件 / 6,503 顶点 / 10,196 三角，62 PNG，10.66 MiB） | `apps/client/public/neeko-assets/sets.json`（`default: "v3"`）；2D 舞台左上角「立绘」胶囊、`?live2d=v3` / `?live2d=classic-v2` |
 
 **外部工作区 → Neeko 更新流程**
 - 2D：在 `D:\Neeko-Live2D\v3` 重新导出后运行 `pnpm assets:live2d -- --set v3 --from D:/Neeko-Live2D/v3`（只拷 manifest / meshes / manifest 引用的 PNG，自动清理多余 PNG），`--check` 复核后提交。实时调试可设 `NEEKO_LIVE2D_V3_ROOT=D:/Neeko-Live2D/v3`（经典版用 `NEEKO_LIVE2D_ROOT=D:/Neeko-Live2D`）。
-- 3D：在 `D:\charakuru-2.0.0\neeko_v3_base` 重新导出 VRM → 覆盖 `apps/client/public/models/neeko_v3.vrm` → `gh release upload assets-vrm-v3 apps/client/public/models/neeko_v3.vrm --clobber` → 更新 `scripts/fetch-vrm.mjs` 的 `VRM_ASSETS.v3.bytes/sha256` → `pnpm assets:vrm --set v3 --check`。
+- 3D：在 `D:\charakuru-2.0.0\neeko_v3_base` 重新导出 VRM → 覆盖 `apps/client/public/models/neeko_v3.vrm` → `gh release upload assets-vrm-v3 apps/client/public/models/neeko_v3.vrm --clobber` → 更新 `apps/client/public/models/vrm-manifest.json` 的 `bytes/sha256` → `pnpm assets:vrm --set v3 --check`。
 - 注意：`neeko_v3.vrm` 元数据仍为 `allowRedistribution: false` / `modification: prohibited`；对外分发前需在母版 `.blend` 填写许可后重导。
 
 ---

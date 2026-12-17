@@ -27,7 +27,7 @@ export const LIVE2D_ASSET_SET_TARGETS = Object.freeze({
   },
   'classic-v2': {
     id: 'classic-v2',
-    repoRelDir: path.join('apps', 'client', 'public', 'neeko-assets'),
+    repoRelDir: path.join('apps', 'client', 'public', 'neeko-assets', 'classic-v2'),
     defaultSource: 'D:/Neeko-Live2D',
   },
 });

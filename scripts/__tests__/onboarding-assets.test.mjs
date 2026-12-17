@@ -6,9 +6,12 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import {
   DEFAULT_VRM_FILENAME,
+  UNIFIED_VRM_RELEASE_TAG,
   VRM_ASSETS,
+  VRM_MANIFEST_PATH,
   fetchVrmAsset,
   hasValidGltfMagic,
+  resolveVrmCandidateUrls,
   resolveVrmDownloadUrl,
   verifyVrmFile,
 } from '../fetch-vrm.mjs';
@@ -44,10 +47,14 @@ describe('PR-4 Turnkey Assets & Onboarding (fetch-vrm & setup)', () => {
     });
     assert.ok(taggedUrl.endsWith(`/myorg/neeko-fork/releases/download/v1.0.0/${DEFAULT_VRM_FILENAME}`));
 
+    assert.equal(fs.existsSync(VRM_MANIFEST_PATH), true);
     for (const asset of Object.values(VRM_ASSETS)) {
       assert.equal(asset.sha256.length, 64);
       assert.ok(asset.bytes > 0);
       assert.ok(resolveVrmDownloadUrl({}, asset.id).endsWith(`/${asset.releaseTag}/${asset.filename}`));
+      const candidates = resolveVrmCandidateUrls({}, asset.id);
+      assert.equal(candidates.length, 2);
+      assert.ok(candidates[1].endsWith(`/${UNIFIED_VRM_RELEASE_TAG}/${asset.filename}`));
     }
   });
 
@@ -106,6 +113,28 @@ describe('PR-4 Turnkey Assets & Onboarding (fetch-vrm & setup)', () => {
       });
       assert.equal(failed.ok, true);
       assert.equal(failed.status, 'skipped_unavailable');
+
+      // Falls back to unified assets-vrm release when per-set tag returns 404
+      const seenUrls = [];
+      const fallbackRes = await fetchVrmAsset({
+        repoRoot: tmpDir,
+        assetId: 'g7',
+        destPath: path.join(tmpDir, 'models', 'fallback_g7.vrm'),
+        expectedSha256: expectedSha,
+        fetchImpl: async (url) => {
+          seenUrls.push(String(url));
+          if (String(url).includes('/assets-vrm-g7/')) {
+            return new Response('not found', { status: 404 });
+          }
+          return new Response(fakePayload, { status: 200 });
+        },
+        log: () => {},
+      });
+      assert.equal(fallbackRes.ok, true);
+      assert.equal(fallbackRes.status, 'downloaded');
+      assert.equal(seenUrls.length, 2);
+      assert.ok(seenUrls[0].includes('/assets-vrm-g7/'));
+      assert.ok(seenUrls[1].includes(`/${UNIFIED_VRM_RELEASE_TAG}/`));
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

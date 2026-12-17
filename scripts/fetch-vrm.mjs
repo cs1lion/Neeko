@@ -23,32 +23,45 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(__dirname, '..');
+export const VRM_MANIFEST_PATH = path.join(
+  REPO_ROOT,
+  'apps',
+  'client',
+  'public',
+  'models',
+  'vrm-manifest.json',
+);
 
-export const VRM_ASSETS = Object.freeze({
-  v3: Object.freeze({
-    id: 'v3',
-    filename: 'neeko_v3.vrm',
-    label: 'Neeko v3 (Cream Celestial Cat-Girl)',
-    bytes: 19_792_976,
-    sha256: '88a5b528a1f443f1638cd32340b5eee24932635c7f7dfe57f72ac4ddc86dd03e',
-    releaseTag: 'assets-vrm-v3',
-  }),
-  g7: Object.freeze({
-    id: 'g7',
-    filename: 'neeko_g4_v2.vrm',
-    label: 'G7 经典 (Neeko_Devil_Catgirl)',
-    bytes: 25_271_104,
-    sha256: '22d908ac4aff6532694737aa4e64adda1ce82af9a7d4a735b5b7b80beade347d',
-    releaseTag: 'assets-vrm-g7',
-  }),
-});
+function loadVrmManifest() {
+  const raw = JSON.parse(fs.readFileSync(VRM_MANIFEST_PATH, 'utf8'));
+  const map = {};
+  for (const entry of raw.models ?? []) {
+    map[entry.id] = Object.freeze({
+      id: entry.id,
+      filename: entry.filename,
+      label: entry.label,
+      bytes: entry.bytes,
+      sha256: entry.sha256,
+      releaseTag: entry.releaseTag,
+    });
+  }
+  return {
+    defaultId: raw.default || 'v3',
+    repo: raw.repo || 'cs1lion/Neeko',
+    unifiedReleaseTag: raw.unifiedReleaseTag || 'assets-vrm',
+    assets: Object.freeze(map),
+  };
+}
 
-export const DEFAULT_VRM_ASSET_ID = 'v3';
+const VRM_MANIFEST = loadVrmManifest();
+export const VRM_ASSETS = VRM_MANIFEST.assets;
+export const DEFAULT_VRM_ASSET_ID = VRM_MANIFEST.defaultId;
 export const DEFAULT_VRM_FILENAME = VRM_ASSETS[DEFAULT_VRM_ASSET_ID].filename;
 export const DEFAULT_VRM_BYTES = VRM_ASSETS[DEFAULT_VRM_ASSET_ID].bytes;
 export const DEFAULT_VRM_SHA256 = VRM_ASSETS[DEFAULT_VRM_ASSET_ID].sha256;
-export const DEFAULT_VRM_REPO = 'cs1lion/Neeko';
+export const DEFAULT_VRM_REPO = VRM_MANIFEST.repo;
 export const DEFAULT_VRM_RELEASE_TAG = VRM_ASSETS[DEFAULT_VRM_ASSET_ID].releaseTag;
+export const UNIFIED_VRM_RELEASE_TAG = VRM_MANIFEST.unifiedReleaseTag;
 const GLTF_MAGIC = Buffer.from('glTF', 'ascii');
 
 export function resolveVrmAsset(assetId = DEFAULT_VRM_ASSET_ID) {
@@ -82,6 +95,28 @@ export function resolveVrmDownloadUrl(env = process.env, assetId = DEFAULT_VRM_A
   const repo = env.NEEKO_VRM_REPO?.trim() || DEFAULT_VRM_REPO;
   const tag = (isDefault && env.NEEKO_VRM_RELEASE_TAG?.trim()) || asset.releaseTag;
   return ['https:/', 'github.com', repo, 'releases', 'download', tag, asset.filename].join('/');
+}
+
+/**
+ * Returns ordered candidate download URLs: primary per-set release tag first,
+ * then the unified rolling `assets-vrm` release tag as fallback.
+ */
+export function resolveVrmCandidateUrls(env = process.env, assetId = DEFAULT_VRM_ASSET_ID) {
+  const primary = resolveVrmDownloadUrl(env, assetId);
+  const isDefault = assetId === DEFAULT_VRM_ASSET_ID;
+  if (isDefault && env.NEEKO_VRM_URL?.trim()) return [primary];
+  const asset = resolveVrmAsset(assetId);
+  const repo = env.NEEKO_VRM_REPO?.trim() || DEFAULT_VRM_REPO;
+  const unified = [
+    'https:/',
+    'github.com',
+    repo,
+    'releases',
+    'download',
+    UNIFIED_VRM_RELEASE_TAG,
+    asset.filename,
+  ].join('/');
+  return unified === primary ? [primary] : [primary, unified];
 }
 
 export function hasValidGltfMagic(filePath) {
@@ -134,7 +169,7 @@ export async function fetchVrmAsset({
   env = process.env,
   assetId = DEFAULT_VRM_ASSET_ID,
   destPath = resolveVrmDestPath(repoRoot, env, assetId),
-  downloadUrl = resolveVrmDownloadUrl(env, assetId),
+  downloadUrl,
   expectedSha256,
   checkOnly = false,
   force = false,
@@ -144,6 +179,9 @@ export async function fetchVrmAsset({
   log = console.log,
 } = {}) {
   const asset = resolveVrmAsset(assetId);
+  const candidateUrls = downloadUrl
+    ? [downloadUrl]
+    : resolveVrmCandidateUrls(env, assetId);
   const expected =
     expectedSha256 !== undefined
       ? expectedSha256
@@ -167,13 +205,27 @@ export async function fetchVrmAsset({
   fs.mkdirSync(path.dirname(destPath), { recursive: true });
   const tmpPath = `${destPath}.tmp-${process.pid}-${Date.now()}`;
   try {
-    log(`[assets:vrm] Downloading ${asset.filename} (${asset.id}) from ${downloadUrl} ...`);
-    const response = await fetchImpl(downloadUrl, {
-      redirect: 'follow',
-      signal: AbortSignal.timeout(120_000),
-    });
-    if (!response.ok || !response.body) {
-      throw new Error(`HTTP ${response.status} ${response.statusText || ''}`.trim());
+    let response = null;
+    let lastErr = null;
+    for (let i = 0; i < candidateUrls.length; i += 1) {
+      const url = candidateUrls[i];
+      log(`[assets:vrm] Downloading ${asset.filename} (${asset.id}) from ${url} ...`);
+      const res = await fetchImpl(url, {
+        redirect: 'follow',
+        signal: AbortSignal.timeout(120_000),
+      });
+      if (res.ok && res.body) {
+        response = res;
+        break;
+      }
+      lastErr = new Error(`HTTP ${res.status} ${res.statusText || ''}`.trim());
+      if (res.status !== 404 || i === candidateUrls.length - 1) {
+        throw lastErr;
+      }
+      log(`[assets:vrm] ${url} returned 404, trying unified release fallback...`);
+    }
+    if (!response || !response.body) {
+      throw lastErr ?? new Error('Download failed');
     }
     const nodeStream = Readable.fromWeb(
       /** @type {import('node:stream/web').ReadableStream} */ (response.body),

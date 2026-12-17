@@ -9,8 +9,8 @@ import { defineConfig, type Plugin, type PluginOption } from 'vite';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // Bundled Live2D runtime assets live in `apps/client/public/neeko-assets/`:
-//   classic-v2 -> `/neeko-assets/*` (legacy root files)
 //   v3         -> `/neeko-assets/v3/*` (default set)
+//   classic-v2 -> `/neeko-assets/classic-v2/*` (classic set)
 // Set `NEEKO_LIVE2D_ROOT` / `NEEKO_LIVE2D_V3_ROOT` only when authoring live edits
 // against an external rig workspace (`output/` + `assets/parts/`).
 const LIVE2D_CLASSIC_OVERRIDE_ROOT = process.env.NEEKO_LIVE2D_ROOT?.trim()
@@ -54,10 +54,10 @@ function resolveLive2DAssetFile(pathname: string): string | null {
       pathname.slice('/neeko-assets/v3/'.length),
     );
   }
-  if (LIVE2D_CLASSIC_OVERRIDE_ROOT && pathname.startsWith('/neeko-assets/')) {
+  if (LIVE2D_CLASSIC_OVERRIDE_ROOT && pathname.startsWith('/neeko-assets/classic-v2/')) {
     return resolveLive2DWorkspaceFile(
       LIVE2D_CLASSIC_OVERRIDE_ROOT,
-      pathname.slice('/neeko-assets/'.length),
+      pathname.slice('/neeko-assets/classic-v2/'.length),
     );
   }
   return null;
@@ -111,7 +111,10 @@ function copyLive2DWorkspaceToDir(root: string, destRoot: string): void {
 
 function copyLive2DAssetsToDist(outDir: string): void {
   if (LIVE2D_CLASSIC_OVERRIDE_ROOT) {
-    copyLive2DWorkspaceToDir(LIVE2D_CLASSIC_OVERRIDE_ROOT, path.resolve(outDir, 'neeko-assets'));
+    copyLive2DWorkspaceToDir(
+      LIVE2D_CLASSIC_OVERRIDE_ROOT,
+      path.resolve(outDir, 'neeko-assets', 'classic-v2'),
+    );
   }
   if (LIVE2D_V3_OVERRIDE_ROOT) {
     copyLive2DWorkspaceToDir(

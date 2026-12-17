@@ -26,7 +26,7 @@
 - **CI Governance & P0 Borrowings** `[x]`: PR #86 (`ceed618`) + Dependabot PR #87 (`b75fe0a`).
 - **Fast Brain v2 P0** `[x]`: Slice 1 (`8e56920`), Slice 2 & 3 (`6155730`), docs (`b08d4aa`) merged into `main` (`b4f5161`).
 - **Fast Brain v2 P1 Voice** `[x]`: `GeminiDecisionProvider` (`audio/wav` + text), `OpenAiDecisionsProvider` (text-only), `VoiceBudgetTracker.recordDecisionTokens`, adaptive VAD endpoint (`voice.vad.endpoint_hint`), and hotfixes (`voice.instant_command` E2E, pure `barge_in_stop` silence, 350ms partial prewarm window) merged into `main`.
-- **Dual Character Assets** `[x]`: `feat/dual-character-assets` adds bundled Live2D v3 (`apps/client/public/neeko-assets/v3/`, 46 parts, default), keeps classic-v2 at `/neeko-assets` (59 runtime parts) — `sets.json` catalog + 2D pill / `?live2d=classic-v2` switch; default 3D `neeko_v3.vrm` via Release `assets-vrm-v3` (`pnpm assets:vrm --set v3|g7|all`), classic G7 switch in Creator Drawer / `?model=g7`; `pnpm assets:live2d` sync script + `NEEKO_LIVE2D_V3_ROOT` dev override.
+- **Dual Character Assets** `[x]`: `feat/dual-character-assets` bundles symmetric Live2D `v3/` (46 parts, lossless <2 MiB, default) & `classic-v2/` (59 parts) + `sets.json`; unified `vrm-manifest.json` (`neeko_v3.vrm` default + G7 classic, dual/single Release fallback, missing-model UI badge) + 2D/3D linked & independent toggles in client + showcase (`?character=`, `?live2d=`, `?model=`).
 
 ## 2. Next Concrete Step
 1. Merge `feat/dual-character-assets` (dual asset sets default v3 + classic switchable) after review; verify v3 VRM/Live2D in real iPhone Safari.
