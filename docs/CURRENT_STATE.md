@@ -2,13 +2,13 @@
 
 > **Rule**: Strictly ≤80 lines. Update at the end of every session/PR so any new session recovers exact progress in <2 minutes.
 
-- **Last Updated**: 2026-12-18 (`main @ 23f98bc+` rebuilds `v3` Live2D (`v3.7`) via 20 Nano Banana 3 layered plates, extends `@neeko/live2d` combo/acting/AEIOU/pose interactions, updates `apps/showcase` & publishes Release `assets-live2d-v3`)
-- **Active Plan**: **Live2D v3.7 Nano Banana 3 Rebuild & Release** `[x]` complete; next track is real iPhone Safari verification, optional live voice calibration ([docs/FAST_BRAIN_V2_PLAN.md](FAST_BRAIN_V2_PLAN.md)), and P1 debt triage ([growth review](audit/growth-architecture-review-2026-12-16.md)).
-- **Current Slice**: **Live2D v3.7 NB3 Plate Rebuild & Interactive Extensions** `[x]` (57 parts / 6,285 verts / 10,172 tris / `15.01 MiB`, all files `< 2 MiB`; 29 combos + 17 acting clips + shoulder-connected `Pose_*` + AEIOU/`:3`/pout mouths).
+- **Last Updated**: 2026-12-18 (`main` + PR #100 dual-VRM performance: v3 oral cavity/expressions, G7 sweetheart/single-silver-trim matte bodice + grey-waist fix, 3 room window-light looks; formal VRM release unchanged)
+- **Active Plan**: **Dual VRM Performance Polish** `[x]` merged via PR #100; next track is real iPhone Safari verification, optional live voice calibration ([docs/FAST_BRAIN_V2_PLAN.md](FAST_BRAIN_V2_PLAN.md)), and P1 debt triage ([growth review](audit/growth-architecture-review-2026-12-16.md)).
+- **Current Slice**: **Dual VRM Performance Polish (PR #100)** `[x]` — v3 oral cavity + mouth/blink override normalization, G7 client-shader bodice restyle gated by `isG7Layout`, room cream/neon/sunset looks with window rays, wall spill texture, contact shadow and dimmer screens; candidate VRM releases remain local-only pending rights & DeferredApproval.
 - **Project Board (SSOT)**: [Neeko Evolution Board #1](https://github.com/users/cs1lion/projects/1) (sync at M-stage milestones per D-07)
-- **Green Gate Baseline**: `pnpm typecheck` 14/14 PASS; `pnpm lint:arch` 14/14 PASS; `pnpm ci:hygiene` PASS (1042 tracked files + 14/14); `pnpm capabilities:check` PASS (32/32); `pnpm test:unit --maxWorkers=2` PASS (194 files / 1119 tests); `pnpm test:platform` PASS (5/5); `@neeko/client` & `@neeko/showcase` builds PASS; `assets:live2d --set all --check` PASS (`v3` 57 parts / `classic-v2` 59 parts).
+- **Green Gate Baseline**: `pnpm typecheck` 14/14 PASS; `pnpm lint:arch` 14/14 PASS; `pnpm ci:hygiene` PASS; `pnpm capabilities:check` PASS (32/32); `pnpm test:unit --maxWorkers=2` PASS (195 files / 1141 tests); `pnpm test:platform` PASS (5/5, CI); `@neeko/client` & `@neeko/showcase` builds PASS; `assets:live2d --set all --check` PASS (`v3` 57 parts / `classic-v2` 59 parts).
 - **Workspace Snapshot**:
-  - `D:\Neeko-project` on `main` — clean single worktree (`0` dirty files, `0` stashes, all merged feature & temp worktrees pruned).
+  - `D:\Neeko-project` on `main` — clean single worktree (feature branch and `.worktrees/main` removed after PR #100 merge).
   - Release tags `assets-vrm-v3`, `assets-vrm-g7`, and `assets-live2d-v3` published; `classic-v2` (59 parts / 8.74 MiB) & `v3` (57 parts / 15.01 MiB) synced & verified in WebGL2.
 
 ## 1. Completed Flow-Closure Slices
@@ -31,6 +31,7 @@
 - **Room UX Polish (PR-6)** `[x]`: merged via PR #98 (`fa42d9c`) — authenticated `/ws` `room.chat` pipeline with `roomOnly` reply isolation (`RoomChatCapsule`), mobile `< sm` HUD streamlining (`ConnectionBadge`, `Live2DCanvas`, compact dock), and 2D/3D `CreatorDrawer` control separation (`getCreatorDrawerCapabilities`).
 
 ## 2. Next Concrete Step
+- 2026-12-18 · PR #100 · [Dual VRM review](DUAL_VRM_ART_DIRECTION.md) & [hashes](ASSET_GUIDE.md#dual-vrm-candidates). v3 oral cavity/expressions + G7 sweetheart single-silver-trim matte bodice & grey-waist fix + 3 room looks/window rays/touch sheen/stars. Mobile front/neon side checked in client; full HUD and full-body distant view remain unverified. Review fixes: G7 cloth shader gated by `isG7Layout`; ear pulse reset only on ear hits; lid clear on suppression. Public models unchanged. Next verify rights, iPhone Safari and DeferredApproval before any release upload.
 1. Verify v3 VRM/Live2D, dual-character switching, `room.chat` (`roomOnly`), mobile HUD layout, and 2D/3D `CreatorDrawer` in real iPhone Safari & desktop browsers.
 2. Optional live calibration of `NEEKO_FAST_DECISION_PROVIDER=gemini-decision` + `NEEKO_VOICE_ADAPTIVE_ENDPOINT=true` against Chinese voice samples.
 3. Optional P1 follow-up: evaluate IM 10% escalation Decision API adapter in `apps/brain` (zero changes to `packages/memory`).

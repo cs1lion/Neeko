@@ -50,12 +50,19 @@ function hash8(bytes: Buffer): string {
   return crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 8);
 }
 
+interface GlbSparseAccessor {
+  count: number;
+  indices?: { bufferView: number; byteOffset?: number; componentType: number };
+  values?: { bufferView: number; byteOffset?: number };
+}
+
 interface GlbAccessor {
   bufferView?: number;
   byteOffset?: number;
   componentType: number;
   count: number;
   type: 'SCALAR' | 'VEC2' | 'VEC3' | 'VEC4' | 'MAT4';
+  sparse?: GlbSparseAccessor;
 }
 
 interface GlbBufferView {
@@ -74,14 +81,15 @@ interface GlbImage {
 interface GlbMesh {
   name?: string;
   primitives?: Array<{
-    targets?: unknown[];
+    targets?: Array<{ POSITION?: number }>;
   }>;
 }
 
 interface GlbJson {
   asset?: { version?: string };
-  nodes?: Array<{ name?: string }>;
+  nodes?: Array<{ name?: string; children?: number[] }>;
   meshes?: GlbMesh[];
+  skins?: Array<{ joints?: number[]; inverseBindMatrices?: number }>;
   materials?: Array<{ name?: string }>;
   images?: GlbImage[];
   textures?: Array<{
@@ -95,7 +103,13 @@ interface GlbJson {
   extensions?: {
     VRMC_vrm?: {
       specVersion?: string;
-      meta?: { thumbnailImage?: number; name?: string };
+      meta?: {
+        thumbnailImage?: number;
+        name?: string;
+        allowRedistribution?: boolean;
+        modification?: string;
+        avatarPermission?: string;
+      };
       humanoid?: {
         humanBones?: Record<string, { node?: number }>;
       };
@@ -252,6 +266,69 @@ function readFloat32Accessor(parsed: ParsedGlb, accessorIndex: number): Float32A
     }
   }
   return out;
+}
+
+function validateSparseMorphAccessors(parsed: ParsedGlb): number {
+  let sparseCount = 0;
+  const bufferViews = parsed.json.bufferViews ?? [];
+  const accessors = parsed.json.accessors ?? [];
+  for (const mesh of parsed.json.meshes ?? []) {
+    for (const primitive of mesh.primitives ?? []) {
+      for (const target of primitive.targets ?? []) {
+        const accessor = accessors[target.POSITION ?? -1];
+        if (!accessor || !accessor.sparse || accessor.sparse.count <= 0) continue;
+        sparseCount++;
+        const sparse = accessor.sparse;
+        expect(sparse.count).toBeLessThanOrEqual(accessor.count);
+        expect(accessor.type).toBe('VEC3');
+        expect(accessor.componentType).toBe(5126);
+        const idxInfo = sparse.indices;
+        const valInfo = sparse.values;
+        expect(idxInfo).toBeDefined();
+        expect(valInfo).toBeDefined();
+        const idxBv = bufferViews[idxInfo!.bufferView ?? -1];
+        const valBv = bufferViews[valInfo!.bufferView ?? -1];
+        expect(idxBv).toBeDefined();
+        expect(valBv).toBeDefined();
+        expect(idxInfo!.componentType).toBe(5123);
+        const idxStart = (idxBv!.byteOffset ?? 0) + (idxInfo!.byteOffset ?? 0);
+        const valStart = (valBv!.byteOffset ?? 0) + (valInfo!.byteOffset ?? 0);
+        expect(idxStart + sparse.count * 2).toBeLessThanOrEqual(parsed.bin.byteLength);
+        expect(valStart + sparse.count * 12).toBeLessThanOrEqual(parsed.bin.byteLength);
+        let previous = -1;
+        for (let i = 0; i < sparse.count; i++) {
+          const index = parsed.bin.readUInt16LE(idxStart + i * 2);
+          expect(index).toBeGreaterThan(previous);
+          expect(index).toBeLessThan(accessor.count);
+          previous = index;
+        }
+      }
+    }
+  }
+  return sparseCount;
+}
+
+function hasNodeNamed(parsed: ParsedGlb, name: string): boolean {
+  return (parsed.json.nodes ?? []).some((node) => node.name === name);
+}
+
+function assertEarBoneRig(parsed: ParsedGlb, expectedJointCount: number): void {
+  const skin = parsed.json.skins?.[0];
+  expect(skin?.joints).toHaveLength(expectedJointCount);
+  const joints = skin?.joints ?? [];
+  const nodes = parsed.json.nodes ?? [];
+  const headNode = parsed.json.extensions?.VRMC_vrm?.humanoid?.humanBones?.head?.node;
+  expect(typeof headNode).toBe('number');
+  for (const name of ['LeftCatEar_Base', 'RightCatEar_Base']) {
+    const index = nodes.findIndex((node) => node.name === name);
+    expect(index).toBeGreaterThanOrEqual(0);
+    expect(joints).toContain(index);
+    expect(nodes[headNode!]?.children).toContain(index);
+  }
+  const inverseBind = parsed.json.accessors?.[skin?.inverseBindMatrices ?? -1];
+  expect(inverseBind).toBeDefined();
+  expect(inverseBind?.type).toBe('MAT4');
+  expect(inverseBind?.count).toBe(joints.length);
 }
 
 function quaternionErrorDeg(
@@ -601,6 +678,108 @@ describe('VRM KTX2 runtime & GPU VRAM budget guard', () => {
     const materialNames = (parsed.json.materials ?? []).map((m) => m.name ?? '');
     expect(materialNames.length).toBe(4);
     expect(materialNames.every((name) => name.startsWith('tripo_mat_'))).toBe(true);
+  });
+
+  describe('optimized dual-VRM candidates (optional local bake output)', () => {
+    const REPO_ROOT = path.resolve(__dirname, '../../../../..');
+    const CANDIDATE_DIR = path.join(REPO_ROOT, '.eval-results/dual-vrm/release');
+    const CANDIDATE_V3 = path.join(REPO_ROOT, '.eval-results/dual-vrm/final/neeko_v3.vrm');
+    const CANDIDATE_G7 = path.join(CANDIDATE_DIR, 'neeko_g4_v2.vrm');
+
+    it('verifies the optimized v3 candidate: KTX2 mips, material roles, sparse morphs, ear rig, and preserved license', () => {
+      if (!fs.existsSync(CANDIDATE_V3)) return;
+      const parsed = parseGlb(CANDIDATE_V3);
+      const extensionsUsed = parsed.json.extensionsUsed ?? [];
+      expect(extensionsUsed).toContain('VRMC_vrm');
+      expect(extensionsUsed).toContain('VRMC_materials_mtoon');
+      expect(extensionsUsed).toContain('VRMC_springBone');
+      expect(extensionsUsed).toContain('KHR_texture_basisu');
+      expect(parsed.json.extensions?.VRMC_vrm?.specVersion).toBe('1.0');
+      expect(parsed.json.extensions?.VRMC_vrm?.meta?.name).toBe('Neeko v3 · Cream Celestial Cat-Girl');
+      expect(parsed.json.extensions?.VRMC_vrm?.meta?.allowRedistribution).toBe(false);
+      expect(parsed.json.extensions?.VRMC_vrm?.meta?.modification).toBe('prohibited');
+      expect(parsed.json.extensions?.VRMC_vrm?.meta?.avatarPermission).toBe('everyone');
+
+      const humanBones = Object.keys(parsed.json.extensions?.VRMC_vrm?.humanoid?.humanBones ?? {});
+      expect(humanBones.length).toBe(54);
+      const presets = Object.keys(parsed.json.extensions?.VRMC_vrm?.expressions?.preset ?? {});
+      const customs = Object.keys(parsed.json.extensions?.VRMC_vrm?.expressions?.custom ?? {});
+      expect(presets.length).toBe(18);
+      expect(customs.length).toBe(47);
+
+      assertEarBoneRig(parsed, 131);
+
+      const images = parsed.json.images ?? [];
+      expect(images.map((image) => image.name)).toEqual([
+        'upper_body_basecolor',
+        'lower_body_basecolor',
+        'head_basecolor',
+        'hair_basecolor',
+      ]);
+      for (const img of images) {
+        const bv = parsed.json.bufferViews?.[img.bufferView ?? -1];
+        expect(bv).toBeDefined();
+        const bytes = parsed.bin.subarray(bv!.byteOffset ?? 0, (bv!.byteOffset ?? 0) + bv!.byteLength);
+        const header = parseImageHeader(bytes);
+        expect(header.format).toBe('ktx2');
+        expect(header.width).toBeGreaterThanOrEqual(2048);
+        expect(header.height).toBe(header.width);
+        expect(header.levelCount).toBeGreaterThanOrEqual(10);
+        expect(img.mimeType).toBe('image/ktx2');
+      }
+
+      const meshes = parsed.json.meshes ?? [];
+      let totalMorphTargets = 0;
+      let maxFaceMorphTargets = 0;
+      for (const mesh of meshes) {
+        const count = mesh.primitives?.[0]?.targets?.length ?? 0;
+        totalMorphTargets += count;
+        if (/face|head/i.test(mesh.name ?? '')) {
+          maxFaceMorphTargets = Math.max(maxFaceMorphTargets, count);
+        }
+      }
+      expect(maxFaceMorphTargets).toBe(26);
+      expect(totalMorphTargets).toBe(26);
+      expect(validateSparseMorphAccessors(parsed)).toBe(26);
+
+      const materialNames = (parsed.json.materials ?? []).map((m) => m.name ?? '');
+      expect(materialNames).toEqual([
+        'Neeko_V3_Cloth_Bodice',
+        'Neeko_V3_Cloth_Skirt',
+        'Neeko_V3_Face_Skin',
+        'Neeko_V3_Hair',
+      ]);
+    });
+
+    it('verifies the optimized G7 candidate: ear rig, sparse morphs, materials, and preserved license', () => {
+      if (!fs.existsSync(CANDIDATE_G7)) return;
+      const parsed = parseGlb(CANDIDATE_G7);
+      const extensionsUsed = parsed.json.extensionsUsed ?? [];
+      expect(extensionsUsed).toContain('VRMC_vrm');
+      expect(extensionsUsed).toContain('KHR_texture_basisu');
+      expect(parsed.json.extensions?.VRMC_vrm?.specVersion).toBe('1.0');
+      expect(parsed.json.extensions?.VRMC_vrm?.meta?.allowRedistribution).toBe(false);
+      expect(parsed.json.extensions?.VRMC_vrm?.meta?.modification).toBe('prohibited');
+      expect(parsed.json.extensions?.VRMC_vrm?.meta?.avatarPermission).toBe('onlyAuthor');
+
+      assertEarBoneRig(parsed, 124);
+      expect(hasNodeNamed(parsed, 'LeftCatEar_Base')).toBe(true);
+      expect(hasNodeNamed(parsed, 'RightCatEar_Base')).toBe(true);
+      expect(validateSparseMorphAccessors(parsed)).toBeGreaterThan(0);
+
+      let maxFaceMorphTargets = 0;
+      for (const mesh of parsed.json.meshes ?? []) {
+        const count = mesh.primitives?.[0]?.targets?.length ?? 0;
+        if (/face|head/i.test(mesh.name ?? '')) maxFaceMorphTargets = Math.max(maxFaceMorphTargets, count);
+      }
+      expect(maxFaceMorphTargets).toBeGreaterThanOrEqual(MIN_FACE_MORPH_TARGETS);
+      const materialNames = new Set((parsed.json.materials ?? []).map((m) => m.name ?? ''));
+      expect(materialNames.has('Neeko_Eye_Iris')).toBe(true);
+      expect(materialNames.has('Neeko_Eye_Cornea')).toBe(true);
+      expect(materialNames.has('Neeko_Hair_Bangs')).toBe(true);
+      expect(materialNames.has('Mat_Sclera')).toBe(true);
+      expect(materialNames.has('Mat_LipRim')).toBe(true);
+    });
   });
 
   it('verifies bundled Live2D asset sets (v3 default + classic-v2) match sets.json and stay runtime-complete', () => {

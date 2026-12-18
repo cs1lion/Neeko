@@ -147,3 +147,23 @@ Config lives in [scripts/retarget_config.json](../scripts/retarget_config.json) 
     --part OutfitB_Gloves \
     --input-glb assets/redesign/hunyuan_inputs/replacements/OutfitB_Gloves.glb
   ```
+
+## Dual VRM candidates
+
+2026-12-18 本地评审，详见 [双 VRM 视效与创意方案](DUAL_VRM_ART_DIRECTION.md)。本节只适用于候选，正式 manifest 和下载标签维持原值。
+
+| 文件 | 原始 bytes → 候选 bytes | 单模型 DC / TRI 前后相同 | 候选 SHA-256 |
+| --- | --- | --- | --- |
+| neeko_v3.vrm | 19,792,976 → 24,569,564 (+24.1%) | 6 / 80,696 | `0c2f5a8d6977a7e48c81328ab238f5fa28f54296e4281a28dafdd999f4810bc0` |
+| neeko_g4_v2.vrm | 25,271,104 → 24,578,376 (−2.7%) | 47 / 181,019 | `74b106d14b718de3d28817e05cfa69ebde4a7b26073bc11ffe220a6a99feb862` |
+
+本机 `.eval-results/dual-vrm/` 中，source 为按正式 manifest 核验的原件，final/neeko_v3.vrm 和 release/neeko_g4_v2.vrm 为本轮候选。report/room.html 为房间对比页，report/index.html 保留上轮记录。最终 v3 内壁修正复用了本轮已编码的 KTX2，直接更新 POSITION 并重新封装，完整重建的 JSON 排列及文件哈希可能不同。完整性测试仅在对应候选存在时执行。重建需要匹配的 v3 原始贴图、G7 PNG 母版、Python NumPy/OpenCV/Pillow 和 slim-neeko-vrm.mjs 的本地编码依赖。取得改作授权后，在仓库根目录使用独立的新输出目录。
+
+```powershell
+$out = ".eval-results/dual-vrm/rebuild-$([guid]::NewGuid())"
+New-Item -ItemType Directory -Path $out
+python -I scripts/derived/build_dual_vrm.py --source .eval-results/dual-vrm/source --textures D:/charakuru-2.0.0/neeko_v3_base/tripo_final/textures --classic assets/derived/neeko_g7_v1/neeko_g4_v2_png.vrm --output $out
+Get-FileHash "$out/*.vrm" -Algorithm SHA256
+```
+
+两份元数据均为 `allowRedistribution=false`、`modification=prohibited`。G7 另有 `avatarPermission=onlyAuthor` 和作者占位符 `__CHARAKIT_REVIEW__`。先核验作者、改作和公开再分发授权，在真机复核口腔、光照和热稳定性。经 DeferredApproval 确认新标签后才可发布，保留旧 Release。上传后回读校验字节数和 SHA-256，再同步 manifest 的 bytes、sizeMb、sha256、releaseTag 与 onboarding 下载测试。
