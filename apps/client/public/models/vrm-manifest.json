@@ -10,10 +10,10 @@
       "shortLabel": "Neeko v3（默认）",
       "filename": "neeko_v3.vrm",
       "url": "/models/neeko_v3.vrm",
-      "bytes": 19792976,
-      "sizeMb": 18.9,
-      "sha256": "88a5b528a1f443f1638cd32340b5eee24932635c7f7dfe57f72ac4ddc86dd03e",
-      "releaseTag": "assets-vrm-v3",
+      "bytes": 24569324,
+      "sizeMb": 23.4,
+      "sha256": "3dc4b0df1e20bad5b29eb72816edf680d5d463bbf27cba24a8b86e7500e92197",
+      "releaseTag": "assets-vrm-v3-20261218",
       "downloadCommand": "pnpm assets:vrm"
     },
     {
@@ -22,10 +22,10 @@
       "shortLabel": "G7 经典",
       "filename": "neeko_g4_v2.vrm",
       "url": "/models/neeko_g4_v2.vrm",
-      "bytes": 25271104,
-      "sizeMb": 24.1,
-      "sha256": "22d908ac4aff6532694737aa4e64adda1ce82af9a7d4a735b5b7b80beade347d",
-      "releaseTag": "assets-vrm-g7",
+      "bytes": 24578380,
+      "sizeMb": 23.4,
+      "sha256": "66f865193a40791b09e666ad8487cd13e947f1ea4777252508f7cb0b605bb1cd",
+      "releaseTag": "assets-vrm-g7-20261218",
       "downloadCommand": "pnpm assets:vrm --set g7"
     }
   ]

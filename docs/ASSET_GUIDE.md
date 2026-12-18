@@ -10,13 +10,13 @@ Canonical reference for Neeko's VRM 1.0 character look-dev (`LookDev V2`), Blend
 
 | 维度 | 默认（新） | 经典（可切换） | 位置 / 切换入口 |
 | :--- | :--- | :--- | :--- |
-| **3D VRM** | `neeko_v3.vrm`：`Neeko v3 · Cream Celestial Cat-Girl`（18 预设 + 47 自定义表情，54 humanoid 骨，26 morph，4 `tripo_mat_*` 材质 / 4 张 JPEG，19,792,976 B，Release `assets-vrm-v3` / `assets-vrm`，SHA-256 `88a5b528…dd03e`） | `neeko_g4_v2.vrm`：G7 LookDev（`Neeko_Devil_Catgirl`，KTX2，25,271,104 B，Release `assets-vrm-g7` / `assets-vrm`，SHA-256 `22d908ac…347d`） | `apps/client/public/models/`（`vrm-manifest.json` 统一管理，`.vrm` 不入 Git）；Creator Drawer「外观 → 角色形象套装 / 独立 3D 模型」、`?character=v3\|classic` / `?model=v3\|g7` |
+| **3D VRM** | `neeko_v3.vrm`：`Neeko v3 · Cream Celestial Cat-Girl`（18 预设 + 47 自定义表情，54 humanoid 骨，26 morph，4 `Neeko_V3_*` MToon 材质 / 4 张 KTX2 贴图，24,569,324 B，Release `assets-vrm-v3-20261218`（pre-release），SHA-256 `3dc4b0df…92197`） | `neeko_g4_v2.vrm`：G7 LookDev（`Neeko_Devil_Catgirl`，KTX2，24,578,380 B，Release `assets-vrm-g7-20261218`（pre-release），SHA-256 `66f86519…bb1cd`） | `apps/client/public/models/`（`vrm-manifest.json` 统一管理，`.vrm` 不入 Git）；Creator Drawer「外观 → 角色形象套装 / 独立 3D 模型」、`?character=v3\|classic` / `?model=v3\|g7` |
 | **2D Live2D** | `apps/client/public/neeko-assets/v3/`：v3.7（20 张 Nano Banana 3 分层板重切 + 4K 露出层，57 部件 / 6,285 顶点 / 10,172 三角，`15.01 MiB`，单文件均 < 2 MiB，含 `:3` 猫嘴 / 鼓嘴 / 连肩比心挥手比耶飞吻姿态件，Release `assets-live2d-v3`） | `apps/client/public/neeko-assets/classic-v2/`：经典 v2（manifest 59 部件 / 6,503 顶点 / 10,196 三角，62 PNG，10.66 MiB） | `apps/client/public/neeko-assets/sets.json`（`default: "v3"`）；2D 舞台左上角「立绘」胶囊、`?live2d=v3` / `?live2d=classic-v2` |
 
 **外部工作区 → Neeko 更新流程**
 - 2D：在 `D:\Neeko-Live2D\v3` 重新导出后运行 `pnpm assets:live2d --set v3 --from D:/Neeko-Live2D/v3`（只拷 manifest / meshes / manifest 引用的 PNG，自动清理多余 PNG），`--check` 复核后提交，并同步打包上传 Release `assets-live2d-v3`。实时调试可设 `NEEKO_LIVE2D_V3_ROOT=D:/Neeko-Live2D/v3`（经典版用 `NEEKO_LIVE2D_ROOT=D:/Neeko-Live2D`）。
-- 3D：在 `D:\charakuru-2.0.0\neeko_v3_base` 重新导出 VRM → 覆盖 `apps/client/public/models/neeko_v3.vrm` → `gh release upload assets-vrm-v3 apps/client/public/models/neeko_v3.vrm --clobber` → 更新 `apps/client/public/models/vrm-manifest.json` 的 `bytes/sha256` → `pnpm assets:vrm --set v3 --check`。
-- 注意：`neeko_v3.vrm` 元数据仍为 `allowRedistribution: false` / `modification: prohibited`；对外分发前需在母版 `.blend` 填写许可后重导。
+- 3D：在 `D:\charakuru-2.0.0\neeko_v3_base` 重新导出 VRM → 覆盖 `apps/client/public/models/neeko_v3.vrm` → 经负责人确认许可后用 `scripts/derived/patch-vrm-license.mjs` 修正元数据 → 创建/更新经确认的新 Release 标签（当前 `assets-vrm-v3-20261218`，保留旧标签）→ 更新 `apps/client/public/models/vrm-manifest.json` 的 `bytes/sha256/releaseTag` → `pnpm assets:vrm --set v3 --check`。
+- 注意：旧正式模型与母版 `.blend` 仍保留原授权文本；2026-12-18 经负责人确认的候选发布版元数据已由 `scripts/derived/patch-vrm-license.mjs` 修正并记录于下方 Dual VRM candidates 小节，旧 Release 未覆盖。
 
 ---
 
@@ -150,14 +150,23 @@ Config lives in [scripts/retarget_config.json](../scripts/retarget_config.json) 
 
 ## Dual VRM candidates
 
-2026-12-18 本地评审，详见 [双 VRM 视效与创意方案](DUAL_VRM_ART_DIRECTION.md)。本节只适用于候选，正式 manifest 和下载标签维持原值。
+2026-12-18 本地评审，详见 [双 VRM 视效与创意方案](DUAL_VRM_ART_DIRECTION.md)。候选已于 2026-12-18 经负责人确认授权范围后修正元数据，以 pre-release 发布到新标签并同步 manifest；旧 Release `assets-vrm-v3` / `assets-vrm-g7` 原样保留。
 
-| 文件 | 原始 bytes → 候选 bytes | 单模型 DC / TRI 前后相同 | 候选 SHA-256 |
-| --- | --- | --- | --- |
-| neeko_v3.vrm | 19,792,976 → 24,569,564 (+24.1%) | 6 / 80,696 | `0c2f5a8d6977a7e48c81328ab238f5fa28f54296e4281a28dafdd999f4810bc0` |
-| neeko_g4_v2.vrm | 25,271,104 → 24,578,376 (−2.7%) | 47 / 181,019 | `74b106d14b718de3d28817e05cfa69ebde4a7b26073bc11ffe220a6a99feb862` |
+| 文件 | 原始 bytes → 修正后发布 bytes | 单模型 DC / TRI 前后相同 | 修正前候选 SHA-256 | 发布版 SHA-256（已回读） |
+| --- | --- | --- | --- | --- |
+| neeko_v3.vrm | 19,792,976 → 24,569,324 | 6 / 80,696 | `0c2f5a8d…10bc0` | `3dc4b0df1e20bad5b29eb72816edf680d5d463bbf27cba24a8b86e7500e92197` |
+| neeko_g4_v2.vrm | 25,271,104 → 24,578,380 | 47 / 181,019 | `74b106d1…feb862` | `66f865193a40791b09e666ad8487cd13e947f1ea4777252508f7cb0b605bb1cd` |
 
-本机 `.eval-results/dual-vrm/` 中，source 为按正式 manifest 核验的原件，final/neeko_v3.vrm 和 release/neeko_g4_v2.vrm 为本轮候选。report/room.html 为房间对比页，report/index.html 保留上轮记录。最终 v3 内壁修正复用了本轮已编码的 KTX2，直接更新 POSITION 并重新封装，完整重建的 JSON 排列及文件哈希可能不同。完整性测试仅在对应候选存在时执行。重建需要匹配的 v3 原始贴图、G7 PNG 母版、Python NumPy/OpenCV/Pillow 和 slim-neeko-vrm.mjs 的本地编码依赖。取得改作授权后，在仓库根目录使用独立的新输出目录。
+发布标签：`assets-vrm-v3-20261218`、`assets-vrm-g7-20261218`（均 `prerelease=true`，待 iPhone Safari / 完整 HUD / 全身远景复核后转正式）。本机 `.eval-results/dual-vrm/`：`source/` 为按旧 manifest 核验的原件，`prepatch/` 保留修正前候选，`publish/` 为上传版，`final/neeko_v3.vrm` 与 `release/neeko_g4_v2.vrm` 已同步为发布版；`report/` 保留评审图像。
+
+授权修正依据：两份资产由项目/角色负责人（GitHub `cs1lion`）按仓库资产溯源（`docs/rendering/ASSET_PROVENANCE_AND_AUDIT.md` §1.4）确认，G7 的 `__CHARAKIT_REVIEW__` 与 `version="undefined"` 是 Charakuru 审查导出占位符。2026-12-18 负责人经确认：`authors=["cs1lion"]`、`version="1.0.0"`、`allowRedistribution=true`、`modification="allowModificationRedistribution"`、`avatarPermission="everyone"`、`commercialUsage="personalNonProfit"`、`creditNotation="required"`、四项 `allow*Usage=false`。母版 `.blend` 与旧 Release 不改动；修正只针对衍生发布候选，使用 `scripts/derived/patch-vrm-license.mjs` 仅重写 GLB JSON 的 `VRMC_vrm.meta`，BIN chunk（几何/贴图/骨架）逐字节不变；脚本校验禁止覆盖原文件、占位作者与非法枚举值。
+
+```powershell
+node scripts/derived/patch-vrm-license.mjs --input <candidate.vrm> --output <patched.vrm> --meta <owner-approved-meta.json> --expect-sha256 <candidate-sha256>
+Get-FileHash <patched.vrm> -Algorithm SHA256
+```
+
+原始候选重建：最终 v3 内壁修正复用了本轮已编码的 KTX2，直接更新 POSITION 并重新封装，完整重建的 JSON 排列及文件哈希可能不同。完整性测试仅在对应候选存在时执行。重建需要匹配的 v3 原始贴图、G7 PNG 母版、Python NumPy/OpenCV/Pillow 和 slim-neeko-vrm.mjs 的本地编码依赖。在仓库根目录使用独立的新输出目录：
 
 ```powershell
 $out = ".eval-results/dual-vrm/rebuild-$([guid]::NewGuid())"
@@ -166,4 +175,4 @@ python -I scripts/derived/build_dual_vrm.py --source .eval-results/dual-vrm/sour
 Get-FileHash "$out/*.vrm" -Algorithm SHA256
 ```
 
-两份元数据均为 `allowRedistribution=false`、`modification=prohibited`。G7 另有 `avatarPermission=onlyAuthor` 和作者占位符 `__CHARAKIT_REVIEW__`。先核验作者、改作和公开再分发授权，在真机复核口腔、光照和热稳定性。经 DeferredApproval 确认新标签后才可发布，保留旧 Release。上传后回读校验字节数和 SHA-256，再同步 manifest 的 bytes、sizeMb、sha256、releaseTag 与 onboarding 下载测试。
+重建出的无授权修正原件仍需按上方流程由负责人确认后运行 `patch-vrm-license.mjs`，回读校验字节数和 SHA-256，再同步 manifest 的 bytes、sizeMb、sha256、releaseTag 与 onboarding 下载测试。上传前应保持旧 Release 不变，新标签以 pre-release 发布并待真机复核后转正式。

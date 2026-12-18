@@ -4,8 +4,8 @@
  * `apps/client/public/models/`.
  *
  * Asset sets (default: v3):
- *   v3 -> neeko_v3.vrm       (Release assets-vrm-v3, default Neeko v3 model)
- *   g7 -> neeko_g4_v2.vrm    (Release assets-vrm-g7, classic G7 model)
+ *   v3 -> neeko_v3.vrm       (Release assets-vrm-v3-20261218, default Neeko v3 model)
+ *   g7 -> neeko_g4_v2.vrm    (Release assets-vrm-g7-20261218, classic G7 model)
  *
  * Flags:
  *   --set <v3|g7|all>  Select asset set(s) to fetch/check (default: v3)

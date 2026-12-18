@@ -106,9 +106,13 @@ interface GlbJson {
       meta?: {
         thumbnailImage?: number;
         name?: string;
+        version?: string;
+        authors?: string[];
         allowRedistribution?: boolean;
         modification?: string;
         avatarPermission?: string;
+        commercialUsage?: string;
+        creditNotation?: string;
       };
       humanoid?: {
         humanBones?: Record<string, { node?: number }>;
@@ -618,6 +622,11 @@ describe('VRM KTX2 runtime & GPU VRAM budget guard', () => {
     expect(extensionsUsed).toContain('VRMC_vrm');
     expect(extensionsUsed).toContain('KHR_texture_basisu');
     expect(parsed.json.extensions?.VRMC_vrm?.specVersion).toBe('1.0');
+    expect(parsed.json.extensions?.VRMC_vrm?.meta?.version).toBe('1.0.0');
+    expect(parsed.json.extensions?.VRMC_vrm?.meta?.authors).toEqual(['cs1lion']);
+    expect(parsed.json.extensions?.VRMC_vrm?.meta?.allowRedistribution).toBe(true);
+    expect(parsed.json.extensions?.VRMC_vrm?.meta?.modification).toBe('allowModificationRedistribution');
+    expect(parsed.json.extensions?.VRMC_vrm?.meta?.avatarPermission).toBe('everyone');
     let maxFaceMorphTargets = 0;
     for (const mesh of parsed.json.meshes ?? []) {
       const count = mesh.primitives?.[0]?.targets?.length ?? 0;
@@ -639,8 +648,14 @@ describe('VRM KTX2 runtime & GPU VRAM budget guard', () => {
     expect(extensionsUsed).toContain('VRMC_vrm');
     expect(extensionsUsed).toContain('VRMC_materials_mtoon');
     expect(extensionsUsed).toContain('VRMC_springBone');
+    expect(extensionsUsed).toContain('KHR_texture_basisu');
     expect(parsed.json.extensions?.VRMC_vrm?.specVersion).toBe('1.0');
     expect(parsed.json.extensions?.VRMC_vrm?.meta?.name).toBe('Neeko v3 · Cream Celestial Cat-Girl');
+    expect(parsed.json.extensions?.VRMC_vrm?.meta?.version).toBe('1.0.0');
+    expect(parsed.json.extensions?.VRMC_vrm?.meta?.authors).toEqual(['cs1lion']);
+    expect(parsed.json.extensions?.VRMC_vrm?.meta?.allowRedistribution).toBe(true);
+    expect(parsed.json.extensions?.VRMC_vrm?.meta?.modification).toBe('allowModificationRedistribution');
+    expect(parsed.json.extensions?.VRMC_vrm?.meta?.avatarPermission).toBe('everyone');
 
     const humanBones = Object.keys(parsed.json.extensions?.VRMC_vrm?.humanoid?.humanBones ?? {});
     expect(humanBones.length).toBe(54);
@@ -652,6 +667,12 @@ describe('VRM KTX2 runtime & GPU VRAM budget guard', () => {
 
     const images = parsed.json.images ?? [];
     expect(images.length).toBe(4);
+    expect(images.map((img) => img.name)).toEqual([
+      'upper_body_basecolor',
+      'lower_body_basecolor',
+      'head_basecolor',
+      'hair_basecolor',
+    ]);
     for (const img of images) {
       const bv = parsed.json.bufferViews?.[img.bufferView ?? -1];
       expect(bv).toBeDefined();
@@ -659,7 +680,7 @@ describe('VRM KTX2 runtime & GPU VRAM budget guard', () => {
       const header = parseImageHeader(bytes);
       expect(header.width).toBeGreaterThan(0);
       expect(header.height).toBeGreaterThan(0);
-      expect(img.mimeType).toBe('image/jpeg');
+      expect(img.mimeType).toBe('image/ktx2');
     }
 
     const meshes = parsed.json.meshes ?? [];
@@ -677,7 +698,12 @@ describe('VRM KTX2 runtime & GPU VRAM budget guard', () => {
 
     const materialNames = (parsed.json.materials ?? []).map((m) => m.name ?? '');
     expect(materialNames.length).toBe(4);
-    expect(materialNames.every((name) => name.startsWith('tripo_mat_'))).toBe(true);
+    expect(materialNames).toEqual([
+      'Neeko_V3_Cloth_Bodice',
+      'Neeko_V3_Cloth_Skirt',
+      'Neeko_V3_Face_Skin',
+      'Neeko_V3_Hair',
+    ]);
   });
 
   describe('optimized dual-VRM candidates (optional local bake output)', () => {
@@ -686,7 +712,7 @@ describe('VRM KTX2 runtime & GPU VRAM budget guard', () => {
     const CANDIDATE_V3 = path.join(REPO_ROOT, '.eval-results/dual-vrm/final/neeko_v3.vrm');
     const CANDIDATE_G7 = path.join(CANDIDATE_DIR, 'neeko_g4_v2.vrm');
 
-    it('verifies the optimized v3 candidate: KTX2 mips, material roles, sparse morphs, ear rig, and preserved license', () => {
+    it('verifies the optimized v3 candidate: KTX2 mips, material roles, sparse morphs, ear rig, and owner-approved license', () => {
       if (!fs.existsSync(CANDIDATE_V3)) return;
       const parsed = parseGlb(CANDIDATE_V3);
       const extensionsUsed = parsed.json.extensionsUsed ?? [];
@@ -696,9 +722,13 @@ describe('VRM KTX2 runtime & GPU VRAM budget guard', () => {
       expect(extensionsUsed).toContain('KHR_texture_basisu');
       expect(parsed.json.extensions?.VRMC_vrm?.specVersion).toBe('1.0');
       expect(parsed.json.extensions?.VRMC_vrm?.meta?.name).toBe('Neeko v3 · Cream Celestial Cat-Girl');
-      expect(parsed.json.extensions?.VRMC_vrm?.meta?.allowRedistribution).toBe(false);
-      expect(parsed.json.extensions?.VRMC_vrm?.meta?.modification).toBe('prohibited');
+      expect(parsed.json.extensions?.VRMC_vrm?.meta?.version).toBe('1.0.0');
+      expect(parsed.json.extensions?.VRMC_vrm?.meta?.authors).toEqual(['cs1lion']);
+      expect(parsed.json.extensions?.VRMC_vrm?.meta?.allowRedistribution).toBe(true);
+      expect(parsed.json.extensions?.VRMC_vrm?.meta?.modification).toBe('allowModificationRedistribution');
       expect(parsed.json.extensions?.VRMC_vrm?.meta?.avatarPermission).toBe('everyone');
+      expect(parsed.json.extensions?.VRMC_vrm?.meta?.commercialUsage).toBe('personalNonProfit');
+      expect(parsed.json.extensions?.VRMC_vrm?.meta?.creditNotation).toBe('required');
 
       const humanBones = Object.keys(parsed.json.extensions?.VRMC_vrm?.humanoid?.humanBones ?? {});
       expect(humanBones.length).toBe(54);
@@ -751,16 +781,20 @@ describe('VRM KTX2 runtime & GPU VRAM budget guard', () => {
       ]);
     });
 
-    it('verifies the optimized G7 candidate: ear rig, sparse morphs, materials, and preserved license', () => {
+    it('verifies the optimized G7 candidate: ear rig, sparse morphs, materials, and owner-approved license', () => {
       if (!fs.existsSync(CANDIDATE_G7)) return;
       const parsed = parseGlb(CANDIDATE_G7);
       const extensionsUsed = parsed.json.extensionsUsed ?? [];
       expect(extensionsUsed).toContain('VRMC_vrm');
       expect(extensionsUsed).toContain('KHR_texture_basisu');
       expect(parsed.json.extensions?.VRMC_vrm?.specVersion).toBe('1.0');
-      expect(parsed.json.extensions?.VRMC_vrm?.meta?.allowRedistribution).toBe(false);
-      expect(parsed.json.extensions?.VRMC_vrm?.meta?.modification).toBe('prohibited');
-      expect(parsed.json.extensions?.VRMC_vrm?.meta?.avatarPermission).toBe('onlyAuthor');
+      expect(parsed.json.extensions?.VRMC_vrm?.meta?.version).toBe('1.0.0');
+      expect(parsed.json.extensions?.VRMC_vrm?.meta?.authors).toEqual(['cs1lion']);
+      expect(parsed.json.extensions?.VRMC_vrm?.meta?.allowRedistribution).toBe(true);
+      expect(parsed.json.extensions?.VRMC_vrm?.meta?.modification).toBe('allowModificationRedistribution');
+      expect(parsed.json.extensions?.VRMC_vrm?.meta?.avatarPermission).toBe('everyone');
+      expect(parsed.json.extensions?.VRMC_vrm?.meta?.commercialUsage).toBe('personalNonProfit');
+      expect(parsed.json.extensions?.VRMC_vrm?.meta?.creditNotation).toBe('required');
 
       assertEarBoneRig(parsed, 124);
       expect(hasNodeNamed(parsed, 'LeftCatEar_Base')).toBe(true);

@@ -2,14 +2,14 @@
 
 > **Rule**: Strictly ≤80 lines. Update at the end of every session/PR so any new session recovers exact progress in <2 minutes.
 
-- **Last Updated**: 2026-12-18 (`main` + PR #100 dual-VRM performance: v3 oral cavity/expressions, G7 sweetheart/single-silver-trim matte bodice + grey-waist fix, 3 room window-light looks; formal VRM release unchanged)
-- **Active Plan**: **Dual VRM Performance Polish** `[x]` merged via PR #100; next track is real iPhone Safari verification, optional live voice calibration ([docs/FAST_BRAIN_V2_PLAN.md](FAST_BRAIN_V2_PLAN.md)), and P1 debt triage ([growth review](audit/growth-architecture-review-2026-12-16.md)).
-- **Current Slice**: **Dual VRM Performance Polish (PR #100)** `[x]` — v3 oral cavity + mouth/blink override normalization, G7 client-shader bodice restyle gated by `isG7Layout`, room cream/neon/sunset looks with window rays, wall spill texture, contact shadow and dimmer screens; candidate VRM releases remain local-only pending rights & DeferredApproval.
+- **Last Updated**: 2026-12-18 (`main` + PR #100 dual-VRM performance; owner-approved VRM license metadata corrected and pre-releases `assets-vrm-v3-20261218` / `assets-vrm-g7-20261218` published with manifest synced)
+- **Active Plan**: **Dual VRM Performance Polish** `[x]` merged via PR #100 and pre-release assets published; next track is real iPhone Safari / full HUD / full-body verification (then promote pre-releases to formal), optional live voice calibration ([docs/FAST_BRAIN_V2_PLAN.md](FAST_BRAIN_V2_PLAN.md)), and P1 debt triage ([growth review](audit/growth-architecture-review-2026-12-16.md)).
+- **Current Slice**: **Dual VRM Release Metadata & Pre-release** `[x]` — v3/G7 candidate metadata corrected with owner approval (`authors=cs1lion`, `version=1.0.0`, `allowRedistribution=true`, `modification=allowModificationRedistribution`, `avatarPermission=everyone`, `commercialUsage=personalNonProfit`, `creditNotation=required`) via `scripts/derived/patch-vrm-license.mjs` (JSON meta only, BIN byte-identical); uploaded as pre-releases, readback hashes verified, manifest/onboarding tests synced; old `assets-vrm-v3` / `assets-vrm-g7` releases preserved.
 - **Project Board (SSOT)**: [Neeko Evolution Board #1](https://github.com/users/cs1lion/projects/1) (sync at M-stage milestones per D-07)
-- **Green Gate Baseline**: `pnpm typecheck` 14/14 PASS; `pnpm lint:arch` 14/14 PASS; `pnpm ci:hygiene` PASS; `pnpm capabilities:check` PASS (32/32); `pnpm test:unit --maxWorkers=2` PASS (195 files / 1141 tests); `pnpm test:platform` PASS (5/5, CI); `@neeko/client` & `@neeko/showcase` builds PASS; `assets:live2d --set all --check` PASS (`v3` 57 parts / `classic-v2` 59 parts).
+- **Green Gate Baseline**: `pnpm typecheck` 14/14 PASS; `pnpm lint:arch` 14/14 PASS; `pnpm ci:hygiene` PASS; `pnpm capabilities:check` PASS (32/32); `pnpm test:unit --maxWorkers=2` PASS (196 files / 1143 tests); `pnpm test:platform` PASS (5/5, CI); `@neeko/client` & `@neeko/showcase` builds PASS; `assets:vrm --set all --check` PASS (new hashes); `assets:live2d --set all --check` PASS (`v3` 57 parts / `classic-v2` 59 parts).
 - **Workspace Snapshot**:
-  - `D:\Neeko-project` on `main` — clean single worktree (feature branch and `.worktrees/main` removed after PR #100 merge).
-  - Release tags `assets-vrm-v3`, `assets-vrm-g7`, and `assets-live2d-v3` published; `classic-v2` (59 parts / 8.74 MiB) & `v3` (57 parts / 15.01 MiB) synced & verified in WebGL2.
+  - `D:\Neeko-project` on `main` — clean single worktree.
+  - Release tags `assets-vrm-v3-20261218` & `assets-vrm-g7-20261218` (pre-release, pending device verification), `assets-vrm-v3` & `assets-vrm-g7` (old source assets preserved), and `assets-live2d-v3` published; `classic-v2` (59 parts / 8.74 MiB) & `v3` (57 parts / 15.01 MiB) synced & verified in WebGL2.
 
 ## 1. Completed Flow-Closure Slices
 - **M0** `[x]`: orchestrator checkpoint `d45ec02`, docs `2ee66b8`, agent-base merge `fa17d97`, L4 security paths + Rule 12 `48ba206`, orchestrator rebase `3f575f9`.
@@ -31,7 +31,7 @@
 - **Room UX Polish (PR-6)** `[x]`: merged via PR #98 (`fa42d9c`) — authenticated `/ws` `room.chat` pipeline with `roomOnly` reply isolation (`RoomChatCapsule`), mobile `< sm` HUD streamlining (`ConnectionBadge`, `Live2DCanvas`, compact dock), and 2D/3D `CreatorDrawer` control separation (`getCreatorDrawerCapabilities`).
 
 ## 2. Next Concrete Step
-- 2026-12-18 · PR #100 · [Dual VRM review](DUAL_VRM_ART_DIRECTION.md) & [hashes](ASSET_GUIDE.md#dual-vrm-candidates). v3 oral cavity/expressions + G7 sweetheart single-silver-trim matte bodice & grey-waist fix + 3 room looks/window rays/touch sheen/stars. Mobile front/neon side checked in client; full HUD and full-body distant view remain unverified. Review fixes: G7 cloth shader gated by `isG7Layout`; ear pulse reset only on ear hits; lid clear on suppression. Public models unchanged. Next verify rights, iPhone Safari and DeferredApproval before any release upload.
+- 2026-12-18 · PR #100 + VRM release metadata fix · [Dual VRM review](DUAL_VRM_ART_DIRECTION.md) & [hashes/license](ASSET_GUIDE.md#dual-vrm-candidates). Pre-releases `assets-vrm-v3-20261218` / `assets-vrm-g7-20261218` uploaded (readback sha256 `3dc4b0df…92197` v3 24,569,324 B, `66f86519…bb1cd` G7 24,578,380 B) and manifest/onboarding tests synced; old releases preserved. Remaining: real iPhone Safari + full HUD + full-body verification, then promote both pre-releases to formal (`gh release edit <tag> --prerelease=false`) and refresh docs.
 1. Verify v3 VRM/Live2D, dual-character switching, `room.chat` (`roomOnly`), mobile HUD layout, and 2D/3D `CreatorDrawer` in real iPhone Safari & desktop browsers.
 2. Optional live calibration of `NEEKO_FAST_DECISION_PROVIDER=gemini-decision` + `NEEKO_VOICE_ADAPTIVE_ENDPOINT=true` against Chinese voice samples.
 3. Optional P1 follow-up: evaluate IM 10% escalation Decision API adapter in `apps/brain` (zero changes to `packages/memory`).
