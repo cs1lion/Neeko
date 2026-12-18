@@ -1,4 +1,5 @@
 import type * as THREE from 'three';
+import { createRoomLightState } from './room-light.js';
 import {
   createIdleAmbientState,
   DEFAULT_CYBER_CREAM_LOFT_BLUEPRINT,
@@ -82,12 +83,15 @@ export interface SceneBridge {
   scaledFrameDeltaSec: number;
   outfitTransitionSeq: number;
   lookDevQa: LookDevQaState;
+  readonly roomLight: ReturnType<typeof createRoomLightState>;
   renderingProfileId: ClientRenderingProfileId;
 
   /** Lightweight invisible proxy meshes raycasted on tap (0 draw calls). */
   proxyColliders: {
     head: THREE.Object3D | null;
     chest: THREE.Object3D | null;
+    leftEar: THREE.Object3D | null;
+    rightEar: THREE.Object3D | null;
   };
   propColliders: Partial<Record<InteractiveTargetId, THREE.Object3D | null>>;
   activeCamera: THREE.Camera | null;
@@ -173,10 +177,13 @@ export function createSceneBridge(
     scaledFrameDeltaSec: 1 / 60,
     outfitTransitionSeq: 0,
     lookDevQa: createDefaultLookDevQaState(),
+    roomLight: createRoomLightState(),
     renderingProfileId: 'g7_anime',
     proxyColliders: {
       head: null,
       chest: null,
+      leftEar: null,
+      rightEar: null,
     },
     propColliders: {},
     activeCamera: null,

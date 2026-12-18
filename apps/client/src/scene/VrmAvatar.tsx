@@ -54,7 +54,8 @@ import {
   disposeAvatarQaMaterialCache,
   type AvatarQaMaterialCache,
 } from './lookdev-qa-materials.js';
-import { computeTurntableLightPositionInto, type LookDevViewMode } from '../engine/lookdev-qa.js';
+import type { LookDevViewMode } from '../engine/lookdev-qa.js';
+import { bindRoomSheen } from './room-light.js';
 import { applyLookTuningToMToonSnapshots, type LoadedVrmAsset } from './vrm-loader.js';
 import {
   bindMultiChannelVrmaClipsToVrm,
@@ -130,7 +131,7 @@ function createHeadVfxState(): Record<VfxHeadExpression, { progress: number; act
 function isOutlineMesh(mesh: THREE.Mesh): boolean {
   if (mesh.name.toLowerCase().includes('outline')) return true;
   const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-  return mats.some(
+  return mats.length > 0 && mats.every(
     (mat) =>
       mat.side === THREE.BackSide ||
       (mat as unknown as { isOutline?: boolean }).isOutline === true,
@@ -150,6 +151,8 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
   const rootRef = useRef<THREE.Group>(null);
   const headProxyRef = useRef<THREE.Mesh>(null);
   const chestProxyRef = useRef<THREE.Mesh>(null);
+  const leftEarProxyRef = useRef<THREE.Mesh>(null);
+  const rightEarProxyRef = useRef<THREE.Mesh>(null);
   const sparklePointsRef = useRef<THREE.Points>(null);
 
   const synthWeightsRef = useRef(createSynthesizedVrmWeights());
@@ -283,6 +286,15 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
+    // Feather each point into a four-point star, including the existing outfit burst.
+    material.onBeforeCompile = (shader: THREE.WebGLProgramParametersWithUniforms) => {
+      shader.fragmentShader = shader.fragmentShader.replace('#include <map_particle_fragment>', `
+        #include <map_particle_fragment>
+        vec2 p = abs(gl_PointCoord * 2.0 - 1.0);
+        float star = pow(p.x, .54) + pow(p.y, .54);
+        diffuseColor.a *= 1.0 - smoothstep(.48, 1.0, star);
+      `);
+    };
     return { geometry, material, positions, posAttr, angles, radii, baseY };
   }, []);
 
@@ -418,8 +430,11 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
     bridge.runtime.setHeadHeightOffsetM(asset.metrics.headY);
     bridge.runtime.resetAvatarFade();
     asset.vrm.springBoneManager?.reset();
-    bridge.proxyColliders.head = headProxyRef.current;
-    bridge.proxyColliders.chest = chestProxyRef.current;
+    const head = headProxyRef.current;
+    const chest = chestProxyRef.current;
+    const leftEar = leftEarProxyRef.current;
+    const rightEar = rightEarProxyRef.current;
+    Object.assign(bridge.proxyColliders, { head, chest, leftEar, rightEar });
 
     // Desktop-tier real-time shadows: Head, Hair, Body, and Spring accessories all cast clean shadows
     asset.vrm.scene.traverse((obj) => {
@@ -446,14 +461,15 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
       if (qaCacheRef.current === qaCache) {
         qaCacheRef.current = null;
       }
-      if (bridge.proxyColliders.head === headProxyRef.current) {
-        bridge.proxyColliders.head = null;
-      }
-      if (bridge.proxyColliders.chest === chestProxyRef.current) {
-        bridge.proxyColliders.chest = null;
-      }
+      const proxies = bridge.proxyColliders;
+      if (proxies.head === head) proxies.head = null;
+      if (proxies.chest === chest) proxies.chest = null;
+      if (proxies.leftEar === leftEar) proxies.leftEar = null;
+      if (proxies.rightEar === rightEar) proxies.rightEar = null;
     };
   }, [asset, bridge]);
+
+  useEffect(() => bindRoomSheen(asset.mtoonSnapshots, bridge.roomLight, asset.isG7Layout), [asset, bridge]);
 
   useFrame(() => {
     const profiler = bridge.frameProfiler;
@@ -544,6 +560,7 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
       if (outfitBurstRemainingRef.current > 0) {
         const u = 1 - outfitBurstRemainingRef.current / OUTFIT_BURST_SEC;
         sparklePointsRef.current.visible = true;
+        sparkleResources.material.size = .052;
         sparkleResources.material.opacity = Math.sin(Math.PI * u) * 0.92;
         const pos = sparkleResources.positions;
         for (let i = 0; i < SPARKLE_COUNT; i++) {
@@ -629,7 +646,7 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
           desiredClip = 'sit_idle';
         }
 
-        const playRes = multiMixer.playChannelClip(ch, desiredClip, baseClipKey);
+        const playRes = multiMixer.playChannelClip(ch, desiredClip, baseClipKey, chView.pokeSeq);
         switched[ch] = switchedFromProcedural || playRes === 'switched';
         multiMixer.setChannelTimeScale(
           ch,
@@ -908,7 +925,11 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
           if (!node) continue;
           const boneName = NORMALIZED_BONE_NAMES[i]!;
           const ch = NORMALIZED_BONE_TO_CHANNEL[boneName];
-          if (embodiment.channels[ch].isExplicitLock) continue;
+          const channelView = embodiment.channels[ch];
+          const activeClip = multiMixer.getChannelActiveKey(ch);
+          // If an optional explicit clip is unavailable, the mixer may be running
+          // the baseline fallback. Keep the procedural poke visible on that channel.
+          if (channelView.isExplicitLock && activeClip === channelView.clip) continue;
           const delta = frame.gestureDeltas[boneName];
           if (delta.x === 0 && delta.y === 0 && delta.z === 0) continue;
           const lim = BONE_LIMITS[boneName];
@@ -1119,7 +1140,8 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
     profiler.beginSubsystem('lookAt');
     if (vrm.lookAt) {
       vrm.lookAt.yaw = frame.gaze.eyeYaw * RAD_TO_DEG;
-      vrm.lookAt.pitch = frame.gaze.eyePitch * RAD_TO_DEG;
+      // Gaze targets are positive up. three-vrm turns the eyes down for positive pitch.
+      vrm.lookAt.pitch = -frame.gaze.eyePitch * RAD_TO_DEG;
     }
     if (cachedBones.leftCatEar) {
       const b = cachedBones.leftCatEar;
@@ -1167,13 +1189,7 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
       asset.browThroughHandle !== null ||
       (asset.faceSdfHandles.length > 0 && cachedBones.headTrackingNode)
     ) {
-      const keyLightDir = computeTurntableLightPositionInto(
-        sdfLightDirScratchRef.current,
-        qa.turntableAzimuthDeg,
-        qa.turntableElevationDeg,
-        3.4,
-        1.1,
-      );
+      const keyLightDir = sdfLightDirScratchRef.current.copy(bridge.roomLight.key);
       keyLightDir.y -= 1.45;
       keyLightDir.normalize();
       if (asset.desktopCelHandles.length > 0) {
@@ -1257,8 +1273,37 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
       }
     }
 
-    // 7. Sync 2 lightweight invisible proxy colliders to head & chest bones
+    // The ear pivot is under the hair. Place each hit sphere halfway to the moving tip.
     const temp = tempWorldPosRef.current;
+    const earOffset = asset.metrics.height * 0.041;
+    if (leftEarProxyRef.current && cachedBones.leftCatEar) {
+      temp.set(-0.018, earOffset, 0);
+      leftEarProxyRef.current.position.copy(cachedBones.leftCatEar.node.localToWorld(temp));
+    }
+    if (rightEarProxyRef.current && cachedBones.rightCatEar) {
+      temp.set(0.018, earOffset, 0);
+      rightEarProxyRef.current.position.copy(cachedBones.rightCatEar.node.localToWorld(temp));
+    }
+    // Reuse the burst buffer and follow the moving ear in the avatar's local space.
+    const light = bridge.roomLight;
+    const ear = light.touchSide > 0 ? leftEarProxyRef.current : rightEarProxyRef.current;
+    if (light.touchSide && light.touchAge < .85 && light.strength > 0 && ear &&
+        rootRef.current && sparklePointsRef.current && outfitBurstRemainingRef.current <= 0) {
+      rootRef.current.worldToLocal(temp.copy(ear.position));
+      const u = light.touchAge / .85;
+      const { positions, angles, posAttr, material } = sparkleResources;
+      sparklePointsRef.current.visible = true;
+      material.size = .028;
+      material.opacity = Math.sin(Math.PI * u) * light.strength;
+      for (let i = 0; i < SPARKLE_COUNT; i++) {
+        const a = angles[i]! + u * 1.8;
+        const radius = (.025 + .095 * u) * (.55 + (i % 5) * .14);
+        positions[i * 3] = temp.x + Math.cos(a) * radius;
+        positions[i * 3 + 1] = temp.y + u * .095 + Math.sin(a) * radius;
+        positions[i * 3 + 2] = temp.z + .035 * Math.sin(i * 2.4);
+      }
+      posAttr.needsUpdate = true;
+    }
     if (headProxyRef.current) {
       if (cachedBones.headTrackingNode) {
         cachedBones.headTrackingNode.getWorldPosition(temp);
@@ -1295,6 +1340,18 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
         />
       </group>
       {/* Lightweight invisible proxy colliders — ONLY targets ever raycasted on tap (0 draw calls) */}
+      {cachedBones.leftCatEar && (
+        <mesh ref={leftEarProxyRef} name="ear-hit-left">
+          <sphereGeometry args={[headRadius * 0.4, 8, 8]} />
+          <meshBasicMaterial visible={false} />
+        </mesh>
+      )}
+      {cachedBones.rightCatEar && (
+        <mesh ref={rightEarProxyRef} name="ear-hit-right">
+          <sphereGeometry args={[headRadius * 0.4, 8, 8]} />
+          <meshBasicMaterial visible={false} />
+        </mesh>
+      )}
       <mesh ref={headProxyRef} position={[0, asset.metrics.headY, 0]}>
         <sphereGeometry args={[headRadius, 8, 8]} />
         <meshBasicMaterial visible={false} />

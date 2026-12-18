@@ -4,6 +4,8 @@ import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { computeTurntableLightPositionInto } from '../engine/lookdev-qa.js';
+import { applyRoomLight } from './room-light.js';
+import { WindowRays } from './WindowRays.js';
 import {
   buildCyberLoftGeometries,
   LOFT_ROOF_PITCH_RAD,
@@ -233,7 +235,7 @@ export function CyberCreamLoft({
       ? new THREE.MeshBasicMaterial({
           map: textures.contactShadow,
           transparent: true,
-          opacity: 0.65,
+          opacity: 0.72,
           depthWrite: false,
         })
       : null;
@@ -465,13 +467,7 @@ export function CyberCreamLoft({
         : animeLayeredLighting
           ? lighting.keyIntensity * (1.25 / 1.15)
           : lighting.keyIntensity;
-      computeTurntableLightPositionInto(
-        keyLightRef.current.position,
-        bridge.lookDevQa.turntableAzimuthDeg,
-        bridge.lookDevQa.turntableElevationDeg,
-        3.4,
-        1.1,
-      );
+      keyLightRef.current.position.copy(bridge.roomLight.key);
     }
     if (fillLightRef.current) {
       if (g7LayeredLighting) {
@@ -528,6 +524,10 @@ export function CyberCreamLoft({
         : animeLayeredLighting
           ? lighting.ambientIntensity * (0.42 / 0.72)
           : lighting.ambientIntensity;
+    }
+    if (keyLightRef.current && fillLightRef.current && rimLightRef.current && hemiLightRef.current) {
+      applyRoomLight(bridge.roomLight, frame.locomotion.yaw, keyLightRef.current,
+        fillLightRef.current, rimLightRef.current, hemiLightRef.current);
     }
     const iblTarget = iblTargetRef.current;
     if (iblTarget) {
@@ -592,6 +592,7 @@ export function CyberCreamLoft({
         lighting.skyBottomRgb[1],
         lighting.skyBottomRgb[2],
       );
+      skyMatRef.current.color.lerp(bridge.roomLight.tint.value, .24 * bridge.roomLight.strength);
     }
     if (skylightSkyMatRef.current) {
       skylightSkyMatRef.current.color.setRGB(
@@ -768,6 +769,7 @@ export function CyberCreamLoft({
       </instancedMesh>
 
       {/* ZONE: Aurora Bay Window (`[-1.26, 1.59, -1.82]`, strictly capped below transom y=2.48) */}
+      <WindowRays bridge={bridge} quality={qualityTier} />
       <group position={[-1.26, 1.59, -1.82]}>
         <mesh position={[0, 0, -0.02]}>
           <planeGeometry args={[1.32, 1.72]} />
@@ -845,15 +847,15 @@ export function CyberCreamLoft({
       {/* ZONE: Desk Screens (1 batched code mesh + 1 HUD screen), Holo Widgets & Mood Board */}
       <mesh position={[0.24, 1.01, -1.441]}>
         <planeGeometry args={[0.47, 0.28]} />
-        <meshBasicMaterial map={textures.monitor.texture ?? undefined} color="#ffffff" />
+        <meshBasicMaterial map={textures.monitor.texture ?? undefined} color="#bcc3da" />
       </mesh>
       <mesh geometry={mergedGeos.codeMonitorScreens}>
-        <meshBasicMaterial map={textures.codeMonitor ?? undefined} color="#ffffff" />
+        <meshBasicMaterial map={textures.codeMonitor ?? undefined} color="#929bb6" />
       </mesh>
       {textures.starHolo && (
         <mesh position={[-0.36, 1.42, -1.815]}>
           <planeGeometry args={[0.24, 0.24]} />
-          <meshBasicMaterial map={textures.starHolo} transparent toneMapped={false} color={HDR_SIGN_TINT} />
+          <meshBasicMaterial map={textures.starHolo} transparent opacity={0.55} toneMapped={false} color="#99a4ca" />
         </mesh>
       )}
       {textures.pixelCatHolo && (

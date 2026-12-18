@@ -101,6 +101,9 @@ export const NeekoCanvas = memo(function NeekoCanvas({
 
       const list = proxyListScratchRef.current;
       list.length = 0;
+      const { leftEar, rightEar } = bridge.proxyColliders;
+      if (leftEar) list.push(leftEar);
+      if (rightEar) list.push(rightEar);
       if (bridge.proxyColliders.head) list.push(bridge.proxyColliders.head);
       if (bridge.proxyColliders.chest) list.push(bridge.proxyColliders.chest);
       for (const propObj of Object.values(bridge.propColliders)) {
@@ -114,14 +117,19 @@ export const NeekoCanvas = memo(function NeekoCanvas({
 
       if (hits.length > 0) {
         const hitObj = hits[0]!.object;
-        if (hitObj === bridge.proxyColliders.head || hitObj === bridge.proxyColliders.chest) {
-          const zone = hitObj === bridge.proxyColliders.head ? 'head' : 'body';
+        const ear = hitObj === leftEar ? 'left' : hitObj === rightEar ? 'right' : undefined;
+        if (ear || hitObj === bridge.proxyColliders.head || hitObj === bridge.proxyColliders.chest) {
+          const zone = hitObj === bridge.proxyColliders.chest ? 'body' : 'head';
           const bodyState = bridge.voiceController?.getCurrentBodyState() ?? {
             posture: bridge.runtime.frame.locomotion.posture,
             outfit: bridge.inputs.outfit ?? bridge.runtime.choreography.getOutfitPreset() ?? 'work',
             lastInteractionSec: 0,
           };
-          bridge.runtime.triggerPoke(zone);
+          bridge.runtime.triggerPoke(zone, ear);
+          if (ear) {
+            bridge.roomLight.touchAge = 0;
+            bridge.roomLight.touchSide = ear === 'left' ? 1 : -1;
+          }
           bridge.runtime.choreography.triggerPokeReaction(zone, bodyState);
           bridge.scheduler.markActivity(performance.now());
           bridge.onPokeVisualCallback?.(zone);

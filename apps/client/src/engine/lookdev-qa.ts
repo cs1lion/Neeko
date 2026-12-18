@@ -11,8 +11,12 @@ export {
   type LookDevFovPreset,
   type LookDevLightingConfig,
   type LookDevLightingPreset,
-  type LookDevQaState,
   type LookDevToneMappingMode,
   type LookDevViewMode,
   type MutableVec3Like,
 } from '@neeko/rendering-core';
+
+export type RoomLook = 'original' | 'cream' | 'neon' | 'sunset';
+export type LookDevQaState = import('@neeko/rendering-core').LookDevQaState & {
+  roomLook?: RoomLook;
+};
