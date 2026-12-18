@@ -2,8 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import dns from 'node:dns/promises';
 import net from 'node:net';
-import { z } from 'zod';
-import type { RemoteTaskArtifactRef } from '@neeko/protocol';
+import {
+  BrowserTaskInputSchema,
+  type BrowserStep,
+  type BrowserTaskInput,
+  type RemoteTaskArtifactRef,
+} from '@neeko/protocol';
 import {
   assertBrowserUrlSafe,
   assertBrowserUrlSafeWithDns,
@@ -29,41 +33,14 @@ import {
  * needing a Chromium binary.
  */
 
-export const BrowserStepSchema = z.object({
-  action: z.enum([
-    // Tier 0 (read-only)
-    'navigate',
-    'extract_text',
-    'snapshot',
-    'screenshot',
-    'scroll',
-    'read_feed',
-    // Tier 1 (outward social change — always need_approval)
-    'post',
-    'reply',
-    'comment',
-    'like',
-    'follow',
-    'send_dm',
-    'submit_form',
-    'upload_file',
-    'click_mutating',
-    // Tier 2 (hard-blocked even with an approval)
-    'export_cookies',
-    'change_account_security',
-  ]),
-  url: z.string().optional(),
-  selector: z.string().optional(),
-  text: z.string().optional(),
-  targetLabel: z.string().optional(),
-});
-export type BrowserStep = z.infer<typeof BrowserStepSchema>;
-
-export const BrowserTaskInputSchema = z.object({
-  steps: z.array(BrowserStepSchema).min(1).max(40),
-  allowedDomains: z.array(z.string().min(1)).max(50).optional(),
-});
-export type BrowserTaskInput = z.infer<typeof BrowserTaskInputSchema>;
+// Backwards-compatible host imports; @neeko/protocol owns the single schema.
+export {
+  BrowserStepActionSchema,
+  BrowserStepSchema,
+  BrowserTaskInputSchema,
+  BROWSER_STEP_ACTIONS,
+} from '@neeko/protocol';
+export type { BrowserStep, BrowserTaskInput } from '@neeko/protocol';
 
 /** Max chars of extracted page text returned to the Brain (full text: log file). */
 const INLINE_TEXT_CHARS = 500;

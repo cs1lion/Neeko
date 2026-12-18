@@ -262,6 +262,22 @@ describe('Wave 3 · Slice 3A — Path Normalization & Traversal Protection', () 
     });
   });
 
+  it.each([
+    ' docs/CURRENT_STATE.md',
+    'docs/CURRENT_STATE.md ',
+    '\tdocs/CURRENT_STATE.md',
+    'docs/CURRENT_STATE.md\n',
+  ])('does not trim surrounding whitespace from path identity %j', (rawPath) => {
+    expect(normalizeRepoPath(rawPath).ok).toBe(false);
+  });
+
+  it('preserves legitimate interior spaces without trimming path segments', () => {
+    expect(normalizeRepoPath('docs/design notes.md')).toEqual({
+      ok: true,
+      normalized: 'docs/design notes.md',
+    });
+  });
+
   it('rejects empty, traversal, absolute, and null-byte paths fail-closed', () => {
     const maliciousPaths = [
       '',
@@ -373,25 +389,49 @@ describe('Wave 3 · Slice 3A — Immutable Security Core & L1-L4 Classification'
 
 describe('Wave 3 · Slice 3A — Diff Tier-Escalation Gate', () => {
   it('allows diffs within or below approvedTier', () => {
-    expect(assertSelfEvoDiffAllowed(['docs/CURRENT_STATE.md'], 'L1')).toEqual({
+    expect(
+      assertSelfEvoDiffAllowed(
+        ['docs/CURRENT_STATE.md'],
+        'L1',
+        ['docs/CURRENT_STATE.md'],
+      ),
+    ).toEqual({
       allowed: true,
       actualTier: 'L1',
       blockedPaths: [],
     });
 
-    expect(assertSelfEvoDiffAllowed(['docs/CURRENT_STATE.md'], 'L2')).toEqual({
+    expect(
+      assertSelfEvoDiffAllowed(
+        ['docs/CURRENT_STATE.md'],
+        'L2',
+        ['docs/CURRENT_STATE.md'],
+      ),
+    ).toEqual({
       allowed: true,
       actualTier: 'L1',
       blockedPaths: [],
     });
 
-    expect(assertSelfEvoDiffAllowed(['apps/brain/src/fts-tokenizer.ts'], 'L2')).toEqual({
+    expect(
+      assertSelfEvoDiffAllowed(
+        ['apps/brain/src/fts-tokenizer.ts'],
+        'L2',
+        ['apps/brain/src/fts-tokenizer.ts'],
+      ),
+    ).toEqual({
       allowed: true,
       actualTier: 'L2',
       blockedPaths: [],
     });
 
-    expect(assertSelfEvoDiffAllowed(['packages/protocol/src/agent-session.ts'], 'L3')).toEqual({
+    expect(
+      assertSelfEvoDiffAllowed(
+        ['packages/protocol/src/agent-session.ts'],
+        'L3',
+        ['packages/protocol/src/agent-session.ts'],
+      ),
+    ).toEqual({
       allowed: true,
       actualTier: 'L3',
       blockedPaths: [],
@@ -400,38 +440,211 @@ describe('Wave 3 · Slice 3A — Diff Tier-Escalation Gate', () => {
 
   it('blocks tier escalation, empty diffs, traversal paths, and L4 hard-blocks', () => {
     // L1 approved rejecting L2 diff
-    const escL2 = assertSelfEvoDiffAllowed(['apps/brain/src/fts-tokenizer.ts'], 'L1');
+    const escL2 = assertSelfEvoDiffAllowed(
+      ['apps/brain/src/fts-tokenizer.ts'],
+      'L1',
+      ['apps/brain/src/fts-tokenizer.ts'],
+    );
     expect(escL2.allowed).toBe(false);
     expect(escL2.actualTier).toBe('L2');
     expect(escL2.blockedPaths).toEqual([]);
     expect(escL2.reason).toBeTruthy();
 
     // L1 approved rejecting L4 diff
-    const escL4 = assertSelfEvoDiffAllowed(['./apps/brain/src/security.ts'], 'L1');
+    const escL4 = assertSelfEvoDiffAllowed(
+      ['./apps/brain/src/security.ts'],
+      'L1',
+      ['./apps/brain/src/security.ts'],
+    );
     expect(escL4.allowed).toBe(false);
     expect(escL4.actualTier).toBe('L4');
     expect(escL4.blockedPaths).toEqual(['apps/brain/src/security.ts']);
 
     // L2 approved rejecting L3 diff
-    const escL3 = assertSelfEvoDiffAllowed(['apps/brain/src/brain-store.ts'], 'L2');
+    const escL3 = assertSelfEvoDiffAllowed(
+      ['apps/brain/src/brain-store.ts'],
+      'L2',
+      ['apps/brain/src/brain-store.ts'],
+    );
     expect(escL3.allowed).toBe(false);
     expect(escL3.actualTier).toBe('L3');
 
     // L4 is hard-blocked even if approvedTier is L4
-    const hardBlockL4 = assertSelfEvoDiffAllowed(['apps/brain/src/brain-core.ts'], 'L4');
+    const hardBlockL4 = assertSelfEvoDiffAllowed(
+      ['apps/brain/src/brain-core.ts'],
+      'L4',
+      ['apps/brain/src/brain-core.ts'],
+    );
     expect(hardBlockL4.allowed).toBe(false);
     expect(hardBlockL4.actualTier).toBe('L4');
     expect(hardBlockL4.blockedPaths).toEqual(['apps/brain/src/brain-core.ts']);
 
     // Empty diff blocked
-    const emptyDiff = assertSelfEvoDiffAllowed([], 'L3');
+    const emptyDiff = assertSelfEvoDiffAllowed([], 'L3', []);
     expect(emptyDiff.allowed).toBe(false);
     expect(emptyDiff.actualTier).toBe('L4');
 
     // Traversal attack blocked
-    const traversal = assertSelfEvoDiffAllowed(['../apps/brain/src/actions.ts'], 'L3');
+    const traversal = assertSelfEvoDiffAllowed(
+      ['../apps/brain/src/actions.ts'],
+      'L3',
+      ['../apps/brain/src/actions.ts'],
+    );
     expect(traversal.allowed).toBe(false);
     expect(traversal.actualTier).toBe('L4');
     expect(traversal.blockedPaths).toEqual(['../apps/brain/src/actions.ts']);
+  });
+});
+
+describe('Wave 3 · Slice 3A — Approved targetPaths scope gate', () => {
+  it.each([
+    {
+      name: 'exact file target',
+      targetPaths: ['docs/CURRENT_STATE.md'],
+      changedPaths: ['docs/CURRENT_STATE.md'],
+    },
+    {
+      name: 'directory target with a descendant',
+      targetPaths: ['apps/brain'],
+      changedPaths: ['apps/brain/src/fts-tokenizer.ts'],
+    },
+    {
+      name: 'leading ./ and redundant separators',
+      targetPaths: ['./docs/'],
+      changedPaths: ['docs//./CURRENT_STATE.md'],
+    },
+    {
+      name: 'Windows backslashes and repeated separators',
+      targetPaths: ['apps\\brain'],
+      changedPaths: ['apps\\brain\\\\src\\fts-tokenizer.ts'],
+    },
+    {
+      name: 'one of multiple approved targets',
+      targetPaths: ['docs/CURRENT_STATE.md', 'apps/brain'],
+      changedPaths: ['apps/brain/src/fts-tokenizer.ts'],
+    },
+  ])('allows $name after repository-path normalization', ({ targetPaths, changedPaths }) => {
+    const result = assertSelfEvoDiffAllowed(changedPaths, 'L3', targetPaths);
+    expect(result.allowed, result.reason).toBe(true);
+    expect(result.targetScopeRejected).toBeUndefined();
+  });
+
+  it.each([
+    {
+      name: 'empty target list',
+      targetPaths: [],
+      changedPaths: ['docs/CURRENT_STATE.md'],
+    },
+    {
+      name: 'empty target path',
+      targetPaths: [''],
+      changedPaths: ['docs/CURRENT_STATE.md'],
+    },
+    {
+      name: 'target traversal',
+      targetPaths: ['../docs/CURRENT_STATE.md'],
+      changedPaths: ['docs/CURRENT_STATE.md'],
+    },
+    {
+      name: 'absolute target path',
+      targetPaths: ['/etc/passwd'],
+      changedPaths: ['docs/CURRENT_STATE.md'],
+    },
+    {
+      name: 'one invalid target among otherwise valid targets',
+      targetPaths: ['docs/CURRENT_STATE.md', '../outside'],
+      changedPaths: ['docs/CURRENT_STATE.md'],
+    },
+    {
+      name: 'file target does not cover a sibling file',
+      targetPaths: ['docs/CURRENT_STATE.md'],
+      changedPaths: ['docs/OTHER.md'],
+    },
+    {
+      name: 'path case differs',
+      targetPaths: ['docs/CURRENT_STATE.md'],
+      changedPaths: ['docs/current_state.md'],
+    },
+    {
+      name: 'directory sibling shares a string prefix',
+      targetPaths: ['apps/brain'],
+      changedPaths: ['apps/brain-evil/src/fts-tokenizer.ts'],
+    },
+  ])('rejects $name as a target-scope violation', ({ targetPaths, changedPaths }) => {
+    const result = assertSelfEvoDiffAllowed(changedPaths, 'L3', targetPaths);
+    expect(result.allowed).toBe(false);
+    expect(result.targetScopeRejected).toBe(true);
+    expect(result.reason).toBeTruthy();
+  });
+
+  it.each([
+    '',
+    '../docs/CURRENT_STATE.md',
+    'docs/../../etc/passwd',
+    '/etc/passwd',
+    'C:\\Neeko-project\\docs\\CURRENT_STATE.md',
+    '\\\\server\\share\\docs\\CURRENT_STATE.md',
+  ])('rejects invalid changed path %j through the existing L4 fail-closed gate', (changedPath) => {
+    const result = assertSelfEvoDiffAllowed(
+      [changedPath],
+      'L3',
+      ['docs/CURRENT_STATE.md'],
+    );
+    expect(result.allowed).toBe(false);
+    expect(result.actualTier).toBe('L4');
+    expect(result.reason).toContain('Immutable Security Core or invalid paths');
+    expect(result.targetScopeRejected).toBeUndefined();
+  });
+
+  it('fails closed when whitespace alters target or changed path identity', () => {
+    const exact = 'docs/CURRENT_STATE.md';
+    const changedWithLeadingSpace = assertSelfEvoDiffAllowed(
+      [` ${exact}`],
+      'L3',
+      [exact],
+    );
+    const targetWithLeadingSpace = assertSelfEvoDiffAllowed(
+      [exact],
+      'L3',
+      [` ${exact}`],
+    );
+    const changedWithTrailingNewline = assertSelfEvoDiffAllowed(
+      [`${exact}\n`],
+      'L3',
+      [exact],
+    );
+
+    expect(changedWithLeadingSpace.allowed).toBe(false);
+    expect(targetWithLeadingSpace.allowed).toBe(false);
+    expect(changedWithTrailingNewline.allowed).toBe(false);
+  });
+
+  it('rejects an empty changed list before target validation', () => {
+    const result = assertSelfEvoDiffAllowed([], 'L3', ['docs/CURRENT_STATE.md']);
+    expect(result.allowed).toBe(false);
+    expect(result.actualTier).toBe('L4');
+    expect(result.reason).toBe('Diff contains no changed paths');
+    expect(result.targetScopeRejected).toBeUndefined();
+  });
+
+  it('preserves legacy empty-diff, L4, and tier error precedence over target scope', () => {
+    const emptyDiff = assertSelfEvoDiffAllowed([], 'L3', []);
+    expect(emptyDiff.reason).toBe('Diff contains no changed paths');
+
+    const protectedPath = assertSelfEvoDiffAllowed(
+      ['apps/gateway/src/owner-auth.ts'],
+      'L4',
+      ['docs/CURRENT_STATE.md'],
+    );
+    expect(protectedPath.reason).toContain('Immutable Security Core');
+    expect(protectedPath.targetScopeRejected).toBeUndefined();
+
+    const tierEscalation = assertSelfEvoDiffAllowed(
+      ['apps/brain/src/fts-tokenizer.ts'],
+      'L1',
+      ['docs/CURRENT_STATE.md'],
+    );
+    expect(tierEscalation.reason).toBe('Diff tier L2 exceeds approved tier L1');
+    expect(tierEscalation.targetScopeRejected).toBeUndefined();
   });
 });

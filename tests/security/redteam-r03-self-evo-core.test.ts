@@ -119,7 +119,9 @@ describe('Red-team R03 — Self-Evo L4 Security Core bypass regressions', () => 
       expect(norm.ok, `aliasing path must be rejected: ${candidate}`).toBe(false);
       expect(classifySelfEvoTier([candidate]), candidate).toBe('L4');
       expect(findProtectedSecurityCoreHits([candidate]), candidate).toContain(candidate);
-      expect(assertSelfEvoDiffAllowed([candidate], 'L4').allowed, candidate).toBe(false);
+      expect(assertSelfEvoDiffAllowed([candidate], 'L4', [candidate]).allowed, candidate).toBe(
+        false,
+      );
     }
   });
 
@@ -135,7 +137,7 @@ describe('Red-team R03 — Self-Evo L4 Security Core bypass regressions', () => 
       for (const variant of variants) {
         expect(classifySelfEvoTier([variant]), variant).toBe('L4');
         expect(findProtectedSecurityCoreHits([variant]), variant).toHaveLength(1);
-        expect(assertSelfEvoDiffAllowed([variant], 'L4').allowed, variant).toBe(false);
+        expect(assertSelfEvoDiffAllowed([variant], 'L4', [variant]).allowed, variant).toBe(false);
       }
     }
 
@@ -161,7 +163,7 @@ describe('Red-team R03 — Self-Evo L4 Security Core bypass regressions', () => 
         true,
       );
       expect(classifySelfEvoTier([helper]), helper).toBe('L4');
-      expect(assertSelfEvoDiffAllowed([helper], 'L4').allowed, helper).toBe(false);
+      expect(assertSelfEvoDiffAllowed([helper], 'L4', [helper]).allowed, helper).toBe(false);
     }
   });
 
@@ -197,7 +199,9 @@ describe('Red-team R03 — Self-Evo L4 Security Core bypass regressions', () => 
           trigger: OWNER_TRIGGER,
           title: 'Smuggle protected file through linked docs directory',
           summary: 'diff gate must reject symlink alias',
-          targetPaths: ['docs/CURRENT_STATE.md'],
+          // Match the lexical receipt exactly so this case reaches the
+          // pre-existing on-disk symlink/realpath gate rather than target scope.
+          targetPaths: ['docs/linked-src/security.ts'],
         });
         expect(proposal.accepted).toBe(true);
         const devRun = await orchestrator.startDevRun(proposal.run.runId);

@@ -13,6 +13,52 @@ import { TraceparentSchema } from './traceparent.js';
 export const RemoteTaskDomainSchema = z.enum(['coding', 'browser', 'general']);
 export type RemoteTaskDomain = z.infer<typeof RemoteTaskDomainSchema>;
 
+/**
+ * Structured browser steps accepted by Brain and mcp-host. The action list is
+ * transport/schema only; mcp-host's BrowserActionPolicy remains the authority
+ * for tier classification, approval and blocking.
+ */
+export const BROWSER_STEP_ACTIONS = [
+  // Tier 0 (read-only)
+  'navigate',
+  'extract_text',
+  'snapshot',
+  'screenshot',
+  'scroll',
+  'read_feed',
+  // Tier 1 (outward social change — always need_approval)
+  'post',
+  'reply',
+  'comment',
+  'like',
+  'follow',
+  'send_dm',
+  'submit_form',
+  'upload_file',
+  'click_mutating',
+  // Tier 2 (hard-blocked even with an approval)
+  'export_cookies',
+  'change_account_security',
+] as const;
+
+export const BrowserStepActionSchema = z.enum(BROWSER_STEP_ACTIONS);
+export type BrowserStepAction = z.infer<typeof BrowserStepActionSchema>;
+
+export const BrowserStepSchema = z.object({
+  action: BrowserStepActionSchema,
+  url: z.string().optional(),
+  selector: z.string().optional(),
+  text: z.string().optional(),
+  targetLabel: z.string().optional(),
+});
+export type BrowserStep = z.infer<typeof BrowserStepSchema>;
+
+export const BrowserTaskInputSchema = z.object({
+  steps: z.array(BrowserStepSchema).min(1).max(40),
+  allowedDomains: z.array(z.string().min(1)).max(50).optional(),
+});
+export type BrowserTaskInput = z.infer<typeof BrowserTaskInputSchema>;
+
 export const RemoteTaskStatusSchema = z.enum([
   'queued',
   'running',

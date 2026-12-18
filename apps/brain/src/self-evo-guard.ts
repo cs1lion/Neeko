@@ -225,12 +225,17 @@ export function normalizeRepoPath(rawPath: string): NormalizeRepoPathResult {
     return { ok: false, reason: 'Path contains null byte' };
   }
 
-  const trimmed = rawPath.trim();
-  if (trimmed.length === 0) {
+  if (rawPath.trim().length === 0) {
     return { ok: false, reason: 'Path is empty' };
   }
+  // Never trim whitespace from path identity: " docs/security.ts" must not
+  // normalize to the approved/protected "docs/security.ts". Interior spaces
+  // remain valid; only surrounding whitespace is rejected fail-closed.
+  if (rawPath !== rawPath.trim()) {
+    return { ok: false, reason: 'Path must not have leading or trailing whitespace' };
+  }
 
-  const slashed = trimmed.replace(/\\/g, '/');
+  const slashed = rawPath.replace(/\\/g, '/');
 
   if (slashed.startsWith('/')) {
     return { ok: false, reason: 'Absolute POSIX or UNC path is forbidden' };
@@ -435,11 +440,14 @@ export interface SelfEvoDiffGateResult {
   readonly actualTier: SelfEvoTier;
   readonly blockedPaths: readonly string[];
   readonly reason?: string;
+  /** Distinguishes approved-target scope rejection from legacy security/tier failures. */
+  readonly targetScopeRejected?: boolean;
 }
 
 export function assertSelfEvoDiffAllowed(
   changedPaths: readonly string[],
   approvedTier: SelfEvoTier,
+  targetPaths: readonly string[],
 ): SelfEvoDiffGateResult {
   const blockedPaths = findProtectedSecurityCoreHits(changedPaths);
   const actualTier = classifySelfEvoTier(changedPaths);
@@ -469,6 +477,46 @@ export function assertSelfEvoDiffAllowed(
       blockedPaths,
       reason: `Diff tier ${actualTier} exceeds approved tier ${approvedTier}`,
     };
+  }
+
+  // Approved-target scope is intentionally checked after the legacy empty/L4/
+  // tier gates so their failure reasons and precedence remain unchanged.
+  const rejectTargetScope = (reason: string): SelfEvoDiffGateResult => ({
+    allowed: false,
+    actualTier,
+    blockedPaths,
+    reason,
+    targetScopeRejected: true,
+  });
+
+  if (targetPaths.length === 0) {
+    return rejectTargetScope('Diff has no approved target paths');
+  }
+
+  const normalizedTargets: string[] = [];
+  for (const rawTarget of targetPaths) {
+    const target = normalizeRepoPath(rawTarget);
+    if (!target.ok) {
+      return rejectTargetScope(`Invalid target path "${rawTarget}": ${target.reason}`);
+    }
+    normalizedTargets.push(target.normalized);
+  }
+
+  for (const rawChanged of changedPaths) {
+    const changed = normalizeRepoPath(rawChanged);
+    if (!changed.ok) {
+      return rejectTargetScope(`Invalid changed path "${rawChanged}": ${changed.reason}`);
+    }
+
+    const inTargetScope = normalizedTargets.some(
+      (target) =>
+        changed.normalized === target || changed.normalized.startsWith(`${target}/`),
+    );
+    if (!inTargetScope) {
+      return rejectTargetScope(
+        `Changed path "${changed.normalized}" is outside approved targetPaths`,
+      );
+    }
   }
 
   return {

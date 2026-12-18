@@ -197,7 +197,7 @@ async function main(): Promise<void> {
     const mcpHostId = process.env.NEEKO_MCP_HOST_ID?.trim() || 'neeko-pc';
     const callbackUrl = process.env.NEEKO_MCP_CALLBACK_URL?.trim() || undefined;
     remoteTaskCoordinator = new RemoteTaskCoordinator({
-      brainStore,
+      brainStore: splitBrainStore,
       mcpPlugin,
       hostId: mcpHostId,
       callbackUrl,
@@ -208,7 +208,12 @@ async function main(): Promise<void> {
     // Model-facing façade — the ONLY model-reachable path into the coordinator.
     // Without it the Reasoning Loop could only call `tasks.submit` through the
     // transport plugin, which never persisted a `remote_tasks` row.
-    plugins.push(new RemoteTaskActionPlugin({ coordinator: remoteTaskCoordinator, brainStore }));
+    plugins.push(
+      new RemoteTaskActionPlugin({
+        coordinator: remoteTaskCoordinator,
+        brainStore: splitBrainStore,
+      }),
+    );
   } else if (mcpPlugin) {
     console.log(
       '[brain] remote host exposes no tasks.submit; remote_task.* façade disabled (native tools only)',

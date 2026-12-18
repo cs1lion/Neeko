@@ -477,10 +477,22 @@ export class SplitBrainStore implements BrainStore {
     return this.core.getRemoteTaskByRequestId(requestId);
   }
 
+  public createRemoteTaskWithSession(
+    ...args: Parameters<SqliteBrainStore['createRemoteTaskWithSession']>
+  ): ReturnType<SqliteBrainStore['createRemoteTaskWithSession']> {
+    return this.core.createRemoteTaskWithSession(...args);
+  }
+
   public transitionRemoteTaskStatus(
     ...args: Parameters<SqliteBrainStore['transitionRemoteTaskStatus']>
   ): ReturnType<SqliteBrainStore['transitionRemoteTaskStatus']> {
     return this.core.transitionRemoteTaskStatus(...args);
+  }
+
+  public transitionRemoteTaskToWaitingApproval(
+    ...args: Parameters<SqliteBrainStore['transitionRemoteTaskToWaitingApproval']>
+  ): ReturnType<SqliteBrainStore['transitionRemoteTaskToWaitingApproval']> {
+    return this.core.transitionRemoteTaskToWaitingApproval(...args);
   }
 
   public listActiveRemoteTasks(): RemoteTask[] {

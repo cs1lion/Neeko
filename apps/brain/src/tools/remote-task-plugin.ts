@@ -1,9 +1,11 @@
-import type {
-  ActionDescriptor,
-  ActionExecutionResult,
-  ActionInvocation,
-  ActionPlugin,
-  RemoteTask,
+import {
+  BrowserStepSchema,
+  BrowserTaskInputSchema,
+  type ActionDescriptor,
+  type ActionExecutionResult,
+  type ActionInvocation,
+  type ActionPlugin,
+  type RemoteTask,
 } from '@neeko/protocol';
 import { injectTraceparent } from '@neeko/telemetry';
 import type { SqliteBrainStore } from '../brain-store.js';
@@ -26,9 +28,11 @@ import type { RemoteTaskCoordinator } from '../remote-task-coordinator.js';
  *   owner's long-running job.
  */
 
+export type RemoteTaskActionStore = Pick<SqliteBrainStore, 'getRemoteTask'>;
+
 export interface RemoteTaskActionPluginOptions {
   readonly coordinator: RemoteTaskCoordinator;
-  readonly brainStore: SqliteBrainStore;
+  readonly brainStore: RemoteTaskActionStore;
 }
 
 const DEFAULT_TOOL_BY_DOMAIN: Record<RemoteTask['domain'], string> = {
@@ -36,6 +40,59 @@ const DEFAULT_TOOL_BY_DOMAIN: Record<RemoteTask['domain'], string> = {
   browser: 'browser.run_task',
   general: 'general.run_task',
 };
+
+const browserActionJsonSchema = BrowserStepSchema.shape.action;
+const submitInputSchema = {
+  type: 'object',
+  properties: {
+    prompt: {
+      type: 'string',
+      description:
+        'Required non-empty brief for coding/general. Must be omitted for browser; browser never converts prompt text into steps.',
+    },
+    domain: {
+      type: 'string',
+      enum: ['coding', 'browser', 'general'],
+      description: 'browser requires structured steps; coding/general require prompt.',
+    },
+    steps: {
+      type: 'array',
+      minItems: 1,
+      maxItems: 40,
+      description:
+        'Required for browser, ignored for coding/general. Execute verbatim in order; no natural-language planning is performed. The protocol-owned action enum defines every supported operation. Mutating actions still require owner approval; blocked actions never reach the browser.',
+      items: {
+        type: 'object',
+        properties: {
+          action: {
+            type: 'string',
+            enum: browserActionJsonSchema.options,
+            description:
+              'Protocol-owned browser action name. URL-bearing actions use url; extraction/mutation can use selector; mutation uses text/targetLabel as applicable; screenshots use targetLabel. Unknown actions fail shared-schema validation.',
+          },
+          url: { type: 'string', description: 'Absolute http(s) URL for navigate or URL-bearing actions.' },
+          selector: { type: 'string', description: 'Optional CSS selector for extraction or mutation.' },
+          text: { type: 'string', description: 'Optional text for extraction or approved mutation.' },
+          targetLabel: { type: 'string', description: 'Optional human-readable target or screenshot label.' },
+        },
+        required: ['action'],
+      },
+    },
+    allowed_domains: {
+      type: 'array',
+      maxItems: 50,
+      items: { type: 'string', minLength: 1 },
+      description: 'Optional browser-only domain allowlist forwarded as allowedDomains; SSRF checks remain enforced.',
+    },
+    tool_name: { type: 'string', description: 'Optional remote tool label (defaults per domain).' },
+    request_id: {
+      type: 'string',
+      description: 'Optional idempotency key; reuse it when retrying the exact same submission.',
+    },
+    ttl_ms: { type: 'integer', description: 'Optional hard deadline for the remote job.' },
+  },
+  required: [] as string[],
+} satisfies Record<string, unknown>;
 
 function asString(value: unknown, field: string): string {
   if (typeof value !== 'string' || value.trim().length === 0) {
@@ -76,7 +133,7 @@ export class RemoteTaskActionPlugin implements ActionPlugin {
     'Dispatches and supervises long-running work on the remote MCP host (coding agent / browser domain).';
 
   private readonly coordinator: RemoteTaskCoordinator;
-  private readonly brainStore: SqliteBrainStore;
+  private readonly brainStore: RemoteTaskActionStore;
 
   constructor(options: RemoteTaskActionPluginOptions) {
     this.coordinator = options.coordinator;
@@ -89,20 +146,7 @@ export class RemoteTaskActionPlugin implements ActionPlugin {
       description:
         'Dispatch a long-horizon task to the remote execution host and return immediately with a jobId. ' +
         'Progress/completion/approval arrive asynchronously as callbacks. Use for coding work or social-browser steps, never for quick chat answers.',
-      inputSchema: {
-        type: 'object',
-        properties: {
-          prompt: { type: 'string', description: 'Self-contained brief for the remote agent.' },
-          domain: { type: 'string', enum: ['coding', 'browser', 'general'] },
-          tool_name: { type: 'string', description: 'Optional remote tool label (defaults per domain).' },
-          request_id: {
-            type: 'string',
-            description: 'Optional idempotency key; reuse it when retrying the exact same submission.',
-          },
-          ttl_ms: { type: 'integer', description: 'Optional hard deadline for the remote job.' },
-        },
-        required: ['prompt'],
-      },
+      inputSchema: submitInputSchema,
       requiresApproval: true,
     },
     {
@@ -164,8 +208,16 @@ export class RemoteTaskActionPlugin implements ActionPlugin {
   }
 
   private async submit(args: Record<string, unknown>): Promise<ActionExecutionResult> {
-    const prompt = asString(args['prompt'], 'prompt');
     const domain = parseDomain(args['domain']);
+    const remoteArguments =
+      domain === 'browser'
+        ? BrowserTaskInputSchema.parse({
+            steps: args['steps'],
+            ...(args['allowed_domains'] !== undefined
+              ? { allowedDomains: args['allowed_domains'] }
+              : {}),
+          })
+        : { prompt: asString(args['prompt'], 'prompt') };
     const toolName = optionalString(args['tool_name']) ?? DEFAULT_TOOL_BY_DOMAIN[domain];
     const requestId = optionalString(args['request_id']);
     const rawTtl = args['ttl_ms'];
@@ -176,7 +228,7 @@ export class RemoteTaskActionPlugin implements ActionPlugin {
     const result = await this.coordinator.submitTask({
       toolName,
       domain,
-      arguments: { prompt },
+      arguments: remoteArguments,
       ...(requestId ? { requestId } : {}),
       ...(ttlMs ? { ttlMs } : {}),
       ...(traceparent ? { traceparent } : {}),

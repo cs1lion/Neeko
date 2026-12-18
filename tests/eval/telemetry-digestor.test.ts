@@ -871,7 +871,9 @@ describe('M5.1 — offline TelemetryDigestor', () => {
       expect(parsedTrigger.metricKey).toBe(proposal.trigger.metricKey);
       expect(evaluateTaintFirewall(parsedTrigger).allowed).toBe(true);
       expect(classifySelfEvoTier(proposal.targetPaths)).toBe('L2');
-      expect(assertSelfEvoDiffAllowed(proposal.targetPaths, 'L2').allowed).toBe(true);
+      expect(
+        assertSelfEvoDiffAllowed(proposal.targetPaths, 'L2', proposal.targetPaths).allowed,
+      ).toBe(true);
       expect(proposal.title.length).toBeGreaterThan(0);
       expect(proposal.summary.length).toBeGreaterThan(0);
       expect(proposal.targetPaths.length).toBeGreaterThan(0);
