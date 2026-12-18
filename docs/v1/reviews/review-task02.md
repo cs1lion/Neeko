@@ -236,3 +236,161 @@
 - 未比对 HF 模型卡内部权重清单；编码器具体体积以官方仓库 `config.yml` 与 transformers 加载为准。
 - `Active assignments: 1` 的后端语义未进一步向下钻取（避免触碰计费状态变更），列为待复核项。
 - 主仓库未跟踪的 handoff 文档与 `.trae/` 归属并行编排，本次仅核验其未被 Task 02 提交，未审查其内容完整性。
+
+---
+
+# 第二轮复核（r2）：高额度账号交付物复核
+
+- 复核时间：2026-12-19（UTC+8）
+- 复核对象：worktree `D:\Neeko-project-v1-02`（分支 `feat/v1-02-motion-factory`，HEAD `bb28cd8`）；PR https://github.com/cs1lion/Neeko/pull/106
+- 复核方法：只读命令 + 本地复跑门禁；未启动 Colab GPU 会话、未调用 TTS、未 `git add/commit/push/merge`、未修改任何 tracked 文件；未打印密钥/token 原文。
+- 说明：r1 内容（T4/24GB 阻塞复核）原样保留；本节为交付完成后的独立复核。
+
+## r2-1 最终结论
+
+**PASS WITH ISSUES**：12 条动作资产、注册表与门禁经独立核验通过；PR 未合并、边界干净。遗留两项：① 本机 `test:platform` 1/5 失败，经 diff 比对确认与本 PR 无关（既有 memory/sync 时序问题，需在基线复核确认）；② 3 条手脸接触动作需在客户端带贴图运行时连续帧复核（已在验收报告中显式标注为非阻塞遗留）。
+
+## r2-2 Git / 隔离核验（命令 + 退出码 + 原始证据）
+
+| 命令 | 退出码 | 结果 |
+|---|---|---|
+| `git -C D:\Neeko-project-v1-02 status --short` | 0 | 输出为空（工作树干净） |
+| `git -C D:\Neeko-project-v1-02 log --oneline -5` | 0 | `bb28cd8`（12 slots 入库 + 注册表合并）、`8697331`（3.12 venv / LFS pull / HF 编码器）、`959a9a7`（runner）、`bf1607c`、`198ea9b` |
+| `git -C D:\Neeko-project-v1-02 diff --stat bf1607c..HEAD` | 0 | 24 文件：12 `.vrma` + `animations/manifest.json` + `neeko_capabilities.json` + 4 个 engine/scene TS + `protocol/performance.ts` + `check-capabilities.test.mjs` + colab runner + `retarget_config.json` + `package.json` |
+| `git -C D:\Neeko-project-v1-02 ls-remote --heads origin feat/v1-02-motion-factory` | 0 | `bb28cd87b6202ff9a5dda0501f757243a6156e87`，与本地 HEAD **一致**（已 push，未开合并请求之外的操作） |
+| `git -C D:\Neeko-project status --short` | 0 | 仍为 r1 记录的 3 个未跟踪项（`.trae/` gitignored、handoff 文档、colab runner）；**无 tracked 修改、无暂存改动** |
+| `git -C D:\Neeko-project branch --show-current` / `log -1` | 0 | `feat/v1-01-lipsync-calibration` @ `04033b6`，未被本工作线切换/污染 |
+
+**入库边界核对**：
+
+- 12 个新 `.vrma`：文件头 magic `glTF`（非 LFS 128B 指针）；`git check-attr filter` 结果 `unspecified`（普通二进制入库，未走 LFS）。
+- `data/`（bundle、bundle_out、24 张触览表、验收报告、辅助脚本）命中 `.gitignore:29 /data/`，未入库。
+- `apps/client/assets/mocap_inbox/*.fbx`（12 个，各约 16.7MB）命中 `.gitignore:41 apps/client/assets/`，未入库。
+- tracked 文件中无 `*.log / *.txt / *.npz / bundle_out / dual_vrm` 诊断产物；hygiene 门禁统计 1078 个 tracked 文件。
+- PR diff 路径清单中不含 brain / memory / gateway / mcp-host / tests/eval/platform 任何源码或测试文件（见 r2-6）。
+
+## r2-3 产物真实性核验
+
+### Bundle 归档
+
+- 大小：`187,097,196` 字节（与自述一致）；`tar -tzf` 列出 **65 个条目**（12 个 clip 目录 × 4 文件 + 根级 4 个文件 + 目录条目）。
+- 每个 clip 目录：上游编号 `.fbx` + `.npz` + `.txt` + `_meta.json`；根级：`batch_results_20261218_161731.json`、`batch_summary_*.txt`、`capabilities_patch.json`、`retarget_config_patch.json`。
+- `batch_summary.txt` / `batch_results.json`：12/12 `success`，每 clip 含 `seed`、`fbx`、`elapsedSec`；`prompt` 与 runner 内 12 条英文动作提示一致。
+
+### FBX 对应与去重
+
+- bundle_out ↔ inbox：**12/12 SHA-256 HASH-MATCH**（按 clip 目录映射）。
+- 跨 clip 哈希分组：**12 个独立哈希，无重复 FBX**（同体积为 FBX 二进制模板与骨骼数相近所致，非同一动作重复导出）。
+
+### VRMA 结构抽检（reviewer 自写只读脚本 `data/check_vrma_r2.mjs`，gitignored）
+
+| clip | channels | 人形骨骼 | VRMA 时长 | caps durationSec | 判定 | contact |
+|---|---|---|---|---|---|---|
+| look_away_shy | 53 | 23 | 2.97s | 2.97 | OK | false |
+| arms_cross_pout | 53 | 23 | 3.47s | 3.47 | OK | false |
+| facepalm_sigh | 53 | 23 | 3.47s | 3.47 | OK | true |
+| lean_forward_curious | 53 | 23 | 2.97s | 2.97 | OK | false |
+| nod_fast_twice | 53 | 23 | 1.97s | 1.97 | OK | false |
+| shoulder_shrug | 53 | 23 | 2.47s | 2.47 | OK | false |
+| cover_mouth_laugh | 53 | 23 | 2.97s | 2.97 | OK | true |
+| rub_eye_sleepy | 53 | 23 | 3.47s | 3.47 | OK | true |
+| head_tilt_confused | 53 | 23 | 2.47s | 2.47 | OK | false |
+| small_fist_pump | 53 | 23 | 2.47s | 2.47 | OK | false |
+| wave_dismissive | 53 | 23 | 2.47s | 2.47 | OK | false |
+| hand_on_chest | 53 | 23 | 2.97s | 2.97 | OK | false |
+
+- 骨骼名覆盖 Hips/Spine/Chest/Neck/Head/双臂/双腿等 23 条人形轨道；时长与注册表偏差 ≤0.05s。
+- 3 条 `handFaceContact=true`：`facepalm_sigh`、`cover_mouth_laugh`、`rub_eye_sleepy`，与 runner 定义、capabilities 落位一致。
+
+### 注册表一致性
+
+- `scripts/retarget_config.json`：**31 个 clips**（基线 19 + 新增 12）。
+- `apps/client/public/models/neeko_capabilities.json`：**30 个 slots**（基线 18 + 新增 12）。
+- `apps/client/public/animations/manifest.json`：**30 个 slots**（基线 18 + 新增 12）。
+- 四处 TS/协议枚举同步承载 12 个新 slot：`types.ts`（BaseMotionSlot 联合类型）、`choreography-engine.ts`（isMotionSlot 白名单）、`embodiment-arbiter.ts`（MOTION_SLOT_METADATA 通道/优先级/TTL）、`vrma-loader.ts`（manifest 白名单）、`packages/protocol/performance.ts`（DEFAULT_MOTION_SLOTS）。
+- `capabilities:check` CLI 输出：`capabilities check ok: manifest registries consistent with protocol, client and gateway`；测试断言 `extracts the 30 protocol motion slots` 通过。
+
+## r2-4 双 VRM 验收证据核验
+
+- 读 `data/dual_vrm_REPORT.md`：v3 12/12、G7 12/12；3 条接触类显式标注「需运行时复核手-脸贴合」。
+- **抽看 6 张触览表**（3 接触 + 3 常规）：
+
+  | 触览表 | 结论核对 |
+  |---|---|
+  | v3_facepalm_sigh | 正面手臂抬至额前、头微低；侧面前臂贴近下颌；双腿落地、裙摆/尾巴轮廓完整；剪影未见手臂贯穿头部。与报告「通过（需运行时复核手-额贴合）」相符 |
+  | g7_cover_mouth_laugh | 正面双臂低置胸腹前；侧面手掌抬至下颌/脸颊；猫耳/尾巴/裙摆完整，腿落地；未见穿胸。与「通过（需运行时复核手-嘴贴合）」相符 |
+  | v3_rub_eye_sleepy | 侧面手臂前伸至眼部高度；正面手臂屈于胸前；腿落地、轮廓完整；与「通过（需运行时复核手-眼贴合）」相符 |
+  | g7_arms_cross_pout | 正面双臂横叠胸前；侧面抱胸姿态；腿落地，未见手臂贯穿胸腔 |
+  | v3_shoulder_shrug | 首帧双肩耸起、双手摊开，后两帧回落；侧面躯干直立；腿落地无漂移 |
+  | v3_nod_fast_twice | 双臂垂落、仅头部点动；侧面直立；腿落地。与 headGaze 单通道定义相符 |
+
+- 限制标注：报告如实写明本机 Blender 无法解码 KTX2/BasisU 贴图（`image.read unknown file-format`），渲染为哑光黏土剪影；gross 穿胸/穿裙/脚底漂移可判，毫米级手脸贴合与贴图细节需运行时复核。**口径与图片相符，未夸大结论。**
+- 观察项（非资产缺陷）：触览表右下角/底部保留深色占位区，部分胸像帧被占位区裁切；不影响正面/侧面姿态判读。
+
+## r2-5 门禁与 CI 复跑记录
+
+| 门禁（本地复跑，worktree 内） | 退出码 | 结果 | 耗时 |
+|---|---|---|---|
+| `pnpm capabilities:check` | 0 | 32/32 PASS（CLI 一致 + 8 组 TAP 套件） | 1.78s |
+| `pnpm typecheck` | 0 | 14/14 targets PASS（含 tsconfig.tests/scripts） | 117.11s |
+| `pnpm lint:arch` | 0 | 14/14 架构不变量 PASS | 16.04s |
+| `pnpm ci:hygiene` | 0 | 14/14 PASS，1078 tracked files 检查 | 6.89s |
+| `pnpm test:unit --maxWorkers=2` | 0 | **196 文件 / 1167 用例全部 PASS** | 945.53s |
+| `pnpm test:platform` | **1** | 1/5 失败：`runs real memory and sync suites to PASS in deterministic_ci mode`，`expect(memCard?.verdict).toBe('PASS')` 收到 `FAIL`（`platform.test.ts:282`）；其余 4 例 PASS | 39.25s |
+
+**GitHub CI（`gh pr view 106 --json statusCheckRollup`）**：
+
+- `Repository hygiene` — `SUCCESS`（2026-12-18T17:25:27Z）
+- `Typecheck, test, eval & client build` — `SUCCESS`（2026-12-18T17:28:39Z）
+- PR 元数据：`state=OPEN`、`mergeable=MERGEABLE`、`baseRefName=main`、`headRefName=feat/v1-02-motion-factory`、`mergedAt=null`。
+
+### Platform 失败归属核实
+
+- PR diff 文件清单（r2-2）**不触及** memory / brain / sync / platform 测试与任何相关源码；失败用例跑的是独立 tmpDir 内的 memory 数据集与 sync 套件，不读取客户端动画/capabilities 配置。
+- 验收报告备注：该测试文件自基线 `345bff3` 起未变；失败指标为 DQA recall / p95 时序在本机偏慢。
+- 复核判定：**与 PR #106 无因果关系**，属既有本机时序红测；按单人工程纪律不应在本 PR 内捆绑修复。建议在基线 main 上复跑一次 `pnpm test:platform` 确认基线同样失败，再单独立项。
+
+## r2-6 脚本缺口落地与密钥扫描
+
+对照 r1 列出的 3 项缺口，核验 runner `scripts/colab/hy_motion_factory_v2.py`（`8697331` 落地）：
+
+| 缺口 | 落地位置 | 证据 |
+|---|---|---|
+| `git lfs pull` 物化木质网格 `.bin` | L254–255 | `git -C REPO lfs install` + `git -C REPO lfs pull`；注释说明 depth-1 clone 留下 128B 指针 |
+| 编码器权重走 HF（`USE_HF_MODELS=1`，CLIP-L + Qwen3-8B） | L326；汇总 L397 | `env["USE_HF_MODELS"] = "1"`；summary `textEncoderSource: huggingface (USE_HF_MODELS=1: openai/clip-vit-large-patch14, Qwen/Qwen3-8B)` |
+| Python 3.12 venv + PyYAML 6.0.1 放宽 | L207–232 | apt 装 `python3.12-venv`/`git-lfs`；建 `/content/venv12`；requirements 副本把 `PyYAML==6.0` 替换为 `6.0.1`，上游 requirements.txt 不改 |
+| SIGSEGV 容忍 | L346–349 | 退出码仅容忍 `0 / -11`，且 `-11` 时必须已有 `.fbx` 产物，否则抛 `CalledProcessError` |
+
+- 密钥扫描：runner 内仅出现公开仓库 URL `https://github.com/Tencent-Hunyuan/HY-Motion-1.0.git`；PR diff 新增行未命中 `sk-` / `api_key` / `secret` / `token` / `password` 模式；hygiene 门禁 secret-file 检查通过。
+
+## r2-7 Colab 账号与会话只读复核
+
+- `colab whoami`：`Email: gy59321508@gmail.com`（高额度账号，与自述一致）。
+- `colab usage`：`Current balance: 183.07 compute units`、`Usage rate: 0.00/hr`、`Active assignments: 0`。
+- `colab sessions`：`No active sessions found on server.`（r1 遗留的 assignments=1 存疑项已归零，无残留计费运行时）。
+
+## r2-8 边界合规清单
+
+| 合规项 | 结论 | 证据 |
+|---|---|---|
+| 未自动 merge PR #106 / #104 / #105 | ✅ | 三者 `state=OPEN`、`mergedAt=null`；`gh pr list` 无本工作线合并记录 |
+| 未改主仓库 tracked 文件 | ✅ | `D:\Neeko-project` diff / cached diff 均空；分支与 HEAD 维持 `feat/v1-01-lipsync-calibration@04033b6` |
+| 临时诊断/日志仅在 data/ 或 agent 工作区 | ✅ | tracked 清单无日志/npz/bundle_out；`data/` gitignored；reviewer 临时脚本 `data/check_vrma_r2.mjs` 未入库 |
+| 未把 FBX/VRM/GLB 二进制塞进仓库 | ✅ | inbox FBX gitignored；12 VRMA 为入库动作产物，VRM 本体未在 diff 中 |
+| 未启动新 GPU 会话 / 未调 TTS | ✅ | 复核全程只读命令与本地门禁；无 Colab exec/new 调用 |
+| 三条工作线并行约束 | ✅ | 主仓库 Task 01 分支未被切换；#105 为独立文档归档 PR；本线仅在自有 worktree 提交并 push 分支 |
+
+## r2-9 遗留项与建议决策
+
+**非阻塞遗留（PR 可进入合并评审）**：
+
+1. **运行时贴图复核（3 条接触动作）**：`facepalm_sigh` / `cover_mouth_laugh` / `rub_eye_sleepy` 需在客户端带 KTX2 贴图跑连续帧，确认手-额/嘴/眼无穿插；若穿模，按报告预留方向在 retarget 配置 `armSpaceOffsetDeg` / 通道占用上微调，不在本 PR 内改。
+2. **既有 platform 红测（与本 PR 无关）**：建议在基线 main 复跑 `pnpm test:platform` 确认基线同样 FAIL，再单独立项排查 memory DQA recall / p95 时序；不要在 #106 捆绑修复。
+
+**已闭环的 r1 事项**：
+
+- T4/24GB 显存阻塞：由高额度账号 L4 会话解决，12/12 产物落地。
+- runner 编码器权重 provisioning 缺口：`8697331` 已补 LFS pull / HF 编码器 / 3.12 venv 三项。
+- r1 存疑的 `Active assignments=1`：复核时已为 0，会话全部停止。
+
+**复核未覆盖**：未在真实浏览器/客户端渲染带贴图动作；未重跑 Colab 推理；平台测试基线对照未在本 worktree 内执行（避免触碰主仓库与基线）。

@@ -1,0 +1,110 @@
+{
+  "look_away_shy": {
+    "fbx": "look_away_shy.fbx",
+    "output": "look_away_shy.vrma",
+    "loop": false,
+    "groundMode": "standing_ground",
+    "clearHorizontalDrift": true,
+    "loopBlendRatio": 0.0,
+    "armSpaceOffsetDeg": 3.0
+  },
+  "arms_cross_pout": {
+    "fbx": "arms_cross_pout.fbx",
+    "output": "arms_cross_pout.vrma",
+    "loop": false,
+    "groundMode": "standing_ground",
+    "clearHorizontalDrift": true,
+    "loopBlendRatio": 0.0,
+    "armSpaceOffsetDeg": 3.0
+  },
+  "facepalm_sigh": {
+    "fbx": "facepalm_sigh.fbx",
+    "output": "facepalm_sigh.vrma",
+    "loop": false,
+    "groundMode": "standing_ground",
+    "clearHorizontalDrift": true,
+    "loopBlendRatio": 0.0,
+    "armSpaceOffsetDeg": 3.0
+  },
+  "lean_forward_curious": {
+    "fbx": "lean_forward_curious.fbx",
+    "output": "lean_forward_curious.vrma",
+    "loop": false,
+    "groundMode": "standing_ground",
+    "clearHorizontalDrift": true,
+    "loopBlendRatio": 0.0,
+    "armSpaceOffsetDeg": 3.0
+  },
+  "nod_fast_twice": {
+    "fbx": "nod_fast_twice.fbx",
+    "output": "nod_fast_twice.vrma",
+    "loop": false,
+    "groundMode": "standing_ground",
+    "clearHorizontalDrift": true,
+    "loopBlendRatio": 0.0,
+    "armSpaceOffsetDeg": 3.0
+  },
+  "shoulder_shrug": {
+    "fbx": "shoulder_shrug.fbx",
+    "output": "shoulder_shrug.vrma",
+    "loop": false,
+    "groundMode": "standing_ground",
+    "clearHorizontalDrift": true,
+    "loopBlendRatio": 0.0,
+    "armSpaceOffsetDeg": 3.0
+  },
+  "cover_mouth_laugh": {
+    "fbx": "cover_mouth_laugh.fbx",
+    "output": "cover_mouth_laugh.vrma",
+    "loop": false,
+    "groundMode": "standing_ground",
+    "clearHorizontalDrift": true,
+    "loopBlendRatio": 0.0,
+    "armSpaceOffsetDeg": 3.0
+  },
+  "rub_eye_sleepy": {
+    "fbx": "rub_eye_sleepy.fbx",
+    "output": "rub_eye_sleepy.vrma",
+    "loop": false,
+    "groundMode": "standing_ground",
+    "clearHorizontalDrift": true,
+    "loopBlendRatio": 0.0,
+    "armSpaceOffsetDeg": 3.0
+  },
+  "head_tilt_confused": {
+    "fbx": "head_tilt_confused.fbx",
+    "output": "head_tilt_confused.vrma",
+    "loop": false,
+    "groundMode": "standing_ground",
+    "clearHorizontalDrift": true,
+    "loopBlendRatio": 0.0,
+    "armSpaceOffsetDeg": 3.0
+  },
+  "small_fist_pump": {
+    "fbx": "small_fist_pump.fbx",
+    "output": "small_fist_pump.vrma",
+    "loop": false,
+    "groundMode": "standing_ground",
+    "clearHorizontalDrift": true,
+    "loopBlendRatio": 0.0,
+    "armSpaceOffsetDeg": 3.0
+  },
+  "wave_dismissive": {
+    "fbx": "wave_dismissive.fbx",
+    "output": "wave_dismissive.vrma",
+    "loop": false,
+    "groundMode": "standing_ground",
+    "clearHorizontalDrift": true,
+    "loopBlendRatio": 0.0,
+    "armSpaceOffsetDeg": 3.0
+  },
+  "hand_on_chest": {
+    "fbx": "hand_on_chest.fbx",
+    "output": "hand_on_chest.vrma",
+    "loop": false,
+    "groundMode": "standing_ground",
+    "clearHorizontalDrift": true,
+    "loopBlendRatio": 0.0,
+    "armSpaceOffsetDeg": 3.0
+  }
+}

@@ -1,6 +1,6 @@
 # Neeko V1（Task 01–04）产物归档与索引
 
-> 更新时间：2026-12-18（Task 02 账号切换重试进行中，完成后更新本文件）
+> 更新时间：2026-12-18（Task 02 已在 `gy59321508@gmail.com` / L4 跑通并开 PR #106；Task 02 独立复核 r2 = PASS WITH ISSUES，归档已同步）
 > 本目录是 V1 工作线的**独立归档快照**，刻意与主线功能开发（PR #102 / #103、闭环线等）隔离；
 > 分支：`feat/v1-01-04-archive`，worktree：`D:\Neeko-project-v1-archive`。
 
@@ -9,9 +9,9 @@
 | 工作线 | 分支 | Worktree | PR | 状态 |
 |---|---|---|---|---|
 | V1 Task 01 中文口型校准 | `feat/v1-01-lipsync-calibration`（HEAD `04033b6`，基于 `3a6766a`） | `D:\Neeko-project`（主工作树） | https://github.com/cs1lion/Neeko/pull/104（OPEN，未合并） | 完成；独立复核 PASS WITH ISSUES |
-| V1 Task 02 Motion Factory 2.0 | `feat/v1-02-motion-factory`（HEAD `959a9a7`，基于 `bf1607c`） | `D:\Neeko-project-v1-02` | 尚未创建（本地 worktree） | 首轮被 Colab 配额阻塞；已切换 `gy59321508@gmail.com`（185.26 CU）重试 |
+| V1 Task 02 Motion Factory 2.0 | `feat/v1-02-motion-factory`（HEAD `bb28cd8`，基于 `bf1607c`；3 提交 `959a9a7`→`8697331`→`bb28cd8`） | `D:\Neeko-project-v1-02` | https://github.com/cs1lion/Neeko/pull/106（OPEN，未合并，MERGEABLE，CI PASS） | 完成；L4 12/12 动作 + 12 VRMA + 双 VRM 12/12；独立复核 r2 PASS WITH ISSUES |
 | V1 Task 03/04 规格 | 不建分支（本地 untracked） | `D:\Neeko-project\.trae\specs\`（原件）+ 本归档快照 | 无（仅文档） | 完成；独立复核 PASS |
-| V1 归档索引（本目录） | `feat/v1-01-04-archive`（基于 `origin/main@d9e7ba0`） | `D:\Neeko-project-v1-archive` | 单独 PR（不混入 Task 01 PR） | 本文件 |
+| V1 归档索引（本目录） | `feat/v1-01-04-archive`（基于 `origin/main@d9e7ba0`） | `D:\Neeko-project-v1-archive` | https://github.com/cs1lion/Neeko/pull/105（OPEN，未合并；仅 `docs/v1/`） | 本文件 |
 
 > 说明：PR #102（`3a6766a`）与 PR #103（`d9e7ba0`）属于其他功能开发，已先在 origin/main 合入，不属于 V1 工作线产物；V1 各分支均从对应的 main 基线独立切出，不互相混提交。
 
@@ -39,16 +39,33 @@
 
 Task 01 独立复核记录：`docs/v1/reviews/review-task01.md`（Organizer 工作区原件已同步；3 轮复核，最终 **PASS WITH ISSUES**，无 Blocker；保留项：真实浏览器 VRM+Live2D 实机渲染录屏 A/B 未做、整句目标元音标注口径、Fish reference voiceId 是否公开待确认、校准集内 78.6% 仅供参考）。
 
-### 2.2 Task 02 — Motion Factory 2.0（Colab 重试中）
+### 2.2 Task 02 — Motion Factory 2.0（已入 PR #106，Colab `gy59321508@gmail.com`）
 
-| 产物 | 路径 | SHA-256 | 状态 |
-|---|---|---|---|
-| Motion Factory v2 脚本（worktree 内已提交） | `D:\Neeko-project-v1-02\scripts\colab\hy_motion_factory_v2.py`（commit `959a9a7`） | `903b27cb10d4615b9b196afdf19b6afd720a287992ce3b7516a2f048bc4e0e44`（初版，待重试后更新） | 待补 3 项缺口（`git lfs pull`、CLIP-L + Qwen3-8B provisioning、py3.12 venv + PyYAML 6.0.1） |
-| 基线重定向配置 | `D:\Neeko-project-v1-02\scripts\retarget_config.json` | `95b5468411de837ca819352e6fb70e34cf5860437e2e6a6f3f61f96ee087fa93` | 待合并 `retarget_config_patch.json` |
-| 基线能力清单 | `D:\Neeko-project-v1-02\apps\client\public\models\neeko_capabilities.json` | `c7f7852db25ee79f6c69ef7a2b5e021c56870dbb8ff3100f37b45c0a826031ff` | 待合并 `capabilities_patch.json` |
-| 动作 bundle / 入库 VRMA / 双 VRM 检查表 | 待生成（`D:\Neeko-project-v1-02\data\` 等） | — | 阻塞：Colab 账号 `gy59321508@gmail.com` 已授权（185.26 CU），正在按 L4 smoke → batch/A100 推进 |
+Colab 实跑：账号 `gy59321508@gmail.com`；硬件 **L4**；同一会话先 `--mode smoke` 再 `--mode batch --seeds 1`，**12 成功 / 0 失败**（`batch_summary.txt`）；余额 185.26 → 183.07 CU，`Active assignments 0`，会话已全部 `colab stop --all`。精确 Colab 墙钟分钟数未记录（不臆造）。
 
-Task 02 独立复核记录：`docs/v1/reviews/review-task02.md`（首轮 BLOCKED 事实独立核验；账号切换重试完成后追加复核并更新）。
+规范位置（PR #106 分支 `feat/v1-02-motion-factory@bb28cd8`）：
+
+| 产物 | 规范路径 | SHA-256 | 生成方式 / 说明 | 状态 |
+|---|---|---|---|---|
+| Motion Factory v2 runner | `scripts/colab/hy_motion_factory_v2.py` | `ef3537a54be458f1ce81295a922e9cff9ef90e446f282c3245e622e65427f535` | 初版 `959a9a7`；`8697331` 补 3 项缺口：`git lfs install && git lfs pull`、`USE_HF_MODELS=1`（CLIP-L `openai/clip-vit-large-patch14` + Qwen3-8B `Qwen/Qwen3-8B`）、Python 3.12 venv + PyYAML 6.0.1 | 已入 PR #106 |
+| 重定向配置（合并后） | `scripts/retarget_config.json` | `4ed5ba478e81f6e009e79e9caf300f2f175bbbf4647d190a64f41d12546ad724` | 合并 `retarget_config_patch.json`；retarget clips 31 | 已入 PR #106 |
+| 能力清单（合并后） | `apps/client/public/models/neeko_capabilities.json` | `a66677a381694ccead48a01ff10bc82633cc007786d182e48640ea4d03929597` | 合并 `capabilities_patch.json`；cap slots 30 | 已入 PR #106 |
+| 动画 manifest | `apps/client/public/animations/manifest.json` | `270954f390c70cb3ffd8f5c4574cb4c77f8b9e3501cb4357e41c103616c55520` | 新增 12 slots（30 total） | 已入 PR #106 |
+| 12 个 VRMA | `apps/client/public/animations/<slot>.vrma` | 逐文件见 §4 / `artifacts/task02/vrma-sha256.txt` | Blender 5.3.1 无头 `pnpm bake:vrma`（v3 VRM 本地 gitignored）；均为真实 GLB（53 通道 / 23 人形骨骼） | 已入 PR #106 |
+| 协议/注册表/测试同步 | `packages/protocol/src/performance.ts`、`apps/client/src/engine/{types,embodiment-arbiter,choreography-engine}.ts`、`apps/client/src/scene/vrma-loader.ts`、`scripts/ci/check-capabilities.test.mjs`、`package.json`（bake Blender 路径解析） | —（见 PR #106 diff） | 12 新 slot 枚举与 3 条 `handFaceContact: true`（facepalm_sigh、cover_mouth_laugh、rub_eye_sleepy，带 `triggerContext`） | 已入 PR #106 |
+| 动作 bundle（本地，gitignored） | `D:\Neeko-project-v1-02\data\neeko_motion_v2_bundle.tar.gz`（187,097,196 B） | `5fed80eee5eb8a4e636d0c695452728657ef838087a8da31ea12535f3b77e920` | Colab batch 打包下载；解压 `data\bundle_out\neeko_motion_v2_out\`（12 动作子目录 + 两 patch + batch results/summary，65 条目） | 仅本地；核心快照见下 |
+| 12 个 FBX 源（本地，gitignored） | `D:\Neeko-project-v1-02\apps\client\assets\mocap_inbox\*.fbx` | 见 bundle 内；与 inbox SHA-256 全匹配 | 从 bundle 复制并按 slot 命名；`pnpm bake:vrma` 输入 | 仅本地；不入库 |
+| 双 VRM 验收报告 | `data\dual_vrm_REPORT.md` | `7b6549db80d8eadf64ce0eec391bae4fe666f70903df5dbfbbe6688bb8c9547b` | Blender 5.3.1 无头黏土渲染；v3（131 bones）12/12、G7（124 bones）12/12 通过；如实标注 KTX2 贴图无法解码、接触动作需带贴图运行时复核 | 本地 + 归档快照 `artifacts/task02/dual_vrm_REPORT.md` |
+| 双 VRM 触览表（24 张 PNG） | `D:\Neeko-project-v1-02\data\dual_vrm_sheets\{v3,g7}_<clip>_sheet.png`（逐帧源图 `C:\data\dual_vrm\`） | —（图片，未入 git） | 每动作 3 正面帧 + 1 侧 + 接触加胸像；24 张逐张审阅 | 仅本地；单独复核抽看 6 张一致 |
+| 渲染/合并/检查脚本（本地，gitignored） | `data\render_motion_frames.py`、`data\inspect_vrma.py`、`data\merge_v1_motions.mjs` | — | 无头双 VRM 渲染 / VRMA 抽检 / 确定性 JSON 合并 | 仅本地 |
+
+12 条动作（全部合格入库，无剔除）：`look_away_shy`（2.97s）、`arms_cross_pout`（3.47s）、`facepalm_sigh`（3.47s，**handFaceContact**）、`lean_forward_curious`（2.97s）、`nod_fast_twice`（1.97s）、`shoulder_shrug`（2.47s）、`cover_mouth_laugh`（2.97s，**handFaceContact**）、`rub_eye_sleepy`（3.47s，**handFaceContact**，priority 1）、`head_tilt_confused`（2.47s）、`small_fist_pump`（2.47s）、`wave_dismissive`（2.47s）、`hand_on_chest`（2.97s）。离线 npz 统计：xz 漂移除 `small_fist_pump` 0.193m 外 ≤0.045m，高度起伏 ≤0.045m，补丁带 `clearHorizontalDrift: true`。
+
+归档快照（`docs/v1/artifacts/task02/`）：`dual_vrm_REPORT.md`、`retarget_config_patch.json`、`capabilities_patch.json`、`batch_summary.txt`、`batch_results.json`、`vrma-sha256.txt`（12 个新增 VRMA 逐文件 SHA-256）。
+
+Task 02 门禁（独立复核 r2 复跑记录）：`pnpm typecheck` 14/14（exit 0）、`pnpm capabilities:check` 32/32（exit 0）、`pnpm test:unit --maxWorkers=2` 196 文件 / 1167 用例 PASS（exit 0）、`pnpm lint:arch` 14/14（exit 0）、`pnpm ci:hygiene` 14/14（exit 0）、GitHub CI 两检查 SUCCESS；`pnpm test:platform` 本机 1/5 失败（memory 卡片时序，diff 零交集，基线既有，未捆绑修复）。
+
+Task 02 独立复核记录：`docs/v1/reviews/review-task02.md`（r1 阻塞事实核验 + r2 交付物复核；**最终 PASS WITH ISSUES**，无阻塞项；遗留：① 3 条手脸接触动作需客户端带 KTX2 贴图运行时连续帧复核；② 本机 platform 红测为基线既有，建议另立项排查）。
 
 ### 2.3 Task 03 / 04 — 需求规格（docs-only）
 
@@ -100,7 +117,24 @@ node ./node_modules/vitest/vitest.mjs run --root apps/client `
 # npx tsx scripts/calibrate-lipsync-profile.ts --all
 ```
 
-Task 02 复现/续跑命令（gitignored，不提交）：见 `D:\Neeko-project-v1-02\scripts\colab\hy_motion_factory_v2.py` 顶部说明；Colab 账号须为 `gy59321508@gmail.com`（`wsl -d Ubuntu-26.04 -- bash -lc "colab whoami && colab usage"`）。
+Task 02 复现/续跑命令（`D:\Neeko-project-v1-02` 下执行）：
+
+```powershell
+cd D:\Neeko-project-v1-02
+# 1) 本地依赖（如未装）
+pnpm install --frozen-lockfile
+# 2) 复制 bundle 内 FBX 到 apps/client/assets/mocap_inbox/<slot>.fbx（gitignored）并确保 v3 VRM 在本地 data 目录
+# 3) Blender 5.3.1 无头烘焙 12 个新动作 -> apps/client/public/animations/*.vrma
+pnpm bake:vrma
+# 4) 能力清单与注册表一致性门禁（期望 32/32）
+pnpm capabilities:check
+node --test scripts/ci/check-capabilities.test.mjs
+# 5) 双 VRM 黏土剪影渲染（本机 Blender 无头，产物在 data\dual_vrm_sheets\ 与 C:\data\dual_vrm\）
+python data\render_motion_frames.py
+# 6) Colab 重跑（消费额度；账号须为 gy59321508@gmail.com，余额查询见 WSL）
+wsl -d Ubuntu-26.04 -- bash -lc "colab whoami && colab usage"
+# runner CLI 入口与参数见 scripts/colab/hy_motion_factory_v2.py 顶部说明（--mode smoke / --mode batch --seeds 1）
+```
 
 ## 4. 归档快照文件 SHA-256（`docs/v1/` 内，本分支提交后以 git blob 为准）
 
@@ -112,7 +146,13 @@ Task 02 复现/续跑命令（gitignored，不提交）：见 `D:\Neeko-project-
 | `artifacts/task01/lipsync-ab-timeline.svg` | 同 §2.1 规范文件 |
 | `artifacts/task01/wav-manifest.sha256` | `b07a8b8a80c5f780a32c3beef3591fa978ab4bc5a0b9c8fa564680d26ba66fc2`（内含 105 条 WAV 逐文件校验行） |
 | `reviews/review-task01.md` | `c92e86a5c6f88b9782c86558ef905155c146b65a598cb75140de87a38b6820a8` |
-| `reviews/review-task02.md` | `5f886953e25222b0a2fbac9c1527f1227d82b232e34c5283e844765d86d75484`（首轮核验版；重试后更新） |
+| `reviews/review-task02.md` | `b48f96aa6b73a1d9ffe77a6dff822c4fe37fd4eb6444241e1bfbbc163e0e0efd`（r1 阻塞核验 + r2 交付复核，最终 PASS WITH ISSUES） |
+| `artifacts/task02/dual_vrm_REPORT.md` | `7b6549db80d8eadf64ce0eec391bae4fe666f70903df5dbfbbe6688bb8c9547b` |
+| `artifacts/task02/retarget_config_patch.json` | `ff4764f20a787016601bc0337f53ace330c02e36da5b9aa08f35ce5f3c5d5d22` |
+| `artifacts/task02/capabilities_patch.json` | `93db77cd995d1b8b2ae64147c3c5d34e284e27e92f1087bfcec052cd8ea7a147` |
+| `artifacts/task02/batch_summary.txt` | `af64b3fa4673ef1dd486c16ca93ed2d14579b761bfe98ebc61895ef862a023ca` |
+| `artifacts/task02/batch_results.json` | `b4975578502fda19da3f64444f5d130d270d973aa74cf9a0c5c7691bfecbc05e` |
+| `artifacts/task02/vrma-sha256.txt` | `b9deb52fd90e7520d55d9e0b6e0c7d6b6a52bf8a6be1b4aa42c4b0988a2ab94a`（内含 12 个新增 VRMA 逐文件 SHA-256：`arms_cross_pout.vrma` `f1150b7067501d5021f5f1f67bb022c0e1af86adc737b18e3489c5ea0444f8dc`；`cover_mouth_laugh.vrma` `9c79083e80c4635d4a48efdb25ebd7566bed3a7675f80aa0c1e42d8e4824dde3`；`facepalm_sigh.vrma` `2c2c8a7941e6e62257fd0da637472552e02434c3cb7b05d56daa8514db9d1770`；`hand_on_chest.vrma` `9d32d9c483d97a96848d5430417b255d932220048dd57a26955fa068f908534d`；`head_tilt_confused.vrma` `0785ca0be0ca908212b984842c6423e1640c8566c26b43d4c905e43fee3806b1`；`lean_forward_curious.vrma` `df31ec11653b270ee9187f7eba367a5b8560ab517d2ccd7360dafc9dd8e1e004`；`look_away_shy.vrma` `08df06ce28acb1cb88dc56d1a88903d7a1e87c688e2bcdcd154e0c6f5f63ba54`；`nod_fast_twice.vrma` `288a9ee043262389788dc29e536bbd4b94c10bcf459e309a6b4c12bd8dc515f4`；`rub_eye_sleepy.vrma` `a85a929b8d4f97b379ce153763a7e60bb14cb02c407cd0644e03b763ac2dbe3b`；`shoulder_shrug.vrma` `0437965cde0fca17bf290995064febac977d7528c577b6f29b9c68e6c7647233`；`small_fist_pump.vrma` `ddfeed753a27440ea0384cb9390a1a54bfd4fad58094f15a35047440ae9ba8b2`；`wave_dismissive.vrma` `bc541bf1532243b396a223290913658ee2616fcb0cef1ca0a05e6eaeb39688f6`） |
 | `specs/v1-03-bargein-acoustic-eval/spec.md` | `d32f6cb25b7982d8096f1a7b55ff934f370822a69e7429d36b2b08a0975df19f` |
 | `specs/v1-03-bargein-acoustic-eval/tasks.md` | `95c74659799e246b41b0581ca6fd1f9d8098c6ac9e02a8811dee849e03b3ce97` |
 | `specs/v1-03-bargein-acoustic-eval/review.md` | `a8fc6df4ec1a18631d5fd71fb9f49216b901cd745b1cc16650c273447234786c` |
@@ -122,7 +162,9 @@ Task 02 复现/续跑命令（gitignored，不提交）：见 `D:\Neeko-project-
 
 ## 5. 当前遗留与下一步
 
-1. **Task 02**：等待 `gy59321508@gmail.com` 上 Colab L4 smoke → batch（OOM 则 A100）实跑结果；补 3 项脚本缺口后产出 bundle / VRMA / 双 VRM 检查，再开独立 PR（不自动合并），并更新本索引。
-2. **Task 01 PR #104**：等你确认后合并；合并前可选补一次真实浏览器 VRM+Live2D 同音频录屏 A/B。
-3. **Task 03 / 04**：规格已 PASS，可按 `.trae/specs/` 启动实施（受独立 Issue 约束，开工前另立分支）。
-4. 归档分支 `feat/v1-01-04-archive` 独立 PR 仅包含 `docs/v1/`，不夹带业务代码。
+1. **等待用户确认合并（未自动 merge）**：PR #104（Task 01）、PR #106（Task 02）、PR #105（本归档）。#106 分支落后 main 2 提交，但改动与 main 新增（brain/mcp-host/remote-task）零重叠，未 rebase。
+2. **Task 02 运行时遗留**：3 条手脸接触动作（`facepalm_sigh`、`cover_mouth_laugh`、`rub_eye_sleepy`）需在客户端 three.js 带 KTX2 贴图环境播连续帧复核手-脸是否穿插；若穿模再调 retarget `armSpaceOffsetDeg`，不在 PR #106 捆绑。
+3. **本机 platform 红测**：`pnpm test:platform` 1/5 失败（`platform.test.ts` memory 卡片 DQA recall/p95 时序），与 V1 diff 无关、GitHub CI 通过；建议在基线 main 复跑确认后单独立项，不在 #106 捆绑修复。
+4. **Task 01 PR #104**：合并前可选补一次真实浏览器 VRM+Live2D 同音频录屏 A/B（保留 Minor）。
+5. **Task 03 / 04**：规格已 PASS，可按 `.trae/specs/` 启动实施（受独立 Issue 约束，开工前另立分支）。
+6. 归档分支 `feat/v1-01-04-archive` 独立 PR 仅包含 `docs/v1/`，不夹带业务代码；V1 各分支/worktree/PR 与其他功能开发（PR #102 / #103、闭环线）严格隔离。

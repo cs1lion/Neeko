@@ -1,0 +1,139 @@
+{
+  "look_away_shy": {
+    "description": "撇头躲开视线（被夸奖）",
+    "channels": [
+      "torsoSpine",
+      "headGaze"
+    ],
+    "postureConstraint": "any",
+    "priority": 2,
+    "interruptible": true,
+    "handFaceContact": false
+  },
+  "arms_cross_pout": {
+    "description": "抱胸轻微扭头（傲娇）",
+    "channels": [
+      "torsoSpine",
+      "leftArm",
+      "rightArm",
+      "headGaze"
+    ],
+    "postureConstraint": "any",
+    "priority": 2,
+    "interruptible": true,
+    "handFaceContact": false
+  },
+  "facepalm_sigh": {
+    "description": "单手扶额叹气（无语，需人工检查手脸穿模）",
+    "channels": [
+      "torsoSpine",
+      "rightArm",
+      "headGaze"
+    ],
+    "postureConstraint": "any",
+    "priority": 2,
+    "interruptible": true,
+    "handFaceContact": true
+  },
+  "lean_forward_curious": {
+    "description": "身体微微前倾（好奇）",
+    "channels": [
+      "torsoSpine",
+      "headGaze"
+    ],
+    "postureConstraint": "any",
+    "priority": 2,
+    "interruptible": true,
+    "handFaceContact": false
+  },
+  "nod_fast_twice": {
+    "description": "快速点两下头（认同）",
+    "channels": [
+      "headGaze"
+    ],
+    "postureConstraint": "any",
+    "priority": 2,
+    "interruptible": true,
+    "handFaceContact": false
+  },
+  "shoulder_shrug": {
+    "description": "双肩轻耸（不知道）",
+    "channels": [
+      "torsoSpine",
+      "leftArm",
+      "rightArm",
+      "headGaze"
+    ],
+    "postureConstraint": "any",
+    "priority": 2,
+    "interruptible": true,
+    "handFaceContact": false
+  },
+  "cover_mouth_laugh": {
+    "description": "掩嘴轻笑（被逗笑，需人工检查手脸穿模）",
+    "channels": [
+      "torsoSpine",
+      "rightArm",
+      "headGaze"
+    ],
+    "postureConstraint": "any",
+    "priority": 2,
+    "interruptible": true,
+    "handFaceContact": true
+  },
+  "rub_eye_sleepy": {
+    "description": "揉眼睛（深夜困倦，需人工检查手脸穿模）",
+    "channels": [
+      "torsoSpine",
+      "rightArm",
+      "headGaze"
+    ],
+    "postureConstraint": "any",
+    "priority": 1,
+    "interruptible": true,
+    "handFaceContact": true
+  },
+  "head_tilt_confused": {
+    "description": "疑惑歪头（没听懂）",
+    "channels": [
+      "headGaze"
+    ],
+    "postureConstraint": "any",
+    "priority": 2,
+    "interruptible": true,
+    "handFaceContact": false
+  },
+  "small_fist_pump": {
+    "description": "小幅握拳庆祝（测试通过）",
+    "channels": [
+      "torsoSpine",
+      "rightArm"
+    ],
+    "postureConstraint": "any",
+    "priority": 2,
+    "interruptible": true,
+    "handFaceContact": false
+  },
+  "wave_dismissive": {
+    "description": "随意摆摆手（嘴硬）",
+    "channels": [
+      "rightArm",
+      "headGaze"
+    ],
+    "postureConstraint": "any",
+    "priority": 2,
+    "interruptible": true,
+    "handFaceContact": false
+  },
+  "hand_on_chest": {
+    "description": "手放胸前（松了一口气）",
+    "channels": [
+      "torsoSpine",
+      "rightArm"
+    ],
+    "postureConstraint": "any",
+    "priority": 2,
+    "interruptible": true,
+    "handFaceContact": false
+  }
+}

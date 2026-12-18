@@ -1,0 +1,205 @@
+[
+  {
+    "input_file": "/content/neeko_motion_v2/prompts/neeko_v1.json",
+    "basename": "neeko_v1",
+    "total": 12,
+    "success": 12,
+    "failed": 0,
+    "details": [
+      {
+        "formatted_idx": "00000000",
+        "status": "success",
+        "text": "A person turns their head to the side, tilts chin down slightly, then slowly glances back forward.",
+        "rewritten_text": "A person turns their head to the side, tilts chin down slightly, then slowly glances back forward.",
+        "duration": 3.0,
+        "seeds": [
+          718
+        ],
+        "file_or_html": [
+          "/content/neeko_motion_v2/output/look_away_shy/00000000_000.fbx",
+          "/content/neeko_motion_v2/output/look_away_shy/00000000_000.txt"
+        ]
+      },
+      {
+        "formatted_idx": "00000001",
+        "status": "success",
+        "text": "A person folds both arms across their chest and turns their head slightly away to the right.",
+        "rewritten_text": "A person folds both arms across their chest and turns their head slightly away to the right.",
+        "duration": 3.5,
+        "seeds": [
+          515
+        ],
+        "file_or_html": [
+          "/content/neeko_motion_v2/output/arms_cross_pout/00000001_000.fbx",
+          "/content/neeko_motion_v2/output/arms_cross_pout/00000001_000.txt"
+        ]
+      },
+      {
+        "formatted_idx": "00000002",
+        "status": "success",
+        "text": "A person raises their right hand to their forehead, tilts head slightly down, then lowers the arm.",
+        "rewritten_text": "A person raises their right hand to their forehead, tilts head slightly down, then lowers the arm.",
+        "duration": 3.5,
+        "seeds": [
+          948
+        ],
+        "file_or_html": [
+          "/content/neeko_motion_v2/output/facepalm_sigh/00000002_000.fbx",
+          "/content/neeko_motion_v2/output/facepalm_sigh/00000002_000.txt"
+        ]
+      },
+      {
+        "formatted_idx": "00000003",
+        "status": "success",
+        "text": "A person leans their upper torso slightly forward and tilts their head gently while looking ahead.",
+        "rewritten_text": "A person leans their upper torso slightly forward and tilts their head gently while looking ahead.",
+        "duration": 3.0,
+        "seeds": [
+          467
+        ],
+        "file_or_html": [
+          "/content/neeko_motion_v2/output/lean_forward_curious/00000003_000.fbx",
+          "/content/neeko_motion_v2/output/lean_forward_curious/00000003_000.txt"
+        ]
+      },
+      {
+        "formatted_idx": "00000004",
+        "status": "success",
+        "text": "A person nods their head quickly twice in agreement while keeping shoulders relaxed.",
+        "rewritten_text": "A person nods their head quickly twice in agreement while keeping shoulders relaxed.",
+        "duration": 2.0,
+        "seeds": [
+          953
+        ],
+        "file_or_html": [
+          "/content/neeko_motion_v2/output/nod_fast_twice/00000004_000.fbx",
+          "/content/neeko_motion_v2/output/nod_fast_twice/00000004_000.txt"
+        ]
+      },
+      {
+        "formatted_idx": "00000005",
+        "status": "success",
+        "text": "A person raises both shoulders upward, opens both forearms slightly outward, then relaxes back down.",
+        "rewritten_text": "A person raises both shoulders upward, opens both forearms slightly outward, then relaxes back down.",
+        "duration": 2.5,
+        "seeds": [
+          693
+        ],
+        "file_or_html": [
+          "/content/neeko_motion_v2/output/shoulder_shrug/00000005_000.fbx",
+          "/content/neeko_motion_v2/output/shoulder_shrug/00000005_000.txt"
+        ]
+      },
+      {
+        "formatted_idx": "00000006",
+        "status": "success",
+        "text": "A person lifts their right hand near their mouth while their shoulders bounce gently twice.",
+        "rewritten_text": "A person lifts their right hand near their mouth while their shoulders bounce gently twice.",
+        "duration": 3.0,
+        "seeds": [
+          408
+        ],
+        "file_or_html": [
+          "/content/neeko_motion_v2/output/cover_mouth_laugh/00000006_000.fbx",
+          "/content/neeko_motion_v2/output/cover_mouth_laugh/00000006_000.txt"
+        ]
+      },
+      {
+        "formatted_idx": "00000007",
+        "status": "success",
+        "text": "A person slowly raises their right hand toward their eye, makes a gentle rubbing motion, then lowers it.",
+        "rewritten_text": "A person slowly raises their right hand toward their eye, makes a gentle rubbing motion, then lowers it.",
+        "duration": 3.5,
+        "seeds": [
+          564
+        ],
+        "file_or_html": [
+          "/content/neeko_motion_v2/output/rub_eye_sleepy/00000007_000.fbx",
+          "/content/neeko_motion_v2/output/rub_eye_sleepy/00000007_000.txt"
+        ]
+      },
+      {
+        "formatted_idx": "00000008",
+        "status": "success",
+        "text": "A person tilts their head slowly to the left, holds briefly, then returns upright.",
+        "rewritten_text": "A person tilts their head slowly to the left, holds briefly, then returns upright.",
+        "duration": 2.5,
+        "seeds": [
+          674
+        ],
+        "file_or_html": [
+          "/content/neeko_motion_v2/output/head_tilt_confused/00000008_000.fbx",
+          "/content/neeko_motion_v2/output/head_tilt_confused/00000008_000.txt"
+        ]
+      },
+      {
+        "formatted_idx": "00000009",
+        "status": "success",
+        "text": "A person bends their right arm and pulls a closed fist down once near their chest in celebration.",
+        "rewritten_text": "A person bends their right arm and pulls a closed fist down once near their chest in celebration.",
+        "duration": 2.5,
+        "seeds": [
+          97
+        ],
+        "file_or_html": [
+          "/content/neeko_motion_v2/output/small_fist_pump/00000009_000.fbx",
+          "/content/neeko_motion_v2/output/small_fist_pump/00000009_000.txt"
+        ]
+      },
+      {
+        "formatted_idx": "00000010",
+        "status": "success",
+        "text": "A person raises their right hand to chest height and waves it loosely side to side twice.",
+        "rewritten_text": "A person raises their right hand to chest height and waves it loosely side to side twice.",
+        "duration": 2.5,
+        "seeds": [
+          594
+        ],
+        "file_or_html": [
+          "/content/neeko_motion_v2/output/wave_dismissive/00000010_000.fbx",
+          "/content/neeko_motion_v2/output/wave_dismissive/00000010_000.txt"
+        ]
+      },
+      {
+        "formatted_idx": "00000011",
+        "status": "success",
+        "text": "A person places their right hand gently over their upper chest, exhales slowly, then lowers the arm.",
+        "rewritten_text": "A person places their right hand gently over their upper chest, exhales slowly, then lowers the arm.",
+        "duration": 3.0,
+        "seeds": [
+          270
+        ],
+        "file_or_html": [
+          "/content/neeko_motion_v2/output/hand_on_chest/00000011_000.fbx",
+          "/content/neeko_motion_v2/output/hand_on_chest/00000011_000.txt"
+        ]
+      }
+    ],
+    "saved_files": [
+      "/content/neeko_motion_v2/output/look_away_shy/00000000_000.fbx",
+      "/content/neeko_motion_v2/output/look_away_shy/00000000_000.txt",
+      "/content/neeko_motion_v2/output/arms_cross_pout/00000001_000.fbx",
+      "/content/neeko_motion_v2/output/arms_cross_pout/00000001_000.txt",
+      "/content/neeko_motion_v2/output/facepalm_sigh/00000002_000.fbx",
+      "/content/neeko_motion_v2/output/facepalm_sigh/00000002_000.txt",
+      "/content/neeko_motion_v2/output/lean_forward_curious/00000003_000.fbx",
+      "/content/neeko_motion_v2/output/lean_forward_curious/00000003_000.txt",
+      "/content/neeko_motion_v2/output/nod_fast_twice/00000004_000.fbx",
+      "/content/neeko_motion_v2/output/nod_fast_twice/00000004_000.txt",
+      "/content/neeko_motion_v2/output/shoulder_shrug/00000005_000.fbx",
+      "/content/neeko_motion_v2/output/shoulder_shrug/00000005_000.txt",
+      "/content/neeko_motion_v2/output/cover_mouth_laugh/00000006_000.fbx",
+      "/content/neeko_motion_v2/output/cover_mouth_laugh/00000006_000.txt",
+      "/content/neeko_motion_v2/output/rub_eye_sleepy/00000007_000.fbx",
+      "/content/neeko_motion_v2/output/rub_eye_sleepy/00000007_000.txt",
+      "/content/neeko_motion_v2/output/head_tilt_confused/00000008_000.fbx",
+      "/content/neeko_motion_v2/output/head_tilt_confused/00000008_000.txt",
+      "/content/neeko_motion_v2/output/small_fist_pump/00000009_000.fbx",
+      "/content/neeko_motion_v2/output/small_fist_pump/00000009_000.txt",
+      "/content/neeko_motion_v2/output/wave_dismissive/00000010_000.fbx",
+      "/content/neeko_motion_v2/output/wave_dismissive/00000010_000.txt",
+      "/content/neeko_motion_v2/output/hand_on_chest/00000011_000.fbx",
+      "/content/neeko_motion_v2/output/hand_on_chest/00000011_000.txt"
+    ]
+  }
+]
