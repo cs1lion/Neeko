@@ -3,6 +3,7 @@ import {
   createSceneBridge,
   DEFAULT_LOOK_TUNING,
   disposeLoadedVrm,
+  NEEKO_G7_ANIME_PROFILE,
   loadVrmaLibrary,
   NeekoCanvas,
   tryLoadDefaultVrm,
@@ -180,7 +181,11 @@ export function Vrm3DStage({
     const urls = SHOWCASE_VRM_FALLBACKS[vrmModelId];
     void (async () => {
       for (const url of urls) {
-        const loaded = await tryLoadDefaultVrm(url, rendererRef.current ?? undefined);
+        const loaded = await tryLoadDefaultVrm(
+          url,
+          rendererRef.current ?? undefined,
+          NEEKO_G7_ANIME_PROFILE,
+        );
         if (loaded) return loaded;
       }
       return null;

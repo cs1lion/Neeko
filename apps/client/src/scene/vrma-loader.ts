@@ -441,13 +441,14 @@ export interface MultiChannelVrmaMixer {
   hasChannelClip(channel: SkeletalChannel, key: string): boolean;
   /**
    * Ensures `channel` is playing `key` (or `fallbackKey` if `key` has no tracks on `channel`).
-   * Returns `'switched'` when the active clip changed (trigger inertialization), `'unchanged'`
-   * when already running that clip, or `'missing'` when neither clip exists for `channel`.
+   * A new `pokeSeq` restarts the same touch clip once. Both a restart and a clip
+   * change return `'switched'` to trigger the existing inertialization blend.
    */
   playChannelClip(
     channel: SkeletalChannel,
     key: string,
     fallbackKey?: string,
+    pokeSeq?: number,
   ): 'switched' | 'unchanged' | 'missing';
   setChannelTime(channel: SkeletalChannel, timeSec: number): void;
   setChannelTimeScale(channel: SkeletalChannel, timeScale: number): void;
@@ -519,6 +520,13 @@ export function bindMultiChannelVrmaClipsToVrm(
     rightArm: new Map(),
     headGaze: new Map(),
   };
+  const lastPokeSeq: Record<SkeletalChannel, number> = {
+    lowerBody: 0,
+    torsoSpine: 0,
+    leftArm: 0,
+    rightArm: 0,
+    headGaze: 0,
+  };
   const activeKeyByChannel: Record<SkeletalChannel, string | null> = {
     lowerBody: null,
     torsoSpine: null,
@@ -572,6 +580,7 @@ export function bindMultiChannelVrmaClipsToVrm(
       channel: SkeletalChannel,
       key: string,
       fallbackKey?: string,
+      pokeSeq = 0,
     ): 'switched' | 'unchanged' | 'missing' {
       const chActions = actionsByChannel[channel];
       const resolvedKey = chActions.has(key)
@@ -583,7 +592,14 @@ export function bindMultiChannelVrmaClipsToVrm(
 
       const nextAction = chActions.get(resolvedKey)!;
       const prevKey = activeKeyByChannel[channel];
-      if (prevKey === resolvedKey && nextAction.isRunning()) {
+      // A pending tap must never rewind locomotion, stage playback or a fallback.
+      const replay =
+        pokeSeq > 0 &&
+        pokeSeq !== lastPokeSeq[channel] &&
+        resolvedKey === key &&
+        (key === 'head_pat_happy' || key === 'cheek_poke_shy');
+      if (replay) lastPokeSeq[channel] = pokeSeq;
+      if (!replay && prevKey === resolvedKey && nextAction.isRunning()) {
         return 'unchanged';
       }
 

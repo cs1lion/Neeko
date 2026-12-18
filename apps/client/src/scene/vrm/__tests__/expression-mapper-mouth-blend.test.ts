@@ -1,5 +1,15 @@
+import {
+  VRMExpression,
+  VRMExpressionManager,
+  VRMExpressionMorphTargetBind,
+  type VRM,
+} from '@pixiv/three-vrm';
+import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { createZeroExpressionStateMap } from '../../../engine/expression-mapper.js';
+import { damp } from '../../../engine/math.js';
+import { EXPRESSION_CHANNELS, type ExpressionStateMap } from '../../../engine/types.js';
+import { initializeNormalizedVrm } from '../../vrm-loader.js';
 import {
   applyOverrideBlinkGuardInPlace,
   createSynthesizedVrmWeights,
@@ -9,6 +19,165 @@ import {
 
 const ZERO_VISEMES = { aa: 0, ih: 0, ou: 0, ee: 0, oh: 0 };
 const SPEAKING_VISEMES = { aa: 0.72, ih: 0.1, ou: 0, ee: 0, oh: 0.15 };
+
+/** One vertex encodes left lid, right lid and mouth displacement on independent axes. */
+function createFace(model: 'v3' | 'g7', override: 'block' | 'blend' = 'block') {
+  const scene = new THREE.Group();
+  const manager = new VRMExpressionManager();
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0], 3));
+  geometry.morphTargetsRelative = true;
+  geometry.morphAttributes.position = [];
+  const mesh = new THREE.Mesh(geometry);
+  scene.add(mesh);
+  const shapes = {
+    blink: [1, 1, 0],
+    blinkLeft: [1, 0, 0],
+    blinkRight: [0, 1, 0],
+    aa: [0, 0, 1],
+    happy: [0.05, 0.05, 1],
+    relaxed: model === 'g7' ? [0.23, 0.23, 1] : [0.07, 0.07, 1],
+    blink_smile: [1, 1, 0],
+    ...(model === 'v3'
+      ? { shy: [0.45, 0.45, 0.3], pout: [0.02, 0.02, 0.7], smirk: [0.03, 0.03, 0.35] }
+      : { DevilSmirk: [0.4, 0.4, 1], WinkTongue: [0, 1, 1] }),
+  };
+  for (const [name, delta] of Object.entries(shapes)) {
+    const expr = new VRMExpression(name);
+    if (['happy', 'relaxed', 'shy', 'pout', 'smirk'].includes(name)) {
+      expr.overrideBlink = override;
+      expr.overrideMouth = override;
+    }
+    if (name === 'blink_smile') expr.overrideBlink = 'block';
+    const index = geometry.morphAttributes.position.length;
+    geometry.morphAttributes.position.push(new THREE.Float32BufferAttribute(delta, 3));
+    expr.addBind(new VRMExpressionMorphTargetBind({ primitives: [mesh], index, weight: 1 }));
+    manager.registerExpression(expr);
+  }
+  const vrm = { scene, meta: { metaVersion: '1' }, expressionManager: manager } as unknown as VRM;
+  const { expressionBindings: bindings } = initializeNormalizedVrm(vrm, 'local.vrm');
+  const synth = createSynthesizedVrmWeights();
+  const smoothed = createZeroExpressionStateMap();
+  const morph = (name: string) => mesh.morphTargetInfluences![mesh.morphTargetDictionary![name]!]!;
+  function lid(side: 'left' | 'right') {
+    let displacement = 0;
+    for (const [i, delta] of mesh.geometry.morphAttributes.position!.entries()) {
+      displacement += mesh.morphTargetInfluences![i]! * (side === 'left' ? delta.getX(0) : delta.getY(0));
+    }
+    return displacement;
+  }
+  function render(logical: ExpressionStateMap, aa = 0, forceBlushPout = false) {
+    synthesizeVrmWeightsInPlace(logical, { ...ZERO_VISEMES, aa }, aa, bindings, synth, 1 / 60);
+    applyOverrideBlinkGuardInPlace(synth, bindings, undefined, true);
+    // VrmAvatar damps emotions after synthesis, but writes all three blink channels directly.
+    for (const channel of EXPRESSION_CHANNELS) {
+      const key = bindings.channels[channel];
+      if (!key) continue;
+      const target = forceBlushPout && (channel === 'blush' || channel === 'pout')
+        ? 1
+        : synth.channels[channel];
+      smoothed[channel] = channel.startsWith('blink') ? target : damp(smoothed[channel], target, 14, 1 / 60);
+      if (smoothed[channel] < 0.002 && target === 0) smoothed[channel] = 0;
+      manager.setValue(key, smoothed[channel]);
+    }
+    manager.setValue('aa', synth.visemes.aa);
+    manager.update();
+  }
+  return { render, morph, bindings, lid, manager };
+}
+
+describe('VRM final morph weights', () => {
+  it.each(['v3', 'g7'] as const)('keeps ordinary blinks and winks visible on %s', (model) => {
+    const face = createFace(model);
+    const logical = createZeroExpressionStateMap();
+    logical.happy = 0.065;
+    logical.relaxed = 0.08;
+    logical.smirk = 0.1;
+    logical.blush = 0.2;
+    for (let i = 0; i < 40; i++) face.render(logical);
+    logical.blink = 1;
+    logical.blinkLeft = 0.12;
+    logical.blinkRight = 0.08;
+    face.render(logical);
+    expect(face.bindings.overrideBlink.happy).toBe('block');
+    expect(face.morph('blink')).toBeGreaterThan(0.7);
+    expect(face.lid('left')).toBeGreaterThan(0.9);
+    expect(face.lid('left')).toBeLessThanOrEqual(1 + 1e-6);
+    expect(face.lid('right')).toBeGreaterThan(0.9);
+    expect(face.lid('right')).toBeLessThanOrEqual(1 + 1e-6);
+    logical.blinkRight = 0;
+    logical.blink = 0;
+    logical.blinkLeft = 0.9;
+    face.render(logical);
+    expect(face.morph('blinkLeft')).toBeGreaterThan(0.6);
+    expect(face.morph('blinkRight')).toBe(0);
+    expect(face.morph('blink')).toBe(0);
+  });
+
+  it.each(['v3', 'g7'] as const)('reserves eyelid travel through a damped %s emotion release', (model) => {
+    const face = createFace(model, 'blend');
+    const logical = createZeroExpressionStateMap();
+    logical.happy = 0.8;
+    logical.smirk = 0.85;
+    for (let i = 0; i < 40; i++) face.render(logical, 0, true);
+    logical.smirk = 0;
+    logical.blink = 1;
+    for (let i = 0; i < 8; i++) {
+      face.render(logical);
+      expect(face.morph('happy')).toBeGreaterThan(0.75);
+      expect(face.morph('blink')).toBeGreaterThan(0.5);
+      expect(face.lid('left')).toBeGreaterThan(0.9);
+      expect(face.lid('left')).toBeLessThanOrEqual(1 + 1e-6);
+      expect(face.lid('right')).toBeGreaterThan(0.9);
+      expect(face.lid('right')).toBeLessThanOrEqual(1 + 1e-6);
+    }
+    logical.blink = 0;
+    logical.blinkRight = 1;
+    face.render(logical);
+    expect(face.lid('right')).toBeCloseTo(1, 5);
+    expect(face.lid('left')).toBeLessThan(0.2);
+  });
+
+  it('honors authored closures and the actual fading G7 WinkTongue weight', () => {
+    const face = createFace('g7');
+    const logical = createZeroExpressionStateMap();
+    logical.blink = 1;
+    face.manager.setValue('blink_smile', 1);
+    face.render(logical);
+    expect(face.morph('blink')).toBe(0);
+    expect(face.morph('blink_smile')).toBe(1);
+    face.manager.setValue('blink_smile', 0);
+    logical.WinkTongue = 1;
+    for (let i = 0; i < 40; i++) face.render(logical);
+    expect(face.morph('WinkTongue')).toBeGreaterThan(0.95);
+    expect(face.morph('blink')).toBeLessThan(0.01);
+    logical.WinkTongue = 0;
+    for (let i = 0; i < 40; i++) {
+      face.render(logical);
+      expect(face.lid('right')).toBeLessThanOrEqual(1 + 1e-6);
+    }
+    expect(face.morph('blink')).toBe(1);
+  });
+
+  it.each(['v3', 'g7'] as const)('keeps the first vowel visible under multiple %s overrides', (model) => {
+    for (const mode of ['block', 'blend'] as const) {
+      const face = createFace(model, mode);
+      const logical = createZeroExpressionStateMap();
+      logical.happy = 0.85;
+      logical.relaxed = 0.65;
+      logical.blush = 0.75;
+      logical.pout = 0.65;
+      logical.smirk = 0.7;
+      for (let i = 0; i < 40; i++) face.render(logical);
+      expect(face.morph('happy')).toBeGreaterThan(0.5);
+      expect(face.bindings.overrideMouth.happy).toBe(mode);
+      face.render(logical, 0.55);
+      expect(face.morph('aa')).toBeGreaterThanOrEqual(0.55 * 0.35 - 1e-6);
+      for (let i = 0; i < 40; i++) face.render(logical, 0.55, true);
+      expect(face.morph('aa')).toBeGreaterThanOrEqual(0.55 * 0.35 - 1e-6);
+    }
+  });
+});
 
 /** Bindings where every mouth-affecting channel is native, so no fallback synthesis runs. */
 function nativeBindings(
@@ -342,7 +511,8 @@ describe('VRM speech vs emotion-mouth attenuation (#30)', () => {
       expect(bindings.overrideBlink.surprised).toBe('blend');
       expect(bindings.overrideBlinkEyeVfx.star_eyes).toBe('none');
 
-      // 1. overrideBlink: 'block' on happy suppresses blink & bilateral droop
+      // 1. Authored block metadata remains available for diagnostics, while soft
+      // emotions do not erase the procedural blink envelope at runtime.
       const logical = createZeroExpressionStateMap();
       logical.happy = 0.7;
       logical.blink = 0.85;
@@ -350,11 +520,11 @@ describe('VRM speech vs emotion-mouth attenuation (#30)', () => {
       logical.blinkRight = 0.1;
       const out = createSynthesizedVrmWeights();
       synthesizeVrmWeightsInPlace(logical, ZERO_VISEMES, 0, bindings, out);
-      expect(out.channels.blink).toBe(0);
-      expect(out.channels.blinkLeft).toBe(0);
-      expect(out.channels.blinkRight).toBe(0);
+      expect(out.channels.blink).toBeCloseTo(0.85, 5);
+      expect(out.channels.blinkLeft).toBeCloseTo(0.1, 5);
+      expect(out.channels.blinkRight).toBeCloseTo(0.1, 5);
 
-      // 2. star_eyes / spiral_eyes even with overrideBlink='none' suppress blink via guard
+      // 2. A bound eye VFX expression suppresses blink even with overrideBlink='none'.
       const eyeLogical = createZeroExpressionStateMap();
       eyeLogical.blink = 0.9;
       eyeLogical.blinkLeft = 0.15;
@@ -379,7 +549,8 @@ describe('VRM speech vs emotion-mouth attenuation (#30)', () => {
       expect(winkOut.channels.blinkLeft).toBeCloseTo(0.95, 5);
       expect(winkOut.channels.blinkRight).toBe(0);
 
-      // 4. Threshold heuristic suppresses blink when happy >= 0.55 even if VRM authored overrideBlink='none'
+      // 4. Soft threshold heuristics no longer suppress ordinary blinking when the
+      // model has no bound eye-shaping expression.
       const noneBindings = nativeBindings();
       const heuristicLogical = createZeroExpressionStateMap();
       heuristicLogical.happy = 0.8;
@@ -387,7 +558,25 @@ describe('VRM speech vs emotion-mouth attenuation (#30)', () => {
       const heuristicOut = createSynthesizedVrmWeights();
       synthesizeVrmWeightsInPlace(heuristicLogical, ZERO_VISEMES, 0, noneBindings, heuristicOut);
       applyOverrideBlinkGuardInPlace(heuristicOut, noneBindings, undefined, true);
-      expect(heuristicOut.channels.blink).toBe(0);
+      expect(heuristicOut.channels.blink).toBeCloseTo(0.75, 5);
+    });
+
+    it('ignores unavailable eye effects and does not apply three-vrm blend twice', () => {
+      const logical = createZeroExpressionStateMap();
+      logical.blink = 1;
+      logical.EyeCross = 1;
+      logical.WinkTongue = 1;
+      logical.EyeDilate = 0.15;
+      const bindings = resolveVrmExpressionBindings([
+        'blink',
+        { name: 'EyeDilate', overrideBlink: 'blend' },
+      ]);
+      const out = createSynthesizedVrmWeights();
+      const eyes = { star_eyes: 1 };
+      synthesizeVrmWeightsInPlace(logical, ZERO_VISEMES, 0, bindings, out, undefined, eyes);
+      expect(out.channels.blink).toBeCloseTo(0.85, 5);
+      applyOverrideBlinkGuardInPlace(out, bindings, eyes, true);
+      expect(out.channels.blink).toBeCloseTo(0.85, 5);
     });
 
     it('resolves DevilSmirk -> smirk and EyeDarken -> dark_eyes aliases', () => {

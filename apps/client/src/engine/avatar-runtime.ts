@@ -42,7 +42,6 @@ import { WaypointNavigator } from './locomotion-engine.js';
 import { clamp, clampDt, createSeededRng, damp, SpringScalar } from './math.js';
 import { MotionTrackEngine } from './motion-track-engine.js';
 import {
-  CUSTOM_EYE_CHANNELS,
   CUSTOM_EXPRESSION_CHANNELS,
   EXPRESSION_CHANNELS,
   VOWEL_VISEMES,
@@ -167,8 +166,6 @@ export class AvatarRuntime {
     isMoving: false,
     stageActive: false,
     cameraReflexActive: false,
-    eyeVfx: null,
-    overrideBlinkActive: false,
   };
 
   private readonly catEarInputScratch: CatEarStepInput = {
@@ -402,12 +399,14 @@ export class AvatarRuntime {
     this.cameraAwareness.recordUserActivity();
   }
 
-  public triggerPoke(zone: PokeZone): void {
+  public triggerPoke(zone: PokeZone, ear?: 'left' | 'right'): void {
     this.gestureEngine.triggerPoke(zone);
     if (zone === 'head') {
       this.blinkEngine.triggerBlink();
       this.pokeBlushPulse = 1;
-      this.gazeEngine.triggerPokeGlance(0, 0.25, 0.9);
+      if (ear) this.catEarEngine.touchEar(ear);
+      const glanceX = ear === 'left' ? 0.46 : ear === 'right' ? -0.46 : 0;
+      this.gazeEngine.triggerPokeGlance(glanceX, ear ? 0.52 : 0.25, 0.9);
     } else {
       this.gazeEngine.triggerPokeGlance(0, 0.05, 0.75);
     }
@@ -476,9 +475,12 @@ export class AvatarRuntime {
     );
     if (this.frame.choreography.hasExpressionOverride) {
       const co = this.frame.choreography.expressionOverrides;
+      // An explicit lid cue temporarily owns the three channels together. Other moods
+      // leave protocol blinks and winks alone, including after a cue expires.
+      const hasLidCue = co.blink > 0 || co.blinkLeft > 0 || co.blinkRight > 0;
       for (let i = 0; i < EXPRESSION_CHANNELS.length; i++) {
         const ch = EXPRESSION_CHANNELS[i]!;
-        if (ch === 'blink' || ch === 'blinkLeft' || ch === 'blinkRight') continue;
+        if (!hasLidCue && (ch === 'blink' || ch === 'blinkLeft' || ch === 'blinkRight')) continue;
         if (ch === 'blush') {
           this.expressionTargets.blush = clamp(
             co.blush + this.pokeBlushPulse * 0.55 * headPatShyGain,
@@ -530,30 +532,10 @@ export class AvatarRuntime {
     }
     this.customExpressionPipeline.writeValuesToExpressionMap(this.frame.expressions);
 
-    // 2. Poisson blinking composed non-destructively over protocol blink (suppressed during eye-shaping expressions / eyeVfx / wink)
-    const eyeVfxActive = this.frame.choreography.eyeVfx !== null;
-    const winkActive = Math.abs(this.frame.expressions.blinkLeft - this.frame.expressions.blinkRight) >= 0.3;
-    let customEyeSuppression = 0;
-    for (let i = 0; i < CUSTOM_EYE_CHANNELS.length; i++) {
-      const w = this.frame.expressions[CUSTOM_EYE_CHANNELS[i]!];
-      if (w > customEyeSuppression) customEyeSuppression = w;
-    }
-    const blinkSuppressedBy = Math.max(
-      this.frame.expressions.happy,
-      this.frame.expressions.surprised >= 0.45 ? this.frame.expressions.surprised : 0,
-      this.frame.expressions.relaxed >= 0.55 ? this.frame.expressions.relaxed : 0,
-      this.frame.expressions.blinkLeft,
-      this.frame.expressions.blinkRight,
-      this.expressionTargets.blink,
-      eyeVfxActive ? 1 : 0,
-      customEyeSuppression >= 0.25 ? 1 : 0,
-      winkActive ? 1 : 0,
-    );
-    const proceduralBlink = this.blinkEngine.step(dt, blinkSuppressedBy);
-    this.frame.expressions.blink =
-      eyeVfxActive || winkActive || customEyeSuppression >= 0.25
-        ? 0
-        : clamp(Math.max(this.expressionTargets.blink, proceduralBlink), 0, 1);
+    // 2. Keep a full blink envelope under persistent emotions. Only the renderer
+    // knows which custom eyes and eye VFX are actually bound on this model.
+    const proceduralBlink = this.blinkEngine.step(dt, this.expressionTargets.blink);
+    this.frame.expressions.blink = Math.max(this.expressionTargets.blink, proceduralBlink);
 
     // 3. Breathing oscillator
     this.breathingEngine.step(dt, inputs.arousal, this.frame.breathing);
@@ -722,14 +704,7 @@ export class AvatarRuntime {
     this.microLifeInputScratch.isMoving = this.frame.locomotion.isMoving;
     this.microLifeInputScratch.stageActive = stageMotion.active;
     this.microLifeInputScratch.cameraReflexActive = this.cameraReflexRemainingSec > 0;
-    this.microLifeInputScratch.eyeVfx = this.frame.choreography.eyeVfx;
     this.microLifeInputScratch.smileBaseline = this.somaticBiasSmileBaseline;
-    this.microLifeInputScratch.overrideBlinkActive =
-      eyeVfxActive ||
-      winkActive ||
-      customEyeSuppression >= 0.25 ||
-      this.frame.expressions.happy >= 0.35 ||
-      this.frame.expressions.surprised >= 0.45;
 
     this.facialMicroLifeEngine.step(
       this.microLifeInputScratch,

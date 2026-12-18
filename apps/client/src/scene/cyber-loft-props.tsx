@@ -708,8 +708,8 @@ export function buildCyberLoftGeometries(): CyberLoftMergedGeometries {
   addPlane(pinkHdr, 0.018, 0.8, 2.332, 1.48, 1.26, 0, -Math.PI / 2, 0);
 
   // ── 13. Back Wall Floating Desk Holo Frames (`+Z` inward FrontSide planes) ──
-  addPlane(blueHdr, 0.27, 0.27, -0.36, 1.42, -1.824, 0, 0, 0);
-  addPlane(violetHdr, 0.27, 0.27, 0.84, 1.42, -1.824, 0, 0, 0);
+  addPlane(metal, 0.27, 0.27, -0.36, 1.42, -1.824, 0, 0, 0);
+  addPlane(metal, 0.27, 0.27, 0.84, 1.42, -1.824, 0, 0, 0);
   addPlane(metal, 0.72, 0.52, 1.46, 1.56, -1.83, 0, 0, 0);
   addPlane(pinkHdr, 0.68, 0.014, 1.46, 1.298, -1.82, 0, 0, 0);
 

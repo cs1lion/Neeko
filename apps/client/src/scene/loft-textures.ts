@@ -62,11 +62,21 @@ export function createCreamWallpaperTexture(): THREE.CanvasTexture | null {
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 512, 512);
 
+  // Broad window spill baked into the wall only, independent of avatar lighting.
+  const spill = ctx.createLinearGradient(80, 0, 352, 430);
+  spill.addColorStop(0, 'rgba(160, 146, 206, 0)');
+  spill.addColorStop(.34, 'rgba(160, 146, 206, .14)');
+  spill.addColorStop(.68, 'rgba(160, 146, 206, 0)');
+  ctx.fillStyle = spill;
+  ctx.fillRect(0, 0, 512, 512);
+  ctx.fillStyle = 'rgba(10, 11, 28, .045)';
+  for (let y = 0; y < 512; y += 3) ctx.fillRect(0, y, 512, 1);
+
   // Faint vertical architectural panel seams (64px cadence)
   for (let x = 0; x < 512; x += 64) {
     ctx.fillStyle = 'rgba(8, 10, 24, 0.42)';
     ctx.fillRect(x, 0, 2, 512);
-    ctx.fillStyle = 'rgba(104, 130, 220, 0.08)';
+    ctx.fillStyle = 'rgba(144, 146, 196, 0.14)';
     ctx.fillRect(x + 2, 0, 1, 512);
   }
 

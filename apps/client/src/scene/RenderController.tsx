@@ -4,6 +4,7 @@ import {
   resolveThreeToneMapping,
 } from '@neeko/rendering-core';
 import { useFrame, useThree } from '@react-three/fiber';
+import { stepRoomLight } from './room-light.js';
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import {
@@ -120,6 +121,7 @@ export function RenderController({
     syncVoiceLipSyncInputs(bridge);
 
     bridge.runtime.step(dt, bridge.inputs);
+    stepRoomLight(bridge.roomLight, qa, dt, bridge.roomInteraction.state.stageBeatPulse);
 
     if (bridge.runtime.frame.locomotion.posture !== lastBodyPostureRef.current) {
       lastBodyPostureRef.current = bridge.runtime.frame.locomotion.posture;

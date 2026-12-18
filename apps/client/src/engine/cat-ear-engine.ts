@@ -166,6 +166,14 @@ export class CatEarEngine {
     return IDLE_TWITCH_MIN_SEC + this.rng() * IDLE_TWITCH_RANGE_SEC;
   }
 
+  public touchEar(side: 'left' | 'right'): void {
+    // A short impulse lets the existing springs return to the current emotional pose.
+    const pitch = side === 'left' ? this.leftPitchSpring : this.rightPitchSpring;
+    const roll = side === 'left' ? this.leftRollSpring : this.rightRollSpring;
+    pitch.velocity = -6;
+    roll.velocity = side === 'left' ? 9 : -9;
+  }
+
   public getTimeUntilIdleTwitchSec(): number {
     return this.timeUntilIdleTwitchSec;
   }

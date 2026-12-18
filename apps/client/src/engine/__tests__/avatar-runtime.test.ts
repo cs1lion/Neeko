@@ -357,7 +357,48 @@ describe('AvatarRuntime end-to-end integration with @neeko/protocol', () => {
     expect(runtime.frame.gaze.eyePitch).toBeGreaterThan(cameraRuntimeDefault.frame.gaze.eyePitch);
   });
 
-  it('suppresses BlinkEngine and gazeEyelidDroop when eyeVfx (star_eyes) is active on AvatarRuntime', () => {
+  it('keeps ordinary blinks during a sustained smile and an unsupported custom eye cue', () => {
+    const runtime = new AvatarRuntime({ rng: createSeededRng(555) });
+    const inputs = makeInputs();
+    const weights = inputs.command.expressions;
+    weights.happy = 0.75;
+    weights.relaxed = 0.6;
+    weights.custom = { EyeSquint: 0.85 };
+    for (let i = 0; i < 60; i++) runtime.step(1 / 60, inputs);
+    runtime.triggerBlink();
+    for (let i = 0; i < 4; i++) runtime.step(1 / 60, inputs);
+    expect(runtime.frame.expressions.happy).toBeGreaterThan(0.6);
+    expect(runtime.frame.expressions.blink).toBeGreaterThan(0.95);
+  });
+
+  it.each(['blink', 'blinkLeft', 'blinkRight'] as const)(
+    'carries the %s choreography cue through micro-life and releases it at expiry',
+    (channel) => {
+      const runtime = new AvatarRuntime({ rng: () => 0.9 });
+      const inputs = makeInputs();
+      runtime.choreography.applyDirective({
+        turnId: 1,
+        source: 'llm',
+        priority: 2,
+        directive: { mood: channel },
+        bodyState: { posture: 'stand', outfit: 'work', lastInteractionSec: 0 },
+      });
+      for (let i = 0; i < 60; i++) runtime.step(1 / 60, inputs);
+      expect(runtime.frame.choreography.expressionOverrides[channel]).toBeGreaterThan(0.8);
+      expect(runtime.frame.expressions[channel]).toBeGreaterThan(0.8);
+      if (channel !== 'blink') {
+        runtime.triggerBlink();
+        runtime.step(0.05, inputs);
+        expect(runtime.frame.expressions.blink).toBe(0);
+        expect(runtime.frame.expressions[channel === 'blinkLeft' ? 'blinkRight' : 'blinkLeft']).toBe(0);
+      }
+      for (let i = 0; i < 240; i++) runtime.step(1 / 60, inputs);
+      expect(runtime.frame.choreography.hasExpressionOverride).toBe(false);
+      expect(runtime.frame.expressions[channel]).toBeLessThan(0.25);
+    },
+  );
+
+  it('leaves the blink envelope available for models without the requested star_eyes VFX', () => {
     const runtime = new AvatarRuntime({ rng: createSeededRng(555) });
     const inputs = makeInputs();
 
@@ -370,10 +411,9 @@ describe('AvatarRuntime end-to-end integration with @neeko/protocol', () => {
       bodyState: { posture: 'stand', outfit: 'work', lastInteractionSec: 0 },
     });
     runtime.triggerBlink();
-    runtime.step(1 / 60, inputs);
+    for (let i = 0; i < 4; i++) runtime.step(1 / 60, inputs);
 
     expect(runtime.frame.choreography.eyeVfx).toBe('star_eyes');
-    expect(runtime.frame.expressions.blink).toBe(0);
-    expect(runtime.frame.microLife.gazeEyelidDroop).toBe(0);
+    expect(runtime.frame.expressions.blink).toBeGreaterThan(0.95);
   });
 });

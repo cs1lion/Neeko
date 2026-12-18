@@ -1,3 +1,4 @@
+import { VRMExpressionMorphTargetBind, type VRMExpression } from '@pixiv/three-vrm';
 import { createZeroExpressionStateMap } from '../../engine/expression-mapper.js';
 import { clamp, smoothstep } from '../../engine/math.js';
 import {
@@ -115,11 +116,7 @@ const SPEECH_AMP_FULL = 0.35;
 const SPEECH_ENVELOPE_ATTACK_SEC = 0.04;
 const SPEECH_ENVELOPE_RELEASE_SEC = 0.45;
 
-/**
- * Mouth-affecting emotion channels that need a soft ceiling while speaking.
- * `blink`/`blinkLeft`/`blinkRight`/`blush`/`neutral` are intentionally excluded:
- * they never bind mouth geometry, so attenuating them would only flatten the face.
- */
+/** Preset emotions always affect the mouth. Stylized expressions use their authored metadata. */
 export const SPEECH_CONFLICT_EMOTION_CHANNELS = [
   'happy',
   'relaxed',
@@ -143,11 +140,7 @@ const PEAK_CAP_OVERRIDE_NONE: Readonly<Record<SpeechConflictEmotionChannel, numb
   sad: 0.65,
 };
 
-/**
- * Tighter ceiling for `overrideMouth: 'blend'` (or a downgraded `'block'`), where
- * three-vrm multiplies every viseme by `(1 - emotionWeight)`: at `happy = 0.9`
- * the mouth would only open 10%. Holding at 0.45 guarantees ~55% viseme authority.
- */
+/** Authored blend/block indicates a competing mouth shape that needs a tighter ceiling. */
 const PEAK_CAP_OVERRIDE_BLEND: Readonly<Record<SpeechConflictEmotionChannel, number>> = {
   happy: 0.45,
   relaxed: 0.5,
@@ -160,30 +153,41 @@ const PEAK_CAP_EXTRA_BLEND = 0.45;
 
 /** Mouth-group supplementary channels authored with blend/block must also yield during speech. */
 export const SPEECH_EXTRA_BLEND_CHANNELS: readonly ExpressionChannel[] = [
+  'blush',
   'pout',
   'smirk',
   ...CUSTOM_MOUTH_CHANNELS,
 ];
 
-/** Emotion + custom mouth channels whose runtime `overrideMouth: 'block'` is downgraded to `blend`. */
+/** Emotion + stylized face channels whose live mouth override is neutralized. */
 export const SPEECH_BLOCK_DOWNGRADE_CHANNELS: readonly ExpressionChannel[] = [
   ...SPEECH_CONFLICT_EMOTION_CHANNELS,
-  ...CUSTOM_MOUTH_CHANNELS,
+  ...SPEECH_EXTRA_BLEND_CHANNELS,
 ];
 
-/**
- * Total weight ceiling across all `overrideMouth: 'blend' | 'block'` channels during
- * peak speech. `@pixiv/three-vrm` sums all `blend` emotion weights (`1 - Σw`) to
- * compute viseme multipliers, so clamping `Σ <= 0.65` guarantees `>= 35%` viseme authority.
- */
+/** Soft face channels whose authored blink override must not erase ordinary blinks. */
+export const BLINK_BLOCK_DOWNGRADE_CHANNELS: readonly ExpressionChannel[] = [
+  ...SPEECH_CONFLICT_EMOTION_CHANNELS,
+  'blush',
+  'pout',
+  'smirk',
+];
+
+/** Only these soft expressions replace the asset's global blink override. */
+const SOFT_FACE_CHANNELS: readonly ExpressionChannel[] = [
+  ...SPEECH_CONFLICT_EMOTION_CHANNELS,
+  'blush',
+  'pout',
+  'smirk',
+  'CatSmile',
+];
+
+/** Combined ceiling for conflicting emotion shapes at peak speech. */
 export const SPEECH_BLEND_SUM_CAP = 0.65;
 
 const BLEND_SUM_CONFLICT_CHANNELS: readonly ExpressionChannel[] = [
-  'happy',
-  'relaxed',
-  'surprised',
-  'angry',
-  'sad',
+  ...SPEECH_CONFLICT_EMOTION_CHANNELS,
+  'blush',
   'pout',
   'smirk',
   ...CUSTOM_MOUTH_CHANNELS,
@@ -326,6 +330,116 @@ export function resolveVrmExpressionBindings(
   };
 }
 
+/** Dot product of relative position deltas on shared primitives, evaluated only at load. */
+function morphDot(lids: readonly VRMExpressionMorphTargetBind[], other: VRMExpression): number {
+  let dot = 0;
+  for (const lid of lids) {
+    for (const mesh of lid.primitives) {
+      const { morphAttributes, morphTargetsRelative } = mesh.geometry;
+      const a = morphAttributes.position?.[lid.index];
+      const base = mesh.geometry.getAttribute('position');
+      if (!a || !base || base.count !== a.count) continue;
+      for (const bind of other.binds) {
+        if (!(bind instanceof VRMExpressionMorphTargetBind) || !bind.primitives.includes(mesh)) continue;
+        const b = morphAttributes.position?.[bind.index];
+        if (!b || b.count !== a.count) continue;
+        let sum = 0;
+        for (let i = 0; i < a.count; i++) {
+          const ax = morphTargetsRelative ? a.getX(i) : a.getX(i) - base.getX(i);
+          const ay = morphTargetsRelative ? a.getY(i) : a.getY(i) - base.getY(i);
+          const az = morphTargetsRelative ? a.getZ(i) : a.getZ(i) - base.getZ(i);
+          const bx = morphTargetsRelative ? b.getX(i) : b.getX(i) - base.getX(i);
+          const by = morphTargetsRelative ? b.getY(i) : b.getY(i) - base.getY(i);
+          const bz = morphTargetsRelative ? b.getZ(i) : b.getZ(i) - base.getZ(i);
+          sum += ax * bx + ay * by + az * bz;
+        }
+        dot += sum * lid.weight * bind.weight;
+      }
+    }
+  }
+  return dot;
+}
+
+/**
+ * combineMorphs folds eyes, brows and mouth into one shape per emotion. Project each
+ * shape onto the actual blink delta once, then use the live, already damped weights
+ * at bind application. Only the blink yields, so the mouth and brows stay steady.
+ */
+function reserveLidTravel(
+  lid: VRMExpression,
+  shapes: readonly VRMExpression[],
+  suppressWhenActive?: VRMExpression,
+): void {
+  const morphs = lid.binds.filter((bind) => bind instanceof VRMExpressionMorphTargetBind);
+  const full = morphDot(morphs, lid);
+  if (full <= 0) return;
+  const overlaps = shapes
+    .map((shape) => ({ shape, amount: morphDot(morphs, shape) / full }))
+    .filter(({ amount }) => amount > 0);
+  if (!overlaps.length) return;
+  for (const morph of morphs) lid.deleteBind(morph);
+  lid.addBind({
+    clearAppliedWeight() {
+      for (let i = 0; i < morphs.length; i++) morphs[i]!.clearAppliedWeight();
+    },
+    applyWeight(weight) {
+      if (weight === 0 || (suppressWhenActive?.outputWeight ?? 0) > 0.01) {
+        for (let i = 0; i < morphs.length; i++) morphs[i]!.clearAppliedWeight();
+        return;
+      }
+      let remaining = 1;
+      for (let i = 0; i < overlaps.length; i++) {
+        const { shape, amount } = overlaps[i]!;
+        remaining -= shape.outputWeight * amount;
+      }
+      const closure = weight * clamp(remaining, 0, 1);
+      for (let i = 0; i < morphs.length; i++) morphs[i]!.applyWeight(closure);
+    },
+  });
+}
+
+/** Capture metadata before calling this. Only alter the live expressions driven by the mapper. */
+export function configureVrmExpressionOverrides(
+  expressions: Readonly<Record<string, VRMExpression>>,
+  bindings: ResolvedExpressionBindings,
+): void {
+  // three-vrm sums global overrides after the renderer damps emotions. Even multiple
+  // 'blend' overrides can mute all five vowels. The speech envelope owns these caps.
+  for (const channel of SPEECH_BLOCK_DOWNGRADE_CHANNELS) {
+    const key = bindings.channels[channel];
+    if (key) expressions[key]!.overrideMouth = 'none';
+  }
+  const shapes: VRMExpression[] = [];
+  for (const channel of SOFT_FACE_CHANNELS) {
+    const key = bindings.channels[channel];
+    if (!key) continue;
+    const shape = expressions[key]!;
+    shape.overrideBlink = 'none';
+    shapes.push(shape);
+  }
+  // G7's WinkTongue includes a full right-lid closure without declaring it.
+  // Let three-vrm also cover its fading weight after the cue is released.
+  const wink = bindings.channels.WinkTongue;
+  if (wink && expressions[wink]!.overrideBlink === 'none') expressions[wink]!.overrideBlink = 'blend';
+  const squint = bindings.channels.EyeSquint;
+  if (squint && expressions[squint]!.overrideBlink === 'none') shapes.push(expressions[squint]!);
+  const bilateralBlink = bindings.channels.blink
+    ? expressions[bindings.channels.blink]!
+    : undefined;
+  for (const channel of ['blink', 'blinkLeft', 'blinkRight'] as const) {
+    const key = bindings.channels[channel];
+    if (key) {
+      // A bilateral blink owns both lids. Side-wink weights are ignored while it is
+      // active, preventing asymmetric wink cues from being counted twice.
+      reserveLidTravel(
+        expressions[key]!,
+        shapes,
+        channel === 'blink' ? undefined : bilateralBlink,
+      );
+    }
+  }
+}
+
 /**
  * Pre-allocated reusable output buffer for applying logical expressions + visemes
  * to a VRM expression manager, including graceful fallback synthesis when custom
@@ -360,22 +474,13 @@ export function createSynthesizedVrmWeights(): SynthesizedVrmWeights {
  *                  instantaneous (unsmoothed) ramp, e.g. in single-shot unit tests.
  */
 const EYE_VFX_CHANNELS: readonly EyeVfxChannel[] = ['star_eyes', 'dark_eyes', 'spiral_eyes'];
-const BLINK_OVERRIDE_EMOTION_CHANNELS: readonly ExpressionChannel[] = [
-  'happy',
-  'relaxed',
-  'surprised',
-  'angry',
-  'sad',
-  'pout',
-  'smirk',
-  ...CUSTOM_EYE_CHANNELS,
-];
 
 /**
- * Runtime `overrideBlink` guard: suppresses `blink` (and bilateral micro-blink droop)
- * whenever VRM `overrideBlink` metadata or eye-shaping expressions (`happy`, `star_eyes`,
- * `spiral_eyes`, `dark_eyes`, `surprised`, `wink`) are active above threshold so eyelids
- * never double-clip. Preserves intentional asymmetric single-eye winks.
+ * Runtime guard for expressions that are known to shape the eyelids. Soft face
+ * emotions deliberately stay out of this path because three-vrm's authored
+ * `overrideBlink` metadata is global and would otherwise erase ordinary blinks.
+ * Bound custom eye and eye-VFX expressions still own the bilateral lid group, while
+ * an explicit asymmetric wink keeps its selected lid and only clears the full blink.
  */
 export function applyOverrideBlinkGuardInPlace(
   out: SynthesizedVrmWeights,
@@ -386,23 +491,11 @@ export function applyOverrideBlinkGuardInPlace(
   const ch = out.channels;
   let bilateralSuppression = 0;
 
-  for (let i = 0; i < BLINK_OVERRIDE_EMOTION_CHANNELS.length; i++) {
-    const name = BLINK_OVERRIDE_EMOTION_CHANNELS[i]!;
-    const w = ch[name];
-    if (w <= 0.01) continue;
-    const mode = bindings.overrideBlink[name];
-    if (mode === 'block') {
-      bilateralSuppression = 1;
-      break;
-    }
-    if (mode === 'blend') {
-      bilateralSuppression = Math.max(bilateralSuppression, w);
-    }
-  }
-
   if (eyeVfxWeights) {
     for (let i = 0; i < EYE_VFX_CHANNELS.length; i++) {
       const eyeKey = EYE_VFX_CHANNELS[i]!;
+      // An unsupported eye VFX must not suppress the blink envelope.
+      if (bindings.eyeVfx[eyeKey] === null) continue;
       const w = eyeVfxWeights[eyeKey] ?? 0;
       if (w <= 0.01) continue;
       const mode = bindings.overrideBlinkEyeVfx[eyeKey];
@@ -416,28 +509,22 @@ export function applyOverrideBlinkGuardInPlace(
     }
   }
 
-  // Custom eye channels (EyeDilate/EyeShrink/EyeSquint/EyeCross) participate in
-  // eyelid double-clip protection just like authored overrideBlink channels.
+  // A bound custom eye expression can share eyelid geometry with procedural blink.
+  // Skip absent channels so headless/older models retain their normal blink cycle.
   if (bilateralSuppression < 1) {
     for (let i = 0; i < CUSTOM_EYE_CHANNELS.length; i++) {
       const eyeCh = CUSTOM_EYE_CHANNELS[i]!;
+      if (bindings.channels[eyeCh] === null) continue;
       const w = ch[eyeCh];
-      if (w >= 0.25) {
+      if (w <= 0.01) continue;
+      const mode = bindings.overrideBlink[eyeCh];
+      if (mode === 'block' || w >= 0.25) {
         bilateralSuppression = 1;
         break;
       }
-    }
-  }
-
-  if (includeThresholdHeuristics && bilateralSuppression < 1) {
-    if (ch.happy >= 0.35) {
-      bilateralSuppression = Math.max(bilateralSuppression, smoothstep(0.35, 0.55, ch.happy));
-    }
-    if (ch.surprised >= 0.45) {
-      bilateralSuppression = Math.max(bilateralSuppression, smoothstep(0.45, 0.65, ch.surprised));
-    }
-    if (ch.relaxed >= 0.65) {
-      bilateralSuppression = Math.max(bilateralSuppression, smoothstep(0.65, 0.85, ch.relaxed));
+      if (mode === 'blend') {
+        bilateralSuppression = Math.max(bilateralSuppression, w);
+      }
     }
   }
 
@@ -447,11 +534,13 @@ export function applyOverrideBlinkGuardInPlace(
   }
 
   if (bilateralSuppression > 0) {
+    // Use an absolute ceiling so the mapper is safe when the renderer invokes the
+    // guard after synthesis and again before writing the manager values.
     const keepScale = clamp(1 - bilateralSuppression, 0, 1);
-    ch.blink *= keepScale;
+    ch.blink = Math.min(ch.blink, keepScale);
     if (!isSingleEyeWink) {
-      ch.blinkLeft *= keepScale;
-      ch.blinkRight *= keepScale;
+      ch.blinkLeft = Math.min(ch.blinkLeft, keepScale);
+      ch.blinkRight = Math.min(ch.blinkRight, keepScale);
     }
   }
 }

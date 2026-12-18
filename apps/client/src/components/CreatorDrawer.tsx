@@ -1051,6 +1051,26 @@ export function CreatorDrawer({
 
         {activeTab === 'look' && !caps.is2D && (
           <div className="space-y-3">
+            {onLookDevQaChange && (
+              <fieldset className="space-y-1.5">
+                <legend className="text-[11px] text-slate-300">房间光色 · 触碰猫耳试试</legend>
+                <div className="grid grid-cols-4 gap-1">
+                  {([['original', '原光'], ['cream', '奶油月光'], ['neon', '霓虹猫系'], ['sunset', '暮光暖房']] as const).map(([id, label]) => {
+                    const active = lookDevQa.lightingPreset === 'default' &&
+                      (lookDevQa.roomLook ?? 'cream') === id;
+                    return (
+                      <button key={id} type="button" aria-pressed={active}
+                        className={`neeko-option neeko-tap rounded-xl border py-2 text-[11px] ${active
+                          ? 'border-sky-300/70 bg-sky-500/25 text-sky-100'
+                          : 'border-white/10 bg-white/5 text-slate-300'}`}
+                        onClick={() => onLookDevQaChange({ ...lookDevQa, lightingPreset: 'default', roomLook: id })}>
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </fieldset>
+            )}
             {/* 5-Mode Telephoto Camera Director */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2 text-[11px] text-slate-300">

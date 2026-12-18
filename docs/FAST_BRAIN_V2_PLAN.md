@@ -1,7 +1,7 @@
 # Fast Brain v2 — Full-Duplex Voice Fast-Loop Plan
 
 > **Status**: `P0 + P1 VOICE COMPLETE` — P0 (Slice 1–3) merged on `main @ b4f5161`; P1 hosted typed decision adapters (`GeminiDecisionProvider` / `OpenAiDecisionsProvider` + `VoiceBudgetTracker` billing) and opt-in adaptive VAD endpoint narrowing (`voice.vad.endpoint_hint`) completed on `feat/fast-brain-v2-p1`.
-> **Worktree / Branch**: `D:\Neeko-fast-brain` (`feat/fast-brain-v2`, branched from `main @ 900f59b`)
+> **Origin branch**: `feat/fast-brain-v2` (branched from `main @ 900f59b`); implementation merged into `main`.
 > **Reference**: Absorbs *Freefall* (`walidboulanouar/freefall`) + *Skydive* typed-decision & streaming-overlap patterns while preserving Neeko's `<3ms` `@neeko/memory` FastClock, 3D/Live2D 6ms choreography sync, custom TTS voice, and hard `DeferredApproval` safety gate.
 
 ## 0. Locked Scope & Decisions (2026-12-16)
