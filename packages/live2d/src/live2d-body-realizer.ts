@@ -99,6 +99,7 @@ export interface Live2DTurnBusLike {
 /** Narrow structural target matching `NeekoLive2DPlayer` (also mockable in tests). */
 export interface Live2DBodyTarget {
   setExpression(expr: ExpressionId): void;
+  setComboExpression?(id: string | null): void;
   setExpressionWeights?(
     weights: Partial<Live2DExpressionWeights> | null,
     options?: Live2DExpressionSetOptions,
@@ -106,6 +107,7 @@ export interface Live2DBodyTarget {
   setEyeVfx?(vfx: Live2DEyeVfxMode): void;
   setEarMode?(earMode: Live2DEarPoseMode): void;
   triggerGesture(gesture: GestureId): void;
+  playMotion?(id: string, loop?: boolean): boolean;
   setParamOverride<K extends keyof RigParameters>(
     key: K,
     value: RigParameters[K] | undefined,
@@ -185,6 +187,26 @@ const LIVE2D_MOTION_GESTURE_MAP: Readonly<Record<string, GestureId>> = {
   eureka_point: 'earTwitch',
   shy_fidget: 'earTwitch',
   sleepy_nod: 'nod',
+};
+
+const LIVE2D_MOTION_ACTING_MAP: Readonly<Record<string, string>> = {
+  wave: 'wave_hello',
+  wave_bye: 'wave_bye',
+  cheer: 'jump_cheer',
+  cheer_jump: 'jump_cheer',
+  heart: 'heart_hands',
+  heart_hands: 'heart_hands',
+  nod: 'nod_yes',
+  shy_fidget: 'shy_fidget',
+  thinking_chin: 'thinking_pose',
+  head_pat_happy: 'nod_yes',
+  cheek_poke_shy: 'shy_fidget',
+  cat_ear_pose: 'tilt_curious',
+  eureka_point: 'proud_pose',
+  sleepy_nod: 'sigh',
+  stretch: 'stretch',
+  bow: 'bow_thanks',
+  surprised: 'surprise_flinch',
 };
 
 export function mapPerformanceCueMoodToLive2DExpression(
@@ -835,6 +857,11 @@ export class Live2DBodyRealizer {
 
     const gesture = mapPerformanceCueGestureToLive2D(cue);
     if (gesture) this.target.triggerGesture(gesture);
+    const actingKey = (cue.motion ?? cue.gesture)?.trim().toLowerCase();
+    const actingClip = actingKey ? LIVE2D_MOTION_ACTING_MAP[actingKey] : undefined;
+    if (actingClip && this.target.playMotion) {
+      this.target.playMotion(actingClip, false);
+    }
     if (cue.foleyCategory) this.onFoley?.(cue.foleyCategory);
   }
 
@@ -898,6 +925,7 @@ export class Live2DBodyRealizer {
         { fallbackPreset: "shy", earMode: "flick" },
       );
       this.target.triggerGesture("earTwitch");
+      this.target.triggerGesture("nod");
       this.target.triggerGust?.(0.95, -0.45);
     } else {
       this.target.setExpression("surprised");

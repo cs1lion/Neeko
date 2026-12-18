@@ -26,8 +26,10 @@ import { Live2DStage } from './components/Live2DStage';
 import { Vrm3DStage, type ShowcaseVrmModelId } from './components/Vrm3DStage';
 import {
   collectShowcaseEvents,
+  COMBO_EXPRESSIONS,
   DEFAULT_LIVE2D_SET_ID,
   LIVE2D_ASSET_SETS,
+  MOTION_CLIPS,
   normalizeLive2DSetId,
   resolveLive2DSet,
   sampleShowcaseAt,
@@ -71,6 +73,35 @@ const ACTIONS: ReadonlyArray<{ readonly id: ShowcaseActionId; readonly label: st
   { id: 'pokeHead', label: '戳头互动' },
 ];
 
+type TestVowelId = 'a' | 'e' | 'i' | 'u' | 'o';
+type Special2DMouthId = 'cat_w' | 'wink_tongue';
+type PoseOverrideId = 'peace' | 'kiss';
+
+const QUICK_COMBOS: ReadonlyArray<{ readonly id: string; readonly label: string }> = [
+  { id: 'shy_happy', label: '害羞笑' },
+  { id: 'pout', label: '鼓嘴' },
+  { id: 'tease_wink', label: '狡黠眨眼' },
+  { id: 'surprised_joy', label: '惊喜' },
+];
+
+const FEATURED_MOTIONS: ReadonlyArray<{ readonly id: string; readonly label: string }> = [
+  { id: 'wave_hello', label: '挥手问候' },
+  { id: 'heart_hands', label: '双手比心' },
+  { id: 'jump_cheer', label: '欢呼跳' },
+  { id: 'shy_fidget', label: '害羞扭捏' },
+  { id: 'proud_pose', label: '叉腰得意' },
+  { id: 'stretch', label: '伸懒腰' },
+  { id: 'love_combo', label: '爱你组合' },
+];
+
+const TEST_VOWELS: ReadonlyArray<{ readonly id: TestVowelId; readonly label: string }> = [
+  { id: 'a', label: 'A' },
+  { id: 'e', label: 'E' },
+  { id: 'i', label: 'I' },
+  { id: 'u', label: 'U' },
+  { id: 'o', label: 'O' },
+];
+
 interface MicPipeline {
   ctx: AudioContext;
   stream: MediaStream;
@@ -105,6 +136,11 @@ export function App() {
   });
   const [unifiedGazeFollow, setUnifiedGazeFollow] = useState(false);
   const [activeExpression, setActiveExpression] = useState<ExpressionId>('neutral');
+  const [activeComboId, setActiveComboId] = useState<string | null>(null);
+  const [activeSpecial2D, setActiveSpecial2D] = useState<Special2DMouthId | null>(null);
+  const [activeMotionId, setActiveMotionId] = useState<string | null>(null);
+  const [activePose2D, setActivePose2D] = useState<PoseOverrideId | null>(null);
+  const [activeVowel, setActiveVowel] = useState<TestVowelId | null>(null);
   const [lipMode, setLipMode] = useState<LipSyncDriverMode>('off');
   const [micError, setMicError] = useState<string | null>(null);
   const [micPending, setMicPending] = useState(false);
@@ -459,11 +495,58 @@ export function App() {
     };
   }, [lipMode, showcasePlaying]);
 
+  // Hold steady AEIOU vowel test pose across 2D + 3D when toggled from the vowel strip
+  useEffect(() => {
+    if (!activeVowel || lipMode !== 'off' || showcasePlaying) return;
+    const weights3d: VisemeWeightMap = {
+      aa: activeVowel === 'a' ? 1 : 0,
+      ee: activeVowel === 'e' ? 1 : 0,
+      ih: activeVowel === 'i' ? 1 : 0,
+      ou: activeVowel === 'u' ? 1 : 0,
+      oh: activeVowel === 'o' ? 1 : 0,
+    };
+    const pushFrame = () => {
+      const frame = buildSyncedLipSyncFrom3D(weights3d, 0.78);
+      pushSyncedLipSyncFrame(frame, {
+        live2d: live2dRef.current,
+        bridge: bridgeRef.current,
+        feeder: lipSyncFeederRef.current,
+      });
+      bridgeRef.current?.scheduler.markActivity(performance.now());
+    };
+    pushFrame();
+    const timer = window.setInterval(pushFrame, 90);
+    return () => {
+      window.clearInterval(timer);
+      clearSyncedLipSync({
+        live2d: live2dRef.current,
+        bridge: bridgeRef.current,
+        feeder: lipSyncFeederRef.current,
+      });
+    };
+  }, [activeVowel, lipMode, showcasePlaying]);
+
+  const clearExtended2DModes = useCallback(() => {
+    setActiveComboId(null);
+    setActiveSpecial2D(null);
+    setActiveMotionId(null);
+    setActivePose2D(null);
+    setActiveVowel(null);
+    const live2d = live2dRef.current;
+    if (live2d) {
+      live2d.stopMotion();
+      live2d.setComboExpression(null);
+      live2d.setParamOverride('armPosePeaceL', undefined);
+      live2d.setParamOverride('armPoseKissR', undefined);
+    }
+  }, []);
+
   const stopShowcasePlayback = useCallback(() => {
     cancelPendingMicRequest();
     cancelPendingSyncedActionReset();
     showcasePlayingRef.current = false;
     setShowcasePlaying(false);
+    clearExtended2DModes();
     live2dRef.current?.stopShowcase();
     live2dRef.current?.setExpression(activeExpressionRef.current);
     clearSyncedLipSync({
@@ -472,7 +555,7 @@ export function App() {
       feeder: lipSyncFeederRef.current,
     });
     reset3DBridgeToCalmIdle(bridgeRef.current, activeExpressionRef.current);
-  }, [cancelPendingMicRequest]);
+  }, [cancelPendingMicRequest, clearExtended2DModes]);
 
   const handleToggleShowcase = () => {
     ensureAudioContextUnlocked();
@@ -487,6 +570,7 @@ export function App() {
       stopMicPipeline();
       setLipMode('off');
     }
+    clearExtended2DModes();
 
     const dur = SHOWCASE_CLIP_V1.durationSec;
     const startAt = showcaseTimeRef.current >= dur - 0.05 ? 0 : showcaseTimeRef.current;
@@ -538,11 +622,104 @@ export function App() {
     if (showcasePlaying) {
       stopShowcasePlayback();
     }
+    clearExtended2DModes();
     setActiveExpression(expr);
     applySyncedExpression(expr, {
       live2d: live2dRef.current,
       bridge: bridgeRef.current,
     });
+  };
+
+  const handleSelectCombo = (comboId: string | null) => {
+    ensureAudioContextUnlocked();
+    cancelPendingMicRequest();
+    if (showcasePlaying) {
+      stopShowcasePlayback();
+    }
+    setActiveSpecial2D(null);
+    setActiveMotionId(null);
+    live2dRef.current?.stopMotion();
+    const nextId = activeComboId === comboId ? null : comboId;
+    setActiveComboId(nextId);
+    live2dRef.current?.setComboExpression(nextId);
+  };
+
+  const handleSelectSpecial2D = (mode: Special2DMouthId) => {
+    ensureAudioContextUnlocked();
+    cancelPendingMicRequest();
+    if (showcasePlaying) {
+      stopShowcasePlayback();
+    }
+    setActiveComboId(null);
+    setActiveMotionId(null);
+    live2dRef.current?.stopMotion();
+    if (activeSpecial2D === mode) {
+      setActiveSpecial2D(null);
+      live2dRef.current?.setExpressionWeights(null, { fallbackPreset: activeExpression, earMode: 'neutral' });
+      return;
+    }
+    setActiveSpecial2D(mode);
+    if (mode === 'cat_w') {
+      live2dRef.current?.setExpressionWeights(
+        { CatSmile: 1.0, happy: 0.35, blush: 0.45 },
+        { fallbackPreset: 'happy', earMode: 'perk' },
+      );
+    } else {
+      live2dRef.current?.setExpressionWeights(
+        { WinkTongue: 1.0, blinkLeft: 1.0, TongueOut: 0.9, blush: 0.55 },
+        { fallbackPreset: 'happy', earMode: 'flick' },
+      );
+    }
+  };
+
+  const handlePlayMotion2D = (clipId: string) => {
+    ensureAudioContextUnlocked();
+    cancelPendingMicRequest();
+    if (showcasePlaying) {
+      stopShowcasePlayback();
+    }
+    setActiveComboId(null);
+    setActivePose2D(null);
+    live2dRef.current?.setParamOverride('armPosePeaceL', undefined);
+    live2dRef.current?.setParamOverride('armPoseKissR', undefined);
+    if (activeMotionId === clipId) {
+      setActiveMotionId(null);
+      live2dRef.current?.stopMotion();
+      return;
+    }
+    if (live2dRef.current?.playMotion(clipId)) {
+      setActiveMotionId(clipId);
+    }
+  };
+
+  const handleTogglePose2D = (pose: PoseOverrideId) => {
+    ensureAudioContextUnlocked();
+    cancelPendingMicRequest();
+    if (showcasePlaying) {
+      stopShowcasePlayback();
+    }
+    setActiveMotionId(null);
+    live2dRef.current?.stopMotion();
+    const next = activePose2D === pose ? null : pose;
+    setActivePose2D(next);
+    live2dRef.current?.setParamOverride('armPosePeaceL', next === 'peace' ? 1 : undefined);
+    live2dRef.current?.setParamOverride('armPoseKissR', next === 'kiss' ? 1 : undefined);
+    live2dRef.current?.setParamOverride('handWaveR', next === 'kiss' ? 0.55 : undefined);
+  };
+
+  const handleSelectVowel = (vowel: TestVowelId | null) => {
+    ensureAudioContextUnlocked();
+    cancelPendingMicRequest();
+    if (showcasePlaying) {
+      stopShowcasePlayback();
+    }
+    if (lipMode !== 'off') {
+      stopMicPipeline();
+      setLipMode('off');
+    }
+    setActiveMotionId(null);
+    live2dRef.current?.stopMotion();
+    setActiveVowel((prev) => (prev === vowel ? null : vowel));
   };
 
   const handleAction = (action: ShowcaseActionId) => {
@@ -572,6 +749,7 @@ export function App() {
     ensureAudioContextUnlocked();
     setMicError(null);
     cancelPendingMicRequest();
+    setActiveVowel(null);
     if (showcasePlaying) {
       stopShowcasePlayback();
     }
@@ -1217,6 +1395,152 @@ export function App() {
                   <span className="min-w-0 leading-snug">{micError}</span>
                 </span>
               )}
+            </div>
+          </div>
+
+          {/* Row 3: 2D NB3 Combo Expressions + Acting Motions & Poses + AEIOU Vowels */}
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-white/5 pt-2">
+            {/* 2D Combo Expressions & Cat-Mouth */}
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <span className="shrink-0 text-[11px] font-medium text-slate-400">2D 微表情</span>
+              {QUICK_COMBOS.map((item) => {
+                const selected = activeComboId === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => handleSelectCombo(item.id)}
+                    className={`showcase-option showcase-tap rounded-lg border px-2 text-xs font-medium ${
+                      selected
+                        ? 'border-fuchsia-300/60 bg-fuchsia-500/30 text-fuchsia-100'
+                        : 'border-white/10 bg-slate-900/80 text-slate-300 hover:bg-white/10 hover:text-white'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                aria-pressed={activeSpecial2D === 'cat_w'}
+                onClick={() => handleSelectSpecial2D('cat_w')}
+                className={`showcase-option showcase-tap rounded-lg border px-2 text-xs font-medium ${
+                  activeSpecial2D === 'cat_w'
+                    ? 'border-pink-300/60 bg-pink-500/30 text-pink-100'
+                    : 'border-white/10 bg-slate-900/80 text-slate-300 hover:bg-white/10 hover:text-white'
+                }`}
+              >
+                :3 猫嘴
+              </button>
+              <button
+                type="button"
+                aria-pressed={activeSpecial2D === 'wink_tongue'}
+                onClick={() => handleSelectSpecial2D('wink_tongue')}
+                className={`showcase-option showcase-tap rounded-lg border px-2 text-xs font-medium ${
+                  activeSpecial2D === 'wink_tongue'
+                    ? 'border-pink-300/60 bg-pink-500/30 text-pink-100'
+                    : 'border-white/10 bg-slate-900/80 text-slate-300 hover:bg-white/10 hover:text-white'
+                }`}
+              >
+                吐舌Wink
+              </button>
+              <select
+                aria-label="全部 29 种复合表情"
+                value={activeComboId ?? ''}
+                onChange={(e) => handleSelectCombo(e.target.value || null)}
+                className="h-7 rounded-lg border border-white/15 bg-slate-900/90 px-2 text-xs text-slate-200 outline-none focus:border-sky-400"
+              >
+                <option value="">29 复合表情…</option>
+                {COMBO_EXPRESSIONS.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* 2D Acting Motions & Shoulder-Connected Poses */}
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <span className="shrink-0 text-[11px] font-medium text-slate-400">2D 演绎</span>
+              {FEATURED_MOTIONS.map((m) => {
+                const selected = activeMotionId === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => handlePlayMotion2D(m.id)}
+                    className={`showcase-option showcase-tap rounded-lg border px-2 text-xs font-medium ${
+                      selected
+                        ? 'border-sky-300/60 bg-sky-500/30 text-sky-100'
+                        : 'border-white/10 bg-slate-900/80 text-slate-300 hover:bg-white/10 hover:text-white'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                aria-pressed={activePose2D === 'peace'}
+                onClick={() => handleTogglePose2D('peace')}
+                className={`showcase-option showcase-tap rounded-lg border px-2 text-xs font-medium ${
+                  activePose2D === 'peace'
+                    ? 'border-emerald-300/60 bg-emerald-500/30 text-emerald-100'
+                    : 'border-white/10 bg-slate-900/80 text-slate-300 hover:bg-white/10 hover:text-white'
+                }`}
+              >
+                比耶手
+              </button>
+              <button
+                type="button"
+                aria-pressed={activePose2D === 'kiss'}
+                onClick={() => handleTogglePose2D('kiss')}
+                className={`showcase-option showcase-tap rounded-lg border px-2 text-xs font-medium ${
+                  activePose2D === 'kiss'
+                    ? 'border-emerald-300/60 bg-emerald-500/30 text-emerald-100'
+                    : 'border-white/10 bg-slate-900/80 text-slate-300 hover:bg-white/10 hover:text-white'
+                }`}
+              >
+                飞吻手
+              </button>
+              <select
+                aria-label="全部演绎动作库"
+                value={activeMotionId ?? ''}
+                onChange={(e) => e.target.value && handlePlayMotion2D(e.target.value)}
+                className="h-7 rounded-lg border border-white/15 bg-slate-900/90 px-2 text-xs text-slate-200 outline-none focus:border-sky-400"
+              >
+                <option value="">全部动作 ({MOTION_CLIPS.length})…</option>
+                {MOTION_CLIPS.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* AEIOU Vowels */}
+            <div className="flex min-w-0 items-center gap-1">
+              <span className="shrink-0 text-[11px] font-medium text-slate-400">元音</span>
+              {TEST_VOWELS.map((v) => {
+                const selected = activeVowel === v.id;
+                return (
+                  <button
+                    key={v.id}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => handleSelectVowel(v.id)}
+                    className={`showcase-option showcase-tap min-w-[1.85rem] rounded-lg border px-1.5 font-mono text-xs font-semibold ${
+                      selected
+                        ? 'border-amber-300/70 bg-amber-400 text-slate-950'
+                        : 'border-white/10 bg-slate-900/80 text-slate-200 hover:bg-white/10'
+                    }`}
+                  >
+                    {v.label}
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>

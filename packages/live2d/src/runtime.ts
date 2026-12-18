@@ -1,5 +1,11 @@
 import { NeekoLive2DRuntime } from "./engine/avatar-runtime.js";
 import {
+  collectMotionEvents,
+  getMotionClip,
+  motionSampleToSignal,
+  sampleMotionAt,
+} from "./engine/acting.js";
+import {
   SHOWCASE_CLIP_V1,
   collectShowcaseEvents,
   exportShowcaseClipJson,
@@ -42,6 +48,16 @@ export interface ShowcasePlaybackState {
   phase: string;
 }
 
+export interface MotionPlaybackState {
+  playing: boolean;
+  clipId: string | null;
+  label: string;
+  loop: boolean;
+  timeSec: number;
+  durationSec: number;
+  phase: string;
+}
+
 export interface NeekoLive2DPlayer {
   readonly manifest: RigManifest;
   readonly meshBundle: StudioMeshBundle;
@@ -51,6 +67,7 @@ export interface NeekoLive2DPlayer {
   readonly lipSync: AudioLipSyncDriver;
   readonly signalBus: SignalBus;
   setExpression: (expr: ExpressionId) => void;
+  setComboExpression: (id: string | null) => void;
   setExpressionWeights: (
     weights: Partial<Live2DExpressionWeights> | null,
     options?: Live2DExpressionSetOptions,
@@ -59,6 +76,9 @@ export interface NeekoLive2DPlayer {
   setEarMode: (earMode: Live2DEarPoseMode) => void;
   setSomaticBias: (bias: SomaticBiasProfile) => void;
   triggerGesture: (gesture: GestureId) => void;
+  playMotion: (id: string, loop?: boolean) => boolean;
+  stopMotion: () => void;
+  getMotionState: () => MotionPlaybackState;
   setCameraPreset: (preset: CameraPresetId) => void;
   setParamOverride: <K extends keyof RigParameters>(key: K, value: RigParameters[K] | undefined) => void;
   clearOverrides: () => void;
@@ -141,6 +161,11 @@ export async function createNeekoLive2DPlayer(
   let showcaseLoop = false;
   let showcaseTimeSec = 0;
   let showcasePhase = SHOWCASE_CLIP_V1.keyframes[0]?.phase ?? "";
+  let motionPlaying = false;
+  let motionClipId: string | null = null;
+  let motionLoop = false;
+  let motionTimeSec = 0;
+  let motionPhase = "";
 
   const stopLoop = () => {
     if (rafId !== 0) {
@@ -238,6 +263,53 @@ export async function createNeekoLive2DPlayer(
       const sample = sampleShowcaseAt(showcaseTimeSec, showcaseLoop);
       showcasePhase = sample.phase;
       signal = showcaseSampleToSignal(sample, signalBus.turnId, evImpulseX, evImpulseY);
+    } else if (motionPlaying && motionClipId) {
+      const clip = getMotionClip(motionClipId);
+      if (!clip) {
+        motionPlaying = false;
+        motionClipId = null;
+      } else {
+        const prevT = motionTimeSec;
+        const nextT = prevT + dt;
+        const dur = clip.duration;
+        let evImpulseX = 0;
+        let evImpulseY = 0;
+        const triggerMotionEventsIn = (a: number, b: number) => {
+          for (const ev of collectMotionEvents(clip.id, a, b)) {
+            if (ev.type === "earTwitch") {
+              runtime.triggerGesture("earTwitch");
+            } else if (ev.type === "blink") {
+              runtime.triggerGesture("blink");
+            } else if (ev.type === "gust") {
+              evImpulseX += ev.impulseX ?? 1.0;
+              evImpulseY += ev.impulseY ?? -0.2;
+            }
+          }
+        };
+
+        if (nextT >= dur) {
+          triggerMotionEventsIn(prevT, dur);
+          if (motionLoop) {
+            motionTimeSec = nextT % dur;
+            triggerMotionEventsIn(-0.001, motionTimeSec);
+          } else {
+            motionTimeSec = dur;
+            motionPlaying = false;
+          }
+        } else {
+          motionTimeSec = nextT;
+          triggerMotionEventsIn(prevT, motionTimeSec);
+        }
+
+        const sample = sampleMotionAt(clip.id, motionTimeSec);
+        if (sample) {
+          motionPhase = sample.phase;
+          signal = motionSampleToSignal(sample, signalBus.turnId, evImpulseX, evImpulseY);
+        }
+        if (!motionPlaying) {
+          motionClipId = null;
+        }
+      }
     }
 
     const snapshot = runtime.step(dt, signal);
@@ -260,6 +332,9 @@ export async function createNeekoLive2DPlayer(
     setExpression(expr) {
       signalBus.setExpression(expr);
     },
+    setComboExpression(id) {
+      signalBus.setComboExpression(id);
+    },
     setExpressionWeights(weights, options) {
       signalBus.setExpressionWeights(weights, options);
     },
@@ -275,6 +350,36 @@ export async function createNeekoLive2DPlayer(
     },
     triggerGesture(gesture) {
       runtime.triggerGesture(gesture);
+    },
+    playMotion(id, loop) {
+      const clip = getMotionClip(id);
+      if (!clip) return false;
+      showcasePlaying = false;
+      motionClipId = clip.id;
+      motionLoop = loop ?? clip.loop;
+      motionTimeSec = 0;
+      motionPlaying = true;
+      motionPhase = clip.keys[0]?.phase ?? "";
+      lipSync.stop();
+      return true;
+    },
+    stopMotion() {
+      motionPlaying = false;
+      motionClipId = null;
+      motionTimeSec = 0;
+      motionPhase = "";
+    },
+    getMotionState() {
+      const clip = getMotionClip(motionClipId);
+      return {
+        playing: motionPlaying,
+        clipId: motionClipId,
+        label: clip?.label ?? "",
+        loop: motionLoop,
+        timeSec: motionTimeSec,
+        durationSec: clip?.duration ?? 0,
+        phase: motionPhase,
+      };
     },
     setCameraPreset(preset) {
       pointer.setCameraPreset(preset);
@@ -297,6 +402,8 @@ export async function createNeekoLive2DPlayer(
       signalBus.triggerImpulse(ix, iy);
     },
     startShowcase(loopMode = false) {
+      motionPlaying = false;
+      motionClipId = null;
       showcaseLoop = loopMode;
       showcaseTimeSec = 0;
       showcasePlaying = true;
@@ -312,6 +419,8 @@ export async function createNeekoLive2DPlayer(
         showcasePlaying = false;
         return false;
       }
+      motionPlaying = false;
+      motionClipId = null;
       showcaseLoop = loopMode ?? showcaseLoop;
       showcaseTimeSec = 0;
       showcasePlaying = true;

@@ -497,6 +497,8 @@ export class PendulumPhysicsEngine {
     };
     this.prevParams = { ...params };
 
+    const liftDrive = clamp((((params.bodyLift ?? 0) - (prev.bodyLift ?? 0)) * invDt) / 320, -1.5, 1.5);
+
     const masterStrength = clamp(strength, 0, 2.0);
     this.accumulator += safeDt;
     const maxSteps = 12;
@@ -520,6 +522,9 @@ export class PendulumPhysicsEngine {
                 : 1.0;
         const scaledStrength = clamp(masterStrength * catMul, 0, 2.2);
         const { driveX, driveY } = spec.inputFn(params, dp, impulseX, impulseY);
+        const liftMul =
+          spec.category === "hair" ? 0.85 : spec.category === "cloth" ? 0.6 : spec.category === "acc" ? 0.5 : 0;
+        const driveYTotal = driveY + liftDrive * liftMul;
 
         let parentAngle = 0;
         let parentVel = 0;
@@ -537,7 +542,7 @@ export class PendulumPhysicsEngine {
           parentVel = s.vel;
         }
 
-        const targetB = driveY * b.gain * scaledStrength;
+        const targetB = driveYTotal * b.gain * scaledStrength;
         const accB = b.omega * b.omega * (targetB - b.pos) - 2 * b.damping * b.omega * b.vel;
         b.vel = clamp(b.vel + accB * h, -16, 16);
         b.pos = softLimit(b.pos + b.vel * h, 1.1 * Math.max(0.5, scaledStrength));

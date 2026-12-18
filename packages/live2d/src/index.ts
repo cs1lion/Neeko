@@ -1,5 +1,7 @@
 export * from './asset-sets.js';
+export * from './engine/acting.js';
 export * from './engine/avatar-runtime.js';
+export * from './engine/combo-expressions.js';
 export * from './engine/deformer.js';
 export * from './engine/micro-life.js';
 export * from './engine/mouth-solver.js';

@@ -927,6 +927,7 @@ export function dispatchSyncedAction(
       break;
 
     case 'wave':
+      live2d?.playMotion('wave_hello', false);
       live2d?.triggerGesture('tailSwish');
       live2d?.triggerGust(1.1, -0.2);
       if (bridge) {

@@ -168,7 +168,7 @@ export function solveMouthPose(
   const exprSurprisedOAlpha = surpW * (1 - speakYield) * (1 - tongueOutW);
   const staticExprCover = clamp(exprHappyAlpha + exprSurprisedOAlpha, 0, 1);
 
-  const closedSmileAlpha = closedFadeOut * (1 - staticExprCover);
+  const closedSmileAlpha = closedFadeOut * (1 - staticExprCover) * (1 - rigFadeIn);
   const rigAlpha = rigFadeIn * (1 - staticExprCover * (1 - speakYield));
   const tongueAlpha = clamp(Math.max(rigAlpha, tongueOutW * (1 - exprSurprisedOAlpha * 0.8)), 0, 1);
 

@@ -212,6 +212,8 @@ export interface LiveSignalFrame {
   expression: ExpressionId;
   /** Optional 19-dim continuous expression targets (overrides legacy preset when provided) */
   expressionTargets?: Partial<Live2DExpressionWeights>;
+  /** Optional 29-combo continuous expression preset ID (v3.5+) */
+  comboExpression?: string | null;
   /** Optional eye VFX overlay mode */
   eyeVfx?: Live2DEyeVfxMode;
   /** Optional cat-ear pose mode */
@@ -249,6 +251,13 @@ export interface RigParameters {
   armPoseWaveL: number; // 0..1 swap blend for raised waving left arm
   armPosePeaceL: number; // 0..1 swap blend for raised cheek-side V-sign left arm
   armPoseKissR: number; // 0..1 swap blend for raised lip-side blow-kiss right arm
+  /** v3.5+ interactive acting / combo channels */
+  blush?: number; // 0..1
+  browTilt?: number; // -1..+1
+  earDroop?: number; // -1..+1
+  bodyLift?: number; // px upward hop lift
+  squash?: number; // -1..+1 squash/stretch factor
+  armPoseHeart?: number; // 0..1 chest heart-hands overlay blend
 }
 
 export interface EngineSettings {

@@ -31,6 +31,7 @@ function inferFallbackPreset(weights: Partial<Live2DExpressionWeights>): Express
 export class SignalBus {
   expression: ExpressionId = "neutral";
   expressionTargets: Partial<Live2DExpressionWeights> | null = null;
+  comboExpression: string | null = null;
   eyeVfx: Live2DEyeVfxMode = "none";
   earMode: Live2DEarPoseMode = "neutral";
   turnId = 0;
@@ -49,8 +50,16 @@ export class SignalBus {
   setExpression(expr: ExpressionId): void {
     this.expression = expr;
     this.expressionTargets = null;
+    this.comboExpression = null;
     this.eyeVfx = "none";
     this.earMode = "neutral";
+  }
+
+  setComboExpression(id: string | null): void {
+    this.comboExpression = id;
+    if (id !== null) {
+      this.expressionTargets = null;
+    }
   }
 
   setExpressionWeights(
@@ -79,6 +88,7 @@ export class SignalBus {
       }
     }
     this.expressionTargets = sanitized;
+    this.comboExpression = null;
     this.expression = options?.fallbackPreset ?? inferFallbackPreset(sanitized);
     if (options?.eyeVfx !== undefined) {
       this.eyeVfx = options.eyeVfx;
@@ -144,6 +154,7 @@ export class SignalBus {
       ...(this.expressionTargets !== null
         ? { expressionTargets: { ...this.expressionTargets } }
         : {}),
+      comboExpression: this.comboExpression,
       eyeVfx: this.eyeVfx,
       earMode: this.earMode,
       turnId: this.turnId,

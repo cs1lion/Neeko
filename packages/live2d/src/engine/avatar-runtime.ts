@@ -1,3 +1,4 @@
+import { createEmptyComboPose, getComboExpression, type ComboPose } from "./combo-expressions.js";
 import { NeekoMeshDeformer } from "./deformer.js";
 import { clamp } from "./math.js";
 import { MicroLifeController } from "./micro-life.js";
@@ -166,6 +167,12 @@ export class NeekoLive2DRuntime {
     armPoseWaveL: 0,
     armPosePeaceL: 0,
     armPoseKissR: 0,
+    blush: 0,
+    browTilt: 0,
+    earDroop: 0,
+    bodyLift: 0,
+    squash: 0,
+    armPoseHeart: 0,
   };
 
   private exprWeights: Record<ExpressionId, number> = {
@@ -178,6 +185,8 @@ export class NeekoLive2DRuntime {
   private channelWeights: Live2DExpressionWeights = createNeutralLive2DExpressionWeights();
   private eyeVfx: Live2DEyeVfxMode = "none";
   private earMode: Live2DEarPoseMode = "neutral";
+  private comboPose: ComboPose = createEmptyComboPose();
+  private comboWeight = 0;
 
   private smoothVowels: VowelWeights = { a: 0, e: 0, i: 0, u: 0, o: 0 };
 
@@ -223,6 +232,8 @@ export class NeekoLive2DRuntime {
     this.channelWeights = createNeutralLive2DExpressionWeights();
     this.eyeVfx = "none";
     this.earMode = "neutral";
+    this.comboPose = createEmptyComboPose();
+    this.comboWeight = 0;
     this.smoothVowels = { a: 0, e: 0, i: 0, u: 0, o: 0 };
     for (const s of Object.values(this.springs)) {
       s.value = 0;
@@ -252,6 +263,12 @@ export class NeekoLive2DRuntime {
       armPoseWaveL: 0,
       armPosePeaceL: 0,
       armPoseKissR: 0,
+      blush: 0,
+      browTilt: 0,
+      earDroop: 0,
+      bodyLift: 0,
+      squash: 0,
+      armPoseHeart: 0,
     };
   }
 
@@ -316,6 +333,21 @@ export class NeekoLive2DRuntime {
       this.exprWeights.happy > 0.3,
     );
 
+    const comboDef = getComboExpression(signal.comboExpression);
+    const targetCombo = comboDef ?? createEmptyComboPose();
+    for (const key of Object.keys(this.comboPose) as Array<keyof ComboPose>) {
+      this.comboPose[key] = lerpExp(this.comboPose[key], targetCombo[key], 9.0, safeDt);
+    }
+    this.comboWeight = lerpExp(this.comboWeight, comboDef ? 1 : 0, 8.0, safeDt);
+    const cp = this.comboPose;
+    const cw = this.comboWeight;
+    const tSec = this.timeSec;
+    const fidget = cp.fidget * cw;
+    const fidgetSway = Math.sin(tSec * 2.6) * fidget;
+    const fidgetSway2 = Math.sin(tSec * 2.6 + 0.9) * fidget;
+    const dartX = (Math.sin(tSec * 1.7) * 0.22 + Math.sin(tSec * 2.9 + 1.0) * 0.13) * cp.gazeDart * cw;
+    const dartY = Math.sin(tSec * 2.3 + 0.5) * 0.09 * cp.gazeDart * cw;
+
     let gAngleX = 0;
     let gAngleY = 0;
     let gAngleZ = 0;
@@ -370,47 +402,71 @@ export class NeekoLive2DRuntime {
     const px = clamp(signal.pointerX * gazeScale, -1, 1);
     const py = clamp(signal.pointerY * gazeScale, -1, 1);
 
-    const targetAngleX = ov.angleX ?? clamp(px * 27.0 + micro.idleAngleX + gAngleX, -30, 30);
-    const targetAngleY = ov.angleY ?? clamp(py * 22.0 + micro.idleAngleY + gAngleY, -30, 30);
+    const targetAngleX =
+      ov.angleX ?? clamp(px * 27.0 + micro.idleAngleX + gAngleX + cp.headYawDeg * cw + fidgetSway * 2.0, -32, 32);
+    const targetAngleY =
+      ov.angleY ?? clamp(py * 22.0 + micro.idleAngleY + gAngleY + (cp.headPitchDeg + fidgetSway * 1.8) * cw, -32, 32);
     const targetAngleZ =
-      ov.angleZ ?? clamp(px * -11.5 + py * px * -4.5 + micro.idleAngleZ + gAngleZ, -30, 30);
+      ov.angleZ ??
+      clamp(
+        px * -11.5 + py * px * -4.5 + micro.idleAngleZ + gAngleZ + (cp.headRollDeg + fidgetSway2 * 3.4) * cw,
+        -32,
+        32,
+      );
 
     // Lively upper-body follow-through coupled to pointer & idle weight shift
     const targetBodyX = ov.bodyX ?? clamp(px * 9.0 + micro.idleBodyX + gBodyX, -10, 10);
-    const targetBodyY = ov.bodyY ?? clamp(py * 6.5 + micro.idleBodyY + gBodyY, -10, 10);
-    const targetBodyZ = ov.bodyZ ?? clamp(px * -7.2 + micro.idleBodyZ + gBodyZ, -10, 10);
+    const targetBodyY = ov.bodyY ?? clamp(py * 6.5 + micro.idleBodyY + gBodyY + cp.bodyPitchDeg * cw, -10, 10);
+    const targetBodyZ =
+      ov.bodyZ ?? clamp(px * -7.2 + micro.idleBodyZ + gBodyZ + (cp.bodyRollDeg + fidgetSway * 2.2) * cw, -10, 10);
 
-    const targetEyeX = ov.eyeBallX ?? clamp(px * 0.92 + micro.saccadeX, -1, 1);
-    const targetEyeY = ov.eyeBallY ?? clamp(py * 0.85 + micro.saccadeY, -1, 1);
+    const targetEyeX = ov.eyeBallX ?? clamp(px * 0.92 + micro.saccadeX + cp.gazeX * cw + dartX, -1, 1);
+    const targetEyeY = ov.eyeBallY ?? clamp(py * 0.85 + micro.saccadeY + cp.gazeY * cw + dartY, -1, 1);
 
     const ch = this.channelWeights;
     const channelBlinkBoth = 1 - clamp(ch.blink, 0, 1);
     const channelBlinkR = 1 - clamp(ch.blinkRight, 0, 1);
     const channelBlinkL = 1 - clamp(Math.max(ch.blinkLeft, ch.WinkTongue), 0, 1);
-    const targetEyeOpenR = ov.eyeOpenR ?? clamp(micro.blinkOpenR * gBlinkMul * channelBlinkBoth * channelBlinkR, 0, 1);
-    const targetEyeOpenL = ov.eyeOpenL ?? clamp(micro.blinkOpenL * gBlinkMul * channelBlinkBoth * channelBlinkL, 0, 1);
+    const comboEyeOpen = 1 + (cp.eyeOpen - 1) * cw;
+    const comboWinkR = clamp(cp.winkR * cw, 0, 1);
+    const comboWinkL = clamp(cp.winkL * cw, 0, 1);
+    const targetEyeOpenR =
+      ov.eyeOpenR ??
+      clamp(micro.blinkOpenR * gBlinkMul * channelBlinkBoth * channelBlinkR * comboEyeOpen * (1 - comboWinkR), 0, 1.2);
+    const targetEyeOpenL =
+      ov.eyeOpenL ??
+      clamp(micro.blinkOpenL * gBlinkMul * channelBlinkBoth * channelBlinkL * comboEyeOpen * (1 - comboWinkL), 0, 1.2);
     const targetEyeSmile =
       ov.eyeSmile ??
       clamp(
-        Math.max(this.exprWeights.happy, ch.CatSmile * 0.7, ch.relaxed * 0.35, ch.smirk * 0.25),
+        Math.max(this.exprWeights.happy, ch.CatSmile * 0.7, ch.relaxed * 0.35, ch.smirk * 0.25) + cp.eyeSmile * cw,
         0,
         1,
       );
     const targetBrowY =
       ov.browY ??
       clamp(
-        py * 0.3 + ch.surprised * 0.45 + ch.happy * 0.15 - ch.angry * 0.5 - ch.sad * 0.25 - ch.EyeSquint * 0.2,
+        py * 0.3 +
+          ch.surprised * 0.45 +
+          ch.happy * 0.15 -
+          ch.angry * 0.5 -
+          ch.sad * 0.25 -
+          ch.EyeSquint * 0.2 +
+          cp.browY * cw,
         -1,
         1,
       );
 
     const lipGain = clamp(this.settings.lipSyncGain, 0.4, 1.8);
     const rawSpeechOpen = signal.speaking ? clamp(signal.mouthOpenY * lipGain, 0, 1) : 0;
-    const targetMouthOpen = staleTurn ? 0 : (ov.mouthOpenY ?? rawSpeechOpen);
+    let targetMouthOpen = staleTurn ? 0 : (ov.mouthOpenY ?? rawSpeechOpen);
+    if (!staleTurn && ov.mouthOpenY === undefined && rawSpeechOpen < 0.04) {
+      targetMouthOpen = Math.max(targetMouthOpen, cp.mouthOpen * cw);
+    }
     const smileBias = clamp(this.settings.smileBaseline, -0.5, 0.5);
     const targetMouthForm = staleTurn
       ? clamp(0.2 + smileBias * 0.5, -1, 1)
-      : (ov.mouthForm ?? clamp(signal.mouthForm + smileBias * 0.4, -1, 1));
+      : (ov.mouthForm ?? clamp(signal.mouthForm + smileBias * 0.4 + (cp.mouthForm - 0.2) * cw, -1, 1));
     const happyTailEnergy = Math.max(this.exprWeights.happy, ch.CatSmile * 0.8, ch.WinkTongue * 0.65);
     const angryTailFlick = ch.angry * 0.55 * Math.sin(this.timeSec * 7.5);
     const targetTailWag =
@@ -419,7 +475,8 @@ export class NeekoLive2DRuntime {
         micro.idleTailWag * (1 - ch.sad * 0.45) +
           happyTailEnergy * 0.45 * Math.sin(this.timeSec * 4.5) +
           angryTailFlick +
-          gTail,
+          gTail +
+          cp.tailWag * cw * (0.45 + 0.55 * Math.sin(tSec * 4.2 + 0.5)),
         -1.4,
         1.4,
       );
@@ -442,7 +499,8 @@ export class NeekoLive2DRuntime {
     const mouthRate = clampedMouthTarget > this.params.mouthOpenY ? 26.0 : 14.0;
     this.params.mouthOpenY = lerpExp(this.params.mouthOpenY, clampedMouthTarget, mouthRate, safeDt);
     this.params.mouthForm = lerpExp(this.params.mouthForm, clamp(targetMouthForm, -1, 1), 12.0, safeDt);
-    this.params.breath = ov.breath ?? micro.breath;
+    const breathAmp = 1 + (cp.breathAmp - 1) * cw;
+    this.params.breath = ov.breath ?? clamp(0.5 + (micro.breath - 0.5) * breathAmp, 0, 1);
     this.params.tailWag = lerpExp(this.params.tailWag, targetTailWag, 12.0, safeDt);
     this.params.armLiftR = lerpExp(this.params.armLiftR, clamp(ov.armLiftR ?? 0, 0, 1), 10.5, safeDt);
     this.params.armLiftL = lerpExp(this.params.armLiftL, clamp(ov.armLiftL ?? 0, 0, 1), 10.5, safeDt);
@@ -451,6 +509,22 @@ export class NeekoLive2DRuntime {
     this.params.armPoseWaveL = lerpExp(this.params.armPoseWaveL, clamp(ov.armPoseWaveL ?? 0, 0, 1), 14.0, safeDt);
     this.params.armPosePeaceL = lerpExp(this.params.armPosePeaceL, clamp(ov.armPosePeaceL ?? 0, 0, 1), 14.0, safeDt);
     this.params.armPoseKissR = lerpExp(this.params.armPoseKissR, clamp(ov.armPoseKissR ?? 0, 0, 1), 14.0, safeDt);
+    this.params.blush = lerpExp(this.params.blush ?? 0, clamp(cp.blush * cw + (ov.blush ?? 0), 0, 1), 8.0, safeDt);
+    this.params.browTilt = lerpExp(
+      this.params.browTilt ?? 0,
+      clamp(cp.browTilt * cw + (ov.browTilt ?? 0), -1, 1),
+      10.0,
+      safeDt,
+    );
+    this.params.earDroop = lerpExp(
+      this.params.earDroop ?? 0,
+      clamp(cp.earDroop * cw + (ov.earDroop ?? 0), -1, 1),
+      8.0,
+      safeDt,
+    );
+    this.params.bodyLift = lerpExp(this.params.bodyLift ?? 0, ov.bodyLift ?? 0, 34.0, safeDt);
+    this.params.squash = lerpExp(this.params.squash ?? 0, clamp(ov.squash ?? 0, -1, 1), 30.0, safeDt);
+    this.params.armPoseHeart = lerpExp(this.params.armPoseHeart ?? 0, clamp(ov.armPoseHeart ?? 0, 0, 1), 11.0, safeDt);
 
     const vIn = staleTurn ? { a: 0, e: 0, i: 0, u: 0, o: 0 } : signal.vowels;
     this.smoothVowels.a = lerpExp(this.smoothVowels.a, vIn.a, 15.0, safeDt);

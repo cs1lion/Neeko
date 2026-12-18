@@ -32,7 +32,7 @@ function softKnee(u: number, k = 1.1): number {
 function getHeadVertexZ(id: string, dx: number, dy: number): number {
   if (id === "Hair_Back_Main") return -110.0;
   if (id === "Hair_Back_Wing_R" || id === "Hair_Back_Wing_L") return -94.0;
-  if (id.startsWith("Ear_Cat_")) return -36.0;
+  if (id.startsWith("Ear_Cat_")) return 62.0;
 
   // Smooth C-infinity quadratic dome: gentle bounded slope all the way to the cheek contour
   // so turning to max angle never pinches or folds the face outline.
@@ -67,11 +67,11 @@ function getHeadVertexZ(id: string, dx: number, dy: number): number {
     return 68.0;
   }
   if (id.startsWith("Hair_Side_")) {
-    return 54.0;
+    return 58.0;
   }
-  if (id === "Hair_Bang_Center") return 128.0;
-  if (id.startsWith("Hair_Bang_")) return 112.0;
-  if (id === "Hair_Star_Clip") return 134.0;
+  if (id === "Hair_Bang_Center") return 70.0;
+  if (id.startsWith("Hair_Bang_")) return 66.0;
+  if (id === "Hair_Star_Clip") return 78.0;
   return 0.0;
 }
 
@@ -80,11 +80,19 @@ function getHeadVertexZ(id: string, dx: number, dy: number): number {
  */
 function getBodyPartZ(id: string): number {
   if (id === "Cat_Tail") return -140.0;
-  if (id === "Skirt_Inner_Holo") return -30.0;
+  if (id === "Skirt_Inner_Holo" || id === "Skirt_Inner") return -30.0;
   if (id === "Torso_Upper") return 15.0;
   if (id === "Skirt_Outer") return 38.0;
   if (id === "Acc_Waist_Belt") return 62.0;
-  if (id === "Acc_Rainbow_Strap_Brooch") return 78.0;
+  if (id === "Acc_Rainbow_Strap_Brooch" || id === "Acc_Chest_Star_Brooch") return 78.0;
+  if (
+    id === "Pose_Heart_Hands" ||
+    id === "Pose_Wave_Hand_L" ||
+    id === "Pose_Peace_Hand_L" ||
+    id === "Pose_Kiss_Hand_R"
+  ) {
+    return 60.0;
+  }
   if (id.startsWith("Arm_") || id.startsWith("Hand_")) return 55.0;
   if (id.startsWith("Jacket_Strap_")) return 108.0;
   if (id.startsWith("Jacket_")) return 86.0;
@@ -329,7 +337,7 @@ export class NeekoMeshDeformer {
     // 4. Subtle anatomical neck-top tuck on pitch-up ONLY (keeps Torso_Upper top cut edge hidden
     //    behind the raised jaw without stretching the neck or dragging the choker upward!)
     const neckPitchUpTuck = Math.max(0, sinPitch) * 34.0;
-    const neckYawMicroShift = sinYaw * 4.0;
+    const neckYawMicroShift = sinYaw * 40.0;
 
     // 19-dim continuous expression + eyeVfx + per-eye wink transition states
     const happyW = channels ? channels.happy : exprWeights.happy;
@@ -342,6 +350,16 @@ export class NeekoMeshDeformer {
     const smirkW = channels ? channels.smirk : 0;
     const catSmileW = channels ? channels.CatSmile : 0;
     const winkTongueW = channels ? channels.WinkTongue : 0;
+    const tongueOutW = channels ? Math.max(channels.TongueOut, channels.WinkTongue) : 0;
+    const blushParam = clamp(params.blush ?? 0, 0, 1);
+    const browTilt = clamp(params.browTilt ?? 0, -1, 1);
+    const earDroop = clamp(params.earDroop ?? 0, -1, 1);
+    const heartW = clamp(params.armPoseHeart ?? 0, 0, 1);
+    const waveP = clamp(params.armPoseWaveL ?? 0, 0, 1);
+    const peaceP = clamp(params.armPosePeaceL ?? 0, 0, 1);
+    const kissP = clamp(params.armPoseKissR ?? 0, 0, 1);
+    const bodyLift = params.bodyLift ?? 0;
+    const squash = clamp(params.squash ?? 0, -1, 1);
     const eyeDilateW = channels ? channels.EyeDilate : 0;
     const eyeShrinkW = channels ? channels.EyeShrink : 0;
     const eyeSquintW = channels ? channels.EyeSquint : 0;
@@ -377,8 +395,12 @@ export class NeekoMeshDeformer {
     const explicitWinkL = Math.max(blinkLeftW, winkTongueW) * (1 - blinkRightW * 0.75);
     const winkR = clamp(Math.max(paramWinkR, explicitWinkR), 0, 1);
     const winkL = clamp(Math.max(paramWinkL, explicitWinkL), 0, 1);
-    const closedHappyAlphaR = clamp(Math.max(happyEyeAlpha, winkR), 0, 1);
-    const closedHappyAlphaL = clamp(Math.max(happyEyeAlpha, winkL), 0, 1);
+    const smileCrescent =
+      smoothstep(0.62, 0.86, params.eyeSmile) *
+      smoothstep(0.45, 0.8, Math.min(params.eyeOpenR, params.eyeOpenL)) *
+      (1 - keepOpenForEyeChannel * 0.85);
+    const closedHappyAlphaR = clamp(Math.max(happyEyeAlpha, winkR, smileCrescent), 0, 1);
+    const closedHappyAlphaL = clamp(Math.max(happyEyeAlpha, winkL, smileCrescent), 0, 1);
     const openEyeVisR = 1 - closedHappyAlphaR;
     const openEyeVisL = 1 - closedHappyAlphaL;
 
@@ -387,8 +409,8 @@ export class NeekoMeshDeformer {
       0.35,
       1.08,
     );
-    const effEyeOpenR = clamp(params.eyeOpenR * preHappyClose * lidSquintMod, 0, 1);
-    const effEyeOpenL = clamp(params.eyeOpenL * preHappyClose * lidSquintMod, 0, 1);
+    const effEyeOpenR = clamp(params.eyeOpenR * preHappyClose * lidSquintMod, 0, 1.2);
+    const effEyeOpenL = clamp(params.eyeOpenL * preHappyClose * lidSquintMod, 0, 1.2);
     const effEyeSmile = clamp(
       Math.max(
         params.eyeSmile,
@@ -405,6 +427,22 @@ export class NeekoMeshDeformer {
     const starEyeStrength = clamp(Math.max(isStarEyes ? 1 : 0, surpW, eyeCrossW * 0.85), 0, 1);
     const highlightDim = isDarkEyes ? 0.06 : 1 - starEyeStrength * 0.85;
 
+    const hasCatMouthPlate = this.meshes.has("Expr_Mouth_Cat_W");
+    const hasPoutMouthPlate = this.meshes.has("Expr_Mouth_Pout");
+    const catMouthPlateAlpha = hasCatMouthPlate
+      ? clamp(catSmileW, 0, 1) * (1 - mouth.rigAlpha) * (1 - mouth.exprHappyAlpha) * (1 - mouth.exprSurprisedOAlpha)
+      : 0;
+    const poutFromForm =
+      smoothstep(-0.54, -0.78, params.mouthForm) * (1 - happyW) * (1 - surpW) * (1 - catSmileW);
+    const poutMouthPlateAlpha = hasPoutMouthPlate
+      ? clamp(Math.max(poutW, poutFromForm), 0, 1) *
+        (1 - mouth.rigAlpha) *
+        (1 - mouth.exprHappyAlpha) *
+        (1 - mouth.exprSurprisedOAlpha) *
+        (1 - catMouthPlateAlpha)
+      : 0;
+    const armRPartManifest = this.manifest.parts.find((p) => p.id === "Arm_Forearm_R");
+
     const hiddenSet = settings.hiddenPartIds.length > 0 ? new Set(settings.hiddenPartIds) : null;
     const results: PartFrameState[] = [];
 
@@ -420,7 +458,7 @@ export class NeekoMeshDeformer {
       // start hidden. Classic v2 also marks its dynamic layers (blush / mouth rig /
       // expression eye layers / bang shadow) `visible: false`, but their visibility is
       // driven explicitly below, so do not blanket-hide `visible: false` parts.
-      let visible = part.role !== "pose" && !(hiddenSet && hiddenSet.has(id));
+      let visible = !(hiddenSet && hiddenSet.has(id));
 
       if (visible) {
         if (id === "Head_Neck") {
@@ -442,6 +480,7 @@ export class NeekoMeshDeformer {
             catSmileW * 0.45,
             winkTongueW * 0.65,
             winkBoost,
+            blushParam,
           );
           const blushStrength = clamp(blushBase * clamp(settings.blushSensitivity, 0.5, 1.8), 0, 1);
           opacity = (part.opacity / 255.0) * blushStrength;
@@ -450,7 +489,13 @@ export class NeekoMeshDeformer {
           visible = false;
           opacity = 0;
         } else if (id === "Mouth_Closed_Smile") {
-          opacity = mouth.closedSmileAlpha;
+          opacity = mouth.closedSmileAlpha * (1 - catMouthPlateAlpha) * (1 - poutMouthPlateAlpha);
+          visible = opacity > 0.01;
+        } else if (id === "Expr_Mouth_Cat_W") {
+          opacity = (part.opacity / 255.0) * catMouthPlateAlpha;
+          visible = opacity > 0.01;
+        } else if (id === "Expr_Mouth_Pout") {
+          opacity = (part.opacity / 255.0) * poutMouthPlateAlpha;
           visible = opacity > 0.01;
         } else if (id === "Mouth_Teeth_Upper") {
           opacity = mouth.rigAlpha * mouth.teethVisibility;
@@ -505,6 +550,27 @@ export class NeekoMeshDeformer {
         ) {
           opacity = openEyeVisL;
           visible = opacity > 0.01;
+        } else if (id === "Arm_Forearm_L" || id === "Hand_L") {
+          opacity *= 1 - smoothstep(0.05, 0.38, Math.max(heartW, waveP, peaceP));
+          visible = opacity > 0.01;
+        } else if (id === "Arm_Forearm_R" || id === "Hand_R") {
+          opacity *= 1 - smoothstep(0.05, 0.38, Math.max(heartW, kissP));
+          visible = opacity > 0.01;
+        } else if (id === "Pose_Heart_Hands") {
+          opacity = (part.opacity / 255.0) * smoothstep(0.18, 0.55, heartW);
+          visible = opacity > 0.01 && heartW > 0.02;
+        } else if (id === "Pose_Wave_Hand_L") {
+          opacity = (part.opacity / 255.0) * smoothstep(0.18, 0.55, waveP);
+          visible = opacity > 0.01 && waveP > 0.02;
+        } else if (id === "Pose_Peace_Hand_L") {
+          opacity = (part.opacity / 255.0) * smoothstep(0.18, 0.55, peaceP);
+          visible = opacity > 0.01 && peaceP > 0.02;
+        } else if (id === "Pose_Kiss_Hand_R") {
+          opacity = (part.opacity / 255.0) * smoothstep(0.18, 0.55, kissP);
+          visible = opacity > 0.01 && kissP > 0.02;
+        } else if (part.role === "pose") {
+          visible = false;
+          opacity = 0;
         }
       }
 
@@ -555,7 +621,32 @@ export class NeekoMeshDeformer {
         const lat = lateral[i] ?? 0;
 
         // --- A. Local Part Articulation & Physics Deformation ---
-        if (id === "Cat_Tail") {
+        if (id === "Pose_Wave_Hand_L") {
+          const distW = smoothstep(20.0, 220.0, Math.hypot(x - px, y - py));
+          const rot = (-0.18 * params.handWaveL + 0.032 * Math.sin(timeSec * 4.4)) * waveP * distW;
+          [x, y] = rotate2D(x, y, px, py, rot);
+          y += Math.sin(timeSec * 3.1) * 3.5 * waveP * distW;
+        } else if (id === "Pose_Peace_Hand_L") {
+          const distW = smoothstep(20.0, 220.0, Math.hypot(x - px, y - py));
+          const rot = (-0.06 * params.handWaveL + 0.04 * Math.sin(timeSec * 3.6 + 0.4)) * peaceP * distW;
+          [x, y] = rotate2D(x, y, px, py, rot);
+          y += Math.sin(timeSec * 2.7) * 3.0 * peaceP * distW;
+        } else if (id === "Pose_Kiss_Hand_R") {
+          const ax = armRPartManifest ? armRPartManifest.pivot[0] : px;
+          const ay = armRPartManifest ? armRPartManifest.pivot[1] : py;
+          const distW = smoothstep(40.0, 260.0, Math.hypot(x - ax, y - ay));
+          const rot = (-0.22 * params.handWaveR + 0.035 * Math.sin(timeSec * 3.3)) * kissP * distW;
+          [x, y] = rotate2D(x, y, ax, ay, rot);
+          x += params.handWaveR * 28.0 * kissP * distW;
+          y -= Math.abs(params.handWaveR) * 8.0 * kissP * distW;
+        } else if (id === "Pose_Heart_Hands") {
+          const hx = this.midX;
+          const hy = 1185.0;
+          const centerW = 1.0 - smoothstep(260.0, 440.0, Math.abs(x - this.midX));
+          const sc = 1.0 + 0.028 * Math.sin(timeSec * 5.6) * heartW * centerW;
+          x = hx + (x - hx) * sc;
+          y = hy + (y - hy) * sc + Math.sin(timeSec * 2.8) * 3.0 * heartW * centerW;
+        } else if (id === "Cat_Tail") {
           const t2 = t * t;
           const t3 = t2 * t;
           // Direct hip-root rotation + progressive 3-segment feline S-curve whip along tail normal (+0.82, +0.57)
@@ -630,14 +721,15 @@ export class NeekoMeshDeformer {
               sadW * 0.2 +
               angryW * 0.28 +
               poutW * 0.12 +
+              earDroop * 0.16 +
               earPoseRot);
-          const physRot = phys ? phys.seg[0] * 0.14 + phys.bounce * sideSign * 0.08 : 0;
+          const physRot = phys ? phys.seg[0] * 0.10 + phys.bounce * sideSign * 0.06 : 0;
           const totalRot = emotionRot + physRot + sideSign * twitch * 0.16;
           const tipBend = totalRot * (0.45 + 0.75 * t);
           [x, y] = rotate2D(x, y, px, py, tipBend);
-        } else if (id === "Skirt_Outer" || id === "Skirt_Inner_Holo") {
+        } else if (id === "Skirt_Outer" || id === "Skirt_Inner_Holo" || id === "Skirt_Inner") {
           if (phys) {
-            const amp = id === "Skirt_Inner_Holo" ? 42.0 : 32.0;
+            const amp = id === "Skirt_Inner_Holo" || id === "Skirt_Inner" ? 42.0 : 32.0;
             const sway = phys.seg[0] * t * amp * 0.55 + phys.seg[1] * t * t * amp;
             const flare = (breathCentered * 8.0 + Math.abs(phys.seg[0]) * 12.0) * t * t * lat;
             x += sway + flare;
@@ -840,7 +932,8 @@ export class NeekoMeshDeformer {
               poutW * 0.1 +
               (isLeftSide ? 0.08 : -0.05) * smirkW -
               winkSide * 0.065 +
-              winkOther * 0.035);
+              winkOther * 0.035 +
+              browTilt * 0.15);
           [x, y] = rotate2D(x, y, px, py, browRot);
           y += browShiftY;
         } else if (id === "Expr_Blush_R" || id === "Expr_Blush_L") {
@@ -888,7 +981,14 @@ export class NeekoMeshDeformer {
           const [mcx] = this.mouthCenter;
           const dx = x - mcx;
           x = mcx + dx * mouth.widthX;
-          y = this.restLipY + (y - this.srcLipLineY) * mouth.tongueScaleY + mouth.tongueShiftY;
+          if (tongueOutW > 0.05) {
+            y = this.restLipY + (y - this.srcLipLineY) * mouth.tongueScaleY + mouth.tongueShiftY;
+          } else {
+            const cavH = Math.max(6.0, 39.0 * mouth.openY + mouth.lowerDropPx);
+            const tt = clamp((y - this.srcLipLineY) / 39.0, 0.0, 1.02);
+            const ttN = clamp((tt - 0.42) / 0.58, 0.0, 1.0);
+            y = this.restLipY + cavH * (0.38 + 0.5 * ttN);
+          }
         } else if (id === "Expr_Mouth_Open_Happy" || id === "Expr_Mouth_Surprised_O") {
           const [mcx, mcy] = this.mouthCenter;
           const pulse = 1.0 + 0.025 * Math.sin(timeSec * 4.5);
@@ -965,6 +1065,13 @@ export class NeekoMeshDeformer {
           }
 
           [x, y] = projectBody3D(x, y, bodyPartZ);
+        }
+
+        if (bodyLift !== 0 || squash !== 0) {
+          const yBase = 2336.0;
+          y = yBase + (y - yBase) * (1.0 + 0.06 * squash);
+          x = this.midX + (x - this.midX) * (1.0 - 0.035 * squash);
+          y -= bodyLift;
         }
 
         out[i * 2] = x;
