@@ -87,7 +87,7 @@ describe('Agent Sessions v8 Migration & <2ms UnifiedProjectionBus', () => {
     });
     store.init();
     try {
-      expect(store.inspectPragmas().userVersion).toBe(8);
+      expect(store.inspectPragmas().userVersion).toBeGreaterThanOrEqual(8);
 
       const slots = store.listMentalStateSlots('neeko');
       expect(slots).toHaveLength(1);

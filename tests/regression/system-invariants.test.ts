@@ -280,6 +280,36 @@ describe('Phase 5 — System Invariants & Counterexample Verification (INV-01..I
 
       // Counterexample C: Concurrent openPullRequest on the SAME DEV_RUNNING run must NOT double-open PR or double-charge cost
       const activeRun = orchestrator.listRuns().find((r) => r.state === 'DEV_RUNNING')!;
+      const receiptNow = clock.nowIso();
+      store.createRemoteTaskIdempotent({
+        jobId: activeRun.jobId!,
+        requestId: `self_dev:${activeRun.runId}`,
+        hostId: 'test-host',
+        toolName: 'coding.run_task',
+        domain: 'coding',
+        status: 'queued',
+        summary: '',
+        artifactRefs: [],
+        createdAt: receiptNow,
+        updatedAt: receiptNow,
+        expiresAt: '2026-12-20T00:00:00.000Z',
+      });
+      store.transitionRemoteTaskStatus(activeRun.jobId!, 'completed', {
+        summary: 'completed',
+        gitReceipt: {
+          jobId: activeRun.jobId!,
+          requestId: `self_dev:${activeRun.runId}`,
+          workspaceDir: activeRun.worktreePath!,
+          branchName: activeRun.branchName!,
+          baseCommit: 'a'.repeat(40),
+          headCommit: 'b'.repeat(40),
+          worktreeClean: true,
+          dirtyPaths: [],
+          changedPaths: [...activeRun.targetPaths],
+          symlinkPaths: [],
+          collectedAt: receiptNow,
+        },
+      });
       const outcome = {
         changedPaths: [...activeRun.targetPaths],
         deterministicVerifyPassed: true,

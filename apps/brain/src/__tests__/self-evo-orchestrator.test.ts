@@ -1,7 +1,11 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createFixedClock, type SelfEvoTriggerInput } from '@neeko/protocol';
+import {
+  createFixedClock,
+  type SelfEvoRunRecord,
+  type SelfEvoTriggerInput,
+} from '@neeko/protocol';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   SelfEvoOrchestrator,
@@ -113,6 +117,45 @@ describe('Wave 3 · Slice 3B — SelfEvoOrchestrator', () => {
     });
   }
 
+  function seedGitReceipt(
+    run: SelfEvoRunRecord,
+    changedPaths: readonly string[],
+    targetStore: SqliteBrainStore = store,
+  ): void {
+    const nowIso = clock.nowIso();
+    const jobId = run.jobId!;
+    const requestId = `self_dev:${run.runId}`;
+    targetStore.createRemoteTaskIdempotent({
+      jobId,
+      requestId,
+      hostId: 'test-host',
+      toolName: 'coding.run_task',
+      domain: 'coding',
+      status: 'queued',
+      summary: '',
+      artifactRefs: [],
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      expiresAt: '2026-12-20T10:00:00.000Z',
+    });
+    targetStore.transitionRemoteTaskStatus(jobId, 'completed', {
+      summary: 'self_dev completed',
+      gitReceipt: {
+        jobId,
+        requestId,
+        workspaceDir: run.worktreePath!,
+        branchName: run.branchName!,
+        baseCommit: 'a'.repeat(40),
+        headCommit: 'b'.repeat(40),
+        worktreeClean: true,
+        dirtyPaths: [],
+        changedPaths: [...changedPaths],
+        symlinkPaths: [],
+        collectedAt: nowIso,
+      },
+    });
+  }
+
   it('runs full L1/L2 happy path and persists across SqliteBrainStore reopen', async () => {
     const orch = makeOrchestrator();
 
@@ -134,6 +177,7 @@ describe('Wave 3 · Slice 3B — SelfEvoOrchestrator', () => {
     expect(execPort.calls[0]?.mode).toBe('self_dev');
     expect(execPort.calls[0]?.workspaceMode).toBe('git_worktree');
 
+    seedGitReceipt(running, ['apps/brain/src/fts-tokenizer.ts', 'docs/CURRENT_STATE.md']);
     const prOpen = await orch.openPullRequest(proposed.run.runId, {
       changedPaths: ['apps/brain/src/fts-tokenizer.ts', 'docs/CURRENT_STATE.md'],
       deterministicVerifyPassed: true,
@@ -300,6 +344,7 @@ describe('Wave 3 · Slice 3B — SelfEvoOrchestrator', () => {
     });
     expect(second.accepted).toBe(true);
     const secondDev = await orch.startDevRun(second.run.runId);
+    seedGitReceipt(secondDev, ['docs/CURRENT_STATE.md']);
     const prOpen = await orch.openPullRequest(secondDev.runId, {
       changedPaths: ['docs/CURRENT_STATE.md'],
       deterministicVerifyPassed: true,
@@ -422,6 +467,7 @@ describe('Wave 3 · Slice 3B — SelfEvoOrchestrator', () => {
     expect(proposed.accepted).toBe(true);
     expect(proposed.run.tier).toBe('L1');
     const running = await orch.startDevRun(proposed.run.runId);
+    seedGitReceipt(running, ['docs/CURRENT_STATE.md', 'apps/gateway/src/owner-auth.ts']);
     await expect(
       orch.openPullRequest(running.runId, {
         changedPaths: ['docs/CURRENT_STATE.md', 'apps/gateway/src/owner-auth.ts'],
@@ -446,6 +492,7 @@ describe('Wave 3 · Slice 3B — SelfEvoOrchestrator', () => {
     });
     expect(proposed.accepted).toBe(true);
     const running = await orch.startDevRun(proposed.run.runId);
+    seedGitReceipt(running, ['docs/OTHER.md']);
 
     let rejection: string | null = null;
     try {
@@ -484,6 +531,7 @@ describe('Wave 3 · Slice 3B — SelfEvoOrchestrator', () => {
       targetPaths: ['docs/CURRENT_STATE.md'],
     });
     const running = await orch.startDevRun(proposed.run.runId);
+    seedGitReceipt(running, [' docs/CURRENT_STATE.md']);
 
     let rejection: string | null = null;
     try {
@@ -595,6 +643,7 @@ describe('Wave 3 · Slice 3B — SelfEvoOrchestrator', () => {
       targetPaths: ['docs/CURRENT_STATE.md'],
     });
     const r1 = await orch.startDevRun(p1.run.runId);
+    seedGitReceipt(r1, ['docs/CURRENT_STATE.md', 'deploy/mcp-host/agentgateway.yaml']);
     await expect(
       orch.openPullRequest(r1.runId, {
         changedPaths: ['docs/CURRENT_STATE.md', 'deploy/mcp-host/agentgateway.yaml'],
@@ -615,6 +664,7 @@ describe('Wave 3 · Slice 3B — SelfEvoOrchestrator', () => {
       targetPaths: ['docs/CURRENT_STATE.md'],
     });
     const r2 = await orch.startDevRun(p2.run.runId);
+    seedGitReceipt(r2, ['apps/brain/src/tools/ssrf-guard.ts']);
     await expect(
       orch.openPullRequest(r2.runId, {
         changedPaths: ['apps/brain/src/tools/ssrf-guard.ts'],
@@ -751,6 +801,7 @@ describe('Wave 3 · Slice 3B — SelfEvoOrchestrator', () => {
     expect(pConcurrent.reason).toBe('max_concurrent_self_dev_reached');
 
     // 2. Open PR cap
+    seedGitReceipt(r1, ['docs/CURRENT_STATE.md']);
     await orch.openPullRequest(r1.runId, {
       changedPaths: ['docs/CURRENT_STATE.md'],
       deterministicVerifyPassed: true,

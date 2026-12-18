@@ -277,6 +277,40 @@ describe('Omitted Backend Closure Regressions (N-03, N-09, N-16, N-17, N-18)', (
     expect(r2.accepted).toBe(true);
     const dev1 = await selfEvo.startDevRun(r1.run.runId);
     const dev2 = await selfEvo.startDevRun(r2.run.runId);
+    const seedReceipt = (dev: typeof dev1, changedPaths: string[]) => {
+      const nowIso = clock.nowIso();
+      brainStore.createRemoteTaskIdempotent({
+        jobId: dev.jobId!,
+        requestId: `self_dev:${dev.runId}`,
+        hostId: 'test-host',
+        toolName: 'coding.run_task',
+        domain: 'coding',
+        status: 'queued',
+        summary: '',
+        artifactRefs: [],
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        expiresAt: '2026-12-20T11:00:00.000Z',
+      });
+      brainStore.transitionRemoteTaskStatus(dev.jobId!, 'completed', {
+        summary: 'completed',
+        gitReceipt: {
+          jobId: dev.jobId!,
+          requestId: `self_dev:${dev.runId}`,
+          workspaceDir: dev.worktreePath!,
+          branchName: dev.branchName!,
+          baseCommit: 'a'.repeat(40),
+          headCommit: 'b'.repeat(40),
+          worktreeClean: true,
+          dirtyPaths: [],
+          changedPaths,
+          symlinkPaths: [],
+          collectedAt: nowIso,
+        },
+      });
+    };
+    seedReceipt(dev1, ['docs/README.md']);
+    seedReceipt(dev2, ['docs/ROADMAP.md']);
 
     const open1 = await selfEvo.openPullRequest(dev1.runId, {
       changedPaths: ['docs/README.md'],

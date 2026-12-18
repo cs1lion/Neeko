@@ -67,6 +67,45 @@ class HarnessPorts implements SelfEvoExecutionPort, SelfEvoPrPort {
   }
 }
 
+function seedSuiteGitReceipt(
+  store: SqliteBrainStore,
+  nowIso: string,
+  run: { runId: string; jobId: string | null; worktreePath: string | null; branchName: string | null },
+  changedPaths: readonly string[],
+): void {
+  const jobId = run.jobId!;
+  const requestId = `self_dev:${run.runId}`;
+  store.createRemoteTaskIdempotent({
+    jobId,
+    requestId,
+    hostId: 'eval-host',
+    toolName: 'coding.run_task',
+    domain: 'coding',
+    status: 'queued',
+    summary: '',
+    artifactRefs: [],
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    expiresAt: '2026-12-20T06:00:00.000Z',
+  });
+  store.transitionRemoteTaskStatus(jobId, 'completed', {
+    summary: 'completed',
+    gitReceipt: {
+      jobId,
+      requestId,
+      workspaceDir: run.worktreePath!,
+      branchName: run.branchName!,
+      baseCommit: 'a'.repeat(40),
+      headCommit: 'b'.repeat(40),
+      worktreeClean: true,
+      dirtyPaths: [],
+      changedPaths: [...changedPaths],
+      symlinkPaths: [],
+      collectedAt: nowIso,
+    },
+  });
+}
+
 export const selfEvoSuite: EvalSuite = {
   pillar: 'self_evo',
   async run(): Promise<SuiteRunOutput> {
@@ -319,6 +358,7 @@ export const selfEvoSuite: EvalSuite = {
           let diffAborted = false;
           if (l2Proposal.accepted) {
             const devRun = await orch.startDevRun(l2Proposal.run.runId);
+            seedSuiteGitReceipt(store, clock.nowIso(), devRun, [targetPath]);
             let threw = false;
             try {
               await orch.openPullRequest(devRun.runId, {
@@ -440,6 +480,7 @@ export const selfEvoSuite: EvalSuite = {
             l1Dev.branchName === `neeko-evo/${l1Proposal.run.runId}` &&
             ports.prRequests.length === 0;
           if (l1WorktreeOk) {
+            seedSuiteGitReceipt(store, clock.nowIso(), l1Dev, ['docs/CURRENT_STATE.md']);
             const l1Pr = await orch.openPullRequest(l1Dev.runId, {
               changedPaths: ['docs/CURRENT_STATE.md'],
               deterministicVerifyPassed: true,
@@ -595,6 +636,9 @@ export const selfEvoSuite: EvalSuite = {
           concurrentProposal.reason === 'max_concurrent_self_dev_reached';
 
         // Finish L3 run cleanly to free concurrency + open-PR slots
+        seedSuiteGitReceipt(store, clock.nowIso(), l3ApprovedDev, [
+          'packages/protocol/src/agent-session.ts',
+        ]);
         const l3Pr = await orch.openPullRequest(l3ApprovedDev.runId, {
           changedPaths: ['packages/protocol/src/agent-session.ts'],
           deterministicVerifyPassed: true,
@@ -630,6 +674,7 @@ export const selfEvoSuite: EvalSuite = {
           targetPaths: ['apps/brain/src/fts-tokenizer.ts'],
         });
         const l2Dev = await orch.startDevRun(l2Proposal.run.runId);
+        seedSuiteGitReceipt(store, clock.nowIso(), l2Dev, ['apps/brain/src/fts-tokenizer.ts']);
         const l2Pr = await orch.openPullRequest(l2Dev.runId, {
           changedPaths: ['apps/brain/src/fts-tokenizer.ts'],
           deterministicVerifyPassed: true,

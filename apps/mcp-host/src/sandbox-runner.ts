@@ -1,4 +1,8 @@
-import type { ApprovalRiskLevel, RemoteTaskArtifactRef } from '@neeko/protocol';
+import type {
+  ApprovalRiskLevel,
+  ExecutionGitReceipt,
+  RemoteTaskArtifactRef,
+} from '@neeko/protocol';
 import {
   extractPrompt,
   tailLines,
@@ -53,6 +57,7 @@ interface DurableSandboxSnapshot {
   artifactRefs: RemoteTaskArtifactRef[];
   workspaceDir?: string;
   worktreeBranch?: string | null;
+  gitReceipt?: ExecutionGitReceipt | null;
   pendingApproval: {
     approvalId: string;
     actionType: string;
@@ -132,6 +137,7 @@ export class RemoteSandboxCodingRunner implements CodingRunnerAdapter {
         method: 'POST',
         body: JSON.stringify({
           sessionId: ctx.jobId,
+          requestId: ctx.requestId,
           prompt,
           role,
           workspaceMode,
@@ -273,6 +279,7 @@ export class RemoteSandboxCodingRunner implements CodingRunnerAdapter {
         ...(snap.worktreeBranch !== undefined
           ? { worktreeBranch: snap.worktreeBranch }
           : {}),
+        ...(snap.gitReceipt !== undefined ? { gitReceipt: snap.gitReceipt } : {}),
       };
     } catch {
       return null;
@@ -483,6 +490,7 @@ export class RemoteSandboxCodingRunner implements CodingRunnerAdapter {
                   ? tail.slice(0, 500)
                   : `sandbox session ${ctx.jobId} finished`,
             artifactRefs: snapshot.artifactRefs ?? [],
+            ...(snapshot.gitReceipt ? { gitReceipt: snapshot.gitReceipt } : {}),
           };
         }
       }

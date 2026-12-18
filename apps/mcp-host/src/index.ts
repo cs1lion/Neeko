@@ -6,6 +6,7 @@ export * from './browser-runner.js';
 export * from './callback-client.js';
 export * from './coding-runner.js';
 export * from './durable-driver.js';
+export * from './git-receipt.js';
 export * from './job-manager.js';
 export * from './mcp-server.js';
 export * from './playwright-shim.js';

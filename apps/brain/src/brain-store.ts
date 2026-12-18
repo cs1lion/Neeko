@@ -29,6 +29,7 @@ import {
   type EpisodeOrigin,
   type EpisodeRecord,
   type EpisodeRole,
+  type ExecutionGitReceipt,
   type InboxEvent,
   type MemoryModeAffinity,
   type MentalSlotFamily,
@@ -645,6 +646,17 @@ export class SqliteBrainStore implements BrainStore {
         );
 
         PRAGMA user_version = 8;
+        COMMIT;
+      `);
+    }
+
+    if (currentVersion < 9) {
+      db.exec(`
+        BEGIN;
+
+        ALTER TABLE remote_tasks ADD COLUMN git_receipt_json TEXT;
+
+        PRAGMA user_version = 9;
         COMMIT;
       `);
     }
@@ -1436,8 +1448,8 @@ export class SqliteBrainStore implements BrainStore {
         `INSERT INTO remote_tasks (
           job_id, request_id, host_id, tool_name, domain, status, summary,
           artifact_refs_json, approval_id, error_message, created_at, updated_at, expires_at,
-          traceparent
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          traceparent, git_receipt_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
         validated.jobId,
         validated.requestId,
@@ -1453,6 +1465,7 @@ export class SqliteBrainStore implements BrainStore {
         validated.updatedAt,
         validated.expiresAt ?? null,
         validated.traceparent ?? null,
+        validated.gitReceipt ? JSON.stringify(validated.gitReceipt) : null,
       );
 
       return { task: validated, created: true };
@@ -1464,7 +1477,7 @@ export class SqliteBrainStore implements BrainStore {
     const row = db
       .prepare(
         `SELECT job_id, request_id, host_id, tool_name, domain, status, summary,
-                artifact_refs_json, approval_id, error_message, created_at, updated_at, expires_at, traceparent
+                artifact_refs_json, approval_id, error_message, created_at, updated_at, expires_at, traceparent, git_receipt_json
          FROM remote_tasks WHERE job_id = ?`,
       )
       .get(jobId) as Parameters<SqliteBrainStore['mapRemoteTaskRow']>[0] | undefined;
@@ -1487,13 +1500,14 @@ export class SqliteBrainStore implements BrainStore {
       approvalId?: string | null;
       errorMessage?: string | null;
       expiresAt?: string | null;
+      gitReceipt?: ExecutionGitReceipt | null;
     } = {},
   ): { applied: boolean; task: RemoteTask | null } {
     return this.runInTransaction((db) => {
       const row = db
         .prepare(
           `SELECT job_id, request_id, host_id, tool_name, domain, status, summary,
-                  artifact_refs_json, approval_id, error_message, created_at, updated_at, expires_at, traceparent
+                  artifact_refs_json, approval_id, error_message, created_at, updated_at, expires_at, traceparent, git_receipt_json
            FROM remote_tasks WHERE job_id = ?`,
         )
         .get(jobId) as Parameters<SqliteBrainStore['mapRemoteTaskRow']>[0] | undefined;
@@ -1508,6 +1522,8 @@ export class SqliteBrainStore implements BrainStore {
       }
 
       const nowIso = this.clock.nowIso();
+      const nextGitReceipt =
+        patch.gitReceipt !== undefined ? patch.gitReceipt : current.gitReceipt;
       const updated = RemoteTaskSchema.parse({
         ...current,
         status: nextStatus,
@@ -1516,13 +1532,14 @@ export class SqliteBrainStore implements BrainStore {
         approvalId: patch.approvalId !== undefined ? patch.approvalId : current.approvalId,
         errorMessage: patch.errorMessage !== undefined ? patch.errorMessage : current.errorMessage,
         expiresAt: patch.expiresAt !== undefined ? patch.expiresAt : current.expiresAt,
+        ...(nextGitReceipt !== undefined ? { gitReceipt: nextGitReceipt } : {}),
         updatedAt: nowIso,
       });
 
       db.prepare(
         `UPDATE remote_tasks
          SET status = ?, summary = ?, artifact_refs_json = ?, approval_id = ?,
-             error_message = ?, updated_at = ?, expires_at = ?
+             error_message = ?, updated_at = ?, expires_at = ?, git_receipt_json = ?
          WHERE job_id = ?`,
       ).run(
         updated.status,
@@ -1532,6 +1549,7 @@ export class SqliteBrainStore implements BrainStore {
         updated.errorMessage ?? null,
         updated.updatedAt,
         updated.expiresAt ?? null,
+        updated.gitReceipt ? JSON.stringify(updated.gitReceipt) : null,
         updated.jobId,
       );
 
@@ -1561,8 +1579,8 @@ export class SqliteBrainStore implements BrainStore {
           `INSERT INTO remote_tasks (
             job_id, request_id, host_id, tool_name, domain, status, summary,
             artifact_refs_json, approval_id, error_message, created_at, updated_at, expires_at,
-            traceparent
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            traceparent, git_receipt_json
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         ).run(
           validated.jobId,
           validated.requestId,
@@ -1578,6 +1596,7 @@ export class SqliteBrainStore implements BrainStore {
           validated.updatedAt,
           validated.expiresAt ?? null,
           validated.traceparent ?? null,
+          validated.gitReceipt ? JSON.stringify(validated.gitReceipt) : null,
         );
         persisted = validated;
         created = true;
@@ -1663,7 +1682,7 @@ export class SqliteBrainStore implements BrainStore {
       const row = db
         .prepare(
           `SELECT job_id, request_id, host_id, tool_name, domain, status, summary,
-                  artifact_refs_json, approval_id, error_message, created_at, updated_at, expires_at, traceparent
+                  artifact_refs_json, approval_id, error_message, created_at, updated_at, expires_at, traceparent, git_receipt_json
            FROM remote_tasks WHERE job_id = ?`,
         )
         .get(jobId) as Parameters<SqliteBrainStore['mapRemoteTaskRow']>[0] | undefined;
@@ -1738,7 +1757,7 @@ export class SqliteBrainStore implements BrainStore {
     const rows = db
       .prepare(
         `SELECT job_id, request_id, host_id, tool_name, domain, status, summary,
-                artifact_refs_json, approval_id, error_message, created_at, updated_at, expires_at, traceparent
+                artifact_refs_json, approval_id, error_message, created_at, updated_at, expires_at, traceparent, git_receipt_json
          FROM remote_tasks
          WHERE status IN ('queued', 'running', 'waiting_approval')
          ORDER BY updated_at ASC, rowid ASC`,
@@ -1758,7 +1777,7 @@ export class SqliteBrainStore implements BrainStore {
       const rows = db
         .prepare(
           `SELECT job_id, request_id, host_id, tool_name, domain, status, summary,
-                  artifact_refs_json, approval_id, error_message, created_at, updated_at, expires_at, traceparent
+                  artifact_refs_json, approval_id, error_message, created_at, updated_at, expires_at, traceparent, git_receipt_json
            FROM remote_tasks
            WHERE status IN ('queued', 'running', 'waiting_approval')
              AND expires_at IS NOT NULL
@@ -1793,7 +1812,7 @@ export class SqliteBrainStore implements BrainStore {
     const row = db
       .prepare(
         `SELECT job_id, request_id, host_id, tool_name, domain, status, summary,
-                artifact_refs_json, approval_id, error_message, created_at, updated_at, expires_at, traceparent
+                artifact_refs_json, approval_id, error_message, created_at, updated_at, expires_at, traceparent, git_receipt_json
          FROM remote_tasks WHERE request_id = ?`,
       )
       .get(requestId) as Parameters<SqliteBrainStore['mapRemoteTaskRow']>[0] | undefined;
@@ -1815,6 +1834,7 @@ export class SqliteBrainStore implements BrainStore {
     updated_at: string;
     expires_at: string | null;
     traceparent: string | null;
+    git_receipt_json: string | null;
   }): RemoteTask {
     return RemoteTaskSchema.parse({
       jobId: row.job_id,
@@ -1827,6 +1847,9 @@ export class SqliteBrainStore implements BrainStore {
       artifactRefs: JSON.parse(row.artifact_refs_json) as unknown[],
       approvalId: row.approval_id,
       errorMessage: row.error_message,
+      ...(row.git_receipt_json
+        ? { gitReceipt: JSON.parse(row.git_receipt_json) as unknown }
+        : {}),
       createdAt: row.created_at,
       updatedAt: row.updated_at,
       expiresAt: row.expires_at,

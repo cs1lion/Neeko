@@ -1117,6 +1117,38 @@ describe('M5.1 — offline TelemetryDigestor', () => {
       // Start alone must never auto-open/push the PR.
       expect(ports.prRequests).toHaveLength(0);
 
+      const receiptNow = clock.nowIso();
+      const l1JobId = `job_${l1Run.runId}`;
+      store.createRemoteTaskIdempotent({
+        jobId: l1JobId,
+        requestId: `self_dev:${l1Run.runId}`,
+        hostId: 'eval-host',
+        toolName: 'coding.run_task',
+        domain: 'coding',
+        status: 'queued',
+        summary: '',
+        artifactRefs: [],
+        createdAt: receiptNow,
+        updatedAt: receiptNow,
+        expiresAt: '2026-12-20T10:00:00.000Z',
+      });
+      store.transitionRemoteTaskStatus(l1JobId, 'completed', {
+        summary: 'completed',
+        gitReceipt: {
+          jobId: l1JobId,
+          requestId: `self_dev:${l1Run.runId}`,
+          workspaceDir: l1Dev.worktreePath,
+          branchName: l1Dev.branchName,
+          baseCommit: 'a'.repeat(40),
+          headCommit: 'b'.repeat(40),
+          worktreeClean: true,
+          dirtyPaths: [],
+          changedPaths: ['docs/CURRENT_STATE.md'],
+          symlinkPaths: [],
+          collectedAt: receiptNow,
+        },
+      });
+
       const openPr = await post(`/internal/self-evo/runs/${l1Run.runId}/open-pr`, {
         changedPaths: ['docs/CURRENT_STATE.md'],
         deterministicVerifyPassed: true,
