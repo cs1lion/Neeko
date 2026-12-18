@@ -1,10 +1,10 @@
 import {
   REMOTE_TASK_JOB_NOT_FOUND,
   RemoteTaskStatusOutputSchema,
-  RemoteTaskSubmitOutputSchema,
   type RemoteTaskStatusOutput,
 } from '@neeko/protocol';
 import { parseControlPayload } from './http-utils.js';
+import type { RemoteTaskCoordinator } from './remote-task-coordinator.js';
 import type {
   SelfEvoExecutionPort,
   SelfEvoOpenPrRequest,
@@ -39,6 +39,8 @@ export interface SelfDevControlPlanePort {
 
 export interface McpSelfDevExecutionPortOptions {
   readonly controlPlane: SelfDevControlPlanePort;
+  /** Same coordinator used by remote_task.*, callbacks and reconciliation. */
+  readonly coordinator: Pick<RemoteTaskCoordinator, 'submitTask'>;
   /** Task TTL for the remote self_dev job (default 24h). */
   readonly ttlMs?: number;
   /** How long to wait for the sandbox to create the git worktree (default 60s). */
@@ -87,6 +89,7 @@ function buildSelfDevPrompt(req: SelfEvoStartDevRequest): string {
 
 export class McpSelfDevExecutionPort implements SelfEvoExecutionPort {
   private readonly controlPlane: SelfDevControlPlanePort;
+  private readonly coordinator: Pick<RemoteTaskCoordinator, 'submitTask'>;
   private readonly ttlMs: number;
   private readonly startTimeoutMs: number;
   private readonly pollIntervalMs: number;
@@ -96,6 +99,7 @@ export class McpSelfDevExecutionPort implements SelfEvoExecutionPort {
 
   constructor(options: McpSelfDevExecutionPortOptions) {
     this.controlPlane = options.controlPlane;
+    this.coordinator = options.coordinator;
     this.ttlMs = Math.max(60_000, Math.floor(options.ttlMs ?? DEFAULT_TTL_MS));
     this.startTimeoutMs = Math.max(
       1_000,
@@ -112,24 +116,25 @@ export class McpSelfDevExecutionPort implements SelfEvoExecutionPort {
       throw new Error('self_dev_requires_git_worktree');
     }
 
-    const submitExec = await this.controlPlane.invokeControlTool('tasks.submit', {
-      requestId: `self_dev:${req.runId}`,
-      toolName: 'coding.run_task',
-      domain: 'coding',
-      ttlMs: this.ttlMs,
-      arguments: {
-        prompt: buildSelfDevPrompt(req),
-        role: 'self_dev',
-        workspaceMode: 'git_worktree',
-        budgetUsd: req.budgetUsdMicros / 1_000_000,
-        targetPaths: [...req.targetPaths],
-      },
-    });
-    if (submitExec.isError) {
-      throw new Error(`self_dev_submit_failed: ${submitExec.text.slice(0, 300)}`);
+    let submitted: { jobId: string };
+    try {
+      submitted = await this.coordinator.submitTask({
+        requestId: `self_dev:${req.runId}`,
+        toolName: 'coding.run_task',
+        domain: 'coding',
+        ttlMs: this.ttlMs,
+        arguments: {
+          prompt: buildSelfDevPrompt(req),
+          role: 'self_dev',
+          workspaceMode: 'git_worktree',
+          budgetUsd: req.budgetUsdMicros / 1_000_000,
+          targetPaths: [...req.targetPaths],
+        },
+      });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      throw new Error(`self_dev_submit_failed: ${message.slice(0, 300)}`);
     }
-
-    const submitted = RemoteTaskSubmitOutputSchema.parse(parseControlPayload(submitExec));
     const deadline = this.now() + this.startTimeoutMs;
 
     let lastStatus: RemoteTaskStatusOutput | null = null;

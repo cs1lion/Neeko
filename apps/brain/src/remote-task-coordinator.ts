@@ -238,7 +238,7 @@ export class RemoteTaskCoordinator {
       jobId: task.jobId,
       requestId: task.requestId,
       hostId: task.hostId,
-      mode: mapRemoteDomainToSessionMode(task.domain),
+      mode: mapRemoteTaskToSessionMode(task, args),
       status: task.status,
       title: task.toolName,
       summary: task.summary,
@@ -682,8 +682,17 @@ export class RemoteTaskCoordinator {
 }
 
 
-function mapRemoteDomainToSessionMode(domain: RemoteTask['domain']): AgentSessionMode {
-  switch (domain) {
+function mapRemoteTaskToSessionMode(
+  task: Pick<RemoteTask, 'domain' | 'requestId'>,
+  args: Record<string, unknown>,
+): AgentSessionMode {
+  // Crash recovery has no submit arguments. The server-generated requestId is
+  // the only durable, conservative signal for Self-Dev; it affects presentation
+  // only and never changes task status, approval or permission decisions.
+  if (args['role'] === 'self_dev' || task.requestId.startsWith('self_dev:')) {
+    return 'self_dev';
+  }
+  switch (task.domain) {
     case 'coding':
       return 'coding';
     case 'browser':
