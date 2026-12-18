@@ -11,8 +11,8 @@ The classic G7 model (`apps/client/public/models/neeko_g4_v2.vrm`) is kept as th
 `.vrm` binaries are kept out of Git (`.gitignore`) to keep repository clones fast. Fetch the default v3 model (or both sets) automatically via:
 
 ```bash
-pnpm assets:vrm                 # default: v3 -> neeko_v3.vrm (Release assets-vrm-v3)
-pnpm assets:vrm --set g7        # classic: neeko_g4_v2.vrm (Release assets-vrm-g7)
+pnpm assets:vrm                 # default: v3 -> neeko_v3.vrm (Release assets-vrm-v3-20261218)
+pnpm assets:vrm --set g7        # classic: neeko_g4_v2.vrm (Release assets-vrm-g7-20261218)
 pnpm assets:vrm --set all --check
 # or run the full onboarding script:
 pnpm setup

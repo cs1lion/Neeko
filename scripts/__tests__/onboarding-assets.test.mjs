@@ -36,10 +36,10 @@ describe('PR-4 Turnkey Assets & Onboarding (fetch-vrm & setup)', () => {
 
   it('resolves default GitHub Release URL (v3) and honors per-set / tag overrides', () => {
     const defaultUrl = resolveVrmDownloadUrl({});
-    assert.ok(defaultUrl.endsWith(`/cs1lion/Neeko/releases/download/assets-vrm-v3/${DEFAULT_VRM_FILENAME}`));
+    assert.ok(defaultUrl.endsWith(`/cs1lion/Neeko/releases/download/assets-vrm-v3-20261218/${DEFAULT_VRM_FILENAME}`));
 
     const g7Url = resolveVrmDownloadUrl({}, 'g7');
-    assert.ok(g7Url.endsWith(`/cs1lion/Neeko/releases/download/assets-vrm-g7/${VRM_ASSETS.g7.filename}`));
+    assert.ok(g7Url.endsWith(`/cs1lion/Neeko/releases/download/assets-vrm-g7-20261218/${VRM_ASSETS.g7.filename}`));
 
     const taggedUrl = resolveVrmDownloadUrl({
       NEEKO_VRM_REPO: 'myorg/neeko-fork',
@@ -123,7 +123,7 @@ describe('PR-4 Turnkey Assets & Onboarding (fetch-vrm & setup)', () => {
         expectedSha256: expectedSha,
         fetchImpl: async (url) => {
           seenUrls.push(String(url));
-          if (String(url).includes('/assets-vrm-g7/')) {
+          if (String(url).includes('/assets-vrm-g7-20261218/')) {
             return new Response('not found', { status: 404 });
           }
           return new Response(fakePayload, { status: 200 });
@@ -133,7 +133,7 @@ describe('PR-4 Turnkey Assets & Onboarding (fetch-vrm & setup)', () => {
       assert.equal(fallbackRes.ok, true);
       assert.equal(fallbackRes.status, 'downloaded');
       assert.equal(seenUrls.length, 2);
-      assert.ok(seenUrls[0].includes('/assets-vrm-g7/'));
+      assert.ok(seenUrls[0].includes('/assets-vrm-g7-20261218/'));
       assert.ok(seenUrls[1].includes(`/${UNIFIED_VRM_RELEASE_TAG}/`));
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });

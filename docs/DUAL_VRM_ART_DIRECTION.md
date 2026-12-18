@@ -36,4 +36,4 @@
 
 类型检查 14/14、单元测试 195 文件 1141 项、平台测试 5 项、client 与 showcase 构建通过。核对最终文件后复跑资产和灯光测试 68 项通过（资产完整性 60 项 + 房间灯光 8 项）。单模型 DC/TRI 不含房间光束和触碰粒子。v3 文件较正式版增加约 4.56 MiB。仍需 iPhone Safari 验证持续旋转、音画同步、帧时及热稳定性。
 
-本地候选路径、许可和 SHA-256 见 [资产指南](ASSET_GUIDE.md#dual-vrm-candidates)。本轮没有更新正式 VRM 或远端 Release。
+本地候选路径、许可和 SHA-256 见 [资产指南](ASSET_GUIDE.md#dual-vrm-candidates)。2026-12-18 经负责人确认修正授权元数据后，已以 pre-release 发布到 `assets-vrm-v3-20261218` / `assets-vrm-g7-20261218` 并同步 manifest；旧 Release 保留，待真机复核后转正式。
