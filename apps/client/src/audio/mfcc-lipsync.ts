@@ -92,7 +92,7 @@ export class MfccLipSyncAnalyzer {
   private readonly smoothingAlpha: number;
   private readonly softmaxBeta: number;
   private readonly noiseFloorDb: number;
-  private readonly customCentroids?: Partial<Record<VowelViseme, readonly number[]>>;
+  private customCentroids?: Partial<Record<VowelViseme, readonly number[]>>;
 
   private sampleRateHz = 48_000;
   private binCount = 0;
@@ -238,6 +238,35 @@ export class MfccLipSyncAnalyzer {
       }
     }
 
+    this.rebuildCentroids();
+    this.reset();
+  }
+
+  /**
+   * Hot-swaps custom vowel centroids (or restores default formant centroids when
+   * `undefined`) without reallocating scratch buffers or interrupting playback.
+   */
+  public applyCustomCentroids(
+    customCentroids?: Partial<Record<VowelViseme, readonly number[]>>,
+  ): void {
+    this.customCentroids = customCentroids;
+    if (this.binCount > 0) {
+      this.rebuildCentroids();
+    }
+  }
+
+  /**
+   * Extracts a unit L2-normalized MFCC vector from a WebAudio dB spectrum into
+   * `outMfcc` (zero heap allocation). Returns the frame's `maxDb`.
+   */
+  public extractNormalizedMfcc(freqDb: Float32Array, outMfcc: Float32Array): number {
+    if (this.binCount === 0) {
+      this.configure(freqDb.length, this.sampleRateHz);
+    }
+    return this.computeNormalizedMfccInPlace(freqDb, outMfcc);
+  }
+
+  private rebuildCentroids(): void {
     // Calibrate vowel centroids in the exact configured Mel+DCT space
     for (let v = 0; v < VOWEL_VISEMES.length; v += 1) {
       const vowel = VOWEL_VISEMES[v]!;
@@ -260,8 +289,6 @@ export class MfccLipSyncAnalyzer {
       }
       this.normalizeVectorRangeInPlace(this.centroids, centroidOffset, this.numMfcc);
     }
-
-    this.reset();
   }
 
   private normalizeVectorRangeInPlace(buf: Float32Array, offset: number, length: number): void {
