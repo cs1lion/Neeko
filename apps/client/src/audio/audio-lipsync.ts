@@ -1,6 +1,6 @@
 import { clamp } from '../engine/math.js';
 import type { VisemeWeightMap, VowelViseme } from '../engine/types.js';
-import { MfccLipSyncAnalyzer, type MfccLipSyncOptions } from './mfcc-lipsync.js';
+import { MfccLipSyncAnalyzer } from './mfcc-lipsync.js';
 import { isVoiceProfileCompatibleWithSampleRate, type NeekoVoiceProfile } from './neeko-voice-profile.js';
 
 export interface LipSyncSampleMutable {
@@ -13,7 +13,6 @@ export interface AudioLipSyncSamplerOptions {
   readonly noiseFloor?: number;
   readonly gainScale?: number;
   readonly sampleRateHz?: number;
-  readonly mfccOptions?: MfccLipSyncOptions;
 }
 
 /**
@@ -39,7 +38,7 @@ export class AudioLipSyncSampler {
     this.noiseFloor = options.noiseFloor ?? 0.015;
     this.gainScale = options.gainScale ?? 5.2;
     this.defaultSampleRateHz = options.sampleRateHz ?? 48_000;
-    this.mfccAnalyzer = new MfccLipSyncAnalyzer(options.mfccOptions);
+    this.mfccAnalyzer = new MfccLipSyncAnalyzer();
   }
 
   public isAttached(): boolean {

@@ -12,7 +12,6 @@ import {
   loadNeekoVoiceProfile,
   NEEKO_VOICE_PROFILE_SCHEMA_VERSION,
   parseNeekoVoiceProfile,
-  toMfccLipSyncOptions,
   type NeekoVoiceProfile,
 } from '../neeko-voice-profile.js';
 import { VoiceSessionController } from '../voice-session-controller.js';
@@ -48,7 +47,7 @@ describe('Neeko Voice Profile (V1 Task 01)', () => {
     const valid = parseNeekoVoiceProfile(makeValidProfile());
     expect(valid).not.toBeNull();
     expect(valid?.voiceId).toBe('neeko-cn-v1');
-    expect(toMfccLipSyncOptions(valid!).customCentroids?.aa).toHaveLength(12);
+    expect(valid?.centroids.aa).toHaveLength(12);
 
     // Wrong schema version
     expect(parseNeekoVoiceProfile({ ...makeValidProfile(), schemaVersion: 2 })).toBeNull();

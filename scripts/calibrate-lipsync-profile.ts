@@ -224,7 +224,9 @@ export function decodeWavPcm16(buffer: Buffer): { samples: Float32Array; sampleR
 
 /**
  * Hann-windowed sinc resampler used to move 24 kHz TTS PCM into the runtime
- * WebAudio `AnalyserNode` feature space (48 kHz) before calibration / A/B eval.
+ * WebAudio `AnalyserNode` feature space (48 kHz) before offline calibration / A/B eval.
+ * Offline only — never reuse this in the real-time playback path (the browser
+ * AudioWorklet resamples to the AudioContext rate itself).
  */
 export function resamplePcm(samples: Float32Array, srcRateHz: number, dstRateHz: number): Float32Array {
   if (samples.length === 0 || srcRateHz === dstRateHz) return samples;
@@ -436,8 +438,8 @@ export function runCalibrationFromAudio(
   const numMelFilters = metadata.numMelFilters ?? 20;
   const numMfcc = metadata.numMfcc ?? 12;
 
-  // Determine dominant sample rate from available audio
-  let sampleRateHz = 24_000;
+  // Determine analytical sample rate from available audio (48 kHz resampled runtime space)
+  let sampleRateHz = DEFAULT_ANALYSIS_SAMPLE_RATE_HZ;
   for (const entry of audioByItemId.values()) {
     sampleRateHz = entry.sampleRateHz;
     break;

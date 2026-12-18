@@ -1,5 +1,4 @@
 import { VOWEL_VISEMES, type VowelViseme } from '../engine/types.js';
-import type { MfccLipSyncOptions } from './mfcc-lipsync.js';
 
 export const NEEKO_VOICE_PROFILE_SCHEMA_VERSION = 1 as const;
 export const DEFAULT_NEEKO_VOICE_PROFILE_URL = '/profiles/neeko-voice-profile.json';
@@ -149,22 +148,6 @@ export function parseNeekoVoiceProfile(raw: unknown): NeekoVoiceProfile | null {
     noiseFloorDb: obj.noiseFloorDb,
     centroids: validatedCentroids,
     ...(evaluation ? { evaluation } : {}),
-  };
-}
-
-/**
- * Maps a validated `NeekoVoiceProfile` onto `MfccLipSyncOptions` for TTS playback.
- */
-export function toMfccLipSyncOptions(profile: NeekoVoiceProfile): MfccLipSyncOptions {
-  return {
-    minFreqHz: profile.minFreqHz,
-    maxFreqHz: profile.maxFreqHz,
-    numMelFilters: profile.numMelFilters,
-    numMfcc: profile.numMfcc,
-    smoothingAlpha: profile.smoothingAlpha,
-    softmaxBeta: profile.softmaxBeta,
-    noiseFloorDb: profile.noiseFloorDb,
-    customCentroids: profile.centroids,
   };
 }
 
