@@ -281,7 +281,7 @@ describe('Phase 5 — System Invariants & Counterexample Verification (INV-01..I
       // Counterexample C: Concurrent openPullRequest on the SAME DEV_RUNNING run must NOT double-open PR or double-charge cost
       const activeRun = orchestrator.listRuns().find((r) => r.state === 'DEV_RUNNING')!;
       const outcome = {
-        changedPaths: ['docs/GUIDE.md'],
+        changedPaths: [...activeRun.targetPaths],
         deterministicVerifyPassed: true,
         worktreeIsolated: true,
         targetBranch: activeRun.branchName!,

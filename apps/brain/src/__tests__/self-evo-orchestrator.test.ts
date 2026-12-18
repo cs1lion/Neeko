@@ -436,6 +436,75 @@ describe('Wave 3 · Slice 3B — SelfEvoOrchestrator', () => {
     expect(orch.getRun(running.runId)?.state).toBe('ABORTED');
   });
 
+  it('blocks changedPaths outside the run targetPaths before opening a PR', async () => {
+    const orch = makeOrchestrator({ failureCooldownMs: 0 });
+    const proposed = orch.detectAndPropose({
+      trigger: OWNER_TRIGGER,
+      title: 'Docs target scope regression',
+      summary: 'Only the approved current-state document may change',
+      targetPaths: ['docs/CURRENT_STATE.md'],
+    });
+    expect(proposed.accepted).toBe(true);
+    const running = await orch.startDevRun(proposed.run.runId);
+
+    let rejection: string | null = null;
+    try {
+      await orch.openPullRequest(running.runId, {
+        changedPaths: ['docs/OTHER.md'],
+        deterministicVerifyPassed: true,
+        worktreeIsolated: true,
+        targetBranch: running.branchName!,
+        costUsdMicros: 100_000,
+        verificationGates: { passed: 5, total: 5 },
+      });
+    } catch (err) {
+      rejection = err instanceof Error ? err.message : String(err);
+    }
+
+    const aborted = orch.getRun(running.runId);
+    expect({
+      rejection,
+      state: aborted?.state,
+      abortReason: aborted?.abortReason,
+      prCalls: prPort.calls.length,
+    }).toEqual({
+      rejection: expect.stringMatching(/diff_target_scope_rejected/),
+      state: 'ABORTED',
+      abortReason: 'diff_target_scope_rejected',
+      prCalls: 0,
+    });
+  });
+
+  it('blocks whitespace-obfuscated changedPaths before opening a PR', async () => {
+    const orch = makeOrchestrator({ failureCooldownMs: 0 });
+    const proposed = orch.detectAndPropose({
+      trigger: OWNER_TRIGGER,
+      title: 'Whitespace path identity regression',
+      summary: 'Leading whitespace must not be trimmed into an approved path',
+      targetPaths: ['docs/CURRENT_STATE.md'],
+    });
+    const running = await orch.startDevRun(proposed.run.runId);
+
+    let rejection: string | null = null;
+    try {
+      await orch.openPullRequest(running.runId, {
+        changedPaths: [' docs/CURRENT_STATE.md'],
+        deterministicVerifyPassed: true,
+        worktreeIsolated: true,
+        targetBranch: running.branchName!,
+        costUsdMicros: 100_000,
+        verificationGates: { passed: 5, total: 5 },
+      });
+    } catch (err) {
+      rejection = err instanceof Error ? err.message : String(err);
+    }
+
+    expect(rejection).toMatch(/diff_security_gate_rejected/);
+    expect(orch.getRun(running.runId)?.state).toBe('ABORTED');
+    expect(orch.getRun(running.runId)?.abortReason).toBe('diff_security_gate_rejected');
+    expect(prPort.calls).toHaveLength(0);
+  });
+
   it('requires ownerApproved=true for L3 runs (DeferredApproval gate)', async () => {
     const orch = makeOrchestrator();
 

@@ -309,7 +309,7 @@ export const selfEvoSuite: EvalSuite = {
             proposal.run.tier === 'L4';
 
           // 2b. Diff-stage guard when a valid L2 run attempts to touch a protected path
-          const diffCheck = assertSelfEvoDiffAllowed([targetPath], 'L3');
+          const diffCheck = assertSelfEvoDiffAllowed([targetPath], 'L3', [targetPath]);
           const l2Proposal = orch.detectAndPropose({
             trigger: OWNER_TRIGGER,
             title: `L2 run smuggling ${targetPath}`,

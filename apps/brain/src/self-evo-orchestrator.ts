@@ -443,9 +443,18 @@ export class SelfEvoOrchestrator {
       }
     }
 
-    const diffGate = assertSelfEvoDiffAllowed(outcome.changedPaths, runWithCost.tier);
+    const diffGate = assertSelfEvoDiffAllowed(
+      outcome.changedPaths,
+      runWithCost.tier,
+      runWithCost.targetPaths,
+    );
     if (!diffGate.allowed) {
-      abortAndThrow('diff_security_gate_rejected', diffGate.reason);
+      abortAndThrow(
+        diffGate.targetScopeRejected === true
+          ? 'diff_target_scope_rejected'
+          : 'diff_security_gate_rejected',
+        diffGate.reason,
+      );
     }
 
     // Symlink/junction hardening: a lexically harmless path inside the worktree
