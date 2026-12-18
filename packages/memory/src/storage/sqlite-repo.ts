@@ -45,6 +45,29 @@ export interface MemoryPragmaInfo {
   readonly userVersion: number;
 }
 
+/**
+ * Build the deferred-lookup FTS5 episode search SQL.
+ *
+ * Uses `CROSS JOIN` so SQLite's query planner (notably 3.51+) keeps
+ * `episodes_fts` as the outer driving virtual table and looks up `episodes`
+ * by INTEGER PRIMARY KEY (`rowid = ?`), instead of inverting the join to scan
+ * `idx_episodes_char_seq` and re-probe FTS5 for every row.
+ */
+export function buildEpisodesFtsSearchSql(clauses: readonly string[]): string {
+  return `WITH matched AS (
+         SELECT e.seq AS _seq, bm25(episodes_fts) AS _rank
+         FROM episodes_fts
+         CROSS JOIN episodes e ON e.seq = episodes_fts.rowid
+         WHERE ${clauses.join(' AND ')}
+         ORDER BY _rank ASC, e.seq DESC
+         LIMIT ?
+       )
+       SELECT e.*
+       FROM matched m
+       JOIN episodes e ON e.seq = m._seq
+       ORDER BY m._rank ASC, m._seq DESC`;
+}
+
 export class SqliteMemoryRepository implements MemoryRepository {
   private readonly dbPath: string;
   private readonly brainDbPath: string | null;
@@ -578,20 +601,9 @@ export class SqliteMemoryRepository implements MemoryRepository {
     }
     params.push(limit);
 
-    const rows = this.prepareCached(
-      `WITH matched AS (
-         SELECT e.seq AS _seq, bm25(episodes_fts) AS _rank
-         FROM episodes_fts
-         JOIN episodes e ON e.seq = episodes_fts.rowid
-         WHERE ${clauses.join(' AND ')}
-         ORDER BY _rank ASC, e.seq DESC
-         LIMIT ?
-       )
-       SELECT e.*
-       FROM matched m
-       JOIN episodes e ON e.seq = m._seq
-       ORDER BY m._rank ASC, m._seq DESC`,
-    ).all(...params) as Array<Parameters<SqliteMemoryRepository['mapEpisodeRow']>[0]>;
+    const rows = this.prepareCached(buildEpisodesFtsSearchSql(clauses)).all(
+      ...params,
+    ) as Array<Parameters<SqliteMemoryRepository['mapEpisodeRow']>[0]>;
 
     return rows.map((row) => this.mapEpisodeRow(row));
   }
