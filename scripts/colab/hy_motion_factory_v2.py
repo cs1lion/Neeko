@@ -22,7 +22,7 @@ import json
 import os
 import shutil
 import subprocess
-import sys
+from subprocess import CalledProcessError
 import tarfile
 import time
 from pathlib import Path
@@ -35,6 +35,13 @@ LITE_MODEL_DIR = CKPT_DIR / "HY-Motion-1.0-Lite"
 PROMPTS_DIR = WORK_ROOT / "prompts"
 OUT_DIR = WORK_ROOT / "output"
 BUNDLE_PATH = Path("/content/neeko_motion_v2_bundle.tar.gz")
+
+# Colab stock kernel is Python 3.13, but HY-Motion pins torch 2.5.1 / torchvision
+# 0.20.1 (no cp313 wheel). The VM image still ships python3.12, so deps are
+# installed into an isolated 3.12 venv and local_infer.py runs under its interpreter.
+VENV_DIR = Path("/content/venv12")
+VENV_PY = VENV_DIR / "bin/python"
+RELAXED_REQ = WORK_ROOT / "requirements-colab.txt"
 
 # First batch of 12 Neeko V1 motions (English action-only prompts < 25 words per
 # HY-Motion Prompting Guide; all keep `lowerBody` unmasked so sit/typing stay intact).
@@ -197,6 +204,34 @@ def print_gpu_info() -> dict[str, Any]:
     return info
 
 
+def ensure_venv() -> None:
+    """Provision the Python 3.12 venv and install HY-Motion dependencies into it.
+
+    PyYAML 6.0 has no cp312 wheel either; the relaxed requirements copy pins
+    PyYAML 6.0.1 (cp312 wheel available) instead of 6.0. Upstream requirements.txt
+    on disk is left untouched.
+    """
+    if not VENV_PY.exists():
+        apt_env = os.environ.copy()
+        apt_env["DEBIAN_FRONTEND"] = "noninteractive"
+        run_cmd(["apt-get", "update", "-qq"], env=apt_env)
+        run_cmd(
+            ["apt-get", "install", "-y", "-qq", "python3.12-venv", "git-lfs"],
+            env=apt_env,
+        )
+        run_cmd(["python3.12", "-m", "venv", str(VENV_DIR)])
+        run_cmd([str(VENV_PY), "-m", "pip", "install", "-q", "--upgrade", "pip"])
+
+    req_file = REPO_DIR / "requirements.txt"
+    if req_file.exists():
+        relaxed = req_file.read_text(encoding="utf-8").replace(
+            "PyYAML==6.0", "PyYAML==6.0.1"
+        )
+        RELAXED_REQ.write_text(relaxed, encoding="utf-8")
+        run_cmd([str(VENV_PY), "-m", "pip", "install", "-q", "-r", str(RELAXED_REQ)])
+    run_cmd([str(VENV_PY), "-m", "pip", "install", "-q", "huggingface_hub"])
+
+
 def ensure_repo_and_weights() -> None:
     WORK_ROOT.mkdir(parents=True, exist_ok=True)
     if not REPO_DIR.exists():
@@ -210,16 +245,21 @@ def ensure_repo_and_weights() -> None:
                 str(REPO_DIR),
             ]
         )
-    req_file = REPO_DIR / "requirements.txt"
-    if req_file.exists():
-        run_cmd([sys.executable, "-m", "pip", "install", "-q", "-r", str(req_file)])
-    run_cmd([sys.executable, "-m", "pip", "install", "-q", "huggingface_hub"])
+    # ensure_venv() apt-installs git-lfs alongside python3.12-venv; the LFS
+    # commands below need that binary present.
+    ensure_venv()
+
+    # A depth-1 clone leaves LFS-tracked wooden-mesh .bin and stats .npy as
+    # 128-byte pointers; materialize them before model load.
+    run_cmd(["git", "-C", str(REPO_DIR), "lfs", "install"])
+    run_cmd(["git", "-C", str(REPO_DIR), "lfs", "pull"])
 
     if not (LITE_MODEL_DIR / "latest.ckpt").exists():
         CKPT_DIR.mkdir(parents=True, exist_ok=True)
+        hf_cli = VENV_DIR / "bin" / "huggingface-cli"
         run_cmd(
             [
-                "huggingface-cli",
+                str(hf_cli),
                 "download",
                 "tencent/HY-Motion-1.0",
                 "--include",
@@ -231,14 +271,21 @@ def ensure_repo_and_weights() -> None:
 
 
 def write_prompt_files(motions: list[dict[str, Any]], prompt_dir: Path) -> None:
+    """Emit the upstream local_infer JSON schema: category -> [ "prompt#frames#idx" ].
+
+    Upstream derives fixed duration as frames / 30.0 when `--disable_duration_est`
+    is passed; the third field is the zero-padded output filename index.
+    """
     if prompt_dir.exists():
         shutil.rmtree(prompt_dir)
     prompt_dir.mkdir(parents=True, exist_ok=True)
-    for m in motions:
-        payload = {"text": m["prompt"], "duration": m["duration"]}
-        (prompt_dir / f"{m['id']}.json").write_text(
-            json.dumps(payload, indent=2) + "\n", encoding="utf-8"
-        )
+    text_map: dict[str, list[str]] = {}
+    for itext, m in enumerate(motions):
+        frames = max(1, round(float(m["duration"]) * 30))
+        text_map[m["id"]] = [f"{m['prompt']}#{frames}#{itext:03d}"]
+    (prompt_dir / "neeko_v1.json").write_text(
+        json.dumps(text_map, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
 
 
 def build_neeko_patches(motions: list[dict[str, Any]]) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -268,13 +315,18 @@ def build_neeko_patches(motions: list[dict[str, Any]]) -> tuple[dict[str, Any], 
 
 def run_hy_motion(motions: list[dict[str, Any]], seeds: int) -> dict[str, Any]:
     write_prompt_files(motions, PROMPTS_DIR)
+    if OUT_DIR.exists():
+        shutil.rmtree(OUT_DIR)
     OUT_DIR.mkdir(parents=True, exist_ok=True)
 
     env = os.environ.copy()
     env.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+    # Fetch CLIP-L + Qwen3-8B text encoders from Hugging Face repos (repo README
+    # option 1: USE_HF_MODELS=1) instead of expecting local ckpts/ weights.
+    env["USE_HF_MODELS"] = "1"
 
     cmd = [
-        sys.executable,
+        str(VENV_PY),
         "local_infer.py",
         "--model_path",
         str(LITE_MODEL_DIR),
@@ -288,7 +340,13 @@ def run_hy_motion(motions: list[dict[str, Any]], seeds: int) -> dict[str, Any]:
         "--disable_rewrite",
     ]
     t0 = time.perf_counter()
-    run_cmd(cmd, cwd=REPO_DIR, env=env)
+    proc = subprocess.run(cmd, cwd=str(REPO_DIR), env=env)
+    # Upstream's native FBX/transformers teardown can SIGSEGV (exit -11) after a
+    # completed run; tolerate it only when at least one FBX was produced.
+    if proc.returncode not in (0, -11):
+        raise CalledProcessError(proc.returncode, cmd)
+    if proc.returncode == -11 and not list(OUT_DIR.rglob("*.fbx")):
+        raise CalledProcessError(proc.returncode, cmd)
     elapsed = round(time.perf_counter() - t0, 2)
 
     produced = sorted(str(p.relative_to(OUT_DIR)) for p in OUT_DIR.rglob("*") if p.is_file())
@@ -335,6 +393,8 @@ def main() -> None:
     summary = {
         "mode": args.mode,
         "gpu": gpu_info,
+        "venvPython": str(VENV_PY),
+        "textEncoderSource": "huggingface (USE_HF_MODELS=1: openai/clip-vit-large-patch14, Qwen/Qwen3-8B)",
         "motionsRequested": [m["id"] for m in selected],
         "result": result,
         "bundlePath": str(BUNDLE_PATH),
