@@ -28,7 +28,7 @@ import { MfccLipSyncAnalyzer } from '../apps/client/src/audio/mfcc-lipsync.js';
 import { parseNeekoVoiceProfile, type NeekoVoiceProfile } from '../apps/client/src/audio/neeko-voice-profile.js';
 import { LipSyncEngine, type LipSyncStepResult } from '../apps/client/src/engine/lipsync-engine.js';
 import { mapVisemeWeightsToLive2DLipSync } from '../packages/live2d/src/live2d-body-realizer.js';
-import { solveMouthPose } from '../packages/live2d/src/engine/mouth-solver.js';
+import { solveMouthPose, VOWEL_SHAPES } from '../packages/live2d/src/engine/mouth-solver.js';
 import {
   createZeroLive2DExpressionWeights,
   type ExpressionId,
@@ -38,6 +38,7 @@ import {
   buildMandarinLipSyncCorpus,
   decodeWavPcm16,
   extractWebAudioAnalyserFrames,
+  resamplePcm,
   type LipSyncCorpusItem,
 } from './calibrate-lipsync-profile.js';
 
@@ -71,13 +72,13 @@ interface ShapeSpec {
   readonly openScale: number;
 }
 
-/** Mirrors `VOWEL_SHAPES` in packages/live2d/src/engine/mouth-solver.ts. */
+/** Mirrors `VOWEL_SHAPES` exported by packages/live2d/src/engine/mouth-solver.ts. */
 const LIVE2D_VOWEL_SHAPES: Readonly<Record<keyof Live2DVowelWeights, ShapeSpec>> = {
-  a: { widthX: 0.74, roundness: 0.22, openScale: 0.86 },
-  e: { widthX: 0.82, roundness: 0.06, openScale: 0.48 },
-  i: { widthX: 0.88, roundness: 0.0, openScale: 0.3 },
-  u: { widthX: 0.4, roundness: 0.98, openScale: 0.38 },
-  o: { widthX: 0.46, roundness: 0.95, openScale: 0.68 },
+  a: VOWEL_SHAPES.a,
+  e: VOWEL_SHAPES.e,
+  i: VOWEL_SHAPES.i,
+  u: VOWEL_SHAPES.u,
+  o: VOWEL_SHAPES.o,
 };
 
 const VISEME_TO_LIVE2D: Readonly<Record<VowelViseme, keyof Live2DVowelWeights>> = {
@@ -460,7 +461,13 @@ async function main(): Promise<void> {
     } catch {
       continue;
     }
-    const audio = decodeWavPcm16(buf);
+    // TTS WAVs are 24 kHz PCM; the browser AnalyserNode runs at the AudioContext rate,
+    // so resample to the profile's calibration rate (48 kHz) before feature extraction.
+    const decoded = decodeWavPcm16(buf);
+    const audio = {
+      samples: resamplePcm(decoded.samples, decoded.sampleRateHz, profile.sampleRateHz),
+      sampleRateHz: profile.sampleRateHz,
+    };
     results.push({
       item,
       audio,
@@ -479,7 +486,7 @@ async function main(): Promise<void> {
 
   const report = {
     generatedAt: new Date().toISOString(),
-    audioSource: 'fish-real-tts-24kHz',
+    audioSource: `fish-real-tts-24kHz-resampled-to-${profile.sampleRateHz}Hz`,
     profile: {
       voiceProvider: profile.voiceProvider,
       voiceId: profile.voiceId,
@@ -524,9 +531,9 @@ async function main(): Promise<void> {
   mdLines.push('# Neeko V1 Task 01 — 同一真实 TTS 音频 VRM + Live2D 口型 A/B 对比');
   mdLines.push('');
   mdLines.push(`- 生成时间：${report.generatedAt}`);
-  mdLines.push(`- 音频：Fish 真实 TTS 24 kHz WAV，保留测试集 ${report.heldOutUtterances} 条（\`${inputDir}\`，已 gitignore）`);
+  mdLines.push(`- 音频：Fish 真实 TTS 24 kHz WAV，保留测试集 ${report.heldOutUtterances} 条（\`${inputDir}\`，已 gitignore）；分析前重采样至 ${profile.sampleRateHz} Hz（对齐浏览器 \`AudioContext\` 原生采样率，默认质心与校准质心使用同一份重采样音频）`);
   mdLines.push(`- 配置文件：\`${profilePath}\`（voiceProvider=\`${profile.voiceProvider}\`，sampleRateHz=${profile.sampleRateHz}）`);
-  mdLines.push('- 管线：与线上 \`VoiceSessionController\` 播放口型完全一致的离线复算（\`AnalyserNode\` fftSize=512 / Blackman 窗 / smoothing=0.65 / hop=256；采样门限 noiseFloor=0.012、gainScale=5.5；VRM 走 \`LipSyncEngine\`，Live2D 走 \`mapVisemeWeightsToLive2DLipSync\` + \`solveMouthPose\`）。');
+  mdLines.push('- 管线：与线上 \`VoiceSessionController\` 播放口型完全一致的离线复算（\`AnalyserNode\` fftSize=512 / Blackman 窗 / smoothing=0.65 / hop=256；采样门限 noiseFloor=0.012、gainScale=5.5；VRM 走 \`LipSyncEngine\`，Live2D 走 \`mapVisemeWeightsToLive2DLipSync\` + \`solveMouthPose\`，口型形状常量直接取自 \`VOWEL_SHAPES\`）。');
   mdLines.push('');
   mdLines.push('## 1. 汇总对比（默认质心 → 校准质心）');
   mdLines.push('');

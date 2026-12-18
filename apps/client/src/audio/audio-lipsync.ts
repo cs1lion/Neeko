@@ -1,6 +1,7 @@
 import { clamp } from '../engine/math.js';
 import type { VisemeWeightMap, VowelViseme } from '../engine/types.js';
 import { MfccLipSyncAnalyzer, type MfccLipSyncOptions } from './mfcc-lipsync.js';
+import { isVoiceProfileCompatibleWithSampleRate, type NeekoVoiceProfile } from './neeko-voice-profile.js';
 
 export interface LipSyncSampleMutable {
   amplitude: number;
@@ -31,6 +32,8 @@ export class AudioLipSyncSampler {
   private readonly defaultSampleRateHz: number;
   private readonly mfccAnalyzer: MfccLipSyncAnalyzer;
   private readonly scratchWeights: VisemeWeightMap = { aa: 0, ih: 0, ou: 0, ee: 0, oh: 0 };
+  private voiceProfile: NeekoVoiceProfile | null = null;
+  private voiceProfileActive = false;
 
   constructor(options: AudioLipSyncSamplerOptions = {}) {
     this.noiseFloor = options.noiseFloor ?? 0.015;
@@ -58,6 +61,10 @@ export class AudioLipSyncSampler {
         ? ctxRate
         : this.defaultSampleRateHz;
     this.mfccAnalyzer.configure(bins, sampleRateHz);
+    // WebAudio analysers run at the native AudioContext rate (48 kHz / 44.1 kHz on desktop).
+    // Re-evaluate the profile after every (re)attach so a sample-rate mismatch falls back to
+    // default centroids instead of applying a feature space the runtime never produces.
+    this.applyVoiceProfileToAnalyzer();
   }
 
   public detach(): void {
@@ -71,6 +78,41 @@ export class AudioLipSyncSampler {
 
   public getMfccAnalyzer(): MfccLipSyncAnalyzer {
     return this.mfccAnalyzer;
+  }
+
+  public getVoiceProfile(): NeekoVoiceProfile | null {
+    return this.voiceProfile;
+  }
+
+  /** True only when the stored profile's calibration rate matches the attached analyser. */
+  public isVoiceProfileActive(): boolean {
+    return this.voiceProfileActive;
+  }
+
+  public setVoiceProfile(profile: NeekoVoiceProfile | null): void {
+    this.voiceProfile = profile;
+    this.applyVoiceProfileToAnalyzer();
+  }
+
+  private applyVoiceProfileToAnalyzer(): void {
+    if (!this.mfccAnalyzer.isConfigured()) {
+      this.voiceProfileActive = false;
+      return;
+    }
+    const profile = this.voiceProfile;
+    if (!profile) {
+      this.voiceProfileActive = false;
+      this.mfccAnalyzer.applyCustomCentroids(undefined);
+      return;
+    }
+    const runtimeRate = this.mfccAnalyzer.getSampleRateHz();
+    if (isVoiceProfileCompatibleWithSampleRate(profile, runtimeRate)) {
+      this.voiceProfileActive = true;
+      this.mfccAnalyzer.applyCustomCentroids(profile.centroids);
+    } else {
+      this.voiceProfileActive = false;
+      this.mfccAnalyzer.applyCustomCentroids(undefined);
+    }
   }
 
   public sampleInto(out: LipSyncSampleMutable): void {

@@ -252,6 +252,9 @@ export class MfccLipSyncAnalyzer {
     this.customCentroids = customCentroids;
     if (this.binCount > 0) {
       this.rebuildCentroids();
+      // Drop weights smoothed against the previous centroid space so a hot-swap
+      // never leaks a stale tail into freshly calibrated playback.
+      this.reset();
     }
   }
 

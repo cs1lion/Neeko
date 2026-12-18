@@ -3,6 +3,24 @@ import type { MfccLipSyncOptions } from './mfcc-lipsync.js';
 
 export const NEEKO_VOICE_PROFILE_SCHEMA_VERSION = 1 as const;
 export const DEFAULT_NEEKO_VOICE_PROFILE_URL = '/profiles/neeko-voice-profile.json';
+/**
+ * Maximum relative difference between the profile's calibration sample rate and the
+ * runtime WebAudio `AudioContext` sample rate before calibrated centroids are rejected
+ * (fail-closed back to default formant centroids). 48 kHz ↔ 44.1 kHz (~8.8%) passes;
+ * 24 kHz ↔ 48 kHz (100%) falls back.
+ */
+export const VOICE_PROFILE_SAMPLE_RATE_TOLERANCE = 0.15;
+
+/** True when calibrated centroids live in the same MFCC feature space as the runtime rate. */
+export function isVoiceProfileCompatibleWithSampleRate(
+  profile: Pick<NeekoVoiceProfile, 'sampleRateHz'>,
+  runtimeSampleRateHz: number,
+  tolerance: number = VOICE_PROFILE_SAMPLE_RATE_TOLERANCE,
+): boolean {
+  if (!Number.isFinite(runtimeSampleRateHz) || runtimeSampleRateHz <= 0) return false;
+  if (!Number.isFinite(profile.sampleRateHz) || profile.sampleRateHz <= 0) return false;
+  return Math.abs(runtimeSampleRateHz - profile.sampleRateHz) / profile.sampleRateHz <= tolerance;
+}
 
 export interface NeekoVoiceProfileEvaluation {
   readonly heldOutUtterances: number;

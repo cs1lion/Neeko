@@ -20,7 +20,6 @@ import { AudioLipSyncSampler, type LipSyncSampleMutable } from './audio-lipsync.
 import {
   DEFAULT_NEEKO_VOICE_PROFILE_URL,
   loadNeekoVoiceProfile,
-  toMfccLipSyncOptions,
   type NeekoVoiceProfile,
 } from './neeko-voice-profile.js';
 import { FoleySoundBank, isFoleyCategory, type FoleyCategory } from './foley-bank.js';
@@ -396,10 +395,12 @@ export class VoiceSessionController {
     this.playbackSampler = new AudioLipSyncSampler({
       noiseFloor: 0.012,
       gainScale: 5.5,
-      ...(this.appliedVoiceProfile
-        ? { mfccOptions: toMfccLipSyncOptions(this.appliedVoiceProfile) }
-        : {}),
     });
+    if (this.appliedVoiceProfile) {
+      // Applied to the playback analyser only once attached, so the sample-rate
+      // compatibility check runs against the real AudioContext rate.
+      this.playbackSampler.setVoiceProfile(this.appliedVoiceProfile);
+    }
     if (!this.appliedVoiceProfile && options.voiceProfileUrl !== false) {
       const profileUrl =
         options.voiceProfileUrl ??
@@ -408,7 +409,7 @@ export class VoiceSessionController {
         void loadNeekoVoiceProfile(profileUrl, options.fetchFn).then((profile) => {
           if (profile && !this.appliedVoiceProfile) {
             this.appliedVoiceProfile = profile;
-            this.playbackSampler.getMfccAnalyzer().applyCustomCentroids(profile.centroids);
+            this.playbackSampler.setVoiceProfile(profile);
           }
         });
       }

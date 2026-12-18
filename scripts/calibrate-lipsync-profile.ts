@@ -48,6 +48,14 @@ export interface LipSyncCorpusItem {
   readonly isBilabialProbe?: boolean;
 }
 
+/**
+ * Default analysis sample rate. Live playback runs through WebAudio `AnalyserNode`
+ * at the native `AudioContext` rate (48 kHz on desktop / most mobile, 44.1 kHz on
+ * some devices), *not* the 24 kHz TTS PCM rate, so centroids are calibrated in the
+ * 48 kHz MFCC feature space by resampling the 24 kHz TTS WAVs first.
+ */
+export const DEFAULT_ANALYSIS_SAMPLE_RATE_HZ = 48_000;
+
 const BASE_CALIBRATION_TEXTS: Readonly<Record<VowelViseme, readonly string[]>> = {
   aa: ['啊啊啊', '大大的呀', '好啦好啦'],
   ih: ['一一一', '嘻嘻你好', '一起去吧'],
@@ -212,6 +220,38 @@ export function decodeWavPcm16(buffer: Buffer): { samples: Float32Array; sampleR
     samples[i] = sum / numChannels;
   }
   return { samples, sampleRateHz };
+}
+
+/**
+ * Hann-windowed sinc resampler used to move 24 kHz TTS PCM into the runtime
+ * WebAudio `AnalyserNode` feature space (48 kHz) before calibration / A/B eval.
+ */
+export function resamplePcm(samples: Float32Array, srcRateHz: number, dstRateHz: number): Float32Array {
+  if (samples.length === 0 || srcRateHz === dstRateHz) return samples;
+  const ratio = srcRateHz / dstRateHz;
+  const outLen = Math.max(1, Math.floor(samples.length / ratio));
+  const out = new Float32Array(outLen);
+  const radius = 8;
+  const cutoff = Math.min(1, dstRateHz / srcRateHz) * 0.95;
+  for (let i = 0; i < outLen; i += 1) {
+    const srcPos = i * ratio;
+    const center = Math.floor(srcPos);
+    let acc = 0;
+    let weightSum = 0;
+    for (let k = center - radius + 1; k <= center + radius; k += 1) {
+      const d = srcPos - k;
+      if (Math.abs(d) >= radius) continue;
+      const idx = k < 0 ? 0 : k >= samples.length ? samples.length - 1 : k;
+      const hann = 0.5 * (1 + Math.cos((Math.PI * d) / radius));
+      const sinc =
+        d === 0 ? 1 : Math.sin(Math.PI * cutoff * d) / (Math.PI * cutoff * d);
+      const w = hann * sinc * cutoff;
+      acc += samples[idx]! * w;
+      weightSum += w;
+    }
+    out[i] = weightSum > 1e-6 ? acc / weightSum : (samples[center] ?? 0);
+  }
+  return out;
 }
 
 /**
@@ -763,27 +803,35 @@ async function main(): Promise<void> {
   const force = args.includes('--force');
   const inputDirIdx = args.indexOf('--input-dir');
   const outIdx = args.indexOf('--out');
+  const rateIdx = args.indexOf('--analysis-rate');
   const inputDir =
     (inputDirIdx >= 0 ? args[inputDirIdx + 1] : undefined) ?? 'data/lipsync-calibration';
   const outPath =
     (outIdx >= 0 ? args[outIdx + 1] : undefined) ??
     (allMode ? 'apps/client/public/profiles/neeko-voice-profile.json' : undefined);
+  const rawRate = rateIdx >= 0 ? Number(args[rateIdx + 1]) : DEFAULT_ANALYSIS_SAMPLE_RATE_HZ;
+  const analysisRate =
+    Number.isFinite(rawRate) && rawRate >= 8_000 && rawRate <= 192_000
+      ? Math.round(rawRate)
+      : DEFAULT_ANALYSIS_SAMPLE_RATE_HZ;
 
   const corpus = buildMandarinLipSyncCorpus();
 
   if (dryRunSynthetic) {
     const audioMap = new Map<string, { samples: Float32Array; sampleRateHz: number }>();
     corpus.forEach((item, idx) => {
+      // TTS PCM is 24 kHz; resample into the runtime AudioContext feature space.
+      const pcm24 = synthesizeFemaleMandarinVowelPcm(
+        item.vowel,
+        24_000,
+        0.42,
+        item.emotion,
+        idx + 1,
+        item.isBilabialProbe === true,
+      );
       audioMap.set(item.id, {
-        samples: synthesizeFemaleMandarinVowelPcm(
-          item.vowel,
-          24_000,
-          0.42,
-          item.emotion,
-          idx + 1,
-          item.isBilabialProbe === true,
-        ),
-        sampleRateHz: 24_000,
+        samples: resamplePcm(pcm24, 24_000, analysisRate),
+        sampleRateHz: analysisRate,
       });
     });
 
@@ -796,6 +844,7 @@ async function main(): Promise<void> {
       JSON.stringify(
         {
           mode: 'dry-run-synthetic',
+          analysisSampleRateHz: analysisRate,
           calibrationUtterances: corpus.filter((c) => c.split === 'calibration').length,
           heldOutUtterances: corpus.filter((c) => c.split === 'test').length,
           defaultAccuracy: `${(report.defaultAccuracy * 100).toFixed(1)}%`,
@@ -823,7 +872,11 @@ async function main(): Promise<void> {
       const wavPath = path.join(inputDir, `${item.id}.wav`);
       try {
         const buf = await fs.readFile(wavPath);
-        audioMap.set(item.id, decodeWavPcm16(buf));
+        const decoded = decodeWavPcm16(buf);
+        audioMap.set(item.id, {
+          samples: resamplePcm(decoded.samples, decoded.sampleRateHz, analysisRate),
+          sampleRateHz: analysisRate,
+        });
       } catch {
         // Skip missing optional utterances; required vowels are checked during calibration
       }
@@ -844,6 +897,7 @@ async function main(): Promise<void> {
       JSON.stringify(
         {
           loadedWavFiles: audioMap.size,
+          analysisSampleRateHz: analysisRate,
           defaultAccuracy: `${(report.defaultAccuracy * 100).toFixed(1)}%`,
           calibratedAccuracy: `${(report.calibratedAccuracy * 100).toFixed(1)}%`,
           acceptancePassed: improved,
@@ -869,8 +923,8 @@ async function main(): Promise<void> {
     'Usage:\n' +
       '  tsx scripts/calibrate-lipsync-profile.ts --dry-run-synthetic\n' +
       '  tsx scripts/calibrate-lipsync-profile.ts --all\n' +
-      '  tsx scripts/calibrate-lipsync-profile.ts --synthesize --input-dir data/lipsync-calibration\n' +
-      '  tsx scripts/calibrate-lipsync-profile.ts --calibrate --input-dir data/lipsync-calibration --out apps/client/public/profiles/neeko-voice-profile.json',
+      '  tsx scripts/calibrate-lipsync-profile.ts --calibrate --input-dir data/lipsync-calibration --out apps/client/public/profiles/neeko-voice-profile.json\n' +
+      '    (optional: --analysis-rate <hz>, default 48000 to match WebAudio AudioContext)',
   );
 }
 
