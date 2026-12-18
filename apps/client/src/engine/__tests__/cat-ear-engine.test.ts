@@ -31,6 +31,26 @@ function makeInput(overrides: Partial<CatEarStepInput> = {}): CatEarStepInput {
 }
 
 describe('CatEarEngine', () => {
+  it.each(['left', 'right'] as const)('responds on the touched %s ear and settles back into the pose', (side) => {
+    const engine = new CatEarEngine(createSeededRng(12));
+    const out = createInitialCatEarFrameOutput();
+    const input = makeInput({ earDirective: 'happy_flick', dt: 1 / 30 });
+    for (let i = 0; i < 45; i++) engine.step(input, out);
+    const tapped = side === 'left' ? out.leftEar : out.rightEar;
+    const other = side === 'left' ? out.rightEar : out.leftEar;
+    const rest = { ...tapped };
+    const otherRest = { ...other };
+    engine.touchEar(side);
+    engine.step(input, out);
+    expect(tapped.x).toBeLessThan(rest.x - 0.08);
+    expect((tapped.z - rest.z) * (side === 'left' ? 1 : -1)).toBeGreaterThan(0.14);
+    expect(other.x).toBeCloseTo(otherRest.x, 4);
+    expect(other.z).toBeCloseTo(otherRest.z, 4);
+    for (let i = 0; i < 30; i++) engine.step(input, out);
+    expect(tapped.x).toBeCloseTo(rest.x, 4);
+    expect(tapped.z).toBeCloseTo(rest.z, 4);
+  });
+
   it('supports all 11 cat-ear & ahoge states cleanly without allocations', () => {
     const engine = new CatEarEngine(createSeededRng(42));
     const out = createInitialCatEarFrameOutput();

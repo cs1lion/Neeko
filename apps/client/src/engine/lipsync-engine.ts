@@ -1,4 +1,4 @@
-import { clamp, SpringScalar } from './math.js';
+import { clamp, clampDt, damp, lerp } from './math.js';
 import {
   VOWEL_VISEMES,
   type LipSyncSource,
@@ -26,14 +26,15 @@ export interface LipSyncStepResult {
  *
  * Strict priority order (highest to lowest):
  * 1. manual    — single-viseme press-and-hold inspection button
- * 2. mic       — live microphone analyser input
+ * 2. mic       — TTS playback or live microphone analyser input
  * 3. moment    — 2.5s automatic speech burst triggered by an Emotion Moment
  * 4. simulated — continuous silent simulated speech toggle
  * 5. idle      — silent (`sil`, amplitude 0)
  */
 export class LipSyncEngine {
   private readonly rng: Rng;
-  private readonly visemeSprings: Record<VowelViseme, SpringScalar>;
+  private readonly vowelMix: VisemeWeightMap = { aa: 0, ih: 0, ou: 0, ee: 0, oh: 0 };
+  private opening = 0;
 
   private momentBurstRemainingSec = 0;
 
@@ -47,13 +48,6 @@ export class LipSyncEngine {
 
   constructor(rng: Rng) {
     this.rng = rng;
-    this.visemeSprings = {
-      aa: new SpringScalar(0),
-      ih: new SpringScalar(0),
-      ou: new SpringScalar(0),
-      ee: new SpringScalar(0),
-      oh: new SpringScalar(0),
-    };
   }
 
   public triggerMomentBurst(durationSec = 2.5): void {
@@ -126,12 +120,34 @@ export class LipSyncEngine {
     return clamp(arch * this.peakAmplitude, 0, 1);
   }
 
+  private blendVowels(
+    vowel: VowelViseme,
+    weights: Readonly<VisemeWeightMap> | null | undefined,
+    blend: number,
+  ): void {
+    // MFCC weights already contain a smoothed amplitude. Take only their proportions
+    // so loudness is applied once, even when the spectrum lags behind the audio.
+    let sum = 0;
+    if (weights) {
+      for (let i = 0; i < VOWEL_VISEMES.length; i++) {
+        sum += Math.max(0, weights[VOWEL_VISEMES[i]!]);
+      }
+    }
+    const useWeights = Number.isFinite(sum) && sum > 0.001;
+    for (let i = 0; i < VOWEL_VISEMES.length; i++) {
+      const v = VOWEL_VISEMES[i]!;
+      const target = useWeights && weights ? Math.max(0, weights[v]) / sum : Number(v === vowel);
+      this.vowelMix[v] = lerp(this.vowelMix[v], target, blend);
+    }
+  }
+
   public step(
-    dt: number,
+    rawDt: number,
     input: LipSyncStepInput,
     outVisemes: VisemeWeightMap,
     outResult: LipSyncStepResult,
   ): void {
+    const dt = clampDt(rawDt);
     // Always tick Moment burst timer regardless of higher-priority override so it never hangs
     if (dt > 0 && this.momentBurstRemainingSec > 0) {
       this.momentBurstRemainingSec = Math.max(0, this.momentBurstRemainingSec - dt);
@@ -147,54 +163,41 @@ export class LipSyncEngine {
       targetAmplitude = 0.92;
     } else if (input.micActive) {
       activeSource = 'mic';
-      targetVowel = input.micViseme;
-      targetAmplitude = clamp(input.micAmplitude, 0, 1);
-    } else if (this.momentBurstRemainingSec > 0) {
-      activeSource = 'moment';
-      const fadeOut = clamp(this.momentBurstRemainingSec / 0.25, 0, 1);
+      // Match AudioLipSyncSampler's gate even if an earlier spectrum is still present.
+      if (Number.isFinite(input.micAmplitude) && input.micAmplitude > 0.01) {
+        targetVowel = input.micViseme;
+        targetAmplitude = Math.min(input.micAmplitude, 1);
+      }
+    } else if (this.momentBurstRemainingSec > 0 || input.simulatedSpeechActive) {
+      activeSource = this.momentBurstRemainingSec > 0 ? 'moment' : 'simulated';
+      const fadeOut = activeSource === 'moment' ? Math.min(this.momentBurstRemainingSec / 0.25, 1) : 1;
       targetAmplitude = this.stepCadence(dt) * fadeOut;
-      targetVowel = targetAmplitude > 0.02 ? this.currentVowel : null;
-    } else if (input.simulatedSpeechActive) {
-      activeSource = 'simulated';
-      targetAmplitude = this.stepCadence(dt);
-      targetVowel = targetAmplitude > 0.02 ? this.currentVowel : null;
-    } else {
-      activeSource = 'idle';
-      targetVowel = null;
-      targetAmplitude = 0;
+      // Begin shaping the next syllable at the arch boundary, even at zero amplitude.
+      targetVowel = this.inPause ? null : this.currentVowel;
     }
 
-    let hasMicWeights = false;
-    if (activeSource === 'mic' && input.micWeights) {
-      const mw = input.micWeights;
-      const weightSum = mw.aa + mw.ih + mw.ou + mw.ee + mw.oh;
-      if (Number.isFinite(weightSum) && weightSum > 0.001) {
-        hasMicWeights = true;
-      }
+    const micWeights = activeSource === 'mic' ? input.micWeights : null;
+    if (targetVowel !== null && dt > 0) {
+      // Crossfade the whole mix together (~90% in 90 ms). A fresh onset or a
+      // manual inspection starts on the requested shape without the last vowel.
+      const blend = this.opening === 0 || activeSource === 'manual' ? 1 : 1 - Math.exp(-26 * dt);
+      this.blendVowels(targetVowel, micWeights, blend);
     }
 
-    // Crisp spring response for lively lip-sync without mechanical snapping
-    const omega = activeSource === 'manual' ? 28 : 24;
-    const zeta = 0.92;
-
-    let maxWeight = 0;
+    // One monotone opening envelope for all five shapes. Bridge short syllable
+    // dips but close fully within 150 ms of silence or 100 ms of a stopped source.
+    let rate = targetAmplitude > this.opening ? 32 : 22;
+    if (targetVowel === null) rate = activeSource === 'idle' ? 60 : 40;
+    this.opening = damp(this.opening, targetAmplitude, rate, dt);
+    // Snap only the release tail to zero. Small contributions still matter in a quiet blend.
+    if (targetAmplitude === 0 && this.opening < 0.003) this.opening = 0;
     for (let i = 0; i < VOWEL_VISEMES.length; i++) {
-      const vowel = VOWEL_VISEMES[i]!;
-      const target = hasMicWeights
-        ? clamp(input.micWeights![vowel], 0, 1)
-        : targetVowel === vowel
-          ? targetAmplitude
-          : 0;
-      const w = clamp(this.visemeSprings[vowel].step(target, dt, omega, zeta), 0, 1);
-      outVisemes[vowel] = w < 0.003 ? 0 : w;
-      if (outVisemes[vowel] > maxWeight) {
-        maxWeight = outVisemes[vowel];
-      }
+      const v = VOWEL_VISEMES[i]!;
+      outVisemes[v] = this.vowelMix[v] * this.opening;
     }
 
     outResult.activeSource = activeSource;
-    outResult.amplitude = hasMicWeights
-      ? Math.max(maxWeight, targetAmplitude > 0.01 ? targetAmplitude : 0)
-      : maxWeight;
+    // Preserve audio onsets for co-speech beats without a dip as vowels cross.
+    outResult.amplitude = micWeights ? Math.max(this.opening, targetAmplitude) : this.opening;
   }
 }

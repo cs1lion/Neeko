@@ -343,6 +343,86 @@ describe('ChoreographyEngine — Unified Priority Arbitration, Combos, Silent Th
     expect(out.isActive).toBe(false);
   });
 
+  it('keeps the explicit seated lower body through taps, repeats and release', () => {
+    const engine = new ChoreographyEngine();
+    const out = createInitialChoreographyFrameOutput();
+    const bodyState: VoiceBodyState = { posture: 'sit', outfit: 'work', lastInteractionSec: 0 };
+    engine.setBaseActivity('sit_idle', 'sit');
+    engine.applyDirective({
+      turnId: 1,
+      source: 'filler',
+      priority: 1,
+      directive: { motion: 'typing_desk' },
+      bodyState,
+    });
+    engine.step(0.05, 0.05, 'sit', 'work', out);
+    const { channels } = engine.getEmbodimentFrame();
+    const legs = { ...channels.lowerBody };
+    let lastSeq = 0;
+    for (const zone of ['head', 'head', 'body', 'body'] as const) {
+      engine.triggerPokeReaction(zone, bodyState);
+      const clip = zone === 'head' ? 'head_pat_happy' : 'cheek_poke_shy';
+      expect(channels.headGaze.pokeSeq).toBeGreaterThan(lastSeq);
+      lastSeq = channels.headGaze.pokeSeq;
+      for (const ch of ['torsoSpine', 'leftArm', 'rightArm', 'headGaze'] as const) {
+        expect(channels[ch]).toMatchObject({ clip, owner: 'user_override', pokeSeq: lastSeq, elapsedSec: 0 });
+      }
+      expect(channels.lowerBody).toEqual(legs);
+    }
+    engine.notifyChannelClipFinished('cheek_poke_shy');
+    engine.step(0, 0.05, 'sit', 'work', out);
+    expect(channels.lowerBody).toEqual(legs);
+    expect(channels.leftArm).toMatchObject({ clip: 'sit_idle', pokeSeq: 0 });
+    expect(out.motionSlot).toBeNull();
+  });
+
+  it('yields to high-priority locks without releasing the action or replaying its channels', () => {
+    const engine = new ChoreographyEngine();
+    const out = createInitialChoreographyFrameOutput();
+    const bodyState: VoiceBodyState = { posture: 'stand', outfit: 'work', lastInteractionSec: 0 };
+    engine.applyDirective({
+      turnId: 1,
+      source: 'llm',
+      priority: 2,
+      directive: { motion: 'trip_recover', ear: 'perk' },
+      bodyState,
+    });
+    engine.triggerPokeReaction('body', bodyState);
+    engine.step(0.05, 0.05, 'stand', 'work', out);
+    expect(out.motionSlot).toBe('trip_recover');
+    expect(engine.getEarDirective()).toBe('perk');
+    const { channels } = engine.getEmbodimentFrame();
+    expect(channels.lowerBody.clip).toBe('trip_recover');
+    expect(channels.headGaze.clip).toBe('trip_recover');
+
+    engine.notifyChannelClipFinished('trip_recover');
+    engine.applyDirective({
+      turnId: 2,
+      source: 'llm',
+      priority: 2,
+      directive: { motion: 'adjust_glasses', mood: 'pout', ear: 'smug' },
+      bodyState,
+    });
+    engine.triggerPokeReaction('head', bodyState);
+    engine.triggerPokeReaction('head', bodyState);
+    engine.step(0.05, 0.1, 'stand', 'work', out);
+    expect(channels.rightArm).toMatchObject({ clip: 'adjust_glasses', owner: 'llm', pokeSeq: 0 });
+    expect(channels.leftArm.clip).toBe('head_pat_happy');
+    expect(channels.lowerBody.clip).toBe('idle');
+    expect(out.motionSlot).toBe('adjust_glasses');
+    expect(out.expressionOverrides.pout).toBeGreaterThan(0);
+    expect(engine.getEarDirective()).toBe('smug');
+
+    // Speech can outlast its one-shot gesture. A repeat must still respect its face and ears.
+    engine.notifyChannelClipFinished('adjust_glasses');
+    engine.triggerPokeReaction('body', bodyState);
+    engine.triggerPokeReaction('body', bodyState);
+    engine.step(0.05, 0.15, 'stand', 'work', out);
+    expect(out.motionSlot).toBe('cheek_poke_shy');
+    expect(out.expressionOverrides.pout).toBeGreaterThan(0);
+    expect(engine.getEarDirective()).toBe('smug');
+  });
+
   it('consumes voice.ready somaticPriming as lightweight non-blocking entry hint without preempting motions', () => {
     const engine = new ChoreographyEngine();
     const out = createInitialChoreographyFrameOutput();

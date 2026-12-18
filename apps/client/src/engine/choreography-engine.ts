@@ -319,6 +319,8 @@ export class ChoreographyEngine {
   private lastKnownOutfit: VoiceBodyOutfit = 'work';
 
   private hasExpressionOverride = false;
+  private pokeOwnsExpression = false;
+  private pokeOwnsEar = false;
   private readonly expressionOverrides: ExpressionStateMap = createZeroExpressionStateMap();
   private hasGazeOverride = false;
   private readonly gazeOverride: GazeTarget = { mode: 'camera', x: 0, y: 0, z: 1 };
@@ -622,6 +624,8 @@ export class ChoreographyEngine {
   private clearDirectiveState(): void {
     this.activePriority = 0;
     this.activeSource = null;
+    this.pokeOwnsExpression = false;
+    this.pokeOwnsEar = false;
     this.hasExpressionOverride = false;
     clearExpressionMapInPlace(this.expressionOverrides);
     this.hasGazeOverride = false;
@@ -762,6 +766,7 @@ export class ChoreographyEngine {
 
     // Apply mood + blush expression override selectively (faceUpper/faceLower stay protected)
     if (d.mood !== undefined || d.blush !== undefined || d.quietListen === true) {
+      this.pokeOwnsExpression = false;
       if (d.mood !== undefined || d.quietListen === true) {
         this.hasExpressionOverride = false;
         clearExpressionMapInPlace(this.expressionOverrides);
@@ -795,11 +800,13 @@ export class ChoreographyEngine {
         this.hasExpressionOverride = true;
         this.eyeVfx = null;
         this.eyeVfxTtlSec = 0;
+        this.pokeOwnsExpression = false;
         this.expressionOverrides[customEye] = 0.85;
         this.expressionTtlSec = baseChannelTtl;
       }
     }
     if (isEarToken(d.ear)) {
+      this.pokeOwnsEar = false;
       this.arbiter.setEarDirective(d.ear);
       this.earTtlSec = baseChannelTtl;
     }
@@ -1065,6 +1072,7 @@ export class ChoreographyEngine {
         this.gazeTtlSec = remainingSec;
       }
       if (step.expressions) {
+        this.pokeOwnsExpression = false;
         this.hasExpressionOverride = true;
         for (let i = 0; i < step.expressions.length; i++) {
           const pair = step.expressions[i]!;
@@ -1179,24 +1187,28 @@ export class ChoreographyEngine {
     this.lastKnownPosture = bodyState.posture;
     this.lastKnownOutfit = bodyState.outfit;
     const clip: ChoreographyMotionSlot = zone === 'head' ? 'head_pat_happy' : 'cheek_poke_shy';
-    const ttlSec = this.resolveClipTtlSec(clip, zone === 'head' ? 2.8 : 2.6);
-    const prevMotionSlot = this.motionSlot;
-    if (this.motionSlot && this.motionSlot !== clip) {
-      this.arbiter.releaseClip(this.motionSlot, bodyState.posture);
-    }
-    this.motionSlot = clip;
-    this.arbiter.acquire({
+    const meta = MOTION_SLOT_METADATA[clip];
+    const ttlSec = this.resolveClipTtlSec(clip, meta.defaultTtlSec);
+    // Replace only the channels granted to the tap. Releasing the previous clip
+    // wholesale would also drop its lower-body or non-interruptible locks.
+    const acquired = this.arbiter.acquire({
       clip,
       owner: 'user_override',
-      priority: 3,
+      priority: meta.priority,
       turnId: this.activeTurnId,
       posture: bodyState.posture,
       outfit: bodyState.outfit,
       ttlSec,
-      forcePreempt: true,
     });
-    const prevWasPoke = prevMotionSlot === 'head_pat_happy' || prevMotionSlot === 'cheek_poke_shy';
-    if (!this.hasExpressionOverride || this.activePriority <= 1 || prevWasPoke) {
+    if (acquired.blockedChannels.length > 0) {
+      // Animate the free channels while the protected action keeps its primary
+      // motion, expression and ears.
+      this.arbiter.step(0, bodyState.posture, bodyState.outfit, this.embodimentOut);
+      return;
+    }
+    this.motionSlot = clip;
+    if (!this.hasExpressionOverride || this.activePriority <= 1 || this.pokeOwnsExpression) {
+      this.pokeOwnsExpression = true;
       this.hasExpressionOverride = true;
       clearExpressionMapInPlace(this.expressionOverrides);
       if (zone === 'head') {
@@ -1209,8 +1221,11 @@ export class ChoreographyEngine {
       }
       this.expressionTtlSec = Math.min(ttlSec, 2.4);
     }
-    this.arbiter.setEarDirective(zone === 'head' ? 'happy_flick' : 'airplane');
-    this.earTtlSec = Math.min(ttlSec, 2.2);
+    if (!this.arbiter.getEarDirective() || this.activePriority <= 1 || this.pokeOwnsEar) {
+      this.pokeOwnsEar = true;
+      this.arbiter.setEarDirective(zone === 'head' ? 'happy_flick' : 'airplane');
+      this.earTtlSec = Math.min(ttlSec, 2.2);
+    }
     this.arbiter.step(0, bodyState.posture, bodyState.outfit, this.embodimentOut);
   }
 

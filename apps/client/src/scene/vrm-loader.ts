@@ -24,8 +24,8 @@ import {
 import type { MToonMaterial, VRM, VRMHumanBoneName } from '@pixiv/three-vrm';
 import * as THREE from 'three';
 import {
+  configureVrmExpressionOverrides,
   resolveVrmExpressionBindings,
-  SPEECH_BLOCK_DOWNGRADE_CHANNELS,
   type ResolvedExpressionBindings,
   type VrmExpressionMetadata,
 } from './vrm/expression-mapper.js';
@@ -59,6 +59,8 @@ export interface LoadedVrmAsset {
   readonly name: string;
   readonly metaVersion: '0' | '1';
   readonly metrics: ModelMetrics;
+  /** True only for the published G7 UV/material layout (gates G7-only masks and cloth styling). */
+  readonly isG7Layout: boolean;
   readonly expressionBindings: ResolvedExpressionBindings;
   readonly mtoonSnapshots: readonly MToonMaterialSnapshot[];
   readonly toggleNodes: ReadonlyMap<OutfitNodeId, THREE.Object3D>;
@@ -80,6 +82,24 @@ export interface LoadedVrmAsset {
   readonly upperIlmTexture?: THREE.Texture | null;
   readonly lowerIlmTexture?: THREE.Texture | null;
   readonly materials?: ModelMaterialInspection;
+}
+
+/** G7 sidecars are authored against the published G7 UV/material layout. */
+function isG7MaterialLayout(vrm: VRM): boolean {
+  let matched = false;
+  vrm.scene.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh) || matched) return;
+    const mesh = obj;
+    const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (let i = 0; i < materials.length; i++) {
+      const name = materials[i]?.name ?? '';
+      if (name === 'Neeko_Eye_Iris' || name === 'Neeko_Face_00_SKIN' || name === 'Neeko_Hair_00_HAIR') {
+        matched = true;
+        return;
+      }
+    }
+  });
+  return matched;
 }
 
 export interface ExtraVrmSidecarTextures {
@@ -145,23 +165,11 @@ export function initializeNormalizedVrm(
     : [];
   const expressionBindings = resolveVrmExpressionBindings(expressionMeta);
 
-  // VRM 1.0 `overrideMouth: 'block'` zeroes every viseme as soon as the emotion weight
-  // is > 0, which turns "talking while happy" into a silent mouth. Downgrade the runtime
-  // override to 'blend' so three-vrm scales the visemes proportionally; the original
-  // 'block' value stays recorded in `expressionBindings.overrideMouth` so the
-  // attenuation table can still pick the tighter ceiling for that asset.
+  // three-vrm applies override groups globally. Keep authored metadata in the
+  // resolved bindings, but normalize the live expressions and reserve lid travel
+  // before the manager starts applying per-frame weights.
   if (expressionManager) {
-    const liveExpressionMap = expressionManager.expressionMap;
-    for (let i = 0; i < SPEECH_BLOCK_DOWNGRADE_CHANNELS.length; i++) {
-      const channel = SPEECH_BLOCK_DOWNGRADE_CHANNELS[i]!;
-      if (expressionBindings.overrideMouth[channel] !== 'block') continue;
-      const vrmKey = expressionBindings.channels[channel];
-      if (!vrmKey) continue;
-      const expr = liveExpressionMap[vrmKey];
-      if (expr && expr.overrideMouth === 'block') {
-        expr.overrideMouth = 'blend';
-      }
-    }
+    configureVrmExpressionOverrides(expressionManager.expressionMap, expressionBindings);
   }
 
   const toggleNodeSet = new Set<string>(OUTFIT_NODE_IDS);
@@ -221,6 +229,7 @@ export function initializeNormalizedVrm(
     name: normalized.name,
     metaVersion: normalized.metaVersion,
     metrics: normalized.metrics,
+    isG7Layout: isG7MaterialLayout(vrm),
     expressionBindings,
     mtoonSnapshots: normalized.mtoonSnapshots,
     toggleNodes,
@@ -260,8 +269,6 @@ export async function loadVrmFromFile(
   }
 
   const blobUrl = URL.createObjectURL(file);
-  const needsAnimeMaps = Boolean(profile.materialRules.celExtension.animeMaterial?.enabled);
-  const needsBrowMask = Boolean(profile.materialRules.celExtension.browThrough?.enabled);
   let hairFlowMapTex: THREE.Texture | null = null;
   let hairStrandMaskTex: THREE.Texture | null = null;
   let faceShadowMaskTex: THREE.Texture | null = null;
@@ -271,8 +278,26 @@ export async function loadVrmFromFile(
   let lowerIlmTex: THREE.Texture | null = null;
   try {
     const loader = createVrmGltfLoader(renderer);
-    const results = await Promise.allSettled([
-      loader.loadAsync(blobUrl),
+    const gltf = await loader.loadAsync(blobUrl);
+    const vrm = (gltf.userData as { vrm?: VRM }).vrm;
+    if (!vrm) {
+      throw new Error('模型已读取，但不包含合法的 VRM 0.x / 1.0 人形扩展数据。');
+    }
+
+    // These maps target the published G7 UV layout. Load them only after the
+    // model is inspected so v3 and user-dropped VRMs keep their own materials.
+    const isG7 = isG7MaterialLayout(vrm);
+    const needsAnimeMaps = isG7 && Boolean(profile.materialRules.celExtension.animeMaterial?.enabled);
+    const needsBrowMask = isG7 && Boolean(profile.materialRules.celExtension.browThrough?.enabled);
+    [
+      hairFlowMapTex,
+      hairStrandMaskTex,
+      faceShadowMaskTex,
+      faceBrowMaskTex,
+      hairShiftMapTex,
+      upperIlmTex,
+      lowerIlmTex,
+    ] = await Promise.all([
       needsAnimeMaps ? loadNoColorTexture('/models/neeko_hair_flow_map.png') : Promise.resolve(null),
       needsAnimeMaps ? loadNoColorTexture('/models/neeko_hair_strand_mask.png') : Promise.resolve(null),
       needsAnimeMaps ? loadNoColorTexture('/models/neeko_g4_face_shadow_mask.png') : Promise.resolve(null),
@@ -281,19 +306,6 @@ export async function loadVrmFromFile(
       needsAnimeMaps ? loadNoColorTexture('/models/neeko_upper_ilm.png') : Promise.resolve(null),
       needsAnimeMaps ? loadNoColorTexture('/models/neeko_lower_ilm.png') : Promise.resolve(null),
     ]);
-    hairFlowMapTex = results[1].status === 'fulfilled' ? results[1].value : null;
-    hairStrandMaskTex = results[2].status === 'fulfilled' ? results[2].value : null;
-    faceShadowMaskTex = results[3].status === 'fulfilled' ? results[3].value : null;
-    faceBrowMaskTex = results[4].status === 'fulfilled' ? results[4].value : null;
-    hairShiftMapTex = results[5].status === 'fulfilled' ? results[5].value : null;
-    upperIlmTex = results[6].status === 'fulfilled' ? results[6].value : null;
-    lowerIlmTex = results[7].status === 'fulfilled' ? results[7].value : null;
-    if (results[0].status === 'rejected') throw results[0].reason;
-    const gltf = results[0].value;
-    const vrm = (gltf.userData as { vrm?: VRM }).vrm;
-    if (!vrm) {
-      throw new Error('模型已读取，但不包含合法的 VRM 0.x / 1.0 人形扩展数据。');
-    }
     return initializeNormalizedVrm(
       vrm,
       file.name,
@@ -346,53 +358,34 @@ export async function tryLoadDefaultVrm(
     const blobUrl = URL.createObjectURL(new Blob([buffer], { type: 'model/gltf-binary' }));
     try {
       const loader = createVrmGltfLoader(renderer);
-      const needsAnimeHairMaps = Boolean(profile.materialRules.celExtension.animeMaterial?.enabled);
-      const needsBrowMask = Boolean(profile.materialRules.celExtension.browThrough?.enabled);
-      const faceSdfUrl = profile.materialRules.celExtension.faceSdf.horizontalProj
-        ? '/models/neeko_face_sdf_g7.png'
-        : '/models/neeko_face_sdf.png';
-      const [
-        gltf,
-        faceSdfTex,
-        hairSpecMaskTex,
-        hairFlowMapTex,
-        hairStrandMaskTex,
-        faceShadowMaskTex,
-        faceBrowMaskTex,
-        hairShiftMapTex,
-        upperIlmTex,
-        lowerIlmTex,
-      ] = await Promise.all([
-        loader.loadAsync(blobUrl),
-        loadNoColorTexture(faceSdfUrl),
-        loadNoColorTexture('/models/neeko_hair_spec_mask.png'),
-        needsAnimeHairMaps
-          ? loadNoColorTexture('/models/neeko_hair_flow_map.png')
-          : Promise.resolve(null),
-        needsAnimeHairMaps
-          ? loadNoColorTexture('/models/neeko_hair_strand_mask.png')
-          : Promise.resolve(null),
-        loadNoColorTexture('/models/neeko_g4_face_shadow_mask.png'),
+      const gltf = await loader.loadAsync(blobUrl);
+      const vrm = (gltf.userData as { vrm?: VRM }).vrm;
+      if (!vrm) return null;
+
+      // G7's face SDF, hair flow and ILM masks are tied to its published UVs.
+      // Inspect the loaded material layout before requesting those sidecars.
+      const isG7 = isG7MaterialLayout(vrm);
+      const needsAnimeHairMaps =
+        isG7 && Boolean(profile.materialRules.celExtension.animeMaterial?.enabled);
+      const needsBrowMask = isG7 && Boolean(profile.materialRules.celExtension.browThrough?.enabled);
+      const faceSdfTex = isG7
+        ? await loadNoColorTexture(
+            profile.materialRules.celExtension.faceSdf.horizontalProj
+              ? '/models/neeko_face_sdf_g7.png'
+              : '/models/neeko_face_sdf.png',
+          )
+        : null;
+      const [hairSpecMaskTex, hairFlowMapTex, hairStrandMaskTex, faceShadowMaskTex, faceBrowMaskTex,
+        hairShiftMapTex, upperIlmTex, lowerIlmTex] = await Promise.all([
+        isG7 ? loadNoColorTexture('/models/neeko_hair_spec_mask.png') : Promise.resolve(null),
+        needsAnimeHairMaps ? loadNoColorTexture('/models/neeko_hair_flow_map.png') : Promise.resolve(null),
+        needsAnimeHairMaps ? loadNoColorTexture('/models/neeko_hair_strand_mask.png') : Promise.resolve(null),
+        needsAnimeHairMaps ? loadNoColorTexture('/models/neeko_g4_face_shadow_mask.png') : Promise.resolve(null),
         needsBrowMask ? loadNoColorTexture('/models/neeko_face_brow_mask.png') : Promise.resolve(null),
-        needsAnimeHairMaps
-          ? loadNoColorTexture('/models/neeko_hair_shift_map.png')
-          : Promise.resolve(null),
+        needsAnimeHairMaps ? loadNoColorTexture('/models/neeko_hair_shift_map.png') : Promise.resolve(null),
         needsAnimeHairMaps ? loadNoColorTexture('/models/neeko_upper_ilm.png') : Promise.resolve(null),
         needsAnimeHairMaps ? loadNoColorTexture('/models/neeko_lower_ilm.png') : Promise.resolve(null),
       ]);
-      const vrm = (gltf.userData as { vrm?: VRM }).vrm;
-      if (!vrm) {
-        faceSdfTex?.dispose();
-        hairSpecMaskTex?.dispose();
-        hairFlowMapTex?.dispose();
-        hairStrandMaskTex?.dispose();
-        faceShadowMaskTex?.dispose();
-        faceBrowMaskTex?.dispose();
-        hairShiftMapTex?.dispose();
-        upperIlmTex?.dispose();
-        lowerIlmTex?.dispose();
-        return null;
-      }
       const displayName = url.split('/').pop() || 'neeko_v3.vrm';
       return initializeNormalizedVrm(
         vrm,

@@ -146,7 +146,7 @@ export const MOTION_SLOT_METADATA: Readonly<Record<ChoreographyMotionSlot, Motio
     defaultTtlSec: 6.0,
   },
   head_pat_happy: {
-    channels: ['torsoSpine', 'headGaze'],
+    channels: ['torsoSpine', 'leftArm', 'rightArm', 'headGaze'],
     postureConstraint: 'any',
     priority: 3,
     interruptible: true,
@@ -196,6 +196,8 @@ export interface ChannelLockRecord {
   interruptible: boolean;
   elapsedSec: number;
   ttlSec: number;
+  /** Shared by all channels of one direct tap, zero on other actions. */
+  pokeSeq: number;
   degraded: boolean;
 }
 
@@ -209,6 +211,8 @@ export interface EmbodimentChannelView {
   interruptible: boolean;
   elapsedSec: number;
   ttlSec: number;
+  /** Shared by all channels of one direct tap, zero on other actions. */
+  pokeSeq: number;
 }
 
 export interface EmbodimentFrameOutput {
@@ -268,6 +272,7 @@ function makeInitialLock(channel: SkeletalChannel): ChannelLockRecord {
     interruptible: true,
     elapsedSec: 0,
     ttlSec: 0,
+    pokeSeq: 0,
     degraded: false,
   };
 }
@@ -283,6 +288,7 @@ function makeInitialView(channel: SkeletalChannel): EmbodimentChannelView {
     interruptible: true,
     elapsedSec: 0,
     ttlSec: 0,
+    pokeSeq: 0,
   };
 }
 
@@ -322,6 +328,7 @@ export class EmbodimentArbiter {
   private earDirective: EarDirectiveToken | null = null;
   private beatMode: CoSpeechBeatMode = 'auto';
   private starvationReleasesTotal = 0;
+  private pokeSeq = 0;
 
   constructor(options: EmbodimentArbiterOptions = {}) {
     this.maxLockSec = Math.max(1.0, options.maxLockSec ?? DEFAULT_MAX_LOCK_SEC);
@@ -421,6 +428,9 @@ export class EmbodimentArbiter {
     }
 
     const effectivePriority = Math.max(req.priority, 0);
+    const isPoke =
+      req.owner === 'user_override' && (req.clip === 'head_pat_happy' || req.clip === 'cheek_poke_shy');
+    const pokeSeq = isPoke ? ++this.pokeSeq : 0;
     const rawTtl = req.ttlSec ?? meta.defaultTtlSec;
     const clampedTtl = Math.min(
       this.maxLockSec,
@@ -448,7 +458,11 @@ export class EmbodimentArbiter {
         (current.interruptible && effectivePriority >= current.priority) ||
         effectivePriority > current.priority;
 
-      if (!canPreempt) {
+      // Taps may replace earlier taps and filler, but a new turn alone must
+      // never let them cancel a spoken action, combo or uninterruptible clip.
+      const protectedFromPoke =
+        isPoke && current.pokeSeq === 0 && (!current.interruptible || current.priority >= 2);
+      if (!canPreempt || protectedFromPoke) {
         blockedChannels.push(ch);
         if (!guardFlags.includes('arbiter_channel_busy')) {
           guardFlags.push('arbiter_channel_busy');
@@ -463,6 +477,7 @@ export class EmbodimentArbiter {
       current.interruptible = meta.interruptible;
       current.elapsedSec = 0;
       current.ttlSec = clampedTtl;
+      current.pokeSeq = pokeSeq;
       current.degraded = false;
       grantedChannels.push(ch);
     }
@@ -480,6 +495,7 @@ export class EmbodimentArbiter {
     lock.interruptible = true;
     lock.elapsedSec = 0;
     lock.ttlSec = 0;
+    lock.pokeSeq = 0;
     lock.degraded = false;
   }
 
@@ -587,6 +603,7 @@ export class EmbodimentArbiter {
       view.interruptible = lock.interruptible;
       view.elapsedSec = lock.elapsedSec;
       view.ttlSec = lock.ttlSec;
+      view.pokeSeq = lock.pokeSeq;
 
       if (view.isExplicitLock) {
         anyExplicit = true;
