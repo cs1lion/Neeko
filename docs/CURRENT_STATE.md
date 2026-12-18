@@ -2,11 +2,11 @@
 
 > **Rule**: Strictly ≤80 lines. Update at the end of every session/PR so any new session recovers exact progress in <2 minutes.
 
-- **Last Updated**: 2026-12-17 (`main @ 0557f8a` integrates repo slimming, PR #93/#94 16 omitted bug fixes, and PR #95 turnkey dual-character assets: default `neeko_v3.vrm` + 2D Live2D v3 bundled, classic G7 / classic-v2 switchable)
-- **Active Plan**: **Turnkey Repo & Dual-Character Closure** complete on `main`; next UX track is room polish (collapsible text chat capsule & mobile HUD) plus live voice calibration ([docs/FAST_BRAIN_V2_PLAN.md](FAST_BRAIN_V2_PLAN.md)).
-- **Current Slice**: **Repo Slimming, 32-Defect Closure & Turnkey Onboarding** `[x]` (PR-1–PR-4, PR #93 `f482207`, PR #94 `14734f9`, PR #95 `0557f8a` merged on `main`).
+- **Last Updated**: 2026-12-18 (`main @ fa42d9c` integrates PR #96 hygiene polish, PR #97 `ClientSessionOrchestrator` auto-flush scheduling, and PR #98 room UX polish: `room.chat` capsule, mobile HUD streamlining & 2D/3D `CreatorDrawer` separation)
+- **Active Plan**: **Turnkey Repo, Dual-Character & Room UX Polish** complete on `main`; next track is real iPhone Safari verification, optional live voice calibration ([docs/FAST_BRAIN_V2_PLAN.md](FAST_BRAIN_V2_PLAN.md)), and P1 debt triage ([growth review](audit/growth-architecture-review-2026-12-16.md)).
+- **Current Slice**: **Room UX Polish & Orchestrator Flush Closure** `[x]` (PR #96 `86ff0da`, PR #97 `c8ef93f`, PR #98 `fa42d9c` merged on `main`).
 - **Project Board (SSOT)**: [Neeko Evolution Board #1](https://github.com/users/cs1lion/projects/1) (sync at M-stage milestones per D-07)
-- **Green Gate Baseline**: `pnpm typecheck` 14/14 PASS; `pnpm lint:arch` 14/14 PASS; `pnpm ci:hygiene` PASS (1040 tracked files + 14/14); `pnpm capabilities:check` PASS (32/32); `public-assets-integrity` 58/58; `onboarding-assets` + `sync-live2d-assets` 6/6; `setup --no-download` & `fetch-vrm --check --set all` PASS; PR #93/#94 full `pnpm test` verified prior to merge.
+- **Green Gate Baseline**: `pnpm typecheck` 14/14 PASS; `pnpm lint:arch` 14/14 PASS; `pnpm ci:hygiene` PASS (1042 tracked files + 14/14); `pnpm capabilities:check` PASS (32/32); `@neeko/client build` PASS; `apps/client` + gateway/brain/protocol regressions PASS (51 files / 332 tests incl. `room-ux-polish`, `m4-session-orchestrator`, `room-memory-loop`); `setup --no-download` & `fetch-vrm --check --set all` PASS.
 - **Workspace Snapshot**:
   - `D:\Neeko-project` on `main` — clean single worktree (`0` dirty files, `0` stashes, all merged feature & temp worktrees pruned).
   - Release tags `assets-vrm-v3` and `assets-vrm-g7` published & SHA-256 verified locally (`neeko_v3.vrm`, `neeko_g4_v2.vrm`).
@@ -27,12 +27,14 @@
 - **Fast Brain v2 P1 Voice** `[x]`: `GeminiDecisionProvider` (`audio/wav` + text), `OpenAiDecisionsProvider` (text-only), `VoiceBudgetTracker.recordDecisionTokens`, adaptive VAD endpoint (`voice.vad.endpoint_hint`), and hotfixes (`voice.instant_command` E2E, pure `barge_in_stop` silence, 350ms partial prewarm window) merged into `main`.
 - **Repo Slimming, Bug Closure & Turnkey Onboarding** `[x]`: untracked caches/deepresearch (`ce9a3bd`–`d59074e`), deploy/CI/voice/runtime fixes (`0d51c1c`–`1c5c5c3`), PR #93 backend/voice/security/memory 11-item closure (`f482207`), PR #94 Live2D/client/voice UI 5-item closure (`14734f9`).
 - **Dual Character Assets** `[x]`: merged via PR #95 (`0557f8a`) — symmetric Live2D `v3/` (46 parts, lossless <2 MiB, default) & `classic-v2/` (59 parts) + `sets.json`; unified `vrm-manifest.json` (`neeko_v3.vrm` default + G7 classic, missing-model UI badge) + 2D/3D linked & independent toggles in client + showcase (`?character=`, `?live2d=`, `?model=`).
+- **Final Hygiene & Orchestrator Flush** `[x]`: PR #96 (`86ff0da`) redacted devlog emails, unified `NEEKO_OWNER_TOKEN` UI copy & refreshed docs; PR #97 (`c8ef93f`) moved room interaction flush scheduling into headless `ClientSessionOrchestrator` with visibility/idle/dispose guards.
+- **Room UX Polish (PR-6)** `[x]`: merged via PR #98 (`fa42d9c`) — authenticated `/ws` `room.chat` pipeline with `roomOnly` reply isolation (`RoomChatCapsule`), mobile `< sm` HUD streamlining (`ConnectionBadge`, `Live2DCanvas`, compact dock), and 2D/3D `CreatorDrawer` control separation (`getCreatorDrawerCapabilities`).
 
 ## 2. Next Concrete Step
-1. Verify v3 VRM/Live2D & dual-character switching in real iPhone Safari; plan PR-6 room UX polish (collapsible text chat capsule + mobile HUD).
+1. Verify v3 VRM/Live2D, dual-character switching, `room.chat` (`roomOnly`), mobile HUD layout, and 2D/3D `CreatorDrawer` in real iPhone Safari & desktop browsers.
 2. Optional live calibration of `NEEKO_FAST_DECISION_PROVIDER=gemini-decision` + `NEEKO_VOICE_ADAPTIVE_ENDPOINT=true` against Chinese voice samples.
 3. Optional P1 follow-up: evaluate IM 10% escalation Decision API adapter in `apps/brain` (zero changes to `packages/memory`).
-4. Act on [growth review](audit/growth-architecture-review-2026-12-16.md): triage Dependabot PRs #88–#92 with owner.
+4. Act on [growth review](audit/growth-architecture-review-2026-12-16.md): triage Dependabot PRs #88–#92 and P1 debt (`brain ↔ memory` dual-store consolidation, `scripts → apps` boundary) with owner.
 
 ## 3. Reserved Span Inventory
 - Emitted now: `neeko.client.turn`, `neeko.im.turn`, `neeko.system.turn`, `neeko.voice.turn`, `gen_ai.chat`, `gen_ai.tool.call`, `neeko.mcp.execute`, `neeko.mcp.callback`, `neeko.memory.retrieve`, `neeko.memory.consolidate`, `neeko.jev.route`, `neeko.embodiment.act`.
