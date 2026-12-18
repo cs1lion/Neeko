@@ -129,6 +129,18 @@ describe('RemoteTaskActionPlugin remote_task.submit', () => {
     expect(submitTask).not.toHaveBeenCalled();
   });
 
+  it('rejects model-supplied self_dev: request ids before coordinator dispatch', async () => {
+    const result = await submit({
+      domain: 'browser',
+      request_id: 'self_dev:model-controlled',
+      steps: [{ action: 'snapshot' }],
+    });
+
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/self_dev:/);
+    expect(submitTask).not.toHaveBeenCalled();
+  });
+
   it.each(['coding', 'general'] as const)(
     'keeps %s prompt-only submission compatible',
     async (domain) => {

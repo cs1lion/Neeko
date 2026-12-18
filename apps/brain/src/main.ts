@@ -257,8 +257,10 @@ async function main(): Promise<void> {
     const selfEvoRepo = process.env.NEEKO_SELF_EVO_REPO?.trim() ?? '';
     const selfEvoToken =
       process.env.NEEKO_SELF_EVO_GITHUB_TOKEN?.trim() || githubToken;
-    if (!mcpPlugin?.hasTool('tasks.submit')) {
-      throw new Error('NEEKO_SELF_EVO_ENABLED requires a reachable SimulatorBox tasks.submit');
+    if (!mcpPlugin?.hasTool('tasks.submit') || !remoteTaskCoordinator) {
+      throw new Error(
+        'NEEKO_SELF_EVO_ENABLED requires a reachable SimulatorBox tasks.submit and remote task coordinator',
+      );
     }
     if (!selfEvoRepo) {
       throw new Error('NEEKO_SELF_EVO_ENABLED requires NEEKO_SELF_EVO_REPO=owner/name');
@@ -271,6 +273,7 @@ async function main(): Promise<void> {
 
     const executionPort = new McpSelfDevExecutionPort({
       controlPlane: mcpPlugin,
+      coordinator: remoteTaskCoordinator,
       ttlMs: parseNonNegativeInt(process.env.NEEKO_SELF_EVO_TASK_TTL_MS, 24 * 60 * 60_000),
       startTimeoutMs: parseNonNegativeInt(process.env.NEEKO_SELF_EVO_START_TIMEOUT_MS, 60_000),
       onLog: (line) => console.log(`[brain][self-evo] ${line}`),

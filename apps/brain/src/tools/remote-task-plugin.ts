@@ -220,6 +220,9 @@ export class RemoteTaskActionPlugin implements ActionPlugin {
         : { prompt: asString(args['prompt'], 'prompt') };
     const toolName = optionalString(args['tool_name']) ?? DEFAULT_TOOL_BY_DOMAIN[domain];
     const requestId = optionalString(args['request_id']);
+    if (requestId?.startsWith('self_dev:')) {
+      throw new Error('request_id prefix "self_dev:" is reserved for internal Self-Dev runs');
+    }
     const rawTtl = args['ttl_ms'];
     const ttlMs =
       typeof rawTtl === 'number' && Number.isFinite(rawTtl) && rawTtl > 0 ? Math.floor(rawTtl) : undefined;

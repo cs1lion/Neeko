@@ -27,8 +27,17 @@ export interface SessionMilestoneEvent {
   readonly projectionEvent: ProjectionEvent | null;
 }
 
+export type SessionMonitorStore = Pick<
+  SqliteBrainStore,
+  | 'listAgentSessions'
+  | 'getAgentSession'
+  | 'updateAgentSessionFastPath'
+  | 'addDailyUsdUsage'
+  | 'getDailyUsdUsage'
+>;
+
 export interface SessionMonitorOptions {
-  readonly brainStore: SqliteBrainStore;
+  readonly brainStore: SessionMonitorStore;
   readonly mcpCaller: McpActionCaller | null;
   readonly projectionBus?: UnifiedProjectionBusPort;
   readonly clock?: Clock;
@@ -78,7 +87,7 @@ function readOptionalNonNegativeInt(
 }
 
 export class SessionMonitor {
-  private readonly brainStore: SqliteBrainStore;
+  private readonly brainStore: SessionMonitorStore;
   private readonly mcpCaller: McpActionCaller | null;
   private readonly projectionBus: UnifiedProjectionBusPort | null;
   private readonly clock: Clock;
@@ -301,10 +310,13 @@ export class SessionMonitor {
             output.errorMessage !== undefined ? output.errorMessage : session.errorMessage;
           const nextArtifactRefs =
             output.artifactRefs.length > 0 ? output.artifactRefs : session.artifactRefs;
+          const reportedWorktreePath = output.workspaceDir?.trim();
+          const nextWorktreePath = reportedWorktreePath || session.worktreePath;
 
           const hasChanged =
             mappedStatus !== session.status ||
             nextSummary !== session.summary ||
+            nextWorktreePath !== session.worktreePath ||
             nextApprovalId !== session.approvalId ||
             nextCostUsdMicros !== session.costUsdMicros ||
             nextInputTokens !== session.inputTokens ||
@@ -324,6 +336,7 @@ export class SessionMonitor {
             {
               status: mappedStatus,
               summary: nextSummary,
+              worktreePath: nextWorktreePath,
               approvalId: nextApprovalId,
               costUsdMicros: nextCostUsdMicros,
               inputTokens: nextInputTokens,

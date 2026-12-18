@@ -1,10 +1,10 @@
 import {
   REMOTE_TASK_JOB_NOT_FOUND,
   RemoteTaskStatusOutputSchema,
-  RemoteTaskSubmitOutputSchema,
   type RemoteTaskStatusOutput,
 } from '@neeko/protocol';
 import { parseControlPayload } from './http-utils.js';
+import type { RemoteTaskCoordinator } from './remote-task-coordinator.js';
 import type {
   SelfEvoExecutionPort,
   SelfEvoOpenPrRequest,
@@ -39,6 +39,8 @@ export interface SelfDevControlPlanePort {
 
 export interface McpSelfDevExecutionPortOptions {
   readonly controlPlane: SelfDevControlPlanePort;
+  /** Same coordinator used by remote_task.*, callbacks and reconciliation. */
+  readonly coordinator: Pick<RemoteTaskCoordinator, 'submitTask' | 'cancelTask'>;
   /** Task TTL for the remote self_dev job (default 24h). */
   readonly ttlMs?: number;
   /** How long to wait for the sandbox to create the git worktree (default 60s). */
@@ -87,6 +89,7 @@ function buildSelfDevPrompt(req: SelfEvoStartDevRequest): string {
 
 export class McpSelfDevExecutionPort implements SelfEvoExecutionPort {
   private readonly controlPlane: SelfDevControlPlanePort;
+  private readonly coordinator: Pick<RemoteTaskCoordinator, 'submitTask' | 'cancelTask'>;
   private readonly ttlMs: number;
   private readonly startTimeoutMs: number;
   private readonly pollIntervalMs: number;
@@ -96,6 +99,7 @@ export class McpSelfDevExecutionPort implements SelfEvoExecutionPort {
 
   constructor(options: McpSelfDevExecutionPortOptions) {
     this.controlPlane = options.controlPlane;
+    this.coordinator = options.coordinator;
     this.ttlMs = Math.max(60_000, Math.floor(options.ttlMs ?? DEFAULT_TTL_MS));
     this.startTimeoutMs = Math.max(
       1_000,
@@ -112,83 +116,111 @@ export class McpSelfDevExecutionPort implements SelfEvoExecutionPort {
       throw new Error('self_dev_requires_git_worktree');
     }
 
-    const submitExec = await this.controlPlane.invokeControlTool('tasks.submit', {
-      requestId: `self_dev:${req.runId}`,
-      toolName: 'coding.run_task',
-      domain: 'coding',
-      ttlMs: this.ttlMs,
-      arguments: {
-        prompt: buildSelfDevPrompt(req),
-        role: 'self_dev',
-        workspaceMode: 'git_worktree',
-        budgetUsd: req.budgetUsdMicros / 1_000_000,
-        targetPaths: [...req.targetPaths],
-      },
-    });
-    if (submitExec.isError) {
-      throw new Error(`self_dev_submit_failed: ${submitExec.text.slice(0, 300)}`);
+    let submitted: { jobId: string };
+    try {
+      submitted = await this.coordinator.submitTask({
+        requestId: `self_dev:${req.runId}`,
+        toolName: 'coding.run_task',
+        domain: 'coding',
+        ttlMs: this.ttlMs,
+        arguments: {
+          prompt: buildSelfDevPrompt(req),
+          role: 'self_dev',
+          workspaceMode: 'git_worktree',
+          budgetUsd: req.budgetUsdMicros / 1_000_000,
+          targetPaths: [...req.targetPaths],
+        },
+      });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      throw new Error(`self_dev_submit_failed: ${message.slice(0, 300)}`);
     }
-
-    const submitted = RemoteTaskSubmitOutputSchema.parse(parseControlPayload(submitExec));
     const deadline = this.now() + this.startTimeoutMs;
 
     let lastStatus: RemoteTaskStatusOutput | null = null;
 
-    for (;;) {
-      const statusExec = await this.controlPlane.invokeControlTool('tasks.status', {
-        jobId: submitted.jobId,
-      });
-      if (statusExec.isError) {
-        throw new Error(`self_dev_status_failed: ${statusExec.text.slice(0, 300)}`);
+    try {
+      for (;;) {
+        const statusExec = await this.controlPlane.invokeControlTool('tasks.status', {
+          jobId: submitted.jobId,
+        });
+        if (statusExec.isError) {
+          throw new Error(`self_dev_status_failed: ${statusExec.text.slice(0, 300)}`);
+        }
+
+        const raw = parseControlPayload(statusExec);
+        const parsed = RemoteTaskStatusOutputSchema.safeParse(raw);
+        if (!parsed.success) {
+          throw new Error(`self_dev_status_invalid: ${parsed.error.message.slice(0, 300)}`);
+        }
+
+        lastStatus = parsed.data;
+        if (lastStatus.errorMessage === REMOTE_TASK_JOB_NOT_FOUND) {
+          throw new Error('self_dev_job_not_found');
+        }
+        if (lastStatus.status === 'failed' || lastStatus.status === 'cancelled') {
+          throw new Error(
+            `self_dev_${lastStatus.status}: ${lastStatus.errorMessage ?? lastStatus.summary ?? ''}`.slice(
+              0,
+              400,
+            ),
+          );
+        }
+
+        if (lastStatus.workspaceDir && lastStatus.workspaceDir.trim().length > 0) {
+          break;
+        }
+        if (lastStatus.status === 'completed') {
+          throw new Error('missing_worktree_isolation');
+        }
+        if (this.now() >= deadline) {
+          throw new Error('self_dev_worktree_timeout');
+        }
+        await this.sleep(this.pollIntervalMs);
       }
 
-      const raw = parseControlPayload(statusExec);
-      const parsed = RemoteTaskStatusOutputSchema.safeParse(raw);
-      if (!parsed.success) {
-        throw new Error(`self_dev_status_invalid: ${parsed.error.message.slice(0, 300)}`);
-      }
-
-      lastStatus = parsed.data;
-      if (lastStatus.errorMessage === REMOTE_TASK_JOB_NOT_FOUND) {
-        throw new Error('self_dev_job_not_found');
-      }
-      if (lastStatus.status === 'failed' || lastStatus.status === 'cancelled') {
-        throw new Error(
-          `self_dev_${lastStatus.status}: ${lastStatus.errorMessage ?? lastStatus.summary ?? ''}`.slice(
-            0,
-            400,
-          ),
-        );
-      }
-
-      if (lastStatus.workspaceDir && lastStatus.workspaceDir.trim().length > 0) {
-        break;
-      }
-      if (lastStatus.status === 'completed') {
+      const worktreePath = lastStatus.workspaceDir?.trim() ?? '';
+      if (worktreePath.length === 0) {
         throw new Error('missing_worktree_isolation');
       }
-      if (this.now() >= deadline) {
-        throw new Error('self_dev_worktree_timeout');
+      this.onLog?.(
+        `self_dev job=${submitted.jobId} worktree=${worktreePath} branch=${
+          lastStatus.worktreeBranch ?? 'unknown'
+        }`,
+      );
+
+      return {
+        jobId: submitted.jobId,
+        worktreePath,
+        ...(lastStatus.worktreeBranch ? { branchName: lastStatus.worktreeBranch } : {}),
+      };
+    } catch (err: unknown) {
+      const reason = err instanceof Error ? err.message : String(err);
+      await this.cancelFailedStartup(submitted.jobId, reason);
+      throw err;
+    }
+  }
+
+  private async cancelFailedStartup(jobId: string, reason: string): Promise<void> {
+    try {
+      const result = await this.coordinator.cancelTask(
+        jobId,
+        `self_dev_startup_failed:${reason}`.slice(0, 300),
+      );
+      if (!result.cancelled) {
+        this.onLog?.(
+          `self_dev startup cleanup did not settle job=${jobId}; reconciliation will retry`,
+        );
       }
-      await this.sleep(this.pollIntervalMs);
+    } catch (err: unknown) {
+      // Preserve the original startup error. An unconfirmed cancel leaves the
+      // task active so callbacks/reconcile/TTL can still converge it.
+      this.onLog?.(
+        `self_dev startup cleanup failed for job=${jobId}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
     }
-
-    const worktreePath = lastStatus.workspaceDir?.trim() ?? '';
-    if (worktreePath.length === 0) {
-      throw new Error('missing_worktree_isolation');
-    }
-
-    this.onLog?.(
-      `self_dev job=${submitted.jobId} worktree=${worktreePath} branch=${
-        lastStatus.worktreeBranch ?? 'unknown'
-      }`,
-    );
-
-    return {
-      jobId: submitted.jobId,
-      worktreePath,
-      ...(lastStatus.worktreeBranch ? { branchName: lastStatus.worktreeBranch } : {}),
-    };
   }
 }
 

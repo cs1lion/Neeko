@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { SqliteBrainStore } from '../brain-store.js';
+import { RemoteTaskCoordinator } from '../remote-task-coordinator.js';
 import {
   GitHubPullRequestPort,
   McpSelfDevExecutionPort,
@@ -54,6 +56,35 @@ function statusResponse(overrides: Record<string, unknown> = {}): Record<string,
   };
 }
 
+const stores: SqliteBrainStore[] = [];
+
+afterEach(() => {
+  for (const store of stores.splice(0)) store.close();
+});
+
+function makeCoordinator(control: SelfDevControlPlanePort): RemoteTaskCoordinator {
+  const store = new SqliteBrainStore({ dbPath: ':memory:' });
+  store.init();
+  stores.push(store);
+  return new RemoteTaskCoordinator({
+    brainStore: store,
+    mcpPlugin: control,
+    hostId: 'neeko-pc',
+  });
+}
+
+function selfDevRequest(runId = 'run_1') {
+  return {
+    runId,
+    branchName: `neeko-evo/${runId}`,
+    mode: 'self_dev' as const,
+    workspaceMode: 'git_worktree' as const,
+    targetPaths: [] as string[],
+    summary: 'x',
+    budgetUsdMicros: 1_000_000,
+  };
+}
+
 describe('McpSelfDevExecutionPort', () => {
   it('submits a real self_dev git_worktree job and returns host worktree + branch metadata', async () => {
     const control = new FakeControlPlane(submitResponse(), [
@@ -62,7 +93,10 @@ describe('McpSelfDevExecutionPort', () => {
         worktreeBranch: 'neeko-evo/job_1',
       }),
     ]);
-    const port = new McpSelfDevExecutionPort({ controlPlane: control });
+    const port = new McpSelfDevExecutionPort({
+      controlPlane: control,
+      coordinator: makeCoordinator(control),
+    });
 
     const result = await port.startSelfDev({
       runId: 'run_1',
@@ -105,6 +139,7 @@ describe('McpSelfDevExecutionPort', () => {
     const control = new FakeControlPlane(submitResponse(), [statusResponse()]);
     const port = new McpSelfDevExecutionPort({
       controlPlane: control,
+      coordinator: makeCoordinator(control),
       startTimeoutMs: 1_000,
       now: () => (t += 1_000),
       sleep: async () => undefined,
@@ -127,7 +162,10 @@ describe('McpSelfDevExecutionPort', () => {
     const control = new FakeControlPlane(submitResponse(), [
       statusResponse({ status: 'failed', errorMessage: 'model_error' }),
     ]);
-    const port = new McpSelfDevExecutionPort({ controlPlane: control });
+    const port = new McpSelfDevExecutionPort({
+      controlPlane: control,
+      coordinator: makeCoordinator(control),
+    });
 
     await expect(
       port.startSelfDev({
@@ -140,6 +178,20 @@ describe('McpSelfDevExecutionPort', () => {
         budgetUsdMicros: 1_000_000,
       }),
     ).rejects.toThrow('self_dev_failed: model_error');
+  });
+
+  it('rejects an invalid status response instead of returning an unverified worktree', async () => {
+    const control = new FakeControlPlane(submitResponse(), [
+      statusResponse({ status: 'not_a_real_status', workspaceDir: '/workspace/unverified' }),
+    ]);
+    const port = new McpSelfDevExecutionPort({
+      controlPlane: control,
+      coordinator: makeCoordinator(control),
+    });
+
+    await expect(port.startSelfDev(selfDevRequest())).rejects.toThrow(
+      'self_dev_status_invalid',
+    );
   });
 });
 
