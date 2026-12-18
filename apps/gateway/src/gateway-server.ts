@@ -531,6 +531,24 @@ export class GatewayServer {
           await this.brainTransport.enqueueEvent(event);
           break;
         }
+        case 'room.chat': {
+          const event: InboxEvent = {
+            id: `evt_rchat_${crypto.randomUUID()}`,
+            source: 'user_im',
+            idempotencyKey: `room_chat:${parsed.clientMessageId}`,
+            timestamp: nowIso,
+            trustLevel: 'trusted',
+            payload: {
+              text: parsed.text,
+              channelId: 'web_room',
+              roomOnly: true,
+              clientMessageId: parsed.clientMessageId,
+            },
+            ...(parsed.traceparent ? { traceparent: parsed.traceparent } : {}),
+          };
+          await this.brainTransport.enqueueEvent(event);
+          break;
+        }
       }
     } catch {
       // Ignore malformed client WS messages cleanly without crashing socket loop

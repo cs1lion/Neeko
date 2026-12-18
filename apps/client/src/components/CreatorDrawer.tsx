@@ -55,10 +55,45 @@ import {
   useHoldGesture,
 } from '../ui/continuity.js';
 
+export interface CreatorDrawerCapabilities {
+  readonly is2D: boolean;
+  readonly show3DCameraDirector: boolean;
+  readonly show3DLookSliders: boolean;
+  readonly show3DOutfitAndMotion: boolean;
+  readonly show3DEnvironmentControls: boolean;
+  readonly show3DLookDevQa: boolean;
+  readonly show3DVrmUpload: boolean;
+  readonly show3DQualityAndFps: boolean;
+  readonly show2DLive2DControls: boolean;
+  readonly showSharedCharacterSet: boolean;
+  readonly showSharedEyeVfx: boolean;
+}
+
+export function getCreatorDrawerCapabilities(
+  bodyMode: 'vrm3d' | 'live2d',
+): CreatorDrawerCapabilities {
+  const is2D = bodyMode === 'live2d';
+  return {
+    is2D,
+    show3DCameraDirector: !is2D,
+    show3DLookSliders: !is2D,
+    show3DOutfitAndMotion: !is2D,
+    show3DEnvironmentControls: !is2D,
+    show3DLookDevQa: !is2D,
+    show3DVrmUpload: !is2D,
+    show3DQualityAndFps: !is2D,
+    show2DLive2DControls: is2D,
+    showSharedCharacterSet: true,
+    showSharedEyeVfx: true,
+  };
+}
+
 interface CreatorDrawerProps {
   open: boolean;
   exiting?: boolean;
   micPending?: boolean;
+  bodyMode?: 'vrm3d' | 'live2d';
+  onBodyModeChange?: (mode: 'vrm3d' | 'live2d') => void;
   activeTab: CreatorTab;
   onTabChange: (tab: CreatorTab) => void;
   onClose: () => void;
@@ -94,6 +129,7 @@ interface CreatorDrawerProps {
   vrmAsset: LoadedVrmAsset | null;
   vrmLoading: boolean;
   live2dSetId?: 'v3' | 'classic-v2';
+  onLive2DSetChange?: (id: 'v3' | 'classic-v2') => void;
   onCharacterSetChange?: (preset: 'v3' | 'classic') => void;
   neekoModelId?: 'v3' | 'g7';
   neekoModelAvailability?: Readonly<Record<'v3' | 'g7', 'unknown' | 'available' | 'missing'>>;
@@ -328,6 +364,8 @@ export function CreatorDrawer({
   open,
   exiting = false,
   micPending = false,
+  bodyMode = 'vrm3d',
+  onBodyModeChange,
   activeTab,
   onTabChange,
   onClose,
@@ -358,6 +396,7 @@ export function CreatorDrawer({
   vrmAsset,
   vrmLoading,
   live2dSetId = 'v3',
+  onLive2DSetChange,
   onCharacterSetChange,
   neekoModelId = 'v3',
   neekoModelAvailability,
@@ -401,6 +440,7 @@ export function CreatorDrawer({
   const restoringScrollRef = useRef(false);
   const tabButtonRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [qaOpen, setQaOpen] = useState(false);
+  const caps = getCreatorDrawerCapabilities(bodyMode);
   const activeIndex = Math.max(
     0,
     TABS.findIndex((tab) => tab.id === activeTab),
@@ -853,7 +893,163 @@ export function CreatorDrawer({
           </div>
         )}
 
-        {activeTab === 'look' && (
+        {activeTab === 'look' && caps.is2D && (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2 rounded-2xl border border-sky-300/25 bg-sky-500/10 p-3 text-xs">
+              <div className="min-w-0 space-y-0.5">
+                <div className="font-semibold text-sky-100">当前为 2D Live2D 立绘模式</div>
+                <p className="text-[11px] text-slate-300">
+                  仅展示 2D 生效项；3D 镜头、灯光、换装与 VRM 调参已自动隐藏。
+                </p>
+              </div>
+              {onBodyModeChange && (
+                <button
+                  type="button"
+                  onClick={() => onBodyModeChange('vrm3d')}
+                  className="neeko-option neeko-tap shrink-0 rounded-xl border border-sky-300/40 bg-sky-500/25 px-3 py-1.5 text-[11px] font-medium text-white hover:bg-sky-500/35"
+                >
+                  切回 3D 房间
+                </button>
+              )}
+            </div>
+
+            <div className="space-y-2.5 rounded-2xl border border-white/10 bg-white/5 p-3">
+              {onCharacterSetChange && (
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px] text-slate-300">
+                    <span>角色形象套装（2D + 3D 联动）</span>
+                    {((live2dSetId === 'v3' && neekoModelId === 'g7') ||
+                      (live2dSetId === 'classic-v2' && neekoModelId === 'v3')) && (
+                      <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-amber-200">
+                        当前混搭
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(
+                      [
+                        { id: 'v3', label: 'Neeko v3（默认）' },
+                        { id: 'classic', label: '经典版（v2 + G7）' },
+                      ] as const
+                    ).map((preset) => {
+                      const selected =
+                        preset.id === 'v3'
+                          ? live2dSetId === 'v3' && neekoModelId === 'v3'
+                          : live2dSetId === 'classic-v2' && neekoModelId === 'g7';
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() => onCharacterSetChange(preset.id)}
+                          className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-xl border py-1.5 text-[11px] font-medium ${
+                            selected
+                              ? 'border-sky-300/70 bg-sky-500/25 text-white'
+                              : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {onLive2DSetChange && (
+                <div className="space-y-1">
+                  <div className="text-[11px] text-slate-400">独立切换 2D Live2D 立绘</div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(
+                      [
+                        { id: 'v3', label: 'Neeko v3（默认）' },
+                        { id: 'classic-v2', label: '经典 v2' },
+                      ] as const
+                    ).map((option) => {
+                      const selected = live2dSetId === option.id;
+                      return (
+                        <button
+                          key={option.id}
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() => onLive2DSetChange(option.id)}
+                          className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-xl border py-1.5 text-[11px] font-medium ${
+                            selected
+                              ? 'border-indigo-300/70 bg-indigo-500/30 text-white'
+                              : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+                          }`}
+                        >
+                          {option.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {vfxOverride && onVfxOverrideChange && (
+              <div className="space-y-1.5 rounded-2xl border border-white/10 bg-white/5 p-3">
+                <div className="flex items-center justify-between text-[11px] text-slate-300">
+                  <span>2D 情绪眼神 & 脸红特效</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onVfxOverrideChange({ eye: null, head: null, forceBlushPout: false })
+                    }
+                    className="neeko-option neeko-tap inline-flex items-center justify-center rounded-lg px-2 py-0.5 text-[11px] text-slate-400 hover:text-slate-200"
+                  >
+                    清除特效
+                  </button>
+                </div>
+                <div className="grid grid-cols-4 gap-1">
+                  {VFX_EYE_ITEMS.map((item) => {
+                    const active = vfxOverride.eye === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() =>
+                          onVfxOverrideChange({
+                            ...vfxOverride,
+                            eye: active ? null : item.id,
+                          })
+                        }
+                        className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-xl border py-1 text-[11px] font-medium ${
+                          active
+                            ? 'border-pink-300/70 bg-pink-500/30 text-white'
+                            : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+                        }`}
+                      >
+                        {item.label}
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    aria-pressed={vfxOverride.forceBlushPout}
+                    onClick={() =>
+                      onVfxOverrideChange({
+                        ...vfxOverride,
+                        forceBlushPout: !vfxOverride.forceBlushPout,
+                      })
+                    }
+                    className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-xl border py-1 text-[11px] font-medium ${
+                      vfxOverride.forceBlushPout
+                        ? 'border-rose-300/70 bg-rose-500/30 text-white'
+                        : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+                    }`}
+                  >
+                    脸红+嘟嘴
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {activeTab === 'look' && !caps.is2D && (
           <div className="space-y-3">
             {/* 5-Mode Telephoto Camera Director */}
             <div className="space-y-1.5">
@@ -1968,29 +2164,31 @@ export function CreatorDrawer({
 
         {activeTab === 'perf' && (
           <div className="space-y-3">
-            <div className="rounded-2xl border border-white/10 bg-white/5 p-2.5 space-y-2">
-              <div className="text-[11px] font-medium text-slate-200">画质与功耗档位</div>
-              <div className="grid grid-cols-3 gap-1.5">
-                {QUALITY_TIER_ITEMS.map((tier) => (
-                  <button
-                    key={tier.id}
-                    type="button"
-                    aria-pressed={qualityTier === tier.id}
-                    onClick={() => onQualityTierChange(tier.id)}
-                    className={`neeko-option neeko-tap rounded-xl border px-2 py-1.5 text-left ${
-                      qualityTier === tier.id
-                        ? 'border-indigo-300/70 bg-indigo-500/30 text-white'
-                        : 'border-white/10 bg-white/6 text-slate-300 hover:bg-white/10'
-                    }`}
-                  >
-                    <div className="text-xs font-semibold">{tier.label}</div>
-                    <div className="text-[10px] text-slate-300/80 tabular-nums">{tier.hint}</div>
-                  </button>
-                ))}
+            {caps.show3DQualityAndFps && (
+              <div className="rounded-2xl border border-white/10 bg-white/5 p-2.5 space-y-2">
+                <div className="text-[11px] font-medium text-slate-200">画质与功耗档位</div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {QUALITY_TIER_ITEMS.map((tier) => (
+                    <button
+                      key={tier.id}
+                      type="button"
+                      aria-pressed={qualityTier === tier.id}
+                      onClick={() => onQualityTierChange(tier.id)}
+                      className={`neeko-option neeko-tap rounded-xl border px-2 py-1.5 text-left ${
+                        qualityTier === tier.id
+                          ? 'border-indigo-300/70 bg-indigo-500/30 text-white'
+                          : 'border-white/10 bg-white/6 text-slate-300 hover:bg-white/10'
+                      }`}
+                    >
+                      <div className="text-xs font-semibold">{tier.label}</div>
+                      <div className="text-[10px] text-slate-300/80 tabular-nums">{tier.hint}</div>
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
 
-            <div className="grid grid-cols-2 gap-2">
+            <div className={`grid gap-2 ${caps.show3DQualityAndFps ? 'grid-cols-2' : 'grid-cols-1'}`}>
               <button
                 type="button"
                 aria-pressed={showTelemetry}
@@ -2007,30 +2205,41 @@ export function CreatorDrawer({
                 </div>
               </button>
 
-              <button
-                type="button"
-                aria-pressed={force30fps}
-                onClick={() => onForce30fpsChange(!force30fps)}
-                className={`neeko-option rounded-2xl border px-3 py-2.5 text-left ${
-                  force30fps
-                    ? 'border-amber-300/70 bg-amber-500/25 text-amber-100'
-                    : 'border-white/10 bg-white/6 text-slate-200 hover:bg-white/10'
-                }`}
-              >
-                <div className="text-xs font-semibold">强制 30fps 省电</div>
-                <div className="mt-0.5 text-[11px] text-slate-300">
-                  {force30fps ? '已锁定 30Hz 档位' : '自动 60Hz ↔ 30Hz'}
-                </div>
-              </button>
+              {caps.show3DQualityAndFps && (
+                <button
+                  type="button"
+                  aria-pressed={force30fps}
+                  onClick={() => onForce30fpsChange(!force30fps)}
+                  className={`neeko-option rounded-2xl border px-3 py-2.5 text-left ${
+                    force30fps
+                      ? 'border-amber-300/70 bg-amber-500/25 text-amber-100'
+                      : 'border-white/10 bg-white/6 text-slate-200 hover:bg-white/10'
+                  }`}
+                >
+                  <div className="text-xs font-semibold">强制 30fps 省电</div>
+                  <div className="mt-0.5 text-[11px] text-slate-300">
+                    {force30fps ? '已锁定 30Hz 档位' : '自动 60Hz ↔ 30Hz'}
+                  </div>
+                </button>
+              )}
             </div>
 
-            <div className="rounded-2xl border border-white/10 bg-white/5 p-3 text-[11px] leading-relaxed text-slate-300 space-y-1">
-              <div className="font-medium text-slate-100">LookDev V2 · 表现力优先 Telemetry 参考</div>
-              <div>• 按需帧循环：交互 60fps / 静置 6s 自动 30fps / 切后台 0fps 停帧</div>
-              <div>• 零热路径 GC + 严禁 useFrame 触发 React setState（dt ≤ 50ms 防抖）</div>
-              <div>• LookDev V2 质感管线：AgX 色调映射 + 局部 Selective Bloom + 主体软阴影</div>
-              <div>• 性能监视条（FPS / Draw Calls / TRI）仅作功耗参考，表现力与微表情优先</div>
-            </div>
+            {caps.is2D ? (
+              <div className="rounded-2xl border border-white/10 bg-white/5 p-3 text-[11px] leading-relaxed text-slate-300 space-y-1">
+                <div className="font-medium text-slate-100">2D Live2D · WebGL2 渲染参考</div>
+                <div>• 后台自动 0fps 停帧，切回前台无缝恢复，不消耗后台 GPU</div>
+                <div>• 支持 WebGL2 上下文丢失自动重建纹理与着色器</div>
+                <div>• 3D 画质档位与 30fps 锁帧仅在 3D 房间模式下生效</div>
+              </div>
+            ) : (
+              <div className="rounded-2xl border border-white/10 bg-white/5 p-3 text-[11px] leading-relaxed text-slate-300 space-y-1">
+                <div className="font-medium text-slate-100">LookDev V2 · 表现力优先 Telemetry 参考</div>
+                <div>• 按需帧循环：交互 60fps / 静置 6s 自动 30fps / 切后台 0fps 停帧</div>
+                <div>• 零热路径 GC + 严禁 useFrame 触发 React setState（dt ≤ 50ms 防抖）</div>
+                <div>• LookDev V2 质感管线：AgX 色调映射 + 局部 Selective Bloom + 主体软阴影</div>
+                <div>• 性能监视条（FPS / Draw Calls / TRI）仅作功耗参考，表现力与微表情优先</div>
+              </div>
+            )}
           </div>
         )}
         </div>

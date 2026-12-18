@@ -23,10 +23,19 @@ export function ConnectionBadge({ mode, ambientState }: ConnectionBadgeProps) {
           ? '连接中'
           : '离线预览';
 
+  const compactLabel =
+    mode === 'online'
+      ? '在线'
+      : mode === 'reconnecting'
+        ? '重连中'
+        : mode === 'connecting'
+          ? '连接中'
+          : '离线';
+
   const hasAmbientAlert = mode === 'online' && ambientState.monitorMode !== 'idle';
 
   return (
-    <div className="pointer-events-none fixed top-0 right-4 z-20 flex flex-col items-end gap-1.5 neeko-safe-top">
+    <div className="pointer-events-none fixed top-0 right-3 z-20 flex flex-col items-end gap-1.5 neeko-safe-top sm:right-4">
       <div
         role="status"
         aria-live="polite"
@@ -35,8 +44,11 @@ export function ConnectionBadge({ mode, ambientState }: ConnectionBadgeProps) {
         <span
           className={`inline-block h-2 w-2 rounded-full transition-colors duration-200 ${dotClass}`}
         />
-        <span className="inline-flex min-w-[4.5rem] items-center justify-start">
-          <span key={mode} className="neeko-text-enter">
+        <span className="inline-flex items-center justify-start sm:min-w-[4.5rem]">
+          <span key={`${mode}-sm`} className="neeko-text-enter sm:hidden">
+            {compactLabel}
+          </span>
+          <span key={mode} className="neeko-text-enter hidden sm:inline">
             {label}
           </span>
         </span>

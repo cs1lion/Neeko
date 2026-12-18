@@ -337,5 +337,45 @@ describe('Step 5B / T8 — Desk brief API, silent_remember, roomOnly reply & Dre
     await new Promise((r) => setTimeout(r, 80));
     await brain.flush();
     expect(personaExpressSpy.mock.calls.length).toBe(callsBeforeReply + 1);
+
+    // 7. PR-6: Test room.chat over /ws (roomOnly reply with replyToClientMessageId, 0 external IM push, idempotent dedup)
+    const callsBeforeChat = personaExpressSpy.mock.calls.length;
+    const imCountBeforeChat = imDelivered.length;
+    client.ws.send(
+      JSON.stringify({
+        protocolVersion: PROTOCOL_VERSION,
+        type: 'room.chat',
+        text: '今晚在房间陪我写会代码吧',
+        clientMessageId: 'rchat_e2e_1',
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 80));
+    await brain.flush();
+
+    const chatReply = await client.waitFor(
+      (m) =>
+        m.type === 'outbox.message' &&
+        m.message.metadata?.roomOnly === true &&
+        m.message.metadata?.replyToClientMessageId === 'rchat_e2e_1',
+    );
+    expect(chatReply.type).toBe('outbox.message');
+    if (chatReply.type === 'outbox.message') {
+      expect(chatReply.message.metadata?.channelId).toBe('web_room');
+    }
+    expect(personaExpressSpy.mock.calls.length).toBe(callsBeforeChat + 1);
+    expect(imDelivered.length).toBe(imCountBeforeChat);
+
+    // Replaying identical clientMessageId must be idempotently ignored
+    client.ws.send(
+      JSON.stringify({
+        protocolVersion: PROTOCOL_VERSION,
+        type: 'room.chat',
+        text: '今晚在房间陪我写会代码吧',
+        clientMessageId: 'rchat_e2e_1',
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 80));
+    await brain.flush();
+    expect(personaExpressSpy.mock.calls.length).toBe(callsBeforeChat + 1);
   });
 });

@@ -203,8 +203,12 @@ export function Live2DCanvas({
         className="h-full w-full cursor-pointer touch-none active:cursor-grabbing"
       />
 
-      {/* Compact 2D set + camera framing pills (top-left below telemetry pill) */}
-      <div className="pointer-events-none fixed left-3 top-14 z-20 flex flex-col items-start gap-1.5 neeko-safe-top sm:left-4">
+      {/* Compact 2D set + camera framing pills (hugging top-left, clearing telemetry pill when visible) */}
+      <div
+        className={`pointer-events-none fixed left-3 z-20 flex flex-col items-start gap-1.5 neeko-safe-top transition-[top] duration-200 ease-out sm:left-4 ${
+          showTelemetry ? 'top-12' : 'top-3'
+        }`}
+      >
         {onAssetSetChange && (
           <div
             role="toolbar"
