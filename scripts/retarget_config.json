@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "vrmPath": "apps/client/public/models/neeko.vrm",
+  "vrmPath": "apps/client/public/models/neeko_v3.vrm",
   "inboxDir": "apps/client/assets/mocap_inbox",
   "outputDir": "apps/client/public/animations",
   "manifestPath": "apps/client/public/animations/manifest.json",
@@ -14,15 +14,39 @@
   },
   "torsoSplit": {
     "blendWeight": 0.45,
-    "weights": [0.3, 0.35, 0.35]
+    "weights": [
+      0.3,
+      0.35,
+      0.35
+    ]
   },
   "relaxedFingerDefaults": {
     "enabled": true,
-    "thumb": [8.0, 12.0, 14.0],
-    "index": [14.0, 18.0, 12.0],
-    "middle": [17.0, 22.0, 15.0],
-    "ring": [20.0, 26.0, 18.0],
-    "little": [24.0, 30.0, 20.0]
+    "thumb": [
+      8,
+      12,
+      14
+    ],
+    "index": [
+      14,
+      18,
+      12
+    ],
+    "middle": [
+      17,
+      22,
+      15
+    ],
+    "ring": [
+      20,
+      26,
+      18
+    ],
+    "little": [
+      24,
+      30,
+      20
+    ]
   },
   "clips": {
     "idle": {
@@ -32,7 +56,7 @@
       "groundMode": "standing_ground",
       "clearHorizontalDrift": true,
       "loopBlendRatio": 0.11,
-      "armSpaceOffsetDeg": 3.0
+      "armSpaceOffsetDeg": 3
     },
     "walk": {
       "fbx": "walk.fbx",
@@ -41,19 +65,19 @@
       "groundMode": "standing_ground",
       "clearHorizontalDrift": true,
       "loopBlendRatio": 0.11,
-      "armSpaceOffsetDeg": 4.0
+      "armSpaceOffsetDeg": 4
     },
     "sit_idle": {
       "fbx": "sit_idle.fbx",
       "output": "sit_idle.vrma",
       "loop": true,
       "groundMode": "sofa_sit",
-      "seatKneeExtendDeg": 26.0,
+      "seatKneeExtendDeg": 26,
       "seatThighAdductDeg": 9.5,
       "seatShinAdductRatio": 0.68,
       "clearHorizontalDrift": true,
       "loopBlendRatio": 0.11,
-      "armSpaceOffsetDeg": 3.0
+      "armSpaceOffsetDeg": 3
     },
     "hands_on_hips": {
       "fbx": "hands_on_hips.fbx",
@@ -62,7 +86,7 @@
       "groundMode": "standing_ground",
       "clearHorizontalDrift": true,
       "loopBlendRatio": 0.11,
-      "armSpaceOffsetDeg": 2.0
+      "armSpaceOffsetDeg": 2
     },
     "stretch": {
       "fbx": "stretch.fbx",
@@ -70,7 +94,7 @@
       "loop": false,
       "groundMode": "standing_ground",
       "clearHorizontalDrift": true,
-      "loopBlendRatio": 0.0,
+      "loopBlendRatio": 0,
       "armSpaceOffsetDeg": 2.5
     },
     "trip_recover": {
@@ -80,7 +104,7 @@
       "groundMode": "standing_ground",
       "clearHorizontalDrift": false,
       "centerStartXz": true,
-      "loopBlendRatio": 0.0,
+      "loopBlendRatio": 0,
       "armSpaceOffsetDeg": 3.5
     },
     "peek": {
@@ -89,8 +113,8 @@
       "loop": false,
       "groundMode": "standing_ground",
       "clearHorizontalDrift": true,
-      "loopBlendRatio": 0.0,
-      "armSpaceOffsetDeg": 3.0
+      "loopBlendRatio": 0,
+      "armSpaceOffsetDeg": 3
     },
     "thinking_chin": {
       "source": "thinking_chin.bvh",
@@ -99,7 +123,7 @@
       "groundMode": "standing_ground",
       "clearHorizontalDrift": true,
       "loopBlendRatio": 0.12,
-      "armSpaceOffsetDeg": 0.0
+      "armSpaceOffsetDeg": 0
     },
     "typing_desk": {
       "source": "typing_desk.bvh",
@@ -108,7 +132,7 @@
       "groundMode": "sofa_sit",
       "clearHorizontalDrift": true,
       "loopBlendRatio": 0.12,
-      "armSpaceOffsetDeg": 0.0
+      "armSpaceOffsetDeg": 0
     },
     "adjust_glasses": {
       "source": "adjust_glasses.bvh",
@@ -116,8 +140,8 @@
       "loop": false,
       "groundMode": "standing_ground",
       "clearHorizontalDrift": true,
-      "loopBlendRatio": 0.0,
-      "armSpaceOffsetDeg": 0.0
+      "loopBlendRatio": 0,
+      "armSpaceOffsetDeg": 0
     },
     "shy_fidget": {
       "source": "shy_fidget.bvh",
@@ -126,7 +150,7 @@
       "groundMode": "standing_ground",
       "clearHorizontalDrift": true,
       "loopBlendRatio": 0.12,
-      "armSpaceOffsetDeg": 0.0
+      "armSpaceOffsetDeg": 0
     },
     "cheer_jump": {
       "source": "cheer_jump.bvh",
@@ -135,8 +159,8 @@
       "groundMode": "standing_ground",
       "preserveAirborneZ": true,
       "clearHorizontalDrift": true,
-      "loopBlendRatio": 0.0,
-      "armSpaceOffsetDeg": 0.0
+      "loopBlendRatio": 0,
+      "armSpaceOffsetDeg": 0
     },
     "sleepy_nod": {
       "source": "sleepy_nod.bvh",
@@ -145,7 +169,7 @@
       "groundMode": "standing_ground",
       "clearHorizontalDrift": true,
       "loopBlendRatio": 0.12,
-      "armSpaceOffsetDeg": 0.0
+      "armSpaceOffsetDeg": 0
     },
     "head_pat_happy": {
       "source": "head_pat_happy.bvh",
@@ -153,8 +177,8 @@
       "loop": false,
       "groundMode": "standing_ground",
       "clearHorizontalDrift": true,
-      "loopBlendRatio": 0.0,
-      "armSpaceOffsetDeg": 0.0
+      "loopBlendRatio": 0,
+      "armSpaceOffsetDeg": 0
     },
     "cheek_poke_shy": {
       "source": "cheek_poke_shy.bvh",
@@ -162,8 +186,8 @@
       "loop": false,
       "groundMode": "standing_ground",
       "clearHorizontalDrift": true,
-      "loopBlendRatio": 0.0,
-      "armSpaceOffsetDeg": 0.0
+      "loopBlendRatio": 0,
+      "armSpaceOffsetDeg": 0
     },
     "eureka_point": {
       "source": "eureka_point.bvh",
@@ -171,8 +195,8 @@
       "loop": false,
       "groundMode": "standing_ground",
       "clearHorizontalDrift": true,
-      "loopBlendRatio": 0.0,
-      "armSpaceOffsetDeg": 0.0
+      "loopBlendRatio": 0,
+      "armSpaceOffsetDeg": 0
     },
     "cat_ear_pose": {
       "source": "cat_ear_pose.bvh",
@@ -181,7 +205,7 @@
       "groundMode": "standing_ground",
       "clearHorizontalDrift": true,
       "loopBlendRatio": 0.12,
-      "armSpaceOffsetDeg": 0.0
+      "armSpaceOffsetDeg": 0
     },
     "dance_gokuraku": {
       "source": "dance_gokuraku.bvh",
@@ -206,6 +230,114 @@
       "centerStartXz": true,
       "loopBlendRatio": 0.08,
       "armSpaceOffsetDeg": 3.5
+    },
+    "look_away_shy": {
+      "fbx": "look_away_shy.fbx",
+      "output": "look_away_shy.vrma",
+      "loop": false,
+      "groundMode": "standing_ground",
+      "clearHorizontalDrift": true,
+      "loopBlendRatio": 0,
+      "armSpaceOffsetDeg": 3
+    },
+    "arms_cross_pout": {
+      "fbx": "arms_cross_pout.fbx",
+      "output": "arms_cross_pout.vrma",
+      "loop": false,
+      "groundMode": "standing_ground",
+      "clearHorizontalDrift": true,
+      "loopBlendRatio": 0,
+      "armSpaceOffsetDeg": 3
+    },
+    "facepalm_sigh": {
+      "fbx": "facepalm_sigh.fbx",
+      "output": "facepalm_sigh.vrma",
+      "loop": false,
+      "groundMode": "standing_ground",
+      "clearHorizontalDrift": true,
+      "loopBlendRatio": 0,
+      "armSpaceOffsetDeg": 3
+    },
+    "lean_forward_curious": {
+      "fbx": "lean_forward_curious.fbx",
+      "output": "lean_forward_curious.vrma",
+      "loop": false,
+      "groundMode": "standing_ground",
+      "clearHorizontalDrift": true,
+      "loopBlendRatio": 0,
+      "armSpaceOffsetDeg": 3
+    },
+    "nod_fast_twice": {
+      "fbx": "nod_fast_twice.fbx",
+      "output": "nod_fast_twice.vrma",
+      "loop": false,
+      "groundMode": "standing_ground",
+      "clearHorizontalDrift": true,
+      "loopBlendRatio": 0,
+      "armSpaceOffsetDeg": 3
+    },
+    "shoulder_shrug": {
+      "fbx": "shoulder_shrug.fbx",
+      "output": "shoulder_shrug.vrma",
+      "loop": false,
+      "groundMode": "standing_ground",
+      "clearHorizontalDrift": true,
+      "loopBlendRatio": 0,
+      "armSpaceOffsetDeg": 3
+    },
+    "cover_mouth_laugh": {
+      "fbx": "cover_mouth_laugh.fbx",
+      "output": "cover_mouth_laugh.vrma",
+      "loop": false,
+      "groundMode": "standing_ground",
+      "clearHorizontalDrift": true,
+      "loopBlendRatio": 0,
+      "armSpaceOffsetDeg": 3
+    },
+    "rub_eye_sleepy": {
+      "fbx": "rub_eye_sleepy.fbx",
+      "output": "rub_eye_sleepy.vrma",
+      "loop": false,
+      "groundMode": "standing_ground",
+      "clearHorizontalDrift": true,
+      "loopBlendRatio": 0,
+      "armSpaceOffsetDeg": 3
+    },
+    "head_tilt_confused": {
+      "fbx": "head_tilt_confused.fbx",
+      "output": "head_tilt_confused.vrma",
+      "loop": false,
+      "groundMode": "standing_ground",
+      "clearHorizontalDrift": true,
+      "loopBlendRatio": 0,
+      "armSpaceOffsetDeg": 3
+    },
+    "small_fist_pump": {
+      "fbx": "small_fist_pump.fbx",
+      "output": "small_fist_pump.vrma",
+      "loop": false,
+      "groundMode": "standing_ground",
+      "clearHorizontalDrift": true,
+      "loopBlendRatio": 0,
+      "armSpaceOffsetDeg": 3
+    },
+    "wave_dismissive": {
+      "fbx": "wave_dismissive.fbx",
+      "output": "wave_dismissive.vrma",
+      "loop": false,
+      "groundMode": "standing_ground",
+      "clearHorizontalDrift": true,
+      "loopBlendRatio": 0,
+      "armSpaceOffsetDeg": 3
+    },
+    "hand_on_chest": {
+      "fbx": "hand_on_chest.fbx",
+      "output": "hand_on_chest.vrma",
+      "loop": false,
+      "groundMode": "standing_ground",
+      "clearHorizontalDrift": true,
+      "loopBlendRatio": 0,
+      "armSpaceOffsetDeg": 3
     }
   }
 }

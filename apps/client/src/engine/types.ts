@@ -90,6 +90,18 @@ export type BaseMotionSlot =
   | 'cheek_poke_shy'
   | 'eureka_point'
   | 'cat_ear_pose'
+  | 'look_away_shy'
+  | 'arms_cross_pout'
+  | 'facepalm_sigh'
+  | 'lean_forward_curious'
+  | 'nod_fast_twice'
+  | 'shoulder_shrug'
+  | 'cover_mouth_laugh'
+  | 'rub_eye_sleepy'
+  | 'head_tilt_confused'
+  | 'small_fist_pump'
+  | 'wave_dismissive'
+  | 'hand_on_chest'
   | 'stage_perform';
 
 export type ChoreographyMotionSlot = BaseMotionSlot | 'trip_recover' | 'peek';
