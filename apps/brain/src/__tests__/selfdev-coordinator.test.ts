@@ -42,6 +42,9 @@ class SelfDevControlPlaneDouble implements SelfDevControlPlanePort {
   }> = [];
   public readonly statusCalls: Array<Record<string, unknown>> = [];
   public readonly approveCalls: Array<Record<string, unknown>> = [];
+  public readonly cancelCalls: Array<Record<string, unknown>> = [];
+  public worktreeReady = true;
+  public cancelFailure: string | null = null;
   private sequence = 0;
 
   public async invokeControlTool(
@@ -61,7 +64,7 @@ class SelfDevControlPlaneDouble implements SelfDevControlPlanePort {
         status: 'running',
         summary: 'workspace ready',
         artifactRefs: [],
-        ...(isSelfDev
+        ...(isSelfDev && this.worktreeReady
           ? {
               workspaceDir: `/workspace/${jobId}`,
               worktreeBranch: `neeko-evo/${jobId}`,
@@ -116,6 +119,17 @@ class SelfDevControlPlaneDouble implements SelfDevControlPlanePort {
         job.status = 'cancelled';
       }
       return this.json({ jobId, accepted: true, status: job.status });
+    }
+
+    if (toolName === 'tasks.cancel') {
+      this.cancelCalls.push(args);
+      if (this.cancelFailure) {
+        return { isError: true, text: this.cancelFailure, structured: {} };
+      }
+      const jobId = String(args['jobId']);
+      const job = this.jobs.get(jobId);
+      if (job) job.status = 'cancelled';
+      return this.json({ jobId, accepted: true, status: 'cancelled' });
     }
 
     return {
@@ -182,7 +196,7 @@ async function setupHarness(): Promise<Harness> {
     projectionBus,
   });
   const monitor = new SessionMonitor({
-    brainStore: store.getCoreStore(),
+    brainStore: store,
     mcpCaller: host,
     projectionBus,
     clock,
@@ -374,6 +388,16 @@ describe('B5 Self-Dev coordinator integration', () => {
       expect(harness.store.getAgentSessionByJobId(submitted.jobId)?.mode).toBe(entry.mode);
     }
 
+    const browserWithReservedPrefix = await harness.coordinator.submitTask({
+      requestId: 'self_dev:model-controlled-browser',
+      toolName: 'browser.run_task',
+      domain: 'browser',
+      arguments: { steps: [{ action: 'snapshot' }] },
+    });
+    expect(
+      harness.store.getAgentSessionByJobId(browserWithReservedPrefix.jobId)?.mode,
+    ).toBe('browser');
+
     harness.store.createRemoteTaskIdempotent(
       recoveredTask(
         'job_selfdev_recovered',
@@ -392,6 +416,70 @@ describe('B5 Self-Dev coordinator integration', () => {
       requestId: 'self_dev:run_recovered',
       mode: 'self_dev',
     });
+  });
+
+  it('cancels and settles the submitted job when startup worktree polling times out', async () => {
+    const harness = await setupHarness();
+    harness.host.worktreeReady = false;
+    const port = new McpSelfDevExecutionPort({
+      controlPlane: harness.host,
+      coordinator: harness.coordinator,
+      ttlMs: 120_000,
+      startTimeoutMs: 1_000,
+      pollIntervalMs: 50,
+      now: () => harness.clock.nowMs(),
+      sleep: async () => {
+        harness.clock.advanceMs(2_000);
+      },
+    });
+
+    await expect(port.startSelfDev(startRequest('run_startup_timeout'))).rejects.toThrow(
+      'self_dev_worktree_timeout',
+    );
+
+    const task = harness.store.getRemoteTaskByRequestId('self_dev:run_startup_timeout');
+    expect(task).toMatchObject({ status: 'cancelled' });
+    expect(harness.host.cancelCalls).toHaveLength(1);
+    expect(harness.host.cancelCalls[0]).toMatchObject({
+      jobId: task?.jobId,
+      reason: 'self_dev_startup_failed:self_dev_worktree_timeout',
+    });
+    expect(harness.store.listActiveRemoteTasks()).toHaveLength(0);
+
+    await harness.monitor.pollOnce();
+    expect(harness.store.getAgentSessionByJobId(task!.jobId)).toMatchObject({
+      status: 'cancelled',
+      endedAt: expect.any(String),
+    });
+    expect(harness.monitor.isRunning()).toBe(false);
+  });
+
+  it('preserves the original startup error and active task when cleanup cancel fails', async () => {
+    const harness = await setupHarness();
+    harness.host.worktreeReady = false;
+    harness.host.cancelFailure = 'host unavailable';
+    const port = new McpSelfDevExecutionPort({
+      controlPlane: harness.host,
+      coordinator: harness.coordinator,
+      ttlMs: 120_000,
+      startTimeoutMs: 1_000,
+      pollIntervalMs: 50,
+      now: () => harness.clock.nowMs(),
+      sleep: async () => {
+        harness.clock.advanceMs(2_000);
+      },
+    });
+
+    await expect(port.startSelfDev(startRequest('run_cancel_fails'))).rejects.toThrow(
+      'self_dev_worktree_timeout',
+    );
+
+    const task = harness.store.getRemoteTaskByRequestId('self_dev:run_cancel_fails');
+    expect(task?.status).not.toBe('cancelled');
+    expect(harness.store.getAgentSessionByJobId(task!.jobId)?.endedAt).toBeNull();
+    expect(harness.store.listActiveRemoteTasks().some((item) => item.jobId === task?.jobId)).toBe(
+      true,
+    );
   });
 
   it('binds need_approval to the same job, projects waiting_approval, and forwards the host approval id', async () => {
@@ -439,6 +527,7 @@ describe('B5 Self-Dev coordinator integration', () => {
       mode: 'self_dev',
       status: 'waiting_approval',
       summary: 'self_dev needs push approval',
+      worktreePath: `/workspace/${jobId}`,
       approvalId: 'host_approval_42',
     });
     expect(harness.milestones).toHaveLength(1);

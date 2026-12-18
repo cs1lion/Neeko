@@ -686,10 +686,13 @@ function mapRemoteTaskToSessionMode(
   task: Pick<RemoteTask, 'domain' | 'requestId'>,
   args: Record<string, unknown>,
 ): AgentSessionMode {
-  // Crash recovery has no submit arguments. The server-generated requestId is
-  // the only durable, conservative signal for Self-Dev; it affects presentation
-  // only and never changes task status, approval or permission decisions.
-  if (args['role'] === 'self_dev' || task.requestId.startsWith('self_dev:')) {
+  // Crash recovery has no submit arguments. The durable requestId is the only
+  // recovery signal for Self-Dev; the model-facing plugin reserves this prefix.
+  // It affects presentation only, never task status, approval or permissions.
+  if (
+    task.domain === 'coding' &&
+    (args['role'] === 'self_dev' || task.requestId.startsWith('self_dev:'))
+  ) {
     return 'self_dev';
   }
   switch (task.domain) {
