@@ -38,8 +38,25 @@ import type { McpActionPlugin } from './tools/mcp-plugin.js';
  *   whose callbacks went missing.
  */
 
+/**
+ * The complete storage surface used by the remote-task coordinator. Keeping it
+ * as an explicit `Pick` makes the production SplitBrainStore delegation
+ * contract compiler-checked instead of relying on a cast to SqliteBrainStore.
+ */
+export type RemoteTaskStore = Pick<
+  SqliteBrainStore,
+  | 'createRemoteTaskWithSession'
+  | 'getAgentSessionByJobId'
+  | 'upsertAgentSession'
+  | 'transitionRemoteTaskStatus'
+  | 'transitionRemoteTaskToWaitingApproval'
+  | 'getRemoteTask'
+  | 'expireStaleRemoteTasks'
+  | 'listActiveRemoteTasks'
+>;
+
 export interface RemoteTaskCoordinatorOptions {
-  readonly brainStore: SqliteBrainStore;
+  readonly brainStore: RemoteTaskStore;
   readonly mcpPlugin: McpActionCaller | null;
   readonly clock?: Clock;
   readonly hostId: string;
@@ -100,7 +117,7 @@ export type RemoteTaskNotify = (message: RemoteTaskNotifyMessage) => void;
 const APPROVAL_ACTION_TYPE = 'mcp_host.approve' as const;
 
 export class RemoteTaskCoordinator {
-  private readonly brainStore: SqliteBrainStore;
+  private readonly brainStore: RemoteTaskStore;
   private readonly mcpPlugin: McpActionCaller | null;
   private readonly clock: Clock;
   public readonly hostId: string;
@@ -287,7 +304,7 @@ export class RemoteTaskCoordinator {
       return this.handleNeedApprovalEvent(event, notify);
     }
 
-    const patch: Parameters<SqliteBrainStore['transitionRemoteTaskStatus']>[2] = {};
+    const patch: Parameters<RemoteTaskStore['transitionRemoteTaskStatus']>[2] = {};
     if (event.kind === 'progress') {
       patch.summary = event.summary;
       if (event.artifactRefs.length > 0) patch.artifactRefs = event.artifactRefs;

@@ -26,9 +26,11 @@ import type { RemoteTaskCoordinator } from '../remote-task-coordinator.js';
  *   owner's long-running job.
  */
 
+export type RemoteTaskActionStore = Pick<SqliteBrainStore, 'getRemoteTask'>;
+
 export interface RemoteTaskActionPluginOptions {
   readonly coordinator: RemoteTaskCoordinator;
-  readonly brainStore: SqliteBrainStore;
+  readonly brainStore: RemoteTaskActionStore;
 }
 
 const DEFAULT_TOOL_BY_DOMAIN: Record<RemoteTask['domain'], string> = {
@@ -76,7 +78,7 @@ export class RemoteTaskActionPlugin implements ActionPlugin {
     'Dispatches and supervises long-running work on the remote MCP host (coding agent / browser domain).';
 
   private readonly coordinator: RemoteTaskCoordinator;
-  private readonly brainStore: SqliteBrainStore;
+  private readonly brainStore: RemoteTaskActionStore;
 
   constructor(options: RemoteTaskActionPluginOptions) {
     this.coordinator = options.coordinator;
