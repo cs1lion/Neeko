@@ -340,14 +340,14 @@
       "armSpaceOffsetDeg": 3
     },
     "idle_relaxed_shift": {
-      "fbx": "idle_relaxed_shift__s7.fbx",
+      "fbx": "idle_relaxed_shift__s13.fbx",
       "output": "idle_relaxed_shift.vrma",
-      "loop": false,
+      "loop": true,
       "groundMode": "standing_ground",
       "channels": ["lowerBody", "torsoSpine", "headGaze"],
       "postureConstraint": "stand_only",
       "clearHorizontalDrift": true,
-      "loopBlendRatio": 0,
+      "loopBlendRatio": 0.11,
       "armSpaceOffsetDeg": 3
     },
     "sit_chin_rest": {
