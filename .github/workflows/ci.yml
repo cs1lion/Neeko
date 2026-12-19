@@ -102,8 +102,17 @@ jobs:
       - name: Golden eval
         run: pnpm eval:golden
 
-      - name: Test (unit + isolated latency eval)
-        run: pnpm test
+      - name: Unit tests
+        run: pnpm test:unit
+
+      - name: Real L2 worktree integration test (isolated)
+        run: pnpm test:integration:l2
+
+      - name: Latency-sensitive tests (isolated)
+        run: pnpm test:latency
+
+      - name: Platform eval suite (isolated)
+        run: pnpm test:platform
 
       - name: Verification platform (5 pillars)
         run: pnpm verify:all
