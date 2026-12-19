@@ -199,8 +199,8 @@ describe('source extractors read real constants', () => {
     'utf8',
   );
 
-  it('extracts the 30 protocol motion slots', () => {
-    assert.equal(extractStringArray(performanceSrc, 'DEFAULT_MOTION_SLOTS').length, 30);
+  it('extracts the 34 protocol motion slots', () => {
+    assert.equal(extractStringArray(performanceSrc, 'DEFAULT_MOTION_SLOTS').length, 34);
   });
 
   it('extracts the 5 combo fallback mood entries', () => {
