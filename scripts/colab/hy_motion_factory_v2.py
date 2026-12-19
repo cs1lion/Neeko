@@ -18,6 +18,7 @@ Designed for `google-colab-cli` (`colab new -s motion --gpu L4` / `colab exec`):
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 import json
 import os
 import shutil
@@ -316,7 +317,10 @@ def build_neeko_patches(motions: list[dict[str, Any]]) -> tuple[dict[str, Any], 
 def run_hy_motion(motions: list[dict[str, Any]], seeds: int) -> dict[str, Any]:
     write_prompt_files(motions, PROMPTS_DIR)
     if OUT_DIR.exists():
-        shutil.rmtree(OUT_DIR)
+        raise FileExistsError(
+            f"Refusing to remove existing output at {OUT_DIR}. "
+            "Use --overwrite only when the previous run is disposable."
+        )
     OUT_DIR.mkdir(parents=True, exist_ok=True)
 
     env = os.environ.copy()
@@ -363,6 +367,11 @@ def main() -> None:
     )
     parser.add_argument("--seeds", type=int, default=1, help="Number of seeds per prompt (default 1)")
     parser.add_argument("--only", type=str, default="", help="Optional comma-separated motion IDs")
+    parser.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="Delete an existing output directory before running (default preserves it by failing)",
+    )
     args = parser.parse_args()
 
     gpu_info = print_gpu_info()
@@ -378,6 +387,14 @@ def main() -> None:
     else:
         selected = list(NEEKO_V1_MOTIONS)
 
+    if OUT_DIR.exists():
+        if not args.overwrite:
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            preserved = OUT_DIR.with_name(f"{OUT_DIR.name}.previous-{stamp}")
+            OUT_DIR.rename(preserved)
+            print(f"[motion-v2] preserved previous output at {preserved}", flush=True)
+        else:
+            shutil.rmtree(OUT_DIR)
     result = run_hy_motion(selected, seeds=max(1, args.seeds))
     retarget_patch, cap_patch = build_neeko_patches(selected)
     (OUT_DIR / "retarget_config_patch.json").write_text(
