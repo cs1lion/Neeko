@@ -170,6 +170,21 @@
       "url": "/animations/stretch_desk.vrma",
       "loop": false,
       "optional": true
+    },
+    "drink_sip": {
+      "url": "/animations/drink_sip.vrma",
+      "loop": false,
+      "optional": true
+    },
+    "sigh_relax": {
+      "url": "/animations/sigh_relax.vrma",
+      "loop": false,
+      "optional": true
+    },
+    "listen_head_tilt": {
+      "url": "/animations/listen_head_tilt.vrma",
+      "loop": false,
+      "optional": true
     }
   },
   "stagePerformances": [

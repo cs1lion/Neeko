@@ -23,7 +23,7 @@ const REGISTRY = SOURCE.registry;
 
 // ---------------------------------------------------------------------------
 // Fixture: a minimal valid manifest mirroring the checked-in v2.4.0 inventory
-// (14 presets, 16 custom, 30 slots, 5 combos). Mutations in the tests start
+// (14 presets, 16 custom, 37 slots, 5 combos). Mutations in the tests start
 // from this baseline so each rule fires against a real-shaped document.
 // ---------------------------------------------------------------------------
 
@@ -199,8 +199,8 @@ describe('source extractors read real constants', () => {
     'utf8',
   );
 
-  it('extracts the 34 protocol motion slots', () => {
-    assert.equal(extractStringArray(performanceSrc, 'DEFAULT_MOTION_SLOTS').length, 34);
+  it('extracts the 37 protocol motion slots', () => {
+    assert.equal(extractStringArray(performanceSrc, 'DEFAULT_MOTION_SLOTS').length, 37);
   });
 
   it('extracts the 5 combo fallback mood entries', () => {

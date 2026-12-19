@@ -313,19 +313,23 @@
       "armSpaceOffsetDeg": 3
     },
     "small_fist_pump": {
-      "fbx": "small_fist_pump.fbx",
+      "fbx": "small_fist_pump__s13.fbx",
       "output": "small_fist_pump.vrma",
       "loop": false,
       "groundMode": "standing_ground",
+      "channels": ["torsoSpine", "rightArm"],
+      "postureConstraint": "any",
       "clearHorizontalDrift": true,
       "loopBlendRatio": 0,
       "armSpaceOffsetDeg": 3
     },
     "wave_dismissive": {
-      "fbx": "wave_dismissive.fbx",
+      "fbx": "wave_dismissive__s13.fbx",
       "output": "wave_dismissive.vrma",
       "loop": false,
       "groundMode": "standing_ground",
+      "channels": ["rightArm", "headGaze"],
+      "postureConstraint": "any",
       "clearHorizontalDrift": true,
       "loopBlendRatio": 0,
       "armSpaceOffsetDeg": 3
@@ -380,6 +384,40 @@
       "loop": false,
       "groundMode": "standing_ground",
       "channels": ["torsoSpine", "leftArm", "rightArm", "headGaze"],
+      "postureConstraint": "any",
+      "clearHorizontalDrift": true,
+      "loopBlendRatio": 0,
+      "armSpaceOffsetDeg": 3
+    },
+    "drink_sip": {
+      "fbx": "drink_sip__s7.fbx",
+      "output": "drink_sip.vrma",
+      "loop": false,
+      "groundMode": "standing_ground",
+      "channels": ["torsoSpine", "rightArm", "headGaze"],
+      "postureConstraint": "any",
+      "handFaceContact": true,
+      "clearHorizontalDrift": true,
+      "loopBlendRatio": 0,
+      "armSpaceOffsetDeg": 3
+    },
+    "sigh_relax": {
+      "fbx": "sigh_relax__s7.fbx",
+      "output": "sigh_relax.vrma",
+      "loop": false,
+      "groundMode": "standing_ground",
+      "channels": ["torsoSpine", "lowerBody", "headGaze"],
+      "postureConstraint": "any",
+      "clearHorizontalDrift": true,
+      "loopBlendRatio": 0,
+      "armSpaceOffsetDeg": 3
+    },
+    "listen_head_tilt": {
+      "fbx": "listen_head_tilt__s7.fbx",
+      "output": "listen_head_tilt.vrma",
+      "loop": false,
+      "groundMode": "standing_ground",
+      "channels": ["torsoSpine", "headGaze"],
       "postureConstraint": "any",
       "clearHorizontalDrift": true,
       "loopBlendRatio": 0,

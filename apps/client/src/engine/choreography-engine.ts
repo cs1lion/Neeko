@@ -301,7 +301,10 @@ function isMotionSlot(v?: string): v is ChoreographyMotionSlot {
     v === 'idle_relaxed_shift' ||
     v === 'sit_chin_rest' ||
     v === 'hair_tuck_shy' ||
-    v === 'stretch_desk'
+    v === 'stretch_desk' ||
+    v === 'drink_sip' ||
+    v === 'sigh_relax' ||
+    v === 'listen_head_tilt'
   );
 }
 
