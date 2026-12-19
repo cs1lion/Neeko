@@ -13,7 +13,7 @@
 
 阻塞由两层叠加构成：
 
-1. **平台配额层（实测证据）**：Colab 账号 `cs1lion2026@gmail.com` 余额 `0.00 compute units`；L4 / A100 / G4 / H100 四档均被后端 `rejected accelerator`，仅 T4（`15360 MiB`）可分配。
+1. **平台配额层（实测证据）**：Colab 账号 `<redacted-colab-account>` 余额 `0.00 compute units`；L4 / A100 / G4 / H100 四档均被后端 `rejected accelerator`，仅 T4（`15360 MiB`）可分配。
 2. **模型显存层（官方依据 + 推算）**：官方 GitHub README Model Zoo 标注 Lite 0.46B 最低 **24GB** VRAM（Standard 1.0B 26GB）；T4 15.36GB 低于官方地板。脚本加载路径会同时加载 CLIP-L 与 Qwen3-8B（bf16 ≈16GB，推算值，非实测 OOM），即便补齐权重也装不进 T4。
 
 需要修正/补充的口径（见 §4.4）：记录在案的崩溃是**权重未 provisioning 的 OSError**，不是观测到的 OOM；Qwen3-8B 显存超限是一致性推算。
@@ -72,7 +72,7 @@
 
   ```
   Auth provider: oauth2
-  Email:         cs1lion2026@gmail.com
+  Email:         <redacted-colab-account>
   Audience:      764086051850-6qr4p6gpi6hn506pt8ejuq83di341hur.apps.googleusercontent.com
   Scopes:
     - email
@@ -365,7 +365,7 @@
 
 ## r2-7 Colab 账号与会话只读复核
 
-- `colab whoami`：`Email: gy59321508@gmail.com`（高额度账号，与自述一致）。
+- `colab whoami`：`Email: <redacted-colab-account>`（高额度账号，与自述一致）。
 - `colab usage`：`Current balance: 183.07 compute units`、`Usage rate: 0.00/hr`、`Active assignments: 0`。
 - `colab sessions`：`No active sessions found on server.`（r1 遗留的 assignments=1 存疑项已归零，无残留计费运行时）。
 

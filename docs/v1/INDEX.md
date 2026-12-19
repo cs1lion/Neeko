@@ -1,6 +1,6 @@
 # Neeko V1（Task 01–04）产物归档与索引
 
-> 更新时间：2026-12-18（Task 02 已在 `gy59321508@gmail.com` / L4 跑通并开 PR #106；Task 02 独立复核 r2 = PASS WITH ISSUES，归档已同步）
+> 更新时间：2026-12-18（Task 02 已在 `<redacted-colab-account>` / L4 跑通并开 PR #106；Task 02 独立复核 r2 = PASS WITH ISSUES，归档已同步）
 > 本目录是 V1 工作线的**独立归档快照**，刻意与主线功能开发（PR #102 / #103、闭环线等）隔离；
 > 分支：`feat/v1-01-04-archive`，worktree：`D:\Neeko-project-v1-archive`。
 
@@ -39,9 +39,9 @@
 
 Task 01 独立复核记录：`docs/v1/reviews/review-task01.md`（Organizer 工作区原件已同步；3 轮复核，最终 **PASS WITH ISSUES**，无 Blocker；保留项：真实浏览器 VRM+Live2D 实机渲染录屏 A/B 未做、整句目标元音标注口径、Fish reference voiceId 是否公开待确认、校准集内 78.6% 仅供参考）。
 
-### 2.2 Task 02 — Motion Factory 2.0（已入 PR #106，Colab `gy59321508@gmail.com`）
+### 2.2 Task 02 — Motion Factory 2.0（已入 PR #106，Colab `<redacted-colab-account>`）
 
-Colab 实跑：账号 `gy59321508@gmail.com`；硬件 **L4**；同一会话先 `--mode smoke` 再 `--mode batch --seeds 1`，**12 成功 / 0 失败**（`batch_summary.txt`）；余额 185.26 → 183.07 CU，`Active assignments 0`，会话已全部 `colab stop --all`。精确 Colab 墙钟分钟数未记录（不臆造）。
+Colab 实跑：账号 `<redacted-colab-account>`；硬件 **L4**；同一会话先 `--mode smoke` 再 `--mode batch --seeds 1`，**12 成功 / 0 失败**（`batch_summary.txt`）；余额 185.26 → 183.07 CU，`Active assignments 0`，会话已全部 `colab stop --all`。精确 Colab 墙钟分钟数未记录（不臆造）。
 
 规范位置（PR #106 分支 `feat/v1-02-motion-factory@bb28cd8`）：
 
@@ -83,7 +83,7 @@ Task 02 独立复核记录：`docs/v1/reviews/review-task02.md`（r1 阻塞事�
 ### 2.4 流程文档（仅本地，不入库）
 
 - `D:\Neeko-project\docs\HANDOFF_V1_EXPERIENCE_AND_COLAB_20261218.md`（前序会话交接；按约束未提交）。
-- 复核报告原件（Organizer 工作区）：`C:\Users\18712\AppData\Local\DoubaoWork\User Data\Profile 4\.doubaowork\agent_mode\workspace\.sessions\38461154076836354\agents\o_000bMj1Ovq7\review-task01.md`、`review-task02.md`；已同步副本到 `docs/v1/reviews/`。
+- 复核报告原件（Organizer 工作区）：`<local-review-artifact>/review-task01.md`、`review-task02.md`；已同步副本到 `docs/v1/reviews/`。
 
 ## 3. 复现命令
 
@@ -131,7 +131,7 @@ pnpm capabilities:check
 node --test scripts/ci/check-capabilities.test.mjs
 # 5) 双 VRM 黏土剪影渲染（本机 Blender 无头，产物在 data\dual_vrm_sheets\ 与 C:\data\dual_vrm\）
 python data\render_motion_frames.py
-# 6) Colab 重跑（消费额度；账号须为 gy59321508@gmail.com，余额查询见 WSL）
+# 6) Colab 重跑（消费额度；账号须为 <redacted-colab-account>，余额查询见 WSL）
 wsl -d Ubuntu-26.04 -- bash -lc "colab whoami && colab usage"
 # runner CLI 入口与参数见 scripts/colab/hy_motion_factory_v2.py 顶部说明（--mode smoke / --mode batch --seeds 1）
 ```
@@ -146,7 +146,7 @@ wsl -d Ubuntu-26.04 -- bash -lc "colab whoami && colab usage"
 | `artifacts/task01/lipsync-ab-timeline.svg` | 同 §2.1 规范文件 |
 | `artifacts/task01/wav-manifest.sha256` | `b07a8b8a80c5f780a32c3beef3591fa978ab4bc5a0b9c8fa564680d26ba66fc2`（内含 105 条 WAV 逐文件校验行） |
 | `reviews/review-task01.md` | `c92e86a5c6f88b9782c86558ef905155c146b65a598cb75140de87a38b6820a8` |
-| `reviews/review-task02.md` | `b48f96aa6b73a1d9ffe77a6dff822c4fe37fd4eb6444241e1bfbbc163e0e0efd`（r1 阻塞核验 + r2 交付复核，最终 PASS WITH ISSUES） |
+| `reviews/review-task02.md` | `2ad85d7f0ace23f72948c2a3c5b4a9758e8ee9dd18ead644a3a815ac73e026db`（r1 阻塞核验 + r2 交付复核，最终 PASS WITH ISSUES） |
 | `artifacts/task02/dual_vrm_REPORT.md` | `7b6549db80d8eadf64ce0eec391bae4fe666f70903df5dbfbbe6688bb8c9547b` |
 | `artifacts/task02/retarget_config_patch.json` | `ff4764f20a787016601bc0337f53ace330c02e36da5b9aa08f35ce5f3c5d5d22` |
 | `artifacts/task02/capabilities_patch.json` | `93db77cd995d1b8b2ae64147c3c5d34e284e27e92f1087bfcec052cd8ea7a147` |
