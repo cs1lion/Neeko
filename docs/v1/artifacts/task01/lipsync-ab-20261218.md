@@ -1,6 +1,6 @@
 # Neeko V1 Task 01 — 同一真实 TTS 音频 VRM + Live2D 口型 A/B 对比
 
-- 生成时间：2026-12-19T00:08:47.905Z
+- 生成时间：2026-12-19T00:17:16.376Z
 - 音频：Fish 真实 TTS 24 kHz WAV，保留测试集 35 条（`data/lipsync-calibration`，已 gitignore）；分析前重采样至 48000 Hz（对齐浏览器 `AudioContext` 原生采样率，默认质心与校准质心使用同一份重采样音频）
 - 配置文件：`apps/client/public/profiles/neeko-voice-profile.json`（voiceProvider=`fish`，sampleRateHz=48000）
 - 管线：复算线上播放采样器与 VRM 口型数学，并在 Live2D 侧比较 `mapVisemeWeightsToLive2DLipSync` + `solveMouthPose` 的 solver 输出；该离线报告不包含 AvatarRuntime 的逐帧弹簧平滑。`AnalyserNode` 使用 fftSize=512 / Blackman 窗 / smoothing=0.65 / hop=256，采样门限 noiseFloor=0.012、gainScale=5.5，口型形状常量直接取自 `VOWEL_SHAPES`。连续均值统一以 gate > 0.01 的 active 帧为分母。
