@@ -269,7 +269,10 @@ function evaluateUtterance(item: LipSyncCorpusItem, trace: ArmTrace) {
     }
   }
 
-  const voiced = Math.max(1, trace.voicedFrames);
+  // Aggregate continuous metrics over the same active gate used by the
+  // production sampler. voicedFrames is a stricter RMS diagnostic gate and
+  // must not be used as the denominator for frames accumulated above.
+  const activeFrames = Math.max(1, trace.frames.filter((f) => f.gate > 0.01).length);
   const spectralPred = dominantViseme(votes);
   const vrmPred = dominantViseme(vrmVotes);
   let live2dPred: Live2DVowel = 'a';
@@ -296,10 +299,11 @@ function evaluateUtterance(item: LipSyncCorpusItem, trace: ArmTrace) {
     vrmHit: vrmPred === item.vowel,
     live2dPred,
     live2dHit: live2dPred === targetKey,
-    vrmTargetShare: vrmTargetShareSum / voiced,
+    activeFrames,
+    vrmTargetShare: vrmTargetShareSum / activeFrames,
     vrmFrameHitRate: matchedVrmFrames / voicedAll,
     vrmMeanL1Step: vrmL1Steps > 0 ? vrmL1StepSum / vrmL1Steps : 0,
-    live2dTargetShapeDist: live2dTargetShapeDist / voiced,
+    live2dTargetShapeDist: live2dTargetShapeDist / activeFrames,
     live2dFrameHitRate: matchedLive2DFrames / voicedAll,
     live2dMeanOpenY: targetOpenY / Math.max(1, matchedVrmFrames),
     live2dMeanWidthX: targetWidthX / Math.max(1, matchedVrmFrames),
@@ -533,7 +537,7 @@ async function main(): Promise<void> {
   mdLines.push(`- 生成时间：${report.generatedAt}`);
   mdLines.push(`- 音频：Fish 真实 TTS 24 kHz WAV，保留测试集 ${report.heldOutUtterances} 条（\`${inputDir}\`，已 gitignore）；分析前重采样至 ${profile.sampleRateHz} Hz（对齐浏览器 \`AudioContext\` 原生采样率，默认质心与校准质心使用同一份重采样音频）`);
   mdLines.push(`- 配置文件：\`${profilePath}\`（voiceProvider=\`${profile.voiceProvider}\`，sampleRateHz=${profile.sampleRateHz}）`);
-  mdLines.push('- 管线：与线上 \`VoiceSessionController\` 播放口型完全一致的离线复算（\`AnalyserNode\` fftSize=512 / Blackman 窗 / smoothing=0.65 / hop=256；采样门限 noiseFloor=0.012、gainScale=5.5；VRM 走 \`LipSyncEngine\`，Live2D 走 \`mapVisemeWeightsToLive2DLipSync\` + \`solveMouthPose\`，口型形状常量直接取自 \`VOWEL_SHAPES\`）。');
+  mdLines.push('- 管线：复算线上播放采样器与 VRM 口型数学，并在 Live2D 侧比较 \`mapVisemeWeightsToLive2DLipSync\` + \`solveMouthPose\` 的 solver 输出；该离线报告不包含 AvatarRuntime 的逐帧弹簧平滑。\`AnalyserNode\` 使用 fftSize=512 / Blackman 窗 / smoothing=0.65 / hop=256，采样门限 noiseFloor=0.012、gainScale=5.5，口型形状常量直接取自 \`VOWEL_SHAPES\`。连续均值统一以 gate > 0.01 的 active 帧为分母。');
   mdLines.push('');
   mdLines.push('## 1. 汇总对比（默认质心 → 校准质心）');
   mdLines.push('');
