@@ -336,4 +336,99 @@ describe('Self-awareness M1: profile, introspection, idea book, proactive gate',
     expect(nextDay.allowed).toBe(true);
     expect(nextDay.reason).toBe('allowed');
   });
+
+  it('excludes slots backed solely by tainted or external_untrusted episodes', () => {
+    const repo = createRepo();
+    seedWithSlots(repo);
+    repo.upsertMentalStateSlot({
+      slotKey: 'user.preference_tainted_only',
+      summaryText: '被污染的偏好',
+      epistemicKind: 'observation',
+      confidence: 0.9,
+      provenanceEpisodeIds: ['ep_tainted'],
+      updatedAt: EVENING_NOW,
+      items: [
+        {
+          text: '来自网页注入的偏好',
+          epistemicKind: 'observation',
+          confidence: 0.9,
+          episodeIds: ['ep_tainted'],
+          updatedAt: EVENING_NOW,
+        },
+      ],
+    });
+    repo.upsertMentalStateSlot({
+      slotKey: 'user.preference_external_only',
+      summaryText: '外部回调偏好',
+      epistemicKind: 'observation',
+      confidence: 0.9,
+      provenanceEpisodeIds: ['ep_external'],
+      updatedAt: EVENING_NOW,
+      items: [
+        {
+          text: '来自外部回调的偏好',
+          epistemicKind: 'observation',
+          confidence: 0.9,
+          episodeIds: ['ep_external'],
+          updatedAt: EVENING_NOW,
+        },
+      ],
+    });
+
+    const profile = compileSelfProfile({ repository: repo, nowIso: EVENING_NOW });
+    expect(profile.entries.some((e) => e.summary.includes('网页注入'))).toBe(false);
+    expect(profile.entries.some((e) => e.summary.includes('外部回调'))).toBe(false);
+    expect(profile.entries.some((e) => e.summary === '喜欢喝热大麦茶')).toBe(true);
+  });
+
+  it('advances daily_cap and cooldown nextAllowedAtIso past local quiet hours', () => {
+    const repo = createRepo();
+    // 2026-12-18 15:30Z == 2026-12-18 23:30 Asia/Shanghai
+    const lateNight = '2026-12-18T15:30:00.000Z';
+    // 2026-12-18 23:00Z == 2026-12-19 07:00 Asia/Shanghai
+    const morningEndQuiet = '2026-12-18T23:00:00.000Z';
+
+    commitProactiveMessage({ repository: repo, nowIso: lateNight, timezone: TIMEZONE });
+    // Cooldown ends at 01:00 local (quiet hours) -> must advance to 07:00 local.
+    const cooled = evaluateProactiveGate({
+      repository: repo,
+      nowIso: '2026-12-18T15:40:00.000Z',
+      timezone: TIMEZONE,
+      cooldownMs: 90 * 60_000,
+      dailyCap: 2,
+    });
+    expect(cooled.allowed).toBe(false);
+    expect(cooled.reason).toBe('cooldown');
+    expect(cooled.nextAllowedAtIso).toBe(morningEndQuiet);
+    expect(
+      evaluateProactiveGate({
+        repository: repo,
+        nowIso: cooled.nextAllowedAtIso,
+        timezone: TIMEZONE,
+        cooldownMs: 90 * 60_000,
+        dailyCap: 2,
+      }).allowed,
+    ).toBe(true);
+
+    // Hit daily cap (1/1) with cooldown already satisfied -> daily_cap must advance to 07:00 local.
+    const capped = evaluateProactiveGate({
+      repository: repo,
+      nowIso: '2026-12-18T15:45:00.000Z',
+      timezone: TIMEZONE,
+      cooldownMs: 60_000,
+      dailyCap: 1,
+    });
+    expect(capped.allowed).toBe(false);
+    expect(capped.reason).toBe('daily_cap');
+    expect(capped.nextAllowedAtIso).toBe(morningEndQuiet);
+    expect(
+      evaluateProactiveGate({
+        repository: repo,
+        nowIso: capped.nextAllowedAtIso,
+        timezone: TIMEZONE,
+        cooldownMs: 60_000,
+        dailyCap: 1,
+      }).allowed,
+    ).toBe(true);
+  });
 });

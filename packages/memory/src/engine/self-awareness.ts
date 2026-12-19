@@ -156,6 +156,7 @@ export function compileSelfProfile(options: {
       characterId,
     });
     const cleanIds = cleanEpisodes.map((episode) => episode.id);
+    if (cleanIds.length === 0) continue;
 
     const summary =
       sourceItems[0]?.text.trim() || slot.summaryText.trim();
@@ -462,6 +463,15 @@ function loadGateRecord(
   };
 }
 
+/** Advances a candidate timestamp out of local quiet hours (00:00–07:00). */
+function advancePastQuietHours(candidateMs: number, timezone: string): number {
+  const candidateParts = localParts(candidateMs, timezone);
+  if (candidateParts.hour >= QUIET_HOUR_START && candidateParts.hour < QUIET_HOUR_END) {
+    return localWallToUtcMs(candidateParts, QUIET_HOUR_END, 0, timezone);
+  }
+  return candidateMs;
+}
+
 /**
  * Evaluates whether a proactive message may go out. The gate only covers
  * message-class nudges; any outward write/destructive action still requires
@@ -500,14 +510,23 @@ export function evaluateProactiveGate(options: {
       return {
         allowed: false,
         reason: 'cooldown',
-        nextAllowedAtIso: new Date(lastMs + cooldownMs).toISOString(),
+        nextAllowedAtIso: new Date(
+          advancePastQuietHours(lastMs + cooldownMs, timezone),
+        ).toISOString(),
       };
     }
   }
 
   if (record.count >= dailyCap) {
-    const nextMidnightMs = localWallToUtcMs(parts, 24, 0, timezone);
-    return { allowed: false, reason: 'daily_cap', nextAllowedAtIso: new Date(nextMidnightMs).toISOString() };
+    const nextAllowedMs = advancePastQuietHours(
+      localWallToUtcMs(parts, 24, 0, timezone),
+      timezone,
+    );
+    return {
+      allowed: false,
+      reason: 'daily_cap',
+      nextAllowedAtIso: new Date(nextAllowedMs).toISOString(),
+    };
   }
 
   return { allowed: true, reason: 'allowed' };
