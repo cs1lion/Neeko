@@ -1,4 +1,8 @@
-import type { EmotionState, MentalStateSlotRecord } from '@neeko/protocol';
+import type {
+  EmotionState,
+  IntrospectionReply,
+  MentalStateSlotRecord,
+} from '@neeko/protocol';
 import type { MemoryRepository } from '../contracts/ports.js';
 import {
   activeUnresolvedSlotItems,
@@ -556,4 +560,143 @@ export function commitProactiveMessage(options: {
   };
   repository.setSystemState(PROACTIVE_GATE_STATE_KEY, next);
   return next;
+}
+
+// =============================================================================
+// Introspection Q&A: deterministic, grounded first-person reply
+// =============================================================================
+
+type SelfQuestionTopic = 'mood' | 'preference' | 'identity' | 'stance' | 'relationship';
+
+const SELF_STATE_CUE_PATTERNS: readonly { readonly topic: SelfQuestionTopic; readonly re: RegExp }[] = [
+  { topic: 'mood', re: /你在想|在想什么|怎么想|心情|感觉|情绪|最近怎么样|怎么了|how do you feel|what are you thinking/i },
+  { topic: 'preference', re: /你喜欢|喜欢什么|偏好|爱吃|爱喝|\b(?:do you like|what do you like|your preference|do you prefer)\b/i },
+  { topic: 'identity', re: /你是谁|身份|你叫什么|who are you/i },
+  { topic: 'stance', re: /为什么这么做|你为什么|立场|原则|态度|价值观|\bwhy (?:did|do) you\b/i },
+  { topic: 'relationship', re: /关系|相处|默契|主人|搭档|relationship/i },
+];
+
+/**
+ * Heuristic classifier for self-state questions ("现在在想什么 / 为什么这么做 /
+ * 喜欢什么"). Pure and offline; a false negative simply falls through to the
+ * regular persona prompt.
+ */
+export function classifySelfStateQuestion(text: string): boolean {
+  const normalized = text.trim();
+  if (!normalized) return false;
+  return SELF_STATE_CUE_PATTERNS.some(({ re }) => re.test(normalized));
+}
+
+function classifyTopic(text: string): SelfQuestionTopic {
+  for (const { topic, re } of SELF_STATE_CUE_PATTERNS) {
+    if (re.test(text)) return topic;
+  }
+  return 'mood';
+}
+
+const TOPIC_AXIS: Record<Exclude<SelfQuestionTopic, 'mood'>, SelfProfileAxis> = {
+  preference: 'preference',
+  identity: 'identity',
+  stance: 'stance',
+  relationship: 'relationship',
+};
+
+/**
+ * Composes a first-person reply strictly from the compiled introspection
+ * context. The composer never invents facts: when no entry matches the topic
+ * it falls back to available entries and marks `lowConfidence`. Citations are
+ * the provenance episode IDs behind the spoken facts.
+ */
+export function composeIntrospectionReply(
+  context: IntrospectionContext,
+  question: string,
+): IntrospectionReply {
+  const topic = classifyTopic(question);
+  const entries = context.profileEntries.filter((entry) => !entry.superseded);
+  const cited = new Set<string>();
+  const sentences: string[] = [];
+
+  if (topic === 'mood') {
+    const mood = context.mood;
+    sentences.push(
+      `我现在的状态：愉悦 ${mood.valence.toFixed(2)}，兴奋 ${mood.arousal.toFixed(2)}，亲近感 ${mood.affection.toFixed(2)}。`,
+    );
+    if (mood.activeMoment) {
+      sentences.push(`此刻${mood.activeMoment.reason}。`);
+    }
+    for (const episode of context.relevantEpisodes) cited.add(episode.episodeId);
+  } else {
+    const axis = TOPIC_AXIS[topic];
+    const matched = entries.filter((entry) => entry.axis === axis);
+    const spoken = matched.length > 0 ? matched : entries.slice(0, 2);
+    for (const entry of spoken) {
+      sentences.push(entry.summary);
+      for (const episodeId of entry.provenanceEpisodeIds) cited.add(episodeId);
+    }
+    if (matched.length === 0 && entries.length > 0) {
+      sentences.push('（这部分我手头的依据还不够扎实。）');
+    }
+  }
+
+  for (const loop of context.openLoops.slice(0, 1)) {
+    sentences.push(`还惦记着：${loop.text}。`);
+  }
+
+  const lowConfidence = entries.length === 0 ||
+    (topic !== 'mood' && !entries.some((entry) => entry.axis === TOPIC_AXIS[topic]));
+
+  return {
+    reply: sentences.join(' '),
+    citedEpisodeIds: [...cited],
+    lowConfidence,
+    matchedTopic: topic,
+  };
+}
+
+// =============================================================================
+// Proactive candidate closed loop (no external send)
+// =============================================================================
+
+export interface ProactiveCandidateResult {
+  readonly gate: ProactiveGateResult;
+  readonly idea: IdeaNote | null;
+}
+
+/**
+ * Runs the proactive gate over an internal candidate. When denied, nothing is
+ * written. When allowed, the candidate is recorded as a drafted idea and the
+ * gate quota is consumed. This never performs an external write: any outward
+ * action still routes through DeferredApproval, and untrusted inputs must not
+ * become candidates.
+ */
+export function recordProactiveCandidate(options: {
+  readonly repository: MemoryRepository;
+  readonly id: string;
+  readonly origin: IdeaOrigin;
+  readonly text: string;
+  readonly moodHint?: string;
+  readonly provenanceEpisodeIds?: readonly string[];
+  readonly nowIso?: string;
+  readonly timezone?: string;
+  readonly cooldownMs?: number;
+  readonly dailyCap?: number;
+}): ProactiveCandidateResult {
+  const gate = evaluateProactiveGate(options);
+  if (!gate.allowed) return { gate, idea: null };
+
+  const idea = addIdea({
+    repository: options.repository,
+    id: options.id,
+    origin: options.origin,
+    text: options.text,
+    moodHint: options.moodHint,
+    provenanceEpisodeIds: options.provenanceEpisodeIds,
+    nowIso: options.nowIso,
+  });
+  commitProactiveMessage({
+    repository: options.repository,
+    nowIso: options.nowIso,
+    timezone: options.timezone,
+  });
+  return { gate, idea };
 }

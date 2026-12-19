@@ -4,10 +4,13 @@ import { SqliteMemoryRepository } from '../index.js';
 import {
   addIdea,
   buildIntrospectionContext,
+  classifySelfStateQuestion,
   commitProactiveMessage,
   compileSelfProfile,
+  composeIntrospectionReply,
   evaluateProactiveGate,
   listIdeas,
+  recordProactiveCandidate,
   updateIdeaStatus,
 } from '../engine/self-awareness.js';
 
@@ -335,6 +338,97 @@ describe('Self-awareness M1: profile, introspection, idea book, proactive gate',
     });
     expect(nextDay.allowed).toBe(true);
     expect(nextDay.reason).toBe('allowed');
+  });
+
+  it('classifies self-state questions and ignores ordinary requests', () => {
+    expect(classifySelfStateQuestion('你现在在想什么？')).toBe(true);
+    expect(classifySelfStateQuestion('你喜欢什么？')).toBe(true);
+    expect(classifySelfStateQuestion('你是谁？')).toBe(true);
+    expect(classifySelfStateQuestion('你为什么这么做？')).toBe(true);
+    expect(classifySelfStateQuestion('What do you like?')).toBe(true);
+    expect(classifySelfStateQuestion('Why did you say that?')).toBe(true);
+    expect(classifySelfStateQuestion('帮我查一下今天的天气')).toBe(false);
+    expect(classifySelfStateQuestion('likely')).toBe(false);
+    expect(classifySelfStateQuestion('unlike')).toBe(false);
+    expect(classifySelfStateQuestion('为什么 CI 挂了')).toBe(false);
+    expect(classifySelfStateQuestion('why did tests fail')).toBe(false);
+    expect(classifySelfStateQuestion('')).toBe(false);
+  });
+
+  it('composes a grounded first-person reply with citations, no invented facts', () => {
+    const repo = createRepo();
+    seedWithSlots(repo);
+    const context = buildIntrospectionContext({
+      repository: repo,
+      moodState: makeMood(),
+      nowIso: EVENING_NOW,
+    });
+
+    const preference = composeIntrospectionReply(context, '你喜欢什么？');
+    expect(preference.reply).toContain('喜欢喝热大麦茶');
+    expect(preference.citedEpisodeIds).toEqual(['ep_trusted']);
+    expect(preference.lowConfidence).toBe(false);
+    expect(preference.matchedTopic).toBe('preference');
+
+    const identity = composeIntrospectionReply(context, '你是谁？');
+    expect(identity.reply).toContain('我是 Neeko');
+    expect(identity.lowConfidence).toBe(false);
+
+    const mood = composeIntrospectionReply(context, '现在心情怎么样？');
+    expect(mood.reply).toContain('愉悦 0.35');
+    expect(mood.citedEpisodeIds).toContain('ep_trusted');
+  });
+
+  it('records a proactive candidate only when the gate allows; denied leaves no trace', () => {
+    const repo = createRepo();
+    seedWithSlots(repo);
+
+    // Quiet hours: denied, no idea written.
+    const quiet = recordProactiveCandidate({
+      repository: repo,
+      id: 'cand_quiet',
+      origin: 'curiosity',
+      text: '深夜想跟主人说句话',
+      nowIso: QUIET_NOW,
+      timezone: TIMEZONE,
+      cooldownMs: 90 * 60_000,
+      dailyCap: 2,
+    });
+    expect(quiet.gate.allowed).toBe(false);
+    expect(quiet.idea).toBeNull();
+    expect(listIdeas(repo)).toHaveLength(0);
+
+    // Evening: allowed, candidate drafted and quota consumed.
+    const allowed = recordProactiveCandidate({
+      repository: repo,
+      id: 'cand_evening',
+      origin: 'reflection',
+      text: '想跟主人聊聊今天调链路的感觉',
+      provenanceEpisodeIds: ['ep_trusted'],
+      nowIso: EVENING_NOW,
+      timezone: TIMEZONE,
+      cooldownMs: 90 * 60_000,
+      dailyCap: 2,
+    });
+    expect(allowed.gate.allowed).toBe(true);
+    expect(allowed.idea?.status).toBe('drafted');
+    expect(allowed.idea?.provenanceEpisodeIds).toEqual(['ep_trusted']);
+    expect(listIdeas(repo)).toHaveLength(1);
+
+    // Immediate retry still inside cooldown: denied, no second idea.
+    const cooled = recordProactiveCandidate({
+      repository: repo,
+      id: 'cand_cooled',
+      origin: 'curiosity',
+      text: '又冒出来一个念头',
+      nowIso: '2026-12-18T12:40:00.000Z',
+      timezone: TIMEZONE,
+      cooldownMs: 90 * 60_000,
+      dailyCap: 2,
+    });
+    expect(cooled.gate.allowed).toBe(false);
+    expect(cooled.idea).toBeNull();
+    expect(listIdeas(repo)).toHaveLength(1);
   });
 
   it('excludes slots backed solely by tainted or external_untrusted episodes', () => {

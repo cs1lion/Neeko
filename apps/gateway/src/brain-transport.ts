@@ -15,6 +15,8 @@ import {
   DeskBriefResponseSchema,
   FastRecallResponseSchema,
   SessionSnapshotSchema,
+  SelfAwarenessViewSchema,
+  IntrospectionReplySchema,
   VoiceContextSnapshotSchema,
   type BrainWakeController,
   type DeskBriefResponse,
@@ -22,6 +24,8 @@ import {
   type FastRecallRequest,
   type FastRecallResponse,
   type InboxEvent,
+  type IntrospectionReply,
+  type SelfAwarenessView,
   type SessionSnapshot,
   type SimulateEventRequest,
   type VoiceContextSnapshot,
@@ -33,6 +37,8 @@ export interface BrainTransport {
   getSnapshot(): Promise<SessionSnapshot>;
   downloadArtifact?(jobId: string, file: string): Promise<Buffer | null>;
   getDeskBrief?(): Promise<DeskBriefResponse>;
+  getSelfAwareness?(): Promise<SelfAwarenessView>;
+  postSelfAwarenessReply?(question: string): Promise<IntrospectionReply>;
   getVoiceContext?(): Promise<VoiceContextSnapshot>;
   fastRecall?(input: FastRecallRequest, options?: { readonly signal?: AbortSignal }): Promise<FastRecallResponse>;
   enqueueEvent(event: InboxEvent): Promise<{ inserted: boolean }>;
@@ -191,6 +197,19 @@ export class HttpBrainTransport implements BrainTransport {
   public async getDeskBrief(): Promise<DeskBriefResponse> {
     const data = await this.requestJson('/internal/desk-brief', { method: 'GET' });
     return DeskBriefResponseSchema.parse(data);
+  }
+
+  public async getSelfAwareness(): Promise<SelfAwarenessView> {
+    const data = await this.requestJson('/internal/self-awareness', { method: 'GET' });
+    return SelfAwarenessViewSchema.parse(data);
+  }
+
+  public async postSelfAwarenessReply(question: string): Promise<IntrospectionReply> {
+    const data = await this.requestJson('/internal/self-awareness/reply', {
+      method: 'POST',
+      body: JSON.stringify({ question }),
+    });
+    return IntrospectionReplySchema.parse(data);
   }
 
   public async getVoiceContext(): Promise<VoiceContextSnapshot> {
