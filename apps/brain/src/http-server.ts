@@ -194,6 +194,12 @@ export class BrainHttpServer {
         return;
       }
 
+      if (method === 'GET' && url.pathname === '/internal/self-awareness') {
+        const view = await this.brain.getSelfAwarenessView();
+        sendJson(res, 200, view);
+        return;
+      }
+
       if (method === 'POST' && url.pathname === '/internal/mind/fast-recall') {
         const body = FastRecallRequestSchema.parse(await readJsonBody(req));
         const result = await this.brain.fastRecall(body);

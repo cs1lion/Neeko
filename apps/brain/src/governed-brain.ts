@@ -7,8 +7,12 @@ import {
   selectableSlotItems,
   slotExplicitlyReferencedInText,
   type ApplyLiveDeltaResult,
+  type IntrospectionContext,
+  type IdeaNote,
   type LiveDeltaSomaticEvent,
   type MemoryEngine,
+  type ProactiveGateResult,
+  type SelfProfile,
 } from '@neeko/memory';
 import {
   ATTR,
@@ -87,9 +91,13 @@ import {
 } from './memory-context.js';
 import { runImMindReasoner } from './mind-reasoner.js';
 import {
+  buildIntrospectionContext,
   cancelResolvedOpenLoopsFromText,
+  compileSelfProfile,
   compileSpeculativeWorkingSelf,
   computeNextMorningResumeIso,
+  evaluateProactiveGate,
+  listIdeas,
   scheduleOpenLoopFollowUp,
 } from '@neeko/memory';
 import {
@@ -215,6 +223,14 @@ function buildToolCallLoopKey(actionName: string, args: Record<string, unknown>)
 function toPublicApproval(record: StoredApprovalRecord): DeferredApproval {
   const { actionInvocation: _a, taskProgressId: _t, sourceEventId: _s, ...pub } = record;
   return DeferredApprovalSchema.parse(pub);
+}
+
+export interface SelfAwarenessView {
+  readonly generatedAt: string;
+  readonly profile: SelfProfile;
+  readonly introspection: IntrospectionContext;
+  readonly ideas: readonly IdeaNote[];
+  readonly gate: ProactiveGateResult;
 }
 
 /**
@@ -755,6 +771,26 @@ export class GovernedBrain extends AlwaysOnBrain {
 
   public getStore() {
     return this.brainStore;
+  }
+
+  /**
+   * M1 self-awareness view: grounded profile, introspection context, idea book
+   * and proactive-gate evaluation. Read-only; outward writes still route through
+   * DeferredApproval. Served at `GET /internal/self-awareness`.
+   */
+  public async getSelfAwarenessView(): Promise<SelfAwarenessView> {
+    const moodState = (await this.memoryStore.loadLiveMoodState(this.clock)).state;
+    const nowIso = this.clock.nowIso();
+    const repository = this.brainStore;
+    const profile = compileSelfProfile({ repository, nowIso });
+    const introspection = buildIntrospectionContext({
+      repository,
+      moodState,
+      nowIso,
+    });
+    const ideas = listIdeas(repository);
+    const gate = evaluateProactiveGate({ repository, nowIso, timezone: this.timezone });
+    return { generatedAt: nowIso, profile, introspection, ideas, gate };
   }
 
   public async getVoiceContext(): Promise<VoiceContextSnapshot> {
