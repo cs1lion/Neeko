@@ -270,8 +270,8 @@ C live-proxy upsample-48k frames + analyzer-48k:Top-1 57.1% (20/35)
 - 位置：`scripts/calibrate-lipsync-profile.ts:70-111`（HELD_OUT_TEST_ITEMS）；复跑 per-vowel calibrated：aa 0.714 / ih 0.857 / ou 0.286 / ee 0.429 / oh 0.286。
 - 依据：Top-1 是整句投票而非音素级识别，ou/oh 捕获偏弱；md 第 21 行已披露口径。准确率天花板天然偏粗，不宜对外表述为“逐帧音素识别率”。
 
-**Minor-6：入仓 profile 携带账号绑定的 Fish reference voice ID，需确认可公开。**
-- 位置：`apps/client/public/profiles/neeko-voice-profile.json:4`（`voiceId=d48d8cd2382e4ca19ab4f713c4cf96c4`）。
+**Minor-6：入仓 profile 携带账号绑定的 Fish reference voice ID，已在后续修订中移除。**
+- 位置：`apps/client/public/profiles/neeko-voice-profile.json:4`（`voiceId=neeko-cn-v1`）。
 - 依据：非密钥，但属账号相关标识；若 Fish 参考音色为私有/账号绑定，公开仓库暴露该 ID 需评估。该字段在运行时仅作元数据记录，不参与加载。
 
 **Minor-7：校准集内准确率 78.6% 为样本内结果，不得当作保留集成绩引用。**
@@ -478,7 +478,7 @@ silence out len 200 all zero true
 | Minor-3 | Live2D 形状常量镜像漂移 | **已修复** | `VOWEL_SHAPES` 导出并复用，副本删除 |
 | Minor-4 | 合成 100% 为自证分布，非真实指标 | **未变（保留）** | 脚本未改；报告/注释应继续标注“非真实准确率” |
 | Minor-5 | 整句标注粒度、ou/oh 偏弱 | **未变（保留）** | 48k 复跑 ou 0.286 / oh 0.286 仍偏弱；md 已披露口径 |
-| Minor-6 | 账号绑定 Fish reference voiceId 入仓待确认 | **未变（保留）** | `neeko-voice-profile.json:4` 仍内嵌 `d48d8cd2…`，非密钥但账号相关 |
+| Minor-6 | 账号绑定 Fish reference voiceId 入仓待确认 | **已闭环** | 公开 profile 已改用稳定别名 `neeko-cn-v1`，不再携带账号绑定标识 |
 | Minor-7 | 样本内 78.6% 不得当保留集成绩 | **未变（保留）** | 探针仅 gitignored；入仓评估块只报保留集 54.3%，引用 78.6% 须标 in-sample |
 
 ## R2.5 R2 新发现
@@ -611,7 +611,7 @@ node scripts/ci/run-typecheck.mjs
 - **保留 Minor（未变，后续择机）**：
   - Minor-4：合成 100% 为自证分布，非真实准确率；
   - Minor-5：整句标注粒度，ou/oh 偏弱（0.286）；
-  - Minor-6：账号绑定 Fish reference voiceId 入仓待确认；
+  - Minor-6：账号绑定 Fish reference voiceId 入仓待确认（已闭环，公开 profile 使用 `neeko-cn-v1`）；
   - Minor-7：样本内 78.6% 引用须标 in-sample。
 
 ## R3.5 第三轮结论

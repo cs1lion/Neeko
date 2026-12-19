@@ -37,7 +37,7 @@
 | A/B 时间线 SVG | `docs/eval-reports/lipsync-ab-timeline.svg` | `9ea2088ad24419e578a354ce1fe7264f25587ae9bb9a7ca473ef001e821bb41c` | 同上 | 已入 PR #104；归档快照同名 |
 | 真实 TTS 语料（本地，gitignored） | `D:\Neeko-project\data\lipsync-calibration\*.wav`（105 个）+ `run.log` | 逐文件见 `docs/v1/artifacts/task01/wav-manifest.sha256` | Fish TTS (`s2.1-pro-free`) 合成，24 kHz PCM | 仅本地；不进 git |
 
-Task 01 独立复核记录：`docs/v1/reviews/review-task01.md`（Organizer 工作区原件已同步；3 轮复核，最终 **PASS WITH ISSUES**，无 Blocker；保留项：真实浏览器 VRM+Live2D 实机渲染录屏 A/B 未做、整句目标元音标注口径、Fish reference voiceId 是否公开待确认、校准集内 78.6% 仅供参考）。
+Task 01 独立复核记录：`docs/v1/reviews/review-task01.md`（Organizer 工作区原件已同步；3 轮复核，最终 **PASS WITH ISSUES**，无 Blocker；保留项：真实浏览器 VRM+Live2D 实机渲染录屏 A/B 未做、整句目标元音标注口径、校准集内 78.6% 仅供参考；公开 profile 已使用稳定 voice alias）。
 
 ### 2.2 Task 02 — Motion Factory 2.0（已入 PR #106，Colab `<redacted-colab-account>`）
 
@@ -145,7 +145,7 @@ wsl -d Ubuntu-26.04 -- bash -lc "colab whoami && colab usage"
 | `artifacts/task01/lipsync-ab-20261218.md` | 同 §2.1 规范文件 |
 | `artifacts/task01/lipsync-ab-timeline.svg` | 同 §2.1 规范文件 |
 | `artifacts/task01/wav-manifest.sha256` | `b07a8b8a80c5f780a32c3beef3591fa978ab4bc5a0b9c8fa564680d26ba66fc2`（内含 105 条 WAV 逐文件校验行） |
-| `reviews/review-task01.md` | `c92e86a5c6f88b9782c86558ef905155c146b65a598cb75140de87a38b6820a8` |
+| `reviews/review-task01.md` | `9e59f664dac6bc4c0965d35d0709b88b7beeafc2d56168f2997e2e9f8767222d` |
 | `reviews/review-task02.md` | `2ad85d7f0ace23f72948c2a3c5b4a9758e8ee9dd18ead644a3a815ac73e026db`（r1 阻塞核验 + r2 交付复核，最终 PASS WITH ISSUES） |
 | `artifacts/task02/dual_vrm_REPORT.md` | `7b6549db80d8eadf64ce0eec391bae4fe666f70903df5dbfbbe6688bb8c9547b` |
 | `artifacts/task02/retarget_config_patch.json` | `ff4764f20a787016601bc0337f53ace330c02e36da5b9aa08f35ce5f3c5d5d22` |
