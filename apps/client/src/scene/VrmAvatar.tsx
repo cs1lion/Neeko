@@ -938,6 +938,24 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
           node.rotation.z = clamp(node.rotation.z + delta.z, lim.minZ, lim.maxZ);
         }
 
+        // Clamp wrist rotations to anatomical human comfort range (~±32° flex, ±25° yaw, ±30° roll)
+        // so retargeted clips (e.g. shoulder_shrug / small_fist_pump / facepalm_sigh) never bend wrists >90°.
+        const humanoidForWrists = asset.vrm.humanoid;
+        if (humanoidForWrists) {
+          const lHand = humanoidForWrists.getNormalizedBoneNode('leftHand');
+          if (lHand) {
+            lHand.rotation.x = clamp(lHand.rotation.x, -0.56, 0.56);
+            lHand.rotation.y = clamp(lHand.rotation.y, -0.44, 0.44);
+            lHand.rotation.z = clamp(lHand.rotation.z, -0.52, 0.52);
+          }
+          const rHand = humanoidForWrists.getNormalizedBoneNode('rightHand');
+          if (rHand) {
+            rHand.rotation.x = clamp(rHand.rotation.x, -0.56, 0.56);
+            rHand.rotation.y = clamp(rHand.rotation.y, -0.44, 0.44);
+            rHand.rotation.z = clamp(rHand.rotation.z, -0.52, 0.52);
+          }
+        }
+
         // Record final displayed bone quaternions for next frame's C1 velocity-continuous inertialization
         for (let i = 0; i < NORMALIZED_BONE_NAMES.length; i++) {
           const node = cachedBones.nodes[i];
