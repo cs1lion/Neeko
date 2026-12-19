@@ -510,7 +510,14 @@ export class EmbodimentArbiter {
       return { grantedChannels, blockedChannels: req.channels ?? meta.channels, guardFlags };
     }
 
-    const targetChannels = req.channels ?? meta.channels;
+    const requestedChannels = req.channels ?? meta.channels;
+    const targetChannels = requestedChannels.filter((channel) => meta.channels.includes(channel));
+    if (targetChannels.length !== requestedChannels.length) {
+      guardFlags.push('arbiter_motion_channel_mismatch');
+    }
+    if (targetChannels.length === 0) {
+      return { grantedChannels, blockedChannels: requestedChannels, guardFlags };
+    }
     const ground = groundClipForPosture(req.posture);
 
     // Posture safety: if seated & clip is stand_only, block lowerBody and degrade safely
