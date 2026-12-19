@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import type { Api, AssistantMessage, Model } from '@earendil-works/pi-ai';
 import { createModels, createProvider, type Models } from '@earendil-works/pi-ai/models';
@@ -31,6 +32,8 @@ import {
 } from '../verification-runner.js';
 
 const execFileAsync = promisify(execFile);
+const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
+const REAL_REPO_ROOT = path.resolve(THIS_DIR, '../../../..');
 
 async function initTempRepo(repoDir: string): Promise<string> {
   await fsp.mkdir(repoDir, { recursive: true });
@@ -540,4 +543,421 @@ describe('P0-B4b execution-domain deterministic verification runner & propagatio
       manager.abortAll();
     }
   });
+
+  it('builds full pnpm workspace overlay pointing @neeko/* to current worktree, supports offline store fallback on lockfile drift, and cleans up even when logDir creation throws', async () => {
+    const repoDir = path.join(tmpDir, 'repo-ws');
+    await fsp.mkdir(path.join(repoDir, 'packages', 'protocol', 'src'), { recursive: true });
+    await fsp.mkdir(path.join(repoDir, 'apps', 'brain', 'src'), { recursive: true });
+    await fsp.writeFile(
+      path.join(repoDir, 'package.json'),
+      JSON.stringify({ name: 'neeko-monorepo', private: true }),
+      'utf8',
+    );
+    await fsp.writeFile(path.join(repoDir, 'pnpm-lock.yaml'), 'lockfileVersion: 9.0\n', 'utf8');
+    await fsp.writeFile(
+      path.join(repoDir, 'packages', 'protocol', 'package.json'),
+      JSON.stringify({ name: '@neeko/protocol', dependencies: { zod: '3.25.76' } }),
+      'utf8',
+    );
+    await fsp.writeFile(
+      path.join(repoDir, 'packages', 'protocol', 'src', 'index.ts'),
+      "export const origin = 'base-repo';\n",
+      'utf8',
+    );
+    await fsp.writeFile(
+      path.join(repoDir, 'apps', 'brain', 'package.json'),
+      JSON.stringify({ name: '@neeko/brain', dependencies: { '@neeko/protocol': 'workspace:*' } }),
+      'utf8',
+    );
+    await initTempRepo(repoDir);
+
+    // Populate simulated pnpm isolated layout inside depsRoot (repoDir)
+    const zodReal = path.join(repoDir, 'node_modules', '.pnpm', 'zod@3.25.76', 'node_modules', 'zod');
+    await fsp.mkdir(zodReal, { recursive: true });
+    await fsp.writeFile(path.join(zodReal, 'index.js'), 'export const z = 1;\n', 'utf8');
+    await fsp.mkdir(path.join(repoDir, 'packages', 'protocol', 'node_modules'), { recursive: true });
+    fs.symlinkSync(
+      zodReal,
+      path.join(repoDir, 'packages', 'protocol', 'node_modules', 'zod'),
+      process.platform === 'win32' ? 'junction' : 'dir',
+    );
+    await fsp.mkdir(path.join(repoDir, 'apps', 'brain', 'node_modules', '@neeko'), {
+      recursive: true,
+    });
+    fs.symlinkSync(
+      path.join(repoDir, 'packages', 'protocol'),
+      path.join(repoDir, 'apps', 'brain', 'node_modules', '@neeko', 'protocol'),
+      process.platform === 'win32' ? 'junction' : 'dir',
+    );
+
+    const worktreeDir = path.join(tmpDir, 'wt-ws');
+    await execFileAsync(
+      'git',
+      ['worktree', 'add', worktreeDir, '-b', 'neeko-evo/job_ws', 'HEAD'],
+      { cwd: repoDir },
+    );
+    const { stdout: baseOut } = await execFileAsync('git', ['rev-parse', 'HEAD'], {
+      cwd: worktreeDir,
+    });
+    const baseCommit = baseOut.trim();
+    await fsp.writeFile(
+      path.join(worktreeDir, 'packages', 'protocol', 'src', 'index.ts'),
+      "export const origin = 'worktree-edited';\n",
+      'utf8',
+    );
+    await execFileAsync('git', ['add', '.'], { cwd: worktreeDir });
+    await execFileAsync('git', ['commit', '-m', 'edit protocol in worktree'], { cwd: worktreeDir });
+    const { stdout: headOut } = await execFileAsync('git', ['rev-parse', 'HEAD'], {
+      cwd: worktreeDir,
+    });
+    const headCommit = headOut.trim();
+
+    // 1. Overlay links zod from depsRoot AND redirects @neeko/protocol to CURRENT worktree
+    let resolvedProtocolTarget = '';
+    let resolvedProtocolContent = '';
+    let sawZodInProtocol = false;
+    const overlayReceipt = await runExecutionVerification({
+      jobId: 'job_ws',
+      requestId: 'self_dev:evo_ws',
+      workspaceDir: worktreeDir,
+      depsRoot: repoDir,
+      branchName: 'neeko-evo/job_ws',
+      baseCommit,
+      headCommit,
+      profile: 'L2',
+      commandExecutor: async (cmd): Promise<VerificationCommandExecResult> => {
+        if (cmd.id === 'typecheck') {
+          const protoLink = path.join(
+            worktreeDir,
+            'apps',
+            'brain',
+            'node_modules',
+            '@neeko',
+            'protocol',
+          );
+          resolvedProtocolTarget = fs.realpathSync(protoLink);
+          resolvedProtocolContent = fs.readFileSync(
+            path.join(protoLink, 'src', 'index.ts'),
+            'utf8',
+          );
+          sawZodInProtocol = fs.existsSync(
+            path.join(worktreeDir, 'packages', 'protocol', 'node_modules', 'zod', 'index.js'),
+          );
+        }
+        return { exitCode: 0, timedOut: false, outputTail: 'ok' };
+      },
+    });
+    expect(
+      overlayReceipt.passed,
+      overlayReceipt.commands.map((c) => `${c.id}:${c.passed}:${c.outputTail}`).join('\n'),
+    ).toBe(true);
+    expect(sawZodInProtocol).toBe(true);
+    expect(resolvedProtocolTarget).toBe(
+      fs.realpathSync(path.join(worktreeDir, 'packages', 'protocol')),
+    );
+    expect(resolvedProtocolContent).toContain('worktree-edited');
+    // Teardown removed all temporary node_modules overlays without touching repoDir
+    expect(fs.existsSync(path.join(worktreeDir, 'node_modules'))).toBe(false);
+    expect(fs.existsSync(path.join(worktreeDir, 'packages', 'protocol', 'node_modules'))).toBe(
+      false,
+    );
+    expect(fs.existsSync(path.join(worktreeDir, 'apps', 'brain', 'node_modules'))).toBe(false);
+    expect(fs.existsSync(path.join(zodReal, 'index.js'))).toBe(true);
+
+    // 2. If logDir points to an existing regular file and mkdirSync throws, overlay is STILL cleaned up
+    const blockingFile = path.join(tmpDir, 'not-a-dir');
+    await fsp.writeFile(blockingFile, 'file', 'utf8');
+    await expect(
+      runExecutionVerification({
+        jobId: 'job_ws_logfail',
+        requestId: 'self_dev:evo_ws_logfail',
+        workspaceDir: worktreeDir,
+        depsRoot: repoDir,
+        branchName: 'neeko-evo/job_ws',
+        baseCommit,
+        headCommit,
+        profile: 'L2',
+        logDir: blockingFile,
+        commandExecutor: async (): Promise<VerificationCommandExecResult> => ({
+          exitCode: 0,
+          timedOut: false,
+          outputTail: 'ok',
+        }),
+      }),
+    ).rejects.toThrow();
+    expect(fs.existsSync(path.join(worktreeDir, 'node_modules'))).toBe(false);
+    expect(fs.existsSync(path.join(worktreeDir, 'apps', 'brain', 'node_modules'))).toBe(false);
+
+    // 3. Lockfile drift skips depsRoot overlay and falls back to offline pnpmStoreDir installer
+    await fsp.writeFile(
+      path.join(worktreeDir, 'pnpm-lock.yaml'),
+      'lockfileVersion: 9.0\n# mutated\n',
+      'utf8',
+    );
+    await execFileAsync('git', ['add', 'pnpm-lock.yaml'], { cwd: worktreeDir });
+    await execFileAsync('git', ['commit', '-m', 'update lockfile'], { cwd: worktreeDir });
+    const { stdout: lockHeadOut } = await execFileAsync('git', ['rev-parse', 'HEAD'], {
+      cwd: worktreeDir,
+    });
+    const fakeStore = path.join(tmpDir, 'offline-pnpm-store');
+    await fsp.mkdir(fakeStore, { recursive: true });
+    let offlineInstallerCalledWith: string | null = null;
+    const fallbackReceipt = await runExecutionVerification({
+      jobId: 'job_ws_fallback',
+      requestId: 'self_dev:evo_ws_fallback',
+      workspaceDir: worktreeDir,
+      depsRoot: repoDir,
+      pnpmStoreDir: fakeStore,
+      branchName: 'neeko-evo/job_ws',
+      baseCommit,
+      headCommit: lockHeadOut.trim(),
+      profile: 'L2',
+      offlineInstaller: async ({ cwd, storeDir }) => {
+        offlineInstallerCalledWith = storeDir;
+        await fsp.mkdir(path.join(cwd, 'node_modules'), { recursive: true });
+        return { ok: true };
+      },
+      commandExecutor: async (): Promise<VerificationCommandExecResult> => ({
+        exitCode: 0,
+        timedOut: false,
+        outputTail: 'ok',
+      }),
+    });
+    expect(offlineInstallerCalledWith).toBe(fakeStore);
+    expect(fallbackReceipt.passed).toBe(true);
+    expect(fallbackReceipt.postVerifyWorktreeClean).toBe(true);
+    expect(fs.existsSync(path.join(worktreeDir, 'node_modules'))).toBe(false);
+  }, 30_000);
+
+  it('fails closed without running commands when verification tests, tsconfig, or package.json typecheck scripts are tampered relative to baseCommit', async () => {
+    const repoDir = path.join(tmpDir, 'repo-tamper');
+    await fsp.mkdir(path.join(repoDir, 'apps', 'brain', 'src', '__tests__'), { recursive: true });
+    await fsp.writeFile(
+      path.join(repoDir, 'apps', 'brain', 'src', '__tests__', 'brain-core.test.ts'),
+      'export const orig = true;\n',
+      'utf8',
+    );
+    await fsp.writeFile(
+      path.join(repoDir, 'apps', 'brain', 'tsconfig.json'),
+      JSON.stringify({ compilerOptions: { strict: true } }),
+      'utf8',
+    );
+    await fsp.writeFile(
+      path.join(repoDir, 'apps', 'brain', 'package.json'),
+      JSON.stringify({ name: '@neeko/brain', scripts: { typecheck: 'tsc --noEmit' } }),
+      'utf8',
+    );
+    await initTempRepo(repoDir);
+    const worktreeDir = path.join(tmpDir, 'wt-tamper');
+    await execFileAsync(
+      'git',
+      ['worktree', 'add', worktreeDir, '-b', 'neeko-evo/job_tamper', 'HEAD'],
+      { cwd: repoDir },
+    );
+    const { stdout: baseOut } = await execFileAsync('git', ['rev-parse', 'HEAD'], {
+      cwd: worktreeDir,
+    });
+    const baseCommit = baseOut.trim();
+
+    const tamperCases: Array<{ readonly label: string; readonly mutate: () => Promise<void> }> = [
+      {
+        label: 'brain-core.test.ts modified',
+        mutate: async () => {
+          await fsp.writeFile(
+            path.join(worktreeDir, 'apps', 'brain', 'src', '__tests__', 'brain-core.test.ts'),
+            'export const weakened = true;\n',
+            'utf8',
+          );
+        },
+      },
+      {
+        label: 'apps/brain/tsconfig.json modified',
+        mutate: async () => {
+          await fsp.writeFile(
+            path.join(worktreeDir, 'apps', 'brain', 'tsconfig.json'),
+            JSON.stringify({ compilerOptions: { strict: false } }),
+            'utf8',
+          );
+        },
+      },
+      {
+        label: 'apps/brain/package.json typecheck script removed',
+        mutate: async () => {
+          await fsp.writeFile(
+            path.join(worktreeDir, 'apps', 'brain', 'package.json'),
+            JSON.stringify({ name: '@neeko/brain', scripts: {} }),
+            'utf8',
+          );
+        },
+      },
+    ];
+
+    for (const tc of tamperCases) {
+      await execFileAsync('git', ['reset', '--hard', baseCommit], { cwd: worktreeDir });
+      await tc.mutate();
+      await execFileAsync('git', ['add', '.'], { cwd: worktreeDir });
+      await execFileAsync('git', ['commit', '-m', tc.label], { cwd: worktreeDir });
+      const { stdout: headOut } = await execFileAsync('git', ['rev-parse', 'HEAD'], {
+        cwd: worktreeDir,
+      });
+
+      let executedCount = 0;
+      const receipt = await runExecutionVerification({
+        jobId: 'job_tamper',
+        requestId: 'self_dev:evo_tamper',
+        workspaceDir: worktreeDir,
+        branchName: 'neeko-evo/job_tamper',
+        baseCommit,
+        headCommit: headOut.trim(),
+        profile: 'L2',
+        commandExecutor: async (): Promise<VerificationCommandExecResult> => {
+          executedCount += 1;
+          return { exitCode: 0, timedOut: false, outputTail: 'ok' };
+        },
+      });
+      expect(executedCount, tc.label).toBe(0);
+      expect(receipt.passed, tc.label).toBe(false);
+      expect(receipt.commands[0]?.outputTail, tc.label).toContain('verification_input_tampered');
+    }
+  }, 30_000);
+
+  it('runs real non-mocked L2 verification on a clean git worktree of the monorepo and catches a deliberate cross-package type error', async () => {
+    const branchName = `neeko-evo/b4b-real-l2-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+    const worktreeDir = path.join(tmpDir, 'real-l2-wt');
+    await execFileAsync(
+      'git',
+      ['worktree', 'add', worktreeDir, '-b', branchName, 'HEAD'],
+      { cwd: REAL_REPO_ROOT },
+    );
+
+    try {
+      // Confirm genuinely clean git worktree without any pre-existing node_modules
+      expect(fs.existsSync(path.join(worktreeDir, 'node_modules'))).toBe(false);
+      expect(fs.existsSync(path.join(worktreeDir, 'packages', 'protocol', 'node_modules'))).toBe(
+        false,
+      );
+      expect(fs.existsSync(path.join(worktreeDir, 'apps', 'brain', 'node_modules'))).toBe(false);
+
+      const { stdout: baseOut } = await execFileAsync('git', ['rev-parse', 'HEAD'], {
+        cwd: worktreeDir,
+      });
+      const baseCommit = baseOut.trim();
+
+      // 1. Positive real L2: add a worktree-only export in @neeko/protocol AND consume it in apps/brain.
+      //    If apps/brain/node_modules/@neeko/protocol leaked back to REAL_REPO_ROOT, tsc would fail!
+      const protoFile = path.join(worktreeDir, 'packages', 'protocol', 'src', 'remote-task.ts');
+      const brainFile = path.join(worktreeDir, 'apps', 'brain', 'src', 'cron.ts');
+      const origProto = await fsp.readFile(protoFile, 'utf8');
+      const origBrain = await fsp.readFile(brainFile, 'utf8');
+      await fsp.writeFile(
+        protoFile,
+        `${origProto}\nexport const B4B_WORKTREE_PROOF = 'worktree-ok' as const;\n`,
+        'utf8',
+      );
+      await fsp.writeFile(
+        brainFile,
+        `import { B4B_WORKTREE_PROOF } from '@neeko/protocol';\n${origBrain}\nexport const __b4bBrainProof: 'worktree-ok' = B4B_WORKTREE_PROOF;\n`,
+        'utf8',
+      );
+      await execFileAsync(
+        'git',
+        ['add', 'packages/protocol/src/remote-task.ts', 'apps/brain/src/cron.ts'],
+        { cwd: worktreeDir },
+      );
+      await execFileAsync(
+        'git',
+        [
+          '-c',
+          'user.email=test@neeko.local',
+          '-c',
+          'user.name=Neeko Test',
+          'commit',
+          '-m',
+          'test: valid cross-package worktree edit',
+        ],
+        { cwd: worktreeDir },
+      );
+      const { stdout: okHeadOut } = await execFileAsync('git', ['rev-parse', 'HEAD'], {
+        cwd: worktreeDir,
+      });
+      const okHead = okHeadOut.trim();
+
+      const okReceipt = await runExecutionVerification({
+        jobId: 'job_real_l2_ok',
+        requestId: 'self_dev:evo_real_l2_ok',
+        workspaceDir: worktreeDir,
+        repoRoot: REAL_REPO_ROOT,
+        branchName,
+        baseCommit,
+        headCommit: okHead,
+        profile: 'L2',
+      });
+      expect(
+        okReceipt.passed,
+        okReceipt.commands.map((c) => `${c.id}:${c.passed}:${c.outputTail.slice(-200)}`).join('\n'),
+      ).toBe(true);
+      expect(okReceipt.passedCount).toBe(4);
+      expect(okReceipt.totalCount).toBe(4);
+      expect(okReceipt.postVerifyHeadCommit).toBe(okHead);
+      expect(okReceipt.postVerifyWorktreeClean).toBe(true);
+      expect(fs.existsSync(path.join(worktreeDir, 'node_modules'))).toBe(false);
+      expect(fs.existsSync(path.join(worktreeDir, 'packages', 'protocol', 'node_modules'))).toBe(
+        false,
+      );
+      expect(fs.existsSync(path.join(worktreeDir, 'apps', 'brain', 'node_modules'))).toBe(false);
+
+      // 2. Negative counter-proof: break the exported type in worktree's @neeko/protocol;
+      //    real `typecheck` MUST fail fail-closed and still clean up the overlay.
+      await fsp.writeFile(
+        protoFile,
+        `${origProto}\nexport const B4B_WORKTREE_PROOF: number = 'broken-type';\n`,
+        'utf8',
+      );
+      await execFileAsync('git', ['add', 'packages/protocol/src/remote-task.ts'], {
+        cwd: worktreeDir,
+      });
+      await execFileAsync(
+        'git',
+        [
+          '-c',
+          'user.email=test@neeko.local',
+          '-c',
+          'user.name=Neeko Test',
+          'commit',
+          '-m',
+          'test: deliberate broken type in protocol',
+        ],
+        { cwd: worktreeDir },
+      );
+      const { stdout: badHeadOut } = await execFileAsync('git', ['rev-parse', 'HEAD'], {
+        cwd: worktreeDir,
+      });
+
+      const badReceipt = await runExecutionVerification({
+        jobId: 'job_real_l2_bad',
+        requestId: 'self_dev:evo_real_l2_bad',
+        workspaceDir: worktreeDir,
+        repoRoot: REAL_REPO_ROOT,
+        branchName,
+        baseCommit,
+        headCommit: badHeadOut.trim(),
+        profile: 'L2',
+      });
+      expect(badReceipt.passed).toBe(false);
+      const tc = badReceipt.commands.find((c) => c.id === 'typecheck');
+      expect(tc?.passed).toBe(false);
+      expect(tc?.exitCode).not.toBe(0);
+      expect(tc?.outputTail).toMatch(/TS2322|B4B_WORKTREE_PROOF/);
+      expect(badReceipt.postVerifyWorktreeClean).toBe(true);
+      expect(fs.existsSync(path.join(worktreeDir, 'node_modules'))).toBe(false);
+      expect(fs.existsSync(path.join(worktreeDir, 'apps', 'brain', 'node_modules'))).toBe(false);
+    } finally {
+      await execFileAsync('git', ['worktree', 'remove', '--force', worktreeDir], {
+        cwd: REAL_REPO_ROOT,
+      }).catch(() => undefined);
+      await execFileAsync('git', ['branch', '-D', branchName], { cwd: REAL_REPO_ROOT }).catch(
+        () => undefined,
+      );
+    }
+  }, 180_000);
 });

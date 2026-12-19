@@ -1708,6 +1708,7 @@ export class PiDurableSessionDriver implements DurableSessionDriver {
                 workspaceDir: record.workspaceDir,
                 repoRoot: this.options.repoRoot,
                 branchName: record.gitReceipt.branchName,
+                baseCommit: record.gitReceipt.baseCommit,
                 headCommit: record.gitReceipt.headCommit,
                 profile: effectiveProfile,
                 envAllowlist: this.options.envAllowlist,

@@ -214,6 +214,17 @@ describe('deploy wiring & production contracts (P0-2 / P0-3 / P0-4)', () => {
       );
       expect(runtimeStage).toContain('apps/mcp-host/src/git-receipt.ts');
       expect(runtimeStage).toContain('apps/mcp-host/src/verification-runner.ts');
+      expect(dockerfile).toContain('AS verify-deps');
+      expect(dockerfile).toContain('PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1');
+      expect(dockerfile).toContain('COPY apps/brain/package.json ./apps/brain/package.json');
+      expect(dockerfile).toContain('COPY packages/memory/package.json ./packages/memory/package.json');
+      expect(runtimeStage).toContain(
+        'COPY --from=verify-deps /opt/neeko-verify-deps /opt/neeko-verify-deps',
+      );
+      expect(runtimeStage).toContain('ENV NEEKO_VERIFY_DEPS_ROOT=/opt/neeko-verify-deps');
+      const compose = fs.readFileSync(path.join(DEPLOY_DIR, 'docker-compose.yml'), 'utf8');
+      expect(compose).toContain('NEEKO_VERIFY_DEPS_ROOT');
+      expect(compose).toContain('NEEKO_PNPM_STORE_DIR');
     });
   });
 });
