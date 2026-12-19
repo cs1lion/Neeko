@@ -1,9 +1,13 @@
 import {
   AuthStatusSchema,
   DeskBriefResponseSchema,
+  SelfAwarenessViewSchema,
+  IntrospectionReplySchema,
   type AuthStatus,
   type DeskBriefResponse,
   type EmotionMomentType,
+  type IntrospectionReply,
+  type SelfAwarenessView,
   type SimulateEventRequest,
 } from '@neeko/protocol';
 import type { SocketLike } from './connection-machine.js';
@@ -164,6 +168,48 @@ export async function fetchDeskBrief(
     if (!contentType.includes('application/json')) return null;
     const json = (await res.json()) as unknown;
     const parsed = DeskBriefResponseSchema.safeParse(json);
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchSelfAwareness(
+  fetchImpl: typeof fetch = fetch,
+): Promise<SelfAwarenessView | null> {
+  try {
+    const res = await fetchImpl('/api/room/self-awareness', {
+      method: 'GET',
+      credentials: 'same-origin',
+    });
+    if (!res.ok) return null;
+    const contentType = res.headers.get('content-type') ?? '';
+    if (!contentType.includes('application/json')) return null;
+    const json = (await res.json()) as unknown;
+    const parsed = SelfAwarenessViewSchema.safeParse(json);
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function postSelfAwarenessReply(
+  question: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<IntrospectionReply | null> {
+  try {
+    const res = await fetchImpl('/api/room/self-awareness/reply', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'content-type': 'application/json',
+        'x-neeko-client': '1',
+      },
+      body: JSON.stringify({ question }),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as unknown;
+    const parsed = IntrospectionReplySchema.safeParse(json);
     return parsed.success ? parsed.data : null;
   } catch {
     return null;

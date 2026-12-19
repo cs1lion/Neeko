@@ -52,6 +52,12 @@ describe('BrainHttpServer self-awareness endpoint', () => {
   beforeAll(async () => {
     const brain = {
       getSelfAwarenessView: async () => FIXED_VIEW,
+      answerSelfStateQuestion: async (question: string) => ({
+        reply: `关于「${question}」，我手头的依据还不多。`,
+        citedEpisodeIds: ['ep_work'],
+        lowConfidence: true,
+        matchedTopic: 'mood',
+      }),
     } as unknown as GovernedBrain;
     server = new BrainHttpServer({
       brain,
@@ -83,5 +89,31 @@ describe('BrainHttpServer self-awareness endpoint', () => {
     expect(body.introspection.openLoops).toEqual(FIXED_VIEW.introspection.openLoops);
     expect(body.ideas).toHaveLength(1);
     expect(body.gate).toEqual({ allowed: true, reason: 'allowed' });
+  });
+
+  it('rejects unauthorized reply requests with 401', async () => {
+    const res = await fetch(`${baseUrl}/internal/self-awareness/reply`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ question: '你在想什么' }),
+    });
+    expect(res.status).toBe(401);
+  });
+
+  it('returns the deterministic introspection reply behind the internal token', async () => {
+    const res = await fetch(`${baseUrl}/internal/self-awareness/reply`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-neeko-internal-token': TOKEN },
+      body: JSON.stringify({ question: '你喜欢什么' }),
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      reply: string;
+      citedEpisodeIds: string[];
+      lowConfidence: boolean;
+    };
+    expect(body.reply).toContain('你喜欢什么');
+    expect(body.citedEpisodeIds).toEqual(['ep_work']);
+    expect(body.lowConfidence).toBe(true);
   });
 });

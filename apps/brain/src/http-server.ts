@@ -35,6 +35,10 @@ const DebugEmotionBodySchema = z.object({
   momentType: EmotionMomentTypeSchema.optional(),
 });
 
+const SelfAwarenessReplyRequestSchema = z.object({
+  question: z.string().min(1).max(500),
+});
+
 const SelfEvoProposeBodySchema = z.object({
   trigger: SelfEvoTriggerInputSchema,
   title: z.string().min(1).max(256),
@@ -179,6 +183,13 @@ export class BrainHttpServer {
       if (method === 'GET' && url.pathname === '/internal/self-awareness') {
         const view = await this.brain.getSelfAwarenessView();
         sendJson(res, 200, view);
+        return;
+      }
+
+      if (method === 'POST' && url.pathname === '/internal/self-awareness/reply') {
+        const body = SelfAwarenessReplyRequestSchema.parse(await readJsonBody(req));
+        const reply = await this.brain.answerSelfStateQuestion(body.question);
+        sendJson(res, 200, reply);
         return;
       }
 

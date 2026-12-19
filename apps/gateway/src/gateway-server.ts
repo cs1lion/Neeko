@@ -860,6 +860,28 @@ export class GatewayServer {
         return;
       }
 
+      if (method === 'GET' && url.pathname === '/api/room/self-awareness') {
+        if (!this.brainTransport.getSelfAwareness) {
+          sendJson(res, 501, { error: 'Self-awareness endpoint is not supported by transport' });
+          return;
+        }
+        const view = await this.brainTransport.getSelfAwareness();
+        sendJson(res, 200, view);
+        return;
+      }
+
+      if (method === 'POST' && url.pathname === '/api/room/self-awareness/reply') {
+        if (!this.brainTransport.postSelfAwarenessReply) {
+          sendJson(res, 501, { error: 'Self-awareness reply endpoint is not supported by transport' });
+          return;
+        }
+        const body = (await readJsonBody(req)) as { question?: unknown };
+        const question = typeof body?.question === 'string' ? body.question.trim() : '';
+        const reply = await this.brainTransport.postSelfAwarenessReply(question);
+        sendJson(res, 200, reply);
+        return;
+      }
+
       if (method === 'POST' && url.pathname === '/api/events/simulate') {
         if (!this.ownerAuth.debugRoutesEnabled) {
           sendJson(res, 403, { error: 'Debug/simulate routes are disabled in production' });

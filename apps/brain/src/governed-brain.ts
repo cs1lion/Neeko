@@ -42,6 +42,7 @@ import {
   type EmotionState,
   type FastRecallRequest,
   type FastRecallResponse,
+  type IntrospectionReply,
   type MindPersonaGuidance,
   type InboxEvent,
   type InboxEventSource,
@@ -95,9 +96,11 @@ import {
   cancelResolvedOpenLoopsFromText,
   compileSelfProfile,
   compileSpeculativeWorkingSelf,
+  composeIntrospectionReply,
   computeNextMorningResumeIso,
   evaluateProactiveGate,
   listIdeas,
+  recordProactiveCandidate,
   scheduleOpenLoopFollowUp,
 } from '@neeko/memory';
 import {
@@ -791,6 +794,43 @@ export class GovernedBrain extends AlwaysOnBrain {
     const ideas = listIdeas(repository);
     const gate = evaluateProactiveGate({ repository, nowIso, timezone: this.timezone });
     return { generatedAt: nowIso, profile, introspection, ideas, gate };
+  }
+
+  /**
+   * Answers a self-state question from the compiled introspection context.
+   * Deterministic and grounded; the LLM persona path remains untouched.
+   */
+  public async answerSelfStateQuestion(question: string): Promise<IntrospectionReply> {
+    const moodState = (await this.memoryStore.loadLiveMoodState(this.clock)).state;
+    const nowIso = this.clock.nowIso();
+    const context = buildIntrospectionContext({
+      repository: this.brainStore,
+      moodState,
+      nowIso,
+    });
+    return composeIntrospectionReply(context, question);
+  }
+
+  /**
+   * Records a proactive candidate through the gate. Denied candidates leave
+   * no trace; allowed ones become drafted ideas. No external send here.
+   */
+  public recordProactiveCandidate(input: {
+    readonly id: string;
+    readonly origin: 'curiosity' | 'reflection';
+    readonly text: string;
+    readonly moodHint?: string;
+    readonly provenanceEpisodeIds?: readonly string[];
+  }) {
+    return recordProactiveCandidate({
+      repository: this.brainStore,
+      id: input.id,
+      origin: input.origin,
+      text: input.text,
+      moodHint: input.moodHint,
+      provenanceEpisodeIds: input.provenanceEpisodeIds,
+      timezone: this.timezone,
+    });
   }
 
   public async getVoiceContext(): Promise<VoiceContextSnapshot> {

@@ -18,9 +18,11 @@ import {
   type DeskBriefResponse,
   type EmotionMomentType,
   type EmotionState,
+  type IntrospectionReply,
   type RoomNeonTheme,
   type RoomQualityTier,
   type RoomWeatherCondition,
+  type SelfAwarenessView,
   type SimulationScenario,
   type VoiceBodyOutfit,
 } from '@neeko/protocol';
@@ -45,6 +47,9 @@ const CreatorDrawer = lazy(() =>
 );
 const DeskBriefDrawer = lazy(() =>
   import('./components/DeskBriefDrawer.js').then((m) => ({ default: m.DeskBriefDrawer })),
+);
+const SelfAwarenessDrawer = lazy(() =>
+  import('./components/SelfAwarenessDrawer.js').then((m) => ({ default: m.SelfAwarenessDrawer })),
 );
 const Live2DCanvas = lazy(() =>
   import('./scene/Live2DCanvas.js').then((m) => ({ default: m.Live2DCanvas })),
@@ -100,7 +105,9 @@ import { extractCallIdFromSearch } from './live/auth-state.js';
 import type { LiveConnectionState } from './live/connection-machine.js';
 import {
   fetchDeskBrief,
+  fetchSelfAwareness,
   postDebugEmotion,
+  postSelfAwarenessReply,
   postSimulateEvent,
 } from './live/gateway-client.js';
 import { NeekoCanvas } from './scene/NeekoCanvas.js';
@@ -372,6 +379,11 @@ export function App({ onCallAccepted }: AppProps = {}) {
   const [deskBriefOpen, setDeskBriefOpen] = useState(false);
   const [deskBriefLoading, setDeskBriefLoading] = useState(false);
   const [deskBrief, setDeskBrief] = useState<DeskBriefResponse | null>(null);
+  const [selfAwarenessOpen, setSelfAwarenessOpen] = useState(false);
+  const [selfAwarenessLoading, setSelfAwarenessLoading] = useState(false);
+  const [selfAwarenessView, setSelfAwarenessView] = useState<SelfAwarenessView | null>(null);
+  const [selfAwarenessReply, setSelfAwarenessReply] = useState<IntrospectionReply | null>(null);
+  const [selfAwarenessReplyLoading, setSelfAwarenessReplyLoading] = useState(false);
   const [activeTab, setActiveTab] = useState<CreatorTab>('emotion');
   const [force30fps, setForce30fps] = useState(false);
 
@@ -444,9 +456,11 @@ export function App({ onCallAccepted }: AppProps = {}) {
   const deskBriefWasOpenRef = useRef(false);
   const drawerPresence = usePresence(drawerOpen, MOTION_DURATION.exit);
   const deskBriefPresence = usePresence(deskBriefOpen, MOTION_DURATION.exit);
+  const selfAwarenessPresence = usePresence(selfAwarenessOpen, MOTION_DURATION.exit);
   const drawerMounted = drawerOpen || drawerPresence.mounted;
   const deskBriefMounted = deskBriefOpen || deskBriefPresence.mounted;
-  const hudHidden = drawerOpen || deskBriefOpen;
+  const selfAwarenessMounted = selfAwarenessOpen || selfAwarenessPresence.mounted;
+  const hudHidden = drawerOpen || deskBriefOpen || selfAwarenessOpen;
   const cameraModeLabel =
     CAMERA_MODE_CYCLE.find((m) => m.id === cameraMode)?.label ??
     (cameraMode === 'free_orbit' ? '自由' : '自动');
@@ -484,6 +498,39 @@ export function App({ onCallAccepted }: AppProps = {}) {
     setDeskBriefOpen(true);
     void refreshDeskBrief();
   }, [refreshDeskBrief]);
+
+  const refreshSelfAwareness = useCallback(async () => {
+    const orchestrator = orchestratorRef.current;
+    if (!orchestrator || !orchestrator.isOnline()) {
+      setSelfAwarenessView(null);
+      return;
+    }
+    setSelfAwarenessLoading(true);
+    try {
+      const data = await fetchSelfAwareness();
+      if (data) setSelfAwarenessView(data);
+    } finally {
+      setSelfAwarenessLoading(false);
+    }
+  }, []);
+
+  const handleOpenSelfAwareness = useCallback(() => {
+    void import('./components/SelfAwarenessDrawer.js');
+    setDrawerOpen(false);
+    setDeskBriefOpen(false);
+    setSelfAwarenessOpen(true);
+    void refreshSelfAwareness();
+  }, [refreshSelfAwareness]);
+
+  const handleAskSelf = useCallback(async (question: string) => {
+    setSelfAwarenessReplyLoading(true);
+    try {
+      const reply = await postSelfAwarenessReply(question);
+      if (reply) setSelfAwarenessReply(reply);
+    } finally {
+      setSelfAwarenessReplyLoading(false);
+    }
+  }, []);
 
   const preloadCreatorDrawer = useCallback(() => {
     void import('./components/CreatorDrawer.js');
@@ -825,6 +872,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
     if (!authGateLocked && !contextLost) return;
     setDrawerOpen(false);
     setDeskBriefOpen(false);
+    setSelfAwarenessOpen(false);
     setChatOpen(false);
   }, [authGateLocked, contextLost]);
 
@@ -835,10 +883,10 @@ export function App({ onCallAccepted }: AppProps = {}) {
   }, [chatOpen]);
 
   useEffect(() => {
-    if (drawerOpen || deskBriefOpen) {
+    if (drawerOpen || deskBriefOpen || selfAwarenessOpen) {
       setChatOpen(false);
     }
-  }, [drawerOpen, deskBriefOpen]);
+  }, [drawerOpen, deskBriefOpen, selfAwarenessOpen]);
 
   useEffect(() => {
     if (!chatAwaitingReply) return;
@@ -915,7 +963,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
   // Publish the live bottom HUD dock height so approval/toast lanes glide with it.
   // Re-runs whenever the dock's content structure changes (voice capsule expands,
   // orbit bar appears) so the measured lane always reflects the current dock.
-  const hudContentKey = `${voiceState.status}|${voiceState.cameraActive}|${cameraMode === 'free_orbit'}|${drawerMounted}|${deskBriefMounted}|${chatOpen}|${roomChatEntries.length}|${chatAwaitingReply}`;
+  const hudContentKey = `${voiceState.status}|${voiceState.cameraActive}|${cameraMode === 'free_orbit'}|${drawerMounted}|${deskBriefMounted}|${selfAwarenessMounted}|${chatOpen}|${roomChatEntries.length}|${chatAwaitingReply}`;
   useEffect(() => {
     const el = hudDockRef.current;
     if (!el) return;
@@ -2114,16 +2162,17 @@ export function App({ onCallAccepted }: AppProps = {}) {
         pendingApprovals={liveState?.pendingApprovals ?? []}
         submittingIds={liveState?.submittingApprovalIds ?? new Set<string>()}
         isOnline={isOnline}
-        drawerOpen={drawerOpen || deskBriefOpen}
+        drawerOpen={drawerOpen || deskBriefOpen || selfAwarenessOpen}
         onDecide={handleApprovalDecision}
         onExpandFromDrawer={() => {
           setDeskBriefOpen(false);
           setDrawerOpen(false);
+          setSelfAwarenessOpen(false);
         }}
       />
 
       {/* Transient status/error Toast */}
-      <StatusToast toast={toast} drawerOpen={drawerMounted || deskBriefMounted} />
+      <StatusToast toast={toast} drawerOpen={drawerMounted || deskBriefMounted || selfAwarenessMounted} />
 
       {/* Owner Access Token unlock gate when Gateway auth is required */}
       <OwnerAuthOverlay
@@ -2219,6 +2268,21 @@ export function App({ onCallAccepted }: AppProps = {}) {
             unreadCount={chatUnreadCount}
             onToggle={() => setChatOpen((prev) => !prev)}
           />
+          <button
+            type="button"
+            onClick={handleOpenSelfAwareness}
+            aria-haspopup="dialog"
+            aria-expanded={selfAwarenessOpen}
+            aria-label="打开自我认知"
+            className="neeko-pill-glass neeko-tap pointer-events-auto flex items-center gap-1.5 rounded-full border border-fuchsia-300/45 bg-fuchsia-500/20 px-2.5 py-2 text-xs font-medium text-slate-100 shadow-lg enabled:hover:bg-fuchsia-500/30 sm:gap-2 sm:px-3.5"
+          >
+            <span
+              aria-hidden="true"
+              className="inline-block h-2 w-2 rounded-full bg-fuchsia-300 shadow-[0_0_8px_rgba(232,121,249,0.9)]"
+            />
+            <span className="hidden sm:inline">自我认知</span>
+            <span className="sm:hidden">自我</span>
+          </button>
           <button
             type="button"
             onClick={handleToggleBodyMode}
@@ -2443,6 +2507,26 @@ export function App({ onCallAccepted }: AppProps = {}) {
             brief={deskBrief}
             onRefresh={() => void refreshDeskBrief()}
             onClose={() => setDeskBriefOpen(false)}
+          />
+        </Suspense>
+      )}
+
+      {/* Read-only Self-awareness Sheet (lazy-loaded; exits smoothly, then unmounts) */}
+      {selfAwarenessMounted && (
+        <Suspense
+          fallback={<SheetFallback className="z-40 h-[52dvh] max-h-[520px] min-h-[320px]" />}
+        >
+          <SelfAwarenessDrawer
+            open={selfAwarenessOpen}
+            exiting={!selfAwarenessOpen}
+            isOnline={isOnline}
+            loading={selfAwarenessLoading}
+            view={selfAwarenessView}
+            reply={selfAwarenessReply}
+            replyLoading={selfAwarenessReplyLoading}
+            onAsk={handleAskSelf}
+            onRefresh={() => void refreshSelfAwareness()}
+            onClose={() => setSelfAwarenessOpen(false)}
           />
         </Suspense>
       )}
