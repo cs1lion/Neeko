@@ -90,8 +90,16 @@ services:
       NEEKO_VERIFY_DEPS_ROOT: ${NEEKO_VERIFY_DEPS_ROOT:-/opt/neeko-verify-deps}
       NEEKO_PNPM_STORE_DIR: ${NEEKO_PNPM_STORE_DIR:-}
       NEEKO_SANDBOX_DRIVER: ${NEEKO_SANDBOX_DRIVER:-pi_durable}
+      NEEKO_SANDBOX_ENGINE: ${NEEKO_SANDBOX_ENGINE:-pi_durable}
       NEEKO_PI_STATE_DIR: /data/pi-state
       NEEKO_CODING_MODEL_BASE_URL: ${NEEKO_CODING_MODEL_BASE_URL:-http://egress-proxy:8080/openai/v1}
+      NEEKO_CODING_MODEL_ID: ${NEEKO_CODING_MODEL_ID:-gpt-4o-mini}
+      NEEKO_CODING_MAX_TOKENS: ${NEEKO_CODING_MAX_TOKENS:-4096}
+      NEEKO_CODING_BUDGET_USD: ${NEEKO_CODING_BUDGET_USD:-}
+      NEEKO_CODING_INPUT_PRICE: ${NEEKO_CODING_INPUT_PRICE:-}
+      NEEKO_CODING_OUTPUT_PRICE: ${NEEKO_CODING_OUTPUT_PRICE:-}
+      NEEKO_CODING_VERIFIER_URL: ${NEEKO_CODING_VERIFIER_URL:-http://coding-verifier:8790/verify}
+      NEEKO_CODING_REPO_ROOT: /repo
       NEEKO_MCP_CODING_CLI_BIN: ${NEEKO_MCP_CODING_CLI_BIN:-}
       NEEKO_MCP_CODING_CLI_ARGS_JSON: ${NEEKO_MCP_CODING_CLI_ARGS_JSON:-}
       NEEKO_MCP_CODING_ENV_ALLOWLIST: ${NEEKO_MCP_CODING_ENV_ALLOWLIST:-}
@@ -100,9 +108,13 @@ services:
       # Writable host clone for self-evo worktrees (never a read-only mount:
       # `git worktree add` writes into <repo>/.git/worktrees).
       - ${NEEKO_SANDBOX_REPO_PATH:-./repo}:/workspace/repo
+      # Ordinary coding gets a separate read-only clone shared with the verifier.
+      - ${NEEKO_CODING_REPO_PATH:-./coding-repo}:/repo:ro
       - pi_durable_state:/data/pi-state
+    # verifier_net carries only coding-sandbox <-> coding-verifier traffic (no control-plane secrets).
     networks:
       - coding_net
+      - verifier_net
     cap_drop:
       - ALL
     security_opt:
@@ -120,6 +132,36 @@ services:
     deploy:
       resources:
         limits:
+          cpus: "4.0"
+          memory: 6G
+
+  # Isolated patch verifier for ordinary coding (`--profile verifier`). No coding_net
+  # or egress route; mounts the source clone, workspace and pnpm store read-only.
+  coding-verifier:
+    profiles: ["verifier"]
+    build:
+      context: ../..
+      dockerfile: deploy/mcp-host/coding-sandbox.Dockerfile
+      target: verifier
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:exec,nosuid,nodev,size=4g
+    volumes:
+      - ${NEEKO_CODING_REPO_PATH:-./coding-repo}:/repo:ro
+      - coding_workspace:/workspace:ro
+      - coding_store:/pnpm/store:ro
+    networks:
+      - verifier_net
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          # Upper bound only (not a reservation); leaves headroom above the
+          # 4g /tmp tmpfs for offline typecheck/test runs.
           cpus: "4.0"
           memory: 6G
 
@@ -196,11 +238,13 @@ networks:
   #     plane dispatches to BOTH execution domains but coding_net and
   #     browser_net NEVER intersect each other (no route between the code
   #     sandbox and the logged-in social browser).
-  #   * coding-sandbox  ∈ {coding_net}  — no browser profile, no secrets.
+  #   * coding-sandbox  ∈ {coding_net, verifier_net} — no browser profile, no secrets.
   #   * browser-runtime ∈ {browser_net} — persistent social logins only; needs
   #     public egress for the platforms, so browser_net is NOT internal.
   control_net:
   coding_net:
+    internal: true
+  verifier_net:
     internal: true
   egress_net:
   browser_net:
@@ -209,4 +253,7 @@ volumes:
   mcp_host_state:
   coding_workspace:
   pi_durable_state:
+  coding_store:
+    external: true
+    name: ${NEEKO_CODING_STORE_VOLUME:-coding_store}
   browser_profile:

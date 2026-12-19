@@ -6,6 +6,7 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { ExecutionVerificationProfileSchema } from '@neeko/protocol';
 import { isDeniedChildEnvName, sanitizeChildEnv } from './coding-runner.js';
+import { withPiCoding, type PiCodingConfig } from './pi-coding-driver.js';
 import {
   PiDurableSessionDriver,
   type DurableSessionDriver,
@@ -61,6 +62,7 @@ export interface SandboxWorkerOptions {
   readonly envAllowlist?: readonly string[];
   readonly maxConcurrentJobs?: number;
   readonly defaultTimeoutMs?: number;
+  readonly piCoding?: PiCodingConfig;
   readonly driver?: DurableSessionDriver;
   readonly onLog?: (line: string) => void;
 }
@@ -120,6 +122,12 @@ export async function startSandboxWorker(
   options: SandboxWorkerOptions,
 ): Promise<RunningSandboxWorker> {
   const workspaceRoot = path.resolve(options.workspaceRoot);
+  if (options.piCoding) {
+    if (!options.driver) {
+      throw new Error('pi_coding requires pi_durable for non-coding roles');
+    }
+    options = { ...options, driver: withPiCoding(options.driver, workspaceRoot, options.piCoding) };
+  }
   const logRoot = path.join(workspaceRoot, '.logs');
   fs.mkdirSync(logRoot, { recursive: true });
 
@@ -608,6 +616,27 @@ export async function runSandboxWorkerFromEnv(): Promise<void> {
         })
       : undefined;
   await driver?.init();
+  const env = process.env;
+  const engine = env.NEEKO_SANDBOX_ENGINE?.trim() || 'pi_durable';
+  if (engine !== 'pi_durable' && engine !== 'pi_coding') {
+    throw new Error('invalid sandbox engine');
+  }
+  const piCoding: PiCodingConfig | undefined =
+    engine === 'pi_coding'
+      ? {
+          repoRoot: env.NEEKO_CODING_REPO_ROOT?.trim() || '/repo',
+          stateDir: piStateDir,
+          baseUrl: env.NEEKO_CODING_MODEL_BASE_URL?.trim() || '',
+          modelId: env.NEEKO_CODING_MODEL_ID?.trim() || '',
+          maxTokens: Number(env.NEEKO_CODING_MAX_TOKENS || 4096),
+          budgetUsd: Number(env.NEEKO_CODING_BUDGET_USD),
+          pricing: {
+            input: Number(env.NEEKO_CODING_INPUT_PRICE),
+            output: Number(env.NEEKO_CODING_OUTPUT_PRICE),
+          },
+          verifierUrl: env.NEEKO_CODING_VERIFIER_URL?.trim() || 'http://coding-verifier:8790/verify',
+        }
+      : undefined;
 
   const worker = await startSandboxWorker({
     port: Number(process.env.NEEKO_SANDBOX_WORKER_PORT ?? 4210),
@@ -620,8 +649,9 @@ export async function runSandboxWorkerFromEnv(): Promise<void> {
     maxConcurrentJobs: Number(process.env.NEEKO_SANDBOX_MAX_CONCURRENT_JOBS ?? 2),
     defaultTimeoutMs: Number(process.env.NEEKO_SANDBOX_JOB_TIMEOUT_MS ?? 30 * 60_000),
     ...(driver ? { driver } : {}),
+    ...(piCoding ? { piCoding } : {}),
   });
-  console.log(`[sandbox-worker] listening on ${worker.url} (driver=${driverMode})`);
+  console.log(`[sandbox-worker] listening on ${worker.url} (driver=${driverMode}, engine=${engine})`);
 
   let shuttingDown = false;
   const shutdown = (signal: string): void => {

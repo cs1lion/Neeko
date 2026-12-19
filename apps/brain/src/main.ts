@@ -145,6 +145,7 @@ async function main(): Promise<void> {
   // nothing below runs, so existing deployments see zero behavior change. The
   // plugin must initialize BEFORE CompositeActionRegistry snapshots plugin.actions
   // (offline hosts degrade to a warning instead of blocking Brain startup).
+  let downloadArtifact: import('./http-server.js').BrainHttpServerOptions['downloadArtifact'];
   let mcpPlugin: McpActionPlugin | null = null;
   const mcpHostUrl = process.env.NEEKO_MCP_HOST_URL?.trim() ?? '';
   if (mcpHostUrl.length > 0) {
@@ -163,6 +164,8 @@ async function main(): Promise<void> {
       },
     });
 
+    downloadArtifact = (jobId, file) =>
+      mcpClient.downloadCompletedArtifact(brainStore.getRemoteTask(jobId), mcpHostId, file);
     mcpPlugin = new McpActionPlugin({
       hostId: mcpHostId,
       client: mcpClient,
@@ -493,6 +496,7 @@ async function main(): Promise<void> {
     host,
     port,
     selfEvo: selfEvoOrchestrator,
+    downloadArtifact,
     onShutdown: () => shutdown('HTTP_SHUTDOWN'),
   });
   const addr = await httpServer.start();
