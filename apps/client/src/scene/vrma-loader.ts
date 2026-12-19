@@ -160,6 +160,9 @@ export function parseVrmaManifest(raw: unknown): VrmaManifest {
     'sit_chin_rest',
     'hair_tuck_shy',
     'stretch_desk',
+    'drink_sip',
+    'sigh_relax',
+    'listen_head_tilt',
     'stage_perform',
   ];
   for (const key of allowedKeys) {

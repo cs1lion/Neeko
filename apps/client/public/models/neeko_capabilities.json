@@ -752,6 +752,60 @@
           "happy"
         ],
         "triggerContext": "工位后仰双臂上举舒展腰背"
+      },
+      "drink_sip": {
+        "url": "/animations/drink_sip.vrma",
+        "loop": false,
+        "durationSec": 2.97,
+        "channels": [
+          "torsoSpine",
+          "rightArm",
+          "headGaze"
+        ],
+        "postureConstraint": "any",
+        "priority": 2,
+        "interruptible": true,
+        "handFaceContact": true,
+        "recommendedExpressions": [
+          "neutral",
+          "relaxed"
+        ],
+        "triggerContext": "抬手到嘴边抿一口、手肘下沉"
+      },
+      "sigh_relax": {
+        "url": "/animations/sigh_relax.vrma",
+        "loop": false,
+        "durationSec": 3.17,
+        "channels": [
+          "torsoSpine",
+          "lowerBody",
+          "headGaze"
+        ],
+        "postureConstraint": "any",
+        "priority": 1,
+        "interruptible": true,
+        "recommendedExpressions": [
+          "relaxed",
+          "neutral"
+        ],
+        "triggerContext": "松肩吐气、轻叹一声放松下来"
+      },
+      "listen_head_tilt": {
+        "url": "/animations/listen_head_tilt.vrma",
+        "loop": false,
+        "durationSec": 2.97,
+        "channels": [
+          "torsoSpine",
+          "headGaze"
+        ],
+        "postureConstraint": "any",
+        "priority": 2,
+        "interruptible": true,
+        "recommendedExpressions": [
+          "neutral",
+          "surprised"
+        ],
+        "triggerContext": "侧头倾耳、专注安静倾听"
       }
     }
   },
