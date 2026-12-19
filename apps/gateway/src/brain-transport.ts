@@ -31,6 +31,7 @@ import { LocalWakeController } from './wake-controller.js';
 export interface BrainTransport {
   healthCheck(): Promise<boolean>;
   getSnapshot(): Promise<SessionSnapshot>;
+  downloadArtifact?(jobId: string, file: string): Promise<Buffer | null>;
   getDeskBrief?(): Promise<DeskBriefResponse>;
   getVoiceContext?(): Promise<VoiceContextSnapshot>;
   fastRecall?(input: FastRecallRequest, options?: { readonly signal?: AbortSignal }): Promise<FastRecallResponse>;
@@ -127,6 +128,59 @@ export class HttpBrainTransport implements BrainTransport {
     } catch {
       return false;
     }
+  }
+
+  public async downloadArtifact(jobId: string, file: string): Promise<Buffer | null> {
+    if (!/^job_\d+_[a-f0-9]{8}$/.test(jobId) || (file !== 'changes.patch' && file !== 'verification.json')) {
+      return null;
+    }
+    const maxBytes = 2 * 1024 * 1024;
+    const signal = AbortSignal.timeout(30_000);
+    await this.ensureAwakeWithSignal(signal);
+    const response = await fetch(
+      `${this.getBaseUrl()}/internal/artifacts/${encodeURIComponent(jobId)}/${encodeURIComponent(file)}`,
+      {
+        signal,
+        redirect: 'error',
+        headers: { 'x-neeko-internal-token': this.internalToken },
+      },
+    );
+    if (!response.ok || !response.body) {
+      await response.body?.cancel();
+      return null;
+    }
+    const headerLength = response.headers.get('content-length');
+    const declaredSize = headerLength !== null && headerLength.trim() !== '' ? Number(headerLength) : null;
+    if (declaredSize !== null && (!Number.isSafeInteger(declaredSize) || declaredSize < 1 || declaredSize > maxBytes)) {
+      await response.body.cancel();
+      return null;
+    }
+    const limit = declaredSize ?? maxBytes;
+    const chunks: Buffer[] = [];
+    let total = 0;
+    const reader = response.body.getReader();
+    try {
+      for (;;) {
+        const next = await reader.read();
+        if (next.done) break;
+        const chunk = Buffer.from(next.value.buffer, next.value.byteOffset, next.value.byteLength);
+        total += chunk.length;
+        if (total > limit) {
+          await reader.cancel();
+          return null;
+        }
+        chunks.push(chunk);
+      }
+    } catch {
+      await reader.cancel().catch(() => undefined);
+      return null;
+    } finally {
+      reader.releaseLock();
+    }
+    if (total < 1 || (declaredSize !== null && total !== declaredSize)) {
+      return null;
+    }
+    return Buffer.concat(chunks, total);
   }
 
   public async getSnapshot(): Promise<SessionSnapshot> {

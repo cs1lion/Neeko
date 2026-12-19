@@ -47,6 +47,35 @@ COPY apps/showcase/package.json ./apps/showcase/package.json
 
 RUN pnpm install --frozen-lockfile --ignore-scripts
 
+# ── isolated offline patch verifier (--profile verifier) ─────────────────────
+FROM node:22.22-slim AS verifier
+WORKDIR /app
+
+ENV COREPACK_HOME=/opt/corepack
+RUN mkdir -p /opt/corepack \
+  && corepack enable \
+  && corepack prepare pnpm@11.21.0 --activate \
+  && chmod -R a+rX /opt/corepack
+
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends git ca-certificates ripgrep curl jq python3 patch diffutils fd-find \
+  && ln -s /usr/bin/fdfind /usr/local/bin/fd \
+  && rm -rf /var/lib/apt/lists/*
+RUN git config --system --add safe.directory '*'
+
+# Match the shared workspace group (GID 10000) used by mcp-host and coding-sandbox
+# so read-only access to 0750/0640 job directories never hits EACCES.
+RUN groupadd --gid 10000 neeko-shared \
+  && usermod -aG neeko-shared node
+
+COPY --from=builder /app/node_modules ./node_modules
+COPY --from=builder /app/apps/mcp-host/node_modules ./apps/mcp-host/node_modules
+COPY apps/mcp-host/package.json ./apps/mcp-host/
+COPY scripts/prepare-coding-store.mjs /usr/local/lib/neeko/prepare-coding-store.mjs
+COPY apps/mcp-host/src/coding-project.ts apps/mcp-host/src/coding-verifier*.ts ./apps/mcp-host/src/
+USER node
+CMD ["node", "node_modules/tsx/dist/cli.mjs", "apps/mcp-host/src/coding-verifier-main.ts"]
+
 # ── runtime ──────────────────────────────────────────────────────────────────
 FROM node:22.22-slim
 
@@ -58,7 +87,8 @@ RUN corepack enable && corepack prepare pnpm@11.21.0 --activate
 ARG CODING_CLI_PACKAGE=""
 
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends git ca-certificates ripgrep curl \
+  && apt-get install -y --no-install-recommends git ca-certificates ripgrep curl jq python3 patch diffutils fd-find \
+  && ln -s /usr/bin/fdfind /usr/local/bin/fd \
   && rm -rf /var/lib/apt/lists/*
 # Worktrees are created from a bind-mounted host clone whose UID differs from
 # `coder`; git would otherwise refuse with "dubious ownership". The sandbox is
@@ -92,6 +122,12 @@ RUN mkdir -p /app/apps/mcp-host/node_modules/@neeko \
 # Only the execution-side sources — the control plane (mcp-server/job-manager/
 # auth/callbacks) is deliberately absent from this image.
 COPY apps/mcp-host/src/coding-runner.ts \
+  apps/mcp-host/src/coding-artifacts.ts \
+  apps/mcp-host/src/coding-meter.ts \
+  apps/mcp-host/src/coding-project.ts \
+  apps/mcp-host/src/coding-verifier.ts \
+  apps/mcp-host/src/pi-coding-client.ts \
+  apps/mcp-host/src/pi-coding-driver.ts \
   apps/mcp-host/src/durable-driver.ts \
   apps/mcp-host/src/git-receipt.ts \
   apps/mcp-host/src/verification-runner.ts \

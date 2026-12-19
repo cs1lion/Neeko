@@ -15,3 +15,5 @@ devlog
 *.db
 .tmp-brain-bundle
 apps/client/dist
+deploy/mcp-host/repo
+deploy/mcp-host/coding-repo

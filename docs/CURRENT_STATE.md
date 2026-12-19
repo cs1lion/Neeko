@@ -33,6 +33,7 @@
   - #109 Self-Evo verification receipt + L4 gate hardening (B4b); offline L2 worktree verification runner, tamper guards, fail-closed PR verification.
   - #112 CI isolation: real L2 worktree test under `test:integration:l2`, latency-sensitive tests under `test:latency`, excluded from `test:unit`; four sequential isolated CI steps.
   - #111 pc-cloud Phase 2 PR-A: pi-durable usage accounting (`costUsdMicros/inputTokens/outputTokens`), malformed-completion rejection, sleep-wake reconcile of expired tasks before expiry.
+  - #117 [PC delivery PR-B](NEEKO_PC_DELIVERY.md): isolated `@earendil-works/pi-coding-agent@1.10.0 --mode rpc` for `domain: 'coding'`, `coding-{meter,project,artifacts,verifier}`, `--profile verifier` (`verifier_net`, preserving `AS verify-deps`), and 3-hop SHA-256 authenticated downloads (bounded ≤ 2 MiB streaming in Gateway); `research` deferred to PR-C.
   - #110 `[OPEN]` natural relaxed idle pose + zero-allocation wrist anatomical clamp (±32° flex); retargeted wrists pulled back from ≈ -123.9° / -125.6° / -74.5° to ≈ -32.1°.
 
 ## 2. Local Lab WIP (NOT in repo / runtime)

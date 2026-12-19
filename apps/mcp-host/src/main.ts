@@ -214,6 +214,7 @@ export async function startMcpHost(options: StartMcpHostOptions = {}): Promise<{
   const startServer = options.startServer ?? startHostHttpServer;
   const server = await startServer({
     jobManager,
+    workspaceDir: env.workspaceDir,
     host: envMap.NEEKO_MCP_HOST_BIND?.trim() || '0.0.0.0',
     port: env.port,
     authToken: env.authToken,

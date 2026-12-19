@@ -15,6 +15,7 @@ import {
 } from '@neeko/protocol';
 import { z } from 'zod';
 import { verifyHostBearer } from './auth.js';
+import { DOWNLOAD_PATH, readDelivery } from './coding-artifacts.js';
 import type { JobManager } from './job-manager.js';
 
 /**
@@ -202,6 +203,7 @@ export function buildHostMcpServer(jobManager: JobManager): McpServer {
 
 export interface HostHttpServerOptions {
   readonly jobManager: JobManager;
+  readonly workspaceDir?: string;
   readonly host?: string;
   readonly port?: number;
   readonly path?: string;
@@ -251,7 +253,8 @@ export async function startHostHttpServer(
         return;
       }
 
-      if (req.method !== 'POST' || url.pathname !== mcpPath) {
+      const download = req.method === 'GET' ? DOWNLOAD_PATH.exec(url.pathname) : null;
+      if (!download && (req.method !== 'POST' || url.pathname !== mcpPath)) {
         res.writeHead(404, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ error: 'not_found' }));
         return;
@@ -260,11 +263,32 @@ export async function startHostHttpServer(
       if (
         !verifyHostBearer(req.headers.authorization, {
           authToken: options.authToken,
-          allowUnauthenticated: options.allowUnauthenticated,
+          allowUnauthenticated: !download && options.allowUnauthenticated,
         })
       ) {
         res.writeHead(401, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ error: 'unauthorized' }));
+        return;
+      }
+
+      if (download) {
+        const [, id, file] = download;
+        const job = options.jobManager.getStatus(id!);
+        const bytes = options.workspaceDir && job?.domain === 'coding' && job.status === 'completed'
+          ? await readDelivery(options.workspaceDir, id!, file!, job.artifactRefs).catch(() => null)
+          : null;
+        if (!bytes) {
+          res.writeHead(404).end();
+          return;
+        }
+        res.writeHead(200, {
+          'content-type': 'application/octet-stream',
+          'content-length': bytes.length,
+          'content-disposition': `attachment; filename="${file}"`,
+          'cache-control': 'no-store',
+          'x-content-type-options': 'nosniff',
+        });
+        res.end(bytes);
         return;
       }
 
