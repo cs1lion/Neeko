@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   ExecutionGitReceiptSchema,
+  ExecutionVerificationReceiptSchema,
+  REQUIRED_VERIFICATION_COMMANDS_BY_PROFILE,
   SelfEvoFuseConfigSchema,
   SelfEvoRunRecordSchema,
   SelfEvoTriggerInputSchema,
@@ -11,6 +13,7 @@ import {
   systemClock,
   type AgentSessionStatus,
   type Clock,
+  type ExecutionVerificationProfile,
   type ProjectionEventKind,
   type SelfEvoFuseConfig,
   type SelfEvoRunRecord,
@@ -45,6 +48,7 @@ export interface SelfEvoStartDevRequest {
   readonly branchName: string;
   readonly mode: 'self_dev';
   readonly workspaceMode: 'git_worktree';
+  readonly verificationProfile?: ExecutionVerificationProfile;
   readonly targetPaths: readonly string[];
   readonly summary: string;
   readonly budgetUsdMicros: number;
@@ -121,8 +125,6 @@ export interface SelfEvoVerificationGates {
   readonly total: number;
 }
 
-const REQUIRED_SELF_EVO_VERIFICATION_GATES = 5;
-
 export interface OpenPullRequestOutcome {
   /**
    * Deprecated caller-supplied hint; ignored by P0-B4a. Brain strictly gates
@@ -130,12 +132,18 @@ export interface OpenPullRequestOutcome {
    * run's completed remote task.
    */
   readonly changedPaths?: readonly string[];
-  readonly deterministicVerifyPassed: boolean;
+  /**
+   * Deprecated caller-supplied hint; P0-B4b gates PR creation strictly on the
+   * execution-domain `verificationReceipt` bound to `gitReceipt.headCommit`.
+   * Explicit `false` still aborts fail-closed, while `true` never bypasses
+   * execution-domain verification.
+   */
+  readonly deterministicVerifyPassed?: boolean;
   readonly worktreeIsolated: boolean;
   readonly targetBranch: string;
   readonly costUsdMicros: number;
   readonly body?: string;
-  /** Optional explicit 5/5 verification-pillar receipt; when present it is fail-closed. */
+  /** Deprecated caller-supplied hint; ignored by P0-B4b in favor of `verificationReceipt`. */
   readonly verificationGates?: SelfEvoVerificationGates;
 }
 
@@ -304,12 +312,15 @@ export class SelfEvoOrchestrator {
     this.inFlightStartDevCount += 1;
     try {
       let execResult: SelfEvoStartDevResult;
+      const verificationProfile: ExecutionVerificationProfile =
+        run.tier === 'L1' || run.tier === 'L3' ? run.tier : 'L2';
       try {
         execResult = await this.executionPort.startSelfDev({
           runId,
           branchName,
           mode: 'self_dev',
           workspaceMode: 'git_worktree',
+          verificationProfile,
           targetPaths: [...run.targetPaths],
           summary: run.summary,
           budgetUsdMicros: this.fuseConfig.perRunMaxUsdMicros,
@@ -430,23 +441,8 @@ export class SelfEvoOrchestrator {
       abortAndThrow('pr_only_target_branch_required');
     }
 
-    if (!outcome.deterministicVerifyPassed) {
-      abortAndThrow('deterministic_verify_failed');
-    }
-
-    if (outcome.verificationGates !== undefined) {
-      const { passed, total } = outcome.verificationGates;
-      if (
-        !Number.isInteger(passed) ||
-        !Number.isInteger(total) ||
-        total !== REQUIRED_SELF_EVO_VERIFICATION_GATES ||
-        passed !== total
-      ) {
-        abortAndThrow(
-          'deterministic_verify_failed',
-          `verification_gates_${String(passed)}_of_${String(total)}`,
-        );
-      }
+    if (outcome.deterministicVerifyPassed === false) {
+      return abortAndThrow('deterministic_verify_failed');
     }
 
     const branchName = runWithCost.branchName?.trim() ?? '';
@@ -576,6 +572,98 @@ export class SelfEvoOrchestrator {
           const code = (err as NodeJS.ErrnoException | null)?.code;
           if (code !== 'ENOENT') throw err;
         }
+      }
+    }
+
+    // P0-B4b: fail-closed execution-domain deterministic verification receipt.
+    // Independently verify required commands for the actual diff tier against
+    // the exact `gitReceipt.headCommit`, ignoring caller `deterministicVerifyPassed: true`
+    // and `verificationGates` claims.
+    const parsedVerify = ExecutionVerificationReceiptSchema.safeParse(
+      remoteTask.verificationReceipt,
+    );
+    if (!parsedVerify.success) {
+      return abortAndThrow(
+        'missing_execution_verification_receipt',
+        'verification_receipt_missing_or_invalid',
+      );
+    }
+    const vReceipt = parsedVerify.data;
+    if (vReceipt.jobId !== jobId) {
+      return abortAndThrow(
+        'execution_verification_binding_mismatch',
+        `verify_job_id=${vReceipt.jobId} expected=${jobId}`,
+      );
+    }
+    if (vReceipt.requestId !== expectedRequestId) {
+      return abortAndThrow(
+        'execution_verification_binding_mismatch',
+        `verify_request_id=${vReceipt.requestId ?? 'missing'} expected=${expectedRequestId}`,
+      );
+    }
+    if (vReceipt.branchName !== branchName) {
+      return abortAndThrow(
+        'execution_verification_binding_mismatch',
+        `verify_branch=${vReceipt.branchName} expected=${branchName}`,
+      );
+    }
+    if (worktreePath.length > 0 && vReceipt.workspaceDir.trim() !== worktreePath) {
+      return abortAndThrow(
+        'execution_verification_binding_mismatch',
+        `verify_workspace=${vReceipt.workspaceDir} expected=${worktreePath}`,
+      );
+    }
+    if (vReceipt.headCommit.toLowerCase() !== receipt.headCommit.toLowerCase()) {
+      return abortAndThrow(
+        'execution_verification_commit_mismatch',
+        `verify=${vReceipt.headCommit} git=${receipt.headCommit}`,
+      );
+    }
+    if (
+      vReceipt.postVerifyHeadCommit.toLowerCase() !== receipt.headCommit.toLowerCase() ||
+      !vReceipt.postVerifyWorktreeClean
+    ) {
+      return abortAndThrow(
+        'execution_verification_worktree_mutated',
+        `post_head=${vReceipt.postVerifyHeadCommit} clean=${String(vReceipt.postVerifyWorktreeClean)}`,
+      );
+    }
+
+    const seenCmdIds = new Set<string>();
+    const cmdById = new Map<string, (typeof vReceipt.commands)[number]>();
+    let actualPassedCount = 0;
+    for (const cmd of vReceipt.commands) {
+      if (seenCmdIds.has(cmd.id)) {
+        return abortAndThrow('deterministic_verify_failed', `duplicate_command:${cmd.id}`);
+      }
+      seenCmdIds.add(cmd.id);
+      cmdById.set(cmd.id, cmd);
+      if (cmd.passed && cmd.exitCode === 0 && !cmd.timedOut) {
+        actualPassedCount += 1;
+      }
+    }
+    if (
+      !vReceipt.passed ||
+      vReceipt.totalCount !== vReceipt.commands.length ||
+      vReceipt.passedCount !== actualPassedCount ||
+      actualPassedCount !== vReceipt.commands.length
+    ) {
+      return abortAndThrow(
+        'deterministic_verify_failed',
+        `execution_verify_${String(actualPassedCount)}_of_${String(vReceipt.commands.length)}`,
+      );
+    }
+
+    const requiredTier: ExecutionVerificationProfile =
+      diffGate.actualTier === 'L1' || diffGate.actualTier === 'L3' ? diffGate.actualTier : 'L2';
+    const requiredCommandIds = REQUIRED_VERIFICATION_COMMANDS_BY_PROFILE[requiredTier];
+    for (const reqId of requiredCommandIds) {
+      const cmd = cmdById.get(reqId);
+      if (!cmd || !cmd.passed || cmd.exitCode !== 0 || cmd.timedOut) {
+        return abortAndThrow(
+          'deterministic_verify_failed',
+          `required_command_failed_or_missing:${reqId}`,
+        );
       }
     }
 

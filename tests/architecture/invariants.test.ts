@@ -687,6 +687,20 @@ describe('Monorepo architecture invariants', () => {
       'apps/brain/src/tools/remote-task-plugin.ts',
       'apps/brain/src/tools/ssrf-guard.ts',
       'apps/brain/src/self-evo-guard.ts',
+      'apps/mcp-host/src/git-receipt.ts',
+      'apps/mcp-host/src/verification-runner.ts',
+      'scripts/ci/check-hygiene.mjs',
+      'scripts/ci/run-typecheck.mjs',
+      'scripts/verify-closure.ts',
+      'apps/brain/src/__tests__/brain-core.test.ts',
+      'apps/brain/src/__tests__/governed-brain-redlines.test.ts',
+      'packages/telemetry/src/__tests__/redacting-span-processor.test.ts',
+      'vitest.config.ts',
+      'tsconfig.base.json',
+      'tsconfig.scripts.json',
+      'tsconfig.tests.json',
+      'apps/brain/tsconfig.json',
+      'packages/protocol/tsconfig.json',
       'tests/architecture/invariants.test.ts',
     ];
     const protectedPatterns = new Set(IMMUTABLE_SECURITY_CORE_RULES.map((rule) => rule.pattern));
@@ -696,7 +710,7 @@ describe('Monorepo architecture invariants', () => {
     expect(missing).toEqual([]);
     expect(matcherViolations).toEqual([]);
     expect(missingCritical).toEqual([]);
-    expect(protectedPatterns.size).toBeGreaterThanOrEqual(23);
+    expect(protectedPatterns.size).toBeGreaterThanOrEqual(53);
   });
 
   it('Rule 14: packages/live2d stays isolated from apps/*, AI SDKs, telemetry, three, and React', () => {

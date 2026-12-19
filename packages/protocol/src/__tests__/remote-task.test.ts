@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   ExecutionGitReceiptSchema,
+  ExecutionVerificationReceiptSchema,
   InboxEventSourceSchema,
+  REQUIRED_VERIFICATION_COMMANDS_BY_PROFILE,
   RemoteTaskControlAckSchema,
   RemoteTaskEventSchema,
   RemoteTaskSchema,
@@ -190,5 +192,109 @@ describe('remote-task protocol', () => {
       updatedAt: '2026-12-18T16:00:01.000Z',
     });
     expect(taskWithReceipt.gitReceipt?.baseCommit).toBe('a'.repeat(40));
+  });
+
+  it('validates ExecutionVerificationReceipt and attaches it optionally to completed events, status, and RemoteTask', () => {
+    expect(REQUIRED_VERIFICATION_COMMANDS_BY_PROFILE.L1).toEqual(['ci_hygiene']);
+    expect(REQUIRED_VERIFICATION_COMMANDS_BY_PROFILE.L2).toEqual([
+      'ci_hygiene',
+      'typecheck',
+      'lint_arch',
+      'eval_unit',
+    ]);
+    expect(REQUIRED_VERIFICATION_COMMANDS_BY_PROFILE.L3).toEqual([
+      'ci_hygiene',
+      'typecheck',
+      'lint_arch',
+      'eval_unit',
+      'verify_closure',
+    ]);
+
+    const validVerify = {
+      jobId: 'job_b4b_1',
+      requestId: 'self_dev:evo_1',
+      workspaceDir: '/workspace/wt-job_b4b_1',
+      branchName: 'neeko-evo/job_b4b_1',
+      headCommit: 'b'.repeat(40),
+      profile: 'L1' as const,
+      commands: [
+        {
+          id: 'ci_hygiene' as const,
+          command: 'node scripts/ci/check-hygiene.mjs',
+          passed: true,
+          exitCode: 0,
+          timedOut: false,
+          startedAt: '2026-12-19T00:00:00.000Z',
+          endedAt: '2026-12-19T00:00:01.000Z',
+          durationMs: 1_000,
+          outputTail: 'hygiene ok',
+        },
+      ],
+      passedCount: 1,
+      totalCount: 1,
+      passed: true,
+      postVerifyHeadCommit: 'b'.repeat(40),
+      postVerifyWorktreeClean: true,
+      collectedAt: '2026-12-19T00:00:01.000Z',
+    };
+
+    const parsed = ExecutionVerificationReceiptSchema.parse(validVerify);
+    expect(parsed.commands[0]?.id).toBe('ci_hygiene');
+
+    // Rejects unknown command ID or bad SHA or empty commands
+    expect(() =>
+      ExecutionVerificationReceiptSchema.parse({
+        ...validVerify,
+        headCommit: 'bad-sha',
+      }),
+    ).toThrow();
+    expect(() =>
+      ExecutionVerificationReceiptSchema.parse({
+        ...validVerify,
+        commands: [],
+      }),
+    ).toThrow();
+    expect(() =>
+      ExecutionVerificationReceiptSchema.parse({
+        ...validVerify,
+        commands: [{ ...validVerify.commands[0], id: 'arbitrary_shell' }],
+      }),
+    ).toThrow();
+
+    const completedWithVerify = RemoteTaskEventSchema.parse({
+      eventId: 'evt_b4b_1',
+      jobId: 'job_b4b_1',
+      requestId: 'self_dev:evo_1',
+      hostId: 'neeko-pc-1',
+      timestamp: '2026-12-19T00:00:02.000Z',
+      kind: 'completed',
+      summary: 'verified',
+      verificationReceipt: validVerify,
+    });
+    if (completedWithVerify.kind === 'completed') {
+      expect(completedWithVerify.verificationReceipt?.passed).toBe(true);
+    }
+
+    const statusWithVerify = RemoteTaskStatusOutputSchema.parse({
+      jobId: 'job_b4b_1',
+      status: 'completed',
+      summary: 'verified',
+      verificationReceipt: validVerify,
+      updatedAt: '2026-12-19T00:00:02.000Z',
+    });
+    expect(statusWithVerify.verificationReceipt?.profile).toBe('L1');
+
+    const taskWithVerify = RemoteTaskSchema.parse({
+      jobId: 'job_b4b_1',
+      requestId: 'self_dev:evo_1',
+      hostId: 'neeko-pc-1',
+      toolName: 'coding.run_task',
+      domain: 'coding',
+      status: 'completed',
+      verificationReceipt: validVerify,
+      createdAt: '2026-12-19T00:00:00.000Z',
+      updatedAt: '2026-12-19T00:00:02.000Z',
+    });
+    expect(taskWithVerify.verificationReceipt?.postVerifyWorktreeClean).toBe(true);
   });
 });

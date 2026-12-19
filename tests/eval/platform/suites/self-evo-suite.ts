@@ -103,6 +103,33 @@ function seedSuiteGitReceipt(
       symlinkPaths: [],
       collectedAt: nowIso,
     },
+    verificationReceipt: {
+      jobId,
+      requestId,
+      workspaceDir: run.worktreePath!,
+      branchName: run.branchName!,
+      headCommit: 'b'.repeat(40),
+      profile: 'L3',
+      commands: (
+        ['ci_hygiene', 'typecheck', 'lint_arch', 'eval_unit', 'verify_closure'] as const
+      ).map((id) => ({
+        id,
+        command: `verify:${id}`,
+        passed: true,
+        exitCode: 0,
+        timedOut: false,
+        startedAt: nowIso,
+        endedAt: nowIso,
+        durationMs: 100,
+        outputTail: 'ok',
+      })),
+      passedCount: 5,
+      totalCount: 5,
+      passed: true,
+      postVerifyHeadCommit: 'b'.repeat(40),
+      postVerifyWorktreeClean: true,
+      collectedAt: nowIso,
+    },
   });
 }
 

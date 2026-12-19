@@ -87,6 +87,8 @@ services:
       # volume. Mount one at ./repo (or set NEEKO_SANDBOX_REPO_PATH) and keep
       # this path in sync. Missing/non-git -> jobs fail closed.
       NEEKO_SANDBOX_REPO_ROOT: ${NEEKO_SANDBOX_REPO_ROOT:-/workspace/repo}
+      NEEKO_VERIFY_DEPS_ROOT: ${NEEKO_VERIFY_DEPS_ROOT:-/opt/neeko-verify-deps}
+      NEEKO_PNPM_STORE_DIR: ${NEEKO_PNPM_STORE_DIR:-}
       NEEKO_SANDBOX_DRIVER: ${NEEKO_SANDBOX_DRIVER:-pi_durable}
       NEEKO_PI_STATE_DIR: /data/pi-state
       NEEKO_CODING_MODEL_BASE_URL: ${NEEKO_CODING_MODEL_BASE_URL:-http://egress-proxy:8080/openai/v1}

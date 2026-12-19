@@ -121,10 +121,35 @@ describe('Wave 3 · Slice 3B — SelfEvoOrchestrator', () => {
     run: SelfEvoRunRecord,
     changedPaths: readonly string[],
     targetStore: SqliteBrainStore = store,
+    opts?: { readonly verificationPassed?: boolean },
   ): void {
     const nowIso = clock.nowIso();
     const jobId = run.jobId!;
     const requestId = `self_dev:${run.runId}`;
+    const verifyPassed = opts?.verificationPassed ?? true;
+    const headCommit = 'b'.repeat(40);
+    const cmdIds = [
+      'ci_hygiene',
+      'typecheck',
+      'lint_arch',
+      'eval_unit',
+      'verify_closure',
+    ] as const;
+    const commands = cmdIds.map((id, idx) => {
+      const ok = verifyPassed || idx > 0;
+      return {
+        id,
+        command: `verify:${id}`,
+        passed: ok,
+        exitCode: ok ? 0 : 1,
+        timedOut: false,
+        startedAt: nowIso,
+        endedAt: nowIso,
+        durationMs: 100,
+        outputTail: ok ? 'ok' : 'failed',
+      };
+    });
+    const passedCount = commands.filter((c) => c.passed).length;
     targetStore.createRemoteTaskIdempotent({
       jobId,
       requestId,
@@ -146,11 +171,26 @@ describe('Wave 3 · Slice 3B — SelfEvoOrchestrator', () => {
         workspaceDir: run.worktreePath!,
         branchName: run.branchName!,
         baseCommit: 'a'.repeat(40),
-        headCommit: 'b'.repeat(40),
+        headCommit,
         worktreeClean: true,
         dirtyPaths: [],
         changedPaths: [...changedPaths],
         symlinkPaths: [],
+        collectedAt: nowIso,
+      },
+      verificationReceipt: {
+        jobId,
+        requestId,
+        workspaceDir: run.worktreePath!,
+        branchName: run.branchName!,
+        headCommit,
+        profile: 'L3',
+        commands,
+        passedCount,
+        totalCount: commands.length,
+        passed: verifyPassed,
+        postVerifyHeadCommit: headCommit,
+        postVerifyWorktreeClean: true,
         collectedAt: nowIso,
       },
     });
@@ -321,7 +361,8 @@ describe('Wave 3 · Slice 3B — SelfEvoOrchestrator', () => {
     // Starting dev still does not auto-open/push the PR; owner must send /open-pr receipt.
     expect(prPort.calls).toHaveLength(0);
 
-    // 4/5 verification gates receipt is rejected fail-closed before prPort.
+    // Failing execution verification receipt (4/5 passed) is rejected fail-closed before prPort.
+    seedGitReceipt(running, ['docs/CURRENT_STATE.md'], store, { verificationPassed: false });
     await expect(
       orch.openPullRequest(running.runId, {
         changedPaths: ['docs/CURRENT_STATE.md'],

@@ -132,6 +132,88 @@ export const ExecutionGitReceiptSchema = z.object({
 });
 export type ExecutionGitReceipt = z.infer<typeof ExecutionGitReceiptSchema>;
 
+/**
+ * Whitelisted execution-domain deterministic verification command IDs (P0-B4b).
+ * Never accepts arbitrary shell commands; each ID maps to a hardcoded command
+ * executed with `shell: false` in the isolated worktree.
+ */
+export const EXECUTION_VERIFICATION_COMMAND_IDS = [
+  'ci_hygiene',
+  'typecheck',
+  'lint_arch',
+  'eval_unit',
+  'verify_closure',
+] as const;
+
+export const ExecutionVerificationCommandIdSchema = z.enum(
+  EXECUTION_VERIFICATION_COMMAND_IDS,
+);
+export type ExecutionVerificationCommandId = z.infer<
+  typeof ExecutionVerificationCommandIdSchema
+>;
+
+export const ExecutionVerificationProfileSchema = z.enum(['L1', 'L2', 'L3']);
+export type ExecutionVerificationProfile = z.infer<
+  typeof ExecutionVerificationProfileSchema
+>;
+
+/**
+ * Authoritative required verification commands per Self-Evo tier (P0-B4b).
+ * Shared between execution domain (to run the requested profile) and Brain
+ * (to independently re-verify against the actual diff tier fail-closed).
+ */
+export const REQUIRED_VERIFICATION_COMMANDS_BY_PROFILE: Readonly<
+  Record<ExecutionVerificationProfile, readonly ExecutionVerificationCommandId[]>
+> = {
+  L1: ['ci_hygiene'],
+  L2: ['ci_hygiene', 'typecheck', 'lint_arch', 'eval_unit'],
+  L3: ['ci_hygiene', 'typecheck', 'lint_arch', 'eval_unit', 'verify_closure'],
+};
+
+export const ExecutionVerificationCommandResultSchema = z.object({
+  id: ExecutionVerificationCommandIdSchema,
+  command: z.string().min(1).max(500),
+  passed: z.boolean(),
+  exitCode: z.number().int().nullable(),
+  timedOut: z.boolean(),
+  startedAt: z.string().datetime(),
+  endedAt: z.string().datetime(),
+  durationMs: z.number().int().min(0),
+  outputTail: z.string().max(4_096).default(''),
+  logRef: z.string().min(1).max(1_000).optional(),
+});
+export type ExecutionVerificationCommandResult = z.infer<
+  typeof ExecutionVerificationCommandResultSchema
+>;
+
+/**
+ * Execution-domain deterministic verification receipt (P0-B4b).
+ *
+ * Bound to the same `jobId`, `requestId`, `workspaceDir`, `branchName`, and
+ * `headCommit` as `ExecutionGitReceipt`, plus post-verify HEAD/cleanliness
+ * proof to detect scripts that mutate the worktree.
+ */
+export const ExecutionVerificationReceiptSchema = z.object({
+  jobId: z.string().min(1),
+  requestId: z.string().min(1).optional(),
+  workspaceDir: z.string().min(1),
+  branchName: z.string().min(1),
+  headCommit: z.string().regex(GIT_COMMIT_SHA_REGEX, 'headCommit must be a 40-char hex git SHA'),
+  profile: ExecutionVerificationProfileSchema,
+  commands: z.array(ExecutionVerificationCommandResultSchema).min(1),
+  passedCount: z.number().int().min(0),
+  totalCount: z.number().int().min(1),
+  passed: z.boolean(),
+  postVerifyHeadCommit: z
+    .string()
+    .regex(GIT_COMMIT_SHA_REGEX, 'postVerifyHeadCommit must be a 40-char hex git SHA'),
+  postVerifyWorktreeClean: z.boolean(),
+  collectedAt: z.string().datetime(),
+});
+export type ExecutionVerificationReceipt = z.infer<
+  typeof ExecutionVerificationReceiptSchema
+>;
+
 export const RemoteTaskSchema = z.object({
   jobId: z.string().min(1),
   requestId: z.string().min(1),
@@ -144,6 +226,7 @@ export const RemoteTaskSchema = z.object({
   approvalId: z.string().min(1).nullable().optional(),
   errorMessage: z.string().nullable().optional(),
   gitReceipt: ExecutionGitReceiptSchema.nullable().optional(),
+  verificationReceipt: ExecutionVerificationReceiptSchema.nullable().optional(),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
   expiresAt: z.string().datetime().nullable().optional(),
@@ -204,6 +287,7 @@ export const RemoteTaskCompletedEventSchema = z.object({
   summary: z.string().min(1),
   artifactRefs: z.array(RemoteTaskArtifactRefSchema).default([]),
   gitReceipt: ExecutionGitReceiptSchema.optional(),
+  verificationReceipt: ExecutionVerificationReceiptSchema.optional(),
 });
 export type RemoteTaskCompletedEvent = z.infer<typeof RemoteTaskCompletedEventSchema>;
 
@@ -288,6 +372,8 @@ export const RemoteTaskStatusOutputSchema = z.object({
   worktreeBranch: z.string().min(1).optional(),
   /** Execution-domain Git receipt captured on terminal completion of worktree sessions. */
   gitReceipt: ExecutionGitReceiptSchema.optional(),
+  /** Execution-domain deterministic verification receipt bound to `gitReceipt.headCommit`. */
+  verificationReceipt: ExecutionVerificationReceiptSchema.optional(),
   updatedAt: z.string().datetime(),
 });
 export type RemoteTaskStatusOutput = z.infer<typeof RemoteTaskStatusOutputSchema>;

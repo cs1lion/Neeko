@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
+import { ExecutionVerificationProfileSchema } from '@neeko/protocol';
 import { isDeniedChildEnvName, sanitizeChildEnv } from './coding-runner.js';
 import {
   PiDurableSessionDriver,
@@ -355,6 +356,7 @@ export async function startSandboxWorker(
           prompt?: unknown;
           role?: unknown;
           workspaceMode?: unknown;
+          verificationProfile?: unknown;
           timeoutMs?: unknown;
           budgetUsd?: unknown;
         };
@@ -414,12 +416,21 @@ export async function startSandboxWorker(
           typeof body.requestId === 'string' && body.requestId.trim().length > 0
             ? body.requestId.trim()
             : undefined;
+        const parsedProfile =
+          body.verificationProfile !== undefined
+            ? ExecutionVerificationProfileSchema.safeParse(body.verificationProfile)
+            : null;
+        if (parsedProfile && !parsedProfile.success) {
+          sendJson(res, 400, { error: 'verificationProfile must be L1, L2, or L3' });
+          return;
+        }
         const snap = await options.driver.startSession({
           sessionId,
           ...(requestId ? { requestId } : {}),
           prompt,
           ...(role ? { role } : {}),
           ...(workspaceMode ? { workspaceMode } : {}),
+          ...(parsedProfile?.success ? { verificationProfile: parsedProfile.data } : {}),
           timeoutMs,
           ...(budgetUsd !== undefined ? { budgetUsd } : {}),
         });

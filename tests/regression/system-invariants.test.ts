@@ -309,6 +309,33 @@ describe('Phase 5 — System Invariants & Counterexample Verification (INV-01..I
           symlinkPaths: [],
           collectedAt: receiptNow,
         },
+        verificationReceipt: {
+          jobId: activeRun.jobId!,
+          requestId: `self_dev:${activeRun.runId}`,
+          workspaceDir: activeRun.worktreePath!,
+          branchName: activeRun.branchName!,
+          headCommit: 'b'.repeat(40),
+          profile: 'L3',
+          commands: (
+            ['ci_hygiene', 'typecheck', 'lint_arch', 'eval_unit', 'verify_closure'] as const
+          ).map((id) => ({
+            id,
+            command: `verify:${id}`,
+            passed: true,
+            exitCode: 0,
+            timedOut: false,
+            startedAt: receiptNow,
+            endedAt: receiptNow,
+            durationMs: 100,
+            outputTail: 'ok',
+          })),
+          passedCount: 5,
+          totalCount: 5,
+          passed: true,
+          postVerifyHeadCommit: 'b'.repeat(40),
+          postVerifyWorktreeClean: true,
+          collectedAt: receiptNow,
+        },
       });
       const outcome = {
         changedPaths: [...activeRun.targetPaths],

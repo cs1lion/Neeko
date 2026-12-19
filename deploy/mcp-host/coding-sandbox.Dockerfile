@@ -22,6 +22,31 @@ COPY apps/mcp-host/package.json ./apps/mcp-host/package.json
 
 RUN pnpm install --frozen-lockfile --filter @neeko/mcp-host... --filter neeko-monorepo
 
+# ── full-workspace verification deps layer (P0-B4b offline overlay) ──────────
+FROM node:22.22-slim AS verify-deps
+WORKDIR /opt/neeko-verify-deps
+
+ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
+ENV PLAYWRIGHT_SKIP_BROWSER_GC=1
+
+RUN corepack enable && corepack prepare pnpm@11.21.0 --activate
+
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
+COPY packages/live2d/package.json ./packages/live2d/package.json
+COPY packages/memory/package.json ./packages/memory/package.json
+COPY packages/protocol/package.json ./packages/protocol/package.json
+COPY packages/rendering-core/package.json ./packages/rendering-core/package.json
+COPY packages/telemetry/package.json ./packages/telemetry/package.json
+COPY packages/vrm-adapter/package.json ./packages/vrm-adapter/package.json
+COPY apps/brain/package.json ./apps/brain/package.json
+COPY apps/client/package.json ./apps/client/package.json
+COPY apps/gateway/package.json ./apps/gateway/package.json
+COPY apps/mcp-host/package.json ./apps/mcp-host/package.json
+COPY apps/rendering-lab/package.json ./apps/rendering-lab/package.json
+COPY apps/showcase/package.json ./apps/showcase/package.json
+
+RUN pnpm install --frozen-lockfile --ignore-scripts
+
 # ── runtime ──────────────────────────────────────────────────────────────────
 FROM node:22.22-slim
 
@@ -68,10 +93,14 @@ RUN mkdir -p /app/apps/mcp-host/node_modules/@neeko \
 # auth/callbacks) is deliberately absent from this image.
 COPY apps/mcp-host/src/coding-runner.ts \
   apps/mcp-host/src/durable-driver.ts \
+  apps/mcp-host/src/git-receipt.ts \
+  apps/mcp-host/src/verification-runner.ts \
   apps/mcp-host/src/sqlite-warning.ts \
   apps/mcp-host/src/sandbox-worker.ts \
   apps/mcp-host/src/sandbox-worker-main.ts \
   /app/apps/mcp-host/src/
+
+COPY --from=verify-deps /opt/neeko-verify-deps /opt/neeko-verify-deps
 
 RUN install -d -o coder -g neeko-shared -m 2775 /workspace \
   && install -d -o coder -g neeko-shared -m 2775 /workspace/.logs \
@@ -81,6 +110,7 @@ WORKDIR /workspace
 USER coder
 ENV HOME=/home/coder
 ENV NEEKO_SANDBOX_WORKSPACE_DIR=/workspace
+ENV NEEKO_VERIFY_DEPS_ROOT=/opt/neeko-verify-deps
 
 EXPOSE 4210
 

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import type {
   ApprovalRiskLevel,
   ExecutionGitReceipt,
+  ExecutionVerificationReceipt,
   RemoteTaskArtifactRef,
 } from '@neeko/protocol';
 
@@ -32,6 +33,7 @@ export interface DurableSessionInspection {
   readonly workspaceDir?: string;
   readonly worktreeBranch?: string | null;
   readonly gitReceipt?: ExecutionGitReceipt | null;
+  readonly verificationReceipt?: ExecutionVerificationReceipt | null;
   readonly pendingApproval: {
     readonly approvalId: string;
     readonly actionType: string;
@@ -66,6 +68,7 @@ export interface CodingRunnerResult {
   readonly summary: string;
   readonly artifactRefs: readonly RemoteTaskArtifactRef[];
   readonly gitReceipt?: ExecutionGitReceipt | null;
+  readonly verificationReceipt?: ExecutionVerificationReceipt | null;
 }
 
 export interface CodingRunnerAdapter {

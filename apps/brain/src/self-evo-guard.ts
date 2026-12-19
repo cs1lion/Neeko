@@ -137,6 +137,151 @@ export const IMMUTABLE_SECURITY_CORE_RULES: readonly ImmutableSecurityCoreRule[]
     matches: exactPathMatcher('apps/mcp-host/src/durable-driver.ts'),
   },
   {
+    id: 'mcp-git-receipt',
+    category: 'self-evo-security',
+    pattern: 'apps/mcp-host/src/git-receipt.ts',
+    matches: exactPathMatcher('apps/mcp-host/src/git-receipt.ts'),
+  },
+  {
+    id: 'mcp-verification-runner',
+    category: 'self-evo-security',
+    pattern: 'apps/mcp-host/src/verification-runner.ts',
+    matches: exactPathMatcher('apps/mcp-host/src/verification-runner.ts'),
+  },
+  {
+    id: 'ci-check-hygiene',
+    category: 'self-evo-security',
+    pattern: 'scripts/ci/check-hygiene.mjs',
+    matches: exactPathMatcher('scripts/ci/check-hygiene.mjs'),
+  },
+  {
+    id: 'ci-run-typecheck',
+    category: 'self-evo-security',
+    pattern: 'scripts/ci/run-typecheck.mjs',
+    matches: exactPathMatcher('scripts/ci/run-typecheck.mjs'),
+  },
+  {
+    id: 'ci-verify-closure',
+    category: 'self-evo-security',
+    pattern: 'scripts/verify-closure.ts',
+    matches: exactPathMatcher('scripts/verify-closure.ts'),
+  },
+  // Deterministic verification regression tests & compiler/test-runner configs (P0-B4b)
+  {
+    id: 'verify-test-brain-core',
+    category: 'self-evo-security',
+    pattern: 'apps/brain/src/__tests__/brain-core.test.ts',
+    matches: exactPathMatcher('apps/brain/src/__tests__/brain-core.test.ts'),
+  },
+  {
+    id: 'verify-test-governed-brain-redlines',
+    category: 'self-evo-security',
+    pattern: 'apps/brain/src/__tests__/governed-brain-redlines.test.ts',
+    matches: exactPathMatcher('apps/brain/src/__tests__/governed-brain-redlines.test.ts'),
+  },
+  {
+    id: 'verify-test-redacting-span-processor',
+    category: 'self-evo-security',
+    pattern: 'packages/telemetry/src/__tests__/redacting-span-processor.test.ts',
+    matches: exactPathMatcher('packages/telemetry/src/__tests__/redacting-span-processor.test.ts'),
+  },
+  {
+    id: 'verify-config-vitest',
+    category: 'self-evo-security',
+    pattern: 'vitest.config.ts',
+    matches: exactPathMatcher('vitest.config.ts'),
+  },
+  {
+    id: 'verify-tsconfig-base',
+    category: 'self-evo-security',
+    pattern: 'tsconfig.base.json',
+    matches: exactPathMatcher('tsconfig.base.json'),
+  },
+  {
+    id: 'verify-tsconfig-scripts',
+    category: 'self-evo-security',
+    pattern: 'tsconfig.scripts.json',
+    matches: exactPathMatcher('tsconfig.scripts.json'),
+  },
+  {
+    id: 'verify-tsconfig-tests',
+    category: 'self-evo-security',
+    pattern: 'tsconfig.tests.json',
+    matches: exactPathMatcher('tsconfig.tests.json'),
+  },
+  {
+    id: 'verify-tsconfig-apps-brain',
+    category: 'self-evo-security',
+    pattern: 'apps/brain/tsconfig.json',
+    matches: exactPathMatcher('apps/brain/tsconfig.json'),
+  },
+  {
+    id: 'verify-tsconfig-apps-client',
+    category: 'self-evo-security',
+    pattern: 'apps/client/tsconfig.json',
+    matches: exactPathMatcher('apps/client/tsconfig.json'),
+  },
+  {
+    id: 'verify-tsconfig-apps-gateway',
+    category: 'self-evo-security',
+    pattern: 'apps/gateway/tsconfig.json',
+    matches: exactPathMatcher('apps/gateway/tsconfig.json'),
+  },
+  {
+    id: 'verify-tsconfig-apps-mcp-host',
+    category: 'self-evo-security',
+    pattern: 'apps/mcp-host/tsconfig.json',
+    matches: exactPathMatcher('apps/mcp-host/tsconfig.json'),
+  },
+  {
+    id: 'verify-tsconfig-apps-rendering-lab',
+    category: 'self-evo-security',
+    pattern: 'apps/rendering-lab/tsconfig.json',
+    matches: exactPathMatcher('apps/rendering-lab/tsconfig.json'),
+  },
+  {
+    id: 'verify-tsconfig-apps-showcase',
+    category: 'self-evo-security',
+    pattern: 'apps/showcase/tsconfig.json',
+    matches: exactPathMatcher('apps/showcase/tsconfig.json'),
+  },
+  {
+    id: 'verify-tsconfig-packages-live2d',
+    category: 'self-evo-security',
+    pattern: 'packages/live2d/tsconfig.json',
+    matches: exactPathMatcher('packages/live2d/tsconfig.json'),
+  },
+  {
+    id: 'verify-tsconfig-packages-memory',
+    category: 'self-evo-security',
+    pattern: 'packages/memory/tsconfig.json',
+    matches: exactPathMatcher('packages/memory/tsconfig.json'),
+  },
+  {
+    id: 'verify-tsconfig-packages-protocol',
+    category: 'self-evo-security',
+    pattern: 'packages/protocol/tsconfig.json',
+    matches: exactPathMatcher('packages/protocol/tsconfig.json'),
+  },
+  {
+    id: 'verify-tsconfig-packages-rendering-core',
+    category: 'self-evo-security',
+    pattern: 'packages/rendering-core/tsconfig.json',
+    matches: exactPathMatcher('packages/rendering-core/tsconfig.json'),
+  },
+  {
+    id: 'verify-tsconfig-packages-telemetry',
+    category: 'self-evo-security',
+    pattern: 'packages/telemetry/tsconfig.json',
+    matches: exactPathMatcher('packages/telemetry/tsconfig.json'),
+  },
+  {
+    id: 'verify-tsconfig-packages-vrm-adapter',
+    category: 'self-evo-security',
+    pattern: 'packages/vrm-adapter/tsconfig.json',
+    matches: exactPathMatcher('packages/vrm-adapter/tsconfig.json'),
+  },
+  {
     id: 'deploy-agentgateway',
     category: 'egress-env-sanitization',
     pattern: 'deploy/mcp-host/agentgateway.yaml',
@@ -289,8 +434,14 @@ export function normalizeRepoPath(rawPath: string): NormalizeRepoPathResult {
   return { ok: true, normalized: cleanSegments.join('/') };
 }
 
+const PROTECTED_VERIFICATION_CONFIG_PATTERN =
+  /(?:^|\/)(?:tsconfig(?:\.[^/]+)?\.json|vitest\.config\.[^/]+)$/i;
+
 function matchesImmutableSecurityCore(normalizedPath: string): boolean {
-  return IMMUTABLE_SECURITY_CORE_RULES.some((rule) => rule.matches(normalizedPath));
+  return (
+    IMMUTABLE_SECURITY_CORE_RULES.some((rule) => rule.matches(normalizedPath)) ||
+    PROTECTED_VERIFICATION_CONFIG_PATTERN.test(normalizedPath)
+  );
 }
 
 export function findProtectedSecurityCoreHits(paths: readonly string[]): string[] {

@@ -316,6 +316,20 @@ describe('Wave 3 · Slice 3A — Immutable Security Core & L1-L4 Classification'
     'apps/mcp-host/src/browser-runner.ts',
     'apps/mcp-host/src/coding-runner.ts',
     'apps/mcp-host/src/durable-driver.ts',
+    'apps/mcp-host/src/git-receipt.ts',
+    'apps/mcp-host/src/verification-runner.ts',
+    'scripts/ci/check-hygiene.mjs',
+    'scripts/ci/run-typecheck.mjs',
+    'scripts/verify-closure.ts',
+    'apps/brain/src/__tests__/brain-core.test.ts',
+    'apps/brain/src/__tests__/governed-brain-redlines.test.ts',
+    'packages/telemetry/src/__tests__/redacting-span-processor.test.ts',
+    'vitest.config.ts',
+    'tsconfig.base.json',
+    'tsconfig.scripts.json',
+    'tsconfig.tests.json',
+    'apps/brain/tsconfig.json',
+    'packages/protocol/tsconfig.json',
     'deploy/mcp-host/agentgateway.yaml',
     'deploy/mcp-host/docker-compose.yml',
     'apps/brain/src/security.ts',
@@ -381,6 +395,8 @@ describe('Wave 3 · Slice 3A — Immutable Security Core & L1-L4 Classification'
     // L4
     expect(classifySelfEvoTier([])).toBe('L4');
     expect(classifySelfEvoTier(['../escape.ts'])).toBe('L4');
+    expect(classifySelfEvoTier(['apps/any-future-app/tsconfig.json'])).toBe('L4');
+    expect(classifySelfEvoTier(['vitest.config.mjs'])).toBe('L4');
     expect(
       classifySelfEvoTier(['docs/CURRENT_STATE.md', 'apps/brain/src/security.ts']),
     ).toBe('L4');

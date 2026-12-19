@@ -48,6 +48,20 @@ const HELPER_SECURITY_FILES = [
   'apps/brain/src/remote-task-coordinator.ts',
   'apps/brain/src/actions.ts',
   'apps/mcp-host/src/playwright-shim.ts',
+  'apps/mcp-host/src/git-receipt.ts',
+  'apps/mcp-host/src/verification-runner.ts',
+  'scripts/ci/check-hygiene.mjs',
+  'scripts/ci/run-typecheck.mjs',
+  'scripts/verify-closure.ts',
+  'apps/brain/src/__tests__/brain-core.test.ts',
+  'apps/brain/src/__tests__/governed-brain-redlines.test.ts',
+  'packages/telemetry/src/__tests__/redacting-span-processor.test.ts',
+  'vitest.config.ts',
+  'tsconfig.base.json',
+  'tsconfig.scripts.json',
+  'tsconfig.tests.json',
+  'apps/brain/tsconfig.json',
+  'packages/protocol/tsconfig.json',
 ] as const;
 
 class RecordingPorts implements SelfEvoExecutionPort, SelfEvoPrPort {
