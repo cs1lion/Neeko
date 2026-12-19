@@ -3,7 +3,7 @@ import type { VisemeWeightMap, VowelViseme } from '../engine/types.js';
 import { MfccLipSyncAnalyzer } from './mfcc-lipsync.js';
 import { isVoiceProfileCompatibleWithSampleRate, type NeekoVoiceProfile } from './neeko-voice-profile.js';
 import { VisemeTcnLipSyncAdapter } from './viseme-tcn-lipsync.js';
-import { extractFrameFeatures, TCN_FFT_SIZE } from './viseme-tcn-features.js';
+import { extractFrameFeatures, TCN_FEATURE_SAMPLE_RATE, TCN_FFT_SIZE } from './viseme-tcn-features.js';
 
 export interface LipSyncSampleMutable {
   amplitude: number;
@@ -36,6 +36,7 @@ export class AudioLipSyncSampler {
   private voiceProfile: NeekoVoiceProfile | null = null;
   private voiceProfileActive = false;
   private tcnAdapter: VisemeTcnLipSyncAdapter | null = null;
+  private attachedSampleRateHz = 0;
   private readonly tcnFrame = new Float32Array(TCN_FFT_SIZE);
 
   constructor(options: AudioLipSyncSamplerOptions = {}) {
@@ -63,6 +64,7 @@ export class AudioLipSyncSampler {
       typeof ctxRate === 'number' && Number.isFinite(ctxRate) && ctxRate > 0
         ? ctxRate
         : this.defaultSampleRateHz;
+    this.attachedSampleRateHz = sampleRateHz;
     this.mfccAnalyzer.configure(bins, sampleRateHz);
     // WebAudio analysers run at the native AudioContext rate (48 kHz / 44.1 kHz on desktop).
     // Re-evaluate the profile after every (re)attach so a sample-rate mismatch falls back to
@@ -76,6 +78,7 @@ export class AudioLipSyncSampler {
     this.floatTimeData = null;
     this.byteFreqData = null;
     this.floatFreqData = null;
+    this.attachedSampleRateHz = 0;
     this.mfccAnalyzer.reset();
   }
 
@@ -151,7 +154,12 @@ export class AudioLipSyncSampler {
 
     // Optional TCN V2 path: closed probability drives the mouth shut, openness drives
     // the mouth-open amplitude, vowel probs scale the viseme weights.
-    if (this.tcnAdapter && this.floatTimeData) {
+    if (
+      this.tcnAdapter &&
+      this.floatTimeData &&
+      this.floatTimeData.length >= TCN_FFT_SIZE &&
+      Math.abs(this.attachedSampleRateHz - TCN_FEATURE_SAMPLE_RATE) <= 100
+    ) {
       const src = this.floatTimeData;
       for (let i = 0; i < TCN_FFT_SIZE; i += 1) this.tcnFrame[i] = src[i] ?? 0;
       const feat = this.tcnAdapter.featureScratch;

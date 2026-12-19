@@ -57,15 +57,46 @@ type ConvWeight = number[][][];
 type VecWeight = number[];
 
 interface BlockTensor {
-  convWeight: ConvWeight;
-  convBias: VecWeight;
-  normWeight: VecWeight;
-  normBias: VecWeight;
+  convWeight: Float32Array;
+  convBias: Float32Array;
+  normWeight: Float32Array;
+  normBias: Float32Array;
 }
 
-/** Max frames buffered for the streaming wrapper / offline forward. */
-const STREAM_WINDOW = 128;
+/** Max frames supported by offline `forwardSequence`. */
+const MAX_SEQUENCE_WINDOW = 128;
+/** Causal streaming window for `step()` (>= 63-frame receptive field for dilations [1,2,4,8,16]). */
+const STREAM_STEP_WINDOW = 64;
 const NORM_EPS = 1e-5;
+const VOWELS: readonly VowelViseme[] = ['aa', 'ih', 'ou', 'ee', 'oh'];
+
+function packConv1x1(w: ConvWeight, outDim: number, inDim: number): Float32Array {
+  const flat = new Float32Array(outDim * inDim);
+  for (let o = 0; o < outDim; o += 1) {
+    const wo = w[o]!;
+    const off = o * inDim;
+    for (let i = 0; i < inDim; i += 1) {
+      flat[off + i] = wo[i]![0]!;
+    }
+  }
+  return flat;
+}
+
+function packConvK3(w: ConvWeight, outDim: number, inDim: number): Float32Array {
+  const flat = new Float32Array(outDim * inDim * 3);
+  for (let o = 0; o < outDim; o += 1) {
+    const wo = w[o]!;
+    const oOff = o * inDim * 3;
+    for (let i = 0; i < inDim; i += 1) {
+      const woi = wo[i]!;
+      const idx = oOff + i * 3;
+      flat[idx] = woi[0]!;
+      flat[idx + 1] = woi[1]!;
+      flat[idx + 2] = woi[2]!;
+    }
+  }
+  return flat;
+}
 
 function asConvWeight(v: unknown, key: string): ConvWeight {
   if (!Array.isArray(v) || v.length === 0 || !Array.isArray(v[0])) {
@@ -153,73 +184,124 @@ export class StreamingVisemeTcnV2 {
   private readonly weights: VisemeTcnV2Weights;
   private readonly hid: number;
   private readonly blocks: BlockTensor[];
-  private readonly projW: ConvWeight;
-  private readonly projB: VecWeight;
-  private readonly visW: ConvWeight;
-  private readonly visB: VecWeight;
-  private readonly openW: ConvWeight;
-  private readonly openB: VecWeight;
+  private readonly projW: Float32Array;
+  private readonly projB: Float32Array;
+  private readonly visW: Float32Array;
+  private readonly visB: Float32Array;
+  private readonly openW: Float32Array;
+  private readonly openB: number;
   private readonly scratch: Scratch;
 
-  // Streaming window ring.
+  // Streaming window ring (length STREAM_STEP_WINDOW) and contiguous scratch buffers.
   private readonly featRing: Float32Array;
+  private readonly stepFeatBuf: Float32Array;
+  private readonly seqFeatBuf: Float32Array;
   private ringPos = 0;
   private ringCount = 0;
-  private last: VisemeTcnV2FrameOutput | null = null;
   private readonly weightsOut: VisemeWeightMap = { aa: 0, ih: 0, ou: 0, ee: 0, oh: 0 };
+  private readonly stepProbs: number[] = new Array<number>(TCN_V2_CLASSES.length).fill(0);
+  private readonly stepOutput: {
+    closedProb: number;
+    openness: number;
+    probs: readonly number[];
+    weights: VisemeWeightMap;
+    dominant: TcnV2Class | 'sil';
+  };
 
   constructor(weights: VisemeTcnV2Weights) {
     this.weights = weights;
     this.hid = weights.hiddenDim;
     const sd = weights.stateDict;
-    this.projW = asConvWeight(sd['proj.weight'], 'proj.weight');
-    this.projB = asVecWeight(sd['proj.bias'], 'proj.bias');
-    this.visW = asConvWeight(sd['head_vis.weight'], 'head_vis.weight');
-    this.visB = asVecWeight(sd['head_vis.bias'], 'head_vis.bias');
-    this.openW = asConvWeight(sd['head_open.weight'], 'head_open.weight');
-    this.openB = asVecWeight(sd['head_open.bias'], 'head_open.bias');
+    const rawProjW = asConvWeight(sd['proj.weight'], 'proj.weight');
+    this.projW = packConv1x1(rawProjW, this.hid, TCN_FEATURE_DIMS);
+    this.projB = Float32Array.from(asVecWeight(sd['proj.bias'], 'proj.bias'));
+    const rawVisW = asConvWeight(sd['head_vis.weight'], 'head_vis.weight');
+    this.visW = packConv1x1(rawVisW, TCN_V2_CLASSES.length, this.hid);
+    this.visB = Float32Array.from(asVecWeight(sd['head_vis.bias'], 'head_vis.bias'));
+    const rawOpenW = asConvWeight(sd['head_open.weight'], 'head_open.weight');
+    this.openW = new Float32Array(this.hid);
+    for (let i = 0; i < this.hid; i += 1) {
+      this.openW[i] = rawOpenW[0]![i]![0]!;
+    }
+    this.openB = asVecWeight(sd['head_open.bias'], 'head_open.bias')[0]!;
     this.blocks = [];
     for (let b = 1; b <= 5; b += 1) {
+      const rawConvW = asConvWeight(sd[`b${b}.conv.weight`], `b${b}.conv.weight`);
       this.blocks.push({
-        convWeight: asConvWeight(sd[`b${b}.conv.weight`], `b${b}.conv.weight`),
-        convBias: asVecWeight(sd[`b${b}.conv.bias`], `b${b}.conv.bias`),
-        normWeight: asVecWeight(sd[`b${b}.norm.weight`], `b${b}.norm.weight`),
-        normBias: asVecWeight(sd[`b${b}.norm.bias`], `b${b}.norm.bias`),
+        convWeight: packConvK3(rawConvW, this.hid, this.hid),
+        convBias: Float32Array.from(asVecWeight(sd[`b${b}.conv.bias`], `b${b}.conv.bias`)),
+        normWeight: Float32Array.from(asVecWeight(sd[`b${b}.norm.weight`], `b${b}.norm.weight`)),
+        normBias: Float32Array.from(asVecWeight(sd[`b${b}.norm.bias`], `b${b}.norm.bias`)),
       });
     }
     this.scratch = {
-      h: new Float32Array(STREAM_WINDOW * this.hid),
-      c: new Float32Array(STREAM_WINDOW * this.hid),
-      n: new Float32Array(STREAM_WINDOW * this.hid),
+      h: new Float32Array(MAX_SEQUENCE_WINDOW * this.hid),
+      c: new Float32Array(MAX_SEQUENCE_WINDOW * this.hid),
+      n: new Float32Array(MAX_SEQUENCE_WINDOW * this.hid),
       visLogits: new Float32Array(TCN_V2_CLASSES.length),
       openOut: new Float32Array(1),
     };
-    this.featRing = new Float32Array(STREAM_WINDOW * TCN_FEATURE_DIMS);
+    this.featRing = new Float32Array(STREAM_STEP_WINDOW * TCN_FEATURE_DIMS);
+    this.stepFeatBuf = new Float32Array(STREAM_STEP_WINDOW * TCN_FEATURE_DIMS);
+    this.seqFeatBuf = new Float32Array(MAX_SEQUENCE_WINDOW * TCN_FEATURE_DIMS);
+    this.stepOutput = {
+      closedProb: 0,
+      openness: 0,
+      probs: this.stepProbs,
+      weights: this.weightsOut,
+      dominant: 'closed',
+    };
   }
 
   public reset(): void {
     this.featRing.fill(0);
     this.ringPos = 0;
     this.ringCount = 0;
-    this.last = null;
+    this.stepProbs.fill(0);
+    this.weightsOut.aa = 0;
+    this.weightsOut.ih = 0;
+    this.weightsOut.ou = 0;
+    this.weightsOut.ee = 0;
+    this.weightsOut.oh = 0;
+    this.stepOutput.closedProb = 0;
+    this.stepOutput.openness = 0;
+    this.stepOutput.dominant = 'closed';
   }
 
   /** Run the full utterance-level forward over an explicit frame sequence. */
   public forwardSequence(features: readonly (readonly number[])[]): VisemeTcnV2FrameOutput[] {
     const T = features.length;
-    if (T > STREAM_WINDOW) {
-      throw new Error(`Sequence length ${T} exceeds streaming window ${STREAM_WINDOW}`);
+    if (T > MAX_SEQUENCE_WINDOW) {
+      throw new Error(`Sequence length ${T} exceeds streaming window ${MAX_SEQUENCE_WINDOW}`);
     }
-    const feats: number[][] = features.map((f) => f.slice());
-    const results: VisemeTcnV2FrameOutput[] = [];
-    this.run(feats, T, results);
+    for (let t = 0; t < T; t += 1) {
+      const f = features[t]!;
+      const off = t * TCN_FEATURE_DIMS;
+      for (let i = 0; i < TCN_FEATURE_DIMS; i += 1) {
+        this.seqFeatBuf[off + i] = f[i]!;
+      }
+    }
+    this.runBackbone(this.seqFeatBuf, T);
+    const results = new Array<VisemeTcnV2FrameOutput>(T);
+    for (let t = 0; t < T; t += 1) {
+      const probs = new Array<number>(TCN_V2_CLASSES.length);
+      const weights: VisemeWeightMap = { aa: 0, ih: 0, ou: 0, ee: 0, oh: 0 };
+      const meta = this.evalHeadAt(t, probs, weights);
+      results[t] = {
+        closedProb: meta.closedProb,
+        openness: meta.openness,
+        probs,
+        weights,
+        dominant: meta.dominant,
+      };
+    }
     return results;
   }
 
   /**
-   * Step the causal evaluator by one 21-d feature frame. The frame is buffered
-   * into a short window; the batched forward runs over that window and the most
-   * recent frame output is returned.
+   * Step the causal evaluator by one 21-d feature frame. Runs zero-allocation
+   * packed-Float32Array inference over the causal ring buffer and returns a
+   * reused frame output object (read before the next `step` call).
    */
   public step(features: Float32Array | readonly number[]): VisemeTcnV2FrameOutput {
     if (features.length !== TCN_FEATURE_DIMS) {
@@ -229,38 +311,49 @@ export class StreamingVisemeTcnV2 {
     for (let i = 0; i < TCN_FEATURE_DIMS; i += 1) {
       this.featRing[slot + i] = features[i]!;
     }
-    this.ringPos = (this.ringPos + 1) % STREAM_WINDOW;
-    this.ringCount = Math.min(this.ringCount + 1, STREAM_WINDOW);
+    this.ringPos = (this.ringPos + 1) % STREAM_STEP_WINDOW;
+    this.ringCount = Math.min(this.ringCount + 1, STREAM_STEP_WINDOW);
 
-    const feats: number[][] = [];
-    for (let k = 0; k < this.ringCount; k += 1) {
-      const idx = (this.ringPos - this.ringCount + k + STREAM_WINDOW * 2) % STREAM_WINDOW;
-      feats.push(Array.from(this.featRing.subarray(idx * TCN_FEATURE_DIMS, (idx + 1) * TCN_FEATURE_DIMS)));
+    const count = this.ringCount;
+    for (let k = 0; k < count; k += 1) {
+      const idx = (this.ringPos - count + k + STREAM_STEP_WINDOW * 2) % STREAM_STEP_WINDOW;
+      const srcOff = idx * TCN_FEATURE_DIMS;
+      const dstOff = k * TCN_FEATURE_DIMS;
+      for (let i = 0; i < TCN_FEATURE_DIMS; i += 1) {
+        this.stepFeatBuf[dstOff + i] = this.featRing[srcOff + i]!;
+      }
     }
-    const results: VisemeTcnV2FrameOutput[] = [];
-    this.run(feats, this.ringCount, results);
-    this.last = results[results.length - 1]!;
-    return this.last;
+    this.runBackbone(this.stepFeatBuf, count);
+    const meta = this.evalHeadAt(count - 1, this.stepProbs, this.weightsOut);
+    this.stepOutput.closedProb = meta.closedProb;
+    this.stepOutput.openness = meta.openness;
+    this.stepOutput.dominant = meta.dominant;
+    return this.stepOutput;
   }
 
-  private run(feats: number[][], T: number, out: VisemeTcnV2FrameOutput[]): void {
+  private runBackbone(feats: Float32Array, T: number): void {
     const hid = this.hid;
     const sc = this.scratch;
+    const h = sc.h;
+    const c = sc.c;
+    const n = sc.n;
 
-    // Projection: h[t][o] = projB[o] + Σ_i projW[o][i][0]·feat[t][i]
+    // Projection: h[t][o] = projB[o] + Σ_i projW[o][i]·feat[t][i]
     for (let t = 0; t < T; t += 1) {
-      const f = feats[t]!;
+      const fOff = t * TCN_FEATURE_DIMS;
       const hOff = t * hid;
       for (let o = 0; o < hid; o += 1) {
-        const wo = this.projW[o]!;
+        const wOff = o * TCN_FEATURE_DIMS;
         let sum = this.projB[o]!;
         for (let i = 0; i < TCN_FEATURE_DIMS; i += 1) {
-          sum += wo[i]![0]! * f[i]!;
+          sum += this.projW[wOff + i]! * feats[fOff + i]!;
         }
-        sc.h[hOff + o] = sum;
+        h[hOff + o] = sum;
       }
     }
 
+    const groups = 4;
+    const groupSize = hid / groups;
     for (let bi = 0; bi < this.blocks.length; bi += 1) {
       const block = this.blocks[bi]!;
       const dilation = this.weights.dilations[bi]!;
@@ -273,110 +366,110 @@ export class StreamingVisemeTcnV2 {
       for (let t = 0; t < T; t += 1) {
         const t0 = t - 2 * dilation;
         const t1 = t - dilation;
+        const h0Off = t0 * hid;
+        const h1Off = t1 * hid;
+        const h2Off = t * hid;
         for (let o = 0; o < hid; o += 1) {
-          const wo = convW[o]!;
+          const oOff = o * hid * 3;
           let sum = convB[o]!;
           for (let i = 0; i < hid; i += 1) {
-            const woi = wo[i]!;
-            const h0 = t0 >= 0 ? sc.h[t0 * hid + i]! : 0;
-            const h1 = t1 >= 0 ? sc.h[t1 * hid + i]! : 0;
-            const h2 = sc.h[t * hid + i]!;
-            sum += woi[0]! * h0 + woi[1]! * h1 + woi[2]! * h2;
+            const wIdx = oOff + i * 3;
+            const h0 = t0 >= 0 ? h[h0Off + i]! : 0;
+            const h1 = t1 >= 0 ? h[h1Off + i]! : 0;
+            const h2 = h[h2Off + i]!;
+            sum += convW[wIdx]! * h0 + convW[wIdx + 1]! * h1 + convW[wIdx + 2]! * h2;
           }
-          sc.c[t * hid + o] = sum;
+          c[h2Off + o] = sum;
         }
       }
 
       // GroupNorm pooled over channel group x frames (matches Python GroupNorm).
-      const groups = 4;
-      const groupSize = hid / groups;
       for (let g = 0; g < groups; g += 1) {
         const start = g * groupSize;
         const end = start + groupSize;
         let mean = 0;
         const nCells = T * groupSize;
         for (let t = 0; t < T; t += 1) {
-          for (let i = start; i < end; i += 1) mean += sc.c[t * hid + i]!;
+          const row = t * hid;
+          for (let i = start; i < end; i += 1) mean += c[row + i]!;
         }
         mean /= nCells;
         let varSum = 0;
         for (let t = 0; t < T; t += 1) {
+          const row = t * hid;
           for (let i = start; i < end; i += 1) {
-            const d = sc.c[t * hid + i]! - mean;
+            const d = c[row + i]! - mean;
             varSum += d * d;
           }
         }
         const invStd = 1 / Math.sqrt(varSum / nCells + NORM_EPS);
         for (let t = 0; t < T; t += 1) {
+          const row = t * hid;
           for (let i = start; i < end; i += 1) {
-            sc.n[t * hid + i] = (sc.c[t * hid + i]! - mean) * invStd * normW[i]! + normB[i]!;
+            n[row + i] = (c[row + i]! - mean) * invStd * normW[i]! + normB[i]!;
           }
         }
       }
 
       // Residual + silu.
-      for (let t = 0; t < T; t += 1) {
-        for (let i = 0; i < hid; i += 1) {
-          sc.h[t * hid + i] = sc.h[t * hid + i]! + silu(sc.n[t * hid + i]!);
-        }
+      const total = T * hid;
+      for (let idx = 0; idx < total; idx += 1) {
+        h[idx] = h[idx]! + silu(n[idx]!);
       }
     }
+  }
 
-    // Heads per frame.
-    for (let t = 0; t < T; t += 1) {
-      const hOff = t * hid;
-      let maxL = -Infinity;
-      for (let o = 0; o < TCN_V2_CLASSES.length; o += 1) {
-        const wo = this.visW[o]!;
-        let sum = this.visB[o]!;
-        for (let i = 0; i < hid; i += 1) sum += wo[i]![0]! * sc.h[hOff + i]!;
-        sc.visLogits[o] = sum;
-        if (sum > maxL) maxL = sum;
-      }
-      let openSum = this.openB[0]!;
-      for (let i = 0; i < hid; i += 1) openSum += this.openW[0]![i]![0]! * sc.h[hOff + i]!;
-      const openness = sigmoid(openSum);
+  private evalHeadAt(
+    t: number,
+    probsOut: number[],
+    weightsOut: VisemeWeightMap,
+  ): { closedProb: number; openness: number; dominant: TcnV2Class } {
+    const hid = this.hid;
+    const h = this.scratch.h;
+    const visLogits = this.scratch.visLogits;
+    const hOff = t * hid;
+    const numClasses = TCN_V2_CLASSES.length;
 
-      let expSum = 0;
-      for (let o = 0; o < TCN_V2_CLASSES.length; o += 1) {
-        const e = Math.exp(sc.visLogits[o]! - maxL);
-        sc.visLogits[o] = e;
-        expSum += e;
-      }
-      const invSum = 1 / expSum;
-      const probs = new Array<number>(TCN_V2_CLASSES.length);
-      for (let o = 0; o < TCN_V2_CLASSES.length; o += 1) {
-        probs[o] = sc.visLogits[o]! * invSum;
-      }
-      const closedProb = probs[0]!;
-
-      const vowels: readonly VowelViseme[] = ['aa', 'ih', 'ou', 'ee', 'oh'];
-      let bestIdx = 0;
-      let bestVal = -1;
-      for (let v = 0; v < vowels.length; v += 1) {
-        const p = probs[v + 1]!;
-        this.weightsOut[vowels[v]!] = p * openness;
-        if (p > bestVal) {
-          bestVal = p;
-          bestIdx = v;
-        }
-      }
-      let topIdx = 0;
-      let topVal = probs[0]!;
-      for (let o = 1; o < TCN_V2_CLASSES.length; o += 1) {
-        if (probs[o]! > topVal) {
-          topVal = probs[o]!;
-          topIdx = o;
-        }
-      }
-      const dominant: TcnV2Class = TCN_V2_CLASSES[topIdx]!;
-      out.push({
-        closedProb,
-        openness,
-        probs,
-        weights: { ...this.weightsOut },
-        dominant,
-      });
+    let maxL = -Infinity;
+    for (let o = 0; o < numClasses; o += 1) {
+      const wOff = o * hid;
+      let sum = this.visB[o]!;
+      for (let i = 0; i < hid; i += 1) sum += this.visW[wOff + i]! * h[hOff + i]!;
+      visLogits[o] = sum;
+      if (sum > maxL) maxL = sum;
     }
+
+    let openSum = this.openB;
+    for (let i = 0; i < hid; i += 1) openSum += this.openW[i]! * h[hOff + i]!;
+    const openness = sigmoid(openSum);
+
+    let expSum = 0;
+    for (let o = 0; o < numClasses; o += 1) {
+      const e = Math.exp(visLogits[o]! - maxL);
+      visLogits[o] = e;
+      expSum += e;
+    }
+    const invSum = 1 / expSum;
+    for (let o = 0; o < numClasses; o += 1) {
+      probsOut[o] = visLogits[o]! * invSum;
+    }
+    const closedProb = probsOut[0]!;
+
+    for (let v = 0; v < VOWELS.length; v += 1) {
+      weightsOut[VOWELS[v]!] = probsOut[v + 1]! * openness;
+    }
+    let topIdx = 0;
+    let topVal = probsOut[0]!;
+    for (let o = 1; o < numClasses; o += 1) {
+      if (probsOut[o]! > topVal) {
+        topVal = probsOut[o]!;
+        topIdx = o;
+      }
+    }
+    return {
+      closedProb,
+      openness,
+      dominant: TCN_V2_CLASSES[topIdx]!,
+    };
   }
 }

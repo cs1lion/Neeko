@@ -39,18 +39,12 @@ export function applyTcnFrame(
 
   if (out.weights) {
     const w = frame.weights;
-    out.weights.aa = w.aa;
-    out.weights.ih = w.ih;
-    out.weights.ou = w.ou;
-    out.weights.ee = w.ee;
-    out.weights.oh = w.oh;
-    if (mouthOpen <= 0.01) {
-      out.weights.aa = 0;
-      out.weights.ih = 0;
-      out.weights.ou = 0;
-      out.weights.ee = 0;
-      out.weights.oh = 0;
-    }
+    const closedScale = mouthOpen <= 0.01 ? 0 : 1 - closedProb;
+    out.weights.aa = w.aa * closedScale;
+    out.weights.ih = w.ih * closedScale;
+    out.weights.ou = w.ou * closedScale;
+    out.weights.ee = w.ee * closedScale;
+    out.weights.oh = w.oh * closedScale;
   }
 }
 

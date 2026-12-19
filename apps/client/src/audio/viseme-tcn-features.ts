@@ -28,7 +28,7 @@ function melToHz(mel: number): number {
 }
 
 function buildMelBank(): Float32Array {
-  const nBins = TCN_FFT_SIZE // 2 + 1;
+  const nBins = TCN_FFT_SIZE / 2 + 1;
   const melPts = new Float32Array(TCN_NUM_MEL + 2);
   for (let i = 0; i < melPts.length; i += 1) {
     melPts[i] = melToHz(
@@ -60,32 +60,68 @@ for (let i = 0; i < TCN_FFT_SIZE; i += 1) {
     0.42 - 0.5 * Math.cos((2 * Math.PI * i) / n) + 0.08 * Math.cos((4 * Math.PI * i) / n);
 }
 
-/** Tiny real FFT for the fixed 512-point window; outputs magnitude spectrum. */
+const FFT_HALF = TCN_FFT_SIZE / 2;
+const FFT_BINS = FFT_HALF + 1;
+const FFT_BITS = Math.round(Math.log2(TCN_FFT_SIZE));
+
+// Precomputed bit-reversal and twiddle tables for fixed 512-point radix-2 FFT.
+const FFT_BIT_REV = new Uint16Array(TCN_FFT_SIZE);
+for (let i = 0; i < TCN_FFT_SIZE; i += 1) {
+  let x = i;
+  let rev = 0;
+  for (let b = 0; b < FFT_BITS; b += 1) {
+    rev = (rev << 1) | (x & 1);
+    x >>>= 1;
+  }
+  FFT_BIT_REV[i] = rev;
+}
+
+const FFT_COS = new Float32Array(FFT_HALF);
+const FFT_SIN = new Float32Array(FFT_HALF);
+for (let k = 0; k < FFT_HALF; k += 1) {
+  const angle = (-2 * Math.PI * k) / TCN_FFT_SIZE;
+  FFT_COS[k] = Math.cos(angle);
+  FFT_SIN[k] = Math.sin(angle);
+}
+
+const FFT_RE = new Float32Array(TCN_FFT_SIZE);
+const FFT_IM = new Float32Array(TCN_FFT_SIZE);
+const SPEC_MAG = new Float32Array(FFT_BINS);
+
+/** Zero-allocation iterative radix-2 Cooley-Tukey FFT for fixed 512-point real frames. */
 function magnitudeSpectrum(windowed: Float32Array, out: Float32Array): void {
   const n = TCN_FFT_SIZE;
-  const half = n / 2;
-  const re = new Float32Array(half + 1);
-  const im = new Float32Array(half + 1);
-  for (let k = 0; k < half; k += 1) {
-    let sumRe = 0;
-    let sumIm = 0;
-    for (let j = 0; j < n; j += 1) {
-      const angle = (-2 * Math.PI * k * j) / n;
-      sumRe += windowed[j]! * Math.cos(angle);
-      sumIm += windowed[j]! * Math.sin(angle);
-    }
-    re[k] = sumRe;
-    im[k] = sumIm;
+  for (let i = 0; i < n; i += 1) {
+    FFT_RE[FFT_BIT_REV[i]!] = windowed[i]!;
+    FFT_IM[FFT_BIT_REV[i]!] = 0;
   }
-  // Nyquist bin (k = half): real part only, imaginary part is zero.
-  let nyq = 0;
-  for (let j = 0; j < n; j += 1) nyq += windowed[j]! * Math.cos(-Math.PI * j);
-  re[half] = nyq;
-  im[half] = 0;
-  const bins = half + 1;
-  for (let k = 0; k < bins; k += 1) {
-    const kk = k < half ? k : n - k;
-    const mag = Math.sqrt(re[kk]! * re[kk]! + im[kk]! * im[kk]!);
+  for (let len = 2; len <= n; len <<= 1) {
+    const halfLen = len >>> 1;
+    const step = n / len;
+    for (let base = 0; base < n; base += len) {
+      for (let j = 0; j < halfLen; j += 1) {
+        const twIdx = j * step;
+        const wr = FFT_COS[twIdx]!;
+        const wi = FFT_SIN[twIdx]!;
+        const evenIdx = base + j;
+        const oddIdx = evenIdx + halfLen;
+        const oddRe = FFT_RE[oddIdx]!;
+        const oddIm = FFT_IM[oddIdx]!;
+        const tr = wr * oddRe - wi * oddIm;
+        const ti = wr * oddIm + wi * oddRe;
+        const evenRe = FFT_RE[evenIdx]!;
+        const evenIm = FFT_IM[evenIdx]!;
+        FFT_RE[evenIdx] = evenRe + tr;
+        FFT_IM[evenIdx] = evenIm + ti;
+        FFT_RE[oddIdx] = evenRe - tr;
+        FFT_IM[oddIdx] = evenIm - ti;
+      }
+    }
+  }
+  for (let k = 0; k < FFT_BINS; k += 1) {
+    const re = FFT_RE[k]!;
+    const im = FFT_IM[k]!;
+    const mag = Math.sqrt(re * re + im * im);
     out[k] = Number.isFinite(mag) ? mag : 0;
   }
 }
@@ -105,21 +141,20 @@ export function extractFrameFeatures(frame: Float32Array, out: Float32Array): nu
   }
   rms = Math.sqrt(rms / TCN_FFT_SIZE + 1e-12);
 
-  const spec = new Float32Array(TCN_FFT_SIZE / 2 + 1);
-  magnitudeSpectrum(SPEC_SCRATCH, spec);
-  for (let k = 0; k < spec.length; k += 1) {
-    let v = spec[k]!;
+  magnitudeSpectrum(SPEC_SCRATCH, SPEC_MAG);
+  for (let k = 0; k < FFT_BINS; k += 1) {
+    let v = SPEC_MAG[k]!;
     v = v / (TCN_FFT_SIZE * 0.5);
     const db = 20 * Math.log10(Math.max(v, 1e-6));
     const floored = Math.max(db, TCN_NOISE_FLOOR_DB);
-    spec[k] = 10 ** (floored / 20);
+    SPEC_MAG[k] = 10 ** (floored / 20);
   }
 
   for (let m = 0; m < TCN_NUM_MEL; m += 1) {
     let acc = 0;
-    const row = m * (TCN_FFT_SIZE / 2 + 1);
-    for (let k = 0; k < spec.length; k += 1) {
-      acc += MEL_BANK[row + k]! * spec[k]!;
+    const row = m * FFT_BINS;
+    for (let k = 0; k < FFT_BINS; k += 1) {
+      acc += MEL_BANK[row + k]! * SPEC_MAG[k]!;
     }
     MEL_ENERGY[m] = acc;
   }

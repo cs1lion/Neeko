@@ -223,6 +223,12 @@ export interface VoiceSessionControllerOptions {
    * delaying TTS playback. Set to `false` to disable automatic browser fetch.
    */
   readonly voiceProfileUrl?: string | false;
+  /**
+   * Opt-in flag to enable the Viseme TCN V2 neural lip-sync runtime at 48 kHz.
+   * Defaults to `false` so the calibrated Mandarin MFCC voice profile remains
+   * the default until the `oh` class and real-device check pass.
+   */
+  readonly enableTcnLipSync?: boolean;
 }
 
 const PRE_ROLL_CHUNK_LIMIT = 13; // ~260ms @ 20ms/chunk
@@ -400,12 +406,14 @@ export class VoiceSessionController {
       noiseFloor: 0.012,
       gainScale: 5.5,
     });
-    try {
-      this.playbackTcnAdapter = new VisemeTcnLipSyncAdapter(parseVisemeTcnV2Weights(fishTcnWeights));
-      this.playbackSampler.attachTcnAdapter(this.playbackTcnAdapter);
-    } catch (err) {
-      this.playbackTcnAdapter = null;
-      console.error('[voice] TCN V2 adapter disabled:', err);
+    if (options.enableTcnLipSync === true) {
+      try {
+        this.playbackTcnAdapter = new VisemeTcnLipSyncAdapter(parseVisemeTcnV2Weights(fishTcnWeights));
+        this.playbackSampler.attachTcnAdapter(this.playbackTcnAdapter);
+      } catch (err) {
+        this.playbackTcnAdapter = null;
+        console.error('[voice] TCN V2 adapter disabled:', err);
+      }
     }
     if (this.appliedVoiceProfile) {
       // Applied to the playback analyser only once attached, so the sample-rate

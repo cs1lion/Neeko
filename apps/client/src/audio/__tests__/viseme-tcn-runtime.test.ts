@@ -10,7 +10,15 @@ import {
   type VisemeTcnV2Weights,
 } from '../viseme-tcn-runtime.js';
 import { applyTcnFrame, VisemeTcnLipSyncAdapter } from '../viseme-tcn-lipsync.js';
-import type { LipSyncSampleMutable } from '../audio-lipsync.js';
+import { AudioLipSyncSampler, type LipSyncSampleMutable } from '../audio-lipsync.js';
+import {
+  extractFrameFeatures,
+  TCN_FEATURE_DIMS,
+  TCN_FEATURE_SAMPLE_RATE,
+  TCN_FFT_SIZE,
+  TCN_NUM_MEL,
+} from '../viseme-tcn-features.js';
+import { VoiceSessionController } from '../voice-session-controller.js';
 
 const WEIGHTS_PATH = fileURLToPath(new URL('../neeko-viseme-tcn-v2-fish-weights.json', import.meta.url));
 
@@ -127,7 +135,24 @@ describe('TCN vowel/closed mapping onto the lip-sync sample', () => {
     applyTcnFrame(voicedFrame, out);
     const mouthOpen = 0.8 * (1 - 0.12);
     expect(out.amplitude).toBeCloseTo(mouthOpen, 4);
-    expect(out.weights!.aa).toBeCloseTo(0.48, 5);
+    expect(out.weights!.aa).toBeCloseTo(0.48 * (1 - 0.12), 5);
+    expect(out.viseme).toBe('aa');
+  });
+
+  it('suppresses vowel weights by (1 - closedProb) on high-closed bilabial frames', () => {
+    const out = makeSample();
+    const bilabialFrame: VisemeTcnV2FrameOutput = {
+      closedProb: 0.9,
+      openness: 0.8,
+      probs: [0.9, 0.06, 0.01, 0.01, 0.01, 0.01],
+      weights: { aa: 0.048, ih: 0.008, ou: 0.008, ee: 0.008, oh: 0.008 },
+      dominant: 'closed',
+    };
+    applyTcnFrame(bilabialFrame, out);
+    // mouthOpen = 0.8 * 0.1 = 0.08 (> 0.01), so weights must scale by (1 - 0.9) = 0.1
+    expect(out.amplitude).toBeCloseTo(0.08, 5);
+    expect(out.weights!.aa).toBeCloseTo(0.048 * 0.1, 5);
+    expect(out.weights!.ih).toBeCloseTo(0.008 * 0.1, 5);
     expect(out.viseme).toBe('aa');
   });
 
@@ -147,5 +172,103 @@ describe('weight size budget', () => {
     expect(bytes).toBeLessThanOrEqual(409_600);
     const parsed = JSON.parse(readFileSync(WEIGHTS_PATH, 'utf8')) as VisemeTcnV2Weights;
     expect(parsed.hiddenDim).toBe(32);
+  });
+});
+
+function makeSineFrame(freqHz: number, sampleRate = TCN_FEATURE_SAMPLE_RATE): Float32Array {
+  const frame = new Float32Array(TCN_FFT_SIZE);
+  for (let i = 0; i < TCN_FFT_SIZE; i += 1) {
+    frame[i] = 0.5 * Math.sin((2 * Math.PI * freqHz * i) / sampleRate);
+  }
+  return frame;
+}
+
+function makeFakeAnalyser(samples: Float32Array, sampleRate: number): AnalyserNode {
+  return {
+    fftSize: samples.length,
+    frequencyBinCount: samples.length / 2,
+    minDecibels: -100,
+    maxDecibels: -30,
+    context: { sampleRate },
+    getFloatTimeDomainData(buf: Float32Array) {
+      buf.set(samples.subarray(0, buf.length));
+    },
+    getFloatFrequencyData(buf: Float32Array) {
+      buf.fill(-45);
+    },
+  } as unknown as AnalyserNode;
+}
+
+describe('extractFrameFeatures radix-2 FFT + Mel filterbank', () => {
+  it('peaks in low mel bands at 500 Hz and high mel bands at 4000 Hz', () => {
+    const lowFeat = new Float32Array(TCN_FEATURE_DIMS);
+    const highFeat = new Float32Array(TCN_FEATURE_DIMS);
+    extractFrameFeatures(makeSineFrame(500), lowFeat);
+    extractFrameFeatures(makeSineFrame(4000), highFeat);
+
+    let lowPeak = 0;
+    let highPeak = 0;
+    for (let m = 0; m < TCN_NUM_MEL; m += 1) {
+      expect(Number.isFinite(lowFeat[m])).toBe(true);
+      expect(Number.isFinite(highFeat[m])).toBe(true);
+      if (lowFeat[m]! > lowFeat[lowPeak]!) lowPeak = m;
+      if (highFeat[m]! > highFeat[highPeak]!) highPeak = m;
+    }
+    expect(lowPeak).toBeLessThan(8);
+    expect(highPeak).toBeGreaterThan(12);
+    expect(highPeak).toBeGreaterThan(lowPeak);
+  });
+
+  it('produces finite non-alternating responses across all 20 mel bands for broadband signal', () => {
+    const noise = new Float32Array(TCN_FFT_SIZE);
+    let seed = 1234567;
+    for (let i = 0; i < TCN_FFT_SIZE; i += 1) {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      noise[i] = (seed / 0xffffffff - 0.5) * 0.8;
+    }
+    const feat = new Float32Array(TCN_FEATURE_DIMS);
+    extractFrameFeatures(noise, feat);
+    let aboveMean = 0;
+    for (let m = 0; m < TCN_NUM_MEL; m += 1) {
+      expect(Number.isFinite(feat[m])).toBe(true);
+      if (feat[m]! > 0) aboveMean += 1;
+    }
+    // Regression guard for the old `TCN_FFT_SIZE // 2 + 1` stride bug that zeroed odd bands.
+    let oddPositive = 0;
+    for (let m = 1; m < TCN_NUM_MEL; m += 2) {
+      if (feat[m]! > -0.5) oddPositive += 1;
+    }
+    expect(aboveMean).toBeGreaterThan(4);
+    expect(oddPositive).toBeGreaterThan(5);
+  });
+});
+
+describe('AudioLipSyncSampler & VoiceSessionController TCN gating', () => {
+  it('uses TCN at 48 kHz and falls back to MFCC at 44.1 kHz', () => {
+    const sampler = new AudioLipSyncSampler({ noiseFloor: 0.012, gainScale: 5.5 });
+    const adapter = new VisemeTcnLipSyncAdapter(parseVisemeTcnV2Weights(fishWeightsJson));
+    sampler.attachTcnAdapter(adapter);
+    const tone = makeSineFrame(500);
+    const out = makeSample();
+
+    sampler.attach(makeFakeAnalyser(tone, 48_000));
+    sampler.sampleInto(out);
+    expect(adapter.lastOpenness).toBeGreaterThan(0);
+
+    adapter.reset();
+    sampler.attach(makeFakeAnalyser(tone, 44_100));
+    sampler.sampleInto(out);
+    expect(adapter.lastOpenness).toBe(0);
+    expect(adapter.lastClosedProb).toBe(0);
+  });
+
+  it('keeps MFCC default in VoiceSessionController and opts in via enableTcnLipSync', () => {
+    const defaultCtrl = new VoiceSessionController({ voiceProfileUrl: false });
+    const defaultSampler = (defaultCtrl as unknown as { playbackSampler: AudioLipSyncSampler }).playbackSampler;
+    expect(defaultSampler.getTcnAdapter()).toBeNull();
+
+    const optInCtrl = new VoiceSessionController({ voiceProfileUrl: false, enableTcnLipSync: true });
+    const optInSampler = (optInCtrl as unknown as { playbackSampler: AudioLipSyncSampler }).playbackSampler;
+    expect(optInSampler.getTcnAdapter()).not.toBeNull();
   });
 });
