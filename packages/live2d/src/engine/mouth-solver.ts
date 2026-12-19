@@ -25,7 +25,7 @@ export interface MouthPose {
   tongueScaleY: number;
 }
 
-const VOWEL_SHAPES = {
+export const VOWEL_SHAPES = {
   a: { openScale: 0.86, widthX: 0.74, roundness: 0.22, cornerLift: 3.2, upperArch: -1.4, teethY: 0.0, teethVis: 0.95, tongueY: 1.5 },
   e: { openScale: 0.48, widthX: 0.82, roundness: 0.06, cornerLift: 5.5, upperArch: -0.8, teethY: -1.0, teethVis: 1.0, tongueY: 0.5 },
   i: { openScale: 0.30, widthX: 0.88, roundness: 0.0, cornerLift: 6.8, upperArch: -0.4, teethY: -1.6, teethVis: 0.92, tongueY: -0.5 },

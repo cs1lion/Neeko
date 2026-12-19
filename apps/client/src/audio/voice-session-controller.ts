@@ -17,6 +17,11 @@ import { buildRelativeWsUrl } from '../live/gateway-client.js';
 import { createW3CTraceparent } from '../live/traceparent.js';
 import { VoiceWsClient, type BinarySocketLike, type VoiceServerEnvelope } from '../live/voice-ws-client.js';
 import { AudioLipSyncSampler, type LipSyncSampleMutable } from './audio-lipsync.js';
+import {
+  DEFAULT_NEEKO_VOICE_PROFILE_URL,
+  loadNeekoVoiceProfile,
+  type NeekoVoiceProfile,
+} from './neeko-voice-profile.js';
 import { FoleySoundBank, isFoleyCategory, type FoleyCategory } from './foley-bank.js';
 import { FoleyDirector } from './foley-director.js';
 import {
@@ -204,6 +209,17 @@ export interface VoiceSessionControllerOptions {
   readonly visionChangeGateEnabled?: boolean;
   /** Optional injected change-gate instance (for custom thresholds or unit tests). */
   readonly visionChangeGate?: VisionFrameChangeGate;
+  /**
+   * Optional calibrated Neeko TTS MFCC voice profile applied strictly to
+   * assistant playback lip-sync (never microphone input). Falls back to default
+   * MFCC formant centroids when omitted or invalid.
+   */
+  readonly voiceProfile?: NeekoVoiceProfile | null;
+  /**
+   * Optional URL to fetch `neeko-voice-profile.json` asynchronously without
+   * delaying TTS playback. Set to `false` to disable automatic browser fetch.
+   */
+  readonly voiceProfileUrl?: string | false;
 }
 
 const PRE_ROLL_CHUNK_LIMIT = 13; // ~260ms @ 20ms/chunk
@@ -268,7 +284,8 @@ export class VoiceSessionController {
   private readonly bargeInOnSpeechStart: boolean;
 
   private readonly vad: AdaptiveVadEngine;
-  private readonly playbackSampler = new AudioLipSyncSampler({ noiseFloor: 0.012, gainScale: 5.5 });
+  private readonly playbackSampler: AudioLipSyncSampler;
+  private appliedVoiceProfile: NeekoVoiceProfile | null = null;
   public readonly stitcher: VoiceAudioStitcher;
   public readonly foleyBank: FoleySoundBank;
   public readonly foleyDirector: FoleyDirector;
@@ -374,6 +391,29 @@ export class VoiceSessionController {
     this.onSegmentStartDrift = options.onSegmentStartDrift;
     this.onSegmentTimingUpdate = options.onSegmentTimingUpdate;
     this.bargeInOnSpeechStart = options.bargeInOnSpeechStart ?? false;
+    this.appliedVoiceProfile = options.voiceProfile ?? null;
+    this.playbackSampler = new AudioLipSyncSampler({
+      noiseFloor: 0.012,
+      gainScale: 5.5,
+    });
+    if (this.appliedVoiceProfile) {
+      // Applied to the playback analyser only once attached, so the sample-rate
+      // compatibility check runs against the real AudioContext rate.
+      this.playbackSampler.setVoiceProfile(this.appliedVoiceProfile);
+    }
+    if (!this.appliedVoiceProfile && options.voiceProfileUrl !== false) {
+      const profileUrl =
+        options.voiceProfileUrl ??
+        (typeof window !== 'undefined' ? DEFAULT_NEEKO_VOICE_PROFILE_URL : '');
+      if (profileUrl) {
+        void loadNeekoVoiceProfile(profileUrl, options.fetchFn).then((profile) => {
+          if (profile && !this.appliedVoiceProfile) {
+            this.appliedVoiceProfile = profile;
+            this.playbackSampler.setVoiceProfile(profile);
+          }
+        });
+      }
+    }
     this.vad = new AdaptiveVadEngine({
       profile: 'headset',
       ...(options.vadHangoverMs !== undefined ? { hangoverMs: options.vadHangoverMs } : {}),
