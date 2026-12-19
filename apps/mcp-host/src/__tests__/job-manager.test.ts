@@ -83,6 +83,10 @@ class ControllableRunner implements CodingRunnerAdapter {
   }
 }
 
+class DurableResultRunner extends ControllableRunner {
+  public readonly supportsDurableReconnect = true;
+}
+
 describe('JobManager (Phase 4 #40)', () => {
   let tmpDir: string;
 
@@ -130,6 +134,26 @@ describe('JobManager (Phase 4 #40)', () => {
     manager.abortAll();
   });
 
+  it('passes research role only for general tasks and bounds sandbox timeout by remaining TTL', async () => {
+    const clock = createFixedClock('2026-11-28T00:00:00.000Z');
+    const runner = new ControllableRunner();
+    const { manager } = makeManager(runner, clock);
+
+    const submitted = manager.submit({
+      requestId: 'req_general_role',
+      toolName: 'research.run_task',
+      domain: 'general',
+      ttlMs: 24 * 60 * 60_000,
+      arguments: { timeoutMs: 2 * 60 * 60_000 },
+    });
+    await waitUntil(() => runner.ctx !== null);
+    expect(runner.ctx?.role).toBe('research');
+    expect(runner.ctx?.timeoutMs).toBe(2 * 60 * 60_000);
+    await runner.finish('done');
+    await waitUntil(() => manager.getStatus(submitted.jobId)?.status === 'completed');
+    manager.abortAll();
+  });
+
   it('enriches tasks.status with durable worktree path/branch for self-evo isolation proof', async () => {
     const clock = createFixedClock('2026-11-28T00:00:00.000Z');
     const runner = new ControllableRunner();
@@ -158,6 +182,24 @@ describe('JobManager (Phase 4 #40)', () => {
     expect(status?.worktreeBranch).toBe('neeko-evo/job_1');
 
     await runner.finish('done');
+    manager.abortAll();
+  });
+
+  it('returns durable artifactRefs verbatim without inventing a file log artifact', async () => {
+    const clock = createFixedClock('2026-11-28T00:00:00.000Z');
+    const runner = new DurableResultRunner();
+    const { manager } = makeManager(runner, clock);
+    const submitted = manager.submit({
+      requestId: 'req_durable_refs',
+      toolName: 'coding.run_task',
+      domain: 'coding',
+      arguments: {},
+    });
+    await waitUntil(() => runner.ctx !== null);
+    await runner.finish('done');
+    await waitUntil(() => manager.getStatus(submitted.jobId)?.status === 'completed');
+    const refs = manager.getStatus(submitted.jobId)?.artifactRefs ?? [];
+    expect(refs).toEqual([{ kind: 'diff', label: 'patch', uri: 'file:///p.diff' }]);
     manager.abortAll();
   });
 
@@ -256,7 +298,19 @@ describe('JobManager (Phase 4 #40)', () => {
     });
 
     await waitUntil(() => manager.getStatus(jobId)?.status === 'running');
-    const ack = manager.cancel(jobId, '主人改主意');
+    const usage = { costUsdMicros: 270, inputTokens: 150, outputTokens: 60 };
+    runner.inspection = {
+      usage,
+      status: 'cancelled',
+      summary: '',
+      tail: '',
+      exitCode: 1,
+      artifactRefs: [],
+      pendingApproval: null,
+    };
+    const ack = await manager.cancel(jobId, '主人改主意');
+    expect(ack).toMatchObject(usage);
+    expect(manager.getStatus(jobId)).toMatchObject(usage);
     expect(ack.status).toBe('cancelled');
     expect(runner.ctx?.signal.aborted).toBe(true);
     await waitUntil(() => rec.events.some((e) => e.kind === 'cancelled'));
@@ -276,7 +330,7 @@ describe('JobManager (Phase 4 #40)', () => {
     await runner.finish('done');
     await waitUntil(() => manager.getStatus(jobId)?.status === 'completed');
 
-    const ack = manager.cancel(jobId, 'too late');
+    const ack = await manager.cancel(jobId, 'too late');
     expect(ack.status).toBe('completed');
     expect(manager.getStatus(jobId)?.status).toBe('completed');
   });

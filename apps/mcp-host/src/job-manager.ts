@@ -25,7 +25,11 @@ import {
   systemClock,
 } from '@neeko/protocol';
 import type { CallbackClient } from './callback-client.js';
-import type { CodingRunnerAdapter, CodingRunnerContext } from './coding-runner.js';
+import type {
+  CodingRunnerAdapter,
+  CodingRunnerContext,
+  CodingRunnerUsage,
+} from './coding-runner.js';
 
 /**
  * Job lifecycle owner for the mcp-host control plane (Phase 4, issue #40).
@@ -52,6 +56,9 @@ export interface HostJob {
   status: RemoteTaskStatus;
   summary: string;
   artifactRefs: RemoteTaskArtifactRef[];
+  costUsdMicros: number;
+  inputTokens: number;
+  outputTokens: number;
   errorMessage: string | null;
   updatedAt: string;
   expiresAt: string;
@@ -230,6 +237,9 @@ export class JobManager {
       status: 'queued',
       summary: '',
       artifactRefs: [],
+      costUsdMicros: 0,
+      inputTokens: 0,
+      outputTokens: 0,
       errorMessage: null,
       updatedAt: nowIsoFrom(this.clock, nowMs),
       expiresAt: nowIsoFrom(this.clock, nowMs + ttlMs),
@@ -272,6 +282,9 @@ export class JobManager {
       status: job.status,
       summary: job.summary,
       artifactRefs: job.artifactRefs,
+      costUsdMicros: job.costUsdMicros,
+      inputTokens: job.inputTokens,
+      outputTokens: job.outputTokens,
       errorMessage: job.errorMessage,
       createdAt: job.createdAt,
       updatedAt: job.updatedAt,
@@ -335,6 +348,14 @@ export class JobManager {
       ...base,
       ...(inspection.workspaceDir ? { workspaceDir: inspection.workspaceDir } : {}),
       ...(inspection.worktreeBranch ? { worktreeBranch: inspection.worktreeBranch } : {}),
+      // Only publish references committed by the Host; merge monotonic usage.
+      ...(inspection.usage
+        ? {
+            costUsdMicros: Math.max(base.costUsdMicros ?? 0, inspection.usage.costUsdMicros),
+            inputTokens: Math.max(base.inputTokens ?? 0, inspection.usage.inputTokens),
+            outputTokens: Math.max(base.outputTokens ?? 0, inspection.usage.outputTokens),
+          }
+        : {}),
       ...(boundReceipt ? { gitReceipt: boundReceipt } : {}),
       ...(boundVerification ? { verificationReceipt: boundVerification } : {}),
     };
@@ -384,14 +405,20 @@ export class JobManager {
     return { jobId, accepted: true, status: job.status };
   }
 
-  public cancel(jobId: string, reason?: string): RemoteTaskControlAck {
+  public async cancel(jobId: string, reason?: string): Promise<RemoteTaskControlAck> {
     const job = this.jobs.get(jobId);
     if (!job) {
       // Unknown job (e.g. host restarted): the Brain may settle its local row.
       return { jobId, accepted: true, status: 'cancelled', message: 'job not tracked (already gone)' };
     }
     if (isTerminalRemoteTaskStatus(job.status)) {
-      return { jobId, accepted: true, status: job.status, message: 'already terminal' };
+      return {
+        jobId,
+        accepted: true,
+        status: job.status,
+        ...this.currentUsage(job),
+        message: 'already terminal',
+      };
     }
     const pending = this.pendingApprovals.get(jobId);
     if (pending) {
@@ -402,9 +429,18 @@ export class JobManager {
     job.pendingSandboxApprovalId = null;
     this.abortControllers.get(jobId)?.abort(new Error('cancelled_by_owner'));
     this.transition(job, 'cancelled', { summary: reason ? `已取消：${reason}` : '已取消' });
+    // Stop first, then settle any metered turn since the last progress poll.
+    const runner = this.runnerFor(job.domain);
+    const final = await runner.inspectDurableSession?.(jobId).catch(() => null);
+    if (final?.usage) {
+      const usage = this.usagePatch(final.usage);
+      job.costUsdMicros = Math.max(job.costUsdMicros, usage.costUsdMicros);
+      job.inputTokens = Math.max(job.inputTokens, usage.inputTokens);
+      job.outputTokens = Math.max(job.outputTokens, usage.outputTokens);
+    }
     void this.pushCallback(job, { kind: 'cancelled', reason: reason ?? '' });
     this.persistSnapshot();
-    return { jobId, accepted: true, status: 'cancelled' };
+    return { jobId, accepted: true, status: 'cancelled', ...this.currentUsage(job) };
   }
 
   public async steer(jobId: string, instruction: string): Promise<RemoteTaskControlAck> {
@@ -461,11 +497,7 @@ export class JobManager {
       }
 
       if (inspection.status === 'exited' || inspection.status === 'idle') {
-        const logFilePath = this.getLogPath(job.jobId);
-        const logRef: RemoteTaskArtifactRef[] = [
-          { kind: 'log', label: 'Execution Log', uri: `file://${logFilePath.replace(/\\/g, '/')}` },
-        ];
-        const artifactRefs = [...inspection.artifactRefs, ...logRef].slice(0, 12);
+        const artifactRefs = [...inspection.artifactRefs];
         const gitReceipt = this.bindJobGitReceipt(job, inspection.gitReceipt);
         const verificationReceipt = this.bindJobVerificationReceipt(
           job,
@@ -475,6 +507,7 @@ export class JobManager {
         this.transition(job, 'completed', {
           summary: truncate(inspection.summary || '任务完成', SUMMARY_MAX_CHARS),
           artifactRefs,
+          ...(inspection.usage ? this.usagePatch(inspection.usage) : {}),
           errorMessage: null,
           approvalId: null,
           ...(gitReceipt ? { gitReceipt } : {}),
@@ -484,6 +517,7 @@ export class JobManager {
           kind: 'completed',
           summary: job.summary,
           artifactRefs,
+          ...this.currentUsage(job),
           ...(gitReceipt ? { gitReceipt } : {}),
           ...(verificationReceipt ? { verificationReceipt } : {}),
         });
@@ -494,17 +528,35 @@ export class JobManager {
       if (inspection.status === 'cancelled') {
         this.transition(job, 'cancelled', {
           summary: truncate(inspection.summary || '任务已取消', SUMMARY_MAX_CHARS),
+          artifactRefs: [...inspection.artifactRefs],
+          ...(inspection.usage ? this.usagePatch(inspection.usage) : {}),
           approvalId: null,
         });
-        void this.pushCallback(job, { kind: 'cancelled', reason: job.summary });
+        void this.pushCallback(job, {
+          kind: 'cancelled',
+          reason: job.summary,
+          artifactRefs: job.artifactRefs,
+          ...this.currentUsage(job),
+        });
         failed += 1;
         continue;
       }
 
       if (inspection.status === 'failed') {
         const msg = truncate(inspection.summary || 'durable session failed', SUMMARY_MAX_CHARS);
-        this.transition(job, 'failed', { errorMessage: msg, summary: `任务失败：${msg}` });
-        void this.pushCallback(job, { kind: 'failed', errorMessage: msg, summary: job.summary });
+        this.transition(job, 'failed', {
+          errorMessage: msg,
+          summary: `任务失败：${msg}`,
+          artifactRefs: [...inspection.artifactRefs],
+          ...(inspection.usage ? this.usagePatch(inspection.usage) : {}),
+        });
+        void this.pushCallback(job, {
+          kind: 'failed',
+          errorMessage: msg,
+          summary: job.summary,
+          artifactRefs: job.artifactRefs,
+          ...this.currentUsage(job),
+        });
         failed += 1;
         continue;
       }
@@ -652,7 +704,20 @@ export class JobManager {
       abortController.signal.addEventListener('abort', onReattachAbort, { once: true });
     }
 
-    const ttlMs = Math.max(1_000, Date.parse(job.expiresAt) - this.clock.nowMs());
+    const remainingTtlMs = Math.max(1_000, Date.parse(job.expiresAt) - this.clock.nowMs());
+    const requestedTimeoutMs =
+      typeof job.arguments.timeoutMs === 'number' &&
+      Number.isFinite(job.arguments.timeoutMs) &&
+      job.arguments.timeoutMs > 0
+        ? Math.floor(job.arguments.timeoutMs)
+        : undefined;
+    const timeoutMs = Math.max(
+      1_000,
+      requestedTimeoutMs === undefined
+        ? remainingTtlMs
+        : Math.min(remainingTtlMs, requestedTimeoutMs),
+    );
+    const ttlMs = remainingTtlMs;
     const ttlTimer = setTimeout(() => {
       abortController.abort(new Error('ttl_expired'));
     }, ttlMs);
@@ -688,16 +753,25 @@ export class JobManager {
       logFilePath,
       arguments: job.arguments,
       signal: abortController.signal,
-      emitProgress: async (summary, artifactRefs) => {
+      ...(job.domain === 'general' ? { role: 'research' as const } : {}),
+      timeoutMs,
+      emitProgress: async (summary, artifactRefs, usage) => {
         if (abortController.signal.aborted || isTerminalRemoteTaskStatus(job.status)) return;
+        // A usage snapshot after reconnect must not invalidate an approval card.
+        if (job.status === 'waiting_approval') {
+          if (usage) this.transition(job, job.status, this.usagePatch(usage));
+          return;
+        }
         this.transition(job, 'running', {
           summary: truncate(summary, SUMMARY_MAX_CHARS),
-          ...(artifactRefs ? { artifactRefs } : {}),
+          ...(artifactRefs && artifactRefs.length > 0 ? { artifactRefs } : {}),
+          ...(usage ? this.usagePatch(usage) : {}),
         });
         void this.pushCallback(job, {
           kind: 'progress',
           summary: job.summary,
-          ...(artifactRefs ? { artifactRefs } : {}),
+          ...(artifactRefs && artifactRefs.length > 0 ? { artifactRefs } : {}),
+          ...(usage ? this.usagePatch(usage) : {}),
         });
       },
       requestApproval: async (req) => {
@@ -791,10 +865,16 @@ export class JobManager {
       if (isTerminalRemoteTaskStatus(job.status)) {
         return; // cancel / rejection already settled the terminal
       }
-      const logRef: RemoteTaskArtifactRef[] = [
-        { kind: 'log', label: 'Execution Log', uri: `file://${logFilePath.replace(/\\/g, '/')}` },
-      ];
-      const artifactRefs = [...result.artifactRefs, ...logRef].slice(0, 12);
+      const artifactRefs = runner.supportsDurableReconnect
+        ? [...result.artifactRefs]
+        : [
+            ...result.artifactRefs,
+            {
+              kind: 'log' as const,
+              label: 'Execution Log',
+              uri: `file://${logFilePath.replace(/\\/g, '/')}`,
+            },
+          ].slice(0, 12);
       const gitReceipt = this.bindJobGitReceipt(job, result.gitReceipt);
       const verificationReceipt = this.bindJobVerificationReceipt(
         job,
@@ -804,6 +884,7 @@ export class JobManager {
       this.transition(job, 'completed', {
         summary: truncate(result.summary || '任务完成', SUMMARY_MAX_CHARS),
         artifactRefs,
+        ...(result.usage ? this.usagePatch(result.usage) : {}),
         errorMessage: null,
         ...(gitReceipt ? { gitReceipt } : {}),
         ...(verificationReceipt ? { verificationReceipt } : {}),
@@ -812,6 +893,7 @@ export class JobManager {
         kind: 'completed',
         summary: job.summary,
         artifactRefs,
+        ...this.currentUsage(job),
         ...(gitReceipt ? { gitReceipt } : {}),
         ...(verificationReceipt ? { verificationReceipt } : {}),
       });
@@ -831,6 +913,8 @@ export class JobManager {
         kind: 'failed',
         errorMessage: message,
         summary: job.summary,
+        artifactRefs: job.artifactRefs,
+        ...this.currentUsage(job),
       });
     } finally {
       if (onReattachAbort) {
@@ -921,6 +1005,9 @@ export class JobManager {
         | 'artifactRefs'
         | 'errorMessage'
         | 'approvalId'
+        | 'costUsdMicros'
+        | 'inputTokens'
+        | 'outputTokens'
         | 'gitReceipt'
         | 'verificationReceipt'
       >
@@ -934,6 +1021,15 @@ export class JobManager {
     if (patch.artifactRefs !== undefined) job.artifactRefs = patch.artifactRefs;
     if (patch.errorMessage !== undefined) job.errorMessage = patch.errorMessage;
     if (patch.approvalId !== undefined) job.approvalId = patch.approvalId;
+    if (patch.costUsdMicros !== undefined) {
+      job.costUsdMicros = Math.max(job.costUsdMicros, patch.costUsdMicros);
+    }
+    if (patch.inputTokens !== undefined) {
+      job.inputTokens = Math.max(job.inputTokens, patch.inputTokens);
+    }
+    if (patch.outputTokens !== undefined) {
+      job.outputTokens = Math.max(job.outputTokens, patch.outputTokens);
+    }
     if (patch.gitReceipt !== undefined) job.gitReceipt = patch.gitReceipt;
     if (patch.verificationReceipt !== undefined) {
       job.verificationReceipt = patch.verificationReceipt;
@@ -944,6 +1040,26 @@ export class JobManager {
 
   private touch(job: HostJob): void {
     job.updatedAt = this.clock.nowIso();
+  }
+
+  private usagePatch(
+    usage: CodingRunnerUsage,
+  ): Pick<HostJob, 'costUsdMicros' | 'inputTokens' | 'outputTokens'> {
+    return {
+      costUsdMicros: Math.max(0, Math.floor(usage.costUsdMicros)),
+      inputTokens: Math.max(0, Math.floor(usage.inputTokens)),
+      outputTokens: Math.max(0, Math.floor(usage.outputTokens)),
+    };
+  }
+
+  private currentUsage(
+    job: HostJob,
+  ): Pick<HostJob, 'costUsdMicros' | 'inputTokens' | 'outputTokens'> {
+    return {
+      costUsdMicros: job.costUsdMicros,
+      inputTokens: job.inputTokens,
+      outputTokens: job.outputTokens,
+    };
   }
 
   private async pushCallback(
@@ -959,6 +1075,7 @@ export class JobManager {
       hostId: this.hostId,
       timestamp: this.clock.nowIso(),
       traceparent: job.traceparent,
+      ...this.currentUsage(job),
       ...fields,
     } as unknown as RemoteTaskEvent;
 
@@ -1000,6 +1117,16 @@ export class JobManager {
       const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as HostJob[];
       for (const job of raw) {
         if (!job || typeof job.jobId !== 'string') continue;
+        job.costUsdMicros = Number.isFinite(job.costUsdMicros)
+          ? Math.max(0, Math.floor(job.costUsdMicros))
+          : 0;
+        job.inputTokens = Number.isFinite(job.inputTokens)
+          ? Math.max(0, Math.floor(job.inputTokens))
+          : 0;
+        job.outputTokens = Number.isFinite(job.outputTokens)
+          ? Math.max(0, Math.floor(job.outputTokens))
+          : 0;
+        job.artifactRefs = Array.isArray(job.artifactRefs) ? job.artifactRefs : [];
         if (!isTerminalRemoteTaskStatus(job.status)) {
           if (this.durableReconnectEnabled && job.domain !== 'browser') {
             this.deferredReconnectJobIds.push(job.jobId);

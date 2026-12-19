@@ -428,6 +428,9 @@ describe('Durable session flow (pi-durable@1.10.0 + cross-container protocol)', 
       expect(recRes.failed).toBe(0);
 
       await waitUntil(() => manager2.getStatus(sub.jobId)?.status === 'waiting_approval');
+      // Let the reattached runner report its first cumulative usage snapshot.
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      expect(manager2.getStatus(sub.jobId)?.status).toBe('waiting_approval');
       const resumedApprovalId = manager2.getStatus(sub.jobId)?.approvalId;
       expect(resumedApprovalId).toBe(originalHostApprovalId);
       const ack = manager2.resolveApproval(

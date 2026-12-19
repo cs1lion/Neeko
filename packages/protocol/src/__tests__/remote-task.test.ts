@@ -9,6 +9,7 @@ import {
   RemoteTaskSchema,
   RemoteTaskStatusOutputSchema,
   RemoteTaskSubmitInputSchema,
+  RemoteTaskUsageSchema,
   canTransitionRemoteTaskStatus,
   isTerminalRemoteTaskStatus,
   remoteTaskEventKindToStatus,
@@ -296,5 +297,62 @@ describe('remote-task protocol', () => {
       updatedAt: '2026-12-19T00:00:02.000Z',
     });
     expect(taskWithVerify.verificationReceipt?.postVerifyWorktreeClean).toBe(true);
+  });
+
+  it('validates RemoteTaskUsage across task, events, status, and control ack alongside B4a/B4b receipts', () => {
+    const usage = RemoteTaskUsageSchema.parse({
+      costUsdMicros: 320,
+      inputTokens: 1_200,
+      outputTokens: 450,
+    });
+    expect(usage).toEqual({ costUsdMicros: 320, inputTokens: 1_200, outputTokens: 450 });
+    expect(() =>
+      RemoteTaskUsageSchema.parse({ costUsdMicros: -1, inputTokens: 0, outputTokens: 0 }),
+    ).toThrow();
+
+    const progress = RemoteTaskEventSchema.parse({
+      eventId: 'evt_u1',
+      jobId: 'job_u1',
+      requestId: 'req_u1',
+      hostId: 'neeko-pc',
+      timestamp: '2026-12-19T00:00:00.000Z',
+      kind: 'progress',
+      summary: 'step 1',
+      ...usage,
+    });
+    expect(progress).toMatchObject(usage);
+
+    const cancelled = RemoteTaskEventSchema.parse({
+      eventId: 'evt_u2',
+      jobId: 'job_u1',
+      requestId: 'req_u1',
+      hostId: 'neeko-pc',
+      timestamp: '2026-12-19T00:00:01.000Z',
+      kind: 'cancelled',
+      reason: 'owner cancelled',
+      artifactRefs: [{ kind: 'log', label: 'log', uri: 'file:///tmp/log.txt' }],
+      ...usage,
+    });
+    if (cancelled.kind === 'cancelled') {
+      expect(cancelled.artifactRefs).toHaveLength(1);
+      expect(cancelled.costUsdMicros).toBe(320);
+    }
+
+    const ack = RemoteTaskControlAckSchema.parse({
+      jobId: 'job_u1',
+      accepted: true,
+      status: 'cancelled',
+      ...usage,
+    });
+    expect(ack).toMatchObject(usage);
+
+    const status = RemoteTaskStatusOutputSchema.parse({
+      jobId: 'job_u1',
+      status: 'running',
+      summary: 'running',
+      ...usage,
+      updatedAt: '2026-12-19T00:00:02.000Z',
+    });
+    expect(status).toMatchObject(usage);
   });
 });

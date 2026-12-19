@@ -104,6 +104,7 @@ export function resolveSystemStateTarget(key: string): SystemStateStorage {
 // -----------------------------------------------------------------------------
 
 export interface SplitBrainStoreOptions {
+  readonly timezone?: string;
   /** Core/control-plane SQLite (`<dataRoot>/brain/brain.sqlite`). */
   readonly brainDbPath?: string;
   /** Independent memory SQLite (`<dataRoot>/memory/memory.sqlite`). */
@@ -165,6 +166,7 @@ export class SplitBrainStore implements BrainStore {
 
     this.core = new SqliteBrainStore({
       dbPath: this.brainDbPath,
+      timezone: options.timezone,
       clock: this.clock,
     });
     // Migration is invoked explicitly in init() after core init so the startup
@@ -455,6 +457,14 @@ export class SplitBrainStore implements BrainStore {
 
   public getDailyUsdUsage(dateStr: string): DailyUsdUsage {
     return this.core.getDailyUsdUsage(dateStr);
+  }
+
+  public usageDate(): string {
+    return this.core.usageDate();
+  }
+
+  public recordSessionUsage(...args: Parameters<SqliteBrainStore['recordSessionUsage']>): void {
+    this.core.recordSessionUsage(...args);
   }
 
   public addDailyUsdUsage(dateStr: string, deltaCostUsdMicros: number): DailyUsdUsage {

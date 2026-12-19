@@ -214,6 +214,14 @@ export type ExecutionVerificationReceipt = z.infer<
   typeof ExecutionVerificationReceiptSchema
 >;
 
+/** Cumulative usage reported by a remote execution worker. */
+export const RemoteTaskUsageSchema = z.object({
+  costUsdMicros: z.number().int().min(0),
+  inputTokens: z.number().int().min(0),
+  outputTokens: z.number().int().min(0),
+});
+export type RemoteTaskUsage = z.infer<typeof RemoteTaskUsageSchema>;
+
 export const RemoteTaskSchema = z.object({
   jobId: z.string().min(1),
   requestId: z.string().min(1),
@@ -223,6 +231,7 @@ export const RemoteTaskSchema = z.object({
   status: RemoteTaskStatusSchema,
   summary: z.string().default(''),
   artifactRefs: z.array(RemoteTaskArtifactRefSchema).default([]),
+  ...RemoteTaskUsageSchema.partial().shape,
   approvalId: z.string().min(1).nullable().optional(),
   errorMessage: z.string().nullable().optional(),
   gitReceipt: ExecutionGitReceiptSchema.nullable().optional(),
@@ -259,6 +268,7 @@ export const RemoteTaskProgressEventSchema = z.object({
   kind: z.literal('progress'),
   summary: z.string().min(1),
   artifactRefs: z.array(RemoteTaskArtifactRefSchema).default([]),
+  ...RemoteTaskUsageSchema.partial().shape,
 });
 export type RemoteTaskProgressEvent = z.infer<typeof RemoteTaskProgressEventSchema>;
 
@@ -286,6 +296,7 @@ export const RemoteTaskCompletedEventSchema = z.object({
   kind: z.literal('completed'),
   summary: z.string().min(1),
   artifactRefs: z.array(RemoteTaskArtifactRefSchema).default([]),
+  ...RemoteTaskUsageSchema.partial().shape,
   gitReceipt: ExecutionGitReceiptSchema.optional(),
   verificationReceipt: ExecutionVerificationReceiptSchema.optional(),
 });
@@ -297,6 +308,7 @@ export const RemoteTaskFailedEventSchema = z.object({
   errorMessage: z.string().min(1),
   summary: z.string().default(''),
   artifactRefs: z.array(RemoteTaskArtifactRefSchema).default([]),
+  ...RemoteTaskUsageSchema.partial().shape,
 });
 export type RemoteTaskFailedEvent = z.infer<typeof RemoteTaskFailedEventSchema>;
 
@@ -304,6 +316,8 @@ export const RemoteTaskCancelledEventSchema = z.object({
   ...BaseRemoteTaskEventFields,
   kind: z.literal('cancelled'),
   reason: z.string().default(''),
+  artifactRefs: z.array(RemoteTaskArtifactRefSchema).default([]),
+  ...RemoteTaskUsageSchema.partial().shape,
 });
 export type RemoteTaskCancelledEvent = z.infer<typeof RemoteTaskCancelledEventSchema>;
 
@@ -363,6 +377,7 @@ export const RemoteTaskStatusOutputSchema = z.object({
   status: RemoteTaskStatusSchema,
   summary: z.string().default(''),
   artifactRefs: z.array(RemoteTaskArtifactRefSchema).default([]),
+  ...RemoteTaskUsageSchema.partial().shape,
   errorMessage: z.string().nullable().optional(),
   /** Present while `status === 'waiting_approval'`; lets a lost callback recover. */
   approvalId: z.string().min(1).optional(),
@@ -399,6 +414,7 @@ export const RemoteTaskApproveInputSchema = z.object({
 export type RemoteTaskApproveInput = z.infer<typeof RemoteTaskApproveInputSchema>;
 
 export const RemoteTaskControlAckSchema = z.object({
+  ...RemoteTaskUsageSchema.partial().shape,
   jobId: z.string().min(1),
   accepted: z.boolean(),
   status: RemoteTaskStatusSchema,

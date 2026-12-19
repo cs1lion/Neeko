@@ -32,7 +32,8 @@ export type SessionMonitorStore = Pick<
   | 'listAgentSessions'
   | 'getAgentSession'
   | 'updateAgentSessionFastPath'
-  | 'addDailyUsdUsage'
+  | 'usageDate'
+  | 'recordSessionUsage'
   | 'getDailyUsdUsage'
 >;
 
@@ -114,7 +115,7 @@ export class SessionMonitor {
         ? Math.floor(options.dailyUsdBudgetMicros)
         : null;
     this.getLocalDateStr =
-      options.getLocalDateStr ?? (() => this.clock.nowIso().slice(0, 10));
+      options.getLocalDateStr ?? (() => this.brainStore.usageDate());
     this.onMilestone = options.onMilestone;
     this.onLog = options.onLog;
 
@@ -186,14 +187,17 @@ export class SessionMonitor {
         statuses: ACTIVE_SESSION_STATUSES,
       });
 
-      for (const session of activeSessions) {
-        if (!session.jobId) continue;
+      for (const pending of activeSessions) {
+        if (!pending.jobId) continue;
 
         try {
           polled += 1;
           const exec = await this.mcpCaller.invokeControlTool('tasks.status', {
-            jobId: session.jobId,
+            jobId: pending.jobId,
           });
+          // A signed callback may have settled usage while status was in flight.
+          const session = this.brainStore.getAgentSession(pending.sessionId);
+          if (!session?.jobId || isTerminalAgentSessionStatus(session.status)) continue;
           if (exec.isError) {
             this.onLog?.(
               `[session-monitor] tasks.status error for ${session.jobId}: ${exec.text}`,
@@ -224,7 +228,7 @@ export class SessionMonitor {
           }
 
           const output = parsed.data;
-          if (output.errorMessage === REMOTE_TASK_JOB_NOT_FOUND) {
+          if (output.jobId !== session.jobId || output.errorMessage === REMOTE_TASK_JOB_NOT_FOUND) {
             continue;
           }
 
@@ -250,10 +254,15 @@ export class SessionMonitor {
               : session.outputTokens;
 
           const dateStr = this.getLocalDateStr();
-          if (nextCostUsdMicros > session.costUsdMicros) {
-            const delta = nextCostUsdMicros - session.costUsdMicros;
-            this.brainStore.addDailyUsdUsage(dateStr, delta);
-          }
+          this.brainStore.recordSessionUsage(
+            session.jobId,
+            {
+              costUsdMicros: nextCostUsdMicros,
+              inputTokens: nextInputTokens,
+              outputTokens: nextOutputTokens,
+            },
+            dateStr,
+          );
 
           const sessionBudgetExceeded =
             session.budgetUsdMicros !== null && nextCostUsdMicros >= session.budgetUsdMicros;
@@ -283,9 +292,6 @@ export class SessionMonitor {
                 status: 'failed',
                 errorMessage: 'budget_exceeded',
                 summary: '预算熔断：超出 USD 上限',
-                costUsdMicros: nextCostUsdMicros,
-                inputTokens: nextInputTokens,
-                outputTokens: nextOutputTokens,
                 endedAt: nowIso,
                 updatedAt: nowIso,
               },
@@ -360,7 +366,7 @@ export class SessionMonitor {
           }
         } catch (err: unknown) {
           this.onLog?.(
-            `[session-monitor] poll failed for ${session.jobId}: ${err instanceof Error ? err.message : String(err)}`,
+            `[session-monitor] poll failed for ${pending.jobId}: ${err instanceof Error ? err.message : String(err)}`,
           );
         }
       }

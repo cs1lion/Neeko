@@ -10,6 +10,7 @@ import {
   type CodingRunnerAdapter,
   type CodingRunnerContext,
   type CodingRunnerResult,
+  type CodingRunnerUsage,
   type DurableSessionInspection,
 } from './coding-runner.js';
 
@@ -56,6 +57,7 @@ interface DurableSandboxSnapshot {
   tail: string;
   summary: string;
   artifactRefs: RemoteTaskArtifactRef[];
+  usage?: CodingRunnerUsage;
   workspaceDir?: string;
   worktreeBranch?: string | null;
   gitReceipt?: ExecutionGitReceipt | null;
@@ -284,6 +286,7 @@ export class RemoteSandboxCodingRunner implements CodingRunnerAdapter {
         tail: snap.tail,
         exitCode: snap.exitCode,
         artifactRefs: snap.artifactRefs ?? [],
+        ...(snap.usage ? { usage: snap.usage } : {}),
         pendingApproval: snap.pendingApproval ?? null,
         ...(snap.workspaceDir ? { workspaceDir: snap.workspaceDir } : {}),
         ...(snap.worktreeBranch !== undefined
@@ -313,6 +316,7 @@ export class RemoteSandboxCodingRunner implements CodingRunnerAdapter {
 
     let lastProgressAtMs = 0;
     let lastTail = '';
+    let lastUsage: CodingRunnerUsage | undefined;
     let pollFailures = 0;
     const handledApprovals = new Set<string>();
 
@@ -356,6 +360,23 @@ export class RemoteSandboxCodingRunner implements CodingRunnerAdapter {
         }
         pollFailures = 0;
         const snapshot = (await response.json()) as DurableSandboxSnapshot;
+
+        const usage = snapshot.usage;
+        const usageChanged =
+          usage !== undefined &&
+          (usage.inputTokens !== lastUsage?.inputTokens ||
+            usage.outputTokens !== lastUsage?.outputTokens ||
+            usage.costUsdMicros !== lastUsage?.costUsdMicros);
+        if (usageChanged) {
+          lastUsage = usage;
+          void ctx
+            .emitProgress(
+              snapshot.summary.trim().length > 0 ? snapshot.summary : '沙箱用量已更新',
+              snapshot.artifactRefs,
+              usage,
+            )
+            .catch(() => undefined);
+        }
 
         if (
           snapshot.status === 'waiting_approval' &&
@@ -471,7 +492,9 @@ export class RemoteSandboxCodingRunner implements CodingRunnerAdapter {
               lastProgressAtMs = now;
               const line = tailLines(snapshot.tail, 2);
               if (line.length > 0) {
-                void ctx.emitProgress(`沙箱运行中… ${line}`, snapshot.artifactRefs).catch(() => undefined);
+                void ctx
+                  .emitProgress(`沙箱运行中… ${line}`, snapshot.artifactRefs, snapshot.usage)
+                  .catch(() => undefined);
               }
             }
           }
@@ -503,6 +526,7 @@ export class RemoteSandboxCodingRunner implements CodingRunnerAdapter {
                   ? tail.slice(0, 500)
                   : `sandbox session ${ctx.jobId} finished`,
             artifactRefs: snapshot.artifactRefs ?? [],
+            ...(snapshot.usage ? { usage: snapshot.usage } : {}),
             ...(snapshot.gitReceipt ? { gitReceipt: snapshot.gitReceipt } : {}),
             ...(snapshot.verificationReceipt
               ? { verificationReceipt: snapshot.verificationReceipt }
