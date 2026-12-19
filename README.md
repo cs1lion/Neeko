@@ -41,7 +41,7 @@ pnpm dev:live       # 单终端一键启动 Brain + Gateway + Web 客户端（ht
 | `pnpm typecheck` | 全仓 TypeScript 严格类型检查（含 scripts / tests / showcase） |
 | `pnpm lint:arch` | 架构不变量测试（`tests/architecture/invariants.test.ts`） |
 | `pnpm ci:hygiene` | 零依赖仓库卫生门禁 + 门禁自测（无需安装依赖） |
-| `pnpm test` | 单元测试（`test:unit`）+ 隔离运行的延迟评估（`test:platform`） |
+| `pnpm test` | 单元测试（`test:unit`）+ 隔离 L2 集成（`test:integration:l2`）+ 延迟敏感评估（`test:latency`）+ 平台评估（`test:platform`） |
 | `pnpm eval:golden` | 黄金轨迹评测 |
 | `pnpm verify:all` | 五支柱定量验证平台（memory / sync / chaos / agent / self_evo） |
 

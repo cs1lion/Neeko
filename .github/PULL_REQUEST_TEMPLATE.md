@@ -7,7 +7,7 @@
 - [ ] `pnpm typecheck`
 - [ ] `pnpm lint:arch`
 - [ ] `pnpm ci:hygiene`
-- [ ] `pnpm test`（`test:unit` + `test:platform`）
+- [ ] `pnpm test`（`test:unit` + `test:integration:l2` + `test:latency` + `test:platform`）
 - [ ] 涉及记忆 / 编排时：`pnpm eval:golden`、`pnpm verify:all`
 
 实际结果（命令 + 数字）：
