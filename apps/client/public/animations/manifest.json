@@ -150,6 +150,26 @@
       "url": "/animations/hand_on_chest.vrma",
       "loop": false,
       "optional": true
+    },
+    "idle_relaxed_shift": {
+      "url": "/animations/idle_relaxed_shift.vrma",
+      "loop": false,
+      "optional": true
+    },
+    "sit_chin_rest": {
+      "url": "/animations/sit_chin_rest.vrma",
+      "loop": false,
+      "optional": true
+    },
+    "hair_tuck_shy": {
+      "url": "/animations/hair_tuck_shy.vrma",
+      "loop": false,
+      "optional": true
+    },
+    "stretch_desk": {
+      "url": "/animations/stretch_desk.vrma",
+      "loop": false,
+      "optional": true
     }
   },
   "stagePerformances": [

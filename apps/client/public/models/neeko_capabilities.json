@@ -678,6 +678,80 @@
         "priority": 2,
         "interruptible": true,
         "triggerContext": "手放胸前（松了一口气）"
+      },
+      "idle_relaxed_shift": {
+        "url": "/animations/idle_relaxed_shift.vrma",
+        "loop": false,
+        "durationSec": 3.47,
+        "channels": [
+          "lowerBody",
+          "torsoSpine",
+          "headGaze"
+        ],
+        "postureConstraint": "stand_only",
+        "priority": 1,
+        "interruptible": true,
+        "recommendedExpressions": [
+          "neutral",
+          "relaxed"
+        ],
+        "triggerContext": "自然站姿重心左右轻晃、呼吸放松"
+      },
+      "sit_chin_rest": {
+        "url": "/animations/sit_chin_rest.vrma",
+        "loop": false,
+        "durationSec": 3.17,
+        "channels": [
+          "torsoSpine",
+          "rightArm",
+          "headGaze"
+        ],
+        "postureConstraint": "sit_only",
+        "priority": 2,
+        "interruptible": true,
+        "handFaceContact": true,
+        "recommendedExpressions": [
+          "relaxed",
+          "blush"
+        ],
+        "triggerContext": "单手托腮安静倾听、眨眼"
+      },
+      "hair_tuck_shy": {
+        "url": "/animations/hair_tuck_shy.vrma",
+        "loop": false,
+        "durationSec": 2.97,
+        "channels": [
+          "torsoSpine",
+          "rightArm",
+          "headGaze"
+        ],
+        "postureConstraint": "any",
+        "priority": 2,
+        "interruptible": true,
+        "handFaceContact": true,
+        "recommendedExpressions": [
+          "blush"
+        ],
+        "triggerContext": "害羞把一缕头发拢到耳后、微微垂头"
+      },
+      "stretch_desk": {
+        "url": "/animations/stretch_desk.vrma",
+        "loop": false,
+        "durationSec": 3.17,
+        "channels": [
+          "torsoSpine",
+          "leftArm",
+          "rightArm",
+          "headGaze"
+        ],
+        "postureConstraint": "any",
+        "priority": 2,
+        "interruptible": true,
+        "recommendedExpressions": [
+          "relaxed",
+          "happy"
+        ],
+        "triggerContext": "工位后仰双臂上举舒展腰背"
       }
     }
   },
