@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "voiceProvider": "fish",
-  "voiceId": "d48d8cd2382e4ca19ab4f713c4cf96c4",
+  "voiceId": "neeko-cn-v1",
   "calibratedAt": "2026-12-18T14:41:14.696Z",
   "sampleRateHz": 48000,
   "fftSize": 512,
