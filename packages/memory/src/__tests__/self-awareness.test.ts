@@ -11,7 +11,9 @@ import {
   evaluateProactiveGate,
   listIdeas,
   recordProactiveCandidate,
+  syncProfileFromDreaming,
   updateIdeaStatus,
+  SELF_PROFILE_STATE_KEY,
 } from '../engine/self-awareness.js';
 
 const TIMEZONE = 'Asia/Shanghai';
@@ -524,5 +526,113 @@ describe('Self-awareness M1: profile, introspection, idea book, proactive gate',
         dailyCap: 1,
       }).allowed,
     ).toBe(true);
+  });
+
+  it('writes Dreaming-projected entries with clean provenance into the persisted profile', () => {
+    const repo = createRepo();
+    seedWithSlots(repo);
+
+    const profile = syncProfileFromDreaming({ repository: repo, nowIso: EVENING_NOW });
+
+    const preference = profile.entries.find((entry) => entry.axis === 'preference');
+    expect(preference?.summary).toBe('喜欢喝热大麦茶');
+    expect(preference?.source).toBe('dreaming');
+    expect(preference?.slotKey).toBe('user.preference_life');
+    expect(preference?.provenanceEpisodeIds).toEqual(['ep_trusted']);
+    expect(preference?.updatedAt).toBe(EVENING_NOW);
+    expect(preference?.superseded).toBe(false);
+
+    const persisted = repo.getSystemState<{ revision: number; entries: unknown[] }>(
+      SELF_PROFILE_STATE_KEY,
+    );
+    expect(persisted?.revision).toBe(1);
+    expect(persisted?.entries).toHaveLength(profile.entries.length);
+  });
+
+  it('keeps the writeback idempotent on repeated Dreaming syncs', () => {
+    const repo = createRepo();
+    seedWithSlots(repo);
+
+    syncProfileFromDreaming({ repository: repo, nowIso: EVENING_NOW });
+    const second = syncProfileFromDreaming({ repository: repo, nowIso: EVENING_NOW });
+
+    const preferences = second.entries.filter((entry) => entry.axis === 'preference');
+    expect(preferences).toHaveLength(1);
+    expect(preferences[0]?.summary).toBe('喜欢喝热大麦茶');
+
+    const persisted = repo.getSystemState<{ revision: number; entries: unknown[] }>(
+      SELF_PROFILE_STATE_KEY,
+    );
+    expect(persisted?.revision).toBe(2);
+  });
+
+  it('supersedes the old entry on conflicting evidence instead of hard-deleting it', () => {
+    const repo = createRepo();
+    seedWithSlots(repo);
+    syncProfileFromDreaming({ repository: repo, nowIso: EVENING_NOW });
+
+    // Conflicting consolidation: the preference slot now carries a new summary.
+    repo.upsertMentalStateSlot({
+      slotKey: 'user.preference_life',
+      summaryText: '现在更爱喝桂花乌龙',
+      epistemicKind: 'observation',
+      confidence: 0.8,
+      provenanceEpisodeIds: ['ep_trusted'],
+      updatedAt: LATE_NOW,
+      items: [
+        {
+          text: '现在更爱喝桂花乌龙',
+          epistemicKind: 'observation',
+          confidence: 0.8,
+          episodeIds: ['ep_trusted'],
+          updatedAt: LATE_NOW,
+        },
+      ],
+    });
+    const profile = syncProfileFromDreaming({ repository: repo, nowIso: LATE_NOW });
+
+    const active = profile.entries.filter((entry) => entry.axis === 'preference');
+    expect(active).toHaveLength(1);
+    expect(active[0]?.summary).toBe('现在更爱喝桂花乌龙');
+
+    const persisted = repo.getSystemState<{
+      entries: Array<{ summary: string; superseded: boolean; supersededBy?: string }>;
+    }>(SELF_PROFILE_STATE_KEY);
+    const old = persisted?.entries.find((entry) => entry.summary === '喜欢喝热大麦茶');
+    expect(old?.superseded).toBe(true);
+    expect(old?.supersededBy).toBe('现在更爱喝桂花乌龙');
+  });
+
+  it('supersedes persisted entries whose source slot no longer produces a candidate', () => {
+    const repo = createRepo();
+    seedWithSlots(repo);
+
+    // A persisted entry whose slot ghost never appears in a live consolidation.
+    repo.setSystemState(SELF_PROFILE_STATE_KEY, {
+      characterId: 'neeko',
+      revision: 1,
+      entries: [
+        {
+          axis: 'preference',
+          summary: '一条过期的旧偏好',
+          provenanceEpisodeIds: ['ep_trusted'],
+          confidence: 0.7,
+          source: 'dreaming',
+          observedAt: EVENING_NOW,
+          superseded: false,
+          lowConfidence: false,
+          slotKey: 'user.preference_ghost',
+        },
+      ],
+    });
+
+    const profile = syncProfileFromDreaming({ repository: repo, nowIso: EVENING_NOW });
+    expect(profile.entries.some((entry) => entry.summary === '一条过期的旧偏好')).toBe(false);
+
+    const persisted = repo.getSystemState<{ entries: Array<{ summary: string; superseded: boolean }> }>(
+      SELF_PROFILE_STATE_KEY,
+    );
+    const ghost = persisted?.entries.find((entry) => entry.summary === '一条过期的旧偏好');
+    expect(ghost?.superseded).toBe(true);
   });
 });

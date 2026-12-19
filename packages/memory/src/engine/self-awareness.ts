@@ -57,6 +57,12 @@ export interface SelfProfileEntry {
   readonly observedAt: string;
   readonly superseded: boolean;
   readonly lowConfidence: boolean;
+  /** Source mental-slot key this entry was projected from (writeback audit trail). */
+  readonly slotKey?: string;
+  /** Optional superseded-by summary, kept for the conflict audit trail. */
+  readonly supersededBy?: string;
+  /** Last writeback timestamp (ISO). */
+  readonly updatedAt?: string;
 }
 
 export interface SelfProfile {
@@ -117,26 +123,31 @@ function clampConfidence(value: number): number {
   return Math.min(1, Math.max(0, value));
 }
 
-/**
- * Compiles a deterministic self-profile from existing mental slots + episodes.
- * M1 does not run a new LLM consolidation; Dreaming-produced structured entries
- * are scheduled for M2.
- */
-export function compileSelfProfile(options: {
-  readonly repository: MemoryRepository;
-  readonly characterId?: string;
-  readonly nowIso?: string;
-}): SelfProfile {
-  const repository = options.repository;
-  const characterId = options.characterId ?? 'neeko';
-  const nowIso = options.nowIso ?? new Date().toISOString();
-  const nowMs = Date.parse(nowIso);
+interface PersistedProfileShape {
+  readonly characterId: string;
+  readonly revision: number;
+  readonly entries: SelfProfileEntry[];
+}
 
+function normalizeSummary(text: string): string {
+  return text.replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+/**
+ * Projects Dreaming-produced mental slots into self-profile entries with clean
+ * provenance. The `source` tag labels whether the projection came from a live
+ * delta compile (`live_delta`) or a persisted Dreaming writeback (`dreaming`).
+ */
+function compileSlotProfileEntries(options: {
+  readonly repository: MemoryRepository;
+  readonly characterId: string;
+  readonly nowIso: string;
+  readonly source: SelfProfileEntrySource;
+}): SelfProfileEntry[] {
+  const { repository, characterId, nowIso, source } = options;
+  const nowMs = Date.parse(nowIso);
   const slots = repository.listMentalStateSlots(characterId);
-  const entries: SelfProfileEntry[] = SEED_PROFILE_ENTRIES.map((seed) => ({
-    ...seed,
-    observedAt: seed.observedAt || nowIso,
-  }));
+  const entries: SelfProfileEntry[] = [];
 
   for (const slot of slots) {
     const axis = slotAxis(slot.slotKey);
@@ -162,8 +173,7 @@ export function compileSelfProfile(options: {
     const cleanIds = cleanEpisodes.map((episode) => episode.id);
     if (cleanIds.length === 0) continue;
 
-    const summary =
-      sourceItems[0]?.text.trim() || slot.summaryText.trim();
+    const summary = sourceItems[0]?.text.trim() || slot.summaryText.trim();
     if (!summary) continue;
 
     const confidence = clampConfidence(slot.confidence);
@@ -172,18 +182,157 @@ export function compileSelfProfile(options: {
       summary,
       provenanceEpisodeIds: cleanIds,
       confidence,
-      source: 'live_delta',
+      source,
       observedAt: slot.updatedAt,
       superseded: false,
       lowConfidence: confidence < LOW_CONFIDENCE_THRESHOLD,
+      slotKey: slot.slotKey,
+      updatedAt: nowIso,
     });
   }
+
+  return entries;
+}
+
+function loadPersistedProfile(
+  repository: MemoryRepository,
+  characterId: string,
+): PersistedProfileShape | null {
+  const raw = repository.getSystemState<unknown>(SELF_PROFILE_STATE_KEY);
+  if (!raw || typeof raw !== 'object') return null;
+  const shape = raw as Partial<PersistedProfileShape>;
+  if (typeof shape.characterId !== 'string' || !Array.isArray(shape.entries)) return null;
+  const entries = shape.entries.filter(
+    (entry): entry is SelfProfileEntry =>
+      !!entry && typeof entry === 'object' && typeof entry.summary === 'string',
+  );
+  return {
+    characterId: shape.characterId,
+    revision: Number.isFinite(shape.revision) ? (shape.revision as number) : 1,
+    entries,
+  };
+}
+
+/**
+ * Compiles a deterministic self-profile from existing mental slots + episodes.
+ * After a Dreaming writeback (`syncProfileFromDreaming`), active persisted
+ * `dreaming` entries replace the live-delta projection; superseded history is
+ * retained but hidden from the view.
+ */
+export function compileSelfProfile(options: {
+  readonly repository: MemoryRepository;
+  readonly characterId?: string;
+  readonly nowIso?: string;
+}): SelfProfile {
+  const repository = options.repository;
+  const characterId = options.characterId ?? 'neeko';
+  const nowIso = options.nowIso ?? new Date().toISOString();
+
+  const persisted = loadPersistedProfile(repository, characterId);
+  const persistedDreaming = persisted?.entries.filter(
+    (entry) => entry.source === 'dreaming' && !entry.superseded,
+  );
+  const nonSeedEntries =
+    persistedDreaming && persistedDreaming.length > 0
+      ? persistedDreaming
+      : compileSlotProfileEntries({ repository, characterId, nowIso, source: 'live_delta' });
+
+  const seedEntries: SelfProfileEntry[] = SEED_PROFILE_ENTRIES.map((seed) => ({
+    ...seed,
+    observedAt: seed.observedAt || nowIso,
+  }));
 
   return {
     characterId,
     generatedAt: nowIso,
-    revision: 1,
-    entries,
+    revision: persisted?.revision ?? 1,
+    entries: [...seedEntries, ...nonSeedEntries],
+  };
+}
+
+/**
+ * M3: projects Dreaming-consolidated slots onto the persisted self-profile store.
+ *
+ * - New candidates are appended with `source: 'dreaming'` and clean provenance.
+ * - A matching entry (same slot, same normalized summary) is updated in place
+ *   (confidence / provenance / updatedAt) — idempotent on repeated runs.
+ * - A different summary on the same slot marks the previous entry `superseded`
+ *   (history kept, never hard-deleted) and records `supersededBy`.
+ * - A persisted entry whose slot has no live candidate is also superseded as stale.
+ */
+export function syncProfileFromDreaming(options: {
+  readonly repository: MemoryRepository;
+  readonly characterId?: string;
+  readonly nowIso?: string;
+}): SelfProfile {
+  const repository = options.repository;
+  const characterId = options.characterId ?? 'neeko';
+  const nowIso = options.nowIso ?? new Date().toISOString();
+
+  const candidates = compileSlotProfileEntries({
+    repository,
+    characterId,
+    nowIso,
+    source: 'dreaming',
+  });
+  const persisted = loadPersistedProfile(repository, characterId);
+  const existing = persisted?.entries ?? [];
+  const existingActive = existing.filter((entry) => !entry.superseded);
+
+  const bySlot = new Map<string, SelfProfileEntry[]>();
+  for (const entry of existingActive) {
+    const key = entry.slotKey ?? '';
+    const bucket = bySlot.get(key) ?? [];
+    bucket.push(entry);
+    bySlot.set(key, bucket);
+  }
+
+  const candidateSlotKeys = new Set(candidates.map((candidate) => candidate.slotKey ?? ''));
+  const merged: SelfProfileEntry[] = existing.filter((entry) => entry.superseded);
+
+  for (const candidate of candidates) {
+    const slotExisting = bySlot.get(candidate.slotKey ?? '') ?? [];
+    const match = slotExisting.find(
+      (entry) => normalizeSummary(entry.summary) === normalizeSummary(candidate.summary),
+    );
+    if (match) {
+      merged.push({
+        ...match,
+        confidence: candidate.confidence,
+        provenanceEpisodeIds: candidate.provenanceEpisodeIds,
+        observedAt: candidate.observedAt,
+        updatedAt: nowIso,
+        lowConfidence: candidate.lowConfidence,
+      });
+      continue;
+    }
+    for (const old of slotExisting) {
+      if (normalizeSummary(old.summary) !== normalizeSummary(candidate.summary)) {
+        merged.push({ ...old, superseded: true, supersededBy: candidate.summary });
+      }
+    }
+    merged.push(candidate);
+  }
+
+  // Stale: active persisted entry whose source slot no longer produces a candidate.
+  for (const old of existingActive) {
+    if (!candidateSlotKeys.has(old.slotKey ?? '')) {
+      merged.push({ ...old, superseded: true });
+    }
+  }
+
+  const nextRevision = (persisted?.revision ?? 0) + 1;
+  repository.setSystemState(SELF_PROFILE_STATE_KEY, {
+    characterId,
+    revision: nextRevision,
+    entries: merged,
+  } satisfies PersistedProfileShape);
+
+  return {
+    characterId,
+    generatedAt: nowIso,
+    revision: nextRevision,
+    entries: merged.filter((entry) => !entry.superseded),
   };
 }
 

@@ -888,6 +888,17 @@ export function App({ onCallAccepted }: AppProps = {}) {
     }
   }, [drawerOpen, deskBriefOpen, selfAwarenessOpen]);
 
+  // M3: refresh an open self-awareness drawer when a Dreaming/memory
+  // consolidation pushes a fresh memory.updated snapshot over the existing WS channel.
+  const memorySummaryKey = liveState?.memorySummary
+    ? `${liveState.memorySummary.lastDreamingDate ?? ''}|${liveState.memorySummary.lastDigestedAt ?? ''}|${liveState.memorySummary.diaryCount}|${liveState.memorySummary.noteCount}`
+    : '';
+  useEffect(() => {
+    if (selfAwarenessOpen && memorySummaryKey) {
+      void refreshSelfAwareness();
+    }
+  }, [memorySummaryKey, selfAwarenessOpen, refreshSelfAwareness]);
+
   useEffect(() => {
     if (!chatAwaitingReply) return;
     const timer = window.setTimeout(() => {

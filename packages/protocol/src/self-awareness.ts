@@ -28,6 +28,9 @@ export const SelfProfileEntrySchema = z.object({
   observedAt: z.string(),
   superseded: z.boolean(),
   lowConfidence: z.boolean(),
+  slotKey: z.string().min(1).optional(),
+  supersededBy: z.string().min(1).optional(),
+  updatedAt: z.string().optional(),
 });
 export type SelfProfileEntry = z.infer<typeof SelfProfileEntrySchema>;
 
