@@ -514,6 +514,170 @@
           "blush"
         ],
         "triggerContext": "高好感撒娇卖萌或元气猫耳爪爪营业摆拍"
+      },
+      "look_away_shy": {
+        "url": "/animations/look_away_shy.vrma",
+        "loop": false,
+        "durationSec": 2.97,
+        "channels": [
+          "torsoSpine",
+          "headGaze"
+        ],
+        "postureConstraint": "any",
+        "priority": 2,
+        "interruptible": true,
+        "triggerContext": "撇头躲开视线（被夸奖）"
+      },
+      "arms_cross_pout": {
+        "url": "/animations/arms_cross_pout.vrma",
+        "loop": false,
+        "durationSec": 3.47,
+        "channels": [
+          "torsoSpine",
+          "leftArm",
+          "rightArm",
+          "headGaze"
+        ],
+        "postureConstraint": "any",
+        "priority": 2,
+        "interruptible": true,
+        "triggerContext": "抱胸轻微扭头（傲娇）"
+      },
+      "facepalm_sigh": {
+        "url": "/animations/facepalm_sigh.vrma",
+        "loop": false,
+        "durationSec": 3.47,
+        "channels": [
+          "torsoSpine",
+          "rightArm",
+          "headGaze"
+        ],
+        "postureConstraint": "any",
+        "priority": 2,
+        "interruptible": true,
+        "triggerContext": "单手扶额叹气（无语，需人工检查手脸穿模）",
+        "handFaceContact": true
+      },
+      "lean_forward_curious": {
+        "url": "/animations/lean_forward_curious.vrma",
+        "loop": false,
+        "durationSec": 2.97,
+        "channels": [
+          "torsoSpine",
+          "headGaze"
+        ],
+        "postureConstraint": "any",
+        "priority": 2,
+        "interruptible": true,
+        "triggerContext": "身体微微前倾（好奇）"
+      },
+      "nod_fast_twice": {
+        "url": "/animations/nod_fast_twice.vrma",
+        "loop": false,
+        "durationSec": 1.97,
+        "channels": [
+          "headGaze"
+        ],
+        "postureConstraint": "any",
+        "priority": 2,
+        "interruptible": true,
+        "triggerContext": "快速点两下头（认同）"
+      },
+      "shoulder_shrug": {
+        "url": "/animations/shoulder_shrug.vrma",
+        "loop": false,
+        "durationSec": 2.47,
+        "channels": [
+          "torsoSpine",
+          "leftArm",
+          "rightArm",
+          "headGaze"
+        ],
+        "postureConstraint": "any",
+        "priority": 2,
+        "interruptible": true,
+        "triggerContext": "双肩轻耸（不知道）"
+      },
+      "cover_mouth_laugh": {
+        "url": "/animations/cover_mouth_laugh.vrma",
+        "loop": false,
+        "durationSec": 2.97,
+        "channels": [
+          "torsoSpine",
+          "rightArm",
+          "headGaze"
+        ],
+        "postureConstraint": "any",
+        "priority": 2,
+        "interruptible": true,
+        "triggerContext": "掩嘴轻笑（被逗笑，需人工检查手脸穿模）",
+        "handFaceContact": true
+      },
+      "rub_eye_sleepy": {
+        "url": "/animations/rub_eye_sleepy.vrma",
+        "loop": false,
+        "durationSec": 3.47,
+        "channels": [
+          "torsoSpine",
+          "rightArm",
+          "headGaze"
+        ],
+        "postureConstraint": "any",
+        "priority": 1,
+        "interruptible": true,
+        "triggerContext": "揉眼睛（深夜困倦，需人工检查手脸穿模）",
+        "handFaceContact": true
+      },
+      "head_tilt_confused": {
+        "url": "/animations/head_tilt_confused.vrma",
+        "loop": false,
+        "durationSec": 2.47,
+        "channels": [
+          "headGaze"
+        ],
+        "postureConstraint": "any",
+        "priority": 2,
+        "interruptible": true,
+        "triggerContext": "疑惑歪头（没听懂）"
+      },
+      "small_fist_pump": {
+        "url": "/animations/small_fist_pump.vrma",
+        "loop": false,
+        "durationSec": 2.47,
+        "channels": [
+          "torsoSpine",
+          "rightArm"
+        ],
+        "postureConstraint": "any",
+        "priority": 2,
+        "interruptible": true,
+        "triggerContext": "小幅握拳庆祝（测试通过）"
+      },
+      "wave_dismissive": {
+        "url": "/animations/wave_dismissive.vrma",
+        "loop": false,
+        "durationSec": 2.47,
+        "channels": [
+          "rightArm",
+          "headGaze"
+        ],
+        "postureConstraint": "any",
+        "priority": 2,
+        "interruptible": true,
+        "triggerContext": "随意摆摆手（嘴硬）"
+      },
+      "hand_on_chest": {
+        "url": "/animations/hand_on_chest.vrma",
+        "loop": false,
+        "durationSec": 2.97,
+        "channels": [
+          "torsoSpine",
+          "rightArm"
+        ],
+        "postureConstraint": "any",
+        "priority": 2,
+        "interruptible": true,
+        "triggerContext": "手放胸前（松了一口气）"
       }
     }
   },

@@ -90,6 +90,66 @@
       "url": "/animations/cat_ear_pose.vrma",
       "loop": true,
       "optional": true
+    },
+    "look_away_shy": {
+      "url": "/animations/look_away_shy.vrma",
+      "loop": false,
+      "optional": true
+    },
+    "arms_cross_pout": {
+      "url": "/animations/arms_cross_pout.vrma",
+      "loop": false,
+      "optional": true
+    },
+    "facepalm_sigh": {
+      "url": "/animations/facepalm_sigh.vrma",
+      "loop": false,
+      "optional": true
+    },
+    "lean_forward_curious": {
+      "url": "/animations/lean_forward_curious.vrma",
+      "loop": false,
+      "optional": true
+    },
+    "nod_fast_twice": {
+      "url": "/animations/nod_fast_twice.vrma",
+      "loop": false,
+      "optional": true
+    },
+    "shoulder_shrug": {
+      "url": "/animations/shoulder_shrug.vrma",
+      "loop": false,
+      "optional": true
+    },
+    "cover_mouth_laugh": {
+      "url": "/animations/cover_mouth_laugh.vrma",
+      "loop": false,
+      "optional": true
+    },
+    "rub_eye_sleepy": {
+      "url": "/animations/rub_eye_sleepy.vrma",
+      "loop": false,
+      "optional": true
+    },
+    "head_tilt_confused": {
+      "url": "/animations/head_tilt_confused.vrma",
+      "loop": false,
+      "optional": true
+    },
+    "small_fist_pump": {
+      "url": "/animations/small_fist_pump.vrma",
+      "loop": false,
+      "optional": true
+    },
+    "wave_dismissive": {
+      "url": "/animations/wave_dismissive.vrma",
+      "loop": false,
+      "optional": true
+    },
+    "hand_on_chest": {
+      "url": "/animations/hand_on_chest.vrma",
+      "loop": false,
+      "optional": true
     }
   },
   "stagePerformances": [

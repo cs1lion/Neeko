@@ -285,7 +285,19 @@ function isMotionSlot(v?: string): v is ChoreographyMotionSlot {
     v === 'head_pat_happy' ||
     v === 'cheek_poke_shy' ||
     v === 'eureka_point' ||
-    v === 'cat_ear_pose'
+    v === 'cat_ear_pose' ||
+    v === 'look_away_shy' ||
+    v === 'arms_cross_pout' ||
+    v === 'facepalm_sigh' ||
+    v === 'lean_forward_curious' ||
+    v === 'nod_fast_twice' ||
+    v === 'shoulder_shrug' ||
+    v === 'cover_mouth_laugh' ||
+    v === 'rub_eye_sleepy' ||
+    v === 'head_tilt_confused' ||
+    v === 'small_fist_pump' ||
+    v === 'wave_dismissive' ||
+    v === 'hand_on_chest'
   );
 }
 

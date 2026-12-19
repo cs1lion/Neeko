@@ -185,6 +185,27 @@ describe('EmbodimentArbiter, Inertializer & CoSpeechBeat Adversarial Fuzz Suite'
     expect(choreo.getEmbodimentFrame().channels.rightArm.isExplicitLock).toBe(false);
   });
 
+  it('rejects a motion directive when its declared animation has no requested channel track', () => {
+    const choreo = new ChoreographyEngine();
+    const out = createInitialChoreographyFrameOutput();
+    const bodyState: VoiceBodyState = { posture: 'sit', outfit: 'work', lastInteractionSec: 1 };
+
+    choreo.setBaseActivity('typing_desk', 'sit');
+    choreo.step(1 / 60, 0, 'sit', 'work', out);
+    const result = choreo.applyDirective({
+      turnId: 1,
+      source: 'llm',
+      priority: 2,
+      directive: { leftArm: 'nod_fast_twice', lower: 'small_fist_pump' },
+      bodyState,
+    });
+    choreo.step(1 / 60, 0.1, 'sit', 'work', out);
+
+    expect(result.clientGuardFlags).toContain('arbiter_motion_channel_mismatch');
+    expect(choreo.getEmbodimentFrame().channels.leftArm.clip).toBe('typing_desk');
+    expect(choreo.getEmbodimentFrame().channels.lowerBody.clip).toBe('typing_desk');
+  });
+
   it('survives 500 randomized concurrent tag storms at 100x speed with zero deadlocks, starvation, NaN, or posture leaks', () => {
     const rng = createSeededRng(20261201);
     const runtime = new AvatarRuntime({ rng });

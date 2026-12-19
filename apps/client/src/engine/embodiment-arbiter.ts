@@ -177,6 +177,102 @@ export const MOTION_SLOT_METADATA: Readonly<Record<ChoreographyMotionSlot, Motio
     loop: true,
     defaultTtlSec: 4.5,
   },
+  look_away_shy: {
+    channels: ['torsoSpine', 'headGaze'],
+    postureConstraint: 'any',
+    priority: 2,
+    interruptible: true,
+    loop: false,
+    defaultTtlSec: 3.2,
+  },
+  arms_cross_pout: {
+    channels: ['torsoSpine', 'leftArm', 'rightArm', 'headGaze'],
+    postureConstraint: 'any',
+    priority: 2,
+    interruptible: true,
+    loop: false,
+    defaultTtlSec: 3.7,
+  },
+  facepalm_sigh: {
+    channels: ['torsoSpine', 'rightArm', 'headGaze'],
+    postureConstraint: 'any',
+    priority: 2,
+    interruptible: true,
+    loop: false,
+    defaultTtlSec: 3.7,
+  },
+  lean_forward_curious: {
+    channels: ['torsoSpine', 'headGaze'],
+    postureConstraint: 'any',
+    priority: 2,
+    interruptible: true,
+    loop: false,
+    defaultTtlSec: 3.2,
+  },
+  nod_fast_twice: {
+    channels: ['headGaze'],
+    postureConstraint: 'any',
+    priority: 2,
+    interruptible: true,
+    loop: false,
+    defaultTtlSec: 2.2,
+  },
+  shoulder_shrug: {
+    channels: ['torsoSpine', 'leftArm', 'rightArm', 'headGaze'],
+    postureConstraint: 'any',
+    priority: 2,
+    interruptible: true,
+    loop: false,
+    defaultTtlSec: 2.7,
+  },
+  cover_mouth_laugh: {
+    channels: ['torsoSpine', 'rightArm', 'headGaze'],
+    postureConstraint: 'any',
+    priority: 2,
+    interruptible: true,
+    loop: false,
+    defaultTtlSec: 3.2,
+  },
+  rub_eye_sleepy: {
+    channels: ['torsoSpine', 'rightArm', 'headGaze'],
+    postureConstraint: 'any',
+    priority: 1,
+    interruptible: true,
+    loop: false,
+    defaultTtlSec: 3.7,
+  },
+  head_tilt_confused: {
+    channels: ['headGaze'],
+    postureConstraint: 'any',
+    priority: 2,
+    interruptible: true,
+    loop: false,
+    defaultTtlSec: 2.7,
+  },
+  small_fist_pump: {
+    channels: ['torsoSpine', 'rightArm'],
+    postureConstraint: 'any',
+    priority: 2,
+    interruptible: true,
+    loop: false,
+    defaultTtlSec: 2.7,
+  },
+  wave_dismissive: {
+    channels: ['rightArm', 'headGaze'],
+    postureConstraint: 'any',
+    priority: 2,
+    interruptible: true,
+    loop: false,
+    defaultTtlSec: 2.7,
+  },
+  hand_on_chest: {
+    channels: ['torsoSpine', 'rightArm'],
+    postureConstraint: 'any',
+    priority: 2,
+    interruptible: true,
+    loop: false,
+    defaultTtlSec: 3.2,
+  },
   stage_perform: {
     channels: ALL_FIVE_CHANNELS,
     postureConstraint: 'stand_only',
@@ -414,7 +510,14 @@ export class EmbodimentArbiter {
       return { grantedChannels, blockedChannels: req.channels ?? meta.channels, guardFlags };
     }
 
-    const targetChannels = req.channels ?? meta.channels;
+    const requestedChannels = req.channels ?? meta.channels;
+    const targetChannels = requestedChannels.filter((channel) => meta.channels.includes(channel));
+    if (targetChannels.length !== requestedChannels.length) {
+      guardFlags.push('arbiter_motion_channel_mismatch');
+    }
+    if (targetChannels.length === 0) {
+      return { grantedChannels, blockedChannels: requestedChannels, guardFlags };
+    }
     const ground = groundClipForPosture(req.posture);
 
     // Posture safety: if seated & clip is stand_only, block lowerBody and degrade safely
