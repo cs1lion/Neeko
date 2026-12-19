@@ -122,7 +122,10 @@ function appendTools(calls: { id: string; name: string; args: string }[], parts:
       calls.push({ id: part.id, name, args: '' });
     }
     const call = calls[index]!;
-    check((part.id == null || part.id === call.id) && (name == null || name === call.name));
+    check(
+      (part.id == null || part.id === '' || part.id === call.id) &&
+        (name == null || name === '' || name === call.name),
+    );
     if (args != null) {
       check(typeof args === 'string');
       call.args += args;
@@ -152,7 +155,7 @@ function parseCompletion(text: string, stream: boolean) {
       check(!finished && chunk.choices.length === 1 && object(choice)
         && (choice.index === undefined || choice.index === 0));
       const message = stream ? choice.delta : choice.message;
-      check(object(message) && (message.role === undefined || message.role === 'assistant'));
+      check(object(message) && (message.role == null || message.role === 'assistant'));
       if (message.content != null) {
         check(typeof message.content === 'string');
         content ||= message.content.length > 0;

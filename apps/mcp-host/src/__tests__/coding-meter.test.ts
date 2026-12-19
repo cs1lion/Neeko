@@ -232,4 +232,49 @@ describe('startCodingMeter', () => {
     await expect(post()).rejects.toThrow();
     expect(onFailure).not.toHaveBeenCalled();
   });
+
+  it('accepts OpenAI-compatible empty-string tool_calls fields and null delta role on continuation', async () => {
+    const firstChunk = {
+      index: 0,
+      id: 'c1',
+      type: 'function',
+      function: { name: 'read', arguments: '{"path":' },
+    };
+    const contChunk = {
+      index: 0,
+      id: '',
+      function: { name: '', arguments: '"src"}' },
+    };
+    const text =
+      event({ choices: [{ index: 0, delta: { role: 'assistant', tool_calls: [firstChunk] }, finish_reason: null }] }) +
+      event({ choices: [{ index: 0, delta: { role: null, tool_calls: [contChunk] }, finish_reason: 'tool_calls' }], usage }) +
+      done;
+    const { post, onUsage, onFailure } = await fixture((res) => sse(res, text));
+    const response = await post({ stream: true });
+    expect(response.ok).toBe(true);
+    expect(await response.text()).toBe(text);
+    expect(onUsage).toHaveBeenCalledOnce();
+    expect(onFailure).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ index: 0, id: 'c2', function: { name: '', arguments: '"src"}' } }, { role: null }],
+    [{ index: 0, id: '', function: { name: 'write', arguments: '"src"}' } }, { role: null }],
+    [{ index: 0, id: '', function: { name: '', arguments: '"src"}' } }, { role: 'tool' }],
+  ])('rejects mismatched continuation tool_calls id/name or non-assistant role (#%#)', async (cont, rolePatch) => {
+    const firstChunk = {
+      index: 0,
+      id: 'c1',
+      type: 'function',
+      function: { name: 'read', arguments: '{"path":' },
+    };
+    const text =
+      event({ choices: [{ index: 0, delta: { role: 'assistant', tool_calls: [firstChunk] }, finish_reason: null }] }) +
+      event({ choices: [{ index: 0, delta: { ...rolePatch, tool_calls: [cont] }, finish_reason: 'tool_calls' }], usage }) +
+      done;
+    const { post, onFailure } = await fixture((res) => sse(res, text));
+    const response = await post({ stream: true });
+    expect(response.ok).toBe(false);
+    expect(onFailure).toHaveBeenCalledExactlyOnceWith('meter_invalid_response');
+  });
 });
