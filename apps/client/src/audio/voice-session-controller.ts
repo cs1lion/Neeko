@@ -17,6 +17,9 @@ import { buildRelativeWsUrl } from '../live/gateway-client.js';
 import { createW3CTraceparent } from '../live/traceparent.js';
 import { VoiceWsClient, type BinarySocketLike, type VoiceServerEnvelope } from '../live/voice-ws-client.js';
 import { AudioLipSyncSampler, type LipSyncSampleMutable } from './audio-lipsync.js';
+import { VisemeTcnLipSyncAdapter } from './viseme-tcn-lipsync.js';
+import { parseVisemeTcnV2Weights } from './viseme-tcn-runtime.js';
+import fishTcnWeights from './neeko-viseme-tcn-v2-fish-weights.json' with { type: 'json' };
 import {
   DEFAULT_NEEKO_VOICE_PROFILE_URL,
   loadNeekoVoiceProfile,
@@ -285,6 +288,7 @@ export class VoiceSessionController {
 
   private readonly vad: AdaptiveVadEngine;
   private readonly playbackSampler: AudioLipSyncSampler;
+  private playbackTcnAdapter: VisemeTcnLipSyncAdapter | null = null;
   private appliedVoiceProfile: NeekoVoiceProfile | null = null;
   public readonly stitcher: VoiceAudioStitcher;
   public readonly foleyBank: FoleySoundBank;
@@ -396,6 +400,13 @@ export class VoiceSessionController {
       noiseFloor: 0.012,
       gainScale: 5.5,
     });
+    try {
+      this.playbackTcnAdapter = new VisemeTcnLipSyncAdapter(parseVisemeTcnV2Weights(fishTcnWeights));
+      this.playbackSampler.attachTcnAdapter(this.playbackTcnAdapter);
+    } catch (err) {
+      this.playbackTcnAdapter = null;
+      console.error('[voice] TCN V2 adapter disabled:', err);
+    }
     if (this.appliedVoiceProfile) {
       // Applied to the playback analyser only once attached, so the sample-rate
       // compatibility check runs against the real AudioContext rate.
@@ -2002,6 +2013,7 @@ export class VoiceSessionController {
       turnId: nextTurnId,
       epoch: this.playbackEpoch,
     });
+    this.playbackTcnAdapter?.reset();
   }
 
   private async requestWakeLock(expectedSessionId = this.callSessionId): Promise<void> {

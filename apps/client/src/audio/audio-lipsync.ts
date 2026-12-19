@@ -2,6 +2,8 @@ import { clamp } from '../engine/math.js';
 import type { VisemeWeightMap, VowelViseme } from '../engine/types.js';
 import { MfccLipSyncAnalyzer } from './mfcc-lipsync.js';
 import { isVoiceProfileCompatibleWithSampleRate, type NeekoVoiceProfile } from './neeko-voice-profile.js';
+import { VisemeTcnLipSyncAdapter } from './viseme-tcn-lipsync.js';
+import { extractFrameFeatures, TCN_FFT_SIZE } from './viseme-tcn-features.js';
 
 export interface LipSyncSampleMutable {
   amplitude: number;
@@ -33,6 +35,8 @@ export class AudioLipSyncSampler {
   private readonly scratchWeights: VisemeWeightMap = { aa: 0, ih: 0, ou: 0, ee: 0, oh: 0 };
   private voiceProfile: NeekoVoiceProfile | null = null;
   private voiceProfileActive = false;
+  private tcnAdapter: VisemeTcnLipSyncAdapter | null = null;
+  private readonly tcnFrame = new Float32Array(TCN_FFT_SIZE);
 
   constructor(options: AudioLipSyncSamplerOptions = {}) {
     this.noiseFloor = options.noiseFloor ?? 0.015;
@@ -73,6 +77,19 @@ export class AudioLipSyncSampler {
     this.byteFreqData = null;
     this.floatFreqData = null;
     this.mfccAnalyzer.reset();
+  }
+
+  /** Attach an optional Viseme TCN V2 adapter that overrides the MFCC vowel path. */
+  public attachTcnAdapter(adapter: VisemeTcnLipSyncAdapter): void {
+    this.tcnAdapter = adapter;
+  }
+
+  public detachTcnAdapter(): void {
+    this.tcnAdapter = null;
+  }
+
+  public getTcnAdapter(): VisemeTcnLipSyncAdapter | null {
+    return this.tcnAdapter;
   }
 
   public getMfccAnalyzer(): MfccLipSyncAnalyzer {
@@ -131,6 +148,18 @@ export class AudioLipSyncSampler {
     const rms = this.computeTimeDomainRms();
     const gated = rms < this.noiseFloor ? 0 : clamp((rms - this.noiseFloor) * this.gainScale, 0, 1);
     out.amplitude = gated;
+
+    // Optional TCN V2 path: closed probability drives the mouth shut, openness drives
+    // the mouth-open amplitude, vowel probs scale the viseme weights.
+    if (this.tcnAdapter && this.floatTimeData) {
+      const src = this.floatTimeData;
+      for (let i = 0; i < TCN_FFT_SIZE; i += 1) this.tcnFrame[i] = src[i] ?? 0;
+      const feat = this.tcnAdapter.featureScratch;
+      extractFrameFeatures(this.tcnFrame, feat);
+      this.tcnAdapter.feedFrame(feat);
+      this.tcnAdapter.sampleInto(out);
+      return;
+    }
 
     if (gated <= 0.01) {
       if (out.weights) {
