@@ -35,6 +35,9 @@ const PRESET_EXPR: ReadonlySet<string> = new Set([
   'pout',
 ]);
 
+/** Transient choreography-only slots that should not overwrite `inputs.baseMotion`. */
+const NON_BASE_MOTION_SLOTS: ReadonlySet<string> = new Set(['trip_recover', 'peek']);
+
 export interface DirectorV1Applied {
   readonly result: DirectorV1Result;
   readonly motionSlot: ChoreographyMotionSlot | null;
@@ -46,11 +49,16 @@ export interface DirectorV1Applied {
 }
 
 function applyExpression(weights: ExpressionWeights, channel: ExpressionChannel, intensity: number): void {
+  const mutable = weights as unknown as Record<string, number | undefined>;
+  for (const key of PRESET_EXPR) {
+    mutable[key] = 0;
+  }
+  weights.custom = {};
   if (PRESET_EXPR.has(channel)) {
-    (weights as unknown as Record<string, number | undefined>)[channel] = intensity;
+    mutable[channel] = intensity;
     return;
   }
-  weights.custom = { ...(weights.custom ?? {}), [channel]: intensity };
+  weights.custom = { [channel]: intensity };
 }
 
 /** Write the main beat of a DirectorV1 plan onto the runtime inputs in place. */
@@ -59,7 +67,7 @@ export function applyDirectorV1ToInputs(
   result: DirectorV1Result,
 ): DirectorV1Applied {
   const main = result.beats[1];
-  if (main.motionSlot !== null) {
+  if (main.motionSlot !== null && !NON_BASE_MOTION_SLOTS.has(main.motionSlot)) {
     inputs.baseMotion = main.motionSlot as BaseMotionSlot;
   }
   applyExpression(inputs.command.expressions, main.expression, main.intensity);

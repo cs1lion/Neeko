@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { predictDirectorV1, type DirectorV1Result } from '../director-net-v1.js';
+import { applyDirectorV1ToInputs } from '../director-v1-bridge.js';
+import type { AvatarRuntimeInputs, ChoreographyMotionSlot, ExpressionChannel } from '../types.js';
 
 describe('director-net-v1 (distilled neural multi-beat performance director)', () => {
   it('loads the weights snapshot and emits a 3-beat plan with sub-20ms CPU latency', () => {
@@ -77,5 +79,88 @@ describe('director-net-v1 (distilled neural multi-beat performance director)', (
     });
     expect(novel.beats).toHaveLength(3);
     expect(novel.constraintSafe).toBe(true);
+  });
+});
+
+function makeFakeInputs(): AvatarRuntimeInputs {
+  return {
+    baseMotion: 'idle',
+    command: {
+      expressions: {
+        neutral: 1,
+        happy: 0,
+        angry: 0,
+        sad: 0,
+        relaxed: 0,
+        surprised: 0,
+        smirk: 0,
+        blush: 0,
+        pout: 0,
+        custom: {},
+      },
+      gazeTarget: { mode: 'camera' },
+    },
+  } as unknown as AvatarRuntimeInputs;
+}
+
+function makeFakeResult(
+  motionSlot: ChoreographyMotionSlot | null,
+  expression: ExpressionChannel,
+  intensity: number,
+): DirectorV1Result {
+  const beat = {
+    phase: 'main' as const,
+    atMs: 0,
+    motionSlot,
+    expression,
+    intensity,
+    gaze: 'camera' as const,
+    ear: 'neutral' as const,
+    foley: null,
+  };
+  return {
+    modelId: 'neeko-director-v1',
+    planId: 'plan_test',
+    planConfidence: 0.9,
+    beats: [
+      { ...beat, phase: 'anticipation', atMs: -80, motionSlot: null },
+      beat,
+      { ...beat, phase: 'tail', atMs: 1650 },
+    ],
+    latencyMs: 1,
+    constraintSafe: true,
+  };
+}
+
+describe('director-v1-bridge', () => {
+  it('clears prior preset and custom expressions when applying a new beat', () => {
+    const inputs = makeFakeInputs();
+    applyDirectorV1ToInputs(inputs, makeFakeResult('wave', 'happy', 0.8));
+    expect(inputs.baseMotion).toBe('wave');
+    expect(inputs.command.expressions.happy).toBe(0.8);
+    expect(inputs.command.expressions.neutral).toBe(0);
+    expect(inputs.command.expressions.custom).toEqual({});
+
+    applyDirectorV1ToInputs(inputs, makeFakeResult('idle', 'CatSmile', 0.6));
+    expect(inputs.command.expressions.happy).toBe(0);
+    expect(inputs.command.expressions.neutral).toBe(0);
+    expect(inputs.command.expressions.custom).toEqual({ CatSmile: 0.6 });
+
+    applyDirectorV1ToInputs(inputs, makeFakeResult('idle', 'blush', 0.5));
+    expect(inputs.command.expressions.blush).toBe(0.5);
+    expect(inputs.command.expressions.custom).toEqual({});
+  });
+
+  it('does not overwrite baseMotion with transient choreography-only slots', () => {
+    const inputs = makeFakeInputs();
+    inputs.baseMotion = 'thinking_chin';
+
+    const trip = applyDirectorV1ToInputs(inputs, makeFakeResult('trip_recover', 'surprised', 0.7));
+    expect(inputs.baseMotion).toBe('thinking_chin');
+    expect(trip.motionSlot).toBe('trip_recover');
+
+    const peek = applyDirectorV1ToInputs(inputs, makeFakeResult('peek', 'happy', 0.5));
+    expect(inputs.baseMotion).toBe('thinking_chin');
+    expect(peek.motionSlot).toBe('peek');
   });
 });
