@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  ExecutionGitReceiptSchema,
   SelfEvoFuseConfigSchema,
   SelfEvoRunRecordSchema,
   SelfEvoTriggerInputSchema,
@@ -123,7 +124,12 @@ export interface SelfEvoVerificationGates {
 const REQUIRED_SELF_EVO_VERIFICATION_GATES = 5;
 
 export interface OpenPullRequestOutcome {
-  readonly changedPaths: readonly string[];
+  /**
+   * Deprecated caller-supplied hint; ignored by P0-B4a. Brain strictly gates
+   * PR creation on the execution-domain `gitReceipt.changedPaths` bound to the
+   * run's completed remote task.
+   */
+  readonly changedPaths?: readonly string[];
   readonly deterministicVerifyPassed: boolean;
   readonly worktreeIsolated: boolean;
   readonly targetBranch: string;
@@ -443,8 +449,85 @@ export class SelfEvoOrchestrator {
       }
     }
 
+    const branchName = runWithCost.branchName?.trim() ?? '';
+    if (branchName.length === 0 || branchName === 'main') {
+      abortAndThrow('pr_only_target_branch_required');
+    }
+    if (targetBranch !== branchName) {
+      abortAndThrow(
+        'pr_branch_mismatch',
+        `target=${targetBranch} actual=${branchName}`,
+      );
+    }
+
+    // P0-B4a: fail-closed execution-domain Git receipt verification.
+    // Never trust caller-supplied `outcome.changedPaths`; require an
+    // authenticated receipt bound to this run's completed remote task.
+    const jobId = runWithCost.jobId?.trim() ?? '';
+    if (jobId.length === 0) {
+      abortAndThrow('missing_execution_git_receipt', 'missing_job_id');
+    }
+    const remoteTask = this.brainStore.getRemoteTask(jobId);
+    if (!remoteTask) {
+      return abortAndThrow('missing_execution_git_receipt', `remote_task_not_found:${jobId}`);
+    }
+    const expectedRequestId = `self_dev:${runId}`;
+    if (remoteTask.requestId !== expectedRequestId) {
+      return abortAndThrow(
+        'execution_receipt_binding_mismatch',
+        `task_request_id=${remoteTask.requestId} expected=${expectedRequestId}`,
+      );
+    }
+    if (remoteTask.status !== 'completed') {
+      return abortAndThrow('execution_task_not_completed', `status=${remoteTask.status}`);
+    }
+    const parsedReceipt = ExecutionGitReceiptSchema.safeParse(remoteTask.gitReceipt);
+    if (!parsedReceipt.success) {
+      return abortAndThrow('missing_execution_git_receipt', 'receipt_missing_or_invalid');
+    }
+    const receipt = parsedReceipt.data;
+    if (receipt.jobId !== jobId) {
+      abortAndThrow(
+        'execution_receipt_binding_mismatch',
+        `receipt_job_id=${receipt.jobId} expected=${jobId}`,
+      );
+    }
+    if (receipt.requestId !== expectedRequestId) {
+      abortAndThrow(
+        'execution_receipt_binding_mismatch',
+        `receipt_request_id=${receipt.requestId ?? 'missing'} expected=${expectedRequestId}`,
+      );
+    }
+    if (receipt.branchName !== branchName) {
+      abortAndThrow(
+        'execution_receipt_branch_mismatch',
+        `receipt=${receipt.branchName} expected=${branchName}`,
+      );
+    }
+    const worktreePath = runWithCost.worktreePath?.trim() ?? '';
+    if (worktreePath.length > 0 && receipt.workspaceDir.trim() !== worktreePath) {
+      abortAndThrow(
+        'execution_receipt_workspace_mismatch',
+        `receipt=${receipt.workspaceDir} expected=${worktreePath}`,
+      );
+    }
+    if (!receipt.worktreeClean || receipt.dirtyPaths.length > 0) {
+      abortAndThrow(
+        'execution_worktree_dirty',
+        receipt.dirtyPaths.slice(0, 5).join(',') || 'worktree_not_clean',
+      );
+    }
+    if (receipt.headCommit.toLowerCase() === receipt.baseCommit.toLowerCase()) {
+      abortAndThrow('execution_no_new_commit', receipt.headCommit);
+    }
+    if (receipt.symlinkPaths.length > 0) {
+      abortAndThrow('symlink_path_forbidden', receipt.symlinkPaths[0]);
+    }
+
+    const authoritativeChangedPaths = receipt.changedPaths;
+
     const diffGate = assertSelfEvoDiffAllowed(
-      outcome.changedPaths,
+      authoritativeChangedPaths,
       runWithCost.tier,
       runWithCost.targetPaths,
     );
@@ -457,14 +540,12 @@ export class SelfEvoOrchestrator {
       );
     }
 
-    // Symlink/junction hardening: a lexically harmless path inside the worktree
-    // (e.g. docs/linked-src/security.ts) can still alias an L4 protected file on
-    // disk. Fail closed when the real worktree exists and any diff path traverses
-    // or targets a symlink, or escapes the worktree root via realpath.
-    const worktreePath = runWithCost.worktreePath?.trim() ?? '';
+    // Local defense-in-depth symlink/junction hardening when Brain shares the
+    // worktree filesystem; remote worktrees are already checked by the execution
+    // domain and surfaced via `receipt.symlinkPaths`.
     if (worktreePath.length > 0 && fs.existsSync(worktreePath)) {
       const worktreeRealRoot = fs.realpathSync(worktreePath);
-      for (const rawPath of outcome.changedPaths) {
+      for (const rawPath of authoritativeChangedPaths) {
         const norm = normalizeRepoPath(rawPath);
         if (!norm.ok) continue;
         const segments = norm.normalized.split('/');
@@ -498,17 +579,6 @@ export class SelfEvoOrchestrator {
       }
     }
 
-    const branchName = runWithCost.branchName?.trim() ?? '';
-    if (branchName.length === 0 || branchName === 'main') {
-      abortAndThrow('pr_only_target_branch_required');
-    }
-    if (targetBranch !== branchName) {
-      abortAndThrow(
-        'pr_branch_mismatch',
-        `target=${targetBranch} actual=${branchName}`,
-      );
-    }
-
     let prResult: SelfEvoOpenPrResult;
     try {
       prResult = await this.prPort.openPullRequest({
@@ -518,7 +588,7 @@ export class SelfEvoOrchestrator {
         title: runWithCost.title,
         body: outcome.body ?? runWithCost.summary,
         tier: runWithCost.tier,
-        changedPaths: [...outcome.changedPaths],
+        changedPaths: [...authoritativeChangedPaths],
       });
     } catch (err) {
       this.abortRun(runId, 'pr_open_failed', { recordCooldown: true });

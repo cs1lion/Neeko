@@ -107,6 +107,31 @@ export const RemoteTaskArtifactRefSchema = z.object({
 });
 export type RemoteTaskArtifactRef = z.infer<typeof RemoteTaskArtifactRefSchema>;
 
+const GIT_COMMIT_SHA_REGEX = /^[0-9a-f]{40}$/i;
+
+/**
+ * Execution-domain Git receipt (P0-B4a).
+ *
+ * Collected directly by the execution domain holding the isolated git worktree
+ * (never synthesized by Brain or trusted from HTTP callers). Bound to jobId,
+ * requestId, workspaceDir, and branchName; optional on wire payloads so older
+ * hosts stay schema-compatible while Self-Evo fails closed when missing.
+ */
+export const ExecutionGitReceiptSchema = z.object({
+  jobId: z.string().min(1),
+  requestId: z.string().min(1).optional(),
+  workspaceDir: z.string().min(1),
+  branchName: z.string().min(1),
+  baseCommit: z.string().regex(GIT_COMMIT_SHA_REGEX, 'baseCommit must be a 40-char hex git SHA'),
+  headCommit: z.string().regex(GIT_COMMIT_SHA_REGEX, 'headCommit must be a 40-char hex git SHA'),
+  worktreeClean: z.boolean(),
+  dirtyPaths: z.array(z.string().min(1)).default([]),
+  changedPaths: z.array(z.string().min(1)).default([]),
+  symlinkPaths: z.array(z.string().min(1)).default([]),
+  collectedAt: z.string().datetime(),
+});
+export type ExecutionGitReceipt = z.infer<typeof ExecutionGitReceiptSchema>;
+
 export const RemoteTaskSchema = z.object({
   jobId: z.string().min(1),
   requestId: z.string().min(1),
@@ -118,6 +143,7 @@ export const RemoteTaskSchema = z.object({
   artifactRefs: z.array(RemoteTaskArtifactRefSchema).default([]),
   approvalId: z.string().min(1).nullable().optional(),
   errorMessage: z.string().nullable().optional(),
+  gitReceipt: ExecutionGitReceiptSchema.nullable().optional(),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
   expiresAt: z.string().datetime().nullable().optional(),
@@ -177,6 +203,7 @@ export const RemoteTaskCompletedEventSchema = z.object({
   kind: z.literal('completed'),
   summary: z.string().min(1),
   artifactRefs: z.array(RemoteTaskArtifactRefSchema).default([]),
+  gitReceipt: ExecutionGitReceiptSchema.optional(),
 });
 export type RemoteTaskCompletedEvent = z.infer<typeof RemoteTaskCompletedEventSchema>;
 
@@ -259,6 +286,8 @@ export const RemoteTaskStatusOutputSchema = z.object({
   workspaceDir: z.string().min(1).optional(),
   /** Actual git branch created for `git_worktree` durable sessions. */
   worktreeBranch: z.string().min(1).optional(),
+  /** Execution-domain Git receipt captured on terminal completion of worktree sessions. */
+  gitReceipt: ExecutionGitReceiptSchema.optional(),
   updatedAt: z.string().datetime(),
 });
 export type RemoteTaskStatusOutput = z.infer<typeof RemoteTaskStatusOutputSchema>;

@@ -312,6 +312,17 @@ export class RemoteTaskCoordinator {
       patch.summary = event.summary;
       patch.artifactRefs = event.artifactRefs;
       patch.errorMessage = null;
+      if (event.gitReceipt) {
+        const existingTask = this.brainStore.getRemoteTask(event.jobId);
+        const receiptJobMatches = event.gitReceipt.jobId === event.jobId;
+        const receiptReqMatches =
+          event.gitReceipt.requestId === undefined ||
+          (event.gitReceipt.requestId === event.requestId &&
+            (!existingTask || event.gitReceipt.requestId === existingTask.requestId));
+        if (receiptJobMatches && receiptReqMatches) {
+          patch.gitReceipt = event.gitReceipt;
+        }
+      }
     } else if (event.kind === 'failed') {
       patch.summary = event.summary.length > 0 ? event.summary : '远程任务失败';
       patch.errorMessage = event.errorMessage;
@@ -628,6 +639,9 @@ export class RemoteTaskCoordinator {
                 kind: statusToEventKind(output.status),
                 summary: output.summary.length > 0 ? output.summary : '状态由 tasks.status 巡检追平',
                 artifactRefs: output.artifactRefs,
+                ...(output.status === 'completed' && output.gitReceipt
+                  ? { gitReceipt: output.gitReceipt }
+                  : {}),
                 errorMessage: output.errorMessage ?? '远程任务在断联期间失败',
               },
           notify,

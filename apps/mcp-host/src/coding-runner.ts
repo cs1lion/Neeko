@@ -2,6 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
 import type {
   ApprovalRiskLevel,
+  ExecutionGitReceipt,
   RemoteTaskArtifactRef,
 } from '@neeko/protocol';
 
@@ -30,6 +31,7 @@ export interface DurableSessionInspection {
   readonly artifactRefs: readonly RemoteTaskArtifactRef[];
   readonly workspaceDir?: string;
   readonly worktreeBranch?: string | null;
+  readonly gitReceipt?: ExecutionGitReceipt | null;
   readonly pendingApproval: {
     readonly approvalId: string;
     readonly actionType: string;
@@ -63,6 +65,7 @@ export interface CodingRunnerContext {
 export interface CodingRunnerResult {
   readonly summary: string;
   readonly artifactRefs: readonly RemoteTaskArtifactRef[];
+  readonly gitReceipt?: ExecutionGitReceipt | null;
 }
 
 export interface CodingRunnerAdapter {

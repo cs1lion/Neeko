@@ -182,6 +182,53 @@ describe('POST /api/webhooks/mcp_host (Phase 3 #37)', () => {
     expect(event.payload).toMatchObject({ jobId: 'job_42', kind: 'completed' });
   });
 
+  it('preserves valid gitReceipt on HMAC-signed completed callbacks and rejects malformed receipts with 400', async () => {
+    const baseUrl = await startGateway({ mcpCallbackSecret: SECRET });
+    const receipt = {
+      jobId: 'job_42',
+      requestId: 'self_dev:evo_42',
+      workspaceDir: '/workspace/wt-job_42',
+      branchName: 'neeko-evo/job_42',
+      baseCommit: 'a'.repeat(40),
+      headCommit: 'b'.repeat(40),
+      worktreeClean: true,
+      dirtyPaths: [],
+      changedPaths: ['docs/CURRENT_STATE.md'],
+      symlinkPaths: [],
+      collectedAt: '2026-11-28T12:00:59.000Z',
+    };
+    const validBody = JSON.stringify({
+      ...completedEvent,
+      eventId: 'evt_done_receipt',
+      requestId: 'self_dev:evo_42',
+      gitReceipt: receipt,
+    });
+    const ts = String(Date.now());
+    const okRes = await postRaw(`${baseUrl}/api/webhooks/mcp_host`, validBody, {
+      'x-neeko-mcp-timestamp': ts,
+      'x-neeko-mcp-signature': sign(ts, validBody),
+    });
+    expect(okRes.status).toBe(202);
+    expect(enqueued).toHaveLength(1);
+    expect(enqueued[0]?.payload).toMatchObject({
+      jobId: 'job_42',
+      kind: 'completed',
+      gitReceipt: receipt,
+    });
+
+    const badBody = JSON.stringify({
+      ...completedEvent,
+      eventId: 'evt_bad_receipt',
+      gitReceipt: { ...receipt, headCommit: 'not-a-sha' },
+    });
+    const badRes = await postRaw(`${baseUrl}/api/webhooks/mcp_host`, badBody, {
+      'x-neeko-mcp-timestamp': ts,
+      'x-neeko-mcp-signature': sign(ts, badBody),
+    });
+    expect(badRes.status).toBe(400);
+    expect(enqueued).toHaveLength(1);
+  });
+
   it('keeps github/email webhook behavior and rejects website/room_interaction as before', async () => {
     const baseUrl = await startGateway({ mcpCallbackSecret: SECRET });
     expect((await postRaw(`${baseUrl}/api/webhooks/website`, '{}')).status).toBe(403);

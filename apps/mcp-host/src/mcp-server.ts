@@ -138,6 +138,7 @@ export function buildHostMcpServer(jobManager: JobManager): McpServer {
         ...(typeof job.worktreeBranch === 'string'
           ? { worktreeBranch: job.worktreeBranch }
           : {}),
+        ...(job.gitReceipt ? { gitReceipt: job.gitReceipt } : {}),
         updatedAt: job.updatedAt,
       });
     },

@@ -48,8 +48,13 @@ import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite
 import { createToolSearchExtension } from '@earendil-works/pi-durable/tool-search';
 import { createCodingTools } from '@earendil-works/pi-durable/tools';
 import { bool, obj, opt, str } from '@earendil-works/pi-schema';
-import type { ApprovalRiskLevel, RemoteTaskArtifactRef } from '@neeko/protocol';
+import type {
+  ApprovalRiskLevel,
+  ExecutionGitReceipt,
+  RemoteTaskArtifactRef,
+} from '@neeko/protocol';
 import { isDeniedChildEnvName, sanitizeChildEnv } from './coding-runner.js';
+import { collectExecutionGitReceipt } from './git-receipt.js';
 
 const execFileAsync = promisify(execFile);
 const requireNodeBuiltin = createRequire(import.meta.url);
@@ -165,6 +170,7 @@ export interface DurableSessionUsage {
 
 export interface DurableSessionStartRequest {
   readonly sessionId: string;
+  readonly requestId?: string;
   readonly prompt: string;
   readonly role?: DurableSessionRole;
   readonly workspaceMode?: DurableWorkspaceMode;
@@ -181,6 +187,10 @@ export interface DurableSessionSnapshot {
   readonly workspaceDir: string;
   /** Actual branch created for `git_worktree` sessions, null for `dir` mode. */
   readonly worktreeBranch: string | null;
+  /** Initial HEAD commit recorded when `git_worktree` was created (P0-B4a). */
+  readonly worktreeBaseCommit?: string | null;
+  /** Authoritative execution-domain Git receipt captured before clean exit (P0-B4a). */
+  readonly gitReceipt?: ExecutionGitReceipt | null;
   readonly tail: string;
   readonly summary: string;
   readonly artifactRefs: readonly RemoteTaskArtifactRef[];
@@ -732,12 +742,15 @@ function streamOpenAiCompatible(
 
 interface InternalSessionRecord {
   readonly sessionId: string;
+  readonly requestId: string | null;
   readonly conversationId: number;
   submissionId: string | null;
   readonly role: DurableSessionRole;
   readonly workspaceMode: DurableWorkspaceMode;
   readonly workspaceDir: string;
   readonly worktreeBranch: string | null;
+  readonly worktreeBaseCommit: string | null;
+  gitReceipt: ExecutionGitReceipt | null;
   conversation: Conversation | null;
   readonly startedAt: string;
   status: DurableSessionStatus;
@@ -757,12 +770,15 @@ interface InternalSessionRecord {
 
 interface PersistedSessionRow {
   readonly session_id: string;
+  readonly request_id?: string | null;
   readonly conversation_id: number;
   readonly submission_id: string | null;
   readonly role: string;
   readonly workspace_mode: string;
   readonly workspace_dir: string;
   readonly worktree_branch: string | null;
+  readonly worktree_base_commit?: string | null;
+  readonly git_receipt_json?: string | null;
   readonly status: string;
   readonly tail: string;
   readonly summary: string;
@@ -866,6 +882,9 @@ export class PiDurableSessionDriver implements DurableSessionDriver {
         workspace_mode TEXT NOT NULL,
         workspace_dir TEXT NOT NULL,
         worktree_branch TEXT,
+        request_id TEXT,
+        worktree_base_commit TEXT,
+        git_receipt_json TEXT,
         status TEXT NOT NULL,
         tail TEXT NOT NULL,
         summary TEXT NOT NULL,
@@ -880,6 +899,20 @@ export class PiDurableSessionDriver implements DurableSessionDriver {
         ended_at TEXT
       )
     `);
+    const existingCols = new Set(
+      (
+        db.prepare('PRAGMA table_info(neeko_driver_sessions)').all() as Array<{ name: string }>
+      ).map((col) => col.name),
+    );
+    if (!existingCols.has('request_id')) {
+      db.exec('ALTER TABLE neeko_driver_sessions ADD COLUMN request_id TEXT');
+    }
+    if (!existingCols.has('worktree_base_commit')) {
+      db.exec('ALTER TABLE neeko_driver_sessions ADD COLUMN worktree_base_commit TEXT');
+    }
+    if (!existingCols.has('git_receipt_json')) {
+      db.exec('ALTER TABLE neeko_driver_sessions ADD COLUMN git_receipt_json TEXT');
+    }
     return db;
   }
 
@@ -890,12 +923,15 @@ export class PiDurableSessionDriver implements DurableSessionDriver {
     for (const row of rows) {
       const record: InternalSessionRecord = {
         sessionId: row.session_id,
+        requestId: row.request_id ?? null,
         conversationId: Number(row.conversation_id),
         submissionId: row.submission_id ?? null,
         role: (row.role === 'research' || row.role === 'self_dev' ? row.role : 'coding') as DurableSessionRole,
         workspaceMode: (row.workspace_mode === 'git_worktree' ? 'git_worktree' : 'dir') as DurableWorkspaceMode,
         workspaceDir: row.workspace_dir,
         worktreeBranch: row.worktree_branch ?? null,
+        worktreeBaseCommit: row.worktree_base_commit ?? null,
+        gitReceipt: parseJsonSafe<ExecutionGitReceipt | null>(row.git_receipt_json ?? null, null),
         conversation: null,
         startedAt: row.started_at,
         status: row.status as DurableSessionStatus,
@@ -933,12 +969,15 @@ export class PiDurableSessionDriver implements DurableSessionDriver {
         .prepare(
           `INSERT OR REPLACE INTO neeko_driver_sessions (
             session_id,
+            request_id,
             conversation_id,
             submission_id,
             role,
             workspace_mode,
             workspace_dir,
             worktree_branch,
+            worktree_base_commit,
+            git_receipt_json,
             status,
             tail,
             summary,
@@ -951,16 +990,19 @@ export class PiDurableSessionDriver implements DurableSessionDriver {
             started_at,
             updated_at,
             ended_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           record.sessionId,
+          record.requestId,
           record.conversationId,
           record.submissionId,
           record.role,
           record.workspaceMode,
           record.workspaceDir,
           record.worktreeBranch,
+          record.worktreeBaseCommit,
+          record.gitReceipt ? JSON.stringify(record.gitReceipt) : null,
           record.status,
           record.tail,
           record.summary,
@@ -1344,7 +1386,11 @@ export class PiDurableSessionDriver implements DurableSessionDriver {
   private async prepareSessionWorkspace(
     sessionId: string,
     workspaceMode: DurableWorkspaceMode,
-  ): Promise<{ readonly workspaceDir: string; readonly worktreeBranch: string | null }> {
+  ): Promise<{
+    readonly workspaceDir: string;
+    readonly worktreeBranch: string | null;
+    readonly worktreeBaseCommit: string | null;
+  }> {
     const workspaceRoot = path.resolve(this.options.workspaceRoot);
     if (workspaceMode === 'git_worktree') {
       if (!this.options.repoRoot) {
@@ -1362,7 +1408,14 @@ export class PiDurableSessionDriver implements DurableSessionDriver {
           { cwd: this.options.repoRoot },
         );
       }
-      return { workspaceDir: worktreeDir, worktreeBranch: branchName };
+      const { stdout: baseStdout } = await execFileAsync('git', ['rev-parse', 'HEAD'], {
+        cwd: worktreeDir,
+      });
+      const worktreeBaseCommit = baseStdout.trim();
+      if (!/^[0-9a-f]{40}$/i.test(worktreeBaseCommit)) {
+        throw new Error(`invalid_worktree_base_commit: ${worktreeBaseCommit}`);
+      }
+      return { workspaceDir: worktreeDir, worktreeBranch: branchName, worktreeBaseCommit };
     }
 
     const sessionDir = path.resolve(workspaceRoot, sessionId);
@@ -1370,7 +1423,7 @@ export class PiDurableSessionDriver implements DurableSessionDriver {
       throw new Error('invalid_session_workspace_path');
     }
     fs.mkdirSync(sessionDir, { recursive: true });
-    return { workspaceDir: sessionDir, worktreeBranch: null };
+    return { workspaceDir: sessionDir, worktreeBranch: null, worktreeBaseCommit: null };
   }
 
   private async cleanupWorktree(record: InternalSessionRecord): Promise<void> {
@@ -1407,6 +1460,8 @@ export class PiDurableSessionDriver implements DurableSessionDriver {
       workspaceMode: record.workspaceMode,
       workspaceDir: record.workspaceDir,
       worktreeBranch: record.worktreeBranch,
+      worktreeBaseCommit: record.worktreeBaseCommit,
+      gitReceipt: record.gitReceipt,
       tail: record.tail,
       summary: record.summary,
       artifactRefs: [...record.artifactRefs],
@@ -1430,7 +1485,11 @@ export class PiDurableSessionDriver implements DurableSessionDriver {
     const role: DurableSessionRole = req.role ?? 'coding';
     const workspaceMode: DurableWorkspaceMode =
       req.workspaceMode ?? (role === 'self_dev' ? 'git_worktree' : 'dir');
-    const { workspaceDir: sessionWorkspace, worktreeBranch } = await this.prepareSessionWorkspace(
+    const {
+      workspaceDir: sessionWorkspace,
+      worktreeBranch,
+      worktreeBaseCommit,
+    } = await this.prepareSessionWorkspace(
       req.sessionId,
       workspaceMode,
     );
@@ -1453,12 +1512,15 @@ export class PiDurableSessionDriver implements DurableSessionDriver {
     const startedAt = nowIso();
     const record: InternalSessionRecord = {
       sessionId: req.sessionId,
+      requestId: req.requestId?.trim() || null,
       conversationId: Number(conversation.id),
       submissionId: null,
       role,
       workspaceMode,
       workspaceDir: sessionWorkspace,
       worktreeBranch,
+      worktreeBaseCommit,
+      gitReceipt: null,
       conversation,
       startedAt,
       status: 'running',
@@ -1561,6 +1623,24 @@ export class PiDurableSessionDriver implements DurableSessionDriver {
                 .join('\n')
                 .trim()
             : '';
+
+        // Collect authoritative Git receipt BEFORE flipping status to `exited`
+        // so pollers observing `exited` atomically see the completed receipt.
+        if (record.workspaceMode === 'git_worktree' && record.worktreeBaseCommit) {
+          try {
+            record.gitReceipt = await collectExecutionGitReceipt({
+              jobId: record.sessionId,
+              requestId: record.requestId,
+              workspaceDir: record.workspaceDir,
+              baseCommit: record.worktreeBaseCommit,
+            });
+          } catch (receiptErr) {
+            record.gitReceipt = null;
+            const receiptMsg =
+              receiptErr instanceof Error ? receiptErr.message : String(receiptErr);
+            record.tail = appendTail(record.tail, `[git_receipt_error] ${receiptMsg}`);
+          }
+        }
 
         const summary = answerText || `会话 ${record.sessionId} 完成`;
         record.status = 'exited';

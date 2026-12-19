@@ -351,6 +351,7 @@ export async function startSandboxWorker(
         }
         let body: {
           sessionId?: unknown;
+          requestId?: unknown;
           prompt?: unknown;
           role?: unknown;
           workspaceMode?: unknown;
@@ -409,8 +410,13 @@ export async function startSandboxWorker(
           sendJson(res, 429, { accepted: false, error: 'sandbox_busy' });
           return;
         }
+        const requestId =
+          typeof body.requestId === 'string' && body.requestId.trim().length > 0
+            ? body.requestId.trim()
+            : undefined;
         const snap = await options.driver.startSession({
           sessionId,
+          ...(requestId ? { requestId } : {}),
           prompt,
           ...(role ? { role } : {}),
           ...(workspaceMode ? { workspaceMode } : {}),
