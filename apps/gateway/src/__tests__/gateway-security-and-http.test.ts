@@ -328,6 +328,12 @@ describe('Step 4 T4 — Gateway Public Auth/CSRF, Static 3D Hosting, Email Proxy
         simulate: (req) => brain.simulateScenario(req, { scheduleFlush: true }),
         debugEmotion: (p) => brain.applyEmotionDebug(p),
         debugDreaming: () => brain.simulateScenario({ scenario: 'nightly_dreaming' }, { scheduleFlush: true }),
+        postSelfAwarenessReply: async (q) => ({
+          reply: q,
+          citedEpisodeIds: [],
+          lowConfidence: false,
+          matchedTopic: 'mood',
+        }),
       },
       internalToken: 'internal-token-123',
       port: 0,
@@ -448,6 +454,39 @@ describe('Step 4 T4 — Gateway Public Auth/CSRF, Static 3D Hosting, Email Proxy
       body: JSON.stringify({ scenario: 'proactive_call' }),
     });
     expect(simLocked.status).toBe(403);
+
+    const emptyReply = await fetch(`${addr.url}/api/room/self-awareness/reply`, {
+      method: 'POST',
+      headers: {
+        cookie: cookieHeader,
+        'x-neeko-client': '1',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ question: '   ' }),
+    });
+    expect(emptyReply.status).toBe(400);
+
+    const tooLongReply = await fetch(`${addr.url}/api/room/self-awareness/reply`, {
+      method: 'POST',
+      headers: {
+        cookie: cookieHeader,
+        'x-neeko-client': '1',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ question: 'a'.repeat(501) }),
+    });
+    expect(tooLongReply.status).toBe(400);
+
+    const okReply = await fetch(`${addr.url}/api/room/self-awareness/reply`, {
+      method: 'POST',
+      headers: {
+        cookie: cookieHeader,
+        'x-neeko-client': '1',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ question: '你是谁？' }),
+    });
+    expect(okReply.status).toBe(200);
 
     const whPayload = JSON.stringify({ action: 'opened', repository: { full_name: 'cs1lion/Neeko' } });
     const badWh = await fetch(`${addr.url}/api/webhooks/github`, {

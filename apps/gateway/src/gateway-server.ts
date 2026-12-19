@@ -877,6 +877,10 @@ export class GatewayServer {
         }
         const body = (await readJsonBody(req)) as { question?: unknown };
         const question = typeof body?.question === 'string' ? body.question.trim() : '';
+        if (!question || question.length > 500) {
+          sendJson(res, 400, { error: 'question must be between 1 and 500 characters' });
+          return;
+        }
         const reply = await this.brainTransport.postSelfAwarenessReply(question);
         sendJson(res, 200, reply);
         return;
