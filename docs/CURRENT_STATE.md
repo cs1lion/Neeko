@@ -2,14 +2,15 @@
 
 > **Rule**: Strictly ≤80 lines. Update at the end of every session/PR so any new session recovers exact progress in <2 minutes.
 
-- **Last Updated**: 2026-12-18 (`main` + PR #100 dual-VRM performance; owner-approved VRM license metadata corrected and pre-releases `assets-vrm-v3-20261218` / `assets-vrm-g7-20261218` published with manifest synced)
-- **Active Plan**: **Dual VRM Performance Polish** `[x]` merged via PR #100 and pre-release assets published; next track is real iPhone Safari / full HUD / full-body verification (then promote pre-releases to formal), optional live voice calibration ([docs/FAST_BRAIN_V2_PLAN.md](FAST_BRAIN_V2_PLAN.md)), and P1 debt triage ([growth review](audit/growth-architecture-review-2026-12-16.md)).
-- **Current Slice**: **Dual VRM Release Metadata & Pre-release** `[x]` — v3/G7 candidate metadata corrected with owner approval (`authors=cs1lion`, `version=1.0.0`, `allowRedistribution=true`, `modification=allowModificationRedistribution`, `avatarPermission=everyone`, `commercialUsage=personalNonProfit`, `creditNotation=required`) via `scripts/derived/patch-vrm-license.mjs` (JSON meta only, BIN byte-identical); uploaded as pre-releases, readback hashes verified, manifest/onboarding tests synced; old `assets-vrm-v3` / `assets-vrm-g7` releases preserved.
+- **Last Updated**: 2026-12-19 (`main` @ `6afd8e0`; PR #110 natural idle pose + wrist clamp is OPEN, remote CI success; not merged).
+- **Active Plan**: Local 0-CU closure — land pose/wrist PR #110 after device check; evaluate lab TCN V2 / LoRA V2 for runtime & asset onboarding (no unverified ship). Outstanding: real iPhone Safari / desktop verification of v3 VRM/Live2D and dual-character switch, then promote pre-releases; P1 debt triage pending owner.
+- **Current Slice**: docs refresh to `main@6afd8e0`; recording unmerged lab V2 evaluation facts (TCN V2 frames, LoRA V2 ep8/10/12) as local-only, not yet in repo or runtime.
 - **Project Board (SSOT)**: [Neeko Evolution Board #1](https://github.com/users/cs1lion/projects/1) (sync at M-stage milestones per D-07)
-- **Green Gate Baseline**: `pnpm typecheck` 14/14 PASS; `pnpm lint:arch` 14/14 PASS; `pnpm ci:hygiene` PASS; `pnpm capabilities:check` PASS (32/32); `pnpm test:unit --maxWorkers=2` PASS (196 files / 1143 tests); `pnpm test:platform` PASS (5/5, CI); `@neeko/client` & `@neeko/showcase` builds PASS; `assets:vrm --set all --check` PASS (new hashes); `assets:live2d --set all --check` PASS (`v3` 57 parts / `classic-v2` 59 parts).
+- **Green Gate Baseline**: measured on PR #110 (`4db98c07`): `pnpm typecheck` 14/14 PASS; `pnpm lint:arch` 14/14 PASS; `pnpm ci:hygiene` 14/14 PASS; `pnpm test:unit -- --maxWorkers=2` PASS (202 files / 1235 tests). Other gates (`capabilities:check`, `test:platform`, client/showcase builds, asset hash checks) were not re-run this refresh.
 - **Workspace Snapshot**:
-  - `D:\Neeko-project` on `main` — clean single worktree.
-  - Release tags `assets-vrm-v3-20261218` & `assets-vrm-g7-20261218` (pre-release, pending device verification), `assets-vrm-v3` & `assets-vrm-g7` (old source assets preserved), and `assets-live2d-v3` published; `classic-v2` (59 parts / 8.74 MiB) & `v3` (57 parts / 15.01 MiB) synced & verified in WebGL2.
+  - `D:\Neeko-project` on `main` — main worktree; untracked `.tmp_*.py`, `.trae/`, and local handoff docs left as-is.
+  - `D:\Neeko-project-lab` on `feat/neeko-v1-lab-drop` (based `2611bd9`) — uncommitted pose/wrist edits + `director-v0*` / `viseme-tcn*` V0 runtime/weights and V2 eval artifacts under `data/`; not pushed, not merged.
+  - Other feature worktrees (`pc-cloud`, `v1-p0`, `wave`, …) hold separate tracks; do not cross-switch branches.
 
 ## 1. Completed Flow-Closure Slices
 - **M0** `[x]`: orchestrator checkpoint `d45ec02`, docs `2ee66b8`, agent-base merge `fa17d97`, L4 security paths + Rule 12 `48ba206`, orchestrator rebase `3f575f9`.
@@ -22,21 +23,30 @@
 - **M7** `[x]`: evidence view/provenance, flexible mind routing, hybrid escalation gate, cross-channel closure, Dreaming preview/baseline guards, causal `asOfIso`, 50-probe SMR benchmark (`c47cd55`…`52c73b6`, see [M7 evolution log](memory/M7_EVOLUTION_LOG.md)).
 - **M8** `[x]`: M8.1 flow-race fixes + M8.2 prompt/expressions + M8.3 OralAudioArbiter + M8.4 `@neeko/live2d` + M8.5 Live2D canvas/hot-swap merged on `main` (`900f59b`, `4d0b4f4`).
 - **G0–G8 Rendering LookDev** `[x]`: `neeko_g4_v2.vrm` LookDev polish, KTX2 textures, bangs shadow, material/outline fixes (`4a9749d`, `e9ea099`, `83ea2d6`).
-- **CI Governance & P0 Borrowings** `[x]`: PR #86 (`ceed618`) + Dependabot PR #87 (`b75fe0a`).
-- **Fast Brain v2 P0** `[x]`: Slice 1 (`8e56920`), Slice 2 & 3 (`6155730`), docs (`b08d4aa`) merged into `main` (`b4f5161`).
-- **Fast Brain v2 P1 Voice** `[x]`: `GeminiDecisionProvider` (`audio/wav` + text), `OpenAiDecisionsProvider` (text-only), `VoiceBudgetTracker.recordDecisionTokens`, adaptive VAD endpoint (`voice.vad.endpoint_hint`), and hotfixes (`voice.instant_command` E2E, pure `barge_in_stop` silence, 350ms partial prewarm window) merged into `main`.
-- **Repo Slimming, Bug Closure & Turnkey Onboarding** `[x]`: untracked caches/deepresearch (`ce9a3bd`–`d59074e`), deploy/CI/voice/runtime fixes (`0d51c1c`–`1c5c5c3`), PR #93 backend/voice/security/memory 11-item closure (`f482207`), PR #94 Live2D/client/voice UI 5-item closure (`14734f9`).
-- **Dual Character Assets** `[x]`: merged via PR #95 (`0557f8a`) — symmetric Live2D `v3/` (`v3.7`: 57 parts / 6,285 verts / 10,172 tris via 20 NB3 plates, lossless `< 2 MiB`, default) & `classic-v2/` (59 parts) + `sets.json`; unified `vrm-manifest.json` (`neeko_v3.vrm` default + G7 classic) + 2D/3D linked/independent toggles in client + showcase.
-- **Final Hygiene & Orchestrator Flush** `[x]`: PR #96 (`86ff0da`) redacted devlog emails, unified `NEEKO_OWNER_TOKEN` UI copy & refreshed docs; PR #97 (`c8ef93f`) moved room interaction flush scheduling into headless `ClientSessionOrchestrator` with visibility/idle/dispose guards.
-- **Room UX Polish (PR-6)** `[x]`: merged via PR #98 (`fa42d9c`) — authenticated `/ws` `room.chat` pipeline with `roomOnly` reply isolation (`RoomChatCapsule`), mobile `< sm` HUD streamlining (`ConnectionBadge`, `Live2DCanvas`, compact dock), and 2D/3D `CreatorDrawer` control separation (`getCreatorDrawerCapabilities`).
+- **CI Governance / Fast Brain v2 P0·P1 / Repo Slimming / Dual Character Assets / Hygiene Flush / Room UX** `[x]`: PR #86/#87 governance; Fast Brain v2 P0 slices + P1 voice providers (`GeminiDecisionProvider`, `OpenAiDecisionsProvider`, `VoiceBudgetTracker`, adaptive VAD); repo slimming & onboarding fixes; PR #95 dual Live2D/vrm manifests; PR #96/#97 hygiene + headless flush; PR #98 authenticated `room.chat` + mobile HUD + `CreatorDrawer` separation.
+- **Recent PRs (merged on `main` unless marked OPEN)**:
+  - #104 Mandarin lip-sync voice profile calibrated from real TTS (V1 Task 01).
+  - #106 Motion Factory 2.0 — 12 HY-Motion v2 clips onboarded to the VRMA pipeline.
+  - #105 V1 Task 01–04 artifact archive, index and review records.
+  - #107 memory FTS5 driving order forced with CROSS JOIN on SQLite 3.51+.
+  - #108 Self-Evo execution-domain git receipt + fail-closed PR gate (B4a).
+  - #109 Self-Evo verification receipt + L4 gate hardening (B4b); offline L2 worktree verification runner, tamper guards, fail-closed PR verification.
+  - #112 CI isolation: real L2 worktree test under `test:integration:l2`, latency-sensitive tests under `test:latency`, excluded from `test:unit`; four sequential isolated CI steps.
+  - #111 pc-cloud Phase 2 PR-A: pi-durable usage accounting (`costUsdMicros/inputTokens/outputTokens`), malformed-completion rejection, sleep-wake reconcile of expired tasks before expiry.
+  - #110 `[OPEN]` natural relaxed idle pose + zero-allocation wrist anatomical clamp (±32° flex); retargeted wrists pulled back from ≈ -123.9° / -125.6° / -74.5° to ≈ -32.1°.
 
-## 2. Next Concrete Step
-- 2026-12-18 · PR #100 + VRM release metadata fix · [Dual VRM review](DUAL_VRM_ART_DIRECTION.md) & [hashes/license](ASSET_GUIDE.md#dual-vrm-candidates). Pre-releases `assets-vrm-v3-20261218` / `assets-vrm-g7-20261218` uploaded (readback sha256 `3dc4b0df…92197` v3 24,569,324 B, `66f86519…bb1cd` G7 24,578,380 B) and manifest/onboarding tests synced; old releases preserved. Remaining: real iPhone Safari + full HUD + full-body verification, then promote both pre-releases to formal (`gh release edit <tag> --prerelease=false`) and refresh docs.
-1. Verify v3 VRM/Live2D, dual-character switching, `room.chat` (`roomOnly`), mobile HUD layout, and 2D/3D `CreatorDrawer` in real iPhone Safari & desktop browsers.
-2. Optional live calibration of `NEEKO_FAST_DECISION_PROVIDER=gemini-decision` + `NEEKO_VOICE_ADAPTIVE_ENDPOINT=true` against Chinese voice samples.
-3. Optional P1 follow-up: evaluate IM 10% escalation Decision API adapter in `apps/brain` (zero changes to `packages/memory`).
-4. Act on [growth review](audit/growth-architecture-review-2026-12-16.md): triage Dependabot PRs #88–#92 and P1 debt (`brain ↔ memory` dual-store consolidation, `scripts → apps` boundary) with owner.
+## 2. Local Lab WIP (NOT in repo / runtime)
+- **Viseme TCN V2** — THCHS-30 frame-level CTC alignment; train 48 / val 12 speakers, 612 / 183 sentences. Final hidden=32, 16,775 params; JSON weights 354,323 B, ONNX 86,199 B. Val 6-class frame accuracy 0.8916; closed recall 0.9584 / precision 0.9554; Fish zero-shot sentence top-1 0.3429, frame-level vowel 0.2216. Artifacts in lab `data/viseme-tcn-v2/out_l4/`; not merged to repo/runtime. Weak spot: `oh` class 0/7 sentence, 77/895 frame.
+- **LoRA V2 candidates** — 31 pure-2D distillation images (25 candidate + 6 Hero); rank24/alpha24, BF16, 12 epoch. ep8/ep10/ep12 checkpoints in lab `data/lora-v2-clean/run_v2_20261219/checkpoints/`. 40-image blind review: heterochromia reversal 0/10 per checkpoint, no severe defects, no overwhelming gain. Conclusion: ep12 as tied A/B candidate; do not replace V1.3 without visible improvement evidence.
+- **Unaccepted V0 prototypes** — `director-v0*` and `viseme-tcn*` runtime/weights stay lab-only; do not treat as shipped.
 
-## 3. Reserved Span Inventory
+## 3. Next Concrete Step
+1. Verify PR #110 on device: `relaxed_preset` / `idle` / `shoulder_shrug` / `small_fist_pump` no skirt clip or jitter in iPhone Safari & desktop; then land #110.
+2. TCN V2: decide runtime onboarding (JSON vs ONNX), keep Fish `test_*.wav` / `cal_bilabial_*.wav` out of training; address weak `oh` class before any client integration.
+3. LoRA V2: hold ep12 as parallel A/B candidate; no V1.3 swap unless a future eval shows a visible, reproduced improvement.
+4. Finish v3 VRM/Live2D + dual-character switch + `room.chat` (`roomOnly`) real-device verification, then promote both pre-releases to formal (`gh release edit <tag> --prerelease=false`).
+5. Worktree/docs cleanup and Dependabot/P1 debt triage proceed only with owner confirmation.
+
+## 4. Reserved Span Inventory
 - Emitted now: `neeko.client.turn`, `neeko.im.turn`, `neeko.system.turn`, `neeko.voice.turn`, `gen_ai.chat`, `gen_ai.tool.call`, `neeko.mcp.execute`, `neeko.mcp.callback`, `neeko.memory.retrieve`, `neeko.memory.consolidate`, `neeko.jev.route`, `neeko.embodiment.act`.
 - Reserved: `(none)`.
