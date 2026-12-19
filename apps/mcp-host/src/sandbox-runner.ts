@@ -1,6 +1,7 @@
 import type {
   ApprovalRiskLevel,
   ExecutionGitReceipt,
+  ExecutionVerificationReceipt,
   RemoteTaskArtifactRef,
 } from '@neeko/protocol';
 import {
@@ -58,6 +59,7 @@ interface DurableSandboxSnapshot {
   workspaceDir?: string;
   worktreeBranch?: string | null;
   gitReceipt?: ExecutionGitReceipt | null;
+  verificationReceipt?: ExecutionVerificationReceipt | null;
   pendingApproval: {
     approvalId: string;
     actionType: string;
@@ -133,6 +135,13 @@ export class RemoteSandboxCodingRunner implements CodingRunnerAdapter {
         (ctx.arguments.workspaceMode === 'git_worktree' ? 'git_worktree' : 'dir');
       const rawBudgetUsd = ctx.budgetUsd ?? ctx.arguments.budgetUsd;
       const rawTimeoutMs = ctx.timeoutMs ?? ctx.arguments.timeoutMs;
+      const rawVerificationProfile = ctx.arguments.verificationProfile;
+      const verificationProfile =
+        rawVerificationProfile === 'L1' ||
+        rawVerificationProfile === 'L2' ||
+        rawVerificationProfile === 'L3'
+          ? rawVerificationProfile
+          : undefined;
       const startPromise = this.request('/sessions', {
         method: 'POST',
         body: JSON.stringify({
@@ -141,6 +150,7 @@ export class RemoteSandboxCodingRunner implements CodingRunnerAdapter {
           prompt,
           role,
           workspaceMode,
+          ...(verificationProfile ? { verificationProfile } : {}),
           ...(rawBudgetUsd !== undefined ? { budgetUsd: rawBudgetUsd } : {}),
           ...(rawTimeoutMs !== undefined ? { timeoutMs: rawTimeoutMs } : {}),
         }),
@@ -280,6 +290,9 @@ export class RemoteSandboxCodingRunner implements CodingRunnerAdapter {
           ? { worktreeBranch: snap.worktreeBranch }
           : {}),
         ...(snap.gitReceipt !== undefined ? { gitReceipt: snap.gitReceipt } : {}),
+        ...(snap.verificationReceipt !== undefined
+          ? { verificationReceipt: snap.verificationReceipt }
+          : {}),
       };
     } catch {
       return null;
@@ -491,6 +504,9 @@ export class RemoteSandboxCodingRunner implements CodingRunnerAdapter {
                   : `sandbox session ${ctx.jobId} finished`,
             artifactRefs: snapshot.artifactRefs ?? [],
             ...(snapshot.gitReceipt ? { gitReceipt: snapshot.gitReceipt } : {}),
+            ...(snapshot.verificationReceipt
+              ? { verificationReceipt: snapshot.verificationReceipt }
+              : {}),
           };
         }
       }

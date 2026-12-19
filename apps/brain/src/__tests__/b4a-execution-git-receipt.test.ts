@@ -84,9 +84,40 @@ describe('P0-B4a Brain execution git receipt persistence & fail-closed PR gate',
     });
     const nextStatus = params.status ?? 'completed';
     if (nextStatus !== 'queued') {
+      const autoVerification =
+        nextStatus === 'completed' && params.gitReceipt
+          ? {
+              jobId: params.gitReceipt.jobId,
+              ...(params.gitReceipt.requestId ? { requestId: params.gitReceipt.requestId } : {}),
+              workspaceDir: params.gitReceipt.workspaceDir,
+              branchName: params.gitReceipt.branchName,
+              headCommit: params.gitReceipt.headCommit,
+              profile: 'L3' as const,
+              commands: (
+                ['ci_hygiene', 'typecheck', 'lint_arch', 'eval_unit', 'verify_closure'] as const
+              ).map((id) => ({
+                id,
+                command: `verify:${id}`,
+                passed: true,
+                exitCode: 0,
+                timedOut: false,
+                startedAt: nowIso,
+                endedAt: nowIso,
+                durationMs: 100,
+                outputTail: 'ok',
+              })),
+              passedCount: 5,
+              totalCount: 5,
+              passed: true,
+              postVerifyHeadCommit: params.gitReceipt.headCommit,
+              postVerifyWorktreeClean: true,
+              collectedAt: nowIso,
+            }
+          : undefined;
       store.transitionRemoteTaskStatus(params.jobId, nextStatus, {
         summary: 'finished',
         ...(params.gitReceipt !== undefined ? { gitReceipt: params.gitReceipt } : {}),
+        ...(autoVerification ? { verificationReceipt: autoVerification } : {}),
       });
     }
   }

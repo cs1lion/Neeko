@@ -212,6 +212,8 @@ describe('deploy wiring & production contracts (P0-2 / P0-3 / P0-4)', () => {
       expect(runtimeStage).toContain(
         'COPY --from=builder /app/apps/mcp-host/package.json /app/apps/mcp-host/package.json',
       );
+      expect(runtimeStage).toContain('apps/mcp-host/src/git-receipt.ts');
+      expect(runtimeStage).toContain('apps/mcp-host/src/verification-runner.ts');
     });
   });
 });

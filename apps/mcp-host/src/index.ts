@@ -12,5 +12,6 @@ export * from './mcp-server.js';
 export * from './playwright-shim.js';
 export * from './sandbox-runner.js';
 export * from './sandbox-worker.js';
+export * from './verification-runner.js';
 // Note: ./main.js is the process entrypoint and intentionally not re-exported
 // (importing it would start the server as a side effect).

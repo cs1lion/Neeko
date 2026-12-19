@@ -307,6 +307,33 @@ describe('Omitted Backend Closure Regressions (N-03, N-09, N-16, N-17, N-18)', (
           symlinkPaths: [],
           collectedAt: nowIso,
         },
+        verificationReceipt: {
+          jobId: dev.jobId!,
+          requestId: `self_dev:${dev.runId}`,
+          workspaceDir: dev.worktreePath!,
+          branchName: dev.branchName!,
+          headCommit: 'b'.repeat(40),
+          profile: 'L1',
+          commands: [
+            {
+              id: 'ci_hygiene',
+              command: 'node scripts/ci/check-hygiene.mjs',
+              passed: true,
+              exitCode: 0,
+              timedOut: false,
+              startedAt: nowIso,
+              endedAt: nowIso,
+              durationMs: 100,
+              outputTail: 'ok',
+            },
+          ],
+          passedCount: 1,
+          totalCount: 1,
+          passed: true,
+          postVerifyHeadCommit: 'b'.repeat(40),
+          postVerifyWorktreeClean: true,
+          collectedAt: nowIso,
+        },
       });
     };
     seedReceipt(dev1, ['docs/README.md']);

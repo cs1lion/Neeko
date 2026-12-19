@@ -51,7 +51,7 @@ const SelfEvoStartBodySchema = z
 
 const SelfEvoOpenPrBodySchema = z.object({
   changedPaths: z.array(z.string().min(1)).max(100).optional(),
-  deterministicVerifyPassed: z.boolean(),
+  deterministicVerifyPassed: z.boolean().optional(),
   worktreeIsolated: z.boolean(),
   targetBranch: z.string().min(1),
   costUsdMicros: z.number().int().min(0),

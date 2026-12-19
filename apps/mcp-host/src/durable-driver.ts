@@ -51,10 +51,16 @@ import { bool, obj, opt, str } from '@earendil-works/pi-schema';
 import type {
   ApprovalRiskLevel,
   ExecutionGitReceipt,
+  ExecutionVerificationProfile,
+  ExecutionVerificationReceipt,
   RemoteTaskArtifactRef,
 } from '@neeko/protocol';
 import { isDeniedChildEnvName, sanitizeChildEnv } from './coding-runner.js';
 import { collectExecutionGitReceipt } from './git-receipt.js';
+import {
+  runExecutionVerification,
+  type RunExecutionVerificationInput,
+} from './verification-runner.js';
 
 const execFileAsync = promisify(execFile);
 const requireNodeBuiltin = createRequire(import.meta.url);
@@ -174,6 +180,7 @@ export interface DurableSessionStartRequest {
   readonly prompt: string;
   readonly role?: DurableSessionRole;
   readonly workspaceMode?: DurableWorkspaceMode;
+  readonly verificationProfile?: ExecutionVerificationProfile;
   readonly timeoutMs?: number;
   readonly budgetUsd?: number;
 }
@@ -191,6 +198,10 @@ export interface DurableSessionSnapshot {
   readonly worktreeBaseCommit?: string | null;
   /** Authoritative execution-domain Git receipt captured before clean exit (P0-B4a). */
   readonly gitReceipt?: ExecutionGitReceipt | null;
+  /** Verification profile requested for this session (P0-B4b). */
+  readonly verificationProfile?: ExecutionVerificationProfile | null;
+  /** Authoritative execution-domain deterministic verification receipt (P0-B4b). */
+  readonly verificationReceipt?: ExecutionVerificationReceipt | null;
   readonly tail: string;
   readonly summary: string;
   readonly artifactRefs: readonly RemoteTaskArtifactRef[];
@@ -751,6 +762,8 @@ interface InternalSessionRecord {
   readonly worktreeBranch: string | null;
   readonly worktreeBaseCommit: string | null;
   gitReceipt: ExecutionGitReceipt | null;
+  readonly verificationProfile: ExecutionVerificationProfile | null;
+  verificationReceipt: ExecutionVerificationReceipt | null;
   conversation: Conversation | null;
   readonly startedAt: string;
   status: DurableSessionStatus;
@@ -779,6 +792,8 @@ interface PersistedSessionRow {
   readonly worktree_branch: string | null;
   readonly worktree_base_commit?: string | null;
   readonly git_receipt_json?: string | null;
+  readonly verification_profile?: string | null;
+  readonly verification_receipt_json?: string | null;
   readonly status: string;
   readonly tail: string;
   readonly summary: string;
@@ -831,6 +846,10 @@ export interface PiDurableSessionDriverOptions {
   readonly extraExtensions?: readonly Extension<ToolRegistration>[];
   readonly enableCodingTools?: boolean;
   readonly defaultTimeoutMs?: number;
+  /** Optional deterministic verification runner override (defaults to `runExecutionVerification`). */
+  readonly verificationRunner?: (
+    input: RunExecutionVerificationInput,
+  ) => Promise<ExecutionVerificationReceipt>;
 }
 
 export class PiDurableSessionDriver implements DurableSessionDriver {
@@ -885,6 +904,8 @@ export class PiDurableSessionDriver implements DurableSessionDriver {
         request_id TEXT,
         worktree_base_commit TEXT,
         git_receipt_json TEXT,
+        verification_profile TEXT,
+        verification_receipt_json TEXT,
         status TEXT NOT NULL,
         tail TEXT NOT NULL,
         summary TEXT NOT NULL,
@@ -913,6 +934,12 @@ export class PiDurableSessionDriver implements DurableSessionDriver {
     if (!existingCols.has('git_receipt_json')) {
       db.exec('ALTER TABLE neeko_driver_sessions ADD COLUMN git_receipt_json TEXT');
     }
+    if (!existingCols.has('verification_profile')) {
+      db.exec('ALTER TABLE neeko_driver_sessions ADD COLUMN verification_profile TEXT');
+    }
+    if (!existingCols.has('verification_receipt_json')) {
+      db.exec('ALTER TABLE neeko_driver_sessions ADD COLUMN verification_receipt_json TEXT');
+    }
     return db;
   }
 
@@ -932,6 +959,16 @@ export class PiDurableSessionDriver implements DurableSessionDriver {
         worktreeBranch: row.worktree_branch ?? null,
         worktreeBaseCommit: row.worktree_base_commit ?? null,
         gitReceipt: parseJsonSafe<ExecutionGitReceipt | null>(row.git_receipt_json ?? null, null),
+        verificationProfile:
+          row.verification_profile === 'L1' ||
+          row.verification_profile === 'L2' ||
+          row.verification_profile === 'L3'
+            ? row.verification_profile
+            : null,
+        verificationReceipt: parseJsonSafe<ExecutionVerificationReceipt | null>(
+          row.verification_receipt_json ?? null,
+          null,
+        ),
         conversation: null,
         startedAt: row.started_at,
         status: row.status as DurableSessionStatus,
@@ -978,6 +1015,8 @@ export class PiDurableSessionDriver implements DurableSessionDriver {
             worktree_branch,
             worktree_base_commit,
             git_receipt_json,
+            verification_profile,
+            verification_receipt_json,
             status,
             tail,
             summary,
@@ -990,7 +1029,7 @@ export class PiDurableSessionDriver implements DurableSessionDriver {
             started_at,
             updated_at,
             ended_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           record.sessionId,
@@ -1003,6 +1042,8 @@ export class PiDurableSessionDriver implements DurableSessionDriver {
           record.worktreeBranch,
           record.worktreeBaseCommit,
           record.gitReceipt ? JSON.stringify(record.gitReceipt) : null,
+          record.verificationProfile,
+          record.verificationReceipt ? JSON.stringify(record.verificationReceipt) : null,
           record.status,
           record.tail,
           record.summary,
@@ -1462,6 +1503,8 @@ export class PiDurableSessionDriver implements DurableSessionDriver {
       worktreeBranch: record.worktreeBranch,
       worktreeBaseCommit: record.worktreeBaseCommit,
       gitReceipt: record.gitReceipt,
+      verificationProfile: record.verificationProfile,
+      verificationReceipt: record.verificationReceipt,
       tail: record.tail,
       summary: record.summary,
       artifactRefs: [...record.artifactRefs],
@@ -1521,6 +1564,8 @@ export class PiDurableSessionDriver implements DurableSessionDriver {
       worktreeBranch,
       worktreeBaseCommit,
       gitReceipt: null,
+      verificationProfile: req.verificationProfile ?? null,
+      verificationReceipt: null,
       conversation,
       startedAt,
       status: 'running',
@@ -1639,6 +1684,41 @@ export class PiDurableSessionDriver implements DurableSessionDriver {
             const receiptMsg =
               receiptErr instanceof Error ? receiptErr.message : String(receiptErr);
             record.tail = appendTail(record.tail, `[git_receipt_error] ${receiptMsg}`);
+          }
+
+          // P0-B4b: run whitelisted deterministic verification commands inside
+          // the clean worktree BEFORE flipping status to `exited`. On failure,
+          // keep status `exited` and preserve the worktree with the failing
+          // verificationReceipt so Brain fails closed while keeping diagnostics.
+          const effectiveProfile: ExecutionVerificationProfile | null =
+            record.verificationProfile ?? (record.role === 'self_dev' ? 'L2' : null);
+          if (
+            effectiveProfile &&
+            record.gitReceipt &&
+            record.gitReceipt.worktreeClean &&
+            record.gitReceipt.headCommit.toLowerCase() !==
+              record.gitReceipt.baseCommit.toLowerCase() &&
+            record.gitReceipt.symlinkPaths.length === 0
+          ) {
+            try {
+              const verifyRunner = this.options.verificationRunner ?? runExecutionVerification;
+              record.verificationReceipt = await verifyRunner({
+                jobId: record.sessionId,
+                requestId: record.requestId,
+                workspaceDir: record.workspaceDir,
+                repoRoot: this.options.repoRoot,
+                branchName: record.gitReceipt.branchName,
+                headCommit: record.gitReceipt.headCommit,
+                profile: effectiveProfile,
+                envAllowlist: this.options.envAllowlist,
+                logDir: path.join(path.resolve(this.options.workspaceRoot), '.logs'),
+              });
+            } catch (verifyErr) {
+              record.verificationReceipt = null;
+              const verifyMsg =
+                verifyErr instanceof Error ? verifyErr.message : String(verifyErr);
+              record.tail = appendTail(record.tail, `[verification_receipt_error] ${verifyMsg}`);
+            }
           }
         }
 

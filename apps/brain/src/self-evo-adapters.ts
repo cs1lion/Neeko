@@ -127,6 +127,7 @@ export class McpSelfDevExecutionPort implements SelfEvoExecutionPort {
           prompt: buildSelfDevPrompt(req),
           role: 'self_dev',
           workspaceMode: 'git_worktree',
+          ...(req.verificationProfile ? { verificationProfile: req.verificationProfile } : {}),
           budgetUsd: req.budgetUsdMicros / 1_000_000,
           targetPaths: [...req.targetPaths],
         },

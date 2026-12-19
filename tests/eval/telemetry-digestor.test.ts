@@ -1147,6 +1147,33 @@ describe('M5.1 — offline TelemetryDigestor', () => {
           symlinkPaths: [],
           collectedAt: receiptNow,
         },
+        verificationReceipt: {
+          jobId: l1JobId,
+          requestId: `self_dev:${l1Run.runId}`,
+          workspaceDir: l1Dev.worktreePath,
+          branchName: l1Dev.branchName,
+          headCommit: 'b'.repeat(40),
+          profile: 'L1',
+          commands: [
+            {
+              id: 'ci_hygiene',
+              command: 'node scripts/ci/check-hygiene.mjs',
+              passed: true,
+              exitCode: 0,
+              timedOut: false,
+              startedAt: receiptNow,
+              endedAt: receiptNow,
+              durationMs: 100,
+              outputTail: 'ok',
+            },
+          ],
+          passedCount: 1,
+          totalCount: 1,
+          passed: true,
+          postVerifyHeadCommit: 'b'.repeat(40),
+          postVerifyWorktreeClean: true,
+          collectedAt: receiptNow,
+        },
       });
 
       const openPr = await post(`/internal/self-evo/runs/${l1Run.runId}/open-pr`, {

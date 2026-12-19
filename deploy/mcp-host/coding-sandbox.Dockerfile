@@ -68,6 +68,8 @@ RUN mkdir -p /app/apps/mcp-host/node_modules/@neeko \
 # auth/callbacks) is deliberately absent from this image.
 COPY apps/mcp-host/src/coding-runner.ts \
   apps/mcp-host/src/durable-driver.ts \
+  apps/mcp-host/src/git-receipt.ts \
+  apps/mcp-host/src/verification-runner.ts \
   apps/mcp-host/src/sqlite-warning.ts \
   apps/mcp-host/src/sandbox-worker.ts \
   apps/mcp-host/src/sandbox-worker-main.ts \

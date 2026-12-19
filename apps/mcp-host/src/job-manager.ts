@@ -10,11 +10,13 @@ import {
 } from '@neeko/telemetry';
 import {
   ExecutionGitReceiptSchema,
+  ExecutionVerificationReceiptSchema,
   canTransitionRemoteTaskStatus,
   isTerminalRemoteTaskStatus,
   type ApprovalRiskLevel,
   type Clock,
   type ExecutionGitReceipt,
+  type ExecutionVerificationReceipt,
   type RemoteTask,
   type RemoteTaskArtifactRef,
   type RemoteTaskControlAck,
@@ -56,6 +58,7 @@ export interface HostJob {
   approvalId: string | null;
   pendingSandboxApprovalId?: string | null;
   gitReceipt?: ExecutionGitReceipt | null;
+  verificationReceipt?: ExecutionVerificationReceipt | null;
   /** W3C trace context of the originating Brain turn. */
   readonly traceparent?: string;
 }
@@ -275,6 +278,7 @@ export class JobManager {
       expiresAt: job.expiresAt,
       approvalId: job.approvalId,
       ...(job.gitReceipt ? { gitReceipt: job.gitReceipt } : {}),
+      ...(job.verificationReceipt ? { verificationReceipt: job.verificationReceipt } : {}),
       traceparent: job.traceparent,
     };
   }
@@ -301,6 +305,9 @@ export class JobManager {
       return {
         ...base,
         ...(rawJob?.gitReceipt ? { gitReceipt: rawJob.gitReceipt } : {}),
+        ...(rawJob?.verificationReceipt
+          ? { verificationReceipt: rawJob.verificationReceipt }
+          : {}),
       };
     }
 
@@ -309,18 +316,27 @@ export class JobManager {
       return {
         ...base,
         ...(rawJob?.gitReceipt ? { gitReceipt: rawJob.gitReceipt } : {}),
+        ...(rawJob?.verificationReceipt
+          ? { verificationReceipt: rawJob.verificationReceipt }
+          : {}),
       };
     }
 
     const boundReceipt =
       rawJob?.gitReceipt ??
       (rawJob ? this.bindJobGitReceipt(rawJob, inspection.gitReceipt) : null);
+    const boundVerification =
+      rawJob?.verificationReceipt ??
+      (rawJob
+        ? this.bindJobVerificationReceipt(rawJob, inspection.verificationReceipt, boundReceipt)
+        : null);
 
     return {
       ...base,
       ...(inspection.workspaceDir ? { workspaceDir: inspection.workspaceDir } : {}),
       ...(inspection.worktreeBranch ? { worktreeBranch: inspection.worktreeBranch } : {}),
       ...(boundReceipt ? { gitReceipt: boundReceipt } : {}),
+      ...(boundVerification ? { verificationReceipt: boundVerification } : {}),
     };
   }
 
@@ -451,18 +467,25 @@ export class JobManager {
         ];
         const artifactRefs = [...inspection.artifactRefs, ...logRef].slice(0, 12);
         const gitReceipt = this.bindJobGitReceipt(job, inspection.gitReceipt);
+        const verificationReceipt = this.bindJobVerificationReceipt(
+          job,
+          inspection.verificationReceipt,
+          gitReceipt,
+        );
         this.transition(job, 'completed', {
           summary: truncate(inspection.summary || '任务完成', SUMMARY_MAX_CHARS),
           artifactRefs,
           errorMessage: null,
           approvalId: null,
           ...(gitReceipt ? { gitReceipt } : {}),
+          ...(verificationReceipt ? { verificationReceipt } : {}),
         });
         void this.pushCallback(job, {
           kind: 'completed',
           summary: job.summary,
           artifactRefs,
           ...(gitReceipt ? { gitReceipt } : {}),
+          ...(verificationReceipt ? { verificationReceipt } : {}),
         });
         reconnected += 1;
         continue;
@@ -773,17 +796,24 @@ export class JobManager {
       ];
       const artifactRefs = [...result.artifactRefs, ...logRef].slice(0, 12);
       const gitReceipt = this.bindJobGitReceipt(job, result.gitReceipt);
+      const verificationReceipt = this.bindJobVerificationReceipt(
+        job,
+        result.verificationReceipt,
+        gitReceipt,
+      );
       this.transition(job, 'completed', {
         summary: truncate(result.summary || '任务完成', SUMMARY_MAX_CHARS),
         artifactRefs,
         errorMessage: null,
         ...(gitReceipt ? { gitReceipt } : {}),
+        ...(verificationReceipt ? { verificationReceipt } : {}),
       });
       void this.pushCallback(job, {
         kind: 'completed',
         summary: job.summary,
         artifactRefs,
         ...(gitReceipt ? { gitReceipt } : {}),
+        ...(verificationReceipt ? { verificationReceipt } : {}),
       });
     } catch (err) {
       if (isTerminalRemoteTaskStatus(job.status)) {
@@ -844,6 +874,40 @@ export class JobManager {
   }
 
   /**
+   * Bind and validate an execution-domain verification receipt against this
+   * HostJob's jobId, requestId, and bound gitReceipt (when present). Drops
+   * malformed, cross-job, or commit-mismatched receipts fail-closed.
+   */
+  private bindJobVerificationReceipt(
+    job: HostJob,
+    receipt: ExecutionVerificationReceipt | null | undefined,
+    gitReceipt: ExecutionGitReceipt | null,
+  ): ExecutionVerificationReceipt | null {
+    if (!receipt) return null;
+    const parsed = ExecutionVerificationReceiptSchema.safeParse(receipt);
+    if (!parsed.success) return null;
+    if (parsed.data.jobId !== job.jobId) return null;
+    if (parsed.data.requestId !== undefined && parsed.data.requestId !== job.requestId) {
+      return null;
+    }
+    if (gitReceipt) {
+      if (parsed.data.headCommit.toLowerCase() !== gitReceipt.headCommit.toLowerCase()) {
+        return null;
+      }
+      if (parsed.data.branchName !== gitReceipt.branchName) {
+        return null;
+      }
+      if (parsed.data.workspaceDir.trim() !== gitReceipt.workspaceDir.trim()) {
+        return null;
+      }
+    }
+    return {
+      ...parsed.data,
+      requestId: job.requestId,
+    };
+  }
+
+  /**
    * State-machine-guarded local transition. Returns false (no write, no
    * callback) when the target state is illegal from the current one.
    */
@@ -851,7 +915,15 @@ export class JobManager {
     job: HostJob,
     next: RemoteTaskStatus,
     patch: Partial<
-      Pick<HostJob, 'summary' | 'artifactRefs' | 'errorMessage' | 'approvalId' | 'gitReceipt'>
+      Pick<
+        HostJob,
+        | 'summary'
+        | 'artifactRefs'
+        | 'errorMessage'
+        | 'approvalId'
+        | 'gitReceipt'
+        | 'verificationReceipt'
+      >
     > = {},
   ): boolean {
     if (!canTransitionRemoteTaskStatus(job.status, next)) {
@@ -863,6 +935,9 @@ export class JobManager {
     if (patch.errorMessage !== undefined) job.errorMessage = patch.errorMessage;
     if (patch.approvalId !== undefined) job.approvalId = patch.approvalId;
     if (patch.gitReceipt !== undefined) job.gitReceipt = patch.gitReceipt;
+    if (patch.verificationReceipt !== undefined) {
+      job.verificationReceipt = patch.verificationReceipt;
+    }
     this.touch(job);
     return true;
   }

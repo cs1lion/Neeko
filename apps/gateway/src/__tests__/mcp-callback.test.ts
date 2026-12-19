@@ -229,6 +229,67 @@ describe('POST /api/webhooks/mcp_host (Phase 3 #37)', () => {
     expect(enqueued).toHaveLength(1);
   });
 
+  it('preserves valid verificationReceipt on HMAC-signed completed callbacks and rejects malformed verification receipts with 400', async () => {
+    const baseUrl = await startGateway({ mcpCallbackSecret: SECRET });
+    const verificationReceipt = {
+      jobId: 'job_42',
+      requestId: 'self_dev:evo_42',
+      workspaceDir: '/workspace/wt-job_42',
+      branchName: 'neeko-evo/job_42',
+      headCommit: 'b'.repeat(40),
+      profile: 'L1',
+      commands: [
+        {
+          id: 'ci_hygiene',
+          command: 'node scripts/ci/check-hygiene.mjs',
+          passed: true,
+          exitCode: 0,
+          timedOut: false,
+          startedAt: '2026-11-28T12:00:50.000Z',
+          endedAt: '2026-11-28T12:00:51.000Z',
+          durationMs: 1000,
+          outputTail: 'hygiene ok',
+        },
+      ],
+      passedCount: 1,
+      totalCount: 1,
+      passed: true,
+      postVerifyHeadCommit: 'b'.repeat(40),
+      postVerifyWorktreeClean: true,
+      collectedAt: '2026-11-28T12:00:59.000Z',
+    };
+    const validBody = JSON.stringify({
+      ...completedEvent,
+      eventId: 'evt_done_verify_receipt',
+      requestId: 'self_dev:evo_42',
+      verificationReceipt,
+    });
+    const ts = String(Date.now());
+    const okRes = await postRaw(`${baseUrl}/api/webhooks/mcp_host`, validBody, {
+      'x-neeko-mcp-timestamp': ts,
+      'x-neeko-mcp-signature': sign(ts, validBody),
+    });
+    expect(okRes.status).toBe(202);
+    expect(enqueued).toHaveLength(1);
+    expect(enqueued[0]?.payload).toMatchObject({
+      jobId: 'job_42',
+      kind: 'completed',
+      verificationReceipt,
+    });
+
+    const badBody = JSON.stringify({
+      ...completedEvent,
+      eventId: 'evt_bad_verify_receipt',
+      verificationReceipt: { ...verificationReceipt, postVerifyHeadCommit: 'bad-sha' },
+    });
+    const badRes = await postRaw(`${baseUrl}/api/webhooks/mcp_host`, badBody, {
+      'x-neeko-mcp-timestamp': ts,
+      'x-neeko-mcp-signature': sign(ts, badBody),
+    });
+    expect(badRes.status).toBe(400);
+    expect(enqueued).toHaveLength(1);
+  });
+
   it('keeps github/email webhook behavior and rejects website/room_interaction as before', async () => {
     const baseUrl = await startGateway({ mcpCallbackSecret: SECRET });
     expect((await postRaw(`${baseUrl}/api/webhooks/website`, '{}')).status).toBe(403);

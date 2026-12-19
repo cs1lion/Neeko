@@ -137,6 +137,36 @@ export const IMMUTABLE_SECURITY_CORE_RULES: readonly ImmutableSecurityCoreRule[]
     matches: exactPathMatcher('apps/mcp-host/src/durable-driver.ts'),
   },
   {
+    id: 'mcp-git-receipt',
+    category: 'self-evo-security',
+    pattern: 'apps/mcp-host/src/git-receipt.ts',
+    matches: exactPathMatcher('apps/mcp-host/src/git-receipt.ts'),
+  },
+  {
+    id: 'mcp-verification-runner',
+    category: 'self-evo-security',
+    pattern: 'apps/mcp-host/src/verification-runner.ts',
+    matches: exactPathMatcher('apps/mcp-host/src/verification-runner.ts'),
+  },
+  {
+    id: 'ci-check-hygiene',
+    category: 'self-evo-security',
+    pattern: 'scripts/ci/check-hygiene.mjs',
+    matches: exactPathMatcher('scripts/ci/check-hygiene.mjs'),
+  },
+  {
+    id: 'ci-run-typecheck',
+    category: 'self-evo-security',
+    pattern: 'scripts/ci/run-typecheck.mjs',
+    matches: exactPathMatcher('scripts/ci/run-typecheck.mjs'),
+  },
+  {
+    id: 'ci-verify-closure',
+    category: 'self-evo-security',
+    pattern: 'scripts/verify-closure.ts',
+    matches: exactPathMatcher('scripts/verify-closure.ts'),
+  },
+  {
     id: 'deploy-agentgateway',
     category: 'egress-env-sanitization',
     pattern: 'deploy/mcp-host/agentgateway.yaml',
