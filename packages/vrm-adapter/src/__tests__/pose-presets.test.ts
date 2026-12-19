@@ -22,22 +22,22 @@ describe('vrm-adapter pose presets', () => {
 
   it('applies the relaxed stance overrides without mutating the shared table', () => {
     const relaxed = createPoseBoneRotations('relaxed');
-    expect(relaxed.leftUpperArm.z).toBeCloseTo(-1.08, 6);
-    expect(relaxed.rightUpperArm.z).toBeCloseTo(1.05, 6);
-    expect(relaxed.leftLowerArm.y).toBeCloseTo(-0.36, 6);
-    expect(relaxed.rightLowerArm.y).toBeCloseTo(0.44, 6);
-    expect(relaxed.hips.y).toBeCloseTo(0.055, 6);
+    expect(relaxed.leftUpperArm.z).toBeCloseTo(-1.21, 6);
+    expect(relaxed.rightUpperArm.z).toBeCloseTo(1.17, 6);
+    expect(relaxed.leftLowerArm.y).toBeCloseTo(-0.32, 6);
+    expect(relaxed.rightLowerArm.y).toBeCloseTo(0.48, 6);
+    expect(relaxed.hips.y).toBeCloseTo(0.075, 6);
     // Unspecified bones stay at zero; shared override table stays immutable.
     expect(relaxed.upperChest).toEqual({ x: 0, y: 0, z: 0 });
-    expect(RELAXED_IDLE_POSE_OVERRIDES.leftUpperArm?.z).toBe(-1.08);
+    expect(RELAXED_IDLE_POSE_OVERRIDES.leftUpperArm?.z).toBe(-1.21);
   });
 
   it('adds clamped head yaw/pitch on top of the selected pose (radians)', () => {
     const deg = Math.PI / 180;
     const relaxedYaw = createPoseBoneRotations('relaxed', 30, -10);
-    expect(relaxedYaw.head.y).toBeCloseTo(30 * deg, 6);
-    expect(relaxedYaw.head.x).toBeCloseTo(0.016 - 10 * deg, 6);
-    expect(relaxedYaw.head.z).toBeCloseTo(0.028, 6);
+    expect(relaxedYaw.head.y).toBeCloseTo(0.012 + 30 * deg, 6);
+    expect(relaxedYaw.head.x).toBeCloseTo(0.018 - 10 * deg, 6);
+    expect(relaxedYaw.head.z).toBeCloseTo(0.038, 6);
 
     const clamped = createPoseBoneRotations('t_pose', 999, -999);
     expect(clamped.head.y).toBeCloseTo(HEAD_YAW_LIMIT_DEG * deg, 6);
@@ -73,8 +73,8 @@ describe('vrm-adapter pose presets', () => {
     expect(updateCalls).toBe(1);
     expect(springResetCalls).toBe(1);
     const head = nodes.get('head')!;
-    expect(head.rotation.y).toBeCloseTo((15 * Math.PI) / 180, 6);
-    expect(nodes.get('leftUpperArm')!.rotation.z).toBeCloseTo(-1.08, 6);
+    expect(head.rotation.y).toBeCloseTo(0.012 + (15 * Math.PI) / 180, 6);
+    expect(nodes.get('leftUpperArm')!.rotation.z).toBeCloseTo(-1.21, 6);
     expect(nodes.get('upperChest')!.rotation.x).toBe(0);
 
     applyVrmPosePreset(vrm, 't_pose', 0, 0);
