@@ -47,6 +47,7 @@ export * from './engine/fast-clock.js';
 export * from './engine/evidence.js';
 export * from './engine/context-budget.js';
 export * from './engine/working-self.js';
+export * from './engine/self-awareness.js';
 export * from './engine/open-loop.js';
 export * from './engine/live-delta.js';
 export * from './engine/dreaming-v2.js';
