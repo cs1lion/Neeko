@@ -227,4 +227,69 @@ describe('deploy wiring & production contracts (P0-2 / P0-3 / P0-4)', () => {
       expect(compose).toContain('NEEKO_PNPM_STORE_DIR');
     });
   });
+
+  describe('PR-B: pi_coding verifier profile, network isolation & zero OpenCode/research leakage', () => {
+    it('adds AS verifier and pi-coding sources while preserving AS verify-deps and excluding OpenCode/research', () => {
+      const sandboxDf = fs.readFileSync(path.join(DEPLOY_DIR, 'coding-sandbox.Dockerfile'), 'utf8');
+      expect(sandboxDf).toContain('AS verify-deps');
+      expect(sandboxDf).toContain('AS verifier');
+      const verifierStageMatch = sandboxDf.match(
+        /^FROM node:22\.22-slim AS verifier\b[\s\S]*?(?=^FROM )/m,
+      );
+      expect(verifierStageMatch).not.toBeNull();
+      const verifierStage = verifierStageMatch?.[0] ?? '';
+      expect(verifierStage).toContain('groupadd --gid 10000 neeko-shared');
+      expect(verifierStage).toContain('usermod -aG neeko-shared node');
+      expect(verifierStage).toMatch(
+        /groupadd --gid 10000 neeko-shared[\s\S]*?usermod -aG neeko-shared node[\s\S]*?^USER node\s*$/m,
+      );
+      expect(sandboxDf).toContain('apps/mcp-host/src/pi-coding-client.ts');
+      expect(sandboxDf).toContain('apps/mcp-host/src/pi-coding-driver.ts');
+      expect(sandboxDf).toContain('apps/mcp-host/src/coding-artifacts.ts');
+      expect(sandboxDf).toContain('apps/mcp-host/src/coding-meter.ts');
+      expect(sandboxDf).toContain('apps/mcp-host/src/coding-project.ts');
+      expect(sandboxDf).toContain('apps/mcp-host/src/coding-verifier.ts');
+      expect(sandboxDf).toContain('scripts/prepare-coding-store.mjs');
+      expect(sandboxDf).not.toContain('@opencode/cli');
+      expect(sandboxDf).not.toContain('neeko-opencode');
+      expect(sandboxDf).not.toContain('coding-research');
+      expect(sandboxDf).not.toContain('research-worker');
+
+      const hostDf = fs.readFileSync(path.join(REPO_ROOT, 'apps/mcp-host/Dockerfile'), 'utf8');
+      expect(hostDf).toContain('apps/mcp-host/node_modules');
+      expect(hostDf).toContain('packages/protocol/node_modules');
+      expect(hostDf).toContain('packages/telemetry/node_modules');
+      expect(hostDf).toContain('/app/data');
+
+      const storeDf = fs.readFileSync(path.join(DEPLOY_DIR, 'prepare-store.Dockerfile'), 'utf8');
+      expect(storeDf).toContain('FROM node:22.22-slim');
+      expect(storeDf).toContain('pnpm@11.21.0');
+
+      const compose = fs.readFileSync(path.join(DEPLOY_DIR, 'docker-compose.yml'), 'utf8');
+      expect(compose).toContain('NEEKO_SANDBOX_ENGINE: ${NEEKO_SANDBOX_ENGINE:-pi_durable}');
+      expect(compose).toContain('coding-verifier:');
+      expect(compose).toContain('profiles: ["verifier"]');
+      const verifierServiceMatch = compose.match(
+        /^  coding-verifier:\r?\n[\s\S]*?(?=^  [a-z][a-z0-9-]*:\r?\n|^networks:)/m,
+      );
+      expect(verifierServiceMatch).not.toBeNull();
+      const verifierService = verifierServiceMatch?.[0] ?? '';
+      expect(verifierService).toMatch(
+        /^\s{4}deploy:\r?\n\s{6}resources:\r?\n\s{8}limits:[\s\S]*?^\s{10}cpus:\s*"4\.0"[\s\S]*?^\s{10}memory:\s*6G\s*$/m,
+      );
+      expect(compose).toContain('verifier_net:');
+      expect(compose).toContain('coding_store:');
+      expect(compose).not.toContain('coding-research:');
+      expect(compose).not.toContain('NEEKO_RESEARCH_');
+      expect(compose).not.toContain('@opencode/cli');
+
+      const envExample = fs.readFileSync(path.join(DEPLOY_DIR, '.env.example'), 'utf8');
+      expect(envExample).toContain('NEEKO_SANDBOX_ENGINE=pi_durable');
+      expect(envExample).toContain('NEEKO_CODING_BUDGET_USD=');
+      expect(envExample).toContain('NEEKO_CODING_INPUT_PRICE=');
+      expect(envExample).toContain('NEEKO_CODING_OUTPUT_PRICE=');
+      expect(envExample).not.toContain('NEEKO_RESEARCH_');
+      expect(envExample).not.toContain('@opencode/cli');
+    });
+  });
 });

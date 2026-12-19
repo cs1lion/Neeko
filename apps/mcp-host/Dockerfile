@@ -38,8 +38,11 @@ RUN corepack enable && corepack prepare pnpm@11.21.0 --activate
 COPY --from=builder /app/package.json /app/pnpm-workspace.yaml /app/tsconfig.base.json ./
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/packages/protocol ./packages/protocol
+COPY --from=builder /app/packages/protocol/node_modules ./packages/protocol/node_modules
 COPY --from=builder /app/packages/telemetry ./packages/telemetry
+COPY --from=builder /app/packages/telemetry/node_modules ./packages/telemetry/node_modules
 COPY --from=builder /app/apps/mcp-host ./apps/mcp-host
+COPY --from=builder /app/apps/mcp-host/node_modules ./apps/mcp-host/node_modules
 
 # Shared GID with coding-sandbox (10000) so the read side of the workspace
 # volume works across containers. setgid keeps new subdirs group-inherited.
@@ -47,7 +50,8 @@ RUN groupadd --gid 10000 neeko-shared \
   && usermod -aG neeko-shared node \
   && install -d -o node -g neeko-shared -m 2775 /data/workspace \
   && install -d -o node -g neeko-shared -m 2775 /data/state/logs \
-  && chown -R node:neeko-shared /app /data
+  && install -d -o node -g neeko-shared -m 0750 /app/data \
+  && chown -R node:neeko-shared /data
 USER node
 
 EXPOSE 4200

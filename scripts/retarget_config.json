@@ -338,6 +338,52 @@
       "clearHorizontalDrift": true,
       "loopBlendRatio": 0,
       "armSpaceOffsetDeg": 3
+    },
+    "idle_relaxed_shift": {
+      "fbx": "idle_relaxed_shift__s7.fbx",
+      "output": "idle_relaxed_shift.vrma",
+      "loop": false,
+      "groundMode": "standing_ground",
+      "channels": ["lowerBody", "torsoSpine", "headGaze"],
+      "postureConstraint": "stand_only",
+      "clearHorizontalDrift": true,
+      "loopBlendRatio": 0,
+      "armSpaceOffsetDeg": 3
+    },
+    "sit_chin_rest": {
+      "fbx": "sit_chin_rest__s21.fbx",
+      "output": "sit_chin_rest.vrma",
+      "loop": false,
+      "groundMode": "sofa_sit",
+      "channels": ["torsoSpine", "rightArm", "headGaze"],
+      "postureConstraint": "sit_only",
+      "seatKneeExtendDeg": 26,
+      "seatThighAdductDeg": 9.5,
+      "clearHorizontalDrift": true,
+      "loopBlendRatio": 0,
+      "armSpaceOffsetDeg": 3
+    },
+    "hair_tuck_shy": {
+      "fbx": "hair_tuck_shy__s13.fbx",
+      "output": "hair_tuck_shy.vrma",
+      "loop": false,
+      "groundMode": "standing_ground",
+      "channels": ["torsoSpine", "rightArm", "headGaze"],
+      "postureConstraint": "any",
+      "clearHorizontalDrift": true,
+      "loopBlendRatio": 0,
+      "armSpaceOffsetDeg": 3
+    },
+    "stretch_desk": {
+      "fbx": "stretch_desk__s13.fbx",
+      "output": "stretch_desk.vrma",
+      "loop": false,
+      "groundMode": "standing_ground",
+      "channels": ["torsoSpine", "leftArm", "rightArm", "headGaze"],
+      "postureConstraint": "any",
+      "clearHorizontalDrift": true,
+      "loopBlendRatio": 0,
+      "armSpaceOffsetDeg": 3
     }
   }
 }

@@ -22,6 +22,7 @@ import {
 
 export interface BrainHttpServerOptions {
   readonly brain: GovernedBrain;
+  readonly downloadArtifact?: (jobId: string, file: string) => Promise<Buffer | null>;
   readonly internalToken: string;
   readonly host?: string;
   readonly port?: number;
@@ -92,6 +93,7 @@ function safeDecodePathParam(raw: string): string | null {
 
 export class BrainHttpServer {
   private readonly brain: GovernedBrain;
+  private readonly downloadArtifact: BrainHttpServerOptions['downloadArtifact'];
   private readonly internalToken: string;
   private readonly host: string;
   private readonly port: number;
@@ -101,6 +103,7 @@ export class BrainHttpServer {
 
   constructor(options: BrainHttpServerOptions) {
     this.brain = options.brain;
+    this.downloadArtifact = options.downloadArtifact;
     this.internalToken = options.internalToken;
     this.host = options.host ?? '127.0.0.1';
     this.port = options.port ?? 4101;
@@ -159,6 +162,21 @@ export class BrainHttpServer {
       if (method === 'GET' && url.pathname === '/internal/health') {
         const health = await this.brain.getHealthStatus();
         sendJson(res, 200, health);
+        return;
+      }
+
+      const artifact = /^\/internal\/artifacts\/(job_\d+_[a-f0-9]{8})\/(changes\.patch|verification\.json)$/.exec(url.pathname);
+      if (method === 'GET' && artifact) {
+        const bytes = await this.downloadArtifact?.(artifact[1]!, artifact[2]!).catch(() => null);
+        if (!bytes) {
+          res.writeHead(404).end();
+          return;
+        }
+        res.writeHead(200, {
+          'content-type': 'application/octet-stream',
+          'cache-control': 'no-store',
+          'content-length': bytes.length,
+        }).end(bytes);
         return;
       }
 

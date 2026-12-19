@@ -844,6 +844,23 @@ export class GatewayServer {
         }
       }
 
+      const artifact = /^\/api\/artifacts\/(job_\d+_[a-f0-9]{8})\/(changes\.patch|verification\.json)$/.exec(url.pathname);
+      if (method === 'GET' && artifact) {
+        const bytes = await this.brainTransport.downloadArtifact?.(artifact[1]!, artifact[2]!);
+        if (!bytes) {
+          res.writeHead(404).end();
+          return;
+        }
+        res.writeHead(200, {
+          'content-type': 'application/octet-stream',
+          'content-disposition': `attachment; filename="${artifact[2]}"`,
+          'x-content-type-options': 'nosniff',
+          'cache-control': 'private, no-store',
+          'content-length': bytes.length,
+        }).end(bytes);
+        return;
+      }
+
       if (method === 'GET' && url.pathname === '/api/snapshot') {
         const snapshot = await this.brainTransport.getSnapshot();
         sendJson(res, 200, snapshot);

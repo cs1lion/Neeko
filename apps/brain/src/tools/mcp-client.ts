@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import type { RemoteTask, RemoteTaskArtifactRef } from '@neeko/protocol';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import {
@@ -64,6 +66,58 @@ export class StreamableHttpMcpClient implements McpRpcClient {
   constructor(private readonly options: StreamableHttpMcpClientOptions) {
     this.requestTimeoutMs = options.requestTimeoutMs ?? 15_000;
     this.maxRetries = options.maxRetries ?? 1;
+  }
+
+  public async downloadCompletedArtifact(
+    task: RemoteTask | null,
+    hostId: string,
+    file: string,
+  ): Promise<Buffer | null> {
+    if (!task || task.hostId !== hostId || task.domain !== 'coding' || task.status !== 'completed') {
+      return null;
+    }
+    const ref = task.artifactRefs.find((item) => item.uri.startsWith(`/artifacts/${task.jobId}/${file}#`));
+    return ref ? this.downloadArtifact(task.jobId, ref) : null;
+  }
+
+  /** Resolve only the two job-scoped paths on the operator's MCP origin. */
+  public async downloadArtifact(jobId: string, ref: RemoteTaskArtifactRef): Promise<Buffer> {
+    const match = /^\/artifacts\/(job_\d+_[a-f0-9]{8})\/(changes\.patch|verification\.json)#sha256=([a-f0-9]{64})$/.exec(ref.uri);
+    if (!match || match[1] !== jobId || ref.kind !== (match[2] === 'changes.patch' ? 'diff' : 'file')) {
+      throw new Error('invalid_artifact_reference');
+    }
+    const endpoint = await assertMcpEndpointSafe(this.options.endpointUrl, this.options.guardOptions);
+    const response = await fetch(new URL(ref.uri, endpoint), {
+      headers: this.options.headers,
+      redirect: 'error',
+      signal: AbortSignal.timeout(this.requestTimeoutMs),
+    });
+    const size = Number(response.headers.get('content-length'));
+    if (!response.ok || !Number.isSafeInteger(size) || size < 1 || size > 2 * 1024 * 1024 || !response.body) {
+      await response.body?.cancel();
+      throw new Error('artifact_unavailable');
+    }
+    const bytes = Buffer.alloc(size);
+    let offset = 0;
+    const reader = response.body.getReader();
+    try {
+      for (;;) {
+        const next = await reader.read();
+        if (next.done) break;
+        if (offset + next.value.length > size) {
+          await reader.cancel();
+          throw new Error('artifact_size_mismatch');
+        }
+        bytes.set(next.value, offset);
+        offset += next.value.length;
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    if (offset !== size || createHash('sha256').update(bytes).digest('hex') !== match[3]) {
+      throw new Error('artifact_digest_mismatch');
+    }
+    return bytes;
   }
 
   public async connect(): Promise<void> {

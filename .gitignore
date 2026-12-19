@@ -61,3 +61,6 @@ experiments/unity-urp-eval/
 # Offline research archive (kept local, untracked)
 deepresearch/
 
+# Local MCP Host clones
+/deploy/mcp-host/repo/
+/deploy/mcp-host/coding-repo/
