@@ -21,6 +21,8 @@ import type {
 } from '@earendil-works/pi-ai';
 import { createModels, createProvider, type Models } from '@earendil-works/pi-ai/models';
 import { createAssistantMessageEventStream } from '@earendil-works/pi-ai/utils/event-stream';
+import { getCurrentTools } from '@earendil-works/pi-ai/utils/transcript';
+import { validateToolCall } from '@earendil-works/pi-ai/utils/validation';
 import {
   AssistantEntry,
   createRegistry,
@@ -55,6 +57,7 @@ import type {
   ExecutionVerificationReceipt,
   RemoteTaskArtifactRef,
 } from '@neeko/protocol';
+import { z } from 'zod';
 import { isDeniedChildEnvName, sanitizeChildEnv } from './coding-runner.js';
 import { collectExecutionGitReceipt } from './git-receipt.js';
 import {
@@ -400,6 +403,7 @@ function computeUsageCost(
 interface EgressBudgetFetchResult {
   readonly abortReason?: 'budget_exceeded';
   readonly sessionId?: string;
+  readonly requireUsage?: boolean;
 }
 
 interface EgressBudgetHooks {
@@ -438,6 +442,7 @@ function createOpenAiCompatibleEgressModels(options: {
 }): Models {
   const providerId = options.providerId ?? 'neeko-egress';
   const pricing = resolveModelPricing(options.modelId);
+  const limit = process.env.NEEKO_CODING_MAX_TOKENS?.trim() ?? '';
   const model: Model<'openai-completions'> = {
     id: options.modelId,
     name: options.modelId,
@@ -453,7 +458,8 @@ function createOpenAiCompatibleEgressModels(options: {
     },
     reasoning: false,
     contextWindow: 128_000,
-    maxTokens: 4_096,
+    maxTokens:
+      /^[1-9]\d*$/.test(limit) && Number.isSafeInteger(Number(limit)) ? Number(limit) : 4_096,
   };
 
   const apiHandler: ProviderStreams = {
@@ -500,6 +506,65 @@ function extractTextFromMessageContent(
     .map((part) => (part.type === 'text' ? (part.text ?? '') : ''))
     .filter((t) => t.length > 0)
     .join('\n');
+}
+
+const completionMessage = z.object({
+  role: z.literal('assistant').optional(),
+  content: z.string().nullish(),
+  tool_calls: z
+    .array(
+      z.object({
+        id: z.string().trim().min(1),
+        type: z.literal('function').optional(),
+        function: z.object({ name: z.string().trim().min(1), arguments: z.string() }),
+      }),
+    )
+    .nullish(),
+});
+
+function readCompletion(
+  choice: unknown,
+  tools: ReturnType<typeof getCurrentTools>,
+): Pick<AssistantMessage, 'content'> & { stopReason: 'stop' | 'toolUse' } {
+  if (!choice || typeof choice !== 'object' || !('finish_reason' in choice)) {
+    throw new Error('model_invalid_choice');
+  }
+  // pi-durable treats a native `length` stop as a successful answer.
+  const finish = choice.finish_reason;
+  if (finish === 'length') throw new Error('model_response_truncated');
+  if (finish === 'content_filter') throw new Error('model_content_filtered');
+  if (finish !== 'stop' && finish !== 'tool_calls') throw new Error('model_invalid_finish_reason');
+  const parsed = completionMessage.safeParse('message' in choice ? choice.message : undefined);
+  if (!parsed.success) throw new Error('model_invalid_message');
+  const { content: text, tool_calls: calls } = parsed.data;
+  if ((finish === 'tool_calls') !== Boolean(calls?.length)) {
+    throw new Error('model_invalid_tool_calls');
+  }
+  const content: AssistantMessage['content'] = [];
+  if (text?.trim()) content.push({ type: 'text', text });
+  const ids = new Set<string>();
+  for (const call of calls ?? []) {
+    if (ids.has(call.id)) throw new Error('model_invalid_tool_calls');
+    ids.add(call.id);
+    const args: unknown = parseJsonSafe(call.function.arguments, null);
+    if (!args || typeof args !== 'object' || Array.isArray(args)) {
+      throw new Error('model_invalid_tool_arguments');
+    }
+    const block: ToolCall = {
+      type: 'toolCall',
+      id: call.id,
+      name: call.function.name,
+      arguments: args as ToolCall['arguments'],
+    };
+    try {
+      validateToolCall(tools, block);
+    } catch {
+      throw new Error('model_invalid_tool_arguments');
+    }
+    content.push(block);
+  }
+  if (!content.length) throw new Error('model_empty_response');
+  return { content, stopReason: finish === 'tool_calls' ? 'toolUse' : 'stop' };
 }
 
 function streamOpenAiCompatible(
@@ -592,19 +657,12 @@ function streamOpenAiCompatible(
       }
     }
 
-    const firstSystem = context.messages.find((m) => m.role === 'system');
-    const toolsPayload =
-      firstSystem && firstSystem.role === 'system' && firstSystem.toolsAdded
-        ? firstSystem.toolsAdded.map((t) => ({
-            type: 'function',
-            function: {
-              name: t.name,
-              description: t.description,
-              parameters: t.parameters,
-            },
-          }))
-        : undefined;
-
+    const tools = getCurrentTools(context.messages);
+    const toolsPayload = tools.map(({ name, description, parameters }) => ({
+      type: 'function',
+      function: { name, description, parameters },
+    }));
+    let usage = createZeroUsage();
     try {
       const response = await fetch(`${baseUrl}/chat/completions`, {
         method: 'POST',
@@ -616,7 +674,8 @@ function streamOpenAiCompatible(
         body: JSON.stringify({
           model: model.id,
           messages: messagesPayload,
-          ...(toolsPayload && toolsPayload.length > 0 ? { tools: toolsPayload } : {}),
+          ...(toolsPayload.length > 0 ? { tools: toolsPayload } : {}),
+          max_tokens: model.maxTokens,
           stream: false,
         }),
         signal: options?.signal,
@@ -624,13 +683,42 @@ function streamOpenAiCompatible(
 
       if (!response.ok) {
         const errBody = await response.text().catch(() => '');
+        try {
+          const errorData = JSON.parse(errBody) as {
+            usage?: { prompt_tokens?: unknown; completion_tokens?: unknown; total_tokens?: unknown };
+          };
+          const errorUsage = errorData.usage;
+          const validCount = (n: unknown): n is number =>
+            typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
+          if (
+            errorUsage &&
+            validCount(errorUsage.prompt_tokens) &&
+            validCount(errorUsage.completion_tokens) &&
+            validCount(errorUsage.total_tokens) &&
+            errorUsage.total_tokens === errorUsage.prompt_tokens + errorUsage.completion_tokens
+          ) {
+            usage = {
+              input: errorUsage.prompt_tokens,
+              output: errorUsage.completion_tokens,
+              totalTokens: errorUsage.total_tokens,
+              cacheRead: 0,
+              cacheWrite: 0,
+              cost: computeUsageCost(model.cost, {
+                input: errorUsage.prompt_tokens,
+                output: errorUsage.completion_tokens,
+              }),
+            };
+          }
+        } catch {
+          // Preserve the transport error when the provider body is not JSON.
+        }
         const errorMsg: AssistantMessage = {
           role: 'assistant',
           content: [{ type: 'text', text: '' }],
           api: model.api,
           provider: model.provider,
           model: model.id,
-          usage: createZeroUsage(),
+          usage,
           stopReason: 'error',
           errorMessage: `HTTP ${response.status}: ${errBody.slice(0, 300)}`,
           timestamp: startedAt,
@@ -640,50 +728,18 @@ function streamOpenAiCompatible(
         return;
       }
 
-      const data = (await response.json()) as {
-        choices?: Array<{
-          finish_reason?: string;
-          message?: {
-            content?: string | null;
-            tool_calls?: Array<{
-              id?: string;
-              function?: { name?: string; arguments?: string };
-            }>;
-          };
-        }>;
-        usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
-      };
-
-      const choice = data.choices?.[0];
-      const msg = choice?.message;
-      const blocks: AssistantMessage['content'] = [];
-      if (typeof msg?.content === 'string' && msg.content.length > 0) {
-        blocks.push({ type: 'text', text: msg.content });
-      }
-      const rawToolCalls = msg?.tool_calls ?? [];
-      for (let i = 0; i < rawToolCalls.length; i += 1) {
-        const tc = rawToolCalls[i]!;
-        let parsedArgs: Record<string, unknown> = {};
-        if (typeof tc.function?.arguments === 'string' && tc.function.arguments.trim().length > 0) {
-          try {
-            parsedArgs = JSON.parse(tc.function.arguments) as Record<string, unknown>;
-          } catch {
-            parsedArgs = {};
-          }
-        }
-        blocks.push({
-          type: 'toolCall',
-          id: tc.id || `tc_${i}_${crypto.randomUUID().slice(0, 6)}`,
-          name: tc.function?.name || 'unknown',
-          arguments: parsedArgs as ToolCall['arguments'],
-        });
-      }
-      if (blocks.length === 0) {
-        blocks.push({ type: 'text', text: '' });
-      }
-
-      const inputTokens = data.usage?.prompt_tokens ?? 0;
-      const outputTokens = data.usage?.completion_tokens ?? 0;
+      const data = (await response.json().catch(() => null)) as {
+        choices?: unknown;
+        usage?: { prompt_tokens?: unknown; completion_tokens?: unknown; total_tokens?: unknown };
+      } | null;
+      if (!data || typeof data !== 'object') throw new Error('model_invalid_response');
+      // Account for every valid count, even when the response is unusable.
+      const { prompt_tokens, completion_tokens, total_tokens } = data.usage ?? {};
+      const validCount = (n: unknown): n is number =>
+        typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
+      const input = validCount(prompt_tokens) ? prompt_tokens : 0;
+      const output = validCount(completion_tokens) ? completion_tokens : 0;
+      const totalTokens = input + output;
       const hasModelCost =
         model.cost &&
         (model.cost.input > 0 ||
@@ -691,27 +747,36 @@ function streamOpenAiCompatible(
           model.cost.cacheRead > 0 ||
           model.cost.cacheWrite > 0);
       const pricing = hasModelCost ? model.cost : resolveModelPricing(model.id);
-      const usageCost = computeUsageCost(pricing, {
-        input: inputTokens,
-        output: outputTokens,
+      usage = {
+        input,
+        output,
+        totalTokens,
         cacheRead: 0,
         cacheWrite: 0,
-      });
-      const stopReason = rawToolCalls.length > 0 ? 'toolUse' : 'stop';
+        cost: computeUsageCost(pricing, { input, output }),
+      };
+      if (budgetFetchResult?.requireUsage) {
+        if (data.usage == null) throw new Error('model_missing_usage');
+        if (
+          !validCount(prompt_tokens) ||
+          !validCount(completion_tokens) ||
+          !validCount(total_tokens) ||
+          total_tokens !== totalTokens
+        ) {
+          throw new Error('model_invalid_usage');
+        }
+      }
+      if (!Array.isArray(data.choices) || data.choices.length !== 1) {
+        throw new Error('model_invalid_choice');
+      }
+      const { content, stopReason } = readCompletion(data.choices[0], tools);
       const finalMsg: AssistantMessage = {
         role: 'assistant',
-        content: blocks,
+        content,
         api: model.api,
         provider: model.provider,
         model: model.id,
-        usage: {
-          input: inputTokens,
-          output: outputTokens,
-          cacheRead: 0,
-          cacheWrite: 0,
-          totalTokens: data.usage?.total_tokens ?? inputTokens + outputTokens,
-          cost: usageCost,
-        },
+        usage,
         stopReason,
         timestamp: startedAt,
       };
@@ -731,11 +796,11 @@ function streamOpenAiCompatible(
     } catch (err) {
       const errorMsg: AssistantMessage = {
         role: 'assistant',
-        content: [{ type: 'text', text: '' }],
+        content: [],
         api: model.api,
         provider: model.provider,
         model: model.id,
-        usage: createZeroUsage(),
+        usage,
         stopReason: options?.signal?.aborted ? 'aborted' : 'error',
         errorMessage: err instanceof Error ? err.message : String(err),
         timestamp: startedAt,
@@ -1134,7 +1199,7 @@ export class PiDurableSessionDriver implements DurableSessionDriver {
                 this.failSessionBudgetExceededSync(record);
                 return { abortReason: 'budget_exceeded', sessionId: record.sessionId };
               }
-              return { sessionId: record.sessionId };
+              return { sessionId: record.sessionId, requireUsage: record.budgetUsd !== null };
             },
             afterTurnUsage: (resolvedSessionId, message) => {
               if (!resolvedSessionId) return false;
@@ -1155,6 +1220,8 @@ export class PiDurableSessionDriver implements DurableSessionDriver {
         {
           models,
           registry,
+          // A received or interrupted completion can already be billable.
+          settings: { retry: { enabled: false } },
           env: (target) => {
             const cwd = target.cwd || this.options.workspaceRoot;
             fs.mkdirSync(cwd, { recursive: true });
@@ -1737,7 +1804,15 @@ export class PiDurableSessionDriver implements DurableSessionDriver {
         // Preserve git_worktree workspace & branch on clean exit (`exited`) so
         // self_dev commits/diffs remain available for review and PR creation.
       } else {
-        const reason = settled.status === 'unanswered' ? settled.reason : 'unknown';
+        const reason =
+          settled.status === 'unanswered' &&
+          settled.reason === 'model_error' &&
+          typeof settled.detail === 'string' &&
+          /^model_[a-z_]+$/.test(settled.detail)
+            ? settled.detail
+            : settled.status === 'unanswered'
+              ? settled.reason
+              : 'unknown';
         const isAborted = reason === 'aborted';
         record.status = isAborted ? 'cancelled' : 'failed';
         record.exitCode = isAborted ? null : 1;

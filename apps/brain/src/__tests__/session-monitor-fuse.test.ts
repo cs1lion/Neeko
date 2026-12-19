@@ -401,6 +401,8 @@ describe('SessionMonitor, USD Hard Fuse, and Prompt Cache Prefix Stability', () 
           }
           if (toolName === 'tasks.cancel') {
             cancelCalls.push(args);
+            // A signed callback can observe a later turn while cancel is in flight.
+            brainStore.recordSessionUsage('job_fuse', { costUsdMicros: 1_600 });
             return {
               isError: false,
               text: JSON.stringify({
@@ -431,7 +433,7 @@ describe('SessionMonitor, USD Hard Fuse, and Prompt Cache Prefix Stability', () 
       const updated = brainStore.getAgentSession('sess_fuse');
       expect(updated?.status).toBe('failed');
       expect(updated?.errorMessage).toBe('budget_exceeded');
-      expect(updated?.costUsdMicros).toBe(1_500);
+      expect(updated?.costUsdMicros).toBe(1_600);
       expect(updated?.endedAt).not.toBeNull();
 
       expect(fuseMilestones).toHaveLength(1);

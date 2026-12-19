@@ -30,6 +30,7 @@ export interface DurableSessionInspection {
   readonly tail: string;
   readonly exitCode: number | null;
   readonly artifactRefs: readonly RemoteTaskArtifactRef[];
+  readonly usage?: CodingRunnerUsage;
   readonly workspaceDir?: string;
   readonly worktreeBranch?: string | null;
   readonly gitReceipt?: ExecutionGitReceipt | null;
@@ -54,7 +55,11 @@ export interface CodingRunnerContext {
   readonly workspaceMode?: 'dir' | 'git_worktree';
   readonly budgetUsd?: number;
   readonly timeoutMs?: number;
-  emitProgress(summary: string, artifactRefs?: RemoteTaskArtifactRef[]): Promise<void>;
+  emitProgress(
+    summary: string,
+    artifactRefs?: RemoteTaskArtifactRef[],
+    usage?: CodingRunnerUsage,
+  ): Promise<void>;
   requestApproval(req: {
     actionType: string;
     target: string;
@@ -67,8 +72,15 @@ export interface CodingRunnerContext {
 export interface CodingRunnerResult {
   readonly summary: string;
   readonly artifactRefs: readonly RemoteTaskArtifactRef[];
+  readonly usage?: CodingRunnerUsage;
   readonly gitReceipt?: ExecutionGitReceipt | null;
   readonly verificationReceipt?: ExecutionVerificationReceipt | null;
+}
+
+export interface CodingRunnerUsage {
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly costUsdMicros: number;
 }
 
 export interface CodingRunnerAdapter {
@@ -118,6 +130,7 @@ const DENIED_ENV_NAMES: ReadonlySet<string> = new Set([
 
 const DENIED_ENV_PREFIXES = [
   'NEEKO_MCP_', // host auth token, callback HMAC secret, state/workspace dirs
+  'NEEKO_RESEARCH_',
   'NEEKO_SANDBOX_', // sandbox worker bearer token
   'NEEKO_LLM_',
   'NEEKO_OWNER_',

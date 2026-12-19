@@ -339,6 +339,61 @@ describe('RemoteTaskCoordinator (Phase 3 #37)', () => {
     brainStore.close();
   });
 
+  it('persists callback usage into the linked session and charges each cumulative delta once', async () => {
+    const clock = createFixedClock('2026-11-28T00:00:00.000Z');
+    clock.advanceMs(15 * 3600_000);
+    const brainStore = new SqliteBrainStore({
+      dbPath: path.join(tmpDir, 'usage.sqlite'),
+      clock,
+      timezone: 'Asia/Shanghai',
+    });
+    brainStore.init();
+    const host = new MockHostPlugin();
+    const coordinator = makeCoordinator(brainStore, host, clock);
+    const submitted = await coordinator.submitTask({ toolName: 'coding.run_task', domain: 'coding' });
+
+    const base = {
+      jobId: submitted.jobId,
+      requestId: submitted.requestId,
+      kind: 'progress' as const,
+      summary: '运行中',
+      costUsdMicros: 125,
+      inputTokens: 10,
+      outputTokens: 5,
+    };
+    await coordinator.handleTaskEvent(evt(base));
+    clock.advanceMs(2 * 3600_000);
+    brainStore.recordSessionUsage(submitted.jobId, { costUsdMicros: 150 });
+    await coordinator.handleTaskEvent(
+      evt({ ...base, eventId: 'evt_usage_2', costUsdMicros: 200, inputTokens: 20 }),
+    );
+    await coordinator.handleTaskEvent(
+      evt({
+        ...base,
+        eventId: 'evt_usage_done',
+        kind: 'completed',
+        summary: '完成',
+        artifactRefs: [],
+        costUsdMicros: 200,
+        inputTokens: 20,
+        outputTokens: 8,
+      }),
+    );
+
+    const session = brainStore.getAgentSessionByJobId(submitted.jobId);
+    expect(brainStore.getRemoteTask(submitted.jobId)?.status).toBe('completed');
+    // The session lifecycle is projected separately by GovernedBrain or the monitor.
+    expect(session).toMatchObject({
+      status: 'queued',
+      costUsdMicros: 200,
+      inputTokens: 20,
+      outputTokens: 8,
+    });
+    expect(brainStore.getDailyUsdUsage('2026-11-28').costUsdMicros).toBe(125);
+    expect(brainStore.getDailyUsdUsage('2026-11-29').costUsdMicros).toBe(75);
+    brainStore.close();
+  });
+
   it('cancel and steer mid-flight sync local state from acks', async () => {
     const clock = createFixedClock('2026-11-28T00:00:00.000Z');
     const brainStore = new SqliteBrainStore({ dbPath: path.join(tmpDir, 'b.sqlite'), clock });
@@ -377,8 +432,13 @@ describe('RemoteTaskCoordinator (Phase 3 #37)', () => {
       domain: 'coding',
       ttlMs: 30_000,
     });
-    // Lost-callback task: host actually finished, but the webhook never arrived.
-    const lost = await coordinator.submitTask({ toolName: 'browser.run_task', domain: 'browser' });
+    // Lost-callback task: host actually finished during Brain sleep (past expiresAt),
+    // so reconcile MUST poll tasks.status before expiring local rows.
+    const lost = await coordinator.submitTask({
+      toolName: 'browser.run_task',
+      domain: 'browser',
+      ttlMs: 30_000,
+    });
     host.jobs.set(lost.jobId, {
       status: 'completed',
       summary: '网页回复已发送',

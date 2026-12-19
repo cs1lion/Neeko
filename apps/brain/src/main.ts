@@ -80,7 +80,7 @@ async function main(): Promise<void> {
   const memoryStore = new FileMemoryStore({ rootDir: path.join(dataRoot, 'memory') });
   const brainDbPath = path.join(dataRoot, 'brain', 'brain.sqlite');
   const memoryDbPath = path.join(dataRoot, 'memory', 'memory.sqlite');
-  const splitBrainStore = new SplitBrainStore({ brainDbPath, memoryDbPath });
+  const splitBrainStore = new SplitBrainStore({ brainDbPath, memoryDbPath, timezone });
   // Core runtime components are still typed against the concrete SqliteBrainStore
   // class; SplitBrainStore delegates its entire control-plane/remote-task surface.
   const brainStore = splitBrainStore as unknown as SqliteBrainStore;

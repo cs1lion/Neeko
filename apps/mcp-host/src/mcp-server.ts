@@ -127,6 +127,9 @@ export function buildHostMcpServer(jobManager: JobManager): McpServer {
         status: job.status,
         summary: job.summary,
         artifactRefs: job.artifactRefs,
+        costUsdMicros: job.costUsdMicros,
+        inputTokens: job.inputTokens,
+        outputTokens: job.outputTokens,
         errorMessage: job.errorMessage,
         // Recovery channel: if the signed `need_approval` webhook was lost, the
         // Brain rebuilds the approval from this snapshot and still needs the
@@ -155,7 +158,7 @@ export function buildHostMcpServer(jobManager: JobManager): McpServer {
     },
     async (raw: Record<string, unknown>) => {
       const input = RemoteTaskCancelInputSchema.parse(raw);
-      return jsonResult(jobManager.cancel(input.jobId, input.reason));
+      return jsonResult(await jobManager.cancel(input.jobId, input.reason));
     },
   );
 

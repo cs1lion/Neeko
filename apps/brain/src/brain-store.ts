@@ -44,6 +44,7 @@ import {
   type RemoteTask,
   type RemoteTaskArtifactRef,
   type RemoteTaskStatus,
+  type RemoteTaskUsage,
   type RoomAmbientState,
   type Timer,
 } from '@neeko/protocol';
@@ -53,7 +54,7 @@ import {
   tokenizeForFtsIndex,
   type NodeSqlite,
 } from '@neeko/memory';
-import { computeNextCronFireAt } from './cron.js';
+import { computeNextCronFireAt, getLocalDateParts } from './cron.js';
 
 export class LeaseLostError extends Error {
   constructor(message = 'Worker lease lost or superseded') {
@@ -294,6 +295,7 @@ export interface BrainStore {
 }
 
 export interface SqliteBrainStoreOptions {
+  readonly timezone?: string;
   readonly dbPath: string;
   readonly clock?: Clock;
 }
@@ -304,8 +306,10 @@ export class SqliteBrainStore implements BrainStore {
   private db: NodeSqlite.DatabaseSync | null = null;
   private readonly stmtCache = new Map<string, NodeSqlite.StatementSync>();
   private mentalSlotsRevision = 0;
+  private readonly timezone: string;
 
   constructor(options: SqliteBrainStoreOptions) {
+    this.timezone = options.timezone ?? 'UTC';
     this.dbPath = options.dbPath;
     this.clock = options.clock ?? systemClock;
   }
@@ -1497,6 +1501,54 @@ export class SqliteBrainStore implements BrainStore {
     return row ? this.mapRemoteTaskRow(row) : null;
   }
 
+  public usageDate(): string {
+    const { year, month, day } = getLocalDateParts(this.clock.now(), this.timezone);
+    return [year, String(month).padStart(2, '0'), String(day).padStart(2, '0')].join('-');
+  }
+
+  public recordSessionUsage(
+    jobId: string,
+    usage: Partial<RemoteTaskUsage>,
+    dateStr = this.usageDate(),
+  ): void {
+    this.runInTransaction((db) => this.applySessionUsage(db, jobId, usage, dateStr));
+  }
+
+  // Both callbacks and polling report cumulative counters. Charge only the
+  // delta, atomically with the counters. Leave lifecycle changes to projection.
+  private applySessionUsage(
+    db: NodeSqlite.DatabaseSync,
+    jobId: string,
+    usage: Partial<RemoteTaskUsage>,
+    dateStr?: string,
+  ): void {
+    if (
+      usage.costUsdMicros === undefined &&
+      usage.inputTokens === undefined &&
+      usage.outputTokens === undefined
+    ) {
+      return;
+    }
+    const session = this.getAgentSessionByJobIdWithDb(db, jobId);
+    if (!session) return;
+    const cost = Math.max(session.costUsdMicros, usage.costUsdMicros ?? 0);
+    const input = Math.max(session.inputTokens, usage.inputTokens ?? 0);
+    const output = Math.max(session.outputTokens, usage.outputTokens ?? 0);
+    if (
+      cost === session.costUsdMicros &&
+      input === session.inputTokens &&
+      output === session.outputTokens
+    ) {
+      return;
+    }
+    db.prepare(
+      'UPDATE agent_sessions SET cost_usd_micros = ?, input_tokens = ?, output_tokens = ? WHERE session_id = ?',
+    ).run(cost, input, output, session.sessionId);
+    if (cost > session.costUsdMicros && session.mode !== 'self_dev') {
+      this.incrementDailyUsd(dateStr ?? this.usageDate(), cost - session.costUsdMicros);
+    }
+  }
+
   public getRemoteTaskByRequestId(requestId: string): RemoteTask | null {
     return this.getRemoteTaskByRequestIdWithDb(this.getDb(), requestId);
   }
@@ -1510,6 +1562,9 @@ export class SqliteBrainStore implements BrainStore {
     patch: {
       summary?: string;
       artifactRefs?: RemoteTaskArtifactRef[];
+      costUsdMicros?: number;
+      inputTokens?: number;
+      outputTokens?: number;
       approvalId?: string | null;
       errorMessage?: string | null;
       expiresAt?: string | null;
@@ -1557,6 +1612,7 @@ export class SqliteBrainStore implements BrainStore {
         updatedAt: nowIso,
       });
 
+      this.applySessionUsage(db, jobId, patch);
       db.prepare(
         `UPDATE remote_tasks
          SET status = ?, summary = ?, artifact_refs_json = ?, approval_id = ?,
@@ -1840,6 +1896,18 @@ export class SqliteBrainStore implements BrainStore {
       )
       .get(requestId) as Parameters<SqliteBrainStore['mapRemoteTaskRow']>[0] | undefined;
     return row ? this.mapRemoteTaskRow(row) : null;
+  }
+
+  private getAgentSessionByJobIdWithDb(
+    db: NodeSqlite.DatabaseSync,
+    jobId: string,
+  ): AgentSessionRecord | null {
+    const row = db
+      .prepare(
+        'SELECT * FROM agent_sessions WHERE job_id = ? ORDER BY updated_at DESC, rowid DESC LIMIT 1',
+      )
+      .get(jobId) as Parameters<SqliteBrainStore['mapAgentSessionRow']>[0] | undefined;
+    return row ? this.mapAgentSessionRow(row) : null;
   }
 
   private mapRemoteTaskRow(row: {
@@ -2941,21 +3009,24 @@ export class SqliteBrainStore implements BrainStore {
     };
   }
 
+  private incrementDailyUsd(dateStr: string, delta: number): void {
+    this.prepareCached(
+      `INSERT INTO daily_usd_usage (date_str, cost_usd_micros, requests, updated_at)
+       VALUES (?, ?, 1, ?)
+       ON CONFLICT(date_str) DO UPDATE SET
+         cost_usd_micros = daily_usd_usage.cost_usd_micros + excluded.cost_usd_micros,
+         requests = daily_usd_usage.requests + 1,
+         updated_at = excluded.updated_at`,
+    ).run(dateStr, delta, this.clock.nowIso());
+  }
+
   public addDailyUsdUsage(dateStr: string, deltaCostUsdMicros: number): DailyUsdUsage {
     const delta = Number.isFinite(deltaCostUsdMicros)
       ? Math.max(0, Math.floor(deltaCostUsdMicros))
       : 0;
-    const nowIso = this.clock.nowIso();
 
     return this.runInTransaction(() => {
-      this.prepareCached(
-        `INSERT INTO daily_usd_usage (date_str, cost_usd_micros, requests, updated_at)
-         VALUES (?, ?, 1, ?)
-         ON CONFLICT(date_str) DO UPDATE SET
-           cost_usd_micros = daily_usd_usage.cost_usd_micros + excluded.cost_usd_micros,
-           requests = daily_usd_usage.requests + 1,
-           updated_at = excluded.updated_at`,
-      ).run(dateStr, delta, nowIso);
+      this.incrementDailyUsd(dateStr, delta);
 
       const row = this.prepareCached(
         'SELECT date_str, cost_usd_micros, requests FROM daily_usd_usage WHERE date_str = ?',

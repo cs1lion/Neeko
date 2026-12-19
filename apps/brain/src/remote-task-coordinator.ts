@@ -11,12 +11,14 @@ import {
   RemoteTaskSteerInputSchema,
   RemoteTaskSubmitInputSchema,
   RemoteTaskSubmitOutputSchema,
+  RemoteTaskUsageSchema,
   systemClock,
   type AgentSessionMode,
   type AgentSessionRecord,
   type Clock,
   type RemoteTask,
   type RemoteTaskArtifactRef,
+  type RemoteTaskControlAck,
   type RemoteTaskEvent,
   type UnifiedProjectionBusPort,
 } from '@neeko/protocol';
@@ -305,6 +307,7 @@ export class RemoteTaskCoordinator {
     }
 
     const patch: Parameters<RemoteTaskStore['transitionRemoteTaskStatus']>[2] = {};
+    Object.assign(patch, RemoteTaskUsageSchema.partial().parse(event));
     if (event.kind === 'progress') {
       patch.summary = event.summary;
       if (event.artifactRefs.length > 0) patch.artifactRefs = event.artifactRefs;
@@ -341,9 +344,11 @@ export class RemoteTaskCoordinator {
       }
     } else if (event.kind === 'failed') {
       patch.summary = event.summary.length > 0 ? event.summary : '远程任务失败';
+      if (event.artifactRefs.length > 0) patch.artifactRefs = event.artifactRefs;
       patch.errorMessage = event.errorMessage;
     } else {
       patch.summary = event.reason.length > 0 ? `已取消：${event.reason}` : '已取消';
+      if (event.artifactRefs.length > 0) patch.artifactRefs = event.artifactRefs;
     }
 
     const { applied, task } = this.brainStore.transitionRemoteTaskStatus(
@@ -376,7 +381,7 @@ export class RemoteTaskCoordinator {
         priority: event.kind === 'failed' ? 'high' : 'normal',
         approvalId: null,
         artifactRefs:
-          event.kind === 'cancelled' ? (task?.artifactRefs ?? []) : event.artifactRefs,
+          event.artifactRefs.length > 0 ? event.artifactRefs : (task?.artifactRefs ?? []),
         errorMessage: event.kind === 'failed' ? event.errorMessage : null,
       });
     }
@@ -540,12 +545,14 @@ export class RemoteTaskCoordinator {
     }
     if (ack.status === 'failed') {
       const { applied, task } = this.brainStore.transitionRemoteTaskStatus(jobId, 'failed', {
+        ...RemoteTaskUsageSchema.partial().parse(ack),
         errorMessage: reason ?? 'cancel_reported_failure',
         summary: '取消时远端报告任务已失败',
       });
       return { cancelled: applied, task };
     }
     const { applied, task } = this.brainStore.transitionRemoteTaskStatus(jobId, 'cancelled', {
+      ...RemoteTaskUsageSchema.partial().parse(ack),
       summary: reason ? `主人取消了任务：${reason}` : '主人取消了任务',
     });
     return { cancelled: applied, task };
@@ -578,18 +585,6 @@ export class RemoteTaskCoordinator {
       return { expired: [], reconciled: 0 };
     }
 
-    const expired = this.brainStore.expireStaleRemoteTasks();
-    for (const task of expired) {
-      notify?.({
-        kind: 'failed',
-        jobId: task.jobId,
-        summary: `远程任务 ${task.jobId} 超时未完成（${task.toolName}）`,
-        priority: 'high',
-        artifactRefs: task.artifactRefs,
-        errorMessage: 'expired',
-      });
-    }
-
     const activeTasks = this.brainStore.listActiveRemoteTasks();
     for (const task of activeTasks) {
       if (!this.brainStore.getAgentSessionByJobId(task.jobId)) {
@@ -599,7 +594,9 @@ export class RemoteTaskCoordinator {
 
     const nowMs = this.clock.nowMs();
     const stale = activeTasks.filter(
-      (task) => nowMs - Date.parse(task.updatedAt) >= this.stalePollAfterMs,
+      (task) =>
+        (task.expiresAt && Date.parse(task.expiresAt) <= nowMs) ||
+        nowMs - Date.parse(task.updatedAt) >= this.stalePollAfterMs,
     );
 
     let reconciled = 0;
@@ -616,11 +613,15 @@ export class RemoteTaskCoordinator {
           );
           continue;
         }
+        if (output.jobId !== task.jobId) {
+          throw new Error('status_job_mismatch');
+        }
         if (output.status === task.status) {
           // Still in the same state; refresh updatedAt so the next poll waits
           // a full stalePollAfterMs window instead of hammering the host.
           this.brainStore.transitionRemoteTaskStatus(task.jobId, task.status, {
             summary: output.summary.length > 0 ? output.summary : task.summary,
+            ...RemoteTaskUsageSchema.partial().parse(output),
           });
           continue;
         }
@@ -655,6 +656,7 @@ export class RemoteTaskCoordinator {
                 kind: statusToEventKind(output.status),
                 summary: output.summary.length > 0 ? output.summary : '状态由 tasks.status 巡检追平',
                 artifactRefs: output.artifactRefs,
+                ...RemoteTaskUsageSchema.partial().parse(output),
                 ...(output.status === 'completed' && output.gitReceipt
                   ? { gitReceipt: output.gitReceipt }
                   : {}),
@@ -674,6 +676,19 @@ export class RemoteTaskCoordinator {
       }
     }
 
+    // Recover completions during Brain sleep before expiring local rows.
+    const expired = this.brainStore.expireStaleRemoteTasks();
+    for (const task of expired) {
+      notify?.({
+        kind: 'failed',
+        jobId: task.jobId,
+        summary: `远程任务 ${task.jobId} 超时未完成（${task.toolName}）`,
+        priority: 'high',
+        artifactRefs: task.artifactRefs,
+        errorMessage: 'expired',
+      });
+    }
+
     return { expired, reconciled };
   }
 
@@ -684,7 +699,7 @@ export class RemoteTaskCoordinator {
   private async callControlAction(
     action: 'tasks.approve' | 'tasks.cancel' | 'tasks.steer',
     args: Record<string, unknown>,
-  ): Promise<{ accepted: boolean; status: RemoteTask['status']; message?: string }> {
+  ): Promise<RemoteTaskControlAck> {
     const { ack } = await this.callControlActionRaw(action, args);
     return ack;
   }
@@ -693,7 +708,7 @@ export class RemoteTaskCoordinator {
     action: 'tasks.approve' | 'tasks.cancel' | 'tasks.steer' | 'tasks.status',
     args: Record<string, unknown>,
   ): Promise<{
-    ack: { accepted: boolean; status: RemoteTask['status']; message?: string };
+    ack: RemoteTaskControlAck;
     raw: Record<string, unknown>;
   }> {
     if (!this.mcpPlugin) {
@@ -708,6 +723,7 @@ export class RemoteTaskCoordinator {
       jobId: String(raw.jobId ?? ''),
       accepted: raw.accepted === undefined ? true : raw.accepted,
       status: raw.status,
+      ...RemoteTaskUsageSchema.partial().parse(raw),
       ...(raw.message !== undefined ? { message: raw.message } : {}),
     });
     return { ack, raw };
