@@ -422,6 +422,28 @@
       "clearHorizontalDrift": true,
       "loopBlendRatio": 0,
       "armSpaceOffsetDeg": 3
+    },
+    "read_note_nod": {
+      "fbx": "read_note_nod__s7__std.fbx",
+      "output": "read_note_nod.vrma",
+      "loop": false,
+      "groundMode": "standing_ground",
+      "channels": ["torsoSpine", "rightArm", "headGaze"],
+      "postureConstraint": "any",
+      "clearHorizontalDrift": true,
+      "loopBlendRatio": 0,
+      "armSpaceOffsetDeg": 3
+    },
+    "tilt_head_curious": {
+      "fbx": "tilt_head_curious__s7__std.fbx",
+      "output": "tilt_head_curious.vrma",
+      "loop": false,
+      "groundMode": "standing_ground",
+      "channels": ["headGaze"],
+      "postureConstraint": "any",
+      "clearHorizontalDrift": true,
+      "loopBlendRatio": 0,
+      "armSpaceOffsetDeg": 3
     }
   }
 }

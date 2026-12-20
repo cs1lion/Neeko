@@ -806,6 +806,32 @@
           "surprised"
         ],
         "triggerContext": "侧头倾耳、专注安静倾听"
+      },
+      "read_note_nod": {
+        "url": "/animations/read_note_nod.vrma",
+        "loop": false,
+        "durationSec": 2.97,
+        "channels": [
+          "torsoSpine",
+          "rightArm",
+          "headGaze"
+        ],
+        "postureConstraint": "any",
+        "priority": 2,
+        "interruptible": true,
+        "triggerContext": "低头看手里的小纸条、轻轻点头"
+      },
+      "tilt_head_curious": {
+        "url": "/animations/tilt_head_curious.vrma",
+        "loop": false,
+        "durationSec": 2.47,
+        "channels": [
+          "headGaze"
+        ],
+        "postureConstraint": "any",
+        "priority": 2,
+        "interruptible": true,
+        "triggerContext": "好奇地歪头打量"
       }
     }
   },

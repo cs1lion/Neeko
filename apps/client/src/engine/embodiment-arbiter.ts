@@ -329,6 +329,22 @@ export const MOTION_SLOT_METADATA: Readonly<Record<ChoreographyMotionSlot, Motio
     loop: false,
     defaultTtlSec: 3.0,
   },
+  read_note_nod: {
+    channels: ['torsoSpine', 'rightArm', 'headGaze'],
+    postureConstraint: 'any',
+    priority: 2,
+    interruptible: true,
+    loop: false,
+    defaultTtlSec: 3.0,
+  },
+  tilt_head_curious: {
+    channels: ['headGaze'],
+    postureConstraint: 'any',
+    priority: 2,
+    interruptible: true,
+    loop: false,
+    defaultTtlSec: 2.5,
+  },
   stage_perform: {
     channels: ALL_FIVE_CHANNELS,
     postureConstraint: 'stand_only',

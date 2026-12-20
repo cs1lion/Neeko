@@ -364,6 +364,8 @@ const KNOWN_MOTION_LABELS: Readonly<Record<BaseMotionSlot, string>> = {
   drink_sip: '抿一口水',
   sigh_relax: '轻叹放松',
   listen_head_tilt: '侧耳倾听',
+  read_note_nod: '看纸条点头',
+  tilt_head_curious: '好奇歪头',
   stage_perform: '舞台演出',
 };
 
