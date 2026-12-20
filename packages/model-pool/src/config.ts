@@ -8,8 +8,14 @@ import type {
 export const GOOGLE_GENERATIVE_BASE_URL = 'https://generativelanguage.googleapis.com';
 export const GOOGLE_OPENAI_COMPAT_BASE_URL =
   'https://generativelanguage.googleapis.com/v1beta/openai';
-export const AGNES_OPENAI_COMPAT_BASE_URL = 'https://api.agnes-ai.cn/v1';
+export const AGNES_OPENAI_COMPAT_BASE_URL = 'https://apihub.agnes-ai.com/v1';
 export const AGNES_FREE_MODELS = ['agnes-3.0-flash'] as const;
+export const OPENROUTER_OPENAI_COMPAT_BASE_URL = 'https://openrouter.ai/api/v1';
+export const OPENROUTER_FREE_MODELS = [
+  'openrouter/free',
+  'z-ai/glm-5.3:free',
+  'google/gemma-4-31b-it:free',
+] as const;
 
 /**
  * Canonical newest → oldest Google Gemini model priority catalog (Handoff §4).
@@ -94,7 +100,10 @@ export function hasGooglePoolKeysInEnv(env: Record<string, string | undefined>):
 }
 
 export function hasOptionalPoolKeysInEnv(env: Record<string, string | undefined>): boolean {
-  return (env.NEEKO_AGNES_API_KEY?.trim() ?? '').length > 0;
+  return (
+    (env.NEEKO_AGNES_API_KEY?.trim() ?? '').length > 0 ||
+    (env.NEEKO_OPENROUTER_API_KEY?.trim() ?? '').length > 0
+  );
 }
 
 /**
@@ -128,6 +137,17 @@ export function buildModelPoolConfigFromEnv(
       provider: 'openai-compatible',
       apiKeyEnv: 'NEEKO_AGNES_API_KEY',
       baseUrl: env.NEEKO_AGNES_BASE_URL?.trim() || AGNES_OPENAI_COMPAT_BASE_URL,
+    };
+  }
+
+  const openRouterKey = env.NEEKO_OPENROUTER_API_KEY?.trim() ?? '';
+  const hasOpenRouter = openRouterKey.length > 0;
+  if (hasOpenRouter) {
+    credentials['openrouter-free'] = {
+      id: 'openrouter-free',
+      provider: 'openai-compatible',
+      apiKeyEnv: 'NEEKO_OPENROUTER_API_KEY',
+      baseUrl: env.NEEKO_OPENROUTER_BASE_URL?.trim() || OPENROUTER_OPENAI_COMPAT_BASE_URL,
     };
   }
 
@@ -207,6 +227,22 @@ export function buildModelPoolConfigFromEnv(
         credentials: ['agnes-free'],
         baseUrl: env.NEEKO_AGNES_BASE_URL?.trim() || AGNES_OPENAI_COMPAT_BASE_URL,
         supportsTools: true,
+        supportsJson: true,
+        supportsVision: false,
+        crossModelCompatible: true,
+        jsonMode: 'auto',
+      });
+    }
+  }
+
+  if (hasOpenRouter) {
+    for (const model of OPENROUTER_FREE_MODELS) {
+      textReasonEntries.push({
+        model,
+        transport: 'openai-compat',
+        credentials: ['openrouter-free'],
+        baseUrl: env.NEEKO_OPENROUTER_BASE_URL?.trim() || OPENROUTER_OPENAI_COMPAT_BASE_URL,
+        supportsTools: model !== 'google/gemma-4-31b-it:free',
         supportsJson: true,
         supportsVision: false,
         crossModelCompatible: true,
