@@ -29,12 +29,17 @@ import {
   type VoiceContextSnapshot,
 } from '@neeko/protocol';
 import { LocalWakeController } from './wake-controller.js';
+import {
+  SelfAwarenessViewResponseSchema,
+  type SelfAwarenessViewResponse,
+} from './self-awareness-proxy.js';
 
 export interface BrainTransport {
   healthCheck(): Promise<boolean>;
   getSnapshot(): Promise<SessionSnapshot>;
   downloadArtifact?(jobId: string, file: string): Promise<Buffer | null>;
   getDeskBrief?(): Promise<DeskBriefResponse>;
+  getSelfAwareness?(): Promise<SelfAwarenessViewResponse>;
   getModels?(): Promise<LlmModelSelectionState>;
   setPreferredModel?(model: string | null): Promise<LlmModelSelectionState>;
   getVoiceContext?(): Promise<VoiceContextSnapshot>;
@@ -195,6 +200,11 @@ export class HttpBrainTransport implements BrainTransport {
   public async getDeskBrief(): Promise<DeskBriefResponse> {
     const data = await this.requestJson('/internal/desk-brief', { method: 'GET' });
     return DeskBriefResponseSchema.parse(data);
+  }
+
+  public async getSelfAwareness(): Promise<SelfAwarenessViewResponse> {
+    const data = await this.requestJson('/internal/self-awareness', { method: 'GET' });
+    return SelfAwarenessViewResponseSchema.parse(data);
   }
 
   public async getModels(): Promise<LlmModelSelectionState> {

@@ -13,7 +13,22 @@ import {
 } from '@neeko/protocol';
 import { z } from 'zod';
 import type { ModelPoolSnapshot } from '@neeko/model-pool';
-import type { GovernedBrain } from './governed-brain.js';
+import {
+  DEFAULT_PROACTIVE_COOLDOWN_MS,
+  DEFAULT_PROACTIVE_DAILY_CAP,
+  QUIET_HOUR_END,
+  QUIET_HOUR_START,
+  computeMoodResidue,
+  getProactiveGateStatus,
+  groupSelfProfileEntriesByAxis,
+  listProfileHistory,
+  type MoodResidue,
+  type ProactiveGateStatus,
+  type ProfileHistoryEntry,
+  type SelfProfileAxis,
+  type SelfProfileEntry,
+} from '@neeko/memory';
+import type { GovernedBrain, SelfAwarenessView } from './governed-brain.js';
 import type { SelfEvoOrchestrator } from './self-evo-orchestrator.js';
 import {
   InvalidJsonBodyError,
@@ -94,6 +109,13 @@ function safeDecodePathParam(raw: string): string | null {
   } catch {
     return null;
   }
+}
+
+export interface SelfAwarenessHttpResponse extends SelfAwarenessView {
+  readonly entriesByAxis: Readonly<Record<SelfProfileAxis, readonly SelfProfileEntry[]>>;
+  readonly residue: MoodResidue | null;
+  readonly gateStatus: ProactiveGateStatus;
+  readonly profileHistory: readonly ProfileHistoryEntry[];
 }
 
 export class BrainHttpServer {
@@ -248,7 +270,7 @@ export class BrainHttpServer {
       }
 
       if (method === 'GET' && url.pathname === '/internal/self-awareness') {
-        const view = await this.brain.getSelfAwarenessView();
+        const view = await this.buildSelfAwarenessResponse();
         sendJson(res, 200, view);
         return;
       }
@@ -438,5 +460,71 @@ export class BrainHttpServer {
       }
       sendJson(res, 500, { error: err instanceof Error ? err.message : 'Internal server error' });
     }
+  }
+
+  private async buildSelfAwarenessResponse(): Promise<SelfAwarenessHttpResponse> {
+    const view = await this.brain.getSelfAwarenessView();
+    const entriesByAxis = groupSelfProfileEntriesByAxis(view.profile.entries);
+    const store = typeof this.brain.getStore === 'function' ? this.brain.getStore() : null;
+
+    let residue: MoodResidue | null = view.introspection.mood.residue ?? null;
+    if (residue === null && typeof this.brain.getSnapshot === 'function') {
+      const snapshot = await this.brain.getSnapshot();
+      residue = computeMoodResidue(snapshot.emotionState);
+    }
+
+    const profileHistory: readonly ProfileHistoryEntry[] = store
+      ? listProfileHistory({
+          repository: store,
+          characterId: view.profile.characterId,
+        })
+      : [];
+
+    const rawGateStatus = store
+      ? getProactiveGateStatus({
+          repository: store,
+          nowIso: view.generatedAt,
+        })
+      : null;
+
+    const gateStatus: ProactiveGateStatus = rawGateStatus
+      ? {
+          ...rawGateStatus,
+          allowed: view.gate.allowed,
+          reason: view.gate.reason,
+          ...(view.gate.nextAllowedAtIso
+            ? { nextAllowedAtIso: view.gate.nextAllowedAtIso }
+            : {}),
+          quietHours: {
+            ...rawGateStatus.quietHours,
+            active: view.gate.reason === 'quiet_hours' || rawGateStatus.quietHours.active,
+          },
+        }
+      : {
+          allowed: view.gate.allowed,
+          reason: view.gate.reason,
+          ...(view.gate.nextAllowedAtIso
+            ? { nextAllowedAtIso: view.gate.nextAllowedAtIso }
+            : {}),
+          usedToday: 0,
+          dailyCap: DEFAULT_PROACTIVE_DAILY_CAP,
+          remainingToday: DEFAULT_PROACTIVE_DAILY_CAP,
+          cooldownMs: DEFAULT_PROACTIVE_COOLDOWN_MS,
+          quietHours: {
+            startHour: QUIET_HOUR_START,
+            endHour: QUIET_HOUR_END,
+            active: view.gate.reason === 'quiet_hours',
+            timezone: 'Asia/Shanghai',
+          },
+          lastProactiveAtIso: null,
+        };
+
+    return {
+      ...view,
+      entriesByAxis,
+      residue,
+      gateStatus,
+      profileHistory,
+    };
   }
 }

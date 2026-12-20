@@ -2,12 +2,20 @@ import { createFixedClock, type EmotionState } from '@neeko/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SqliteMemoryRepository } from '../index.js';
 import {
+  MAX_PROFILE_SNAPSHOTS,
   addIdea,
   buildIntrospectionContext,
   commitProactiveMessage,
   compileSelfProfile,
+  computeMoodResidue,
   evaluateProactiveGate,
+  getProactiveGateStatus,
+  groupSelfProfileEntriesByAxis,
   listIdeas,
+  listProfileHistory,
+  recordProactiveIdea,
+  rollbackProfileToRevision,
+  snapshotSelfProfile,
   updateIdeaStatus,
 } from '../engine/self-awareness.js';
 
@@ -430,5 +438,195 @@ describe('Self-awareness M1: profile, introspection, idea book, proactive gate',
         dailyCap: 1,
       }).allowed,
     ).toBe(true);
+  });
+
+  it('groups MindMem+ self-profile entries by axis with slotKey and computes mood residue', () => {
+    const repo = createRepo();
+    seedWithSlots(repo);
+
+    const profile = compileSelfProfile({ repository: repo, nowIso: EVENING_NOW });
+    const grouped = groupSelfProfileEntriesByAxis(profile.entries);
+    expect(grouped.identity.length).toBeGreaterThanOrEqual(1);
+    expect(grouped.capability_boundary).toHaveLength(2);
+    expect(grouped.preference).toHaveLength(1);
+    expect(grouped.preference[0]?.slotKey).toBe('user.preference_life');
+    expect(grouped.stance).toHaveLength(1);
+    expect(grouped.stance[0]?.slotKey).toBe('role.values_principles');
+    expect(grouped.relationship).toHaveLength(2);
+
+    const mood = makeMood();
+    const residue = computeMoodResidue(mood);
+    expect(residue).toEqual({ dValence: 0.15, dArousal: 0.15, dAffection: 0.1 });
+
+    const ctx = buildIntrospectionContext({
+      repository: repo,
+      moodState: mood,
+      nowIso: EVENING_NOW,
+    });
+    expect(ctx.mood.baseline).toEqual(mood.baseline);
+    expect(ctx.mood.residue).toEqual(residue);
+  });
+
+  it('snapshots MindMem+ revisions bounded at N=10 and supports safe reversible rollback', () => {
+    const repo = createRepo();
+    seedWithSlots(repo);
+
+    // Revision 1: 热大麦茶
+    const r1 = snapshotSelfProfile({
+      repository: repo,
+      nowIso: EVENING_NOW,
+      source: 'mindmem_snapshot',
+    });
+    expect(r1.revision).toBe(1);
+    expect(listProfileHistory({ repository: repo })).toHaveLength(0);
+    expect(r1.entries.some((e) => e.summary === '喜欢喝热大麦茶')).toBe(true);
+
+    // Update MindMem+ slot and snapshot revisions 2..12 (should retain newest 10 in history)
+    for (let rev = 2; rev <= 12; rev += 1) {
+      const ts = new Date(Date.parse(EVENING_NOW) + rev * 60_000).toISOString();
+      repo.upsertMentalStateSlot({
+        slotKey: 'user.preference_life',
+        summaryText: `偏好版本 ${rev}`,
+        epistemicKind: 'observation',
+        confidence: 0.85,
+        provenanceEpisodeIds: ['ep_trusted'],
+        updatedAt: ts,
+        items: [
+          {
+            text: `偏好版本 ${rev}`,
+            epistemicKind: 'observation',
+            confidence: 0.85,
+            episodeIds: ['ep_trusted'],
+            updatedAt: ts,
+          },
+        ],
+      });
+      const snap = snapshotSelfProfile({
+        repository: repo,
+        nowIso: ts,
+        source: rev % 2 === 0 ? 'dreaming' : 'mindmem_snapshot',
+      });
+      expect(snap.revision).toBe(rev);
+    }
+
+    const history = listProfileHistory({ repository: repo });
+    expect(history).toHaveLength(MAX_PROFILE_SNAPSHOTS);
+    expect(history[0]?.revision).toBe(11);
+    expect(history.at(-1)?.revision).toBe(2);
+
+    // Evicted revision 1 or invalid revision returns null without mutating active profile
+    expect(
+      rollbackProfileToRevision({ repository: repo, targetRevision: 1, nowIso: LATE_NOW }),
+    ).toBeNull();
+    expect(
+      rollbackProfileToRevision({ repository: repo, targetRevision: 0, nowIso: LATE_NOW }),
+    ).toBeNull();
+    expect(compileSelfProfile({ repository: repo, nowIso: LATE_NOW }).revision).toBe(12);
+
+    // Safe rollback to revision 2
+    const rolled = rollbackProfileToRevision({
+      repository: repo,
+      targetRevision: 2,
+      nowIso: LATE_NOW,
+    });
+    expect(rolled).not.toBeNull();
+    expect(rolled?.revision).toBe(13);
+    expect(rolled?.generatedAt).toBe(LATE_NOW);
+    expect(rolled?.entries.some((e) => e.summary === '偏好版本 2')).toBe(true);
+
+    // Prior revision 12 was snapshotted as 'rollback', so rollback itself is reversible
+    const afterHistory = listProfileHistory({ repository: repo });
+    expect(afterHistory).toHaveLength(MAX_PROFILE_SNAPSHOTS);
+    expect(afterHistory[0]?.revision).toBe(12);
+    expect(afterHistory[0]?.source).toBe('rollback');
+    expect(afterHistory[0]?.capturedAt).toBe(LATE_NOW);
+
+    const undone = rollbackProfileToRevision({
+      repository: repo,
+      targetRevision: 12,
+      nowIso: NEXT_DAY_NOW,
+    });
+    expect(undone?.revision).toBe(14);
+    expect(undone?.entries.some((e) => e.summary === '偏好版本 12')).toBe(true);
+  });
+
+  it('keeps proactive gate status, duplicate idea idempotency, and updateIdeaStatus quota-clean', () => {
+    const repo = createRepo();
+
+    const quietStatus = getProactiveGateStatus({
+      repository: repo,
+      nowIso: QUIET_NOW,
+      timezone: TIMEZONE,
+    });
+    expect(quietStatus.allowed).toBe(false);
+    expect(quietStatus.reason).toBe('quiet_hours');
+    expect(quietStatus.quietHours.active).toBe(true);
+    expect(quietStatus.usedToday).toBe(0);
+    expect(quietStatus.remainingToday).toBe(2);
+
+    // Denied attempt during quiet hours writes nothing and consumes no quota
+    const quietAttempt = recordProactiveIdea({
+      repository: repo,
+      id: 'idea_quiet',
+      origin: 'curiosity',
+      text: '半夜不该发出的念头',
+      nowIso: QUIET_NOW,
+      timezone: TIMEZONE,
+    });
+    expect(quietAttempt.idea).toBeNull();
+    expect(quietAttempt.quotaConsumed).toBe(false);
+    expect(listIdeas(repo)).toHaveLength(0);
+
+    // Evening attempt succeeds and consumes exactly 1 quota slot
+    const first = recordProactiveIdea({
+      repository: repo,
+      id: 'idea_evening_1',
+      origin: 'reflection',
+      text: '整理一下今天的阁楼灵感',
+      moodHint: '平静',
+      provenanceEpisodeIds: ['ep_trusted'],
+      nowIso: EVENING_NOW,
+      timezone: TIMEZONE,
+    });
+    expect(first.quotaConsumed).toBe(true);
+    expect(first.idea?.createdAt).toBe(EVENING_NOW);
+    expect(first.gate.usedToday).toBe(1);
+    expect(first.gate.remainingToday).toBe(1);
+    expect(first.gate.reason).toBe('cooldown');
+
+    // Duplicate ID must NOT re-consume quota even after cooldown passes
+    const dup = recordProactiveIdea({
+      repository: repo,
+      id: 'idea_evening_1',
+      origin: 'reflection',
+      text: '重复提交不应再次扣配额',
+      nowIso: LATE_NOW,
+      timezone: TIMEZONE,
+    });
+    expect(dup.quotaConsumed).toBe(false);
+    expect(dup.idea?.text).toBe('整理一下今天的阁楼灵感');
+    expect(dup.gate.usedToday).toBe(1);
+    expect(dup.gate.remainingToday).toBe(1);
+
+    // updateIdeaStatus cleanly transitions with nowIso and never consumes gate quota
+    const updated = updateIdeaStatus({
+      repository: repo,
+      id: 'idea_evening_1',
+      status: 'acted',
+      nowIso: LATE_NOW,
+    });
+    expect(updated?.status).toBe('acted');
+    expect(updated?.createdAt).toBe(EVENING_NOW);
+    expect(updated?.updatedAt).toBe(LATE_NOW);
+    expect(updated?.provenanceEpisodeIds).toEqual(['ep_trusted']);
+
+    const gateAfterUpdate = getProactiveGateStatus({
+      repository: repo,
+      nowIso: LATE_NOW,
+      timezone: TIMEZONE,
+    });
+    expect(gateAfterUpdate.usedToday).toBe(1);
+    expect(gateAfterUpdate.remainingToday).toBe(1);
+    expect(gateAfterUpdate.allowed).toBe(true);
   });
 });
