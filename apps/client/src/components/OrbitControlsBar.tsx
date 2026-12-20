@@ -1,12 +1,13 @@
-import { useEffect, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import type { OrbitFocusPreset } from '../engine/orbit-camera.js';
 import { MOTION_DURATION, usePresence } from '../ui/continuity.js';
+import { IconClose } from '../ui/icons.js';
 
 interface OrbitControlsBarProps {
-  visible: boolean;
-  activePreset: OrbitFocusPreset | null;
-  onSelectPreset: (preset: OrbitFocusPreset) => void;
-  onExit: () => void;
+  readonly visible: boolean;
+  readonly activePreset: OrbitFocusPreset | null;
+  readonly onSelectPreset: (preset: OrbitFocusPreset) => void;
+  readonly onExit: () => void;
 }
 
 const ORBIT_PRESET_BUTTONS: readonly { id: OrbitFocusPreset; label: string }[] = [
@@ -17,20 +18,6 @@ const ORBIT_PRESET_BUTTONS: readonly { id: OrbitFocusPreset; label: string }[] =
   { id: 'door_window', label: '门窗' },
 ];
 
-/**
- * Inline shadow keeps the active cyan ring + glow visible despite the
- * unlayered `.neeko-option[aria-pressed="true"]` box-shadow rule in index.css.
- */
-const ACTIVE_PRESET_STYLE: CSSProperties = {
-  boxShadow:
-    'inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 0 0 1px rgba(103, 232, 249, 0.6), 0 0 12px rgba(34, 211, 238, 0.3)',
-};
-
-/**
- * Compact floating glass quick-focus bar for 360° Free-Orbit mode.
- * Designed to sit cleanly above the bottom HUD bar on 390×844 portrait viewports
- * without overlapping TelemetryPill, ConnectionBadge, or bottom action pills.
- */
 export function OrbitControlsBar({
   visible,
   activePreset,
@@ -65,7 +52,7 @@ export function OrbitControlsBar({
 
   return (
     <div
-      className={`pointer-events-none relative flex w-full flex-col items-end gap-1.5 sm:items-center ${
+      className={`pointer-events-none relative flex w-full flex-col items-center gap-1.5 ${
         leaving ? 'neeko-exit-down neeko-presence-exit' : 'neeko-enter-down'
       }`}
       aria-hidden={leaving}
@@ -78,8 +65,8 @@ export function OrbitControlsBar({
         }`}
         aria-hidden={!hintShown}
       >
-        <div className="flex min-h-0 justify-end overflow-hidden sm:justify-center">
-          <div className="neeko-pill-glass pointer-events-none mb-1.5 max-w-full whitespace-nowrap rounded-full border border-cyan-300/25 bg-slate-950/70 px-3 py-1 text-[10px] font-medium tracking-wide text-cyan-100/90 shadow-md">
+        <div className="flex min-h-0 justify-center overflow-hidden">
+          <div className="neeko-glass pointer-events-none mb-1 max-w-full rounded-full px-3 py-1 text-center text-[10px] font-medium tracking-wide text-[var(--neeko-ink-secondary)] sm:whitespace-nowrap">
             拖拽 360° 旋转 · 滚轮/双指缩放 · 右键/双指平移
           </div>
         </div>
@@ -88,7 +75,7 @@ export function OrbitControlsBar({
       <div
         role="toolbar"
         aria-label="自由视角快捷机位"
-        className={`neeko-pill-glass flex max-w-full flex-wrap items-center justify-center gap-1 rounded-2xl border border-cyan-300/30 bg-slate-950/70 p-1 shadow-xl transition-[border-color,background-color,box-shadow] duration-200 sm:rounded-full ${
+        className={`neeko-glass flex max-w-full flex-wrap items-center justify-center gap-1 rounded-full p-1 ${
           leaving ? 'pointer-events-none' : 'pointer-events-auto'
         }`}
       >
@@ -101,27 +88,25 @@ export function OrbitControlsBar({
               disabled={leaving}
               aria-pressed={active}
               onClick={() => onSelectPreset(btn.id)}
-              style={active ? ACTIVE_PRESET_STYLE : undefined}
-              className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-full border px-2.5 py-1 text-[11px] font-medium ${
-                active
-                  ? 'border-cyan-300/60 bg-cyan-400/25 text-cyan-50 hover:bg-cyan-400/30'
-                  : 'border-transparent text-slate-200 hover:bg-white/10 hover:text-white'
+              className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-full px-3 py-1.5 text-[11px] font-medium ${
+                active ? 'neeko-btn-accent' : 'neeko-btn-ghost'
               }`}
             >
               {btn.label}
             </button>
           );
         })}
-        <span className="mx-0.5 h-3.5 w-px bg-white/15" aria-hidden="true" />
+        <span className="neeko-divider-v mx-0.5 h-4" aria-hidden="true" />
         <button
           type="button"
           disabled={leaving}
           onClick={onExit}
           aria-label="退出自由视角"
           title="退出自由视角"
-          className="neeko-option neeko-tap inline-flex items-center justify-center rounded-full bg-rose-500/20 px-2.5 py-1 text-[11px] font-medium text-rose-100 ring-1 ring-rose-300/35 hover:bg-rose-500/30 hover:ring-rose-300/60"
+          className="neeko-option neeko-tap inline-flex items-center justify-center gap-1 rounded-full px-2.5 py-1.5 text-[11px] font-medium text-[var(--neeko-danger)] hover:bg-[var(--neeko-danger-soft)]"
         >
-          退出
+          <IconClose size={13} />
+          <span>退出</span>
         </button>
       </div>
     </div>

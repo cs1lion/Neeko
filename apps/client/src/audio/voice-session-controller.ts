@@ -304,6 +304,9 @@ export class VoiceSessionController {
   private captureNode: AudioWorkletNode | null = null;
   private playbackNode: AudioWorkletNode | null = null;
   private playbackAnalyser: AnalyserNode | null = null;
+  private masterGainNode: GainNode | null = null;
+  private masterGainContext: AudioContext | null = null;
+  private outputGain = 1;
   private wakeLock: WakeLockSentinel | null = null;
   private wsClient: VoiceWsClient | null = null;
 
@@ -463,7 +466,11 @@ export class VoiceSessionController {
       fetchFn: options.fetchFn,
       nowMs: this.nowMs,
       cooldownMs: 2_500,
-      getOutputNode: () => this.playbackAnalyser,
+      getOutputNode: () => {
+        if (this.playbackAnalyser) return this.playbackAnalyser;
+        if (this.audioContext) return this.ensureMasterOutputNode(this.audioContext);
+        return null;
+      },
     });
     this.foleyDirector = new FoleyDirector({
       bank: this.foleyBank,
@@ -472,6 +479,41 @@ export class VoiceSessionController {
       getAudioContext: () => this.audioContext,
       getOutfit: () => this.getCurrentBodyState().outfit,
     });
+  }
+
+  private ensureMasterOutputNode(ctx: AudioContext): AudioNode {
+    if (this.masterGainNode && this.masterGainContext === ctx) {
+      return this.masterGainNode;
+    }
+    if (typeof ctx.createGain === 'function') {
+      try {
+        const gain = ctx.createGain();
+        gain.gain.value = this.outputGain;
+        gain.connect(ctx.destination);
+        this.masterGainNode = gain;
+        this.masterGainContext = ctx;
+        return gain;
+      } catch {
+        // Fall back safely to destination if mocked/restricted AudioContext cannot create a GainNode
+      }
+    }
+    return ctx.destination;
+  }
+
+  public setOutputGain(gain: number): void {
+    const clamped = Number.isFinite(gain) ? Math.max(0, Math.min(1, gain)) : 1;
+    this.outputGain = clamped;
+    if (this.masterGainNode) {
+      try {
+        this.masterGainNode.gain.value = clamped;
+      } catch {
+        // Ignore AudioParam writes on closing contexts
+      }
+    }
+  }
+
+  public getOutputGain(): number {
+    return this.outputGain;
   }
 
   public reportClientTelemetry(
@@ -898,6 +940,13 @@ export class VoiceSessionController {
       if (this.playbackNode === playbackNode) this.playbackNode = null;
       if (this.playbackAnalyser === playbackAnalyser) this.playbackAnalyser = null;
       if (this.audioContext === ctx) {
+        try {
+          this.masterGainNode?.disconnect();
+        } catch {
+          // ignore
+        }
+        this.masterGainNode = null;
+        this.masterGainContext = null;
         this.audioContext = null;
       } else if (ctx.state !== 'closed') {
         void ctx.close().catch(() => {});
@@ -947,7 +996,7 @@ export class VoiceSessionController {
       micSource.connect(captureNode);
       // Do NOT route captureNode to destination (prevents local acoustic feedback)
       playbackNode.connect(playbackAnalyser);
-      playbackAnalyser.connect(ctx.destination);
+      playbackAnalyser.connect(this.ensureMasterOutputNode(ctx));
 
       this.micSource = micSource;
       this.captureNode = captureNode;
@@ -2165,6 +2214,13 @@ export class VoiceSessionController {
     this.captureNode = null;
     this.playbackNode = null;
     this.playbackAnalyser = null;
+    try {
+      this.masterGainNode?.disconnect();
+    } catch {
+      // ignore
+    }
+    this.masterGainNode = null;
+    this.masterGainContext = null;
     this.micStream = null;
     this.audioContext = null;
 

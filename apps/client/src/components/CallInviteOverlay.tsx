@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import type { ActiveCallInvite } from '@neeko/protocol';
 import { MOTION_DURATION, usePresence, useRetainedValue } from '../ui/continuity.js';
+import { IconPhone, IconPhoneOff } from '../ui/icons.js';
 
 interface CallInviteOverlayProps {
-  invite: ActiveCallInvite | null;
-  isOnline: boolean;
-  onAccept: (invite: ActiveCallInvite) => void;
-  onDecline: (invite: ActiveCallInvite) => void;
+  readonly invite: ActiveCallInvite | null;
+  readonly isOnline: boolean;
+  readonly desktopRailOpen?: boolean;
+  readonly onAccept: (invite: ActiveCallInvite) => void;
+  readonly onDecline: (invite: ActiveCallInvite) => void;
 }
 
 type CallResponse = 'accept' | 'decline';
@@ -14,6 +16,7 @@ type CallResponse = 'accept' | 'decline';
 export function CallInviteOverlay({
   invite,
   isOnline,
+  desktopRailOpen = false,
   onAccept,
   onDecline,
 }: CallInviteOverlayProps) {
@@ -31,8 +34,6 @@ export function CallInviteOverlay({
     setResponding(null);
   }, [inviteCallId]);
 
-  // Fallback unlock if a response never resolves server-side: let the user retry
-  // instead of leaving the invite buttons optimistically wedged.
   useEffect(() => {
     if (!responding || inviteCallId === null || responseCallIdRef.current !== inviteCallId) return;
     const callId = inviteCallId;
@@ -49,8 +50,7 @@ export function CallInviteOverlay({
 
   const leaving = !open;
   const activeCallId = retainedInvite.callId;
-  const localResponding =
-    responseCallIdRef.current === activeCallId ? responding : null;
+  const localResponding = responseCallIdRef.current === activeCallId ? responding : null;
   const isResponding = localResponding !== null;
   const controlsDisabled = !isOnline || leaving || isResponding;
   const pulseOnline = isOnline && !isResponding && !leaving;
@@ -71,9 +71,10 @@ export function CallInviteOverlay({
 
   return (
     <div
-      className={`pointer-events-none fixed inset-x-0 top-12 z-30 flex justify-center px-4 neeko-safe-top ${
-        leaving ? 'neeko-exit-down neeko-presence-exit' : 'neeko-enter-down'
-      }`}
+      style={{ top: 'calc(var(--neeko-edge-top) + 3.25rem)' }}
+      className={`pointer-events-none fixed inset-x-0 z-30 flex justify-center px-4 transition-[padding-right] duration-200 ease-out ${
+        desktopRailOpen ? 'lg:pr-[calc(var(--neeko-rail-width)+var(--neeko-edge-x))]' : ''
+      } ${leaving ? 'neeko-exit-down neeko-presence-exit' : 'neeko-enter-down'}`}
       aria-hidden={leaving}
       onPointerDown={stopPointer}
       onPointerUp={stopPointer}
@@ -83,7 +84,7 @@ export function CallInviteOverlay({
         aria-modal="false"
         aria-label="Neeko 主动来电"
         aria-busy={isResponding}
-        className={`neeko-pill-glass w-full max-w-sm rounded-3xl border border-emerald-300/35 bg-slate-950/80 p-3.5 shadow-2xl ring-1 ring-inset ring-white/10 ${
+        className={`neeko-glass-strong w-full max-w-sm rounded-[24px] border-[var(--neeko-live-border)] p-4 ${
           leaving ? 'pointer-events-none' : 'pointer-events-auto'
         }`}
       >
@@ -95,43 +96,42 @@ export function CallInviteOverlay({
           <div className="flex items-center gap-2">
             <span className="relative inline-flex h-2.5 w-2.5 shrink-0" aria-hidden="true">
               {pulseOnline && (
-                <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400/70 animate-ping" />
+                <span
+                  className="absolute inline-flex h-full w-full rounded-full opacity-60 animate-ping"
+                  style={{ backgroundColor: 'var(--neeko-live)' }}
+                />
               )}
               <span
-                className={`relative inline-flex h-2.5 w-2.5 rounded-full transition-colors ${
-                  isOnline ? 'bg-emerald-400' : 'bg-emerald-400/50'
-                }`}
+                className="relative inline-flex h-2.5 w-2.5 rounded-full"
+                style={{ backgroundColor: 'var(--neeko-live)' }}
               />
             </span>
-            <span className="text-xs font-semibold tracking-wide text-emerald-200">
-              Neeko 主动来电中…
+            <span className="text-xs font-semibold tracking-tight text-[var(--neeko-ink)]">
+              Neeko 主动来电
             </span>
           </div>
-          <span className="font-mono text-[10px] text-slate-400">语音来电</span>
+          <span className="font-mono text-[10px] tracking-wider text-[var(--neeko-live)] uppercase">
+            VOICE CALL
+          </span>
         </div>
 
-        <p className="mt-1.5 text-xs leading-relaxed text-slate-100">{retainedInvite.content}</p>
+        <p className="mt-2 text-[13px] leading-relaxed text-[var(--neeko-ink-secondary)]">
+          {retainedInvite.content}
+        </p>
 
         {!isOnline && (
-          <p
-            role="status"
-            className="mt-2 flex items-center gap-1.5 text-[10px] leading-snug text-amber-200/90"
-          >
-            <span
-              className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-amber-300/80"
-              aria-hidden="true"
-            />
-            <span>连接已断开，重连后可接听</span>
+          <p role="status" className="mt-2 text-[11px] text-[var(--neeko-warn)]">
+            连接已断开，重连后可接听
           </p>
         )}
 
-        <div className="mt-3 flex gap-2.5">
+        <div className="mt-3.5 flex gap-2">
           <button
             type="button"
             disabled={controlsDisabled}
             aria-busy={localResponding === 'accept'}
             onClick={() => handleResponse('accept', onAccept)}
-            className="neeko-option neeko-tap inline-flex flex-1 items-center justify-center gap-1.5 rounded-2xl bg-emerald-500 px-3 py-2 text-xs font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22)] ring-1 ring-emerald-300/40 enabled:hover:bg-emerald-400 disabled:opacity-45"
+            className="neeko-option neeko-tap inline-flex flex-1 items-center justify-center gap-1.5 rounded-full bg-[var(--neeko-live)] px-3.5 py-2 text-xs font-semibold text-white disabled:opacity-45"
           >
             {localResponding === 'accept' ? (
               <>
@@ -139,7 +139,10 @@ export function CallInviteOverlay({
                 <span>接通中…</span>
               </>
             ) : (
-              '接听语音'
+              <>
+                <IconPhone size={14} />
+                <span>接听语音</span>
+              </>
             )}
           </button>
           <button
@@ -147,7 +150,7 @@ export function CallInviteOverlay({
             disabled={controlsDisabled}
             aria-busy={localResponding === 'decline'}
             onClick={() => handleResponse('decline', onDecline)}
-            className="neeko-option neeko-tap inline-flex flex-1 items-center justify-center gap-1.5 rounded-2xl border border-rose-300/35 bg-rose-500/25 px-3 py-2 text-xs font-semibold text-rose-100 enabled:hover:border-rose-300/55 enabled:hover:bg-rose-500/35 disabled:opacity-45"
+            className="neeko-option neeko-tap inline-flex flex-1 items-center justify-center gap-1.5 rounded-full border border-[var(--neeko-danger-border)] bg-[var(--neeko-danger-soft)] px-3.5 py-2 text-xs font-semibold text-[var(--neeko-danger)] disabled:opacity-45"
           >
             {localResponding === 'decline' ? (
               <>
@@ -155,7 +158,10 @@ export function CallInviteOverlay({
                 <span>稍后处理…</span>
               </>
             ) : (
-              '挂断 / 稍后'
+              <>
+                <IconPhoneOff size={14} />
+                <span>稍后</span>
+              </>
             )}
           </button>
         </div>

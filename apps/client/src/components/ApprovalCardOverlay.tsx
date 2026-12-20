@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import type { ApprovalDecision, DeferredApproval } from '@neeko/protocol';
 import { MOTION_DURATION, usePresence, useRetainedValue } from '../ui/continuity.js';
+import { IconCheck, IconClose } from '../ui/icons.js';
 
 interface ApprovalCardOverlayProps {
-  pendingApprovals: readonly DeferredApproval[];
-  submittingIds: ReadonlySet<string>;
-  isOnline: boolean;
-  drawerOpen: boolean;
-  onDecide: (approvalId: string, decision: ApprovalDecision) => boolean | void;
-  onExpandFromDrawer: () => void;
+  readonly pendingApprovals: readonly DeferredApproval[];
+  readonly submittingIds: ReadonlySet<string>;
+  readonly isOnline: boolean;
+  readonly drawerOpen: boolean;
+  readonly desktopRailOpen?: boolean;
+  readonly onDecide: (approvalId: string, decision: ApprovalDecision) => boolean | void;
+  readonly onExpandFromDrawer: () => void;
 }
 
 interface PendingDecision {
@@ -16,11 +18,30 @@ interface PendingDecision {
   readonly decision: ApprovalDecision;
 }
 
-const RISK_BADGE: Record<DeferredApproval['riskLevel'], string> = {
-  low: 'bg-sky-500/25 text-sky-200 border-sky-400/30',
-  medium: 'bg-amber-500/25 text-amber-200 border-amber-400/30',
-  high: 'bg-rose-500/25 text-rose-200 border-rose-400/35',
-  critical: 'bg-red-500/30 text-red-100 border-rose-400/45',
+const RISK_STYLE: Record<
+  DeferredApproval['riskLevel'],
+  { readonly color: string; readonly bg: string; readonly border: string }
+> = {
+  low: {
+    color: 'var(--neeko-live)',
+    bg: 'var(--neeko-live-soft)',
+    border: 'var(--neeko-live-border)',
+  },
+  medium: {
+    color: 'var(--neeko-warn)',
+    bg: 'var(--neeko-warn-soft)',
+    border: 'var(--neeko-warn-border)',
+  },
+  high: {
+    color: 'var(--neeko-danger)',
+    bg: 'var(--neeko-danger-soft)',
+    border: 'var(--neeko-danger-border)',
+  },
+  critical: {
+    color: 'var(--neeko-danger)',
+    bg: 'var(--neeko-danger-soft)',
+    border: 'var(--neeko-danger-border)',
+  },
 };
 
 export function ApprovalCardOverlay({
@@ -28,6 +49,7 @@ export function ApprovalCardOverlay({
   submittingIds,
   isOnline,
   drawerOpen,
+  desktopRailOpen = false,
   onDecide,
   onExpandFromDrawer,
 }: ApprovalCardOverlayProps) {
@@ -53,8 +75,6 @@ export function ApprovalCardOverlay({
     }
   }, [isOnline]);
 
-  // Publish the live card height so the toast lane can sit above it (and glide
-  // with it) instead of painting over the decision buttons.
   useEffect(() => {
     if (!mounted || topId === null || drawerOpen) return;
     const el = cardRef.current;
@@ -89,9 +109,10 @@ export function ApprovalCardOverlay({
   if (drawerOpen) {
     return (
       <div
-        className={`pointer-events-none fixed top-0 right-4 z-20 neeko-safe-top ${
-          leaving ? 'neeko-exit-down neeko-presence-exit' : 'neeko-enter-down'
-        }`}
+        style={{ top: 'calc(var(--neeko-edge-top) + 3rem)' }}
+        className={`pointer-events-none fixed inset-x-0 z-20 flex justify-center px-4 transition-[padding-right] duration-200 ease-out ${
+          desktopRailOpen ? 'lg:pr-[calc(var(--neeko-rail-width)+var(--neeko-edge-x))]' : ''
+        } ${leaving ? 'neeko-exit-down neeko-presence-exit' : 'neeko-enter-down'}`}
         aria-hidden={leaving}
         onPointerDown={stopPointer}
       >
@@ -104,16 +125,13 @@ export function ApprovalCardOverlay({
               ? `展开待审批队列，共 ${count} 项待审批`
               : `展开待审批队列，共 ${count} 项待审批，当前离线`
           }
-          className={`neeko-pill-glass neeko-tap mt-[3.75rem] flex items-center gap-1.5 rounded-full border border-amber-300/40 bg-slate-950/75 px-3.5 py-1.5 text-[11px] font-semibold text-amber-100 shadow-lg transition-colors enabled:hover:border-amber-200/60 enabled:hover:bg-slate-900/80 disabled:opacity-60 ${
+          className={`neeko-glass neeko-tap flex items-center gap-2 rounded-full border-[var(--neeko-warn-border)] px-3.5 py-1.5 text-[11px] font-semibold text-[var(--neeko-warn)] disabled:opacity-60 ${
             leaving ? 'pointer-events-none' : 'pointer-events-auto'
           }`}
         >
           <span
-            className={`inline-block h-2 w-2 rounded-full transition-colors ${
-              isOnline
-                ? 'bg-amber-400 animate-pulse'
-                : 'bg-amber-400/60 ring-2 ring-amber-400/15'
-            }`}
+            className={`inline-block h-2 w-2 rounded-full ${isOnline ? 'animate-pulse' : ''}`}
+            style={{ backgroundColor: 'var(--neeko-warn)' }}
             aria-hidden="true"
           />
           <span>{isOnline ? `待审批 (${count})` : `待审批 (${count}) · 离线`}</span>
@@ -133,6 +151,7 @@ export function ApprovalCardOverlay({
   const approveExecuting = serverExecuting && !rejectedLocally;
   const approveBusy = approvedLocally || (serverExecuting && localDecision === null);
   const rejectBusy = rejectedLocally;
+  const risk = RISK_STYLE[top.riskLevel];
 
   const handleDecision = (decision: ApprovalDecision) => {
     if (leaving || !isOnline) return;
@@ -150,10 +169,10 @@ export function ApprovalCardOverlay({
 
   return (
     <div
-      className={`pointer-events-none fixed inset-x-0 z-30 flex justify-center px-4 transition-[bottom] duration-200 ease-out ${
-        leaving ? 'neeko-exit-pop neeko-presence-exit' : 'neeko-enter-pop'
-      }`}
-      style={{ bottom: 'calc(var(--neeko-hud-height, 6rem) + 0.5rem)' }}
+      className={`pointer-events-none fixed inset-x-0 z-30 flex justify-center px-4 transition-[bottom,padding-right] duration-200 ease-out ${
+        desktopRailOpen ? 'lg:pr-[calc(var(--neeko-rail-width)+var(--neeko-edge-x))]' : ''
+      } ${leaving ? 'neeko-exit-pop neeko-presence-exit' : 'neeko-enter-pop'}`}
+      style={{ bottom: 'calc(var(--neeko-hud-height, 5.25rem) + 0.75rem)' }}
       aria-hidden={leaving}
       onPointerDown={stopPointer}
       onPointerUp={stopPointer}
@@ -163,7 +182,7 @@ export function ApprovalCardOverlay({
         role="region"
         aria-label="待审批操作"
         aria-busy={busy}
-        className={`neeko-pill-glass w-full max-w-sm rounded-2xl border border-white/15 bg-slate-950/80 p-3 shadow-2xl ring-1 ring-inset ring-white/10 ${
+        className={`neeko-glass-strong w-full max-w-sm rounded-[22px] p-4 ${
           leaving ? 'pointer-events-none' : 'pointer-events-auto'
         }`}
       >
@@ -172,35 +191,48 @@ export function ApprovalCardOverlay({
         </span>
         <div key={top.id} className="neeko-content-enter">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-2">
               <span
-                className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase ${RISK_BADGE[top.riskLevel]}`}
+                className="rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold uppercase"
+                style={{
+                  color: risk.color,
+                  backgroundColor: risk.bg,
+                  borderColor: risk.border,
+                }}
               >
                 {top.riskLevel}
               </span>
-              <span className="font-mono text-[10px] text-slate-300">{top.actionType}</span>
+              <span className="font-mono text-[11px] text-[var(--neeko-ink-muted)]">
+                {top.actionType}
+              </span>
             </div>
             {extraCount > 0 && (
-              <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-medium text-slate-200">
-                +{extraCount} 队列
+              <span className="rounded-full bg-[var(--neeko-surface-subtle)] px-2 py-0.5 font-mono text-[10px] font-medium tabular-nums text-[var(--neeko-ink-secondary)]">
+                +{extraCount}
               </span>
             )}
           </div>
 
-          <p className="mt-1.5 text-xs font-medium leading-snug text-slate-100">{top.summary}</p>
-          <p className="mt-0.5 truncate font-mono text-[10px] text-slate-400">目标: {top.target}</p>
+          <p className="mt-2 text-[13px] font-semibold leading-snug text-[var(--neeko-ink)]">
+            {top.summary}
+          </p>
+          <p className="mt-1 truncate font-mono text-[11px] text-[var(--neeko-ink-muted)]">
+            目标 · {top.target}
+          </p>
 
           {!isOnline && (
-            <p className="mt-1.5 text-[10px] text-amber-300">连接已断开，重连对齐后方可审批</p>
+            <p className="mt-1.5 text-[11px] text-[var(--neeko-warn)]">
+              连接已断开，重连对齐后方可审批
+            </p>
           )}
 
-          <div className="mt-2.5 flex gap-2">
+          <div className="mt-3.5 flex gap-2">
             <button
               type="button"
               disabled={disabled}
               aria-busy={approveBusy}
               onClick={() => handleDecision('approved')}
-              className="neeko-option neeko-tap inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-indigo-500 px-3 py-1.5 text-xs font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.2)] enabled:hover:bg-indigo-400 disabled:opacity-45"
+              className="neeko-btn-accent neeko-option neeko-tap inline-flex flex-1 items-center justify-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold disabled:opacity-45"
             >
               {approveBusy ? (
                 <>
@@ -208,7 +240,10 @@ export function ApprovalCardOverlay({
                   <span>{approveExecuting ? '执行中…' : '提交中…'}</span>
                 </>
               ) : (
-                '批准执行'
+                <>
+                  <IconCheck size={14} />
+                  <span>批准执行</span>
+                </>
               )}
             </button>
             <button
@@ -216,7 +251,7 @@ export function ApprovalCardOverlay({
               disabled={disabled}
               aria-busy={rejectBusy}
               onClick={() => handleDecision('rejected')}
-              className="neeko-option neeko-tap inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/10 px-3.5 py-1.5 text-xs font-medium text-slate-200 enabled:hover:border-white/25 enabled:hover:bg-white/15 disabled:opacity-45"
+              className="neeko-chip neeko-option neeko-tap inline-flex items-center justify-center gap-1 rounded-full px-4 py-2 text-xs font-medium disabled:opacity-45"
             >
               {rejectBusy ? (
                 <>
@@ -224,7 +259,10 @@ export function ApprovalCardOverlay({
                   <span>提交中…</span>
                 </>
               ) : (
-                '拒绝'
+                <>
+                  <IconClose size={13} />
+                  <span>拒绝</span>
+                </>
               )}
             </button>
           </div>

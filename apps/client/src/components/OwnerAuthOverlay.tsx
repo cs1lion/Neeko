@@ -6,6 +6,7 @@ import {
   useFocusTrap,
   usePresence,
 } from '../ui/continuity.js';
+import { IconLock } from '../ui/icons.js';
 
 export interface OwnerAuthOverlayProps {
   readonly open: boolean;
@@ -68,11 +69,12 @@ export function OwnerAuthOverlay({ open, onAuthenticated }: OwnerAuthOverlayProp
 
   return (
     <div
-      className={`fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 px-5 backdrop-blur-md ${
+      className={`fixed inset-0 z-50 flex items-center justify-center px-5 backdrop-blur-md ${
         closing
           ? 'neeko-exit-fade neeko-presence-exit pointer-events-none'
           : 'neeko-enter-fade'
       }`}
+      style={{ backgroundColor: 'var(--neeko-backdrop-scrim)' }}
       role="dialog"
       aria-modal="true"
       aria-labelledby="neeko-owner-auth-title"
@@ -82,18 +84,19 @@ export function OwnerAuthOverlay({ open, onAuthenticated }: OwnerAuthOverlayProp
       <form
         ref={formRef}
         onSubmit={(e) => void handleSubmit(e)}
-        className={`w-full max-w-sm space-y-4 rounded-3xl border border-white/15 bg-slate-900/85 p-6 text-slate-100 shadow-2xl ${
+        className={`neeko-glass-strong w-full max-w-sm space-y-5 rounded-[24px] p-6 ${
           closing ? 'neeko-exit-pop' : 'neeko-enter-pop'
         }`}
       >
-        <div className="space-y-1">
-          <p className="text-xs font-medium tracking-wider text-indigo-300 uppercase">
-            Neeko Private Room
-          </p>
-          <h2 id="neeko-owner-auth-title" className="text-lg font-semibold">
+        <div className="space-y-1.5">
+          <div className="flex items-center gap-2 text-[11px] font-semibold tracking-wider text-[var(--neeko-accent)] uppercase">
+            <IconLock size={14} />
+            <span>Neeko Private Room</span>
+          </div>
+          <h2 id="neeko-owner-auth-title" className="text-lg font-semibold tracking-tight text-[var(--neeko-ink)]">
             输入主人访问口令
           </h2>
-          <p className="text-xs text-slate-400">
+          <p className="text-xs leading-relaxed text-[var(--neeko-ink-muted)]">
             验证通过后将签发 30 天 HttpOnly 会话 Cookie，口令不会保存在浏览器本地存储中。
           </p>
         </div>
@@ -113,14 +116,14 @@ export function OwnerAuthOverlay({ open, onAuthenticated }: OwnerAuthOverlayProp
           disabled={submitting}
           aria-invalid={error ? true : undefined}
           aria-describedby={error ? 'neeko-owner-auth-error' : undefined}
-          className="w-full rounded-2xl border border-white/15 bg-slate-950/70 px-4 py-3 text-sm text-white transition-colors duration-200 placeholder-slate-500 focus:border-indigo-400 disabled:opacity-60"
+          className="w-full rounded-2xl border border-[var(--neeko-border-strong)] bg-[var(--neeko-surface-input)] px-4 py-3 text-base text-[var(--neeko-ink)] placeholder:text-[var(--neeko-ink-faint)] transition-colors duration-200 focus:border-[var(--neeko-accent)] disabled:opacity-60 sm:text-sm"
         />
 
         {error && (
           <p
             id="neeko-owner-auth-error"
             role="alert"
-            className="neeko-enter-pop rounded-xl border border-rose-400/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200"
+            className="neeko-enter-pop rounded-xl border border-[var(--neeko-danger-border)] bg-[var(--neeko-danger-soft)] px-3.5 py-2 text-xs text-[var(--neeko-danger)]"
           >
             {error}
           </p>
@@ -130,7 +133,7 @@ export function OwnerAuthOverlay({ open, onAuthenticated }: OwnerAuthOverlayProp
           type="submit"
           disabled={submitting}
           aria-busy={submitting}
-          className="neeko-option neeko-tap inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-indigo-500 px-4 py-3 text-sm font-medium text-white enabled:hover:bg-indigo-400 disabled:opacity-50"
+          className="neeko-btn-accent neeko-option neeko-tap inline-flex w-full items-center justify-center gap-2 rounded-2xl px-4 py-3 text-sm font-semibold disabled:opacity-50"
         >
           {submitting ? (
             <>
@@ -138,7 +141,7 @@ export function OwnerAuthOverlay({ open, onAuthenticated }: OwnerAuthOverlayProp
               <span>正在验证…</span>
             </>
           ) : (
-            '解锁进入 3D 房间'
+            '解锁进入房间'
           )}
         </button>
       </form>

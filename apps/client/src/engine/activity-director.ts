@@ -334,6 +334,32 @@ export class ActivityDirector {
     }
   }
 
+  /**
+   * Directs Neeko's calm baseline routine to a specific room waypoint (e.g. user clicked
+   * a room zone shortcut) and clears transient overrides so she smoothly walks there.
+   */
+  public setRoutineTarget(
+    waypointId: string,
+    motion: BaseMotionSlot,
+    focusKind: ActivityFocusKind,
+    dwellSec = 28,
+  ): void {
+    this.clearOverride('prop_reaction');
+    this.clearOverride('camera_reflex');
+    this.currentRoutineWaypoint = waypointId;
+    this.currentRoutineMotion = motion;
+    this.currentRoutineFocus = focusKind;
+    this.currentRoutineDwellSec = Math.max(6, dwellSec);
+    this.routineRemainingSec = this.currentRoutineDwellSec;
+    this.stack.setLayer(
+      'autonomous_routine',
+      this.currentRoutineWaypoint,
+      this.currentRoutineMotion,
+      this.currentRoutineFocus,
+      this.currentRoutineDwellSec,
+    );
+  }
+
   public step(
     dt: number,
     inputs: ActivityStepInputs,
