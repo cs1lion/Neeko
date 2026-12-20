@@ -2,6 +2,7 @@ import {
   decayMood,
   EpistemicKindSchema,
   MemoryModeAffinitySchema,
+  SelfProfileAxisSchema,
   systemClock,
   type Clock,
   type EpisodeRecord,
@@ -17,6 +18,7 @@ import type {
 } from '../contracts/schemas.js';
 import type { DreamingEventInput } from '../schemas.js';
 import { mergeUserNoteContent } from '../dreaming.js';
+import { mergeExtractedProfileEntries } from './self-awareness.js';
 import type { FileMemoryStore } from '../memory-store.js';
 import { NEEKO_DOMAIN_LEXICON, resolveLexicon } from '../presets/neeko-lexicon.js';
 import {
@@ -89,6 +91,16 @@ export const DreamingV2BatchOutputSchema = z.object({
     )
     .default([]),
   slotUpdates: z.array(DreamingV2SlotUpdateSchema).default([]),
+  profileEntries: z
+    .array(
+      z.object({
+        axis: SelfProfileAxisSchema,
+        summary: z.string().min(1),
+        confidence: z.number().min(0).max(1),
+        provenanceEpisodeIds: z.array(z.string().min(1)),
+      }),
+    )
+    .default([]),
 });
 export type DreamingV2BatchOutput = z.infer<typeof DreamingV2BatchOutputSchema>;
 
@@ -410,6 +422,7 @@ export async function runChunkedDreamingV2(
       'Distill clean owner-trusted episodes into Neeko diary highlights, Wiki-hygiene user notes (reuse existing slugs and merge incrementally), and MindMem mental-state slot updates (commitments/open_loops, goals, turning points, somatic traces, relationship residue, role stance).',
       'For each updated slot, include 3-8 short situational/semantic `triggerCues` (including indirect mood or context paraphrases that should recall this slot at 0ms online latency).',
       'Always attach valid `provenanceEpisodeIds` from the episode IDs provided in this batch. Never fabricate provenance.',
+      'Durable self-profile observations (`profileEntries`: preference / stance / relationship / identity): extract only what the clean episodes in this batch directly support; each entry must cite provenanceEpisodeIds from this batch; do not invent shared experiences, preferences or relationships.',
     ];
     if (options.soulExcerpt?.trim()) {
       systemParts.push(`Persona voice & style guidance:\n${options.soulExcerpt.trim()}`);
@@ -733,6 +746,25 @@ export async function runChunkedDreamingV2(
     }
     if (batchRejections.length > 0) {
       appendProvenanceAudit(repository, batchRejections);
+    }
+
+    // M3 R4: LLM-extracted self-profile observations, provenance-gated and
+    // merged with idempotent match / conflict supersede (history retained).
+    const extractedEntries = (digest.profileEntries ?? [])
+      .map((entry) => ({
+        axis: entry.axis,
+        summary: entry.summary,
+        confidence: entry.confidence,
+        provenanceEpisodeIds: entry.provenanceEpisodeIds.filter((id) => batchIds.has(id)),
+      }))
+      .filter((entry) => entry.provenanceEpisodeIds.length > 0);
+    if (extractedEntries.length > 0) {
+      mergeExtractedProfileEntries({
+        repository,
+        entries: extractedEntries,
+        characterId,
+        nowIso: batchNowIso,
+      });
     }
 
     const maxSeqInBatch = batch.reduce(

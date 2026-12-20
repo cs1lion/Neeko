@@ -336,6 +336,112 @@ export function syncProfileFromDreaming(options: {
   };
 }
 
+/**
+ * A Dreaming LLM-extracted self-profile observation (preference / stance /
+ * relationship / identity). Provenance is re-validated against clean episodes
+ * at write time; tainted or external-untrusted IDs are dropped.
+ */
+export interface ExtractedProfileEntry {
+  readonly axis: SelfProfileAxis;
+  readonly summary: string;
+  readonly confidence: number;
+  readonly provenanceEpisodeIds: readonly string[];
+}
+
+/**
+ * Merges Dreaming-LLM-extracted observations into the persisted self-profile.
+ *
+ * - Provenance is re-validated: only clean (non-tainted, trusted) episode IDs
+ *   survive; an entry without clean provenance is dropped.
+ * - Same axis + same normalized summary: updated in place (confidence /
+ *   provenance / updatedAt) — idempotent on repeated Dreaming runs.
+ * - Same axis + different summary: the previous entry is `superseded`
+ *   (history kept, never hard-deleted) and records `supersededBy`.
+ */
+export function mergeExtractedProfileEntries(options: {
+  readonly repository: MemoryRepository;
+  readonly entries: readonly ExtractedProfileEntry[];
+  readonly characterId?: string;
+  readonly nowIso?: string;
+}): SelfProfile {
+  const repository = options.repository;
+  const characterId = options.characterId ?? 'neeko';
+  const nowIso = options.nowIso ?? new Date().toISOString();
+
+  const persisted = loadPersistedProfile(repository, characterId);
+  const existing = persisted?.entries ?? [];
+  const existingActive = existing.filter((entry) => !entry.superseded);
+
+  const byAxis = new Map<SelfProfileAxis, SelfProfileEntry[]>();
+  for (const entry of existingActive) {
+    const bucket = byAxis.get(entry.axis) ?? [];
+    bucket.push(entry);
+    byAxis.set(entry.axis, bucket);
+  }
+
+  const merged: SelfProfileEntry[] = existing.filter((entry) => entry.superseded);
+
+  for (const raw of options.entries) {
+    const cleanEpisodes = repository.getEpisodesByIds(raw.provenanceEpisodeIds, {
+      excludeTainted: true,
+      excludeExternalUntrusted: true,
+      characterId,
+    });
+    const cleanIds = cleanEpisodes.map((episode) => episode.id);
+    if (cleanIds.length === 0) continue;
+
+    const summary = raw.summary.trim();
+    if (!summary) continue;
+    const confidence = clampConfidence(raw.confidence);
+    const bucket = byAxis.get(raw.axis) ?? [];
+    const match = bucket.find(
+      (entry) => normalizeSummary(entry.summary) === normalizeSummary(summary),
+    );
+
+    if (match) {
+      merged.push({
+        ...match,
+        confidence,
+        provenanceEpisodeIds: cleanIds,
+        observedAt: nowIso,
+        updatedAt: nowIso,
+        lowConfidence: confidence < LOW_CONFIDENCE_THRESHOLD,
+      });
+      continue;
+    }
+    for (const old of bucket) {
+      if (normalizeSummary(old.summary) !== normalizeSummary(summary)) {
+        merged.push({ ...old, superseded: true, supersededBy: summary });
+      }
+    }
+    merged.push({
+      axis: raw.axis,
+      summary,
+      provenanceEpisodeIds: cleanIds,
+      confidence,
+      source: 'dreaming',
+      observedAt: nowIso,
+      superseded: false,
+      lowConfidence: confidence < LOW_CONFIDENCE_THRESHOLD,
+      updatedAt: nowIso,
+    });
+  }
+
+  const nextRevision = (persisted?.revision ?? 0) + 1;
+  repository.setSystemState(SELF_PROFILE_STATE_KEY, {
+    characterId,
+    revision: nextRevision,
+    entries: merged,
+  } satisfies PersistedProfileShape);
+
+  return {
+    characterId,
+    generatedAt: nowIso,
+    revision: nextRevision,
+    entries: merged.filter((entry) => !entry.superseded),
+  };
+}
+
 // =============================================================================
 // Introspection context
 // =============================================================================

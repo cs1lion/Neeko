@@ -62,6 +62,14 @@ export interface LiveConnectionState {
   readonly somaticPriming: PreVerbalSomaticPriming | null;
   readonly somaticBias: SomaticBiasProfile | null;
   readonly latestProjectionEvent: ProjectionEvent | null;
+  readonly selfAwarenessSignal: SelfAwarenessSignal | null;
+}
+
+export interface SelfAwarenessSignal {
+  readonly profileRevision: number;
+  readonly generatedAt: string;
+  readonly ideaCount: number;
+  readonly gateAllowed: boolean;
 }
 
 export interface LiveConnectionMachineOptions {
@@ -175,6 +183,7 @@ export class LiveConnectionMachine {
     somaticPriming: null,
     somaticBias: null,
     latestProjectionEvent: null,
+    selfAwarenessSignal: null,
   };
 
   private readonly listeners = new Set<(state: LiveConnectionState) => void>();
@@ -519,6 +528,17 @@ export class LiveConnectionMachine {
           memorySummary: msg.memorySummary,
           ...(msg.somaticPriming !== undefined ? { somaticPriming: msg.somaticPriming } : {}),
           ...(msg.somaticBias !== undefined ? { somaticBias: msg.somaticBias } : {}),
+        });
+        break;
+      case 'self_awareness.updated':
+        this.setState({
+          ...baseUpdate,
+          selfAwarenessSignal: {
+            profileRevision: msg.profileRevision,
+            generatedAt: msg.generatedAt,
+            ideaCount: msg.ideaCount,
+            gateAllowed: msg.gateAllowed,
+          },
         });
         break;
       case 'weather.updated':

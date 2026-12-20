@@ -117,4 +117,26 @@ describe('memory voice prompt contract', () => {
     }
     expect(createInitialEmotionState(nowIso).current.valence).toBeGreaterThanOrEqual(-1);
   });
+
+  it('maps the self_awareness.updated delta onto the /ws message with signal fields', () => {
+    const nowIso = '2026-12-20T09:00:00.000Z';
+    const mapped = mapBrainDeltaToServerMessage(
+      {
+        kind: 'self_awareness.updated',
+        profileRevision: 4,
+        generatedAt: nowIso,
+        ideaCount: 2,
+        gateAllowed: false,
+        timestamp: nowIso,
+      },
+      { protocolVersion: PROTOCOL_VERSION, serverEpoch: 'ep-1', seq: 12 },
+    );
+    expect(mapped?.type).toBe('self_awareness.updated');
+    if (mapped?.type === 'self_awareness.updated') {
+      expect(mapped.profileRevision).toBe(4);
+      expect(mapped.generatedAt).toBe(nowIso);
+      expect(mapped.ideaCount).toBe(2);
+      expect(mapped.gateAllowed).toBe(false);
+    }
+  });
 });

@@ -3,7 +3,11 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   createFixedClock,
+  emotionToAvatarHint,
   type IntrospectionReply,
+  type PersonaExpressionInput,
+  type PersonaExpressionOutput,
+  type PersonaExpressionProvider,
   type ReasoningModelProvider,
   type ReasoningStructuredRequest,
   type ReasoningStructuredResponse,
@@ -42,7 +46,22 @@ class SpyReasoningProvider implements ReasoningModelProvider {
   }
 }
 
-describe('M3 self-awareness introspection: grounded LLM with deterministic fallback', () => {
+class SpyPersonaProvider implements PersonaExpressionProvider {
+  public readonly providerId = 'spy-self-persona';
+  public lastInput: PersonaExpressionInput | null = null;
+
+  public async express(input: PersonaExpressionInput): Promise<PersonaExpressionOutput> {
+    this.lastInput = input;
+    return {
+      utterance: `persona 渲染：${input.facts[0]?.summary ?? ''}`,
+      avatarCommand: emotionToAvatarHint(input.emotionState),
+      channel: 'im',
+      priority: 'normal',
+    };
+  }
+}
+
+describe('M3 self-awareness introspection: grounded LLM + Stage B persona with deterministic fallback', () => {
   let tmpDir: string;
   const brainsToStop: GovernedBrain[] = [];
 
@@ -57,7 +76,10 @@ describe('M3 self-awareness introspection: grounded LLM with deterministic fallb
     await removeTreeRobust(tmpDir);
   });
 
-  async function makeHarness(options: { reasoningProvider?: ReasoningModelProvider }) {
+  async function makeHarness(options: {
+    reasoningProvider?: ReasoningModelProvider;
+    personaProvider?: PersonaExpressionProvider;
+  }) {
     const clock = createFixedClock('2026-12-19T12:00:00.000Z');
     const memoryStore = new FileMemoryStore({ rootDir: path.join(tmpDir, 'mem'), clock });
     await memoryStore.init();
@@ -100,6 +122,7 @@ describe('M3 self-awareness introspection: grounded LLM with deterministic fallb
       memoryStore,
       clock,
       reasoningProvider: options.reasoningProvider,
+      personaProvider: options.personaProvider,
     });
     brain.onDelta((batch) => {
       deltas.push(...batch);
@@ -110,14 +133,18 @@ describe('M3 self-awareness introspection: grounded LLM with deterministic fallb
     return { brain, brainStore, deltas, clock };
   }
 
-  it('uses the grounded LLM completion when every citation is in the compiled context', async () => {
-    const provider = new SpyReasoningProvider({
+  it('uses the grounded LLM completion and renders it through the Stage B persona pipeline', async () => {
+    const reasoning = new SpyReasoningProvider({
       reply: '我喜欢喝热大麦茶，喝着暖乎乎的。',
       citedEpisodeIds: ['ep_trusted'],
       lowConfidence: false,
       matchedTopic: 'preference',
     });
-    const { brain, deltas, clock } = await makeHarness({ reasoningProvider: provider });
+    const persona = new SpyPersonaProvider();
+    const { brain, deltas, clock } = await makeHarness({
+      reasoningProvider: reasoning,
+      personaProvider: persona,
+    });
 
     await brain.enqueueEvent({
       id: 'evt_self_1',
@@ -129,25 +156,32 @@ describe('M3 self-awareness introspection: grounded LLM with deterministic fallb
     });
     await brain.flush();
 
-    expect(provider.structuredCalls).toBe(1);
+    expect(reasoning.structuredCalls).toBe(1);
     // Self-state route bypasses the tool-brain search loop.
-    expect(provider.toolCalls).toBe(0);
+    expect(reasoning.toolCalls).toBe(0);
 
     const outbox = deltas.filter((delta) => delta.kind === 'outbox.message');
     expect(outbox).toHaveLength(1);
     const message = outbox[0];
     if (message?.kind === 'outbox.message') {
-      expect(message.message.content).toBe('我喜欢喝热大麦茶，喝着暖乎乎的。');
+      expect(message.message.content).toContain('persona 渲染：');
+      expect(message.message.content).toContain('热大麦茶');
     }
+    // Persona facts carry grounded clean provenance, never an invented episode.
+    expect(
+      persona.lastInput?.facts.some((fact) =>
+        (fact.details?.provenanceEpisodeIds as string[] | undefined)?.includes('ep_trusted'),
+      ),
+    ).toBe(true);
   });
 
   it('falls back to the deterministic reply when the LLM cites an unknown episode', async () => {
-    const provider = new SpyReasoningProvider({
+    const reasoning = new SpyReasoningProvider({
       reply: '我记得 ep_ghost 里说过我喜欢可乐。',
       citedEpisodeIds: ['ep_ghost'],
       lowConfidence: false,
     });
-    const { brain, deltas, clock } = await makeHarness({ reasoningProvider: provider });
+    const { brain, deltas, clock } = await makeHarness({ reasoningProvider: reasoning });
 
     await brain.enqueueEvent({
       id: 'evt_self_2',
@@ -159,8 +193,8 @@ describe('M3 self-awareness introspection: grounded LLM with deterministic fallb
     });
     await brain.flush();
 
-    expect(provider.structuredCalls).toBe(1);
-    expect(provider.toolCalls).toBe(0);
+    expect(reasoning.structuredCalls).toBe(1);
+    expect(reasoning.toolCalls).toBe(0);
 
     const outbox = deltas.filter((delta) => delta.kind === 'outbox.message');
     const message = outbox[0];
@@ -178,5 +212,32 @@ describe('M3 self-awareness introspection: grounded LLM with deterministic fallb
     const reply = await brain.answerSelfStateQuestion('你喜欢什么？');
     expect(reply.reply).toContain('热大麦茶');
     expect(reply.citedEpisodeIds).toEqual(['ep_trusted']);
+  });
+
+  it('routes an allowed proactive candidate into the real outbox and pushes a self-awareness signal', async () => {
+    const { brain, deltas } = await makeHarness({});
+
+    const result = await brain.recordProactiveCandidate({
+      id: 'cand_1',
+      origin: 'curiosity',
+      text: '想跟主人说句话',
+      provenanceEpisodeIds: ['ep_trusted'],
+    });
+
+    expect(result.gate.allowed).toBe(true);
+    const outbox = deltas.filter((delta) => delta.kind === 'outbox.message');
+    expect(outbox).toHaveLength(1);
+    const message = outbox[0];
+    if (message?.kind === 'outbox.message') {
+      expect(message.message.content).toBe('想跟主人说句话');
+      expect(message.message.metadata?.proactive).toBe(true);
+    }
+
+    const signal = deltas.find((delta) => delta.kind === 'self_awareness.updated');
+    expect(signal).toBeDefined();
+    if (signal?.kind === 'self_awareness.updated') {
+      expect(signal.ideaCount).toBe(1);
+      expect(typeof signal.gateAllowed).toBe('boolean');
+    }
   });
 });

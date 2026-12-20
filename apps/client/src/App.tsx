@@ -899,6 +899,17 @@ export function App({ onCallAccepted }: AppProps = {}) {
     }
   }, [memorySummaryKey, selfAwarenessOpen, refreshSelfAwareness]);
 
+  // M3 R4: refresh an open drawer when the dedicated self_awareness.updated
+  // WS signal arrives (profile / idea book / gate changed server-side).
+  const selfAwarenessSignalKey = liveState?.selfAwarenessSignal
+    ? JSON.stringify(liveState.selfAwarenessSignal)
+    : '';
+  useEffect(() => {
+    if (selfAwarenessOpen && selfAwarenessSignalKey) {
+      void refreshSelfAwareness();
+    }
+  }, [selfAwarenessSignalKey, selfAwarenessOpen, refreshSelfAwareness]);
+
   useEffect(() => {
     if (!chatAwaitingReply) return;
     const timer = window.setTimeout(() => {

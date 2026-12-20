@@ -49,6 +49,15 @@ export function mapBrainDeltaToServerMessage(
         ...(delta.somaticPriming ? { somaticPriming: delta.somaticPriming } : {}),
         ...(delta.somaticBias ? { somaticBias: delta.somaticBias } : {}),
       };
+    case 'self_awareness.updated':
+      return {
+        ...base,
+        type: 'self_awareness.updated',
+        profileRevision: delta.profileRevision,
+        generatedAt: delta.generatedAt,
+        ideaCount: delta.ideaCount,
+        gateAllowed: delta.gateAllowed,
+      };
     case 'weather.updated':
       return { ...base, type: 'weather.updated', weatherState: delta.weatherState };
     case 'session.projected':

@@ -1,0 +1,11 @@
+{
+  "question": "你喜欢什么？",
+  "reply": {
+    "reply": "喜欢喝热大麦茶，偏爱温温的热饮 还惦记着：答应主人周末一起整理素材。",
+    "citedEpisodeIds": [
+      "ep_tea"
+    ],
+    "lowConfidence": false,
+    "matchedTopic": "preference"
+  }
+}

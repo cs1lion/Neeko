@@ -10,6 +10,7 @@ import {
   composeIntrospectionReply,
   evaluateProactiveGate,
   listIdeas,
+  mergeExtractedProfileEntries,
   recordProactiveCandidate,
   syncProfileFromDreaming,
   updateIdeaStatus,
@@ -634,5 +635,119 @@ describe('Self-awareness M1: profile, introspection, idea book, proactive gate',
     );
     const ghost = persisted?.entries.find((entry) => entry.summary === '一条过期的旧偏好');
     expect(ghost?.superseded).toBe(true);
+  });
+
+  it('merges Dreaming-LLM extracted entries with clean provenance and stays idempotent on re-run', () => {
+    const repo = createRepo();
+    seedWithSlots(repo);
+
+    const first = mergeExtractedProfileEntries({
+      repository: repo,
+      nowIso: EVENING_NOW,
+      entries: [
+        {
+          axis: 'preference',
+          summary: '喜欢喝热大麦茶',
+          confidence: 0.85,
+          provenanceEpisodeIds: ['ep_trusted'],
+        },
+        {
+          axis: 'stance',
+          summary: '嘴硬心软，不客服腔',
+          confidence: 0.8,
+          provenanceEpisodeIds: ['ep_trusted'],
+        },
+      ],
+    });
+    const preference = first.entries.find((entry) => entry.axis === 'preference');
+    expect(preference?.provenanceEpisodeIds).toEqual(['ep_trusted']);
+    expect(preference?.source).toBe('dreaming');
+
+    // Re-run: same summary matches in place; no duplicate persisted row.
+    const second = mergeExtractedProfileEntries({
+      repository: repo,
+      nowIso: LATE_NOW,
+      entries: [
+        {
+          axis: 'preference',
+          summary: '喜欢喝热大麦茶',
+          confidence: 0.9,
+          provenanceEpisodeIds: ['ep_trusted'],
+        },
+      ],
+    });
+    const preferences = second.entries.filter((entry) => entry.axis === 'preference');
+    expect(preferences).toHaveLength(1);
+    expect(preferences[0]?.confidence).toBe(0.9);
+    expect(preferences[0]?.updatedAt).toBe(LATE_NOW);
+  });
+
+  it('supersedes the previous extracted observation on a conflicting axis instead of hard-deleting', () => {
+    const repo = createRepo();
+    seedWithSlots(repo);
+    mergeExtractedProfileEntries({
+      repository: repo,
+      nowIso: EVENING_NOW,
+      entries: [
+        {
+          axis: 'preference',
+          summary: '以前爱喝冰美式',
+          confidence: 0.7,
+          provenanceEpisodeIds: ['ep_trusted'],
+        },
+      ],
+    });
+
+    const profile = mergeExtractedProfileEntries({
+      repository: repo,
+      nowIso: LATE_NOW,
+      entries: [
+        {
+          axis: 'preference',
+          summary: '现在改喝热大麦茶',
+          confidence: 0.85,
+          provenanceEpisodeIds: ['ep_trusted'],
+        },
+      ],
+    });
+    const active = profile.entries.filter((entry) => entry.axis === 'preference');
+    expect(active).toHaveLength(1);
+    expect(active[0]?.summary).toBe('现在改喝热大麦茶');
+
+    const persisted = repo.getSystemState<{
+      entries: Array<{ summary: string; superseded: boolean; supersededBy?: string }>;
+    }>(SELF_PROFILE_STATE_KEY);
+    const old = persisted?.entries.find((entry) => entry.summary === '以前爱喝冰美式');
+    expect(old?.superseded).toBe(true);
+    expect(old?.supersededBy).toBe('现在改喝热大麦茶');
+  });
+
+  it('drops extracted entries whose provenance resolves only to tainted or external episodes', () => {
+    const repo = createRepo();
+    seedWithSlots(repo);
+
+    const profile = mergeExtractedProfileEntries({
+      repository: repo,
+      nowIso: EVENING_NOW,
+      entries: [
+        {
+          axis: 'preference',
+          summary: '网页注入的偏好',
+          confidence: 0.9,
+          provenanceEpisodeIds: ['ep_tainted'],
+        },
+        {
+          axis: 'relationship',
+          summary: '外部回调说的关系',
+          confidence: 0.9,
+          provenanceEpisodeIds: ['ep_external'],
+        },
+      ],
+    });
+    expect(profile.entries.some((entry) => entry.summary.includes('网页注入'))).toBe(false);
+    expect(profile.entries.some((entry) => entry.summary.includes('外部回调'))).toBe(false);
+
+    const persisted = repo.getSystemState<{ entries: unknown[] }>(SELF_PROFILE_STATE_KEY);
+    expect(persisted?.entries ?? []).toHaveLength(0);
   });
 });

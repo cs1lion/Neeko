@@ -11,6 +11,7 @@ import {
   type IdeaNote,
   type LiveDeltaSomaticEvent,
   type MemoryEngine,
+  type ProactiveCandidateResult,
   type ProactiveGateResult,
   type SelfProfile,
 } from '@neeko/memory';
@@ -50,6 +51,7 @@ import {
   type MindReasonerStrategy,
   type OutboxMessage,
   type PerformanceCue,
+  type PersonaExpressionOutput,
   type ReasoningMessage,
   type RemoteTask,
   type RemoteTaskArtifactRef,
@@ -800,6 +802,31 @@ export class GovernedBrain extends AlwaysOnBrain {
   }
 
   /**
+   * Pushes a lightweight `self_awareness.updated` WS signal after the persisted
+   * profile, idea book or proactive-gate state changes. The drawer re-fetches
+   * the grounded view on receipt; this delta carries no profile payload itself.
+   */
+  private async publishSelfAwarenessSignal(nowIso: string): Promise<void> {
+    const profile = compileSelfProfile({ repository: this.brainStore, nowIso });
+    const ideas = listIdeas(this.brainStore);
+    const gate = evaluateProactiveGate({
+      repository: this.brainStore,
+      nowIso,
+      timezone: this.timezone,
+    });
+    await this.emitDeltas([
+      {
+        kind: 'self_awareness.updated',
+        profileRevision: profile.revision,
+        generatedAt: nowIso,
+        ideaCount: ideas.length,
+        gateAllowed: gate.allowed,
+        timestamp: nowIso,
+      },
+    ]);
+  }
+
+  /**
    * Answers a self-state question. First tries a grounded LLM completion that may
    * only cite the compiled context's real state and episodes; any invalid/unknown
    * citation, empty reply, provider error or exhausted budget falls back to the
@@ -807,13 +834,14 @@ export class GovernedBrain extends AlwaysOnBrain {
    */
   public async answerSelfStateQuestion(question: string): Promise<IntrospectionReply> {
     const moodState = (await this.memoryStore.loadLiveMoodState(this.clock)).state;
-    return this.answerGroundedSelfQuestion(question, moodState);
+    const { reply } = await this.answerGroundedSelfQuestion(question, moodState);
+    return reply;
   }
 
   private async answerGroundedSelfQuestion(
     question: string,
     moodState: EmotionState,
-  ): Promise<IntrospectionReply> {
+  ): Promise<{ reply: IntrospectionReply; persona: PersonaExpressionOutput }> {
     const nowIso = this.clock.nowIso();
     const context = buildIntrospectionContext({
       repository: this.brainStore,
@@ -823,73 +851,171 @@ export class GovernedBrain extends AlwaysOnBrain {
     const fallback = composeIntrospectionReply(context, question);
 
     // Deterministic stub provider or an exhausted daily budget: skip the LLM.
+    let grounded: IntrospectionReply = fallback;
     if (
-      this.isDailyBudgetExhausted() ||
-      this.reasoningProvider.providerId === 'stub-deterministic-reasoning'
+      !this.isDailyBudgetExhausted() &&
+      this.reasoningProvider.providerId !== 'stub-deterministic-reasoning'
     ) {
-      return fallback;
+      const allowedEpisodeIds = new Set([
+        ...context.relevantEpisodes.map((episode) => episode.episodeId),
+        ...context.profileEntries.flatMap((entry) => entry.provenanceEpisodeIds),
+      ]);
+      const contextDigest = JSON.stringify({
+        mood: context.mood,
+        openLoops: context.openLoops,
+        profileEntries: context.profileEntries,
+        relevantEpisodes: context.relevantEpisodes,
+      });
+
+      try {
+        const res = await this.reasoningProvider.generateStructured({
+          systemPrompt: [
+            '你是 Neeko 的内省回答器。只允许使用下面给定的真实状态、档案条目与出处 episode 作答。',
+            '不得编造经历、偏好、关系或记忆；引用的 episode 必须来自给定列表。依据不足时如实说不确定，并把 lowConfidence 置为 true。',
+            '用第一人称、简短自然地回答，不要客服腔。',
+          ].join('\n'),
+          messages: [
+            {
+              role: 'user',
+              content: `问题：${question}\n\n允许使用的真实状态与档案：${contextDigest}`,
+            },
+          ],
+          outputSchema: IntrospectionReplySchema,
+          temperature: 0.2,
+          maxTokens: 240,
+        });
+        const reply = res.data;
+        if (typeof reply.reply === 'string' && reply.reply.trim().length > 0) {
+          const cited = reply.citedEpisodeIds.filter((id) => allowedEpisodeIds.has(id));
+          // Any citation outside the compiled context means the model hallucinated a
+          // provenance reference; reject the whole completion and fall back.
+          if (cited.length === reply.citedEpisodeIds.length) {
+            if (res.usage) {
+              this.recordTokenUsage(res.usage.inputTokens, res.usage.outputTokens);
+            }
+            grounded = {
+              reply: reply.reply.trim(),
+              citedEpisodeIds: cited,
+              lowConfidence: reply.lowConfidence,
+              matchedTopic: reply.matchedTopic ?? fallback.matchedTopic,
+            };
+          }
+        }
+      } catch {
+        grounded = fallback;
+      }
     }
 
-    const allowedEpisodeIds = new Set([
-      ...context.relevantEpisodes.map((episode) => episode.episodeId),
-      ...context.profileEntries.flatMap((entry) => entry.provenanceEpisodeIds),
-    ]);
-    const contextDigest = JSON.stringify({
-      mood: context.mood,
-      openLoops: context.openLoops,
-      profileEntries: context.profileEntries,
-      relevantEpisodes: context.relevantEpisodes,
+    // Stage B: render the grounded self-state facts through the full persona
+    // expression guardrail (voice + avatar cue + performance cue). The persona
+    // layer may rephrase; the citation set and grounding verdict stay with the
+    // grounding layer. Provider failure keeps the grounded reply verbatim.
+    const facts = this.buildSelfStateFacts(context, grounded, nowIso);
+    const personaOut = await expressWithGuardrails(this.getPersonaProviderForTurn(), {
+      facts,
+      soulExcerpt: await this.getCombinedSoulExcerpt(),
+      emotionState: moodState,
+      recentMessages: [],
+      nowIso,
     });
 
-    try {
-      const res = await this.reasoningProvider.generateStructured({
-        systemPrompt: [
-          '你是 Neeko 的内省回答器。只允许使用下面给定的真实状态、档案条目与出处 episode 作答。',
-          '不得编造经历、偏好、关系或记忆；引用的 episode 必须来自给定列表。依据不足时如实说不确定，并把 lowConfidence 置为 true。',
-          '用第一人称、简短自然地回答，不要客服腔。',
-        ].join('\n'),
-        messages: [
-          {
-            role: 'user',
-            content: `问题：${question}\n\n允许使用的真实状态与档案：${contextDigest}`,
-          },
-        ],
-        outputSchema: IntrospectionReplySchema,
-        temperature: 0.2,
-        maxTokens: 240,
-      });
-      const reply = res.data;
-      if (typeof reply.reply !== 'string' || reply.reply.trim().length === 0) return fallback;
-      const cited = reply.citedEpisodeIds.filter((id) => allowedEpisodeIds.has(id));
-      // Any citation outside the compiled context means the model hallucinated a
-      // provenance reference; reject the whole completion and fall back.
-      if (cited.length !== reply.citedEpisodeIds.length) return fallback;
-      if (res.usage) {
-        this.recordTokenUsage(res.usage.inputTokens, res.usage.outputTokens);
-      }
-      return {
-        reply: reply.reply.trim(),
-        citedEpisodeIds: cited,
+    return {
+      reply: {
+        reply: personaOut.utterance.trim().length > 0 ? personaOut.utterance : grounded.reply,
+        citedEpisodeIds: grounded.citedEpisodeIds,
+        lowConfidence: grounded.lowConfidence,
+        matchedTopic: grounded.matchedTopic,
+      },
+      persona: personaOut,
+    };
+  }
+
+  /**
+   * Builds grounded ToolFacts for the self-state introspection route. Every
+   * fact traces to the compiled introspection context; no self fact may be
+   * invented here. Provenance episode IDs ride along in the fact details.
+   */
+  private buildSelfStateFacts(
+    context: IntrospectionContext,
+    reply: IntrospectionReply,
+    nowIso: string,
+  ): ToolFact[] {
+    const facts: ToolFact[] = [];
+    facts.push({
+      factId: 'self_state_reply',
+      source: 'system',
+      category: 'self_state_reply',
+      summary: reply.reply,
+      severity: reply.lowConfidence ? 'warning' : 'info',
+      details: {
+        citedEpisodeIds: reply.citedEpisodeIds,
         lowConfidence: reply.lowConfidence,
-        matchedTopic: reply.matchedTopic ?? fallback.matchedTopic,
-      };
-    } catch {
-      return fallback;
+      },
+      untrusted: false,
+      injectionSuspected: false,
+      timestamp: nowIso,
+    });
+
+    const mood = context.mood;
+    facts.push({
+      factId: 'self_state_mood',
+      source: 'system',
+      category: 'self_state_mood',
+      summary: `当前状态：愉悦 ${mood.valence.toFixed(2)}，兴奋 ${mood.arousal.toFixed(2)}，亲近感 ${mood.affection.toFixed(2)}${
+        mood.activeMoment ? `；${mood.activeMoment.reason}` : ''
+      }`,
+      severity: 'info',
+      details: {},
+      untrusted: false,
+      injectionSuspected: false,
+      timestamp: nowIso,
+    });
+
+    context.profileEntries
+      .filter((entry) => !entry.superseded)
+      .forEach((entry, index) => {
+        facts.push({
+          factId: `self_state_entry_${index}`,
+          source: 'system',
+          category: `self_state_${entry.axis}`,
+          summary: entry.summary,
+          severity: entry.lowConfidence ? 'warning' : 'info',
+          details: { provenanceEpisodeIds: entry.provenanceEpisodeIds },
+          untrusted: false,
+          injectionSuspected: false,
+          timestamp: nowIso,
+        });
+      });
+
+    for (const loop of context.openLoops.slice(0, 1)) {
+      facts.push({
+        factId: 'self_state_open_loop',
+        source: 'system',
+        category: 'self_state_open_loop',
+        summary: `还惦记着：${loop.text}。`,
+        severity: 'info',
+        details: {},
+        untrusted: false,
+        injectionSuspected: false,
+        timestamp: nowIso,
+      });
     }
+
+    return facts;
   }
 
   /**
    * Records a proactive candidate through the gate. Denied candidates leave
    * no trace; allowed ones become drafted ideas. No external send here.
    */
-  public recordProactiveCandidate(input: {
+  public async recordProactiveCandidate(input: {
     readonly id: string;
     readonly origin: 'curiosity' | 'reflection';
     readonly text: string;
     readonly moodHint?: string;
     readonly provenanceEpisodeIds?: readonly string[];
-  }) {
-    return recordProactiveCandidate({
+  }): Promise<ProactiveCandidateResult> {
+    const result = recordProactiveCandidate({
       repository: this.brainStore,
       id: input.id,
       origin: input.origin,
@@ -898,6 +1024,33 @@ export class GovernedBrain extends AlwaysOnBrain {
       provenanceEpisodeIds: input.provenanceEpisodeIds,
       timezone: this.timezone,
     });
+
+    // Allowed candidates enter the real outbox (message-class only). The
+    // dispatcher still applies quiet-hours / dedup; nothing is written externally
+    // here — outward actions remain gated by DeferredApproval.
+    if (result.idea) {
+      const nowIso = this.clock.nowIso();
+      const outMsg = await this.outboxDispatcher.dispatch({
+        channel: 'im',
+        priority: 'normal',
+        content: result.idea.text,
+        topicKey: `proactive:${input.id}`,
+        dedupKey: `proactive:${input.id}`,
+        suggestedMoment: null,
+        metadata: {
+          proactive: true,
+          provenanceEpisodeIds: input.provenanceEpisodeIds ?? [],
+        },
+      });
+      if (outMsg) {
+        await this.emitDeltas([
+          { kind: 'outbox.message', message: outMsg, timestamp: nowIso },
+        ]);
+      }
+      await this.publishSelfAwarenessSignal(nowIso);
+    }
+
+    return result;
   }
 
   public async getVoiceContext(): Promise<VoiceContextSnapshot> {
@@ -1145,6 +1298,7 @@ export class GovernedBrain extends AlwaysOnBrain {
     // M3: project consolidated Dreaming slots onto the persisted self-profile
     // with provenance and superseded history; no new LLM consolidation here.
     syncProfileFromDreaming({ repository: this.brainStore, nowIso: this.clock.nowIso() });
+    await this.publishSelfAwarenessSignal(this.clock.nowIso());
   }
 
   /**
@@ -2775,7 +2929,8 @@ export class GovernedBrain extends AlwaysOnBrain {
     // M3: self-state questions route to the grounded introspection path (LLM
     // with deterministic fallback), bypassing the tool-brain search loop.
     if (classifySelfStateQuestion(userText)) {
-      const selfReply = await this.answerGroundedSelfQuestion(userText, moodState);
+      const { reply: selfReply, persona: selfPersona } =
+        await this.answerGroundedSelfQuestion(userText, moodState);
       this.brainStore.appendConversationTurn({
         id: `turn_a_${event.id}`,
         role: 'assistant',
@@ -2784,20 +2939,22 @@ export class GovernedBrain extends AlwaysOnBrain {
         createdAt: nowIso,
       });
       const outMsg = await this.outboxDispatcher.dispatch({
-        channel: 'im',
-        priority: 'normal',
+        channel: selfPersona.channel,
+        priority: selfPersona.priority,
         content: selfReply.reply,
         topicKey: `self_state:${event.id}`,
         dedupKey: `self_state:${event.idempotencyKey}`,
+        suggestedMoment: selfPersona.suggestedMoment ?? null,
         allowQuietHoursBypass: true,
-        ...this.performanceCueMetadataField({ performanceCue: undefined }, roomChatMeta),
+        ...this.performanceCueMetadataField(selfPersona, roomChatMeta),
       });
       if (outMsg) {
         deltas.push({ kind: 'outbox.message', message: outMsg, timestamp: nowIso });
       }
       deltas.push({
         kind: 'avatar.command',
-        avatarCommand: emotionToAvatarHint(moodState, this.clock.nowMs()),
+        avatarCommand:
+          selfPersona.avatarCommand ?? emotionToAvatarHint(moodState, this.clock.nowMs()),
         timestamp: nowIso,
       });
       return deltas;

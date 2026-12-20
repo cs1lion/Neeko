@@ -94,6 +94,14 @@ export const ServerToClientMessageSchema = z.discriminatedUnion('type', [
   }),
   z.object({
     ...BaseServerEnvelopeFields,
+    type: z.literal('self_awareness.updated'),
+    profileRevision: z.number().int().nonnegative(),
+    generatedAt: z.string().datetime(),
+    ideaCount: z.number().int().nonnegative(),
+    gateAllowed: z.boolean(),
+  }),
+  z.object({
+    ...BaseServerEnvelopeFields,
     type: z.literal('weather.updated'),
     weatherState: RoomWeatherStateSchema,
   }),
@@ -226,6 +234,14 @@ export const BrainDeltaEventSchema = z.discriminatedUnion('kind', [
     memorySummary: MemorySummarySchema,
     somaticPriming: PreVerbalSomaticPrimingSchema.optional(),
     somaticBias: SomaticBiasProfileSchema.optional(),
+    timestamp: z.string().datetime(),
+  }),
+  z.object({
+    kind: z.literal('self_awareness.updated'),
+    profileRevision: z.number().int().nonnegative(),
+    generatedAt: z.string().datetime(),
+    ideaCount: z.number().int().nonnegative(),
+    gateAllowed: z.boolean(),
     timestamp: z.string().datetime(),
   }),
   z.object({

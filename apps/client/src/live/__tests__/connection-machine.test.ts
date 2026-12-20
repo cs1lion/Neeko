@@ -255,6 +255,52 @@ describe('LiveConnectionMachine (headless dual-mode)', () => {
 
     machine.stop();
   });
+
+  it('stores the self_awareness.updated signal so an open drawer can refresh', () => {
+    const timers = new FakeTimerScheduler();
+    const sockets: FakeSocket[] = [];
+    const machine = new LiveConnectionMachine({
+      wsUrl: 'ws://localhost/ws',
+      createSocket: () => {
+        const s = new FakeSocket();
+        sockets.push(s);
+        return s;
+      },
+      timers,
+    });
+
+    machine.start();
+    const s1 = sockets[0]!;
+    s1.simulateOpen();
+    s1.simulateMessage({
+      type: 'session.snapshot',
+      protocolVersion: PROTOCOL_VERSION,
+      serverEpoch: 'epoch-1',
+      seq: 1,
+      timestamp: '2026-11-22T12:00:00.000Z',
+      snapshot: makeSnapshot(),
+    });
+    s1.simulateMessage({
+      type: 'self_awareness.updated',
+      protocolVersion: PROTOCOL_VERSION,
+      serverEpoch: 'epoch-1',
+      seq: 2,
+      timestamp: '2026-11-22T12:00:02.000Z',
+      profileRevision: 3,
+      generatedAt: '2026-11-22T12:00:02.000Z',
+      ideaCount: 2,
+      gateAllowed: true,
+    });
+
+    expect(machine.getState().selfAwarenessSignal).toEqual({
+      profileRevision: 3,
+      generatedAt: '2026-11-22T12:00:02.000Z',
+      ideaCount: 2,
+      gateAllowed: true,
+    });
+
+    machine.stop();
+  });
 });
 
 describe('Gateway Client Auth Gate, CSRF Header & ?callId= Deep-Link', () => {
