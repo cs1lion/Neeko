@@ -38,6 +38,12 @@ const APPROVAL_STATUS_LABEL: Record<string, string> = {
   failed: '失败',
 };
 
+const HISTORY_SOURCE_LABEL: Record<string, string> = {
+  dreaming: '复盘写回',
+  extracted: 'LLM 抽取',
+  rollback: '回退',
+};
+
 const SIGN = (value: number): string => (value >= 0 ? `+${value.toFixed(2)}` : value.toFixed(2));
 
 /**
@@ -81,6 +87,7 @@ export function SelfAwarenessDrawer({
   const gate = view?.gate ?? null;
   const residue = view?.residue ?? null;
   const proactiveApprovals = view?.proactiveApprovals ?? [];
+  const profileHistory = view?.profileHistory ?? [];
 
   const submit = () => {
     const trimmed = question.trim();
@@ -276,6 +283,27 @@ export function SelfAwarenessDrawer({
                   </article>
                 ))}
               </div>
+            </div>
+          )}
+
+          {/* Retained profile revision history (read-only; rollback stays gated) */}
+          {profileHistory.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="text-[11px] text-slate-300">档案版本历史</div>
+              <div className="space-y-1.5">
+                {profileHistory.map((entry) => (
+                  <article key={`history-r${entry.revision}`} className="history-card">
+                    <span className="history-revision">r{entry.revision}</span>
+                    <span className={`history-source history-source-${entry.source}`}>
+                      {HISTORY_SOURCE_LABEL[entry.source] ?? entry.source}
+                    </span>
+                    <span className="text-[11px] text-slate-400">
+                      {entry.entryCount} 条 · {entry.capturedAt}
+                    </span>
+                  </article>
+                ))}
+              </div>
+              <p className="text-[11px] text-slate-500">回退档案仍需走审批，抽屉内只展示历史。</p>
             </div>
           )}
 

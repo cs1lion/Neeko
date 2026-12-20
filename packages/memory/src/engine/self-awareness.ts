@@ -23,6 +23,7 @@ import {
  */
 
 export const SELF_PROFILE_STATE_KEY = 'self_profile_v1';
+export const SELF_PROFILE_HISTORY_KEY = 'self_profile_history_v1';
 export const IDEA_BOOK_STATE_KEY = 'idea_book_v1';
 export const PROACTIVE_GATE_STATE_KEY = 'proactive_gate_v1';
 
@@ -34,6 +35,8 @@ export const QUIET_HOUR_END = 7;
 
 const LOW_CONFIDENCE_THRESHOLD = 0.5;
 const DEFAULT_TIMEZONE = 'Asia/Shanghai';
+/** Retain the most recent N profile revisions for rollback. */
+const MAX_PROFILE_SNAPSHOTS = 10;
 
 // =============================================================================
 // Self profile
@@ -240,6 +243,78 @@ function loadPersistedProfile(
 }
 
 /**
+ * Immutable snapshot of a persisted profile revision, kept so the profile can
+ * be rolled back. The snapshot copies the prior revision's entries; the
+ * current revision is never mutated in place.
+ */
+interface ProfileSnapshot {
+  readonly revision: number;
+  readonly capturedAt: string;
+  readonly source: 'dreaming' | 'extracted' | 'rollback';
+  readonly entries: SelfProfileEntry[];
+}
+
+interface ProfileHistoryShape {
+  readonly characterId: string;
+  readonly snapshots: ProfileSnapshot[];
+}
+
+function loadProfileHistory(
+  repository: MemoryRepository,
+  characterId: string,
+): ProfileSnapshot[] {
+  const raw = repository.getSystemState<unknown>(SELF_PROFILE_HISTORY_KEY);
+  if (!raw || typeof raw !== 'object') return [];
+  const shape = raw as Partial<ProfileHistoryShape>;
+  if (shape.characterId !== characterId || !Array.isArray(shape.snapshots)) return [];
+  return shape.snapshots.filter(
+    (snapshot): snapshot is ProfileSnapshot =>
+      !!snapshot &&
+      typeof snapshot === 'object' &&
+      Number.isFinite(snapshot.revision) &&
+      Array.isArray(snapshot.entries),
+  );
+}
+
+function pushProfileSnapshot(
+  repository: MemoryRepository,
+  characterId: string,
+  snapshot: ProfileSnapshot,
+): void {
+  const existing = loadProfileHistory(repository, characterId);
+  const deduped = existing.filter((item) => item.revision !== snapshot.revision);
+  const next = [snapshot, ...deduped].slice(0, MAX_PROFILE_SNAPSHOTS);
+  repository.setSystemState(SELF_PROFILE_HISTORY_KEY, {
+    characterId,
+    snapshots: next,
+  } satisfies ProfileHistoryShape);
+}
+
+/**
+ * Read-only profile history for the drawer: one entry per retained revision,
+ * newest first, with entry counts and provenance source.
+ */
+export interface ProfileHistoryEntry {
+  readonly revision: number;
+  readonly capturedAt: string;
+  readonly source: ProfileSnapshot['source'];
+  readonly entryCount: number;
+}
+
+export function listProfileHistory(options: {
+  readonly repository: MemoryRepository;
+  readonly characterId?: string;
+}): ProfileHistoryEntry[] {
+  const characterId = options.characterId ?? 'neeko';
+  return loadProfileHistory(options.repository, characterId).map((snapshot) => ({
+    revision: snapshot.revision,
+    capturedAt: snapshot.capturedAt,
+    source: snapshot.source,
+    entryCount: snapshot.entries.length,
+  }));
+}
+
+/**
  * Compiles a deterministic self-profile from existing mental slots + episodes.
  * After a Dreaming writeback (`syncProfileFromDreaming`), active persisted
  * `dreaming` entries replace the live-delta projection; superseded history is
@@ -345,6 +420,17 @@ export function syncProfileFromDreaming(options: {
     if (!candidateSlotKeys.has(old.slotKey ?? '')) {
       merged.push({ ...old, superseded: true });
     }
+  }
+
+  // Snapshot the prior revision before overwriting, so the Dreaming writeback
+  // can be rolled back. The first writeback has no persisted prior state.
+  if (persisted) {
+    pushProfileSnapshot(repository, characterId, {
+      revision: persisted.revision,
+      capturedAt: nowIso,
+      source: 'dreaming',
+      entries: persisted.entries,
+    });
   }
 
   const nextRevision = (persisted?.revision ?? 0) + 1;
@@ -456,6 +542,17 @@ export function mergeExtractedProfileEntries(options: {
     });
   }
 
+  // Snapshot the prior revision before overwriting, so the extraction merge
+  // can be rolled back.
+  if (persisted) {
+    pushProfileSnapshot(repository, characterId, {
+      revision: persisted.revision,
+      capturedAt: nowIso,
+      source: 'extracted',
+      entries: persisted.entries,
+    });
+  }
+
   const nextRevision = (persisted?.revision ?? 0) + 1;
   repository.setSystemState(SELF_PROFILE_STATE_KEY, {
     characterId,
@@ -469,6 +566,51 @@ export function mergeExtractedProfileEntries(options: {
     revision: nextRevision,
     entries: merged.filter((entry) => !entry.superseded),
   };
+}
+
+/**
+ * Rolls the persisted self-profile back to a retained revision.
+ *
+ * - The target revision must exist in the retained history; otherwise `null`
+ *   is returned and the profile is left untouched.
+ * - The current revision is snapshotted first, so the rollback itself stays
+ *   reversible through the same history trail.
+ * - Restored entries keep their original provenance; the new revision number
+ *   increments past the current one, and the rollback source is recorded in
+ *   the history snapshot.
+ */
+export function rollbackProfileToRevision(options: {
+  readonly repository: MemoryRepository;
+  readonly targetRevision: number;
+  readonly characterId?: string;
+  readonly nowIso?: string;
+}): SelfProfile | null {
+  const repository = options.repository;
+  const characterId = options.characterId ?? 'neeko';
+  const nowIso = options.nowIso ?? new Date().toISOString();
+
+  const history = loadProfileHistory(repository, characterId);
+  const snapshot = history.find((item) => item.revision === options.targetRevision);
+  if (!snapshot) return null;
+
+  const persisted = loadPersistedProfile(repository, characterId);
+  if (persisted) {
+    pushProfileSnapshot(repository, characterId, {
+      revision: persisted.revision,
+      capturedAt: nowIso,
+      source: 'rollback',
+      entries: persisted.entries,
+    });
+  }
+
+  const nextRevision = (persisted?.revision ?? 0) + 1;
+  repository.setSystemState(SELF_PROFILE_STATE_KEY, {
+    characterId,
+    revision: nextRevision,
+    entries: snapshot.entries,
+  } satisfies PersistedProfileShape);
+
+  return compileSelfProfile({ repository, characterId, nowIso });
 }
 
 // =============================================================================

@@ -105,6 +105,7 @@ import {
   computeNextMorningResumeIso,
   evaluateProactiveGate,
   listIdeas,
+  listProfileHistory,
   recordProactiveCandidate,
   scheduleOpenLoopFollowUp,
   syncProfileFromDreaming,
@@ -250,6 +251,12 @@ export interface SelfAwarenessView {
     readonly status: ApprovalStatus;
     readonly summary: string;
     readonly provenanceEpisodeIds: readonly string[];
+  }[];
+  readonly profileHistory: readonly {
+    readonly revision: number;
+    readonly capturedAt: string;
+    readonly source: string;
+    readonly entryCount: number;
   }[];
 }
 
@@ -828,6 +835,7 @@ export class GovernedBrain extends AlwaysOnBrain {
         provenanceEpisodeIds: provenance,
       };
     });
+    const profileHistory = listProfileHistory({ repository });
     return {
       generatedAt: nowIso,
       profile,
@@ -836,6 +844,7 @@ export class GovernedBrain extends AlwaysOnBrain {
       gate,
       residue,
       proactiveApprovals,
+      profileHistory,
     };
   }
 

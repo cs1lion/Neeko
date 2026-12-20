@@ -10,10 +10,13 @@ import {
   composeIntrospectionReply,
   evaluateProactiveGate,
   listIdeas,
+  listProfileHistory,
   mergeExtractedProfileEntries,
   recordProactiveCandidate,
+  rollbackProfileToRevision,
   syncProfileFromDreaming,
   updateIdeaStatus,
+  SELF_PROFILE_HISTORY_KEY,
   SELF_PROFILE_STATE_KEY,
 } from '../engine/self-awareness.js';
 
@@ -797,5 +800,168 @@ describe('Self-awareness M1: profile, introspection, idea book, proactive gate',
 
     const persisted = repo.getSystemState<{ entries: unknown[] }>(SELF_PROFILE_STATE_KEY);
     expect(persisted?.entries ?? []).toHaveLength(0);
+  });
+
+  describe('profile revision history and rollback', () => {
+    it('records a snapshot of the prior revision on each Dreaming writeback', () => {
+      const repo = createRepo();
+      seedWithSlots(repo);
+
+      // First writeback has no persisted prior state, so no snapshot yet.
+      syncProfileFromDreaming({ repository: repo, nowIso: EVENING_NOW });
+      expect(listProfileHistory({ repository: repo })).toHaveLength(0);
+
+      // Second writeback snapshots revision 1 before overwriting.
+      syncProfileFromDreaming({ repository: repo, nowIso: LATE_NOW });
+      const history = listProfileHistory({ repository: repo });
+      expect(history).toHaveLength(1);
+      expect(history[0]?.revision).toBe(1);
+      expect(history[0]?.source).toBe('dreaming');
+      expect(history[0]?.entryCount).toBeGreaterThan(0);
+    });
+
+    it('records an extraction merge snapshot with the extracted source', () => {
+      const repo = createRepo();
+      seedWithSlots(repo);
+
+      mergeExtractedProfileEntries({
+        repository: repo,
+        nowIso: EVENING_NOW,
+        entries: [
+          {
+            axis: 'preference',
+            summary: '喜欢喝热大麦茶',
+            confidence: 0.85,
+            provenanceEpisodeIds: ['ep_trusted'],
+          },
+        ],
+      });
+      mergeExtractedProfileEntries({
+        repository: repo,
+        nowIso: LATE_NOW,
+        entries: [
+          {
+            axis: 'preference',
+            summary: '喜欢喝热大麦茶',
+            confidence: 0.9,
+            provenanceEpisodeIds: ['ep_trusted'],
+          },
+        ],
+      });
+
+      const history = listProfileHistory({ repository: repo });
+      expect(history).toHaveLength(1);
+      expect(history[0]?.source).toBe('extracted');
+    });
+
+    it('rolls back to a retained revision, increments the revision and keeps provenance', () => {
+      const repo = createRepo();
+      seedWithSlots(repo);
+      syncProfileFromDreaming({ repository: repo, nowIso: EVENING_NOW });
+
+      // Conflicting consolidation: the preference slot now carries a new summary.
+      repo.upsertMentalStateSlot({
+        slotKey: 'user.preference_life',
+        summaryText: '现在更爱喝桂花乌龙',
+        epistemicKind: 'observation',
+        confidence: 0.8,
+        provenanceEpisodeIds: ['ep_trusted'],
+        updatedAt: LATE_NOW,
+        items: [
+          {
+            text: '现在更爱喝桂花乌龙',
+            epistemicKind: 'observation',
+            confidence: 0.8,
+            episodeIds: ['ep_trusted'],
+            updatedAt: LATE_NOW,
+          },
+        ],
+      });
+      syncProfileFromDreaming({ repository: repo, nowIso: LATE_NOW });
+
+      const rolled = rollbackProfileToRevision({
+        repository: repo,
+        targetRevision: 1,
+        nowIso: NEXT_DAY_NOW,
+      });
+      expect(rolled).not.toBeNull();
+
+      const active = rolled!.entries.filter((entry) => entry.axis === 'preference');
+      expect(active).toHaveLength(1);
+      expect(active[0]?.summary).toBe('喜欢喝热大麦茶');
+      expect(active[0]?.provenanceEpisodeIds).toEqual(['ep_trusted']);
+
+      const persisted = repo.getSystemState<{ revision: number; entries: unknown[] }>(
+        SELF_PROFILE_STATE_KEY,
+      );
+      expect(persisted?.revision).toBe(3);
+
+      // The pre-rollback revision is itself snapshotted so the rollback stays reversible.
+      const history = listProfileHistory({ repository: repo });
+      expect(history).toContainEqual(
+        expect.objectContaining({ revision: 2, source: 'rollback' }),
+      );
+    });
+
+    it('returns null and leaves the profile untouched when the target revision is unknown', () => {
+      const repo = createRepo();
+      seedWithSlots(repo);
+      syncProfileFromDreaming({ repository: repo, nowIso: EVENING_NOW });
+
+      const before = repo.getSystemState<{ revision: number }>(SELF_PROFILE_STATE_KEY);
+      const rolled = rollbackProfileToRevision({
+        repository: repo,
+        targetRevision: 99,
+        nowIso: NEXT_DAY_NOW,
+      });
+      expect(rolled).toBeNull();
+      const after = repo.getSystemState<{ revision: number }>(SELF_PROFILE_STATE_KEY);
+      expect(after?.revision).toBe(before?.revision);
+    });
+
+    it('keeps the rollback itself reversible through the history trail', () => {
+      const repo = createRepo();
+      seedWithSlots(repo);
+      syncProfileFromDreaming({ repository: repo, nowIso: EVENING_NOW });
+      repo.upsertMentalStateSlot({
+        slotKey: 'user.preference_life',
+        summaryText: '现在更爱喝桂花乌龙',
+        epistemicKind: 'observation',
+        confidence: 0.8,
+        provenanceEpisodeIds: ['ep_trusted'],
+        updatedAt: LATE_NOW,
+        items: [
+          {
+            text: '现在更爱喝桂花乌龙',
+            epistemicKind: 'observation',
+            confidence: 0.8,
+            episodeIds: ['ep_trusted'],
+            updatedAt: LATE_NOW,
+          },
+        ],
+      });
+      syncProfileFromDreaming({ repository: repo, nowIso: LATE_NOW });
+
+      rollbackProfileToRevision({ repository: repo, targetRevision: 1, nowIso: NEXT_DAY_NOW });
+      const reverted = rollbackProfileToRevision({
+        repository: repo,
+        targetRevision: 2,
+        nowIso: NEXT_DAY_NOW,
+      });
+      expect(reverted).not.toBeNull();
+      const active = reverted!.entries.filter((entry) => entry.axis === 'preference');
+      expect(active[0]?.summary).toBe('现在更爱喝桂花乌龙');
+    });
+
+    it('caps the retained snapshots at the configured history window', () => {
+      const repo = createRepo();
+      seedWithSlots(repo);
+
+      for (let i = 0; i < 12; i += 1) {
+        syncProfileFromDreaming({ repository: repo, nowIso: LATE_NOW });
+      }
+      const history = listProfileHistory({ repository: repo });
+      expect(history.length).toBeLessThanOrEqual(10);
+    });
   });
 });

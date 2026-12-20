@@ -747,3 +747,43 @@ input[type="range"].neeko-slider:focus-visible::-moz-range-thumb {
   background: rgba(239, 68, 68, 0.16);
   color: #fecaca;
 }
+
+.history-card {
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 0.875rem;
+  padding: 0.625rem 0.75rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.history-revision {
+  border-radius: 0.5rem;
+  padding: 0.125rem 0.5rem;
+  font-size: 0.6875rem;
+  background: rgba(168, 85, 247, 0.18);
+  color: #e9d5ff;
+}
+
+.history-source {
+  border-radius: 0.5rem;
+  padding: 0.125rem 0.5rem;
+  font-size: 0.6875rem;
+}
+
+.history-source-dreaming {
+  background: rgba(56, 189, 248, 0.16);
+  color: #bae6fd;
+}
+
+.history-source-extracted {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fcd34d;
+}
+
+.history-source-rollback {
+  background: rgba(168, 85, 247, 0.16);
+  color: #e9d5ff;
+}

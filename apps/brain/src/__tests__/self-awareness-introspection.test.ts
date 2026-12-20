@@ -14,7 +14,7 @@ import {
   type ReasoningToolRequest,
   type ReasoningToolResponse,
 } from '@neeko/protocol';
-import { FileMemoryStore, removeTreeRobust } from '@neeko/memory';
+import { FileMemoryStore, removeTreeRobust, syncProfileFromDreaming } from '@neeko/memory';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { SqliteBrainStore } from '../brain-store.js';
 import { GovernedBrain } from '../governed-brain.js';
@@ -323,5 +323,18 @@ describe('M3 self-awareness introspection: grounded LLM + Stage B persona with d
     expect(pending.summary).toBe('想看看今天有什么有意思的项目');
     expect(pending.provenanceEpisodeIds).toEqual(['ep_trusted']);
     expect(brainStore.getApproval(first.approval!.id)?.status).toBe('pending');
+  });
+
+  it('exposes retained profile revision history in the self-awareness view', async () => {
+    const { brain, brainStore } = await makeHarness({});
+    const nowIso = '2026-12-19T12:00:00.000Z';
+    syncProfileFromDreaming({ repository: brainStore, nowIso });
+    syncProfileFromDreaming({ repository: brainStore, nowIso });
+
+    const view = await brain.getSelfAwarenessView();
+    expect(view.profileHistory).toHaveLength(1);
+    expect(view.profileHistory[0]?.revision).toBe(1);
+    expect(view.profileHistory[0]?.source).toBe('dreaming');
+    expect(view.profileHistory[0]?.entryCount).toBeGreaterThan(0);
   });
 });

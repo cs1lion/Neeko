@@ -128,6 +128,18 @@ export const SelfProactiveApprovalSchema = z.object({
 });
 export type SelfProactiveApproval = z.infer<typeof SelfProactiveApprovalSchema>;
 
+/**
+ * Read-only retained revision snapshot listed for the drawer. A rollback itself
+ * stays behind the approval gate; the view exposes history only.
+ */
+export const SelfProfileHistoryEntrySchema = z.object({
+  revision: z.number().int().nonnegative(),
+  capturedAt: z.string(),
+  source: z.enum(['dreaming', 'extracted', 'rollback']),
+  entryCount: z.number().int().nonnegative(),
+});
+export type SelfProfileHistoryEntry = z.infer<typeof SelfProfileHistoryEntrySchema>;
+
 export const SelfAwarenessViewSchema = z.object({
   generatedAt: z.string(),
   profile: SelfProfileSchema,
@@ -136,6 +148,7 @@ export const SelfAwarenessViewSchema = z.object({
   gate: ProactiveGateResultSchema,
   residue: SelfResidueSchema.optional(),
   proactiveApprovals: z.array(SelfProactiveApprovalSchema).optional(),
+  profileHistory: z.array(SelfProfileHistoryEntrySchema).optional(),
 });
 export type SelfAwarenessView = z.infer<typeof SelfAwarenessViewSchema>;
 
