@@ -1,4 +1,4 @@
-import { DEFAULT_CYBER_CREAM_LOFT_BLUEPRINT } from '@neeko/protocol';
+import { DEFAULT_CYBER_CREAM_LOFT_BLUEPRINT, type RoomZoneId } from '@neeko/protocol';
 import {
   ActivityDirector,
   resolveInitialLoftSpawn,
@@ -319,6 +319,26 @@ export class AvatarRuntime {
     durationSec: number,
   ): void {
     this.activityDirector.requestOverride(layer, waypointId, motion, focusKind, durationSec);
+  }
+
+  /**
+   * Walks Neeko smoothly to a chosen loft zone (via Dijkstra WaypointNavigator) and
+   * updates her calm baseline routine target so she stays there cleanly when roaming is paused.
+   */
+  public guideToZone(zone: RoomZoneId): void {
+    const target =
+      zone === 'desk'
+        ? { waypointId: 'wp_desk_seat', motion: 'typing_desk' as const, focusKind: 'monitor' as const }
+        : zone === 'sofa'
+          ? { waypointId: 'wp_sofa_seat', motion: 'sit_idle' as const, focusKind: 'projection' as const }
+          : zone === 'window'
+            ? { waypointId: 'wp_window_stand', motion: 'idle' as const, focusKind: 'window' as const }
+            : { waypointId: 'wp_stage_center', motion: 'idle' as const, focusKind: 'camera' as const };
+    this.activityDirector.setRoutineTarget(target.waypointId, target.motion, target.focusKind, 32);
+    this.navigator.setDestination(target.waypointId);
+    this.frame.activity.activeZone = zone;
+    this.frame.activity.recommendedMotion = target.motion;
+    this.frame.activity.focusKind = target.focusKind;
   }
 
   /**

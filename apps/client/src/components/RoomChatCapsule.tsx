@@ -7,7 +7,8 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
-import { useEscapeToClose } from '../ui/continuity.js';
+import { MOTION_DURATION, useEscapeToClose, usePresence } from '../ui/continuity.js';
+import { IconChat, IconClose, IconSend } from '../ui/icons.js';
 
 export interface RoomUserMessage {
   readonly id: string;
@@ -70,13 +71,14 @@ export interface RoomChatTriggerProps {
   readonly open: boolean;
   readonly isOnline: boolean;
   readonly unreadCount: number;
+  readonly iconOnly?: boolean;
   readonly onToggle: () => void;
 }
 
 export function RoomChatTrigger({
   open,
-  isOnline,
   unreadCount,
+  iconOnly = false,
   onToggle,
 }: RoomChatTriggerProps) {
   return (
@@ -84,30 +86,20 @@ export function RoomChatTrigger({
       type="button"
       onClick={onToggle}
       aria-expanded={open}
+      aria-pressed={open}
       aria-controls="neeko-room-chat-panel"
       aria-label={open ? '收起房间文字对话' : '展开房间文字对话'}
-      className={`neeko-pill-glass neeko-tap pointer-events-auto relative flex items-center gap-1.5 rounded-full border px-2.5 py-2 text-xs font-medium shadow-lg sm:px-3 ${
-        open
-          ? 'border-violet-300/65 bg-violet-500/25 text-violet-100 shadow-[0_0_18px_rgba(167,139,250,0.4)] hover:border-violet-200/80 hover:bg-violet-500/30'
-          : 'border-white/15 bg-slate-950/55 text-slate-100 hover:border-violet-300/35 hover:bg-slate-900/60'
+      title={open ? '收起文字对话 (C)' : '房间文字对话 (C)'}
+      className={`neeko-btn-ghost neeko-option neeko-tap pointer-events-auto relative inline-flex items-center justify-center gap-1.5 rounded-full text-xs font-medium ${
+        iconOnly ? 'h-11 w-11' : 'px-3 py-2'
       }`}
     >
-      <span
-        aria-hidden="true"
-        className={`inline-block h-2 w-2 rounded-full transition-colors duration-200 ${
-          open
-            ? 'bg-violet-300 shadow-[0_0_8px_#c4b5fd]'
-            : isOnline
-              ? 'bg-violet-400'
-              : 'bg-slate-400'
-        }`}
-      />
-      <span className="sm:hidden">文字</span>
-      <span className="hidden sm:inline">文字聊</span>
+      <IconChat size={16} />
+      {!iconOnly && <span>文字聊</span>}
       {!open && unreadCount > 0 && (
         <span
           aria-label={`${unreadCount} 条未读消息`}
-          className="inline-flex h-4 min-w-[1rem] items-center justify-center rounded-full bg-rose-500 px-1 font-mono text-[10px] font-semibold text-white tabular-nums"
+          className="absolute -top-0.5 -right-0.5 inline-flex h-4 min-w-[1rem] items-center justify-center rounded-full bg-[var(--neeko-accent)] px-1 font-mono text-[10px] font-semibold text-[var(--neeko-accent-ink)] tabular-nums"
         >
           {unreadCount > 9 ? '9+' : unreadCount}
         </span>
@@ -125,6 +117,15 @@ export interface RoomChatPanelProps {
   readonly onClose: () => void;
 }
 
+function formatShortTime(iso: string): string {
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return '';
+  const d = new Date(ts);
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
 export function RoomChatPanel({
   open,
   isOnline,
@@ -136,6 +137,7 @@ export function RoomChatPanel({
   const [draft, setDraft] = useState('');
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
+  const { mounted, exiting } = usePresence(open, MOTION_DURATION.exit);
 
   useEscapeToClose(open, onClose);
 
@@ -155,7 +157,9 @@ export function RoomChatPanel({
     }
   }, [open, entries.length, awaitingReply]);
 
-  if (!open) return null;
+  if (!mounted) return null;
+
+  const leaving = !open && exiting;
 
   const stopPointer = (ev: ReactPointerEvent) => {
     ev.stopPropagation();
@@ -185,31 +189,40 @@ export function RoomChatPanel({
     <section
       id="neeko-room-chat-panel"
       aria-label="房间文字对话"
+      aria-hidden={leaving || undefined}
       onPointerDown={stopPointer}
       onPointerUp={stopPointer}
       onWheel={(ev) => ev.stopPropagation()}
-      className="neeko-pill-glass neeko-enter-pop pointer-events-auto flex w-[min(22rem,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-3xl border border-white/15 bg-slate-950/78 text-slate-100 shadow-2xl"
+      style={{
+        bottom: 'calc(var(--neeko-hud-height, 5.25rem) + 0.75rem)',
+      }}
+      className={`neeko-glass-strong pointer-events-auto fixed inset-x-[var(--neeko-edge-x)] z-20 flex flex-col overflow-hidden rounded-[22px] lg:inset-x-auto lg:left-[var(--neeko-edge-x)] lg:w-[356px] ${
+        leaving ? 'neeko-exit-pop neeko-presence-exit' : 'neeko-enter-pop'
+      }`}
     >
-      <div className="flex items-center justify-between gap-2 border-b border-white/10 px-3.5 py-2">
+      <div className="flex items-center justify-between gap-2 border-b border-[var(--neeko-divider)] px-4 py-2.5">
         <div className="flex items-center gap-2">
           <span
             aria-hidden="true"
-            className={`inline-block h-2 w-2 rounded-full ${
-              isOnline ? 'bg-emerald-400' : 'bg-slate-400'
-            }`}
+            className="inline-block h-2 w-2 rounded-full"
+            style={{
+              backgroundColor: isOnline ? 'var(--neeko-live)' : 'var(--neeko-ink-faint)',
+            }}
           />
-          <span className="text-xs font-semibold text-slate-100">房间文字对话</span>
-          <span className="rounded-full bg-white/8 px-1.5 py-0.5 text-[10px] text-slate-300">
-            仅房间内
+          <span className="text-xs font-semibold tracking-tight text-[var(--neeko-ink)]">
+            房间对话
+          </span>
+          <span className="font-mono text-[10px] text-[var(--neeko-ink-faint)]">
+            {isOnline ? 'ROOM' : '离线预览'}
           </span>
         </div>
         <button
           type="button"
           onClick={onClose}
           aria-label="收起房间文字对话"
-          className="neeko-tap rounded-full px-2 py-0.5 text-[11px] text-slate-400 hover:bg-white/10 hover:text-white"
+          className="neeko-btn-ghost inline-flex h-9 w-9 items-center justify-center rounded-full lg:h-7 lg:w-7"
         >
-          收起
+          <IconClose size={14} />
         </button>
       </div>
 
@@ -217,39 +230,51 @@ export function RoomChatPanel({
         ref={listRef}
         role="log"
         aria-live="polite"
-        className="max-h-[32dvh] min-h-[5.5rem] space-y-2 overflow-y-auto px-3 py-2.5 text-xs"
+        className="neeko-drawer-scroll max-h-[34dvh] min-h-[7rem] space-y-2.5 overflow-y-auto px-3.5 py-3 text-xs lg:max-h-[46dvh]"
       >
         {entries.length === 0 ? (
-          <p className="py-3 text-center text-[11px] leading-relaxed text-slate-400">
-            {isOnline
-              ? '在房间里直接和 Neeko 打字聊天，回复会保留在房间内并同步情绪与动作。'
-              : '当前为离线预览模式，启动 Brain + Gateway 后即可在房间内文字对话。'}
-          </p>
+          <div className="flex flex-col items-center justify-center py-5 text-center">
+            <p className="max-w-[16rem] text-[12px] leading-relaxed text-[var(--neeko-ink-muted)]">
+              {isOnline
+                ? '直接在房间里和 Neeko 聊天，她的回复会同步表情、视线与动作。'
+                : '当前为离线预览模式。连接 Brain + Gateway 后即可实时对话。'}
+            </p>
+          </div>
         ) : (
-          entries.map((entry) => (
-            <div
-              key={entry.id}
-              className={`flex ${entry.role === 'user' ? 'justify-end' : 'justify-start'}`}
-            >
+          entries.map((entry) => {
+            const timeLabel = formatShortTime(entry.createdAt);
+            const isUser = entry.role === 'user';
+            return (
               <div
-                className={`max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-3 py-1.5 leading-relaxed ${
-                  entry.role === 'user'
-                    ? 'rounded-br-sm border border-violet-300/30 bg-violet-500/25 text-violet-50'
-                    : entry.priority === 'urgent'
-                      ? 'rounded-bl-sm border border-rose-300/35 bg-rose-950/60 text-rose-100'
-                      : 'rounded-bl-sm border border-white/10 bg-white/8 text-slate-100'
-                }`}
+                key={entry.id}
+                className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
               >
-                {entry.text}
+                <div
+                  className={`max-w-[84%] whitespace-pre-wrap break-words rounded-[16px] px-3.5 py-2 text-[12.5px] leading-relaxed ${
+                    isUser
+                      ? 'rounded-br-[5px] bg-[var(--neeko-accent)] text-[var(--neeko-accent-ink)]'
+                      : entry.priority === 'urgent'
+                        ? 'rounded-bl-[5px] border border-[var(--neeko-danger-border)] bg-[var(--neeko-danger-soft)] text-[var(--neeko-danger)]'
+                        : 'rounded-bl-[5px] border border-[var(--neeko-border)] bg-[var(--neeko-surface-elevated)] text-[var(--neeko-ink)]'
+                  }`}
+                >
+                  {entry.text}
+                </div>
+                {timeLabel && (
+                  <span className="mt-1 px-1 font-mono text-[10px] tabular-nums text-[var(--neeko-ink-faint)]">
+                    {timeLabel}
+                  </span>
+                )}
               </div>
-            </div>
-          ))
+            );
+          })
         )}
+
         {awaitingReply && (
           <div className="flex justify-start">
-            <div className="inline-flex items-center gap-1.5 rounded-2xl rounded-bl-sm border border-white/10 bg-white/6 px-3 py-1.5 text-[11px] text-slate-300">
+            <div className="inline-flex items-center gap-2 rounded-[16px] rounded-bl-[5px] border border-[var(--neeko-border)] bg-[var(--neeko-surface-subtle)] px-3 py-1.5 text-[11px] text-[var(--neeko-ink-muted)]">
               <span className="neeko-spinner" aria-hidden="true" />
-              <span>Neeko 正在想回复…</span>
+              <span>Neeko 正在回应…</span>
             </div>
           </div>
         )}
@@ -257,7 +282,7 @@ export function RoomChatPanel({
 
       <form
         onSubmit={handleSubmit}
-        className="flex items-center gap-1.5 border-t border-white/10 bg-slate-950/60 p-2"
+        className="flex items-center gap-2 border-t border-[var(--neeko-divider)] px-3 py-2.5"
       >
         <input
           ref={inputRef}
@@ -267,16 +292,17 @@ export function RoomChatPanel({
           disabled={!isOnline}
           onChange={(ev) => setDraft(ev.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder={isOnline ? '和 Neeko 说点什么…' : '离线预览中（连上 Brain 后可发送）'}
+          placeholder={isOnline ? '和 Neeko 说点什么…' : '离线预览中（连接后可发送）'}
           aria-label="输入发送给 Neeko 的文字消息"
-          className="min-w-0 flex-1 rounded-2xl border border-white/12 bg-slate-900/80 px-3 py-1.5 text-xs text-white placeholder-slate-400 focus:border-violet-400 focus:outline-none disabled:opacity-55"
+          className="min-w-0 flex-1 rounded-full border border-[var(--neeko-border)] bg-[var(--neeko-surface-input)] px-3.5 py-2 text-base text-[var(--neeko-ink)] placeholder:text-[var(--neeko-ink-faint)] transition-colors focus:border-[var(--neeko-accent)] focus:outline-none disabled:opacity-55 lg:text-xs"
         />
         <button
           type="submit"
           disabled={!isOnline || draft.trim().length === 0}
-          className="neeko-tap shrink-0 rounded-2xl border border-violet-300/40 bg-violet-500/35 px-3 py-1.5 text-xs font-medium text-white transition-colors enabled:hover:bg-violet-500/50 disabled:opacity-45"
+          aria-label="发送消息"
+          className="neeko-btn-accent inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full disabled:opacity-40"
         >
-          发送
+          <IconSend size={14} />
         </button>
       </form>
     </section>

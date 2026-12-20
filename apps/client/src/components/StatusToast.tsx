@@ -7,41 +7,47 @@ export interface ToastMessage {
 }
 
 interface StatusToastProps {
-  toast: ToastMessage | null;
-  drawerOpen: boolean;
+  readonly toast: ToastMessage | null;
+  readonly drawerOpen: boolean;
+  readonly isDesktop?: boolean;
 }
 
-export function StatusToast({ toast, drawerOpen }: StatusToastProps) {
+export function StatusToast({ toast, drawerOpen, isDesktop = false }: StatusToastProps) {
   const { mounted, exiting } = usePresence(toast !== null, MOTION_DURATION.exit);
   const active = useRetainedValue(toast);
 
   if (!mounted || !active) return null;
 
-  const tone =
+  const indicatorColor =
     active.kind === 'error'
-      ? 'border-rose-400/40 bg-rose-950/80 text-rose-100'
+      ? 'var(--neeko-danger)'
       : active.kind === 'success'
-        ? 'border-emerald-400/35 bg-emerald-950/80 text-emerald-100'
-        : 'border-indigo-300/30 bg-slate-950/80 text-slate-100';
+        ? 'var(--neeko-live)'
+        : 'var(--neeko-accent)';
 
-  const dotTone =
+  const borderColor =
     active.kind === 'error'
-      ? 'bg-rose-400'
+      ? 'var(--neeko-danger-border)'
       : active.kind === 'success'
-        ? 'bg-emerald-400'
-        : 'bg-indigo-300';
+        ? 'var(--neeko-live-border)'
+        : 'var(--neeko-border-strong)';
+
+  // On desktop, CreatorDrawer is a right-side floating rail, so toast stays calmly above the centered dock
+  // (shifted horizontally to stay optically centered over the visible stage).
+  // On mobile, CreatorDrawer is a bottom sheet, so toast elevates cleanly above it.
+  const mobileSheetLane = drawerOpen && !isDesktop;
 
   return (
     <div
-      className="pointer-events-none fixed inset-x-0 bottom-0 z-50 flex justify-center px-4"
+      className={`pointer-events-none fixed inset-x-0 bottom-0 z-50 flex justify-center px-4 transition-[padding-bottom,padding-right] duration-200 ease-out ${
+        drawerOpen && isDesktop
+          ? 'lg:pr-[calc(var(--neeko-rail-width)+var(--neeko-edge-x))]'
+          : ''
+      }`}
       style={{
-        // Lanes: above a sheet when one is open, otherwise above the HUD dock
-        // and any live approval card (its measured height), so the toast never
-        // paints over the Approve / Reject buttons.
-        paddingBottom: drawerOpen
-          ? 'calc(clamp(300px, 46dvh, 450px) + 0.75rem)'
-          : 'calc(var(--neeko-hud-height, 6rem) + var(--neeko-approval-height, 0px) + 0.75rem)',
-        transition: 'padding-bottom var(--neeko-base) var(--neeko-ease-out)',
+        paddingBottom: mobileSheetLane
+          ? 'calc(clamp(320px, 54dvh, 520px) + 0.75rem)'
+          : 'calc(var(--neeko-hud-height, 5.25rem) + var(--neeko-approval-height, 0px) + 0.75rem)',
       }}
     >
       <div
@@ -49,13 +55,15 @@ export function StatusToast({ toast, drawerOpen }: StatusToastProps) {
         role={active.kind === 'error' ? 'alert' : 'status'}
         aria-live={active.kind === 'error' ? 'assertive' : 'polite'}
         aria-atomic="true"
-        className={`neeko-pill-glass flex max-w-sm items-center justify-center gap-2 rounded-2xl border px-3.5 py-2 text-center text-xs leading-relaxed shadow-xl ${
+        style={{ borderColor }}
+        className={`neeko-glass-strong flex max-w-sm items-center justify-center gap-2 rounded-full px-4 py-2 text-center text-xs font-medium leading-relaxed text-[var(--neeko-ink)] ${
           exiting ? 'neeko-exit-toast' : 'neeko-enter-toast'
-        } ${tone}`}
+        }`}
       >
         <span
           aria-hidden="true"
-          className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full transition-colors duration-200 ${dotTone}`}
+          className="inline-block h-1.5 w-1.5 shrink-0 rounded-full"
+          style={{ backgroundColor: indicatorColor }}
         />
         <span className="min-w-0 text-center">{active.text}</span>
       </div>

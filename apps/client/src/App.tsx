@@ -1,8 +1,4 @@
 import {
-  NEEKO_ANIME_V1_CAL_ACES_PROFILE,
-  NEEKO_ANIME_V1_CAL_AGX_PROFILE,
-  NEEKO_BASELINE_PROFILE,
-  NEEKO_G4_ANIME_PROFILE,
   NEEKO_G7_ANIME_PROFILE,
   type RenderingProfile,
 } from '@neeko/rendering-core';
@@ -21,6 +17,7 @@ import {
   type RoomNeonTheme,
   type RoomQualityTier,
   type RoomWeatherCondition,
+  type RoomZoneId,
   type SimulationScenario,
   type VoiceBodyOutfit,
 } from '@neeko/protocol';
@@ -49,17 +46,47 @@ const DeskBriefDrawer = lazy(() =>
 const Live2DCanvas = lazy(() =>
   import('./scene/Live2DCanvas.js').then((m) => ({ default: m.Live2DCanvas })),
 );
-import { OrbitControlsBar } from './components/OrbitControlsBar.js';
+import { ModelSwitcherPopover } from './components/ModelSwitcherPopover.js';
 import { OwnerAuthOverlay } from './components/OwnerAuthOverlay.js';
 import {
   RoomChatPanel,
-  RoomChatTrigger,
   buildRoomChatEntries,
   type RoomUserMessage,
 } from './components/RoomChatCapsule.js';
+import { ShortcutGuideOverlay } from './components/ShortcutGuideOverlay.js';
+import { SpatialCommandDock } from './components/SpatialCommandDock.js';
 import { StatusToast, type ToastMessage } from './components/StatusToast.js';
+import { TapFeedbackLayer } from './components/TapFeedbackLayer.js';
 import { TelemetryPill } from './components/TelemetryPill.js';
-import { VoiceCallCapsule } from './components/VoiceCallCapsule.js';
+import {
+  IconAperture,
+  IconAutoTheme,
+  IconEye,
+  IconEyeOff,
+  IconKeyboard,
+  IconMoon,
+  IconSpeaker,
+  IconSun,
+  IconVolumeMute,
+} from './ui/icons.js';
+import { resolveNeekoShortcut } from './ui/shortcuts.js';
+import {
+  appendTapBurst,
+  createTapBurst,
+  getNextBurstPruneDelayMs,
+  pruneExpiredTapBursts,
+  type TapBurst,
+  type TapBurstKind,
+} from './ui/tap-feedback.js';
+import {
+  cycleUiThemePreference,
+  getUiThemePreferenceLabel,
+  loadUiThemePreference,
+  resolveMoodAura,
+  resolveUiTheme,
+  saveUiThemePreference,
+  type UiThemePreference,
+} from './ui/theme.js';
 import {
   INITIAL_VOICE_TELEMETRY,
   type VoiceSessionController,
@@ -84,6 +111,7 @@ import {
 } from './engine/types.js';
 import { CHOREOGRAPHY_PRESETS } from './engine/choreography-engine.js';
 import type { ExpressionCapabilitiesManifestLike } from './engine/expression-mapper.js';
+import type { InteractiveTargetId } from './engine/room-interaction-engine.js';
 import {
   computeOrbitPresetPose,
   getOrbitPresetFov,
@@ -111,12 +139,27 @@ import {
 } from './scene/scene-bridge.js';
 import { ClientSessionOrchestrator } from './session/client-session-orchestrator.js';
 import {
+  DEFAULT_LIVE2D_SET_ID,
+  MOTION_BY_ID,
   normalizeLive2DSetId,
-  resolveLive2DSet,
   type Live2DAssetSetId,
   type NeekoLive2DPlayer,
 } from '@neeko/live2d';
 import type { FoleyCategory } from './audio/foley-bank.js';
+import {
+  buildDynamicMotionSlotOptions,
+  buildDynamicStageDanceOptions,
+  FALLBACK_LIVE2D_SETS,
+  loadLive2DSetCatalog,
+  loadVrmCatalog,
+  parseVrmManifest,
+  probeBinaryAssetAvailability,
+  resolveRenderingProfileCatalogItem,
+  type AssetAvailability,
+  type Live2DSetCatalogEntry,
+  type LocalVrmEntry,
+  type VrmCatalogEntry,
+} from './catalog/asset-catalog.js';
 import {
   BodyHotSwapController,
   mapAvatarCommandToLive2D,
@@ -132,13 +175,20 @@ import {
 import {
   loadVrmaFromFile,
   loadVrmaLibraryProgressive,
+  parseVrmaManifest,
   type LoadedVrmaLibrary,
+  type VrmaManifest,
 } from './scene/vrma-loader.js';
 import {
   loadClientPreferences,
   saveClientPreferences,
   type ClientBodyMode,
 } from './storage/preferences.js';
+import {
+  loadStudioPreferences,
+  resolveEffectiveOutputGain,
+  saveStudioPreferences,
+} from './storage/studio-preferences.js';
 
 const INITIAL_TELEMETRY: TelemetrySnapshot = {
   fps: 60,
@@ -200,12 +250,13 @@ function parseRequestedVrmModel(): RequestedVrmModel | null {
   return null;
 }
 
-function resolveInitialLive2DSetId(prefSetId: Live2DAssetSetId): Live2DAssetSetId {
+function resolveInitialLive2DSetId(prefSetId: string): string {
   if (typeof window === 'undefined') return prefSetId;
   try {
     const raw = new URLSearchParams(window.location.search).get('live2d');
     const explicit = normalizeLive2DSetId(raw);
     if (explicit) return explicit;
+    if (raw && raw.trim().length > 0) return raw.trim();
     const preset = parseRequestedCharacterPreset();
     if (preset === 'v3') return 'v3';
     if (preset === 'classic') return 'classic-v2';
@@ -233,21 +284,21 @@ function isFileDragEvent(event: ReactDragEvent<HTMLDivElement>): boolean {
   return types ? Array.from(types).includes('Files') : false;
 }
 
-/** Lightweight glass sheet silhouette shown while a lazy drawer chunk loads. */
+/** Lightweight glass sheet/rail silhouette shown while a lazy drawer chunk loads. */
 function SheetFallback({ className }: { readonly className: string }) {
   return (
     <div
       aria-hidden="true"
-      className={`neeko-drawer-sheet neeko-enter-sheet pointer-events-none fixed inset-x-0 bottom-0 mx-auto flex w-full max-w-3xl flex-col overflow-hidden rounded-t-3xl border-t border-white/15 bg-slate-950/76 shadow-2xl neeko-safe-bottom ${className}`}
+      className={`neeko-drawer-sheet neeko-enter-sheet lg:neeko-enter-rail pointer-events-none fixed inset-x-0 bottom-0 mx-auto flex w-full flex-col overflow-hidden rounded-t-[28px] border-b-0 neeko-safe-bottom lg:inset-x-auto lg:top-[calc(var(--neeko-edge-top)+48px)] lg:right-[var(--neeko-edge-x)] lg:bottom-[var(--neeko-edge-bottom)] lg:mx-0 lg:h-auto lg:max-h-none lg:min-h-0 lg:w-[var(--neeko-rail-width)] lg:rounded-[24px] lg:border-b lg:pb-0 ${className}`}
     >
-      <div className="shrink-0 px-4 pt-2.5 pb-3">
-        <div className="mx-auto mb-3 h-1 w-9 rounded-full bg-white/25" />
+      <div className="shrink-0 px-5 pt-3 pb-3.5">
+        <div className="mx-auto mb-3 h-1 w-9 rounded-full bg-[var(--neeko-border-strong)] lg:hidden" />
         <div className="flex items-center gap-2">
-          <div className="neeko-skeleton h-8 w-28" />
-          <div className="neeko-skeleton ml-auto h-6 w-12" />
+          <div className="neeko-skeleton h-7 w-28" />
+          <div className="neeko-skeleton ml-auto h-7 w-7 rounded-full" />
         </div>
       </div>
-      <div className="min-h-0 flex-1 space-y-2.5 px-4 pb-5">
+      <div className="min-h-0 flex-1 space-y-2.5 px-5 pb-5">
         <div className="neeko-skeleton h-3.5 w-11/12" />
         <div className="neeko-skeleton h-3.5 w-4/5" />
         <div className="neeko-skeleton h-3.5 w-2/3" />
@@ -260,8 +311,10 @@ function SheetFallback({ className }: { readonly className: string }) {
   );
 }
 
-function parseInitialRenderingProfileId(): ClientRenderingProfileId {
-  if (typeof window === 'undefined') return 'g7_anime';
+function parseInitialRenderingProfileId(
+  fallback: ClientRenderingProfileId = 'g7_anime',
+): ClientRenderingProfileId {
+  if (typeof window === 'undefined') return fallback;
   const raw = new URLSearchParams(window.location.search).get('profile');
   if (
     raw === 'baseline' ||
@@ -272,15 +325,18 @@ function parseInitialRenderingProfileId(): ClientRenderingProfileId {
   ) {
     return raw;
   }
-  return 'g7_anime';
+  return fallback;
 }
 
+const ROOM_ZONE_LABELS: Readonly<Record<RoomZoneId, string>> = {
+  stage: '中央舞台',
+  desk: '星穹工位',
+  sofa: '猫耳沙发',
+  window: '落地窗边',
+};
+
 function resolveClientRenderingProfile(id: ClientRenderingProfileId): RenderingProfile {
-  if (id === 'g7_anime') return NEEKO_G7_ANIME_PROFILE;
-  if (id === 'g4_anime') return NEEKO_G4_ANIME_PROFILE;
-  if (id === 'anime_v1_aces') return NEEKO_ANIME_V1_CAL_ACES_PROFILE;
-  if (id === 'anime_v1_agx') return NEEKO_ANIME_V1_CAL_AGX_PROFILE;
-  return NEEKO_BASELINE_PROFILE;
+  return resolveRenderingProfileCatalogItem(id).profile;
 }
 
 export interface AppProps {
@@ -289,6 +345,7 @@ export interface AppProps {
 
 export function App({ onCallAccepted }: AppProps = {}) {
   const initialPrefs = useMemo(() => loadClientPreferences(), []);
+  const initialStudioPrefs = useMemo(() => loadStudioPreferences(), []);
 
   const [emotionState, setEmotionState] = useState<EmotionState>(() =>
     createInitialEmotionState(new Date().toISOString()),
@@ -325,10 +382,24 @@ export function App({ onCallAccepted }: AppProps = {}) {
   );
   const bodyModeRef = useRef<ClientBodyMode>(bodyMode);
   bodyModeRef.current = bodyMode;
-  const [live2dSetId, setLive2dSetId] = useState<Live2DAssetSetId>(() =>
-    resolveInitialLive2DSetId(initialPrefs.live2dSetId),
+  const [live2dSets, setLive2dSets] = useState<readonly Live2DSetCatalogEntry[]>(
+    FALLBACK_LIVE2D_SETS,
   );
-  const selectedLive2DSet = resolveLive2DSet(live2dSetId);
+  const [live2dSetId, setLive2dSetId] = useState<string>(() =>
+    resolveInitialLive2DSetId(initialStudioPrefs.live2dSetId ?? initialPrefs.live2dSetId),
+  );
+  const selectedLive2DSet = useMemo(
+    () =>
+      live2dSets.find((item) => item.id === live2dSetId) ??
+      live2dSets[0] ??
+      FALLBACK_LIVE2D_SETS[0]!,
+    [live2dSets, live2dSetId],
+  );
+  const [activeLive2DComboId, setActiveLive2DComboId] = useState<string | null>(null);
+  const activeLive2DComboIdRef = useRef<string | null>(null);
+  activeLive2DComboIdRef.current = activeLive2DComboId;
+  const [activeLive2DMotionId, setActiveLive2DMotionId] = useState<string | null>(null);
+  const live2dMotionTimerRef = useRef<number | null>(null);
   const hotSwapRef = useRef<BodyHotSwapController | null>(null);
   const live2dPlayerRef = useRef<NeekoLive2DPlayer | null>(null);
   const [outfitVisibility, setOutfitVisibility] = useState<OutfitVisibilityMap>(() => ({
@@ -342,14 +413,28 @@ export function App({ onCallAccepted }: AppProps = {}) {
   });
   const [activeMotionSlot, setActiveMotionSlot] = useState<BaseMotionSlot>('idle');
   const [activeChoreography, setActiveChoreography] = useState<ChoreographyPresetId | null>(null);
-  const [renderingProfileId, setRenderingProfileId] = useState<ClientRenderingProfileId>(
-    parseInitialRenderingProfileId,
+  const [autonomousRoam, setAutonomousRoam] = useState<boolean>(initialStudioPrefs.autonomousRoam);
+  const [activeRoomZone, setActiveRoomZone] = useState<RoomZoneId>('stage');
+  const [audioMuted, setAudioMuted] = useState<boolean>(initialStudioPrefs.audioMuted);
+  const [audioVolume, setAudioVolume] = useState<number>(initialStudioPrefs.audioVolume);
+  const outputGainRef = useRef<number>(
+    resolveEffectiveOutputGain(initialStudioPrefs.audioMuted, initialStudioPrefs.audioVolume),
+  );
+  outputGainRef.current = resolveEffectiveOutputGain(audioMuted, audioVolume);
+  const [shortcutsOpen, setShortcutsOpen] = useState<boolean>(false);
+  const [modelPopoverOpen, setModelPopoverOpen] = useState<boolean>(false);
+  const pendingVrmEntryRef = useRef<VrmCatalogEntry | null>(null);
+  const pendingSampleSwitchRef = useRef<boolean>(false);
+  const [renderingProfileId, setRenderingProfileId] = useState<ClientRenderingProfileId>(() =>
+    parseInitialRenderingProfileId(initialStudioPrefs.renderingProfileId),
   );
   const renderingProfileIdRef = useRef<ClientRenderingProfileId>(renderingProfileId);
   renderingProfileIdRef.current = renderingProfileId;
   const [lookDevQa, setLookDevQa] = useState<LookDevQaState>(() => {
     const base = createDefaultLookDevQaState();
-    const initialProfile = resolveClientRenderingProfile(parseInitialRenderingProfileId());
+    const initialProfile = resolveClientRenderingProfile(
+      parseInitialRenderingProfileId(initialStudioPrefs.renderingProfileId),
+    );
     return {
       ...base,
       toneMapping: initialProfile.renderer.toneMapping,
@@ -388,6 +473,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
   const [vrmAsset, setVrmAsset] = useState<LoadedVrmAsset | null>(null);
   const [rendererReady, setRendererReady] = useState<boolean>(false);
   const [vrmaLibrary, setVrmaLibrary] = useState<LoadedVrmaLibrary | null>(null);
+  const [vrmaManifest, setVrmaManifest] = useState<VrmaManifest | null>(null);
   const vrmaLibraryRef = useRef<LoadedVrmaLibrary | null>(null);
   vrmaLibraryRef.current = vrmaLibrary;
   const stageDanceIndexRef = useRef(0);
@@ -421,8 +507,25 @@ export function App({ onCallAccepted }: AppProps = {}) {
       return requested;
     }
     if (requested === 'sample') return 'v3';
+    const saved = initialStudioPrefs.activeVrmModelId;
+    if (saved === 'v3' || saved === 'g7' || saved === 'g4' || saved === 'legacy') {
+      return saved;
+    }
     return initialPrefs.neekoModelId;
   });
+  const [vrmCatalog, setVrmCatalog] = useState<readonly VrmCatalogEntry[]>(
+    () => parseVrmManifest(null).entries,
+  );
+  const [vrmAvailability, setVrmAvailability] = useState<Readonly<Record<string, AssetAvailability>>>(
+    {},
+  );
+  const [activeVrmModelId, setActiveVrmModelId] = useState<string>(() => {
+    const requested = parseRequestedVrmModel();
+    if (requested) return requested;
+    return initialStudioPrefs.activeVrmModelId ?? initialPrefs.neekoModelId;
+  });
+  const [localVrmEntries, setLocalVrmEntries] = useState<readonly LocalVrmEntry[]>([]);
+  const [activeLocalVrmId, setActiveLocalVrmId] = useState<string | null>(null);
   const [modelSwitching, setModelSwitching] = useState(false);
   const [neekoModelAvailability, setNeekoModelAvailability] = useState<
     Readonly<Record<'v3' | 'g7', NeekoModelAvailability>>
@@ -446,7 +549,104 @@ export function App({ onCallAccepted }: AppProps = {}) {
   const deskBriefPresence = usePresence(deskBriefOpen, MOTION_DURATION.exit);
   const drawerMounted = drawerOpen || drawerPresence.mounted;
   const deskBriefMounted = deskBriefOpen || deskBriefPresence.mounted;
-  const hudHidden = drawerOpen || deskBriefOpen;
+
+  // Separated desktop/mobile viewport awareness & B+C adaptive theme + Zen Mode
+  const [isDesktop, setIsDesktop] = useState<boolean>(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(min-width: 1024px)').matches
+      : false,
+  );
+  const [zenMode, setZenMode] = useState(false);
+  const [uiThemePref, setUiThemePref] = useState<UiThemePreference>(loadUiThemePreference);
+  const [tapBursts, setTapBursts] = useState<readonly TapBurst[]>([]);
+  const tapBurstIdRef = useRef(0);
+  const lastPointerPosRef = useRef<{ x: number; y: number } | null>(null);
+  const mainStageRef = useRef<HTMLElement | null>(null);
+  const live2dSnapCaptureRef = useRef<(() => Promise<string | null>) | null>(null);
+  const handleRegisterLive2DSnap = useCallback(
+    (capture: (() => Promise<string | null>) | null) => {
+      live2dSnapCaptureRef.current = capture;
+    },
+    [],
+  );
+
+  const emitTapBurst = useCallback(
+    (x: number, y: number, kind: TapBurstKind, label?: string) => {
+      const nowMs = Date.now();
+      tapBurstIdRef.current += 1;
+      const burst = createTapBurst({
+        id: tapBurstIdRef.current,
+        x,
+        y,
+        kind,
+        label,
+        nowMs,
+        viewportWidth: typeof window !== 'undefined' ? window.innerWidth : undefined,
+        viewportHeight: typeof window !== 'undefined' ? window.innerHeight : undefined,
+      });
+      setTapBursts((prev) => appendTapBurst(prev, burst, nowMs));
+    },
+    [],
+  );
+
+  useEffect(() => {
+    const delayMs = getNextBurstPruneDelayMs(tapBursts, Date.now());
+    if (delayMs === null) return;
+    const timer = window.setTimeout(() => {
+      setTapBursts((prev) => pruneExpiredTapBursts(prev, Date.now()));
+    }, delayMs);
+    return () => window.clearTimeout(timer);
+  }, [tapBursts]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mql = window.matchMedia('(min-width: 1024px)');
+    const onChange = (event: MediaQueryListEvent) => setIsDesktop(event.matches);
+    setIsDesktop(mql.matches);
+    mql.addEventListener('change', onChange);
+    return () => mql.removeEventListener('change', onChange);
+  }, []);
+
+  const effectiveRoomLightingPreset = useMemo(() => {
+    if (lookDevQa.lightingPreset === 'night_lamp' || lookDevQa.roomLook === 'neon') {
+      return 'late_night_desk' as const;
+    }
+    if (lookDevQa.lightingPreset === 'studio' || lookDevQa.roomLook === 'cream') {
+      return 'daylight' as const;
+    }
+    if (lookDevQa.lightingPreset === 'sunset_room' || lookDevQa.roomLook === 'sunset') {
+      return 'sunset' as const;
+    }
+    return avatarCommand.roomLighting?.preset;
+  }, [lookDevQa.lightingPreset, lookDevQa.roomLook, avatarCommand.roomLighting?.preset]);
+
+  const resolvedUiTheme = useMemo(
+    () =>
+      resolveUiTheme({
+        preference: uiThemePref,
+        roomLightingPreset: effectiveRoomLightingPreset,
+        neonTheme,
+        beijingHour: getCurrentBeijingHour(),
+      }),
+    [uiThemePref, effectiveRoomLightingPreset, neonTheme],
+  );
+
+  useEffect(() => {
+    document.documentElement.dataset.neekoTheme = resolvedUiTheme;
+    const metaTheme = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.content = resolvedUiTheme === 'day' ? '#F6F1EA' : '#141211';
+    }
+    saveUiThemePreference(uiThemePref);
+  }, [resolvedUiTheme, uiThemePref]);
+
+  const moodAura = useMemo(
+    () => resolveMoodAura(effectiveEmotionState),
+    [effectiveEmotionState],
+  );
+
+  const desktopRailOpen = isDesktop && (drawerOpen || deskBriefOpen);
+  const hudHidden = zenMode || (!isDesktop && (drawerOpen || deskBriefOpen));
   const cameraModeLabel =
     CAMERA_MODE_CYCLE.find((m) => m.id === cameraMode)?.label ??
     (cameraMode === 'free_orbit' ? '自由' : '自动');
@@ -775,6 +975,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
     });
     orchestratorRef.current = orchestrator;
     voiceControllerRef.current = orchestrator.getVoiceController();
+    voiceControllerRef.current.setOutputGain(outputGainRef.current);
     setLiveState(orchestrator.getConnectionState());
     setVoiceState(orchestrator.getVoiceState());
 
@@ -809,6 +1010,11 @@ export function App({ onCallAccepted }: AppProps = {}) {
     (player: NeekoLive2DPlayer | null) => {
       if (!player) return;
       const { weights, eyeVfx } = mapAvatarCommandToLive2D(avatarCommand, vfxOverride);
+      // Preserve an active user-selected combo expression (setExpressionWeights clears comboExpression).
+      if (activeLive2DComboIdRef.current !== null) {
+        player.setEyeVfx(eyeVfx);
+        return;
+      }
       player.setExpressionWeights(weights, { eyeVfx });
     },
     [avatarCommand, vfxOverride],
@@ -819,6 +1025,10 @@ export function App({ onCallAccepted }: AppProps = {}) {
     syncLive2DAmbientExpression(live2dPlayerRef.current);
   }, [bodyMode, syncLive2DAmbientExpression]);
 
+  useEffect(() => {
+    voiceControllerRef.current?.setOutputGain(resolveEffectiveOutputGain(audioMuted, audioVolume));
+  }, [audioMuted, audioVolume]);
+
   // Never keep a sheet stacked with the owner auth gate modal or the blocking
   // context-lost dialog (their Escape / focus handlers would stay live behind it).
   useEffect(() => {
@@ -826,6 +1036,8 @@ export function App({ onCallAccepted }: AppProps = {}) {
     setDrawerOpen(false);
     setDeskBriefOpen(false);
     setChatOpen(false);
+    setShortcutsOpen(false);
+    setModelPopoverOpen(false);
   }, [authGateLocked, contextLost]);
 
   useEffect(() => {
@@ -835,10 +1047,10 @@ export function App({ onCallAccepted }: AppProps = {}) {
   }, [chatOpen]);
 
   useEffect(() => {
-    if (drawerOpen || deskBriefOpen) {
+    if (!isDesktop && (drawerOpen || deskBriefOpen)) {
       setChatOpen(false);
     }
-  }, [drawerOpen, deskBriefOpen]);
+  }, [isDesktop, drawerOpen, deskBriefOpen]);
 
   useEffect(() => {
     if (!chatAwaitingReply) return;
@@ -998,6 +1210,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
     bridge.runtime.choreography.setOutfitPreset(outfit);
     orchestratorRef.current?.handleOutfitChange(outfit);
     bridge.inputs.cameraMode = cameraMode;
+    bridge.inputs.autonomousRoam = autonomousRoam;
     bridge.inputs.callInviteActive = Boolean(isOnline && liveState?.activeCallInvite);
     bridge.cameraMode = cameraMode;
     bridge.drawerOpen = drawerOpen;
@@ -1017,6 +1230,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
     simulatedSpeech,
     outfit,
     cameraMode,
+    autonomousRoam,
     isOnline,
     liveState?.activeCallInvite,
     drawerOpen,
@@ -1070,6 +1284,9 @@ export function App({ onCallAccepted }: AppProps = {}) {
     };
     bridge.onPropTapCallback = (propId) => {
       voiceControllerRef.current?.unlockAudioContextOnGesture();
+      if (bodyModeRef.current === 'vrm3d' && lastPointerPosRef.current) {
+        emitTapBurst(lastPointerPosRef.current.x, lastPointerPosRef.current.y, 'accent');
+      }
       lastInteractionAtMsRef.current = Date.now();
       orchestratorRef.current?.recordActivity();
       const outcome = bridge.roomInteraction.handlePropTap(propId, {
@@ -1078,6 +1295,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
         currentWeatherOverride: weatherOverrideRef.current,
       });
 
+      setActiveRoomZone(outcome.zone);
       if (outcome.activityOverride) {
         bridge.runtime.requestActivityOverride(
           'prop_reaction',
@@ -1089,11 +1307,9 @@ export function App({ onCallAccepted }: AppProps = {}) {
       }
       if (propId === 'stage_rug') {
         if (outcome.stageToggle) {
-          const danceKeys = [...(vrmaLibraryRef.current?.animations.keys() ?? [])].filter((k) =>
-            k.startsWith('dance_'),
-          );
-          if (danceKeys.length > 0) {
-            const picked = danceKeys[stageDanceIndexRef.current % danceKeys.length]!;
+          const danceOptions = buildDynamicStageDanceOptions(vrmaLibraryRef.current);
+          if (danceOptions.length > 0) {
+            const picked = danceOptions[stageDanceIndexRef.current % danceOptions.length]!.id;
             stageDanceIndexRef.current += 1;
             bridge.roomInteraction.state.stageClipName = picked;
             setActiveStageDance(picked);
@@ -1137,6 +1353,14 @@ export function App({ onCallAccepted }: AppProps = {}) {
     };
     bridge.onPokeVisualCallback = (zone) => {
       voiceControllerRef.current?.unlockAudioContextOnGesture();
+      if (bodyModeRef.current === 'vrm3d' && lastPointerPosRef.current) {
+        emitTapBurst(
+          lastPointerPosRef.current.x,
+          lastPointerPosRef.current.y,
+          zone === 'head' ? 'pat' : 'poke',
+          zone === 'head' ? '摸摸头 ♪' : '戳一戳 ✦',
+        );
+      }
       lastInteractionAtMsRef.current = Date.now();
       const pokeZone = bridge.runtime.frame.locomotion.zone;
       const pokeSummary = zone === 'head' ? '主人轻轻摸了摸 Neeko 的头' : '主人轻拍了 Neeko';
@@ -1196,7 +1420,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
       bridge.onBodyPostureChange = null;
       bridge.onChoreographyOutfitChange = null;
     };
-  }, [handleOpenDeskBrief, showLiveCaption]);
+  }, [emitTapBurst, handleOpenDeskBrief, showLiveCaption]);
 
   // Persist visual preferences safely in localStorage
   useEffect(() => {
@@ -1216,7 +1440,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
       neonTheme,
       showTelemetry,
       bodyMode,
-      live2dSetId,
+      live2dSetId: normalizeLive2DSetId(live2dSetId) ?? DEFAULT_LIVE2D_SET_ID,
       neekoModelId: neekoVrmModelId === 'g7' ? 'g7' : 'v3',
     });
   }, [
@@ -1229,6 +1453,24 @@ export function App({ onCallAccepted }: AppProps = {}) {
     bodyMode,
     live2dSetId,
     neekoVrmModelId,
+  ]);
+
+  useEffect(() => {
+    saveStudioPreferences({
+      autonomousRoam,
+      audioMuted,
+      audioVolume,
+      renderingProfileId,
+      live2dSetId,
+      activeVrmModelId,
+    });
+  }, [
+    autonomousRoam,
+    audioMuted,
+    audioVolume,
+    renderingProfileId,
+    live2dSetId,
+    activeVrmModelId,
   ]);
 
   // Cross-visit continuity spawn + last-visit timestamp tracking
@@ -1255,6 +1497,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
       offlineDurationSec,
       activeToolRunning: effectiveAmbientState.activeTool?.status === 'running',
     });
+    setActiveRoomZone(decision.zone);
 
     if (decision.reunionTriggered) {
       orchestratorRef.current?.enqueueRoomInteraction({
@@ -1325,6 +1568,17 @@ export function App({ onCallAccepted }: AppProps = {}) {
       }
     };
 
+    void fetch('/animations/manifest.json', { cache: 'no-cache' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((raw) => {
+        if (!cancelled && raw) {
+          setVrmaManifest(parseVrmaManifest(raw));
+        }
+      })
+      .catch(() => {
+        // Fallback to loaded library keys when manifest is unavailable
+      });
+
     void loadVrmaLibraryProgressive('/animations/manifest.json', (coreLib) => {
       if (!cancelled) {
         applyVrmaClipDurations(coreLib);
@@ -1371,6 +1625,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
       vrmAssetRef.current = null;
       if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
       if (captionTimerRef.current !== null) window.clearTimeout(captionTimerRef.current);
+      if (live2dMotionTimerRef.current !== null) window.clearTimeout(live2dMotionTimerRef.current);
     };
   }, []);
 
@@ -1457,29 +1712,127 @@ export function App({ onCallAccepted }: AppProps = {}) {
     [activeModelPreset, modelSwitching, neekoVrmModelId, showToast],
   );
 
-  // Probe local VRM file availability so CreatorDrawer can show a clear "未下载" badge
+  const refreshAssetCatalogs = useCallback(
+    async (notify = false) => {
+      const [vrmRes, live2dRes] = await Promise.all([
+        loadVrmCatalog(),
+        loadLive2DSetCatalog(),
+      ]);
+      setVrmCatalog(vrmRes.entries);
+      setLive2dSets(live2dRes.sets);
+      const availabilityEntries = await Promise.all(
+        vrmRes.entries.map(async (entry) => [
+          entry.id,
+          await probeBinaryAssetAvailability(entry.url),
+        ] as const),
+      );
+      const nextAvailability = Object.fromEntries(availabilityEntries) as Record<
+        string,
+        AssetAvailability
+      >;
+      setVrmAvailability(nextAvailability);
+      setNeekoModelAvailability({
+        v3: nextAvailability.v3 ?? 'unknown',
+        g7: nextAvailability.g7 ?? 'unknown',
+      });
+      if (notify) {
+        showToast(
+          `已刷新资源列表（${live2dRes.sets.length} 套 2D · ${vrmRes.entries.length} 个 3D）`,
+          'success',
+          2200,
+        );
+      }
+    },
+    [showToast],
+  );
+
+  // Dynamically load `/models/vrm-manifest.json` & `/neeko-assets/sets.json` on mount
+  useEffect(() => {
+    void refreshAssetCatalogs(false);
+  }, [refreshAssetCatalogs]);
+
+  // Re-probe asset availability whenever the creator drawer opens
   useEffect(() => {
     if (!drawerOpen) return;
-    let cancelled = false;
-    const probe = async (url: string): Promise<NeekoModelAvailability> => {
+    void refreshAssetCatalogs(false);
+  }, [drawerOpen, refreshAssetCatalogs]);
+
+  const handleSelectVrmCatalogEntry = useCallback(
+    async (entry: VrmCatalogEntry) => {
+      if (modelSwitching) return;
+      if (!activeLocalVrmId && activeVrmModelId === entry.id && vrmAssetRef.current) return;
+      const renderer = bridgeRef.current.glRenderer;
+      if (!renderer) return;
+      setModelSwitching(true);
       try {
-        const res = await fetch(url, { method: 'HEAD', cache: 'no-cache' });
-        if (!res.ok) return 'missing';
-        const contentType = (res.headers.get('content-type') ?? '').toLowerCase();
-        return contentType.includes('text/html') ? 'missing' : 'available';
-      } catch {
-        return 'missing';
+        const activeProfile = resolveClientRenderingProfile(renderingProfileIdRef.current);
+        const loaded = await tryLoadDefaultVrm(entry.url, renderer, activeProfile);
+        if (!loaded) {
+          setVrmAvailability((prev) => ({ ...prev, [entry.id]: 'missing' }));
+          if (entry.id === 'v3' || entry.id === 'g7') {
+            setNeekoModelAvailability((prev) => ({ ...prev, [entry.id]: 'missing' }));
+          }
+          showToast(
+            entry.downloadCommand
+              ? `${entry.shortLabel} 尚未下载，可执行 ${entry.downloadCommand}`
+              : `${entry.shortLabel} 加载失败，请确认文件位于 ${entry.url}`,
+            'error',
+            3400,
+          );
+          return;
+        }
+        const previous = vrmAssetRef.current;
+        vrmAssetRef.current = loaded;
+        bridgeRef.current.modelMetrics = loaded.metrics;
+        bridgeRef.current.scheduler.markActivity(performance.now());
+        setVrmAsset(loaded);
+        setActiveVrmModelId(entry.id);
+        setActiveLocalVrmId(null);
+        setActiveModelPreset(entry.id === 'sample' ? 'sample' : 'neeko');
+        if (entry.id === 'v3' || entry.id === 'g7' || entry.id === 'g4' || entry.id === 'legacy') {
+          setNeekoVrmModelId(entry.id);
+        }
+        setVrmAvailability((prev) => ({ ...prev, [entry.id]: 'available' }));
+        if (entry.id === 'v3' || entry.id === 'g7') {
+          setNeekoModelAvailability((prev) => ({ ...prev, [entry.id]: 'available' }));
+        }
+        disposeLoadedVrm(previous);
+        showToast(`已切换至 ${entry.shortLabel}`, 'success', 2200);
+      } finally {
+        setModelSwitching(false);
       }
-    };
-    void Promise.all([probe(NEEKO_VRM_URLS.v3), probe(NEEKO_VRM_URLS.g7)]).then(([v3, g7]) => {
-      if (!cancelled) {
-        setNeekoModelAvailability({ v3, g7 });
+    },
+    [activeLocalVrmId, activeVrmModelId, modelSwitching, showToast],
+  );
+
+  const handleSelectLocalVrm = useCallback(
+    async (entry: LocalVrmEntry) => {
+      if (modelSwitching || vrmLoading) return;
+      if (activeLocalVrmId === entry.id && vrmAssetRef.current) return;
+      setVrmLoading(true);
+      try {
+        const nextAsset = await loadVrmFromFile(
+          entry.file,
+          bridgeRef.current.glRenderer ?? undefined,
+          resolveClientRenderingProfile(renderingProfileIdRef.current),
+        );
+        const previous = vrmAssetRef.current;
+        vrmAssetRef.current = nextAsset;
+        bridgeRef.current.modelMetrics = nextAsset.metrics;
+        bridgeRef.current.scheduler.markActivity(performance.now());
+        setVrmAsset(nextAsset);
+        setActiveLocalVrmId(entry.id);
+        disposeLoadedVrm(previous);
+        showToast(`已切换至本地模型 ${entry.label}`, 'success', 2200);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '本地 VRM 模型切换失败';
+        showToast(msg, 'error', 3600);
+      } finally {
+        setVrmLoading(false);
       }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [drawerOpen]);
+    },
+    [activeLocalVrmId, modelSwitching, showToast, vrmLoading],
+  );
 
   const handleSwitchCharacterSet = useCallback(
     async (preset: CharacterPresetId) => {
@@ -1489,6 +1842,8 @@ export function App({ onCallAccepted }: AppProps = {}) {
       const renderer = bridgeRef.current.glRenderer;
       if (!renderer || modelSwitching) {
         setNeekoVrmModelId(target3d);
+        setActiveVrmModelId(target3d);
+        setActiveLocalVrmId(null);
         showToast(
           preset === 'classic' ? '已切换至经典套装' : '已切换至 Neeko v3 套装',
           'success',
@@ -1496,7 +1851,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
         );
         return;
       }
-      if (target3d === neekoVrmModelId && activeModelPreset === 'neeko') {
+      if (!activeLocalVrmId && target3d === activeVrmModelId && activeModelPreset === 'neeko') {
         showToast(
           preset === 'classic' ? '已切换至经典套装（2D + 3D）' : '已切换至 Neeko v3 套装（2D + 3D）',
           'success',
@@ -1507,12 +1862,11 @@ export function App({ onCallAccepted }: AppProps = {}) {
       setModelSwitching(true);
       try {
         const activeProfile = resolveClientRenderingProfile(renderingProfileIdRef.current);
-        const loaded = await tryLoadDefaultVrm(
-          NEEKO_VRM_URLS[target3d],
-          renderer,
-          activeProfile,
-        );
+        const targetEntry = vrmCatalog.find((e) => e.id === target3d);
+        const targetUrl = targetEntry?.url ?? NEEKO_VRM_URLS[target3d];
+        const loaded = await tryLoadDefaultVrm(targetUrl, renderer, activeProfile);
         if (!loaded) {
+          setVrmAvailability((prev) => ({ ...prev, [target3d]: 'missing' }));
           setNeekoModelAvailability((prev) => ({ ...prev, [target3d]: 'missing' }));
           showToast(
             target3d === 'g7'
@@ -1529,7 +1883,10 @@ export function App({ onCallAccepted }: AppProps = {}) {
         bridgeRef.current.scheduler.markActivity(performance.now());
         setVrmAsset(loaded);
         setNeekoVrmModelId(target3d);
+        setActiveVrmModelId(target3d);
+        setActiveLocalVrmId(null);
         setActiveModelPreset('neeko');
+        setVrmAvailability((prev) => ({ ...prev, [target3d]: 'available' }));
         setNeekoModelAvailability((prev) => ({ ...prev, [target3d]: 'available' }));
         disposeLoadedVrm(previous);
         showToast(
@@ -1541,7 +1898,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
         setModelSwitching(false);
       }
     },
-    [activeModelPreset, modelSwitching, neekoVrmModelId, showToast],
+    [activeLocalVrmId, activeModelPreset, activeVrmModelId, modelSwitching, showToast, vrmCatalog],
   );
 
   const handleRenderingProfileChange = useCallback(
@@ -1549,7 +1906,8 @@ export function App({ onCallAccepted }: AppProps = {}) {
       if (modelSwitching) return;
       setRenderingProfileId(nextId);
       renderingProfileIdRef.current = nextId;
-      const nextProfile = resolveClientRenderingProfile(nextId);
+      const catalogItem = resolveRenderingProfileCatalogItem(nextId);
+      const nextProfile = catalogItem.profile;
       setLookDevQa((prev) => ({
         ...prev,
         toneMapping: nextProfile.renderer.toneMapping,
@@ -1560,11 +1918,21 @@ export function App({ onCallAccepted }: AppProps = {}) {
       if (!renderer) return;
       setModelSwitching(true);
       try {
-        const urls =
-          activeModelPreset === 'neeko'
-            ? NEEKO_VRM_FALLBACK_CHAINS[neekoVrmModelId]
-            : ['/models/sample_anime.vrm'];
-        const loaded = await tryLoadVrmChain(urls, renderer, nextProfile);
+        let loaded: LoadedVrmAsset | null = null;
+        const activeLocal = activeLocalVrmId
+          ? localVrmEntries.find((item) => item.id === activeLocalVrmId)
+          : undefined;
+        if (activeLocal) {
+          loaded = await loadVrmFromFile(activeLocal.file, renderer, nextProfile);
+        } else {
+          const activeEntry = vrmCatalog.find((item) => item.id === activeVrmModelId);
+          const urls = activeEntry
+            ? [activeEntry.url]
+            : activeModelPreset === 'neeko'
+              ? NEEKO_VRM_FALLBACK_CHAINS[neekoVrmModelId]
+              : ['/models/sample_anime.vrm'];
+          loaded = await tryLoadVrmChain(urls, renderer, nextProfile);
+        }
         if (!loaded) {
           showToast('渲染管线切换后模型重载失败', 'error', 3000);
           return;
@@ -1575,25 +1943,69 @@ export function App({ onCallAccepted }: AppProps = {}) {
         bridgeRef.current.scheduler.markActivity(performance.now());
         setVrmAsset(loaded);
         disposeLoadedVrm(previous);
-        showToast(
-          nextId === 'g7_anime'
-            ? '已启用 G7 顶配二游材质与眉睫透视 (ACES)'
-            : nextId === 'g4_anime'
-              ? '已启用 G4 终版材质与眼面着色 (ACES)'
-              : nextId === 'baseline'
-                ? '已切回基线渲染管线 (AgX)'
-                : nextId === 'anime_v1_aces'
-                  ? '已启用 Anime v1 冠军材质光照 (ACES)'
-                  : '已启用 Anime v1 兼容材质光照 (AgX)',
-          'success',
-          2400,
-        );
+        showToast(catalogItem.toastText, 'success', 2400);
       } finally {
         setModelSwitching(false);
       }
     },
-    [activeModelPreset, modelSwitching, neekoVrmModelId, showToast],
+    [
+      activeLocalVrmId,
+      activeModelPreset,
+      activeVrmModelId,
+      localVrmEntries,
+      modelSwitching,
+      neekoVrmModelId,
+      showToast,
+      vrmCatalog,
+    ],
   );
+
+  const handleQuickSelectVrmEntry = useCallback(
+    (entry: VrmCatalogEntry) => {
+      if (bodyModeRef.current !== 'vrm3d' || !bridgeRef.current.glRenderer) {
+        pendingSampleSwitchRef.current = false;
+        pendingVrmEntryRef.current = entry;
+        setActiveVrmModelId(entry.id);
+        setActiveLocalVrmId(null);
+        setActiveModelPreset(entry.id === 'sample' ? 'sample' : 'neeko');
+        if (entry.id === 'v3' || entry.id === 'g7' || entry.id === 'g4' || entry.id === 'legacy') {
+          setNeekoVrmModelId(entry.id);
+        }
+        setBodyMode('vrm3d');
+        showToast(`正在切换至 3D 模型 ${entry.shortLabel}`, 'info', 2200);
+        return;
+      }
+      void handleSelectVrmCatalogEntry(entry);
+    },
+    [handleSelectVrmCatalogEntry, showToast],
+  );
+
+  const handleQuickSwitchToSample = useCallback(() => {
+    if (bodyModeRef.current !== 'vrm3d' || !bridgeRef.current.glRenderer) {
+      pendingVrmEntryRef.current = null;
+      pendingSampleSwitchRef.current = true;
+      setActiveLocalVrmId(null);
+      setActiveModelPreset('sample');
+      setBodyMode('vrm3d');
+      showToast('正在切换至 3D 标准样模', 'info', 2200);
+      return;
+    }
+    void handleSwitchBuiltInModel('sample');
+  }, [handleSwitchBuiltInModel, showToast]);
+
+  useEffect(() => {
+    if (bodyMode !== 'vrm3d' || !rendererReady || !bridgeRef.current.glRenderer) return;
+    if (pendingSampleSwitchRef.current) {
+      pendingSampleSwitchRef.current = false;
+      void handleSwitchBuiltInModel('sample');
+      return;
+    }
+    const pendingEntry = pendingVrmEntryRef.current;
+    if (pendingEntry) {
+      pendingVrmEntryRef.current = null;
+      void handleSelectVrmCatalogEntry(pendingEntry);
+    }
+  }, [bodyMode, rendererReady, handleSelectVrmCatalogEntry, handleSwitchBuiltInModel]);
 
   const handleRendererReady = useCallback(() => {
     setRendererReady(true);
@@ -1601,6 +2013,8 @@ export function App({ onCallAccepted }: AppProps = {}) {
 
   const handleTriggerMoment = useCallback(
     (type: EmotionMomentType) => {
+      activeLive2DComboIdRef.current = null;
+      setActiveLive2DComboId(null);
       const preset = getMomentPresetMeta(type);
       bridgeRef.current.runtime.triggerMomentLipSyncBurst(preset.lipSyncBurstSec);
       if (bodyModeRef.current === 'live2d') {
@@ -1642,6 +2056,11 @@ export function App({ onCallAccepted }: AppProps = {}) {
   }, [isOnline, showToast]);
 
   const handleResetEmotion = useCallback(() => {
+    activeLive2DComboIdRef.current = null;
+    setActiveLive2DComboId(null);
+    live2dPlayerRef.current?.setComboExpression(null);
+    live2dPlayerRef.current?.stopMotion();
+    setActiveLive2DMotionId(null);
     bridgeRef.current.runtime.clearMomentLipSyncBurst();
     hotSwapRef.current?.getLive2DRealizer()?.clearMomentLipSyncBurst();
     bridgeRef.current.scheduler.markActivity(performance.now());
@@ -1793,6 +2212,18 @@ export function App({ onCallAccepted }: AppProps = {}) {
         bridgeRef.current.modelMetrics = nextAsset.metrics;
         bridgeRef.current.scheduler.markActivity(performance.now());
         setVrmAsset(nextAsset);
+        const localId = `local:${file.name}:${file.size}`;
+        const localEntry: LocalVrmEntry = {
+          id: localId,
+          label: nextAsset.name || file.name.replace(/\.vrm$/i, ''),
+          file,
+          sizeMb: Math.max(0.1, Math.round((file.size / (1024 * 1024)) * 10) / 10),
+        };
+        setLocalVrmEntries((prev) => {
+          const rest = prev.filter((item) => item.id !== localId);
+          return [localEntry, ...rest].slice(0, 8);
+        });
+        setActiveLocalVrmId(localId);
         disposeLoadedVrm(previous);
         showToast(
           `已试穿 ${nextAsset.name}（VRM ${nextAsset.metaVersion}.x · ${nextAsset.metrics.height.toFixed(2)}m）`,
@@ -1815,6 +2246,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
     bridgeRef.current.modelMetrics = { ...DEFAULT_PLACEHOLDER_METRICS };
     bridgeRef.current.scheduler.markActivity(performance.now());
     setVrmAsset(null);
+    setActiveLocalVrmId(null);
     disposeLoadedVrm(previous);
     showToast('已切回内置三渲二风格化占位体', 'info', 2400);
   }, [showToast]);
@@ -1937,6 +2369,9 @@ export function App({ onCallAccepted }: AppProps = {}) {
       live2dPlayerRef.current = player;
       hotSwapRef.current?.attachLive2DTarget(player);
       if (player) {
+        if (activeLive2DComboIdRef.current) {
+          player.setComboExpression(activeLive2DComboIdRef.current);
+        }
         syncLive2DAmbientExpression(player);
       }
     },
@@ -1944,14 +2379,61 @@ export function App({ onCallAccepted }: AppProps = {}) {
   );
 
   const handleLive2DSetChange = useCallback(
-    (nextId: Live2DAssetSetId) => {
+    (nextId: string) => {
       if (nextId === live2dSetId) return;
       setLive2dSetId(nextId);
-      const nextSet = resolveLive2DSet(nextId);
-      showToast(`2D 立绘已切换至 ${nextSet.label}`, 'success', 2000);
+      const nextSet = live2dSets.find((item) => item.id === nextId);
+      showToast(`2D 立绘已切换至 ${nextSet?.label ?? nextId}`, 'success', 2000);
     },
-    [live2dSetId, showToast],
+    [live2dSetId, live2dSets, showToast],
   );
+
+  const handleQuickSelectLive2DSet = useCallback(
+    (setId: string) => {
+      handleLive2DSetChange(setId);
+      if (bodyModeRef.current !== 'live2d') {
+        setBodyMode('live2d');
+      }
+    },
+    [handleLive2DSetChange],
+  );
+
+  const handleLive2DComboChange = useCallback(
+    (comboId: string | null) => {
+      activeLive2DComboIdRef.current = comboId;
+      setActiveLive2DComboId(comboId);
+      const player = live2dPlayerRef.current;
+      if (!player) return;
+      player.setComboExpression(comboId);
+      if (comboId === null) {
+        const { weights, eyeVfx } = mapAvatarCommandToLive2D(avatarCommand, vfxOverride);
+        player.setExpressionWeights(weights, { eyeVfx });
+      }
+    },
+    [avatarCommand, vfxOverride],
+  );
+
+  const handleLive2DMotionChange = useCallback((clipId: string | null) => {
+    if (live2dMotionTimerRef.current !== null) {
+      window.clearTimeout(live2dMotionTimerRef.current);
+      live2dMotionTimerRef.current = null;
+    }
+    const player = live2dPlayerRef.current;
+    if (!clipId) {
+      player?.stopMotion();
+      setActiveLive2DMotionId(null);
+      return;
+    }
+    setActiveLive2DMotionId(clipId);
+    player?.playMotion(clipId);
+    const clip = MOTION_BY_ID[clipId];
+    if (clip && !clip.loop) {
+      live2dMotionTimerRef.current = window.setTimeout(() => {
+        live2dMotionTimerRef.current = null;
+        setActiveLive2DMotionId((cur) => (cur === clipId ? null : cur));
+      }, Math.ceil(clip.duration * 1000) + 180);
+    }
+  }, []);
 
   const handleLive2DPoke = useCallback((zone: 'head' | 'body') => {
     hotSwapRef.current?.getLive2DRealizer()?.triggerPokeReaction(zone);
@@ -2005,6 +2487,37 @@ export function App({ onCallAccepted }: AppProps = {}) {
     if (dragDepthRef.current === 0) setDragHoverVrm(false);
   }, []);
 
+  const handlePickVrmaFile = useCallback(
+    (file: File) => {
+      void loadVrmaFromFile(file)
+        .then(({ name, animation }) => {
+          setVrmaLibrary((prev) => {
+            const nextMap = new Map(prev?.animations ?? []);
+            const nextLoops = new Map(prev?.loopByKey ?? []);
+            nextMap.set(name, animation);
+            nextLoops.set(name, true);
+            return { animations: nextMap, loopByKey: nextLoops };
+          });
+          handleStageDanceChange(name);
+          showToast(`已载入 .vrma 动作「${name}」`, 'success', 2800);
+        })
+        .catch((err) => {
+          showToast(err instanceof Error ? err.message : '.vrma 动画加载失败', 'error', 4200);
+        });
+    },
+    [handleStageDanceChange, showToast],
+  );
+
+  const dynamicStageDanceOptions = useMemo(
+    () => buildDynamicStageDanceOptions(vrmaLibrary, vrmaManifest?.stagePerformances),
+    [vrmaLibrary, vrmaManifest],
+  );
+
+  const dynamicMotionSlotOptions = useMemo(
+    () => buildDynamicMotionSlotOptions(vrmaLibrary, vrmaManifest),
+    [vrmaLibrary, vrmaManifest],
+  );
+
   const handleDrop = useCallback(
     (e: React.DragEvent<HTMLDivElement>) => {
       e.preventDefault();
@@ -2013,33 +2526,249 @@ export function App({ onCallAccepted }: AppProps = {}) {
       const file = e.dataTransfer.files?.[0];
       if (!file) return;
       if (file.name.toLowerCase().endsWith('.vrma')) {
-        void loadVrmaFromFile(file)
-          .then(({ name, animation }) => {
-            setVrmaLibrary((prev) => {
-              const nextMap = new Map(prev?.animations ?? []);
-              const nextLoops = new Map(prev?.loopByKey ?? []);
-              nextMap.set(name, animation);
-              nextLoops.set(name, true);
-              return { animations: nextMap, loopByKey: nextLoops };
-            });
-            handleStageDanceChange(name);
-            showToast(`已载入 .vrma 动作「${name}」`, 'success', 2800);
-          })
-          .catch((err) => {
-            showToast(err instanceof Error ? err.message : '.vrma 动画加载失败', 'error', 4200);
-          });
+        handlePickVrmaFile(file);
         return;
       }
       void handlePickVrmFile(file);
     },
-    [handlePickVrmFile, handleStageDanceChange, showToast],
+    [handlePickVrmFile, handlePickVrmaFile],
   );
+
+  const handleCycleUiTheme = useCallback(
+    (ev?: React.MouseEvent<HTMLButtonElement>) => {
+      if (ev && (ev.clientX > 0 || ev.clientY > 0)) {
+        emitTapBurst(ev.clientX, ev.clientY, 'accent');
+      }
+      setUiThemePref((prev) => {
+        const next = cycleUiThemePreference(prev);
+        showToast(`视觉主题：${getUiThemePreferenceLabel(next)}`, 'info', 1800);
+        return next;
+      });
+    },
+    [emitTapBurst, showToast],
+  );
+
+  const handleStudioSnap = useCallback(async () => {
+    try {
+      let dataUrl: string | null = null;
+      if (bodyModeRef.current === 'live2d' && live2dSnapCaptureRef.current) {
+        dataUrl = await live2dSnapCaptureRef.current();
+      } else {
+        const canvas = mainStageRef.current?.querySelector('canvas');
+        if (canvas && canvas.width > 0 && canvas.height > 0) {
+          dataUrl = canvas.toDataURL('image/png');
+        }
+      }
+      if (!dataUrl) {
+        showToast('画面尚未就绪，稍后再试一次高清留影', 'info', 2200);
+        return;
+      }
+      const now = new Date();
+      const pad = (n: number) => String(n).padStart(2, '0');
+      const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+      const link = document.createElement('a');
+      link.href = dataUrl;
+      link.download = `neeko-studio-${stamp}.png`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      showToast('已保存高清留影 PNG', 'success', 2400);
+    } catch {
+      showToast('高清留影保存失败，请检查浏览器下载权限', 'error', 2600);
+    }
+  }, [showToast]);
+
+  const handleOfflineVoiceHint = useCallback(() => {
+    showToast('当前离线预览中，连上 Brain 后即可开启语音连麦', 'info', 2800);
+  }, [showToast]);
+
+  const handleToggleAudioMute = useCallback(
+    (ev?: React.MouseEvent<HTMLButtonElement>) => {
+      if (ev && (ev.clientX > 0 || ev.clientY > 0)) {
+        emitTapBurst(ev.clientX, ev.clientY, 'accent');
+      }
+      setAudioMuted((prev) => {
+        const next = !prev;
+        showToast(
+          next
+            ? '全局声音已静音（快捷键 M）'
+            : `全局声音已恢复（${Math.round(audioVolume * 100)}%）`,
+          'info',
+          1800,
+        );
+        return next;
+      });
+    },
+    [audioVolume, emitTapBurst, showToast],
+  );
+
+  const handleAudioVolumeChange = useCallback((nextVolume: number) => {
+    const clamped = Math.max(0, Math.min(1, Math.round(nextVolume * 100) / 100));
+    setAudioVolume(clamped);
+    if (clamped === 0) {
+      setAudioMuted(true);
+    } else {
+      setAudioMuted(false);
+    }
+  }, []);
+
+  const handleAutonomousRoamChange = useCallback(
+    (enabled: boolean) => {
+      setAutonomousRoam(enabled);
+      bridgeRef.current.inputs.autonomousRoam = enabled;
+      bridgeRef.current.runtime.recordUserActivity();
+      bridgeRef.current.scheduler.markActivity(performance.now());
+      showToast(
+        enabled ? '已恢复 Neeko 房间自由巡游' : '已暂停自动巡游，Neeko 将留在当前区域',
+        'info',
+        2000,
+      );
+    },
+    [showToast],
+  );
+
+  const handleGuideToZone = useCallback(
+    (zone: RoomZoneId) => {
+      const bridge = bridgeRef.current;
+      bridge.runtime.guideToZone(zone);
+      bridge.runtime.recordUserActivity();
+      bridge.scheduler.markActivity(performance.now());
+      setActiveRoomZone(zone);
+      showToast(`正在引导 Neeko 前往${ROOM_ZONE_LABELS[zone]}`, 'info', 1800);
+    },
+    [showToast],
+  );
+
+  const handleTriggerRoomProp = useCallback((propId: InteractiveTargetId) => {
+    bridgeRef.current.onPropTapCallback?.(propId);
+  }, []);
+
+  // Publish live clearance offset so Mobile Live2D captions sit cleanly above the compact Live2D strip.
+  const mobileLive2dStripVisible =
+    !isDesktop &&
+    bodyMode === 'live2d' &&
+    !zenMode &&
+    !chatOpen &&
+    !drawerMounted &&
+    !deskBriefMounted;
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.style.setProperty(
+      '--neeko-live2d-strip-offset',
+      mobileLive2dStripVisible ? '3.25rem' : '0px',
+    );
+    return () => {
+      root.style.removeProperty('--neeko-live2d-strip-offset');
+    };
+  }, [mobileLive2dStripVisible]);
+
+  // Desktop-grade keyboard shortcuts (Z / T / C / 2 / D / M / ? / Esc)
+  useEffect(() => {
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.defaultPrevented) return;
+      const target = ev.target instanceof HTMLElement ? ev.target : null;
+      const action = resolveNeekoShortcut(
+        {
+          key: ev.key,
+          metaKey: ev.metaKey,
+          ctrlKey: ev.ctrlKey,
+          altKey: ev.altKey,
+          shiftKey: ev.shiftKey,
+          repeat: ev.repeat,
+          isComposing: ev.isComposing,
+          targetTagName: target?.tagName ?? null,
+          targetIsEditable: Boolean(target?.isContentEditable),
+        },
+        {
+          modalBlocked: authGateLocked || contextLost || Boolean(liveState?.activeCallInvite),
+          zenMode,
+          shortcutsOpen,
+        },
+      );
+      if (!action) return;
+      ev.preventDefault();
+      if (action === 'close_shortcuts') {
+        setShortcutsOpen(false);
+        return;
+      }
+      if (action === 'exit_zen') {
+        setZenMode(false);
+        return;
+      }
+      if (action === 'toggle_shortcuts') {
+        setZenMode(false);
+        setModelPopoverOpen(false);
+        setShortcutsOpen((prev) => !prev);
+        return;
+      }
+      if (action === 'toggle_mute') {
+        handleToggleAudioMute();
+        return;
+      }
+      if (action === 'toggle_zen') {
+        setZenMode((prev) => {
+          if (!prev) {
+            setChatOpen(false);
+            setDrawerOpen(false);
+            setDeskBriefOpen(false);
+            setShortcutsOpen(false);
+            setModelPopoverOpen(false);
+          }
+          return !prev;
+        });
+        return;
+      }
+      if (action === 'cycle_theme') {
+        handleCycleUiTheme();
+        return;
+      }
+      if (action === 'toggle_chat') {
+        setZenMode(false);
+        setModelPopoverOpen(false);
+        setChatOpen((prev) => !prev);
+        return;
+      }
+      if (action === 'toggle_body_mode') {
+        handleToggleBodyMode();
+        return;
+      }
+      if (action === 'toggle_drawer') {
+        preloadCreatorDrawer();
+        setZenMode(false);
+        setDeskBriefOpen(false);
+        setModelPopoverOpen(false);
+        setDrawerOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    authGateLocked,
+    contextLost,
+    liveState?.activeCallInvite,
+    zenMode,
+    shortcutsOpen,
+    handleCycleUiTheme,
+    handleToggleAudioMute,
+    handleToggleBodyMode,
+    preloadCreatorDrawer,
+  ]);
 
   return (
     <main
-      className="relative h-[100dvh] w-full overflow-hidden bg-[#111524]"
-      onPointerDownCapture={() => {
+      ref={mainStageRef}
+      className="relative h-[100dvh] w-full overflow-hidden bg-[var(--neeko-stage-bg)] transition-colors duration-300"
+      onPointerDownCapture={(ev) => {
         voiceControllerRef.current?.unlockAudioContextOnGesture();
+        lastPointerPosRef.current = { x: ev.clientX, y: ev.clientY };
+        if (
+          ev.button === 0 &&
+          bodyModeRef.current === 'vrm3d' &&
+          ev.target instanceof HTMLCanvasElement
+        ) {
+          emitTapBurst(ev.clientX, ev.clientY, 'ripple');
+        }
       }}
       onDragEnter={handleDragEnter}
       onDragOver={handleDragOver}
@@ -2050,18 +2779,29 @@ export function App({ onCallAccepted }: AppProps = {}) {
       {bodyMode === 'live2d' ? (
         <Suspense
           fallback={
-            <div className="flex h-full w-full items-center justify-center bg-slate-950 text-xs text-slate-300">
+            <div className="flex h-full w-full items-center justify-center bg-[var(--neeko-stage-bg)] text-xs text-[var(--neeko-ink-muted)]">
               正在准备 2D Live2D 舞台…
             </div>
           }
         >
           <Live2DCanvas
             assetBaseUrl={selectedLive2DSet.assetBaseUrl}
-            assetSetId={live2dSetId}
+            assetSetId={selectedLive2DSet.id}
+            live2dSets={live2dSets}
             onAssetSetChange={handleLive2DSetChange}
+            activeComboExpressionId={activeLive2DComboId}
+            onComboExpressionChange={handleLive2DComboChange}
             showTelemetry={showTelemetry}
+            zenMode={zenMode}
+            desktopRailOpen={desktopRailOpen}
+            mobileStripHidden={chatOpen || drawerMounted || deskBriefMounted}
+            moodAuraHex={moodAura.accentHex}
+            vfxOverride={vfxOverride}
+            onVfxOverrideChange={handleVfxOverrideChange}
+            registerSnapCapture={handleRegisterLive2DSnap}
             onPlayerReady={handleLive2DPlayerReady}
             onPoke={handleLive2DPoke}
+            onTapFeedback={emitTapBurst}
             onTelemetryPush={setTelemetry}
             onFrameTick={handleLive2DFrameTick}
             onFallbackTo3D={() => setBodyMode('vrm3d')}
@@ -2085,36 +2825,196 @@ export function App({ onCallAccepted }: AppProps = {}) {
         />
       )}
 
-      {/* Top-left throttled Telemetry Pill (kept mounted so toggling fades continuously) */}
-      <TelemetryPill visible={showTelemetry} snapshot={telemetry} />
+      {/* GPU-composited tactile porcelain touch ripples & geometric sparkles (0 idle cost) */}
+      <TapFeedbackLayer bursts={tapBursts} />
 
-      {/* Top-right compact Connection & Ambient Pill */}
-      <ConnectionBadge
-        mode={liveState?.mode ?? 'offline'}
-        ambientState={effectiveAmbientState}
-      />
+      {/* Unified Top Safe Rail — optically aligned left/right clusters, zero hardcoded overlaps */}
+      <header
+        aria-label="顶部状态与视图控制"
+        className={`pointer-events-none fixed inset-x-[var(--neeko-edge-x)] top-[var(--neeko-edge-top)] z-20 flex items-start justify-between gap-2 transition-[opacity,transform] duration-200 ease-out ${
+          zenMode ? '-translate-y-2 opacity-0' : 'translate-y-0 opacity-100'
+        }`}
+        aria-hidden={zenMode || undefined}
+        inert={zenMode ? true : undefined}
+      >
+        <div className="flex flex-wrap items-start gap-2">
+          <ConnectionBadge
+            mode={liveState?.mode ?? 'offline'}
+            ambientState={effectiveAmbientState}
+            moodAura={moodAura}
+            bodyMode={bodyMode}
+          />
+          <TelemetryPill visible={showTelemetry} snapshot={telemetry} />
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          <ModelSwitcherPopover
+            open={modelPopoverOpen}
+            onToggle={() => {
+              setShortcutsOpen(false);
+              setModelPopoverOpen((prev) => !prev);
+            }}
+            onClose={() => setModelPopoverOpen(false)}
+            bodyMode={bodyMode}
+            vrmCatalog={vrmCatalog}
+            activeVrmModelId={activeVrmModelId}
+            activeModelPreset={activeModelPreset}
+            vrmAvailability={vrmAvailability}
+            localVrmEntries={localVrmEntries}
+            activeLocalVrmId={activeLocalVrmId}
+            live2dSets={live2dSets}
+            activeLive2DSetId={selectedLive2DSet.id}
+            modelSwitching={modelSwitching || vrmLoading}
+            onSelectVrmCatalogEntry={handleQuickSelectVrmEntry}
+            onSelectLocalVrm={(entry) => {
+              if (bodyModeRef.current !== 'vrm3d') {
+                setBodyMode('vrm3d');
+              }
+              void handleSelectLocalVrm(entry);
+            }}
+            onSwitchToSample={handleQuickSwitchToSample}
+            onSelectLive2DSet={handleQuickSelectLive2DSet}
+            onRefreshCatalogs={() => void refreshAssetCatalogs(true)}
+            onOpenStudioModelsTab={() => {
+              preloadCreatorDrawer();
+              setDeskBriefOpen(false);
+              setActiveTab('look');
+              setDrawerOpen(true);
+            }}
+          />
+
+          <div className="neeko-glass pointer-events-auto flex h-10 shrink-0 items-center gap-0.5 rounded-full p-1 lg:h-9">
+          <button
+            type="button"
+            onClick={handleCycleUiTheme}
+            aria-label={`切换视觉主题，当前：${getUiThemePreferenceLabel(uiThemePref)}`}
+            title={`主题：${getUiThemePreferenceLabel(uiThemePref)}（快捷键 T · 自动/昼间奶油/夜间曜石）`}
+            className="neeko-btn-ghost inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 text-[11px] font-medium lg:h-7"
+          >
+            <span key={uiThemePref} className="neeko-icon-pop inline-flex">
+              {uiThemePref === 'day' ? (
+                <IconSun size={14} />
+              ) : uiThemePref === 'night' ? (
+                <IconMoon size={14} />
+              ) : (
+                <IconAutoTheme size={14} />
+              )}
+            </span>
+            <span className="hidden sm:inline">{getUiThemePreferenceLabel(uiThemePref)}</span>
+          </button>
+          <span className="neeko-divider-v h-3.5" aria-hidden="true" />
+          <button
+            type="button"
+            aria-pressed={audioMuted}
+            onClick={handleToggleAudioMute}
+            aria-label={audioMuted ? '取消全局静音' : '开启全局静音'}
+            title={
+              audioMuted
+                ? '全局声音已静音（点击或按 M 恢复）'
+                : `全局音量 ${Math.round(audioVolume * 100)}%（点击或按 M 静音）`
+            }
+            className={`neeko-option inline-flex h-8 w-8 items-center justify-center rounded-full lg:h-7 lg:w-7 ${
+              audioMuted
+                ? 'bg-[var(--neeko-danger-soft)] text-[var(--neeko-danger)]'
+                : 'neeko-btn-ghost'
+            }`}
+          >
+            <span key={audioMuted ? 'muted' : 'unmuted'} className="neeko-icon-pop inline-flex">
+              {audioMuted ? <IconVolumeMute size={14} /> : <IconSpeaker size={14} />}
+            </span>
+          </button>
+          <span className="neeko-divider-v hidden h-3.5 lg:block" aria-hidden="true" />
+          <button
+            type="button"
+            aria-expanded={shortcutsOpen}
+            onClick={() => {
+              setModelPopoverOpen(false);
+              setShortcutsOpen((prev) => !prev);
+            }}
+            aria-label="打开键盘快捷键速查表"
+            title="键盘快捷键速查表（快捷键 ?）"
+            className={`neeko-option hidden h-7 w-7 items-center justify-center rounded-full lg:inline-flex ${
+              shortcutsOpen
+                ? 'bg-[var(--neeko-accent-soft)] text-[var(--neeko-accent)]'
+                : 'neeko-btn-ghost'
+            }`}
+          >
+            <IconKeyboard size={14} />
+          </button>
+          <span className="neeko-divider-v h-3.5" aria-hidden="true" />
+          <button
+            type="button"
+            onClick={() => {
+              setChatOpen(false);
+              setDrawerOpen(false);
+              setDeskBriefOpen(false);
+              setShortcutsOpen(false);
+              setModelPopoverOpen(false);
+              setZenMode(true);
+            }}
+            aria-label="进入纯净欣赏模式"
+            title="纯净欣赏模式（快捷键 Z · 隐藏界面并支持高清留影）"
+            className="neeko-btn-ghost inline-flex h-8 w-8 items-center justify-center rounded-full lg:h-7 lg:w-7"
+          >
+            <IconEyeOff size={14} />
+          </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Whisper-quiet Zen Mode Studio Snap & Restore capsule */}
+      {zenMode && (
+        <div className="neeko-glass neeko-enter-fade fixed top-[var(--neeko-edge-top)] right-[var(--neeko-edge-x)] z-30 flex h-10 items-center gap-0.5 rounded-full p-1 opacity-85 transition-opacity hover:opacity-100 lg:h-9">
+          <button
+            type="button"
+            onClick={() => void handleStudioSnap()}
+            aria-label="保存高清留影 PNG"
+            title="保存当前画布为高清留影 PNG"
+            className="neeko-btn-ghost neeko-option inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium lg:h-7"
+          >
+            <IconAperture size={14} />
+            <span>高清留影</span>
+          </button>
+          <span className="neeko-divider-v h-3.5" aria-hidden="true" />
+          <button
+            type="button"
+            onClick={() => setZenMode(false)}
+            aria-label="退出纯净模式"
+            title="恢复界面控件（快捷键 Esc / Z）"
+            className="neeko-btn-ghost neeko-option inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium lg:h-7"
+          >
+            <IconEye size={14} />
+            <span>恢复界面</span>
+          </button>
+        </div>
+      )}
 
       {/* Upper-mid Proactive Call Invite Overlay */}
       <CallInviteOverlay
         invite={liveState?.activeCallInvite ?? null}
         isOnline={isOnline}
+        desktopRailOpen={desktopRailOpen}
         onAccept={handleAcceptCall}
         onDecline={handleDeclineCall}
       />
 
-      {/* Top safe-area Moment / Live Caption Pill */}
+      {/* Editorial Moment / Live2D Visual-Novel Dialogue Caption */}
       <MomentCaptionPill
         preset={activeCaption}
         liveCaption={liveCaption}
-        suppressed={Boolean(liveState?.activeCallInvite)}
+        suppressed={Boolean(liveState?.activeCallInvite) || (bodyMode === 'live2d' && chatOpen)}
+        bodyMode={bodyMode}
+        desktopRailOpen={desktopRailOpen}
+        speaking={voiceState.status === 'speaking' || simulatedSpeech}
       />
 
-      {/* Bottom non-intrusive DeferredApproval Card (collapses to pill when any sheet is open) */}
+      {/* Bottom non-intrusive DeferredApproval Card */}
       <ApprovalCardOverlay
         pendingApprovals={liveState?.pendingApprovals ?? []}
         submittingIds={liveState?.submittingApprovalIds ?? new Set<string>()}
         isOnline={isOnline}
         drawerOpen={drawerOpen || deskBriefOpen}
+        desktopRailOpen={desktopRailOpen}
         onDecide={handleApprovalDecision}
         onExpandFromDrawer={() => {
           setDeskBriefOpen(false);
@@ -2123,7 +3023,11 @@ export function App({ onCallAccepted }: AppProps = {}) {
       />
 
       {/* Transient status/error Toast */}
-      <StatusToast toast={toast} drawerOpen={drawerMounted || deskBriefMounted} />
+      <StatusToast
+        toast={toast}
+        drawerOpen={drawerMounted || deskBriefMounted}
+        isDesktop={isDesktop}
+      />
 
       {/* Owner Access Token unlock gate when Gateway auth is required */}
       <OwnerAuthOverlay
@@ -2139,20 +3043,27 @@ export function App({ onCallAccepted }: AppProps = {}) {
           aria-modal="true"
           aria-labelledby="neeko-context-lost-title"
           aria-describedby="neeko-context-lost-desc"
-          className="neeko-enter-fade fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/85 px-6 text-center"
+          style={{ backgroundColor: 'var(--neeko-backdrop-scrim)' }}
+          className="neeko-enter-fade fixed inset-0 z-[60] flex items-center justify-center px-6 text-center backdrop-blur-md"
         >
-          <div className="neeko-enter-pop max-w-xs space-y-2 rounded-3xl border border-white/15 bg-slate-900/90 p-5 shadow-2xl">
-            <div id="neeko-context-lost-title" className="text-sm font-semibold text-white">
+          <div className="neeko-glass-strong neeko-enter-pop max-w-xs space-y-2.5 rounded-[24px] p-6">
+            <div
+              id="neeko-context-lost-title"
+              className="text-sm font-semibold text-[var(--neeko-ink)]"
+            >
               3D 画面暂停恢复中
             </div>
-            <p id="neeko-context-lost-desc" className="text-xs leading-relaxed text-slate-300">
+            <p
+              id="neeko-context-lost-desc"
+              className="text-xs leading-relaxed text-[var(--neeko-ink-secondary)]"
+            >
               系统临时回收了 WebGL 渲染上下文，稍等片刻即可自动恢复，或轻点下方刷新页面。
             </p>
             <button
               type="button"
               autoFocus
               onClick={() => window.location.reload()}
-              className="neeko-tap neeko-option mt-2 rounded-xl border border-indigo-300/35 bg-indigo-500 px-4 py-2 text-xs font-medium text-white shadow-lg hover:bg-indigo-400"
+              className="neeko-btn-accent neeko-tap neeko-option mt-2 rounded-full px-5 py-2 text-xs font-semibold"
             >
               重新加载房间
             </button>
@@ -2162,278 +3073,194 @@ export function App({ onCallAccepted }: AppProps = {}) {
 
       {/* Desktop drag-and-drop overlay */}
       {dragHoverVrm && (
-        <div className="neeko-enter-fade pointer-events-none fixed inset-0 z-40 flex items-center justify-center bg-indigo-950/60 px-6">
-          <div className="neeko-enter-pop rounded-3xl border-2 border-dashed border-indigo-300/70 bg-slate-950/75 px-6 py-4 text-center text-sm font-medium text-indigo-100 shadow-2xl">
+        <div
+          style={{ backgroundColor: 'var(--neeko-backdrop-scrim)' }}
+          className="neeko-enter-fade pointer-events-none fixed inset-0 z-40 flex items-center justify-center px-6 backdrop-blur-sm"
+        >
+          <div className="neeko-glass-strong neeko-enter-pop rounded-[24px] border-2 border-dashed border-[var(--neeko-accent)] px-7 py-5 text-center text-sm font-semibold text-[var(--neeko-ink)]">
             松开手即可为 Neeko 热替换试穿本地 `.vrm` 模型，或载入 `.vrma` 动作片段
           </div>
         </div>
       )}
 
-      {/* Bottom floating Orbit quick-focus bar + Voice, Camera & Creator Drawer triggers */}
-      <div
-        ref={hudDockRef}
-        data-hidden={hudHidden ? 'true' : 'false'}
-        aria-hidden={hudHidden || undefined}
-        inert={hudHidden ? true : undefined}
-        className="neeko-dock pointer-events-none fixed inset-x-3 bottom-0 z-20 flex flex-col items-end gap-2 neeko-safe-bottom sm:inset-x-4"
-      >
-        <OrbitControlsBar
-          visible={bodyMode === 'vrm3d' && cameraMode === 'free_orbit'}
-          activePreset={activeOrbitPreset}
-          onSelectPreset={handleSelectOrbitPreset}
-          onExit={toggleFreeOrbit}
-        />
-        <RoomChatPanel
-          open={chatOpen && !hudHidden}
-          isOnline={isOnline}
-          awaitingReply={chatAwaitingReply}
-          entries={roomChatEntries}
-          onSend={handleSendRoomChat}
-          onClose={() => setChatOpen(false)}
-        />
-        <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2">
-          <VoiceCallCapsule
-            voiceState={voiceState}
-            isOnline={isOnline}
-            voiceEnabled={voiceEnabled}
-            onStartCall={() => {
-              const voiceCtrl = voiceControllerRef.current;
-              if (!voiceCtrl) return;
-              voiceCtrl.unlockAudioContextSync();
-              void voiceCtrl.startCall();
-            }}
-            onHangup={() => voiceControllerRef.current?.stopCall()}
-            onToggleMute={() =>
-              voiceControllerRef.current?.setMuted(!voiceControllerRef.current.getState().muted)
-            }
-            onVadProfileChange={(profile) => voiceControllerRef.current?.setVadProfile(profile)}
-            onInterrupt={() => voiceControllerRef.current?.triggerBargeIn()}
-            onStartPtt={() => voiceControllerRef.current?.startPtt()}
-            onStopPtt={() => voiceControllerRef.current?.stopPtt()}
-            onToggleCamera={() => void voiceControllerRef.current?.toggleCamera()}
-            onSnapVision={() => void voiceControllerRef.current?.snapVisionFrame()}
-          />
-          <RoomChatTrigger
-            open={chatOpen}
-            isOnline={isOnline}
-            unreadCount={chatUnreadCount}
-            onToggle={() => setChatOpen((prev) => !prev)}
-          />
-          <button
-            type="button"
-            onClick={handleToggleBodyMode}
-            onPointerEnter={preloadLive2DCanvas}
-            onFocus={preloadLive2DCanvas}
-            aria-pressed={bodyMode === 'live2d'}
-            aria-label={bodyMode === 'live2d' ? '切回3D房间身体' : '切换为2D Live2D身体'}
-            className={`neeko-pill-glass neeko-tap pointer-events-auto flex items-center gap-1.5 rounded-full border px-2.5 py-2 text-xs font-medium shadow-lg sm:px-3 ${
-              bodyMode === 'live2d'
-                ? 'border-sky-300/65 bg-sky-500/25 text-sky-100 shadow-[0_0_18px_rgba(56,189,248,0.4)] hover:border-sky-200/80 hover:bg-sky-500/30'
-                : 'border-white/15 bg-slate-950/55 text-slate-100 hover:border-sky-300/35 hover:bg-slate-900/60'
-            }`}
-          >
-            <span className="hidden text-[11px] text-sky-200 sm:inline">身体</span>
-            <span key={`${bodyMode}-sm`} className="neeko-text-enter sm:hidden">
-              {bodyMode === 'live2d' ? '2D' : '3D'}
-            </span>
-            <span key={bodyMode} className="neeko-text-enter hidden min-w-[2.75rem] text-center sm:inline">
-              {bodyMode === 'live2d' ? '2D 立绘' : '3D 房间'}
-            </span>
-          </button>
-          {bodyMode === 'vrm3d' && (
-            <>
-          <button
-            type="button"
-            disabled={!rendererReady || modelSwitching}
-            aria-busy={modelSwitching}
-            onClick={() =>
-              void handleSwitchBuiltInModel(activeModelPreset === 'sample' ? 'neeko' : 'sample')
-            }
-            aria-label="切换3D角色模型"
-            className="neeko-pill-glass neeko-tap pointer-events-auto hidden items-center gap-1.5 rounded-full border border-white/15 bg-slate-950/55 px-2.5 py-2 text-xs font-medium text-slate-100 shadow-lg enabled:hover:border-white/25 enabled:hover:bg-slate-900/60 disabled:opacity-55 sm:flex sm:px-3"
-          >
-            <span className="text-[11px] text-fuchsia-200">模型</span>
-            <span className="inline-flex min-w-[4.5rem] items-center justify-center gap-1">
-              {modelSwitching ? (
-                <>
-                  <span className="neeko-spinner" aria-hidden="true" />
-                  <span key="switching" className="neeko-text-enter">
-                    切换中…
-                  </span>
-                </>
-              ) : (
-                <span key={activeModelPreset} className="neeko-text-enter">
-                  {activeModelPreset === 'neeko' ? 'Neeko' : '标准样模'}
-                </span>
-              )}
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={cycleCameraMode}
-            aria-label="切换机位"
-            className="neeko-pill-glass neeko-tap pointer-events-auto flex items-center gap-1.5 rounded-full border border-white/15 bg-slate-950/55 px-2.5 py-2 text-xs font-medium text-slate-100 shadow-lg enabled:hover:border-white/25 enabled:hover:bg-slate-900/60 sm:px-3"
-          >
-            <span className="hidden text-[11px] text-indigo-200 sm:inline">机位</span>
-            <span key={cameraModeLabel} className="neeko-text-enter min-w-[2.25rem] text-center">
-              {cameraModeLabel}
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={toggleFreeOrbit}
-            aria-pressed={cameraMode === 'free_orbit'}
-            aria-label={cameraMode === 'free_orbit' ? '退出自由视角' : '进入自由视角'}
-            className={`neeko-pill-glass neeko-tap pointer-events-auto items-center gap-1.5 rounded-full border px-2.5 py-2 text-xs font-medium sm:flex sm:px-3 ${
-              cameraMode === 'free_orbit'
-                ? 'flex border-cyan-300/65 bg-cyan-500/25 text-cyan-100 shadow-[0_0_18px_rgba(34,211,238,0.45)] hover:border-cyan-200/80 hover:bg-cyan-500/30'
-                : 'hidden border-white/15 bg-slate-950/55 text-slate-100 shadow-lg hover:border-cyan-300/35 hover:bg-slate-900/60'
-            }`}
-          >
-            <span
-              aria-hidden="true"
-              className={`inline-block h-2 w-2 rounded-full transition-colors duration-200 ${
-                cameraMode === 'free_orbit'
-                  ? 'bg-cyan-300 shadow-[0_0_8px_#67e8f9]'
-                  : 'bg-cyan-400/75'
-              }`}
-            />
-            <span>自由视角</span>
-          </button>
-            </>
-          )}
-          <button
-            ref={creatorTriggerRef}
-            type="button"
-            onClick={() => {
-              preloadCreatorDrawer();
-              setDrawerOpen(true);
-            }}
-            onPointerEnter={preloadCreatorDrawer}
-            onFocus={preloadCreatorDrawer}
-            onTouchStart={preloadCreatorDrawer}
-            aria-haspopup="dialog"
-            aria-expanded={drawerOpen}
-            className={`neeko-pill-glass neeko-tap pointer-events-auto flex items-center gap-1.5 rounded-full border px-2.5 py-2 text-xs font-medium text-slate-100 shadow-lg sm:gap-2 sm:px-3.5 ${
-              drawerMounted
-                ? 'border-indigo-300/45 bg-indigo-500/20'
-                : 'border-white/15 bg-slate-950/60 hover:border-indigo-300/35 hover:bg-slate-900/65'
-            }`}
-          >
-            <span
-              aria-hidden="true"
-              className={`inline-block h-2 w-2 rounded-full transition-colors duration-200 ${
-                drawerMounted
-                  ? 'bg-indigo-300 shadow-[0_0_8px_rgba(129,140,248,0.9)]'
-                  : 'bg-indigo-400'
-              }`}
-            />
-            <span className="sm:hidden">调试</span>
-            <span className="hidden sm:inline">造物主调试</span>
-          </button>
-        </div>
-      </div>
+      {/* Room Chat Floating Glass Panel (Left-aligned on Desktop, Full-width above Dock on Mobile) */}
+      <RoomChatPanel
+        open={chatOpen && !hudHidden}
+        isOnline={isOnline}
+        awaitingReply={chatAwaitingReply}
+        entries={roomChatEntries}
+        onSend={handleSendRoomChat}
+        onClose={() => setChatOpen(false)}
+      />
 
-      {/* Half-height Bottom Sheet Creator Drawer (lazy-loaded; exits smoothly, then unmounts) */}
+      {/* Separated Desktop Centered Dock & Mobile Thumb-Zone Dock */}
+      <SpatialCommandDock
+        dockRef={hudDockRef}
+        creatorTriggerRef={creatorTriggerRef}
+        hidden={hudHidden}
+        desktopRailOpen={desktopRailOpen}
+        isOnline={isOnline}
+        voiceEnabled={voiceEnabled}
+        voiceState={voiceState}
+        chatOpen={chatOpen}
+        chatUnreadCount={chatUnreadCount}
+        bodyMode={bodyMode}
+        cameraMode={cameraMode}
+        cameraModeLabel={cameraModeLabel}
+        activeOrbitPreset={activeOrbitPreset}
+        drawerOpen={drawerOpen}
+        onStartCall={() => {
+          const voiceCtrl = voiceControllerRef.current;
+          if (!voiceCtrl) return;
+          voiceCtrl.unlockAudioContextSync();
+          void voiceCtrl.startCall();
+        }}
+        onHangup={() => voiceControllerRef.current?.stopCall()}
+        onToggleMute={() =>
+          voiceControllerRef.current?.setMuted(!voiceControllerRef.current.getState().muted)
+        }
+        onVadProfileChange={(profile) => voiceControllerRef.current?.setVadProfile(profile)}
+        onInterrupt={() => voiceControllerRef.current?.triggerBargeIn()}
+        onStartPtt={() => voiceControllerRef.current?.startPtt()}
+        onStopPtt={() => voiceControllerRef.current?.stopPtt()}
+        onToggleCamera={() => void voiceControllerRef.current?.toggleCamera()}
+        onSnapVision={() => void voiceControllerRef.current?.snapVisionFrame()}
+        onOfflineVoiceHint={handleOfflineVoiceHint}
+        onToggleChat={() => setChatOpen((prev) => !prev)}
+        onToggleBodyMode={handleToggleBodyMode}
+        onPreloadLive2D={preloadLive2DCanvas}
+        onCycleCameraMode={cycleCameraMode}
+        onToggleFreeOrbit={toggleFreeOrbit}
+        onSelectOrbitPreset={handleSelectOrbitPreset}
+        onToggleDrawer={() => {
+          preloadCreatorDrawer();
+          setDeskBriefOpen(false);
+          setDrawerOpen((prev) => !prev);
+        }}
+        onPreloadDrawer={preloadCreatorDrawer}
+      />
+
+      {/* Adaptive Studio Inspector (Desktop Floating Right Rail / Mobile Bottom Sheet) */}
       {drawerMounted && (
         <Suspense
-          fallback={<SheetFallback className="z-30 h-[44dvh] max-h-[430px] min-h-[300px]" />}
+          fallback={<SheetFallback className="z-30 h-[54dvh] max-h-[520px] min-h-[320px]" />}
         >
           <CreatorDrawer
-        open={drawerOpen}
-        exiting={!drawerOpen}
-        micPending={micPending}
-        bodyMode={bodyMode}
-        onBodyModeChange={setBodyMode}
-        activeTab={activeTab}
-        onTabChange={setActiveTab}
-        onClose={() => setDrawerOpen(false)}
-        connectionMode={liveState?.mode ?? 'offline'}
-        memorySummary={liveState?.memorySummary ?? null}
-        simulatingScenario={simulatingScenario}
-        onSimulateScenario={(scenario) => void handleSimulateScenario(scenario)}
-        onOpenDeskBrief={handleOpenDeskBrief}
-        emotionState={effectiveEmotionState}
-        avatarCommand={avatarCommand}
-        onTriggerMoment={handleTriggerMoment}
-        onFastForwardDecay={handleFastForwardDecay}
-        onResetEmotion={handleResetEmotion}
-        cameraMode={cameraMode}
-        onCameraModeChange={handleCameraModeChange}
-        lookTuning={lookTuning}
-        onLookTuningChange={setLookTuning}
-        onResetLookTuning={() => setLookTuning({ ...DEFAULT_LOOK_TUNING })}
-        simulatedSpeech={simulatedSpeech}
-        onSimulatedSpeechChange={setSimulatedSpeech}
-        micActive={micActive}
-        onToggleMic={() => void handleToggleMic()}
-        activeManualViseme={manualViseme}
-        onManualVisemeChange={setManualViseme}
-        outfit={outfit}
-        onOutfitChange={handleVoiceOutfitChange}
-        voiceState={voiceState}
-        vrmAsset={vrmAsset}
-        vrmLoading={vrmLoading}
-        live2dSetId={live2dSetId}
-        onLive2DSetChange={handleLive2DSetChange}
-        onCharacterSetChange={(preset) => void handleSwitchCharacterSet(preset)}
-        neekoModelId={neekoVrmModelId === 'g7' ? 'g7' : 'v3'}
-        neekoModelAvailability={neekoModelAvailability}
-        onNeekoModelChange={(id) => void handleSwitchNeekoModel(id)}
-        onPickVrmFile={(file) => void handlePickVrmFile(file)}
-        onResetToPlaceholder={handleResetToPlaceholder}
-        showTelemetry={showTelemetry}
-        onShowTelemetryChange={setShowTelemetry}
-        force30fps={force30fps}
-        onForce30fpsChange={setForce30fps}
-        qualityTier={qualityTier}
-        onQualityTierChange={setQualityTier}
-        neonTheme={neonTheme}
-        onNeonThemeChange={setNeonTheme}
-        weatherOverride={weatherOverride}
-        onWeatherOverrideChange={setWeatherOverride}
-        outfitVisibility={outfitVisibility}
-        onOutfitVisibilityChange={handleOutfitVisibilityChange}
-        badgeThinkingPulse={badgeThinkingPulse}
-        onBadgeThinkingPulseChange={setBadgeThinkingPulse}
-        vfxOverride={vfxOverride}
-        onVfxOverrideChange={handleVfxOverrideChange}
-        activeMotionSlot={activeMotionSlot}
-        onMotionSlotChange={handleMotionSlotChange}
-        stageDanceOptions={[
-          ...(vrmaLibrary?.animations.has('dance_gokuraku')
-            ? [{ id: 'dance_gokuraku', label: '极乐净土' }]
-            : []),
-          ...(vrmaLibrary?.animations.has('dance_wavefile')
-            ? [{ id: 'dance_wavefile', label: 'WAVEFILE' }]
-            : []),
-        ]}
-        activeStageDance={activeStageDance}
-        onStageDanceChange={handleStageDanceChange}
-        activeChoreography={activeChoreography}
-        onTriggerChoreography={handleTriggerChoreography}
-        onStopChoreography={handleStopChoreography}
-        lookDevQa={lookDevQa}
-        onLookDevQaChange={setLookDevQa}
-        onResetLookDevQa={() => {
-          setLookDevQa({
-            ...createDefaultLookDevQaState(),
-            toneMapping: NEEKO_G7_ANIME_PROFILE.renderer.toneMapping,
-          });
-          if (renderingProfileIdRef.current !== 'g7_anime') {
-            void handleRenderingProfileChange('g7_anime');
-          }
-        }}
-        renderingProfileId={renderingProfileId}
-        onRenderingProfileChange={(nextId) => void handleRenderingProfileChange(nextId)}
+            open={drawerOpen}
+            exiting={!drawerOpen}
+            micPending={micPending}
+            bodyMode={bodyMode}
+            onBodyModeChange={setBodyMode}
+            activeTab={activeTab}
+            onTabChange={setActiveTab}
+            onClose={() => setDrawerOpen(false)}
+            connectionMode={liveState?.mode ?? 'offline'}
+            memorySummary={liveState?.memorySummary ?? null}
+            simulatingScenario={simulatingScenario}
+            onSimulateScenario={(scenario) => void handleSimulateScenario(scenario)}
+            onOpenDeskBrief={handleOpenDeskBrief}
+            emotionState={effectiveEmotionState}
+            avatarCommand={avatarCommand}
+            onTriggerMoment={handleTriggerMoment}
+            onFastForwardDecay={handleFastForwardDecay}
+            onResetEmotion={handleResetEmotion}
+            cameraMode={cameraMode}
+            onCameraModeChange={handleCameraModeChange}
+            lookTuning={lookTuning}
+            onLookTuningChange={setLookTuning}
+            onResetLookTuning={() => setLookTuning({ ...DEFAULT_LOOK_TUNING })}
+            simulatedSpeech={simulatedSpeech}
+            onSimulatedSpeechChange={setSimulatedSpeech}
+            micActive={micActive}
+            onToggleMic={() => void handleToggleMic()}
+            activeManualViseme={manualViseme}
+            onManualVisemeChange={setManualViseme}
+            outfit={outfit}
+            onOutfitChange={handleVoiceOutfitChange}
+            voiceState={voiceState}
+            vrmAsset={vrmAsset}
+            vrmLoading={vrmLoading}
+            live2dSetId={selectedLive2DSet.id}
+            live2dSets={live2dSets}
+            onLive2DSetChange={handleLive2DSetChange}
+            activeLive2DComboId={activeLive2DComboId}
+            onLive2DComboChange={handleLive2DComboChange}
+            activeLive2DMotionId={activeLive2DMotionId}
+            onLive2DMotionChange={handleLive2DMotionChange}
+            onCharacterSetChange={(preset) => void handleSwitchCharacterSet(preset)}
+            neekoModelId={neekoVrmModelId === 'g7' ? 'g7' : 'v3'}
+            neekoModelAvailability={neekoModelAvailability}
+            onNeekoModelChange={(id) => void handleSwitchNeekoModel(id)}
+            vrmCatalog={vrmCatalog}
+            activeVrmModelId={activeVrmModelId}
+            vrmAvailability={vrmAvailability}
+            onSelectVrmCatalogEntry={(entry) => void handleSelectVrmCatalogEntry(entry)}
+            localVrmEntries={localVrmEntries}
+            activeLocalVrmId={activeLocalVrmId}
+            onSelectLocalVrm={(entry) => void handleSelectLocalVrm(entry)}
+            onRefreshCatalogs={() => void refreshAssetCatalogs(true)}
+            activeModelPreset={activeModelPreset}
+            modelSwitching={modelSwitching}
+            rendererReady={rendererReady}
+            onSwitchBuiltInModel={(preset) => void handleSwitchBuiltInModel(preset)}
+            onPickVrmFile={(file) => void handlePickVrmFile(file)}
+            onResetToPlaceholder={handleResetToPlaceholder}
+            showTelemetry={showTelemetry}
+            onShowTelemetryChange={setShowTelemetry}
+            force30fps={force30fps}
+            onForce30fpsChange={setForce30fps}
+            qualityTier={qualityTier}
+            onQualityTierChange={setQualityTier}
+            neonTheme={neonTheme}
+            onNeonThemeChange={setNeonTheme}
+            weatherOverride={weatherOverride}
+            onWeatherOverrideChange={setWeatherOverride}
+            outfitVisibility={outfitVisibility}
+            onOutfitVisibilityChange={handleOutfitVisibilityChange}
+            badgeThinkingPulse={badgeThinkingPulse}
+            onBadgeThinkingPulseChange={setBadgeThinkingPulse}
+            vfxOverride={vfxOverride}
+            onVfxOverrideChange={handleVfxOverrideChange}
+            activeMotionSlot={activeMotionSlot}
+            motionSlotOptions={dynamicMotionSlotOptions}
+            onMotionSlotChange={handleMotionSlotChange}
+            stageDanceOptions={dynamicStageDanceOptions}
+            activeStageDance={activeStageDance}
+            onStageDanceChange={handleStageDanceChange}
+            onPickVrmaFile={handlePickVrmaFile}
+            activeChoreography={activeChoreography}
+            onTriggerChoreography={handleTriggerChoreography}
+            onStopChoreography={handleStopChoreography}
+            lookDevQa={lookDevQa}
+            onLookDevQaChange={setLookDevQa}
+            onResetLookDevQa={() => {
+              setLookDevQa({
+                ...createDefaultLookDevQaState(),
+                toneMapping: NEEKO_G7_ANIME_PROFILE.renderer.toneMapping,
+              });
+              if (renderingProfileIdRef.current !== 'g7_anime') {
+                void handleRenderingProfileChange('g7_anime');
+              }
+            }}
+            renderingProfileId={renderingProfileId}
+            onRenderingProfileChange={(nextId) => void handleRenderingProfileChange(nextId)}
+            autonomousRoam={autonomousRoam}
+            onAutonomousRoamChange={handleAutonomousRoamChange}
+            activeRoomZone={activeRoomZone}
+            onGuideToZone={handleGuideToZone}
+            onTriggerRoomProp={handleTriggerRoomProp}
+            audioMuted={audioMuted}
+            onAudioMutedChange={setAudioMuted}
+            audioVolume={audioVolume}
+            onAudioVolumeChange={handleAudioVolumeChange}
           />
         </Suspense>
       )}
 
-      {/* Read-only Retro Monitor Desk Brief Sheet (lazy-loaded; exits smoothly, then unmounts) */}
+      {/* Read-only Retro Monitor Desk Brief Sheet / Right Rail */}
       {deskBriefMounted && (
         <Suspense
-          fallback={<SheetFallback className="z-40 h-[46dvh] max-h-[450px] min-h-[290px]" />}
+          fallback={<SheetFallback className="z-40 h-[52dvh] max-h-[500px] min-h-[300px]" />}
         >
           <DeskBriefDrawer
             open={deskBriefOpen}
@@ -2446,6 +3273,12 @@ export function App({ onCallAccepted }: AppProps = {}) {
           />
         </Suspense>
       )}
+
+      {/* Desktop Keyboard Shortcuts Cheatsheet Overlay (`?` / top-bar keyboard icon) */}
+      <ShortcutGuideOverlay
+        open={shortcutsOpen && !zenMode}
+        onClose={() => setShortcutsOpen(false)}
+      />
     </main>
   );
 }

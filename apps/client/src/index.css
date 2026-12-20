@@ -1,19 +1,34 @@
 @import "tailwindcss";
 
 /* ==========================================================================
-   Neeko Continuity System
-   One shared timing + material language for every operable surface:
-   press -> focus -> select -> enter/exit all speak the same dialect.
+   Neeko · Porcelain Cream Atelier Design System
+   Hybrid B+C Adaptive Theme (Light Porcelain-Cream Day <-> Warm Obsidian Night)
+   Engineered for high-resolution crispness, optical alignment, and continuous motion.
    ========================================================================== */
 
-:root {
-  color-scheme: dark;
-  --neeko-focus: #c7d2fe;
+:root,
+:root[data-neeko-theme="day"] {
+  color-scheme: light;
+
+  /* Typography */
+  --neeko-font-sans: "Plus Jakarta Sans", "Noto Sans SC", -apple-system, BlinkMacSystemFont,
+    "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --neeko-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
+    monospace;
+
+  /* Spatial alignment grid (strict optical rhythm across all HUD edges) */
+  --neeko-edge-x: 16px;
+  --neeko-edge-top: max(14px, env(safe-area-inset-top, 0px));
+  --neeko-edge-bottom: max(14px, env(safe-area-inset-bottom, 0px));
+  --neeko-rail-width: 376px;
+  --neeko-safe-bottom: env(safe-area-inset-bottom, 0px);
+  /* Live height of the measured bottom HUD dock; updated by App via ResizeObserver. */
+  --neeko-hud-height: 5.25rem;
+
+  /* Motion continuity tokens (sync with MOTION_DURATION in src/ui/continuity.ts) */
   --neeko-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --neeko-ease-in: cubic-bezier(0.4, 0, 1, 1);
   --neeko-ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
-
-  /* Keep in sync with MOTION_DURATION in src/ui/continuity.ts */
   --neeko-press-dur: 120ms;
   --neeko-fast: 160ms;
   --neeko-base: 220ms;
@@ -21,10 +36,149 @@
   --neeko-exit: 220ms;
   --neeko-sheet: 340ms;
 
-  --neeko-shadow-card: 0 18px 48px rgba(2, 6, 23, 0.46), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  --neeko-safe-bottom: env(safe-area-inset-bottom, 0px);
-  /* Live height of the measured bottom HUD dock; updated by App via ResizeObserver. */
-  --neeko-hud-height: 6rem;
+  /* Day — Light Porcelain Cream Glass */
+  --neeko-stage-bg: #efe9e0;
+  --neeko-surface: rgba(252, 249, 245, 0.80);
+  --neeko-surface-strong: rgba(254, 252, 249, 0.92);
+  --neeko-surface-elevated: rgba(255, 255, 255, 0.94);
+  --neeko-surface-subtle: rgba(38, 31, 26, 0.045);
+  --neeko-surface-hover: rgba(38, 31, 26, 0.08);
+  --neeko-surface-input: rgba(255, 255, 255, 0.78);
+  --neeko-backdrop-scrim: rgba(30, 24, 20, 0.34);
+
+  --neeko-border: rgba(38, 31, 26, 0.105);
+  --neeko-border-strong: rgba(38, 31, 26, 0.18);
+  --neeko-divider: rgba(38, 31, 26, 0.09);
+  --neeko-specular: rgba(255, 255, 255, 0.94);
+
+  --neeko-ink: #1e1a17;
+  --neeko-ink-secondary: #4e453e;
+  --neeko-ink-muted: #786d63;
+  --neeko-ink-faint: #9b8f84;
+
+  /* Restrained 60-30-10 semantic palette */
+  --neeko-accent: #d6684c;
+  --neeko-accent-hover: #c5583c;
+  --neeko-accent-soft: rgba(214, 104, 76, 0.12);
+  --neeko-accent-border: rgba(214, 104, 76, 0.34);
+  --neeko-accent-ink: #ffffff;
+  --neeko-focus: rgba(214, 104, 76, 0.65);
+
+  --neeko-live: #1e9176;
+  --neeko-live-soft: rgba(30, 145, 118, 0.12);
+  --neeko-live-border: rgba(30, 145, 118, 0.32);
+
+  --neeko-warn: #c07616;
+  --neeko-warn-soft: rgba(192, 118, 22, 0.12);
+  --neeko-warn-border: rgba(192, 118, 22, 0.32);
+
+  --neeko-danger: #cf3f54;
+  --neeko-danger-soft: rgba(207, 63, 84, 0.11);
+  --neeko-danger-border: rgba(207, 63, 84, 0.32);
+
+  /* Crisp layered optical elevation */
+  --neeko-shadow-pill:
+    0 8px 26px rgba(32, 24, 18, 0.09),
+    0 1px 2px rgba(32, 24, 18, 0.06),
+    inset 0 1px 0 var(--neeko-specular);
+  --neeko-shadow-card:
+    0 20px 54px rgba(32, 24, 18, 0.14),
+    0 2px 6px rgba(32, 24, 18, 0.06),
+    inset 0 1px 0 var(--neeko-specular);
+  --neeko-shadow-accent:
+    0 8px 22px rgba(214, 104, 76, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.30);
+
+  --neeko-slider-track: rgba(38, 31, 26, 0.14);
+  --neeko-slider-thumb-bg: #ffffff;
+  --neeko-skeleton-a: rgba(38, 31, 26, 0.06);
+  --neeko-skeleton-b: rgba(38, 31, 26, 0.12);
+
+  /* Live2D Anime Stage backdrop (Daylight Cream Atelier) */
+  --neeko-live2d-bg: radial-gradient(
+    ellipse 85% 75% at 50% 34%,
+    #fffdf9 0%,
+    #f5ede3 56%,
+    #e9dfd2 100%
+  );
+}
+
+:root[data-neeko-theme="night"] {
+  color-scheme: dark;
+
+  /* Night — Warm Obsidian Glass with Champagne-Pearl Hairlines */
+  --neeko-stage-bg: #141211;
+  --neeko-surface: rgba(22, 20, 19, 0.78);
+  --neeko-surface-strong: rgba(25, 22, 21, 0.90);
+  --neeko-surface-elevated: rgba(36, 32, 30, 0.92);
+  --neeko-surface-subtle: rgba(250, 244, 236, 0.06);
+  --neeko-surface-hover: rgba(250, 244, 236, 0.11);
+  --neeko-surface-input: rgba(16, 14, 13, 0.72);
+  --neeko-backdrop-scrim: rgba(8, 7, 7, 0.64);
+
+  --neeko-border: rgba(250, 244, 236, 0.12);
+  --neeko-border-strong: rgba(250, 244, 236, 0.22);
+  --neeko-divider: rgba(250, 244, 236, 0.10);
+  --neeko-specular: rgba(255, 248, 240, 0.14);
+
+  --neeko-ink: #f6f2ec;
+  --neeko-ink-secondary: #cbc2b8;
+  --neeko-ink-muted: #9a9087;
+  --neeko-ink-faint: #6f665f;
+
+  --neeko-accent: #e07256;
+  --neeko-accent-hover: #eb8166;
+  --neeko-accent-soft: rgba(224, 114, 86, 0.20);
+  --neeko-accent-border: rgba(235, 129, 102, 0.44);
+  --neeko-accent-ink: #ffffff;
+  --neeko-focus: rgba(235, 129, 102, 0.72);
+
+  --neeko-live: #47ceb0;
+  --neeko-live-soft: rgba(71, 206, 176, 0.16);
+  --neeko-live-border: rgba(71, 206, 176, 0.36);
+
+  --neeko-warn: #f0b454;
+  --neeko-warn-soft: rgba(240, 180, 84, 0.16);
+  --neeko-warn-border: rgba(240, 180, 84, 0.38);
+
+  --neeko-danger: #f27082;
+  --neeko-danger-soft: rgba(242, 112, 130, 0.18);
+  --neeko-danger-border: rgba(242, 112, 130, 0.40);
+
+  --neeko-shadow-pill:
+    0 12px 32px rgba(0, 0, 0, 0.36),
+    0 1px 2px rgba(0, 0, 0, 0.28),
+    inset 0 1px 0 var(--neeko-specular);
+  --neeko-shadow-card:
+    0 24px 64px rgba(0, 0, 0, 0.52),
+    0 2px 8px rgba(0, 0, 0, 0.32),
+    inset 0 1px 0 var(--neeko-specular);
+  --neeko-shadow-accent:
+    0 8px 24px rgba(236, 132, 105, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.24);
+
+  --neeko-slider-track: rgba(250, 244, 236, 0.15);
+  --neeko-slider-thumb-bg: #faf6f0;
+  --neeko-skeleton-a: rgba(250, 244, 236, 0.06);
+  --neeko-skeleton-b: rgba(250, 244, 236, 0.13);
+
+  /* Live2D Anime Stage backdrop (Warm Obsidian Twilight) */
+  --neeko-live2d-bg: radial-gradient(
+    ellipse 85% 75% at 50% 30%,
+    #2a242c 0%,
+    #19161b 58%,
+    #110f12 100%
+  );
+}
+
+@media (min-width: 1024px) {
+  :root,
+  :root[data-neeko-theme="day"],
+  :root[data-neeko-theme="night"] {
+    --neeko-edge-x: 24px;
+    --neeko-edge-top: 20px;
+    --neeko-edge-bottom: 22px;
+  }
 }
 
 @layer base {
@@ -37,11 +191,22 @@
     padding: 0;
     overflow: hidden;
     overscroll-behavior: none;
-    background-color: #111524;
+    background-color: var(--neeko-stage-bg);
+    color: var(--neeko-ink);
+    font-family: var(--neeko-font-sans);
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
     -webkit-user-select: none;
     user-select: none;
     -webkit-touch-callout: none;
     -webkit-tap-highlight-color: transparent;
+  }
+
+  code,
+  pre,
+  .font-mono {
+    font-family: var(--neeko-font-mono);
   }
 
   input,
@@ -64,12 +229,19 @@ select {
   -webkit-tap-highlight-color: transparent;
   transition-property: transform, color, background-color, border-color, box-shadow, opacity;
   transition-duration: var(--neeko-fast);
-  transition-timing-function: var(--neeko-ease-out);
+  transition-timing-function: cubic-bezier(0.34, 1.45, 0.64, 1);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  button:not(:disabled):not([aria-disabled="true"]):hover {
+    transform: translateY(-0.5px);
+  }
 }
 
 button:not(:disabled):not([aria-disabled="true"]):active {
-  transform: scale(0.96);
+  transform: scale(0.95) translateY(0.5px);
   transition-duration: var(--neeko-press-dur);
+  transition-timing-function: var(--neeko-ease-out);
 }
 
 button:disabled,
@@ -77,7 +249,6 @@ button[aria-disabled="true"] {
   cursor: not-allowed;
 }
 
-/* Busy overrides for the shared disabled cursor (unlayered, so it must win here). */
 button.neeko-busy:disabled {
   cursor: progress;
 }
@@ -92,12 +263,11 @@ textarea:focus-visible {
   outline-offset: 2px;
 }
 
-/* Focus rings stay visible inside clipping scroll sheets and tab tracks. */
-:where(.neeko-drawer-scroll, .neeko-tabs-track) :is(button, [role="button"], input, select, textarea):focus-visible {
+:where(.neeko-drawer-scroll, .neeko-tabs-track)
+  :is(button, [role="button"], input, select, textarea):focus-visible {
   outline-offset: -2px;
 }
 
-/* Option cards / chips: shared hover, select-elevation and transition language. */
 .neeko-option {
   transition:
     transform var(--neeko-press-dur) var(--neeko-ease-out),
@@ -108,31 +278,16 @@ textarea:focus-visible {
     opacity var(--neeko-fast) var(--neeko-ease-out);
 }
 
-.neeko-option[aria-pressed="true"],
-.neeko-option[aria-selected="true"] {
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.16),
-    0 6px 18px rgba(2, 6, 23, 0.24);
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .neeko-option:not(.neeko-pill-glass):hover:not(:disabled) {
-    filter: brightness(1.06);
-  }
-}
-
-/* Touch-friendly minimum targets for dense control strips. */
 .neeko-tap {
   min-height: 36px;
 }
 
 @media (pointer: coarse) {
   .neeko-tap {
-    min-height: 40px;
+    min-height: 44px;
   }
 }
 
-/* Press-and-hold controls: no scroll, selection or long-press callout interference. */
 .neeko-hold {
   touch-action: none;
   -webkit-user-select: none;
@@ -140,7 +295,7 @@ textarea:focus-visible {
   -webkit-touch-callout: none;
 }
 
-/* Bottom HUD dock: stays mounted so show/hide is a continuous glide. */
+/* Bottom HUD dock: stays mounted so show/hide & Zen mode glide continuously. */
 .neeko-dock {
   transition:
     opacity var(--neeko-base) var(--neeko-ease-out),
@@ -149,7 +304,7 @@ textarea:focus-visible {
 
 .neeko-dock[data-hidden="true"] {
   opacity: 0;
-  transform: translateY(12px);
+  transform: translateY(14px);
   pointer-events: none;
 }
 
@@ -158,71 +313,177 @@ textarea:focus-visible {
 }
 
 /* --------------------------------------------------------------------------
-   Materials
+   Materials: High-Resolution Frosted Porcelain / Warm-Obsidian Glass
    -------------------------------------------------------------------------- */
 
 .neeko-safe-top {
-  padding-top: max(0.75rem, env(safe-area-inset-top));
+  padding-top: var(--neeko-edge-top);
 }
 
 .neeko-safe-bottom {
-  padding-bottom: max(0.875rem, env(safe-area-inset-bottom));
+  padding-bottom: var(--neeko-edge-bottom);
 }
 
-.neeko-drawer-sheet {
-  backdrop-filter: blur(16px) saturate(1.2);
-  -webkit-backdrop-filter: blur(16px) saturate(1.2);
-  overscroll-behavior: contain;
-  touch-action: pan-y;
-  background-image: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.07) 0%,
-    rgba(255, 255, 255, 0.015) 22%,
-    rgba(255, 255, 255, 0) 60%
-  );
-  box-shadow: var(--neeko-shadow-card);
-}
-
-.neeko-drawer-scroll {
-  scrollbar-width: none;
-  overscroll-behavior: contain;
-  -webkit-overflow-scrolling: touch;
-}
-
-.neeko-drawer-scroll::-webkit-scrollbar {
-  display: none;
-}
-
-.neeko-pill-glass {
-  backdrop-filter: blur(12px) saturate(1.25);
-  -webkit-backdrop-filter: blur(12px) saturate(1.25);
-  background-image: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.085) 0%,
-    rgba(255, 255, 255, 0.02) 55%,
-    rgba(255, 255, 255, 0) 100%
-  );
-}
-
-@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+@layer components {
+  .neeko-glass,
   .neeko-pill-glass {
-    background-color: rgba(2, 6, 23, 0.9);
+    background-color: var(--neeko-surface);
+    border: 1px solid var(--neeko-border);
+    color: var(--neeko-ink);
+    backdrop-filter: blur(20px) saturate(1.35);
+    -webkit-backdrop-filter: blur(20px) saturate(1.35);
+    box-shadow: var(--neeko-shadow-pill);
+    transition:
+      background-color var(--neeko-base) var(--neeko-ease-out),
+      border-color var(--neeko-base) var(--neeko-ease-out),
+      color var(--neeko-base) var(--neeko-ease-out),
+      box-shadow var(--neeko-base) var(--neeko-ease-out);
   }
 
+  .neeko-glass-strong,
   .neeko-drawer-sheet {
-    background-color: rgba(2, 6, 23, 0.95);
+    background-color: var(--neeko-surface-strong);
+    border: 1px solid var(--neeko-border);
+    color: var(--neeko-ink);
+    backdrop-filter: blur(26px) saturate(1.4);
+    -webkit-backdrop-filter: blur(26px) saturate(1.4);
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    box-shadow: var(--neeko-shadow-card);
+    transition:
+      background-color var(--neeko-base) var(--neeko-ease-out),
+      border-color var(--neeko-base) var(--neeko-ease-out),
+      color var(--neeko-base) var(--neeko-ease-out),
+      box-shadow var(--neeko-base) var(--neeko-ease-out);
+  }
+
+  .neeko-drawer-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: var(--neeko-border-strong) transparent;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .neeko-drawer-scroll::-webkit-scrollbar {
+    width: 4px;
+    height: 4px;
+  }
+
+  .neeko-drawer-scroll::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .neeko-drawer-scroll::-webkit-scrollbar-thumb {
+    background-color: var(--neeko-border-strong);
+    border-radius: 9999px;
+  }
+
+  .neeko-divider-v {
+    width: 1px;
+    align-self: center;
+    background-color: var(--neeko-divider);
+  }
+
+  .neeko-divider-h {
+    height: 1px;
+    width: 100%;
+    background-color: var(--neeko-divider);
+  }
+
+  /* Primary action button (Terracotta/Apricot Coral) with subtle specular sheen */
+  .neeko-btn-accent {
+    position: relative;
+    overflow: hidden;
+    background-color: var(--neeko-accent);
+    color: var(--neeko-accent-ink);
+    border: 1px solid transparent;
+    box-shadow: var(--neeko-shadow-accent);
+  }
+
+  .neeko-btn-accent::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(
+      110deg,
+      transparent 20%,
+      rgba(255, 255, 255, 0.28) 48%,
+      transparent 76%
+    );
+    transform: translateX(-125%);
+    transition: transform 520ms var(--neeko-ease-out);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .neeko-btn-accent:hover:not(:disabled)::after {
+      transform: translateX(125%);
+    }
+  }
+
+  .neeko-btn-accent:hover:not(:disabled) {
+    background-color: var(--neeko-accent-hover);
+  }
+
+  /* Quiet glass ghost button inside surfaces */
+  .neeko-btn-ghost {
+    background-color: transparent;
+    color: var(--neeko-ink-secondary);
+    border: 1px solid transparent;
+  }
+
+  .neeko-btn-ghost:hover:not(:disabled) {
+    background-color: var(--neeko-surface-hover);
+    color: var(--neeko-ink);
+  }
+
+  .neeko-btn-ghost[aria-pressed="true"],
+  .neeko-btn-ghost[data-active="true"] {
+    background-color: var(--neeko-accent-soft);
+    border-color: var(--neeko-accent-border);
+    color: var(--neeko-accent);
+  }
+
+  /* Crisp subtle surface chip */
+  .neeko-chip {
+    background-color: var(--neeko-surface-subtle);
+    border: 1px solid var(--neeko-border);
+    color: var(--neeko-ink-secondary);
+  }
+
+  .neeko-chip:hover:not(:disabled) {
+    background-color: var(--neeko-surface-hover);
+    border-color: var(--neeko-border-strong);
+    color: var(--neeko-ink);
+  }
+
+  .neeko-chip[aria-pressed="true"],
+  .neeko-chip[data-active="true"] {
+    background-color: var(--neeko-accent-soft);
+    border-color: var(--neeko-accent-border);
+    color: var(--neeko-accent);
+    box-shadow: 0 2px 10px var(--neeko-accent-soft);
+  }
+
+  @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .neeko-glass,
+    .neeko-pill-glass,
+    .neeko-glass-strong,
+    .neeko-drawer-sheet {
+      background-color: var(--neeko-surface-elevated);
+    }
   }
 }
 
 /* --------------------------------------------------------------------------
-   Segmented sliding tabs (used by CreatorDrawer)
+   Segmented sliding tabs
    -------------------------------------------------------------------------- */
 
 .neeko-tabs {
   padding: 3px;
-  border-radius: 1rem;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(255, 255, 255, 0.06);
+  border-radius: 14px;
+  border: 1px solid var(--neeko-border);
+  background: var(--neeko-surface-subtle);
 }
 
 .neeko-tabs-track {
@@ -237,11 +498,10 @@ textarea:focus-visible {
   top: 0;
   bottom: 0;
   left: 0;
-  border-radius: 0.72rem;
-  background: linear-gradient(180deg, #8b95f8 0%, #6366f1 100%);
-  box-shadow:
-    0 4px 14px rgba(79, 70, 229, 0.35),
-    inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  border-radius: 11px;
+  background: var(--neeko-surface-elevated);
+  border: 1px solid var(--neeko-border);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
   transition:
     transform var(--neeko-base) var(--neeko-ease-out),
     width var(--neeko-base) var(--neeko-ease-out);
@@ -251,13 +511,17 @@ textarea:focus-visible {
 .neeko-tabs button {
   position: relative;
   z-index: 1;
-  min-height: 36px;
-  border-radius: 0.72rem;
+  min-height: 34px;
+  border-radius: 11px;
   background-color: transparent;
+  color: var(--neeko-ink-muted);
   transition:
     transform var(--neeko-press-dur) var(--neeko-ease-out),
-    color var(--neeko-fast) var(--neeko-ease-out),
-    background-color var(--neeko-fast) var(--neeko-ease-out);
+    color var(--neeko-fast) var(--neeko-ease-out);
+}
+
+.neeko-tabs button[aria-selected="true"] {
+  color: var(--neeko-ink);
 }
 
 @media (pointer: coarse) {
@@ -268,20 +532,16 @@ textarea:focus-visible {
 
 @media (hover: hover) and (pointer: fine) {
   .neeko-tabs button[aria-selected="false"]:hover {
-    background-color: rgba(255, 255, 255, 0.06);
+    color: var(--neeko-ink-secondary);
   }
 }
 
-.neeko-tabs button[aria-selected="true"]:hover {
-  background-color: transparent;
-}
-
 /* --------------------------------------------------------------------------
-   Range inputs with continuous filled-track + thumb feedback
+   Range inputs — razor-clean hairline track & tactile thumb
    -------------------------------------------------------------------------- */
 
 input[type="range"].neeko-slider {
-  --neeko-range-accent: #a5b4fc;
+  --neeko-range-accent: var(--neeko-accent);
   --neeko-range-fill: 50%;
   -webkit-appearance: none;
   appearance: none;
@@ -296,42 +556,41 @@ input[type="range"].neeko-slider {
 }
 
 input[type="range"].neeko-slider::-webkit-slider-runnable-track {
-  height: 6px;
+  height: 4px;
   border-radius: 9999px;
   background: linear-gradient(
     90deg,
     var(--neeko-range-accent) 0%,
     var(--neeko-range-accent) var(--neeko-range-fill),
-    rgba(255, 255, 255, 0.14) var(--neeko-range-fill),
-    rgba(255, 255, 255, 0.14) 100%
+    var(--neeko-slider-track) var(--neeko-range-fill),
+    var(--neeko-slider-track) 100%
   );
-  box-shadow: inset 0 1px 2px rgba(2, 6, 23, 0.45);
 }
 
 input[type="range"].neeko-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
   margin-top: -6px;
   border-radius: 9999px;
-  background: #f8fafc;
+  background: var(--neeko-slider-thumb-bg);
   border: 2px solid var(--neeko-range-accent);
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
   transition:
     transform var(--neeko-fast) var(--neeko-ease-out),
     box-shadow var(--neeko-fast) var(--neeko-ease-out);
 }
 
 input[type="range"].neeko-slider:hover::-webkit-slider-thumb {
-  transform: scale(1.08);
+  transform: scale(1.1);
 }
 
 input[type="range"].neeko-slider:active::-webkit-slider-thumb {
   transform: scale(1.18);
   box-shadow:
-    0 2px 12px rgba(0, 0, 0, 0.4),
-    0 0 0 6px rgba(165, 180, 252, 0.16);
+    0 2px 10px rgba(0, 0, 0, 0.24),
+    0 0 0 5px var(--neeko-accent-soft);
 }
 
 input[type="range"].neeko-slider:focus-visible {
@@ -346,30 +605,29 @@ input[type="range"].neeko-slider:focus-visible {
 
 input[type="range"].neeko-slider:focus-visible::-webkit-slider-thumb {
   box-shadow:
-    0 2px 10px rgba(0, 0, 0, 0.35),
-    0 0 0 4px rgba(199, 210, 254, 0.35);
+    0 2px 8px rgba(0, 0, 0, 0.22),
+    0 0 0 4px var(--neeko-focus);
 }
 
 input[type="range"].neeko-slider::-moz-range-track {
-  height: 6px;
+  height: 4px;
   border-radius: 9999px;
-  background: rgba(255, 255, 255, 0.14);
-  box-shadow: inset 0 1px 2px rgba(2, 6, 23, 0.45);
+  background: var(--neeko-slider-track);
 }
 
 input[type="range"].neeko-slider::-moz-range-progress {
-  height: 6px;
+  height: 4px;
   border-radius: 9999px;
   background: var(--neeko-range-accent);
 }
 
 input[type="range"].neeko-slider::-moz-range-thumb {
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
   border-radius: 9999px;
-  background: #f8fafc;
+  background: var(--neeko-slider-thumb-bg);
   border: 2px solid var(--neeko-range-accent);
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
   transition: transform var(--neeko-fast) var(--neeko-ease-out);
 }
 
@@ -377,14 +635,8 @@ input[type="range"].neeko-slider:active::-moz-range-thumb {
   transform: scale(1.18);
 }
 
-input[type="range"].neeko-slider:focus-visible::-moz-range-thumb {
-  box-shadow:
-    0 2px 10px rgba(0, 0, 0, 0.35),
-    0 0 0 4px rgba(199, 210, 254, 0.35);
-}
-
 /* --------------------------------------------------------------------------
-   Motion primitives — shared enter / exit / content transitions
+   Motion primitives — shared enter / exit / rail / waveform continuity
    -------------------------------------------------------------------------- */
 
 @keyframes neeko-fade-in {
@@ -408,7 +660,7 @@ input[type="range"].neeko-slider:focus-visible::-moz-range-thumb {
 @keyframes neeko-pop-in {
   from {
     opacity: 0;
-    transform: translateY(6px) scale(0.97);
+    transform: translateY(6px) scale(0.975);
   }
   to {
     opacity: 1;
@@ -423,14 +675,14 @@ input[type="range"].neeko-slider:focus-visible::-moz-range-thumb {
   }
   to {
     opacity: 0;
-    transform: translateY(4px) scale(0.98);
+    transform: translateY(4px) scale(0.985);
   }
 }
 
 @keyframes neeko-slide-down-in {
   from {
     opacity: 0;
-    transform: translateY(-10px) scale(0.98);
+    transform: translateY(-10px) scale(0.985);
   }
   to {
     opacity: 1;
@@ -445,7 +697,7 @@ input[type="range"].neeko-slider:focus-visible::-moz-range-thumb {
   }
   to {
     opacity: 0;
-    transform: translateY(-8px) scale(0.98);
+    transform: translateY(-8px) scale(0.985);
   }
 }
 
@@ -471,10 +723,32 @@ input[type="range"].neeko-slider:focus-visible::-moz-range-thumb {
   }
 }
 
+@keyframes neeko-rail-in {
+  from {
+    opacity: 0;
+    transform: translateX(22px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes neeko-rail-out {
+  from {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateX(20px) scale(0.99);
+  }
+}
+
 @keyframes neeko-toast-in {
   from {
     opacity: 0;
-    transform: translateY(10px) scale(0.97);
+    transform: translateY(10px) scale(0.975);
   }
   to {
     opacity: 1;
@@ -489,14 +763,14 @@ input[type="range"].neeko-slider:focus-visible::-moz-range-thumb {
   }
   to {
     opacity: 0;
-    transform: translateY(6px) scale(0.98);
+    transform: translateY(6px) scale(0.985);
   }
 }
 
 @keyframes neeko-content-in {
   from {
     opacity: 0;
-    transform: translateY(8px);
+    transform: translateY(6px);
   }
   to {
     opacity: 1;
@@ -506,8 +780,8 @@ input[type="range"].neeko-slider:focus-visible::-moz-range-thumb {
 
 @keyframes neeko-text-in {
   from {
-    opacity: 0;
-    transform: translateY(3px);
+    opacity: 0.4;
+    transform: translateY(2px);
   }
   to {
     opacity: 1;
@@ -521,6 +795,18 @@ input[type="range"].neeko-slider:focus-visible::-moz-range-thumb {
   }
 }
 
+@keyframes neeko-wave {
+  0%,
+  100% {
+    transform: scaleY(0.35);
+    opacity: 0.65;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
 @keyframes neeko-skeleton {
   from {
     background-position: 100% 0;
@@ -530,8 +816,6 @@ input[type="range"].neeko-slider:focus-visible::-moz-range-thumb {
   }
 }
 
-/* Enter animations use `backwards` (not `both`) so the final keyframe is not
-   retained: once the entrance ends, the shared `:active` press scale works again. */
 .neeko-enter-fade {
   animation: neeko-fade-in var(--neeko-enter) var(--neeko-ease-out) backwards;
 }
@@ -565,6 +849,15 @@ input[type="range"].neeko-slider:focus-visible::-moz-range-thumb {
   pointer-events: none;
 }
 
+.neeko-enter-rail {
+  animation: neeko-rail-in var(--neeko-sheet) var(--neeko-ease-out) backwards;
+}
+
+.neeko-exit-rail {
+  animation: neeko-rail-out var(--neeko-exit) var(--neeko-ease-in) both;
+  pointer-events: none;
+}
+
 .neeko-enter-toast {
   animation: neeko-toast-in var(--neeko-enter) var(--neeko-ease-out) backwards;
 }
@@ -578,13 +871,169 @@ input[type="range"].neeko-slider:focus-visible::-moz-range-thumb {
   animation: neeko-content-in var(--neeko-enter) var(--neeko-ease-out) backwards;
 }
 
-.neeko-text-enter {
-  display: inline-block;
-  animation: neeko-text-in var(--neeko-fast) var(--neeko-ease-out) backwards;
+@layer components {
+  .neeko-text-enter {
+    display: inline-block;
+    animation: neeko-text-in var(--neeko-fast) var(--neeko-ease-out) backwards;
+  }
+
+  .neeko-icon-pop {
+    display: inline-flex;
+    animation: neeko-icon-pop 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+
+/* Tactile icon spin-pop on mode / theme / camera switch */
+@keyframes neeko-icon-pop {
+  0% {
+    opacity: 0.45;
+    transform: scale(0.72) rotate(-18deg);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.08) rotate(4deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+/* Stage tactile touch ripples, geometric sparkles & floating reaction badge */
+@keyframes neeko-tap-ring {
+  0% {
+    opacity: 0.85;
+    transform: scale(0.28);
+  }
+  45% {
+    opacity: 0.55;
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.85);
+  }
+}
+
+@keyframes neeko-tap-ring-echo {
+  0% {
+    opacity: 0;
+    transform: scale(0.45);
+  }
+  25% {
+    opacity: 0.5;
+  }
+  100% {
+    opacity: 0;
+    transform: scale(2.35);
+  }
+}
+
+@keyframes neeko-tap-spark {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) scale(0.25) rotate(0deg);
+  }
+  25% {
+    opacity: 1;
+    transform: translate3d(calc(var(--neeko-spark-x) * 0.48), calc(var(--neeko-spark-y) * 0.48), 0)
+      scale(var(--neeko-spark-s, 1)) rotate(35deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--neeko-spark-x), var(--neeko-spark-y), 0)
+      scale(0.15) rotate(95deg);
+  }
+}
+
+@keyframes neeko-tap-float {
+  0% {
+    opacity: 0;
+    transform: translate3d(-50%, 10px, 0) scale(0.86);
+  }
+  18% {
+    opacity: 1;
+    transform: translate3d(-50%, -2px, 0) scale(1.03);
+  }
+  30% {
+    opacity: 1;
+    transform: translate3d(-50%, -5px, 0) scale(1);
+  }
+  78% {
+    opacity: 1;
+    transform: translate3d(-50%, -14px, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(-50%, -24px, 0) scale(0.96);
+  }
+}
+
+.neeko-tap-ring {
+  animation: neeko-tap-ring 620ms var(--neeko-ease-out) forwards;
+  will-change: transform, opacity;
+}
+
+.neeko-tap-ring-echo {
+  animation: neeko-tap-ring-echo 720ms var(--neeko-ease-out) 80ms forwards;
+  will-change: transform, opacity;
+}
+
+.neeko-tap-spark {
+  animation: neeko-tap-spark 760ms var(--neeko-ease-out) both;
+  will-change: transform, opacity;
+}
+
+.neeko-tap-float {
+  animation: neeko-tap-float 1080ms var(--neeko-ease-out) both;
+  will-change: transform, opacity;
+}
+
+.neeko-tap-badge {
+  color: var(--neeko-accent);
+  border-color: var(--neeko-accent-border);
+}
+
+/* Hold-to-pet charging halo & gentle Live2D ambient mood breathing */
+@keyframes neeko-pet-charge {
+  0% {
+    opacity: 0.25;
+    transform: translate3d(-50%, -50%, 0) scale(0.55);
+  }
+  100% {
+    opacity: 0.92;
+    transform: translate3d(-50%, -50%, 0) scale(1.22);
+  }
+}
+
+.neeko-pet-halo {
+  animation: neeko-pet-charge 440ms var(--neeko-ease-out) forwards;
+  will-change: transform, opacity;
+}
+
+@keyframes neeko-mood-breathe {
+  0%,
+  100% {
+    opacity: 0.72;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.045);
+  }
+}
+
+.neeko-mood-halo {
+  animation: neeko-mood-breathe 6.5s ease-in-out infinite;
+  will-change: transform, opacity;
 }
 
 .neeko-presence-exit {
   pointer-events: none !important;
+}
+
+.neeko-wave-bar {
+  transform-origin: center;
+  animation: neeko-wave 0.9s ease-in-out infinite;
 }
 
 .neeko-spinner {
@@ -603,16 +1052,16 @@ input[type="range"].neeko-slider:focus-visible::-moz-range-thumb {
   border-radius: 0.75rem;
   background: linear-gradient(
     90deg,
-    rgba(255, 255, 255, 0.05) 25%,
-    rgba(255, 255, 255, 0.12) 37%,
-    rgba(255, 255, 255, 0.05) 63%
+    var(--neeko-skeleton-a) 25%,
+    var(--neeko-skeleton-b) 37%,
+    var(--neeko-skeleton-a) 63%
   );
   background-size: 400% 100%;
   animation: neeko-skeleton 1.4s ease infinite;
 }
 
 /* --------------------------------------------------------------------------
-   Reduced motion: keep every state legible, drop the choreography
+   Reduced motion
    -------------------------------------------------------------------------- */
 
 @media (prefers-reduced-motion: reduce) {

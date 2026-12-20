@@ -1,8 +1,9 @@
 import type { TelemetrySnapshot } from '../scene/scene-bridge.js';
+import { MOTION_DURATION, usePresence } from '../ui/continuity.js';
 
 interface TelemetryPillProps {
-  visible: boolean;
-  snapshot: TelemetrySnapshot;
+  readonly visible: boolean;
+  readonly snapshot: TelemetrySnapshot;
 }
 
 function formatTriangles(count: number): string {
@@ -13,40 +14,46 @@ function formatTriangles(count: number): string {
 }
 
 export function TelemetryPill({ visible, snapshot }: TelemetryPillProps) {
-  const modeBadge =
+  const { mounted, exiting } = usePresence(visible, MOTION_DURATION.exit);
+  if (!mounted) return null;
+
+  const modeMeta =
     snapshot.mode === 'active_60'
-      ? { text: '60Hz', cls: 'bg-emerald-400/20 text-emerald-300 border-emerald-400/30' }
+      ? { text: '60Hz', color: 'var(--neeko-live)', bg: 'var(--neeko-live-soft)' }
       : snapshot.mode === 'idle_30'
-        ? { text: '30Hz', cls: 'bg-amber-400/20 text-amber-200 border-amber-400/30' }
-        : { text: '0Hz', cls: 'bg-slate-400/20 text-slate-300 border-slate-400/30' };
+        ? { text: '30Hz', color: 'var(--neeko-warn)', bg: 'var(--neeko-warn-soft)' }
+        : { text: '0Hz', color: 'var(--neeko-ink-muted)', bg: 'var(--neeko-surface-subtle)' };
 
   return (
     <div
-      aria-hidden={!visible}
-      className={`pointer-events-none fixed left-3 top-0 z-20 neeko-safe-top transition-[opacity,translate] duration-200 ease-out ${
-        visible ? 'translate-y-0 opacity-100' : '-translate-y-1 opacity-0'
-      }`}
+      aria-hidden={exiting || undefined}
+      className={`pointer-events-none ${exiting ? 'neeko-exit-fade neeko-presence-exit' : 'neeko-enter-fade'}`}
     >
-      <div className="neeko-pill-glass mt-1 flex items-center gap-2 rounded-xl border border-white/12 bg-slate-950/65 px-2.5 py-1 font-mono text-[11px] tabular-nums text-slate-200 shadow-lg">
-        <span className="font-semibold text-white">
-          <span className="inline-block min-w-[3ch] text-right tabular-nums">{snapshot.fps}</span>{' '}
-          FPS
+      <div className="neeko-glass flex h-10 items-center gap-2 rounded-full px-3 font-mono text-[11px] tabular-nums text-[var(--neeko-ink-secondary)] lg:h-9">
+        <span className="font-semibold text-[var(--neeko-ink)]">
+          <span className="inline-block min-w-[2.5ch] text-right">{snapshot.fps}</span>
+          <span className="ml-0.5 text-[10px] font-medium text-[var(--neeko-ink-muted)]">FPS</span>
         </span>
-        <span className={`rounded-md border px-1.5 py-0.5 text-[10px] leading-none ${modeBadge.cls}`}>
-          {modeBadge.text}
+        <span
+          className="rounded-full px-1.5 py-0.5 text-[10px] font-medium leading-none"
+          style={{ color: modeMeta.color, backgroundColor: modeMeta.bg }}
+        >
+          {modeMeta.text}
         </span>
-        <span className="text-slate-300">
-          DC{' '}
-          <span className="inline-block min-w-[3ch] text-right tabular-nums">
+        <span className="hidden items-center gap-1 sm:inline-flex">
+          <span className="text-[10px] text-[var(--neeko-ink-faint)]">DC</span>
+          <span className="inline-block min-w-[2.5ch] text-right text-[var(--neeko-ink)]">
             {snapshot.drawCalls}
           </span>
         </span>
-        <span className="text-slate-400">
-          TRI{' '}
-          <span className="inline-block min-w-[5ch] text-right tabular-nums">
-            {formatTriangles(snapshot.triangles)}
+        {snapshot.triangles > 0 && (
+          <span className="hidden items-center gap-1 md:inline-flex">
+            <span className="text-[10px] text-[var(--neeko-ink-faint)]">TRI</span>
+            <span className="inline-block min-w-[4.5ch] text-right text-[var(--neeko-ink)]">
+              {formatTriangles(snapshot.triangles)}
+            </span>
           </span>
-        </span>
+        )}
       </div>
     </div>
   );

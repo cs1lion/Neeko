@@ -1,3 +1,4 @@
+import { COMBO_EXPRESSIONS, MOTION_CLIPS } from '@neeko/live2d';
 import type {
   AvatarCommand,
   CameraDirectorMode,
@@ -7,6 +8,7 @@ import type {
   RoomNeonTheme,
   RoomQualityTier,
   RoomWeatherCondition,
+  RoomZoneId,
   SimulationScenario,
   VoiceBodyOutfit,
 } from '@neeko/protocol';
@@ -19,6 +21,16 @@ import {
   type UIEvent as ReactUIEvent,
 } from 'react';
 import type { VoiceSessionUiState } from '../audio/voice-session-controller.js';
+import {
+  FALLBACK_LIVE2D_SETS,
+  FALLBACK_VRM_CATALOG,
+  RENDERING_PROFILE_CATALOG,
+  type AssetAvailability,
+  type DynamicSwitchOption,
+  type Live2DSetCatalogEntry,
+  type LocalVrmEntry,
+  type VrmCatalogEntry,
+} from '../catalog/asset-catalog.js';
 import { CHOREOGRAPHY_PRESETS } from '../engine/choreography-engine.js';
 import {
   DEFAULT_LOOKDEV_QA_STATE,
@@ -46,6 +58,7 @@ import {
   type VowelViseme,
 } from '../engine/types.js';
 import type { ConnectionMode } from '../live/connection-machine.js';
+import type { InteractiveTargetId } from '../engine/room-interaction-engine.js';
 import type { ClientRenderingProfileId } from '../scene/scene-bridge.js';
 import type { LoadedVrmAsset } from '../scene/vrm-loader.js';
 import {
@@ -54,6 +67,8 @@ import {
   useFocusReturn,
   useHoldGesture,
 } from '../ui/continuity.js';
+import { IconClose, IconSpeaker, IconVolumeMute } from '../ui/icons.js';
+import { useSheetSwipeDismiss } from '../ui/sheet-gesture.js';
 
 export interface CreatorDrawerCapabilities {
   readonly is2D: boolean;
@@ -128,12 +143,29 @@ interface CreatorDrawerProps {
 
   vrmAsset: LoadedVrmAsset | null;
   vrmLoading: boolean;
-  live2dSetId?: 'v3' | 'classic-v2';
-  onLive2DSetChange?: (id: 'v3' | 'classic-v2') => void;
+  live2dSetId?: string;
+  live2dSets?: readonly Live2DSetCatalogEntry[];
+  onLive2DSetChange?: (id: string) => void;
+  activeLive2DComboId?: string | null;
+  onLive2DComboChange?: (id: string | null) => void;
+  activeLive2DMotionId?: string | null;
+  onLive2DMotionChange?: (id: string | null) => void;
   onCharacterSetChange?: (preset: 'v3' | 'classic') => void;
   neekoModelId?: 'v3' | 'g7';
-  neekoModelAvailability?: Readonly<Record<'v3' | 'g7', 'unknown' | 'available' | 'missing'>>;
+  neekoModelAvailability?: Readonly<Record<'v3' | 'g7', AssetAvailability>>;
   onNeekoModelChange?: (id: 'v3' | 'g7') => void;
+  vrmCatalog?: readonly VrmCatalogEntry[];
+  activeVrmModelId?: string;
+  vrmAvailability?: Readonly<Record<string, AssetAvailability>>;
+  onSelectVrmCatalogEntry?: (entry: VrmCatalogEntry) => void;
+  localVrmEntries?: readonly LocalVrmEntry[];
+  activeLocalVrmId?: string | null;
+  onSelectLocalVrm?: (entry: LocalVrmEntry) => void;
+  onRefreshCatalogs?: () => void;
+  activeModelPreset?: 'sample' | 'neeko';
+  modelSwitching?: boolean;
+  rendererReady?: boolean;
+  onSwitchBuiltInModel?: (preset: 'sample' | 'neeko') => void;
   onPickVrmFile: (file: File) => void;
   onResetToPlaceholder: () => void;
 
@@ -155,10 +187,16 @@ interface CreatorDrawerProps {
   vfxOverride?: VfxOverrideState;
   onVfxOverrideChange?: (next: VfxOverrideState) => void;
   activeMotionSlot?: BaseMotionSlot;
+  motionSlotOptions?: ReadonlyArray<{
+    readonly id: BaseMotionSlot;
+    readonly label: string;
+    readonly loaded: boolean;
+  }>;
   onMotionSlotChange?: (slot: BaseMotionSlot) => void;
-  stageDanceOptions?: ReadonlyArray<{ id: string; label: string }>;
+  stageDanceOptions?: readonly DynamicSwitchOption[];
   activeStageDance?: string | null;
   onStageDanceChange?: (clipName: string | null) => void;
+  onPickVrmaFile?: (file: File) => void;
   activeChoreography?: ChoreographyPresetId | null;
   onTriggerChoreography?: (id: ChoreographyPresetId) => void;
   onStopChoreography?: () => void;
@@ -167,13 +205,22 @@ interface CreatorDrawerProps {
   onResetLookDevQa?: () => void;
   renderingProfileId?: ClientRenderingProfileId;
   onRenderingProfileChange?: (next: ClientRenderingProfileId) => void;
+  autonomousRoam?: boolean;
+  onAutonomousRoamChange?: (enabled: boolean) => void;
+  activeRoomZone?: RoomZoneId;
+  onGuideToZone?: (zone: RoomZoneId) => void;
+  onTriggerRoomProp?: (propId: InteractiveTargetId) => void;
+  audioMuted?: boolean;
+  onAudioMutedChange?: (muted: boolean) => void;
+  audioVolume?: number;
+  onAudioVolumeChange?: (volume: number) => void;
 }
 
 const TABS: readonly { id: CreatorTab; label: string }[] = [
-  { id: 'emotion', label: '情绪' },
-  { id: 'simulate', label: '模拟' },
+  { id: 'emotion', label: '演出' },
   { id: 'look', label: '外观' },
   { id: 'voice', label: '口型' },
+  { id: 'simulate', label: '模拟' },
   { id: 'perf', label: '性能' },
 ];
 
@@ -181,43 +228,43 @@ const SIMULATION_SCENARIOS: ReadonlyArray<{
   readonly id: SimulationScenario;
   readonly label: string;
   readonly hint: string;
-  readonly accentClass: string;
+  readonly dotColor: string;
 }> = [
   {
     id: 'important_email',
     label: '重要邮件 + 审批',
     hint: '琥珀呼吸灯 · 生成发信审批卡',
-    accentClass: 'bg-amber-400',
+    dotColor: 'var(--neeko-warn)',
   },
   {
     id: 'github_ci_failed',
     label: 'GitHub CI 告警',
     hint: '显示器红闪 · 生成合 PR 审批卡',
-    accentClass: 'bg-rose-400',
+    dotColor: 'var(--neeko-danger)',
   },
   {
     id: 'late_night_commit',
     label: '凌晨 2 点 Commit',
     hint: '深夜书桌暖灯 · 持久情绪落盘',
-    accentClass: 'bg-indigo-400',
+    dotColor: 'var(--neeko-accent)',
   },
   {
     id: 'nightly_dreaming',
     label: '夜间 Dreaming',
     hint: '柔蓝待机 · 写观察日记与索引',
-    accentClass: 'bg-sky-400',
+    dotColor: 'var(--neeko-live)',
   },
   {
     id: 'proactive_call',
     label: 'Neeko 主动来电',
     hint: '跳过冷却 · 弹出磨砂来电条',
-    accentClass: 'bg-emerald-400',
+    dotColor: 'var(--neeko-live)',
   },
   {
     id: 'prompt_injection',
     label: '提示词注入拦截',
     hint: 'Untrusted 扫描 · 硬阻断写操作',
-    accentClass: 'bg-red-500',
+    dotColor: 'var(--neeko-danger)',
   },
 ];
 
@@ -229,6 +276,27 @@ const CAMERA_DIRECTOR_ITEMS: readonly { id: CameraDirectorMode; label: string }[
   { id: 'free_orbit', label: '自由' },
 ];
 
+const ROOM_ZONE_ITEMS: ReadonlyArray<{
+  readonly id: RoomZoneId;
+  readonly label: string;
+  readonly hint: string;
+}> = [
+  { id: 'stage', label: '中央舞台', hint: '正面互动' },
+  { id: 'desk', label: '星穹工位', hint: '伏案敲字' },
+  { id: 'sofa', label: '猫耳沙发', hint: '窝坐放松' },
+  { id: 'window', label: '落地窗边', hint: '观景放空' },
+];
+
+const ROOM_PROP_ITEMS: ReadonlyArray<{ readonly id: InteractiveTargetId; readonly label: string }> = [
+  { id: 'desk_lamp', label: '桌面台灯' },
+  { id: 'retro_monitor', label: '三联显示器' },
+  { id: 'neon_switch', label: '霓虹开关' },
+  { id: 'window_sill', label: '落地窗帘' },
+  { id: 'sofa_cushion', label: '沙发抱枕' },
+  { id: 'projection_wall', label: '全息幕墙' },
+  { id: 'stage_rug', label: '舞台地毯' },
+];
+
 const NEON_THEME_ITEMS: readonly { id: RoomNeonTheme; label: string }[] = [
   { id: 'cream_daily', label: '奶油日常' },
   { id: 'sakura_glow', label: '樱粉微醺' },
@@ -237,7 +305,7 @@ const NEON_THEME_ITEMS: readonly { id: RoomNeonTheme; label: string }[] = [
 ];
 
 const WEATHER_OVERRIDE_ITEMS: readonly { id: RoomWeatherCondition | null; label: string }[] = [
-  { id: null, label: '真实同步' },
+  { id: null, label: '同步' },
   { id: 'clear', label: '晴朗' },
   { id: 'rain', label: '细雨' },
   { id: 'snow', label: '飘雪' },
@@ -246,15 +314,15 @@ const WEATHER_OVERRIDE_ITEMS: readonly { id: RoomWeatherCondition | null; label:
 
 const QUALITY_TIER_ITEMS: readonly { id: RoomQualityTier; label: string; hint: string }[] = [
   { id: 'eco', label: 'Eco', hint: 'dpr≤1.25 · 30fps' },
-  { id: 'standard', label: 'Standard', hint: 'dpr≤1.75 · 局部微光' },
+  { id: 'standard', label: 'Standard', hint: 'dpr≤1.75 · 微光' },
   { id: 'ultra', label: 'Ultra', hint: 'dpr≤2.0 · 全粒子' },
 ];
 
 const OUTFIT_NODE_LABELS: ReadonlyArray<{ id: OutfitNodeId; label: string }> = [
-  { id: 'Accessory_Glasses', label: '防蓝光眼镜' },
-  { id: 'Accessory_Headphones', label: '电竞耳机' },
-  { id: 'Accessory_Hairpin', label: '像素发卡' },
-  { id: 'Accessory_InternBadge', label: '极客挂件' },
+  { id: 'Accessory_Glasses', label: '眼镜' },
+  { id: 'Accessory_Headphones', label: '耳机' },
+  { id: 'Accessory_Hairpin', label: '发卡' },
+  { id: 'Accessory_InternBadge', label: '工牌' },
 ];
 
 const VFX_EYE_ITEMS: ReadonlyArray<{ id: VfxEyeExpression; label: string }> = [
@@ -264,13 +332,13 @@ const VFX_EYE_ITEMS: ReadonlyArray<{ id: VfxEyeExpression; label: string }> = [
 ];
 
 const VFX_HEAD_ITEMS: ReadonlyArray<{ id: VfxHeadExpression; label: string }> = [
-  { id: 'vfx_anger', label: '十字青筋' },
-  { id: 'vfx_question', label: '立体问号' },
-  { id: 'vfx_bulb', label: '灵光灯泡' },
+  { id: 'vfx_anger', label: '青筋' },
+  { id: 'vfx_question', label: '问号' },
+  { id: 'vfx_bulb', label: '灵光' },
 ];
 
 const MOTION_PREVIEW_ITEMS: ReadonlyArray<{ id: BaseMotionSlot; label: string }> = [
-  { id: 'idle', label: '自动/待机' },
+  { id: 'idle', label: '自动待机' },
   { id: 'wave', label: '招手' },
   { id: 'stretch', label: '伸懒腰' },
   { id: 'hands_on_hips', label: '叉腰' },
@@ -288,32 +356,58 @@ const MOTION_PREVIEW_ITEMS: ReadonlyArray<{ id: BaseMotionSlot; label: string }>
   { id: 'cat_ear_pose', label: '猫爪营业' },
 ];
 
+function SectionHeading({
+  title,
+  meta,
+  action,
+}: {
+  readonly title: string;
+  readonly meta?: string;
+  readonly action?: React.ReactNode;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-2">
+      <span className="text-[11px] font-semibold tracking-wider text-[var(--neeko-ink-muted)] uppercase">
+        {title}
+      </span>
+      <div className="flex items-center gap-2">
+        {meta && (
+          <span className="font-mono text-[11px] tabular-nums text-[var(--neeko-ink-faint)]">
+            {meta}
+          </span>
+        )}
+        {action}
+      </div>
+    </div>
+  );
+}
+
 function MoodBar({
   label,
   value,
   min,
   max,
-  colorClass,
+  color,
 }: {
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  colorClass: string;
+  readonly label: string;
+  readonly value: number;
+  readonly min: number;
+  readonly max: number;
+  readonly color: string;
 }) {
   const pct = Math.max(0, Math.min(100, ((value - min) / (max - min)) * 100));
   return (
-    <div className="min-w-0 space-y-1">
-      <div className="flex items-center justify-between gap-1 text-[11px]">
-        <span className="min-w-0 text-slate-300">{label}</span>
-        <span className="min-w-[2.25rem] shrink-0 text-right font-mono text-slate-200 tabular-nums">
+    <div className="min-w-0 space-y-1.5">
+      <div className="flex items-baseline justify-between gap-1 text-[11px]">
+        <span className="truncate text-[var(--neeko-ink-muted)]">{label}</span>
+        <span className="shrink-0 font-mono text-[11px] font-medium tabular-nums text-[var(--neeko-ink)]">
           {value.toFixed(2)}
         </span>
       </div>
-      <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+      <div className="h-1 w-full overflow-hidden rounded-full bg-[var(--neeko-slider-track)]">
         <div
-          className={`h-full w-full origin-left rounded-full transition-transform duration-300 ease-out ${colorClass}`}
-          style={{ transform: `scaleX(${pct / 100})` }}
+          className="h-full w-full origin-left rounded-full transition-transform duration-300 ease-out"
+          style={{ transform: `scaleX(${pct / 100})`, backgroundColor: color }}
         />
       </div>
     </div>
@@ -326,10 +420,10 @@ function HoldVowelButton({
   enabled,
   onManualVisemeChange,
 }: {
-  vowel: VowelViseme;
-  active: boolean;
-  enabled: boolean;
-  onManualVisemeChange: (viseme: VowelViseme | null) => void;
+  readonly vowel: VowelViseme;
+  readonly active: boolean;
+  readonly enabled: boolean;
+  readonly onManualVisemeChange: (viseme: VowelViseme | null) => void;
 }) {
   const { holding, bindings } = useHoldGesture<HTMLButtonElement>(
     () => onManualVisemeChange(vowel),
@@ -343,10 +437,8 @@ function HoldVowelButton({
       {...bindings}
       aria-pressed={pressed}
       aria-label={`按住发 ${vowel.toUpperCase()} 音`}
-      className={`neeko-hold neeko-option neeko-tap flex items-center justify-center rounded-xl border py-2 font-mono text-xs font-semibold uppercase ${
-        pressed
-          ? 'border-pink-300 bg-pink-500/40 text-white'
-          : 'border-white/12 bg-white/8 text-slate-200 hover:bg-white/12'
+      className={`neeko-hold neeko-option neeko-tap flex items-center justify-center rounded-xl py-2 font-mono text-xs font-semibold uppercase ${
+        pressed ? 'neeko-btn-accent' : 'neeko-chip'
       }`}
     >
       {vowel}
@@ -355,10 +447,9 @@ function HoldVowelButton({
 }
 
 /**
- * Half-height frosted Bottom Sheet Creator Drawer (~44dvh).
- * - Enters/exits continuously; unmounts after the exit animation so `backdrop-filter` costs 0 GPU on iOS idle.
- * - Blocks pointer propagation to the 3D canvas and uses `overscroll-behavior: contain`.
- * - Guarantees 5-vowel test buttons always release on pointerup/cancel/lost-capture/blur/tab-switch/close.
+ * Adaptive Studio Inspector:
+ * - Desktop (>= lg): Right-aligned floating glass rail leaving Neeko 100% unobstructed.
+ * - Mobile (< lg): Ergonomic Bottom Sheet with tactile handle & clean hairline sections.
  */
 export function CreatorDrawer({
   open,
@@ -396,11 +487,28 @@ export function CreatorDrawer({
   vrmAsset,
   vrmLoading,
   live2dSetId = 'v3',
+  live2dSets = FALLBACK_LIVE2D_SETS,
   onLive2DSetChange,
+  activeLive2DComboId = null,
+  onLive2DComboChange,
+  activeLive2DMotionId = null,
+  onLive2DMotionChange,
   onCharacterSetChange,
   neekoModelId = 'v3',
   neekoModelAvailability,
   onNeekoModelChange,
+  vrmCatalog = FALLBACK_VRM_CATALOG,
+  activeVrmModelId,
+  vrmAvailability,
+  onSelectVrmCatalogEntry,
+  localVrmEntries = [],
+  activeLocalVrmId = null,
+  onSelectLocalVrm,
+  onRefreshCatalogs,
+  activeModelPreset = 'neeko',
+  modelSwitching = false,
+  rendererReady = false,
+  onSwitchBuiltInModel,
   onPickVrmFile,
   onResetToPlaceholder,
   showTelemetry,
@@ -420,10 +528,12 @@ export function CreatorDrawer({
   vfxOverride,
   onVfxOverrideChange,
   activeMotionSlot = 'idle',
+  motionSlotOptions,
   onMotionSlotChange,
   stageDanceOptions = [],
   activeStageDance = null,
   onStageDanceChange,
+  onPickVrmaFile,
   activeChoreography = null,
   onTriggerChoreography,
   onStopChoreography,
@@ -432,8 +542,18 @@ export function CreatorDrawer({
   onResetLookDevQa,
   renderingProfileId = 'g7_anime',
   onRenderingProfileChange,
+  autonomousRoam = true,
+  onAutonomousRoamChange,
+  activeRoomZone = 'stage',
+  onGuideToZone,
+  onTriggerRoomProp,
+  audioMuted = false,
+  onAudioMutedChange,
+  audioVolume = 1,
+  onAudioVolumeChange,
 }: CreatorDrawerProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const vrmaInputRef = useRef<HTMLInputElement>(null);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const scrollPositionsRef = useRef<Map<CreatorTab, number>>(new Map());
@@ -441,6 +561,16 @@ export function CreatorDrawer({
   const tabButtonRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [qaOpen, setQaOpen] = useState(false);
   const caps = getCreatorDrawerCapabilities(bodyMode);
+  const resolvedMotionSlots =
+    motionSlotOptions && motionSlotOptions.length > 0
+      ? motionSlotOptions
+      : MOTION_PREVIEW_ITEMS.map((item) => ({ ...item, loaded: true }));
+  const availableOutfitNodes =
+    vrmAsset && vrmAsset.toggleNodes.size > 0
+      ? OUTFIT_NODE_LABELS.filter((item) => vrmAsset.toggleNodes.has(item.id))
+      : OUTFIT_NODE_LABELS;
+  const resolvedActiveVrmId =
+    activeVrmModelId ?? (activeModelPreset === 'sample' ? 'sample' : neekoModelId);
   const activeIndex = Math.max(
     0,
     TABS.findIndex((tab) => tab.id === activeTab),
@@ -448,13 +578,13 @@ export function CreatorDrawer({
 
   useEscapeToClose(open, onClose);
   useFocusReturn(open);
+  const sheetSwipe = useSheetSwipeDismiss(open && !exiting, onClose);
 
   useEffect(() => {
     if (!open) return;
     closeBtnRef.current?.focus({ preventScroll: true });
   }, [open]);
 
-  // Restore each tab's remembered scroll offset after switching (or reopening).
   useLayoutEffect(() => {
     if (!open) return;
     const container = scrollRef.current;
@@ -474,7 +604,6 @@ export function CreatorDrawer({
     };
   }, [activeTab, open]);
 
-  // Release any held manual viseme if drawer closes, tab changes, or browser loses focus
   useEffect(() => {
     if (!open || activeTab !== 'voice') {
       onManualVisemeChange(null);
@@ -537,44 +666,6 @@ export function CreatorDrawer({
     tabButtonRefs.current[nextIndex]?.focus({ preventScroll: true });
   };
 
-  const stageDanceSection =
-    onStageDanceChange && stageDanceOptions.length > 0 ? (
-      <div className="space-y-1.5 rounded-2xl border border-white/10 bg-white/5 p-2.5">
-        <div className="flex items-center justify-between gap-2 text-[11px] text-slate-300">
-          <span>中央舞台经典舞蹈（`.vmd` 转制）</span>
-          {activeStageDance && (
-            <button
-              type="button"
-              onClick={() => onStageDanceChange(null)}
-              className="neeko-option neeko-tap inline-flex shrink-0 items-center justify-center rounded-lg px-2 py-0.5 text-[11px] text-rose-300 hover:text-rose-200"
-            >
-              停止舞台
-            </button>
-          )}
-        </div>
-        <div className="grid grid-cols-3 gap-1">
-          {stageDanceOptions.map((item) => {
-            const active = activeStageDance === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                aria-pressed={active}
-                onClick={() => onStageDanceChange(active ? null : item.id)}
-                className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-xl border py-1 text-[11px] font-medium ${
-                  active
-                    ? 'border-fuchsia-300/70 bg-fuchsia-500/30 text-white'
-                    : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
-                }`}
-              >
-                {item.label}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-    ) : null;
-
   return (
     <section
       role="dialog"
@@ -582,79 +673,96 @@ export function CreatorDrawer({
       aria-label="造物主调试抽屉"
       aria-hidden={exiting ? true : undefined}
       inert={!open || exiting ? true : undefined}
-      className={`neeko-drawer-sheet fixed inset-x-0 bottom-0 z-30 mx-auto flex h-[44dvh] max-h-[430px] min-h-[300px] w-full max-w-3xl flex-col rounded-t-3xl border-t border-white/15 bg-slate-950/76 shadow-2xl neeko-safe-bottom ${
-        exiting ? 'neeko-exit-sheet neeko-presence-exit' : 'neeko-enter-sheet'
+      style={sheetSwipe.sheetStyle}
+      className={`neeko-drawer-sheet fixed inset-x-0 bottom-0 z-30 mx-auto flex h-[54dvh] max-h-[520px] min-h-[320px] w-full flex-col rounded-t-[28px] border-b-0 neeko-safe-bottom lg:inset-x-auto lg:top-[calc(var(--neeko-edge-top)+48px)] lg:right-[var(--neeko-edge-x)] lg:bottom-[var(--neeko-edge-bottom)] lg:mx-0 lg:h-auto lg:max-h-none lg:min-h-0 lg:w-[var(--neeko-rail-width)] lg:rounded-[24px] lg:border-b lg:pb-0 ${
+        exiting
+          ? 'neeko-exit-sheet lg:neeko-exit-rail neeko-presence-exit'
+          : 'neeko-enter-sheet lg:neeko-enter-rail'
       }`}
       onPointerDown={stopCanvasPointer}
       onPointerMove={stopCanvasPointer}
       onPointerUp={stopCanvasPointer}
       onPointerCancel={stopCanvasPointer}
     >
-      {/* Header & Tabs */}
-      <div className="shrink-0 px-4 pt-2.5 pb-2">
-        <div className="mx-auto mb-2 h-1 w-9 rounded-full bg-white/25" />
+      {/* Header & Segmented Tabs (Mobile pull-down swipe-to-dismiss enabled on header/grabber) */}
+      <div
+        {...sheetSwipe.handleProps}
+        className="shrink-0 touch-none space-y-3 border-b border-[var(--neeko-divider)] px-5 pt-3 pb-3.5 lg:touch-auto lg:pt-4"
+      >
+        <div
+          aria-hidden="true"
+          className="mx-auto h-1 w-10 rounded-full bg-[var(--neeko-border-strong)] lg:hidden"
+        />
+
         <div className="flex items-center justify-between gap-2">
-          <div
-            role="tablist"
-            aria-label="造物主调试分区"
-            className="neeko-tabs min-w-0 flex-1"
-            onKeyDown={handleTabListKeyDown}
-          >
-            <div
-              role="presentation"
-              className="neeko-tabs-track"
-              style={{ gridTemplateColumns: `repeat(${TABS.length}, minmax(0, 1fr))` }}
-            >
-              <div
-                className="neeko-tabs-thumb"
-                style={{
-                  width: `${100 / TABS.length}%`,
-                  transform: `translateX(${activeIndex * 100}%)`,
-                }}
-                aria-hidden="true"
-              />
-              {TABS.map((tab, index) => {
-                const active = activeTab === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    ref={(node) => {
-                      tabButtonRefs.current[index] = node;
-                    }}
-                    id={`creator-tab-${tab.id}`}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    aria-controls={active ? `creator-panel-${tab.id}` : undefined}
-                    tabIndex={active ? 0 : -1}
-                    onClick={() => selectTab(tab.id)}
-                    className={`px-1.5 py-1 text-xs font-medium ${
-                      active ? 'text-white' : 'text-slate-300'
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                );
-              })}
-            </div>
+          <div className="flex items-baseline gap-2">
+            <h2 className="text-sm font-semibold tracking-tight text-[var(--neeko-ink)]">
+              舞台 · 工作台
+            </h2>
+            <span className="font-mono text-[10px] tracking-wider text-[var(--neeko-ink-faint)] uppercase">
+              {caps.is2D ? 'LIVE2D' : 'LOFT 3D'}
+            </span>
           </div>
           <button
             ref={closeBtnRef}
             type="button"
             onClick={onClose}
             aria-label="收起造物主调试"
-            className="neeko-tap neeko-option inline-flex shrink-0 items-center justify-center rounded-xl border border-white/12 bg-white/8 px-3 py-1 text-xs font-medium text-slate-200 hover:bg-white/15 active:bg-white/20"
+            className="neeko-btn-ghost neeko-tap inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full lg:h-8 lg:w-8"
           >
-            收起
+            <IconClose size={15} />
           </button>
+        </div>
+
+        <div
+          role="tablist"
+          aria-label="造物主调试分区"
+          className="neeko-tabs w-full"
+          onKeyDown={handleTabListKeyDown}
+        >
+          <div
+            role="presentation"
+            className="neeko-tabs-track"
+            style={{ gridTemplateColumns: `repeat(${TABS.length}, minmax(0, 1fr))` }}
+          >
+            <div
+              className="neeko-tabs-thumb"
+              style={{
+                width: `${100 / TABS.length}%`,
+                transform: `translateX(${activeIndex * 100}%)`,
+              }}
+              aria-hidden="true"
+            />
+            {TABS.map((tab, index) => {
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  ref={(node) => {
+                    tabButtonRefs.current[index] = node;
+                  }}
+                  id={`creator-tab-${tab.id}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  aria-controls={active ? `creator-panel-${tab.id}` : undefined}
+                  tabIndex={active ? 0 : -1}
+                  onClick={() => selectTab(tab.id)}
+                  className="px-1 py-1 text-xs font-medium"
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 
-      {/* Scrollable Tab Content */}
+      {/* Scrollable Hairline-Separated Content */}
       <div
         ref={scrollRef}
         onScroll={handleScroll}
-        className="neeko-drawer-scroll flex-1 overflow-y-auto px-4 pb-3 pt-1"
+        className="neeko-drawer-scroll flex-1 overflow-y-auto px-5 py-4"
         style={{ overscrollBehavior: 'contain' }}
       >
         <div
@@ -664,268 +772,183 @@ export function CreatorDrawer({
           aria-labelledby={`creator-tab-${activeTab}`}
           className="neeko-content-enter"
         >
-        {activeTab === 'emotion' && (
-          <div className="space-y-3">
-            {/* Choreographed Linked Presets */}
-            {onTriggerChoreography && (
-              <div className="space-y-2 rounded-2xl border border-indigo-300/20 bg-indigo-500/8 p-2.5">
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="font-semibold text-indigo-100">情景表演（错峰编排演出）</span>
-                  {activeChoreography && onStopChoreography && (
-                    <button
-                      type="button"
-                      onClick={onStopChoreography}
-                      className="neeko-option neeko-tap inline-flex items-center justify-center rounded-lg border border-white/15 bg-white/10 px-2.5 py-0.5 text-[11px] text-slate-200 hover:bg-white/20"
-                    >
-                      停止演出
-                    </button>
-                  )}
+          {/* TAB 1: EMOTION & PERFORMANCE */}
+          {activeTab === 'emotion' && (
+            <div className="space-y-5">
+              {onTriggerChoreography && (
+                <div className="space-y-2.5">
+                  <SectionHeading
+                    title="情景编排演出"
+                    action={
+                      activeChoreography && onStopChoreography ? (
+                        <button
+                          type="button"
+                          onClick={onStopChoreography}
+                          className="text-[11px] font-medium text-[var(--neeko-danger)] hover:underline"
+                        >
+                          停止演出
+                        </button>
+                      ) : null
+                    }
+                  />
+                  <div className="grid grid-cols-2 gap-2">
+                    {CHOREOGRAPHY_PRESETS.map((preset, idx) => {
+                      const isActive = activeChoreography === preset.id;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          aria-pressed={isActive}
+                          onClick={() => onTriggerChoreography(preset.id)}
+                          className={`neeko-chip neeko-option flex flex-col items-start rounded-2xl px-3 py-2.5 text-left ${
+                            idx === 4 ? 'col-span-2' : ''
+                          }`}
+                        >
+                          <div className="flex w-full items-center justify-between gap-1">
+                            <span
+                              className={`text-xs font-semibold ${
+                                isActive ? 'text-[var(--neeko-accent)]' : 'text-[var(--neeko-ink)]'
+                              }`}
+                            >
+                              {preset.label}
+                            </span>
+                            <span
+                              className="h-2 w-2 shrink-0 rounded-full"
+                              style={{ backgroundColor: preset.accentHex }}
+                            />
+                          </div>
+                          <span className="mt-0.5 text-[11px] text-[var(--neeko-ink-muted)]">
+                            {preset.hint}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {CHOREOGRAPHY_PRESETS.map((preset, idx) => {
-                    const isActive = activeChoreography === preset.id;
+              )}
+
+              <div className="neeko-divider-h" />
+
+              <div className="space-y-2.5">
+                <SectionHeading title="情绪瞬间" />
+                <div className="grid grid-cols-2 gap-2">
+                  {MOMENT_PRESETS.map((preset) => {
+                    const isActive = emotionState.activeMoment?.type === preset.type;
                     return (
                       <button
-                        key={preset.id}
+                        key={preset.type}
                         type="button"
                         aria-pressed={isActive}
-                        onClick={() => onTriggerChoreography(preset.id)}
-                        className={`neeko-option flex flex-col items-start rounded-xl border px-2.5 py-2 text-left ${
-                          idx === 4 ? 'col-span-2' : ''
-                        } ${
-                          isActive
-                            ? 'border-amber-300/75 bg-amber-500/25 text-white shadow-md'
-                            : 'border-white/10 bg-white/6 text-slate-200 hover:bg-white/10'
-                        }`}
+                        onClick={() => onTriggerMoment(preset.type)}
+                        className="neeko-chip neeko-option flex flex-col items-start rounded-2xl px-3 py-2.5 text-left"
                       >
-                        <div className="flex w-full items-center justify-between gap-1">
-                          <span className="text-xs font-semibold">{preset.label}</span>
+                        <div className="flex w-full items-center justify-between">
                           <span
-                            className="h-2 w-2 shrink-0 rounded-full"
+                            className={`text-xs font-semibold ${
+                              isActive ? 'text-[var(--neeko-accent)]' : 'text-[var(--neeko-ink)]'
+                            }`}
+                          >
+                            {preset.label}
+                          </span>
+                          <span
+                            className="h-2 w-2 rounded-full"
                             style={{ backgroundColor: preset.accentHex }}
                           />
                         </div>
-                        <span className="mt-0.5 text-[11px] text-slate-300/85">{preset.hint}</span>
+                        <span className="mt-0.5 text-[11px] text-[var(--neeko-ink-muted)]">
+                          {preset.shortTag}
+                        </span>
                       </button>
                     );
                   })}
                 </div>
               </div>
-            )}
 
-            <div className="grid grid-cols-2 gap-2">
-              {MOMENT_PRESETS.map((preset) => {
-                const isActive = emotionState.activeMoment?.type === preset.type;
-                return (
+              <div className="neeko-divider-h" />
+
+              <div className="space-y-3">
+                <SectionHeading
+                  title="实时情感向量"
+                  meta={`${avatarCommand.gesture} · ${avatarCommand.roomLighting.preset}`}
+                />
+                <div className="grid grid-cols-3 gap-3">
+                  <MoodBar
+                    label="愉悦"
+                    value={emotionState.current.valence}
+                    min={-1}
+                    max={1}
+                    color="var(--neeko-accent)"
+                  />
+                  <MoodBar
+                    label="唤醒"
+                    value={emotionState.current.arousal}
+                    min={0}
+                    max={1}
+                    color="var(--neeko-warn)"
+                  />
+                  <MoodBar
+                    label="亲近"
+                    value={emotionState.current.affection}
+                    min={0}
+                    max={1}
+                    color="var(--neeko-live)"
+                  />
+                </div>
+                <div className="flex gap-2 pt-1">
                   <button
-                    key={preset.type}
                     type="button"
-                    aria-pressed={isActive}
-                    onClick={() => onTriggerMoment(preset.type)}
-                    className={`neeko-option flex flex-col items-start rounded-2xl border px-3 py-2 text-left ${
-                      isActive
-                        ? 'border-indigo-300/70 bg-indigo-500/25 text-white shadow-md'
-                        : 'border-white/10 bg-white/6 text-slate-200 hover:bg-white/10'
-                    }`}
+                    onClick={onFastForwardDecay}
+                    className="neeko-chip neeko-option neeko-tap flex-1 rounded-full py-2 text-xs font-medium"
                   >
-                    <div className="flex w-full items-center justify-between">
-                      <span className="text-xs font-semibold">{preset.label}</span>
-                      <span
-                        className="h-2 w-2 rounded-full"
-                        style={{ backgroundColor: preset.accentHex }}
-                      />
-                    </div>
-                    <span className="mt-0.5 text-[11px] text-slate-300/85">
-                      {preset.shortTag}
-                    </span>
+                    时间快进 +15m
                   </button>
-                );
-              })}
-            </div>
-
-            <div className="rounded-2xl border border-white/10 bg-white/5 p-3 space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
-                <span className="font-medium text-slate-200">
-                  当前状态：{emotionState.activeMoment ? emotionState.activeMoment.type : '基线待机'}
-                </span>
-                <span className="font-mono text-[11px] text-indigo-200/90 tabular-nums">
-                  {avatarCommand.gesture} · {avatarCommand.roomLighting.preset}
-                </span>
-              </div>
-              <div className="grid grid-cols-3 gap-2.5 pt-0.5">
-                <MoodBar
-                  label="愉悦 Valence"
-                  value={emotionState.current.valence}
-                  min={-1}
-                  max={1}
-                  colorClass="bg-pink-400"
-                />
-                <MoodBar
-                  label="唤醒 Arousal"
-                  value={emotionState.current.arousal}
-                  min={0}
-                  max={1}
-                  colorClass="bg-amber-400"
-                />
-                <MoodBar
-                  label="亲近 Affection"
-                  value={emotionState.current.affection}
-                  min={0}
-                  max={1}
-                  colorClass="bg-sky-400"
-                />
-              </div>
-            </div>
-
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={onFastForwardDecay}
-                className="neeko-option neeko-tap inline-flex flex-1 items-center justify-center rounded-xl border border-white/12 bg-white/8 py-2 text-xs font-medium text-slate-100 hover:bg-white/12 active:bg-white/15"
-              >
-                时间快进衰减 +15m
-              </button>
-              <button
-                type="button"
-                onClick={onResetEmotion}
-                className="neeko-option neeko-tap inline-flex items-center justify-center rounded-xl border border-white/12 bg-white/8 px-3.5 py-2 text-xs font-medium text-slate-300 hover:bg-white/12 active:bg-white/15"
-              >
-                重置基线
-              </button>
-            </div>
-          </div>
-        )}
-
-        {activeTab === 'simulate' && (
-          <div className="space-y-3">
-            {connectionMode !== 'online' && (
-              <div className="rounded-2xl border border-amber-300/30 bg-amber-500/15 px-3 py-2 text-[11px] leading-relaxed text-amber-100">
-                当前处于离线预览模式。在仓库根目录运行{' '}
-                <code className="rounded bg-black/30 px-1 py-0.5 font-mono text-[10px]">
-                  pnpm dev:live
-                </code>{' '}
-                即可跑通 Gateway → Inbox → Brain → Memory → Outbox 全链路闭环。
-              </div>
-            )}
-
-            <div className="grid grid-cols-2 gap-2">
-              {SIMULATION_SCENARIOS.map((item) => {
-                const busy = simulatingScenario === item.id;
-                return (
                   <button
-                    key={item.id}
                     type="button"
-                    disabled={simulatingScenario !== null}
-                    aria-busy={busy || undefined}
-                    onClick={() => onSimulateScenario(item.id)}
-                    className={`neeko-option flex flex-col items-start rounded-2xl border border-white/10 bg-white/6 px-3 py-2 text-left text-slate-200 ${
-                      busy
-                        ? 'neeko-busy'
-                        : 'hover:bg-white/10 disabled:opacity-50'
-                    }`}
+                    onClick={onResetEmotion}
+                    className="neeko-chip neeko-option neeko-tap rounded-full px-4 py-2 text-xs font-medium"
                   >
-                    <div className="flex w-full items-center justify-between gap-1">
-                      <span className="flex min-w-0 items-center gap-1.5 text-xs font-semibold">
-                        {busy && <span className="neeko-spinner" aria-hidden="true" />}
-                        <span
-                          key={busy ? 'busy' : 'idle'}
-                          className={busy ? 'neeko-text-enter' : undefined}
-                        >
-                          {busy ? '投递中…' : item.label}
-                        </span>
-                      </span>
-                      <span className={`h-2 w-2 shrink-0 rounded-full ${item.accentClass}`} />
-                    </div>
-                    <span className="mt-0.5 text-[11px] text-slate-300/85">{item.hint}</span>
+                    重置基线
                   </button>
-                );
-              })}
-            </div>
-
-            <div className="rounded-2xl border border-white/10 bg-white/5 p-3 text-[11px] text-slate-300">
-              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5 font-medium text-slate-100">
-                <span>Brain 持久记忆摘要</span>
-                <div className="flex items-center gap-2">
-                  {onOpenDeskBrief && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onClose();
-                        onOpenDeskBrief();
-                      }}
-                      className="neeko-option neeko-tap inline-flex items-center justify-center rounded-lg border border-sky-300/35 bg-sky-500/20 px-2 py-0.5 text-[11px] font-medium text-sky-100 hover:bg-sky-500/30 active:bg-sky-500/35"
-                    >
-                      查看桌面日记
-                    </button>
-                  )}
-                  <span className="whitespace-nowrap font-mono text-[11px] text-slate-400 tabular-nums">
-                    {connectionMode === 'online' ? '已联机同步' : '离线未同步'}
-                  </span>
                 </div>
               </div>
-              {memorySummary ? (
-                <div className="grid grid-cols-3 gap-2 text-center">
-                  <div className="rounded-xl bg-white/5 py-1.5">
-                    <div className="font-mono text-xs font-semibold text-white tabular-nums">
-                      {memorySummary.diaryCount}
-                    </div>
-                    <div className="text-[11px] text-slate-400">观察日记</div>
+            </div>
+          )}
+
+          {/* TAB 2: LOOK & STAGE (2D MODE) */}
+          {activeTab === 'look' && caps.is2D && (
+            <div className="space-y-5">
+              <div className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--neeko-accent-border)] bg-[var(--neeko-accent-soft)] px-3.5 py-3">
+                <div className="min-w-0 space-y-0.5">
+                  <div className="text-xs font-semibold text-[var(--neeko-ink)]">
+                    2D Live2D 二次元舞台
                   </div>
-                  <div className="rounded-xl bg-white/5 py-1.5">
-                    <div className="font-mono text-xs font-semibold text-white tabular-nums">
-                      {memorySummary.noteCount}
-                    </div>
-                    <div className="text-[11px] text-slate-400">主题笔记</div>
-                  </div>
-                  <div className="rounded-xl bg-white/5 py-1.5">
-                    <div className="font-mono text-xs font-semibold text-white tabular-nums">
-                      {memorySummary.pendingApprovalCount}
-                    </div>
-                    <div className="text-[11px] text-slate-400">待审批单</div>
-                  </div>
+                  <p className="text-[11px] text-[var(--neeko-ink-secondary)]">
+                    已聚焦 2D 生效项，可在右侧快捷条或此处切换立绘与表情特效。
+                  </p>
                 </div>
-              ) : (
-                <p className="text-[11px] text-slate-400">
-                  连上 Gateway 后将在此实时展示日记、主题笔记与挂起审批数量。
-                </p>
-              )}
-            </div>
-          </div>
-        )}
-
-        {activeTab === 'look' && caps.is2D && (
-          <div className="space-y-3">
-            <div className="flex items-center justify-between gap-2 rounded-2xl border border-sky-300/25 bg-sky-500/10 p-3 text-xs">
-              <div className="min-w-0 space-y-0.5">
-                <div className="font-semibold text-sky-100">当前为 2D Live2D 立绘模式</div>
-                <p className="text-[11px] text-slate-300">
-                  仅展示 2D 生效项；3D 镜头、灯光、换装与 VRM 调参已自动隐藏。
-                </p>
+                {onBodyModeChange && (
+                  <button
+                    type="button"
+                    onClick={() => onBodyModeChange('vrm3d')}
+                    className="neeko-btn-accent neeko-option shrink-0 rounded-full px-3.5 py-1.5 text-[11px] font-semibold"
+                  >
+                    切回 3D
+                  </button>
+                )}
               </div>
-              {onBodyModeChange && (
-                <button
-                  type="button"
-                  onClick={() => onBodyModeChange('vrm3d')}
-                  className="neeko-option neeko-tap shrink-0 rounded-xl border border-sky-300/40 bg-sky-500/25 px-3 py-1.5 text-[11px] font-medium text-white hover:bg-sky-500/35"
-                >
-                  切回 3D 房间
-                </button>
-              )}
-            </div>
 
-            <div className="space-y-2.5 rounded-2xl border border-white/10 bg-white/5 p-3">
               {onCharacterSetChange && (
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between text-[11px] text-slate-300">
-                    <span>角色形象套装（2D + 3D 联动）</span>
-                    {((live2dSetId === 'v3' && neekoModelId === 'g7') ||
-                      (live2dSetId === 'classic-v2' && neekoModelId === 'v3')) && (
-                      <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-amber-200">
-                        当前混搭
-                      </span>
-                    )}
-                  </div>
-                  <div className="grid grid-cols-2 gap-1.5">
+                <div className="space-y-2">
+                  <SectionHeading
+                    title="角色形象套装（2D + 3D 联动）"
+                    meta={
+                      (live2dSetId === 'v3' && neekoModelId === 'g7') ||
+                      (live2dSetId === 'classic-v2' && neekoModelId === 'v3')
+                        ? '混搭'
+                        : undefined
+                    }
+                  />
+                  <div className="grid grid-cols-2 gap-2">
                     {(
                       [
                         { id: 'v3', label: 'Neeko v3（默认）' },
@@ -942,11 +965,7 @@ export function CreatorDrawer({
                           type="button"
                           aria-pressed={selected}
                           onClick={() => onCharacterSetChange(preset.id)}
-                          className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-xl border py-1.5 text-[11px] font-medium ${
-                            selected
-                              ? 'border-sky-300/70 bg-sky-500/25 text-white'
-                              : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
-                          }`}
+                          className="neeko-chip neeko-option neeko-tap rounded-xl py-2 text-xs font-medium"
                         >
                           {preset.label}
                         </button>
@@ -957,349 +976,147 @@ export function CreatorDrawer({
               )}
 
               {onLive2DSetChange && (
-                <div className="space-y-1">
-                  <div className="text-[11px] text-slate-400">独立切换 2D Live2D 立绘</div>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {(
-                      [
-                        { id: 'v3', label: 'Neeko v3（默认）' },
-                        { id: 'classic-v2', label: '经典 v2' },
-                      ] as const
-                    ).map((option) => {
-                      const selected = live2dSetId === option.id;
-                      return (
+                <div className="space-y-2">
+                  <SectionHeading
+                    title="2D 立绘列表（动态读取）"
+                    meta={`${live2dSets.length} 套`}
+                    action={
+                      onRefreshCatalogs ? (
                         <button
-                          key={option.id}
                           type="button"
-                          aria-pressed={selected}
-                          onClick={() => onLive2DSetChange(option.id)}
-                          className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-xl border py-1.5 text-[11px] font-medium ${
-                            selected
-                              ? 'border-indigo-300/70 bg-indigo-500/30 text-white'
-                              : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
-                          }`}
+                          onClick={onRefreshCatalogs}
+                          className="text-[11px] text-[var(--neeko-ink-muted)] hover:text-[var(--neeko-ink)]"
                         >
-                          {option.label}
+                          刷新
                         </button>
-                      );
-                    })}
+                      ) : null
+                    }
+                  />
+                  <div className="grid grid-cols-2 gap-2">
+                    {live2dSets.map((option) => (
+                      <button
+                        key={option.id}
+                        type="button"
+                        aria-pressed={live2dSetId === option.id}
+                        onClick={() => onLive2DSetChange(option.id)}
+                        className="neeko-chip neeko-option neeko-tap flex flex-col items-start rounded-xl px-3 py-2 text-left"
+                      >
+                        <span className="w-full truncate text-xs font-medium">
+                          {option.label}
+                        </span>
+                        <span className="mt-0.5 w-full truncate font-mono text-[10px] text-[var(--neeko-ink-muted)]">
+                          {option.character}
+                        </span>
+                      </button>
+                    ))}
                   </div>
                 </div>
               )}
-            </div>
 
-            {vfxOverride && onVfxOverrideChange && (
-              <div className="space-y-1.5 rounded-2xl border border-white/10 bg-white/5 p-3">
-                <div className="flex items-center justify-between text-[11px] text-slate-300">
-                  <span>2D 情绪眼神 & 脸红特效</span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onVfxOverrideChange({ eye: null, head: null, forceBlushPout: false })
-                    }
-                    className="neeko-option neeko-tap inline-flex items-center justify-center rounded-lg px-2 py-0.5 text-[11px] text-slate-400 hover:text-slate-200"
-                  >
-                    清除特效
-                  </button>
-                </div>
-                <div className="grid grid-cols-4 gap-1">
-                  {VFX_EYE_ITEMS.map((item) => {
-                    const active = vfxOverride.eye === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() =>
-                          onVfxOverrideChange({
-                            ...vfxOverride,
-                            eye: active ? null : item.id,
-                          })
-                        }
-                        className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-xl border py-1 text-[11px] font-medium ${
-                          active
-                            ? 'border-pink-300/70 bg-pink-500/30 text-white'
-                            : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
-                        }`}
-                      >
-                        {item.label}
-                      </button>
-                    );
-                  })}
-                  <button
-                    type="button"
-                    aria-pressed={vfxOverride.forceBlushPout}
-                    onClick={() =>
-                      onVfxOverrideChange({
-                        ...vfxOverride,
-                        forceBlushPout: !vfxOverride.forceBlushPout,
-                      })
-                    }
-                    className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-xl border py-1 text-[11px] font-medium ${
-                      vfxOverride.forceBlushPout
-                        ? 'border-rose-300/70 bg-rose-500/30 text-white'
-                        : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
-                    }`}
-                  >
-                    脸红+嘟嘴
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-
-        {activeTab === 'look' && !caps.is2D && (
-          <div className="space-y-3">
-            {onLookDevQaChange && (
-              <fieldset className="space-y-1.5">
-                <legend className="text-[11px] text-slate-300">房间光色 · 触碰猫耳试试</legend>
-                <div className="grid grid-cols-4 gap-1">
-                  {([['original', '原光'], ['cream', '奶油月光'], ['neon', '霓虹猫系'], ['sunset', '暮光暖房']] as const).map(([id, label]) => {
-                    const active = lookDevQa.lightingPreset === 'default' &&
-                      (lookDevQa.roomLook ?? 'cream') === id;
-                    return (
-                      <button key={id} type="button" aria-pressed={active}
-                        className={`neeko-option neeko-tap rounded-xl border py-2 text-[11px] ${active
-                          ? 'border-sky-300/70 bg-sky-500/25 text-sky-100'
-                          : 'border-white/10 bg-white/5 text-slate-300'}`}
-                        onClick={() => onLookDevQaChange({ ...lookDevQa, lightingPreset: 'default', roomLook: id })}>
-                        {label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </fieldset>
-            )}
-            {/* 5-Mode Telephoto Camera Director */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-2 text-[11px] text-slate-300">
-                <span>多机位导演（长焦人像构图）</span>
-                <span className="min-w-[6.5rem] shrink-0 text-right font-mono text-[11px] text-slate-400 tabular-nums">
-                  {cameraMode === 'wide' ? 'FOV 46° 全景' : cameraMode === 'free_orbit' ? '360° 自由环绕' : 'FOV 30°–32°'}
-                </span>
-              </div>
-              <div className="grid grid-cols-5 gap-1.5">
-                {CAMERA_DIRECTOR_ITEMS.map((item) => {
-                  const selected = cameraMode === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      aria-pressed={selected}
-                      onClick={() => onCameraModeChange(item.id)}
-                      className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-xl border py-1.5 text-xs font-medium ${
-                        selected
-                          ? item.id === 'free_orbit'
-                            ? 'border-emerald-300/60 bg-emerald-500/25 text-emerald-100'
-                            : 'border-indigo-300/60 bg-indigo-500/30 text-white'
-                          : 'border-white/10 bg-white/6 text-slate-300 hover:bg-white/10'
-                      }`}
+              {onLive2DComboChange && (
+                <>
+                  <div className="neeko-divider-h" />
+                  <div className="space-y-2">
+                    <SectionHeading
+                      title="2D 组合表情库"
+                      meta={`${COMBO_EXPRESSIONS.length} 项`}
+                      action={
+                        activeLive2DComboId ? (
+                          <button
+                            type="button"
+                            onClick={() => onLive2DComboChange(null)}
+                            className="text-[11px] font-medium text-[var(--neeko-accent)] hover:underline"
+                          >
+                            恢复自然
+                          </button>
+                        ) : null
+                      }
+                    />
+                    <div
+                      className="grid max-h-[184px] grid-cols-3 gap-1.5 overflow-y-auto pr-0.5"
+                      style={{ overscrollBehavior: 'contain' }}
                     >
-                      {item.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Sliders */}
-            <div className="space-y-2.5 rounded-2xl border border-white/10 bg-white/5 p-3">
-              <label className="block space-y-1">
-                <div className="flex items-center justify-between gap-2 text-[11px] text-slate-300">
-                  <span>灯光色温偏移（冷 ↔ 暖）</span>
-                  <span className="min-w-[3.25rem] shrink-0 text-right font-mono text-slate-200 tabular-nums">
-                    {lookTuning.warmthOffset >= 0 ? '+' : ''}
-                    {lookTuning.warmthOffset.toFixed(2)}
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={-1}
-                  max={1}
-                  step={0.05}
-                  value={lookTuning.warmthOffset}
-                  onChange={(e) =>
-                    onLookTuningChange({ ...lookTuning, warmthOffset: Number(e.target.value) })
-                  }
-                  style={rangeFillStyle(lookTuning.warmthOffset, -1, 1, '#fbbf24')}
-                  className="neeko-slider"
-                />
-              </label>
-
-              <label className="block space-y-1">
-                <div className="flex items-center justify-between gap-2 text-[11px] text-slate-300">
-                  <span>边缘光 Rim Light 强度</span>
-                  <span className="min-w-[3.25rem] shrink-0 text-right font-mono text-slate-200 tabular-nums">
-                    {lookTuning.rimLightIntensity.toFixed(2)}x
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={2}
-                  step={0.05}
-                  value={lookTuning.rimLightIntensity}
-                  onChange={(e) =>
-                    onLookTuningChange({
-                      ...lookTuning,
-                      rimLightIntensity: Number(e.target.value),
-                    })
-                  }
-                  style={rangeFillStyle(lookTuning.rimLightIntensity, 0, 2, '#a5b4fc')}
-                  className="neeko-slider"
-                />
-              </label>
-
-              <label className="block space-y-1">
-                <div className="flex items-center justify-between gap-2 text-[11px] text-slate-300">
-                  <span>环境亮度倍率</span>
-                  <span className="min-w-[3.25rem] shrink-0 text-right font-mono text-slate-200 tabular-nums">
-                    {lookTuning.brightnessMultiplier.toFixed(2)}x
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0.5}
-                  max={1.5}
-                  step={0.05}
-                  value={lookTuning.brightnessMultiplier}
-                  onChange={(e) =>
-                    onLookTuningChange({
-                      ...lookTuning,
-                      brightnessMultiplier: Number(e.target.value),
-                    })
-                  }
-                  style={rangeFillStyle(lookTuning.brightnessMultiplier, 0.5, 1.5, '#fde68a')}
-                  className="neeko-slider"
-                />
-              </label>
-
-              <label className="block space-y-1">
-                <div className="flex items-center justify-between gap-2 text-[11px] text-slate-300">
-                  <span>MToon 阴影软硬度（硬 ↔ 柔）</span>
-                  <span className="min-w-[3.25rem] shrink-0 text-right font-mono text-slate-200 tabular-nums">
-                    {lookTuning.shadeSoftnessOffset >= 0 ? '+' : ''}
-                    {lookTuning.shadeSoftnessOffset.toFixed(2)}
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={-0.5}
-                  max={0.5}
-                  step={0.05}
-                  value={lookTuning.shadeSoftnessOffset}
-                  onChange={(e) =>
-                    onLookTuningChange({
-                      ...lookTuning,
-                      shadeSoftnessOffset: Number(e.target.value),
-                    })
-                  }
-                  style={rangeFillStyle(lookTuning.shadeSoftnessOffset, -0.5, 0.5, '#c4b5fd')}
-                  className="neeko-slider"
-                />
-              </label>
-            </div>
-
-            {/* Work / Off-Duty Outfit & Accessories + VFX */}
-            {outfitVisibility && onOutfitVisibilityChange && (
-              <div className="space-y-2 rounded-2xl border border-white/10 bg-white/5 p-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px] text-slate-200">
-                  <span>工作 / 下班换装与饰品</span>
-                  <div className="flex flex-wrap gap-1.5">
-                    <button
-                      type="button"
-                      aria-pressed={outfit === 'work'}
-                      onClick={() => {
-                        onOutfitVisibilityChange({ ...DEFAULT_WORK_OUTFIT });
-                        onOutfitChange?.('work');
-                      }}
-                      className={`neeko-option neeko-tap inline-flex items-center justify-center whitespace-nowrap rounded-lg border px-2 py-0.5 text-[11px] font-medium ${
-                        outfit === 'work'
-                          ? 'border-indigo-300/70 bg-indigo-500/35 text-white'
-                          : 'border-indigo-300/30 bg-indigo-500/15 text-indigo-100 hover:bg-indigo-500/25'
-                      }`}
-                    >
-                      极客写码 (work)
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed={outfit === 'off_duty'}
-                      onClick={() => {
-                        onOutfitVisibilityChange({ ...DEFAULT_OFF_DUTY_OUTFIT });
-                        onOutfitChange?.('off_duty');
-                      }}
-                      className={`neeko-option neeko-tap inline-flex items-center justify-center whitespace-nowrap rounded-lg border px-2 py-0.5 text-[11px] font-medium ${
-                        outfit === 'off_duty'
-                          ? 'border-amber-300/70 bg-amber-500/35 text-white'
-                          : 'border-amber-300/30 bg-amber-500/15 text-amber-100 hover:bg-amber-500/25'
-                      }`}
-                    >
-                      电竞休闲 (off_duty)
-                    </button>
-                  </div>
-                </div>
-                {!vrmAsset || vrmAsset.toggleNodes.size > 0 ? (
-                  <div className="grid grid-cols-4 gap-1">
-                  {OUTFIT_NODE_LABELS.map((item) => {
-                    const active = outfitVisibility[item.id];
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() =>
-                          onOutfitVisibilityChange({
-                            ...outfitVisibility,
-                            [item.id]: !active,
-                          })
-                        }
-                        className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-xl border py-1 text-[11px] font-medium ${
-                          active
-                            ? 'border-emerald-300/60 bg-emerald-500/25 text-emerald-100'
-                            : 'border-white/10 bg-white/5 text-slate-400 hover:bg-white/10'
-                        }`}
-                      >
-                        {item.label}
-                      </button>
-                    );
-                  })}
-                  {onBadgeThinkingPulseChange && (
-                    <button
-                      type="button"
-                      aria-pressed={badgeThinkingPulse}
-                      onClick={() => onBadgeThinkingPulseChange(!badgeThinkingPulse)}
-                      className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-xl border py-1 text-[11px] font-medium ${
-                        badgeThinkingPulse
-                          ? 'border-teal-300/70 bg-teal-500/30 text-teal-100'
-                          : 'border-white/10 bg-white/5 text-slate-400 hover:bg-white/10'
-                      }`}
-                    >
-                      工牌呼吸
-                    </button>
-                  )}
-                </div>
-                ) : (
-                  <p className="text-[11px] text-slate-400">
-                    当前模型未配置独立饰品或工牌开关节点
-                  </p>
-                )}
-
-                {vfxOverride && onVfxOverrideChange && (
-                  <div className="space-y-1.5 pt-1 border-t border-white/10">
-                    <div className="flex items-center justify-between text-[11px] text-slate-300">
-                      <span>二期情绪眼神 & 漫画特效</span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onVfxOverrideChange({ eye: null, head: null, forceBlushPout: false })
-                        }
-                        className="neeko-option neeko-tap inline-flex items-center justify-center rounded-lg px-2 py-0.5 text-[11px] text-slate-400 hover:text-slate-200"
-                      >
-                        清除特效
-                      </button>
+                      {COMBO_EXPRESSIONS.map((combo) => {
+                        const active = activeLive2DComboId === combo.id;
+                        return (
+                          <button
+                            key={combo.id}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => onLive2DComboChange(active ? null : combo.id)}
+                            className="neeko-chip neeko-option neeko-tap truncate rounded-xl px-1.5 py-1.5 text-[11px] font-medium"
+                          >
+                            {combo.label}
+                          </button>
+                        );
+                      })}
                     </div>
-                    <div className="grid grid-cols-4 gap-1">
+                  </div>
+                </>
+              )}
+
+              {onLive2DMotionChange && (
+                <>
+                  <div className="neeko-divider-h" />
+                  <div className="space-y-2">
+                    <SectionHeading
+                      title="2D 动作演出库"
+                      meta={`${MOTION_CLIPS.length} 项`}
+                      action={
+                        activeLive2DMotionId ? (
+                          <button
+                            type="button"
+                            onClick={() => onLive2DMotionChange(null)}
+                            className="text-[11px] font-medium text-[var(--neeko-danger)] hover:underline"
+                          >
+                            停止
+                          </button>
+                        ) : null
+                      }
+                    />
+                    <div
+                      className="grid max-h-[164px] grid-cols-3 gap-1.5 overflow-y-auto pr-0.5"
+                      style={{ overscrollBehavior: 'contain' }}
+                    >
+                      {MOTION_CLIPS.map((clip) => {
+                        const active = activeLive2DMotionId === clip.id;
+                        return (
+                          <button
+                            key={clip.id}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => onLive2DMotionChange(active ? null : clip.id)}
+                            className="neeko-chip neeko-option neeko-tap truncate rounded-xl px-1.5 py-1.5 text-[11px] font-medium"
+                            title={`${clip.label}（${clip.duration.toFixed(1)}s）`}
+                          >
+                            {clip.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {vfxOverride && onVfxOverrideChange && (
+                <>
+                  <div className="neeko-divider-h" />
+                  <div className="space-y-2">
+                    <SectionHeading
+                      title="2D 情绪眼神 & 脸红特效"
+                      action={
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onVfxOverrideChange({ eye: null, head: null, forceBlushPout: false })
+                          }
+                          className="text-[11px] text-[var(--neeko-ink-muted)] hover:text-[var(--neeko-ink)]"
+                        >
+                          清除
+                        </button>
+                      }
+                    />
+                    <div className="grid grid-cols-2 gap-1.5">
                       {VFX_EYE_ITEMS.map((item) => {
                         const active = vfxOverride.eye === item.id;
                         return (
@@ -1313,11 +1130,7 @@ export function CreatorDrawer({
                                 eye: active ? null : item.id,
                               })
                             }
-                            className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-xl border py-1 text-[11px] font-medium ${
-                              active
-                                ? 'border-pink-300/70 bg-pink-500/30 text-white'
-                                : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
-                            }`}
+                            className="neeko-chip neeko-option neeko-tap rounded-xl py-2 text-xs font-medium"
                           >
                             {item.label}
                           </button>
@@ -1332,584 +1145,566 @@ export function CreatorDrawer({
                             forceBlushPout: !vfxOverride.forceBlushPout,
                           })
                         }
-                        className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-xl border py-1 text-[11px] font-medium ${
-                          vfxOverride.forceBlushPout
-                            ? 'border-rose-300/70 bg-rose-500/30 text-white'
-                            : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
-                        }`}
+                        className="neeko-chip neeko-option neeko-tap rounded-xl py-2 text-xs font-medium"
                       >
-                        脸红+嘟嘴
+                        脸红 + 嘟嘴
                       </button>
-                      {VFX_HEAD_ITEMS.map((item) => {
-                        const active = vfxOverride.head === item.id;
-                        return (
-                          <button
-                            key={item.id}
-                            type="button"
-                            aria-pressed={active}
-                            onClick={() =>
-                              onVfxOverrideChange({
-                                ...vfxOverride,
-                                head: active ? null : item.id,
-                              })
-                            }
-                            className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-xl border py-1 text-[11px] font-medium ${
-                              active
-                                ? 'border-amber-300/70 bg-amber-500/30 text-white'
-                                : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
-                            }`}
-                          >
-                            {item.label}
-                          </button>
-                        );
-                      })}
                     </div>
                   </div>
-                )}
-
-                {onMotionSlotChange && (
-                  <div className="space-y-1.5 pt-1 border-t border-white/10">
-                    <div className="text-[11px] text-slate-300">二期 `.vrma` 招牌动作试播</div>
-                    <div className="grid grid-cols-3 gap-1">
-                      {MOTION_PREVIEW_ITEMS.map((item) => {
-                        const active = activeMotionSlot === item.id;
-                        return (
-                          <button
-                            key={item.id}
-                            type="button"
-                            aria-pressed={active}
-                            onClick={() => onMotionSlotChange(item.id)}
-                            className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-xl border py-1 text-[11px] font-medium ${
-                              active
-                                ? 'border-indigo-300/70 bg-indigo-500/30 text-white'
-                                : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
-                            }`}
-                          >
-                            {item.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {stageDanceSection}
-
-            {/* Neon Theme & Weather Preview */}
-            <div className="space-y-2 rounded-2xl border border-white/10 bg-white/5 p-2.5">
-              <div className="text-[11px] text-slate-300">赛博奶油灯带主题</div>
-              <div className="grid grid-cols-4 gap-1.5">
-                {NEON_THEME_ITEMS.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    aria-pressed={neonTheme === item.id}
-                    onClick={() => onNeonThemeChange(item.id)}
-                    className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-xl border py-1 text-[11px] font-medium ${
-                      neonTheme === item.id
-                        ? 'border-pink-300/70 bg-pink-500/25 text-white'
-                        : 'border-white/10 bg-white/6 text-slate-300 hover:bg-white/10'
-                    }`}
-                  >
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-              <div className="pt-1 text-[11px] text-slate-300">窗外天气试玩</div>
-              <div className="grid grid-cols-5 gap-1">
-                {WEATHER_OVERRIDE_ITEMS.map((item) => (
-                  <button
-                    key={item.id ?? 'auto'}
-                    type="button"
-                    aria-pressed={weatherOverride === item.id}
-                    onClick={() => onWeatherOverrideChange(item.id)}
-                    className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-xl border py-1 text-[11px] font-medium ${
-                      weatherOverride === item.id
-                        ? 'border-sky-300/70 bg-sky-500/25 text-white'
-                        : 'border-white/10 bg-white/6 text-slate-300 hover:bg-white/10'
-                    }`}
-                  >
-                    {item.label}
-                  </button>
-                ))}
-              </div>
+                </>
+              )}
             </div>
+          )}
 
-            {/* Collapsible 9-in-1 LookDev QA Inspection Tooling (0 idle overhead when collapsed) */}
-            {onLookDevQaChange && (
-              <div className="rounded-2xl border border-amber-300/25 bg-white/5 p-2.5">
-                <button
-                  type="button"
-                  aria-expanded={qaOpen}
-                  aria-controls="creator-lookdev-qa-panel"
-                  onClick={() => setQaOpen((prev) => !prev)}
-                  className="neeko-option neeko-tap flex w-full items-center justify-between gap-2 rounded-xl px-2 py-1 text-left"
-                >
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span className="text-[11px] font-semibold text-amber-100">
-                      质感验收（LookDev QA）
-                    </span>
-                    <span className="shrink-0 rounded-full bg-amber-400/15 px-1.5 py-0.5 text-[10px] text-amber-200">
-                      9合1审片
-                    </span>
+          {/* TAB 2: LOOK & STAGE (3D MODE) */}
+          {activeTab === 'look' && !caps.is2D && (
+            <div className="space-y-5">
+              {/* Room Look & Atmosphere */}
+              {onLookDevQaChange && (
+                <div className="space-y-2">
+                  <SectionHeading title="房间光色氛围" />
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {(
+                      [
+                        ['original', '原光'],
+                        ['cream', '奶油月光'],
+                        ['neon', '霓虹猫系'],
+                        ['sunset', '暮光暖房'],
+                      ] as const
+                    ).map(([id, label]) => {
+                      const active =
+                        lookDevQa.lightingPreset === 'default' &&
+                        (lookDevQa.roomLook ?? 'cream') === id;
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() =>
+                            onLookDevQaChange({
+                              ...lookDevQa,
+                              lightingPreset: 'default',
+                              roomLook: id,
+                            })
+                          }
+                          className="neeko-chip neeko-option neeko-tap rounded-xl py-2 text-[11px] font-medium"
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
                   </div>
-                  <svg
-                    viewBox="0 0 12 12"
-                    aria-hidden="true"
-                    className={`h-3 w-3 shrink-0 text-slate-300 transition-transform duration-300 ${
-                      qaOpen ? 'rotate-90' : 'rotate-0'
-                    }`}
-                  >
-                    <path
-                      d="M4 2.5 8 6l-4 3.5"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.6"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  </svg>
-                </button>
+                </div>
+              )}
 
-                <div
-                  className={`grid transition-[grid-template-rows] duration-300 ease-out ${
-                    qaOpen ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'
-                  }`}
-                >
-                  <div
-                    id="creator-lookdev-qa-panel"
-                    className="min-h-0 overflow-hidden"
-                    inert={!qaOpen ? true : undefined}
-                    aria-hidden={!qaOpen}
-                  >
-                    <div className="mt-2.5 space-y-2.5 border-t border-white/10 pt-2.5">
-                    {/* 1. Room Lighting Preset */}
-                    <div>
-                      <div className="mb-1 text-[11px] text-slate-300">布光环境预设</div>
-                      <div className="grid grid-cols-4 gap-1">
-                        {(
-                          [
-                            { id: 'default', label: '默认' },
-                            { id: 'studio', label: LOOKDEV_LIGHTING_MATRIX.studio.label },
-                            { id: 'sunset_room', label: LOOKDEV_LIGHTING_MATRIX.sunset_room.label },
-                            { id: 'night_lamp', label: LOOKDEV_LIGHTING_MATRIX.night_lamp.label },
-                          ] as const
-                        ).map((item) => (
+              {/* Camera Director */}
+              <div className="space-y-2">
+                <SectionHeading
+                  title="多机位导演"
+                  meta={
+                    cameraMode === 'wide'
+                      ? 'FOV 46°'
+                      : cameraMode === 'free_orbit'
+                        ? '360°'
+                        : 'FOV 30°–32°'
+                  }
+                />
+                <div className="grid grid-cols-5 gap-1.5">
+                  {CAMERA_DIRECTOR_ITEMS.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      aria-pressed={cameraMode === item.id}
+                      onClick={() => onCameraModeChange(item.id)}
+                      className="neeko-chip neeko-option neeko-tap rounded-xl py-1.5 text-xs font-medium"
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Room Navigation, Roam Lock & Interactive Prop Guide */}
+              {(onGuideToZone || onAutonomousRoamChange || onTriggerRoomProp) && (
+                <>
+                  <div className="neeko-divider-h" />
+                  <div className="space-y-3">
+                    <SectionHeading
+                      title="房间位置引导 & 巡游"
+                      meta={autonomousRoam ? '自由漫步中' : '已定格当前区'}
+                      action={
+                        onAutonomousRoamChange ? (
                           <button
-                            key={item.id}
                             type="button"
-                            aria-pressed={lookDevQa.lightingPreset === item.id}
-                            onClick={() =>
-                              onLookDevQaChange({
-                                ...lookDevQa,
-                                lightingPreset: item.id as LookDevLightingPreset,
-                              })
-                            }
-                            className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-lg border py-1 text-[11px] font-medium ${
-                              lookDevQa.lightingPreset === item.id
-                                ? 'border-amber-300/75 bg-amber-400/25 text-white'
-                                : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+                            aria-pressed={!autonomousRoam}
+                            onClick={() => onAutonomousRoamChange(!autonomousRoam)}
+                            className={`neeko-option neeko-tap rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                              !autonomousRoam
+                                ? 'bg-[var(--neeko-accent-soft)] text-[var(--neeko-accent)] ring-1 ring-inset ring-[var(--neeko-accent-border)]'
+                                : 'text-[var(--neeko-ink-muted)] hover:text-[var(--neeko-ink)]'
                             }`}
                           >
-                            {item.label}
+                            {autonomousRoam ? '暂停巡游' : '恢复巡游'}
                           </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    {/* 1b. Rendering Pipeline Profile Preset (opt-in Anime v1_cal) */}
-                    {onRenderingProfileChange && (
-                      <div>
-                        <div className="mb-1 text-[10px] text-slate-300">渲染管线预设</div>
-                        <div className="grid grid-cols-2 gap-1.5">
-                          {(
-                            [
-                              { id: 'g7_anime', label: 'G7 顶配 (ACES)' },
-                              { id: 'g4_anime', label: 'G4 终版 (ACES)' },
-                              { id: 'anime_v1_aces', label: 'Anime v1 (ACES)' },
-                              { id: 'anime_v1_agx', label: 'Anime v1 (AgX)' },
-                              { id: 'baseline', label: '基线 (AgX)' },
-                            ] as const
-                          ).map((item) => (
+                        ) : null
+                      }
+                    />
+                    {onGuideToZone && (
+                      <div className="grid grid-cols-4 gap-1.5">
+                        {ROOM_ZONE_ITEMS.map((zone) => {
+                          const active = activeRoomZone === zone.id;
+                          return (
                             <button
-                              key={item.id}
+                              key={zone.id}
                               type="button"
-                              onClick={() => onRenderingProfileChange(item.id)}
-                              className={`rounded-lg border py-1 text-[10px] font-medium transition-colors ${
-                                renderingProfileId === item.id
-                                  ? 'border-fuchsia-300/75 bg-fuchsia-400/25 text-white'
-                                  : 'border-white/10 bg-white/5 text-slate-300'
-                              }`}
+                              aria-pressed={active}
+                              onClick={() => onGuideToZone(zone.id)}
+                              title={`引导 Neeko 步行前往${zone.label}（${zone.hint}）`}
+                              className="neeko-chip neeko-option neeko-tap flex flex-col items-center rounded-xl px-1.5 py-2 text-center"
                             >
-                              {item.label}
+                              <span className="text-[11px] font-semibold">{zone.label}</span>
+                              <span className="mt-0.5 text-[10px] text-[var(--neeko-ink-muted)]">
+                                {zone.hint}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                    {onTriggerRoomProp && (
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between text-[11px] text-[var(--neeko-ink-muted)]">
+                          <span>场景可交互家具</span>
+                          <span className="font-mono text-[10px]">{ROOM_PROP_ITEMS.length} 处 · 点按触发</span>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {ROOM_PROP_ITEMS.map((prop) => (
+                            <button
+                              key={prop.id}
+                              type="button"
+                              onClick={() => onTriggerRoomProp(prop.id)}
+                              className="neeko-chip neeko-option neeko-tap rounded-full px-2.5 py-1 text-[11px] font-medium"
+                            >
+                              {prop.label}
                             </button>
                           ))}
                         </div>
                       </div>
                     )}
+                  </div>
+                </>
+              )}
 
-                    {/* 2. ToneMapping Switch */}
-                    <div>
-                      <div className="mb-1 text-[11px] text-slate-300">ToneMapping 色调映射</div>
-                      <div className="grid grid-cols-3 gap-1.5">
-                        {(['AgX', 'Neutral', 'ACES'] as const).map((tm: LookDevToneMappingMode) => (
-                          <button
-                            key={tm}
-                            type="button"
-                            aria-pressed={lookDevQa.toneMapping === tm}
-                            onClick={() => onLookDevQaChange({ ...lookDevQa, toneMapping: tm })}
-                            className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-lg border py-1 text-[11px] font-medium ${
-                              lookDevQa.toneMapping === tm
-                                ? 'border-emerald-300/75 bg-emerald-400/25 text-white'
-                                : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
-                            }`}
-                          >
-                            {tm}
-                          </button>
-                        ))}
+              <div className="neeko-divider-h" />
+
+              {/* Precision Hairline Sliders */}
+              <div className="space-y-3">
+                <SectionHeading
+                  title="光影质感微调"
+                  action={
+                    <button
+                      type="button"
+                      onClick={onResetLookTuning}
+                      className="text-[11px] text-[var(--neeko-ink-muted)] hover:text-[var(--neeko-ink)]"
+                    >
+                      重置
+                    </button>
+                  }
+                />
+
+                <label className="block space-y-1">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-[var(--neeko-ink-secondary)]">色温偏移（冷 ↔ 暖）</span>
+                    <span className="font-mono text-[11px] tabular-nums text-[var(--neeko-ink)]">
+                      {lookTuning.warmthOffset >= 0 ? '+' : ''}
+                      {lookTuning.warmthOffset.toFixed(2)}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-1}
+                    max={1}
+                    step={0.05}
+                    value={lookTuning.warmthOffset}
+                    onChange={(e) =>
+                      onLookTuningChange({ ...lookTuning, warmthOffset: Number(e.target.value) })
+                    }
+                    style={rangeFillStyle(lookTuning.warmthOffset, -1, 1)}
+                    className="neeko-slider"
+                  />
+                </label>
+
+                <label className="block space-y-1">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-[var(--neeko-ink-secondary)]">边缘光 Rim Light</span>
+                    <span className="font-mono text-[11px] tabular-nums text-[var(--neeko-ink)]">
+                      {lookTuning.rimLightIntensity.toFixed(2)}x
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={2}
+                    step={0.05}
+                    value={lookTuning.rimLightIntensity}
+                    onChange={(e) =>
+                      onLookTuningChange({
+                        ...lookTuning,
+                        rimLightIntensity: Number(e.target.value),
+                      })
+                    }
+                    style={rangeFillStyle(lookTuning.rimLightIntensity, 0, 2)}
+                    className="neeko-slider"
+                  />
+                </label>
+
+                <label className="block space-y-1">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-[var(--neeko-ink-secondary)]">环境亮度倍率</span>
+                    <span className="font-mono text-[11px] tabular-nums text-[var(--neeko-ink)]">
+                      {lookTuning.brightnessMultiplier.toFixed(2)}x
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.5}
+                    max={1.5}
+                    step={0.05}
+                    value={lookTuning.brightnessMultiplier}
+                    onChange={(e) =>
+                      onLookTuningChange({
+                        ...lookTuning,
+                        brightnessMultiplier: Number(e.target.value),
+                      })
+                    }
+                    style={rangeFillStyle(lookTuning.brightnessMultiplier, 0.5, 1.5)}
+                    className="neeko-slider"
+                  />
+                </label>
+
+                <label className="block space-y-1">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-[var(--neeko-ink-secondary)]">MToon 阴影柔度</span>
+                    <span className="font-mono text-[11px] tabular-nums text-[var(--neeko-ink)]">
+                      {lookTuning.shadeSoftnessOffset >= 0 ? '+' : ''}
+                      {lookTuning.shadeSoftnessOffset.toFixed(2)}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-0.5}
+                    max={0.5}
+                    step={0.05}
+                    value={lookTuning.shadeSoftnessOffset}
+                    onChange={(e) =>
+                      onLookTuningChange({
+                        ...lookTuning,
+                        shadeSoftnessOffset: Number(e.target.value),
+                      })
+                    }
+                    style={rangeFillStyle(lookTuning.shadeSoftnessOffset, -0.5, 0.5)}
+                    className="neeko-slider"
+                  />
+                </label>
+              </div>
+
+              <div className="neeko-divider-h" />
+
+              {/* Outfit, Accessories, VFX & Motion */}
+              {outfitVisibility && onOutfitVisibilityChange && (
+                <div className="space-y-3">
+                  <SectionHeading
+                    title="换装与饰品"
+                    action={
+                      <div className="flex gap-1">
+                        <button
+                          type="button"
+                          aria-pressed={outfit === 'work'}
+                          onClick={() => {
+                            onOutfitVisibilityChange({ ...DEFAULT_WORK_OUTFIT });
+                            onOutfitChange?.('work');
+                          }}
+                          className="neeko-chip neeko-option rounded-full px-2.5 py-1 text-[11px] font-medium"
+                        >
+                          写码
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={outfit === 'off_duty'}
+                          onClick={() => {
+                            onOutfitVisibilityChange({ ...DEFAULT_OFF_DUTY_OUTFIT });
+                            onOutfitChange?.('off_duty');
+                          }}
+                          className="neeko-chip neeko-option rounded-full px-2.5 py-1 text-[11px] font-medium"
+                        >
+                          休闲
+                        </button>
                       </div>
-                    </div>
+                    }
+                  />
 
-                    {/* 3. Turntable Key Light */}
-                    <div className="space-y-1.5 rounded-xl bg-black/20 p-2">
-                      <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
-                        <span className="text-slate-300 tabular-nums">
-                          打光转盘方位 {Math.round(lookDevQa.turntableAzimuthDeg)}° / 仰角{' '}
-                          {Math.round(lookDevQa.turntableElevationDeg)}°
-                        </span>
-                        <div className="flex gap-1">
-                          <button
-                            type="button"
-                            aria-pressed={lookDevQa.turntableAutoSpin}
-                            onClick={() =>
-                              onLookDevQaChange({
-                                ...lookDevQa,
-                                turntableAutoSpin: !lookDevQa.turntableAutoSpin,
-                              })
-                            }
-                            className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-md px-1.5 py-0.5 text-[11px] ${
-                              lookDevQa.turntableAutoSpin
-                                ? 'bg-amber-400/30 text-amber-100'
-                                : 'bg-white/10 text-slate-300 hover:bg-white/15'
-                            }`}
-                          >
-                            {lookDevQa.turntableAutoSpin ? '转盘旋转中' : '自动旋转'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onLookDevQaChange({
-                                ...lookDevQa,
-                                turntableAzimuthDeg: 36,
-                                turntableElevationDeg: 44,
-                                turntableAutoSpin: false,
-                              })
-                            }
-                            className="neeko-option neeko-tap inline-flex items-center justify-center rounded-md bg-white/10 px-1.5 py-0.5 text-[11px] text-slate-300 hover:bg-white/15"
-                          >
-                            3/4角
-                          </button>
-                        </div>
-                      </div>
-                      <input
-                        type="range"
-                        aria-label="打光转盘方位角"
-                        min={0}
-                        max={360}
-                        step={1}
-                        value={lookDevQa.turntableAzimuthDeg}
-                        onChange={(e) =>
-                          onLookDevQaChange({
-                            ...lookDevQa,
-                            turntableAzimuthDeg: Number(e.target.value),
-                            turntableAutoSpin: false,
-                          })
-                        }
-                        style={rangeFillStyle(lookDevQa.turntableAzimuthDeg, 0, 360, '#fcd34d')}
-                        className="neeko-slider"
-                      />
-                      <input
-                        type="range"
-                        aria-label="打光转盘仰角"
-                        min={10}
-                        max={75}
-                        step={1}
-                        value={lookDevQa.turntableElevationDeg}
-                        onChange={(e) =>
-                          onLookDevQaChange({
-                            ...lookDevQa,
-                            turntableElevationDeg: Number(e.target.value),
-                          })
-                        }
-                        style={rangeFillStyle(lookDevQa.turntableElevationDeg, 10, 75, '#fcd34d')}
-                        className="neeko-slider"
-                      />
-                    </div>
-
-                    {/* 4. Camera FOV Compare */}
-                    <div>
-                      <div className="mb-1 text-[11px] text-slate-300">相机焦段 (等距补偿)</div>
-                      <div className="grid grid-cols-4 gap-1">
-                        {(
-                          [
-                            { id: null, label: '自动' },
-                            { id: 28, label: '28° 特写' },
-                            { id: 34, label: '34° 标准' },
-                            { id: 45, label: '45° 广角' },
-                          ] as ReadonlyArray<{ id: LookDevFovPreset | null; label: string }>
-                        ).map((item) => (
-                          <button
-                            key={String(item.id)}
-                            type="button"
-                            aria-pressed={lookDevQa.fovOverride === item.id}
-                            onClick={() => onLookDevQaChange({ ...lookDevQa, fovOverride: item.id })}
-                            className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-lg border py-1 text-[11px] font-medium ${
-                              lookDevQa.fovOverride === item.id
-                                ? 'border-sky-300/75 bg-sky-400/25 text-white'
-                                : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
-                            }`}
-                          >
-                            {item.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    {/* 5 & 6. View Mode & Grayscale Value Check */}
-                    <div>
-                      <div className="mb-1 text-[11px] text-slate-300">审片视图 & 素描明度</div>
-                      <div className="grid grid-cols-4 gap-1">
-                        {(
-                          [
-                            { id: 'normal', label: '正常着色' },
-                            { id: 'silhouette', label: '纯黑剪影' },
-                            { id: 'unlit', label: '无光色块' },
-                          ] as ReadonlyArray<{ id: LookDevViewMode; label: string }>
-                        ).map((item) => (
+                  {!vrmAsset || availableOutfitNodes.length > 0 ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {availableOutfitNodes.map((item) => {
+                        const active = outfitVisibility[item.id];
+                        return (
                           <button
                             key={item.id}
                             type="button"
-                            aria-pressed={lookDevQa.viewMode === item.id}
-                            onClick={() => onLookDevQaChange({ ...lookDevQa, viewMode: item.id })}
-                            className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-lg border py-1 text-[11px] font-medium ${
-                              lookDevQa.viewMode === item.id
-                                ? 'border-purple-300/75 bg-purple-400/25 text-white'
-                                : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
-                            }`}
+                            aria-pressed={active}
+                            onClick={() =>
+                              onOutfitVisibilityChange({
+                                ...outfitVisibility,
+                                [item.id]: !active,
+                              })
+                            }
+                            className="neeko-chip neeko-option neeko-tap min-w-[54px] flex-1 rounded-xl px-2 py-1.5 text-[11px] font-medium"
+                          >
+                            {item.label}
+                          </button>
+                        );
+                      })}
+                      {onBadgeThinkingPulseChange && (
+                        <button
+                          type="button"
+                          aria-pressed={badgeThinkingPulse}
+                          onClick={() => onBadgeThinkingPulseChange(!badgeThinkingPulse)}
+                          className="neeko-chip neeko-option neeko-tap min-w-[54px] flex-1 rounded-xl px-2 py-1.5 text-[11px] font-medium"
+                        >
+                          呼吸
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-[var(--neeko-ink-muted)]">
+                      当前模型未配置独立饰品节点
+                    </p>
+                  )}
+
+                  {vfxOverride && onVfxOverrideChange && (
+                    <div className="space-y-2 pt-1">
+                      <SectionHeading
+                        title="漫画眼神 & 头顶特效"
+                        action={
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onVfxOverrideChange({ eye: null, head: null, forceBlushPout: false })
+                            }
+                            className="text-[11px] text-[var(--neeko-ink-muted)] hover:text-[var(--neeko-ink)]"
+                          >
+                            清除
+                          </button>
+                        }
+                      />
+                      <div className="grid grid-cols-4 gap-1.5">
+                        {VFX_EYE_ITEMS.map((item) => (
+                          <button
+                            key={item.id}
+                            type="button"
+                            aria-pressed={vfxOverride.eye === item.id}
+                            onClick={() =>
+                              onVfxOverrideChange({
+                                ...vfxOverride,
+                                eye: vfxOverride.eye === item.id ? null : item.id,
+                              })
+                            }
+                            className="neeko-chip neeko-option neeko-tap rounded-xl py-1.5 text-[11px] font-medium"
                           >
                             {item.label}
                           </button>
                         ))}
                         <button
                           type="button"
-                          aria-pressed={lookDevQa.grayscale}
+                          aria-pressed={vfxOverride.forceBlushPout}
                           onClick={() =>
-                            onLookDevQaChange({ ...lookDevQa, grayscale: !lookDevQa.grayscale })
+                            onVfxOverrideChange({
+                              ...vfxOverride,
+                              forceBlushPout: !vfxOverride.forceBlushPout,
+                            })
                           }
-                          className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-lg border py-1 text-[11px] font-medium ${
-                            lookDevQa.grayscale
-                              ? 'border-white/80 bg-white/30 text-white'
-                              : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
-                          }`}
+                          className="neeko-chip neeko-option neeko-tap rounded-xl py-1.5 text-[11px] font-medium"
                         >
-                          黑白素描
+                          脸红嘟嘴
                         </button>
-                      </div>
-                    </div>
-
-                    {/* 7 & 8. Face Shadow Mask & Bloom Guard */}
-                    <div className="grid grid-cols-2 gap-1.5">
-                      <button
-                        type="button"
-                        aria-pressed={!lookDevQa.faceReceiveShadow}
-                        onClick={() =>
-                          onLookDevQaChange({
-                            ...lookDevQa,
-                            faceReceiveShadow: !lookDevQa.faceReceiveShadow,
-                          })
-                        }
-                        className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-lg border py-1 text-[11px] font-medium ${
-                          !lookDevQa.faceReceiveShadow
-                            ? 'border-pink-300/70 bg-pink-400/20 text-white'
-                            : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
-                        }`}
-                      >
-                        脸部影遮罩：{lookDevQa.faceReceiveShadow ? '开影' : '隔离'}
-                      </button>
-                      <button
-                        type="button"
-                        aria-pressed={lookDevQa.bloomGuard}
-                        onClick={() =>
-                          onLookDevQaChange({ ...lookDevQa, bloomGuard: !lookDevQa.bloomGuard })
-                        }
-                        className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-lg border py-1 text-[11px] font-medium ${
-                          lookDevQa.bloomGuard
-                            ? 'border-cyan-300/70 bg-cyan-400/25 text-white'
-                            : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
-                        }`}
-                      >
-                        Bloom护盾：{lookDevQa.bloomGuard ? '限幅中' : '关闭'}
-                      </button>
-                    </div>
-
-                    {/* 8b. Face SDF + 2D SSS & Procedural IBL A/B Toggles */}
-                    <div className="grid grid-cols-2 gap-1.5">
-                      <button
-                        type="button"
-                        aria-pressed={lookDevQa.faceSdfEnabled}
-                        onClick={() =>
-                          onLookDevQaChange({
-                            ...lookDevQa,
-                            faceSdfEnabled: !lookDevQa.faceSdfEnabled,
-                          })
-                        }
-                        className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-lg border py-1 text-[11px] font-medium ${
-                          lookDevQa.faceSdfEnabled
-                            ? 'border-rose-300/70 bg-rose-400/25 text-white'
-                            : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
-                        }`}
-                      >
-                        Face SDF：{lookDevQa.faceSdfEnabled ? '开启' : '关闭'}
-                      </button>
-                      <button
-                        type="button"
-                        aria-pressed={lookDevQa.iblEnabled}
-                        onClick={() =>
-                          onLookDevQaChange({
-                            ...lookDevQa,
-                            iblEnabled: !lookDevQa.iblEnabled,
-                          })
-                        }
-                        className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-lg border py-1 text-[11px] font-medium ${
-                          lookDevQa.iblEnabled
-                            ? 'border-sky-300/70 bg-sky-400/25 text-white'
-                            : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
-                        }`}
-                      >
-                        环境 IBL：{lookDevQa.iblEnabled ? '开启' : '关闭'}
-                      </button>
-                    </div>
-
-                    {lookDevQa.faceSdfEnabled && (
-                      <div className="grid grid-cols-2 gap-2">
-                        <label className="flex flex-col gap-0.5 text-[11px] text-slate-300">
-                          <span className="flex justify-between gap-1">
-                            <span>SDF 柔度</span>
-                            <span className="min-w-[2.75rem] text-right font-mono text-slate-200 tabular-nums">
-                              {lookDevQa.faceSdfSoftness.toFixed(3)}
-                            </span>
-                          </span>
-                          <input
-                            type="range"
-                            min={0.01}
-                            max={0.2}
-                            step={0.005}
-                            value={lookDevQa.faceSdfSoftness}
-                            onChange={(e) =>
-                              onLookDevQaChange({
-                                ...lookDevQa,
-                                faceSdfSoftness: Number(e.target.value),
-                              })
-                            }
-                            style={rangeFillStyle(lookDevQa.faceSdfSoftness, 0.01, 0.2, '#fda4af')}
-                            className="neeko-slider"
-                          />
-                        </label>
-                        <label className="flex flex-col gap-0.5 text-[11px] text-slate-300">
-                          <span className="flex justify-between gap-1">
-                            <span>2D SSS 强度</span>
-                            <span className="min-w-[2.75rem] text-right font-mono text-slate-200 tabular-nums">
-                              {lookDevQa.faceSdfSssIntensity.toFixed(2)}
-                            </span>
-                          </span>
-                          <input
-                            type="range"
-                            min={0}
-                            max={0.8}
-                            step={0.02}
-                            value={lookDevQa.faceSdfSssIntensity}
-                            onChange={(e) =>
-                              onLookDevQaChange({
-                                ...lookDevQa,
-                                faceSdfSssIntensity: Number(e.target.value),
-                              })
-                            }
-                            style={rangeFillStyle(lookDevQa.faceSdfSssIntensity, 0, 0.8, '#fcd34d')}
-                            className="neeko-slider"
-                          />
-                        </label>
-                      </div>
-                    )}
-
-                    {/* 9. Physics & CrossFade TimeScale */}
-                    <div className="flex items-center justify-between gap-1.5">
-                      <span className="shrink-0 text-[11px] text-slate-300">慢放验收</span>
-                      <div className="grid min-w-0 flex-1 grid-cols-4 gap-1">
-                        {([1, 0.5, 0.2, 0.1] as const).map((ts) => (
+                        {VFX_HEAD_ITEMS.map((item) => (
                           <button
-                            key={ts}
+                            key={item.id}
                             type="button"
-                            aria-pressed={Math.abs(lookDevQa.timeScale - ts) < 0.01}
-                            onClick={() => onLookDevQaChange({ ...lookDevQa, timeScale: ts })}
-                            className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-lg border py-1 text-[11px] font-medium ${
-                              Math.abs(lookDevQa.timeScale - ts) < 0.01
-                                ? 'border-indigo-300/75 bg-indigo-400/25 text-white'
-                                : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
-                            }`}
+                            aria-pressed={vfxOverride.head === item.id}
+                            onClick={() =>
+                              onVfxOverrideChange({
+                                ...vfxOverride,
+                                head: vfxOverride.head === item.id ? null : item.id,
+                              })
+                            }
+                            className="neeko-chip neeko-option neeko-tap rounded-xl py-1.5 text-[11px] font-medium"
                           >
-                            {ts}x
+                            {item.label}
                           </button>
                         ))}
                       </div>
-                      {onResetLookDevQa && (
-                        <button
-                          type="button"
-                          onClick={onResetLookDevQa}
-                          className="neeko-option neeko-tap inline-flex shrink-0 items-center justify-center rounded-lg border border-white/15 bg-white/10 px-2 py-1 text-[11px] text-slate-200 hover:bg-white/20 active:bg-white/25"
-                        >
-                          重置验收
-                        </button>
-                      )}
                     </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
+                  )}
 
-            {/* Local VRM Hot-Swap */}
-            <div className="rounded-2xl border border-white/10 bg-white/5 p-3 space-y-2">
-              <div className="flex items-center justify-between gap-2 text-[11px]">
-                <span className="shrink-0 text-slate-300">当前躯体</span>
-                <span className="max-w-[65%] truncate font-medium text-slate-100 tabular-nums">
-                  {vrmAsset
-                    ? `VRM ${vrmAsset.metaVersion}.x · ${vrmAsset.name}`
-                    : '内置三渲二风格化占位体'}
-                </span>
-              </div>
-              {vrmAsset && (
-                <div className="text-[11px] text-slate-400 tabular-nums">
-                  身高 {vrmAsset.metrics.height.toFixed(2)}m · MToon 材质 {vrmAsset.mtoonSnapshots.length} 个
-                  {vrmAsset.expressionBindings.hasNativeBlush
-                    ? ` · 脸红表情已匹配 (${vrmAsset.expressionBindings.channels.blush})`
-                    : ' · 脸红/撇嘴已启用标准微表情合成降级'}
+                  {onMotionSlotChange && (
+                    <div className="space-y-2 pt-1">
+                      <SectionHeading
+                        title="招牌动作试播"
+                        meta={`${resolvedMotionSlots.length} 项`}
+                      />
+                      <div className="grid grid-cols-4 gap-1.5">
+                        {resolvedMotionSlots.map((item) => (
+                          <button
+                            key={item.id}
+                            type="button"
+                            aria-pressed={activeMotionSlot === item.id}
+                            onClick={() => onMotionSlotChange(item.id)}
+                            title={item.loaded ? `${item.label}（VRMA 就绪）` : `${item.label}（程序动画回退）`}
+                            className={`neeko-chip neeko-option neeko-tap truncate rounded-xl px-1 py-1.5 text-[11px] font-medium ${
+                              item.loaded ? '' : 'opacity-75'
+                            }`}
+                          >
+                            {item.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 
-              {onCharacterSetChange && (
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between text-[11px] text-slate-400">
-                    <span>角色形象套装（2D + 3D 联动）</span>
-                    {((live2dSetId === 'v3' && neekoModelId === 'g7') ||
-                      (live2dSetId === 'classic-v2' && neekoModelId === 'v3')) && (
-                      <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-amber-200">
-                        当前混搭
-                      </span>
+              {onStageDanceChange && (stageDanceOptions.length > 0 || onPickVrmaFile) && (
+                <>
+                  <div className="neeko-divider-h" />
+                  <div className="space-y-2">
+                    <SectionHeading
+                      title="中央舞台舞蹈 & VRMA"
+                      meta={stageDanceOptions.length > 0 ? `${stageDanceOptions.length} 首` : undefined}
+                      action={
+                        <div className="flex items-center gap-2">
+                          {onPickVrmaFile && (
+                            <button
+                              type="button"
+                              onClick={() => vrmaInputRef.current?.click()}
+                              className="text-[11px] font-medium text-[var(--neeko-accent)] hover:underline"
+                            >
+                              + 载入 .vrma
+                            </button>
+                          )}
+                          {activeStageDance && (
+                            <button
+                              type="button"
+                              onClick={() => onStageDanceChange(null)}
+                              className="text-[11px] font-medium text-[var(--neeko-danger)]"
+                            >
+                              停止
+                            </button>
+                          )}
+                        </div>
+                      }
+                    />
+                    {onPickVrmaFile && (
+                      <input
+                        ref={vrmaInputRef}
+                        type="file"
+                        accept=".vrma"
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = '';
+                          if (file) {
+                            onPickVrmaFile(file);
+                          }
+                        }}
+                      />
+                    )}
+                    {stageDanceOptions.length > 0 ? (
+                      <div className="grid grid-cols-2 gap-2">
+                        {stageDanceOptions.map((item) => {
+                          const active = activeStageDance === item.id;
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              aria-pressed={active}
+                              onClick={() => onStageDanceChange(active ? null : item.id)}
+                              className="neeko-chip neeko-option neeko-tap flex items-center justify-between gap-1.5 rounded-xl px-3 py-2 text-left text-xs font-medium"
+                            >
+                              <span className="truncate">{item.label}</span>
+                              {item.isCustom && (
+                                <span className="shrink-0 font-mono text-[10px] text-[var(--neeko-ink-muted)]">
+                                  本地
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-[var(--neeko-ink-muted)]">
+                        暂未发现舞台舞曲，可点击右上角载入本地 `.vrma` 或直接拖入窗口。
+                      </p>
                     )}
                   </div>
-                  <div className="grid grid-cols-2 gap-1.5">
+                </>
+              )}
+
+              <div className="neeko-divider-h" />
+
+              {/* Neon Theme & Weather */}
+              <div className="space-y-3">
+                <div className="space-y-2">
+                  <SectionHeading title="灯带主题" />
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {NEON_THEME_ITEMS.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        aria-pressed={neonTheme === item.id}
+                        onClick={() => onNeonThemeChange(item.id)}
+                        className="neeko-chip neeko-option neeko-tap rounded-xl py-1.5 text-[11px] font-medium"
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  <SectionHeading title="窗外天气" />
+                  <div className="grid grid-cols-5 gap-1.5">
+                    {WEATHER_OVERRIDE_ITEMS.map((item) => (
+                      <button
+                        key={item.id ?? 'auto'}
+                        type="button"
+                        aria-pressed={weatherOverride === item.id}
+                        onClick={() => onWeatherOverrideChange(item.id)}
+                        className="neeko-chip neeko-option neeko-tap rounded-xl py-1.5 text-[11px] font-medium"
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="neeko-divider-h" />
+
+              {/* Model & VRM Hot-Swap (Includes developer built-in sample switcher) */}
+              <div className="space-y-3">
+                <SectionHeading
+                  title="模型与 VRM 试穿"
+                  meta={vrmAsset ? `VRM ${vrmAsset.metaVersion}.x` : '占位体'}
+                />
+                {vrmAsset && (
+                  <p className="text-[11px] tabular-nums text-[var(--neeko-ink-muted)]">
+                    {vrmAsset.name} · 身高 {vrmAsset.metrics.height.toFixed(2)}m · MToon{' '}
+                    {vrmAsset.mtoonSnapshots.length}
+                  </p>
+                )}
+
+                {onCharacterSetChange && (
+                  <div className="grid grid-cols-2 gap-2">
                     {(
                       [
                         { id: 'v3', label: 'Neeko v3（默认）' },
@@ -1927,341 +1722,933 @@ export function CreatorDrawer({
                           disabled={vrmLoading}
                           aria-pressed={selected}
                           onClick={() => onCharacterSetChange(preset.id)}
-                          className={`neeko-option neeko-tap inline-flex items-center justify-center rounded-xl border py-1.5 text-[11px] font-medium disabled:opacity-50 ${
-                            selected
-                              ? 'border-sky-300/70 bg-sky-500/25 text-white'
-                              : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
-                          }`}
+                          className="neeko-chip neeko-option neeko-tap rounded-xl py-2 text-[11px] font-medium disabled:opacity-50"
                         >
                           {preset.label}
                         </button>
                       );
                     })}
                   </div>
-                </div>
-              )}
-
-              {onNeekoModelChange && (
-                <div className="space-y-1">
-                  <div className="text-[11px] text-slate-400">独立切换 3D VRM 模型</div>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {(
-                      [
-                        { id: 'v3', label: 'Neeko v3（默认）', sizeLabel: '19 MB' },
-                        { id: 'g7', label: 'G7 经典', sizeLabel: '24 MB' },
-                      ] as const
-                    ).map((option) => {
-                      const selected = neekoModelId === option.id;
-                      const missing = neekoModelAvailability?.[option.id] === 'missing';
-                      return (
-                        <button
-                          key={option.id}
-                          type="button"
-                          disabled={vrmLoading}
-                          aria-pressed={selected}
-                          onClick={() => onNeekoModelChange(option.id)}
-                          className={`neeko-option neeko-tap inline-flex flex-col items-center justify-center gap-0.5 rounded-xl border py-1.5 text-[11px] font-medium disabled:opacity-50 ${
-                            selected
-                              ? 'border-indigo-300/70 bg-indigo-500/30 text-white'
-                              : missing
-                                ? 'border-amber-400/25 bg-amber-500/10 text-amber-100 hover:bg-amber-500/15'
-                                : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
-                          }`}
-                        >
-                          <span>{option.label}</span>
-                          {missing && (
-                            <span className="text-[10px] font-normal text-amber-300/90">
-                              未下载 · {option.sizeLabel}
-                            </span>
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              <input
-                ref={fileInputRef}
-                type="file"
-                className="hidden"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  e.target.value = '';
-                  if (file) {
-                    onPickVrmFile(file);
-                  }
-                }}
-              />
-
-              <div className="flex gap-2 pt-0.5">
-                <button
-                  type="button"
-                  disabled={vrmLoading}
-                  aria-busy={vrmLoading}
-                  onClick={() => fileInputRef.current?.click()}
-                  className="neeko-option neeko-tap inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-indigo-300/40 bg-indigo-500/25 py-2 text-xs font-medium text-indigo-100 hover:bg-indigo-500/35 active:bg-indigo-500/40 disabled:opacity-50"
-                >
-                  {vrmLoading && <span className="neeko-spinner" aria-hidden="true" />}
-                  <span>{vrmLoading ? '解析模型中…' : '选择本地 .vrm 试穿'}</span>
-                </button>
-                {vrmAsset && (
-                  <button
-                    type="button"
-                    onClick={onResetToPlaceholder}
-                    className="neeko-option neeko-tap inline-flex items-center justify-center rounded-xl border border-white/12 bg-white/8 px-3 py-2 text-xs font-medium text-slate-300 hover:bg-white/12 active:bg-white/15"
-                  >
-                    还原占位体
-                  </button>
                 )}
-              </div>
-              <p className="text-[11px] text-slate-400">
-                支持 VRM 1.0 / 0.x 原子热替换；桌面端也可直接拖入 .vrm 文件，或放置至 public/models/neeko_v3.vrm（经典 G7 为 neeko_g4_v2.vrm）。
-              </p>
-            </div>
 
-            <button
-              type="button"
-              onClick={onResetLookTuning}
-              className="neeko-option neeko-tap inline-flex w-full items-center justify-center rounded-xl border border-white/12 bg-white/8 py-2 text-xs font-medium text-slate-200 hover:bg-white/12 active:bg-white/15"
-            >
-              恢复默认质感参数
-            </button>
-          </div>
-        )}
+                {onSelectVrmCatalogEntry ? (
+                  <div className="space-y-2">
+                    <SectionHeading
+                      title="3D 模型列表（动态读取）"
+                      meta={`${vrmCatalog.length} 个`}
+                      action={
+                        onRefreshCatalogs ? (
+                          <button
+                            type="button"
+                            onClick={onRefreshCatalogs}
+                            className="text-[11px] text-[var(--neeko-ink-muted)] hover:text-[var(--neeko-ink)]"
+                          >
+                            刷新列表
+                          </button>
+                        ) : null
+                      }
+                    />
+                    <div className="grid grid-cols-2 gap-2">
+                      {vrmCatalog.map((entry) => {
+                        const selected = !activeLocalVrmId && resolvedActiveVrmId === entry.id;
+                        const availability =
+                          vrmAvailability?.[entry.id] ??
+                          (entry.id === 'v3' || entry.id === 'g7'
+                            ? neekoModelAvailability?.[entry.id]
+                            : undefined) ??
+                          'unknown';
+                        const missing = availability === 'missing';
+                        const sizeText =
+                          entry.sizeMb !== null ? `${entry.sizeMb.toFixed(1)} MB` : '内置样模';
+                        return (
+                          <button
+                            key={entry.id}
+                            type="button"
+                            disabled={!rendererReady || vrmLoading || modelSwitching}
+                            aria-pressed={selected}
+                            onClick={() => onSelectVrmCatalogEntry(entry)}
+                            title={entry.label}
+                            className="neeko-chip neeko-option neeko-tap flex flex-col items-start rounded-xl px-3 py-2 text-left disabled:opacity-50"
+                          >
+                            <span className="w-full truncate text-[11px] font-semibold">
+                              {entry.shortLabel}
+                            </span>
+                            <span
+                              className={`mt-0.5 font-mono text-[10px] tabular-nums ${
+                                missing
+                                  ? 'text-[var(--neeko-warn)]'
+                                  : 'text-[var(--neeko-ink-muted)]'
+                              }`}
+                            >
+                              {missing ? `未下载 · ${sizeText}` : sizeText}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
 
-        {activeTab === 'voice' && (
-          <div className="space-y-3">
-            {/* Lip-Sync Sources */}
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                aria-pressed={simulatedSpeech}
-                onClick={() => onSimulatedSpeechChange(!simulatedSpeech)}
-                className={`neeko-option rounded-2xl border px-3 py-2.5 text-left ${
-                  simulatedSpeech
-                    ? 'border-indigo-300/70 bg-indigo-500/30 text-white'
-                    : 'border-white/10 bg-white/6 text-slate-200 hover:bg-white/10'
-                }`}
-              >
-                <div className="text-xs font-semibold">模拟说话口型</div>
-                <div className="mt-0.5 text-[11px] text-slate-300">
-                  {simulatedSpeech ? '运行中（纯静音语流）' : '纯离线 · HTTP 可用'}
-                </div>
-              </button>
-
-              <button
-                type="button"
-                disabled={micPending}
-                aria-busy={micPending || undefined}
-                aria-pressed={micActive}
-                onClick={onToggleMic}
-                className={`neeko-option rounded-2xl border px-3 py-2.5 text-left ${
-                  micPending
-                    ? 'neeko-busy border-emerald-300/40 bg-emerald-500/15 text-emerald-50 disabled:opacity-80'
-                    : micActive
-                      ? 'border-emerald-300/70 bg-emerald-500/25 text-emerald-100'
-                      : 'border-white/10 bg-white/6 text-slate-200 hover:bg-white/10'
-                }`}
-              >
-                <div className="text-xs font-semibold">麦克风实时口型</div>
-                <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-300">
-                  {micPending && <span className="neeko-spinner" aria-hidden="true" />}
-                  <span>
-                    {micPending
-                      ? '请求麦克风…'
-                      : micActive
-                        ? '采集中（点击关闭）'
-                        : '需 HTTPS / localhost'}
-                  </span>
-                </div>
-              </button>
-            </div>
-
-            {/* 5-Vowel Hold-to-Test Strip (Guaranteed Release on Interrupt) */}
-            <div className="rounded-2xl border border-white/10 bg-white/5 p-2.5">
-              <div className="mb-2 flex items-center justify-between gap-2 text-[11px] text-slate-300">
-                <span>单音素按住验收（松手自动闭合）</span>
-                <span
-                  key={activeManualViseme ?? 'sil'}
-                  className="neeko-text-enter min-w-[2rem] text-right font-mono text-[11px] text-indigo-200 tabular-nums"
-                >
-                  {activeManualViseme ?? 'sil'}
-                </span>
-              </div>
-              <div className="grid grid-cols-5 gap-1.5">
-                {VOWEL_VISEMES.map((vowel) => (
-                  <HoldVowelButton
-                    key={vowel}
-                    vowel={vowel}
-                    active={activeManualViseme === vowel}
-                    enabled={open && activeTab === 'voice'}
-                    onManualVisemeChange={onManualVisemeChange}
-                  />
-                ))}
-              </div>
-            </div>
-
-            {voiceState && (
-              <div className="rounded-2xl border border-white/10 bg-white/5 p-3 space-y-2 text-[11px]">
-                <div className="flex items-center justify-between gap-2 font-medium text-slate-100">
-                  <span className="shrink-0">语音编排遥测</span>
-                  <span className="min-w-0 max-w-[62%] truncate text-right font-mono text-[11px] text-emerald-300 tabular-nums">
-                    turnId #{voiceState.telemetry.turnId} · {voiceState.status}
-                  </span>
-                </div>
-                <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] text-slate-300">
-                  <div>
-                    气口词触发：
-                    <span className="font-mono text-slate-100 tabular-nums">
-                      {voiceState.telemetry.fillerTriggered
-                        ? `是 (${voiceState.telemetry.fillerId ?? '-'})`
-                        : '否'}
-                    </span>
-                  </div>
-                  <div>
-                    首声耗时：
-                    <span className="font-mono text-slate-100 tabular-nums">
-                      气口{' '}
-                      <span className="inline-block min-w-[2.75rem]">
-                        {voiceState.telemetry.fillerFirstSoundMs !== null
-                          ? `${voiceState.telemetry.fillerFirstSoundMs}ms`
-                          : '--'}
-                      </span>{' '}
-                      / TTS{' '}
-                      <span className="inline-block min-w-[2.75rem]">
-                        {voiceState.telemetry.ttsFirstPacketMs !== null
-                          ? `${voiceState.telemetry.ttsFirstPacketMs}ms`
-                          : '--'}
-                      </span>
-                    </span>
-                  </div>
-                  <div className="col-span-2 truncate">
-                    3D Directive ({voiceState.telemetry.directiveSource ?? 'none'})：
-                    <span className="font-mono text-indigo-200 tabular-nums">
-                      {voiceState.telemetry.directive
-                        ? JSON.stringify(voiceState.telemetry.directive)
-                        : '—'}
-                    </span>
-                  </div>
-                  <div className="col-span-2">
-                    护栏拦截/降级：
-                    <span className="font-mono text-amber-200 tabular-nums">
-                      {voiceState.telemetry.guardFlags.length > 0
-                        ? voiceState.telemetry.guardFlags.join(', ')
-                        : '无'}
-                    </span>
-                    {voiceState.telemetry.insertedPauseMs !== null && (
-                      <span className="ml-2 inline-block min-w-[4.5rem] font-mono text-slate-400 tabular-nums">
-                        (换气 {voiceState.telemetry.insertedPauseMs}ms)
-                      </span>
+                    {localVrmEntries.length > 0 && onSelectLocalVrm && (
+                      <div className="space-y-1.5 pt-1">
+                        <SectionHeading
+                          title="本次已载入的本地模型"
+                          meta={`${localVrmEntries.length} 个`}
+                        />
+                        <div className="grid grid-cols-2 gap-2">
+                          {localVrmEntries.map((localEntry) => {
+                            const selected = activeLocalVrmId === localEntry.id;
+                            return (
+                              <button
+                                key={localEntry.id}
+                                type="button"
+                                disabled={!rendererReady || vrmLoading || modelSwitching}
+                                aria-pressed={selected}
+                                onClick={() => onSelectLocalVrm(localEntry)}
+                                className="neeko-chip neeko-option neeko-tap flex flex-col items-start rounded-xl px-3 py-2 text-left disabled:opacity-50"
+                              >
+                                <span className="w-full truncate text-[11px] font-semibold">
+                                  {localEntry.label}
+                                </span>
+                                <span className="mt-0.5 font-mono text-[10px] tabular-nums text-[var(--neeko-ink-muted)]">
+                                  本地 · {localEntry.sizeMb.toFixed(1)} MB
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
                     )}
                   </div>
-                  <div>
-                    网关路由原因：
-                    <span className="font-mono text-slate-100 tabular-nums">
-                      {voiceState.telemetry.fillerRouteReason ?? '—'}
-                    </span>
-                  </div>
-                  <div>
-                    播放结果：
-                    <span className="font-mono text-emerald-200 tabular-nums">
-                      {voiceState.telemetry.fillerPlaybackReason ?? '—'}
-                    </span>
-                  </div>
-                  <div className="col-span-2">
-                    预热缓存：
-                    <span className="font-mono text-indigo-200 tabular-nums">
-                      已预热 {voiceState.telemetry.warmupCachedCount}/{voiceState.telemetry.warmupTotalCount} · {voiceState.telemetry.warmupState}
-                    </span>
-                  </div>
+                ) : (
+                  <>
+                    {onNeekoModelChange && (
+                      <div className="grid grid-cols-2 gap-2">
+                        {(
+                          [
+                            { id: 'v3', label: '3D · Neeko v3', sizeLabel: '23.4 MB' },
+                            { id: 'g7', label: '3D · G7 经典', sizeLabel: '23.4 MB' },
+                          ] as const
+                        ).map((option) => {
+                          const selected = neekoModelId === option.id;
+                          const missing = neekoModelAvailability?.[option.id] === 'missing';
+                          return (
+                            <button
+                              key={option.id}
+                              type="button"
+                              disabled={vrmLoading}
+                              aria-pressed={selected}
+                              onClick={() => onNeekoModelChange(option.id)}
+                              className="neeko-chip neeko-option neeko-tap flex flex-col items-center justify-center rounded-xl py-1.5 text-[11px] font-medium disabled:opacity-50"
+                            >
+                              <span>{option.label}</span>
+                              {missing && (
+                                <span className="text-[10px] text-[var(--neeko-warn)]">
+                                  未下载 · {option.sizeLabel}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {onSwitchBuiltInModel && (
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          disabled={!rendererReady || modelSwitching}
+                          aria-pressed={activeModelPreset === 'neeko'}
+                          onClick={() => onSwitchBuiltInModel('neeko')}
+                          className="neeko-chip neeko-option neeko-tap rounded-xl py-1.5 text-[11px] font-medium disabled:opacity-50"
+                        >
+                          Neeko 本体
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!rendererReady || modelSwitching}
+                          aria-pressed={activeModelPreset === 'sample'}
+                          onClick={() => onSwitchBuiltInModel('sample')}
+                          className="neeko-chip neeko-option neeko-tap rounded-xl py-1.5 text-[11px] font-medium disabled:opacity-50"
+                        >
+                          {modelSwitching && activeModelPreset === 'neeko' ? '切换中…' : '标准样模'}
+                        </button>
+                      </div>
+                    )}
+                  </>
+                )}
+
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".vrm"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (file) {
+                      onPickVrmFile(file);
+                    }
+                  }}
+                />
+
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    disabled={vrmLoading}
+                    aria-busy={vrmLoading}
+                    onClick={() => fileInputRef.current?.click()}
+                    className="neeko-btn-accent neeko-option neeko-tap inline-flex flex-1 items-center justify-center gap-1.5 rounded-full py-2 text-xs font-semibold disabled:opacity-50"
+                  >
+                    {vrmLoading && <span className="neeko-spinner" aria-hidden="true" />}
+                    <span>{vrmLoading ? '解析中…' : '选择本地 .vrm 试穿'}</span>
+                  </button>
+                  {vrmAsset && (
+                    <button
+                      type="button"
+                      onClick={onResetToPlaceholder}
+                      className="neeko-chip neeko-option neeko-tap rounded-full px-3.5 py-2 text-xs font-medium"
+                    >
+                      占位体
+                    </button>
+                  )}
                 </div>
               </div>
-            )}
 
-          </div>
-        )}
-
-        {activeTab === 'perf' && (
-          <div className="space-y-3">
-            {caps.show3DQualityAndFps && (
-              <div className="rounded-2xl border border-white/10 bg-white/5 p-2.5 space-y-2">
-                <div className="text-[11px] font-medium text-slate-200">画质与功耗档位</div>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {QUALITY_TIER_ITEMS.map((tier) => (
+              {/* Collapsible Developer LookDev QA */}
+              {onLookDevQaChange && (
+                <>
+                  <div className="neeko-divider-h" />
+                  <div className="space-y-2.5">
                     <button
-                      key={tier.id}
                       type="button"
-                      aria-pressed={qualityTier === tier.id}
-                      onClick={() => onQualityTierChange(tier.id)}
-                      className={`neeko-option neeko-tap rounded-xl border px-2 py-1.5 text-left ${
-                        qualityTier === tier.id
-                          ? 'border-indigo-300/70 bg-indigo-500/30 text-white'
-                          : 'border-white/10 bg-white/6 text-slate-300 hover:bg-white/10'
+                      aria-expanded={qaOpen}
+                      aria-controls="creator-lookdev-qa-panel"
+                      onClick={() => setQaOpen((prev) => !prev)}
+                      className="neeko-btn-ghost neeko-tap flex w-full items-center justify-between rounded-xl px-2 py-1.5 text-left"
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11px] font-semibold tracking-wider text-[var(--neeko-ink-secondary)] uppercase">
+                          开发者 · LookDev QA
+                        </span>
+                        <span className="rounded-full bg-[var(--neeko-warn-soft)] px-2 py-0.5 font-mono text-[10px] font-medium text-[var(--neeko-warn)]">
+                          9-in-1
+                        </span>
+                      </div>
+                      <svg
+                        viewBox="0 0 12 12"
+                        aria-hidden="true"
+                        className={`h-3 w-3 shrink-0 text-[var(--neeko-ink-muted)] transition-transform duration-300 ${
+                          qaOpen ? 'rotate-90' : 'rotate-0'
+                        }`}
+                      >
+                        <path
+                          d="M4 2.5 8 6l-4 3.5"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.6"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
+                    </button>
+
+                    <div
+                      className={`grid transition-[grid-template-rows] duration-300 ease-out ${
+                        qaOpen ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'
                       }`}
                     >
-                      <div className="text-xs font-semibold">{tier.label}</div>
-                      <div className="text-[10px] text-slate-300/80 tabular-nums">{tier.hint}</div>
-                    </button>
+                      <div
+                        id="creator-lookdev-qa-panel"
+                        className="min-h-0 overflow-hidden"
+                        inert={!qaOpen ? true : undefined}
+                        aria-hidden={!qaOpen}
+                      >
+                        <div className="space-y-3.5 pt-2">
+                          <div className="space-y-1.5">
+                            <div className="text-[11px] text-[var(--neeko-ink-muted)]">布光预设</div>
+                            <div className="grid grid-cols-4 gap-1.5">
+                              {(
+                                [
+                                  { id: 'default', label: '默认' },
+                                  { id: 'studio', label: LOOKDEV_LIGHTING_MATRIX.studio.label },
+                                  { id: 'sunset_room', label: LOOKDEV_LIGHTING_MATRIX.sunset_room.label },
+                                  { id: 'night_lamp', label: LOOKDEV_LIGHTING_MATRIX.night_lamp.label },
+                                ] as const
+                              ).map((item) => (
+                                <button
+                                  key={item.id}
+                                  type="button"
+                                  aria-pressed={lookDevQa.lightingPreset === item.id}
+                                  onClick={() =>
+                                    onLookDevQaChange({
+                                      ...lookDevQa,
+                                      lightingPreset: item.id as LookDevLightingPreset,
+                                    })
+                                  }
+                                  className="neeko-chip neeko-option neeko-tap rounded-xl py-1.5 text-[11px] font-medium"
+                                >
+                                  {item.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          {onRenderingProfileChange && (
+                            <div className="space-y-1.5">
+                              <div className="text-[11px] text-[var(--neeko-ink-muted)]">渲染管线</div>
+                              <div className="grid grid-cols-2 gap-1.5">
+                                {RENDERING_PROFILE_CATALOG.map((item) => (
+                                  <button
+                                    key={item.id}
+                                    type="button"
+                                    aria-pressed={renderingProfileId === item.id}
+                                    onClick={() => onRenderingProfileChange(item.id)}
+                                    className="neeko-chip neeko-option neeko-tap rounded-xl py-1.5 text-[11px] font-medium"
+                                  >
+                                    {item.label}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          <div className="space-y-1.5">
+                            <div className="text-[11px] text-[var(--neeko-ink-muted)]">ToneMapping</div>
+                            <div className="grid grid-cols-3 gap-1.5">
+                              {(['AgX', 'Neutral', 'ACES'] as const).map(
+                                (tm: LookDevToneMappingMode) => (
+                                  <button
+                                    key={tm}
+                                    type="button"
+                                    aria-pressed={lookDevQa.toneMapping === tm}
+                                    onClick={() =>
+                                      onLookDevQaChange({ ...lookDevQa, toneMapping: tm })
+                                    }
+                                    className="neeko-chip neeko-option neeko-tap rounded-xl py-1.5 font-mono text-[11px] font-medium"
+                                  >
+                                    {tm}
+                                  </button>
+                                ),
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="space-y-2">
+                            <div className="flex items-center justify-between text-[11px]">
+                              <span className="tabular-nums text-[var(--neeko-ink-muted)]">
+                                转盘 {Math.round(lookDevQa.turntableAzimuthDeg)}° / 仰角{' '}
+                                {Math.round(lookDevQa.turntableElevationDeg)}°
+                              </span>
+                              <div className="flex gap-1">
+                                <button
+                                  type="button"
+                                  aria-pressed={lookDevQa.turntableAutoSpin}
+                                  onClick={() =>
+                                    onLookDevQaChange({
+                                      ...lookDevQa,
+                                      turntableAutoSpin: !lookDevQa.turntableAutoSpin,
+                                    })
+                                  }
+                                  className="neeko-chip neeko-option rounded-full px-2 py-0.5 text-[10px] font-medium"
+                                >
+                                  {lookDevQa.turntableAutoSpin ? '旋转中' : '自动'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onLookDevQaChange({
+                                      ...lookDevQa,
+                                      turntableAzimuthDeg: 36,
+                                      turntableElevationDeg: 44,
+                                      turntableAutoSpin: false,
+                                    })
+                                  }
+                                  className="neeko-chip neeko-option rounded-full px-2 py-0.5 text-[10px] font-medium"
+                                >
+                                  3/4角
+                                </button>
+                              </div>
+                            </div>
+                            <input
+                              type="range"
+                              aria-label="打光转盘方位角"
+                              min={0}
+                              max={360}
+                              step={1}
+                              value={lookDevQa.turntableAzimuthDeg}
+                              onChange={(e) =>
+                                onLookDevQaChange({
+                                  ...lookDevQa,
+                                  turntableAzimuthDeg: Number(e.target.value),
+                                  turntableAutoSpin: false,
+                                })
+                              }
+                              style={rangeFillStyle(lookDevQa.turntableAzimuthDeg, 0, 360)}
+                              className="neeko-slider"
+                            />
+                            <input
+                              type="range"
+                              aria-label="打光转盘仰角"
+                              min={10}
+                              max={75}
+                              step={1}
+                              value={lookDevQa.turntableElevationDeg}
+                              onChange={(e) =>
+                                onLookDevQaChange({
+                                  ...lookDevQa,
+                                  turntableElevationDeg: Number(e.target.value),
+                                })
+                              }
+                              style={rangeFillStyle(lookDevQa.turntableElevationDeg, 10, 75)}
+                              className="neeko-slider"
+                            />
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <div className="text-[11px] text-[var(--neeko-ink-muted)]">相机焦段</div>
+                            <div className="grid grid-cols-4 gap-1.5">
+                              {(
+                                [
+                                  { id: null, label: '自动' },
+                                  { id: 28, label: '28°' },
+                                  { id: 34, label: '34°' },
+                                  { id: 45, label: '45°' },
+                                ] as ReadonlyArray<{ id: LookDevFovPreset | null; label: string }>
+                              ).map((item) => (
+                                <button
+                                  key={String(item.id)}
+                                  type="button"
+                                  aria-pressed={lookDevQa.fovOverride === item.id}
+                                  onClick={() =>
+                                    onLookDevQaChange({ ...lookDevQa, fovOverride: item.id })
+                                  }
+                                  className="neeko-chip neeko-option neeko-tap rounded-xl py-1.5 text-[11px] font-medium"
+                                >
+                                  {item.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <div className="text-[11px] text-[var(--neeko-ink-muted)]">
+                              审片视图 & 素描明度
+                            </div>
+                            <div className="grid grid-cols-4 gap-1.5">
+                              {(
+                                [
+                                  { id: 'normal', label: '正常' },
+                                  { id: 'silhouette', label: '剪影' },
+                                  { id: 'unlit', label: '无光' },
+                                ] as ReadonlyArray<{ id: LookDevViewMode; label: string }>
+                              ).map((item) => (
+                                <button
+                                  key={item.id}
+                                  type="button"
+                                  aria-pressed={lookDevQa.viewMode === item.id}
+                                  onClick={() =>
+                                    onLookDevQaChange({ ...lookDevQa, viewMode: item.id })
+                                  }
+                                  className="neeko-chip neeko-option neeko-tap rounded-xl py-1.5 text-[11px] font-medium"
+                                >
+                                  {item.label}
+                                </button>
+                              ))}
+                              <button
+                                type="button"
+                                aria-pressed={lookDevQa.grayscale}
+                                onClick={() =>
+                                  onLookDevQaChange({
+                                    ...lookDevQa,
+                                    grayscale: !lookDevQa.grayscale,
+                                  })
+                                }
+                                className="neeko-chip neeko-option neeko-tap rounded-xl py-1.5 text-[11px] font-medium"
+                              >
+                                黑白
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <button
+                              type="button"
+                              aria-pressed={!lookDevQa.faceReceiveShadow}
+                              onClick={() =>
+                                onLookDevQaChange({
+                                  ...lookDevQa,
+                                  faceReceiveShadow: !lookDevQa.faceReceiveShadow,
+                                })
+                              }
+                              className="neeko-chip neeko-option neeko-tap rounded-xl py-1.5 text-[11px] font-medium"
+                            >
+                              脸影：{lookDevQa.faceReceiveShadow ? '开影' : '隔离'}
+                            </button>
+                            <button
+                              type="button"
+                              aria-pressed={lookDevQa.bloomGuard}
+                              onClick={() =>
+                                onLookDevQaChange({
+                                  ...lookDevQa,
+                                  bloomGuard: !lookDevQa.bloomGuard,
+                                })
+                              }
+                              className="neeko-chip neeko-option neeko-tap rounded-xl py-1.5 text-[11px] font-medium"
+                            >
+                              Bloom：{lookDevQa.bloomGuard ? '限幅' : '关闭'}
+                            </button>
+                            <button
+                              type="button"
+                              aria-pressed={lookDevQa.faceSdfEnabled}
+                              onClick={() =>
+                                onLookDevQaChange({
+                                  ...lookDevQa,
+                                  faceSdfEnabled: !lookDevQa.faceSdfEnabled,
+                                })
+                              }
+                              className="neeko-chip neeko-option neeko-tap rounded-xl py-1.5 text-[11px] font-medium"
+                            >
+                              Face SDF：{lookDevQa.faceSdfEnabled ? '开' : '关'}
+                            </button>
+                            <button
+                              type="button"
+                              aria-pressed={lookDevQa.iblEnabled}
+                              onClick={() =>
+                                onLookDevQaChange({
+                                  ...lookDevQa,
+                                  iblEnabled: !lookDevQa.iblEnabled,
+                                })
+                              }
+                              className="neeko-chip neeko-option neeko-tap rounded-xl py-1.5 text-[11px] font-medium"
+                            >
+                              IBL：{lookDevQa.iblEnabled ? '开' : '关'}
+                            </button>
+                          </div>
+
+                          {lookDevQa.faceSdfEnabled && (
+                            <div className="grid grid-cols-2 gap-3">
+                              <label className="flex flex-col gap-1 text-[11px] text-[var(--neeko-ink-muted)]">
+                                <span className="flex justify-between">
+                                  <span>SDF 柔度</span>
+                                  <span className="font-mono tabular-nums text-[var(--neeko-ink)]">
+                                    {lookDevQa.faceSdfSoftness.toFixed(3)}
+                                  </span>
+                                </span>
+                                <input
+                                  type="range"
+                                  min={0.01}
+                                  max={0.2}
+                                  step={0.005}
+                                  value={lookDevQa.faceSdfSoftness}
+                                  onChange={(e) =>
+                                    onLookDevQaChange({
+                                      ...lookDevQa,
+                                      faceSdfSoftness: Number(e.target.value),
+                                    })
+                                  }
+                                  style={rangeFillStyle(lookDevQa.faceSdfSoftness, 0.01, 0.2)}
+                                  className="neeko-slider"
+                                />
+                              </label>
+                              <label className="flex flex-col gap-1 text-[11px] text-[var(--neeko-ink-muted)]">
+                                <span className="flex justify-between">
+                                  <span>2D SSS</span>
+                                  <span className="font-mono tabular-nums text-[var(--neeko-ink)]">
+                                    {lookDevQa.faceSdfSssIntensity.toFixed(2)}
+                                  </span>
+                                </span>
+                                <input
+                                  type="range"
+                                  min={0}
+                                  max={0.8}
+                                  step={0.02}
+                                  value={lookDevQa.faceSdfSssIntensity}
+                                  onChange={(e) =>
+                                    onLookDevQaChange({
+                                      ...lookDevQa,
+                                      faceSdfSssIntensity: Number(e.target.value),
+                                    })
+                                  }
+                                  style={rangeFillStyle(lookDevQa.faceSdfSssIntensity, 0, 0.8)}
+                                  className="neeko-slider"
+                                />
+                              </label>
+                            </div>
+                          )}
+
+                          <div className="flex items-center gap-1.5">
+                            <div className="grid flex-1 grid-cols-4 gap-1">
+                              {([1, 0.5, 0.2, 0.1] as const).map((ts) => (
+                                <button
+                                  key={ts}
+                                  type="button"
+                                  aria-pressed={Math.abs(lookDevQa.timeScale - ts) < 0.01}
+                                  onClick={() => onLookDevQaChange({ ...lookDevQa, timeScale: ts })}
+                                  className="neeko-chip neeko-option neeko-tap rounded-xl py-1 font-mono text-[11px]"
+                                >
+                                  {ts}x
+                                </button>
+                              ))}
+                            </div>
+                            {onResetLookDevQa && (
+                              <button
+                                type="button"
+                                onClick={onResetLookDevQa}
+                                className="neeko-chip neeko-option neeko-tap shrink-0 rounded-xl px-2.5 py-1 text-[11px]"
+                              >
+                                重置 QA
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
+          {/* TAB 3: VOICE & LIP-SYNC */}
+          {activeTab === 'voice' && (
+            <div className="space-y-5">
+              {(onAudioMutedChange || onAudioVolumeChange) && (
+                <>
+                  <div className="space-y-2.5">
+                    <SectionHeading
+                      title="全局声音与拟音输出"
+                      meta={audioMuted ? '已静音' : `${Math.round(audioVolume * 100)}%`}
+                      action={
+                        onAudioMutedChange ? (
+                          <button
+                            type="button"
+                            aria-pressed={audioMuted}
+                            onClick={() => onAudioMutedChange(!audioMuted)}
+                            className={`neeko-option neeko-tap inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                              audioMuted
+                                ? 'bg-[var(--neeko-danger-soft)] text-[var(--neeko-danger)]'
+                                : 'text-[var(--neeko-ink-muted)] hover:text-[var(--neeko-ink)]'
+                            }`}
+                          >
+                            {audioMuted ? <IconVolumeMute size={12} /> : <IconSpeaker size={12} />}
+                            <span>{audioMuted ? '取消静音' : '一键静音'}</span>
+                          </button>
+                        ) : null
+                      }
+                    />
+                    {onAudioVolumeChange && (
+                      <label className="block space-y-1">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="text-[var(--neeko-ink-secondary)]">
+                            语音播报 & 房间拟音主音量
+                          </span>
+                          <span className="font-mono text-[11px] tabular-nums text-[var(--neeko-ink)]">
+                            {audioMuted ? '0%' : `${Math.round(audioVolume * 100)}%`}
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          aria-label="全局主音量"
+                          min={0}
+                          max={1}
+                          step={0.05}
+                          value={audioMuted ? 0 : audioVolume}
+                          onChange={(e) => onAudioVolumeChange(Number(e.target.value))}
+                          style={rangeFillStyle(audioMuted ? 0 : audioVolume, 0, 1)}
+                          className="neeko-slider"
+                        />
+                      </label>
+                    )}
+                  </div>
+                  <div className="neeko-divider-h" />
+                </>
+              )}
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  aria-pressed={simulatedSpeech}
+                  onClick={() => onSimulatedSpeechChange(!simulatedSpeech)}
+                  className="neeko-chip neeko-option rounded-2xl px-3.5 py-3 text-left"
+                >
+                  <div className="text-xs font-semibold text-[var(--neeko-ink)]">模拟说话口型</div>
+                  <div className="mt-0.5 text-[11px] text-[var(--neeko-ink-muted)]">
+                    {simulatedSpeech ? '运行中（静音语流）' : '纯离线 · HTTP 可用'}
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={micPending}
+                  aria-busy={micPending || undefined}
+                  aria-pressed={micActive}
+                  onClick={onToggleMic}
+                  className={`neeko-chip neeko-option rounded-2xl px-3.5 py-3 text-left ${
+                    micPending ? 'neeko-busy opacity-80' : ''
+                  }`}
+                >
+                  <div className="text-xs font-semibold text-[var(--neeko-ink)]">麦克风实时口型</div>
+                  <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[var(--neeko-ink-muted)]">
+                    {micPending && <span className="neeko-spinner" aria-hidden="true" />}
+                    <span>
+                      {micPending ? '请求权限…' : micActive ? '采集中（点击关闭）' : '需 HTTPS / 本地'}
+                    </span>
+                  </div>
+                </button>
+              </div>
+
+              <div className="neeko-divider-h" />
+
+              <div className="space-y-2.5">
+                <SectionHeading
+                  title="单音素按住验收"
+                  meta={activeManualViseme ?? 'sil'}
+                />
+                <div className="grid grid-cols-5 gap-1.5">
+                  {VOWEL_VISEMES.map((vowel) => (
+                    <HoldVowelButton
+                      key={vowel}
+                      vowel={vowel}
+                      active={activeManualViseme === vowel}
+                      enabled={open && activeTab === 'voice'}
+                      onManualVisemeChange={onManualVisemeChange}
+                    />
                   ))}
                 </div>
               </div>
-            )}
 
-            <div className={`grid gap-2 ${caps.show3DQualityAndFps ? 'grid-cols-2' : 'grid-cols-1'}`}>
-              <button
-                type="button"
-                aria-pressed={showTelemetry}
-                onClick={() => onShowTelemetryChange(!showTelemetry)}
-                className={`neeko-option rounded-2xl border px-3 py-2.5 text-left ${
-                  showTelemetry
-                    ? 'border-indigo-300/70 bg-indigo-500/30 text-white'
-                    : 'border-white/10 bg-white/6 text-slate-200 hover:bg-white/10'
-                }`}
-              >
-                <div className="text-xs font-semibold">性能悬浮监视条</div>
-                <div className="mt-0.5 text-[11px] text-slate-300">
-                  {showTelemetry ? '已开启（~3Hz 节流）' : 'FPS / Draw Calls'}
-                </div>
-              </button>
-
-              {caps.show3DQualityAndFps && (
-                <button
-                  type="button"
-                  aria-pressed={force30fps}
-                  onClick={() => onForce30fpsChange(!force30fps)}
-                  className={`neeko-option rounded-2xl border px-3 py-2.5 text-left ${
-                    force30fps
-                      ? 'border-amber-300/70 bg-amber-500/25 text-amber-100'
-                      : 'border-white/10 bg-white/6 text-slate-200 hover:bg-white/10'
-                  }`}
-                >
-                  <div className="text-xs font-semibold">强制 30fps 省电</div>
-                  <div className="mt-0.5 text-[11px] text-slate-300">
-                    {force30fps ? '已锁定 30Hz 档位' : '自动 60Hz ↔ 30Hz'}
+              {voiceState && (
+                <>
+                  <div className="neeko-divider-h" />
+                  <div className="space-y-2 text-[11px]">
+                    <SectionHeading
+                      title="语音编排遥测"
+                      meta={`#${voiceState.telemetry.turnId} · ${voiceState.status}`}
+                    />
+                    <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-[var(--neeko-ink-secondary)]">
+                      <div>
+                        气口触发：
+                        <span className="font-mono text-[var(--neeko-ink)] tabular-nums">
+                          {voiceState.telemetry.fillerTriggered
+                            ? voiceState.telemetry.fillerId ?? '是'
+                            : '否'}
+                        </span>
+                      </div>
+                      <div>
+                        首声：
+                        <span className="font-mono text-[var(--neeko-ink)] tabular-nums">
+                          {voiceState.telemetry.fillerFirstSoundMs !== null
+                            ? `${voiceState.telemetry.fillerFirstSoundMs}ms`
+                            : '--'}{' '}
+                          /{' '}
+                          {voiceState.telemetry.ttsFirstPacketMs !== null
+                            ? `${voiceState.telemetry.ttsFirstPacketMs}ms`
+                            : '--'}
+                        </span>
+                      </div>
+                      <div className="col-span-2 truncate">
+                        Directive：
+                        <span className="font-mono text-[var(--neeko-ink)]">
+                          {voiceState.telemetry.directive
+                            ? JSON.stringify(voiceState.telemetry.directive)
+                            : '—'}
+                        </span>
+                      </div>
+                      <div className="col-span-2">
+                        护栏：
+                        <span className="font-mono text-[var(--neeko-ink)]">
+                          {voiceState.telemetry.guardFlags.length > 0
+                            ? voiceState.telemetry.guardFlags.join(', ')
+                            : '无'}
+                        </span>
+                      </div>
+                      <div className="col-span-2">
+                        预热缓存：
+                        <span className="font-mono tabular-nums text-[var(--neeko-ink)]">
+                          {voiceState.telemetry.warmupCachedCount}/
+                          {voiceState.telemetry.warmupTotalCount} ·{' '}
+                          {voiceState.telemetry.warmupState}
+                        </span>
+                      </div>
+                    </div>
                   </div>
-                </button>
+                </>
               )}
             </div>
+          )}
 
-            {caps.is2D ? (
-              <div className="rounded-2xl border border-white/10 bg-white/5 p-3 text-[11px] leading-relaxed text-slate-300 space-y-1">
-                <div className="font-medium text-slate-100">2D Live2D · WebGL2 渲染参考</div>
-                <div>• 后台自动 0fps 停帧，切回前台无缝恢复，不消耗后台 GPU</div>
-                <div>• 支持 WebGL2 上下文丢失自动重建纹理与着色器</div>
-                <div>• 3D 画质档位与 30fps 锁帧仅在 3D 房间模式下生效</div>
+          {/* TAB 4: SIMULATION & MEMORY */}
+          {activeTab === 'simulate' && (
+            <div className="space-y-5">
+              {connectionMode !== 'online' && (
+                <div className="rounded-2xl border border-[var(--neeko-warn-border)] bg-[var(--neeko-warn-soft)] px-3.5 py-2.5 text-[11px] leading-relaxed text-[var(--neeko-ink)]">
+                  离线预览模式。运行{' '}
+                  <code className="rounded bg-[var(--neeko-surface-subtle)] px-1.5 py-0.5 font-mono text-[10px]">
+                    pnpm dev:live
+                  </code>{' '}
+                  即可贯通 Gateway → Brain → Memory 全链路。
+                </div>
+              )}
+
+              <div className="space-y-2.5">
+                <SectionHeading title="事件触发模拟" />
+                <div className="grid grid-cols-2 gap-2">
+                  {SIMULATION_SCENARIOS.map((item) => {
+                    const busy = simulatingScenario === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        disabled={simulatingScenario !== null}
+                        aria-busy={busy || undefined}
+                        onClick={() => onSimulateScenario(item.id)}
+                        className={`neeko-chip neeko-option flex flex-col items-start rounded-2xl px-3 py-2.5 text-left ${
+                          busy ? 'neeko-busy' : 'disabled:opacity-50'
+                        }`}
+                      >
+                        <div className="flex w-full items-center justify-between gap-1">
+                          <span className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-[var(--neeko-ink)]">
+                            {busy && <span className="neeko-spinner" aria-hidden="true" />}
+                            <span className="truncate">{busy ? '投递中…' : item.label}</span>
+                          </span>
+                          <span
+                            className="h-2 w-2 shrink-0 rounded-full"
+                            style={{ backgroundColor: item.dotColor }}
+                          />
+                        </div>
+                        <span className="mt-0.5 text-[11px] text-[var(--neeko-ink-muted)]">
+                          {item.hint}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-            ) : (
-              <div className="rounded-2xl border border-white/10 bg-white/5 p-3 text-[11px] leading-relaxed text-slate-300 space-y-1">
-                <div className="font-medium text-slate-100">LookDev V2 · 表现力优先 Telemetry 参考</div>
-                <div>• 按需帧循环：交互 60fps / 静置 6s 自动 30fps / 切后台 0fps 停帧</div>
-                <div>• 零热路径 GC + 严禁 useFrame 触发 React setState（dt ≤ 50ms 防抖）</div>
-                <div>• LookDev V2 质感管线：AgX 色调映射 + 局部 Selective Bloom + 主体软阴影</div>
-                <div>• 性能监视条（FPS / Draw Calls / TRI）仅作功耗参考，表现力与微表情优先</div>
+
+              <div className="neeko-divider-h" />
+
+              <div className="space-y-3">
+                <SectionHeading
+                  title="Brain 记忆摘要"
+                  action={
+                    onOpenDeskBrief ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onOpenDeskBrief();
+                        }}
+                        className="text-[11px] font-semibold text-[var(--neeko-accent)] hover:underline"
+                      >
+                        查看桌面日记
+                      </button>
+                    ) : null
+                  }
+                />
+                {memorySummary ? (
+                  <div className="grid grid-cols-3 gap-2 text-center">
+                    <div className="rounded-2xl bg-[var(--neeko-surface-subtle)] py-2.5">
+                      <div className="font-mono text-sm font-semibold tabular-nums text-[var(--neeko-ink)]">
+                        {memorySummary.diaryCount}
+                      </div>
+                      <div className="text-[11px] text-[var(--neeko-ink-muted)]">观察日记</div>
+                    </div>
+                    <div className="rounded-2xl bg-[var(--neeko-surface-subtle)] py-2.5">
+                      <div className="font-mono text-sm font-semibold tabular-nums text-[var(--neeko-ink)]">
+                        {memorySummary.noteCount}
+                      </div>
+                      <div className="text-[11px] text-[var(--neeko-ink-muted)]">主题笔记</div>
+                    </div>
+                    <div className="rounded-2xl bg-[var(--neeko-surface-subtle)] py-2.5">
+                      <div className="font-mono text-sm font-semibold tabular-nums text-[var(--neeko-ink)]">
+                        {memorySummary.pendingApprovalCount}
+                      </div>
+                      <div className="text-[11px] text-[var(--neeko-ink-muted)]">待审批单</div>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-xs text-[var(--neeko-ink-muted)]">
+                    连上 Gateway 后实时展示观察日记、主题笔记与挂起审批数。
+                  </p>
+                )}
               </div>
-            )}
-          </div>
-        )}
+            </div>
+          )}
+
+          {/* TAB 5: PERFORMANCE */}
+          {activeTab === 'perf' && (
+            <div className="space-y-5">
+              {caps.show3DQualityAndFps && (
+                <div className="space-y-2.5">
+                  <SectionHeading title="画质与功耗档位" />
+                  <div className="grid grid-cols-3 gap-2">
+                    {QUALITY_TIER_ITEMS.map((tier) => (
+                      <button
+                        key={tier.id}
+                        type="button"
+                        aria-pressed={qualityTier === tier.id}
+                        onClick={() => onQualityTierChange(tier.id)}
+                        className="neeko-chip neeko-option neeko-tap rounded-2xl px-2.5 py-2 text-left"
+                      >
+                        <div className="text-xs font-semibold text-[var(--neeko-ink)]">
+                          {tier.label}
+                        </div>
+                        <div className="mt-0.5 font-mono text-[10px] tabular-nums text-[var(--neeko-ink-muted)]">
+                          {tier.hint}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className={`grid gap-2 ${caps.show3DQualityAndFps ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                <button
+                  type="button"
+                  aria-pressed={showTelemetry}
+                  onClick={() => onShowTelemetryChange(!showTelemetry)}
+                  className="neeko-chip neeko-option rounded-2xl px-3.5 py-3 text-left"
+                >
+                  <div className="text-xs font-semibold text-[var(--neeko-ink)]">性能监视条</div>
+                  <div className="mt-0.5 text-[11px] text-[var(--neeko-ink-muted)]">
+                    {showTelemetry ? '已开启 (~3Hz)' : 'FPS / Draw Calls'}
+                  </div>
+                </button>
+
+                {caps.show3DQualityAndFps && (
+                  <button
+                    type="button"
+                    aria-pressed={force30fps}
+                    onClick={() => onForce30fpsChange(!force30fps)}
+                    className="neeko-chip neeko-option rounded-2xl px-3.5 py-3 text-left"
+                  >
+                    <div className="text-xs font-semibold text-[var(--neeko-ink)]">锁定 30fps 省电</div>
+                    <div className="mt-0.5 text-[11px] text-[var(--neeko-ink-muted)]">
+                      {force30fps ? '已锁定 30Hz' : '自动 60 ↔ 30Hz'}
+                    </div>
+                  </button>
+                )}
+              </div>
+
+              <div className="neeko-divider-h" />
+
+              <div className="space-y-1.5 text-[11px] leading-relaxed text-[var(--neeko-ink-muted)]">
+                <div className="font-semibold text-[var(--neeko-ink-secondary)]">
+                  {caps.is2D ? '2D Live2D · WebGL2 渲染护栏' : '3D Loft · 表现力优先渲染护栏'}
+                </div>
+                {caps.is2D ? (
+                  <>
+                    <p>• 后台自动 0fps 停帧，切回前台无缝恢复。</p>
+                    <p>• 支持 WebGL2 上下文丢失自动重建纹理与着色器。</p>
+                  </>
+                ) : (
+                  <>
+                    <p>• 按需帧循环：交互 60fps / 静置 6s 自动 30fps / 后台 0fps。</p>
+                    <p>• 零热路径 GC，严禁 useFrame 触发 React setState。</p>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </section>
