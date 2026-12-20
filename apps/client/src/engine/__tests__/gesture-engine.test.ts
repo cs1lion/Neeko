@@ -6,6 +6,10 @@ import { describe, expect, it, vi } from 'vitest';
 import { AvatarRuntime } from '../avatar-runtime.js';
 import {
   BONE_LIMITS,
+  BOW_DURATION_SEC,
+  BOUNCE_DURATION_SEC,
+  bowEnvelope,
+  bounceEnvelope,
   createZeroBonePoseMap,
   GestureEngine,
   writeRelaxedIdlePose,
@@ -58,6 +62,8 @@ const ALL_GESTURES: readonly AvatarGesture[] = [
   'peek',
   'think',
   'flustered',
+  'bow_grateful',
+  'bounce_happy',
 ];
 
 const NEUTRAL_BREATH: BreathingFrameOutput = { phase: 0.5, chestLift: 0.5, shoulderLift: 0.3 };
@@ -142,6 +148,84 @@ describe('GestureEngine', () => {
     expect(outBones.leftUpperArm.z).toBeGreaterThan(0.2);
     expect(outBones.rightUpperArm.z).toBeLessThan(-0.2);
     expect(maxHipsOffset).toBeGreaterThan(0.01);
+  });
+
+  it('bow envelope ramps up, holds, and returns to zero at the clip end', () => {
+    expect(bowEnvelope(0)).toBeCloseTo(0, 6);
+    expect(bowEnvelope(BOW_DURATION_SEC * 0.45)).toBeGreaterThan(0.9);
+    expect(bowEnvelope(BOW_DURATION_SEC)).toBeCloseTo(0, 6);
+    expect(bowEnvelope(BOW_DURATION_SEC + 0.5)).toBeCloseTo(0, 6);
+  });
+
+  it('bounce envelope produces hops that fade to zero by the clip end', () => {
+    expect(bounceEnvelope(0)).toBeCloseTo(0, 6);
+    expect(bounceEnvelope(0.25)).toBeGreaterThan(0.3);
+    expect(bounceEnvelope(BOUNCE_DURATION_SEC)).toBeCloseTo(0, 6);
+  });
+
+  it('bow_grateful folds trunk/head forward mid-clip and returns to the idle baseline afterward', () => {
+    const engine = new GestureEngine();
+    const bones = createZeroBonePoseMap();
+
+    for (let i = 0; i < 30; i++) {
+      engine.step(1 / 60, 'idle', NEUTRAL_BREATH, NEUTRAL_GAZE, 0, bones);
+    }
+    const idleHeadX = bones.head.x;
+    const idleSpineX = bones.spine.x;
+
+    for (let i = 0; i < Math.round(BOW_DURATION_SEC * 0.45 * 60); i++) {
+      engine.step(1 / 60, 'bow_grateful', NEUTRAL_BREATH, NEUTRAL_GAZE, 0, bones);
+    }
+    expect(bones.head.x).toBeGreaterThan(idleHeadX + 0.08);
+    expect(bones.spine.x).toBeGreaterThan(idleSpineX + 0.06);
+
+    // After the single-shot bow completes the springs settle back to idle baseline.
+    for (let i = 0; i < 120; i++) {
+      engine.step(1 / 60, 'bow_grateful', NEUTRAL_BREATH, NEUTRAL_GAZE, 0, bones);
+    }
+    expect(Math.abs(bones.head.x - idleHeadX)).toBeLessThan(0.02);
+    expect(Math.abs(bones.spine.x - idleSpineX)).toBeLessThan(0.02);
+    expect(findBoneLimitViolation(bones)).toBeNull();
+  });
+
+  it('bounce_happy lifts hips and flexes knees without raising the arms', () => {
+    const engine = new GestureEngine();
+    const bones = createZeroBonePoseMap();
+    let maxHips = 0;
+    let maxLowerLegX = 0;
+
+    for (let i = 0; i < Math.round(BOUNCE_DURATION_SEC * 60); i++) {
+      const hips = engine.step(1 / 60, 'bounce_happy', NEUTRAL_BREATH, NEUTRAL_GAZE, 0, bones);
+      maxHips = Math.max(maxHips, hips);
+      maxLowerLegX = Math.max(maxLowerLegX, bones.leftLowerLeg.x, bones.rightLowerLeg.x);
+    }
+    expect(maxHips).toBeGreaterThan(0.01);
+    expect(maxLowerLegX).toBeGreaterThan(0.03);
+    // Arms stay relaxed at the sides; no shoulder/arm raise on this posture-only clip.
+    expect(bones.leftUpperArm.z).toBeLessThan(-0.4);
+    expect(bones.rightUpperArm.z).toBeGreaterThan(0.4);
+    expect(findBoneLimitViolation(bones)).toBeNull();
+  });
+
+  it('keeps both new gestures within safety joint limits across extreme gaze and poke', () => {
+    const engine = new GestureEngine();
+    const bones = createZeroBonePoseMap();
+    const extremeGaze: GazeFrameOutput = {
+      eyeYaw: 0.28,
+      eyePitch: 0.2,
+      headYaw: 0.36,
+      headPitch: 0.22,
+      torsoYaw: 0.16,
+      parallaxX: 1,
+      parallaxY: 1,
+    };
+    for (const gesture of ['bow_grateful', 'bounce_happy'] as const) {
+      engine.triggerPoke('head');
+      for (let i = 0; i < 90; i++) {
+        engine.step(1 / 60, gesture, NEUTRAL_BREATH, extremeGaze, 1.0, bones);
+        expect(findBoneLimitViolation(bones)).toBeNull();
+      }
+    }
   });
 });
 

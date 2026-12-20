@@ -103,6 +103,39 @@ function clampBoneEuler(name: NormalizedBoneName, euler: EulerMutable): void {
   euler.z = clamp(euler.z, lim.minZ, lim.maxZ);
 }
 
+/** Smoothstep eased ramp from 0 to 1 over [a, b], flat outside. */
+function easeInOut(t: number, a: number, b: number): number {
+  if (b <= a) return 0;
+  const u = clamp((t - a) / (b - a), 0, 1);
+  return u * u * (3 - 2 * u);
+}
+
+/**
+ * Bow envelope for `bow_grateful`: lean forward over the first 35% of the clip,
+ * hold briefly, then return upright. Pure scalar, no per-frame allocation.
+ * Returns 0 once the single-shot bow has fully returned to neutral.
+ */
+export const BOW_DURATION_SEC = 1.6;
+export function bowEnvelope(t: number): number {
+  if (t <= 0) return 0;
+  if (t >= BOW_DURATION_SEC) return 0;
+  const lean = easeInOut(t, 0, 0.35 * BOW_DURATION_SEC);
+  const returnBack = easeInOut(t, 0.55 * BOW_DURATION_SEC, BOW_DURATION_SEC);
+  return Math.max(0, Math.min(1, lean - returnBack));
+}
+
+/**
+ * Bounce envelope for `bounce_happy`: two small vertical hops on the toes with
+ * an exponential fade-out. Pure scalar, no per-frame allocation.
+ */
+export const BOUNCE_DURATION_SEC = 1.8;
+export function bounceEnvelope(t: number): number {
+  if (t <= 0 || t >= BOUNCE_DURATION_SEC) return 0;
+  const hops = Math.abs(Math.sin(2 * Math.PI * t));
+  const fade = Math.exp(-Math.max(0, t - 1.4) * 0.5);
+  return hops * fade;
+}
+
 interface BoneSpringTriple {
   readonly x: SpringScalar;
   readonly y: SpringScalar;
@@ -335,6 +368,30 @@ export class GestureEngine {
         const shake = Math.sin(t * 7.8) * Math.exp(-t * 0.65);
         this.targets.head.y += shake * 0.28;
         this.targets.neck.y += shake * 0.1;
+        break;
+      }
+
+      case 'bow_grateful': {
+        // Grateful bow: trunk folds forward, head follows down, then returns upright.
+        // Arms stay relaxed at the sides; this layer only drives spine/chest/head.
+        const bow = bowEnvelope(t);
+        this.targets.spine.x += 0.15 * bow;
+        this.targets.chest.x += 0.14 * bow;
+        this.targets.upperChest.x += 0.12 * bow;
+        this.targets.neck.x += 0.07 * bow;
+        this.targets.head.x += 0.16 * bow;
+        break;
+      }
+
+      case 'bounce_happy': {
+        // Two small happy hops on the toes; knees flex lightly, trunk stays upright.
+        // Arms hang loose at the sides (no arm raise), matching the posture-only brief.
+        const bounce = bounceEnvelope(t);
+        targetHipsOffsetY += bounce * 0.028;
+        this.targets.leftUpperLeg.x += 0.05 * bounce;
+        this.targets.rightUpperLeg.x += 0.05 * bounce;
+        this.targets.leftLowerLeg.x += 0.09 * bounce;
+        this.targets.rightLowerLeg.x += 0.09 * bounce;
         break;
       }
 

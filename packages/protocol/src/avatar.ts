@@ -45,6 +45,8 @@ export const AvatarGestureSchema = z.enum([
   'peek',
   'think',
   'flustered',
+  'bow_grateful',
+  'bounce_happy',
 ]);
 export type AvatarGesture = z.infer<typeof AvatarGestureSchema>;
 
