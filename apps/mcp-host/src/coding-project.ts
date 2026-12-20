@@ -11,7 +11,8 @@ interface Project {
 }
 
 type Check = { command: string[]; exitCode: number; output: string };
-const MAX_PATCH = 2 * 1024 * 1024;
+export const MAX_CODING_PATCH_BYTES = 2 * 1024 * 1024;
+const MAX_PATCH = MAX_CODING_PATCH_BYTES;
 const PROTECTED_VERIFICATION_INPUTS = new Set([
   'scripts/ci/check-hygiene.mjs',
   'scripts/ci/run-typecheck.mjs',
@@ -251,6 +252,58 @@ export async function verifyCodingProject({ repoRoot, workspaceDir, baseSha, sig
       checks.push({ command, exitCode, output });
     }
     return { patch, changedFiles, checks };
+  } finally {
+    await rm(home, { recursive: true, force: true, maxRetries: 3 });
+  }
+}
+
+export function assertSafeUnifiedPatch(patch: Buffer): void {
+  if (patch.length === 0) throw new Error('Empty coding patch');
+  if (patch.length > MAX_PATCH) throw new Error('Coding patch exceeds 2 MiB limit');
+  const text = patch.toString('latin1');
+  let inHeader = false;
+  let sawDiff = false;
+  for (const rawLine of text.split('\n')) {
+    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+    if (line.startsWith('diff --git ')) {
+      sawDiff = true;
+      inHeader = true;
+      continue;
+    }
+    if (!inHeader) continue;
+    if (line.startsWith('@@ ') || line === 'GIT binary patch') {
+      inHeader = false;
+      continue;
+    }
+    const modeMatch = /^(?:new file mode|deleted file mode|old mode|new mode)\s+([0-7]{6})$/.exec(line);
+    if (modeMatch && modeMatch[1] !== '100644' && modeMatch[1] !== '100755') {
+      throw new Error('Symlinks and submodules are not allowed in coding patches');
+    }
+    const indexMatch = /^index\s+[0-9a-f]+\.\.[0-9a-f]+\s+([0-7]{6})$/.exec(line);
+    if (indexMatch && indexMatch[1] !== '100644' && indexMatch[1] !== '100755') {
+      throw new Error('Symlinks and submodules are not allowed in coding patches');
+    }
+  }
+  if (!sawDiff) throw new Error('Invalid coding patch format');
+}
+
+export async function applyCodingPatch({
+  workspaceDir,
+  patch,
+  signal,
+}: {
+  readonly workspaceDir: string;
+  readonly patch: Buffer;
+  readonly signal: AbortSignal;
+}): Promise<void> {
+  signal.throwIfAborted();
+  assertSafeUnifiedPatch(patch);
+  const resolved = path.resolve(workspaceDir);
+  if (!(await lstat(resolved)).isDirectory()) throw new Error('Invalid coding workspace');
+  const home = await mkdtemp(path.join(tmpdir(), 'neeko-apply-'));
+  try {
+    await run(['git', '-c', 'core.symlinks=false', 'apply', '--check', '--whitespace=nowarn', '-'], resolved, home, signal, true, patch);
+    await run(['git', '-c', 'core.symlinks=false', 'apply', '--whitespace=nowarn', '-'], resolved, home, signal, true, patch);
   } finally {
     await rm(home, { recursive: true, force: true, maxRetries: 3 });
   }

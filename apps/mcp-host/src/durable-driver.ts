@@ -186,6 +186,10 @@ export interface DurableSessionStartRequest {
   readonly verificationProfile?: ExecutionVerificationProfile;
   readonly timeoutMs?: number;
   readonly budgetUsd?: number;
+  readonly executor?: 'local' | 'daytona';
+  readonly isolation?: 'local' | 'cloud';
+  readonly repoUrl?: string;
+  readonly requiresResearch?: boolean;
 }
 
 export interface DurableSessionSnapshot {

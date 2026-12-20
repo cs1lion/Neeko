@@ -245,6 +245,8 @@ describe('deploy wiring & production contracts (P0-2 / P0-3 / P0-4)', () => {
       );
       expect(sandboxDf).toContain('apps/mcp-host/src/pi-coding-client.ts');
       expect(sandboxDf).toContain('apps/mcp-host/src/pi-coding-driver.ts');
+      expect(sandboxDf).toContain('apps/mcp-host/src/coding-executor.ts');
+      expect(sandboxDf).toContain('apps/mcp-host/src/daytona-coding-executor.ts');
       expect(sandboxDf).toContain('apps/mcp-host/src/coding-artifacts.ts');
       expect(sandboxDf).toContain('apps/mcp-host/src/coding-meter.ts');
       expect(sandboxDf).toContain('apps/mcp-host/src/coding-project.ts');
@@ -276,6 +278,7 @@ describe('deploy wiring & production contracts (P0-2 / P0-3 / P0-4)', () => {
 
       const compose = fs.readFileSync(path.join(DEPLOY_DIR, 'docker-compose.yml'), 'utf8');
       expect(compose).toContain('NEEKO_SANDBOX_ENGINE: ${NEEKO_SANDBOX_ENGINE:-pi_durable}');
+      expect(compose).toContain('NEEKO_CODING_EXECUTOR: ${NEEKO_CODING_EXECUTOR:-local}');
       expect(compose).toContain('coding-verifier:');
       expect(compose).toContain('profiles: ["verifier"]');
       const verifierServiceMatch = compose.match(
@@ -318,6 +321,9 @@ describe('deploy wiring & production contracts (P0-2 / P0-3 / P0-4)', () => {
 
       const envExample = fs.readFileSync(path.join(DEPLOY_DIR, '.env.example'), 'utf8');
       expect(envExample).toContain('NEEKO_SANDBOX_ENGINE=pi_durable');
+      expect(envExample).toContain('NEEKO_CODING_EXECUTOR=local');
+      expect(envExample).toContain('NEEKO_DAYTONA_MODEL_SECRET_NAME=');
+      expect(envExample).toContain('NEEKO_DAYTONA_MODEL_BASE_URL=');
       expect(envExample).toContain('NEEKO_CODING_BUDGET_USD=');
       expect(envExample).toContain('NEEKO_CODING_INPUT_PRICE=');
       expect(envExample).toContain('NEEKO_CODING_OUTPUT_PRICE=');

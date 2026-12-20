@@ -132,6 +132,8 @@ const DENIED_ENV_PREFIXES = [
   'NEEKO_MCP_', // host auth token, callback HMAC secret, state/workspace dirs
   'NEEKO_RESEARCH_',
   'NEEKO_SANDBOX_', // sandbox worker bearer token
+  'NEEKO_DAYTONA_', // cloud sandbox credentials and model key overrides
+  'DAYTONA_',
   'NEEKO_LLM_',
   'NEEKO_OWNER_',
   'NEEKO_INTERNAL_',

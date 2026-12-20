@@ -2,16 +2,27 @@ import { createHash } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { writeDelivery } from './coding-artifacts.js';
-import { startCodingMeter } from './coding-meter.js';
-import { prepareCodingProject } from './coding-project.js';
-import { startCodingResearch } from './coding-research.js';
+import {
+  HybridCodingExecutor,
+  LocalPiCodingExecutor,
+  type CodingExecutionOptions,
+  type CodingExecutor,
+  type CodingExecutorKind,
+  type CodingExecutorMode,
+  type CodingRouteReason,
+} from './coding-executor.js';
+import { applyCodingPatch, prepareCodingProject } from './coding-project.js';
 import { requestVerification } from './coding-verifier.js';
+import {
+  DaytonaCodingExecutor,
+  isDaytonaConfigured,
+  type DaytonaExecutorConfig,
+} from './daytona-coding-executor.js';
 import {
   openDriverIndexDb,
   type DurableSessionDriver,
   type DurableSessionSnapshot,
 } from './durable-driver.js';
-import { runPiCoding } from './pi-coding-client.js';
 
 export interface PiCodingConfig {
   readonly repoRoot: string;
@@ -24,9 +35,25 @@ export interface PiCodingConfig {
   readonly budgetUsd: number;
   /** Optional isolated read-only research intermediary endpoint and shared bearer. */
   readonly research?: { readonly url: string; readonly token: string };
+  /** Coding execution strategy: 'local' (default), 'daytona', or 'hybrid'. */
+  readonly executorMode?: CodingExecutorMode;
+  /** Default remote HTTPS repo URL for cloud executors. */
+  readonly repoUrl?: string;
+  /** Local concurrent coding slots before `hybrid` mode overflows to Daytona. */
+  readonly localMaxConcurrent?: number;
+  /** Optional Daytona cloud executor configuration. */
+  readonly daytona?: DaytonaExecutorConfig;
+  /** Optional prebuilt CodingExecutor (primarily for tests/custom wiring). */
+  readonly executor?: CodingExecutor;
+  /** Optional structured log hook. */
+  readonly onLog?: (line: string) => void;
 }
 
-type Snapshot = DurableSessionSnapshot & { readonly baseSha?: string };
+type Snapshot = DurableSessionSnapshot & {
+  readonly baseSha?: string;
+  readonly executor?: CodingExecutorKind;
+  readonly routeReason?: CodingRouteReason;
+};
 type Active = {
   readonly controller: AbortController;
   steer?: (text: string) => Promise<boolean>;
@@ -35,7 +62,56 @@ type Active = {
 
 const CODING_JOB_ID_RE = /^job_\d+_[a-f0-9]{8}$/;
 
-/** Route ordinary `coding` jobs to isolated `pi --mode rpc` after submit. Never replay lost processes. */
+function buildCodingExecutor(config: PiCodingConfig): CodingExecutor {
+  if (config.executor) return config.executor;
+  const executorMode = config.executorMode ?? 'local';
+  const localExecutor = new LocalPiCodingExecutor({
+    stateDir: config.stateDir,
+    baseUrl: config.baseUrl,
+    modelId: config.modelId,
+    pricing: config.pricing,
+    maxTokens: config.maxTokens,
+    ...(config.research ? { research: config.research } : {}),
+  });
+  if (executorMode === 'local') {
+    return localExecutor;
+  }
+
+  const daytonaConfig: DaytonaExecutorConfig | undefined = config.daytona
+    ? {
+        ...config.daytona,
+        repoUrl: config.daytona.repoUrl ?? config.repoUrl,
+        modelId: config.daytona.modelId ?? config.modelId,
+        pricing: config.daytona.pricing ?? config.pricing,
+        maxTokens: config.daytona.maxTokens ?? config.maxTokens,
+        onLog: config.daytona.onLog ?? config.onLog,
+      }
+    : undefined;
+  const daytonaReady = isDaytonaConfigured(daytonaConfig);
+
+  if (executorMode === 'daytona') {
+    if (!daytonaReady || !daytonaConfig) {
+      throw new Error('daytona_not_configured');
+    }
+    return new DaytonaCodingExecutor(daytonaConfig);
+  }
+
+  const daytonaExecutor =
+    daytonaReady && daytonaConfig ? new DaytonaCodingExecutor(daytonaConfig) : undefined;
+  return new HybridCodingExecutor({
+    local: localExecutor,
+    ...(daytonaExecutor ? { daytona: daytonaExecutor } : {}),
+    localMaxConcurrent: Math.max(1, config.localMaxConcurrent ?? 2),
+    ...(daytonaConfig?.maxConcurrent !== undefined
+      ? { daytonaMaxConcurrent: daytonaConfig.maxConcurrent }
+      : {}),
+    defaultRepoUrl: daytonaConfig?.repoUrl ?? config.repoUrl,
+    localResearchEnabled: Boolean(config.research),
+    onLog: config.onLog,
+  });
+}
+
+/** Route ordinary `coding` jobs through pluggable `CodingExecutor` (default local `pi --mode rpc`). Never replay lost processes. */
 export function withPiCoding(
   pi: DurableSessionDriver,
   workspace: string,
@@ -50,6 +126,7 @@ export function withPiCoding(
   ) {
     throw new Error('pi_coding requires positive budget, maxTokens, and explicit input/output pricing');
   }
+  const executor = buildCodingExecutor(config);
   mkdirSync(config.stateDir, { recursive: true });
   const db = openDriverIndexDb(path.join(config.stateDir, 'coding.sqlite'));
   db.exec('CREATE TABLE IF NOT EXISTS coding (id TEXT PRIMARY KEY, snapshot TEXT NOT NULL)');
@@ -102,6 +179,7 @@ export function withPiCoding(
     prompt: string,
     budget: number,
     timeoutMs: number,
+    executionOptions?: CodingExecutionOptions,
   ): Promise<void> {
     const { sessionId: jobId, workspaceDir } = initial;
     const { controller } = job;
@@ -112,43 +190,43 @@ export function withPiCoding(
       snapshot = save({ ...snapshot, ...patch });
     };
     const sources: Array<{ url: string; title: string }> = [];
-    let meter: Awaited<ReturnType<typeof startCodingMeter>> | undefined;
-    let research: Awaited<ReturnType<typeof startCodingResearch>> | undefined;
     try {
       const { baseSha } = await prepareCodingProject({ repoRoot: config.repoRoot, workspaceDir, signal });
       update({ baseSha, summary: 'Pi coding 正在编辑独立副本' });
-      meter = await startCodingMeter({
-        baseUrl: config.baseUrl,
-        modelId: config.modelId,
-        maxTokens: config.maxTokens,
-        pricing: config.pricing,
-        budgetUsdMicros: Math.floor(budget * 1e6),
-        signal,
-        onUsage: (usage) => update({ usage }),
-        onFailure: (reason) => controller.abort(reason),
-      });
-      if (config.research) {
-        research = await startCodingResearch({
-          ...config.research,
-          signal,
-          onSource: (source) => { sources.push(source); },
-        });
-      }
-      const summary = await runPiCoding({
-        cwd: workspaceDir,
-        stateDir: path.join(config.stateDir, 'pi-coding', jobId),
-        baseUrl: meter.baseUrl,
-        modelId: config.modelId,
-        ...(research ? { researchUrl: research.url } : {}),
+      const result = await executor.execute({
+        jobId,
+        workspaceDir,
+        baseSha,
         prompt,
+        budgetUsd: budget,
+        timeoutMs,
         signal,
+        ...(executionOptions ? { executionOptions } : {}),
         onReady: (steer) => { job.steer = steer; },
         onProgress: (tail) => update({ tail }),
+        onUsage: (usage) => update({ usage }),
+        onSource: (source) => { sources.push(source); },
+        onFatal: (reason) => controller.abort(reason),
       });
       delete job.steer;
-      await Promise.all([meter.close(), research?.close()]);
       signal.throwIfAborted();
-      if (!snapshot.usage.inputTokens) throw new Error('meter_missing_usage');
+      update({
+        executor: result.executor,
+        routeReason: result.routeReason,
+        usage: {
+          inputTokens: Math.max(snapshot.usage.inputTokens, result.usage.inputTokens),
+          outputTokens: Math.max(snapshot.usage.outputTokens, result.usage.outputTokens),
+          costUsdMicros: Math.max(snapshot.usage.costUsdMicros, result.usage.costUsdMicros),
+        },
+      });
+      config.onLog?.(
+        `[pi-coding] job=${jobId} executor=${result.executor} routeReason=${result.routeReason}`,
+      );
+      if (result.patch !== undefined) {
+        update({ summary: '正在本地安全合入云端补丁', tail: '正在本地安全合入云端补丁' });
+        await applyCodingPatch({ workspaceDir, patch: result.patch, signal });
+      }
+      signal.throwIfAborted();
       update({ summary: '正在独立复验补丁', tail: '正在独立复验补丁' });
       const { patch, changedFiles, checks } = await requestVerification(
         config.verifierUrl,
@@ -166,11 +244,19 @@ export function withPiCoding(
         changedFiles,
         checks,
         usage: snapshot.usage,
-        sources,
+        sources: result.sources.length > 0 ? [...result.sources] : sources,
         patchSha256: createHash('sha256').update(patch).digest('hex'),
+        executor: result.executor,
+        routeReason: result.routeReason,
       });
       signal.throwIfAborted();
-      update({ status: 'exited', exitCode: 0, artifactRefs, summary: summary.slice(-500), tail: summary });
+      update({
+        status: 'exited',
+        exitCode: 0,
+        artifactRefs,
+        summary: result.summary.slice(-500),
+        tail: result.summary,
+      });
     } catch (error) {
       fail(
         snapshot,
@@ -181,8 +267,8 @@ export function withPiCoding(
             : 'coding_failed',
       );
     } finally {
+      delete job.steer;
       clearTimeout(timer);
-      await Promise.all([meter?.close().catch(() => undefined), research?.close().catch(() => undefined)]);
       active.delete(jobId);
     }
   }
@@ -222,6 +308,18 @@ export function withPiCoding(
         artifactRefs: [],
         tail: '',
       });
+      const executionOptions: CodingExecutionOptions | undefined =
+        req.executor !== undefined ||
+        req.isolation !== undefined ||
+        req.repoUrl !== undefined ||
+        req.requiresResearch !== undefined
+          ? {
+              ...(req.executor !== undefined ? { executor: req.executor } : {}),
+              ...(req.isolation !== undefined ? { isolation: req.isolation } : {}),
+              ...(req.repoUrl !== undefined ? { repoUrl: req.repoUrl } : {}),
+              ...(req.requiresResearch !== undefined ? { requiresResearch: req.requiresResearch } : {}),
+            }
+          : undefined;
       const job: Active = { controller: new AbortController() };
       active.set(id, job);
       job.done = run(
@@ -230,6 +328,7 @@ export function withPiCoding(
         req.prompt,
         Math.min(config.budgetUsd, req.budgetUsd ?? Infinity),
         req.timeoutMs ?? 1_800_000,
+        executionOptions,
       );
       return snapshot;
     },

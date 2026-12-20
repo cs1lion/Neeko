@@ -67,6 +67,9 @@ describe('Omitted MCP-Host Closure Regressions (N-10, N-21)', () => {
       'TELEGRAM_BOT_TOKEN',
       'INSTABOX_API_KEY',
       'BARK_KEY',
+      'NEEKO_DAYTONA_API_KEY',
+      'NEEKO_DAYTONA_MODEL_API_KEY',
+      'DAYTONA_API_KEY',
     ];
     const source: NodeJS.ProcessEnv = {
       PATH: '/usr/bin',

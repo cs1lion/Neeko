@@ -144,6 +144,22 @@ export class RemoteSandboxCodingRunner implements CodingRunnerAdapter {
         rawVerificationProfile === 'L3'
           ? rawVerificationProfile
           : undefined;
+      const executor =
+        ctx.arguments.executor === 'local' || ctx.arguments.executor === 'daytona'
+          ? ctx.arguments.executor
+          : undefined;
+      const isolation =
+        ctx.arguments.isolation === 'local' || ctx.arguments.isolation === 'cloud'
+          ? ctx.arguments.isolation
+          : undefined;
+      const repoUrl =
+        typeof ctx.arguments.repoUrl === 'string' && ctx.arguments.repoUrl.trim().length > 0
+          ? ctx.arguments.repoUrl.trim()
+          : undefined;
+      const requiresResearch =
+        typeof ctx.arguments.requiresResearch === 'boolean'
+          ? ctx.arguments.requiresResearch
+          : undefined;
       const startPromise = this.request('/sessions', {
         method: 'POST',
         body: JSON.stringify({
@@ -155,6 +171,10 @@ export class RemoteSandboxCodingRunner implements CodingRunnerAdapter {
           ...(verificationProfile ? { verificationProfile } : {}),
           ...(rawBudgetUsd !== undefined ? { budgetUsd: rawBudgetUsd } : {}),
           ...(rawTimeoutMs !== undefined ? { timeoutMs: rawTimeoutMs } : {}),
+          ...(executor !== undefined ? { executor } : {}),
+          ...(isolation !== undefined ? { isolation } : {}),
+          ...(repoUrl !== undefined ? { repoUrl } : {}),
+          ...(requiresResearch !== undefined ? { requiresResearch } : {}),
         }),
       });
       this.pendingStarts.add(startPromise);
