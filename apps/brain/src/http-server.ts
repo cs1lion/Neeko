@@ -10,6 +10,7 @@ import {
   SimulateEventRequestSchema,
 } from '@neeko/protocol';
 import { z } from 'zod';
+import type { ModelPoolSnapshot } from '@neeko/model-pool';
 import type { GovernedBrain } from './governed-brain.js';
 import type { SelfEvoOrchestrator } from './self-evo-orchestrator.js';
 import {
@@ -29,6 +30,8 @@ export interface BrainHttpServerOptions {
   readonly onShutdown?: () => Promise<void> | void;
   /** Owner-operated self-evolution control plane; null when live ports are not wired. */
   readonly selfEvo?: SelfEvoOrchestrator | null;
+  /** Optional secret-free quota-pool snapshot callback for `/internal/quota`. */
+  readonly getQuotaSnapshot?: () => ModelPoolSnapshot | null;
 }
 
 const DebugEmotionBodySchema = z.object({
@@ -95,6 +98,7 @@ export class BrainHttpServer {
   private readonly port: number;
   private readonly onShutdown?: () => Promise<void> | void;
   private readonly selfEvo: SelfEvoOrchestrator | null;
+  private readonly getQuotaSnapshot?: () => ModelPoolSnapshot | null;
   private server: http.Server | null = null;
 
   constructor(options: BrainHttpServerOptions) {
@@ -105,6 +109,7 @@ export class BrainHttpServer {
     this.port = options.port ?? 4101;
     this.onShutdown = options.onShutdown;
     this.selfEvo = options.selfEvo ?? null;
+    this.getQuotaSnapshot = options.getQuotaSnapshot;
   }
 
   public async start(): Promise<{ host: string; port: number; url: string }> {
@@ -158,6 +163,15 @@ export class BrainHttpServer {
       if (method === 'GET' && url.pathname === '/internal/health') {
         const health = await this.brain.getHealthStatus();
         sendJson(res, 200, health);
+        return;
+      }
+
+      if (method === 'GET' && url.pathname === '/internal/quota') {
+        const snapshot = this.getQuotaSnapshot?.() ?? null;
+        sendJson(res, 200, {
+          enabled: snapshot !== null,
+          snapshot,
+        });
         return;
       }
 

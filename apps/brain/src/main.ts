@@ -318,8 +318,10 @@ async function main(): Promise<void> {
     );
   }
 
+  const modelPoolDbPath = path.join(dataRoot, 'brain', 'model-pool.sqlite');
   const providers = createConfiguredProvidersFromEnv(process.env, {
     tracer: telemetry.tracer,
+    modelPoolDbPath,
     onStructuredUsage: (usage, meta) => {
       brainRef?.recordTokenUsage(usage.inputTokens, usage.outputTokens);
       const estimatedUsdMicros = GovernedBrain.estimateReasoningUsdMicros(
@@ -482,6 +484,7 @@ async function main(): Promise<void> {
     try {
       await brain.stop();
     } finally {
+      providers.modelPool?.close();
       splitBrainStore.close();
     }
     await pusher.drain();
@@ -497,12 +500,20 @@ async function main(): Promise<void> {
     port,
     selfEvo: selfEvoOrchestrator,
     downloadArtifact,
+    getQuotaSnapshot: () => providers.modelPool?.getSnapshot() ?? null,
     onShutdown: () => shutdown('HTTP_SHUTDOWN'),
   });
   const addr = await httpServer.start();
   console.log(
     `[brain] Listening on ${addr.url} (data=${dataRoot}, provider=${providers.providerId})`,
   );
+  if (providers.modelPool) {
+    const snap = providers.modelPool.getSnapshot();
+    const textLanes = snap.profiles['text.reason']?.length ?? 0;
+    console.log(
+      `[brain] Model pool enabled (credentials=${snap.credentials.map((c) => c.id).join(',')}, textLanes=${textLanes})`,
+    );
+  }
   const routeSummary = (['mind', 'dreaming'] as const)
     .map((role) => {
       const route = providers.memoryModelRoutes[role];
