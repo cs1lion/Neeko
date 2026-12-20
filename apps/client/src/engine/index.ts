@@ -17,3 +17,6 @@ export * from './choreography-engine.js';
 export * from './duration-aligner.js';
 export * from './posture-overlay.js';
 export * from './avatar-runtime.js';
+export * from './body-capabilities.js';
+export * from './hand-pose-controller.js';
+export * from './secondary-motion.js';
