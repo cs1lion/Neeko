@@ -471,13 +471,18 @@ export async function startSandboxWorker(
           requiresResearch = body.requiresResearch;
         }
         const localCodingCap = Math.max(1, options.piCoding?.localMaxConcurrent ?? maxConcurrent);
+        const daytonaReady =
+          isDaytonaConfigured(options.piCoding?.daytona) || Boolean(options.piCoding?.executor);
+        const daytonaCodingCap = Math.max(1, options.piCoding?.daytona?.maxConcurrent ?? 4);
         const isHybridCoding =
-          options.piCoding?.executorMode === 'hybrid' &&
-          role === 'coding' &&
-          (isDaytonaConfigured(options.piCoding.daytona) || Boolean(options.piCoding.executor));
+          options.piCoding?.executorMode === 'hybrid' && role === 'coding' && daytonaReady;
+        const isDaytonaCoding =
+          options.piCoding?.executorMode === 'daytona' && role === 'coding' && daytonaReady;
         const effectiveMaxConcurrent = isHybridCoding
-          ? localCodingCap + Math.max(1, options.piCoding?.daytona?.maxConcurrent ?? 4)
-          : maxConcurrent;
+          ? localCodingCap + daytonaCodingCap
+          : isDaytonaCoding
+            ? daytonaCodingCap
+            : maxConcurrent;
         const existing = await options.driver.getSession(sessionId);
         if (!existing && totalActiveCount() >= effectiveMaxConcurrent) {
           sendJson(res, 429, { accepted: false, error: 'sandbox_busy' });

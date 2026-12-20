@@ -18,7 +18,11 @@ import type {
   DaytonaClientAdapter,
   DaytonaSandboxHandle,
 } from '../daytona-coding-executor.js';
-import { PiDurableSessionDriver, type DurableSessionDriver } from '../durable-driver.js';
+import {
+  PiDurableSessionDriver,
+  type DurableSessionDriver,
+  type DurableSessionSnapshot,
+} from '../durable-driver.js';
 import { withPiCoding } from '../pi-coding-driver.js';
 import { RemoteSandboxCodingRunner } from '../sandbox-runner.js';
 import { buildPiCodingConfigFromEnv, startSandboxWorker } from '../sandbox-worker.js';
@@ -734,4 +738,187 @@ describe('CodingExecutor env parsing and HybridCodingExecutor pre-dispatch routi
 
     expect(fetchSpy).not.toHaveBeenCalled();
   });
+
+  it('honors daytonaMaxConcurrent > maxConcurrentJobs in pure daytona mode while preserving non-coding cap and queuing burst verifications', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'neeko-daytona-cap-'));
+    cleanups.push(() => fs.rm(root, { recursive: true, force: true, maxRetries: 5 }));
+    const repoRoot = path.join(root, 'repo');
+    const workspaceRoot = path.join(root, 'workspace');
+    const stateDir = path.join(root, 'state');
+    await fs.mkdir(repoRoot, { recursive: true });
+    git(repoRoot, 'init', '-q');
+    await fs.writeFile(path.join(repoRoot, 'README.md'), 'base\n', 'utf8');
+    git(repoRoot, 'add', '.');
+    git(repoRoot, 'commit', '-qm', 'base');
+    const baseSha = git(repoRoot, 'rev-parse', 'HEAD');
+
+    const verifierServer = createVerifier({
+      repoRoot,
+      workspaceRoot,
+      commands: [[process.execPath, '-e', 'setTimeout(() => process.exit(0), 250)']],
+    });
+    verifierServer.listen(0, '127.0.0.1');
+    await once(verifierServer, 'listening');
+    cleanups.push(async () => {
+      verifierServer.closeIdleConnections?.();
+      verifierServer.closeAllConnections?.();
+      await new Promise<void>((resolve) => verifierServer.close(() => resolve()));
+    });
+    const verifierAddr = verifierServer.address();
+    if (!verifierAddr || typeof verifierAddr === 'string') throw new Error('verifier did not bind');
+    const verifierUrl = `http://127.0.0.1:${verifierAddr.port}/verify`;
+
+    const startedJobs: string[] = [];
+    let firstStarted!: () => void;
+    const firstStartedPromise = new Promise<void>((resolve) => {
+      firstStarted = resolve;
+    });
+    let allThreeStarted!: () => void;
+    const allThreeStartedPromise = new Promise<void>((resolve) => {
+      allThreeStarted = resolve;
+    });
+    let releaseCloudJobs!: () => void;
+    const releaseCloudJobsPromise = new Promise<void>((resolve) => {
+      releaseCloudJobs = resolve;
+    });
+
+    const fakeDaytona: CodingExecutor = {
+      kind: 'daytona',
+      async execute(req): Promise<CodingExecutorResult> {
+        startedJobs.push(req.jobId);
+        if (startedJobs.length === 1) {
+          firstStarted();
+        }
+        if (startedJobs.length === 3) {
+          allThreeStarted();
+        }
+        await releaseCloudJobsPromise;
+        const usage = { inputTokens: 60, outputTokens: 30, costUsdMicros: 120 };
+        req.onUsage(usage);
+        return {
+          summary: `daytona:${req.jobId}`,
+          usage,
+          sources: [],
+          executor: 'daytona',
+          routeReason: 'daytona_mode',
+          patch: makeUnifiedPatch(`${req.jobId}.txt`, `ok-${req.jobId}`),
+        };
+      },
+    };
+
+    const logs: string[] = [];
+    const token = 'daytona-cap-worker-token-123456';
+    const worker = await startSandboxWorker({
+      host: '127.0.0.1',
+      port: 0,
+      token,
+      workspaceRoot,
+      bin: process.execPath,
+      maxConcurrentJobs: 1,
+      driver: new PiDurableSessionDriver({
+        workspaceRoot,
+        repoRoot,
+        dbPath: path.join(stateDir, 'pi.sqlite'),
+      }),
+      piCoding: {
+        repoRoot,
+        stateDir,
+        baseUrl: 'http://127.0.0.1:1/v1',
+        modelId: 'fake',
+        verifierUrl,
+        pricing: { input: 1, output: 2 },
+        maxTokens: 512,
+        budgetUsd: 1,
+        executorMode: 'daytona',
+        daytona: { maxConcurrent: 3 },
+        executor: fakeDaytona,
+        verifierRetry: {
+          busyRetryInitialDelayMs: 40,
+          busyRetryMaxDelayMs: 120,
+          busyRetryTimeoutMs: 20_000,
+        },
+        onLog: (line) => logs.push(line),
+      },
+    });
+    cleanups.push(() => worker.close());
+
+    const postSession = (payload: Record<string, unknown>) =>
+      fetch(`${worker.url}/sessions`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${token}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+      });
+
+    // Start 1st coding job (totalActiveCount=1): non-coding role MUST already be capped at maxConcurrentJobs=1
+    const codingIds = ['job_71_1111aaaa', 'job_72_2222bbbb', 'job_73_3333cccc'] as const;
+    const firstCoding = await postSession({
+      sessionId: codingIds[0],
+      prompt: `cloud task ${codingIds[0]}`,
+      role: 'coding',
+    });
+    expect(firstCoding.status).toBe(200);
+    await firstStartedPromise;
+
+    const nonCoding = await postSession({
+      sessionId: 'job_75_5555eeee',
+      prompt: 'self dev task',
+      role: 'self_dev',
+    });
+    expect(nonCoding.status).toBe(429);
+    expect(await nonCoding.json()).toEqual({ accepted: false, error: 'sandbox_busy' });
+
+    // 2nd & 3rd concurrent coding jobs are still admitted in pure daytona mode (daytona.maxConcurrent=3 > maxConcurrentJobs=1)
+    const remainingCoding = await Promise.all(
+      codingIds.slice(1).map((sessionId) =>
+        postSession({ sessionId, prompt: `cloud task ${sessionId}`, role: 'coding' }),
+      ),
+    );
+    expect(remainingCoding.map((res) => res.status)).toEqual([200, 200]);
+    await allThreeStartedPromise;
+
+    // 4th coding job exceeds daytona.maxConcurrent=3 -> HTTP 429 sandbox_busy
+    const fourthCoding = await postSession({
+      sessionId: 'job_74_4444dddd',
+      prompt: 'fourth cloud task',
+      role: 'coding',
+    });
+    expect(fourthCoding.status).toBe(429);
+    expect(await fourthCoding.json()).toEqual({ accepted: false, error: 'sandbox_busy' });
+
+    // Release all 3 simultaneously -> all 3 pass through real 2-slot createVerifier() with zero drops!
+    releaseCloudJobs();
+
+    for (const jobId of codingIds) {
+      await vi.waitFor(
+        async () => {
+          const res = await fetch(`${worker.url}/sessions/${jobId}`, {
+            headers: { authorization: `Bearer ${token}` },
+          });
+          expect(res.status).toBe(200);
+          const snap = (await res.json()) as DurableSessionSnapshot;
+          expect(snap.status, JSON.stringify(snap)).toBe('exited');
+          expect(snap.artifactRefs).toHaveLength(2);
+          const evidence = await readDelivery(
+            workspaceRoot,
+            jobId,
+            'verification.json',
+            snap.artifactRefs,
+          );
+          expect(JSON.parse(evidence!.toString('utf8'))).toMatchObject({
+            jobId,
+            baseSha,
+            changedFiles: [`${jobId}.txt`],
+            executor: 'daytona',
+            routeReason: 'daytona_mode',
+          });
+        },
+        { timeout: 20_000, interval: 50 },
+      );
+    }
+
+    expect(logs.some((line) => line.includes('verifier_busy'))).toBe(true);
+  }, 30_000);
 });

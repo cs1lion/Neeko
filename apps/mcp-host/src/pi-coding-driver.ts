@@ -12,7 +12,7 @@ import {
   type CodingRouteReason,
 } from './coding-executor.js';
 import { applyCodingPatch, prepareCodingProject } from './coding-project.js';
-import { requestVerification } from './coding-verifier.js';
+import { requestVerification, type VerificationRequestOptions } from './coding-verifier.js';
 import {
   DaytonaCodingExecutor,
   isDaytonaConfigured,
@@ -45,6 +45,8 @@ export interface PiCodingConfig {
   readonly daytona?: DaytonaExecutorConfig;
   /** Optional prebuilt CodingExecutor (primarily for tests/custom wiring). */
   readonly executor?: CodingExecutor;
+  /** Optional retry tuning for HTTP 409 `verifier_busy` responses. */
+  readonly verifierRetry?: Omit<VerificationRequestOptions, 'onBusyRetry'>;
   /** Optional structured log hook. */
   readonly onLog?: (line: string) => void;
 }
@@ -233,6 +235,17 @@ export function withPiCoding(
         jobId,
         baseSha,
         signal,
+        {
+          ...config.verifierRetry,
+          onBusyRetry: ({ attempt, delayMs, elapsedMs }) => {
+            config.onLog?.(
+              `[pi-coding] job=${jobId} verifier_busy attempt=${attempt} retryInMs=${delayMs} elapsedMs=${elapsedMs}`,
+            );
+            if (attempt === 1) {
+              update({ summary: '正在排队等待独立复验槽位', tail: '正在排队等待独立复验槽位' });
+            }
+          },
+        },
       );
       if (checks.length === 0 || checks.some((check) => check.exitCode !== 0)) {
         throw new Error('verification_failed');
