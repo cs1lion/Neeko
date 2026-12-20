@@ -109,6 +109,8 @@ export type BaseMotionSlot =
   | 'drink_sip'
   | 'sigh_relax'
   | 'listen_head_tilt'
+  | 'read_note_nod'
+  | 'tilt_head_curious'
   | 'stage_perform';
 
 export type ChoreographyMotionSlot = BaseMotionSlot | 'trip_recover' | 'peek';

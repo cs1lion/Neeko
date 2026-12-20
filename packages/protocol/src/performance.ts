@@ -224,6 +224,8 @@ const DEFAULT_MOTION_SLOTS: readonly string[] = [
   'drink_sip',
   'sigh_relax',
   'listen_head_tilt',
+  'read_note_nod',
+  'tilt_head_curious',
 ];
 
 const DEFAULT_CHOREOGRAPHIES: readonly string[] = [

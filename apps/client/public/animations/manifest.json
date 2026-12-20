@@ -185,6 +185,16 @@
       "url": "/animations/listen_head_tilt.vrma",
       "loop": false,
       "optional": true
+    },
+    "read_note_nod": {
+      "url": "/animations/read_note_nod.vrma",
+      "loop": false,
+      "optional": true
+    },
+    "tilt_head_curious": {
+      "url": "/animations/tilt_head_curious.vrma",
+      "loop": false,
+      "optional": true
     }
   },
   "stagePerformances": [
