@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { trace } from '@opentelemetry/api';
 import {
   BrainCooldownError,
   BrainEventPushBatchSchema,
@@ -55,8 +56,10 @@ export interface GatewayServerOptions {
   readonly emailProxy?: EmailProxyService;
   readonly githubWebhookSecret?: string;
   readonly emailWebhookSecret?: string;
-  /** Shared HMAC secret for `POST /api/webhooks/mcp_host` (Phase 3 #37). Unset = route disabled (503). */
+  /** Shared HMAC secret for `POST /api/webhooks/mcp_host` (Phase 3 #37). Legacy fallback for hosts not present in `mcpCallbackSecretsByHost`. Unset (along with empty per-host map) = route disabled (503). */
   readonly mcpCallbackSecret?: string;
+  /** Per-host HMAC secrets (`hostId -> secret`) parsed from `NEEKO_MCP_CALLBACK_SECRETS_JSON` (Slice M-1). Strict binding: when a hostId is present here, ONLY its per-host secret may pass (never falls back to `mcpCallbackSecret`). */
+  readonly mcpCallbackSecretsByHost?: ReadonlyMap<string, string>;
   readonly mcpCallbackMaxSkewMs?: number;
   readonly voiceHandler?: VoiceWsSessionFactory;
   readonly voiceHeartbeatIntervalMs?: number;
@@ -76,6 +79,45 @@ const ALLOWED_WEBHOOK_SOURCES: ReadonlySet<InboxEventSource> = new Set([
   'email',
   'mcp_host',
 ]);
+
+/**
+ * Parse `NEEKO_MCP_CALLBACK_SECRETS_JSON` (`{"host-a":"secret-a",...}`) into a
+ * strict `Map<hostId, secret>`. Fails closed on invalid JSON, non-object roots,
+ * empty hostIds, or empty/whitespace secrets without echoing secret values.
+ */
+export function parseMcpCallbackSecretsByHost(
+  raw: string | undefined,
+): Map<string, string> {
+  const result = new Map<string, string>();
+  const trimmed = raw?.trim() ?? '';
+  if (trimmed.length === 0) {
+    return result;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    throw new Error('Invalid NEEKO_MCP_CALLBACK_SECRETS_JSON: must be a valid JSON object');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error(
+      'Invalid NEEKO_MCP_CALLBACK_SECRETS_JSON: root value must be a JSON object mapping hostId -> secret',
+    );
+  }
+  for (const [rawHostId, rawSecret] of Object.entries(parsed as Record<string, unknown>)) {
+    const hostId = rawHostId.trim();
+    if (hostId.length === 0) {
+      throw new Error('Invalid NEEKO_MCP_CALLBACK_SECRETS_JSON: hostId key must be non-empty');
+    }
+    if (typeof rawSecret !== 'string' || rawSecret.trim().length === 0) {
+      throw new Error(
+        `Invalid NEEKO_MCP_CALLBACK_SECRETS_JSON: secret for host "${hostId}" must be a non-empty string`,
+      );
+    }
+    result.set(hostId, rawSecret.trim());
+  }
+  return result;
+}
 
 const DebugEmotionSchema = z.object({
   action: z.enum(['trigger_moment', 'fast_forward_decay', 'reset']),
@@ -114,6 +156,7 @@ export class GatewayServer {
   private readonly githubWebhookSecret?: string;
   private readonly emailWebhookSecret?: string;
   private readonly mcpCallbackSecret?: string;
+  private readonly mcpCallbackSecretsByHost: ReadonlyMap<string, string>;
   private readonly mcpCallbackMaxSkewMs: number;
   private readonly onBrainDeltaEvents?: (
     events: readonly BrainDeltaEvent[],
@@ -153,6 +196,9 @@ export class GatewayServer {
     this.githubWebhookSecret = options.githubWebhookSecret;
     this.emailWebhookSecret = options.emailWebhookSecret;
     this.mcpCallbackSecret = options.mcpCallbackSecret;
+    this.mcpCallbackSecretsByHost = options.mcpCallbackSecretsByHost
+      ? new Map(options.mcpCallbackSecretsByHost)
+      : new Map();
     this.mcpCallbackMaxSkewMs = options.mcpCallbackMaxSkewMs ?? 300_000;
     this.onBrainDeltaEvents = options.onBrainDeltaEvents;
     this.onCronPatrol = options.onCronPatrol;
@@ -735,32 +781,101 @@ export class GatewayServer {
           return;
         }
 
-        // mcp_host callbacks (Phase 3 #37): strictly fail-closed — the route is
-        // disabled whenever the shared HMAC secret is not configured, even in
-        // dev, and payloads must validate against RemoteTaskEventSchema.
+        // mcp_host callbacks (Phase 3 #37 + Slice M-1 per-host HMAC):
+        // strictly fail-closed — disabled (503) when neither per-host secrets
+        // nor the legacy shared secret is configured. When a hostId has a
+        // per-host secret in `mcpCallbackSecretsByHost`, ONLY that secret may
+        // verify it (never falls back to the shared secret).
         if (source === 'mcp_host') {
-          if (!this.mcpCallbackSecret) {
+          if (!this.hasConfiguredMcpCallbackSecret()) {
             sendJson(res, 503, { error: 'MCP callback secret not configured' });
             return;
           }
           const { rawBuffer, json } = await readRawAndJsonBody(req);
+
+          const rawHeaderHostId = req.headers['x-neeko-mcp-host-id'];
+          if (Array.isArray(rawHeaderHostId)) {
+            sendJson(res, 401, { error: 'Invalid MCP host webhook signature' });
+            return;
+          }
+          let headerHostId: string | undefined;
+          if (typeof rawHeaderHostId === 'string') {
+            const trimmedHeader = rawHeaderHostId.trim();
+            if (trimmedHeader.length === 0) {
+              sendJson(res, 401, { error: 'Invalid MCP host webhook signature' });
+              return;
+            }
+            headerHostId = trimmedHeader;
+          }
+
+          const rawBodyHostId =
+            json !== null &&
+            typeof json === 'object' &&
+            !Array.isArray(json) &&
+            typeof (json as Record<string, unknown>)['hostId'] === 'string'
+              ? ((json as Record<string, unknown>)['hostId'] as string)
+              : undefined;
           if (
+            rawBodyHostId !== undefined &&
+            rawBodyHostId.length > 0 &&
+            rawBodyHostId !== rawBodyHostId.trim()
+          ) {
+            sendJson(res, 401, { error: 'Invalid MCP host webhook signature' });
+            return;
+          }
+          const bodyHostId =
+            rawBodyHostId !== undefined && rawBodyHostId.length > 0
+              ? rawBodyHostId
+              : undefined;
+
+          // If the optional x-neeko-mcp-host-id header is present, it MUST
+          // match the payload hostId verbatim (reject mismatches with 401).
+          if (headerHostId !== undefined && headerHostId !== bodyHostId) {
+            sendJson(res, 401, { error: 'Invalid MCP host webhook signature' });
+            return;
+          }
+
+          // Strict per-host secret selection: if `bodyHostId` is present in
+          // `mcpCallbackSecretsByHost`, ONLY that secret is eligible (no
+          // fallback to legacy `mcpCallbackSecret`).
+          let secretForRequest: string | undefined;
+          if (bodyHostId !== undefined && this.mcpCallbackSecretsByHost.has(bodyHostId)) {
+            secretForRequest = this.mcpCallbackSecretsByHost.get(bodyHostId);
+          } else if (this.mcpCallbackSecret !== undefined) {
+            secretForRequest = this.mcpCallbackSecret;
+          } else {
+            secretForRequest = undefined;
+          }
+
+          if (
+            !secretForRequest ||
             !verifyMcpHostSignature(
               rawBuffer,
               req.headers['x-neeko-mcp-timestamp'],
               req.headers['x-neeko-mcp-signature'],
-              this.mcpCallbackSecret,
+              secretForRequest,
               { maxSkewMs: this.mcpCallbackMaxSkewMs },
             )
           ) {
             sendJson(res, 401, { error: 'Invalid MCP host webhook signature' });
             return;
           }
+
           const parsed = RemoteTaskEventSchema.safeParse(json);
           if (!parsed.success) {
             sendJson(res, 400, { error: 'Invalid RemoteTaskEvent payload' });
             return;
           }
+          if (
+            parsed.data.hostId !== bodyHostId ||
+            (headerHostId !== undefined && headerHostId !== parsed.data.hostId)
+          ) {
+            sendJson(res, 401, { error: 'Invalid MCP host webhook signature' });
+            return;
+          }
+
+          trace.getActiveSpan()?.setAttribute('neeko.host_id', parsed.data.hostId);
+
           const event: InboxEvent = InboxEventSchema.parse({
             id: `mcp_evt_${parsed.data.eventId}`,
             source: 'mcp_host',
@@ -969,5 +1084,17 @@ export class GatewayServer {
             : 'Bad Gateway',
       });
     }
+  }
+
+  private hasConfiguredMcpCallbackSecret(): boolean {
+    if (this.mcpCallbackSecret && this.mcpCallbackSecret.trim().length > 0) {
+      return true;
+    }
+    for (const secret of this.mcpCallbackSecretsByHost.values()) {
+      if (secret.trim().length > 0) {
+        return true;
+      }
+    }
+    return false;
   }
 }

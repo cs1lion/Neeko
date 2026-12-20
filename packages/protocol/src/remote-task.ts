@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ApprovalRiskLevelSchema } from './always-on.js';
+import { ApprovalRiskLevelSchema, TakeoverUrlSchema } from './always-on.js';
 import { TraceparentSchema } from './traceparent.js';
 
 /**
@@ -287,6 +287,7 @@ export const RemoteTaskNeedApprovalEventSchema = z.object({
   summary: z.string().min(1),
   riskLevel: ApprovalRiskLevelSchema,
   expiresAt: z.string().datetime().optional(),
+  takeoverUrl: TakeoverUrlSchema.optional(),
   payload: z.record(z.string(), z.unknown()).default({}),
 });
 export type RemoteTaskNeedApprovalEvent = z.infer<typeof RemoteTaskNeedApprovalEventSchema>;

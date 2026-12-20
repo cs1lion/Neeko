@@ -190,4 +190,25 @@ describe('RemoteTaskActionPlugin remote_task.submit', () => {
       BrowserStepSchema.shape.action.options,
     );
   });
+
+  it('forwards optional hostId as preferredHostId without changing single-façade contract', async () => {
+    const result = await submit({
+      domain: 'coding',
+      prompt: 'Run targeted checks on worker-b',
+      hostId: 'worker-b',
+    });
+
+    expect(result).toMatchObject({ success: true });
+    expect(submitTask).toHaveBeenCalledTimes(1);
+    expect(firstSubmitParams()).toMatchObject({
+      domain: 'coding',
+      preferredHostId: 'worker-b',
+      arguments: { prompt: 'Run targeted checks on worker-b' },
+    });
+
+    const submitAction = plugin.actions.find((action) => action.name === 'remote_task.submit');
+    const properties = (submitAction?.inputSchema as { properties?: Record<string, unknown> })
+      ?.properties;
+    expect(properties?.['hostId']).toBeDefined();
+  });
 });

@@ -89,6 +89,10 @@ const submitInputSchema = {
       type: 'string',
       description: 'Optional idempotency key; reuse it when retrying the exact same submission.',
     },
+    hostId: {
+      type: 'string',
+      description: 'Optional target remote hostId to pin execution to (disables automatic failover).',
+    },
     ttl_ms: { type: 'integer', description: 'Optional hard deadline for the remote job.' },
   },
   required: [] as string[],
@@ -115,6 +119,7 @@ function taskView(task: RemoteTask): Record<string, unknown> {
   return {
     jobId: task.jobId,
     requestId: task.requestId,
+    hostId: task.hostId,
     domain: task.domain,
     toolName: task.toolName,
     status: task.status,
@@ -223,6 +228,7 @@ export class RemoteTaskActionPlugin implements ActionPlugin {
     if (requestId?.startsWith('self_dev:')) {
       throw new Error('request_id prefix "self_dev:" is reserved for internal Self-Dev runs');
     }
+    const preferredHostId = optionalString(args['hostId'] ?? args['host_id']);
     const rawTtl = args['ttl_ms'];
     const ttlMs =
       typeof rawTtl === 'number' && Number.isFinite(rawTtl) && rawTtl > 0 ? Math.floor(rawTtl) : undefined;
@@ -232,6 +238,7 @@ export class RemoteTaskActionPlugin implements ActionPlugin {
       toolName,
       domain,
       arguments: remoteArguments,
+      ...(preferredHostId ? { preferredHostId } : {}),
       ...(requestId ? { requestId } : {}),
       ...(ttlMs ? { ttlMs } : {}),
       ...(traceparent ? { traceparent } : {}),
@@ -242,6 +249,7 @@ export class RemoteTaskActionPlugin implements ActionPlugin {
       data: {
         jobId: result.jobId,
         requestId: result.requestId,
+        ...(result.hostId ? { hostId: result.hostId } : {}),
         status: result.status,
         created: result.created,
         note: '任务已受理，进度与结果会异步汇报。',

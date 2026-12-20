@@ -10,6 +10,7 @@ import {
   type UnifiedProjectionBusPort,
 } from '@neeko/protocol';
 import type { SqliteBrainStore } from './brain-store.js';
+import type { HostRegistry } from './host-registry.js';
 import { parseControlPayload } from './http-utils.js';
 import { projectSessionUpdate } from './projection-bus.js';
 import type { McpActionCaller } from './remote-task-coordinator.js';
@@ -39,7 +40,10 @@ export type SessionMonitorStore = Pick<
 
 export interface SessionMonitorOptions {
   readonly brainStore: SessionMonitorStore;
-  readonly mcpCaller: McpActionCaller | null;
+  /** Multi-host registry (Slice M-1): strictly routes each session to `session.hostId` (INV-01). */
+  readonly hostRegistry?: HostRegistry;
+  /** Legacy single-host caller (kept for backward compatibility when `hostRegistry` is omitted). */
+  readonly mcpCaller?: McpActionCaller | null;
   readonly projectionBus?: UnifiedProjectionBusPort;
   readonly clock?: Clock;
   readonly pollIntervalMs?: number;
@@ -89,6 +93,7 @@ function readOptionalNonNegativeInt(
 
 export class SessionMonitor {
   private readonly brainStore: SessionMonitorStore;
+  private readonly hostRegistry: HostRegistry | null;
   private readonly mcpCaller: McpActionCaller | null;
   private readonly projectionBus: UnifiedProjectionBusPort | null;
   private readonly clock: Clock;
@@ -104,7 +109,8 @@ export class SessionMonitor {
 
   constructor(options: SessionMonitorOptions) {
     this.brainStore = options.brainStore;
-    this.mcpCaller = options.mcpCaller;
+    this.hostRegistry = options.hostRegistry ?? null;
+    this.mcpCaller = options.mcpCaller ?? null;
     this.projectionBus = options.projectionBus ?? null;
     this.clock = options.clock ?? systemClock;
     this.pollIntervalMs = Math.max(100, Math.floor(options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS));
@@ -179,7 +185,7 @@ export class SessionMonitor {
     let fuseTripped = 0;
 
     try {
-      if (this.mcpCaller === null) {
+      if (this.hostRegistry === null && this.mcpCaller === null) {
         return { polled, updated, fuseTripped };
       }
 
@@ -190,9 +196,25 @@ export class SessionMonitor {
       for (const pending of activeSessions) {
         if (!pending.jobId) continue;
 
+        let caller: McpActionCaller | null = this.mcpCaller;
+        if (this.hostRegistry !== null) {
+          const host = this.hostRegistry.getHost(pending.hostId);
+          if (!host || host.driver !== 'mcp_task_host') {
+            // INV-01 sticky routing: fail closed if the session's hostId is unknown.
+            this.onLog?.(
+              `[session-monitor] unknown or non-task host "${pending.hostId}" for job ${pending.jobId}; skipping poll (fail-closed)`,
+            );
+            continue;
+          }
+          caller = host.plugin;
+        }
+        if (caller === null) {
+          continue;
+        }
+
         try {
           polled += 1;
-          const exec = await this.mcpCaller.invokeControlTool('tasks.status', {
+          const exec = await caller.invokeControlTool('tasks.status', {
             jobId: pending.jobId,
           });
           // A signed callback may have settled usage while status was in flight.
@@ -272,7 +294,7 @@ export class SessionMonitor {
             this.brainStore.getDailyUsdUsage(dateStr).costUsdMicros >= this.dailyUsdBudgetMicros;
 
           if (sessionBudgetExceeded || dailyBudgetExceeded) {
-            await this.mcpCaller
+            await caller
               .invokeControlTool('tasks.cancel', {
                 jobId: session.jobId,
                 reason: 'budget_exceeded',
