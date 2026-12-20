@@ -28,6 +28,7 @@ import { GitHubActionPlugin } from './tools/github-plugin.js';
 import { StreamableHttpMcpClient } from './tools/mcp-client.js';
 import { McpActionPlugin } from './tools/mcp-plugin.js';
 import { WebWeatherActionPlugin } from './tools/web-weather-plugin.js';
+import { TinyFishSearchProvider, WebSearchActionPlugin } from './tools/web-search-plugin.js';
 import { WorkspaceNotesActionPlugin } from './tools/workspace-plugin.js';
 import {
   loadRepoEnvFileForLocalRun,
@@ -121,6 +122,28 @@ async function main(): Promise<void> {
       timezone,
     }),
   );
+
+  // Free read-only web.search (opt-out via NEEKO_SEARCH_ENABLED=false; enabled when key exists).
+  const searchDisabled = process.env.NEEKO_SEARCH_ENABLED === 'false';
+  const searchProviderId = (process.env.NEEKO_SEARCH_PROVIDER?.trim() || 'tinyfish').toLowerCase();
+  const searchApiKey =
+    process.env.NEEKO_SEARCH_API_KEY?.trim() || process.env.TINYFISH_API_KEY?.trim() || '';
+  if (!searchDisabled && searchApiKey.length > 0) {
+    if (searchProviderId === 'tinyfish') {
+      plugins.push(
+        new WebSearchActionPlugin({
+          provider: new TinyFishSearchProvider({
+            apiKey: searchApiKey,
+          }),
+        }),
+      );
+      console.log('[brain] web.search enabled (provider=tinyfish)');
+    } else {
+      console.warn(
+        `[brain] Unknown NEEKO_SEARCH_PROVIDER="${searchProviderId}"; web.search disabled.`,
+      );
+    }
+  }
 
   plugins.push(
     new WorkspaceNotesActionPlugin({
