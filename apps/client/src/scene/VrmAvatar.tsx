@@ -56,6 +56,29 @@ import {
 } from './lookdev-qa-materials.js';
 import type { LookDevViewMode } from '../engine/lookdev-qa.js';
 import { bindRoomSheen } from './room-light.js';
+import {
+  applyRangeCapabilityLimit,
+  beginBodyCapabilityFrame,
+  createBodyCapabilityReport,
+  DEFAULT_NEEKO_V3_CAPABILITIES,
+  recordMissingBoneCapability,
+} from '../engine/body-capabilities.js';
+import {
+  createHandPoseFrame,
+  createHandPoseState,
+  getHandBoneOffsets,
+  getThumbBoneOffsets,
+  HAND_FINGER_NAMES,
+  HAND_JOINT_NAMES,
+  resolveHandPoseIntent,
+  stepHandPoseWithCapabilities,
+  type HandBoneOffset,
+} from '../engine/hand-pose-controller.js';
+import {
+  createSecondaryMotionFrame,
+  createSecondaryMotionState,
+  stepSecondaryMotion,
+} from '../engine/secondary-motion.js';
 import { applyLookTuningToMToonSnapshots, type LoadedVrmAsset } from './vrm-loader.js';
 import {
   bindMultiChannelVrmaClipsToVrm,
@@ -86,6 +109,7 @@ const NORMALIZED_BONE_CHANNELS: readonly SkeletalChannel[] = NORMALIZED_BONE_NAM
 );
 // Indices into NORMALIZED_BONE_NAMES for left/right UpperLeg, LowerLeg, Foot (used only when sit_idle.vrma is absent)
 const SEATED_LEG_BONE_INDICES = [12, 13, 14, 15, 16, 17] as const;
+const BODY_OVERLAY_BONE_INDICES = [0, 1, 2, 6, 7, 8, 9] as const;
 
 const OUTFIT_NODE_RULES: ReadonlyArray<{
   readonly name: string;
@@ -126,6 +150,16 @@ function createHeadVfxState(): Record<VfxHeadExpression, { progress: number; act
     vfx_question: { progress: 0, activeSec: 0 },
     vfx_bulb: { progress: 0, activeSec: 0 },
   };
+}
+
+interface HandBoneBinding {
+  readonly sign: 1 | -1;
+  readonly thumbMetacarpal: THREE.Object3D | null;
+  readonly thumbProximal: THREE.Object3D | null;
+  readonly thumbDistal: THREE.Object3D | null;
+  readonly thumbNodes: readonly [THREE.Object3D | null, THREE.Object3D | null, THREE.Object3D | null];
+  readonly fingers: ReadonlyArray<ReadonlyArray<THREE.Object3D | null>>;
+  readonly allNodes: ReadonlyArray<THREE.Object3D | null>;
 }
 
 function isOutlineMesh(mesh: THREE.Mesh): boolean {
@@ -195,10 +229,23 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
   const savedLegQuatsRef = useRef<THREE.Quaternion[]>(
     SEATED_LEG_BONE_INDICES.map(() => new THREE.Quaternion()),
   );
+  const savedBodyOverlayQuatsRef = useRef<THREE.Quaternion[]>(
+    BODY_OVERLAY_BONE_INDICES.map(() => new THREE.Quaternion()),
+  );
+  const savedTailQuatRef = useRef(new THREE.Quaternion());
+  const savedHandQuatsRef = useRef<THREE.Quaternion[]>([]);
   const hasMixerOverlayAppliedRef = useRef(false);
   const hasSeatedLegOverrideRef = useRef(false);
+  const hasBodyOverlayAppliedRef = useRef(false);
+  const hasTailOverlayAppliedRef = useRef(false);
   const wasUsingMultiMixerRef = useRef(false);
   const wasSeatedLegFallbackRef = useRef(false);
+  const bodyCapabilityReportRef = useRef(createBodyCapabilityReport());
+  const handPoseStateRef = useRef(createHandPoseState());
+  const handPoseFrameRef = useRef(createHandPoseFrame());
+  const handOffsetScratchRef = useRef<HandBoneOffset>({ x: 0, y: 0, z: 0 });
+  const secondaryMotionStateRef = useRef(createSecondaryMotionState());
+  const secondaryMotionFrameRef = useRef(createSecondaryMotionFrame());
 
   const inertializerBankRef = useRef(new BoneInertializerBank(NORMALIZED_BONE_NAMES.length));
   const tempTargetQuatRef = useRef(createIdentityQuatTuple());
@@ -230,6 +277,15 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
   useEffect(() => {
     hasMixerOverlayAppliedRef.current = false;
     hasSeatedLegOverrideRef.current = false;
+    hasBodyOverlayAppliedRef.current = false;
+    hasTailOverlayAppliedRef.current = false;
+    bodyCapabilityReportRef.current = createBodyCapabilityReport();
+    handPoseStateRef.current = createHandPoseState();
+    secondaryMotionStateRef.current = createSecondaryMotionState();
+    savedHandQuatsRef.current = Array.from(
+      { length: cachedBones.handBindings.length * 15 },
+      () => new THREE.Quaternion(),
+    );
     wasUsingMultiMixerRef.current = false;
     wasSeatedLegFallbackRef.current = false;
     inertializerBankRef.current.resetAll();
@@ -242,6 +298,8 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
     return () => {
       hasMixerOverlayAppliedRef.current = false;
       hasSeatedLegOverrideRef.current = false;
+      hasBodyOverlayAppliedRef.current = false;
+      hasTailOverlayAppliedRef.current = false;
       wasUsingMultiMixerRef.current = false;
       wasSeatedLegFallbackRef.current = false;
       inertializerBankRef.current.resetAll();
@@ -361,6 +419,30 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
       }
     });
 
+    // Use normalized bone nodes so `vrm.update(dt)` propagates our additive
+    // hand overlays to the skeleton instead of overwriting raw bones.
+    const getNormalized = (name: string): THREE.Object3D | null =>
+      humanoid?.getNormalizedBoneNode(name as VRMHumanBoneName) ?? null;
+    const handBindings: HandBoneBinding[] = [];
+    for (const [side, sign] of [['left', 1], ['right', -1]] as const) {
+      const thumbMetacarpal = getNormalized(side + 'ThumbMetacarpal');
+      const thumbProximal = getNormalized(side + 'ThumbProximal');
+      const thumbDistal = getNormalized(side + 'ThumbDistal');
+      const fingers = HAND_FINGER_NAMES.map((finger) =>
+        HAND_JOINT_NAMES.map((joint) => getNormalized(side + finger + joint)),
+      );
+      handBindings.push({
+        sign,
+        thumbMetacarpal,
+        thumbProximal,
+        thumbDistal,
+        thumbNodes: [thumbMetacarpal, thumbProximal, thumbDistal],
+        fingers,
+        allNodes: [thumbMetacarpal, thumbProximal, thumbDistal, ...fingers[0]!, ...fingers[1]!, ...fingers[2]!, ...fingers[3]!],
+      });
+    }
+    const tailNode = asset.vrm.scene.getObjectByName('tail_01') ?? null;
+
     return {
       nodes,
       headTrackingNode,
@@ -370,6 +452,8 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
       ahoge,
       earCuff,
       highlightMaps,
+      handBindings,
+      tailNode,
     };
   }, [asset]);
 
@@ -467,7 +551,7 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
       if (proxies.leftEar === leftEar) proxies.leftEar = null;
       if (proxies.rightEar === rightEar) proxies.rightEar = null;
     };
-  }, [asset, bridge]);
+  }, [asset, bridge, cachedBones]);
 
   useEffect(() => bindRoomSheen(asset.mtoonSnapshots, bridge.roomLight, asset.isG7Layout), [asset, bridge]);
 
@@ -607,6 +691,26 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
     if (hasSeatedLegOverrideRef.current) {
       restoreBoneQuats(cachedBones.nodes, SEATED_LEG_BONE_INDICES, savedLegQuatsRef.current);
       hasSeatedLegOverrideRef.current = false;
+    }
+    if (hasBodyOverlayAppliedRef.current) {
+      restoreBoneQuats(
+        cachedBones.nodes,
+        BODY_OVERLAY_BONE_INDICES,
+        savedBodyOverlayQuatsRef.current,
+      );
+      if (hasTailOverlayAppliedRef.current && cachedBones.tailNode) {
+        cachedBones.tailNode.quaternion.copy(savedTailQuatRef.current);
+        hasTailOverlayAppliedRef.current = false;
+      }
+      for (let i = 0; i < cachedBones.handBindings.length; i++) {
+        const binding = cachedBones.handBindings[i]!;
+        for (let j = 0; j < binding.allNodes.length; j++) {
+          const node = binding.allNodes[j];
+          const saved = savedHandQuatsRef.current[i * 15 + j];
+          if (node && saved) node.quaternion.copy(saved);
+        }
+      }
+      hasBodyOverlayAppliedRef.current = false;
     }
 
     const canRunBaseClip = Boolean(
@@ -1004,6 +1108,167 @@ export function VrmAvatar({ asset, vrmaLibrary, bridge }: VrmAvatarProps) {
       bank.commitFrameDt(dt);
       profiler.endSubsystem('compositor');
     }
+
+    // 2b. Body capability overlays. Additive and reversible on normalized bones,
+    // preserving explicit intent vs achieved residuals in `bodyCapabilityReportRef`.
+    profiler.beginSubsystem('compositor');
+    snapshotBoneQuats(cachedBones.nodes, BODY_OVERLAY_BONE_INDICES, savedBodyOverlayQuatsRef.current);
+    const caps = DEFAULT_NEEKO_V3_CAPABILITIES;
+    const capReport = bodyCapabilityReportRef.current;
+    beginBodyCapabilityFrame(capReport);
+    const secondary = secondaryMotionFrameRef.current;
+    stepSecondaryMotion(secondaryMotionStateRef.current, {
+      dt,
+      isMoving: loc.isMoving,
+      speedMps: loc.speedMps,
+    }, secondary);
+    const hipsOverlay = cachedBones.nodes[0];
+    const spineOverlay = cachedBones.nodes[1];
+    const chestOverlay = cachedBones.nodes[2];
+    const leftShoulderOverlay = cachedBones.nodes[6];
+    const rightShoulderOverlay = cachedBones.nodes[7];
+    const leftArmOverlay = cachedBones.nodes[8];
+    const rightArmOverlay = cachedBones.nodes[9];
+    if (hipsOverlay) {
+      hipsOverlay.rotation.z = applyRangeCapabilityLimit(
+        hipsOverlay.rotation.z + secondary.hipsRoll,
+        caps.hipsRoll,
+        capReport.hipsRoll,
+        capReport,
+      );
+    } else {
+      recordMissingBoneCapability(secondary.hipsRoll, capReport.hipsRoll, capReport);
+    }
+    if (spineOverlay) {
+      spineOverlay.rotation.z = applyRangeCapabilityLimit(
+        spineOverlay.rotation.z + secondary.spineRoll,
+        caps.spineRoll,
+        capReport.spineRoll,
+        capReport,
+      );
+      spineOverlay.rotation.x += secondary.spinePitch;
+    } else {
+      recordMissingBoneCapability(secondary.spineRoll, capReport.spineRoll, capReport);
+    }
+    if (chestOverlay) {
+      chestOverlay.rotation.z = applyRangeCapabilityLimit(
+        chestOverlay.rotation.z + secondary.chestRoll,
+        caps.chestRoll,
+        capReport.chestRoll,
+        capReport,
+      );
+      chestOverlay.rotation.x += secondary.chestPitch;
+    } else {
+      recordMissingBoneCapability(secondary.chestRoll, capReport.chestRoll, capReport);
+    }
+    if (leftShoulderOverlay) {
+      leftShoulderOverlay.rotation.z = applyRangeCapabilityLimit(
+        leftShoulderOverlay.rotation.z + secondary.leftShoulderRoll,
+        caps.shoulderRoll,
+        capReport.leftShoulderRoll,
+        capReport,
+      );
+    } else {
+      recordMissingBoneCapability(secondary.leftShoulderRoll, capReport.leftShoulderRoll, capReport);
+    }
+    if (rightShoulderOverlay) {
+      rightShoulderOverlay.rotation.z = applyRangeCapabilityLimit(
+        rightShoulderOverlay.rotation.z + secondary.rightShoulderRoll,
+        caps.shoulderRoll,
+        capReport.rightShoulderRoll,
+        capReport,
+      );
+    } else {
+      recordMissingBoneCapability(secondary.rightShoulderRoll, capReport.rightShoulderRoll, capReport);
+    }
+    if (leftArmOverlay) {
+      leftArmOverlay.rotation.x = applyRangeCapabilityLimit(
+        leftArmOverlay.rotation.x + secondary.leftArmSwing,
+        caps.armSwing,
+        capReport.leftArmSwing,
+        capReport,
+      );
+    } else {
+      recordMissingBoneCapability(secondary.leftArmSwing, capReport.leftArmSwing, capReport);
+    }
+    if (rightArmOverlay) {
+      rightArmOverlay.rotation.x = applyRangeCapabilityLimit(
+        rightArmOverlay.rotation.x + secondary.rightArmSwing,
+        caps.armSwing,
+        capReport.rightArmSwing,
+        capReport,
+      );
+    } else {
+      recordMissingBoneCapability(secondary.rightArmSwing, capReport.rightArmSwing, capReport);
+    }
+    if (cachedBones.tailNode) {
+      savedTailQuatRef.current.copy(cachedBones.tailNode.quaternion);
+      cachedBones.tailNode.rotation.z = applyRangeCapabilityLimit(
+        cachedBones.tailNode.rotation.z + secondary.tailRoll,
+        caps.tailRoll,
+        capReport.tailMotion,
+        capReport,
+      );
+      cachedBones.tailNode.rotation.y = clamp(
+        cachedBones.tailNode.rotation.y + secondary.tailYaw,
+        caps.tailYaw.min,
+        caps.tailYaw.max,
+      );
+      hasTailOverlayAppliedRef.current = true;
+    } else {
+      recordMissingBoneCapability(secondary.tailRoll, capReport.tailMotion, capReport);
+    }
+
+    const handMotion = frame.choreography.motionSlot ?? bridge.inputs.baseMotion ?? frame.activity.recommendedMotion;
+    const handPose = handPoseFrameRef.current;
+    stepHandPoseWithCapabilities(
+      handPoseStateRef.current,
+      {
+        dt,
+        intent: resolveHandPoseIntent(handMotion, loc.isMoving),
+        arousal: bridge.inputs.arousal,
+      },
+      caps,
+      handPose,
+      capReport,
+    );
+    const handOffset = handOffsetScratchRef.current;
+    for (let i = 0; i < cachedBones.handBindings.length; i++) {
+      const binding = cachedBones.handBindings[i]!;
+      for (let j = 0; j < binding.allNodes.length; j++) {
+        const node = binding.allNodes[j];
+        if (node) {
+          const saved = savedHandQuatsRef.current[i * 15 + j];
+          if (saved) saved.copy(node.quaternion);
+        }
+      }
+      for (let fingerIndex = 0; fingerIndex < binding.fingers.length; fingerIndex++) {
+        const finger = binding.fingers[fingerIndex]!;
+        for (let jointIndex = 0; jointIndex < finger.length; jointIndex++) {
+          const node = finger[jointIndex];
+          if (!node) continue;
+          getHandBoneOffsets(handPose, binding.sign, fingerIndex, jointIndex, handOffset);
+          node.rotation.x += handOffset.x;
+          node.rotation.y += handOffset.y;
+          node.rotation.z += handOffset.z;
+        }
+      }
+      for (let j = 0; j < binding.thumbNodes.length; j++) {
+        const node = binding.thumbNodes[j];
+        if (!node) continue;
+        getThumbBoneOffsets(
+          handPose,
+          binding.sign,
+          j === 0 ? 'metacarpal' : j === 1 ? 'proximal' : 'distal',
+          handOffset,
+        );
+        node.rotation.x += handOffset.x;
+        node.rotation.y += handOffset.y;
+        node.rotation.z += handOffset.z;
+      }
+    }
+    hasBodyOverlayAppliedRef.current = true;
+    profiler.endSubsystem('compositor');
 
     // 3. Smooth-damped expressions (~0.20s lerp/damp), comic VFX easeOutBack, and lip-sync visemes
     profiler.beginSubsystem('expressions');
