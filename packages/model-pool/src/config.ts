@@ -8,6 +8,8 @@ import type {
 export const GOOGLE_GENERATIVE_BASE_URL = 'https://generativelanguage.googleapis.com';
 export const GOOGLE_OPENAI_COMPAT_BASE_URL =
   'https://generativelanguage.googleapis.com/v1beta/openai';
+export const AGNES_OPENAI_COMPAT_BASE_URL = 'https://api.agnes-ai.cn/v1';
+export const AGNES_FREE_MODELS = ['agnes-3.0-flash'] as const;
 
 /**
  * Canonical newest → oldest Google Gemini model priority catalog (Handoff §4).
@@ -91,6 +93,10 @@ export function hasGooglePoolKeysInEnv(env: Record<string, string | undefined>):
   return GOOGLE_KEY_ENV_CANDIDATES.some(({ envName }) => (env[envName]?.trim() ?? '').length > 0);
 }
 
+export function hasOptionalPoolKeysInEnv(env: Record<string, string | undefined>): boolean {
+  return (env.NEEKO_AGNES_API_KEY?.trim() ?? '').length > 0;
+}
+
 /**
  * Builds a complete, secret-free `ModelPoolConfig` purely by inspecting which
  * environment variable names are populated (so adding a key to InstaBox Org
@@ -112,6 +118,17 @@ export function buildModelPoolConfigFromEnv(
       };
       googleCredIds.push(candidate.id);
     }
+  }
+
+  const agnesKey = env.NEEKO_AGNES_API_KEY?.trim() ?? '';
+  const hasAgnes = agnesKey.length > 0;
+  if (hasAgnes) {
+    credentials['agnes-free'] = {
+      id: 'agnes-free',
+      provider: 'openai-compatible',
+      apiKeyEnv: 'NEEKO_AGNES_API_KEY',
+      baseUrl: env.NEEKO_AGNES_BASE_URL?.trim() || AGNES_OPENAI_COMPAT_BASE_URL,
+    };
   }
 
   const primaryKey = env.NEEKO_LLM_API_KEY?.trim() ?? '';
@@ -176,6 +193,22 @@ export function buildModelPoolConfigFromEnv(
         supportsTools: !isGemma,
         supportsJson: true,
         supportsVision: !isGemma,
+        crossModelCompatible: true,
+        jsonMode: 'auto',
+      });
+    }
+  }
+
+  if (hasAgnes) {
+    for (const model of AGNES_FREE_MODELS) {
+      textReasonEntries.push({
+        model,
+        transport: 'openai-compat',
+        credentials: ['agnes-free'],
+        baseUrl: env.NEEKO_AGNES_BASE_URL?.trim() || AGNES_OPENAI_COMPAT_BASE_URL,
+        supportsTools: true,
+        supportsJson: true,
+        supportsVision: false,
         crossModelCompatible: true,
         jsonMode: 'auto',
       });

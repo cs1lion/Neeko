@@ -52,6 +52,7 @@ const ROOT_ALLOWED_FILES = new Set([
 const BRAIN_ALLOWED_DIR_PREFIXES = [
   'packages/protocol/',
   'packages/memory/',
+  'packages/model-pool/',
   'packages/telemetry/',
   'apps/brain/',
   'soul/',
@@ -60,6 +61,7 @@ const BRAIN_ALLOWED_DIR_PREFIXES = [
 const ALL_IN_ONE_ALLOWED_DIR_PREFIXES = [
   'packages/protocol/',
   'packages/memory/',
+  'packages/model-pool/',
   'packages/telemetry/',
   'apps/brain/',
   'apps/gateway/',

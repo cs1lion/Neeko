@@ -22,6 +22,7 @@ import { stripBannedCustomerServicePhrases, StubPersonaProvider } from './person
 import {
   buildModelPoolConfigFromEnv,
   hasGooglePoolKeysInEnv,
+  hasOptionalPoolKeysInEnv,
   ModelPool,
   SqliteModelPoolStore,
 } from '@neeko/model-pool';
@@ -862,7 +863,9 @@ export function createConfiguredProvidersFromEnv(
   const hasPoolKeys =
     mode !== 'stub' &&
     env.NEEKO_MODEL_POOL_ENABLED !== 'false' &&
-    (hasGooglePoolKeysInEnv(env) || env.NEEKO_MODEL_POOL_ENABLED === 'true');
+    (hasGooglePoolKeysInEnv(env) ||
+      hasOptionalPoolKeysInEnv(env) ||
+      env.NEEKO_MODEL_POOL_ENABLED === 'true');
   const llmKeyPresent = apiKey.length > 0 || hasPoolKeys;
 
   const rawJsonMode = (env.NEEKO_LLM_JSON_MODE ?? 'auto').trim();

@@ -232,6 +232,7 @@ describe('ModelPool & Error Classifier', () => {
       config: buildModelPoolConfigFromEnv({
         NEEKO_GOOGLE_KEY_A: 'ibsec_a',
         NEEKO_GOOGLE_KEY_B: 'ibsec_b',
+        NEEKO_AGNES_API_KEY: 'ibsec_agnes',
         NEEKO_LLM_API_KEY: 'ibsec_llm',
         NEEKO_LLM_BASE_URL: 'https://maas-api.cn-huabei-1.xf-yun.com/v2',
         NEEKO_LLM_MODEL: 'spark-x2.6-4b',
@@ -242,8 +243,10 @@ describe('ModelPool & Error Classifier', () => {
     const snap = pool.getSnapshot();
     expect(snap.credentials.map((c) => c.id)).toContain('google-a');
     expect(snap.credentials.map((c) => c.id)).toContain('google-b');
+    expect(snap.credentials.map((c) => c.id)).toContain('agnes-free');
     expect(snap.credentials.map((c) => c.id)).toContain('primary-llm');
     expect(snap.profiles['text.reason']![0]!.model).toBe('gemini-4-helium');
+    expect(snap.profiles['text.reason']!.some((l) => l.model === 'agnes-3.0-flash')).toBe(true);
     expect(snap.profiles['text.reason']!.at(-1)!.model).toBe('spark-x2.6-4b');
     expect(snap.profiles.decision![0]!.model).toBe('gemini-decision-2');
 
