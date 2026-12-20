@@ -35,6 +35,7 @@ import {
 } from './http-utils.js';
 import type { CronPatrolRequest, CronPatrolResult } from './cron-patrol.js';
 import { OwnerAuthManager } from './owner-auth.js';
+import { tryHandleSelfAwarenessRoute } from './self-awareness-proxy.js';
 import { tryServeStaticAsset } from './static-assets.js';
 import { VoiceWsServer, type VoiceWsSessionFactory } from './voice/voice-ws-server.js';
 import { verifyEmailWebhookSecret, verifyGitHubSignature256, verifyMcpHostSignature } from './webhook-verify.js';
@@ -990,6 +991,18 @@ export class GatewayServer {
         }
         const brief = await this.brainTransport.getDeskBrief();
         sendJson(res, 200, brief);
+        return;
+      }
+
+      if (
+        await tryHandleSelfAwarenessRoute({
+          req,
+          res,
+          url,
+          ownerAuth: this.ownerAuth,
+          brainTransport: this.brainTransport,
+        })
+      ) {
         return;
       }
 

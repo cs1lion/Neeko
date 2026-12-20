@@ -9,6 +9,34 @@ import {
   type SimulateEventRequest,
 } from '@neeko/protocol';
 import type { SocketLike } from './connection-machine.js';
+import {
+  parseSelfAwarenessView,
+  type SelfAwarenessView,
+} from './self-awareness-types.js';
+
+export type {
+  IdeaNote,
+  IdeaOrigin,
+  IdeaStatus,
+  IntrospectionContext,
+  IntrospectionMoment,
+  MoodResidue,
+  ProactiveGateReason,
+  ProactiveGateResult,
+  ProactiveGateStatus,
+  ProfileHistoryEntry,
+  ProfileHistorySource,
+  SelfAwarenessView,
+  SelfProfile,
+  SelfProfileAxis,
+  SelfProfileEntry,
+  SelfProfileEntrySource,
+} from './self-awareness-types.js';
+export {
+  SELF_PROFILE_AXES,
+  groupProfileEntriesByAxis,
+  parseSelfAwarenessView,
+} from './self-awareness-types.js';
 
 export function buildRelativeWsUrl(path = '/ws'): string {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -167,6 +195,24 @@ export async function fetchDeskBrief(
     const json = (await res.json()) as unknown;
     const parsed = DeskBriefResponseSchema.safeParse(json);
     return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchSelfAwareness(
+  fetchImpl: typeof fetch = fetch,
+): Promise<SelfAwarenessView | null> {
+  try {
+    const res = await fetchImpl('/api/room/self-awareness', {
+      method: 'GET',
+      credentials: 'same-origin',
+    });
+    if (!res.ok) return null;
+    const contentType = res.headers.get('content-type') ?? '';
+    if (!contentType.includes('application/json')) return null;
+    const json = (await res.json()) as unknown;
+    return parseSelfAwarenessView(json);
   } catch {
     return null;
   }

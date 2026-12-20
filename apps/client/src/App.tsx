@@ -44,6 +44,11 @@ const CreatorDrawer = lazy(() =>
 const DeskBriefDrawer = lazy(() =>
   import('./components/DeskBriefDrawer.js').then((m) => ({ default: m.DeskBriefDrawer })),
 );
+const SelfAwarenessDrawer = lazy(() =>
+  import('./components/SelfAwarenessDrawer.js').then((m) => ({
+    default: m.SelfAwarenessDrawer,
+  })),
+);
 const Live2DCanvas = lazy(() =>
   import('./scene/Live2DCanvas.js').then((m) => ({ default: m.Live2DCanvas })),
 );
@@ -66,6 +71,7 @@ import {
   IconEyeOff,
   IconKeyboard,
   IconMoon,
+  IconSparkles,
   IconSpeaker,
   IconSun,
   IconVolumeMute,
@@ -130,9 +136,11 @@ import type { LiveConnectionState } from './live/connection-machine.js';
 import {
   fetchDeskBrief,
   fetchLlmModels,
+  fetchSelfAwareness,
   postDebugEmotion,
   postSimulateEvent,
   selectLlmModel,
+  type SelfAwarenessView,
 } from './live/gateway-client.js';
 import { NeekoCanvas } from './scene/NeekoCanvas.js';
 import {
@@ -463,6 +471,9 @@ export function App({ onCallAccepted }: AppProps = {}) {
   const [deskBriefOpen, setDeskBriefOpen] = useState(false);
   const [deskBriefLoading, setDeskBriefLoading] = useState(false);
   const [deskBrief, setDeskBrief] = useState<DeskBriefResponse | null>(null);
+  const [selfAwarenessOpen, setSelfAwarenessOpen] = useState(false);
+  const [selfAwarenessLoading, setSelfAwarenessLoading] = useState(false);
+  const [selfAwarenessView, setSelfAwarenessView] = useState<SelfAwarenessView | null>(null);
   const [activeTab, setActiveTab] = useState<CreatorTab>('emotion');
   const [force30fps, setForce30fps] = useState(false);
 
@@ -546,15 +557,19 @@ export function App({ onCallAccepted }: AppProps = {}) {
 
   const hudDockRef = useRef<HTMLDivElement | null>(null);
   const creatorTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const selfAwarenessTriggerRef = useRef<HTMLButtonElement | null>(null);
   const contextLostDialogRef = useRef<HTMLDivElement | null>(null);
   // Blocking recovery dialog: keep Tab inside it while the context is lost.
   useFocusTrap(contextLost, contextLostDialogRef);
   const drawerWasOpenRef = useRef(false);
   const deskBriefWasOpenRef = useRef(false);
+  const selfAwarenessWasOpenRef = useRef(false);
   const drawerPresence = usePresence(drawerOpen, MOTION_DURATION.exit);
   const deskBriefPresence = usePresence(deskBriefOpen, MOTION_DURATION.exit);
+  const selfAwarenessPresence = usePresence(selfAwarenessOpen, MOTION_DURATION.exit);
   const drawerMounted = drawerOpen || drawerPresence.mounted;
   const deskBriefMounted = deskBriefOpen || deskBriefPresence.mounted;
+  const selfAwarenessMounted = selfAwarenessOpen || selfAwarenessPresence.mounted;
 
   // Separated desktop/mobile viewport awareness & B+C adaptive theme + Zen Mode
   const [isDesktop, setIsDesktop] = useState<boolean>(() =>
@@ -651,8 +666,8 @@ export function App({ onCallAccepted }: AppProps = {}) {
     [effectiveEmotionState],
   );
 
-  const desktopRailOpen = isDesktop && (drawerOpen || deskBriefOpen);
-  const hudHidden = zenMode || (!isDesktop && (drawerOpen || deskBriefOpen));
+  const desktopRailOpen = isDesktop && (drawerOpen || deskBriefOpen || selfAwarenessOpen);
+  const hudHidden = zenMode || (!isDesktop && (drawerOpen || deskBriefOpen || selfAwarenessOpen));
   const cameraModeLabel =
     CAMERA_MODE_CYCLE.find((m) => m.id === cameraMode)?.label ??
     (cameraMode === 'free_orbit' ? '自由' : '自动');
@@ -687,9 +702,45 @@ export function App({ onCallAccepted }: AppProps = {}) {
   const handleOpenDeskBrief = useCallback(() => {
     void import('./components/DeskBriefDrawer.js');
     setDrawerOpen(false);
+    setSelfAwarenessOpen(false);
     setDeskBriefOpen(true);
     void refreshDeskBrief();
   }, [refreshDeskBrief]);
+
+  const preloadSelfAwarenessDrawer = useCallback(() => {
+    void import('./components/SelfAwarenessDrawer.js');
+  }, []);
+
+  const refreshSelfAwareness = useCallback(async () => {
+    const orchestrator = orchestratorRef.current;
+    if (!orchestrator || !orchestrator.isOnline()) {
+      setSelfAwarenessView(null);
+      return;
+    }
+    setSelfAwarenessLoading(true);
+    try {
+      const data = await fetchSelfAwareness();
+      if (data) setSelfAwarenessView(data);
+    } finally {
+      setSelfAwarenessLoading(false);
+    }
+  }, []);
+
+  const handleToggleSelfAwareness = useCallback(() => {
+    preloadSelfAwarenessDrawer();
+    setZenMode(false);
+    setModelPopoverOpen(false);
+    setShortcutsOpen(false);
+    setDrawerOpen(false);
+    setDeskBriefOpen(false);
+    setSelfAwarenessOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        void refreshSelfAwareness();
+      }
+      return next;
+    });
+  }, [preloadSelfAwarenessDrawer, refreshSelfAwareness]);
 
   const preloadCreatorDrawer = useCallback(() => {
     void import('./components/CreatorDrawer.js');
@@ -1041,6 +1092,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
     if (!authGateLocked && !contextLost) return;
     setDrawerOpen(false);
     setDeskBriefOpen(false);
+    setSelfAwarenessOpen(false);
     setChatOpen(false);
     setShortcutsOpen(false);
     setModelPopoverOpen(false);
@@ -1053,10 +1105,10 @@ export function App({ onCallAccepted }: AppProps = {}) {
   }, [chatOpen]);
 
   useEffect(() => {
-    if (!isDesktop && (drawerOpen || deskBriefOpen)) {
+    if (!isDesktop && (drawerOpen || deskBriefOpen || selfAwarenessOpen)) {
       setChatOpen(false);
     }
-  }, [isDesktop, drawerOpen, deskBriefOpen]);
+  }, [isDesktop, drawerOpen, deskBriefOpen, selfAwarenessOpen]);
 
   useEffect(() => {
     if (!chatAwaitingReply) return;
@@ -1103,7 +1155,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
     }
     if (!drawerWasOpenRef.current) return;
     drawerWasOpenRef.current = false;
-    if (deskBriefOpen || authGateLocked || contextLost) return;
+    if (deskBriefOpen || selfAwarenessOpen || authGateLocked || contextLost) return;
     // The dock is already non-inert in this commit: focus the trigger now, then
     // re-assert next frame in case a late sheet cleanup moved focus elsewhere.
     creatorTriggerRef.current?.focus({ preventScroll: true });
@@ -1111,7 +1163,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
       creatorTriggerRef.current?.focus({ preventScroll: true });
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [drawerOpen, deskBriefOpen, authGateLocked, contextLost]);
+  }, [drawerOpen, deskBriefOpen, selfAwarenessOpen, authGateLocked, contextLost]);
 
   useEffect(() => {
     if (deskBriefOpen) {
@@ -1120,7 +1172,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
     }
     if (!deskBriefWasOpenRef.current) return;
     deskBriefWasOpenRef.current = false;
-    if (drawerOpen || authGateLocked || contextLost) return;
+    if (drawerOpen || selfAwarenessOpen || authGateLocked || contextLost) return;
     // The dock is already non-inert in this commit: focus the trigger now, then
     // re-assert next frame in case a late sheet cleanup moved focus elsewhere.
     creatorTriggerRef.current?.focus({ preventScroll: true });
@@ -1128,12 +1180,27 @@ export function App({ onCallAccepted }: AppProps = {}) {
       creatorTriggerRef.current?.focus({ preventScroll: true });
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [deskBriefOpen, drawerOpen, authGateLocked, contextLost]);
+  }, [deskBriefOpen, drawerOpen, selfAwarenessOpen, authGateLocked, contextLost]);
+
+  useEffect(() => {
+    if (selfAwarenessOpen) {
+      selfAwarenessWasOpenRef.current = true;
+      return;
+    }
+    if (!selfAwarenessWasOpenRef.current) return;
+    selfAwarenessWasOpenRef.current = false;
+    if (drawerOpen || deskBriefOpen || authGateLocked || contextLost) return;
+    selfAwarenessTriggerRef.current?.focus({ preventScroll: true });
+    const frame = window.requestAnimationFrame(() => {
+      selfAwarenessTriggerRef.current?.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [selfAwarenessOpen, drawerOpen, deskBriefOpen, authGateLocked, contextLost]);
 
   // Publish the live bottom HUD dock height so approval/toast lanes glide with it.
   // Re-runs whenever the dock's content structure changes (voice capsule expands,
   // orbit bar appears) so the measured lane always reflects the current dock.
-  const hudContentKey = `${voiceState.status}|${voiceState.cameraActive}|${cameraMode === 'free_orbit'}|${drawerMounted}|${deskBriefMounted}|${chatOpen}|${roomChatEntries.length}|${chatAwaitingReply}`;
+  const hudContentKey = `${voiceState.status}|${voiceState.cameraActive}|${cameraMode === 'free_orbit'}|${drawerMounted}|${deskBriefMounted}|${selfAwarenessMounted}|${chatOpen}|${roomChatEntries.length}|${chatAwaitingReply}`;
   useEffect(() => {
     const el = hudDockRef.current;
     if (!el) return;
@@ -2708,7 +2775,8 @@ export function App({ onCallAccepted }: AppProps = {}) {
     !zenMode &&
     !chatOpen &&
     !drawerMounted &&
-    !deskBriefMounted;
+    !deskBriefMounted &&
+    !selfAwarenessMounted;
 
   useEffect(() => {
     const root = document.documentElement;
@@ -2770,6 +2838,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
             setChatOpen(false);
             setDrawerOpen(false);
             setDeskBriefOpen(false);
+            setSelfAwarenessOpen(false);
             setShortcutsOpen(false);
             setModelPopoverOpen(false);
           }
@@ -2795,6 +2864,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
         preloadCreatorDrawer();
         setZenMode(false);
         setDeskBriefOpen(false);
+        setSelfAwarenessOpen(false);
         setModelPopoverOpen(false);
         setDrawerOpen((prev) => !prev);
       }
@@ -2852,7 +2922,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
             showTelemetry={showTelemetry}
             zenMode={zenMode}
             desktopRailOpen={desktopRailOpen}
-            mobileStripHidden={chatOpen || drawerMounted || deskBriefMounted}
+            mobileStripHidden={chatOpen || drawerMounted || deskBriefMounted || selfAwarenessMounted}
             moodAuraHex={moodAura.accentHex}
             vfxOverride={vfxOverride}
             onVfxOverrideChange={handleVfxOverrideChange}
@@ -2936,6 +3006,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
             onOpenStudioModelsTab={() => {
               preloadCreatorDrawer();
               setDeskBriefOpen(false);
+              setSelfAwarenessOpen(false);
               setActiveTab('look');
               setDrawerOpen(true);
             }}
@@ -2948,6 +3019,27 @@ export function App({ onCallAccepted }: AppProps = {}) {
           />
 
           <div className="neeko-glass pointer-events-auto flex h-10 shrink-0 items-center gap-0.5 rounded-full p-1 lg:h-9">
+          <button
+            ref={selfAwarenessTriggerRef}
+            type="button"
+            aria-haspopup="dialog"
+            aria-expanded={selfAwarenessOpen}
+            aria-pressed={selfAwarenessOpen}
+            onPointerEnter={preloadSelfAwarenessDrawer}
+            onFocus={preloadSelfAwarenessDrawer}
+            onClick={handleToggleSelfAwareness}
+            aria-label="打开自我认知档案"
+            title="Neeko 自我认知档案（MindMem+ 只读视图）"
+            className={`neeko-option inline-flex h-8 w-8 items-center justify-center gap-1.5 rounded-full text-[11px] font-medium lg:h-7 lg:w-auto lg:px-2.5 ${
+              selfAwarenessOpen
+                ? 'bg-[var(--neeko-accent-soft)] text-[var(--neeko-accent)]'
+                : 'neeko-btn-ghost'
+            }`}
+          >
+            <IconSparkles size={14} />
+            <span className="hidden lg:inline">认知</span>
+          </button>
+          <span className="neeko-divider-v h-3.5" aria-hidden="true" />
           <button
             type="button"
             onClick={handleCycleUiTheme}
@@ -3012,6 +3104,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
               setChatOpen(false);
               setDrawerOpen(false);
               setDeskBriefOpen(false);
+              setSelfAwarenessOpen(false);
               setShortcutsOpen(false);
               setModelPopoverOpen(false);
               setZenMode(true);
@@ -3077,11 +3170,12 @@ export function App({ onCallAccepted }: AppProps = {}) {
         pendingApprovals={liveState?.pendingApprovals ?? []}
         submittingIds={liveState?.submittingApprovalIds ?? new Set<string>()}
         isOnline={isOnline}
-        drawerOpen={drawerOpen || deskBriefOpen}
+        drawerOpen={drawerOpen || deskBriefOpen || selfAwarenessOpen}
         desktopRailOpen={desktopRailOpen}
         onDecide={handleApprovalDecision}
         onExpandFromDrawer={() => {
           setDeskBriefOpen(false);
+          setSelfAwarenessOpen(false);
           setDrawerOpen(false);
         }}
       />
@@ -3089,7 +3183,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
       {/* Transient status/error Toast */}
       <StatusToast
         toast={toast}
-        drawerOpen={drawerMounted || deskBriefMounted}
+        drawerOpen={drawerMounted || deskBriefMounted || selfAwarenessMounted}
         isDesktop={isDesktop}
       />
 
@@ -3199,6 +3293,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
         onToggleDrawer={() => {
           preloadCreatorDrawer();
           setDeskBriefOpen(false);
+          setSelfAwarenessOpen(false);
           setDrawerOpen((prev) => !prev);
         }}
         onPreloadDrawer={preloadCreatorDrawer}
@@ -3334,6 +3429,23 @@ export function App({ onCallAccepted }: AppProps = {}) {
             brief={deskBrief}
             onRefresh={() => void refreshDeskBrief()}
             onClose={() => setDeskBriefOpen(false)}
+          />
+        </Suspense>
+      )}
+
+      {/* Read-only MindMem+ Self-Awareness Sheet / Right Rail */}
+      {selfAwarenessMounted && (
+        <Suspense
+          fallback={<SheetFallback className="z-40 h-[58dvh] max-h-[560px] min-h-[340px]" />}
+        >
+          <SelfAwarenessDrawer
+            open={selfAwarenessOpen}
+            exiting={!selfAwarenessOpen}
+            isOnline={isOnline}
+            loading={selfAwarenessLoading}
+            view={selfAwarenessView}
+            onRefresh={() => void refreshSelfAwareness()}
+            onClose={() => setSelfAwarenessOpen(false)}
           />
         </Suspense>
       )}
