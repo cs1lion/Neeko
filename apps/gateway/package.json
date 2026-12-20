@@ -8,14 +8,14 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@larksuiteoapi/node-sdk": "^1.76.0",
+    "@larksuiteoapi/node-sdk": "^1.78.0",
     "@neeko/protocol": "workspace:*",
     "@neeko/telemetry": "workspace:*",
-    "@opentelemetry/api": "1.9.0",
-    "imapflow": "^2.12.2",
-    "nodemailer": "^10.6.1",
-    "undici": "^8.13.1",
-    "ws": "^8.23.0",
+    "@opentelemetry/api": "1.10.0",
+    "imapflow": "^2.15.0",
+    "nodemailer": "^10.6.7",
+    "undici": "^8.14.1",
+    "ws": "^8.23.3",
     "zod": "^3.25.76"
   },
   "devDependencies": {
