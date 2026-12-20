@@ -53,14 +53,10 @@ for (const cidr of [
   '198.51.100.0/24',
   '203.0.113.0/24',
   '224.0.0.0/3',
-  '::/128',
-  '::1/128',
-  'fc00::/7',
-  'fe80::/10',
-  'ff00::/8',
-  '::ffff:0:0/96',
+  '2001::/23',
   '2001:db8::/32',
-  '64:ff9b::/96',
+  '2002::/16',
+  '3fff::/20',
 ]) {
   const [ip, bits] = cidr.split('/') as [string, string];
   BLOCKED_IP_RANGES.addSubnet(ip, Number(bits), isIP(ip) === 6 ? 'ipv6' : 'ipv4');
@@ -154,6 +150,12 @@ export interface DaytonaExecutorConfig {
   readonly agentCommand?: string;
   /** Injectable SDK adapter so unit tests stay 100% offline. */
   readonly client?: DaytonaClientAdapter;
+  /** Optional custom client factory (primarily for testing lazy init/recovery). */
+  readonly createClient?: (options: {
+    readonly apiKey: string;
+    readonly apiUrl?: string;
+    readonly target?: string;
+  }) => Promise<DaytonaClientAdapter>;
   /** Programmatic test-only seam allowing local/non-HTTPS URLs. NEVER populated from env. */
   readonly allowUnsafeRepoUrlForTest?: boolean;
   /** Token pricing (USD per 1M tokens) and per-turn maxTokens. */
@@ -179,7 +181,11 @@ function shellQuote(value: string): string {
 function isBlockedIp(host: string): boolean {
   const family = isIP(host);
   if (family === 4) return BLOCKED_IP_RANGES.check(host, 'ipv4');
-  if (family === 6) return BLOCKED_IP_RANGES.check(host, 'ipv6');
+  if (family === 6) {
+    // Only global unicast (2000::/3) outside reserved subnets is public;
+    // blocks ::, ::1, fc00::/7, fe80::/10, ff00::/8, ::ffff:0:0/96, 64:ff9b::/96, and scoped IPs.
+    return !/^[23][\da-f]{3}:/i.test(host) || host.includes('%') || BLOCKED_IP_RANGES.check(host, 'ipv6');
+  }
   return false;
 }
 
@@ -265,7 +271,10 @@ export function validateDaytonaModelBaseUrl(
   }
   if (!options?.allowUnsafeForTest) {
     const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
-    if (!host || host === 'localhost' || LOCAL_TLD_RE.test(host) || isBlockedIp(host)) {
+    const ipFamily = isIP(host);
+    const isPublicIp = ipFamily !== 0 && !isBlockedIp(host);
+    const isPublicDomain = ipFamily === 0 && DOMAIN_HOSTNAME_RE.test(host) && !LOCAL_TLD_RE.test(host);
+    if (!host || host === 'localhost' || (!isPublicDomain && !isPublicIp)) {
       throw new Error('invalid_daytona_model_base_url');
     }
   }
@@ -393,6 +402,7 @@ const PRESERVED_ERROR_PREFIXES = [
   'cloud_quota_exhausted',
   'cloud_executor_timeout',
   'cloud_executor_failed',
+  'local_capacity_exhausted',
   'local_executor_disabled',
   'conflicting_executor_options',
 ] as const;
@@ -655,6 +665,7 @@ async function main() {
     if (apiKey) headers.authorization = 'Bearer ' + apiKey;
     const response = await fetch(baseUrl + '/chat/completions', {
       method: 'POST',
+      redirect: 'error',
       headers,
       body: JSON.stringify({
         model: modelId,
@@ -934,11 +945,20 @@ export class DaytonaCodingExecutor implements CodingExecutor {
     if (!this.config.apiKey?.trim()) {
       throw new Error('daytona_not_configured');
     }
-    this.clientPromise ??= createRealDaytonaClient({
-      apiKey: this.config.apiKey.trim(),
-      apiUrl: this.config.apiUrl,
-      target: this.config.target,
-    });
+    if (!this.clientPromise) {
+      const factory = this.config.createClient ?? createRealDaytonaClient;
+      const pending: Promise<DaytonaClientAdapter> = factory({
+        apiKey: this.config.apiKey.trim(),
+        apiUrl: this.config.apiUrl,
+        target: this.config.target,
+      }).catch((err: unknown) => {
+        if (this.clientPromise === pending) {
+          this.clientPromise = undefined;
+        }
+        throw err;
+      });
+      this.clientPromise = pending;
+    }
     return this.clientPromise;
   }
 
@@ -1037,10 +1057,10 @@ export class DaytonaCodingExecutor implements CodingExecutor {
       ...(domainAllowList ? { domainAllowList } : {}),
     };
 
-    const client = await this.getClient();
     const execTimeoutSec = Math.max(10, Math.min(ttlMinutes * 60, Math.ceil(req.timeoutMs / 1000)));
     const createTimeoutSec = Math.min(DEFAULT_CREATE_TIMEOUT_SEC, execTimeoutSec);
 
+    let client: DaytonaClientAdapter | undefined;
     let sandbox: DaytonaSandboxHandle | undefined;
     let timedOutSandboxId: string | undefined;
     let abortedDuringCreate = req.signal.aborted;
@@ -1051,7 +1071,7 @@ export class DaytonaCodingExecutor implements CodingExecutor {
     req.signal.addEventListener('abort', onAbortDuringCreate, { once: true });
 
     const cleanupOnce = async (): Promise<void> => {
-      if (cleanedUp) return;
+      if (cleanedUp || !client) return;
       cleanedUp = true;
       if (sandbox) {
         await this.safeDeleteHandle(client, sandbox);
@@ -1062,13 +1082,16 @@ export class DaytonaCodingExecutor implements CodingExecutor {
 
     try {
       req.signal.throwIfAborted();
+      client = await this.getClient();
+      const activeClient = client;
+      req.signal.throwIfAborted();
       req.onProgress('正在创建 Daytona 临时云端沙箱');
 
-      const createPromise = client.create(createParams, { timeoutSec: createTimeoutSec });
+      const createPromise = activeClient.create(createParams, { timeoutSec: createTimeoutSec });
       const guardedCreate = createPromise.then(
         (created) => {
           if (abortedDuringCreate) {
-            void this.safeDeleteHandle(client, created);
+            void this.safeDeleteHandle(activeClient, created);
           }
           return created;
         },
@@ -1077,7 +1100,7 @@ export class DaytonaCodingExecutor implements CodingExecutor {
           if (maybeId) {
             timedOutSandboxId = maybeId;
             if (abortedDuringCreate) {
-              void this.safeDeleteById(client, maybeId);
+              void this.safeDeleteById(activeClient, maybeId);
             }
           }
           throw err;
@@ -1189,6 +1212,12 @@ export class DaytonaCodingExecutor implements CodingExecutor {
         );
       }
 
+      if (!hasCustomAgentCmd) {
+        if (!remoteResult || remoteResult.ok !== true || usage.inputTokens <= 0) {
+          throw new Error('cloud_executor_failed: meter_missing_usage');
+        }
+      }
+
       req.signal.throwIfAborted();
       req.onProgress('正在导出 Daytona 补丁并校验体积');
 
@@ -1209,7 +1238,8 @@ export class DaytonaCodingExecutor implements CodingExecutor {
         );
       }
 
-      let remotePatchSize = Number.parseInt(diffRes.stdout.trim().split(/\s+/).at(-1) ?? '', 10);
+      const sizeToken = diffRes.stdout.trim().split(/\s+/).at(-1) ?? '';
+      let remotePatchSize = /^\d+$/.test(sizeToken) ? Number.parseInt(sizeToken, 10) : Number.NaN;
       if (!Number.isFinite(remotePatchSize) && sandbox.getFileSize) {
         remotePatchSize = await raceAbort(sandbox.getFileSize(REMOTE_PATCH_PATH), req.signal);
       }
@@ -1248,6 +1278,7 @@ export class DaytonaCodingExecutor implements CodingExecutor {
     } catch (err) {
       throw classifyDaytonaError(err, req.signal, scrubSecrets);
     } finally {
+      req.signal.removeEventListener('abort', onAbortDuringCreate);
       // CRITICAL: ALWAYS destroy remote Daytona sandbox BEFORE returning control
       // for local air-gapped coding-verifier verification or DeferredApproval!
       await cleanupOnce();

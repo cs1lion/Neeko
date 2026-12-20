@@ -303,6 +303,9 @@ export class HybridCodingExecutor implements CodingExecutor {
     );
 
     if (decision.executor === 'local') {
+      if (this.activeLocal >= this.localMaxConcurrent) {
+        throw new Error('local_capacity_exhausted');
+      }
       this.activeLocal += 1;
       try {
         const result = await this.local.execute(req);

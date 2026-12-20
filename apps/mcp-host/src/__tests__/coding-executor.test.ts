@@ -621,4 +621,117 @@ describe('CodingExecutor env parsing and HybridCodingExecutor pre-dispatch routi
     ).rejects.toThrow(/cloud_quota_exhausted/);
     expect(localInvocations).toBe(localBeforeJob3);
   }, 30_000);
+
+  it('enforces localMaxConcurrent on concurrent local-pinned jobs without slot leaks', async () => {
+    let releaseFirst!: () => void;
+    let peakConcurrentLocal = 0;
+    let runningLocal = 0;
+
+    const fakeLocal: CodingExecutor = {
+      kind: 'local',
+      async execute(req): Promise<CodingExecutorResult> {
+        runningLocal += 1;
+        peakConcurrentLocal = Math.max(peakConcurrentLocal, runningLocal);
+        try {
+          if (req.jobId === 'job_50_11111111') {
+            await new Promise<void>((resolve) => {
+              releaseFirst = resolve;
+            });
+          }
+          return {
+            summary: `local:${req.jobId}`,
+            usage: { inputTokens: 10, outputTokens: 5, costUsdMicros: 20 },
+            sources: [],
+            executor: 'local',
+            routeReason: 'local_mode',
+          };
+        } finally {
+          runningLocal -= 1;
+        }
+      },
+    };
+
+    const fakeDaytona: CodingExecutor = {
+      kind: 'daytona',
+      async execute(): Promise<CodingExecutorResult> {
+        throw new Error('daytona must not be called for local-pinned jobs');
+      },
+    };
+
+    const hybrid = new HybridCodingExecutor({
+      local: fakeLocal,
+      daytona: fakeDaytona,
+      localMaxConcurrent: 1,
+      daytonaMaxConcurrent: 4,
+      defaultRepoUrl: 'https://github.com/example-org/neeko.git',
+    });
+
+    const p1 = hybrid.execute(
+      makeRequest({ jobId: 'job_50_11111111', executionOptions: { requiresResearch: true } }),
+    );
+    expect(hybrid.getActiveLocalCount()).toBe(1);
+
+    // Concurrent local-pinned jobs (research, explicit local, or missing repoUrl) MUST fail closed instead of bypassing localMaxConcurrent!
+    await expect(
+      hybrid.execute(
+        makeRequest({ jobId: 'job_51_22222222', executionOptions: { requiresResearch: true } }),
+      ),
+    ).rejects.toThrow(/^local_capacity_exhausted$/);
+    await expect(
+      hybrid.execute(
+        makeRequest({ jobId: 'job_52_33333333', executionOptions: { isolation: 'local' } }),
+      ),
+    ).rejects.toThrow(/^local_capacity_exhausted$/);
+
+    expect(hybrid.getActiveLocalCount()).toBe(1);
+    expect(peakConcurrentLocal).toBe(1);
+
+    releaseFirst();
+    await p1;
+    expect(hybrid.getActiveLocalCount()).toBe(0);
+
+    // Subsequent local-pinned job succeeds cleanly once the slot is released
+    const after = await hybrid.execute(
+      makeRequest({ jobId: 'job_53_44444444', executionOptions: { requiresResearch: true } }),
+    );
+    expect(after.executor).toBe('local');
+    expect(after.routeReason).toBe('local_required_research_or_repo');
+    expect(hybrid.getActiveLocalCount()).toBe(0);
+  });
+
+  it('fails closed in RemoteSandboxCodingRunner on invalid executor/isolation/repoUrl/requiresResearch without dispatching local', async () => {
+    const fetchSpy = vi.fn<typeof fetch>();
+    const runner = new RemoteSandboxCodingRunner({
+      baseUrl: 'http://127.0.0.1:4210',
+      token: 'runner-test-token-123456',
+      useDurableSessions: true,
+      fetchImpl: fetchSpy,
+    });
+
+    const invalidCases: Array<{ args: Record<string, unknown>; expected: RegExp }> = [
+      { args: { prompt: 'x', executor: 'modal' }, expected: /invalid_coding_executor_option/ },
+      { args: { prompt: 'x', isolation: 'daytona' }, expected: /invalid_coding_isolation_option/ },
+      { args: { prompt: 'x', repoUrl: '   ' }, expected: /invalid_coding_repo_url_option/ },
+      { args: { prompt: 'x', requiresResearch: 'true' }, expected: /invalid_coding_requires_research_option/ },
+    ];
+
+    for (const tc of invalidCases) {
+      await expect(
+        runner.run({
+          jobId: 'job_60_aaaabbbb',
+          requestId: 'req_invalid',
+          workspaceDir: '/tmp/ws',
+          logFilePath: '/tmp/log',
+          arguments: tc.args,
+          signal: new AbortController().signal,
+          role: 'coding',
+          emitProgress: async () => undefined,
+          requestApproval: async () => ({ decision: 'rejected' }),
+        }),
+        JSON.stringify(tc.args),
+      ).rejects.toThrow(tc.expected);
+    }
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
 });

@@ -112,12 +112,19 @@ describe('DaytonaCodingExecutor security, lifecycle & verification', () => {
     expect(validateDaytonaModelBaseUrl('https://gateway.example.com/openai/v1/')).toBe(
       'https://gateway.example.com/openai/v1',
     );
+    expect(validateDaytonaModelBaseUrl('https://93.184.216.34/v1')).toBe(
+      'https://93.184.216.34/v1',
+    );
     for (const badModelUrl of [
       'http://gateway.example.com/v1',
       'https://user:pass@gateway.example.com/v1',
       'https://127.0.0.1/v1',
       'https://169.254.169.254/v1',
       'https://100.64.0.1/v1',
+      'https://egress-proxy:8080/v1',
+      'https://metadata/v1',
+      'https://coding-verifier/v1',
+      'https://gateway.internal/v1',
     ]) {
       expect(() => validateDaytonaModelBaseUrl(badModelUrl), badModelUrl).toThrow(
         /invalid_daytona_model_base_url/,
@@ -844,7 +851,7 @@ describe('DaytonaCodingExecutor security, lifecycle & verification', () => {
     await fs.writeFile(promptPath, 'Update README.md and write proof.txt', 'utf8');
     await fs.writeFile(scriptPath, CLOUD_CODING_AGENT_SCRIPT, 'utf8');
 
-    let mode: 'ok' | 'quota429' | 'overspend' = 'ok';
+    let mode: 'ok' | 'quota429' | 'overspend' | 'redirect' = 'ok';
     let turn = 0;
     const toolResultsSeen: string[] = [];
     const server = createServer(async (req, res) => {
@@ -857,6 +864,10 @@ describe('DaytonaCodingExecutor security, lifecycle & verification', () => {
         if (m.role === 'tool' && typeof m.content === 'string') {
           toolResultsSeen.push(m.content);
         }
+      }
+      if (mode === 'redirect') {
+        res.writeHead(302, { location: 'http://127.0.0.1/elsewhere' }).end();
+        return;
       }
       if (mode === 'quota429') {
         res.writeHead(429, { 'content-type': 'application/json' }).end('{"error":"rate_limited"}');
@@ -957,5 +968,156 @@ describe('DaytonaCodingExecutor security, lifecycle & verification', () => {
     ).rejects.toThrow();
     const resOver = JSON.parse(await fs.readFile(resultPath, 'utf8')) as { ok: boolean; error: string };
     expect(resOver).toMatchObject({ ok: false, error: 'budget_exceeded' });
+
+    // HTTP 302 redirect -> rejected by fetch(..., { redirect: 'error' })
+    mode = 'redirect';
+    await expect(
+      execFileAsync(process.execPath, [scriptPath], { env: baseEnv, encoding: 'utf8', timeout: 10_000 }),
+    ).rejects.toThrow();
+    const resRedirect = JSON.parse(await fs.readFile(resultPath, 'utf8')) as { ok: boolean; error: string };
+    expect(resRedirect.ok).toBe(false);
+    expect(resRedirect.error).toContain('cloud_executor_failed');
   }, 20_000);
+
+  it('fails closed with meter_missing_usage when built-in cloud agent omits/corrupts result.json or reports zero usage (and deletes sandbox)', async () => {
+    for (const mode of ['missing', 'corrupt', 'zero_usage'] as const) {
+      const deletedIds: string[] = [];
+      const patchBytes = makeUnifiedPatch('proof.txt', 'ok\n');
+      const fakeClient: DaytonaClientAdapter = {
+        async create() {
+          return {
+            id: `sbx_usage_${mode}`,
+            async executeCommand(command) {
+              if (command.includes('rev-parse')) return { exitCode: 0, stdout: `${VALID_SHA}\n` };
+              if (command.includes('diff --cached')) {
+                return { exitCode: 0, stdout: `${patchBytes.length}\n` };
+              }
+              return { exitCode: 0, stdout: 'pretended ok' };
+            },
+            async uploadFile() {},
+            async downloadFile(remotePath) {
+              if (remotePath.endsWith('result.json')) {
+                if (mode === 'missing') throw new Error('ENOENT');
+                if (mode === 'corrupt') return Buffer.from('{not valid json', 'utf8');
+                return Buffer.from(
+                  JSON.stringify({ ok: true, summary: 'zero', usage: { inputTokens: 0, outputTokens: 0, costUsdMicros: 0 } }),
+                );
+              }
+              return patchBytes;
+            },
+          };
+        },
+        async get() {
+          throw new Error('unexpected');
+        },
+        async delete(sbx) {
+          deletedIds.push(sbx.id);
+        },
+      };
+
+      const executor = new DaytonaCodingExecutor({
+        client: fakeClient,
+        repoUrl: VALID_REPO_URL,
+        modelBaseUrl: 'https://gateway.example.com/v1',
+      });
+
+      await expect(
+        executor.execute({
+          jobId: 'job_26_aaaabbbb',
+          workspaceDir: '/tmp/unused',
+          baseSha: VALID_SHA,
+          prompt: 'edit',
+          budgetUsd: 1,
+          timeoutMs: 30_000,
+          signal: new AbortController().signal,
+          onReady: () => undefined,
+          onProgress: () => undefined,
+          onUsage: () => undefined,
+          onSource: () => undefined,
+          onFatal: () => undefined,
+        }),
+        mode,
+      ).rejects.toThrow(/cloud_executor_failed: meter_missing_usage/);
+      expect(deletedIds, mode).toEqual([`sbx_usage_${mode}`]);
+    }
+  });
+
+  it('falls back to getFileSize on non-numeric wc -c output and recovers from transient createClient init failure', async () => {
+    const deletedIds: string[] = [];
+    let getFileSizeCalls = 0;
+    let patchDownloaded = false;
+    let initAttempts = 0;
+
+    const fakeClient: DaytonaClientAdapter = {
+      async create() {
+        return {
+          id: 'sbx_non_numeric_wc',
+          async executeCommand(command) {
+            if (command.includes('rev-parse')) return { exitCode: 0, stdout: `${VALID_SHA}\n` };
+            if (command.includes('diff --cached')) {
+              return { exitCode: 0, stdout: '123abc\n' };
+            }
+            return { exitCode: 0, stdout: 'ok' };
+          },
+          async uploadFile() {},
+          async getFileSize() {
+            getFileSizeCalls += 1;
+            return MAX_CODING_PATCH_BYTES + 10;
+          },
+          async downloadFile(remotePath) {
+            if (remotePath.endsWith('result.json')) {
+              return Buffer.from(
+                JSON.stringify({ ok: true, summary: 'done', usage: { inputTokens: 10, outputTokens: 5, costUsdMicros: 20 } }),
+              );
+            }
+            patchDownloaded = true;
+            return Buffer.alloc(0);
+          },
+        };
+      },
+      async get() {
+        throw new Error('unexpected');
+      },
+      async delete(sbx) {
+        deletedIds.push(sbx.id);
+      },
+    };
+
+    const executor = new DaytonaCodingExecutor({
+      apiKey: 'dtn_transient_init_test_key',
+      createClient: async () => {
+        initAttempts += 1;
+        if (initAttempts === 1) {
+          throw new Error('transient SDK init error');
+        }
+        return fakeClient;
+      },
+      repoUrl: VALID_REPO_URL,
+      modelBaseUrl: 'https://gateway.example.com/v1',
+    });
+
+    const req = {
+      jobId: 'job_27_aaaabbbb',
+      workspaceDir: '/tmp/unused',
+      baseSha: VALID_SHA,
+      prompt: 'edit',
+      budgetUsd: 1,
+      timeoutMs: 30_000,
+      signal: new AbortController().signal,
+      onReady: () => undefined,
+      onProgress: () => undefined,
+      onUsage: () => undefined,
+      onSource: () => undefined,
+      onFatal: () => undefined,
+    };
+
+    // Attempt 1 fails during client init and MUST NOT poison clientPromise
+    await expect(executor.execute(req)).rejects.toThrow(/cloud_executor_failed: transient SDK init error/);
+    // Attempt 2 recovers, runs create(), parses non-numeric wc -c via getFileSize(), rejects oversized BEFORE download, and deletes sandbox
+    await expect(executor.execute(req)).rejects.toThrow(/coding_patch_too_large/);
+    expect(initAttempts).toBe(2);
+    expect(getFileSizeCalls).toBe(1);
+    expect(patchDownloaded).toBe(false);
+    expect(deletedIds).toEqual(['sbx_non_numeric_wc']);
+  });
 });

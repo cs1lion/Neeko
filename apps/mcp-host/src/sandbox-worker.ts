@@ -470,12 +470,13 @@ export async function startSandboxWorker(
           }
           requiresResearch = body.requiresResearch;
         }
+        const localCodingCap = Math.max(1, options.piCoding?.localMaxConcurrent ?? maxConcurrent);
         const isHybridCoding =
           options.piCoding?.executorMode === 'hybrid' &&
           role === 'coding' &&
           (isDaytonaConfigured(options.piCoding.daytona) || Boolean(options.piCoding.executor));
         const effectiveMaxConcurrent = isHybridCoding
-          ? maxConcurrent + Math.max(1, options.piCoding?.daytona?.maxConcurrent ?? 4)
+          ? localCodingCap + Math.max(1, options.piCoding?.daytona?.maxConcurrent ?? 4)
           : maxConcurrent;
         const existing = await options.driver.getSession(sessionId);
         if (!existing && totalActiveCount() >= effectiveMaxConcurrent) {

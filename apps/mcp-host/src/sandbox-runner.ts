@@ -144,22 +144,38 @@ export class RemoteSandboxCodingRunner implements CodingRunnerAdapter {
         rawVerificationProfile === 'L3'
           ? rawVerificationProfile
           : undefined;
-      const executor =
-        ctx.arguments.executor === 'local' || ctx.arguments.executor === 'daytona'
-          ? ctx.arguments.executor
-          : undefined;
-      const isolation =
-        ctx.arguments.isolation === 'local' || ctx.arguments.isolation === 'cloud'
-          ? ctx.arguments.isolation
-          : undefined;
-      const repoUrl =
-        typeof ctx.arguments.repoUrl === 'string' && ctx.arguments.repoUrl.trim().length > 0
-          ? ctx.arguments.repoUrl.trim()
-          : undefined;
-      const requiresResearch =
-        typeof ctx.arguments.requiresResearch === 'boolean'
-          ? ctx.arguments.requiresResearch
-          : undefined;
+      let executor: 'local' | 'daytona' | undefined;
+      if (ctx.arguments.executor !== undefined) {
+        if (ctx.arguments.executor !== 'local' && ctx.arguments.executor !== 'daytona') {
+          throw new Error(`invalid_coding_executor_option: ${String(ctx.arguments.executor)}`);
+        }
+        executor = ctx.arguments.executor;
+      }
+      let isolation: 'local' | 'cloud' | undefined;
+      if (ctx.arguments.isolation !== undefined) {
+        if (ctx.arguments.isolation !== 'local' && ctx.arguments.isolation !== 'cloud') {
+          throw new Error(`invalid_coding_isolation_option: ${String(ctx.arguments.isolation)}`);
+        }
+        isolation = ctx.arguments.isolation;
+      }
+      let repoUrl: string | undefined;
+      if (ctx.arguments.repoUrl !== undefined) {
+        if (
+          typeof ctx.arguments.repoUrl !== 'string' ||
+          ctx.arguments.repoUrl.trim().length === 0 ||
+          ctx.arguments.repoUrl.trim().length > 2048
+        ) {
+          throw new Error('invalid_coding_repo_url_option');
+        }
+        repoUrl = ctx.arguments.repoUrl.trim();
+      }
+      let requiresResearch: boolean | undefined;
+      if (ctx.arguments.requiresResearch !== undefined) {
+        if (typeof ctx.arguments.requiresResearch !== 'boolean') {
+          throw new Error('invalid_coding_requires_research_option');
+        }
+        requiresResearch = ctx.arguments.requiresResearch;
+      }
       const startPromise = this.request('/sessions', {
         method: 'POST',
         body: JSON.stringify({
