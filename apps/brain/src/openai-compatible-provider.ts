@@ -1,6 +1,6 @@
 import { SpanKind, SpanStatusCode, trace, type Tracer } from '@opentelemetry/api';
 import { StubReasoningProvider } from '@neeko/memory';
-import { ATTR, SPAN_NAMES } from '@neeko/telemetry';
+import { ATTR, injectTraceparent, SPAN_NAMES } from '@neeko/telemetry';
 import {
   formatMoodCue,
   PersonaExpressionOutputSchema,
@@ -65,6 +65,8 @@ export interface OpenAICompatibleProviderOptions {
   readonly baseUrl: string;
   readonly apiKey: string;
   readonly model: string;
+  readonly providerId?: string;
+  readonly extraHeaders?: Readonly<Record<string, string>>;
   readonly personaBaseUrl?: string;
   readonly personaApiKey?: string;
   readonly personaModel?: string;
@@ -488,12 +490,13 @@ export function buildPersonaPromptMessages(input: PersonaExpressionInput): {
 export class OpenAICompatibleProvider
   implements ReasoningModelProvider, PersonaExpressionProvider
 {
-  public readonly providerId = 'openai-compatible';
+  public readonly providerId: string;
   public readonly modelId: string;
 
   private readonly baseUrl: string;
   private readonly apiKey: string;
   private readonly model: string;
+  private readonly extraHeaders: Readonly<Record<string, string>>;
   private readonly personaBaseUrl: string;
   private readonly personaApiKey: string;
   private readonly personaModel: string;
@@ -511,10 +514,12 @@ export class OpenAICompatibleProvider
   private supportsJsonObject = true;
 
   constructor(options: OpenAICompatibleProviderOptions) {
+    this.providerId = options.providerId ?? 'openai-compatible';
     this.baseUrl = normalizeBaseUrl(options.baseUrl);
     this.apiKey = options.apiKey;
     this.model = options.model;
     this.modelId = options.model;
+    this.extraHeaders = options.extraHeaders ?? {};
     this.personaBaseUrl = normalizeBaseUrl(options.personaBaseUrl ?? options.baseUrl);
     this.personaApiKey = options.personaApiKey ?? options.apiKey;
     this.personaModel = options.personaModel ?? options.model;
@@ -538,9 +543,14 @@ export class OpenAICompatibleProvider
       : timeoutSignal;
     const headers: Record<string, string> = {
       'content-type': 'application/json',
+      ...this.extraHeaders,
     };
     if (endpoint.apiKey.trim().length > 0) {
       headers.authorization = `Bearer ${endpoint.apiKey}`;
+    }
+    const activeTraceparent = injectTraceparent();
+    if (activeTraceparent && !headers.traceparent) {
+      headers.traceparent = activeTraceparent;
     }
     const thinkingStyle =
       this.disableThinking !== undefined
@@ -576,10 +586,26 @@ export class OpenAICompatibleProvider
       throw err;
     }
 
+    const activeSpan = trace.getActiveSpan();
+    if (activeSpan) {
+      const laneId = res.headers.get('x-neeko-lane-id')?.trim();
+      const attemptRaw = res.headers.get('x-neeko-attempt')?.trim();
+      if (laneId) {
+        activeSpan.setAttribute('neeko.quota.lane_id', laneId);
+      }
+      if (attemptRaw) {
+        const parsedAttempt = Number.parseInt(attemptRaw, 10);
+        if (Number.isFinite(parsedAttempt) && parsedAttempt > 0) {
+          activeSpan.setAttribute('neeko.quota.attempt', parsedAttempt);
+        }
+      }
+    }
+
+    const reportedModel = res.headers.get('x-neeko-model')?.trim() || endpoint.model;
     const json = (await res.json()) as ChatCompletionApiResponse;
     const usage = readReasoningUsage(json.usage);
     if (usage.inputTokens > 0 || usage.outputTokens > 0) {
-      this.onUsage?.(usage, { model: endpoint.model });
+      this.onUsage?.(usage, { model: reportedModel });
     }
     return { response: json, usage };
   }
@@ -861,18 +887,21 @@ export function createConfiguredProvidersFromEnv(
   const apiKey = env.NEEKO_LLM_API_KEY?.trim() ?? '';
   const baseUrl = env.NEEKO_LLM_BASE_URL?.trim() ?? '';
   const model = env.NEEKO_LLM_MODEL?.trim() ?? '';
+  const modelGatewayUrl = env.NEEKO_MODEL_GATEWAY_URL?.trim().replace(/\/+$/, '') ?? '';
   const mode = (
     env.NEEKO_PROVIDER_MODE?.trim() ||
     env.NEEKO_LLM_PROVIDER?.trim() ||
     'auto'
   ).toLowerCase();
+  const useModelGateway = mode !== 'stub' && modelGatewayUrl.length > 0;
   const hasPoolKeys =
+    !useModelGateway &&
     mode !== 'stub' &&
     env.NEEKO_MODEL_POOL_ENABLED !== 'false' &&
     (hasGooglePoolKeysInEnv(env) ||
       hasOptionalPoolKeysInEnv(env) ||
       env.NEEKO_MODEL_POOL_ENABLED === 'true');
-  const llmKeyPresent = apiKey.length > 0 || hasPoolKeys;
+  const llmKeyPresent = useModelGateway || apiKey.length > 0 || hasPoolKeys;
 
   const rawJsonMode = (env.NEEKO_LLM_JSON_MODE ?? 'auto').trim();
   const jsonMode: LlmJsonMode =
@@ -886,8 +915,41 @@ export function createConfiguredProvidersFromEnv(
   let personaProvider: PersonaExpressionProvider;
   let modelPool: ModelPool | undefined;
   let pooledProvider: PooledReasoningModelProvider | undefined;
+  let effectiveBaseUrl = baseUrl;
+  let effectiveBaseApiKey = apiKey;
+  let effectiveBaseModel = model;
+  let effectiveBaseLive = baseLive;
 
-  if (hasPoolKeys) {
+  if (useModelGateway) {
+    const gatewayBaseUrl = modelGatewayUrl.endsWith('/v1')
+      ? modelGatewayUrl
+      : `${modelGatewayUrl}/v1`;
+    const nodeEnv = (env.NODE_ENV ?? process.env.NODE_ENV ?? '').trim().toLowerCase();
+    const gatewayToken =
+      env.NEEKO_INTERNAL_TOKEN?.trim() ||
+      (nodeEnv === 'production' ? '' : 'neeko-local-dev-internal-token');
+    const gatewayProfile = env.NEEKO_MODEL_GATEWAY_PROFILE?.trim() || 'text.reason';
+    const gatewayModel = env.NEEKO_MODEL_GATEWAY_MODEL?.trim() || model || gatewayProfile;
+    const gatewayProvider = new OpenAICompatibleProvider({
+      providerId: 'model-gateway',
+      baseUrl: gatewayBaseUrl,
+      apiKey: gatewayToken,
+      model: gatewayModel,
+      extraHeaders: { 'x-neeko-profile': gatewayProfile },
+      jsonMode,
+      timeoutMs,
+      fetchFn: options.fetchFn,
+      onUsage: options.onUsage,
+      onStructuredUsage: options.onStructuredUsage,
+      tracer: options.tracer,
+    });
+    reasoningProvider = gatewayProvider;
+    personaProvider = gatewayProvider;
+    effectiveBaseUrl = gatewayBaseUrl;
+    effectiveBaseApiKey = gatewayToken;
+    effectiveBaseModel = gatewayModel;
+    effectiveBaseLive = true;
+  } else if (hasPoolKeys) {
     const poolConfig = buildModelPoolConfigFromEnv(env);
     const hasTextLanes = (poolConfig.profiles['text.reason']?.length ?? 0) > 0;
     if (hasTextLanes) {
@@ -961,12 +1023,12 @@ export function createConfiguredProvidersFromEnv(
 
   const baseEndpoint: BaseReasoningEndpoint = {
     providerId: reasoningProvider.providerId,
-    baseUrl,
-    apiKey,
-    model,
+    baseUrl: effectiveBaseUrl,
+    apiKey: effectiveBaseApiKey,
+    model: effectiveBaseModel,
     jsonMode,
     timeoutMs,
-    live: baseLive,
+    live: effectiveBaseLive,
   };
   const resolvedRoutes = resolveMemoryModelRoutes(env, baseEndpoint);
   const memoryProviders = {} as Record<MemoryModelRole, ReasoningModelProvider>;

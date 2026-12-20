@@ -1,10 +1,11 @@
 # yaml-language-server: $schema=https://agentgateway.dev/schema/config
-# agentgateway CB4A egress proxy for Neeko coding-sandbox.
+# agentgateway v1.8.1 CB4A egress proxy for Neeko worker coding-sandbox.
 #
 # coding-sandbox runs on an internal-only Docker network (`coding_net`) with NO
-# direct internet route and NO real API keys. All model and GitHub API traffic
-# passes through this proxy on `egress_net`, which injects real credentials from
-# environment variables and default-denies any unknown host or path.
+# direct internet route and NO vendor API keys. Model traffic converges onto the
+# single `/neeko` route pointing to the central Neeko model-gateway (:4102 over
+# Tailscale/private network) using a scoped `NEEKO_MODEL_PROXY_TOKEN` (coding
+# profile only). `/github` and `/daytona` slices stay explicitly isolated.
 
 gateways:
   default:
@@ -12,81 +13,31 @@ gateways:
     protocol: HTTP
 
 routes:
-  - name: openai
+  - name: neeko
     matches:
       - path:
-          pathPrefix: /openai
+          pathPrefix: /neeko
     policies:
       urlRewrite:
-        authority:
-          full: api.openai.com
         path:
           prefix: /
       requestHeaderModifier:
+        set:
+          x-neeko-profile: coding
         remove:
           - authorization
           - x-api-key
+          - x-goog-api-key
+          - x-neeko-internal-token
+          - x-neeko-model-proxy-token
     backends:
-      - host: api.openai.com:443
+      # Set NEEKO_MODEL_PROXY_URL to the central model-gateway host:port over
+      # Tailscale/private network (e.g. 100.64.0.10:4102, without http:// scheme).
+      - host: "$NEEKO_MODEL_PROXY_URL"
         policies:
-          backendTLS:
-            hostname: api.openai.com
           backendAuth:
             key:
-              value: "$OPENAI_API_KEY"
-              location:
-                header:
-                  name: authorization
-                  prefix: "Bearer "
-
-  - name: anthropic
-    matches:
-      - path:
-          pathPrefix: /anthropic
-    policies:
-      urlRewrite:
-        authority:
-          full: api.anthropic.com
-        path:
-          prefix: /
-      requestHeaderModifier:
-        remove:
-          - authorization
-          - x-api-key
-    backends:
-      - host: api.anthropic.com:443
-        policies:
-          backendTLS:
-            hostname: api.anthropic.com
-          backendAuth:
-            key:
-              value: "$ANTHROPIC_API_KEY"
-              location:
-                header:
-                  name: x-api-key
-
-  - name: deepseek
-    matches:
-      - path:
-          pathPrefix: /deepseek
-    policies:
-      urlRewrite:
-        authority:
-          full: api.deepseek.com
-        path:
-          prefix: /
-      requestHeaderModifier:
-        remove:
-          - authorization
-          - x-api-key
-    backends:
-      - host: api.deepseek.com:443
-        policies:
-          backendTLS:
-            hostname: api.deepseek.com
-          backendAuth:
-            key:
-              value: "$DEEPSEEK_API_KEY"
+              value: "$NEEKO_MODEL_PROXY_TOKEN"
               location:
                 header:
                   name: authorization
@@ -113,6 +64,32 @@ routes:
           backendAuth:
             key:
               value: "$NEEKO_GITHUB_EVO_TOKEN"
+              location:
+                header:
+                  name: authorization
+                  prefix: "Bearer "
+
+  - name: daytona
+    matches:
+      - path:
+          pathPrefix: /daytona
+    policies:
+      urlRewrite:
+        authority:
+          full: app.daytona.io
+        path:
+          prefix: /
+      requestHeaderModifier:
+        remove:
+          - authorization
+    backends:
+      - host: app.daytona.io:443
+        policies:
+          backendTLS:
+            hostname: app.daytona.io
+          backendAuth:
+            key:
+              value: "$NEEKO_DAYTONA_API_KEY"
               location:
                 header:
                   name: authorization

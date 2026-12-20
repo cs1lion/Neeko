@@ -92,8 +92,8 @@ services:
       NEEKO_SANDBOX_DRIVER: ${NEEKO_SANDBOX_DRIVER:-pi_durable}
       NEEKO_SANDBOX_ENGINE: ${NEEKO_SANDBOX_ENGINE:-pi_durable}
       NEEKO_PI_STATE_DIR: /data/pi-state
-      NEEKO_CODING_MODEL_BASE_URL: ${NEEKO_CODING_MODEL_BASE_URL:-http://egress-proxy:8080/openai/v1}
-      NEEKO_CODING_MODEL_ID: ${NEEKO_CODING_MODEL_ID:-gpt-4o-mini}
+      NEEKO_CODING_MODEL_BASE_URL: ${NEEKO_CODING_MODEL_BASE_URL:-http://egress-proxy:8080/neeko/v1}
+      NEEKO_CODING_MODEL_ID: ${NEEKO_CODING_MODEL_ID:-coding}
       NEEKO_CODING_MAX_TOKENS: ${NEEKO_CODING_MAX_TOKENS:-4096}
       NEEKO_CODING_BUDGET_USD: ${NEEKO_CODING_BUDGET_USD:-}
       NEEKO_CODING_INPUT_PRICE: ${NEEKO_CODING_INPUT_PRICE:-}
@@ -218,8 +218,9 @@ services:
           memory: 512M
 
   # CB4A egress proxy (agentgateway): bridges internal `coding_net` to `egress_net`,
-  # injects real model/GitHub credentials outside the sandbox, and default-denies
-  # unknown hosts.
+  # forwards `/neeko` to the central model-gateway (:4102) with scoped proxy token
+  # injection (zero vendor LLM keys on worker boxes), preserves `/github` & `/daytona`,
+  # and default-denies unknown hosts.
   egress-proxy:
     # Pinned tag + digest (v1.8.1) so credential-injection behavior cannot drift.
     image: ghcr.io/agentgateway/agentgateway:v1.8.1@sha256:d6298255637ec9712b02287d7eb097dc419dd2093b0946567714b51838b9b695
@@ -228,10 +229,11 @@ services:
     volumes:
       - ./agentgateway.yaml:/config/agentgateway.yaml:ro
     environment:
-      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      # Central model-gateway host:port over Tailscale/private network (no scheme), e.g. 100.x.y.z:4102
+      NEEKO_MODEL_PROXY_URL: ${NEEKO_MODEL_PROXY_URL:-127.0.0.1:4102}
+      NEEKO_MODEL_PROXY_TOKEN: ${NEEKO_MODEL_PROXY_TOKEN:-}
       NEEKO_GITHUB_EVO_TOKEN: ${NEEKO_GITHUB_EVO_TOKEN:-}
+      NEEKO_DAYTONA_API_KEY: ${NEEKO_DAYTONA_API_KEY:-}
     networks:
       - coding_net
       - egress_net
