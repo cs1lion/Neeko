@@ -681,7 +681,7 @@
       },
       "idle_relaxed_shift": {
         "url": "/animations/idle_relaxed_shift.vrma",
-        "loop": false,
+        "loop": true,
         "durationSec": 3.47,
         "channels": [
           "lowerBody",

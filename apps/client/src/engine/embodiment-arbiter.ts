@@ -278,7 +278,7 @@ export const MOTION_SLOT_METADATA: Readonly<Record<ChoreographyMotionSlot, Motio
     postureConstraint: 'stand_only',
     priority: 1,
     interruptible: true,
-    loop: false,
+    loop: true,
     defaultTtlSec: 3.5,
   },
   sit_chin_rest: {

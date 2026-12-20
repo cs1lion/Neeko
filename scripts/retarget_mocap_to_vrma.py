@@ -365,6 +365,95 @@ def get_action_frame_range(action: bpy.types.Action) -> tuple[float, float]:
     return (float(f_start), float(f_end))
 
 
+def recenter_hips_horizontal(vrma_path: Path, loop: bool) -> dict[str, float]:
+    """Strip the baked rest-head horizontal offset from the Hips translation track.
+
+    The Neeko VRM rest Hips head carries a fixed forward offset in world space; the
+    exported track stores that rest offset verbatim, which trips the loop-clip horizontal
+    extent gate. Recentring frame 0 onto the origin (and closing the last frame back to
+    origin for loops) keeps the pose sway intact while matching the shipped clip layout.
+    """
+    GLB_MAGIC = 0x46546c67
+    JSON_CHUNK = 0x4e4f534a
+    BIN_CHUNK = 0x004e4942
+    data = vrma_path.read_bytes()
+    if struct.unpack("<I", data[0:4])[0] != GLB_MAGIC:
+        raise RuntimeError(f"Not a GLB: {vrma_path}")
+    offset = 12
+    json_obj: dict[str, Any] | None = None
+    bin_buf = bytearray()
+    while offset + 8 <= len(data):
+        clen = struct.unpack("<I", data[offset:offset + 4])[0]
+        ctype = struct.unpack("<I", data[offset + 4:offset + 8])[0]
+        start = offset + 8
+        end = start + clen
+        if ctype == JSON_CHUNK:
+            json_obj = json.loads(data[start:end].decode("utf-8"))
+        elif ctype == BIN_CHUNK:
+            bin_buf = bytearray(data[start:end])
+        offset = end
+    if json_obj is None:
+        raise RuntimeError(f"Missing JSON chunk: {vrma_path}")
+
+    hb = json_obj["extensions"]["VRMC_vrm_animation"]["humanoid"]["humanBones"]
+    hips = hb["hips"]["node"]
+    anim = json_obj["animations"][0]
+    f0x = f0z = 0.0
+    extent = 0.0
+    recentered = False
+    for ch in anim["channels"]:
+        if ch["target"]["node"] != hips or ch["target"]["path"] != "translation":
+            continue
+        acc = json_obj["accessors"][anim["samplers"][ch["sampler"]]["output"]]
+        n = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}[acc["type"]]
+        bv = json_obj["bufferViews"][acc["bufferView"]]
+        base = bv.get("byteOffset", 0) + acc.get("byteOffset", 0)
+        stride = bv.get("byteStride", n * 4)
+        count = acc["count"]
+        f0x = struct.unpack("<f", bin_buf[base:base + 4])[0]
+        f0z = struct.unpack("<f", bin_buf[base + 2 * 4:base + 3 * 4])[0]
+        for i in range(count):
+            row = [
+                struct.unpack("<f", bin_buf[base + i * stride + c * 4:base + i * stride + c * 4 + 4])[0]
+                for c in range(n)
+            ]
+            row[0] -= f0x
+            row[2] -= f0z
+            if loop and i == count - 1:
+                row[0] = 0.0
+                row[2] = 0.0
+            for c in range(n):
+                struct.pack_into("<f", bin_buf, base + i * stride + c * 4, row[c])
+            extent = max(extent, math.hypot(row[0], row[2]))
+        recentered = True
+    if not recentered:
+        raise RuntimeError(f"No Hips translation track: {vrma_path}")
+
+    # Match the rest node's horizontal offset to the recentered track so the
+    # initial pose does not start at the baked rest-head forward offset.
+    hips_node = json_obj["nodes"][hips]
+    rest_trans = hips_node.get("translation")
+    if rest_trans and len(rest_trans) >= 3:
+        rest_trans[0] -= f0x
+        rest_trans[2] -= f0z
+
+    json_bytes = json.dumps(json_obj, ensure_ascii=False).encode("utf-8")
+    pad = (4 - (len(json_bytes) % 4)) % 4
+    json_bytes += b" " * pad
+    jlen = len(json_bytes)
+    bin_chunk_len = len(bin_buf)
+    total_len = 12 + 8 + jlen + 8 + bin_chunk_len
+    out = (
+        struct.pack("<III", GLB_MAGIC, 2, total_len)
+        + struct.pack("<II", jlen, JSON_CHUNK)
+        + json_bytes
+        + struct.pack("<II", bin_chunk_len, BIN_CHUNK)
+        + bytes(bin_buf)
+    )
+    vrma_path.write_bytes(out)
+    return {"removedX": round(f0x, 4), "removedZ": round(f0z, 4), "extentXz": round(extent, 4)}
+
+
 def apply_relaxed_finger_fallback(
     q_deltas: dict[str, list[Quaternion]],
     src_map: dict[str, str],
@@ -924,6 +1013,10 @@ def retarget_single_clip(
     if "FINISHED" not in res:
         raise RuntimeError(f"VRMA export failed for {clip_key}: {res}")
 
+    # Strip the rest-head horizontal offset from the exported Hips track so loop
+    # clips meet the horizontal extent gate; loop clips also close back to origin.
+    recenter = recenter_hips_horizontal(Path(out_vrma_path), is_loop)
+
     # Quick audit of exported GLB
     data = Path(out_vrma_path).read_bytes()
     jlen = struct.unpack("<I", data[12:16])[0]
@@ -953,6 +1046,7 @@ def retarget_single_clip(
         "durationSec": actual_duration,
         "channels": len(channels),
         "legScale": round(leg_scale, 4),
+        "recenter": recenter,
     }
 
 
