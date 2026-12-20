@@ -768,7 +768,7 @@ describe('Durable session flow (pi-durable@1.10.0 + cross-container protocol)', 
     expect(sandboxBlock).not.toMatch(/^\s*DEEPSEEK_API_KEY\s*:/m);
     expect(sandboxBlock).not.toMatch(/^\s*NEEKO_CODING_MODEL_API_KEY\s*:/m);
     expect(sandboxBlock).toContain(
-      'NEEKO_CODING_MODEL_BASE_URL: ${NEEKO_CODING_MODEL_BASE_URL:-http://egress-proxy:8080/openai/v1}',
+      'NEEKO_CODING_MODEL_BASE_URL: ${NEEKO_CODING_MODEL_BASE_URL:-http://egress-proxy:8080/neeko/v1}',
     );
     expect(compose).toMatch(/coding_net:\s*\r?\n\s*internal:\s*true/);
   });
