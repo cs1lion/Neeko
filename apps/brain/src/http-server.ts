@@ -7,7 +7,9 @@ import {
   FastRecallResponseSchema,
   InboxEventSchema,
   SelfEvoTriggerInputSchema,
+  SetLlmModelRequestSchema,
   SimulateEventRequestSchema,
+  type LlmModelSelectionState,
 } from '@neeko/protocol';
 import { z } from 'zod';
 import type { ModelPoolSnapshot } from '@neeko/model-pool';
@@ -32,6 +34,10 @@ export interface BrainHttpServerOptions {
   readonly selfEvo?: SelfEvoOrchestrator | null;
   /** Optional secret-free quota-pool snapshot callback for `/internal/quota`. */
   readonly getQuotaSnapshot?: () => ModelPoolSnapshot | null;
+  /** Optional secret-free AI model selection view for `GET /internal/models`. */
+  readonly getModelSelection?: () => LlmModelSelectionState;
+  /** Optional owner setter for preferred AI model (`POST /internal/models`). */
+  readonly setPreferredModel?: (model: string | null) => LlmModelSelectionState;
 }
 
 const DebugEmotionBodySchema = z.object({
@@ -99,6 +105,8 @@ export class BrainHttpServer {
   private readonly onShutdown?: () => Promise<void> | void;
   private readonly selfEvo: SelfEvoOrchestrator | null;
   private readonly getQuotaSnapshot?: () => ModelPoolSnapshot | null;
+  private readonly getModelSelection?: () => LlmModelSelectionState;
+  private readonly setPreferredModel?: (model: string | null) => LlmModelSelectionState;
   private server: http.Server | null = null;
 
   constructor(options: BrainHttpServerOptions) {
@@ -110,6 +118,8 @@ export class BrainHttpServer {
     this.onShutdown = options.onShutdown;
     this.selfEvo = options.selfEvo ?? null;
     this.getQuotaSnapshot = options.getQuotaSnapshot;
+    this.getModelSelection = options.getModelSelection;
+    this.setPreferredModel = options.setPreferredModel;
   }
 
   public async start(): Promise<{ host: string; port: number; url: string }> {
@@ -172,6 +182,35 @@ export class BrainHttpServer {
           enabled: snapshot !== null,
           snapshot,
         });
+        return;
+      }
+
+      if (method === 'GET' && url.pathname === '/internal/models') {
+        const state: LlmModelSelectionState = this.getModelSelection?.() ?? {
+          poolEnabled: false,
+          selectedModel: null,
+          activeModel: null,
+          fallbackActive: false,
+          models: [],
+        };
+        sendJson(res, 200, state);
+        return;
+      }
+
+      if (method === 'POST' && url.pathname === '/internal/models') {
+        if (!this.setPreferredModel) {
+          sendJson(res, 409, { error: 'Model pool is not enabled' });
+          return;
+        }
+        const parsed = SetLlmModelRequestSchema.parse(await readJsonBody(req));
+        try {
+          const state = this.setPreferredModel(parsed.model);
+          sendJson(res, 200, state);
+        } catch (err) {
+          sendJson(res, 400, {
+            error: err instanceof Error ? err.message : 'Invalid model selection',
+          });
+        }
         return;
       }
 

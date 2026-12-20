@@ -1,3 +1,4 @@
+import type { LlmModelHealth, LlmModelSelectionState } from '@neeko/protocol';
 import { useEffect, useRef, useState } from 'react';
 import type {
   AssetAvailability,
@@ -13,7 +14,10 @@ import {
   IconPortrait2D,
   IconRefresh,
   IconSliders,
+  IconSparkles,
 } from '../ui/icons.js';
+
+type ModelPopoverTab = ClientBodyMode | 'llm';
 
 export interface ActiveModelDisplayInput {
   readonly bodyMode: ClientBodyMode;
@@ -112,6 +116,41 @@ export interface ModelSwitcherPopoverProps {
   readonly onSelectLive2DSet: (setId: string) => void;
   readonly onRefreshCatalogs: () => void;
   readonly onOpenStudioModelsTab: () => void;
+  readonly isOnline?: boolean;
+  readonly llmState?: LlmModelSelectionState | null;
+  readonly llmLoading?: boolean;
+  readonly llmSwitching?: boolean;
+  readonly onSelectLlmModel?: (model: string | null) => void;
+  readonly onRefreshLlmModels?: () => void;
+}
+
+function LlmHealthBadge({ status }: { readonly status: LlmModelHealth }) {
+  if (status === 'healthy') {
+    return (
+      <span className="shrink-0 rounded-full bg-[var(--neeko-live-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--neeko-live)]">
+        可用
+      </span>
+    );
+  }
+  if (status === 'cooldown') {
+    return (
+      <span className="shrink-0 rounded-full bg-[var(--neeko-warn-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--neeko-warn)]">
+        冷却
+      </span>
+    );
+  }
+  if (status === 'exhausted') {
+    return (
+      <span className="shrink-0 rounded-full bg-[var(--neeko-danger-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--neeko-danger)]">
+        耗尽
+      </span>
+    );
+  }
+  return (
+    <span className="shrink-0 rounded-full bg-[var(--neeko-surface-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--neeko-ink-faint)]">
+      停用
+    </span>
+  );
 }
 
 function AvailabilityBadge({ state }: { readonly state: AssetAvailability | undefined }) {
@@ -156,9 +195,15 @@ export function ModelSwitcherPopover({
   onSelectLive2DSet,
   onRefreshCatalogs,
   onOpenStudioModelsTab,
+  isOnline = false,
+  llmState = null,
+  llmLoading = false,
+  llmSwitching = false,
+  onSelectLlmModel,
+  onRefreshLlmModels,
 }: ModelSwitcherPopoverProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const [viewMode, setViewMode] = useState<ClientBodyMode>(bodyMode);
+  const [viewMode, setViewMode] = useState<ModelPopoverTab>(bodyMode);
 
   useEffect(() => {
     if (open) {
@@ -255,42 +300,54 @@ export function ModelSwitcherPopover({
           <div className="mb-2 flex items-center justify-between gap-2 px-1.5">
             <div className="min-w-0">
               <p className="text-[10px] font-semibold tracking-wider text-[var(--neeko-ink-faint)] uppercase">
-                当前模型 · {active.modeLabel}
+                {viewMode === 'llm'
+                  ? `AI 大脑 · ${llmState?.selectedModel ? '已偏好' : '自动择优'}`
+                  : `当前模型 · ${active.modeLabel}`}
               </p>
               <p className="truncate text-xs font-semibold text-[var(--neeko-ink)]">
-                {active.fullLabel}
+                {viewMode === 'llm'
+                  ? isOnline
+                    ? (llmState?.activeModel ?? (llmLoading ? '读取中…' : '暂无可用模型'))
+                    : '离线预览中'
+                  : active.fullLabel}
               </p>
             </div>
             <button
               type="button"
-              onClick={onRefreshCatalogs}
-              aria-label="刷新模型目录"
-              title="重新检测可用模型"
+              onClick={() => {
+                if (viewMode === 'llm') {
+                  onRefreshLlmModels?.();
+                } else {
+                  onRefreshCatalogs();
+                }
+              }}
+              aria-label={viewMode === 'llm' ? '刷新 AI 模型状态' : '刷新模型目录'}
+              title={viewMode === 'llm' ? '刷新 AI 模型可用状态' : '重新检测可用模型'}
               className="neeko-btn-ghost neeko-option inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full"
             >
-              <IconRefresh size={13} />
+              <IconRefresh size={13} className={viewMode === 'llm' && llmLoading ? 'animate-spin' : ''} />
             </button>
           </div>
 
-          {/* 3D / 2D segmented switch */}
+          {/* 3D / 2D / AI Brain segmented switch */}
           <div
             role="tablist"
             aria-label="模型类型"
-            className="mb-2 grid grid-cols-2 gap-1 rounded-full bg-[var(--neeko-surface-subtle)] p-0.5"
+            className="mb-2 grid grid-cols-3 gap-1 rounded-full bg-[var(--neeko-surface-subtle)] p-0.5"
           >
             <button
               type="button"
               role="tab"
               aria-selected={viewMode === 'vrm3d'}
               onClick={() => setViewMode('vrm3d')}
-              className={`neeko-option inline-flex h-7 items-center justify-center gap-1.5 rounded-full text-[11px] font-medium transition-colors ${
+              className={`neeko-option inline-flex h-7 items-center justify-center gap-1 rounded-full text-[11px] font-medium transition-colors ${
                 viewMode === 'vrm3d'
                   ? 'bg-[var(--neeko-surface-strong)] text-[var(--neeko-ink)] shadow-xs'
                   : 'text-[var(--neeko-ink-muted)] hover:text-[var(--neeko-ink)]'
               }`}
             >
-              <IconCube3D size={13} />
-              <span>3D 角色</span>
+              <IconCube3D size={12} />
+              <span>3D</span>
               <span className="text-[10px] opacity-65">{total3dCount}</span>
             </button>
             <button
@@ -298,21 +355,163 @@ export function ModelSwitcherPopover({
               role="tab"
               aria-selected={viewMode === 'live2d'}
               onClick={() => setViewMode('live2d')}
-              className={`neeko-option inline-flex h-7 items-center justify-center gap-1.5 rounded-full text-[11px] font-medium transition-colors ${
+              className={`neeko-option inline-flex h-7 items-center justify-center gap-1 rounded-full text-[11px] font-medium transition-colors ${
                 viewMode === 'live2d'
                   ? 'bg-[var(--neeko-surface-strong)] text-[var(--neeko-ink)] shadow-xs'
                   : 'text-[var(--neeko-ink-muted)] hover:text-[var(--neeko-ink)]'
               }`}
             >
-              <IconPortrait2D size={13} />
-              <span>2D 立绘</span>
+              <IconPortrait2D size={12} />
+              <span>2D</span>
               <span className="text-[10px] opacity-65">{live2dSets.length}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'llm'}
+              onClick={() => {
+                setViewMode('llm');
+                if (isOnline && !llmState && !llmLoading) {
+                  onRefreshLlmModels?.();
+                }
+              }}
+              className={`neeko-option inline-flex h-7 items-center justify-center gap-1 rounded-full text-[11px] font-medium transition-colors ${
+                viewMode === 'llm'
+                  ? 'bg-[var(--neeko-surface-strong)] text-[var(--neeko-ink)] shadow-xs'
+                  : 'text-[var(--neeko-ink-muted)] hover:text-[var(--neeko-ink)]'
+              }`}
+            >
+              <IconSparkles size={12} />
+              <span>AI 大脑</span>
             </button>
           </div>
 
           {/* Scrollable model list */}
           <div className="max-h-[min(52dvh,300px)] space-y-1 overflow-y-auto pr-0.5">
-            {viewMode === 'vrm3d' ? (
+            {viewMode === 'llm' ? (
+              !isOnline ? (
+                <div className="rounded-2xl border border-[var(--neeko-border)] bg-[var(--neeko-surface-subtle)] px-3 py-4 text-center">
+                  <p className="text-xs font-medium text-[var(--neeko-ink-secondary)]">
+                    当前为离线预览模式
+                  </p>
+                  <p className="mt-1 text-[10px] leading-relaxed text-[var(--neeko-ink-faint)]">
+                    连接 Neeko 大脑后，可查看当前生效模型并切换偏好。
+                  </p>
+                </div>
+              ) : llmLoading && !llmState ? (
+                <div className="rounded-2xl px-3 py-4 text-center text-xs text-[var(--neeko-ink-muted)]">
+                  正在读取可用模型…
+                </div>
+              ) : !llmState ? (
+                <div className="rounded-2xl border border-[var(--neeko-border)] bg-[var(--neeko-surface-subtle)] px-3 py-4 text-center">
+                  <p className="text-xs text-[var(--neeko-ink-secondary)]">
+                    暂未获取到模型状态
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => onRefreshLlmModels?.()}
+                    className="neeko-btn-ghost mt-2 rounded-full px-3 py-1 text-[11px] font-medium"
+                  >
+                    重试
+                  </button>
+                </div>
+              ) : (
+                <>
+                  {llmState.fallbackActive && llmState.selectedModel && (
+                    <div
+                      role="status"
+                      className="mb-1.5 rounded-2xl border border-[var(--neeko-warn-border)] bg-[var(--neeko-warn-soft)] px-3 py-2 text-[11px] leading-snug text-[var(--neeko-warn)]"
+                    >
+                      偏好模型 <span className="font-semibold">{llmState.selectedModel}</span> 暂不可用，已自动回退至{' '}
+                      <span className="font-semibold">{llmState.activeModel ?? '无可用模型'}</span>
+                    </div>
+                  )}
+
+                  {llmState.poolEnabled && (
+                    <button
+                      type="button"
+                      disabled={llmSwitching}
+                      aria-pressed={llmState.selectedModel === null}
+                      onClick={() => onSelectLlmModel?.(null)}
+                      className={`neeko-option flex w-full items-center justify-between gap-2 rounded-2xl border px-3 py-2 text-left transition-colors disabled:opacity-55 ${
+                        llmState.selectedModel === null
+                          ? 'border-[var(--neeko-accent)] bg-[var(--neeko-accent-soft)] text-[var(--neeko-ink)]'
+                          : 'border-transparent hover:bg-[var(--neeko-surface-hover)] text-[var(--neeko-ink)]'
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <span className="block truncate text-xs font-medium">
+                          自动（Auto）
+                        </span>
+                        <p className="truncate text-[10px] text-[var(--neeko-ink-faint)]">
+                          按优先级自动选用健康模型并容灾切换
+                        </p>
+                      </div>
+                      {llmState.selectedModel === null && (
+                        <IconCheck size={14} className="shrink-0 text-[var(--neeko-accent)]" />
+                      )}
+                    </button>
+                  )}
+
+                  {llmState.models.length > 0 && (
+                    <div className="pt-1">
+                      <p className="mb-1 px-2 text-[10px] font-semibold tracking-wider text-[var(--neeko-ink-faint)] uppercase">
+                        {llmState.poolEnabled ? '偏好模型（不可用时自动回退）' : '当前固定模型'}
+                      </p>
+                      <div className="space-y-1">
+                        {llmState.models.map((item) => {
+                          const isSelected = llmState.poolEnabled
+                            ? llmState.selectedModel === item.id
+                            : llmState.activeModel === item.id;
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              disabled={!llmState.poolEnabled || llmSwitching}
+                              aria-pressed={isSelected}
+                              onClick={() => {
+                                if (!llmState.poolEnabled) return;
+                                onSelectLlmModel?.(item.id);
+                              }}
+                              className={`neeko-option flex w-full items-center justify-between gap-2 rounded-2xl border px-3 py-2 text-left transition-colors disabled:opacity-70 ${
+                                isSelected
+                                  ? 'border-[var(--neeko-accent)] bg-[var(--neeko-accent-soft)] text-[var(--neeko-ink)]'
+                                  : 'border-transparent hover:bg-[var(--neeko-surface-hover)] text-[var(--neeko-ink)]'
+                              }`}
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="truncate text-xs font-medium">
+                                    {item.id}
+                                  </span>
+                                  <LlmHealthBadge status={item.status} />
+                                </div>
+                                <p className="truncate text-[10px] text-[var(--neeko-ink-faint)]">
+                                  {item.provider}
+                                  {llmState.activeModel === item.id ? ' · 当前生效' : ''}
+                                </p>
+                              </div>
+                              {isSelected && (
+                                <IconCheck
+                                  size={14}
+                                  className="shrink-0 text-[var(--neeko-accent)]"
+                                />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {!llmState.poolEnabled && (
+                    <p className="px-2 pt-2 text-[10px] text-[var(--neeko-ink-faint)]">
+                      服务端未启用多模型池，当前仅支持查看。
+                    </p>
+                  )}
+                </>
+              )
+            ) : viewMode === 'vrm3d' ? (
               <>
                 {catalogEntries.map((entry) => {
                   const isActive =

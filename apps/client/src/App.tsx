@@ -14,6 +14,7 @@ import {
   type DeskBriefResponse,
   type EmotionMomentType,
   type EmotionState,
+  type LlmModelSelectionState,
   type RoomNeonTheme,
   type RoomQualityTier,
   type RoomWeatherCondition,
@@ -128,8 +129,10 @@ import { extractCallIdFromSearch } from './live/auth-state.js';
 import type { LiveConnectionState } from './live/connection-machine.js';
 import {
   fetchDeskBrief,
+  fetchLlmModels,
   postDebugEmotion,
   postSimulateEvent,
+  selectLlmModel,
 } from './live/gateway-client.js';
 import { NeekoCanvas } from './scene/NeekoCanvas.js';
 import {
@@ -423,6 +426,9 @@ export function App({ onCallAccepted }: AppProps = {}) {
   outputGainRef.current = resolveEffectiveOutputGain(audioMuted, audioVolume);
   const [shortcutsOpen, setShortcutsOpen] = useState<boolean>(false);
   const [modelPopoverOpen, setModelPopoverOpen] = useState<boolean>(false);
+  const [llmModelsState, setLlmModelsState] = useState<LlmModelSelectionState | null>(null);
+  const [llmModelsLoading, setLlmModelsLoading] = useState<boolean>(false);
+  const [llmModelSwitching, setLlmModelSwitching] = useState<boolean>(false);
   const pendingVrmEntryRef = useRef<VrmCatalogEntry | null>(null);
   const pendingSampleSwitchRef = useRef<boolean>(false);
   const [renderingProfileId, setRenderingProfileId] = useState<ClientRenderingProfileId>(() =>
@@ -2007,6 +2013,58 @@ export function App({ onCallAccepted }: AppProps = {}) {
     }
   }, [bodyMode, rendererReady, handleSelectVrmCatalogEntry, handleSwitchBuiltInModel]);
 
+  const refreshLlmModels = useCallback(async () => {
+    if (!isOnline) {
+      setLlmModelsState(null);
+      return;
+    }
+    setLlmModelsLoading(true);
+    try {
+      const next = await fetchLlmModels();
+      if (next) {
+        setLlmModelsState(next);
+      }
+    } finally {
+      setLlmModelsLoading(false);
+    }
+  }, [isOnline]);
+
+  useEffect(() => {
+    if (!modelPopoverOpen || !isOnline) return;
+    void refreshLlmModels();
+  }, [modelPopoverOpen, isOnline, refreshLlmModels]);
+
+  const handleSelectLlmModel = useCallback(
+    async (model: string | null) => {
+      if (!isOnline || llmModelSwitching) return;
+      setLlmModelSwitching(true);
+      try {
+        const next = await selectLlmModel(model);
+        setLlmModelsState(next);
+        if (next.fallbackActive && next.selectedModel) {
+          showToast(
+            `已保存偏好 ${next.selectedModel}（当前不可用，暂回退至 ${next.activeModel ?? '其他模型'}）`,
+            'info',
+            3200,
+          );
+        } else if (next.selectedModel === null) {
+          showToast(
+            `AI 大脑已切换为自动择优（当前：${next.activeModel ?? '自动'}）`,
+            'success',
+            2400,
+          );
+        } else {
+          showToast(`AI 大脑偏好已切换至 ${next.selectedModel}`, 'success', 2400);
+        }
+      } catch {
+        showToast('切换 AI 模型失败，请稍后重试', 'error', 2800);
+      } finally {
+        setLlmModelSwitching(false);
+      }
+    },
+    [isOnline, llmModelSwitching, showToast],
+  );
+
   const handleRendererReady = useCallback(() => {
     setRendererReady(true);
   }, []);
@@ -2881,6 +2939,12 @@ export function App({ onCallAccepted }: AppProps = {}) {
               setActiveTab('look');
               setDrawerOpen(true);
             }}
+            isOnline={isOnline}
+            llmState={llmModelsState}
+            llmLoading={llmModelsLoading}
+            llmSwitching={llmModelSwitching}
+            onSelectLlmModel={(model) => void handleSelectLlmModel(model)}
+            onRefreshLlmModels={() => void refreshLlmModels()}
           />
 
           <div className="neeko-glass pointer-events-auto flex h-10 shrink-0 items-center gap-0.5 rounded-full p-1 lg:h-9">

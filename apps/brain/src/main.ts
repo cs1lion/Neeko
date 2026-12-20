@@ -9,6 +9,7 @@ import { GovernedBrain } from './governed-brain.js';
 import { BrainHttpServer } from './http-server.js';
 import { resolveInternalToken } from './http-utils.js';
 import { createConfiguredProvidersFromEnv } from './openai-compatible-provider.js';
+import { loadPreferredModel, savePreferredModel } from './model-preference-store.js';
 import { resolveExplicitMemoryTimeoutMs } from './memory-model-routing.js';
 import { SerialReversePusher } from './reverse-pusher.js';
 import { RemoteTaskCoordinator, RemoteTaskReconcileScheduler } from './remote-task-coordinator.js';
@@ -342,9 +343,21 @@ async function main(): Promise<void> {
   }
 
   const modelPoolDbPath = path.join(dataRoot, 'brain', 'model-pool.sqlite');
+  const modelPreferencePath = path.join(dataRoot, 'brain', 'model-preference.json');
+  const initialPreferredModel = loadPreferredModel(modelPreferencePath);
   const providers = createConfiguredProvidersFromEnv(process.env, {
     tracer: telemetry.tracer,
     modelPoolDbPath,
+    initialPreferredModel,
+    onPreferredModelChange: (nextModel) => {
+      try {
+        savePreferredModel(modelPreferencePath, nextModel);
+      } catch (err) {
+        console.warn(
+          `[brain] Failed to persist preferred model: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    },
     onStructuredUsage: (usage, meta) => {
       brainRef?.recordTokenUsage(usage.inputTokens, usage.outputTokens);
       const estimatedUsdMicros = GovernedBrain.estimateReasoningUsdMicros(
@@ -524,6 +537,35 @@ async function main(): Promise<void> {
     selfEvo: selfEvoOrchestrator,
     downloadArtifact,
     getQuotaSnapshot: () => providers.modelPool?.getSnapshot() ?? null,
+    getModelSelection: () => {
+      if (providers.pooledProvider) {
+        return providers.pooledProvider.getModelSelectionState();
+      }
+      const staticModel = process.env.NEEKO_LLM_MODEL?.trim() || null;
+      return {
+        poolEnabled: false,
+        selectedModel: null,
+        activeModel: staticModel,
+        fallbackActive: false,
+        models: staticModel
+          ? [
+              {
+                id: staticModel,
+                provider: providers.providerId,
+                status: 'healthy' as const,
+                available: true,
+                priority: 0,
+              },
+            ]
+          : [],
+      };
+    },
+    ...(providers.pooledProvider
+      ? {
+          setPreferredModel: (model: string | null) =>
+            providers.pooledProvider!.setPreferredModel(model),
+        }
+      : {}),
     onShutdown: () => shutdown('HTTP_SHUTDOWN'),
   });
   const addr = await httpServer.start();

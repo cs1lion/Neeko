@@ -2,12 +2,17 @@ import type { Tracer } from '@opentelemetry/api';
 import {
   classifyProviderError,
   QuotaExhaustedError,
+  type LaneHealthState,
   type ModelCapability,
   type ModelLane,
   type ModelPool,
+  type ModelPoolSnapshot,
   type PoolClock,
 } from '@neeko/model-pool';
 import type {
+  LlmModelHealth,
+  LlmModelSelectionState,
+  LlmModelSummary,
   PersonaExpressionInput,
   PersonaExpressionOutput,
   PersonaExpressionProvider,
@@ -34,6 +39,103 @@ export interface PooledReasoningModelProviderOptions {
   ) => void;
   readonly tracer?: Tracer;
   readonly clock?: PoolClock;
+  /** Initial persisted preferred model (`null` / omitted = automatic selection). */
+  readonly initialPreferredModel?: string | null;
+  /** Called whenever the owner updates the preferred model so callers can persist it. */
+  readonly onPreferredModelChange?: (model: string | null) => void;
+}
+
+const HEALTH_RANK: Readonly<Record<LaneHealthState, number>> = {
+  ready: 0,
+  half_open: 1,
+  cooldown: 2,
+  exhausted: 3,
+  disabled: 4,
+};
+
+function toPublicModelHealth(state: LaneHealthState): LlmModelHealth {
+  if (state === 'ready' || state === 'half_open') return 'healthy';
+  return state;
+}
+
+/**
+ * Aggregates lane-level quota state into a secret-free model selection view.
+ * Multiple credentials for the same logical model collapse into a single row so
+ * multi-key topology, credential IDs, and API key env names never leave Brain.
+ */
+export function aggregateLlmModelSelection(
+  snapshot: ModelPoolSnapshot | null,
+  profile: ModelCapability,
+  selectedModel: string | null,
+): LlmModelSelectionState {
+  if (!snapshot) {
+    return {
+      poolEnabled: false,
+      selectedModel: null,
+      activeModel: null,
+      fallbackActive: false,
+      models: [],
+    };
+  }
+
+  const lanes = snapshot.profiles[profile] ?? [];
+  const grouped = new Map<
+    string,
+    {
+      provider: string;
+      bestState: LaneHealthState;
+      priority: number;
+    }
+  >();
+
+  for (const lane of lanes) {
+    const existing = grouped.get(lane.model);
+    if (!existing) {
+      grouped.set(lane.model, {
+        provider: lane.provider,
+        bestState: lane.state,
+        priority: lane.priority,
+      });
+      continue;
+    }
+    if (HEALTH_RANK[lane.state] < HEALTH_RANK[existing.bestState]) {
+      existing.bestState = lane.state;
+    }
+    if (lane.priority < existing.priority) {
+      existing.priority = lane.priority;
+    }
+  }
+
+  const models: LlmModelSummary[] = [...grouped.entries()]
+    .map(([id, info]) => {
+      const status = toPublicModelHealth(info.bestState);
+      return {
+        id,
+        provider: info.provider,
+        status,
+        available: status === 'healthy',
+        priority: info.priority,
+      };
+    })
+    .sort((a, b) => a.priority - b.priority || a.id.localeCompare(b.id));
+
+  const preferredEntry = selectedModel
+    ? models.find((item) => item.id === selectedModel)
+    : undefined;
+  const firstHealthy = models.find((item) => item.available) ?? null;
+  const activeModel = preferredEntry?.available
+    ? preferredEntry.id
+    : (firstHealthy?.id ?? null);
+  const fallbackActive =
+    selectedModel !== null && activeModel !== selectedModel;
+
+  return {
+    poolEnabled: true,
+    selectedModel,
+    activeModel,
+    fallbackActive,
+    models,
+  };
 }
 
 const defaultClock: PoolClock = {
@@ -72,6 +174,8 @@ export class PooledReasoningModelProvider
   ) => void;
   private readonly tracer?: Tracer;
   private readonly clock: PoolClock;
+  private readonly onPreferredModelChange?: (model: string | null) => void;
+  private preferredModel: string | null;
   private readonly laneClients = new Map<string, OpenAICompatibleProvider>();
 
   constructor(options: PooledReasoningModelProviderOptions) {
@@ -85,6 +189,40 @@ export class PooledReasoningModelProvider
     this.onStructuredUsage = options.onStructuredUsage;
     this.tracer = options.tracer;
     this.clock = options.clock ?? defaultClock;
+    this.onPreferredModelChange = options.onPreferredModelChange;
+    const candidate = options.initialPreferredModel?.trim() || null;
+    this.preferredModel =
+      candidate && this.hasModel(candidate) ? candidate : null;
+  }
+
+  private hasModel(modelId: string): boolean {
+    return this.pool.getLanes(this.profile).some((lane) => lane.model === modelId);
+  }
+
+  public getPreferredModel(): string | null {
+    return this.preferredModel;
+  }
+
+  public getModelSelectionState(): LlmModelSelectionState {
+    return aggregateLlmModelSelection(
+      this.pool.getSnapshot(),
+      this.profile,
+      this.preferredModel,
+    );
+  }
+
+  public setPreferredModel(model: string | null): LlmModelSelectionState {
+    if (model !== null) {
+      const trimmed = model.trim();
+      if (!trimmed || !this.hasModel(trimmed)) {
+        throw new Error(`Unknown model id "${model}" for profile "${this.profile}"`);
+      }
+      this.preferredModel = trimmed;
+    } else {
+      this.preferredModel = null;
+    }
+    this.onPreferredModelChange?.(this.preferredModel);
+    return this.getModelSelectionState();
   }
 
   private getApiKey(lane: ModelLane): string {
@@ -124,6 +262,7 @@ export class PooledReasoningModelProvider
     const excludeLaneIds = new Set<string>();
     const retriedTransient = new Set<string>();
     let lastError: Error | null = null;
+    let useFallbackPool = this.preferredModel === null;
 
     for (let attempt = 0; attempt < this.maxAttempts; attempt += 1) {
       let lease;
@@ -133,9 +272,19 @@ export class PooledReasoningModelProvider
           requireTools: requirements.requireTools,
           requireJson: requirements.requireJson,
           requireVision: requirements.requireVision,
+          ...(useFallbackPool || !this.preferredModel
+            ? {}
+            : { modelFilter: this.preferredModel }),
           excludeLaneIds,
         });
       } catch (err) {
+        if (err instanceof QuotaExhaustedError && !useFallbackPool && this.preferredModel) {
+          // Preferred model is cooled down, exhausted, or incompatible with this
+          // call's requirements — transparently fall back to the healthy pool.
+          useFallbackPool = true;
+          attempt -= 1;
+          continue;
+        }
         if (err instanceof QuotaExhaustedError && lastError) {
           throw lastError;
         }

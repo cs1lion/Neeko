@@ -11,6 +11,7 @@ import {
   OwnerLoginRequestSchema,
   PROTOCOL_VERSION,
   RemoteTaskEventSchema,
+  SetLlmModelRequestSchema,
   SimulateEventRequestSchema,
   type BrainDeltaEvent,
   type InboxEvent,
@@ -874,6 +875,27 @@ export class GatewayServer {
         }
         const brief = await this.brainTransport.getDeskBrief();
         sendJson(res, 200, brief);
+        return;
+      }
+
+      if (method === 'GET' && url.pathname === '/api/models') {
+        if (!this.brainTransport.getModels) {
+          sendJson(res, 501, { error: 'Model selection endpoint is not supported by transport' });
+          return;
+        }
+        const state = await this.brainTransport.getModels();
+        sendJson(res, 200, state);
+        return;
+      }
+
+      if (method === 'POST' && url.pathname === '/api/models') {
+        if (!this.brainTransport.setPreferredModel) {
+          sendJson(res, 501, { error: 'Model selection endpoint is not supported by transport' });
+          return;
+        }
+        const parsed = SetLlmModelRequestSchema.parse(await readJsonBody(req));
+        const state = await this.brainTransport.setPreferredModel(parsed.model);
+        sendJson(res, 200, state);
         return;
       }
 

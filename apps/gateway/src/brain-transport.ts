@@ -14,6 +14,7 @@ import {
 import {
   DeskBriefResponseSchema,
   FastRecallResponseSchema,
+  LlmModelSelectionStateSchema,
   SessionSnapshotSchema,
   VoiceContextSnapshotSchema,
   type BrainWakeController,
@@ -22,6 +23,7 @@ import {
   type FastRecallRequest,
   type FastRecallResponse,
   type InboxEvent,
+  type LlmModelSelectionState,
   type SessionSnapshot,
   type SimulateEventRequest,
   type VoiceContextSnapshot,
@@ -33,6 +35,8 @@ export interface BrainTransport {
   getSnapshot(): Promise<SessionSnapshot>;
   downloadArtifact?(jobId: string, file: string): Promise<Buffer | null>;
   getDeskBrief?(): Promise<DeskBriefResponse>;
+  getModels?(): Promise<LlmModelSelectionState>;
+  setPreferredModel?(model: string | null): Promise<LlmModelSelectionState>;
   getVoiceContext?(): Promise<VoiceContextSnapshot>;
   fastRecall?(input: FastRecallRequest, options?: { readonly signal?: AbortSignal }): Promise<FastRecallResponse>;
   enqueueEvent(event: InboxEvent): Promise<{ inserted: boolean }>;
@@ -191,6 +195,19 @@ export class HttpBrainTransport implements BrainTransport {
   public async getDeskBrief(): Promise<DeskBriefResponse> {
     const data = await this.requestJson('/internal/desk-brief', { method: 'GET' });
     return DeskBriefResponseSchema.parse(data);
+  }
+
+  public async getModels(): Promise<LlmModelSelectionState> {
+    const data = await this.requestJson('/internal/models', { method: 'GET' });
+    return LlmModelSelectionStateSchema.parse(data);
+  }
+
+  public async setPreferredModel(model: string | null): Promise<LlmModelSelectionState> {
+    const data = await this.requestJson('/internal/models', {
+      method: 'POST',
+      body: JSON.stringify({ model }),
+    });
+    return LlmModelSelectionStateSchema.parse(data);
   }
 
   public async getVoiceContext(): Promise<VoiceContextSnapshot> {
