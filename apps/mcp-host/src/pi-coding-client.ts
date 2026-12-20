@@ -7,12 +7,14 @@ import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath } from 'node:url';
 
 export const DEFAULT_PI_CODING_TOOLS = ['read', 'edit', 'write', 'grep', 'find', 'ls'] as const;
+export const RESEARCH_MCP_TOOL = 'mcp__neeko__research' as const;
 
 export interface PiCodingOptions {
   readonly cwd: string;
   readonly stateDir: string;
   readonly modelId: string;
   readonly baseUrl: string;
+  readonly researchUrl?: string;
   readonly prompt: string;
   readonly signal: AbortSignal;
   readonly tools?: readonly string[];
@@ -47,16 +49,17 @@ function resolvePiCliEntry(): string {
   throw new Error('Unable to locate @earendil-works/pi-coding-agent/dist/bundle/cli.js');
 }
 
-function normalizeBaseUrl(value: string): string {
+function normalizeLoopbackUrl(value: string, label: string): string {
   const url = new URL(value);
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('baseUrl must use http or https');
-  if (!['127.0.0.1', 'localhost', '[::1]', '::1'].includes(url.hostname)) throw new Error('baseUrl must be loopback');
-  if (url.username || url.password || url.search || url.hash) throw new Error('baseUrl must not contain credentials or query');
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error(`${label} must use http or https`);
+  if (!['127.0.0.1', 'localhost', '[::1]', '::1'].includes(url.hostname)) throw new Error(`${label} must be loopback`);
+  if (url.username || url.password || url.search || url.hash) throw new Error(`${label} must not contain credentials or query`);
   return url.toString().replace(/\/$/, '');
 }
 
-function normalizeTools(tools: readonly string[] | undefined): string[] {
-  const list = tools ? [...tools] : [...DEFAULT_PI_CODING_TOOLS];
+function normalizeTools(tools: readonly string[] | undefined, enableResearch: boolean): string[] {
+  const defaults = enableResearch ? [...DEFAULT_PI_CODING_TOOLS, RESEARCH_MCP_TOOL] : [...DEFAULT_PI_CODING_TOOLS];
+  const list = tools ? [...tools] : defaults;
   if (list.length === 0 || list.some((t) => !/^[a-z][a-z0-9_-]*$/i.test(t))) {
     throw new Error('tools must be a non-empty list of valid tool identifiers');
   }
@@ -147,12 +150,13 @@ export async function runPiCoding(o: PiCodingOptions): Promise<string> {
   if (!path.isAbsolute(o.cwd) || !path.isAbsolute(o.stateDir)) {
     throw new Error('cwd and stateDir must be absolute paths');
   }
-  const baseUrl = normalizeBaseUrl(o.baseUrl);
+  const baseUrl = normalizeLoopbackUrl(o.baseUrl, 'baseUrl');
+  const researchUrl = o.researchUrl === undefined ? undefined : normalizeLoopbackUrl(o.researchUrl, 'researchUrl');
   const modelId = o.modelId.trim();
   if (!modelId || modelId.includes('#') || /\s/.test(modelId)) {
     throw new Error('modelId must identify one local model');
   }
-  const tools = normalizeTools(o.tools);
+  const tools = normalizeTools(o.tools, researchUrl !== undefined);
   const piCliEntry = resolvePiCliEntry();
   const tmpDir = path.join(o.stateDir, 'tmp');
   await mkdir(tmpDir, { recursive: true });
@@ -184,12 +188,33 @@ export async function runPiCoding(o: PiCodingOptions): Promise<string> {
     }, null, 2),
     'utf8',
   );
+  if (researchUrl !== undefined) {
+    // Verified with pi-coding-agent@1.10.0: --no-extensions disables builtin:mcp
+    // unless re-enabled via `-e builtin:mcp`, and exposure must be "direct" so
+    // `mcp__neeko__research` reaches the model without enabling codemode.
+    await writeFile(
+      path.join(o.stateDir, 'mcp.json'),
+      JSON.stringify({
+        autoEnableCodemode: false,
+        mcpServers: {
+          neeko: {
+            type: 'http',
+            url: researchUrl,
+            exposure: 'direct',
+            protocol: 'auto',
+          },
+        },
+      }, null, 2),
+      'utf8',
+    );
+  }
   o.signal.throwIfAborted();
 
+  const mcpFlags = researchUrl !== undefined ? ['-e', 'builtin:mcp'] : ['--no-mcp'];
   const args = [
     piCliEntry, '--mode', 'rpc',
     '--provider', 'neeko', '--model', modelId,
-    '--no-approve', '--no-extensions', '--no-mcp',
+    '--no-approve', '--no-extensions', ...mcpFlags,
     '--no-skills', '--no-prompt-templates', '--no-themes',
     '--no-context-files', '--no-session',
     '--tools', tools.join(','),

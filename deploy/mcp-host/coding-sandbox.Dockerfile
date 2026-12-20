@@ -76,6 +76,20 @@ COPY apps/mcp-host/src/coding-project.ts apps/mcp-host/src/coding-verifier*.ts .
 USER node
 CMD ["node", "node_modules/tsx/dist/cli.mjs", "apps/mcp-host/src/coding-verifier-main.ts"]
 
+# ── isolated read-only research intermediary (--profile research) ────────────
+FROM node:22.22-slim AS research
+WORKDIR /app
+
+COPY --from=builder /app/node_modules ./node_modules
+COPY --from=builder /app/apps/mcp-host/node_modules ./apps/mcp-host/node_modules
+COPY apps/mcp-host/package.json ./apps/mcp-host/
+COPY apps/mcp-host/src/research-service.ts \
+  apps/mcp-host/src/research-worker.ts \
+  apps/mcp-host/src/auth.ts \
+  ./apps/mcp-host/src/
+USER node
+CMD ["node", "node_modules/tsx/dist/cli.mjs", "apps/mcp-host/src/research-worker.ts"]
+
 # ── runtime ──────────────────────────────────────────────────────────────────
 FROM node:22.22-slim
 
@@ -125,6 +139,7 @@ COPY apps/mcp-host/src/coding-runner.ts \
   apps/mcp-host/src/coding-artifacts.ts \
   apps/mcp-host/src/coding-meter.ts \
   apps/mcp-host/src/coding-project.ts \
+  apps/mcp-host/src/coding-research.ts \
   apps/mcp-host/src/coding-verifier.ts \
   apps/mcp-host/src/pi-coding-client.ts \
   apps/mcp-host/src/pi-coding-driver.ts \
