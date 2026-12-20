@@ -123,6 +123,32 @@ function clampConfidence(value: number): number {
   return Math.min(1, Math.max(0, value));
 }
 
+/** Union two provenance episode ID lists, preserving existing order. */
+function unionProvenance(
+  existing: readonly string[],
+  incoming: readonly string[],
+): string[] {
+  const seen = new Set<string>(existing);
+  const merged = [...existing];
+  for (const id of incoming) {
+    if (!seen.has(id)) {
+      seen.add(id);
+      merged.push(id);
+    }
+  }
+  return merged;
+}
+
+/**
+ * Arbitration blend for a re-confirmed observation: newer Dreaming evidence
+ * weighs 0.6, the retained older estimate 0.4, so repeated corroboration
+ * nudges confidence up without letting a single weak batch override it.
+ */
+function blendConfidence(oldValue: number, newValue: number): number {
+  const blended = oldValue * 0.4 + newValue * 0.6;
+  return Math.round(clampConfidence(blended) * 100) / 100;
+}
+
 interface PersistedProfileShape {
   readonly characterId: string;
   readonly revision: number;
@@ -353,10 +379,12 @@ export interface ExtractedProfileEntry {
  *
  * - Provenance is re-validated: only clean (non-tainted, trusted) episode IDs
  *   survive; an entry without clean provenance is dropped.
- * - Same axis + same normalized summary: updated in place (confidence /
- *   provenance / updatedAt) — idempotent on repeated Dreaming runs.
+ * - Same axis + same normalized summary: updated in place; confidence is
+ *   arbitration-blended (newer 0.6 / older 0.4) and provenance is unioned —
+ *   idempotent on repeated Dreaming runs without inflating confidence.
  * - Same axis + different summary: the previous entry is `superseded`
- *   (history kept, never hard-deleted) and records `supersededBy`.
+ *   (history kept, never hard-deleted) and records `supersededBy`. A newer
+ *   extraction wins over a slot-projected observation on the same axis.
  */
 export function mergeExtractedProfileEntries(options: {
   readonly repository: MemoryRepository;
@@ -399,13 +427,14 @@ export function mergeExtractedProfileEntries(options: {
     );
 
     if (match) {
+      const mergedConfidence = blendConfidence(match.confidence, confidence);
       merged.push({
         ...match,
-        confidence,
-        provenanceEpisodeIds: cleanIds,
+        confidence: mergedConfidence,
+        provenanceEpisodeIds: unionProvenance(match.provenanceEpisodeIds, cleanIds),
         observedAt: nowIso,
         updatedAt: nowIso,
-        lowConfidence: confidence < LOW_CONFIDENCE_THRESHOLD,
+        lowConfidence: mergedConfidence < LOW_CONFIDENCE_THRESHOLD,
       });
       continue;
     }

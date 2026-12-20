@@ -109,6 +109,20 @@ const BUILTIN_ACTIONS: readonly ActionDescriptor[] = [
     requiresApproval: true,
   },
   {
+    name: 'neeko.send_proactive_message',
+    description:
+      'Approval-gated proactive message: released into the outbox only after an owner-approved DeferredApproval. The message content and provenance are frozen at candidate creation.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        text: { type: 'string' },
+        provenanceEpisodeIds: { type: 'array', items: { type: 'string' } },
+      },
+      required: ['text'],
+    },
+    requiresApproval: true,
+  },
+  {
     name: 'memory.import_candidates',
     description:
       'Approval-gated write: import externally staged chat-history candidate facts into the tainted external-untrusted episode quarantine. Read-only before approval.',
@@ -387,6 +401,13 @@ export class BuiltinActionRegistry implements ActionPlugin {
             skipped,
             total: candidates.length,
           },
+        };
+      }
+      case 'neeko.send_proactive_message': {
+        const text = String(invocation.arguments.text ?? '');
+        return {
+          success: true,
+          data: { summary: `主动开口候选已释放：${text}` },
         };
       }
       default:

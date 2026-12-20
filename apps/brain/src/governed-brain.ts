@@ -910,12 +910,15 @@ export class GovernedBrain extends AlwaysOnBrain {
     // expression guardrail (voice + avatar cue + performance cue). The persona
     // layer may rephrase; the citation set and grounding verdict stay with the
     // grounding layer. Provider failure keeps the grounded reply verbatim.
-    const facts = this.buildSelfStateFacts(context, grounded, nowIso);
+    const facts = this.buildSelfStateFacts(context, grounded, moodState, nowIso);
     const personaOut = await expressWithGuardrails(this.getPersonaProviderForTurn(), {
       facts,
       soulExcerpt: await this.getCombinedSoulExcerpt(),
       emotionState: moodState,
-      recentMessages: [],
+      recentMessages: formatCleanRecentTurns(
+        this.brainStore.listRecentConversationTurns(10),
+        8,
+      ),
       nowIso,
     });
 
@@ -938,6 +941,7 @@ export class GovernedBrain extends AlwaysOnBrain {
   private buildSelfStateFacts(
     context: IntrospectionContext,
     reply: IntrospectionReply,
+    moodState: EmotionState,
     nowIso: string,
   ): ToolFact[] {
     const facts: ToolFact[] = [];
@@ -957,6 +961,13 @@ export class GovernedBrain extends AlwaysOnBrain {
     });
 
     const mood = context.mood;
+    const round2 = (value: number): number => Math.round(value * 100) / 100;
+    const residue = {
+      dValence: round2(moodState.current.valence - moodState.baseline.valence),
+      dArousal: round2(moodState.current.arousal - moodState.baseline.arousal),
+      dAffection: round2(moodState.current.affection - moodState.baseline.affection),
+    };
+    const sign = (value: number): string => (value >= 0 ? `+${value.toFixed(2)}` : value.toFixed(2));
     facts.push({
       factId: 'self_state_mood',
       source: 'system',
@@ -966,6 +977,17 @@ export class GovernedBrain extends AlwaysOnBrain {
       }`,
       severity: 'info',
       details: {},
+      untrusted: false,
+      injectionSuspected: false,
+      timestamp: nowIso,
+    });
+    facts.push({
+      factId: 'self_state_residue',
+      source: 'system',
+      category: 'self_state_residue',
+      summary: `情绪残差：相对基线 愉悦 ${sign(residue.dValence)}，兴奋 ${sign(residue.dArousal)}，亲近感 ${sign(residue.dAffection)}。`,
+      severity: 'info',
+      details: residue,
       untrusted: false,
       injectionSuspected: false,
       timestamp: nowIso,
@@ -1006,7 +1028,9 @@ export class GovernedBrain extends AlwaysOnBrain {
 
   /**
    * Records a proactive candidate through the gate. Denied candidates leave
-   * no trace; allowed ones become drafted ideas. No external send here.
+   * no trace; allowed ones become drafted ideas and raise a pending
+   * DeferredApproval card. The candidate does NOT send externally: only an
+   * owner-approved approval decision may release the message into the outbox.
    */
   public async recordProactiveCandidate(input: {
     readonly id: string;
@@ -1014,7 +1038,7 @@ export class GovernedBrain extends AlwaysOnBrain {
     readonly text: string;
     readonly moodHint?: string;
     readonly provenanceEpisodeIds?: readonly string[];
-  }): Promise<ProactiveCandidateResult> {
+  }): Promise<ProactiveCandidateResult & { readonly approval: DeferredApproval | null }> {
     const result = recordProactiveCandidate({
       repository: this.brainStore,
       id: input.id,
@@ -1025,32 +1049,41 @@ export class GovernedBrain extends AlwaysOnBrain {
       timezone: this.timezone,
     });
 
-    // Allowed candidates enter the real outbox (message-class only). The
-    // dispatcher still applies quiet-hours / dedup; nothing is written externally
-    // here — outward actions remain gated by DeferredApproval.
+    let approval: DeferredApproval | null = null;
     if (result.idea) {
       const nowIso = this.clock.nowIso();
-      const outMsg = await this.outboxDispatcher.dispatch({
-        channel: 'im',
-        priority: 'normal',
-        content: result.idea.text,
-        topicKey: `proactive:${input.id}`,
-        dedupKey: `proactive:${input.id}`,
-        suggestedMoment: null,
-        metadata: {
-          proactive: true,
-          provenanceEpisodeIds: input.provenanceEpisodeIds ?? [],
+      const approvalId = `appr_${crypto.randomUUID()}`;
+      const approvalRecord: StoredApprovalRecord = {
+        id: approvalId,
+        actionType: 'neeko.send_proactive_message',
+        target: `proactive:${input.id}`,
+        summary: result.idea.text,
+        riskLevel: 'low',
+        status: 'pending',
+        requestedAt: nowIso,
+        expiresAt: new Date(this.clock.nowMs() + this.approvalTtlMs).toISOString(),
+        actionInvocation: {
+          actionName: 'neeko.send_proactive_message',
+          arguments: {
+            ideaId: input.id,
+            text: result.idea.text,
+            provenanceEpisodeIds: input.provenanceEpisodeIds ?? [],
+            topicKey: `proactive:${input.id}`,
+            dedupKey: `proactive:${input.id}`,
+          },
         },
-      });
-      if (outMsg) {
-        await this.emitDeltas([
-          { kind: 'outbox.message', message: outMsg, timestamp: nowIso },
-        ]);
-      }
+        taskProgressId: null,
+        sourceEventId: null,
+      };
+      this.brainStore.createApproval(approvalRecord);
+      approval = toPublicApproval(approvalRecord);
+      await this.emitDeltas([
+        { kind: 'approval.updated', approval, timestamp: nowIso },
+      ]);
       await this.publishSelfAwarenessSignal(nowIso);
     }
 
-    return result;
+    return { ...result, approval };
   }
 
   public async getVoiceContext(): Promise<VoiceContextSnapshot> {
@@ -2321,6 +2354,30 @@ export class GovernedBrain extends AlwaysOnBrain {
         execResult = forwarded.forwarded
           ? { success: true, data: { summary: '审批已回传远程主机，任务继续执行' } }
           : { success: false, error: 'tasks.approve_forward_failed' };
+      } else if (existing.actionInvocation.actionName === 'neeko.send_proactive_message') {
+        // Approved proactive candidate: release the frozen message into the
+        // outbox. The candidate was held behind this approval; nothing external
+        // was sent before the owner approved.
+        const frozen = existing.actionInvocation.arguments;
+        const provenance = Array.isArray(frozen.provenanceEpisodeIds)
+          ? frozen.provenanceEpisodeIds
+          : [];
+        const outMsg = await this.outboxDispatcher.dispatch({
+          channel: 'im',
+          priority: 'normal',
+          content: String(frozen.text ?? existing.summary),
+          topicKey: String(frozen.topicKey ?? existing.target),
+          dedupKey: String(frozen.dedupKey ?? existing.target),
+          suggestedMoment: null,
+          metadata: { proactive: true, provenanceEpisodeIds: provenance, approvalId },
+        });
+        if (outMsg) {
+          deltas.push({ kind: 'outbox.message', message: outMsg, timestamp: nowIso });
+        }
+        execResult = {
+          success: true,
+          data: { summary: `已按审批主动开口：${existing.summary}` },
+        };
       } else {
       const frozen = existing.actionInvocation;
       try {

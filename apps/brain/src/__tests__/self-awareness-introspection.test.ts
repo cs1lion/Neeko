@@ -173,6 +173,8 @@ describe('M3 self-awareness introspection: grounded LLM + Stage B persona with d
         (fact.details?.provenanceEpisodeIds as string[] | undefined)?.includes('ep_trusted'),
       ),
     ).toBe(true);
+    // Emotion residue (current vs baseline) rides along as a grounded fact.
+    expect(persona.lastInput?.facts.some((fact) => fact.factId === 'self_state_residue')).toBe(true);
   });
 
   it('falls back to the deterministic reply when the LLM cites an unknown episode', async () => {
@@ -214,8 +216,8 @@ describe('M3 self-awareness introspection: grounded LLM + Stage B persona with d
     expect(reply.citedEpisodeIds).toEqual(['ep_trusted']);
   });
 
-  it('routes an allowed proactive candidate into the real outbox and pushes a self-awareness signal', async () => {
-    const { brain, deltas } = await makeHarness({});
+  it('holds an allowed proactive candidate behind a pending approval; only approval releases it', async () => {
+    const { brain, brainStore, deltas, clock } = await makeHarness({});
 
     const result = await brain.recordProactiveCandidate({
       id: 'cand_1',
@@ -225,19 +227,77 @@ describe('M3 self-awareness introspection: grounded LLM + Stage B persona with d
     });
 
     expect(result.gate.allowed).toBe(true);
-    const outbox = deltas.filter((delta) => delta.kind === 'outbox.message');
-    expect(outbox).toHaveLength(1);
-    const message = outbox[0];
-    if (message?.kind === 'outbox.message') {
-      expect(message.message.content).toBe('想跟主人说句话');
-      expect(message.message.metadata?.proactive).toBe(true);
-    }
+    expect(result.approval).not.toBeNull();
+    expect(result.approval?.status).toBe('pending');
+    expect(
+      brainStore.getApproval(result.approval!.id)?.actionInvocation.actionName,
+    ).toBe('neeko.send_proactive_message');
 
+    // No external send before approval: the outbox stays empty.
+    expect(deltas.filter((delta) => delta.kind === 'outbox.message')).toHaveLength(0);
+    const approvalDelta = deltas.find((delta) => delta.kind === 'approval.updated');
+    expect(approvalDelta).toBeDefined();
     const signal = deltas.find((delta) => delta.kind === 'self_awareness.updated');
     expect(signal).toBeDefined();
     if (signal?.kind === 'self_awareness.updated') {
       expect(signal.ideaCount).toBe(1);
       expect(typeof signal.gateAllowed).toBe('boolean');
     }
+
+    // Owner approves: the frozen message is released into the outbox.
+    deltas.length = 0;
+    await brain.enqueueEvent({
+      id: 'evt_appr_1',
+      source: 'approval_decision',
+      idempotencyKey: 'appr:1',
+      timestamp: clock.nowIso(),
+      trustLevel: 'trusted',
+      payload: { approvalId: result.approval!.id, decision: 'approved' },
+    });
+    await brain.flush();
+
+    const outbox = deltas.filter((delta) => delta.kind === 'outbox.message');
+    // The executed-ack message also rides the outbox; the frozen proactive
+    // message is the one tagged proactive.
+    const proactive = outbox.filter(
+      (delta) => delta.kind === 'outbox.message' && delta.message.metadata?.proactive === true,
+    );
+    expect(proactive).toHaveLength(1);
+    const message = proactive[0];
+    if (message?.kind === 'outbox.message') {
+      expect(message.message.content).toBe('想跟主人说句话');
+      expect(message.message.metadata?.provenanceEpisodeIds).toEqual(['ep_trusted']);
+    }
+    expect(brainStore.getApproval(result.approval!.id)?.status).toBe('executed');
+  });
+
+  it('does not release a rejected proactive candidate into the outbox', async () => {
+    const { brain, brainStore, deltas, clock } = await makeHarness({});
+
+    const result = await brain.recordProactiveCandidate({
+      id: 'cand_2',
+      origin: 'reflection',
+      text: '另一句话',
+      provenanceEpisodeIds: ['ep_trusted'],
+    });
+    expect(result.gate.allowed).toBe(true);
+
+    await brain.enqueueEvent({
+      id: 'evt_rej_1',
+      source: 'approval_decision',
+      idempotencyKey: 'rej:1',
+      timestamp: clock.nowIso(),
+      trustLevel: 'trusted',
+      payload: { approvalId: result.approval!.id, decision: 'rejected' },
+    });
+    await brain.flush();
+
+    // Rejection still sends an acknowledgment message; the proactive candidate
+    // itself must never be released into the outbox.
+    const proactive = deltas.filter(
+      (delta) => delta.kind === 'outbox.message' && delta.message.metadata?.proactive === true,
+    );
+    expect(proactive).toHaveLength(0);
+    expect(brainStore.getApproval(result.approval!.id)?.status).toBe('rejected');
   });
 });

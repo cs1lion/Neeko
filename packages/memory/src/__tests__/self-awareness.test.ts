@@ -77,6 +77,16 @@ describe('Self-awareness M1: profile, introspection, idea book, proactive gate',
       origin: 'owner_trusted',
     });
     repo.appendEpisode({
+      id: 'ep_tea',
+      modality: 'dialogue',
+      source: 'owner_im',
+      role: 'user',
+      channel: 'feishu',
+      summary: '又一次提到热大麦茶',
+      content: '晚饭后来一杯热大麦茶很舒服。',
+      origin: 'owner_trusted',
+    });
+    repo.appendEpisode({
       id: 'ep_tainted',
       modality: 'dialogue',
       source: 'external',
@@ -678,8 +688,46 @@ describe('Self-awareness M1: profile, introspection, idea book, proactive gate',
     });
     const preferences = second.entries.filter((entry) => entry.axis === 'preference');
     expect(preferences).toHaveLength(1);
-    expect(preferences[0]?.confidence).toBe(0.9);
+    // Blend: 0.4 * 0.85 + 0.6 * 0.9 = 0.88
+    expect(preferences[0]?.confidence).toBe(0.88);
     expect(preferences[0]?.updatedAt).toBe(LATE_NOW);
+  });
+
+  it('arbitrates re-observation on the same axis by blending confidence and unioning provenance', () => {
+    const repo = createRepo();
+    seedWithSlots(repo);
+
+    mergeExtractedProfileEntries({
+      repository: repo,
+      nowIso: EVENING_NOW,
+      entries: [
+        {
+          axis: 'preference',
+          summary: '喜欢喝热大麦茶',
+          confidence: 0.7,
+          provenanceEpisodeIds: ['ep_trusted'],
+        },
+      ],
+    });
+
+    const merged = mergeExtractedProfileEntries({
+      repository: repo,
+      nowIso: LATE_NOW,
+      entries: [
+        {
+          axis: 'preference',
+          summary: '喜欢喝热大麦茶',
+          confidence: 0.9,
+          provenanceEpisodeIds: ['ep_tea'],
+        },
+      ],
+    });
+    const entry = merged.entries.find((item) => item.axis === 'preference');
+    // Provenance from both corroborating episodes, order preserved, deduped.
+    expect(entry?.provenanceEpisodeIds).toEqual(['ep_trusted', 'ep_tea']);
+    // Blend: 0.4 * 0.7 + 0.6 * 0.9 = 0.82
+    expect(entry?.confidence).toBe(0.82);
+    expect(entry?.lowConfidence).toBe(false);
   });
 
   it('supersedes the previous extracted observation on a conflicting axis instead of hard-deleting', () => {
