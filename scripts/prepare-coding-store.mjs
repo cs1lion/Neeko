@@ -3,20 +3,30 @@
 /**
  * Prepare and consume a pnpm store for isolated coding verification.
  *
- * The source checkout is read-only during `prepare`. `pnpm fetch` fills only
- * the mounted store and never creates a workspace install. Verification uses
- * the argv returned by getVerificationCommands(), so the worker does not need
+ * The source checkout may be mounted read-only during `prepare` (e.g. `/src:ro`).
+ * Because `pnpm@11.21.0 fetch` writes temporary lockfiles / `node_modules` inside
+ * its working directory, `prepareStore()` stages the required root manifests into
+ * a temporary writable directory, runs `pnpm fetch` there, and removes the staging
+ * directory in `finally` without ever mutating the source checkout. Verification
+ * uses the argv returned by getVerificationCommands(), so the worker does not need
  * to trust arbitrary task-provided environment variables.
  */
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { access, cp, mkdir, readFile, realpath } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { access, cp, lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const PNPM_VERSION = '11.21.0';
 export const DEFAULT_REPO_ROOT = '/src';
 export const DEFAULT_STORE_DIR = '/pnpm/store';
+export const PREPARE_MANIFEST_FILES = Object.freeze([
+  'package.json',
+  'pnpm-lock.yaml',
+  'pnpm-workspace.yaml',
+]);
 export const INSTALL_FLAGS = Object.freeze([
   'install',
   '--offline',
@@ -61,6 +71,11 @@ function storeHome(storeDir) {
 function isWithin(parent, child) {
   const parentPath = path.resolve(parent);
   const childPath = path.resolve(child);
+  if (process.platform === 'win32') {
+    const pLower = parentPath.toLowerCase();
+    const cLower = childPath.toLowerCase();
+    return cLower === pLower || cLower.startsWith(`${pLower}${path.sep}`);
+  }
   return childPath === parentPath || childPath.startsWith(`${parentPath}${path.sep}`);
 }
 
@@ -150,37 +165,86 @@ export async function runCommand(
 
 async function assertRepoRoot(repoRoot) {
   const root = await realpath(repoRoot);
-  for (const file of ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml']) {
-    await access(path.join(root, file));
+  for (const file of PREPARE_MANIFEST_FILES) {
+    const filePath = path.join(root, file);
+    const stat = await lstat(filePath);
+    if (stat.isSymbolicLink() || !stat.isFile()) {
+      throw new Error(`${file} must be a regular file inside repository root`);
+    }
+    await access(filePath, constants.R_OK);
   }
   return root;
 }
 
-async function sha256File(filePath) {
-  const data = await readFile(filePath);
-  return crypto.createHash('sha256').update(data).digest('hex');
+export async function stagePrepareManifests(repoRoot, { tempBaseDir = tmpdir() } = {}) {
+  const root = await assertRepoRoot(repoRoot);
+  const baseDir = await realpath(tempBaseDir);
+  if (isWithin(root, baseDir)) {
+    throw new Error('staging base directory cannot be inside repository root');
+  }
+  const stageDir = await mkdtemp(path.join(baseDir, 'neeko-prepare-store-'));
+  let lockfileSha256 = '';
+  try {
+    for (const file of PREPARE_MANIFEST_FILES) {
+      const srcPath = path.join(root, file);
+      const bytes = await readFile(srcPath);
+      if (file === 'pnpm-lock.yaml') {
+        lockfileSha256 = crypto.createHash('sha256').update(bytes).digest('hex');
+      }
+      // Write fresh writable copies (0o600) so read-only source files (0o444 or
+      // Windows read-only attributes) never block pnpm fetch temp writes.
+      await writeFile(path.join(stageDir, file), bytes, { mode: 0o600 });
+    }
+    return { repoRoot: root, stageDir, lockfileSha256 };
+  } catch (error) {
+    await rm(stageDir, { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined);
+    throw error;
+  }
 }
 
 export async function prepareStore({
   repoRoot = DEFAULT_REPO_ROOT,
   storeDir = DEFAULT_STORE_DIR,
+  tempBaseDir = tmpdir(),
   env,
   run = runCommand,
 } = {}) {
   const root = await assertRepoRoot(repoRoot);
   const store = requireAbsolutePath(storeDir, 'store directory');
   await mkdir(store, { recursive: true });
-  const result = await run(getPrepareCommand(store), {
-    cwd: root,
-    env: env ?? buildPnpmEnv(process.env, storeHome(store)),
-  });
-  return {
-    repoRoot: root,
-    storeDir: store,
-    lockfileSha256: await sha256File(path.join(root, 'pnpm-lock.yaml')),
-    command: result.argv,
-    output: result.output,
-  };
+  const resolvedStore = await realpath(store);
+  const { stageDir, lockfileSha256 } = await stagePrepareManifests(root, { tempBaseDir });
+  let primaryError;
+  try {
+    if (
+      isWithin(root, stageDir) ||
+      isWithin(stageDir, root) ||
+      isWithin(resolvedStore, stageDir) ||
+      isWithin(stageDir, resolvedStore)
+    ) {
+      throw new Error('staging directory must be isolated from repository root and store directory');
+    }
+    const result = await run(getPrepareCommand(store), {
+      cwd: stageDir,
+      env: env ?? buildPnpmEnv(process.env, storeHome(store)),
+    });
+    return {
+      repoRoot: root,
+      storeDir: store,
+      lockfileSha256,
+      command: result.argv,
+      output: result.output,
+    };
+  } catch (error) {
+    primaryError = error;
+    throw error;
+  } finally {
+    try {
+      await rm(stageDir, { recursive: true, force: true, maxRetries: 3 });
+    } catch (cleanupError) {
+      if (!primaryError) throw cleanupError;
+    }
+  }
 }
 
 export async function copyStoreToTask({ storeDir, repoRoot, localStoreDir }) {
@@ -228,7 +292,7 @@ export async function installOffline({
   };
 }
 
-function parseArgs(argv) {
+export function parseArgs(argv) {
   const options = {
     command: 'prepare',
     repoRoot: process.cwd(),
@@ -249,20 +313,35 @@ function parseArgs(argv) {
       options.json = true;
       continue;
     }
-    if (arg === '--repo') {
-      options.repoRoot = argv[++i];
-      continue;
-    }
-    if (arg === '--store-dir') {
-      options.storeDir = argv[++i];
-      continue;
-    }
-    if (arg === '--local-store-dir') {
-      options.localStoreDir = argv[++i];
-      continue;
-    }
     if (arg === '--help' || arg === '-h') {
       options.command = 'help';
+      continue;
+    }
+    const eqIdx = arg.indexOf('=');
+    const flag = eqIdx === -1 ? arg : arg.slice(0, eqIdx);
+    const readValue = () => {
+      if (eqIdx !== -1) {
+        const inline = arg.slice(eqIdx + 1);
+        if (!inline) throw new Error(`${flag} requires a value`);
+        return inline;
+      }
+      const next = argv[i + 1];
+      if (next === undefined || next === '' || next.startsWith('--')) {
+        throw new Error(`${flag} requires a value`);
+      }
+      i += 1;
+      return next;
+    };
+    if (flag === '--repo' || flag === '--src') {
+      options.repoRoot = readValue();
+      continue;
+    }
+    if (flag === '--store-dir') {
+      options.storeDir = readValue();
+      continue;
+    }
+    if (flag === '--local-store-dir') {
+      options.localStoreDir = readValue();
       continue;
     }
     throw new Error(`unknown option: ${arg}`);
