@@ -547,4 +547,72 @@ describe('OpenAICompatibleProvider (Step 4 T2)', () => {
     });
     expect(built.messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user']);
   });
+
+  it('routes through central model-gateway when NEEKO_MODEL_GATEWAY_URL is set while preserving direct env fallback', async () => {
+    const captured: Array<{
+      url: string;
+      auth: string;
+      profile: string;
+      model: string;
+    }> = [];
+    const usages: Array<{ inputTokens: number; outputTokens: number; model?: string }> = [];
+
+    const mockFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      const body = JSON.parse(String(init?.body ?? '{}')) as { model?: string };
+      captured.push({
+        url: String(input),
+        auth: headers.get('authorization') ?? '',
+        profile: headers.get('x-neeko-profile') ?? '',
+        model: body.model ?? '',
+      });
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { role: 'assistant', content: 'gateway-ok' } }],
+          usage: { prompt_tokens: 40, completion_tokens: 12 },
+        }),
+        {
+          status: 200,
+          headers: {
+            'content-type': 'application/json',
+            'x-neeko-model': 'gemini-4-helium',
+            'x-neeko-lane-id': 'text.reason::gemini-4-helium::google-a',
+            'x-neeko-attempt': '1',
+          },
+        },
+      );
+    }) as typeof fetch;
+
+    const configured = createConfiguredProvidersFromEnv(
+      {
+        NEEKO_MODEL_GATEWAY_URL: 'http://127.0.0.1:4102',
+        NEEKO_INTERNAL_TOKEN: 'gw-internal-tok',
+      },
+      {
+        fetchFn: mockFetch,
+        onUsage: (u, meta) => usages.push({ ...u, model: meta?.model }),
+      },
+    );
+
+    expect(configured.providerId).toBe('model-gateway');
+    expect(configured.llmKeyPresent).toBe(true);
+    expect(configured.modelPool).toBeUndefined();
+    expect(configured.memoryProviders.mind).toBe(configured.reasoningProvider);
+
+    const out = await configured.reasoningProvider.generateWithTools({
+      systemPrompt: 'sys',
+      messages: [{ role: 'user', content: 'hello gateway' }],
+      tools: [],
+    });
+    expect(out.text).toBe('gateway-ok');
+    expect(captured).toEqual([
+      {
+        url: 'http://127.0.0.1:4102/v1/chat/completions',
+        auth: 'Bearer gw-internal-tok',
+        profile: 'text.reason',
+        model: 'text.reason',
+      },
+    ]);
+    expect(usages).toEqual([{ inputTokens: 40, outputTokens: 12, model: 'gemini-4-helium' }]);
+  });
 });

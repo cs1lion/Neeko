@@ -967,6 +967,67 @@ describe('Fast Brain v2 P1 — Hosted Typed Decision Adapters & Budget Tracking'
     expect(tracker.getSnapshot().monthlyEstimatedCny).toBeCloseTo(0.72 + 0.1368, 6);
   });
 
+  it('createFastDecisionProviderFromEnv routes GeminiDecisionProvider through NEEKO_MODEL_GATEWAY_URL /internal/decision with 220ms deadline and fallback', async () => {
+    const calls: Array<{ url: string; headers: Record<string, string> }> = [];
+    let shouldFail = false;
+
+    const provider = createFastDecisionProviderFromEnv(
+      {
+        NEEKO_MODEL_GATEWAY_URL: 'http://127.0.0.1:4102',
+        NEEKO_INTERNAL_TOKEN: 'gw-internal-tok',
+      },
+      {
+        fetchFn: async (input, init) => {
+          const headers = (init?.headers ?? {}) as Record<string, string>;
+          calls.push({ url: String(input), headers });
+          if (shouldFail) {
+            return new Response(JSON.stringify({ error: { code: 'decision_deadline_exceeded' } }), {
+              status: 504,
+            });
+          }
+          return new Response(
+            JSON.stringify({
+              results: [
+                { id: 'turn_action', choice: 'backchannel_only', probability: 0.93 },
+                { id: 'need_slow_brain', probability: 0.1 },
+              ],
+              usageMetadata: { promptTokenCount: 220 },
+            }),
+            {
+              status: 200,
+              headers: {
+                'content-type': 'application/json',
+                'x-neeko-lane-id': 'decision::gemini-decision-2::google-a',
+                'x-neeko-attempt': '1',
+              },
+            },
+          );
+        },
+      },
+    );
+
+    expect(provider).toBeInstanceOf(GeminiDecisionProvider);
+    const ok = await provider.decide(sampleDecisionInput);
+    expect(ok.source).toBe('remote');
+    expect(ok.turnAction).toBe('backchannel_only');
+    expect(calls[0]?.url).toBe('http://127.0.0.1:4102/internal/decision');
+    expect(calls[0]?.headers.Authorization).toBe('Bearer gw-internal-tok');
+    expect(calls[0]?.headers['x-neeko-deadline-ms']).toBe('220');
+
+    // On 504 deadline exceeded, cleanly falls back to DeterministicFastDecisionFallback
+    shouldFail = true;
+    const fb = await provider.decide(sampleDecisionInput);
+    expect(fb.source).toBe('fallback');
+    expect(fb.turnAction).toBe('interrupt_and_reply');
+
+    // Explicit fallback still overrides NEEKO_MODEL_GATEWAY_URL
+    const forcedFallback = createFastDecisionProviderFromEnv({
+      NEEKO_FAST_DECISION_PROVIDER: 'fallback',
+      NEEKO_MODEL_GATEWAY_URL: 'http://127.0.0.1:4102',
+    });
+    expect(forcedFallback).toBeInstanceOf(DeterministicFastDecisionFallback);
+  });
+
   it('VoiceSessionCoordinator emits voice.vad.endpoint_hint at most once per turn when enabled and intentCompleteProb >= 0.85', async () => {
     const asr = createControllableAsr();
     const { sender, jsonMessages } = createFakeSender();

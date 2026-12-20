@@ -25,6 +25,7 @@ const WORKSPACE_PACKAGE_DIRS = [
   'apps/showcase',
   'apps/gateway',
   'apps/brain',
+  'apps/model-gateway',
   'apps/mcp-host',
 ] as const;
 
@@ -217,7 +218,13 @@ describe('Monorepo architecture invariants', () => {
     ) as { dependencies?: Record<string, string> };
     expect(telemetryPkg.dependencies?.['@opentelemetry/api']).toBe('1.9.0');
 
-    const allowedConsumers = new Set(['apps/gateway', 'apps/brain', 'apps/mcp-host', 'packages/telemetry']);
+    const allowedConsumers = new Set([
+      'apps/gateway',
+      'apps/brain',
+      'apps/model-gateway',
+      'apps/mcp-host',
+      'packages/telemetry',
+    ]);
     const violations: string[] = [];
 
     for (const pkgDir of WORKSPACE_PACKAGE_DIRS) {

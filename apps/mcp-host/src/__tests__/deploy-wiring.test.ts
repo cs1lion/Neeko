@@ -165,7 +165,7 @@ describe('deploy wiring & production contracts (P0-2 / P0-3 / P0-4)', () => {
   });
 
   describe('P0-3: agentgateway.yaml schema & docker-compose route alignment', () => {
-    it('uses gateways + routes, urlRewrite prefix /, and backendAuth without deprecated fields', () => {
+    it('uses v1.8.1 gateways + routes (/neeko, /github, /daytona), urlRewrite prefix /, and backendAuth without deprecated/v2 fields', () => {
       const yaml = fs.readFileSync(path.join(DEPLOY_DIR, 'agentgateway.yaml'), 'utf8');
 
       expect(yaml).toMatch(/^gateways:/m);
@@ -173,20 +173,27 @@ describe('deploy wiring & production contracts (P0-2 / P0-3 / P0-4)', () => {
       expect(yaml).not.toMatch(/^binds:/m);
       expect(yaml).not.toContain('ReplacePrefixMatch');
       expect(yaml).not.toContain('replacePrefixMatch');
+      expect(yaml).not.toContain('prefixMode');
+      expect(yaml).not.toContain('mcpAuthorization');
 
-      for (const routeName of ['openai', 'anthropic', 'deepseek', 'github']) {
+      for (const routeName of ['neeko', 'github', 'daytona']) {
         expect(yaml).toContain(`- name: ${routeName}`);
         expect(yaml).toContain(`pathPrefix: /${routeName}`);
       }
+      expect(yaml).toContain('host: "$NEEKO_MODEL_PROXY_URL"');
+      expect(yaml).toContain('value: "$NEEKO_MODEL_PROXY_TOKEN"');
+      expect(yaml).toContain('host: api.github.com:443');
+      expect(yaml).toContain('host: app.daytona.io:443');
+      expect(yaml).toContain('value: "$NEEKO_DAYTONA_API_KEY"');
 
       const prefixMatches = yaml.match(/^\s+prefix:\s+\/\s*$/gm) ?? [];
-      expect(prefixMatches.length).toBe(4);
+      expect(prefixMatches.length).toBe(3);
 
       const backendAuthMatches = yaml.match(/^\s+backendAuth:\s*$/gm) ?? [];
-      expect(backendAuthMatches.length).toBe(4);
+      expect(backendAuthMatches.length).toBe(3);
     });
 
-    it('aligns docker-compose durable flag and coding-sandbox model base URL with /openai route', () => {
+    it('aligns docker-compose durable flag, /neeko central model-gateway route, and zero vendor keys in sandbox/egress-proxy', () => {
       const compose = fs.readFileSync(path.join(DEPLOY_DIR, 'docker-compose.yml'), 'utf8');
       const yaml = fs.readFileSync(path.join(DEPLOY_DIR, 'agentgateway.yaml'), 'utf8');
 
@@ -194,10 +201,33 @@ describe('deploy wiring & production contracts (P0-2 / P0-3 / P0-4)', () => {
         'NEEKO_MCP_USE_DURABLE_SESSIONS: ${NEEKO_MCP_USE_DURABLE_SESSIONS:-true}',
       );
       expect(compose).toContain(
-        'NEEKO_CODING_MODEL_BASE_URL: ${NEEKO_CODING_MODEL_BASE_URL:-http://egress-proxy:8080/openai/v1}',
+        'NEEKO_CODING_MODEL_BASE_URL: ${NEEKO_CODING_MODEL_BASE_URL:-http://egress-proxy:8080/neeko/v1}',
       );
       expect(compose).not.toMatch(/NEEKO_CODING_MODEL_BASE_URL:\s*http:\/\/egress-proxy:8080\/v1\s*$/m);
-      expect(yaml).toContain('pathPrefix: /openai');
+      expect(yaml).toContain('pathPrefix: /neeko');
+
+      const egressMatch = compose.match(
+        /^  egress-proxy:\r?\n[\s\S]*?(?=^  [a-z][a-z0-9-]*:\r?\n|^networks:)/m,
+      );
+      expect(egressMatch).not.toBeNull();
+      const egressBlock = egressMatch?.[0] ?? '';
+      expect(egressBlock).toContain('NEEKO_MODEL_PROXY_URL:');
+      expect(egressBlock).toContain('NEEKO_MODEL_PROXY_TOKEN:');
+      expect(egressBlock).toContain('NEEKO_GITHUB_EVO_TOKEN:');
+      expect(egressBlock).toContain('NEEKO_DAYTONA_API_KEY:');
+      expect(egressBlock).not.toContain('OPENAI_API_KEY');
+      expect(egressBlock).not.toContain('ANTHROPIC_API_KEY');
+      expect(egressBlock).not.toContain('DEEPSEEK_API_KEY');
+
+      const sandboxMatch = compose.match(
+        /^  coding-sandbox:\r?\n[\s\S]*?(?=^  [a-z][a-z0-9-]*:\r?\n|^networks:)/m,
+      );
+      expect(sandboxMatch).not.toBeNull();
+      const sandboxBlock = sandboxMatch?.[0] ?? '';
+      expect(sandboxBlock).not.toContain('NEEKO_MODEL_PROXY_TOKEN');
+      expect(sandboxBlock).not.toContain('OPENAI_API_KEY:');
+      expect(sandboxBlock).not.toContain('ANTHROPIC_API_KEY:');
+      expect(sandboxBlock).not.toContain('DEEPSEEK_API_KEY:');
     });
   });
 

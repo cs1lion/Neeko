@@ -1,5 +1,5 @@
 import { SpanKind, SpanStatusCode, trace, type Span, type Tracer } from '@opentelemetry/api';
-import { ATTR, SPAN_NAMES } from '@neeko/telemetry';
+import { ATTR, injectTraceparentFromSpan, SPAN_NAMES } from '@neeko/telemetry';
 import {
   FastDecisionMemoryHintDomainSchema,
   FastDecisionOutputSchema,
@@ -1043,6 +1043,10 @@ export class GeminiDecisionProvider implements FastDecisionProvider {
         'content-type': 'application/json',
         ...this.headers,
       };
+      const traceparent = injectTraceparentFromSpan(span);
+      if (traceparent && !headers.traceparent) {
+        headers.traceparent = traceparent;
+      }
       if (this.apiKey) {
         const isGoogleNative = /generativelanguage\.googleapis\.com/i.test(this.endpointUrl);
         if (isGoogleNative) {
@@ -1125,6 +1129,18 @@ export class GeminiDecisionProvider implements FastDecisionProvider {
       if (!res.ok) {
         this.onLog?.(`gemini-decision failed status=${res.status}; falling back.`);
         return await this.runFallback(input, startedAt);
+      }
+
+      const quotaLaneId = res.headers.get('x-neeko-lane-id')?.trim();
+      const quotaAttemptRaw = res.headers.get('x-neeko-attempt')?.trim();
+      if (quotaLaneId) {
+        span.setAttribute('neeko.quota.lane_id', quotaLaneId);
+      }
+      if (quotaAttemptRaw) {
+        const parsedAttempt = Number.parseInt(quotaAttemptRaw, 10);
+        if (Number.isFinite(parsedAttempt) && parsedAttempt > 0) {
+          span.setAttribute('neeko.quota.attempt', parsedAttempt);
+        }
       }
 
       const raw = (await res.json()) as unknown;
@@ -1444,6 +1460,38 @@ export function createFastDecisionProviderFromEnv(
         tracer: options.tracer,
       });
     }
+  }
+
+  const modelGatewayUrl = env.NEEKO_MODEL_GATEWAY_URL?.trim().replace(/\/+$/, '') ?? '';
+  if (
+    providerKind !== 'fallback' &&
+    modelGatewayUrl.length > 0 &&
+    !endpointUrl &&
+    (providerKind === 'gemini-decision' || providerKind === 'auto')
+  ) {
+    const decisionUrl = modelGatewayUrl.endsWith('/internal/decision')
+      ? modelGatewayUrl
+      : `${modelGatewayUrl}/internal/decision`;
+    const gatewayTimeoutMs =
+      Number.isFinite(rawTimeout) && rawTimeout >= 10
+        ? rawTimeout
+        : DEFAULT_FAST_DECISION_TIMEOUT_MS;
+    const nodeEnv = (env.NODE_ENV ?? process.env.NODE_ENV ?? '').trim().toLowerCase();
+    const internalToken =
+      env.NEEKO_INTERNAL_TOKEN?.trim() ||
+      (nodeEnv === 'production' ? undefined : 'neeko-local-dev-internal-token');
+    return new GeminiDecisionProvider({
+      endpointUrl: decisionUrl,
+      apiKey: internalToken,
+      model: model || 'gemini-decision-2',
+      headers: { 'x-neeko-deadline-ms': String(gatewayTimeoutMs) },
+      timeoutMs: gatewayTimeoutMs,
+      fetchFn: options.fetchFn,
+      fallback,
+      onLog: options.onLog,
+      onUsage: options.onUsage,
+      tracer: options.tracer,
+    });
   }
 
   if (providerKind === 'gemini-decision') {
