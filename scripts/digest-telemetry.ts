@@ -22,6 +22,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { SelfEvoTriggerInputSchema, type SelfEvoTriggerInput } from '../packages/protocol/src/self-evo.js';
+import { ATTR } from '../packages/telemetry/src/constants.js';
 import { classifySelfEvoTier } from '../apps/brain/src/self-evo-guard.js';
 
 export const DIGEST_SCHEMA_VERSION = 1;
@@ -34,6 +35,9 @@ export const TRACKED_SPAN_NAMES = [
   'neeko.voice.turn',
   'neeko.memory.retrieve',
   'gen_ai.chat',
+  'gen_ai.tool.call',
+  'neeko.mcp.execute',
+  'neeko.mcp.callback',
 ] as const;
 export type TrackedSpanName = (typeof TRACKED_SPAN_NAMES)[number];
 const TRACKED_SPAN_NAME_SET: ReadonlySet<string> = new Set(TRACKED_SPAN_NAMES);
@@ -68,6 +72,8 @@ export const KNOWN_GUARD_FLAGS = [
   'unknown_lower_dropped',
   'unknown_ear_dropped',
   'unknown_beat_dropped',
+  'unknown_gaze_dropped',
+  'unknown_foley_dropped',
   'sit_posture_mutex',
   'stand_posture_mutex',
   'off_duty_outfit_mutex',
@@ -124,6 +130,34 @@ export const GEN_AI_STAGES: readonly GenAiStage[] = [
 
 export type MemoryEngineKind = 'fast_clock' | 'llm_escalated' | 'unknown';
 
+export const KNOWN_BOX_TYPES = [
+  'instabox',
+  'simular',
+  'daytona',
+  'local',
+  'model_gateway',
+  'unknown',
+] as const;
+export type KnownBoxType = (typeof KNOWN_BOX_TYPES)[number];
+const KNOWN_BOX_TYPE_SET: ReadonlySet<string> = new Set(KNOWN_BOX_TYPES);
+
+export const KNOWN_CODING_EXECUTORS = ['local', 'daytona', 'hybrid', 'unknown'] as const;
+export type KnownCodingExecutor = (typeof KNOWN_CODING_EXECUTORS)[number];
+const KNOWN_CODING_EXECUTOR_SET: ReadonlySet<string> = new Set(KNOWN_CODING_EXECUTORS);
+
+export const KNOWN_QUOTA_STATES = [
+  'ready',
+  'cooldown',
+  'exhausted',
+  'half_open',
+  'disabled',
+  'unknown',
+] as const;
+export type KnownQuotaState = (typeof KNOWN_QUOTA_STATES)[number];
+const KNOWN_QUOTA_STATE_SET: ReadonlySet<string> = new Set(KNOWN_QUOTA_STATES);
+
+export const WAKE_LATENCY_BUCKET_EDGES_MS = [0, 100, 500, 1_500, 5_000, 15_000, 60_000] as const;
+
 export type NumericDigestField =
   | 'segmentId'
   | 'segmentStartDriftMs'
@@ -140,7 +174,11 @@ export type NumericDigestField =
   | 'memoryEscalationBenefit'
   | 'inputTokens'
   | 'outputTokens'
-  | 'cacheReadInputTokens';
+  | 'cacheReadInputTokens'
+  | 'hostWakeMs'
+  | 'routeFallbackCount'
+  | 'quotaAttempt'
+  | 'quotaCooldownCount';
 
 const NUMERIC_DIGEST_FIELDS: readonly NumericDigestField[] = [
   'segmentId',
@@ -159,6 +197,10 @@ const NUMERIC_DIGEST_FIELDS: readonly NumericDigestField[] = [
   'inputTokens',
   'outputTokens',
   'cacheReadInputTokens',
+  'hostWakeMs',
+  'routeFallbackCount',
+  'quotaAttempt',
+  'quotaCooldownCount',
 ];
 
 /**
@@ -182,6 +224,10 @@ const NUMERIC_ATTRIBUTE_FIELDS: Readonly<Record<string, NumericDigestField>> = {
   'gen_ai.usage.input_tokens': 'inputTokens',
   'gen_ai.usage.output_tokens': 'outputTokens',
   'gen_ai.usage.cache_read_input_tokens': 'cacheReadInputTokens',
+  [ATTR.NEEKO_WAKE_MS]: 'hostWakeMs',
+  [ATTR.NEEKO_ROUTE_FALLBACK_COUNT]: 'routeFallbackCount',
+  [ATTR.NEEKO_QUOTA_ATTEMPT]: 'quotaAttempt',
+  [ATTR.NEEKO_QUOTA_COOLDOWN_COUNT]: 'quotaCooldownCount',
 };
 
 const VENDOR_ATTRIBUTE_KEYS = [
@@ -211,6 +257,15 @@ export interface SanitizedDigestSpan {
   readonly arbiterFlags: readonly KnownArbiterFlag[];
   readonly unknownArbiterFlagCount: number;
   readonly narratedFalseDone: boolean;
+  /** Boolean presence only; raw host_id strings are discarded at parse entry. */
+  readonly hasHostId: boolean;
+  readonly boxType: KnownBoxType | null;
+  readonly codingExecutor: KnownCodingExecutor | null;
+  /** Boolean presence only; raw quota.lane_id strings are discarded at parse entry. */
+  readonly hasQuotaLaneId: boolean;
+  readonly quotaState: KnownQuotaState | null;
+  readonly quotaCooldownTriggered: boolean;
+  readonly quotaExhausted: boolean;
   readonly numeric: Readonly<Partial<Record<NumericDigestField, number>>>;
 }
 
@@ -259,6 +314,34 @@ function normalizeVendor(raw: string): TtsVendorBucket {
   if (lower === 'minimax') return 'minimax';
   if (lower === 'fish') return 'fish';
   return 'default';
+}
+
+function normalizeBoxType(raw: unknown): KnownBoxType | null {
+  if (typeof raw !== 'string') return null;
+  const normalized = raw.trim().toLowerCase().replace(/-/g, '_');
+  if (normalized.length === 0) return null;
+  if (KNOWN_BOX_TYPE_SET.has(normalized)) return normalized as KnownBoxType;
+  if (normalized === 'simular_box' || normalized === 'native_mcp_computer') return 'simular';
+  if (normalized === 'instabox_worker' || normalized === 'instabox_main') return 'instabox';
+  return 'unknown';
+}
+
+function normalizeCodingExecutor(raw: unknown): KnownCodingExecutor | null {
+  if (typeof raw !== 'string') return null;
+  const normalized = raw.trim().toLowerCase();
+  if (normalized.length === 0) return null;
+  return KNOWN_CODING_EXECUTOR_SET.has(normalized)
+    ? (normalized as KnownCodingExecutor)
+    : 'unknown';
+}
+
+function normalizeQuotaState(raw: unknown): KnownQuotaState | null {
+  if (typeof raw !== 'string') return null;
+  const normalized = raw.trim().toLowerCase().replace(/-/g, '_');
+  if (normalized.length === 0) return null;
+  return KNOWN_QUOTA_STATE_SET.has(normalized)
+    ? (normalized as KnownQuotaState)
+    : 'unknown';
 }
 
 function parseFlags<T extends string>(
@@ -393,6 +476,32 @@ export function sanitizeSpanForDigest(raw: unknown): SanitizedDigestSpan | null 
   const traceRaw = record['trace_id'];
   const traceKey = typeof traceRaw === 'string' && /^[0-9a-f]{16,64}$/i.test(traceRaw) ? traceRaw : null;
 
+  const rawHostId = attrs[ATTR.NEEKO_HOST_ID];
+  const hasHostId = typeof rawHostId === 'string' && rawHostId.trim().length > 0;
+  const boxType = normalizeBoxType(attrs[ATTR.NEEKO_BOX_TYPE]);
+  const codingExecutor = normalizeCodingExecutor(attrs[ATTR.NEEKO_CODING_EXECUTOR]);
+
+  const rawQuotaLaneId = attrs[ATTR.NEEKO_QUOTA_LANE_ID];
+  const hasQuotaLaneId = typeof rawQuotaLaneId === 'string' && rawQuotaLaneId.trim().length > 0;
+  const rawErrorClass = attrs['neeko.quota.error_class'];
+  let quotaState = normalizeQuotaState(attrs[ATTR.NEEKO_QUOTA_STATE]);
+  const quotaExhaustedFlag = readBoolLike(attrs, ATTR.NEEKO_QUOTA_EXHAUSTED) === true;
+  const errorClassRateLimited = rawErrorClass === 'rate_limited';
+  const errorClassExhausted = rawErrorClass === 'daily_exhausted';
+  if (quotaState === null) {
+    if (quotaExhaustedFlag || errorClassExhausted) {
+      quotaState = 'exhausted';
+    } else if (errorClassRateLimited) {
+      quotaState = 'cooldown';
+    }
+  }
+  const quotaCooldownTriggered =
+    quotaState === 'cooldown' ||
+    errorClassRateLimited ||
+    (numeric.quotaCooldownCount !== undefined && numeric.quotaCooldownCount > 0);
+  const quotaExhausted =
+    quotaExhaustedFlag || quotaState === 'exhausted' || errorClassExhausted;
+
   return {
     name,
     durationMs: Math.max(0, resolveDurationMs(record)),
@@ -408,6 +517,13 @@ export function sanitizeSpanForDigest(raw: unknown): SanitizedDigestSpan | null 
     arbiterFlags: arbiter.known,
     unknownArbiterFlagCount: arbiter.unknownCount,
     narratedFalseDone,
+    hasHostId,
+    boxType,
+    codingExecutor,
+    hasQuotaLaneId,
+    quotaState,
+    quotaCooldownTriggered,
+    quotaExhausted,
     numeric,
   };
 }
@@ -655,6 +771,42 @@ export interface BaselineRatchetDigestEntry {
   readonly eligible: boolean;
 }
 
+export interface BasicSpanDigest {
+  readonly count: number;
+  readonly duration_ms: NumericStats;
+}
+
+export interface WakeLatencyBucketDigest {
+  readonly lower_ms: number;
+  readonly upper_ms: number | null;
+  readonly count: number;
+}
+
+export interface MultiBoxRoutingDigest {
+  readonly routed_span_count: number;
+  readonly host_attributed_span_count: number;
+  readonly route_fallback_total: number;
+  readonly route_fallback_span_count: number;
+  readonly route_fallback_stats: NumericStats;
+  readonly wake_latency_ms: NumericStats;
+  readonly wake_latency_p95_ms: number;
+  readonly wake_latency_buckets: readonly WakeLatencyBucketDigest[];
+  readonly wake_latency_by_box_type: Readonly<Record<KnownBoxType, NumericStats>>;
+  readonly box_type_counts: Readonly<Record<KnownBoxType, number>>;
+  readonly coding_executor_counts: Readonly<Record<KnownCodingExecutor, number>>;
+}
+
+export interface QuotaPoolDigest {
+  readonly span_count: number;
+  readonly lane_attributed_span_count: number;
+  readonly attempt: NumericStats;
+  readonly failover_span_count: number;
+  readonly cooldown_event_count: number;
+  readonly cooldown_total: number;
+  readonly exhaustion_event_count: number;
+  readonly state_counts: Readonly<Record<KnownQuotaState, number>>;
+}
+
 export interface TelemetryDigest {
   readonly schema_version: number;
   readonly window: DigestWindowMeta;
@@ -663,9 +815,14 @@ export interface TelemetryDigest {
     readonly 'neeko.voice.turn': VoiceTurnSpanDigest;
     readonly 'neeko.memory.retrieve': MemoryRetrieveSpanDigest;
     readonly 'gen_ai.chat': GenAiChatSpanDigest;
+    readonly 'gen_ai.tool.call': BasicSpanDigest;
+    readonly 'neeko.mcp.execute': BasicSpanDigest;
+    readonly 'neeko.mcp.callback': BasicSpanDigest;
   };
   readonly tts_drift: Readonly<Record<TtsVendorBucket, VendorDriftDigest>>;
   readonly memory_confidence: MemoryConfidenceDigest;
+  readonly multibox_routing: MultiBoxRoutingDigest;
+  readonly quota_pool: QuotaPoolDigest;
   readonly top_frequency: {
     readonly guard_flags: FlagTopDigest;
     readonly arbiter_flags: FlagTopDigest;
@@ -808,6 +965,51 @@ export class TelemetryDigestor {
   private readonly voiceEndReasonCounts = new Map<string, number>();
   private readonly narratedFalseDoneReasonCounts = new Map<string, number>();
 
+  // Strictly numeric-only multi-box & quota-pool accumulators (Slice M-1.5).
+  private routedSpanCount = 0;
+  private hostAttributedSpanCount = 0;
+  private routeFallbackTotal = 0;
+  private routeFallbackSpanCount = 0;
+  private readonly routeFallbackSamples: number[] = [];
+  private readonly wakeLatencySamples: number[] = [];
+  private readonly wakeLatenciesByBoxType: Record<KnownBoxType, number[]> = {
+    instabox: [],
+    simular: [],
+    daytona: [],
+    local: [],
+    model_gateway: [],
+    unknown: [],
+  };
+  private readonly boxTypeCounts: Record<KnownBoxType, number> = {
+    instabox: 0,
+    simular: 0,
+    daytona: 0,
+    local: 0,
+    model_gateway: 0,
+    unknown: 0,
+  };
+  private readonly codingExecutorCounts: Record<KnownCodingExecutor, number> = {
+    local: 0,
+    daytona: 0,
+    hybrid: 0,
+    unknown: 0,
+  };
+  private quotaSpanCount = 0;
+  private quotaLaneAttributedSpanCount = 0;
+  private readonly quotaAttemptSamples: number[] = [];
+  private quotaFailoverSpanCount = 0;
+  private quotaCooldownEventCount = 0;
+  private quotaCooldownTotal = 0;
+  private quotaExhaustionEventCount = 0;
+  private readonly quotaStateCounts: Record<KnownQuotaState, number> = {
+    ready: 0,
+    cooldown: 0,
+    exhausted: 0,
+    half_open: 0,
+    disabled: 0,
+    unknown: 0,
+  };
+
   public get counters(): {
     readonly filesScanned: number;
     readonly linesScanned: number;
@@ -937,6 +1139,81 @@ export class TelemetryDigestor {
       if (span.genAiStage === 'fast_decision') {
         this.fastDecisionDurations.push(span.durationMs);
       }
+    }
+
+    // Multi-box routing & wake latency (numeric + controlled enums only).
+    const wakeMs = span.numeric.hostWakeMs;
+    const fallbackCount = span.numeric.routeFallbackCount;
+    const hasRoutingSignal =
+      span.hasHostId ||
+      span.boxType !== null ||
+      span.codingExecutor !== null ||
+      (wakeMs !== undefined && wakeMs >= 0) ||
+      (fallbackCount !== undefined && fallbackCount >= 0) ||
+      span.name === 'neeko.mcp.execute' ||
+      span.name === 'neeko.mcp.callback';
+    if (hasRoutingSignal) {
+      this.routedSpanCount += 1;
+    }
+    if (span.hasHostId) {
+      this.hostAttributedSpanCount += 1;
+    }
+    if (span.boxType !== null) {
+      this.boxTypeCounts[span.boxType] += 1;
+    }
+    if (span.codingExecutor !== null) {
+      this.codingExecutorCounts[span.codingExecutor] += 1;
+    }
+    if (fallbackCount !== undefined && fallbackCount >= 0) {
+      const normalizedFallbacks = Math.floor(fallbackCount);
+      this.routeFallbackSamples.push(normalizedFallbacks);
+      this.routeFallbackTotal += normalizedFallbacks;
+      if (normalizedFallbacks > 0) {
+        this.routeFallbackSpanCount += 1;
+      }
+    }
+    if (wakeMs !== undefined && wakeMs >= 0) {
+      this.wakeLatencySamples.push(wakeMs);
+      const wakeBucketKey: KnownBoxType = span.boxType ?? 'unknown';
+      this.wakeLatenciesByBoxType[wakeBucketKey].push(wakeMs);
+    }
+
+    // Quota-pool cooldown / exhaustion / attempt failover (numeric + controlled enums only).
+    const quotaAttempt = span.numeric.quotaAttempt;
+    const quotaCooldownCount = span.numeric.quotaCooldownCount;
+    const hasQuotaSignal =
+      span.hasQuotaLaneId ||
+      span.quotaState !== null ||
+      span.quotaCooldownTriggered ||
+      span.quotaExhausted ||
+      (quotaAttempt !== undefined && quotaAttempt >= 0) ||
+      (quotaCooldownCount !== undefined && quotaCooldownCount >= 0);
+    if (hasQuotaSignal) {
+      this.quotaSpanCount += 1;
+    }
+    if (span.hasQuotaLaneId) {
+      this.quotaLaneAttributedSpanCount += 1;
+    }
+    if (quotaAttempt !== undefined && quotaAttempt >= 0) {
+      const normalizedAttempt = Math.floor(quotaAttempt);
+      this.quotaAttemptSamples.push(normalizedAttempt);
+      if (normalizedAttempt > 1) {
+        this.quotaFailoverSpanCount += 1;
+      }
+    }
+    if (span.quotaState !== null) {
+      this.quotaStateCounts[span.quotaState] += 1;
+    }
+    if (span.quotaCooldownTriggered) {
+      this.quotaCooldownEventCount += 1;
+      const delta =
+        quotaCooldownCount !== undefined && quotaCooldownCount > 0
+          ? Math.floor(quotaCooldownCount)
+          : 1;
+      this.quotaCooldownTotal += delta;
+    }
+    if (span.quotaExhausted) {
+      this.quotaExhaustionEventCount += 1;
     }
   }
 
@@ -1275,6 +1552,69 @@ export class TelemetryDigestor {
     };
   }
 
+  private finalizeMultiBoxRouting(): MultiBoxRoutingDigest {
+    const wakeBuckets: WakeLatencyBucketDigest[] = [];
+    for (let i = 0; i < WAKE_LATENCY_BUCKET_EDGES_MS.length; i += 1) {
+      const lower = WAKE_LATENCY_BUCKET_EDGES_MS[i]!;
+      const upper =
+        i + 1 < WAKE_LATENCY_BUCKET_EDGES_MS.length
+          ? WAKE_LATENCY_BUCKET_EDGES_MS[i + 1]!
+          : null;
+      let count = 0;
+      for (const sample of this.wakeLatencySamples) {
+        if (upper === null) {
+          if (sample >= lower) count += 1;
+        } else if (sample >= lower && sample < upper) {
+          count += 1;
+        }
+      }
+      wakeBuckets.push({ lower_ms: lower, upper_ms: upper, count });
+    }
+
+    const wakeStats = computeNumericStats(this.wakeLatencySamples);
+    const wakeByBox = {} as Record<KnownBoxType, NumericStats>;
+    const boxCounts = {} as Record<KnownBoxType, number>;
+    for (const boxType of KNOWN_BOX_TYPES) {
+      wakeByBox[boxType] = computeNumericStats(this.wakeLatenciesByBoxType[boxType]);
+      boxCounts[boxType] = this.boxTypeCounts[boxType];
+    }
+    const execCounts = {} as Record<KnownCodingExecutor, number>;
+    for (const exec of KNOWN_CODING_EXECUTORS) {
+      execCounts[exec] = this.codingExecutorCounts[exec];
+    }
+
+    return {
+      routed_span_count: this.routedSpanCount,
+      host_attributed_span_count: this.hostAttributedSpanCount,
+      route_fallback_total: this.routeFallbackTotal,
+      route_fallback_span_count: this.routeFallbackSpanCount,
+      route_fallback_stats: computeNumericStats(this.routeFallbackSamples),
+      wake_latency_ms: wakeStats,
+      wake_latency_p95_ms: wakeStats.p95,
+      wake_latency_buckets: wakeBuckets,
+      wake_latency_by_box_type: wakeByBox,
+      box_type_counts: boxCounts,
+      coding_executor_counts: execCounts,
+    };
+  }
+
+  private finalizeQuotaPool(): QuotaPoolDigest {
+    const stateCounts = {} as Record<KnownQuotaState, number>;
+    for (const state of KNOWN_QUOTA_STATES) {
+      stateCounts[state] = this.quotaStateCounts[state];
+    }
+    return {
+      span_count: this.quotaSpanCount,
+      lane_attributed_span_count: this.quotaLaneAttributedSpanCount,
+      attempt: computeNumericStats(this.quotaAttemptSamples),
+      failover_span_count: this.quotaFailoverSpanCount,
+      cooldown_event_count: this.quotaCooldownEventCount,
+      cooldown_total: this.quotaCooldownTotal,
+      exhaustion_event_count: this.quotaExhaustionEventCount,
+      state_counts: stateCounts,
+    };
+  }
+
   public finalize(options: {
     readonly days: number;
     readonly startDate: string;
@@ -1283,6 +1623,8 @@ export class TelemetryDigestor {
   }): TelemetryDigest {
     const ttsDrift = this.finalizeTtsDrift();
     const memoryConfidence = this.finalizeMemoryConfidence();
+    const multiBoxRouting = this.finalizeMultiBoxRouting();
+    const quotaPool = this.finalizeQuotaPool();
 
     const memoryLatencies = this.memorySamples.map((s) => s.latencyMs);
     const fastEngineLatencies = this.memorySamples
@@ -1440,9 +1782,23 @@ export class TelemetryDigestor {
           fast_decision_duration_ms: computeNumericStats(this.fastDecisionDurations),
           avg_fast_decision_latency_ms: fastDecisionAvg,
         },
+        'gen_ai.tool.call': {
+          count: this.durationsBySpan.get('gen_ai.tool.call')?.length ?? 0,
+          duration_ms: this.durationsFor('gen_ai.tool.call'),
+        },
+        'neeko.mcp.execute': {
+          count: this.durationsBySpan.get('neeko.mcp.execute')?.length ?? 0,
+          duration_ms: this.durationsFor('neeko.mcp.execute'),
+        },
+        'neeko.mcp.callback': {
+          count: this.durationsBySpan.get('neeko.mcp.callback')?.length ?? 0,
+          duration_ms: this.durationsFor('neeko.mcp.callback'),
+        },
       },
       tts_drift: ttsDrift,
       memory_confidence: memoryConfidence,
+      multibox_routing: multiBoxRouting,
+      quota_pool: quotaPool,
       top_frequency: {
         guard_flags: guardDigest,
         arbiter_flags: arbiterDigest,

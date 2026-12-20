@@ -8,13 +8,29 @@ export const DEFAULT_MAX_PAYLOAD_BYTES = 4096;
 // `(?!s)` keeps metric keys such as `input_tokens` / `output_tokens` / `max_tokens`
 // readable; plural `tokens` is the one shape we must never treat as a secret.
 const SENSITIVE_KEY_PATTERN =
-  /(token(?!s)|api[-_]?key|secret|password|passwd|authorization|cookie|credential|private[-_]?key|access[-_]?key)/i;
+  /(token(?!s)|api[-_]?key|google[-_]?key|gemini[-_]?key|secret|password|passwd|authorization|cookie|credential|private[-_]?key|access[-_]?key|signing[-_]?key|hmac[-_]?key)/i;
 
 const BEARER_TOKEN_PATTERN = /\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi;
+const BASIC_AUTH_PATTERN = /\bBasic\s+[A-Za-z0-9+/=]{8,}/gi;
 
-// Common bare credential prefixes that are not introduced by a `Bearer` header.
+// Common bare credential prefixes that are not introduced by a `Bearer` header,
+// including Daytona (`dtn_`), InstaBox private port/API (`ibp_`, `ibk_`),
+// Google AI Studio (`AIza...`), and Google OAuth access/refresh tokens (`ya29.`, `1//`).
 const SECRET_PREFIX_PATTERN =
-  /\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,}|xox[baprs]-[A-Za-z0-9-]{8,})\b/g;
+  /(?<![A-Za-z0-9_])(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,}|xox[baprs]-[A-Za-z0-9-]{8,}|dtn_[A-Za-z0-9_-]{8,}|ibp_[A-Za-z0-9_-]{8,}|ibk_[A-Za-z0-9_-]{8,}|AIza[0-9A-Za-z_-]{20,}|ya29\.[A-Za-z0-9._-]{16,}|1\/\/[0-9A-Za-z_-]{20,})(?![A-Za-z0-9_-])/g;
+
+// Inline env-var or HTTP header secret assignments inside logs, errors, or command text.
+const SENSITIVE_ASSIGNMENT_PATTERN =
+  /(?<![A-Za-z0-9_"])((?:NEEKO_(?:MODEL_PROXY_TOKEN|INTERNAL_TOKEN|MCP_CALLBACK_SECRETS_JSON|MCP_CALLBACK_SECRET|MCP_HOST_AUTH_TOKEN|DAYTONA_API_KEY|GOOGLE_KEY_[A-Za-z0-9_]+)|DAYTONA_API_KEY|INSTABOX_API_KEY|SIMULAR_API_KEY|x-neeko-model-proxy-token|x-neeko-internal-token|x-goog-api-key|x-api-key)\s*[:=]\s*)(?:'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|\{[^}\r\n]*\}|\[REDACTED\]|[^\s,;'"&]+)/gi;
+
+// Fallback for malformed/truncated JSON snippets containing sensitive multi-box keys.
+const SENSITIVE_QUOTED_PAIR_PATTERN =
+  /("(?:NEEKO_(?:MODEL_PROXY_TOKEN|INTERNAL_TOKEN|MCP_CALLBACK_SECRETS_JSON|MCP_CALLBACK_SECRET|MCP_HOST_AUTH_TOKEN|DAYTONA_API_KEY|GOOGLE_KEY_[A-Za-z0-9_]+)|x-neeko-model-proxy-token|x-neeko-internal-token|x-goog-api-key|x-api-key)"\s*:\s*)(?:"(?:\\.|[^"\\])*"|\{[^}\r\n]*\})/gi;
+
+// Sensitive query/fragment parameters in URLs (e.g. Simular Live View takeoverUrl,
+// OAuth callback URLs, signed artifact links) while preserving safe path/view params.
+const SENSITIVE_URL_PARAM_PATTERN =
+  /([?&#](?:[A-Za-z0-9._-]*?(?:token(?!s)|secret|api[-_]?key|auth(?:orization)?|signature|sig|passwd|password|credential|session(?:[-_]?(?:id|key|token))?|oauth[-_]?code|code|jwt|ticket|key))=)(?:\[REDACTED\]|[^&#\s"'<>),;]+)/gi;
 
 const AWS_ACCESS_KEY_PATTERN = /\bAKIA[0-9A-Z]{16}\b/g;
 
@@ -113,7 +129,11 @@ export interface TruncatedPayload {
 export function redactString(input: string): string {
   return redactBankCardCandidates(
     input
+      .replace(SENSITIVE_ASSIGNMENT_PATTERN, `$1${REDACTED_MARKER}`)
+      .replace(SENSITIVE_QUOTED_PAIR_PATTERN, `$1"${REDACTED_MARKER}"`)
+      .replace(SENSITIVE_URL_PARAM_PATTERN, `$1${REDACTED_MARKER}`)
       .replace(BEARER_TOKEN_PATTERN, `Bearer ${REDACTED_MARKER}`)
+      .replace(BASIC_AUTH_PATTERN, `Basic ${REDACTED_MARKER}`)
       .replace(SECRET_PREFIX_PATTERN, REDACTED_MARKER)
       .replace(AWS_ACCESS_KEY_PATTERN, REDACTED_MARKER)
       .replace(JWT_PATTERN, REDACTED_MARKER)
@@ -211,10 +231,14 @@ export function redactSpanAttributes(
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(attributes ?? {})) {
-    out[key] =
-      key === ATTR.NEEKO_TOOL_ARGS || key === ATTR.NEEKO_TOOL_RESULT
-        ? redactToolPayload(value)
-        : redactValue(value);
+    if (SENSITIVE_KEY_PATTERN.test(key)) {
+      out[key] = REDACTED_MARKER;
+    } else {
+      out[key] =
+        key === ATTR.NEEKO_TOOL_ARGS || key === ATTR.NEEKO_TOOL_RESULT
+          ? redactToolPayload(value)
+          : redactValue(value);
+    }
   }
   return out;
 }

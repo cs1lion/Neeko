@@ -28,7 +28,7 @@
     "test:integration:l2": "vitest run tests/integration/verification-runner-l2.test.ts --maxWorkers=1",
     "test:latency": "vitest run apps/brain/src/__tests__/memreal-bench-eval.test.ts apps/brain/src/__tests__/fast-recall.test.ts --maxWorkers=1",
     "test:platform": "vitest run tests/eval/platform/__tests__/platform.test.ts --maxWorkers=1",
-    "eval:unit": "vitest run packages/telemetry/src/__tests__/redacting-span-processor.test.ts apps/brain/src/__tests__/brain-core.test.ts apps/brain/src/__tests__/governed-brain-redlines.test.ts",
+    "eval:unit": "vitest run packages/telemetry/src/__tests__/redacting-span-processor.test.ts apps/brain/src/__tests__/brain-core.test.ts apps/brain/src/__tests__/governed-brain-redlines.test.ts tests/eval/multibox-trajectory-eval.test.ts",
     "eval:memory": "vitest run apps/brain/src/__tests__/memreal-bench-eval.test.ts && tsx scripts/bench-mindmem.ts && tsx scripts/validate-memory-dataset.ts",
     "eval:l2": "tsx scripts/eval-memory-l2.ts",
     "eval:memory:l3": "tsx scripts/eval-memory-l3.ts",

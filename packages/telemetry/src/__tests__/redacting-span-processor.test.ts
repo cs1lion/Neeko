@@ -162,4 +162,99 @@ describe('RedactingSpanProcessor — single redaction gate for JSONL + OTLP (#77
     expect(exported?.attributes['neeko.test.unix_ms']).toBe(UNIX_MS_TIMESTAMP);
     expect(exported?.spanContext().traceId).toMatch(/^[0-9a-f]{32}$/);
   });
+
+  it('scrubs multi-box Daytona/InstaBox/Simular/model-gateway secrets on both JSONL and OTLP sinks while preserving multi-box span attributes', async () => {
+    const traceDir = mkdtempSync(path.join(os.tmpdir(), 'neeko-redact-multibox-'));
+    tempDirs.push(traceDir);
+
+    const multiBoxSecrets = {
+      daytona: 'dtn_live_9876543210abcdef',
+      instaboxPort: 'ibp_priv_port_abcdef123456',
+      instaboxKey: 'ibk_org_secret_abcdef123456',
+      proxyToken: 'proxy-worker-token-secret-999',
+      callbackSecretA: 'hmac-worker-a-secret-777',
+      googleKeyA: 'AIzaSyDummyGoogleKeyA12345678901234',
+      googleKeyB: 'raw-google-key-b-secret-888',
+      takeoverToken: 'simular_live_view_secret_555',
+      oauthAccess: 'ya29.a0ARrdaM8_oauth_access_123456789',
+    };
+
+    const jsonl = new JsonlSpanExporter({ traceDir, dateProvider: () => '2026-12-20' });
+    const otlpLike = new CapturingOtlpLikeExporter();
+    const provider = new NodeTracerProvider({
+      resource: new Resource({ [ATTR_SERVICE_NAME]: 'neeko-model-gateway' }),
+      spanProcessors: [
+        new RedactingSpanProcessor(new SimpleSpanProcessor(jsonl)),
+        new RedactingSpanProcessor(new SimpleSpanProcessor(otlpLike)),
+      ],
+    });
+
+    const tracer = provider.getTracer('multibox-redaction-test');
+    const span = tracer.startSpan(SPAN_NAMES.GEN_AI_CHAT, {
+      attributes: {
+        [ATTR.NEEKO_HOST_ID]: 'worker-a',
+        [ATTR.NEEKO_BOX_TYPE]: 'instabox',
+        [ATTR.NEEKO_WAKE_MS]: 420,
+        [ATTR.NEEKO_QUOTA_LANE_ID]: 'text.reason::gemini-3.8-flash::google-a',
+        [ATTR.NEEKO_QUOTA_ATTEMPT]: 2,
+        [ATTR.NEEKO_ROUTE_FALLBACK_COUNT]: 1,
+        [ATTR.NEEKO_CODING_EXECUTOR]: 'hybrid',
+        [ATTR.GEN_AI_USAGE_INPUT_TOKENS]: 256,
+        'http.request.header.x-neeko-model-proxy-token': multiBoxSecrets.proxyToken,
+        'neeko.env.NEEKO_GOOGLE_KEY_B': multiBoxSecrets.googleKeyB,
+        'neeko.env.NEEKO_MCP_CALLBACK_SECRETS_JSON': JSON.stringify({
+          'worker-a': multiBoxSecrets.callbackSecretA,
+        }),
+        'neeko.approval.takeover_url': `https://box.simular.ai/live/sbx-1?token=${multiBoxSecrets.takeoverToken}&view=interactive`,
+        [ATTR.NEEKO_TOOL_ARGS]: JSON.stringify({
+          daytonaKey: multiBoxSecrets.daytona,
+          portNote: `port=${multiBoxSecrets.instaboxPort} api=${multiBoxSecrets.instaboxKey}`,
+          NEEKO_GOOGLE_KEY_A: multiBoxSecrets.googleKeyA,
+          takeoverUrl: `https://box.simular.ai/live/sbx-1?token=${multiBoxSecrets.takeoverToken}&access_token=${multiBoxSecrets.oauthAccess}&mode=live`,
+        }),
+      },
+    });
+    span.setStatus({
+      code: SpanStatusCode.ERROR,
+      message: `upstream failed x-neeko-model-proxy-token: ${multiBoxSecrets.proxyToken} NEEKO_GOOGLE_KEY_B=${multiBoxSecrets.googleKeyB}`,
+    });
+    span.addEvent('neeko.route.retry', {
+      detail: `NEEKO_MCP_CALLBACK_SECRETS_JSON={"worker-a":"${multiBoxSecrets.callbackSecretA}"} ${multiBoxSecrets.daytona}`,
+    });
+    span.end();
+
+    await provider.forceFlush();
+    await jsonl.forceFlush();
+    await provider.shutdown();
+
+    const rawJsonl = readFileSync(path.join(traceDir, '2026-12-20-neeko-model-gateway.jsonl'), 'utf8');
+    const record = JSON.parse(rawJsonl.trim()) as JsonlSpanRecord;
+    const otlpSerialized = JSON.stringify({
+      attributes: otlpLike.spans[0]?.attributes,
+      status: otlpLike.spans[0]?.status,
+      events: otlpLike.spans[0]?.events,
+    });
+
+    for (const secret of Object.values(multiBoxSecrets)) {
+      expect(rawJsonl).not.toContain(secret);
+      expect(otlpSerialized).not.toContain(secret);
+    }
+
+    expect(record.attributes[ATTR.NEEKO_HOST_ID]).toBe('worker-a');
+    expect(record.attributes[ATTR.NEEKO_BOX_TYPE]).toBe('instabox');
+    expect(record.attributes[ATTR.NEEKO_WAKE_MS]).toBe(420);
+    expect(record.attributes[ATTR.NEEKO_QUOTA_LANE_ID]).toBe(
+      'text.reason::gemini-3.8-flash::google-a',
+    );
+    expect(record.attributes[ATTR.NEEKO_QUOTA_ATTEMPT]).toBe(2);
+    expect(record.attributes[ATTR.NEEKO_ROUTE_FALLBACK_COUNT]).toBe(1);
+    expect(record.attributes[ATTR.NEEKO_CODING_EXECUTOR]).toBe('hybrid');
+    expect(record.attributes[ATTR.GEN_AI_USAGE_INPUT_TOKENS]).toBe(256);
+    expect(record.attributes['http.request.header.x-neeko-model-proxy-token']).toBe('[REDACTED]');
+    expect(record.attributes['neeko.env.NEEKO_GOOGLE_KEY_B']).toBe('[REDACTED]');
+    expect(record.attributes['neeko.env.NEEKO_MCP_CALLBACK_SECRETS_JSON']).toBe('[REDACTED]');
+    expect(record.attributes['neeko.approval.takeover_url']).toBe(
+      'https://box.simular.ai/live/sbx-1?token=[REDACTED]&view=interactive',
+    );
+  });
 });

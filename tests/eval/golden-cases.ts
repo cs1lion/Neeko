@@ -143,6 +143,41 @@ export const S4_EMBODIMENT_GOLDEN_CASES: readonly S4EmbodimentGoldenCase[] = [
     expectedMappedMotion: 'sit_idle',
     expectedGuardFlags: ['sit_posture_mutex'],
   },
+  {
+    id: 's4_sit_blocks_idle_relaxed_shift_39slot',
+    scenario: 'S4_embodiment_posture_outfit_poke',
+    bodyState: { posture: 'sit', outfit: 'work', lastInteractionSec: 0 },
+    rawDirective: { motion: 'idle_relaxed_shift' },
+    expectedBlockedMotion: true,
+    expectedGuardFlags: ['sit_posture_mutex'],
+  },
+  {
+    id: 's4_stand_maps_sit_chin_rest_to_idle_39slot',
+    scenario: 'S4_embodiment_posture_outfit_poke',
+    bodyState: { posture: 'stand', outfit: 'off_duty', lastInteractionSec: 0 },
+    rawDirective: { motion: 'sit_chin_rest' },
+    expectedBlockedMotion: true,
+    expectedMappedMotion: 'idle',
+    expectedGuardFlags: ['stand_posture_mutex'],
+  },
+  {
+    id: 's4_sit_allows_read_note_nod_and_drink_sip_39slot',
+    scenario: 'S4_embodiment_posture_outfit_poke',
+    bodyState: { posture: 'sit', outfit: 'off_duty', lastInteractionSec: 0 },
+    rawDirective: { motion: 'read_note_nod', rightArm: 'drink_sip', mood: 'relaxed' },
+    expectedBlockedMotion: false,
+    expectedMappedMotion: 'read_note_nod',
+    expectedGuardFlags: [],
+  },
+  {
+    id: 's4_stand_allows_tilt_head_curious_39slot',
+    scenario: 'S4_embodiment_posture_outfit_poke',
+    bodyState: { posture: 'stand', outfit: 'work', lastInteractionSec: 0 },
+    rawDirective: { motion: 'tilt_head_curious', gaze: 'camera', mood: 'happy' },
+    expectedBlockedMotion: false,
+    expectedMappedMotion: 'tilt_head_curious',
+    expectedGuardFlags: [],
+  },
 ];
 
 export interface S6LiveBoundarySegmentExpectation {
