@@ -182,6 +182,46 @@ describe('Protocol Custom Refinements & Core Invariants', () => {
     });
     expect(failed.executionError).toBe('interrupted_during_execution');
 
+    // Slice M-3: takeoverUrl strict allowlist (https://box.simular.ai/... ONLY)
+    const withTakeover = DeferredApprovalSchema.parse({
+      id: 'appr_simular_2fa',
+      actionType: 'mcp_host.approve',
+      target: 'kling.kuaishou.com',
+      summary: 'Scan QR in Simular Box Live View',
+      riskLevel: 'high',
+      status: 'pending',
+      requestedAt: '2026-12-20T10:00:00.000Z',
+      takeoverUrl: 'https://box.simular.ai/sessions/abc-123/live?view=qr',
+    });
+    expect(withTakeover.takeoverUrl).toBe('https://box.simular.ai/sessions/abc-123/live?view=qr');
+
+    for (const badUrl of [
+      'http://box.simular.ai/sessions/abc',
+      'https://evil.com/box.simular.ai/live',
+      'https://box.simular.ai.evil.com/live',
+      'https://mcp.box.simular.ai/mcp',
+      'https://simular.ai/live',
+      'https://box.simular.ai:8443/live',
+      'https://user:pass@box.simular.ai/live',
+      'https://box.simular.ai\\@evil.com/live',
+      'javascript:alert(1)',
+      'data:text/html,<h1>phish</h1>',
+      ' https://box.simular.ai/live',
+    ]) {
+      expect(() =>
+        DeferredApprovalSchema.parse({
+          id: 'appr_bad_takeover',
+          actionType: 'mcp_host.approve',
+          target: 'kling.kuaishou.com',
+          summary: 'Bad takeover url',
+          riskLevel: 'high',
+          status: 'pending',
+          requestedAt: '2026-12-20T10:00:00.000Z',
+          takeoverUrl: badUrl,
+        }),
+      ).toThrow();
+    }
+
     expect(() =>
       ClientToServerMessageSchema.parse({
         type: 'call.response',

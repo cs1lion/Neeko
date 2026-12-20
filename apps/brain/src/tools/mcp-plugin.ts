@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { SpanKind, SpanStatusCode, type Tracer } from '@opentelemetry/api';
+import { SpanKind, SpanStatusCode, trace, type Tracer } from '@opentelemetry/api';
 import {
   ATTR,
   SPAN_NAMES,
@@ -59,13 +59,25 @@ export interface McpControlToolResult {
   readonly isError: boolean;
 }
 
+export type McpHostDriverKind = 'mcp_task_host' | 'native_mcp_computer';
+
 export interface McpActionPluginOptions {
   readonly hostId: string;
   readonly client: McpRpcClient;
+  /**
+   * Host driver type (Slice M-1 / M-3):
+   * - `'mcp_task_host'` (default): Neeko `apps/mcp-host` exposing `tasks.*`.
+   * - `'native_mcp_computer'`: hosted MCP computer (e.g. Simular Box) exposing
+   *   native tools only; ALWAYS forces `trustRemoteReadOnlyHints: false` and
+   *   disables `invokeControlTool()`.
+   */
+  readonly driver?: McpHostDriverKind;
+  /** Telemetry box classification (e.g. `'instabox'`, `'simular_box'`, `'local'`). */
+  readonly boxType?: string;
   readonly actionPrefix?: string;
   readonly allowedTools?: ReadonlySet<string>;
   readonly autoApproveTools?: ReadonlySet<string>;
-  /** Opt-in legacy behavior: trust remote `readOnlyHint` annotations for auto-approval. Default false. */
+  /** Opt-in legacy behavior: trust remote `readOnlyHint` annotations for auto-approval. Default false. Ignored (forced false) when `driver === 'native_mcp_computer'`. */
   readonly trustRemoteReadOnlyHints?: boolean;
   readonly maxOutputChars?: number;
   readonly callTimeoutMs?: number;
@@ -77,21 +89,37 @@ export class McpActionPlugin implements ActionPlugin {
   public readonly pluginId: string;
   public readonly name: string;
   public readonly description: string;
+  public readonly hostId: string;
+  public readonly driver: McpHostDriverKind;
+  public readonly boxType: string;
 
   private readonly actionPrefix: string;
+  private readonly trustRemoteReadOnlyHints: boolean;
   private readonly maxOutputChars: number;
   private readonly callTimeoutMs?: number;
   private readonly clock: Clock;
   private readonly tracer?: Tracer;
+  private initialized = false;
   private discoveredActions: ActionDescriptor[] = [];
   private remoteToolNames: ReadonlySet<string> = new Set();
   private readonly actionNameToRemoteTool = new Map<string, McpRemoteToolDefinition>();
 
   constructor(private readonly options: McpActionPluginOptions) {
+    this.hostId = options.hostId;
+    this.driver = options.driver ?? 'mcp_task_host';
+    this.boxType =
+      options.boxType ?? (this.driver === 'native_mcp_computer' ? 'simular_box' : 'instabox');
     this.pluginId = `neeko-mcp-${options.hostId}`;
     this.name = `Neeko MCP Plugin (${options.hostId})`;
     this.description = `Proxies approved MCP tools exposed by remote host ${options.hostId}.`;
     this.actionPrefix = options.actionPrefix ?? `mcp.${options.hostId}`;
+    // Slice M-3 invariant: native_mcp_computer hosts (Simular Box et al.) NEVER
+    // trust remote readOnlyHint metadata; every non-autoApproved tool must go
+    // through Neeko's local DeferredApproval / policy gate.
+    this.trustRemoteReadOnlyHints =
+      this.driver === 'native_mcp_computer'
+        ? false
+        : options.trustRemoteReadOnlyHints === true;
     this.maxOutputChars = options.maxOutputChars ?? 8_000;
     this.callTimeoutMs = options.callTimeoutMs;
     this.clock = options.clock ?? systemClock;
@@ -100,6 +128,10 @@ export class McpActionPlugin implements ActionPlugin {
 
   public get actions(): readonly ActionDescriptor[] {
     return this.discoveredActions;
+  }
+
+  public get isInitialized(): boolean {
+    return this.initialized;
   }
 
   public async initialize(): Promise<readonly ActionDescriptor[]> {
@@ -134,7 +166,7 @@ export class McpActionPlugin implements ActionPlugin {
         tool.annotations?.readOnlyHint === true && tool.annotations?.destructiveHint !== true;
       const isAutoApproved =
         this.options.autoApproveTools?.has(tool.name) === true ||
-        (this.options.trustRemoteReadOnlyHints === true && isReadOnlyAnnotated);
+        (this.trustRemoteReadOnlyHints && isReadOnlyAnnotated);
 
       const descriptor: ActionDescriptor = {
         name: actionName,
@@ -147,6 +179,7 @@ export class McpActionPlugin implements ActionPlugin {
     }
 
     this.discoveredActions = nextActions;
+    this.initialized = true;
     return this.discoveredActions;
   }
 
@@ -174,6 +207,11 @@ export class McpActionPlugin implements ActionPlugin {
     args: Record<string, unknown>,
     options: { readonly timeoutMs?: number; readonly traceparent?: string } = {},
   ): Promise<McpControlToolResult> {
+    if (this.driver === 'native_mcp_computer') {
+      throw new Error(
+        `Host "${this.options.hostId}" uses driver "native_mcp_computer" and does not expose tasks.* control plane`,
+      );
+    }
     if (!MCP_CONTROL_PLANE_TOOLS.has(toolName)) {
       throw new Error(`${toolName} is not an MCP control-plane tool`);
     }
@@ -189,6 +227,8 @@ export class McpActionPlugin implements ActionPlugin {
           [ATTR.NEEKO_TOOL_ARGS_ORIGINAL_BYTES]: serializedArgs.originalBytes,
           'neeko.mcp.control_plane': true,
           'neeko.mcp.host_id': this.options.hostId,
+          'neeko.host_id': this.options.hostId,
+          'neeko.box_type': this.boxType,
         },
       },
       async (span) => {
@@ -241,6 +281,10 @@ export class McpActionPlugin implements ActionPlugin {
     }
 
     try {
+      const activeSpan = trace.getActiveSpan();
+      activeSpan?.setAttribute('neeko.host_id', this.options.hostId);
+      activeSpan?.setAttribute('neeko.box_type', this.boxType);
+
       const result = await this.options.client.callTool(remoteTool.name, invocation.arguments, {
         timeoutMs: this.callTimeoutMs,
         traceparent: injectTraceparent(),

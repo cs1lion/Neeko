@@ -98,6 +98,38 @@ export const ApprovalStatusSchema = z.enum([
 ]);
 export type ApprovalStatus = z.infer<typeof ApprovalStatusSchema>;
 
+export const ALLOWED_TAKEOVER_ORIGIN = 'https://box.simular.ai' as const;
+
+/**
+ * Strict allowlist for Live View 2FA / QR login takeover URLs (Slice M-3).
+ * Permits ONLY `https://box.simular.ai/...` with default port, no embedded
+ * credentials, no backslashes, and no whitespace/control characters.
+ */
+export function isAllowedTakeoverUrl(raw: string): boolean {
+  if (raw.length === 0 || raw.length > 2_048) return false;
+  if (raw !== raw.trim() || /[\s\\\x00-\x1f\x7f]/.test(raw)) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:') return false;
+  if (parsed.hostname.toLowerCase() !== 'box.simular.ai') return false;
+  if (parsed.port !== '') return false;
+  if (parsed.username !== '' || parsed.password !== '') return false;
+  return parsed.origin === ALLOWED_TAKEOVER_ORIGIN;
+}
+
+export const TakeoverUrlSchema = z
+  .string()
+  .min(1)
+  .max(2_048)
+  .refine(isAllowedTakeoverUrl, {
+    message:
+      'takeoverUrl must be an https://box.simular.ai/... URL with no embedded credentials or custom port',
+  });
+
 export const DeferredApprovalSchema = z.object({
   id: z.string().min(1),
   actionType: z.string().min(1),
@@ -110,6 +142,7 @@ export const DeferredApprovalSchema = z.object({
   resolvedAt: z.string().datetime().optional(),
   executionSummary: z.string().optional(),
   executionError: z.string().optional(),
+  takeoverUrl: TakeoverUrlSchema.optional(),
   payload: z.record(z.string(), z.unknown()).optional(),
 });
 export type DeferredApproval = z.infer<typeof DeferredApprovalSchema>;

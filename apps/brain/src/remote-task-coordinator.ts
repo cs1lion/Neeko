@@ -1,5 +1,8 @@
 import crypto from 'node:crypto';
+import { SpanKind, SpanStatusCode, type Tracer } from '@opentelemetry/api';
+import { ATTR, SPAN_NAMES, getTracer } from '@neeko/telemetry';
 import {
+  BrainCooldownError,
   remoteTaskEventKindToStatus,
   REMOTE_TASK_JOB_NOT_FOUND,
   RemoteTaskApproveInputSchema,
@@ -20,9 +23,15 @@ import {
   type RemoteTaskArtifactRef,
   type RemoteTaskControlAck,
   type RemoteTaskEvent,
+  type RemoteTaskStatusOutput,
   type UnifiedProjectionBusPort,
 } from '@neeko/protocol';
 import type { SqliteBrainStore, StoredApprovalRecord } from './brain-store.js';
+import {
+  HostRegistry,
+  RemoteHostConfigSchema,
+  type RegisteredRemoteHost,
+} from './host-registry.js';
 import { parseControlPayload } from './http-utils.js';
 import type { McpActionPlugin } from './tools/mcp-plugin.js';
 
@@ -59,16 +68,23 @@ export type RemoteTaskStore = Pick<
 
 export interface RemoteTaskCoordinatorOptions {
   readonly brainStore: RemoteTaskStore;
-  readonly mcpPlugin: McpActionCaller | null;
+  /** Multi-host registry (Slice M-1). Takes precedence over legacy `mcpPlugin`/`hostId`. */
+  readonly hostRegistry?: HostRegistry;
+  /** Legacy single-host control caller (kept for backward compatibility & unit tests). */
+  readonly mcpPlugin?: McpActionCaller | null;
   readonly clock?: Clock;
-  readonly hostId: string;
+  /** Legacy default hostId (optional when `hostRegistry` is provided). */
+  readonly hostId?: string;
   readonly callbackUrl?: string;
   readonly defaultTtlMs?: number;
   readonly stalePollAfterMs?: number;
+  /** Cooldown duration marked on a host after retryable submit failure (default 60s). */
+  readonly failoverCooldownMs?: number;
   /** Progress notifications are throttled to at most one Outbox message per interval. */
   readonly progressNotifyIntervalMs?: number;
   /** Optional unified projection bus; `submitTask()` emits `session.started` into it. */
   readonly projectionBus?: UnifiedProjectionBusPort;
+  readonly tracer?: Tracer;
 }
 
 export interface SubmitRemoteTaskParams {
@@ -76,6 +92,8 @@ export interface SubmitRemoteTaskParams {
   readonly toolName: string;
   readonly domain: RemoteTask['domain'];
   readonly arguments?: Record<string, unknown>;
+  /** Optional target hostId; pinning disables automatic failover. */
+  readonly preferredHostId?: string;
   readonly ttlMs?: number;
   readonly traceparent?: string;
 }
@@ -83,6 +101,7 @@ export interface SubmitRemoteTaskParams {
 export interface SubmitRemoteTaskResult {
   readonly jobId: string;
   readonly requestId: string;
+  readonly hostId: string;
   readonly status: RemoteTask['status'];
   readonly summary: string;
   readonly created: boolean;
@@ -118,32 +137,161 @@ export type RemoteTaskNotify = (message: RemoteTaskNotifyMessage) => void;
 
 const APPROVAL_ACTION_TYPE = 'mcp_host.approve' as const;
 
+const RETRYABLE_TRANSPORT_CODES = new Set([
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'ETIMEDOUT',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'EAI_AGAIN',
+  'EPIPE',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_SOCKET',
+  'ABORT_ERR',
+]);
+
+interface RetryableSubmitClassification {
+  readonly retryable: boolean;
+  readonly cooldownMs?: number;
+  readonly reason: string;
+}
+
+function classifyRetryableSubmitError(
+  err: unknown,
+  defaultCooldownMs: number,
+): RetryableSubmitClassification {
+  if (err instanceof BrainCooldownError) {
+    const cooldownMs =
+      err.retryAfterSeconds !== undefined && err.retryAfterSeconds > 0
+        ? err.retryAfterSeconds * 1000
+        : defaultCooldownMs;
+    return { retryable: true, cooldownMs, reason: 'machine_cooldown' };
+  }
+
+  const record =
+    err !== null && typeof err === 'object' ? (err as Record<string, unknown>) : null;
+  const status =
+    typeof record?.['status'] === 'number'
+      ? record['status']
+      : typeof record?.['statusCode'] === 'number'
+        ? record['statusCode']
+        : typeof record?.['code'] === 'number'
+          ? record['code']
+          : undefined;
+  const code = typeof record?.['code'] === 'string' ? record['code'] : undefined;
+  const retryAfterSec =
+    typeof record?.['retryAfterSeconds'] === 'number' && record['retryAfterSeconds'] > 0
+      ? record['retryAfterSeconds']
+      : undefined;
+  const message = err instanceof Error ? err.message : String(err ?? '');
+
+  if (status === 409 && /machine_cooldown|cooldown/i.test(message || code || '')) {
+    return {
+      retryable: true,
+      cooldownMs: retryAfterSec ? retryAfterSec * 1000 : defaultCooldownMs,
+      reason: 'machine_cooldown',
+    };
+  }
+  if (code === 'machine_cooldown' || /\bmachine_cooldown\b/i.test(message)) {
+    return {
+      retryable: true,
+      cooldownMs: retryAfterSec ? retryAfterSec * 1000 : defaultCooldownMs,
+      reason: 'machine_cooldown',
+    };
+  }
+  if (status === 503 || /\b503\b|service unavailable/i.test(message)) {
+    return { retryable: true, cooldownMs: defaultCooldownMs, reason: 'http_503' };
+  }
+  if (
+    (code && RETRYABLE_TRANSPORT_CODES.has(code)) ||
+    (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) ||
+    /\b(ECONNREFUSED|ECONNRESET|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|fetch failed|socket hang up|network error|timed out|request timeout)\b/i.test(
+      message,
+    )
+  ) {
+    return { retryable: true, cooldownMs: defaultCooldownMs, reason: 'transport_error' };
+  }
+
+  return { retryable: false, reason: 'non_retryable' };
+}
+
+function buildLegacyHostRegistry(
+  hostId: string,
+  mcpPlugin: McpActionCaller,
+  clock: Clock,
+  defaultCooldownMs: number,
+): HostRegistry {
+  const config = RemoteHostConfigSchema.parse({
+    hostId,
+    endpointUrl: 'http://127.0.0.1:4102/mcp',
+    driver: 'mcp_task_host',
+    capabilities: ['coding', 'self_dev', 'research', 'browser'],
+    priority: 100,
+  });
+  return new HostRegistry({
+    clock,
+    defaultCooldownMs,
+    hosts: [
+      {
+        hostId,
+        config,
+        driver: 'mcp_task_host',
+        boxType: 'instabox',
+        capabilities: new Set(config.capabilities),
+        plugin: mcpPlugin,
+      },
+    ],
+  });
+}
+
 export class RemoteTaskCoordinator {
   private readonly brainStore: RemoteTaskStore;
-  private readonly mcpPlugin: McpActionCaller | null;
+  private readonly hostRegistry: HostRegistry | null;
   private readonly clock: Clock;
   public readonly hostId: string;
   private readonly callbackUrl?: string;
   private readonly defaultTtlMs: number;
   private readonly stalePollAfterMs: number;
+  private readonly failoverCooldownMs: number;
   private readonly progressNotifyIntervalMs: number;
   private readonly projectionBus: UnifiedProjectionBusPort | null;
+  private readonly tracer?: Tracer;
   private lastProgressNotifyAtMs = new Map<string, number>();
 
   constructor(options: RemoteTaskCoordinatorOptions) {
     this.brainStore = options.brainStore;
-    this.mcpPlugin = options.mcpPlugin;
     this.clock = options.clock ?? systemClock;
-    this.hostId = options.hostId;
+    this.failoverCooldownMs = Math.max(1_000, Math.floor(options.failoverCooldownMs ?? 60_000));
+    if (options.hostRegistry) {
+      this.hostRegistry = options.hostRegistry;
+      this.hostId =
+        options.hostId ??
+        options.hostRegistry.listTaskHosts()[0]?.hostId ??
+        options.hostRegistry.listHosts()[0]?.hostId ??
+        'multi-host';
+    } else if (options.mcpPlugin) {
+      const legacyHostId = options.hostId?.trim() || 'neeko-pc';
+      this.hostId = legacyHostId;
+      this.hostRegistry = buildLegacyHostRegistry(
+        legacyHostId,
+        options.mcpPlugin,
+        this.clock,
+        this.failoverCooldownMs,
+      );
+    } else {
+      this.hostId = options.hostId?.trim() || 'neeko-pc';
+      this.hostRegistry = null;
+    }
     this.callbackUrl = options.callbackUrl;
     this.defaultTtlMs = options.defaultTtlMs ?? 30 * 60_000;
     this.stalePollAfterMs = options.stalePollAfterMs ?? 60_000;
     this.progressNotifyIntervalMs = options.progressNotifyIntervalMs ?? 120_000;
     this.projectionBus = options.projectionBus ?? null;
+    this.tracer = options.tracer;
   }
 
   // ---------------------------------------------------------------------------
-  // Dispatch — non-blocking submit
+  // Dispatch — non-blocking submit (with single-hop failover on stateless new tasks)
   // ---------------------------------------------------------------------------
 
   /**
@@ -162,59 +310,214 @@ export class RemoteTaskCoordinator {
       ...(params.traceparent ? { traceparent: params.traceparent } : {}),
     });
 
-    if (!this.mcpPlugin) {
+    if (!this.hostRegistry) {
       throw new Error('Remote MCP host is not configured (cannot submit tasks.submit)');
     }
-    const exec = await this.mcpPlugin.invokeControlTool('tasks.submit', {
-      requestId: input.requestId,
-      toolName: input.toolName,
+
+    const preferredHostId = params.preferredHostId?.trim() || undefined;
+    const isSelfDev =
+      input.domain === 'coding' &&
+      (input.arguments['role'] === 'self_dev' || input.requestId.startsWith('self_dev:'));
+    const nowMs = this.clock.nowMs();
+    const candidates = this.hostRegistry.selectTaskHosts({
       domain: input.domain,
-      arguments: input.arguments,
-      ttlMs: input.ttlMs,
-      ...(input.callbackUrl ? { callbackUrl: input.callbackUrl } : {}),
-      ...(input.traceparent ? { traceparent: input.traceparent } : {}),
-    }, {
-      ...(input.traceparent ? { traceparent: input.traceparent } : {}),
+      preferredHostId,
+      requireSelfDev: isSelfDev,
+      nowMs,
     });
-    if (exec.isError) {
-      throw new Error(exec.text || 'Remote host rejected tasks.submit');
+
+    if (candidates.length === 0) {
+      if (preferredHostId) {
+        const pinned = this.hostRegistry.getHost(preferredHostId);
+        if (!pinned) {
+          throw new Error(`Unknown remote host "${preferredHostId}"`);
+        }
+        if (pinned.driver !== 'mcp_task_host') {
+          throw new Error(
+            `Remote host "${preferredHostId}" uses driver "${pinned.driver}" and does not support tasks.submit`,
+          );
+        }
+        if (this.hostRegistry.isInCooldown(preferredHostId, nowMs)) {
+          throw new Error(`Remote host "${preferredHostId}" is in cooldown`);
+        }
+        throw new Error(
+          `Remote host "${preferredHostId}" does not support domain "${input.domain}"`,
+        );
+      }
+      if (isSelfDev) {
+        throw new Error('No healthy self_dev remote host is available');
+      }
+      throw new Error(`No healthy remote MCP host available for domain "${input.domain}"`);
     }
 
-    // Control-plane payloads are small JSON objects: prefer structuredContent,
-    // fall back to the JSON text block.
-    const output = RemoteTaskSubmitOutputSchema.parse(parseControlPayload(exec));
-    const nowIso = this.clock.nowIso();
-    const task = RemoteTaskSchema.parse({
-      jobId: output.jobId,
-      requestId: input.requestId,
-      hostId: this.hostId,
-      toolName: input.toolName,
-      domain: input.domain,
-      status: output.status,
-      summary: '',
-      artifactRefs: [],
-      createdAt: nowIso,
-      updatedAt: nowIso,
-      expiresAt: new Date(this.clock.nowMs() + (input.ttlMs ?? this.defaultTtlMs)).toISOString(),
-      traceparent: input.traceparent,
-    });
-    // Idempotency + atomicity: persist `remote_tasks` and its 1:1 `agent_sessions`
-    // row in a single SQLite transaction so a crash cannot leave an orphan task.
-    const { task: persisted, session, created, sessionCreated } =
-      this.brainStore.createRemoteTaskWithSession(task, (savedTask, existingSession) =>
-        this.buildAgentSessionRecord(savedTask, input.arguments, existingSession),
-      );
-    if (sessionCreated) {
-      this.emitSessionStarted(session);
-    }
+    // Stateless new submissions without a pinned hostId may fail over ONCE to
+    // the next healthy eligible host on retryable transport/503/409 cooldown.
+    // Pinned hostId and INV-02 single-writer self_dev runs never fail over.
+    const maxAttempts =
+      preferredHostId !== undefined || isSelfDev ? 1 : Math.min(candidates.length, 2);
 
-    return {
-      jobId: persisted.jobId,
-      requestId: persisted.requestId,
-      status: persisted.status,
-      summary: persisted.summary,
-      created,
-    };
+    const tracer = this.tracer ?? getTracer('neeko-brain');
+    return tracer.startActiveSpan(
+      SPAN_NAMES.MCP_EXECUTE,
+      {
+        kind: SpanKind.CLIENT,
+        attributes: {
+          [ATTR.GEN_AI_TOOL_NAME]: input.toolName,
+          'neeko.route_fallback_count': 0,
+        },
+      },
+      async (span) => {
+        let routeFallbackCount = 0;
+        let chosenHost: RegisteredRemoteHost | null = null;
+        let chosenWakeMs = 0;
+        let exec: Awaited<ReturnType<McpActionCaller['invokeControlTool']>> | null = null;
+        let lastError: unknown = null;
+
+        try {
+          for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+            const candidate = candidates[attempt]!;
+            let attemptWakeMs = 0;
+            span.setAttribute('neeko.host_id', candidate.hostId);
+            span.setAttribute('neeko.box_type', candidate.boxType);
+
+            try {
+              if (candidate.ensureAwake) {
+                const wakeStartMs = Date.now();
+                const reportedWakeMs = await candidate.ensureAwake();
+                attemptWakeMs =
+                  typeof reportedWakeMs === 'number' &&
+                  Number.isFinite(reportedWakeMs) &&
+                  reportedWakeMs >= 0
+                    ? Math.round(reportedWakeMs)
+                    : Math.max(0, Date.now() - wakeStartMs);
+              }
+              const res = await candidate.plugin.invokeControlTool(
+                'tasks.submit',
+                {
+                  requestId: input.requestId,
+                  toolName: input.toolName,
+                  domain: input.domain,
+                  arguments: input.arguments,
+                  ttlMs: input.ttlMs,
+                  ...(input.callbackUrl ? { callbackUrl: input.callbackUrl } : {}),
+                  ...(input.traceparent ? { traceparent: input.traceparent } : {}),
+                },
+                {
+                  ...(input.traceparent ? { traceparent: input.traceparent } : {}),
+                },
+              );
+              if (res.isError) {
+                const errText = res.text || 'Remote host rejected tasks.submit';
+                const classified = classifyRetryableSubmitError(
+                  new Error(errText),
+                  this.failoverCooldownMs,
+                );
+                if (classified.retryable) {
+                  this.hostRegistry!.markCooldown(
+                    candidate.hostId,
+                    classified.cooldownMs,
+                    classified.reason,
+                    this.clock.nowMs(),
+                  );
+                  lastError = new Error(errText);
+                  if (attempt + 1 < maxAttempts) {
+                    routeFallbackCount += 1;
+                    continue;
+                  }
+                  throw lastError;
+                }
+                throw new Error(errText);
+              }
+
+              chosenHost = candidate;
+              chosenWakeMs = attemptWakeMs;
+              exec = res;
+              break;
+            } catch (err: unknown) {
+              const classified = classifyRetryableSubmitError(err, this.failoverCooldownMs);
+              if (classified.retryable) {
+                this.hostRegistry!.markCooldown(
+                  candidate.hostId,
+                  classified.cooldownMs,
+                  classified.reason,
+                  this.clock.nowMs(),
+                );
+                lastError = err;
+                if (attempt + 1 < maxAttempts) {
+                  routeFallbackCount += 1;
+                  continue;
+                }
+              }
+              throw err;
+            }
+          }
+
+          if (!chosenHost || !exec) {
+            throw lastError instanceof Error
+              ? lastError
+              : new Error('Remote host rejected tasks.submit');
+          }
+
+          span.setAttribute('neeko.host_id', chosenHost.hostId);
+          span.setAttribute('neeko.box_type', chosenHost.boxType);
+          span.setAttribute('neeko.wake_ms', chosenWakeMs);
+          span.setAttribute('neeko.route_fallback_count', routeFallbackCount);
+
+          // Control-plane payloads are small JSON objects: prefer structuredContent,
+          // fall back to the JSON text block.
+          const output = RemoteTaskSubmitOutputSchema.parse(parseControlPayload(exec));
+          span.setAttribute(ATTR.NEEKO_REMOTE_TASK_ID, output.jobId);
+          const nowIso = this.clock.nowIso();
+          const task = RemoteTaskSchema.parse({
+            jobId: output.jobId,
+            requestId: input.requestId,
+            hostId: chosenHost.hostId,
+            toolName: input.toolName,
+            domain: input.domain,
+            status: output.status,
+            summary: '',
+            artifactRefs: [],
+            createdAt: nowIso,
+            updatedAt: nowIso,
+            expiresAt: new Date(
+              this.clock.nowMs() + (input.ttlMs ?? this.defaultTtlMs),
+            ).toISOString(),
+            traceparent: input.traceparent,
+          });
+          // Idempotency + atomicity: persist `remote_tasks` and its 1:1 `agent_sessions`
+          // row in a single SQLite transaction so a crash cannot leave an orphan task.
+          const {
+            task: persisted,
+            session,
+            created,
+            sessionCreated,
+          } = this.brainStore.createRemoteTaskWithSession(
+            task,
+            (savedTask, existingSession) =>
+              this.buildAgentSessionRecord(savedTask, input.arguments, existingSession),
+          );
+          if (sessionCreated) {
+            this.emitSessionStarted(session);
+          }
+
+          return {
+            jobId: persisted.jobId,
+            requestId: persisted.requestId,
+            hostId: persisted.hostId,
+            status: persisted.status,
+            summary: persisted.summary,
+            created,
+          };
+        } catch (err: unknown) {
+          span.setAttribute('neeko.route_fallback_count', routeFallbackCount);
+          span.recordException(err instanceof Error ? err : new Error(String(err)));
+          span.setStatus({ code: SpanStatusCode.ERROR });
+          throw err;
+        } finally {
+          span.end();
+        }
+      },
+    );
   }
 
   /**
@@ -300,6 +603,12 @@ export class RemoteTaskCoordinator {
     notify?: RemoteTaskNotify,
   ): Promise<{ applied: boolean; task: RemoteTask | null }> {
     const event = RemoteTaskEventSchema.parse(rawEvent);
+    const existingForHostCheck = this.brainStore.getRemoteTask(event.jobId);
+    if (existingForHostCheck && existingForHostCheck.hostId !== event.hostId) {
+      // INV-01 defense in depth: a callback carrying a different hostId must
+      // never mutate a job owned by another execution host.
+      return { applied: false, task: existingForHostCheck };
+    }
     const nextStatus = remoteTaskEventKindToStatus(event.kind);
 
     if (event.kind === 'need_approval') {
@@ -403,6 +712,7 @@ export class RemoteTaskCoordinator {
       status: 'pending',
       requestedAt: nowIso,
       expiresAt: event.expiresAt ?? new Date(this.clock.nowMs() + 24 * 60 * 60_000).toISOString(),
+      ...(event.takeoverUrl ? { takeoverUrl: event.takeoverUrl } : {}),
       actionInvocation: {
         actionName: APPROVAL_ACTION_TYPE,
         arguments: {
@@ -484,9 +794,9 @@ export class RemoteTaskCoordinator {
       decision,
       note,
     });
-    let ack: { accepted: boolean; status: RemoteTask['status']; message?: string };
+    let ack: RemoteTaskControlAck;
     try {
-      ack = await this.callControlAction('tasks.approve', input);
+      ack = await this.approveTask(input);
     } catch (err) {
       console.warn(
         `[brain] tasks.approve forward failed for ${jobId}: ${err instanceof Error ? err.message : String(err)}`,
@@ -532,12 +842,38 @@ export class RemoteTaskCoordinator {
   }
 
   // ---------------------------------------------------------------------------
-  // Mid-flight control
+  // Sticky existing-job control (INV-01: strictly routes to task.hostId)
   // ---------------------------------------------------------------------------
+
+  public async getStatus(jobId: string): Promise<RemoteTaskStatusOutput> {
+    const { host } = this.resolveStickyHostForJob(jobId, 'tasks.status');
+    const { raw } = await this.callControlActionRawOnHost(host, 'tasks.status', { jobId });
+    return RemoteTaskStatusOutputSchema.parse(raw);
+  }
+
+  public async approveTask(params: {
+    readonly jobId: string;
+    readonly approvalId: string;
+    readonly decision: 'approved' | 'rejected';
+    readonly note?: string;
+  }): Promise<RemoteTaskControlAck> {
+    const input = RemoteTaskApproveInputSchema.parse(params);
+    const { host } = this.resolveStickyHostForJob(input.jobId, 'tasks.approve');
+    return this.callControlActionOnHost(host, 'tasks.approve', input);
+  }
+
+  public async downloadArtifact(jobId: string, file: string): Promise<Buffer | null> {
+    if (!this.hostRegistry) {
+      return null;
+    }
+    const task = this.brainStore.getRemoteTask(jobId);
+    return this.hostRegistry.downloadArtifact(task, file);
+  }
 
   public async cancelTask(jobId: string, reason?: string): Promise<{ cancelled: boolean; task: RemoteTask | null }> {
     const input = RemoteTaskCancelInputSchema.parse({ jobId, reason });
-    const ack = await this.callControlAction('tasks.cancel', input);
+    const { host } = this.resolveStickyHostForJob(input.jobId, 'tasks.cancel');
+    const ack = await this.callControlActionOnHost(host, 'tasks.cancel', input);
     if (!ack.accepted || (ack.status !== 'cancelled' && ack.status !== 'failed')) {
       // Host kept the task alive (or is still winding down); later callbacks
       // or the tick reconciliation will settle it. Don't fake a terminal here.
@@ -560,7 +896,8 @@ export class RemoteTaskCoordinator {
 
   public async steerTask(jobId: string, instruction: string): Promise<{ steered: boolean; task: RemoteTask | null }> {
     const input = RemoteTaskSteerInputSchema.parse({ jobId, instruction });
-    const ack = await this.callControlAction('tasks.steer', input);
+    const { host } = this.resolveStickyHostForJob(input.jobId, 'tasks.steer');
+    const ack = await this.callControlActionOnHost(host, 'tasks.steer', input);
     if (!ack.accepted) {
       return { steered: false, task: this.brainStore.getRemoteTask(jobId) };
     }
@@ -574,14 +911,20 @@ export class RemoteTaskCoordinator {
   // Reconciliation (Timers / tick() sweep)
   // ---------------------------------------------------------------------------
 
+  public async reconcileStaleTasks(
+    notify?: RemoteTaskNotify,
+  ): Promise<{ expired: RemoteTask[]; reconciled: number }> {
+    return this.reconcileActiveTasks(notify);
+  }
+
   /**
    * Zombie sweep + connectivity catch-up. Runs inside `GovernedBrain.tick()`;
-   * without an MCP plugin it is a cheap no-op.
+   * without a configured host registry it is a cheap no-op.
    */
   public async reconcileActiveTasks(
     notify?: RemoteTaskNotify,
   ): Promise<{ expired: RemoteTask[]; reconciled: number }> {
-    if (!this.mcpPlugin) {
+    if (!this.hostRegistry || this.hostRegistry.size === 0) {
       return { expired: [], reconciled: 0 };
     }
 
@@ -602,7 +945,16 @@ export class RemoteTaskCoordinator {
     let reconciled = 0;
     for (const task of stale) {
       try {
-        const ack = await this.callControlActionRaw('tasks.status', { jobId: task.jobId });
+        const host = this.hostRegistry.getHost(task.hostId);
+        if (!host || host.driver !== 'mcp_task_host') {
+          console.warn(
+            `[brain] remote task ${task.jobId} targets unknown/non-task host ${task.hostId}; skipping reconcile (fail-closed)`,
+          );
+          continue;
+        }
+        const ack = await this.callControlActionRawOnHost(host, 'tasks.status', {
+          jobId: task.jobId,
+        });
         const output = RemoteTaskStatusOutputSchema.parse(ack.raw);
         if (output.errorMessage === REMOTE_TASK_JOB_NOT_FOUND) {
           // Host restarted or lost its jobs.json snapshot. A missing snapshot is
@@ -696,27 +1048,51 @@ export class RemoteTaskCoordinator {
   // Remote action plumbing
   // ---------------------------------------------------------------------------
 
-  private async callControlAction(
+  private resolveStickyHostForJob(
+    jobId: string,
+    action: 'tasks.approve' | 'tasks.cancel' | 'tasks.steer' | 'tasks.status',
+  ): { readonly task: RemoteTask; readonly host: RegisteredRemoteHost } {
+    if (!this.hostRegistry) {
+      throw new Error(`Remote MCP host is not configured (cannot call ${action})`);
+    }
+    const task = this.brainStore.getRemoteTask(jobId);
+    if (!task) {
+      throw new Error(`Unknown remote task "${jobId}" (cannot call ${action})`);
+    }
+    const host = this.hostRegistry.getHost(task.hostId);
+    if (!host) {
+      throw new Error(
+        `Unknown remote host "${task.hostId}" for job "${jobId}" (cannot call ${action})`,
+      );
+    }
+    if (host.driver !== 'mcp_task_host') {
+      throw new Error(
+        `Remote host "${task.hostId}" uses driver "${host.driver}" and does not support ${action}`,
+      );
+    }
+    return { task, host };
+  }
+
+  private async callControlActionOnHost(
+    host: RegisteredRemoteHost,
     action: 'tasks.approve' | 'tasks.cancel' | 'tasks.steer',
     args: Record<string, unknown>,
   ): Promise<RemoteTaskControlAck> {
-    const { ack } = await this.callControlActionRaw(action, args);
+    const { ack } = await this.callControlActionRawOnHost(host, action, args);
     return ack;
   }
 
-  private async callControlActionRaw(
+  private async callControlActionRawOnHost(
+    host: RegisteredRemoteHost,
     action: 'tasks.approve' | 'tasks.cancel' | 'tasks.steer' | 'tasks.status',
     args: Record<string, unknown>,
   ): Promise<{
     ack: RemoteTaskControlAck;
     raw: Record<string, unknown>;
   }> {
-    if (!this.mcpPlugin) {
-      throw new Error(`Remote MCP host is not configured (cannot call ${action})`);
-    }
-    const exec = await this.mcpPlugin.invokeControlTool(action, args);
+    const exec = await host.plugin.invokeControlTool(action, args);
     if (exec.isError) {
-      throw new Error(exec.text || `Remote host call ${action} failed`);
+      throw new Error(exec.text || `Remote host ${host.hostId} call ${action} failed`);
     }
     const raw = parseControlPayload(exec);
     const ack = RemoteTaskControlAckSchema.parse({

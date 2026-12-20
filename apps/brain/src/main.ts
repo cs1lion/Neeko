@@ -12,6 +12,7 @@ import { createConfiguredProvidersFromEnv } from './openai-compatible-provider.j
 import { loadPreferredModel, savePreferredModel } from './model-preference-store.js';
 import { resolveExplicitMemoryTimeoutMs } from './memory-model-routing.js';
 import { SerialReversePusher } from './reverse-pusher.js';
+import { createHostRegistryFromEnv } from './host-registry.js';
 import { RemoteTaskCoordinator, RemoteTaskReconcileScheduler } from './remote-task-coordinator.js';
 import { UnifiedProjectionBus } from './projection-bus.js';
 import { attachProjectionSubscribers } from './projection-subscribers.js';
@@ -26,7 +27,6 @@ import { CompositeActionRegistry } from './tools/composite-registry.js';
 import { RemoteTaskActionPlugin } from './tools/remote-task-plugin.js';
 import { EmailProxyActionPlugin } from './tools/email-proxy-plugin.js';
 import { GitHubActionPlugin } from './tools/github-plugin.js';
-import { StreamableHttpMcpClient } from './tools/mcp-client.js';
 import { McpActionPlugin } from './tools/mcp-plugin.js';
 import { WebWeatherActionPlugin } from './tools/web-weather-plugin.js';
 import { TinyFishSearchProvider, WebSearchActionPlugin } from './tools/web-search-plugin.js';
@@ -165,85 +165,56 @@ async function main(): Promise<void> {
     }),
   );
 
-  // Remote MCP host (issue #27): strictly opt-in. With NEEKO_MCP_HOST_URL unset
-  // nothing below runs, so existing deployments see zero behavior change. The
-  // plugin must initialize BEFORE CompositeActionRegistry snapshots plugin.actions
-  // (offline hosts degrade to a warning instead of blocking Brain startup).
+  // Remote MCP hosts (Slice M-1 & M-3): supports NEEKO_MCP_HOSTS_JSON with
+  // automatic legacy fallback to NEEKO_MCP_HOST_URL. When neither is set,
+  // hostRegistry is empty so existing deployments see zero behavior change.
+  // Plugins MUST initialize BEFORE CompositeActionRegistry snapshots
+  // plugin.actions (offline/sleeping hosts degrade to a warning instead of
+  // blocking Brain startup).
+  const hostRegistry = createHostRegistryFromEnv(process.env, {
+    tracer: telemetry.tracer,
+  });
   let downloadArtifact: import('./http-server.js').BrainHttpServerOptions['downloadArtifact'];
-  let mcpPlugin: McpActionPlugin | null = null;
-  const mcpHostUrl = process.env.NEEKO_MCP_HOST_URL?.trim() ?? '';
-  if (mcpHostUrl.length > 0) {
-    const mcpHostId = process.env.NEEKO_MCP_HOST_ID?.trim() || 'neeko-pc';
-    const mcpToken = process.env.NEEKO_MCP_AUTH_TOKEN?.trim() ?? '';
-    const allowedHostsList = parseCsvList(process.env.NEEKO_MCP_ALLOWED_HOSTS);
-    const allowedToolsList = parseCsvList(process.env.NEEKO_MCP_ALLOWED_TOOLS);
-    const autoApproveList = parseCsvList(process.env.NEEKO_MCP_AUTO_APPROVE_TOOLS);
-
-    const mcpClient = new StreamableHttpMcpClient({
-      endpointUrl: mcpHostUrl,
-      headers: mcpToken ? { Authorization: `Bearer ${mcpToken}` } : undefined,
-      requestTimeoutMs: Number(process.env.NEEKO_MCP_TIMEOUT_MS ?? 15_000),
-      guardOptions: {
-        allowedHosts: allowedHostsList.length > 0 ? new Set(allowedHostsList) : undefined,
-      },
-    });
-
-    downloadArtifact = (jobId, file) =>
-      mcpClient.downloadCompletedArtifact(brainStore.getRemoteTask(jobId), mcpHostId, file);
-    mcpPlugin = new McpActionPlugin({
-      hostId: mcpHostId,
-      client: mcpClient,
-      allowedTools: allowedToolsList.length > 0 ? new Set(allowedToolsList) : undefined,
-      autoApproveTools: autoApproveList.length > 0 ? new Set(autoApproveList) : undefined,
-      maxOutputChars: Number(process.env.NEEKO_MCP_MAX_OUTPUT_CHARS ?? 8_000),
-      tracer: telemetry.tracer,
-    });
-
-    try {
-      const discovered = await mcpPlugin.initialize();
-      console.log(`[brain] MCP host "${mcpHostId}" connected (${discovered.length} tools)`);
-    } catch (err) {
-      console.warn(
-        `[brain] MCP host "${mcpHostId}" unavailable at startup (continuing without MCP tools):`,
-        err instanceof Error ? err.message : String(err),
-      );
+  if (hostRegistry.size > 0) {
+    await hostRegistry.initializeAll((line) => console.log(`[brain] ${line}`));
+    for (const hostPlugin of hostRegistry.listActionPlugins()) {
+      plugins.push(hostPlugin);
     }
-    plugins.push(mcpPlugin);
+    // INV-01 sticky routing: always resolve the host client by `task.hostId`.
+    downloadArtifact = (jobId, file) =>
+      hostRegistry.downloadArtifact(brainStore.getRemoteTask(jobId), file);
   }
 
   // Unified projection bus is created before the remote-task coordinator so
   // submitTask() can auto-create agent_sessions and emit `session.started`.
   const projectionBus = new UnifiedProjectionBus({ maxHistory: 500 });
 
-  // Phase 3 (#37): remote task coordinator is only built when the host really
-  // exposes the `tasks.*` control plane. A public MCP server (Simular Box et al.)
-  // has native tools only — registering the façade there would send the model
-  // after `tasks.submit`, which does not exist on that host.
+  // Phase 3 (#37) / Slice M-1: remote task coordinator is built only when at
+  // least one eligible `mcp_task_host` exists. Pure `native_mcp_computer` hosts
+  // (e.g. Simular Box) expose native tools only and never get `remote_task.*`.
   let remoteTaskCoordinator: RemoteTaskCoordinator | null = null;
-  if (mcpPlugin?.hasTool('tasks.submit')) {
-    const mcpHostId = process.env.NEEKO_MCP_HOST_ID?.trim() || 'neeko-pc';
+  if (hostRegistry.hasAnyTaskHost()) {
     const callbackUrl = process.env.NEEKO_MCP_CALLBACK_URL?.trim() || undefined;
     remoteTaskCoordinator = new RemoteTaskCoordinator({
       brainStore: splitBrainStore,
-      mcpPlugin,
-      hostId: mcpHostId,
+      hostRegistry,
       callbackUrl,
       defaultTtlMs: Number(process.env.NEEKO_MCP_TASK_TTL_MS ?? 30 * 60_000),
       stalePollAfterMs: Number(process.env.NEEKO_MCP_STALE_POLL_MS ?? 60_000),
       projectionBus,
+      tracer: telemetry.tracer,
     });
-    // Model-facing façade — the ONLY model-reachable path into the coordinator.
-    // Without it the Reasoning Loop could only call `tasks.submit` through the
-    // transport plugin, which never persisted a `remote_tasks` row.
+    // Single thin model-facing façade — the ONLY model-reachable path into the
+    // coordinator (accepts optional `hostId` to pin execution).
     plugins.push(
       new RemoteTaskActionPlugin({
         coordinator: remoteTaskCoordinator,
         brainStore: splitBrainStore,
       }),
     );
-  } else if (mcpPlugin) {
+  } else if (hostRegistry.size > 0) {
     console.log(
-      '[brain] remote host exposes no tasks.submit; remote_task.* façade disabled (native tools only)',
+      '[brain] remote hosts expose no tasks.submit control plane; remote_task.* façade disabled (native tools only)',
     );
   }
 
@@ -258,7 +229,7 @@ async function main(): Promise<void> {
   let brainRef: GovernedBrain | null = null;
   const sessionMonitor = new SessionMonitor({
     brainStore,
-    mcpCaller: mcpPlugin,
+    ...(hostRegistry.size > 0 ? { hostRegistry } : { mcpCaller: null }),
     projectionBus,
     dailyUsdBudgetMicros: dailyUsdBudgetMicros > 0 ? dailyUsdBudgetMicros : null,
     onMilestone: (milestone) => {
@@ -284,9 +255,16 @@ async function main(): Promise<void> {
     const selfEvoRepo = process.env.NEEKO_SELF_EVO_REPO?.trim() ?? '';
     const selfEvoToken =
       process.env.NEEKO_SELF_EVO_GITHUB_TOKEN?.trim() || githubToken;
-    if (!mcpPlugin?.hasTool('tasks.submit') || !remoteTaskCoordinator) {
+    const selfDevHost = hostRegistry.getSelfDevHost();
+    if (
+      !selfDevHost ||
+      !remoteTaskCoordinator ||
+      (selfDevHost.plugin instanceof McpActionPlugin &&
+        selfDevHost.plugin.isInitialized &&
+        !selfDevHost.plugin.hasTool('tasks.submit'))
+    ) {
       throw new Error(
-        'NEEKO_SELF_EVO_ENABLED requires a reachable SimulatorBox tasks.submit and remote task coordinator',
+        'NEEKO_SELF_EVO_ENABLED requires a single reachable self_dev mcp_task_host and remote task coordinator',
       );
     }
     if (!selfEvoRepo) {
@@ -299,7 +277,7 @@ async function main(): Promise<void> {
     }
 
     const executionPort = new McpSelfDevExecutionPort({
-      controlPlane: mcpPlugin,
+      controlPlane: selfDevHost.plugin,
       coordinator: remoteTaskCoordinator,
       ttlMs: parseNonNegativeInt(process.env.NEEKO_SELF_EVO_TASK_TTL_MS, 24 * 60 * 60_000),
       startTimeoutMs: parseNonNegativeInt(process.env.NEEKO_SELF_EVO_START_TIMEOUT_MS, 60_000),
@@ -524,7 +502,7 @@ async function main(): Promise<void> {
       splitBrainStore.close();
     }
     await pusher.drain();
-    await mcpPlugin?.close().catch(() => undefined);
+    await hostRegistry.closeAll().catch(() => undefined);
     await telemetry.shutdown().catch(() => undefined);
     process.exit(0);
   };

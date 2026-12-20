@@ -12,7 +12,7 @@ import { TelegramChannelAdapter } from './channels/telegram-adapter.js';
 import { CronPatrolService } from './cron-patrol.js';
 import { EmailProxyService, ImapSmtpEmailTransport } from './email-proxy.js';
 import { FeishuWebhookReceiver } from './feishu-webhook.js';
-import { GatewayServer } from './gateway-server.js';
+import { GatewayServer, parseMcpCallbackSecretsByHost } from './gateway-server.js';
 import { resolveInternalToken } from './http-utils.js';
 import { OwnerAuthManager } from './owner-auth.js';
 import { GatewayPatrolScheduler } from './patrol-scheduler.js';
@@ -391,6 +391,10 @@ async function main(): Promise<void> {
         ? 20 * 60_000
         : 0;
 
+  const mcpCallbackSecretsByHost = parseMcpCallbackSecretsByHost(
+    process.env.NEEKO_MCP_CALLBACK_SECRETS_JSON,
+  );
+
   const server = new GatewayServer({
     brainTransport: transport,
     internalToken,
@@ -403,6 +407,7 @@ async function main(): Promise<void> {
     githubWebhookSecret: process.env.NEEKO_GITHUB_WEBHOOK_SECRET?.trim() || undefined,
     emailWebhookSecret: process.env.NEEKO_EMAIL_WEBHOOK_SECRET?.trim() || undefined,
     mcpCallbackSecret: process.env.NEEKO_MCP_CALLBACK_SECRET?.trim() || undefined,
+    mcpCallbackSecretsByHost,
     mcpCallbackMaxSkewMs: parsePositiveNumberEnv(process.env.NEEKO_MCP_CALLBACK_MAX_SKEW_MS, 300_000, 1_000),
     voiceHandler: voiceCoordinator ?? undefined,
     onCronPatrol: (request) => cronPatrol.handle(request),
