@@ -28,6 +28,7 @@ import { GitHubActionPlugin } from './tools/github-plugin.js';
 import { StreamableHttpMcpClient } from './tools/mcp-client.js';
 import { McpActionPlugin } from './tools/mcp-plugin.js';
 import { WebWeatherActionPlugin } from './tools/web-weather-plugin.js';
+import { TinyFishSearchProvider, WebSearchActionPlugin } from './tools/web-search-plugin.js';
 import { WorkspaceNotesActionPlugin } from './tools/workspace-plugin.js';
 import {
   loadRepoEnvFileForLocalRun,
@@ -121,6 +122,28 @@ async function main(): Promise<void> {
       timezone,
     }),
   );
+
+  // Free read-only web.search (opt-out via NEEKO_SEARCH_ENABLED=false; enabled when key exists).
+  const searchDisabled = process.env.NEEKO_SEARCH_ENABLED === 'false';
+  const searchProviderId = (process.env.NEEKO_SEARCH_PROVIDER?.trim() || 'tinyfish').toLowerCase();
+  const searchApiKey =
+    process.env.NEEKO_SEARCH_API_KEY?.trim() || process.env.TINYFISH_API_KEY?.trim() || '';
+  if (!searchDisabled && searchApiKey.length > 0) {
+    if (searchProviderId === 'tinyfish') {
+      plugins.push(
+        new WebSearchActionPlugin({
+          provider: new TinyFishSearchProvider({
+            apiKey: searchApiKey,
+          }),
+        }),
+      );
+      console.log('[brain] web.search enabled (provider=tinyfish)');
+    } else {
+      console.warn(
+        `[brain] Unknown NEEKO_SEARCH_PROVIDER="${searchProviderId}"; web.search disabled.`,
+      );
+    }
+  }
 
   plugins.push(
     new WorkspaceNotesActionPlugin({
@@ -318,8 +341,10 @@ async function main(): Promise<void> {
     );
   }
 
+  const modelPoolDbPath = path.join(dataRoot, 'brain', 'model-pool.sqlite');
   const providers = createConfiguredProvidersFromEnv(process.env, {
     tracer: telemetry.tracer,
+    modelPoolDbPath,
     onStructuredUsage: (usage, meta) => {
       brainRef?.recordTokenUsage(usage.inputTokens, usage.outputTokens);
       const estimatedUsdMicros = GovernedBrain.estimateReasoningUsdMicros(
@@ -482,6 +507,7 @@ async function main(): Promise<void> {
     try {
       await brain.stop();
     } finally {
+      providers.modelPool?.close();
       splitBrainStore.close();
     }
     await pusher.drain();
@@ -497,12 +523,20 @@ async function main(): Promise<void> {
     port,
     selfEvo: selfEvoOrchestrator,
     downloadArtifact,
+    getQuotaSnapshot: () => providers.modelPool?.getSnapshot() ?? null,
     onShutdown: () => shutdown('HTTP_SHUTDOWN'),
   });
   const addr = await httpServer.start();
   console.log(
     `[brain] Listening on ${addr.url} (data=${dataRoot}, provider=${providers.providerId})`,
   );
+  if (providers.modelPool) {
+    const snap = providers.modelPool.getSnapshot();
+    const textLanes = snap.profiles['text.reason']?.length ?? 0;
+    console.log(
+      `[brain] Model pool enabled (credentials=${snap.credentials.map((c) => c.id).join(',')}, textLanes=${textLanes})`,
+    );
+  }
   const routeSummary = (['mind', 'dreaming'] as const)
     .map((role) => {
       const route = providers.memoryModelRoutes[role];

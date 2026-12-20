@@ -23,6 +23,7 @@ export * from './reverse-pusher.js';
 export * from './http-server.js';
 export * from './soul-loader.js';
 export * from './openai-compatible-provider.js';
+export * from './pooled-provider.js';
 export * from './memory-model-routing.js';
 export * from './memory-context.js';
 export {
@@ -53,6 +54,7 @@ export * from './tools/github-plugin.js';
 export * from './tools/email-proxy-plugin.js';
 export * from './tools/ssrf-guard.js';
 export * from './tools/web-weather-plugin.js';
+export * from './tools/web-search-plugin.js';
 export * from './tools/workspace-plugin.js';
 export * from './self-evo-guard.js';
 export * from './self-evo-orchestrator.js';

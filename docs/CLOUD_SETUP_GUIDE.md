@@ -14,7 +14,7 @@
 
 | 位置 | 允许存放的环境变量 | 禁止存放 |
 | --- | --- | --- |
-| **InstaBox Org Secrets** | `NEEKO_LLM_API_KEY`、`NEEKO_PERSONA_API_KEY`（可选双模型）、`NEEKO_GITHUB_TOKEN`（细粒度 PAT，仅授权 `api.github.com` 与白名单仓库） | 邮箱密码、飞书/Telegram 密钥、Owner Token |
+| **InstaBox Org Secrets** | `NEEKO_LLM_API_KEY`、`NEEKO_PERSONA_API_KEY`（可选双模型）、`NEEKO_GITHUB_TOKEN`（细粒度 PAT，仅授权 `api.github.com` 与白名单仓库）、`TINYFISH_API_KEY`（可选 `NEEKO_SEARCH_API_KEY`，**仅授权 `api.search.tinyfish.ai`**） | 邮箱密码、飞书/Telegram 密钥、Owner Token |
 | **Gateway 外部托管环境变量** | `NEEKO_OWNER_TOKEN`（canonical，≥24 位；兼容旧名 `NEEKO_OWNER_ACCESS_TOKEN`）、`NEEKO_INTERNAL_TOKEN`（外置 Gateway 与 Brain 互信）、`INSTABOX_API_KEY`、`INSTABOX_MACHINE_ID`、`FEISHU_*`、`TELEGRAM_*`、`BARK_PUSH_URL`、`NEEKO_IMAP_*`、`NEEKO_SMTP_*`、`NEEKO_*_WEBHOOK_SECRET` | — |
 | **单机 `/data/neeko/runtime.env` (`chmod 600`)** | 非密钥配置（URL/端口/时区/模型名），以及**仅限单机合体**的非 443 代理凭证：`NEEKO_INTERNAL_TOKEN`、`NEEKO_OWNER_TOKEN`、`FEISHU_APP_ID/SECRET`、`FEISHU_VERIFICATION_TOKEN`、`FEISHU_ENCRYPT_KEY` | `NEEKO_LLM_API_KEY`、`NEEKO_GITHUB_TOKEN` 等 443 代理密钥 |
 
@@ -87,6 +87,7 @@
 - InstaBox Org Secrets 已绑定并授权：
   - `NEEKO_LLM_API_KEY` → 模型厂商域名
   - `NEEKO_GITHUB_TOKEN` → `api.github.com`
+  - `TINYFISH_API_KEY`（或 `NEEKO_SEARCH_API_KEY`）→ **仅** `api.search.tinyfish.ai`（保持账号在 **Hobby** 免费计划：12,000 次/天、30 次/分，超额硬性 429 不扣费；**不要**授权 `agent.tinyfish.ai` 或 `api.browser.tinyfish.ai`）
 - 本地已登录 `instabox` CLI，并能 `instabox exec <box> -- true`。
 - 公网 443 域名已指向 InstaBox 的 Gateway 端口（4100）。
 

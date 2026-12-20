@@ -20,6 +20,13 @@ import {
 } from '@neeko/protocol';
 import { stripBannedCustomerServicePhrases, StubPersonaProvider } from './persona.js';
 import {
+  buildModelPoolConfigFromEnv,
+  hasGooglePoolKeysInEnv,
+  hasOptionalPoolKeysInEnv,
+  ModelPool,
+  SqliteModelPoolStore,
+} from '@neeko/model-pool';
+import {
   MEMORY_MODEL_ROLES,
   resolveMemoryModelRoutes,
   type BaseReasoningEndpoint,
@@ -27,6 +34,7 @@ import {
   type MemoryModelRouteInfo,
   type MemoryProviderFactory,
 } from './memory-model-routing.js';
+import { PooledReasoningModelProvider } from './pooled-provider.js';
 
 export type LlmJsonMode = 'auto' | 'json_object' | 'prompt_only';
 export type ThinkingDisableStyle = 'none' | 'thinking_object' | 'enable_thinking_false';
@@ -560,9 +568,11 @@ export class OpenAICompatibleProvider
       const err = new Error(`OpenAI-compatible HTTP ${res.status}: ${errText.slice(0, 300)}`) as Error & {
         httpStatus?: number;
         bodyText?: string;
+        retryAfterHeader?: string | null;
       };
       err.httpStatus = res.status;
       err.bodyText = errText;
+      err.retryAfterHeader = res.headers.get('retry-after');
       throw err;
     }
 
@@ -820,6 +830,8 @@ export interface ConfiguredProviders {
   readonly memoryProviders: Readonly<Record<MemoryModelRole, ReasoningModelProvider>>;
   /** Secret-free route metadata for startup logs/health/telemetry. */
   readonly memoryModelRoutes: Readonly<Record<MemoryModelRole, MemoryModelRouteInfo>>;
+  /** Active ModelPool instance when multi-key / Google pool secrets are configured. */
+  readonly modelPool?: ModelPool;
 }
 
 export function createConfiguredProvidersFromEnv(
@@ -832,6 +844,8 @@ export function createConfiguredProvidersFromEnv(
       meta?: { readonly model?: string },
     ) => void;
     readonly tracer?: Tracer;
+    /** Optional SQLite path for durable quota-pool state (`:memory:` in tests). */
+    readonly modelPoolDbPath?: string;
     /** Programmatic per-role providers override env resolution. */
     readonly memoryProviders?: Partial<Record<MemoryModelRole, ReasoningModelProvider>>;
     /** Programmatic factory for env-resolved memory endpoints (custom transport/adapters). */
@@ -846,7 +860,13 @@ export function createConfiguredProvidersFromEnv(
     env.NEEKO_LLM_PROVIDER?.trim() ||
     'auto'
   ).toLowerCase();
-  const llmKeyPresent = apiKey.length > 0;
+  const hasPoolKeys =
+    mode !== 'stub' &&
+    env.NEEKO_MODEL_POOL_ENABLED !== 'false' &&
+    (hasGooglePoolKeysInEnv(env) ||
+      hasOptionalPoolKeysInEnv(env) ||
+      env.NEEKO_MODEL_POOL_ENABLED === 'true');
+  const llmKeyPresent = apiKey.length > 0 || hasPoolKeys;
 
   const rawJsonMode = (env.NEEKO_LLM_JSON_MODE ?? 'auto').trim();
   const jsonMode: LlmJsonMode =
@@ -855,10 +875,50 @@ export function createConfiguredProvidersFromEnv(
   const timeoutMs =
     Number.isFinite(rawTimeout) && rawTimeout >= 100 ? Math.floor(rawTimeout) : 30_000;
 
-  const baseLive = mode !== 'stub' && llmKeyPresent && baseUrl.length > 0 && model.length > 0;
+  const baseLive = mode !== 'stub' && apiKey.length > 0 && baseUrl.length > 0 && model.length > 0;
   let reasoningProvider: ReasoningModelProvider;
   let personaProvider: PersonaExpressionProvider;
-  if (!baseLive) {
+  let modelPool: ModelPool | undefined;
+
+  if (hasPoolKeys) {
+    const poolConfig = buildModelPoolConfigFromEnv(env);
+    const hasTextLanes = (poolConfig.profiles['text.reason']?.length ?? 0) > 0;
+    if (hasTextLanes) {
+      const store = options.modelPoolDbPath
+        ? new SqliteModelPoolStore(options.modelPoolDbPath)
+        : undefined;
+      modelPool = new ModelPool({ config: poolConfig, store });
+      const pooled = new PooledReasoningModelProvider({
+        pool: modelPool,
+        env,
+        profile: 'text.reason',
+        timeoutMs,
+        fetchFn: options.fetchFn,
+        onUsage: options.onUsage,
+        onStructuredUsage: options.onStructuredUsage,
+        tracer: options.tracer,
+      });
+      reasoningProvider = pooled;
+      personaProvider = pooled;
+    } else if (baseLive) {
+      const provider = new OpenAICompatibleProvider({
+        baseUrl,
+        apiKey,
+        model,
+        jsonMode,
+        timeoutMs,
+        fetchFn: options.fetchFn,
+        onUsage: options.onUsage,
+        onStructuredUsage: options.onStructuredUsage,
+        tracer: options.tracer,
+      });
+      reasoningProvider = provider;
+      personaProvider = provider;
+    } else {
+      reasoningProvider = new StubReasoningProvider();
+      personaProvider = new StubPersonaProvider();
+    }
+  } else if (!baseLive) {
     reasoningProvider = new StubReasoningProvider();
     personaProvider = new StubPersonaProvider();
   } else {
@@ -978,5 +1038,6 @@ export function createConfiguredProvidersFromEnv(
     llmKeyPresent,
     memoryProviders,
     memoryModelRoutes,
+    ...(modelPool ? { modelPool } : {}),
   };
 }
