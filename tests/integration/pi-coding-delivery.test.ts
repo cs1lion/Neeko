@@ -15,6 +15,7 @@ import { HttpBrainTransport } from '../../apps/gateway/src/brain-transport.js';
 import { GatewayServer } from '../../apps/gateway/src/gateway-server.js';
 import { OwnerAuthManager } from '../../apps/gateway/src/owner-auth.js';
 import { createVerifier } from '../../apps/mcp-host/src/coding-verifier.js';
+import { createResearchServer } from '../../apps/mcp-host/src/research-service.js';
 import {
   CallbackClient,
   JobManager,
@@ -40,7 +41,7 @@ async function listen(server: Server, cleanup: Array<() => Promise<void>>): Prom
   return `http://127.0.0.1:${addr.port}`;
 }
 
-async function createStack(mode: FixtureMode, opts: { allowUnauthenticated?: boolean; budgetUsd?: number } = {}) {
+async function createStack(mode: FixtureMode, opts: { allowUnauthenticated?: boolean; budgetUsd?: number; withResearch?: boolean } = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'pi-pc-delivery-'));
   const cleanup: Array<() => Promise<void>> = [];
   const workspaceRoot = path.join(root, 'workspace');
@@ -64,6 +65,21 @@ async function createStack(mode: FixtureMode, opts: { allowUnauthenticated?: boo
   const authToken = randomUUID();
   const workerToken = randomUUID();
   const stateDir = path.join(root, 'state');
+  let researchEndpoint: string | undefined;
+  let researchToken: string | undefined;
+  if (opts.withResearch) {
+    const privateDir = path.join(root, 'research-docs');
+    await fs.mkdir(privateDir, { recursive: true });
+    await fs.writeFile(path.join(privateDir, 'fixture.txt'), 'research-proof', 'utf8');
+    researchToken = randomUUID();
+    const researchServer = createResearchServer({
+      token: researchToken,
+      privateDocs: { fixture: 'fixture.txt' },
+      privateDir,
+    });
+    researchEndpoint = `${await listen(researchServer, cleanup)}/research`;
+  }
+
   const driver = new PiDurableSessionDriver({ workspaceRoot, repoRoot, dbPath: path.join(stateDir, 'pi.sqlite') });
   const worker = await startSandboxWorker({
     host: '127.0.0.1',
@@ -81,6 +97,9 @@ async function createStack(mode: FixtureMode, opts: { allowUnauthenticated?: boo
       pricing: { input: 1, output: 2 },
       maxTokens: 512,
       budgetUsd: opts.budgetUsd ?? 1,
+      ...(researchEndpoint && researchToken
+        ? { research: { url: researchEndpoint, token: researchToken } }
+        : {}),
     },
   });
   cleanup.push(worker.close);
@@ -154,7 +173,7 @@ async function createStack(mode: FixtureMode, opts: { allowUnauthenticated?: boo
   const plugin = new RemoteTaskActionPlugin({ coordinator, brainStore });
 
   return {
-    root, workspaceRoot, repoRoot, git, baseSha, host, headers, client,
+    root, stateDir, workspaceRoot, repoRoot, git, baseSha, host, headers, client, researchEndpoint, researchToken,
     brainStore, coordinator, edge, cookie, plugin,
     close: async () => {
       for (const fn of cleanup.reverse()) await fn();
@@ -309,4 +328,62 @@ describe('pi-coding delivery end-to-end', () => {
       for (const fn of cleanup.reverse()) await fn();
     }
   }, 30_000);
+
+  it('delivers verified patch with read-only research intermediary sources and keeps bearer out of CLI', async () => {
+    const stack = await createStack('write_proof_with_research', { withResearch: true });
+    try {
+      expect(stack.researchEndpoint).toBeDefined();
+      const unauth = await fetch(stack.researchEndpoint!, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'private', query: 'fixture' }),
+      });
+      expect(unauth.status).toBe(401);
+
+      const submitted = await stack.plugin.execute({
+        actionName: 'remote_task.submit',
+        arguments: {
+          domain: 'coding',
+          prompt: 'Look up private fixture via mcp__neeko__research then create proof.txt containing zero-cost.',
+          request_id: randomUUID(),
+        },
+      });
+      expect(submitted.success, submitted.error).toBe(true);
+      const { jobId } = submitted.data as { jobId: string };
+
+      const task = await waitTerminal(stack, jobId);
+      expect(task.status, JSON.stringify(task)).toBe('completed');
+      expect(task.artifactRefs).toHaveLength(2);
+      const [patch, evidence] = await Promise.all(
+        task.artifactRefs.map((ref) => stack.client.downloadArtifact(jobId, ref)),
+      );
+      const proof = JSON.parse(evidence!.toString()) as {
+        jobId: string;
+        baseSha: string;
+        changedFiles: string[];
+        checks: Array<{ exitCode: number }>;
+        sources: Array<{ url: string; title: string }>;
+        usage: { inputTokens: number; outputTokens: number; costUsdMicros: number };
+        patchSha256: string;
+      };
+      expect(proof).toMatchObject({ jobId, baseSha: stack.baseSha, changedFiles: ['proof.txt'] });
+      expect(proof.checks.map((c) => c.exitCode)).toEqual([0]);
+      expect(proof.sources).toContainEqual({ url: 'private:fixture', title: 'fixture' });
+      expect(proof.usage).toEqual({ inputTokens: 300, outputTokens: 120, costUsdMicros: 540 });
+      expect(task.artifactRefs[0]!.uri).toContain(`#sha256=${proof.patchSha256}`);
+
+      execFileSync('git', ['apply', '--check', '-'], { cwd: stack.repoRoot, input: patch });
+      execFileSync('git', ['apply', '-'], { cwd: stack.repoRoot, input: patch });
+      expect((await fs.readFile(path.join(stack.repoRoot, 'proof.txt'), 'utf8')).trim()).toBe('zero-cost');
+
+      expect(stack.researchToken).toBeDefined();
+      const taskStateDir = path.join(stack.stateDir, 'pi-coding', jobId);
+      for (const configFile of ['mcp.json', 'models.json', 'settings.json'] as const) {
+        const content = await fs.readFile(path.join(taskStateDir, configFile), 'utf8');
+        expect(content, configFile).not.toContain(stack.researchToken!);
+      }
+    } finally {
+      await stack.close();
+    }
+  }, 60_000);
 });

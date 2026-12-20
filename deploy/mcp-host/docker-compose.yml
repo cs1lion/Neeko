@@ -100,6 +100,8 @@ services:
       NEEKO_CODING_OUTPUT_PRICE: ${NEEKO_CODING_OUTPUT_PRICE:-}
       NEEKO_CODING_VERIFIER_URL: ${NEEKO_CODING_VERIFIER_URL:-http://coding-verifier:8790/verify}
       NEEKO_CODING_REPO_ROOT: /repo
+      NEEKO_RESEARCH_TOKEN: ${NEEKO_RESEARCH_TOKEN:-}
+      NEEKO_RESEARCH_URL: ${NEEKO_RESEARCH_URL:-http://coding-research:8787/research}
       NEEKO_MCP_CODING_CLI_BIN: ${NEEKO_MCP_CODING_CLI_BIN:-}
       NEEKO_MCP_CODING_CLI_ARGS_JSON: ${NEEKO_MCP_CODING_CLI_ARGS_JSON:-}
       NEEKO_MCP_CODING_ENV_ALLOWLIST: ${NEEKO_MCP_CODING_ENV_ALLOWLIST:-}
@@ -164,6 +166,40 @@ services:
           # 4g /tmp tmpfs for offline typecheck/test runs.
           cpus: "4.0"
           memory: 6G
+
+  # Optional read-only research intermediary (`--profile research`). Only the
+  # worker and this service share NEEKO_RESEARCH_TOKEN; upstream credentials
+  # and private excerpts stay mounted here, never inside coding-sandbox.
+  coding-research:
+    profiles: ["research"]
+    build:
+      context: ../..
+      dockerfile: deploy/mcp-host/coding-sandbox.Dockerfile
+      target: research
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:nosuid,nodev,size=256m
+    environment:
+      NEEKO_RESEARCH_TOKEN: ${NEEKO_RESEARCH_TOKEN:-}
+      NEEKO_RESEARCH_SEARXNG_URL: ${NEEKO_RESEARCH_SEARXNG_URL:-}
+      NEEKO_RESEARCH_DOC_HOSTS: ${NEEKO_RESEARCH_DOC_HOSTS:-}
+      NEEKO_RESEARCH_PRIVATE_DOCS: ${NEEKO_RESEARCH_PRIVATE_DOCS:-}
+    volumes:
+      - ${NEEKO_RESEARCH_DOCS_PATH:-./research-docs}:/run/neeko-research:ro
+      - ${NEEKO_RESEARCH_SECRETS_PATH:-./research-secrets}:/run/secrets:ro
+    networks:
+      - coding_net
+      - egress_net
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
 
   # CB4A egress proxy (agentgateway): bridges internal `coding_net` to `egress_net`,
   # injects real model/GitHub credentials outside the sandbox, and default-denies

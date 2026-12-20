@@ -4,6 +4,7 @@ import path from 'node:path';
 import { writeDelivery } from './coding-artifacts.js';
 import { startCodingMeter } from './coding-meter.js';
 import { prepareCodingProject } from './coding-project.js';
+import { startCodingResearch } from './coding-research.js';
 import { requestVerification } from './coding-verifier.js';
 import {
   openDriverIndexDb,
@@ -21,7 +22,7 @@ export interface PiCodingConfig {
   readonly pricing: { readonly input: number; readonly output: number };
   readonly maxTokens: number;
   readonly budgetUsd: number;
-  /** Reserved for PR-C read-only research integration. */
+  /** Optional isolated read-only research intermediary endpoint and shared bearer. */
   readonly research?: { readonly url: string; readonly token: string };
 }
 
@@ -110,7 +111,9 @@ export function withPiCoding(
     const update = (patch: Partial<Snapshot>): void => {
       snapshot = save({ ...snapshot, ...patch });
     };
+    const sources: Array<{ url: string; title: string }> = [];
     let meter: Awaited<ReturnType<typeof startCodingMeter>> | undefined;
+    let research: Awaited<ReturnType<typeof startCodingResearch>> | undefined;
     try {
       const { baseSha } = await prepareCodingProject({ repoRoot: config.repoRoot, workspaceDir, signal });
       update({ baseSha, summary: 'Pi coding 正在编辑独立副本' });
@@ -124,18 +127,26 @@ export function withPiCoding(
         onUsage: (usage) => update({ usage }),
         onFailure: (reason) => controller.abort(reason),
       });
+      if (config.research) {
+        research = await startCodingResearch({
+          ...config.research,
+          signal,
+          onSource: (source) => { sources.push(source); },
+        });
+      }
       const summary = await runPiCoding({
         cwd: workspaceDir,
         stateDir: path.join(config.stateDir, 'pi-coding', jobId),
         baseUrl: meter.baseUrl,
         modelId: config.modelId,
+        ...(research ? { researchUrl: research.url } : {}),
         prompt,
         signal,
         onReady: (steer) => { job.steer = steer; },
         onProgress: (tail) => update({ tail }),
       });
       delete job.steer;
-      await meter.close();
+      await Promise.all([meter.close(), research?.close()]);
       signal.throwIfAborted();
       if (!snapshot.usage.inputTokens) throw new Error('meter_missing_usage');
       update({ summary: '正在独立复验补丁', tail: '正在独立复验补丁' });
@@ -155,7 +166,7 @@ export function withPiCoding(
         changedFiles,
         checks,
         usage: snapshot.usage,
-        sources: [],
+        sources,
         patchSha256: createHash('sha256').update(patch).digest('hex'),
       });
       signal.throwIfAborted();
@@ -171,7 +182,7 @@ export function withPiCoding(
       );
     } finally {
       clearTimeout(timer);
-      await meter?.close().catch(() => undefined);
+      await Promise.all([meter?.close().catch(() => undefined), research?.close().catch(() => undefined)]);
       active.delete(jobId);
     }
   }

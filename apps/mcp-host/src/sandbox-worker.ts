@@ -635,6 +635,14 @@ export async function runSandboxWorkerFromEnv(): Promise<void> {
             output: Number(env.NEEKO_CODING_OUTPUT_PRICE),
           },
           verifierUrl: env.NEEKO_CODING_VERIFIER_URL?.trim() || 'http://coding-verifier:8790/verify',
+          ...(env.NEEKO_RESEARCH_TOKEN?.trim()
+            ? {
+                research: {
+                  url: env.NEEKO_RESEARCH_URL?.trim() || 'http://coding-research:8787/research',
+                  token: env.NEEKO_RESEARCH_TOKEN.trim(),
+                },
+              }
+            : {}),
         }
       : undefined;
 

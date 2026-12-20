@@ -17,3 +17,5 @@ devlog
 apps/client/dist
 deploy/mcp-host/repo
 deploy/mcp-host/coding-repo
+deploy/mcp-host/research-docs
+deploy/mcp-host/research-secrets

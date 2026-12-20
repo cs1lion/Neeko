@@ -228,8 +228,8 @@ describe('deploy wiring & production contracts (P0-2 / P0-3 / P0-4)', () => {
     });
   });
 
-  describe('PR-B: pi_coding verifier profile, network isolation & zero OpenCode/research leakage', () => {
-    it('adds AS verifier and pi-coding sources while preserving AS verify-deps and excluding OpenCode/research', () => {
+  describe('PR-B / PR-C: pi_coding verifier & research profiles, network isolation & zero OpenCode leakage', () => {
+    it('adds AS verifier and AS research while preserving AS verify-deps and excluding OpenCode', () => {
       const sandboxDf = fs.readFileSync(path.join(DEPLOY_DIR, 'coding-sandbox.Dockerfile'), 'utf8');
       expect(sandboxDf).toContain('AS verify-deps');
       expect(sandboxDf).toContain('AS verifier');
@@ -250,10 +250,19 @@ describe('deploy wiring & production contracts (P0-2 / P0-3 / P0-4)', () => {
       expect(sandboxDf).toContain('apps/mcp-host/src/coding-project.ts');
       expect(sandboxDf).toContain('apps/mcp-host/src/coding-verifier.ts');
       expect(sandboxDf).toContain('scripts/prepare-coding-store.mjs');
+      expect(sandboxDf).toContain('AS research');
+      const researchStageMatch = sandboxDf.match(
+        /^FROM node:22\.22-slim AS research\b[\s\S]*?(?=^FROM )/m,
+      );
+      expect(researchStageMatch).not.toBeNull();
+      const researchStage = researchStageMatch?.[0] ?? '';
+      expect(researchStage).toContain('apps/mcp-host/src/research-service.ts');
+      expect(researchStage).toContain('apps/mcp-host/src/research-worker.ts');
+      expect(researchStage).toContain('apps/mcp-host/src/auth.ts');
+      expect(researchStage).toMatch(/^USER node\s*$/m);
+      expect(sandboxDf).toContain('apps/mcp-host/src/coding-research.ts');
       expect(sandboxDf).not.toContain('@opencode/cli');
       expect(sandboxDf).not.toContain('neeko-opencode');
-      expect(sandboxDf).not.toContain('coding-research');
-      expect(sandboxDf).not.toContain('research-worker');
 
       const hostDf = fs.readFileSync(path.join(REPO_ROOT, 'apps/mcp-host/Dockerfile'), 'utf8');
       expect(hostDf).toContain('apps/mcp-host/node_modules');
@@ -279,8 +288,32 @@ describe('deploy wiring & production contracts (P0-2 / P0-3 / P0-4)', () => {
       );
       expect(compose).toContain('verifier_net:');
       expect(compose).toContain('coding_store:');
-      expect(compose).not.toContain('coding-research:');
-      expect(compose).not.toContain('NEEKO_RESEARCH_');
+      expect(compose).toContain('coding-research:');
+      expect(compose).toContain('profiles: ["research"]');
+      const researchServiceMatch = compose.match(
+        /^  coding-research:\r?\n[\s\S]*?(?=^  [a-z][a-z0-9-]*:\r?\n|^networks:)/m,
+      );
+      expect(researchServiceMatch).not.toBeNull();
+      const researchService = researchServiceMatch?.[0] ?? '';
+      expect(researchService).toContain('target: research');
+      expect(researchService).toContain('read_only: true');
+      expect(researchService).toContain(':/run/neeko-research:ro');
+      expect(researchService).toContain(':/run/secrets:ro');
+      expect(researchService).toContain('- coding_net');
+      expect(researchService).toContain('- egress_net');
+      expect(researchService).not.toContain('browser_net');
+      expect(researchService).not.toContain('NEEKO_MCP_HOST_AUTH_TOKEN');
+      expect(researchService).not.toContain('NEEKO_MCP_CALLBACK_SECRET');
+      expect(researchService).toMatch(
+        /^\s{4}deploy:\r?\n\s{6}resources:\r?\n\s{8}limits:[\s\S]*?^\s{10}cpus:\s*"1\.0"[\s\S]*?^\s{10}memory:\s*512M\s*$/m,
+      );
+      const sandboxServiceMatch = compose.match(
+        /^  coding-sandbox:\r?\n[\s\S]*?(?=^  [a-z][a-z0-9-]*:\r?\n|^networks:)/m,
+      );
+      expect(sandboxServiceMatch).not.toBeNull();
+      const sandboxService = sandboxServiceMatch?.[0] ?? '';
+      expect(sandboxService).not.toContain('/run/neeko-research');
+      expect(sandboxService).not.toContain('/run/secrets');
       expect(compose).not.toContain('@opencode/cli');
 
       const envExample = fs.readFileSync(path.join(DEPLOY_DIR, '.env.example'), 'utf8');
@@ -288,8 +321,19 @@ describe('deploy wiring & production contracts (P0-2 / P0-3 / P0-4)', () => {
       expect(envExample).toContain('NEEKO_CODING_BUDGET_USD=');
       expect(envExample).toContain('NEEKO_CODING_INPUT_PRICE=');
       expect(envExample).toContain('NEEKO_CODING_OUTPUT_PRICE=');
-      expect(envExample).not.toContain('NEEKO_RESEARCH_');
+      expect(envExample).toContain('NEEKO_RESEARCH_TOKEN=');
+      expect(envExample).toContain('NEEKO_RESEARCH_URL=http://coding-research:8787/research');
+      expect(envExample).toContain('NEEKO_RESEARCH_DOCS_PATH=./research-docs');
+      expect(envExample).toContain('NEEKO_RESEARCH_SECRETS_PATH=./research-secrets');
       expect(envExample).not.toContain('@opencode/cli');
+
+      const dockerignore = fs.readFileSync(path.join(REPO_ROOT, '.dockerignore'), 'utf8');
+      expect(dockerignore).toContain('deploy/mcp-host/research-docs');
+      expect(dockerignore).toContain('deploy/mcp-host/research-secrets');
+
+      const gitignore = fs.readFileSync(path.join(REPO_ROOT, '.gitignore'), 'utf8');
+      expect(gitignore).toContain('/deploy/mcp-host/research-docs/');
+      expect(gitignore).toContain('/deploy/mcp-host/research-secrets/');
     });
   });
 });

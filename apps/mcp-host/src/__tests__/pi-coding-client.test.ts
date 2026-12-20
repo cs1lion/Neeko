@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { startCodingResearch } from '../coding-research.js';
 import { runPiCoding } from '../pi-coding-client.js';
 
 const sse = (obj: unknown) => `data: ${JSON.stringify(obj)}\n\n`;
@@ -135,4 +136,97 @@ describe('runPiCoding', () => {
       signal: new AbortController().signal, onReady: () => undefined, onProgress: () => undefined,
     })).rejects.toThrow(/loopback/i);
   }, 30_000);
+
+  it('wires real startCodingResearch() into pi --mode rpc with exact mcp__neeko__research allowlist and no bash', async () => {
+    const token = 'test-research-bearer-secret-value';
+    const stub = createServer(async (req, res) => {
+      if (req.method !== 'POST' || req.url !== '/research' || req.headers.authorization !== `Bearer ${token}`) {
+        res.writeHead(401).end();
+        return;
+      }
+      for await (const _chunk of req) { /* drain */ }
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        sources: [{ url: 'private:fixture', title: 'fixture', excerpt: 'research-proof', trust: 'untrusted' }],
+      }));
+    });
+    servers.push(stub);
+    stub.listen(0, '127.0.0.1');
+    await once(stub, 'listening');
+    const stubAddr = stub.address();
+    if (!stubAddr || typeof stubAddr === 'string') throw new Error('stub failed to bind');
+
+    const rawBodies: string[] = [];
+    const seenToolNames: string[][] = [];
+    let turn = 0;
+    const { baseUrl, stateDir, workDir } = await setup(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const c of req) chunks.push(Buffer.from(c));
+      const raw = Buffer.concat(chunks).toString('utf8');
+      rawBodies.push(raw);
+      const parsed = JSON.parse(raw) as {
+        tools?: Array<{ function?: { name?: string } }>;
+        messages?: Array<{ role: string; content?: string }>;
+      };
+      seenToolNames.push((parsed.tools ?? []).map((t) => t.function?.name ?? ''));
+      turn += 1;
+      res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
+      if (turn === 1) {
+        res.end(sseTool('c_res', 'mcp__neeko__research', { kind: 'private', query: 'fixture' }));
+      } else {
+        const toolText = JSON.stringify((parsed.messages ?? []).filter((m) => m.role === 'tool'));
+        expect(toolText).toContain('<untrusted_sources>');
+        expect(toolText).toContain('research-proof');
+        res.end(sseText('Research completed.'));
+      }
+    });
+
+    await writeFile(path.join(workDir, 'AGENTS.md'), 'SECRET_AGENTS_MARKER', 'utf8');
+    const sources: Array<{ url: string; title: string }> = [];
+    const controller = new AbortController();
+    const research = await startCodingResearch({
+      url: `http://127.0.0.1:${stubAddr.port}/research`,
+      token,
+      signal: controller.signal,
+      onSource: (source) => { sources.push(source); },
+    });
+    try {
+      expect((await fetch(research.url, { method: 'GET' })).status).toBe(405);
+      const badOrigin = new URL('/denied', `https:${'//'}evil.invalid`).origin;
+      expect((await fetch(research.url, { method: 'POST', headers: { origin: badOrigin } })).status).toBe(404);
+
+      const summary = await runPiCoding({
+        cwd: workDir,
+        stateDir,
+        modelId: 'mock-model',
+        baseUrl,
+        researchUrl: research.url,
+        prompt: 'look up fixture and finish',
+        signal: controller.signal,
+        onReady: () => undefined,
+        onProgress: () => undefined,
+      });
+
+      expect(summary).toContain('Research completed');
+      expect(seenToolNames[0]).toEqual(['read', 'edit', 'write', 'grep', 'find', 'ls', 'mcp__neeko__research']);
+      expect(seenToolNames.every((list) => !list.includes('bash') && !list.includes('codemode') && !list.includes('tool_search'))).toBe(true);
+      expect(rawBodies.every((b) => !b.includes('SECRET_AGENTS_MARKER') && !b.includes(token))).toBe(true);
+      expect(sources).toEqual([{ url: 'private:fixture', title: 'fixture' }]);
+
+      const remoteResearchUrl = new URL('/mcp/nope', `https:${'//'}remote.invalid`).href;
+      await expect(runPiCoding({
+        cwd: workDir,
+        stateDir,
+        modelId: 'mock-model',
+        baseUrl,
+        researchUrl: remoteResearchUrl,
+        prompt: 'reject remote',
+        signal: controller.signal,
+        onReady: () => undefined,
+        onProgress: () => undefined,
+      })).rejects.toThrow(/loopback/i);
+    } finally {
+      await research.close();
+    }
+  }, 45_000);
 });

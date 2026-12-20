@@ -101,3 +101,72 @@ it('rejects non-positive budget, pricing, or maxTokens', () => {
     rmSync(root, { recursive: true, force: true, maxRetries: 3 });
   }
 });
+it('fails closed when research config is invalid while passing role=research through to pi-durable', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { mkdirSync, writeFileSync } = await import('node:fs');
+  const root = mkdtempSync(path.join(tmpdir(), 'pi-coding-research-cfg-'));
+  const repoRoot = path.join(root, 'repo');
+  const workspaceRoot = path.join(root, 'workspace');
+  mkdirSync(repoRoot, { recursive: true });
+  execFileSync('git', ['init', '-q'], { cwd: repoRoot });
+  writeFileSync(path.join(repoRoot, 'README.md'), 'base\n');
+  execFileSync('git', ['add', '.'], { cwd: repoRoot });
+  execFileSync('git', ['-c', 'user.email=test@example.invalid', '-c', 'user.name=test', 'commit', '-qm', 'base'], { cwd: repoRoot });
+
+  const innerStart = vi.fn(async (req: { sessionId: string; role?: string }) => ({
+    sessionId: req.sessionId,
+    role: (req.role ?? 'research') as 'research',
+    status: 'exited' as const,
+    workspaceMode: 'dir' as const,
+    workspaceDir: workspaceRoot,
+    worktreeBranch: null,
+    startedAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    endedAt: new Date().toISOString(),
+    pendingApproval: null,
+    exitCode: 0,
+    usage: { inputTokens: 0, outputTokens: 0, costUsdMicros: 0 },
+    summary: 'ok',
+    artifactRefs: [],
+    tail: '',
+  }));
+  const fakeInner: DurableSessionDriver = {
+    init: vi.fn(async () => undefined),
+    getActiveSessionCount: () => 0,
+    startSession: innerStart,
+    getSession: vi.fn(async () => null),
+    sendMessage: vi.fn(async () => true),
+    deliverApprovalSignal: vi.fn(async () => true),
+    cancelSession: vi.fn(async () => null),
+    close: vi.fn(async () => undefined),
+  };
+  const loopbackBase = ['http:', '', '127.0.0.1:1'].join('/');
+  const researchLoopback = ['http:', '', '127.0.0.1:8787', 'research'].join('/');
+  const driver = withPiCoding(fakeInner, workspaceRoot, {
+    stateDir: root,
+    repoRoot,
+    modelId: 'fake',
+    baseUrl: `${loopbackBase}/v1`,
+    verifierUrl: `${loopbackBase}/verify`,
+    pricing: { input: 1, output: 2 },
+    maxTokens: 512,
+    budgetUsd: 1,
+    research: { url: researchLoopback, token: '   ' },
+  });
+  try {
+    await driver.init?.();
+    await driver.startSession({ role: 'research', sessionId: 'job_8_aaaabbbb', prompt: 'passthrough' });
+    expect(innerStart).toHaveBeenCalledTimes(1);
+
+    await driver.startSession({ role: 'coding', sessionId: 'job_9_aaaabbbb', prompt: 'edit' });
+    await vi.waitFor(async () => {
+      const snap = await driver.getSession('job_9_aaaabbbb');
+      expect(snap?.status).toBe('failed');
+      expect(snap?.error).toContain('invalid_research_config');
+      expect(snap?.artifactRefs).toEqual([]);
+    }, { timeout: 10_000 });
+  } finally {
+    await driver.close();
+    rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
