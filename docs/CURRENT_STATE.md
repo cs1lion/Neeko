@@ -2,11 +2,11 @@
 
 > **Rule**: Strictly ≤80 lines. Update at the end of every session/PR so any new session recovers exact progress in <2 minutes.
 
-- **Last Updated**: 2026-12-20 (`main` @ `7b3826e`; PR #128, #129, #130, #134, #135, #121, #120, #136, #123 all MERGED, remote CI green).
-- **Active Plan**: Local 0-CU consolidation — run real-device QA (iPhone Safari & desktop) on merged `main` (`#110` + `#125` + `#128` + `#129/#130` + `#121/#120/#123` + `#104` lip-sync), then start next-phase multi-InstaBox architecture upgrade.
-- **Current Slice**: docs refresh to `main@7b3826e` post-PR triage (#115/#116 closed, self-awareness stack #119–#133 parked as Draft, motion pack 34 → 39 slots merged).
+- **Last Updated**: 2026-12-21 (`main` @ `f90f0e7`; multi-box slices PR `#139` M-1/M-3, `#141` M-1.5, `#142` M-2, `#143` M-4 all MERGED with double-green CI; obsolete Draft PRs `#119/#122/#127/#131/#132/#133` closed).
+- **Active Plan**: Multi-box deployment readiness — align the 5-item operator checklist, provision 3 InstaBoxes + Tailscale mesh + Simular Box, run full-feature QA, and produce debut intro video (`《Neeko 自我介绍视频》`).
+- **Current Slice**: docs & `.env.example` / `deploy/mcp-host/.env.example` closure post-M-4 merge.
 - **Project Board (SSOT)**: [Neeko Evolution Board #1](https://github.com/users/cs1lion/projects/1) (sync at M-stage milestones per D-07)
-- **Green Gate Baseline**: measured on PR #123 (`7b3826e`) remote CI: `Repository hygiene` PASS (10s); `Typecheck, test, eval & client build` PASS (5m59s). Local: `typecheck` 15/15 PASS, `lint:arch` 14/14 PASS, `check-capabilities` 32/32 PASS (39 slots), `vitest` 231/231 files (1,466/1,466 tests) PASS (3 high-IO `apps/mcp-host` tests rerun isolated).
+- **Green Gate Baseline**: measured on PR `#143` (`f90f0e7`) remote CI: `Repository hygiene` PASS (9s); `Typecheck, test, eval & client build` PASS (4m19s). Local: `typecheck` 16/16 PASS (incl. `@neeko/model-gateway`), `lint:arch` 14/14 PASS, `ci:hygiene` PASS (1,227 files), `@neeko/client build` PASS (868ms; `SelfAwarenessDrawer` 17.41 kB / 5.12 kB gzip), `self-awareness-drawer.test.tsx` 4/4 PASS, `vitest` 237/237 files (1,518/1,518 tests; 2 Windows undici `bad port` tests rerun isolated 17/17 PASS), `eval:unit` PASS.
 - **Workspace Snapshot**:
   - `D:\Neeko-project` tracks `main` — untracked `.tmp_*.py`, `.trae/`, `walk35.cjs`, and local handoff docs left untouched.
   - `D:\Neeko-project-lab` (`feat/neeko-v1-lab-drop`, `2611bd9`) — archived prototypes/evals (`director-v1`, `viseme-tcn-v2`, `jev-replay`, `lora-v2..v7`); `CONTINUOUS_LOOP.md` updated to on-demand shutdown rule.
@@ -35,9 +35,14 @@
   - #128 (`70728f2`) Porcelain Cream Atelier UI/UX upgrade + model switcher popover; #129 (`1193806`) `@neeko/model-pool` quota pool & free TinyFish `web.search`; #130 (`4e05156`) persisted AI primary model view/switch.
   - #134 (`7cf0b5b`) PC-cloud `/src:ro` manifest staging + fail-safe coding workspace GC CLI (`coding-gc.ts`); #135 (`4d7de16`) pluggable `local|daytona|hybrid` `CodingExecutor` (default `local`) + bounded `409 verifier_busy` retry (`5536133` records review & `/daytona` enablement checklist).
   - #121 (`62eedeb`) `recenter_hips_horizontal` + closed-loop `idle_relaxed_shift`; #120 (`649d876`) 3 re-baked gestures + 3 new micro-actions (`drink_sip`, `sigh_relax`, `listen_head_tilt`); #136 (`f4ada2a`) CI hotfix (#120 `KNOWN_MOTION_LABELS` + `coding-gc` test parent dir mtime); #123 (`7b3826e`) `read_note_nod` + `tilt_head_curious` (34 → **39** slots, net -40.8 KiB VRMA).
+  - #139 (`45e34ff`) **M-1 & M-3** multi-host `HostRegistry`/`TaskRouter` (`INV-01` sticky routing, `INV-02` single-writer `self_dev`), per-host HMAC (`NEEKO_MCP_CALLBACK_SECRETS_JSON`), Simular Box `native_mcp_computer` (`0600` token provider, `trustRemoteReadOnlyHints: false`, `DeferredApproval.takeoverUrl`).
+  - #141 (`e368ace`) **M-1.5** 10 multi-box/quota OTel attrs (`@opentelemetry/api` pinned `1.9.0`), hardened redaction (`dtn_`/`ibp_`/`ibk_`/`AIza`/`ya29.`/`1//`/`takeoverUrl`), numeric-only `TelemetryDigestor`, offline trajectory eval (`tests/eval/multibox-trajectory-eval.test.ts`).
+  - #142 (`ef6b53b`) **M-2** `@neeko/model-gateway` (`:4102`, dual-token `timingSafeEqual`, proxy blocked on `/internal/*`/`/health/quota`/`decision`, 400/safety no-failover, SSE no-retry post-first-chunk), Brain/Gateway `NEEKO_MODEL_GATEWAY_URL` hooks, `/neeko` + `/github` + `/daytona` `agentgateway.yaml` (validated v1.8.1).
+  - #143 (`f90f0e7`) **M-4** Porcelain Cream read-only `SelfAwarenessDrawer` (`lazy()`, `--neeko-*` tokens, MindMem+ 21 slots + provenance + residue + history) & native `GET /api/room/self-awareness` mount in `GatewayServer` (zero PNGs, zero `governed-brain.ts` hijack).
 - **Closed / Parked PRs**:
   - **Closed (lab-archived)**: `#115` DirectorNet-V1 (0 callers, lost to rules), `#116` Viseme TCN V2 (347 KiB static bundle, >1M MACs/frame, `#104` 1.7 KB MFCC stronger).
-  - **Draft / Parked**: `#119/#122/#127/#131/#132/#133` self-awareness stack — deferred pending `SOUL.md + MindMem+` real-device QA & architecture upgrade (chat regex hijack, old dark UI, 3.11 MB PNGs to prune before re-opening).
+  - **Closed (superseded by `#143`)**: `#119/#122/#127/#131/#132/#133` old self-awareness Draft stack.
+  - **Open (untouched)**: `#138` (`feat/procedural-gestures`).
 
 ## 2. Local Lab / Colab Snapshot (NOT in runtime)
 - **Colab**: `111.50 CU / 0 active` (2026-12-20 18:27 CST snapshot; not re-queried since). `CONTINUOUS_LOOP.md` now enforces on-demand stop-immediately-after-download (`Usage=0`).
@@ -46,9 +51,9 @@
 - **Round-37 offline audition (`v3-loft`)**: `thumb40b` fixed `takeId===3` (thumb-to-finger gap 5.75 mm → 2.14 mm, `cuts=0`); runtime overlay shipped via #125.
 
 ## 3. Next 30-Min Entry
-1. Real-device QA (iPhone Safari & desktop) on merged `main @ 7b3826e`: verify #110 pose/wrists + #125 hands/secondary motion + #128 Porcelain Cream UI + #129/#130 model pool + #121/#120/#123 39-slot motions + #104 lip-sync (`SOUL.md + MindMem+` 21 slots).
-2. Design next-phase **multi-InstaBox architecture** (Box A persistent brain/single-writer `memory.sqlite` + Box B burst coding/`Dreaming`/CPU INT8 ONNX semantic mid-clock with Fail-Open fallback).
-3. Daytona/hybrid cloud coding stays off (`local` default) until `/daytona` route is added to `deploy/mcp-host/agentgateway.yaml`, Org Secret is provisioned, and GC CLI gets external scheduling.
+1. Align the 5-item operator launch checklist (3 unique InstaBox emails + API keys + Tailscale auth key, Google Key A 53 B check / separate GCP projects, Feishu webhook creds, Fish TTS/ASR env values, Simular Box key / OAuth token file).
+2. Provision & deploy 3 InstaBoxes (`neeko` control box w/ `:4102`, `worker-a`, `worker-b` zero vendor keys) over Tailscale + attach Simular Box (`native_mcp_computer`).
+3. Run live full-feature QA (3D room, voice, model pool, MindMem+ 21 slots, M-4 drawer, Feishu webhook, multi-host dispatch) and shoot debut `《Neeko 自我介绍视频》`.
 
 ## 4. Reserved Span Inventory
 - Emitted now: `neeko.client.turn`, `neeko.im.turn`, `neeko.system.turn`, `neeko.voice.turn`, `gen_ai.chat`, `gen_ai.tool.call`, `neeko.mcp.execute`, `neeko.mcp.callback`, `neeko.memory.retrieve`, `neeko.memory.consolidate`, `neeko.jev.route`, `neeko.embodiment.act`.
