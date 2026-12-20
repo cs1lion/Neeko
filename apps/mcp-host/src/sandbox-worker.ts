@@ -5,7 +5,13 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { ExecutionVerificationProfileSchema } from '@neeko/protocol';
+import { parseCodingExecutorMode } from './coding-executor.js';
 import { isDeniedChildEnvName, sanitizeChildEnv } from './coding-runner.js';
+import {
+  clampDaytonaTtlMinutes,
+  isDaytonaConfigured,
+  type DaytonaExecutorConfig,
+} from './daytona-coding-executor.js';
 import { withPiCoding, type PiCodingConfig } from './pi-coding-driver.js';
 import {
   PiDurableSessionDriver,
@@ -122,17 +128,26 @@ export async function startSandboxWorker(
   options: SandboxWorkerOptions,
 ): Promise<RunningSandboxWorker> {
   const workspaceRoot = path.resolve(options.workspaceRoot);
+  const maxConcurrent = Math.max(1, options.maxConcurrentJobs ?? 2);
   if (options.piCoding) {
     if (!options.driver) {
       throw new Error('pi_coding requires pi_durable for non-coding roles');
     }
-    options = { ...options, driver: withPiCoding(options.driver, workspaceRoot, options.piCoding) };
+    const resolvedPiCoding: PiCodingConfig = {
+      ...options.piCoding,
+      localMaxConcurrent: options.piCoding.localMaxConcurrent ?? maxConcurrent,
+      onLog: options.piCoding.onLog ?? options.onLog,
+    };
+    options = {
+      ...options,
+      piCoding: resolvedPiCoding,
+      driver: withPiCoding(options.driver, workspaceRoot, resolvedPiCoding),
+    };
   }
   const logRoot = path.join(workspaceRoot, '.logs');
   fs.mkdirSync(logRoot, { recursive: true });
 
   const jobs = new Map<string, SandboxJob>();
-  const maxConcurrent = Math.max(1, options.maxConcurrentJobs ?? 2);
   const defaultTimeoutMs = Math.max(1_000, options.defaultTimeoutMs ?? 30 * 60_000);
   const argsTemplate = options.argsTemplate ?? ['{{prompt}}'];
   const log = options.onLog ?? ((line: string) => console.log(`[sandbox-worker] ${line}`));
@@ -367,6 +382,10 @@ export async function startSandboxWorker(
           verificationProfile?: unknown;
           timeoutMs?: unknown;
           budgetUsd?: unknown;
+          executor?: unknown;
+          isolation?: unknown;
+          repoUrl?: unknown;
+          requiresResearch?: unknown;
         };
         try {
           body = JSON.parse((await readBody(req)).toString('utf8')) as typeof body;
@@ -415,8 +434,57 @@ export async function startSandboxWorker(
           }
           budgetUsd = body.budgetUsd;
         }
+        let executor: 'local' | 'daytona' | undefined;
+        if (body.executor !== undefined) {
+          if (body.executor !== 'local' && body.executor !== 'daytona') {
+            sendJson(res, 400, { error: 'executor must be local or daytona' });
+            return;
+          }
+          executor = body.executor;
+        }
+        let isolation: 'local' | 'cloud' | undefined;
+        if (body.isolation !== undefined) {
+          if (body.isolation !== 'local' && body.isolation !== 'cloud') {
+            sendJson(res, 400, { error: 'isolation must be local or cloud' });
+            return;
+          }
+          isolation = body.isolation;
+        }
+        let repoUrl: string | undefined;
+        if (body.repoUrl !== undefined) {
+          if (
+            typeof body.repoUrl !== 'string' ||
+            body.repoUrl.trim().length === 0 ||
+            body.repoUrl.trim().length > 2048
+          ) {
+            sendJson(res, 400, { error: 'repoUrl must be a non-empty string up to 2048 chars' });
+            return;
+          }
+          repoUrl = body.repoUrl.trim();
+        }
+        let requiresResearch: boolean | undefined;
+        if (body.requiresResearch !== undefined) {
+          if (typeof body.requiresResearch !== 'boolean') {
+            sendJson(res, 400, { error: 'requiresResearch must be a boolean' });
+            return;
+          }
+          requiresResearch = body.requiresResearch;
+        }
+        const localCodingCap = Math.max(1, options.piCoding?.localMaxConcurrent ?? maxConcurrent);
+        const daytonaReady =
+          isDaytonaConfigured(options.piCoding?.daytona) || Boolean(options.piCoding?.executor);
+        const daytonaCodingCap = Math.max(1, options.piCoding?.daytona?.maxConcurrent ?? 4);
+        const isHybridCoding =
+          options.piCoding?.executorMode === 'hybrid' && role === 'coding' && daytonaReady;
+        const isDaytonaCoding =
+          options.piCoding?.executorMode === 'daytona' && role === 'coding' && daytonaReady;
+        const effectiveMaxConcurrent = isHybridCoding
+          ? localCodingCap + daytonaCodingCap
+          : isDaytonaCoding
+            ? daytonaCodingCap
+            : maxConcurrent;
         const existing = await options.driver.getSession(sessionId);
-        if (!existing && totalActiveCount() >= maxConcurrent) {
+        if (!existing && totalActiveCount() >= effectiveMaxConcurrent) {
           sendJson(res, 429, { accepted: false, error: 'sandbox_busy' });
           return;
         }
@@ -441,6 +509,10 @@ export async function startSandboxWorker(
           ...(parsedProfile?.success ? { verificationProfile: parsedProfile.data } : {}),
           timeoutMs,
           ...(budgetUsd !== undefined ? { budgetUsd } : {}),
+          ...(executor !== undefined ? { executor } : {}),
+          ...(isolation !== undefined ? { isolation } : {}),
+          ...(repoUrl !== undefined ? { repoUrl } : {}),
+          ...(requiresResearch !== undefined ? { requiresResearch } : {}),
         });
         sendJson(res, 200, { accepted: true, ...snap });
         return;
@@ -572,6 +644,102 @@ export async function startSandboxWorker(
   };
 }
 
+function parseOptionalPositiveInt(raw: string | undefined, max?: number): number | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed) return undefined;
+  const parsed = Number(trimmed);
+  if (!Number.isSafeInteger(parsed) || parsed <= 0) {
+    throw new Error(`expected positive integer, got: ${raw}`);
+  }
+  return max !== undefined ? Math.min(max, parsed) : parsed;
+}
+
+export function buildPiCodingConfigFromEnv(
+  env: NodeJS.ProcessEnv,
+  piStateDir: string,
+  defaultLocalMaxConcurrent = 2,
+): PiCodingConfig {
+  const executorMode = parseCodingExecutorMode(env.NEEKO_CODING_EXECUTOR);
+  const repoUrl = env.NEEKO_CODING_REPO_URL?.trim() || undefined;
+  const localMaxConcurrent =
+    parseOptionalPositiveInt(env.NEEKO_CODING_LOCAL_MAX_CONCURRENT) ??
+    Math.max(1, defaultLocalMaxConcurrent);
+  const daytonaApiKey = env.NEEKO_DAYTONA_API_KEY?.trim() || env.DAYTONA_API_KEY?.trim() || undefined;
+  const daytonaApiUrl = env.NEEKO_DAYTONA_API_URL?.trim() || env.DAYTONA_API_URL?.trim() || undefined;
+  const daytonaTarget = env.NEEKO_DAYTONA_TARGET?.trim() || env.DAYTONA_TARGET?.trim() || undefined;
+  const daytonaSnapshot = env.NEEKO_DAYTONA_SNAPSHOT?.trim() || undefined;
+  const daytonaLanguage = env.NEEKO_DAYTONA_LANGUAGE?.trim() || undefined;
+  const daytonaTtlMinutes = env.NEEKO_DAYTONA_TTL_MINUTES?.trim()
+    ? clampDaytonaTtlMinutes(parseOptionalPositiveInt(env.NEEKO_DAYTONA_TTL_MINUTES))
+    : undefined;
+  const daytonaMaxConcurrent = parseOptionalPositiveInt(env.NEEKO_DAYTONA_MAX_CONCURRENT, 32);
+  const daytonaModelBaseUrl = env.NEEKO_DAYTONA_MODEL_BASE_URL?.trim() || undefined;
+  const daytonaModelId = env.NEEKO_DAYTONA_MODEL_ID?.trim() || undefined;
+  const daytonaModelSecretName = env.NEEKO_DAYTONA_MODEL_SECRET_NAME?.trim() || undefined;
+  const daytonaModelSecretEnv = env.NEEKO_DAYTONA_MODEL_SECRET_ENV?.trim() || undefined;
+  const daytonaModelApiKey = env.NEEKO_DAYTONA_MODEL_API_KEY?.trim() || undefined;
+  // Opt-in ONLY for Daytona Tier 3+. Keep undefined by default (Tier 1/2 HTTP 400).
+  const daytonaDomainAllowList = env.NEEKO_DAYTONA_DOMAIN_ALLOW_LIST?.trim() || undefined;
+  const daytonaAgentCommand = env.NEEKO_DAYTONA_AGENT_CMD?.trim() || undefined;
+
+  const hasAnyDaytonaField = Boolean(
+    daytonaApiKey ||
+      daytonaApiUrl ||
+      daytonaTarget ||
+      daytonaSnapshot ||
+      daytonaModelBaseUrl ||
+      daytonaModelSecretName ||
+      daytonaModelApiKey ||
+      daytonaDomainAllowList ||
+      daytonaAgentCommand,
+  );
+  const daytona: DaytonaExecutorConfig | undefined = hasAnyDaytonaField
+    ? {
+        ...(daytonaApiKey ? { apiKey: daytonaApiKey } : {}),
+        ...(daytonaApiUrl ? { apiUrl: daytonaApiUrl } : {}),
+        ...(daytonaTarget ? { target: daytonaTarget } : {}),
+        ...(daytonaSnapshot ? { snapshot: daytonaSnapshot } : {}),
+        ...(daytonaLanguage ? { language: daytonaLanguage } : {}),
+        ...(daytonaTtlMinutes !== undefined ? { ttlMinutes: daytonaTtlMinutes } : {}),
+        ...(daytonaMaxConcurrent !== undefined ? { maxConcurrent: daytonaMaxConcurrent } : {}),
+        ...(repoUrl ? { repoUrl } : {}),
+        ...(daytonaModelBaseUrl ? { modelBaseUrl: daytonaModelBaseUrl } : {}),
+        ...(daytonaModelId ? { modelId: daytonaModelId } : {}),
+        ...(daytonaModelSecretName ? { modelSecretName: daytonaModelSecretName } : {}),
+        ...(daytonaModelSecretEnv ? { modelSecretEnv: daytonaModelSecretEnv } : {}),
+        ...(daytonaModelApiKey ? { modelApiKey: daytonaModelApiKey } : {}),
+        ...(daytonaDomainAllowList ? { domainAllowList: daytonaDomainAllowList } : {}),
+        ...(daytonaAgentCommand ? { agentCommand: daytonaAgentCommand } : {}),
+      }
+    : undefined;
+
+  return {
+    repoRoot: env.NEEKO_CODING_REPO_ROOT?.trim() || '/repo',
+    stateDir: piStateDir,
+    baseUrl: env.NEEKO_CODING_MODEL_BASE_URL?.trim() || '',
+    modelId: env.NEEKO_CODING_MODEL_ID?.trim() || '',
+    maxTokens: Number(env.NEEKO_CODING_MAX_TOKENS || 4096),
+    budgetUsd: Number(env.NEEKO_CODING_BUDGET_USD),
+    pricing: {
+      input: Number(env.NEEKO_CODING_INPUT_PRICE),
+      output: Number(env.NEEKO_CODING_OUTPUT_PRICE),
+    },
+    verifierUrl: env.NEEKO_CODING_VERIFIER_URL?.trim() || 'http://coding-verifier:8790/verify',
+    executorMode,
+    localMaxConcurrent,
+    ...(repoUrl ? { repoUrl } : {}),
+    ...(daytona ? { daytona } : {}),
+    ...(env.NEEKO_RESEARCH_TOKEN?.trim()
+      ? {
+          research: {
+            url: env.NEEKO_RESEARCH_URL?.trim() || 'http://coding-research:8787/research',
+            token: env.NEEKO_RESEARCH_TOKEN.trim(),
+          },
+        }
+      : {}),
+  };
+}
+
 /** Container entrypoint (`coding-sandbox.Dockerfile` CMD). */
 export async function runSandboxWorkerFromEnv(): Promise<void> {
   const token = process.env.NEEKO_SANDBOX_WORKER_TOKEN?.trim() ?? '';
@@ -621,29 +789,10 @@ export async function runSandboxWorkerFromEnv(): Promise<void> {
   if (engine !== 'pi_durable' && engine !== 'pi_coding') {
     throw new Error('invalid sandbox engine');
   }
+  const maxConcurrentJobs = Math.max(1, Number(env.NEEKO_SANDBOX_MAX_CONCURRENT_JOBS ?? 2) || 2);
   const piCoding: PiCodingConfig | undefined =
     engine === 'pi_coding'
-      ? {
-          repoRoot: env.NEEKO_CODING_REPO_ROOT?.trim() || '/repo',
-          stateDir: piStateDir,
-          baseUrl: env.NEEKO_CODING_MODEL_BASE_URL?.trim() || '',
-          modelId: env.NEEKO_CODING_MODEL_ID?.trim() || '',
-          maxTokens: Number(env.NEEKO_CODING_MAX_TOKENS || 4096),
-          budgetUsd: Number(env.NEEKO_CODING_BUDGET_USD),
-          pricing: {
-            input: Number(env.NEEKO_CODING_INPUT_PRICE),
-            output: Number(env.NEEKO_CODING_OUTPUT_PRICE),
-          },
-          verifierUrl: env.NEEKO_CODING_VERIFIER_URL?.trim() || 'http://coding-verifier:8790/verify',
-          ...(env.NEEKO_RESEARCH_TOKEN?.trim()
-            ? {
-                research: {
-                  url: env.NEEKO_RESEARCH_URL?.trim() || 'http://coding-research:8787/research',
-                  token: env.NEEKO_RESEARCH_TOKEN.trim(),
-                },
-              }
-            : {}),
-        }
+      ? buildPiCodingConfigFromEnv(env, piStateDir, maxConcurrentJobs)
       : undefined;
 
   const worker = await startSandboxWorker({
@@ -654,12 +803,15 @@ export async function runSandboxWorkerFromEnv(): Promise<void> {
     bin: bin || process.execPath,
     argsTemplate,
     envAllowlist,
-    maxConcurrentJobs: Number(process.env.NEEKO_SANDBOX_MAX_CONCURRENT_JOBS ?? 2),
+    maxConcurrentJobs,
     defaultTimeoutMs: Number(process.env.NEEKO_SANDBOX_JOB_TIMEOUT_MS ?? 30 * 60_000),
     ...(driver ? { driver } : {}),
     ...(piCoding ? { piCoding } : {}),
   });
-  console.log(`[sandbox-worker] listening on ${worker.url} (driver=${driverMode}, engine=${engine})`);
+  console.log(
+    `[sandbox-worker] listening on ${worker.url} (driver=${driverMode}, engine=${engine}` +
+      `${piCoding ? `, executor=${piCoding.executorMode ?? 'local'}` : ''})`,
+  );
 
   let shuttingDown = false;
   const shutdown = (signal: string): void => {

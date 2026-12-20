@@ -136,6 +136,8 @@ RUN mkdir -p /app/apps/mcp-host/node_modules/@neeko \
 # Only the execution-side sources — the control plane (mcp-server/job-manager/
 # auth/callbacks) is deliberately absent from this image.
 COPY apps/mcp-host/src/coding-runner.ts \
+  apps/mcp-host/src/coding-executor.ts \
+  apps/mcp-host/src/daytona-coding-executor.ts \
   apps/mcp-host/src/coding-artifacts.ts \
   apps/mcp-host/src/coding-meter.ts \
   apps/mcp-host/src/coding-project.ts \

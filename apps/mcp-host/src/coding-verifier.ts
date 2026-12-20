@@ -15,15 +15,116 @@ const result = z.object({
   checks: z.array(z.object({command: z.array(z.string()).min(1), exitCode: z.literal(0), output: z.string()})).min(1),
 });
 
-export async function requestVerification(url: string, jobId: string, baseSha: string, signal: AbortSignal) {
-  const response = await fetch(url, {
-    method: 'POST', redirect: 'error', signal, headers: {'content-type': 'application/json'},
-    body: JSON.stringify({ jobId, baseSha }),
+export interface VerificationRequestOptions {
+  /** Total busy-wait budget in ms for HTTP 409 `verifier_busy` retries (default 10 min). */
+  readonly busyRetryTimeoutMs?: number;
+  /** Initial backoff delay in ms on first `409 verifier_busy` (default 250 ms). */
+  readonly busyRetryInitialDelayMs?: number;
+  /** Maximum backoff delay cap in ms between retries (default 2500 ms). */
+  readonly busyRetryMaxDelayMs?: number;
+  /** Optional observer invoked before sleeping on each `409 verifier_busy` retry. */
+  readonly onBusyRetry?: (info: {
+    readonly attempt: number;
+    readonly delayMs: number;
+    readonly elapsedMs: number;
+  }) => void;
+}
+
+const DEFAULT_BUSY_RETRY_TIMEOUT_MS = 10 * 60_000;
+const DEFAULT_BUSY_RETRY_INITIAL_DELAY_MS = 250;
+const DEFAULT_BUSY_RETRY_MAX_DELAY_MS = 2_500;
+
+function nonNegativeFinite(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) && value >= 0 ? value : fallback;
+}
+
+function abortReason(signal: AbortSignal): unknown {
+  return signal.reason ?? new DOMException('The operation was aborted.', 'AbortError');
+}
+
+function sleepWithAbort(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) {
+    return Promise.reject(abortReason(signal));
+  }
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      reject(abortReason(signal));
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener('abort', onAbort, { once: true });
   });
-  if (!response.ok) throw new Error(`verification_failed: ${(await response.text()).slice(0, 1000)}`);
-  const verified = result.parse(await response.json());
-  if (verified.jobId !== jobId || verified.baseSha !== baseSha) throw new Error('verification_mismatch');
-  return verified;
+}
+
+function isVerifierBusyResponse(status: number, bodyText: string): boolean {
+  return status === 409 && bodyText.includes('verifier_busy');
+}
+
+export async function requestVerification(
+  url: string,
+  jobId: string,
+  baseSha: string,
+  signal: AbortSignal,
+  options: VerificationRequestOptions = {},
+) {
+  const busyRetryTimeoutMs = nonNegativeFinite(
+    options.busyRetryTimeoutMs,
+    DEFAULT_BUSY_RETRY_TIMEOUT_MS,
+  );
+  const initialDelayMs = nonNegativeFinite(
+    options.busyRetryInitialDelayMs,
+    DEFAULT_BUSY_RETRY_INITIAL_DELAY_MS,
+  );
+  const maxDelayMs = Math.max(
+    initialDelayMs,
+    nonNegativeFinite(options.busyRetryMaxDelayMs, DEFAULT_BUSY_RETRY_MAX_DELAY_MS),
+  );
+  const payload = JSON.stringify({ jobId, baseSha });
+  const startedAt = Date.now();
+  const deadline = startedAt + busyRetryTimeoutMs;
+
+  for (let attempt = 0; ; attempt += 1) {
+    signal.throwIfAborted();
+    const response = await fetch(url, {
+      method: 'POST', redirect: 'error', signal, headers: {'content-type': 'application/json'},
+      body: payload,
+    });
+    if (response.ok) {
+      const verified = result.parse(await response.json());
+      if (verified.jobId !== jobId || verified.baseSha !== baseSha) {
+        throw new Error('verification_mismatch');
+      }
+      return verified;
+    }
+
+    const bodyText = (await response.text()).slice(0, 1000);
+    if (!isVerifierBusyResponse(response.status, bodyText)) {
+      throw new Error(`verification_failed: ${bodyText}`);
+    }
+
+    signal.throwIfAborted();
+    const now = Date.now();
+    const remainingMs = deadline - now;
+    if (remainingMs <= 0) {
+      throw new Error(`verification_failed: ${bodyText}`);
+    }
+
+    const baseDelayMs = Math.min(maxDelayMs, initialDelayMs * 2 ** Math.min(attempt, 30));
+    const jitteredDelayMs = Math.min(
+      maxDelayMs,
+      Math.round(baseDelayMs * (0.75 + Math.random() * 0.5)),
+    );
+    const delayMs = Math.min(remainingMs, jitteredDelayMs);
+    options.onBusyRetry?.({
+      attempt: attempt + 1,
+      delayMs,
+      elapsedMs: Math.max(0, now - startedAt),
+    });
+    await sleepWithAbort(delayMs, signal);
+  }
 }
 
 // Dedicated internal network. The agent cannot supply a command, repository or destination.
