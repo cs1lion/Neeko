@@ -6,7 +6,6 @@ import { GatewayServer } from '../gateway-server.js';
 import { OwnerAuthManager } from '../owner-auth.js';
 import {
   SELF_AWARENESS_ROOM_ROUTE,
-  tryHandleSelfAwarenessRoute,
   type SelfAwarenessViewResponse,
 } from '../self-awareness-proxy.js';
 
@@ -174,14 +173,6 @@ describe('Gateway self-awareness read-only proxy (/api/room/self-awareness)', ()
       ownerAuth,
       host: '127.0.0.1',
       port: 0,
-      onExtraRoute: (req, res, url) =>
-        tryHandleSelfAwarenessRoute({
-          req,
-          res,
-          url,
-          ownerAuth,
-          brainTransport: transport,
-        }),
     });
     const gwAddr = await gatewayServer.start();
     gatewayUrl = gwAddr.url;
@@ -281,14 +272,6 @@ describe('Gateway self-awareness read-only proxy (/api/room/self-awareness)', ()
       ownerAuth: devAuth,
       host: '127.0.0.1',
       port: 0,
-      onExtraRoute: (req, res, url) =>
-        tryHandleSelfAwarenessRoute({
-          req,
-          res,
-          url,
-          ownerAuth: devAuth,
-          brainTransport: minimalTransport,
-        }),
     });
     try {
       const addr = await bareGateway.start();
