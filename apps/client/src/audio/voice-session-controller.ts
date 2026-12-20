@@ -17,6 +17,8 @@ import { buildRelativeWsUrl } from '../live/gateway-client.js';
 import { createW3CTraceparent } from '../live/traceparent.js';
 import { VoiceWsClient, type BinarySocketLike, type VoiceServerEnvelope } from '../live/voice-ws-client.js';
 import { AudioLipSyncSampler, type LipSyncSampleMutable } from './audio-lipsync.js';
+import { VisemeCausalLipSyncAdapter } from './viseme-causal-adapter.js';
+import { loadVisemeCausalV3Weights } from './viseme-causal-loader.js';
 import {
   DEFAULT_NEEKO_VOICE_PROFILE_URL,
   loadNeekoVoiceProfile,
@@ -141,6 +143,14 @@ export interface VoiceSessionControllerOptions {
   readonly workletVersionTag?: string;
   readonly readyTimeoutMs?: number;
   readonly fetchFn?: typeof fetch;
+  /**
+   * Opt-in: attach the Causal V3 (R10/B2) lip-sync profile after lazy weight
+   * load. Default `false` keeps the released MFCC spectral classifier active.
+   * On load failure / timeout / low-confidence the sampler falls back to MFCC.
+   */
+  readonly enableCausalViseme?: boolean;
+  readonly causalVisemeUrl?: string;
+  readonly causalVisemeTimeoutMs?: number;
   readonly nowMs?: () => number;
   readonly getBodyState?: () => VoiceBodyState;
   readonly onStateChange?: (state: VoiceSessionUiState) => void;
@@ -285,6 +295,7 @@ export class VoiceSessionController {
 
   private readonly vad: AdaptiveVadEngine;
   private readonly playbackSampler: AudioLipSyncSampler;
+  private playbackCausalAdapter: VisemeCausalLipSyncAdapter | null = null;
   private appliedVoiceProfile: NeekoVoiceProfile | null = null;
   public readonly stitcher: VoiceAudioStitcher;
   public readonly foleyBank: FoleySoundBank;
@@ -399,6 +410,22 @@ export class VoiceSessionController {
       noiseFloor: 0.012,
       gainScale: 5.5,
     });
+    if (options.enableCausalViseme === true) {
+      void loadVisemeCausalV3Weights({
+        url: options.causalVisemeUrl,
+        fetchFn: options.fetchFn,
+        timeoutMs: options.causalVisemeTimeoutMs,
+      })
+        .then((weights) => {
+          this.playbackCausalAdapter = new VisemeCausalLipSyncAdapter(weights);
+          this.playbackSampler.attachCausalAdapter(this.playbackCausalAdapter);
+        })
+        .catch((err: unknown) => {
+          this.playbackCausalAdapter = null;
+          this.playbackSampler.detachCausalAdapter();
+          console.error('[voice] Causal V3 adapter disabled (fallback MFCC):', err);
+        });
+    }
     if (this.appliedVoiceProfile) {
       // Applied to the playback analyser only once attached, so the sample-rate
       // compatibility check runs against the real AudioContext rate.
@@ -2182,6 +2209,8 @@ export class VoiceSessionController {
     this.lastSentBodyState = null;
     this.pttPressed = false;
     this.playbackSampler.detach();
+    this.playbackCausalAdapter = null;
+    this.playbackSampler.detachCausalAdapter();
     this.stitcher.stopWarmup();
     this.abortCurrentTurnInternal('disconnect');
 

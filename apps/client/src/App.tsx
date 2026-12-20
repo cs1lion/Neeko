@@ -213,6 +213,17 @@ function resolveInitialBodyMode(prefMode: ClientBodyMode): ClientBodyMode {
   return prefMode;
 }
 
+/** Opt-in query switch: `?causalViseme=1|true` enables the Causal V3 profile; default MFCC. */
+function parseEnableCausalViseme(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const raw = new URLSearchParams(window.location.search).get('causalViseme')?.trim().toLowerCase();
+    return raw === '1' || raw === 'true' || raw === 'yes' || raw === 'on';
+  } catch {
+    return false;
+  }
+}
+
 type NeekoVrmModelId = 'v3' | 'g7' | 'g4' | 'legacy';
 type RequestedVrmModel = 'sample' | NeekoVrmModelId;
 
@@ -891,6 +902,7 @@ export function App({ onCallAccepted }: AppProps = {}) {
     }
     const orchestrator = new ClientSessionOrchestrator({
       scene,
+      enableCausalViseme: parseEnableCausalViseme(),
       getPerformanceGuardCapabilities: () => capabilitiesManifestRef.current ?? undefined,
       onConnectionState: (next) => setLiveState(next),
       onVoiceState: (next) => {

@@ -102,6 +102,8 @@ export interface ClientSessionOrchestratorOptions {
   readonly createVoiceController?: (
     options: VoiceSessionControllerOptions,
   ) => VoiceSessionController;
+  /** Opt-in Causal V3 lip-sync profile; default `false` keeps the MFCC path. */
+  readonly enableCausalViseme?: boolean;
   readonly fetchAuthStatus?: () => Promise<AuthStatus | null>;
   readonly timers?: TimerSchedulerLike;
   readonly nowMs?: () => number;
@@ -213,6 +215,7 @@ export class ClientSessionOrchestrator {
 
     const voiceOptions: VoiceSessionControllerOptions = {
       wsUrl: voiceWsUrl,
+      enableCausalViseme: options.enableCausalViseme === true,
       ...(options.createVoiceSocket ? { createVoiceSocket: options.createVoiceSocket } : {}),
       ...(options.nowMs ? { nowMs: options.nowMs } : {}),
       turnBus: this.turnBus,
