@@ -213,6 +213,7 @@ export interface BrainStore {
   getApproval(approvalId: string): StoredApprovalRecord | null;
   listPendingApprovals(): StoredApprovalRecord[];
   listExecutingApprovals(): StoredApprovalRecord[];
+  listProactiveApprovals(): StoredApprovalRecord[];
   claimApprovalForExecution(approvalId: string, nowIso: string): boolean;
   rejectApprovalIfPending(approvalId: string, nowIso: string): boolean;
   finalizeApproval(
@@ -1364,6 +1365,20 @@ export class SqliteBrainStore implements BrainStore {
     const rows = db
       .prepare(`SELECT * FROM deferred_approvals WHERE status = 'executing'`)
       .all() as Array<Parameters<SqliteBrainStore['mapApprovalRow']>[0]>;
+    return rows.map((row) => this.mapApprovalRow(row));
+  }
+
+  public listProactiveApprovals(): StoredApprovalRecord[] {
+    const db = this.getDb();
+    const rows = db
+      .prepare(
+        `SELECT * FROM deferred_approvals
+         WHERE action_type = ?
+         ORDER BY requested_at DESC, rowid DESC`,
+      )
+      .all('neeko.send_proactive_message') as Array<
+      Parameters<SqliteBrainStore['mapApprovalRow']>[0]
+    >;
     return rows.map((row) => this.mapApprovalRow(row));
   }
 

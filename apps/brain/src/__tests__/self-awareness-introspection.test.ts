@@ -300,4 +300,28 @@ describe('M3 self-awareness introspection: grounded LLM + Stage B persona with d
     expect(proactive).toHaveLength(0);
     expect(brainStore.getApproval(result.approval!.id)?.status).toBe('rejected');
   });
+
+  it('exposes the residue and proactive approval cards in the self-awareness view', async () => {
+    const { brain, brainStore } = await makeHarness({});
+
+    const first = await brain.recordProactiveCandidate({
+      id: 'cand_view_1',
+      origin: 'curiosity',
+      text: '想看看今天有什么有意思的项目',
+      provenanceEpisodeIds: ['ep_trusted'],
+    });
+
+    const view = await brain.getSelfAwarenessView();
+    expect(Number.isFinite(view.residue.dValence)).toBe(true);
+    expect(Number.isFinite(view.residue.dArousal)).toBe(true);
+    expect(Number.isFinite(view.residue.dAffection)).toBe(true);
+
+    expect(view.proactiveApprovals).toHaveLength(1);
+    const pending = view.proactiveApprovals[0]!;
+    expect(pending.actionName).toBe('neeko.send_proactive_message');
+    expect(pending.status).toBe('pending');
+    expect(pending.summary).toBe('想看看今天有什么有意思的项目');
+    expect(pending.provenanceEpisodeIds).toEqual(['ep_trusted']);
+    expect(brainStore.getApproval(first.approval!.id)?.status).toBe('pending');
+  });
 });

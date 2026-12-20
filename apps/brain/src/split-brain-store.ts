@@ -349,6 +349,10 @@ export class SplitBrainStore implements BrainStore {
     return this.core.listExecutingApprovals();
   }
 
+  public listProactiveApprovals(): StoredApprovalRecord[] {
+    return this.core.listProactiveApprovals();
+  }
+
   public claimApprovalForExecution(approvalId: string, nowIso: string): boolean {
     return this.core.claimApprovalForExecution(approvalId, nowIso);
   }

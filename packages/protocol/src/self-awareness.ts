@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ApprovalStatusSchema } from './always-on.js';
 
 /**
  * Self-awareness view contract shared between Gateway and the client.
@@ -103,12 +104,38 @@ export const ProactiveGateResultSchema = z.object({
 });
 export type ProactiveGateResult = z.infer<typeof ProactiveGateResultSchema>;
 
+/**
+ * Emotion residue: current mood minus the baseline per axis. Rendered as a
+ * passive chips row in the drawer; it carries no new assertion of its own.
+ */
+export const SelfResidueSchema = z.object({
+  dValence: z.number(),
+  dArousal: z.number(),
+  dAffection: z.number(),
+});
+export type SelfResidue = z.infer<typeof SelfResidueSchema>;
+
+/**
+ * Read-only snapshot of a proactive candidate held behind DeferredApproval.
+ * The drawer displays the approval state (pending / executing / executed /
+ * rejected / expired / failed) and provenance; it never sends externally.
+ */
+export const SelfProactiveApprovalSchema = z.object({
+  actionName: z.string().min(1),
+  status: ApprovalStatusSchema,
+  summary: z.string().min(1),
+  provenanceEpisodeIds: z.array(z.string().min(1)),
+});
+export type SelfProactiveApproval = z.infer<typeof SelfProactiveApprovalSchema>;
+
 export const SelfAwarenessViewSchema = z.object({
   generatedAt: z.string(),
   profile: SelfProfileSchema,
   introspection: IntrospectionContextSchema,
   ideas: z.array(IdeaNoteSchema),
   gate: ProactiveGateResultSchema,
+  residue: SelfResidueSchema.optional(),
+  proactiveApprovals: z.array(SelfProactiveApprovalSchema).optional(),
 });
 export type SelfAwarenessView = z.infer<typeof SelfAwarenessViewSchema>;
 

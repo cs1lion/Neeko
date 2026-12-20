@@ -38,6 +38,7 @@ import {
   SimulateEventRequestSchema,
   type ActionPlugin,
   type AgentSessionMode,
+  type ApprovalStatus,
   type BrainDeltaEvent,
   type DeferredApproval,
   type EmotionState,
@@ -239,6 +240,17 @@ export interface SelfAwarenessView {
   readonly introspection: IntrospectionContext;
   readonly ideas: readonly IdeaNote[];
   readonly gate: ProactiveGateResult;
+  readonly residue: {
+    readonly dValence: number;
+    readonly dArousal: number;
+    readonly dAffection: number;
+  };
+  readonly proactiveApprovals: readonly {
+    readonly actionName: string;
+    readonly status: ApprovalStatus;
+    readonly summary: string;
+    readonly provenanceEpisodeIds: readonly string[];
+  }[];
 }
 
 /**
@@ -798,7 +810,33 @@ export class GovernedBrain extends AlwaysOnBrain {
     });
     const ideas = listIdeas(repository);
     const gate = evaluateProactiveGate({ repository, nowIso, timezone: this.timezone });
-    return { generatedAt: nowIso, profile, introspection, ideas, gate };
+    const round2 = (value: number): number => Math.round(value * 100) / 100;
+    const residue = {
+      dValence: round2(moodState.current.valence - moodState.baseline.valence),
+      dArousal: round2(moodState.current.arousal - moodState.baseline.arousal),
+      dAffection: round2(moodState.current.affection - moodState.baseline.affection),
+    };
+    const proactiveApprovals = this.brainStore.listProactiveApprovals().map((approval) => {
+      const rawProvenance = approval.actionInvocation.arguments.provenanceEpisodeIds;
+      const provenance = Array.isArray(rawProvenance)
+        ? rawProvenance.map((id) => String(id))
+        : [];
+      return {
+        actionName: approval.actionInvocation.actionName,
+        status: approval.status,
+        summary: approval.summary,
+        provenanceEpisodeIds: provenance,
+      };
+    });
+    return {
+      generatedAt: nowIso,
+      profile,
+      introspection,
+      ideas,
+      gate,
+      residue,
+      proactiveApprovals,
+    };
   }
 
   /**

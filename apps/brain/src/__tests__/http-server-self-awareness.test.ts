@@ -43,6 +43,15 @@ const FIXED_VIEW = {
     },
   ],
   gate: { allowed: true, reason: 'allowed' },
+  residue: { dValence: 0.15, dArousal: 0.15, dAffection: 0.1 },
+  proactiveApprovals: [
+    {
+      actionName: 'neeko.send_proactive_message',
+      status: 'pending',
+      summary: '想看看今天有什么有意思的项目',
+      provenanceEpisodeIds: [],
+    },
+  ],
 };
 
 describe('BrainHttpServer self-awareness endpoint', () => {

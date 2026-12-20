@@ -700,3 +700,50 @@ input[type="range"].neeko-slider:focus-visible::-moz-range-thumb {
   background: rgba(239, 68, 68, 0.18);
   color: #fecaca;
 }
+
+.residue-chip {
+  border-radius: 0.625rem;
+  background: rgba(56, 189, 248, 0.14);
+  padding: 0.375rem 0.625rem;
+  font-size: 0.75rem;
+  color: #bae6fd;
+}
+
+.approval-card {
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 1rem;
+  padding: 0.75rem 0.875rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.approval-status {
+  align-self: flex-start;
+  border-radius: 0.5rem;
+  padding: 0.125rem 0.5rem;
+  font-size: 0.6875rem;
+}
+
+.approval-pending {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fcd34d;
+}
+
+.approval-executing {
+  background: rgba(96, 165, 250, 0.18);
+  color: #bfdbfe;
+}
+
+.approval-executed {
+  background: rgba(34, 197, 94, 0.18);
+  color: #bbf7d0;
+}
+
+.approval-rejected,
+.approval-expired,
+.approval-failed {
+  background: rgba(239, 68, 68, 0.16);
+  color: #fecaca;
+}

@@ -29,6 +29,17 @@ const IDEA_STATUS_LABEL: Record<string, string> = {
   skipped: '搁置',
 };
 
+const APPROVAL_STATUS_LABEL: Record<string, string> = {
+  pending: '待审批',
+  executing: '执行中',
+  executed: '已放行',
+  rejected: '已拒绝',
+  expired: '已过期',
+  failed: '失败',
+};
+
+const SIGN = (value: number): string => (value >= 0 ? `+${value.toFixed(2)}` : value.toFixed(2));
+
 /**
  * Read-only self-awareness sheet: grounded profile with provenance, current
  * inner state, idea book, proactive gate status, and a deterministic
@@ -68,6 +79,8 @@ export function SelfAwarenessDrawer({
   const mood = view?.introspection.mood ?? null;
   const loops = view?.introspection.openLoops ?? [];
   const gate = view?.gate ?? null;
+  const residue = view?.residue ?? null;
+  const proactiveApprovals = view?.proactiveApprovals ?? [];
 
   const submit = () => {
     const trimmed = question.trim();
@@ -157,6 +170,13 @@ export function SelfAwarenessDrawer({
                 暂无情绪状态。
               </div>
             )}
+            {residue && (
+              <div className="flex flex-wrap gap-1.5">
+                <span className="residue-chip">愉悦残差 {SIGN(residue.dValence)}</span>
+                <span className="residue-chip">兴奋残差 {SIGN(residue.dArousal)}</span>
+                <span className="residue-chip">亲近残差 {SIGN(residue.dAffection)}</span>
+              </div>
+            )}
             {loops.length > 0 && (
               <div className="space-y-1">
                 {loops.map((loop) => (
@@ -233,6 +253,31 @@ export function SelfAwarenessDrawer({
               </div>
             )}
           </div>
+
+          {/* Proactive candidates held behind DeferredApproval (read-only) */}
+          {proactiveApprovals.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="text-[11px] text-slate-300">待审批主动消息</div>
+              <div className="space-y-1.5">
+                {proactiveApprovals.map((card, index) => (
+                  <article
+                    key={`${card.actionName}-${card.status}-${index}`}
+                    className="approval-card"
+                  >
+                    <span className={`approval-status approval-${card.status}`}>
+                      {APPROVAL_STATUS_LABEL[card.status] ?? card.status}
+                    </span>
+                    <p className="text-xs leading-relaxed text-slate-200">{card.summary}</p>
+                    <p className="text-[11px] text-slate-400">
+                      {card.provenanceEpisodeIds.length > 0
+                        ? `出处：${card.provenanceEpisodeIds.join(', ')}`
+                        : '无外部出处'}
+                    </p>
+                  </article>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Introspection Q&A */}
           <div className="space-y-1.5">
