@@ -1,9 +1,11 @@
 import {
   AuthStatusSchema,
   DeskBriefResponseSchema,
+  LlmModelSelectionStateSchema,
   type AuthStatus,
   type DeskBriefResponse,
   type EmotionMomentType,
+  type LlmModelSelectionState,
   type SimulateEventRequest,
 } from '@neeko/protocol';
 import type { SocketLike } from './connection-machine.js';
@@ -168,4 +170,43 @@ export async function fetchDeskBrief(
   } catch {
     return null;
   }
+}
+
+export async function fetchLlmModels(
+  fetchImpl: typeof fetch = fetch,
+): Promise<LlmModelSelectionState | null> {
+  try {
+    const res = await fetchImpl('/api/models', {
+      method: 'GET',
+      credentials: 'same-origin',
+    });
+    if (!res.ok) return null;
+    const contentType = res.headers.get('content-type') ?? '';
+    if (!contentType.includes('application/json')) return null;
+    const json = (await res.json()) as unknown;
+    const parsed = LlmModelSelectionStateSchema.safeParse(json);
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function selectLlmModel(
+  model: string | null,
+  fetchImpl: typeof fetch = fetch,
+): Promise<LlmModelSelectionState> {
+  const res = await fetchImpl('/api/models', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: {
+      'content-type': 'application/json',
+      'x-neeko-client': '1',
+    },
+    body: JSON.stringify({ model }),
+  });
+  if (!res.ok) {
+    throw new Error(`Model selection API failed (${res.status})`);
+  }
+  const json = (await res.json()) as unknown;
+  return LlmModelSelectionStateSchema.parse(json);
 }

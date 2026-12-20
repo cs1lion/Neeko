@@ -832,6 +832,8 @@ export interface ConfiguredProviders {
   readonly memoryModelRoutes: Readonly<Record<MemoryModelRole, MemoryModelRouteInfo>>;
   /** Active ModelPool instance when multi-key / Google pool secrets are configured. */
   readonly modelPool?: ModelPool;
+  /** Active PooledReasoningModelProvider when multi-key / Google pool secrets are configured. */
+  readonly pooledProvider?: PooledReasoningModelProvider;
 }
 
 export function createConfiguredProvidersFromEnv(
@@ -846,6 +848,10 @@ export function createConfiguredProvidersFromEnv(
     readonly tracer?: Tracer;
     /** Optional SQLite path for durable quota-pool state (`:memory:` in tests). */
     readonly modelPoolDbPath?: string;
+    /** Optional initial persisted preferred model ID when model pool is enabled. */
+    readonly initialPreferredModel?: string | null;
+    /** Optional persistence hook invoked whenever the owner changes the preferred model. */
+    readonly onPreferredModelChange?: (model: string | null) => void;
     /** Programmatic per-role providers override env resolution. */
     readonly memoryProviders?: Partial<Record<MemoryModelRole, ReasoningModelProvider>>;
     /** Programmatic factory for env-resolved memory endpoints (custom transport/adapters). */
@@ -879,6 +885,7 @@ export function createConfiguredProvidersFromEnv(
   let reasoningProvider: ReasoningModelProvider;
   let personaProvider: PersonaExpressionProvider;
   let modelPool: ModelPool | undefined;
+  let pooledProvider: PooledReasoningModelProvider | undefined;
 
   if (hasPoolKeys) {
     const poolConfig = buildModelPoolConfigFromEnv(env);
@@ -897,7 +904,10 @@ export function createConfiguredProvidersFromEnv(
         onUsage: options.onUsage,
         onStructuredUsage: options.onStructuredUsage,
         tracer: options.tracer,
+        initialPreferredModel: options.initialPreferredModel,
+        onPreferredModelChange: options.onPreferredModelChange,
       });
+      pooledProvider = pooled;
       reasoningProvider = pooled;
       personaProvider = pooled;
     } else if (baseLive) {
@@ -1039,5 +1049,6 @@ export function createConfiguredProvidersFromEnv(
     memoryProviders,
     memoryModelRoutes,
     ...(modelPool ? { modelPool } : {}),
+    ...(pooledProvider ? { pooledProvider } : {}),
   };
 }
