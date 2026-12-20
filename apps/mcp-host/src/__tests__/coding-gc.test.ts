@@ -579,6 +579,8 @@ describe('coding-gc safety invariants', () => {
     await writeFile(recentFile, 'active-write', 'utf8');
     const recentDate = new Date(nowMs - 10 * 60 * 1000);
     await utimes(recentFile, recentDate, recentDate);
+    const oldDirDate = new Date(nowMs - 100 * HOUR_MS);
+    await utimes(nestedRecentUnknown.projectDir!, oldDirDate, oldDirDate);
 
     // 3. Unknown job past grace but within TTL -> PROTECTED from disk watermark
     const midUnknown = await seedJobArtifacts(env, 'job_3_33333333', {
