@@ -1322,4 +1322,236 @@ describe('M5.1 — offline TelemetryDigestor', () => {
     expect(thresholdProposal?.targetPaths).toEqual(['packages/memory/src/engine/mind-reasoner.ts']);
     expect(classifySelfEvoTier(thresholdProposal!.targetPaths)).toBe('L2');
   });
+
+  it('M-1.5: aggregates multi-host routing fallbacks, wake latency buckets/p95, and quota-pool cooldown/exhaustion strictly numerically with zero string leaks', () => {
+    const digestor = new TelemetryDigestor();
+    const leakHostId = 'SENSITIVE_HOST_ID_worker_secret_dtn_1234567890';
+    const leakLaneId = 'SENSITIVE_LANE_ID_AIzaSySecret12345678901234';
+    const leakBoxType = 'SENSITIVE_BOX_TYPE_PROSE_DO_NOT_LEAK';
+    const leakExecutor = 'SENSITIVE_EXECUTOR_PROSE_DO_NOT_LEAK';
+    const leakQuotaState = 'SENSITIVE_QUOTA_STATE_PROSE_DO_NOT_LEAK';
+
+    // Multi-host tool dispatch & mcp execution spans across wake buckets:
+    // wake samples: 40 (0..100), 320 (100..500), 1200 (500..1500), 4200 (1500..5000), 12000 (5000..15000), 70000 (60000+)
+    const routingSpans: Array<Record<string, unknown>> = [
+      makeSpan({
+        name: 'gen_ai.tool.call',
+        durationMs: 120,
+        attributes: {
+          'neeko.host_id': leakHostId,
+          'neeko.box_type': 'instabox',
+          'neeko.wake_ms': 40,
+          'neeko.route_fallback_count': 0,
+        },
+      }),
+      makeSpan({
+        name: 'neeko.mcp.execute',
+        durationMs: 500,
+        attributes: {
+          'neeko.host_id': 'worker-a',
+          'neeko.box_type': 'instabox',
+          'neeko.wake_ms': 320,
+          'neeko.route_fallback_count': 1,
+          'neeko.coding.executor': 'local',
+        },
+      }),
+      makeSpan({
+        name: 'neeko.mcp.execute',
+        durationMs: 900,
+        attributes: {
+          'neeko.host_id': 'worker-b',
+          'neeko.box_type': 'daytona',
+          'neeko.wake_ms': 1200,
+          'neeko.route_fallback_count': 2,
+          'neeko.coding.executor': 'daytona',
+        },
+      }),
+      makeSpan({
+        name: 'gen_ai.tool.call',
+        durationMs: 2200,
+        attributes: {
+          'neeko.host_id': 'simular-1',
+          'neeko.box_type': 'simular_box',
+          'neeko.wake_ms': 4200,
+          'neeko.route_fallback_count': 1,
+        },
+      }),
+      makeSpan({
+        name: 'neeko.mcp.execute',
+        durationMs: 1500,
+        attributes: {
+          'neeko.host_id': 'worker-hybrid',
+          'neeko.box_type': 'instabox',
+          'neeko.wake_ms': 12000,
+          'neeko.route_fallback_count': 0,
+          'neeko.coding.executor': 'hybrid',
+        },
+      }),
+      makeSpan({
+        name: 'neeko.mcp.callback',
+        durationMs: 30,
+        attributes: {
+          'neeko.host_id': leakHostId,
+          'neeko.box_type': leakBoxType,
+          'neeko.wake_ms': 70000,
+          'neeko.coding.executor': leakExecutor,
+        },
+      }),
+    ];
+
+    for (const s of routingSpans) {
+      expect(digestor.ingestSpanRecord(s)).toBe(true);
+    }
+
+    // Quota-pool gen_ai.chat spans covering ready, cooldown, exhaustion, and unknown leak strings.
+    const quotaSpans: Array<Record<string, unknown>> = [
+      makeSpan({
+        name: 'gen_ai.chat',
+        durationMs: 180,
+        attributes: {
+          'neeko.box_type': 'model_gateway',
+          'neeko.quota.lane_id': leakLaneId,
+          'neeko.quota.attempt': 1,
+          'neeko.quota.state': 'ready',
+        },
+      }),
+      makeSpan({
+        name: 'gen_ai.chat',
+        durationMs: 260,
+        attributes: {
+          'neeko.box_type': 'model-gateway',
+          'neeko.quota.lane_id': 'text.reason::gemini-3.8-flash::google-a',
+          'neeko.quota.attempt': 2,
+          'neeko.quota.state': 'cooldown',
+          'neeko.quota.cooldown_count': 2,
+        },
+      }),
+      makeSpan({
+        name: 'gen_ai.chat',
+        durationMs: 310,
+        attributes: {
+          'neeko.box_type': 'model_gateway',
+          'neeko.quota.lane_id': 'text.reason::gemini-3.8-flash::google-b',
+          'neeko.quota.attempt': 3,
+          'neeko.quota.error_class': 'rate_limited',
+        },
+      }),
+      makeSpan({
+        name: 'gen_ai.chat',
+        durationMs: 95,
+        attributes: {
+          'neeko.box_type': 'model_gateway',
+          'neeko.quota.lane_id': leakLaneId,
+          'neeko.quota.attempt': 4,
+          'neeko.quota.state': 'exhausted',
+          'neeko.quota.exhausted': true,
+        },
+      }),
+      makeSpan({
+        name: 'gen_ai.chat',
+        durationMs: 100,
+        attributes: {
+          'neeko.box_type': 'model_gateway',
+          'neeko.quota.lane_id': leakLaneId,
+          'neeko.quota.attempt': 2,
+          'neeko.quota.state': leakQuotaState,
+          'neeko.quota.error_class': 'daily_exhausted',
+        },
+      }),
+    ];
+
+    for (const s of quotaSpans) {
+      expect(digestor.ingestSpanRecord(s)).toBe(true);
+    }
+
+    const digest = digestor.finalize({
+      days: 7,
+      startDate: '2026-12-14',
+      endDate: '2026-12-20',
+      baseline: null,
+    });
+
+    // Multi-box routing numeric assertions
+    expect(digest.spans['gen_ai.tool.call'].count).toBe(2);
+    expect(digest.spans['neeko.mcp.execute'].count).toBe(3);
+    expect(digest.spans['neeko.mcp.callback'].count).toBe(1);
+    expect(digest.multibox_routing.routed_span_count).toBe(11);
+    expect(digest.multibox_routing.host_attributed_span_count).toBe(6);
+    expect(digest.multibox_routing.route_fallback_total).toBe(4);
+    expect(digest.multibox_routing.route_fallback_span_count).toBe(3);
+    expect(digest.multibox_routing.route_fallback_stats).toMatchObject({
+      count: 5,
+      sum: 4,
+      min: 0,
+      max: 2,
+    });
+    expect(digest.multibox_routing.wake_latency_ms).toMatchObject({
+      count: 6,
+      min: 40,
+      max: 70000,
+      p95: 70000,
+    });
+    expect(digest.multibox_routing.wake_latency_p95_ms).toBe(70000);
+    expect(digest.multibox_routing.wake_latency_buckets).toEqual([
+      { lower_ms: 0, upper_ms: 100, count: 1 },
+      { lower_ms: 100, upper_ms: 500, count: 1 },
+      { lower_ms: 500, upper_ms: 1500, count: 1 },
+      { lower_ms: 1500, upper_ms: 5000, count: 1 },
+      { lower_ms: 5000, upper_ms: 15000, count: 1 },
+      { lower_ms: 15000, upper_ms: 60000, count: 0 },
+      { lower_ms: 60000, upper_ms: null, count: 1 },
+    ]);
+    expect(digest.multibox_routing.box_type_counts).toEqual({
+      instabox: 3,
+      simular: 1,
+      daytona: 1,
+      local: 0,
+      model_gateway: 5,
+      unknown: 1,
+    });
+    expect(digest.multibox_routing.coding_executor_counts).toEqual({
+      local: 1,
+      daytona: 1,
+      hybrid: 1,
+      unknown: 1,
+    });
+    expect(digest.multibox_routing.wake_latency_by_box_type.instabox).toMatchObject({
+      count: 3,
+      min: 40,
+      max: 12000,
+      p95: 12000,
+    });
+
+    // Quota-pool numeric assertions
+    expect(digest.quota_pool.span_count).toBe(5);
+    expect(digest.quota_pool.lane_attributed_span_count).toBe(5);
+    expect(digest.quota_pool.attempt).toMatchObject({
+      count: 5,
+      sum: 12,
+      min: 1,
+      max: 4,
+      p95: 4,
+    });
+    expect(digest.quota_pool.failover_span_count).toBe(4);
+    expect(digest.quota_pool.cooldown_event_count).toBe(2);
+    expect(digest.quota_pool.cooldown_total).toBe(3); // 2 explicit + 1 rate_limited
+    expect(digest.quota_pool.exhaustion_event_count).toBe(2);
+    expect(digest.quota_pool.state_counts).toEqual({
+      ready: 1,
+      cooldown: 2,
+      exhausted: 1,
+      half_open: 0,
+      disabled: 0,
+      unknown: 1,
+    });
+
+    // Strictly numeric-only: zero raw host_id, lane_id, box_type, executor, or quota_state leaks.
+    const serialized = JSON.stringify(digest);
+    assertNoSensitiveLeak(serialized);
+    for (const secret of [leakHostId, leakLaneId, leakBoxType, leakExecutor, leakQuotaState]) {
+      expect(serialized).not.toContain(secret);
+    }
+    expect(serialized).not.toContain('worker-a');
+    expect(serialized).not.toContain('gemini-3.8-flash');
+  });
 });

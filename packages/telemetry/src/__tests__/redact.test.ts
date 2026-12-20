@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_MAX_PAYLOAD_BYTES,
   hashContent,
+  redactSpanAttributes,
+  redactString,
   redactValue,
   serializeAndTruncate,
   shouldCaptureContent,
@@ -108,5 +110,81 @@ describe('Telemetry redaction, hashing, and truncation', () => {
     expect(shouldCaptureContent({ NEEKO_TRACE_CAPTURE_CONTENT: 'true' })).toBe(
       true,
     );
+  });
+
+  it('redacts Daytona, InstaBox, Model-Gateway, Google Key A/B, callback HMAC JSON, and takeoverUrl/OAuth secrets', () => {
+    const objResult = redactValue({
+      NEEKO_MODEL_PROXY_TOKEN: 'proxy-secret-value-1',
+      NEEKO_MCP_CALLBACK_SECRETS_JSON: '{"worker-a":"hmac-secret-a","worker-b":"hmac-secret-b"}',
+      NEEKO_GOOGLE_KEY_A: 'AIzaSyDummyGoogleKeyA12345678901234',
+      NEEKO_GOOGLE_KEY_B: 'raw-unprefixed-google-key-b',
+      'x-neeko-model-proxy-token': 'header-proxy-secret-2',
+      'x-goog-api-key': 'header-google-key-3',
+      takeoverUrl:
+        'https://box.simular.ai/live/box-9?token=sim_takeover_secret_1&oauth_code=code_99&view=interactive',
+      oauthCallback:
+        'https://box.simular.ai/oauth/cb?code=oauth_cb_code_77&access_token=ya29.a0ARrdaM8_oauth_access_1234567&refresh_token=1//0gRefreshSecretToken123456789012#id_token=jwt_frag_88&state=ok',
+      tokensNote:
+        'dtn_live_1234567890abcdef ibp_priv_port_abcdef12 ibk_org_key_abcdef12 Basic dXNlcjpzZWNyZXQ=',
+      envDump:
+        'NEEKO_MODEL_PROXY_TOKEN=env_proxy_99 NEEKO_GOOGLE_KEY_A=key_a_val NEEKO_GOOGLE_KEY_B="key b val" ' +
+        'NEEKO_MCP_CALLBACK_SECRETS_JSON={"worker-a":"sec-a","worker-b":"sec-b"} ' +
+        'x-neeko-model-proxy-token: hdr_proxy_88',
+      truncatedJson: '{"NEEKO_GOOGLE_KEY_A":"trunc_key_a_val","NEEKO_MODEL_PROXY_TOKEN":"trunc_proxy_val"...',
+      safe: {
+        hostId: 'worker-a',
+        boxType: 'instabox',
+        input_tokens: 512,
+        output_tokens: 128,
+      },
+    }) as Record<string, unknown>;
+
+    expect(objResult.NEEKO_MODEL_PROXY_TOKEN).toBe('[REDACTED]');
+    expect(objResult.NEEKO_MCP_CALLBACK_SECRETS_JSON).toBe('[REDACTED]');
+    expect(objResult.NEEKO_GOOGLE_KEY_A).toBe('[REDACTED]');
+    expect(objResult.NEEKO_GOOGLE_KEY_B).toBe('[REDACTED]');
+    expect(objResult['x-neeko-model-proxy-token']).toBe('[REDACTED]');
+    expect(objResult['x-goog-api-key']).toBe('[REDACTED]');
+    expect(objResult.takeoverUrl).toBe(
+      'https://box.simular.ai/live/box-9?token=[REDACTED]&oauth_code=[REDACTED]&view=interactive',
+    );
+    expect(objResult.oauthCallback).toBe(
+      'https://box.simular.ai/oauth/cb?code=[REDACTED]&access_token=[REDACTED]&refresh_token=[REDACTED]#id_token=[REDACTED]&state=ok',
+    );
+    expect(objResult.tokensNote).toBe('[REDACTED] [REDACTED] [REDACTED] Basic [REDACTED]');
+    expect(objResult.envDump).toBe(
+      'NEEKO_MODEL_PROXY_TOKEN=[REDACTED] NEEKO_GOOGLE_KEY_A=[REDACTED] NEEKO_GOOGLE_KEY_B=[REDACTED] ' +
+        'NEEKO_MCP_CALLBACK_SECRETS_JSON=[REDACTED] x-neeko-model-proxy-token: [REDACTED]',
+    );
+    expect(objResult.truncatedJson).toBe(
+      '{"NEEKO_GOOGLE_KEY_A":"[REDACTED]","NEEKO_MODEL_PROXY_TOKEN":"[REDACTED]"...',
+    );
+    expect(objResult.safe).toEqual({
+      hostId: 'worker-a',
+      boxType: 'instabox',
+      input_tokens: 512,
+      output_tokens: 128,
+    });
+
+    // Span-level top keys must also be masked by key pattern while preserving token metrics.
+    const spanAttrs = redactSpanAttributes({
+      'x-neeko-model-proxy-token': 'raw-span-proxy-token',
+      'neeko.env.NEEKO_GOOGLE_KEY_A': 'raw-span-google-key',
+      'neeko.env.NEEKO_MCP_CALLBACK_SECRETS_JSON': '{"worker-a":"hmac-a"}',
+      'gen_ai.usage.input_tokens': 42,
+      'neeko.host_id': 'worker-a',
+      'neeko.quota.lane_id': 'text.reason::gemini-3.8-flash::google-a',
+    });
+    expect(spanAttrs['x-neeko-model-proxy-token']).toBe('[REDACTED]');
+    expect(spanAttrs['neeko.env.NEEKO_GOOGLE_KEY_A']).toBe('[REDACTED]');
+    expect(spanAttrs['neeko.env.NEEKO_MCP_CALLBACK_SECRETS_JSON']).toBe('[REDACTED]');
+    expect(spanAttrs['gen_ai.usage.input_tokens']).toBe(42);
+    expect(spanAttrs['neeko.host_id']).toBe('worker-a');
+    expect(spanAttrs['neeko.quota.lane_id']).toBe('text.reason::gemini-3.8-flash::google-a');
+
+    // Redaction must stay strictly idempotent on repeated calls.
+    const once = redactString(String(objResult.envDump));
+    expect(once).toBe(objResult.envDump);
+    expect(redactString(String(objResult.takeoverUrl))).toBe(objResult.takeoverUrl);
   });
 });

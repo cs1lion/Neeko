@@ -37,6 +37,18 @@ export const ATTR = {
   NEEKO_TOOL_RESULT_ORIGINAL_BYTES: 'neeko.tool.result_original_bytes',
   NEEKO_TOOL_IS_EXTERNAL: 'neeko.tool.is_external',
   NEEKO_REMOTE_TASK_ID: 'neeko.remote_task_id',
+
+  // Multi-box routing & central model-gateway attributes (Slice M-1.5)
+  NEEKO_HOST_ID: 'neeko.host_id',
+  NEEKO_BOX_TYPE: 'neeko.box_type',
+  NEEKO_WAKE_MS: 'neeko.wake_ms',
+  NEEKO_QUOTA_LANE_ID: 'neeko.quota.lane_id',
+  NEEKO_QUOTA_ATTEMPT: 'neeko.quota.attempt',
+  NEEKO_QUOTA_STATE: 'neeko.quota.state',
+  NEEKO_QUOTA_COOLDOWN_COUNT: 'neeko.quota.cooldown_count',
+  NEEKO_QUOTA_EXHAUSTED: 'neeko.quota.exhausted',
+  NEEKO_ROUTE_FALLBACK_COUNT: 'neeko.route_fallback_count',
+  NEEKO_CODING_EXECUTOR: 'neeko.coding.executor',
 } as const;
 
 export const ENV_KEYS = {

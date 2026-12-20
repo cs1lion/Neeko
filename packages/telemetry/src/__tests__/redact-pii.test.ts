@@ -29,4 +29,22 @@ describe('redactString — basic PII rules (#77)', () => {
     expect(redactString('4111111111111112')).toBe('4111111111111112'); // Luhn fails
     expect(redactString('9999999999999999')).toBe('9999999999999999'); // unknown prefix
   });
+
+  it('redacts multi-box tokens, OAuth tokens, and takeoverUrl sensitive query params without altering safe params', () => {
+    const raw =
+      'daytona=dtn_live_9876543210abcdef instabox=ibp_private_port_12345678 key=ibk_api_secret_87654321 ' +
+      'oauth=ya29.a0ARrdaM8_secret_oauth_token_12345 refresh=1//0gRefreshSecretToken123456789012 ' +
+      'url=https://box.simular.ai/live/sbx-42?token=sim_live_secret_999&sig=hmac_abc123&view=interactive';
+    const redacted = redactString(raw);
+    expect(redacted).not.toContain('dtn_live_9876543210abcdef');
+    expect(redacted).not.toContain('ibp_private_port_12345678');
+    expect(redacted).not.toContain('ibk_api_secret_87654321');
+    expect(redacted).not.toContain('ya29.a0ARrdaM8_secret_oauth_token_12345');
+    expect(redacted).not.toContain('1//0gRefreshSecretToken123456789012');
+    expect(redacted).not.toContain('sim_live_secret_999');
+    expect(redacted).not.toContain('hmac_abc123');
+    expect(redacted).toContain('https://box.simular.ai/live/sbx-42?token=[REDACTED]&sig=[REDACTED]&view=interactive');
+    // Idempotent on second pass
+    expect(redactString(redacted)).toBe(redacted);
+  });
 });
