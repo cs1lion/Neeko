@@ -615,4 +615,51 @@ describe('OpenAICompatibleProvider (Step 4 T2)', () => {
     ]);
     expect(usages).toEqual([{ inputTokens: 40, outputTokens: 12, model: 'gemini-4-helium' }]);
   });
+
+  it('sends the gateway profile alias even when NEEKO_LLM_MODEL is set, and still honors an explicit NEEKO_MODEL_GATEWAY_MODEL pin', async () => {
+    const captured: Array<{ profile: string; model: string }> = [];
+    const mockFetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      const body = JSON.parse(String(init?.body ?? '{}')) as { model?: string };
+      captured.push({ profile: headers.get('x-neeko-profile') ?? '', model: body.model ?? '' });
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { role: 'assistant', content: 'gateway-ok' } }],
+          usage: { prompt_tokens: 1, completion_tokens: 1 },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }) as typeof fetch;
+
+    const legacyModelEnv = {
+      NEEKO_MODEL_GATEWAY_URL: 'http://127.0.0.1:4102',
+      NEEKO_INTERNAL_TOKEN: 'gw-internal-tok',
+      NEEKO_LLM_BASE_URL: 'https://maas-api.cn-huabei-1.xf-yun.com/v2',
+      NEEKO_LLM_MODEL: 'spark-x2.6-4b',
+      NEEKO_LLM_API_KEY: 'legacy-direct-key',
+    };
+    const withoutGatewayModel = createConfiguredProvidersFromEnv(legacyModelEnv, {
+      fetchFn: mockFetch,
+    });
+    await withoutGatewayModel.reasoningProvider.generateWithTools({
+      systemPrompt: 'sys',
+      messages: [{ role: 'user', content: 'hi' }],
+      tools: [],
+    });
+
+    const withGatewayModel = createConfiguredProvidersFromEnv(
+      { ...legacyModelEnv, NEEKO_MODEL_GATEWAY_MODEL: 'gemini-4-helium' },
+      { fetchFn: mockFetch },
+    );
+    await withGatewayModel.reasoningProvider.generateWithTools({
+      systemPrompt: 'sys',
+      messages: [{ role: 'user', content: 'hi' }],
+      tools: [],
+    });
+
+    expect(captured).toEqual([
+      { profile: 'text.reason', model: 'text.reason' },
+      { profile: 'text.reason', model: 'gemini-4-helium' },
+    ]);
+  });
 });

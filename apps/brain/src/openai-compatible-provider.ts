@@ -929,7 +929,11 @@ export function createConfiguredProvidersFromEnv(
       env.NEEKO_INTERNAL_TOKEN?.trim() ||
       (nodeEnv === 'production' ? '' : 'neeko-local-dev-internal-token');
     const gatewayProfile = env.NEEKO_MODEL_GATEWAY_PROFILE?.trim() || 'text.reason';
-    const gatewayModel = env.NEEKO_MODEL_GATEWAY_MODEL?.trim() || model || gatewayProfile;
+    // Model-gateway resolves the pool from `x-neeko-profile`; the JSON `model` must stay
+    // the profile alias (or an explicit NEEKO_MODEL_GATEWAY_MODEL pin). Never fall back to
+    // NEEKO_LLM_MODEL here: it is usually a concrete lane model (e.g. spark-x2.6-4b) and
+    // the gateway would treat it as an explicit pin that filters out every other lane.
+    const gatewayModel = env.NEEKO_MODEL_GATEWAY_MODEL?.trim() || gatewayProfile;
     const gatewayProvider = new OpenAICompatibleProvider({
       providerId: 'model-gateway',
       baseUrl: gatewayBaseUrl,

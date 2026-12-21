@@ -12,7 +12,7 @@ import {
   type ReasoningToolRequest,
   type ToolFact,
 } from '@neeko/protocol';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SqliteBrainStore } from '../brain-store.js';
 import { GovernedBrain } from '../governed-brain.js';
 import {
@@ -233,5 +233,46 @@ describe('Issue #69: Soul split, CORE.md size, tool-routing isolation & gentle p
     });
     expect(fallbackOut.utterance).toContain('PR #42 checks passed');
     expect(containsBannedCustomerServiceTone(fallbackOut.utterance)).toBe(false);
+  });
+
+  it('uses an honest user_chat fallback when the persona provider throws, and logs a redacted warning', async () => {
+    const chatFact: ToolFact = {
+      factId: 'f_user_chat_fallback',
+      source: 'user_im',
+      category: 'user_chat',
+      summary: '把你的素材发给我看看',
+      severity: 'info',
+      details: {},
+      untrusted: false,
+      injectionSuspected: false,
+      timestamp: '2026-12-21T06:00:00.000Z',
+    };
+    const emotionState = createInitialEmotionState('2026-12-21T06:00:00.000Z');
+    const throwingProvider: PersonaExpressionProvider = {
+      providerId: 'throwing-provider',
+      async express(): Promise<PersonaExpressionOutput> {
+        throw new Error('upstream 401 with Bearer sk-super-secret-token-123');
+      },
+    };
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const out = await expressWithGuardrails(throwingProvider, {
+        facts: [chatFact],
+        soulExcerpt: '',
+        emotionState,
+        recentMessages: [],
+        nowIso: '2026-12-21T06:00:00.000Z',
+      });
+      expect(out.utterance).toContain('把你的素材发给我看看');
+      expect(out.utterance).not.toContain('刚帮主人处理完这一步');
+      expect(containsBannedCustomerServiceTone(out.utterance)).toBe(false);
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      const logged = String(warnSpy.mock.calls[0]?.[0] ?? '');
+      expect(logged).toContain('throwing-provider');
+      expect(logged).toContain('[redacted]');
+      expect(logged).not.toContain('sk-super-secret-token-123');
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 });
