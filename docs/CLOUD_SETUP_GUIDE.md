@@ -75,6 +75,38 @@
 
 > 同一时间只选一种连接模式。切到 Webhook 后不要再让同一飞书应用跑 WebSocket，否则可能收到重复事件。本地开发仍用 `FEISHU_CONNECTION_MODE=ws`。
 
+### 2.3 进阶：Cloudflare Worker 边缘门房（消除休眠 15 秒重试 + 半秒表情回执）
+
+当控制盒允许空闲休眠时，飞书直连 Webhook 在冷启动期间超过 3 秒会触发飞书约 15 秒的退避重试，且等待期间没有任何提示。可在飞书与控制盒之间前置一个零依赖的 Cloudflare Worker（[worker.mjs](../deploy/feishu-worker/worker.mjs)、[wrangler.toml.example](../deploy/feishu-worker/wrangler.toml.example)），无需修改 Gateway 代码：
+
+- **秒回 `200`**：边缘校验 Token / `X-Lark-Signature`（支持明文、AES-256-CBC 加密与 `url_verification`）后 300ms 内返回 `200`，消除飞书退避重试。
+- **即时标识**：对 `FEISHU_ALLOWED_OPEN_ID` 的私聊文本立即贴表情回应（默认 `OnIt`，可设 `FEISHU_ACK_EMOJI=none` 关闭）。
+- **原样透传 + 快速唤醒重试**：保留原始请求字节与飞书签名头，按 1–2.5 秒短间隔在约 24 秒预算内重试转发 `/api/feishu/events`；可选配置 `INSTABOX_API_KEY` + `INSTABOX_MACHINE_ID` 在首个 `503` 时主动触发唤醒。
+- **卡片回调降级**：`/api/feishu/cards` 限时约 2.2 秒透传；若控制盒仍在休眠，立刻返回“正在唤醒 Neeko 大脑，请 5 秒后再点一次”并在后台唤醒健康接口。
+
+部署要点：
+1. 在飞书开放平台补充权限 **`im:message.reaction:write_only`** 并重新发布应用版本。
+2. 复制 `deploy/feishu-worker/wrangler.toml.example` 为 `deploy/feishu-worker/wrangler.toml`（已加入 `.gitignore`），填写 `NEEKO_UPSTREAM_ORIGIN`。
+3. 在 `deploy/feishu-worker/` 执行 `npx wrangler deploy`，并通过 `npx wrangler secret put` 写入 `FEISHU_VERIFICATION_TOKEN`、`FEISHU_APP_ID`、`FEISHU_APP_SECRET`、`FEISHU_ALLOWED_OPEN_ID`（以及按需写入 `FEISHU_ENCRYPT_KEY`、`INSTABOX_API_KEY`、`INSTABOX_MACHINE_ID`）。切勿把大模型密钥或 `NEEKO_OWNER_TOKEN` 放进 Worker。
+4. 将飞书后台事件订阅地址改为 `https://<你的-worker>.workers.dev/api/feishu/events`，卡片回调地址改为 `https://<你的-worker>.workers.dev/api/feishu/cards`。
+
+### 2.4 推荐：阿里云 FC 3.0（中国香港）边缘门房
+
+飞书（国内）服务器无法访问 `*.workers.dev`（保存请求地址会报“请求3秒超时”，Cloudflare 侧无请求日志）。改用 **阿里云函数计算 FC 3.0 中国香港地域（`cn-hongkong`）** 的事件函数 + HTTP 触发器：自带 `*.fcapp.run` HTTPS 域名，飞书可直连，出站到海外 InstaBox 也干净，无需域名/备案。
+
+- **代码**：[fc-handler.mjs](../deploy/feishu-worker/fc-handler.mjs) 复用 [worker.mjs](../deploy/feishu-worker/worker.mjs) 的验签/解密/表情/重试逻辑，无需改 Gateway。
+- **关键差异（CPU 冻结）**：FC 按量实例在同步 HTTP 响应结束后会冻结 CPU，不能照搬 Worker 的 `waitUntil` 后台任务。`fc-handler.mjs` 采用“同步入口 + 异步自调用”：
+  1. 同步入口完成验签/解密/`url_verification`，同步贴 `OnIt` 表情（上限 1.2 秒），再用请求头 `X-Fc-Invocation-Type: Async` 把原始字节和飞书签名头异步投递给同一函数，立刻回飞书 `200`。
+  2. 异步调用（独立 CPU 预算）重新验签后跑 24 秒短间隔重试转发 `/api/feishu/events`；卡片回调在休眠降级时异步轮询 `/api/health`。
+  3. 异步任务用 `x-neeko-fc-task` + `x-neeko-fc-task-auth` 区分与防伪，公网伪造会直接忽略。
+- **部署要点**：
+  1. 新建事件函数（地域选中国香港），运行环境选控制台内置的 **Node.js 20**（当前最高版本），代码包 ZIP 根目录放 `worker.mjs` + `fc-handler.mjs`，请求处理程序填 **`fc-handler.handler`**，执行超时时间 **60 秒**。
+  2. 环境变量（JSON 模式粘贴）：`NEEKO_UPSTREAM_ORIGIN`、`FEISHU_DOMAIN=feishu`、`FEISHU_ACK_EMOJI=OnIt`、`FEISHU_VERIFICATION_TOKEN`、`FEISHU_APP_ID`、`FEISHU_APP_SECRET`、`FEISHU_ALLOWED_OPEN_ID`、`FEISHU_ENCRYPT_KEY`。不需要把大模型密钥或 `NEEKO_OWNER_TOKEN` 放进来。
+  3. 创建 **HTTP 触发器**：认证方式选 **无需认证**，请求方法保留 GET/POST（POST 必需），CORS 禁用；拿到公网地址 `https://<trigger>.cn-hongkong.fcapp.run`。
+  4. 飞书后台事件订阅地址填 `https://<trigger>.cn-hongkong.fcapp.run/api/feishu/events`，卡片回调地址填 `https://.../api/feishu/cards`；`url_verification` 由函数直接秒过。
+- **可选唤醒**：`INSTABOX_API_KEY` / `INSTABOX_MACHINE_ID` 第一版可不配（HTTP 重试本身会触发 InstaBox 按需唤醒)；若实测休眠首句 24 秒内仍未醒，再加这两个环境变量即可生效。
+- **注意**：FC 默认未开启 SLS 日志（会产生少量费用）；本机若走 Clash 等代理，`*.fcapp.run` 可能因 fake-IP 握手失败，可用 `curl --resolve <host>:443:<真实IP>` 验证，不影响飞书直连。
+
 ---
 
 ## 3. 单机 InstaBox 合体部署（¥0 固定成本）
