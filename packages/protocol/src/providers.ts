@@ -78,6 +78,12 @@ export interface ReasoningToolCall {
   readonly id: string;
   readonly name: string;
   readonly arguments: Record<string, unknown>;
+  /**
+   * Opaque provider-specific metadata that must be echoed back verbatim on the next turn
+   * (e.g. Gemini's `extra_content.google.thought_signature` on function calls; dropping it
+   * makes the follow-up tool turn fail with HTTP 400 "missing a thought_signature").
+   */
+  readonly extraContent?: Readonly<Record<string, unknown>>;
 }
 
 export interface ReasoningStructuredRequest<TOutput> {

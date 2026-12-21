@@ -95,6 +95,8 @@ interface ChatCompletionApiResponse {
           readonly name?: string;
           readonly arguments?: string;
         };
+        /** Gemini OpenAI-compat puts the thought_signature here; must be echoed on the next turn. */
+        readonly extra_content?: unknown;
       }>;
     };
   }>;
@@ -203,6 +205,7 @@ function toOpenAiMessages(
             name: tc.name,
             arguments: JSON.stringify(tc.arguments),
           },
+          ...(tc.extraContent ? { extra_content: tc.extraContent } : {}),
         })),
       });
     } else {
@@ -770,10 +773,17 @@ export class OpenAICompatibleProvider
           args = {};
         }
       }
+      const extraContent =
+        tc.extra_content &&
+        typeof tc.extra_content === 'object' &&
+        !Array.isArray(tc.extra_content)
+          ? (tc.extra_content as Record<string, unknown>)
+          : undefined;
       toolCalls.push({
         id: tc.id ?? `tc_${toolCalls.length + 1}`,
         name,
         arguments: args,
+        ...(extraContent ? { extraContent } : {}),
       });
     }
 
@@ -929,7 +939,11 @@ export function createConfiguredProvidersFromEnv(
       env.NEEKO_INTERNAL_TOKEN?.trim() ||
       (nodeEnv === 'production' ? '' : 'neeko-local-dev-internal-token');
     const gatewayProfile = env.NEEKO_MODEL_GATEWAY_PROFILE?.trim() || 'text.reason';
-    const gatewayModel = env.NEEKO_MODEL_GATEWAY_MODEL?.trim() || model || gatewayProfile;
+    // Model-gateway resolves the pool from `x-neeko-profile`; the JSON `model` must stay
+    // the profile alias (or an explicit NEEKO_MODEL_GATEWAY_MODEL pin). Never fall back to
+    // NEEKO_LLM_MODEL here: it is usually a concrete lane model (e.g. spark-x2.6-4b) and
+    // the gateway would treat it as an explicit pin that filters out every other lane.
+    const gatewayModel = env.NEEKO_MODEL_GATEWAY_MODEL?.trim() || gatewayProfile;
     const gatewayProvider = new OpenAICompatibleProvider({
       providerId: 'model-gateway',
       baseUrl: gatewayBaseUrl,

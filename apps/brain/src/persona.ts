@@ -64,7 +64,20 @@ function buildSafeFallbackUtterance(facts: readonly ToolFact[]): string {
   if (first.injectionSuspected) {
     return `先停一下！刚收到一条来源不干净的外部内容，里面夹着可疑指令，我直接拦下来了（${brief}）。`;
   }
+  if (first.category === 'user_chat') {
+    return `刚才脑子卡了一下，话没组织好（「${brief}」）——主人再发我一遍，我马上接上。`;
+  }
   return `刚帮主人处理完这一步（${brief}）。接下来要怎么推进你拍个板就好。`;
+}
+
+const LOG_SECRET_PATTERN = /(Bearer\s+|sk-|ak-|AIza|ya29\.)[A-Za-z0-9._-]+/gi;
+
+function redactPersonaErrorForLog(err: unknown): string {
+  const detail = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+  return detail
+    .replace(/\s+/g, ' ')
+    .replace(LOG_SECRET_PATTERN, '$1[redacted]')
+    .slice(0, 240);
 }
 
 function chooseChannelAndPriority(facts: readonly ToolFact[]): {
@@ -316,7 +329,10 @@ export async function expressWithGuardrails(
     }
 
     return parsed;
-  } catch {
+  } catch (err) {
+    console.warn(
+      `[brain][persona] provider "${provider.providerId}" failed, using safe fallback: ${redactPersonaErrorForLog(err)}`,
+    );
     const { channel, priority } = chooseChannelAndPriority(input.facts);
     return {
       utterance: buildSafeFallbackUtterance(input.facts),

@@ -438,6 +438,77 @@ describe('OpenAICompatibleProvider (Step 4 T2)', () => {
     });
   });
 
+  it('round-trips Gemini extra_content (thought_signature) on tool_calls across generateWithTools turns', async () => {
+    const srv = await startFakeOpenAiServer((_req, res, index) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      if (index === 0) {
+        res.end(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  role: 'assistant',
+                  content: null,
+                  tool_calls: [
+                    {
+                      id: 'call_sig_1',
+                      type: 'function',
+                      function: { name: 'notes.read', arguments: '{"path":"a.md"}' },
+                      extra_content: { google: { thought_signature: 'sig-abc-123' } },
+                    },
+                  ],
+                },
+              },
+            ],
+            usage: { prompt_tokens: 10, completion_tokens: 5 },
+          }),
+        );
+        return;
+      }
+      res.end(
+        JSON.stringify({
+          choices: [{ message: { role: 'assistant', content: 'final answer' } }],
+          usage: { prompt_tokens: 12, completion_tokens: 6 },
+        }),
+      );
+    });
+    closers.push(srv.close);
+
+    const provider = new OpenAICompatibleProvider({
+      baseUrl: srv.baseUrl,
+      apiKey: 'ibsec_placeholder',
+      model: 'gemini-4-helium',
+    });
+
+    const first = await provider.generateWithTools({
+      systemPrompt: 'sys',
+      messages: [{ role: 'user', content: 'read the note' }],
+      tools: [],
+    });
+    expect(first.toolCalls).toHaveLength(1);
+    expect(first.toolCalls[0]?.extraContent).toEqual({
+      google: { thought_signature: 'sig-abc-123' },
+    });
+
+    await provider.generateWithTools({
+      systemPrompt: 'sys',
+      messages: [
+        { role: 'user', content: 'read the note' },
+        { role: 'assistant', content: '', toolCalls: first.toolCalls },
+        { role: 'tool', toolCallId: 'call_sig_1', content: '{"text":"hi"}' },
+      ],
+      tools: [],
+    });
+
+    const secondMessages = srv.requests[1]?.body.messages as Array<Record<string, unknown>>;
+    const assistantTurn = secondMessages[2] as { tool_calls: Array<Record<string, unknown>> };
+    expect(assistantTurn.tool_calls[0]).toMatchObject({
+      id: 'call_sig_1',
+      function: { name: 'notes.read', arguments: '{"path":"a.md"}' },
+      extra_content: { google: { thought_signature: 'sig-abc-123' } },
+    });
+  });
+
   it('sends multi-turn user/assistant messages, plain-language Chinese mood cue, and distilled objective facts in express()', async () => {
     const srv = await startFakeOpenAiServer((_req, res) => {
       res.writeHead(200, { 'content-type': 'application/json' });
@@ -614,5 +685,52 @@ describe('OpenAICompatibleProvider (Step 4 T2)', () => {
       },
     ]);
     expect(usages).toEqual([{ inputTokens: 40, outputTokens: 12, model: 'gemini-4-helium' }]);
+  });
+
+  it('sends the gateway profile alias even when NEEKO_LLM_MODEL is set, and still honors an explicit NEEKO_MODEL_GATEWAY_MODEL pin', async () => {
+    const captured: Array<{ profile: string; model: string }> = [];
+    const mockFetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      const body = JSON.parse(String(init?.body ?? '{}')) as { model?: string };
+      captured.push({ profile: headers.get('x-neeko-profile') ?? '', model: body.model ?? '' });
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { role: 'assistant', content: 'gateway-ok' } }],
+          usage: { prompt_tokens: 1, completion_tokens: 1 },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }) as typeof fetch;
+
+    const legacyModelEnv = {
+      NEEKO_MODEL_GATEWAY_URL: 'http://127.0.0.1:4102',
+      NEEKO_INTERNAL_TOKEN: 'gw-internal-tok',
+      NEEKO_LLM_BASE_URL: 'https://maas-api.cn-huabei-1.xf-yun.com/v2',
+      NEEKO_LLM_MODEL: 'spark-x2.6-4b',
+      NEEKO_LLM_API_KEY: 'legacy-direct-key',
+    };
+    const withoutGatewayModel = createConfiguredProvidersFromEnv(legacyModelEnv, {
+      fetchFn: mockFetch,
+    });
+    await withoutGatewayModel.reasoningProvider.generateWithTools({
+      systemPrompt: 'sys',
+      messages: [{ role: 'user', content: 'hi' }],
+      tools: [],
+    });
+
+    const withGatewayModel = createConfiguredProvidersFromEnv(
+      { ...legacyModelEnv, NEEKO_MODEL_GATEWAY_MODEL: 'gemini-4-helium' },
+      { fetchFn: mockFetch },
+    );
+    await withGatewayModel.reasoningProvider.generateWithTools({
+      systemPrompt: 'sys',
+      messages: [{ role: 'user', content: 'hi' }],
+      tools: [],
+    });
+
+    expect(captured).toEqual([
+      { profile: 'text.reason', model: 'text.reason' },
+      { profile: 'text.reason', model: 'gemini-4-helium' },
+    ]);
   });
 });
