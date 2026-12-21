@@ -5,15 +5,15 @@
 // 4. Forwards exact raw bytes & signature headers to the InstaBox Gateway with short wake retries
 //    (and optional InstaBox `/wake` trigger) so `apps/gateway/src/feishu-webhook.ts` needs zero changes.
 
-const MAX_BODY_BYTES = 256 * 1024;
+export const MAX_BODY_BYTES = 256 * 1024;
 const SIGNATURE_WINDOW_MS = 5 * 60_000;
 const DEFAULT_RETRY_BUDGET_MS = 24_000;
 const DEFAULT_ATTEMPT_TIMEOUT_MS = 4_000;
-const DEFAULT_CARD_TIMEOUT_MS = 2_200;
+export const DEFAULT_CARD_TIMEOUT_MS = 2_200;
 const DEFAULT_WAKE_TIMEOUT_MS = 4_000;
 const DEFAULT_ACK_EMOJI = 'OnIt';
-const DEFAULT_SEEN_TTL_MS = 10 * 60_000;
-const DEFAULT_MAX_SEEN_EVENTS = 500;
+export const DEFAULT_SEEN_TTL_MS = 10 * 60_000;
+export const DEFAULT_MAX_SEEN_EVENTS = 500;
 const RETRY_BACKOFF_MS = [1_000, 1_500, 2_000, 2_000, 2_500, 2_500];
 const DEFAULT_INSTABOX_API_BASE = 'https://api.instabox.sh';
 
@@ -50,13 +50,13 @@ function nonEmptyString(value) {
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
 }
 
-function parsePositiveInt(raw, fallback, min, max) {
+export function parsePositiveInt(raw, fallback, min, max) {
   const value = Number(raw);
   if (!Number.isFinite(value)) return fallback;
   return Math.max(min, Math.min(max, Math.round(value)));
 }
 
-function normalizeOrigin(raw) {
+export function normalizeOrigin(raw) {
   const trimmed = nonEmptyString(raw);
   if (!trimmed) return null;
   try {
@@ -220,7 +220,7 @@ async function decryptFeishuPayload(encryptedBase64, encryptKey) {
   }
 }
 
-function parseJsonRecord(raw) {
+export function parseJsonRecord(raw) {
   try {
     return asRecord(JSON.parse(raw));
   } catch {
@@ -235,7 +235,7 @@ function extractToken(body) {
   return '';
 }
 
-function extractEventId(body) {
+export function extractEventId(body) {
   const header = asRecord(body.header);
   const event = asRecord(body.event);
   for (const candidate of [header?.event_id, body.event_id, event?.event_id]) {
@@ -254,7 +254,7 @@ function extractTextContent(rawContent) {
   return rawContent;
 }
 
-function extractInboundTextMeta(body) {
+export function extractInboundTextMeta(body) {
   const event = asRecord(body.event) ?? body;
   const message = asRecord(event.message);
   const sender = asRecord(event.sender);
@@ -278,7 +278,7 @@ function extractInboundTextMeta(body) {
   return { messageId, senderOpenId };
 }
 
-async function decodeAndVerify(rawBytes, outer, headers, route, verificationToken, encryptKey, currentTimeMs) {
+export async function decodeAndVerify(rawBytes, outer, headers, route, verificationToken, encryptKey, currentTimeMs) {
   const encryptedPayload =
     typeof outer.encrypt === 'string' && outer.encrypt.length > 0 ? outer.encrypt : null;
   const isEncrypted = encryptedPayload !== null;
@@ -334,7 +334,7 @@ async function decodeAndVerify(rawBytes, outer, headers, route, verificationToke
   return body;
 }
 
-function buildForwardHeaders(headers) {
+export function buildForwardHeaders(headers) {
   const out = new Headers();
   for (const name of FORWARD_HEADER_NAMES) {
     const value = headers.get(name);
@@ -346,7 +346,7 @@ function buildForwardHeaders(headers) {
   return out;
 }
 
-function isRetryableStatus(status) {
+export function isRetryableStatus(status) {
   return status === 408 || status === 429 || status === 502 || status === 503 || status === 504;
 }
 
@@ -365,7 +365,7 @@ async function readBoundedBytes(request, maxBytes) {
   return { tooLarge: false, bytes: new Uint8Array(buffer) };
 }
 
-export function createFeishuEdgeHandler(deps = {}) {
+export function createFeishuEdgeRuntime(deps = {}) {
   const fetchImpl = deps.fetchImpl ?? fetch;
   const sleep = deps.sleep ?? defaultSleep;
   const nowMs = deps.nowMs ?? (() => Date.now());
@@ -610,14 +610,40 @@ export function createFeishuEdgeHandler(deps = {}) {
     }
   }
 
-  function scheduleBackground(ctx, promise) {
-    const safe = promise.catch((err) => {
-      log(`background task error: ${err instanceof Error ? err.message : String(err)}`);
-    });
-    if (ctx && typeof ctx.waitUntil === 'function') {
-      ctx.waitUntil(safe);
-    }
+  return {
+    fetchImpl,
+    sleep,
+    nowMs,
+    log,
+    isDuplicate,
+    getTenantAccessToken,
+    addAckReaction,
+    triggerInstaboxWake,
+    forwardEventWithWakeRetry,
+    wakeUpstreamInBackground,
+  };
+}
+
+function scheduleBackground(promise, ctx, log) {
+  const safe = promise.catch((err) => {
+    log(`background task error: ${err instanceof Error ? err.message : String(err)}`);
+  });
+  if (ctx && typeof ctx.waitUntil === 'function') {
+    ctx.waitUntil(safe);
   }
+}
+
+export function createFeishuEdgeHandler(deps = {}) {
+  const runtime = createFeishuEdgeRuntime(deps);
+  const {
+    fetchImpl,
+    nowMs,
+    log,
+    isDuplicate,
+    addAckReaction,
+    forwardEventWithWakeRetry,
+    wakeUpstreamInBackground,
+  } = runtime;
 
   return async function fetchHandler(request, env = {}, ctx) {
     const url = new URL(request.url);
@@ -698,7 +724,7 @@ export function createFeishuEdgeHandler(deps = {}) {
       if (meta && (!allowedOpenId || meta.senderOpenId === allowedOpenId)) {
         tasks.unshift(addAckReaction(meta.messageId, env));
       }
-      scheduleBackground(ctx, Promise.allSettled(tasks));
+      scheduleBackground(Promise.allSettled(tasks), ctx, log);
       return jsonResponse(200, { ok: true });
     }
 
@@ -734,7 +760,7 @@ export function createFeishuEdgeHandler(deps = {}) {
       );
     }
 
-    scheduleBackground(ctx, wakeUpstreamInBackground(upstreamOrigin, env));
+    scheduleBackground(wakeUpstreamInBackground(upstreamOrigin, env), ctx, log);
     return jsonResponse(200, {
       toast: {
         type: 'info',

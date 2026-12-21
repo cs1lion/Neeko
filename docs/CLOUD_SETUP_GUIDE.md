@@ -90,6 +90,23 @@
 3. 在 `deploy/feishu-worker/` 执行 `npx wrangler deploy`，并通过 `npx wrangler secret put` 写入 `FEISHU_VERIFICATION_TOKEN`、`FEISHU_APP_ID`、`FEISHU_APP_SECRET`、`FEISHU_ALLOWED_OPEN_ID`（以及按需写入 `FEISHU_ENCRYPT_KEY`、`INSTABOX_API_KEY`、`INSTABOX_MACHINE_ID`）。切勿把大模型密钥或 `NEEKO_OWNER_TOKEN` 放进 Worker。
 4. 将飞书后台事件订阅地址改为 `https://<你的-worker>.workers.dev/api/feishu/events`，卡片回调地址改为 `https://<你的-worker>.workers.dev/api/feishu/cards`。
 
+### 2.4 推荐：阿里云 FC 3.0（中国香港）边缘门房
+
+飞书（国内）服务器无法访问 `*.workers.dev`（保存请求地址会报“请求3秒超时”，Cloudflare 侧无请求日志）。改用 **阿里云函数计算 FC 3.0 中国香港地域（`cn-hongkong`）** 的事件函数 + HTTP 触发器：自带 `*.fcapp.run` HTTPS 域名，飞书可直连，出站到海外 InstaBox 也干净，无需域名/备案。
+
+- **代码**：[fc-handler.mjs](../deploy/feishu-worker/fc-handler.mjs) 复用 [worker.mjs](../deploy/feishu-worker/worker.mjs) 的验签/解密/表情/重试逻辑，无需改 Gateway。
+- **关键差异（CPU 冻结）**：FC 按量实例在同步 HTTP 响应结束后会冻结 CPU，不能照搬 Worker 的 `waitUntil` 后台任务。`fc-handler.mjs` 采用“同步入口 + 异步自调用”：
+  1. 同步入口完成验签/解密/`url_verification`，同步贴 `OnIt` 表情（上限 1.2 秒），再用请求头 `X-Fc-Invocation-Type: Async` 把原始字节和飞书签名头异步投递给同一函数，立刻回飞书 `200`。
+  2. 异步调用（独立 CPU 预算）重新验签后跑 24 秒短间隔重试转发 `/api/feishu/events`；卡片回调在休眠降级时异步轮询 `/api/health`。
+  3. 异步任务用 `x-neeko-fc-task` + `x-neeko-fc-task-auth` 区分与防伪，公网伪造会直接忽略。
+- **部署要点**：
+  1. 新建事件函数（地域选中国香港），运行环境选控制台内置的 **Node.js 20**（当前最高版本），代码包 ZIP 根目录放 `worker.mjs` + `fc-handler.mjs`，请求处理程序填 **`fc-handler.handler`**，执行超时时间 **60 秒**。
+  2. 环境变量（JSON 模式粘贴）：`NEEKO_UPSTREAM_ORIGIN`、`FEISHU_DOMAIN=feishu`、`FEISHU_ACK_EMOJI=OnIt`、`FEISHU_VERIFICATION_TOKEN`、`FEISHU_APP_ID`、`FEISHU_APP_SECRET`、`FEISHU_ALLOWED_OPEN_ID`、`FEISHU_ENCRYPT_KEY`。不需要把大模型密钥或 `NEEKO_OWNER_TOKEN` 放进来。
+  3. 创建 **HTTP 触发器**：认证方式选 **无需认证**，请求方法保留 GET/POST（POST 必需），CORS 禁用；拿到公网地址 `https://<trigger>.cn-hongkong.fcapp.run`。
+  4. 飞书后台事件订阅地址填 `https://<trigger>.cn-hongkong.fcapp.run/api/feishu/events`，卡片回调地址填 `https://.../api/feishu/cards`；`url_verification` 由函数直接秒过。
+- **可选唤醒**：`INSTABOX_API_KEY` / `INSTABOX_MACHINE_ID` 第一版可不配（HTTP 重试本身会触发 InstaBox 按需唤醒)；若实测休眠首句 24 秒内仍未醒，再加这两个环境变量即可生效。
+- **注意**：FC 默认未开启 SLS 日志（会产生少量费用）；本机若走 Clash 等代理，`*.fcapp.run` 可能因 fake-IP 握手失败，可用 `curl --resolve <host>:443:<真实IP>` 验证，不影响飞书直连。
+
 ---
 
 ## 3. 单机 InstaBox 合体部署（¥0 固定成本）
