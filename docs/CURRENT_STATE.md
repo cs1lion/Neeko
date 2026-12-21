@@ -2,15 +2,15 @@
 
 > **Rule**: Strictly ≤80 lines. Update at the end of every session/PR so any new session recovers exact progress in <2 minutes.
 
-- **Last Updated**: 2026-12-21 (`main` @ `f90f0e7`; multi-box slices PR `#139` M-1/M-3, `#141` M-1.5, `#142` M-2, `#143` M-4 all MERGED with double-green CI; obsolete Draft PRs `#119/#122/#127/#131/#132/#133` closed).
+- **Last Updated**: 2026-12-21 (`main` @ `6fa5339` + `chore/post-156-closure`; multi-box `#139/#141/#142/#143` + `#144/#152/#154/#155/#156/#157` all MERGED; obsolete Draft PRs `#119/#122/#127/#131/#132/#133` closed).
 - **Active Plan**: Multi-box deployment readiness — align the 5-item operator checklist, provision 3 InstaBoxes + Tailscale mesh + Simular Box, run full-feature QA, and produce debut intro video (`《Neeko 自我介绍视频》`).
-- **Current Slice**: docs & `.env.example` / `deploy/mcp-host/.env.example` closure post-M-4 merge.
+- **Current Slice**: Post-`#156`/`#157` closure & safe worktree/branch cleanup (ready for multi-box deployment).
 - **Project Board (SSOT)**: [Neeko Evolution Board #1](https://github.com/users/cs1lion/projects/1) (sync at M-stage milestones per D-07)
-- **Green Gate Baseline**: measured on PR `#143` (`f90f0e7`) remote CI: `Repository hygiene` PASS (9s); `Typecheck, test, eval & client build` PASS (4m19s). Local: `typecheck` 16/16 PASS (incl. `@neeko/model-gateway`), `lint:arch` 14/14 PASS, `ci:hygiene` PASS (1,227 files), `@neeko/client build` PASS (868ms; `SelfAwarenessDrawer` 17.41 kB / 5.12 kB gzip), `self-awareness-drawer.test.tsx` 4/4 PASS, `vitest` 237/237 files (1,518/1,518 tests; 2 Windows undici `bad port` tests rerun isolated 17/17 PASS), `eval:unit` PASS.
+- **Green Gate Baseline**: measured on PR `#157` (`6fa5339`) remote CI: `Repository hygiene` PASS (7s); `Typecheck, test, eval & client build` PASS (5m5s). Local (base `342a9f1`): `typecheck` 16/16 PASS (33.4s, concurrency=8), `lint:arch` 14/14 PASS (6.85s), `ci:hygiene` PASS (1,231 files; 14/14 tests), `@neeko/client build` PASS (1.33s; `SelfAwarenessDrawer` 17.41 kB / 5.12 kB gzip), `eval:unit` 4/4 (24/24 PASS, 4.25s), `test:unit` 238/239 (1,531/1,532; `session-projection-wiring.test.ts` 3.57ms vs `<2ms` under parallel Windows forks, rerun isolated `--maxWorkers=1` 3/3 PASS in 133ms), `test:integration:l2` 1/1 PASS (107.6s), `test:latency` 2/2 (4/4) PASS (4.98s), `test:platform` 1/1 (5/5) PASS (12.38s).
 - **Workspace Snapshot**:
-  - `D:\Neeko-project` tracks `main` — untracked `.tmp_*.py`, `.trae/`, `walk35.cjs`, and local handoff docs left untouched.
-  - `D:\Neeko-project-lab` (`feat/neeko-v1-lab-drop`, `2611bd9`) — archived prototypes/evals (`director-v1`, `viseme-tcn-v2`, `jev-replay`, `lora-v2..v7`); `CONTINUOUS_LOOP.md` updated to on-demand shutdown rule.
-  - `D:\Neeko-project-self` (`feat/self-awareness-m6`, `85a8fe0`), `v1-p0`, and `wave` kept untouched for reference; clean merged/closed worktrees removed.
+  - `D:\Neeko-project` on `chore/post-156-closure` (from `main @ 6fa5339`) — 10 `.tmp_*`/`walk35.cjs` scripts and 5 completed `HANDOFF_*.md` archived reversibly to gitignored `.mcp-trash/`; `.trae/`, `artifacts/`, `HANDOFF_FEISHU_EDGE_WORKER_20261221.md`, and intro video bible kept untouched.
+  - Cleanup: removed 3 clean worktrees (`feishu-edge`, `self-r11`, `viseme-v3`), pruned 2 dangling entries (`proc-gestures`, `self`; disk folders untouched), deleted 12 merged/remote-backed local branches.
+  - Preserved worktrees: `D:\Neeko-project-lab` (`2611bd9`), `motion-r2-batch2`, `reply-format` (WIP), `v1-p0`, `viseme-v2`, `wave` kept untouched.
 
 ## 1. Completed Flow-Closure Slices
 - **M0** `[x]`: orchestrator checkpoint `d45ec02`, docs `2ee66b8`, agent-base merge `fa17d97`, L4 security paths + Rule 12 `48ba206`, orchestrator rebase `3f575f9`.
@@ -39,6 +39,7 @@
   - #141 (`e368ace`) **M-1.5** 10 multi-box/quota OTel attrs (`@opentelemetry/api` pinned `1.9.0`), hardened redaction (`dtn_`/`ibp_`/`ibk_`/`AIza`/`ya29.`/`1//`/`takeoverUrl`), numeric-only `TelemetryDigestor`, offline trajectory eval (`tests/eval/multibox-trajectory-eval.test.ts`).
   - #142 (`ef6b53b`) **M-2** `@neeko/model-gateway` (`:4102`, dual-token `timingSafeEqual`, proxy blocked on `/internal/*`/`/health/quota`/`decision`, 400/safety no-failover, SSE no-retry post-first-chunk), Brain/Gateway `NEEKO_MODEL_GATEWAY_URL` hooks, `/neeko` + `/github` + `/daytona` `agentgateway.yaml` (validated v1.8.1).
   - #143 (`f90f0e7`) **M-4** Porcelain Cream read-only `SelfAwarenessDrawer` (`lazy()`, `--neeko-*` tokens, MindMem+ 21 slots + provenance + residue + history) & native `GET /api/room/self-awareness` mount in `GatewayServer` (zero PNGs, zero `governed-brain.ts` hijack).
+  - #144 (`dfd8daf`) state/env template refresh post M-1..M-4; #152 (`f0f8131`) Feishu report cards, Opus voice delivery, `owner.send_report`, and `takeoverUrl` approval buttons; #154 (`a38b090`) `user_im` IM lock + opt-in `NEEKO_AUTO_RESUME_AFTER_APPROVAL` & `NEEKO_WORKSPACE_AUTO_APPROVE_WRITE`; #155 (`dca036b`) Feishu live status board card + exact approval ID prompt; #156 (`342a9f1`) model-gateway profile alias routing + Gemini `extra_content` echo + persona fallback clarification; #157 (`6fa5339`) Cloudflare Worker & Aliyun FC 3.0 Feishu edge gatekeepers (`deploy/feishu-worker/` + 19 integration tests).
 - **Closed / Parked PRs**:
   - **Closed (lab-archived)**: `#115` DirectorNet-V1 (0 callers, lost to rules), `#116` Viseme TCN V2 (347 KiB static bundle, >1M MACs/frame, `#104` 1.7 KB MFCC stronger).
   - **Closed (superseded by `#143`)**: `#119/#122/#127/#131/#132/#133` old self-awareness Draft stack.
