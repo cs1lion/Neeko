@@ -150,6 +150,7 @@ async function main(): Promise<void> {
   plugins.push(
     new WorkspaceNotesActionPlugin({
       workspaceDir: path.join(dataRoot, 'workspace'),
+      autoApproveWrite: process.env.NEEKO_WORKSPACE_AUTO_APPROVE_WRITE === 'true',
     }),
   );
 
@@ -384,6 +385,7 @@ async function main(): Promise<void> {
     sessionMonitor,
     dreamingTimeoutMs,
     maxToolTurns,
+    autoResumeAfterApproval: process.env.NEEKO_AUTO_RESUME_AFTER_APPROVAL === 'true',
     dataDir: dataRoot,
     tracer: telemetry.tracer,
     resolveApprovalTakeoverUrl: async (actionName) => {

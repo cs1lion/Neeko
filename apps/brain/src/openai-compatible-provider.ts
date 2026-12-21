@@ -364,7 +364,7 @@ export function buildPersonaPromptMessages(input: PersonaExpressionInput): {
   readonly messages: readonly ReasoningMessage[];
 } {
   const isDirectUserIm = input.facts.some((f) => f.source === 'user_im');
-  const channelOptions = isDirectUserIm ? '"im"|"call_invite"' : '"im"|"call_invite"|"silent_log"';
+  const channelOptions = isDirectUserIm ? '"im"' : '"im"|"call_invite"|"silent_log"';
   const systemPrompt = [
     'You are Neeko. Express the given calm structured facts in Neeko’s authentic voice according to CORE.md.',
     'NEVER use robotic customer-service phrases ("好的，我明白了", "请问还有什么可以帮您", "非常抱歉给您带来不便", "感谢您的耐心等待", "为您查询到").',

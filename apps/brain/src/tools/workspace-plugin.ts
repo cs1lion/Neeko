@@ -12,6 +12,8 @@ export interface WorkspaceNotesActionPluginOptions {
   readonly workspaceDir: string;
   readonly maxFileBytes?: number;
   readonly maxFiles?: number;
+  /** Opt-in: allow sandboxed .md/.txt/.json writes without DeferredApproval (default false). */
+  readonly autoApproveWrite?: boolean;
 }
 
 const ALLOWED_EXTENSIONS = new Set(['.md', '.txt', '.json']);
@@ -77,7 +79,7 @@ export class WorkspaceNotesActionPlugin implements ActionPlugin {
   public readonly pluginId = 'neeko-workspace-notes-plugin';
   public readonly name = 'Sandboxed Workspace Notes';
   public readonly description = 'Read/write text notes inside /data/neeko/workspace with strict realpath sandbox.';
-  public readonly actions = WORKSPACE_ACTIONS;
+  public readonly actions: readonly ActionDescriptor[];
 
   private readonly workspaceDir: string;
   private readonly maxFileBytes: number;
@@ -87,6 +89,11 @@ export class WorkspaceNotesActionPlugin implements ActionPlugin {
     this.workspaceDir = path.resolve(options.workspaceDir);
     this.maxFileBytes = options.maxFileBytes ?? 256 * 1024;
     this.maxFiles = options.maxFiles ?? 100;
+    this.actions = WORKSPACE_ACTIONS.map((action) =>
+      action.name === 'workspace.write_note'
+        ? { ...action, requiresApproval: options.autoApproveWrite !== true }
+        : action,
+    );
   }
 
   private async resolveSandboxedFile(
