@@ -304,6 +304,7 @@ async function main(): Promise<void> {
             transport: process.env.NEEKO_TTS_TRANSPORT === 'https' ? 'https' : 'wss',
             segmentProsody: process.env.NEEKO_MINIMAX_SEGMENT_PROSODY === 'true',
             firstSegmentWaitMs: 80,
+            subtitleTimestamps: process.env.NEEKO_TTS_WORD_TIMESTAMPS === 'true',
             model: process.env.NEEKO_TTS_MODEL?.trim() || 'speech-2.6-turbo',
             wsUrl: process.env.NEEKO_TTS_WS_URL?.trim() || undefined,
             httpUrl: process.env.NEEKO_TTS_HTTP_URL?.trim() || undefined,

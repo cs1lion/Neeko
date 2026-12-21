@@ -17,6 +17,7 @@ import { buildRelativeWsUrl } from '../live/gateway-client.js';
 import { createW3CTraceparent } from '../live/traceparent.js';
 import { VoiceWsClient, type BinarySocketLike, type VoiceServerEnvelope } from '../live/voice-ws-client.js';
 import { AudioLipSyncSampler, type LipSyncSampleMutable } from './audio-lipsync.js';
+import { buildWordTimeline, TimelineLipsyncPlayer } from './word-timeline-lipsync.js';
 import {
   DEFAULT_NEEKO_VOICE_PROFILE_URL,
   loadNeekoVoiceProfile,
@@ -285,6 +286,8 @@ export class VoiceSessionController {
 
   private readonly vad: AdaptiveVadEngine;
   private readonly playbackSampler: AudioLipSyncSampler;
+  /** Vendor word timeline for the live turn; null when the provider sent no subtitles. */
+  private wordTimelinePlayer: TimelineLipsyncPlayer | null = null;
   private appliedVoiceProfile: NeekoVoiceProfile | null = null;
   public readonly stitcher: VoiceAudioStitcher;
   public readonly foleyBank: FoleySoundBank;
@@ -748,6 +751,7 @@ export class VoiceSessionController {
     this.currentTurnFillerText = '';
     this.currentTurnAnchorMs = null;
     this.currentPlayedMs = 0;
+    this.wordTimelinePlayer = null;
     this.clearSegmentFoleyState();
     if (!preserveCaption) {
       this.captionTurnId = null;
@@ -813,6 +817,11 @@ export class VoiceSessionController {
         out.weights.ee = 0;
         out.weights.oh = 0;
       }
+      return;
+    }
+    const timeline = this.wordTimelinePlayer;
+    if (timeline && timeline.isActiveAt(this.currentPlayedMs)) {
+      timeline.sample(this.currentPlayedMs, out);
       return;
     }
     this.playbackSampler.sampleInto(out);
@@ -1341,6 +1350,7 @@ export class VoiceSessionController {
         this.currentTurnAnchorMs = null;
         this.assistantPlaying = false;
         this.turnEndPendingDrain = false;
+        this.wordTimelinePlayer = null;
         void this.stitcher.prefetchManifest();
         void this.foleyBank.prefetchManifest();
         this.startOffDutyIdleMonitor(this.callSessionId);
@@ -1651,6 +1661,14 @@ export class VoiceSessionController {
         );
         this.onSegmentTimingUpdate?.(msg.turnId, msg.segmentId, msg.actualDurationMs);
         break;
+
+      case 'voice.assistant.word_timeline': {
+        // Vendor subtitle alignment (e.g. MiniMax). Words drive the mouth on the
+        // playback clock; gaps/unknown words fall back to the MFCC spectrum path.
+        if (!this.acceptIncomingTurn(msg.turnId, false)) break;
+        this.wordTimelinePlayer = new TimelineLipsyncPlayer(buildWordTimeline(msg.words));
+        break;
+      }
 
       case 'voice.tool.queued':
         this.pendingToolAha = true;
@@ -2179,6 +2197,7 @@ export class VoiceSessionController {
     this.currentTurnFillerText = '';
     this.currentTurnAnchorMs = null;
     this.currentPlayedMs = 0;
+    this.wordTimelinePlayer = null;
     this.lastSentBodyState = null;
     this.pttPressed = false;
     this.playbackSampler.detach();

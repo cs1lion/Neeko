@@ -1,4 +1,9 @@
-import type { TtsStreamProvider, TtsStreamSession, TtsVoiceConfig } from '@neeko/protocol';
+import type {
+  TtsStreamProvider,
+  TtsStreamSession,
+  TtsVoiceConfig,
+  TtsWordTimestamp,
+} from '@neeko/protocol';
 import {
   createProxyAwareWebSocket,
   extractWebSocketErrorMessage,
@@ -7,6 +12,7 @@ import {
 } from './ws-proxy.js';
 
 export type MiniMaxTtsTransportMode = 'wss' | 'https';
+export type MiniMaxSubtitleType = 'word' | 'word_streaming';
 
 export interface MiniMaxTtsOptions {
   readonly apiKey: string;
@@ -21,6 +27,15 @@ export interface MiniMaxTtsOptions {
    * `speechSpeed` before sending `task_start` (clamped to `[0, 200]`, default `0`).
    */
   readonly firstSegmentWaitMs?: number;
+  /**
+   * Request MiniMax word-level subtitles (`subtitle_enable: true` +
+   * `subtitle_type`) and forward `data.subtitle.timestamped_words[]` through the
+   * session's `onWordTimeline` callback. Default off: the Fish path and the
+   * existing MiniMax audio-only path are unchanged unless this is explicitly set.
+   */
+  readonly subtitleTimestamps?: boolean;
+  /** Subtitle granularity; defaults to `word` on HTTPS and `word_streaming` on WSS. */
+  readonly subtitleType?: MiniMaxSubtitleType;
   readonly model?: string;
   readonly wsUrl?: string;
   readonly httpUrl?: string;
@@ -96,6 +111,50 @@ function decodeHexToUint8Array(hex: string): Uint8Array {
   return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
 }
 
+function toNonNegInt(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null;
+  return Math.round(value);
+}
+
+function toCharOffset(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return -1;
+  const int = Math.round(value);
+  return int >= 0 ? int : -1;
+}
+
+/**
+ * Normalize a MiniMax `data.subtitle.timestamped_words[]` payload into
+ * protocol `TtsWordTimestamp` entries. Defensive against: missing/non-string
+ * words, non-numeric or negative times, reversed begin/end, zero-duration words,
+ * unsorted order, and duplicated entries. Invalid character offsets are
+ * reported as `-1` rather than dropped (the word itself may still be usable).
+ */
+export function normalizeMiniMaxWordTimestamps(raw: unknown): TtsWordTimestamp[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: TtsWordTimestamp[] = [];
+  for (const entry of raw) {
+    if (entry === null || typeof entry !== 'object') continue;
+    const record = entry as Record<string, unknown>;
+    const word = typeof record.word === 'string' ? record.word.trim() : '';
+    if (!word) continue;
+    const beginMs = toNonNegInt(record.time_begin);
+    const endMs = toNonNegInt(record.time_end);
+    if (beginMs === null || endMs === null) continue;
+    const orderedBegin = Math.min(beginMs, endMs);
+    const orderedEnd = Math.max(beginMs, endMs);
+    if (orderedEnd <= orderedBegin) continue; // zero/negative duration: unusable alignment
+    const charBegin = toCharOffset(record.word_begin);
+    const charEnd = toCharOffset(record.word_end);
+    const dedupeKey = `${word}@${orderedBegin}:${orderedEnd}`;
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+    out.push({ word, beginMs: orderedBegin, endMs: orderedEnd, charBegin, charEnd });
+  }
+  out.sort((a, b) => a.beginMs - b.beginMs || a.endMs - b.endMs);
+  return out;
+}
+
 /**
  * MiniMax streaming TTS adapter supporting both `wss` (`t2a_v2` WebSocket) and
  * `https` (`t2a_v2` `stream: true` SSE over `proxy-fetch.ts`).
@@ -116,6 +175,8 @@ export class MiniMaxTtsStreamProvider implements TtsStreamProvider {
   private readonly connectTimeoutMs: number;
   private readonly finishTimeoutMs: number;
   private readonly httpTimeoutMs: number;
+  private readonly subtitleTimestamps: boolean;
+  private readonly subtitleType: MiniMaxSubtitleType;
 
   constructor(options: MiniMaxTtsOptions) {
     this.apiKey = options.apiKey;
@@ -125,6 +186,9 @@ export class MiniMaxTtsStreamProvider implements TtsStreamProvider {
       typeof options.firstSegmentWaitMs === 'number' && Number.isFinite(options.firstSegmentWaitMs)
         ? Math.min(200, Math.max(0, Math.floor(options.firstSegmentWaitMs)))
         : 0;
+    this.subtitleTimestamps = options.subtitleTimestamps === true;
+    this.subtitleType =
+      options.subtitleType ?? (this.transport === 'https' ? 'word' : 'word_streaming');
     this.model = options.model || 'speech-2.6-turbo';
     this.wsUrl = options.wsUrl || DEFAULT_MINIMAX_WS_URL;
     this.httpUrl = options.httpUrl || DEFAULT_MINIMAX_HTTP_URL;
@@ -134,6 +198,14 @@ export class MiniMaxTtsStreamProvider implements TtsStreamProvider {
     this.connectTimeoutMs = Math.max(50, options.connectTimeoutMs ?? 5_000);
     this.finishTimeoutMs = Math.max(50, options.finishTimeoutMs ?? 8_000);
     this.httpTimeoutMs = Math.max(50, options.httpTimeoutMs ?? 12_000);
+  }
+
+  private subtitleRequestFields(): Record<string, unknown> {
+    if (!this.subtitleTimestamps) return {};
+    return {
+      subtitle_enable: true,
+      subtitle_type: this.subtitleType,
+    };
   }
 
   public async connect(turnId: number, config: TtsVoiceConfig): Promise<TtsStreamSession> {
@@ -146,6 +218,9 @@ export class MiniMaxTtsStreamProvider implements TtsStreamProvider {
   private async connectHttpsStream(turnId: number, config: TtsVoiceConfig): Promise<TtsStreamSession> {
     const chunkHandlers = new Set<(pcm: Uint8Array, seq: number) => void>();
     const errorHandlers = new Set<(err: Error) => void>();
+    const wordHandlers = new Set<
+      (words: readonly TtsWordTimestamp[], segmentId: number | null) => void
+    >();
     const abortCtrl = new AbortController();
     let aborted = false;
     let seq = 0;
@@ -182,6 +257,7 @@ export class MiniMaxTtsStreamProvider implements TtsStreamProvider {
             model,
             text: segmentText,
             stream: true,
+            ...this.subtitleRequestFields(),
             voice_setting: {
               voice_id: config.voiceId,
               speed,
@@ -216,7 +292,7 @@ export class MiniMaxTtsStreamProvider implements TtsStreamProvider {
             if (!jsonText || jsonText === '[DONE]') continue;
             try {
               const payload = JSON.parse(jsonText) as {
-                data?: { audio?: string };
+                data?: { audio?: string; subtitle?: { timestamped_words?: unknown } };
                 base_resp?: { status_code?: number; status_msg?: string };
               };
               if (payload.base_resp?.status_code && payload.base_resp.status_code !== 0) {
@@ -229,6 +305,12 @@ export class MiniMaxTtsStreamProvider implements TtsStreamProvider {
                   const chunkSeq = seq++;
                   for (const cb of chunkHandlers) cb(pcm, chunkSeq);
                 }
+              }
+              const words = normalizeMiniMaxWordTimestamps(
+                payload.data?.subtitle?.timestamped_words,
+              );
+              if (words.length > 0 && !aborted) {
+                for (const cb of wordHandlers) cb(words, null);
               }
             } catch (err) {
               if (err instanceof SyntaxError) continue;
@@ -266,12 +348,19 @@ export class MiniMaxTtsStreamProvider implements TtsStreamProvider {
         errorHandlers.add(cb);
         return () => errorHandlers.delete(cb);
       },
+      onWordTimeline: (cb) => {
+        wordHandlers.add(cb);
+        return () => wordHandlers.delete(cb);
+      },
     };
   }
 
   private async connectWsStream(turnId: number, config: TtsVoiceConfig): Promise<TtsStreamSession> {
     const chunkHandlers = new Set<(pcm: Uint8Array, seq: number) => void>();
     const errorHandlers = new Set<(err: Error) => void>();
+    const wordHandlers = new Set<
+      (words: readonly TtsWordTimestamp[], segmentId: number | null) => void
+    >();
     const model = config.model || this.model;
     const sampleRate = config.sampleRateHz ?? 24_000;
 
@@ -367,7 +456,7 @@ export class MiniMaxTtsStreamProvider implements TtsStreamProvider {
       try {
         const msg = JSON.parse(raw) as {
           event?: string;
-          data?: { audio?: string };
+          data?: { audio?: string; subtitle?: { timestamped_words?: unknown } };
           base_resp?: { status_code?: number; status_msg?: string };
         };
         if (msg.base_resp?.status_code && msg.base_resp.status_code !== 0) {
@@ -384,6 +473,10 @@ export class MiniMaxTtsStreamProvider implements TtsStreamProvider {
             const chunkSeq = seq++;
             for (const cb of chunkHandlers) cb(pcm, chunkSeq);
           }
+        }
+        const words = normalizeMiniMaxWordTimestamps(msg.data?.subtitle?.timestamped_words);
+        if (words.length > 0) {
+          for (const cb of wordHandlers) cb(words, null);
         }
         if (msg.event === 'task_finished') {
           finished = true;
@@ -446,6 +539,7 @@ export class MiniMaxTtsStreamProvider implements TtsStreamProvider {
         JSON.stringify({
           event: 'task_start',
           model,
+          ...this.subtitleRequestFields(),
           voice_setting: {
             voice_id: config.voiceId,
             speed,
@@ -547,6 +641,10 @@ export class MiniMaxTtsStreamProvider implements TtsStreamProvider {
       onError: (cb) => {
         errorHandlers.add(cb);
         return () => errorHandlers.delete(cb);
+      },
+      onWordTimeline: (cb) => {
+        wordHandlers.add(cb);
+        return () => wordHandlers.delete(cb);
       },
     };
   }

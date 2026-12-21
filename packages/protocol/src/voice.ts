@@ -277,6 +277,27 @@ export const VoiceServerMessageSchema = z.discriminatedUnion('type', [
     actualDurationMs: z.number().int().nonnegative(),
   }),
   z.object({
+    type: z.literal('voice.assistant.word_timeline'),
+    turnId: z.number().int().positive(),
+    /** Segment the words belong to; absent when the provider did not segment the turn. */
+    segmentId: z.number().int().nonnegative().optional(),
+    /**
+     * Vendor word/character timestamps (ms, relative to the synthesized audio start).
+     * Only emitted by providers that expose subtitles (e.g. MiniMax t2a_v2); Fish
+     * returns no word-level alignment, so this array stays empty on that path.
+     */
+    words: z.array(
+      z.object({
+        word: z.string(),
+        beginMs: z.number().nonnegative(),
+        endMs: z.number().nonnegative(),
+        /** Character offset into the spoken text; -1 when the vendor omitted it. */
+        charBegin: z.number().int(),
+        charEnd: z.number().int(),
+      }),
+    ),
+  }),
+  z.object({
     type: z.literal('voice.assistant.turn_end'),
     turnId: z.number().int().positive(),
     fullPlayedText: z.string(),
@@ -596,6 +617,19 @@ export interface TtsSegmentProsody {
   readonly speed?: number;
 }
 
+/**
+ * A single vendor-provided word/character alignment entry. Times are in
+ * milliseconds relative to the synthesized audio start; `charBegin`/`charEnd`
+ * are offsets into the spoken text, or `-1` when the vendor omitted them.
+ */
+export interface TtsWordTimestamp {
+  readonly word: string;
+  readonly beginMs: number;
+  readonly endMs: number;
+  readonly charBegin: number;
+  readonly charEnd: number;
+}
+
 export interface TtsStreamSession {
   readonly turnId: number;
   pushTextDelta(text: string, segmentProsody?: TtsSegmentProsody): Promise<void>;
@@ -603,6 +637,15 @@ export interface TtsStreamSession {
   abort(): Promise<void>;
   onPcmChunk(handler: (pcmLe: Uint8Array, seq: number) => void): () => void;
   onError(handler: (error: Error) => void): () => void;
+  /**
+   * Optional vendor word/character timeline callback. Additive and fully backward
+   * compatible: sessions without subtitle support simply never invoke it. The
+   * `segmentId` is the segment the words belong to, or `null` when the provider
+   * did not segment the turn.
+   */
+  onWordTimeline?(
+    handler: (words: readonly TtsWordTimestamp[], segmentId: number | null) => void,
+  ): () => void;
 }
 
 export interface TtsStreamProvider {

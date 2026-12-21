@@ -2970,6 +2970,9 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
     const segmentCharCounts: number[] = [];
     const segmentStartDriftsMs: number[] = [];
     const ttsHolder: { session: TtsStreamSession | null } = { session: null };
+    // Most recent enqueued TTS segment id; provider word timestamps are attributed
+    // to it when the provider did not segment the turn itself.
+    let latestSegmentId: number | null = null;
     let downSeq = 0;
     let llmSeq = 0;
     let ttsStreamError: Error | null = null;
@@ -3178,6 +3181,19 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
           if (turnEnded || state.closed || turnId !== state.activeOutputTurnId) return;
           markTtsUnavailable(err);
         });
+        connected.onWordTimeline?.((words, segmentId) => {
+          if (ttsUnavailable || turnEnded || state.closed || turnId !== state.activeOutputTurnId) return;
+          const resolvedSegmentId = segmentId ?? latestSegmentId;
+          if (resolvedSegmentId !== null && words.length > 0) {
+            segmentTimingTracker.noteWordTimestamp(resolvedSegmentId, words[words.length - 1]!.endMs);
+          }
+          state.socket.sendJson({
+            type: 'voice.assistant.word_timeline',
+            turnId,
+            ...(resolvedSegmentId !== null ? { segmentId: resolvedSegmentId } : {}),
+            words: words.map((word) => ({ ...word })),
+          });
+        });
         return connected;
       })
       .catch((err) => {
@@ -3323,6 +3339,7 @@ export class VoiceSessionCoordinator implements VoiceWsSessionFactory {
           : sentence;
         this.budgetTracker.recordTtsText(sentence, this.ttsVendor, this.ttsModel);
         const segmentId = enqueuedSegmentCount++;
+        latestSegmentId = segmentId;
         const segmentProsody =
           pendingProsodyBySegment.get(segmentId) ?? activeSegmentProsody;
         pendingProsodyBySegment.delete(segmentId);
