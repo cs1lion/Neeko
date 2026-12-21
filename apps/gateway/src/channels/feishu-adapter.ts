@@ -1,8 +1,12 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import * as lark from '@larksuiteoapi/node-sdk';
 import {
   ApprovalDecisionSchema,
   BrainCooldownError,
+  isAllowedTakeoverUrl,
   type ApprovalDecision,
   type BrainWakeController,
   type ChannelAdapter,
@@ -44,6 +48,41 @@ export interface FeishuCardActionResponse {
   };
 }
 
+export interface FeishuCardLink {
+  readonly label: string;
+  readonly url: string;
+}
+
+export type FeishuReportCardTemplate =
+  | 'blue'
+  | 'green'
+  | 'purple'
+  | 'orange'
+  | 'indigo'
+  | 'red';
+
+export interface FeishuReportCardInput {
+  readonly title: string;
+  readonly markdown: string;
+  readonly template?: FeishuReportCardTemplate;
+  readonly links?: readonly FeishuCardLink[];
+}
+
+export interface FeishuRichDeliveryResult {
+  readonly cardMessageId?: string;
+  readonly audioMessageId?: string;
+  readonly audioFileKey?: string;
+  readonly voiceDurationMs?: number;
+  readonly voiceError?: string;
+  readonly fallbackCardMessageId?: string;
+}
+
+export interface FeishuAudioPayload {
+  readonly opus: Buffer;
+  readonly durationMs: number;
+  readonly fileName?: string;
+}
+
 export interface FeishuTransport {
   sendText(openId: string, text: string): Promise<{ readonly messageId: string }>;
   sendInteractiveCard(
@@ -54,6 +93,10 @@ export interface FeishuTransport {
     messageId: string,
     card: Record<string, unknown>,
   ): Promise<void>;
+  sendAudio?(
+    openId: string,
+    audio: FeishuAudioPayload,
+  ): Promise<{ readonly messageId: string; readonly fileKey: string }>;
   start(handlers: {
     onTextMessage: (msg: FeishuInboundTextMessage) => Promise<void>;
     onCardAction: (
@@ -235,6 +278,62 @@ export class LarkSdkFeishuTransport implements FeishuTransport {
     assertFeishuResponse('patchInteractiveCard', res);
   }
 
+  public async sendAudio(
+    openId: string,
+    audio: FeishuAudioPayload,
+  ): Promise<{ readonly messageId: string; readonly fileKey: string }> {
+    const tmpPath = path.join(os.tmpdir(), `neeko-feishu-${crypto.randomUUID()}.opus`);
+    await fs.promises.writeFile(tmpPath, audio.opus, { mode: 0o600 });
+    let fileKey: string | undefined;
+    try {
+      const uploadRes = await this.client.im.v1.file.create({
+        data: {
+          file_type: 'opus',
+          file_name: audio.fileName ?? 'neeko-voice.opus',
+          duration: Math.max(1_000, Math.round(audio.durationMs)),
+          file: fs.createReadStream(tmpPath),
+        },
+      });
+      const rec = uploadRes as {
+        code?: unknown;
+        msg?: unknown;
+        file_key?: unknown;
+        data?: { file_key?: unknown };
+      } | null;
+      if (typeof rec?.code === 'number' && rec.code !== 0) {
+        const msg = typeof rec.msg === 'string' ? rec.msg : 'unknown error';
+        throw new Error(`feishu file.create failed code=${rec.code} msg=${msg}`);
+      }
+      fileKey = extractString(rec?.file_key) ?? extractString(rec?.data?.file_key);
+      if (!fileKey) {
+        throw new Error('feishu file.create returned no file_key');
+      }
+    } catch (err) {
+      const maybeResp = (err as { response?: { data?: { code?: unknown; msg?: unknown } } })?.response?.data;
+      if (maybeResp && typeof maybeResp.code === 'number') {
+        const msg = typeof maybeResp.msg === 'string' ? maybeResp.msg : 'unknown error';
+        throw new Error(`feishu file.create failed code=${maybeResp.code} msg=${msg}`);
+      }
+      throw err;
+    } finally {
+      await fs.promises.unlink(tmpPath).catch(() => undefined);
+    }
+
+    const msgRes = await this.client.im.v1.message.create({
+      params: { receive_id_type: 'open_id' },
+      data: {
+        receive_id: openId,
+        msg_type: 'audio',
+        content: JSON.stringify({ file_key: fileKey }),
+      },
+    });
+    assertFeishuResponse('sendAudio', msgRes);
+    return {
+      messageId: msgRes.data?.message_id ?? `om_${crypto.randomUUID()}`,
+      fileKey,
+    };
+  }
+
   public async start(handlers: {
     onTextMessage: (msg: FeishuInboundTextMessage) => Promise<void>;
     onCardAction: (
@@ -351,12 +450,104 @@ function terminalStatusInfo(approval: DeferredApproval): {
   }
 }
 
+function isSafeHttpsUrl(raw: string): boolean {
+  if (raw.length === 0 || raw.length > 2_048) return false;
+  if (raw !== raw.trim() || /[\s\\\x00-\x1f\x7f]/.test(raw)) return false;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'https:' && parsed.username === '' && parsed.password === '';
+  } catch {
+    return false;
+  }
+}
+
+export function buildReportCard(input: FeishuReportCardInput): Record<string, unknown> {
+  const safeLinks = (input.links ?? []).filter(
+    (link) => link.label.trim().length > 0 && isSafeHttpsUrl(link.url),
+  );
+  const elements: Array<Record<string, unknown>> = [
+    {
+      tag: 'div',
+      text: {
+        tag: 'lark_md',
+        content: input.markdown,
+      },
+    },
+  ];
+  if (safeLinks.length > 0) {
+    elements.push({
+      tag: 'action',
+      actions: safeLinks.slice(0, 3).map((link) => ({
+        tag: 'button',
+        type: 'primary',
+        text: { tag: 'plain_text', content: link.label.trim().slice(0, 60) },
+        url: link.url,
+      })),
+    });
+  }
+  return {
+    config: { wide_screen_mode: true },
+    header: {
+      template: input.template ?? 'blue',
+      title: {
+        tag: 'plain_text',
+        content: input.title.trim().slice(0, 100),
+      },
+    },
+    elements,
+  };
+}
+
+function parseCardInputFromMetadata(raw: unknown): FeishuReportCardInput | undefined {
+  const rec = asRecord(raw);
+  if (!rec) return undefined;
+  const title = extractString(rec.title);
+  const markdown = extractString(rec.markdown);
+  if (!title || !markdown) return undefined;
+  const templateRaw = extractString(rec.template);
+  const validTemplates = new Set<FeishuReportCardTemplate>([
+    'blue',
+    'green',
+    'purple',
+    'orange',
+    'indigo',
+    'red',
+  ]);
+  const template =
+    templateRaw && validTemplates.has(templateRaw as FeishuReportCardTemplate)
+      ? (templateRaw as FeishuReportCardTemplate)
+      : undefined;
+  const links: FeishuCardLink[] = [];
+  if (Array.isArray(rec.links)) {
+    for (const item of rec.links) {
+      const linkRec = asRecord(item);
+      const label = extractString(linkRec?.label);
+      const url = extractString(linkRec?.url);
+      if (label && url && isSafeHttpsUrl(url)) {
+        links.push({ label, url });
+      }
+      if (links.length >= 3) break;
+    }
+  }
+  return {
+    title,
+    markdown,
+    ...(template ? { template } : {}),
+    ...(links.length > 0 ? { links } : {}),
+  };
+}
+
 export interface FeishuChannelAdapterOptions {
   readonly allowedOpenId: string;
   readonly transport: FeishuTransport;
   readonly brainTransport: BrainTransport;
   readonly wakeController?: BrainWakeController;
   readonly publicOrigin?: string;
+  /** Optional voice synthesis hook converting text into Ogg/Opus for Feishu audio messages. */
+  readonly synthesizeVoiceOpus?: (
+    text: string,
+    emotion?: string,
+  ) => Promise<{ readonly opus: Buffer; readonly durationMs: number }>;
   /** Defaults to `ws` so local development keeps the existing long connection. */
   readonly connectionMode?: 'ws' | 'webhook';
   readonly onAuditIgnore?: (info: {
@@ -379,6 +570,7 @@ export class FeishuChannelAdapter implements ChannelAdapter {
   private readonly brainTransport: BrainTransport;
   private readonly wakeController?: BrainWakeController;
   private readonly publicOrigin?: string;
+  private readonly synthesizeVoiceOpus?: FeishuChannelAdapterOptions['synthesizeVoiceOpus'];
   private readonly connectionMode: 'ws' | 'webhook';
   private readonly onAuditIgnore?: FeishuChannelAdapterOptions['onAuditIgnore'];
   private readonly onLog?: (line: string) => void;
@@ -393,6 +585,7 @@ export class FeishuChannelAdapter implements ChannelAdapter {
     this.brainTransport = options.brainTransport;
     this.wakeController = options.wakeController;
     this.publicOrigin = options.publicOrigin;
+    this.synthesizeVoiceOpus = options.synthesizeVoiceOpus;
     this.connectionMode = options.connectionMode ?? 'ws';
     this.onAuditIgnore = options.onAuditIgnore;
     this.onLog = options.onLog;
@@ -474,6 +667,26 @@ export class FeishuChannelAdapter implements ChannelAdapter {
       return { delivered: false, error: `Unsupported outbox channel: ${message.channel}` };
     }
 
+    const feishuCard = parseCardInputFromMetadata(message.metadata?.feishuCard);
+    const feishuVoiceText = extractString(message.metadata?.feishuVoiceText);
+    const feishuVoiceEmotion = extractString(message.metadata?.feishuVoiceEmotion);
+    if (feishuCard || feishuVoiceText) {
+      const rich = await this.sendRichDelivery({
+        ...(feishuCard ? { card: feishuCard } : {}),
+        ...(feishuVoiceText ? { voiceText: feishuVoiceText } : {}),
+        ...(feishuVoiceEmotion ? { voiceEmotion: feishuVoiceEmotion } : {}),
+      });
+      const primaryMessageId =
+        rich.audioMessageId ?? rich.cardMessageId ?? rich.fallbackCardMessageId;
+      if (primaryMessageId) {
+        return { delivered: true, externalMessageId: primaryMessageId };
+      }
+      return {
+        delivered: false,
+        error: rich.voiceError ?? 'Feishu rich delivery failed',
+      };
+    }
+
     try {
       const res = await this.transport.sendText(this.allowedOpenId, message.content);
       this.log(`outbox ${message.id} text sent (messageId=${res.messageId})`);
@@ -483,6 +696,77 @@ export class FeishuChannelAdapter implements ChannelAdapter {
       this.log(`outbox ${message.id} text send FAILED: ${error}`);
       return { delivered: false, error };
     }
+  }
+
+  public async sendRichDelivery(input: {
+    readonly card?: FeishuReportCardInput;
+    readonly voiceText?: string;
+    readonly voiceEmotion?: string;
+  }): Promise<FeishuRichDeliveryResult> {
+    let cardMessageId: string | undefined;
+    let audioMessageId: string | undefined;
+    let audioFileKey: string | undefined;
+    let voiceDurationMs: number | undefined;
+    let voiceError: string | undefined;
+    let fallbackCardMessageId: string | undefined;
+
+    if (input.card) {
+      const res = await this.transport.sendInteractiveCard(
+        this.allowedOpenId,
+        buildReportCard(input.card),
+      );
+      cardMessageId = res.messageId;
+      this.log(`report card sent (messageId=${cardMessageId})`);
+    }
+
+    const trimmedVoice = input.voiceText?.trim() ?? '';
+    if (trimmedVoice.length > 0) {
+      if (!this.synthesizeVoiceOpus) {
+        voiceError = 'Voice synthesizer not configured (missing TTS API key)';
+      } else if (!this.transport.sendAudio) {
+        voiceError = 'Feishu transport does not support audio upload';
+      } else {
+        try {
+          const synthesized = await this.synthesizeVoiceOpus(trimmedVoice, input.voiceEmotion);
+          const sent = await this.transport.sendAudio(this.allowedOpenId, {
+            opus: synthesized.opus,
+            durationMs: synthesized.durationMs,
+          });
+          audioMessageId = sent.messageId;
+          audioFileKey = sent.fileKey;
+          voiceDurationMs = synthesized.durationMs;
+          this.log(
+            `voice audio sent (messageId=${audioMessageId}, durationMs=${voiceDurationMs})`,
+          );
+        } catch (err) {
+          voiceError = (err instanceof Error ? err.message : String(err)).slice(0, 300);
+          this.log(`voice audio send FAILED: ${voiceError}`);
+        }
+      }
+
+      if (voiceError && !cardMessageId) {
+        const fallbackCard = buildReportCard({
+          title: '🎙️ Neeko 语音汇报（已降级为卡片）',
+          template: 'orange',
+          markdown: `${trimmedVoice}\n\n---\n_注：飞书语音条发送失败（${voiceError}），已自动转为卡片送达。_`,
+        });
+        const fallbackRes = await this.transport.sendInteractiveCard(
+          this.allowedOpenId,
+          fallbackCard,
+        );
+        fallbackCardMessageId = fallbackRes.messageId;
+        this.log(`voice fallback card sent (messageId=${fallbackCardMessageId})`);
+      }
+    }
+
+    return {
+      ...(cardMessageId ? { cardMessageId } : {}),
+      ...(audioMessageId ? { audioMessageId } : {}),
+      ...(audioFileKey ? { audioFileKey } : {}),
+      ...(voiceDurationMs !== undefined ? { voiceDurationMs } : {}),
+      ...(voiceError ? { voiceError } : {}),
+      ...(fallbackCardMessageId ? { fallbackCardMessageId } : {}),
+    };
   }
 
   public async sendApprovalCard(approval: DeferredApproval): Promise<ChannelDeliveryResult> {
@@ -525,6 +809,46 @@ export class FeishuChannelAdapter implements ChannelAdapter {
   }
 
   private buildPendingApprovalCard(approval: DeferredApproval): Record<string, unknown> {
+    const validTakeoverUrl =
+      approval.takeoverUrl && isAllowedTakeoverUrl(approval.takeoverUrl)
+        ? approval.takeoverUrl
+        : undefined;
+    const bodyLines = [
+      `**动作**: \`${approval.actionType}\``,
+      `**目标**: ${approval.target}`,
+      `**详情**:\n${approval.summary}`,
+    ];
+    if (validTakeoverUrl) {
+      bodyLines.push('**Live View 接管**: 点击下方「打开 Live View 接管」完成登录/授权后再点批准');
+    }
+    const actions: Array<Record<string, unknown>> = [
+      {
+        tag: 'button',
+        type: 'primary',
+        text: { tag: 'plain_text', content: '✅ 批准执行' },
+        value: {
+          approvalId: approval.id,
+          decision: 'approved',
+        },
+      },
+      {
+        tag: 'button',
+        type: 'danger',
+        text: { tag: 'plain_text', content: '❌ 拒绝' },
+        value: {
+          approvalId: approval.id,
+          decision: 'rejected',
+        },
+      },
+    ];
+    if (validTakeoverUrl) {
+      actions.push({
+        tag: 'button',
+        type: 'default',
+        text: { tag: 'plain_text', content: '🖥️ 打开 Live View 接管' },
+        url: validTakeoverUrl,
+      });
+    }
     return {
       config: { wide_screen_mode: true },
       header: {
@@ -539,35 +863,12 @@ export class FeishuChannelAdapter implements ChannelAdapter {
           tag: 'div',
           text: {
             tag: 'lark_md',
-            content: [
-              `**动作**: \`${approval.actionType}\``,
-              `**目标**: ${approval.target}`,
-              `**详情**:\n${approval.summary}`,
-            ].join('\n'),
+            content: bodyLines.join('\n'),
           },
         },
         {
           tag: 'action',
-          actions: [
-            {
-              tag: 'button',
-              type: 'primary',
-              text: { tag: 'plain_text', content: '✅ 批准执行' },
-              value: {
-                approvalId: approval.id,
-                decision: 'approved',
-              },
-            },
-            {
-              tag: 'button',
-              type: 'danger',
-              text: { tag: 'plain_text', content: '❌ 拒绝' },
-              value: {
-                approvalId: approval.id,
-                decision: 'rejected',
-              },
-            },
-          ],
+          actions,
         },
       ],
     };

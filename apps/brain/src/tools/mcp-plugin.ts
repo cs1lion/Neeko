@@ -9,6 +9,7 @@ import {
 } from '@neeko/telemetry';
 import {
   ToolFactSchema,
+  isAllowedTakeoverUrl,
   systemClock,
   type ActionDescriptor,
   type ActionExecutionResult,
@@ -103,6 +104,7 @@ export class McpActionPlugin implements ActionPlugin {
   private discoveredActions: ActionDescriptor[] = [];
   private remoteToolNames: ReadonlySet<string> = new Set();
   private readonly actionNameToRemoteTool = new Map<string, McpRemoteToolDefinition>();
+  private lastTakeoverUrl: string | undefined;
 
   constructor(private readonly options: McpActionPluginOptions) {
     this.hostId = options.hostId;
@@ -195,6 +197,38 @@ export class McpActionPlugin implements ActionPlugin {
    */
   public hasTool(name: string): boolean {
     return this.remoteToolNames.has(name);
+  }
+
+  public getLastTakeoverUrl(): string | undefined {
+    return this.lastTakeoverUrl;
+  }
+
+  private captureTakeoverUrl(text: string, structured?: Record<string, unknown>): string | undefined {
+    if (this.driver !== 'native_mcp_computer') return undefined;
+    const candidate = extractTakeoverUrlFromText(
+      structured ? `${text}\n${JSON.stringify(structured)}` : text,
+    );
+    if (candidate) {
+      this.lastTakeoverUrl = candidate;
+    }
+    return candidate;
+  }
+
+  /**
+   * Best-effort lookup of a hosted computer Live View URL (`https://box.simular.ai/...`)
+   * for `DeferredApproval` cards so the owner can take over 2FA / QR logins.
+   */
+  public async probeTakeoverUrl(timeoutMs = 3_000): Promise<string | undefined> {
+    if (this.driver !== 'native_mcp_computer') return undefined;
+    if (this.lastTakeoverUrl) return this.lastTakeoverUrl;
+    if (!this.hasTool('box_view')) return undefined;
+    try {
+      const result = await this.options.client.callTool('box_view', {}, { timeoutMs });
+      const rawText = flattenContent(result.content);
+      return this.captureTakeoverUrl(rawText, result.structuredContent);
+    } catch {
+      return undefined;
+    }
   }
 
   /**
@@ -291,6 +325,7 @@ export class McpActionPlugin implements ActionPlugin {
       });
 
       const rawText = flattenContent(result.content);
+      this.captureTakeoverUrl(rawText, result.structuredContent);
 
       const truncated = rawText.length > this.maxOutputChars;
       const outputText = truncated
@@ -355,4 +390,13 @@ function flattenContent(content: ReadonlyArray<{ readonly text?: unknown }>): st
     .map((block) => (typeof block.text === 'string' ? block.text : JSON.stringify(block)))
     .join('\n')
     .trim();
+}
+
+const SIMULAR_TAKEOVER_RE = /https:\/\/box\.simular\.ai\/[^\s"'<>\\),;]+/i;
+
+function extractTakeoverUrlFromText(text: string): string | undefined {
+  const match = text.match(SIMULAR_TAKEOVER_RE);
+  if (!match) return undefined;
+  const candidate = match[0].replace(/[.,!?]+$/, '');
+  return isAllowedTakeoverUrl(candidate) ? candidate : undefined;
 }

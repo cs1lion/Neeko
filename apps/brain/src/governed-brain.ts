@@ -30,6 +30,7 @@ import {
   evaluateEmotionMoment,
   FastRecallRequestSchema,
   guardPerformanceCue,
+  isAllowedTakeoverUrl,
   isTerminalRemoteTaskStatus,
   mapWmoCodeToWeatherCondition,
   MindReasonerStrategySchema,
@@ -105,6 +106,7 @@ import {
   scanPromptInjection,
   wrapUntrustedData,
 } from './security.js';
+import type { OwnerReportInput } from './tools/owner-report-plugin.js';
 
 export interface GovernedBrainOptions extends AlwaysOnBrainOptions {
   readonly actionRegistry?: ActionPlugin;
@@ -119,6 +121,8 @@ export interface GovernedBrainOptions extends AlwaysOnBrainOptions {
   readonly dailyUsdBudgetMicros?: number;
   readonly projectionBus?: UnifiedProjectionBusPort;
   readonly sessionMonitor?: SessionMonitor;
+  /** Optional hook resolving an allowlisted Live View takeover URL for proposed MCP approvals. */
+  readonly resolveApprovalTakeoverUrl?: (actionName: string) => Promise<string | undefined>;
 }
 
 const DEFAULT_APPROVAL_TTL_MS = 24 * 60 * 60_000;
@@ -255,6 +259,7 @@ export class GovernedBrain extends AlwaysOnBrain {
   };
   private readonly approvalTtlMs: number;
   private readonly maxToolTurns: number;
+  private readonly resolveApprovalTakeoverUrl?: GovernedBrainOptions['resolveApprovalTakeoverUrl'];
   private readonly mindStrategy: MindReasonerStrategy;
   protected readonly dailyUsdBudgetMicros: number | null;
   protected readonly projectionBus: UnifiedProjectionBusPort | null;
@@ -312,6 +317,7 @@ export class GovernedBrain extends AlwaysOnBrain {
     }).engine;
     this.approvalTtlMs = options.approvalTtlMs ?? DEFAULT_APPROVAL_TTL_MS;
     this.maxToolTurns = Math.max(1, options.maxToolTurns ?? DEFAULT_MAX_TOOL_TURNS);
+    this.resolveApprovalTakeoverUrl = options.resolveApprovalTakeoverUrl;
     const parsedEnvStrategy = MindReasonerStrategySchema.safeParse(process.env.NEEKO_MIND_STRATEGY);
     this.mindStrategy =
       options.mindStrategy ?? (parsedEnvStrategy.success ? parsedEnvStrategy.data : 'fast_first');
@@ -3097,6 +3103,18 @@ export class GovernedBrain extends AlwaysOnBrain {
               updatedAt: nowIso,
             });
 
+            let takeoverUrl: string | undefined;
+            if (tc.name.startsWith('mcp.') && this.resolveApprovalTakeoverUrl) {
+              try {
+                const candidate = await this.resolveApprovalTakeoverUrl(tc.name);
+                if (candidate && isAllowedTakeoverUrl(candidate)) {
+                  takeoverUrl = candidate;
+                }
+              } catch {
+                takeoverUrl = undefined;
+              }
+            }
+
             const approvalRecord: StoredApprovalRecord = {
               id: approvalId,
               actionType: tc.name,
@@ -3112,6 +3130,7 @@ export class GovernedBrain extends AlwaysOnBrain {
               },
               taskProgressId: taskId,
               sourceEventId: event.id,
+              ...(takeoverUrl ? { takeoverUrl } : {}),
               payload: tc.arguments,
             };
             this.addSpanEvent('neeko.approval.proposed', {
@@ -3913,5 +3932,38 @@ export class GovernedBrain extends AlwaysOnBrain {
     });
 
     return deltas;
+  }
+
+  /**
+   * Sends a structured Feishu report card + optional voice message directly to
+   * the owner's locked IM channel (bypassing quiet hours; automatic fallback to
+   * card lives in `FeishuChannelAdapter`).
+   */
+  public async dispatchOwnerReport(
+    input: OwnerReportInput,
+  ): Promise<{ readonly messageId: string }> {
+    const outMsg = await this.outboxDispatcher.dispatch({
+      channel: 'im',
+      priority: 'high',
+      content: input.title,
+      topicKey: 'owner_report',
+      dedupKey: `owner_report:${crypto.randomUUID()}`,
+      allowQuietHoursBypass: true,
+      metadata: {
+        feishuCard: {
+          title: input.title,
+          markdown: input.markdown,
+          ...(input.template ? { template: input.template } : {}),
+          ...(input.links && input.links.length > 0 ? { links: input.links } : {}),
+        },
+        ...(input.voiceText ? { feishuVoiceText: input.voiceText } : {}),
+        ...(input.voiceEmotion ? { feishuVoiceEmotion: input.voiceEmotion } : {}),
+      },
+    });
+    if (!outMsg) {
+      throw new Error('Owner report was unexpectedly throttled by outbox dispatcher');
+    }
+    await this.emitDeltas([{ kind: 'outbox.message', message: outMsg, timestamp: outMsg.createdAt }]);
+    return { messageId: outMsg.id };
   }
 }
