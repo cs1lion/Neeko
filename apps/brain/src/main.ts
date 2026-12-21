@@ -31,6 +31,7 @@ import { McpActionPlugin } from './tools/mcp-plugin.js';
 import { WebWeatherActionPlugin } from './tools/web-weather-plugin.js';
 import { TinyFishSearchProvider, WebSearchActionPlugin } from './tools/web-search-plugin.js';
 import { WorkspaceNotesActionPlugin } from './tools/workspace-plugin.js';
+import { OwnerReportActionPlugin } from './tools/owner-report-plugin.js';
 import {
   loadRepoEnvFileForLocalRun,
   repoRootFromModule,
@@ -149,6 +150,17 @@ async function main(): Promise<void> {
   plugins.push(
     new WorkspaceNotesActionPlugin({
       workspaceDir: path.join(dataRoot, 'workspace'),
+    }),
+  );
+
+  plugins.push(
+    new OwnerReportActionPlugin({
+      onSendReport: async (input) => {
+        if (!brainRef) {
+          throw new Error('Brain is not initialized yet');
+        }
+        return brainRef.dispatchOwnerReport(input);
+      },
     }),
   );
 
@@ -374,6 +386,17 @@ async function main(): Promise<void> {
     maxToolTurns,
     dataDir: dataRoot,
     tracer: telemetry.tracer,
+    resolveApprovalTakeoverUrl: async (actionName) => {
+      if (!actionName.startsWith('mcp.')) return undefined;
+      const parts = actionName.split('.');
+      const hostId = parts[1];
+      if (!hostId) return undefined;
+      const host = hostRegistry.getHost(hostId);
+      if (host?.plugin instanceof McpActionPlugin && host.plugin.driver === 'native_mcp_computer') {
+        return host.plugin.probeTakeoverUrl(3_000);
+      }
+      return undefined;
+    },
     envReadyOverrides: {
       llmKeyPresent: providers.llmKeyPresent,
       githubTokenPresent: githubToken.length > 0,

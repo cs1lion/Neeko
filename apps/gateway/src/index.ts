@@ -19,6 +19,7 @@ export * from './voice/budget-tracker.js';
 export * from './voice/asr-paraformer.js';
 export * from './voice/tts-minimax.js';
 export * from './voice/tts-fish.js';
+export * from './voice/opus-transcoder.js';
 export * from './voice/fast-voice-llm.js';
 export * from './voice/voice-coordinator.js';
 export * from './channels/slash-commands.js';

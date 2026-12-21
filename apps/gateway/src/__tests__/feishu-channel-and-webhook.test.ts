@@ -1294,4 +1294,87 @@ describe('Single-box Feishu HTTP webhook receiver', () => {
       await server.close();
     }
   });
+
+  it('renders Live View takeover button on approval cards only for https://box.simular.ai URLs', async () => {
+    const transport = new FakeFeishuTransport();
+    const adapter = new FeishuChannelAdapter({
+      allowedOpenId: 'ou_owner',
+      transport,
+      brainTransport: createStubBrainTransport(),
+    });
+
+    await adapter.sendApprovalCard({
+      id: 'appr_live_1',
+      actionType: 'mcp.simular-main.browser_click',
+      target: 'klingai.com',
+      summary: '准备点击登录按钮',
+      riskLevel: 'medium',
+      status: 'pending',
+      requestedAt: '2026-12-21T02:00:00.000Z',
+      takeoverUrl: 'https://box.simular.ai/live/kling-123',
+    });
+
+    const card = transport.sentCards[0]?.card as {
+      elements: Array<{ tag: string; actions?: Array<{ url?: string; text?: { content: string } }> }>;
+    };
+    const actionEl = card.elements.find((e) => e.tag === 'action');
+    const liveBtn = actionEl?.actions?.find((a) => a.url === 'https://box.simular.ai/live/kling-123');
+    expect(liveBtn?.text?.content).toContain('Live View');
+  });
+
+  it('sends report card + opus voice audio and falls back to card when audio upload fails', async () => {
+    const transport = new FakeFeishuTransport();
+    const sendAudioMock = vi.fn().mockResolvedValueOnce({
+      messageId: 'om_audio_1',
+      fileKey: 'file_v2_abc',
+    });
+    (transport as FeishuTransport).sendAudio = sendAudioMock;
+
+    const adapter = new FeishuChannelAdapter({
+      allowedOpenId: 'ou_owner',
+      transport,
+      brainTransport: createStubBrainTransport(),
+      synthesizeVoiceOpus: async () => ({
+        opus: Buffer.from('OggS-fake-opus'),
+        durationMs: 2_400,
+      }),
+    });
+
+    const okRes = await adapter.send({
+      id: 'out_rich_1',
+      channel: 'im',
+      priority: 'high',
+      content: '制片完成',
+      createdAt: '2026-12-21T02:00:00.000Z',
+      metadata: {
+        feishuCard: {
+          title: '✅ 制片完成',
+          markdown: '**时长**: 68s',
+          template: 'green',
+          links: [
+            { label: '打开', url: 'https://example.com/room' },
+            { label: '非法', url: 'javascript:alert(1)' },
+          ],
+        },
+        feishuVoiceText: '主人，我拍好啦！',
+        feishuVoiceEmotion: 'happy',
+      },
+    });
+    expect(okRes).toEqual({ delivered: true, externalMessageId: 'om_audio_1' });
+    expect(sendAudioMock).toHaveBeenCalledTimes(1);
+    const firstCard = transport.sentCards[0]?.card as {
+      elements: Array<{ tag: string; actions?: Array<{ url?: string }> }>;
+    };
+    const links = firstCard.elements.find((e) => e.tag === 'action')?.actions ?? [];
+    expect(links).toHaveLength(1);
+    expect(links[0]?.url).toBe('https://example.com/room');
+
+    // Simulate Feishu missing im:resource permission on voice-only delivery -> auto fallback card
+    sendAudioMock.mockRejectedValueOnce(new Error('feishu file.create failed code=99991672'));
+    const fallbackRes = await adapter.sendRichDelivery({ voiceText: '降级测试语音' });
+    expect(fallbackRes.audioMessageId).toBeUndefined();
+    expect(fallbackRes.voiceError).toContain('99991672');
+    expect(fallbackRes.fallbackCardMessageId).toBeDefined();
+    expect(transport.sentCards).toHaveLength(2);
+  });
 });

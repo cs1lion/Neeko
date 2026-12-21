@@ -676,6 +676,17 @@ export class SqliteBrainStore implements BrainStore {
         COMMIT;
       `);
     }
+
+    if (currentVersion < 11) {
+      db.exec(`
+        BEGIN;
+
+        ALTER TABLE deferred_approvals ADD COLUMN takeover_url TEXT;
+
+        PRAGMA user_version = 11;
+        COMMIT;
+      `);
+    }
   }
 
   public inspectPragmas(): SqlitePragmaInfo {
@@ -1279,8 +1290,9 @@ export class SqliteBrainStore implements BrainStore {
       `INSERT INTO deferred_approvals (
         id, action_type, target, summary, risk_level, status,
         action_invocation_json, task_progress_id, source_event_id,
-        requested_at, expires_at, resolved_at, execution_summary, execution_error, payload_json
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        requested_at, expires_at, resolved_at, execution_summary, execution_error,
+        payload_json, takeover_url
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       record.id,
       record.actionType,
@@ -1297,6 +1309,7 @@ export class SqliteBrainStore implements BrainStore {
       record.executionSummary ?? null,
       record.executionError ?? null,
       record.payload ? JSON.stringify(record.payload) : null,
+      record.takeoverUrl ?? null,
     );
   }
 
@@ -1316,6 +1329,7 @@ export class SqliteBrainStore implements BrainStore {
     execution_summary: string | null;
     execution_error: string | null;
     payload_json: string | null;
+    takeover_url?: string | null;
   }): StoredApprovalRecord {
     const base = DeferredApprovalSchema.parse({
       id: row.id,
@@ -1329,6 +1343,7 @@ export class SqliteBrainStore implements BrainStore {
       resolvedAt: row.resolved_at ?? undefined,
       executionSummary: row.execution_summary ?? undefined,
       executionError: row.execution_error ?? undefined,
+      takeoverUrl: row.takeover_url ?? undefined,
       payload: row.payload_json ? (JSON.parse(row.payload_json) as Record<string, unknown>) : undefined,
     });
     return {

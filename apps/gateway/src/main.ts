@@ -7,13 +7,23 @@ import { ChannelHub, type LifecycleChannelAdapter } from './channels/channel-hub
 import {
   FeishuChannelAdapter,
   LarkSdkFeishuTransport,
+  type FeishuReportCardInput,
+  type FeishuReportCardTemplate,
 } from './channels/feishu-adapter.js';
 import { TelegramChannelAdapter } from './channels/telegram-adapter.js';
 import { CronPatrolService } from './cron-patrol.js';
 import { EmailProxyService, ImapSmtpEmailTransport } from './email-proxy.js';
 import { FeishuWebhookReceiver } from './feishu-webhook.js';
 import { GatewayServer, parseMcpCallbackSecretsByHost } from './gateway-server.js';
-import { resolveInternalToken } from './http-utils.js';
+import {
+  asRecord,
+  InvalidJsonBodyError,
+  PayloadTooLargeError,
+  readJsonBody,
+  resolveInternalToken,
+  sendJson,
+  verifyInternalAuthorization,
+} from './http-utils.js';
 import { OwnerAuthManager } from './owner-auth.js';
 import { GatewayPatrolScheduler } from './patrol-scheduler.js';
 import { createProxyAwareFetch } from './proxy-fetch.js';
@@ -23,6 +33,7 @@ import { createFastDecisionProviderFromEnv } from './voice/fast-decision-provide
 import { OpenAiFastVoiceLlmClient } from './voice/fast-voice-llm.js';
 import { FishAudioTtsStreamProvider, DEFAULT_FISH_SPEED } from './voice/tts-fish.js';
 import { MiniMaxTtsStreamProvider } from './voice/tts-minimax.js';
+import { synthesizeTextToOpus } from './voice/opus-transcoder.js';
 import { VoiceSessionCoordinator } from './voice/voice-coordinator.js';
 import { InstaBoxWakeController, LocalWakeController } from './wake-controller.js';
 import {
@@ -167,6 +178,33 @@ async function main(): Promise<void> {
 
   const singleBoxMode = process.env.NEEKO_SINGLE_BOX_MODE === 'true';
 
+  const ttsApiKey = process.env.NEEKO_TTS_API_KEY?.trim() || '';
+  const ttsVendor = process.env.NEEKO_TTS_PROVIDER === 'fish' ? 'fish' : 'minimax';
+  const ttsVoiceId = process.env.NEEKO_TTS_VOICE_ID?.trim() || 'female-shaonv';
+  const ttsModel =
+    ttsVendor === 'fish'
+      ? process.env.NEEKO_FISH_MODEL?.trim() || 's2-pro'
+      : process.env.NEEKO_TTS_MODEL?.trim() || 'speech-2.6-turbo';
+  const sharedTtsProvider = ttsApiKey
+    ? ttsVendor === 'fish'
+      ? new FishAudioTtsStreamProvider({
+          apiKey: ttsApiKey,
+          model: ttsModel,
+          wsUrl: process.env.NEEKO_TTS_WS_URL?.trim() || undefined,
+          speed: parsePositiveNumberEnv(process.env.NEEKO_FISH_SPEED, DEFAULT_FISH_SPEED),
+        })
+      : new MiniMaxTtsStreamProvider({
+          apiKey: ttsApiKey,
+          transport: process.env.NEEKO_TTS_TRANSPORT === 'https' ? 'https' : 'wss',
+          segmentProsody: process.env.NEEKO_MINIMAX_SEGMENT_PROSODY === 'true',
+          firstSegmentWaitMs: 80,
+          model: ttsModel,
+          wsUrl: process.env.NEEKO_TTS_WS_URL?.trim() || undefined,
+          httpUrl: process.env.NEEKO_TTS_HTTP_URL?.trim() || undefined,
+          fetchFn: proxyFetch,
+        })
+    : null;
+
   if (feishuAppId && feishuAppSecret && feishuOwnerOpenId) {
     if (singleBoxMode && feishuConnectionMode !== 'webhook') {
       console.warn(
@@ -183,6 +221,15 @@ async function main(): Promise<void> {
       brainTransport: transport as BrainTransport,
       wakeController: wakeController as BrainWakeController,
       publicOrigin,
+      synthesizeVoiceOpus: sharedTtsProvider
+        ? (text, emotion) =>
+            synthesizeTextToOpus(sharedTtsProvider, text, {
+              voiceId: ttsVoiceId,
+              model: ttsModel,
+              sampleRateHz: 24_000,
+              ...(emotion ? { emotion } : {}),
+            })
+        : undefined,
       connectionMode: feishuConnectionMode,
       // Audit rejected senders: this is how the owner discovers their app-scoped open_id.
       onLog: (line) => console.log(`[gateway][feishu] ${line}`),
@@ -270,13 +317,12 @@ async function main(): Promise<void> {
   let voiceCoordinator: VoiceSessionCoordinator | null = null;
   const voiceEnabled = process.env.NEEKO_VOICE_ENABLED === 'true';
   const asrApiKey = process.env.NEEKO_ASR_API_KEY?.trim() || '';
-  const ttsApiKey = process.env.NEEKO_TTS_API_KEY?.trim() || '';
   const voiceLlmApiKey =
     process.env.NEEKO_VOICE_LLM_API_KEY?.trim() ||
     process.env.NEEKO_LLM_API_KEY?.trim() ||
     '';
 
-  if (voiceEnabled && asrApiKey && ttsApiKey && voiceLlmApiKey) {
+  if (voiceEnabled && asrApiKey && sharedTtsProvider && voiceLlmApiKey) {
     const dataDir = resolveRepoDataDir(
       process.env.NEEKO_DATA_DIR,
       repoRootFromModule(import.meta.url),
@@ -290,25 +336,7 @@ async function main(): Promise<void> {
     });
     await budgetTracker.init();
 
-    const ttsVendor = process.env.NEEKO_TTS_PROVIDER === 'fish' ? 'fish' : 'minimax';
-    const ttsProvider =
-      ttsVendor === 'fish'
-        ? new FishAudioTtsStreamProvider({
-            apiKey: ttsApiKey,
-            model: process.env.NEEKO_FISH_MODEL?.trim() || 's2-pro',
-            wsUrl: process.env.NEEKO_TTS_WS_URL?.trim() || undefined,
-            speed: parsePositiveNumberEnv(process.env.NEEKO_FISH_SPEED, DEFAULT_FISH_SPEED),
-          })
-        : new MiniMaxTtsStreamProvider({
-            apiKey: ttsApiKey,
-            transport: process.env.NEEKO_TTS_TRANSPORT === 'https' ? 'https' : 'wss',
-            segmentProsody: process.env.NEEKO_MINIMAX_SEGMENT_PROSODY === 'true',
-            firstSegmentWaitMs: 80,
-            model: process.env.NEEKO_TTS_MODEL?.trim() || 'speech-2.6-turbo',
-            wsUrl: process.env.NEEKO_TTS_WS_URL?.trim() || undefined,
-            httpUrl: process.env.NEEKO_TTS_HTTP_URL?.trim() || undefined,
-            fetchFn: proxyFetch,
-          });
+    const ttsProvider = sharedTtsProvider;
 
     const createAsrProvider = () =>
       new AliyunParaformerAsrAdapter({
@@ -363,11 +391,8 @@ async function main(): Promise<void> {
       fastDecisionProvider,
       tracer: telemetry.tracer,
       ttsVendor,
-      ttsVoiceId: process.env.NEEKO_TTS_VOICE_ID?.trim() || 'female-shaonv',
-      ttsModel:
-        ttsVendor === 'fish'
-          ? process.env.NEEKO_FISH_MODEL?.trim() || 's2-pro'
-          : process.env.NEEKO_TTS_MODEL?.trim() || 'speech-2.6-turbo',
+      ttsVoiceId,
+      ttsModel,
       maxReplyChars,
       idleTimeoutMs: parsePositiveNumberEnv(process.env.NEEKO_VOICE_IDLE_TIMEOUT_MS, 300_000, 1_000),
       enableInstantCommands: process.env.NEEKO_VOICE_INSTANT_COMMANDS !== 'false',
@@ -430,6 +455,96 @@ async function main(): Promise<void> {
         url.pathname === '/api/feishu/cards'
       ) {
         await feishuWebhookReceiver.handleCardsRequest(req, res);
+        return true;
+      }
+      if (
+        (req.method ?? 'GET') === 'POST' &&
+        url.pathname === '/api/channels/feishu/test-delivery'
+      ) {
+        const internalAuthorized = verifyInternalAuthorization(req.headers, internalToken);
+        const ownerAuthorized =
+          ownerAuth.isRequestAuthenticated(req) && ownerAuth.verifyCsrfForCookieWrite(req);
+        if (!internalAuthorized && !ownerAuthorized) {
+          sendJson(res, 401, { error: 'Unauthorized' });
+          return true;
+        }
+        if (!feishuAdapter) {
+          sendJson(res, 503, { error: 'Feishu channel not enabled' });
+          return true;
+        }
+        let body: Record<string, unknown> | null;
+        try {
+          body = asRecord(await readJsonBody(req));
+        } catch (err) {
+          if (err instanceof PayloadTooLargeError) {
+            sendJson(res, 413, { error: err.message });
+            return true;
+          }
+          if (err instanceof InvalidJsonBodyError) {
+            sendJson(res, 400, { error: err.message });
+            return true;
+          }
+          throw err;
+        }
+        if (!body) {
+          sendJson(res, 400, { error: 'Expected JSON object body' });
+          return true;
+        }
+        const cardRec = asRecord(body.card);
+        let card: FeishuReportCardInput | undefined;
+        if (cardRec) {
+          const title = typeof cardRec.title === 'string' ? cardRec.title.trim() : '';
+          const markdown = typeof cardRec.markdown === 'string' ? cardRec.markdown.trim() : '';
+          if (!title || !markdown) {
+            sendJson(res, 400, { error: 'card.title and card.markdown are required' });
+            return true;
+          }
+          const tpl = typeof cardRec.template === 'string' ? cardRec.template.trim() : '';
+          const validTemplates = new Set<FeishuReportCardTemplate>([
+            'blue',
+            'green',
+            'purple',
+            'orange',
+            'indigo',
+            'red',
+          ]);
+          const links = Array.isArray(cardRec.links)
+            ? cardRec.links
+                .map((item) => {
+                  const r = asRecord(item);
+                  const label = typeof r?.label === 'string' ? r.label.trim() : '';
+                  const linkUrl = typeof r?.url === 'string' ? r.url.trim() : '';
+                  return label && linkUrl ? { label, url: linkUrl } : null;
+                })
+                .filter((x): x is { label: string; url: string } => x !== null)
+            : undefined;
+          card = {
+            title,
+            markdown,
+            ...(validTemplates.has(tpl as FeishuReportCardTemplate)
+              ? { template: tpl as FeishuReportCardTemplate }
+              : {}),
+            ...(links && links.length > 0 ? { links } : {}),
+          };
+        }
+        const voiceText =
+          typeof body.voiceText === 'string' && body.voiceText.trim().length > 0
+            ? body.voiceText.trim()
+            : undefined;
+        const voiceEmotion =
+          typeof body.voiceEmotion === 'string' && body.voiceEmotion.trim().length > 0
+            ? body.voiceEmotion.trim()
+            : undefined;
+        if (!card && !voiceText) {
+          sendJson(res, 400, { error: 'At least one of card or voiceText is required' });
+          return true;
+        }
+        const delivery = await feishuAdapter.sendRichDelivery({
+          ...(card ? { card } : {}),
+          ...(voiceText ? { voiceText } : {}),
+          ...(voiceEmotion ? { voiceEmotion } : {}),
+        });
+        sendJson(res, 200, { ok: true, ...delivery });
         return true;
       }
       if (
