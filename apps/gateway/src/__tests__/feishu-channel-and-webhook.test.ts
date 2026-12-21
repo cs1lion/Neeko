@@ -258,10 +258,11 @@ describe('Step 4 T5A — FeishuChannelAdapter (WS long connection, single-owner 
     });
 
     expect(brainTransport.debugDreaming).toHaveBeenCalledTimes(1);
-    expect(feishuTransport.sentTexts[0]?.text).toContain('待审批');
-    expect(feishuTransport.sentTexts[1]?.text).toContain('github.comment_issue_pr');
-    expect(feishuTransport.sentTexts[2]?.text).toContain('Dreaming');
-    expect(feishuTransport.sentTexts[3]?.text).toContain('https://neeko.example.com/?callId=');
+    const statusCardJson = JSON.stringify(feishuTransport.sentCards[0]?.card ?? {});
+    expect(statusCardJson).toContain('待审批');
+    expect(feishuTransport.sentTexts[0]?.text).toContain('github.comment_issue_pr');
+    expect(feishuTransport.sentTexts[1]?.text).toContain('Dreaming');
+    expect(feishuTransport.sentTexts[2]?.text).toContain('https://neeko.example.com/?callId=');
 
     adapter.onInbound(async () => {
       throw new BrainCooldownError('max-run reached', { retryAfterSeconds: 180 });
@@ -1376,5 +1377,75 @@ describe('Single-box Feishu HTTP webhook receiver', () => {
     expect(fallbackRes.voiceError).toContain('99991672');
     expect(fallbackRes.fallbackCardMessageId).toBeDefined();
     expect(transport.sentCards).toHaveLength(2);
+  });
+
+  it('sends a pinnable status board card on /status and patches it in place on live brain deltas', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'neeko-status-board-'));
+    try {
+      const transport = new FakeFeishuTransport();
+      const brainTransport = createStubBrainTransport();
+      const adapter = new FeishuChannelAdapter({
+        allowedOpenId: 'ou_owner',
+        transport,
+        brainTransport,
+        publicOrigin: 'https://neeko.example',
+        defaultLiveViewUrl: 'https://box.simular.ai/box/cb-test/live',
+        statusBoardStatePath: path.join(tmpDir, 'status-board.json'),
+      });
+      const hub = new ChannelHub({
+        adapters: [adapter],
+        brainTransport,
+      });
+
+      await adapter.handleTextMessage({
+        messageId: 'om_cmd_status_1',
+        chatId: 'oc_p2p',
+        chatType: 'p2p',
+        senderOpenId: 'ou_owner',
+        text: '/status',
+      });
+      expect(transport.sentCards).toHaveLength(1);
+      const sentMsgId = transport.sentCards[0]!.messageId;
+      const sentCard = transport.sentCards[0]!.card as {
+        header: { template: string; title: { content: string } };
+        elements: Array<{ tag: string; actions?: Array<{ url?: string }> }>;
+      };
+      expect(sentCard.header.template).toBe('purple');
+      expect(sentCard.header.title.content).toContain('等你审批');
+      const actionUrls =
+        sentCard.elements.find((e) => e.tag === 'action')?.actions?.map((a) => a.url) ?? [];
+      expect(actionUrls).toContain('https://box.simular.ai/box/cb-test/live');
+      expect(actionUrls).toContain('https://neeko.example');
+
+      await hub.handleBrainDeltaEvents([
+        {
+          kind: 'ambient.updated',
+          ambientState: {
+            monitorMode: 'idle',
+            accentHex: '#4285f4',
+            pulse: 'steady',
+            activeTool: {
+              toolName: 'mcp.simular-main.browser_navigate',
+              category: 'search',
+              label: '正在打开可灵工作台',
+              status: 'running',
+              startedAt: '2026-12-21T04:30:00.000Z',
+            },
+            label: '正在打开可灵工作台',
+            updatedAt: '2026-12-21T04:30:00.000Z',
+          },
+          timestamp: '2026-12-21T04:30:00.000Z',
+        },
+      ]);
+
+      // Explicitly refresh to verify in-place patch without waiting for timer
+      const patched = await adapter.refreshStatusBoard({ forceNew: false });
+      expect(patched).toEqual({ messageId: sentMsgId, mode: 'patched' });
+      expect(transport.sentCards).toHaveLength(1);
+      expect(transport.patchedCards).toHaveLength(1);
+      expect(transport.patchedCards[0]?.messageId).toBe(sentMsgId);
+    } finally {
+      await removeTreeRobust(tmpDir);
+    }
   });
 });

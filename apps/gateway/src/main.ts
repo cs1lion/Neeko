@@ -221,6 +221,11 @@ async function main(): Promise<void> {
       brainTransport: transport as BrainTransport,
       wakeController: wakeController as BrainWakeController,
       publicOrigin,
+      defaultLiveViewUrl: process.env.NEEKO_SIMULAR_LIVE_VIEW_URL?.trim() || undefined,
+      statusBoardStatePath: path.join(
+        resolveRepoDataDir(process.env.NEEKO_DATA_DIR, repoRootFromModule(import.meta.url)),
+        'feishu-status-board.json',
+      ),
       synthesizeVoiceOpus: sharedTtsProvider
         ? (text, emotion) =>
             synthesizeTextToOpus(sharedTtsProvider, text, {
@@ -455,6 +460,40 @@ async function main(): Promise<void> {
         url.pathname === '/api/feishu/cards'
       ) {
         await feishuWebhookReceiver.handleCardsRequest(req, res);
+        return true;
+      }
+      if (
+        (req.method ?? 'GET') === 'POST' &&
+        url.pathname === '/api/channels/feishu/status-board'
+      ) {
+        const internalAuthorized = verifyInternalAuthorization(req.headers, internalToken);
+        const ownerAuthorized =
+          ownerAuth.isRequestAuthenticated(req) && ownerAuth.verifyCsrfForCookieWrite(req);
+        if (!internalAuthorized && !ownerAuthorized) {
+          sendJson(res, 401, { error: 'Unauthorized' });
+          return true;
+        }
+        if (!feishuAdapter) {
+          sendJson(res, 503, { error: 'Feishu channel not enabled' });
+          return true;
+        }
+        let body: Record<string, unknown> | null = null;
+        try {
+          body = asRecord(await readJsonBody(req));
+        } catch (err) {
+          if (err instanceof PayloadTooLargeError) {
+            sendJson(res, 413, { error: err.message });
+            return true;
+          }
+          if (err instanceof InvalidJsonBodyError) {
+            sendJson(res, 400, { error: err.message });
+            return true;
+          }
+          throw err;
+        }
+        const forceNew = body?.forceNew === true;
+        const result = await feishuAdapter.refreshStatusBoard({ forceNew });
+        sendJson(res, 200, { ok: true, ...result });
         return true;
       }
       if (

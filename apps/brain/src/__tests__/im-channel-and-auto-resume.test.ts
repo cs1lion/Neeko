@@ -16,6 +16,7 @@ import { FileMemoryStore, removeTreeRobust } from '../../../../packages/memory/s
 import { SqliteBrainStore } from '../brain-store.js';
 import { GovernedBrain } from '../governed-brain.js';
 import { buildPersonaPromptMessages } from '../openai-compatible-provider.js';
+import { StubPersonaProvider } from '../persona.js';
 import { WorkspaceNotesActionPlugin } from '../tools/workspace-plugin.js';
 
 describe('IM channel locking, autoResumeAfterApproval & workspace auto-approve', () => {
@@ -223,5 +224,50 @@ describe('IM channel locking, autoResumeAfterApproval & workspace auto-approve',
     });
     const autoWrite = autoPlugin.actions.find((a) => a.name === 'workspace.write_note');
     expect(autoWrite?.requiresApproval).toBe(false);
+  });
+
+  it('includes exact pendingApproval.id in persona prompt and truncates long raw fallback summaries', async () => {
+    const prompt = buildPersonaPromptMessages({
+      facts: [],
+      soulExcerpt: 'Neeko soul',
+      emotionState: createInitialEmotionState('2026-12-21T03:00:00.000Z'),
+      recentMessages: [],
+      nowIso: '2026-12-21T03:00:00.000Z',
+      pendingApproval: {
+        id: 'appr_exact_12345',
+        actionType: 'mcp.simular-main.browser_click',
+        target: 'kling.ai',
+        summary: 'click generate',
+        riskLevel: 'medium',
+        status: 'pending',
+        requestedAt: '2026-12-21T03:00:00.000Z',
+      },
+    });
+    expect(prompt.systemPrompt).toContain('NEVER invent or modify an ID');
+    const userPayload = prompt.messages.at(-1)?.content ?? '';
+    expect(userPayload).toContain('appr_exact_12345');
+
+    const stub = new StubPersonaProvider();
+    const out = await stub.express({
+      facts: [
+        {
+          factId: 'f_raw',
+          source: 'mcp_host',
+          category: 'mcp.browser_snapshot',
+          summary: `Page: Kling AI\n${' - clickable "Button" [ref=e1]\n'.repeat(20)}`,
+          severity: 'info',
+          details: {},
+          untrusted: true,
+          injectionSuspected: false,
+          timestamp: '2026-12-21T03:00:00.000Z',
+        },
+      ],
+      soulExcerpt: 'Neeko soul',
+      emotionState: createInitialEmotionState('2026-12-21T03:00:00.000Z'),
+      recentMessages: [],
+      nowIso: '2026-12-21T03:00:00.000Z',
+    });
+    expect(out.utterance).not.toContain('\n');
+    expect(out.utterance.length).toBeLessThan(160);
   });
 });

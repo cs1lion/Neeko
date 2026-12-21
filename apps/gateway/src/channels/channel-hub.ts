@@ -11,6 +11,8 @@ import type { BrainTransport } from '../brain-transport.js';
 export interface LifecycleChannelAdapter extends ChannelAdapter {
   start?(): Promise<void>;
   stop?(): Promise<void>;
+  /** Optional lightweight hook notified when live brain state shifts (throttled in-place UI cards). */
+  onLiveStateChanged?(): void;
 }
 
 export interface ChannelHubOptions {
@@ -66,8 +68,10 @@ export class ChannelHub {
   }
 
   public async handleBrainDeltaEvents(events: readonly BrainDeltaEvent[]): Promise<void> {
+    let shouldNotifyLiveState = false;
     for (const delta of events) {
       if (delta.kind === 'outbox.message') {
+        shouldNotifyLiveState = true;
         if (delta.message.channel === 'call_invite') {
           const callId =
             typeof delta.message.metadata?.callId === 'string' &&
@@ -81,11 +85,18 @@ export class ChannelHub {
       }
 
       if (delta.kind === 'approval.updated') {
+        shouldNotifyLiveState = true;
         await this.syncApprovalAcrossChannels(delta.approval);
         continue;
       }
 
+      if (delta.kind === 'ambient.updated' || delta.kind === 'memory.updated') {
+        shouldNotifyLiveState = true;
+        continue;
+      }
+
       if (delta.kind === 'call.invited') {
+        shouldNotifyLiveState = true;
         if (!this.trackCallInviteId(delta.invite.callId)) continue;
         const inviteMsg: OutboxMessage = {
           id: `call_msg_${crypto.randomUUID()}`,
@@ -101,6 +112,19 @@ export class ChannelHub {
           },
         };
         await this.deliverOutboxMessage(inviteMsg);
+      }
+    }
+
+    if (shouldNotifyLiveState) {
+      for (const adapter of this.adapters) {
+        try {
+          adapter.onLiveStateChanged?.();
+        } catch (err) {
+          this.log(
+            `live state notify threw in ${adapter.channelId}: ` +
+              `${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
       }
     }
   }
