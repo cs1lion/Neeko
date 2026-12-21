@@ -66,3 +66,4 @@ deepresearch/
 /deploy/mcp-host/coding-repo/
 /deploy/mcp-host/research-docs/
 /deploy/mcp-host/research-secrets/
+deploy/feishu-worker/wrangler.toml

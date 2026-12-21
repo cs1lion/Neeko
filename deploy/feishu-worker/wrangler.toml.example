@@ -1,0 +1,22 @@
+name = "neeko-feishu-edge"
+main = "worker.mjs"
+compatibility_date = "2026-01-01"
+
+[vars]
+# InstaBox Gateway public origin (https://..., no trailing slash).
+NEEKO_UPSTREAM_ORIGIN = "https://neeko.example.com"
+# "feishu" (open.feishu.cn) or "lark" (open.larksuite.com)
+FEISHU_DOMAIN = "feishu"
+# Reaction emoji added immediately to the owner's p2p text message. Set "none" to disable.
+FEISHU_ACK_EMOJI = "OnIt"
+
+# Store sensitive values as Cloudflare Secrets (do NOT put secrets in wrangler.toml):
+#   npx wrangler secret put FEISHU_VERIFICATION_TOKEN
+#   npx wrangler secret put FEISHU_APP_ID
+#   npx wrangler secret put FEISHU_APP_SECRET
+#   npx wrangler secret put FEISHU_ALLOWED_OPEN_ID
+# Optional (only if Encrypt Key is enabled in Feishu console):
+#   npx wrangler secret put FEISHU_ENCRYPT_KEY
+# Optional (triggers InstaBox wake API immediately on first 503):
+#   npx wrangler secret put INSTABOX_API_KEY
+#   npx wrangler secret put INSTABOX_MACHINE_ID

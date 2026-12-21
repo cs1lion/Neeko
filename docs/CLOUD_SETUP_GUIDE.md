@@ -75,6 +75,21 @@
 
 > 同一时间只选一种连接模式。切到 Webhook 后不要再让同一飞书应用跑 WebSocket，否则可能收到重复事件。本地开发仍用 `FEISHU_CONNECTION_MODE=ws`。
 
+### 2.3 进阶：Cloudflare Worker 边缘门房（消除休眠 15 秒重试 + 半秒表情回执）
+
+当控制盒允许空闲休眠时，飞书直连 Webhook 在冷启动期间超过 3 秒会触发飞书约 15 秒的退避重试，且等待期间没有任何提示。可在飞书与控制盒之间前置一个零依赖的 Cloudflare Worker（[worker.mjs](../deploy/feishu-worker/worker.mjs)、[wrangler.toml.example](../deploy/feishu-worker/wrangler.toml.example)），无需修改 Gateway 代码：
+
+- **秒回 `200`**：边缘校验 Token / `X-Lark-Signature`（支持明文、AES-256-CBC 加密与 `url_verification`）后 300ms 内返回 `200`，消除飞书退避重试。
+- **即时标识**：对 `FEISHU_ALLOWED_OPEN_ID` 的私聊文本立即贴表情回应（默认 `OnIt`，可设 `FEISHU_ACK_EMOJI=none` 关闭）。
+- **原样透传 + 快速唤醒重试**：保留原始请求字节与飞书签名头，按 1–2.5 秒短间隔在约 24 秒预算内重试转发 `/api/feishu/events`；可选配置 `INSTABOX_API_KEY` + `INSTABOX_MACHINE_ID` 在首个 `503` 时主动触发唤醒。
+- **卡片回调降级**：`/api/feishu/cards` 限时约 2.2 秒透传；若控制盒仍在休眠，立刻返回“正在唤醒 Neeko 大脑，请 5 秒后再点一次”并在后台唤醒健康接口。
+
+部署要点：
+1. 在飞书开放平台补充权限 **`im:message.reaction:write_only`** 并重新发布应用版本。
+2. 复制 `deploy/feishu-worker/wrangler.toml.example` 为 `deploy/feishu-worker/wrangler.toml`（已加入 `.gitignore`），填写 `NEEKO_UPSTREAM_ORIGIN`。
+3. 在 `deploy/feishu-worker/` 执行 `npx wrangler deploy`，并通过 `npx wrangler secret put` 写入 `FEISHU_VERIFICATION_TOKEN`、`FEISHU_APP_ID`、`FEISHU_APP_SECRET`、`FEISHU_ALLOWED_OPEN_ID`（以及按需写入 `FEISHU_ENCRYPT_KEY`、`INSTABOX_API_KEY`、`INSTABOX_MACHINE_ID`）。切勿把大模型密钥或 `NEEKO_OWNER_TOKEN` 放进 Worker。
+4. 将飞书后台事件订阅地址改为 `https://<你的-worker>.workers.dev/api/feishu/events`，卡片回调地址改为 `https://<你的-worker>.workers.dev/api/feishu/cards`。
+
 ---
 
 ## 3. 单机 InstaBox 合体部署（¥0 固定成本）
