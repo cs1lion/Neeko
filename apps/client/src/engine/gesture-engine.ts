@@ -375,11 +375,11 @@ export class GestureEngine {
         // Grateful bow: trunk folds forward, head follows down, then returns upright.
         // Arms stay relaxed at the sides; this layer only drives spine/chest/head.
         const bow = bowEnvelope(t);
-        this.targets.spine.x += 0.15 * bow;
-        this.targets.chest.x += 0.14 * bow;
-        this.targets.upperChest.x += 0.12 * bow;
-        this.targets.neck.x += 0.07 * bow;
-        this.targets.head.x += 0.16 * bow;
+        this.targets.spine.x += 0.2 * bow;
+        this.targets.chest.x += 0.18 * bow;
+        this.targets.upperChest.x += 0.15 * bow;
+        this.targets.neck.x += 0.1 * bow;
+        this.targets.head.x += 0.2 * bow;
         break;
       }
 
@@ -387,11 +387,11 @@ export class GestureEngine {
         // Two small happy hops on the toes; knees flex lightly, trunk stays upright.
         // Arms hang loose at the sides (no arm raise), matching the posture-only brief.
         const bounce = bounceEnvelope(t);
-        targetHipsOffsetY += bounce * 0.028;
-        this.targets.leftUpperLeg.x += 0.05 * bounce;
-        this.targets.rightUpperLeg.x += 0.05 * bounce;
-        this.targets.leftLowerLeg.x += 0.09 * bounce;
-        this.targets.rightLowerLeg.x += 0.09 * bounce;
+        targetHipsOffsetY += bounce * 0.045;
+        this.targets.leftUpperLeg.x += 0.08 * bounce;
+        this.targets.rightUpperLeg.x += 0.08 * bounce;
+        this.targets.leftLowerLeg.x += 0.13 * bounce;
+        this.targets.rightLowerLeg.x += 0.13 * bounce;
         break;
       }
 

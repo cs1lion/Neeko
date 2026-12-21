@@ -441,12 +441,19 @@ export function emotionToAvatarHint(state: EmotionState, nowMs?: number): Avatar
   const surprised = arousal > 0.8 ? round4(clamp((arousal - 0.8) * 3, 0, 1)) : 0;
   const neutral = round4(clamp(1 - Math.max(happy, sad, angry, surprised), 0, 1));
 
+  // Gesture selection keeps the four procedural cues non-competing: wave is the
+  // high-arousal social greeting; bounce_happy is a medium-joy light hop;
+  // bow_grateful is a low-arousal warm affectionate bow; think covers low mood.
   const gesture =
     valence >= 0.6 && arousal >= 0.7
       ? 'wave'
-      : valence <= -0.35
-        ? 'think'
-        : 'idle';
+      : valence >= 0.55 && arousal >= 0.5 && affection >= 0.5
+        ? 'bounce_happy'
+        : valence >= 0.4 && affection >= 0.75 && arousal < 0.55
+          ? 'bow_grateful'
+          : valence <= -0.35
+            ? 'think'
+            : 'idle';
 
   const roomLighting =
     valence >= 0.4 && affection >= 0.6

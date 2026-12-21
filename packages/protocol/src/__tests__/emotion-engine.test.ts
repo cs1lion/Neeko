@@ -243,4 +243,38 @@ describe('emotionToAvatarHint', () => {
     expect(lowCmd.gazeTarget.mode).toBe('wander');
     expect(lowCmd.expressions.sad).toBeGreaterThan(0.3);
   });
+
+  it('selects bounce_happy / bow_grateful / think / idle from the continuous mood vector', () => {
+    const bounceState: EmotionState = {
+      baseline: { ...DEFAULT_MOOD_BASELINE },
+      current: { valence: 0.7, arousal: 0.6, affection: 0.6 },
+      activeMoment: null,
+      updatedAt: BASE_TIME,
+    };
+    expect(emotionToAvatarHint(bounceState).gesture).toBe('bounce_happy');
+
+    const bowState: EmotionState = {
+      baseline: { ...DEFAULT_MOOD_BASELINE },
+      current: { valence: 0.5, arousal: 0.3, affection: 0.85 },
+      activeMoment: null,
+      updatedAt: BASE_TIME,
+    };
+    expect(emotionToAvatarHint(bowState).gesture).toBe('bow_grateful');
+
+    const thinkState: EmotionState = {
+      baseline: { ...DEFAULT_MOOD_BASELINE },
+      current: { valence: -0.5, arousal: 0.3, affection: 0.5 },
+      activeMoment: null,
+      updatedAt: BASE_TIME,
+    };
+    expect(emotionToAvatarHint(thinkState).gesture).toBe('think');
+
+    const idleState: EmotionState = {
+      baseline: { ...DEFAULT_MOOD_BASELINE },
+      current: { valence: 0.1, arousal: 0.2, affection: 0.2 },
+      activeMoment: null,
+      updatedAt: BASE_TIME,
+    };
+    expect(emotionToAvatarHint(idleState).gesture).toBe('idle');
+  });
 });

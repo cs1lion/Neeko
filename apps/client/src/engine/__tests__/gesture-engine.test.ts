@@ -176,8 +176,8 @@ describe('GestureEngine', () => {
     for (let i = 0; i < Math.round(BOW_DURATION_SEC * 0.45 * 60); i++) {
       engine.step(1 / 60, 'bow_grateful', NEUTRAL_BREATH, NEUTRAL_GAZE, 0, bones);
     }
-    expect(bones.head.x).toBeGreaterThan(idleHeadX + 0.08);
-    expect(bones.spine.x).toBeGreaterThan(idleSpineX + 0.06);
+    expect(bones.head.x).toBeGreaterThan(idleHeadX + 0.12);
+    expect(bones.spine.x).toBeGreaterThan(idleSpineX + 0.09);
 
     // After the single-shot bow completes the springs settle back to idle baseline.
     for (let i = 0; i < 120; i++) {
@@ -199,8 +199,8 @@ describe('GestureEngine', () => {
       maxHips = Math.max(maxHips, hips);
       maxLowerLegX = Math.max(maxLowerLegX, bones.leftLowerLeg.x, bones.rightLowerLeg.x);
     }
-    expect(maxHips).toBeGreaterThan(0.01);
-    expect(maxLowerLegX).toBeGreaterThan(0.03);
+    expect(maxHips).toBeGreaterThan(0.02);
+    expect(maxLowerLegX).toBeGreaterThan(0.06);
     // Arms stay relaxed at the sides; no shoulder/arm raise on this posture-only clip.
     expect(bones.leftUpperArm.z).toBeLessThan(-0.4);
     expect(bones.rightUpperArm.z).toBeGreaterThan(0.4);
