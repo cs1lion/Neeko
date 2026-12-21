@@ -12,6 +12,7 @@ import {
   type LiveDeltaSomaticEvent,
   type MemoryEngine,
   type ProactiveGateResult,
+  type ProactiveGateStatus,
   type SelfProfile,
 } from '@neeko/memory';
 import {
@@ -38,6 +39,7 @@ import {
   SimulateEventRequestSchema,
   type ActionPlugin,
   type AgentSessionMode,
+  type ApprovalStatus,
   type BrainDeltaEvent,
   type DeferredApproval,
   type EmotionState,
@@ -66,7 +68,13 @@ import {
 import { BuiltinActionRegistry } from './actions.js';
 import { AlwaysOnBrain, type AlwaysOnBrainOptions } from './brain-core.js';
 import { createBrainMemoryAdapter } from './memory-adapter.js';
-import { LeaseLostError, type ConversationTurn, type StoredApprovalRecord, type StoredInboxEvent } from './brain-store.js';
+import {
+  LeaseLostError,
+  PROACTIVE_MESSAGE_ACTION_NAME,
+  type ConversationTurn,
+  type StoredApprovalRecord,
+  type StoredInboxEvent,
+} from './brain-store.js';
 import { OutboxDispatcher } from './outbox.js';
 import { expressWithGuardrails, StubPersonaProvider } from './persona.js';
 import { projectSessionUpdate } from './projection-bus.js';
@@ -99,6 +107,7 @@ import {
   computeNextMorningResumeIso,
   evaluateProactiveGate,
   listIdeas,
+  recordProactiveIdea,
   scheduleOpenLoopFollowUp,
 } from '@neeko/memory';
 import {
@@ -229,12 +238,37 @@ function toPublicApproval(record: StoredApprovalRecord): DeferredApproval {
   return DeferredApprovalSchema.parse(pub);
 }
 
+function toProactiveApproval(record: StoredApprovalRecord): SelfProactiveApproval {
+  const args = record.actionInvocation.arguments;
+  const provenance = Array.isArray(args?.provenanceEpisodeIds)
+    ? args.provenanceEpisodeIds.map((item) => String(item))
+    : [];
+  return {
+    id: record.id,
+    status: record.status,
+    summary: record.summary,
+    target: record.target,
+    requestedAt: record.requestedAt,
+    provenanceEpisodeIds: provenance,
+  };
+}
+
+export interface SelfProactiveApproval {
+  readonly id: string;
+  readonly status: ApprovalStatus;
+  readonly summary: string;
+  readonly target: string;
+  readonly requestedAt: string;
+  readonly provenanceEpisodeIds: readonly string[];
+}
+
 export interface SelfAwarenessView {
   readonly generatedAt: string;
   readonly profile: SelfProfile;
   readonly introspection: IntrospectionContext;
   readonly ideas: readonly IdeaNote[];
   readonly gate: ProactiveGateResult;
+  readonly proactiveApprovals: readonly SelfProactiveApproval[];
 }
 
 /**
@@ -796,7 +830,96 @@ export class GovernedBrain extends AlwaysOnBrain {
     });
     const ideas = listIdeas(repository);
     const gate = evaluateProactiveGate({ repository, nowIso, timezone: this.timezone });
-    return { generatedAt: nowIso, profile, introspection, ideas, gate };
+    const proactiveApprovals = this.brainStore.listProactiveApprovals().map(toProactiveApproval);
+    return { generatedAt: nowIso, profile, introspection, ideas, gate, proactiveApprovals };
+  }
+
+  /**
+   * R11: register a drafted proactive candidate behind a DeferredApproval gate.
+   * - The engine gate (quiet hours / cooldown / daily cap) decides admission; a
+   *   denied candidate writes nothing and consumes no quota.
+   * - An admitted candidate is recorded as an idea and held behind a pending
+   *   approval card. Nothing external is sent until the owner approves; on
+   *   approval the frozen message-class nudge is released into the outbox (see
+   *   the approval-decision branch). Rejected candidates are never released.
+   * Message-class only: performs no external write or destructive action.
+   */
+  public async recordProactiveCandidate(options: {
+    readonly id: string;
+    readonly origin: IdeaNote['origin'];
+    readonly text: string;
+    readonly moodHint?: string;
+    readonly provenanceEpisodeIds?: readonly string[];
+    readonly topicKey?: string;
+    readonly dedupKey?: string;
+    readonly sourceEventId?: string;
+  }): Promise<{
+    readonly gate: ProactiveGateStatus;
+    readonly approval: SelfProactiveApproval | null;
+    readonly quotaConsumed: boolean;
+  }> {
+    const nowIso = this.clock.nowIso();
+    const result = recordProactiveIdea({
+      repository: this.brainStore,
+      id: options.id,
+      origin: options.origin,
+      text: options.text,
+      moodHint: options.moodHint,
+      provenanceEpisodeIds: options.provenanceEpisodeIds,
+      nowIso,
+      timezone: this.timezone,
+    });
+
+    if (!result.idea) {
+      return { gate: result.gate, approval: null, quotaConsumed: result.quotaConsumed };
+    }
+
+    // Duplicate idea: a prior approval card stands; do not create a second one.
+    const prior = this.brainStore
+      .listProactiveApprovals()
+      .find((a) => a.actionInvocation.arguments?.ideaId === options.id);
+    if (prior) {
+      return {
+        gate: result.gate,
+        approval: toProactiveApproval(prior),
+        quotaConsumed: result.quotaConsumed,
+      };
+    }
+
+    const approvalId = `appr_${crypto.randomUUID()}`;
+    const provenance = [...(options.provenanceEpisodeIds ?? [])];
+    const topicKey = options.topicKey ?? `proactive:${options.id}`;
+    const approvalRecord: StoredApprovalRecord = {
+      id: approvalId,
+      actionType: PROACTIVE_MESSAGE_ACTION_NAME,
+      target: topicKey,
+      summary: options.text,
+      riskLevel: 'low',
+      status: 'pending',
+      requestedAt: nowIso,
+      expiresAt: new Date(this.clock.nowMs() + this.approvalTtlMs).toISOString(),
+      actionInvocation: {
+        actionName: PROACTIVE_MESSAGE_ACTION_NAME,
+        arguments: {
+          ideaId: options.id,
+          text: options.text,
+          provenanceEpisodeIds: provenance,
+          topicKey,
+          dedupKey: options.dedupKey ?? topicKey,
+        },
+      },
+      taskProgressId: null,
+      sourceEventId: options.sourceEventId ?? null,
+    };
+    this.brainStore.createApproval(approvalRecord);
+    await this.emitDeltas([
+      { kind: 'approval.updated', approval: toPublicApproval(approvalRecord), timestamp: nowIso },
+    ]);
+    return {
+      gate: result.gate,
+      approval: toProactiveApproval(approvalRecord),
+      quotaConsumed: result.quotaConsumed,
+    };
   }
 
   public async getVoiceContext(): Promise<VoiceContextSnapshot> {
@@ -2063,6 +2186,30 @@ export class GovernedBrain extends AlwaysOnBrain {
         execResult = forwarded.forwarded
           ? { success: true, data: { summary: '审批已回传远程主机，任务继续执行' } }
           : { success: false, error: 'tasks.approve_forward_failed' };
+      } else if (existing.actionInvocation.actionName === PROACTIVE_MESSAGE_ACTION_NAME) {
+        // Approved proactive candidate: release the frozen message-class nudge
+        // into the outbox. The candidate was held behind this approval; nothing
+        // external was sent before the owner approved.
+        const frozen = existing.actionInvocation.arguments;
+        const provenance = Array.isArray(frozen.provenanceEpisodeIds)
+          ? frozen.provenanceEpisodeIds.map((item) => String(item))
+          : [];
+        const outMsg = await this.outboxDispatcher.dispatch({
+          channel: 'im',
+          priority: 'normal',
+          content: String(frozen.text ?? existing.summary),
+          topicKey: String(frozen.topicKey ?? existing.target),
+          dedupKey: String(frozen.dedupKey ?? existing.target),
+          suggestedMoment: null,
+          metadata: { proactive: true, provenanceEpisodeIds: provenance, approvalId },
+        });
+        if (outMsg) {
+          deltas.push({ kind: 'outbox.message', message: outMsg, timestamp: nowIso });
+        }
+        execResult = {
+          success: true,
+          data: { summary: `已按审批主动开口：${existing.summary}` },
+        };
       } else {
       const frozen = existing.actionInvocation;
       try {

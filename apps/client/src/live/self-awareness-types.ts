@@ -111,6 +111,23 @@ export interface ProfileHistoryEntry {
   readonly entryCount: number;
 }
 
+export type SelfApprovalStatus =
+  | 'pending'
+  | 'executing'
+  | 'executed'
+  | 'rejected'
+  | 'expired'
+  | 'failed';
+
+export interface SelfProactiveApproval {
+  readonly id: string;
+  readonly status: SelfApprovalStatus;
+  readonly summary: string;
+  readonly target: string;
+  readonly requestedAt: string;
+  readonly provenanceEpisodeIds: readonly string[];
+}
+
 export interface SelfAwarenessView {
   readonly generatedAt: string;
   readonly profile: SelfProfile;
@@ -121,6 +138,7 @@ export interface SelfAwarenessView {
   readonly gate: ProactiveGateResult;
   readonly gateStatus: ProactiveGateStatus;
   readonly profileHistory: readonly ProfileHistoryEntry[];
+  readonly proactiveApprovals: readonly SelfProactiveApproval[];
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -159,6 +177,38 @@ function isGateReason(value: unknown): value is ProactiveGateReason {
 
 function isHistorySource(value: unknown): value is ProfileHistorySource {
   return value === 'mindmem_snapshot' || value === 'dreaming' || value === 'rollback';
+}
+
+function isApprovalStatus(value: unknown): value is SelfApprovalStatus {
+  return (
+    value === 'pending' ||
+    value === 'executing' ||
+    value === 'executed' ||
+    value === 'rejected' ||
+    value === 'expired' ||
+    value === 'failed'
+  );
+}
+
+function parseProactiveApproval(raw: unknown): SelfProactiveApproval | null {
+  const rec = asRecord(raw);
+  if (
+    !rec ||
+    typeof rec.id !== 'string' ||
+    typeof rec.summary !== 'string' ||
+    !isApprovalStatus(rec.status) ||
+    typeof rec.requestedAt !== 'string'
+  ) {
+    return null;
+  }
+  return {
+    id: rec.id,
+    status: rec.status,
+    summary: rec.summary,
+    target: typeof rec.target === 'string' ? rec.target : '',
+    requestedAt: rec.requestedAt,
+    provenanceEpisodeIds: asStringArray(rec.provenanceEpisodeIds),
+  };
 }
 
 function roundDelta(delta: number): number {
@@ -454,6 +504,12 @@ export function parseSelfAwarenessView(raw: unknown): SelfAwarenessView | null {
         .filter((item): item is ProfileHistoryEntry => item !== null)
     : [];
 
+  const proactiveApprovals: SelfProactiveApproval[] = Array.isArray(root.proactiveApprovals)
+    ? root.proactiveApprovals
+        .map(parseProactiveApproval)
+        .filter((item): item is SelfProactiveApproval => item !== null)
+    : [];
+
   const rawByAxis = asRecord(root.entriesByAxis);
   const entriesByAxis: Readonly<Record<SelfProfileAxis, readonly SelfProfileEntry[]>> = rawByAxis
     ? {
@@ -516,5 +572,6 @@ export function parseSelfAwarenessView(raw: unknown): SelfAwarenessView | null {
     gate,
     gateStatus,
     profileHistory,
+    proactiveApprovals,
   };
 }

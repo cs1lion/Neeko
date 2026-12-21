@@ -6,9 +6,11 @@ import {
   type IdeaStatus,
   type ProactiveGateReason,
   type ProfileHistorySource,
+  type SelfApprovalStatus,
   type SelfAwarenessView,
   type SelfProfileAxis,
   type SelfProfileEntry,
+  type SelfProactiveApproval,
 } from '../live/self-awareness-types.js';
 import { useEscapeToClose, useFocusReturn } from '../ui/continuity.js';
 import { IconClose, IconRefresh, IconSparkles } from '../ui/icons.js';
@@ -152,6 +154,7 @@ export const OFFLINE_SAMPLE_SELF_AWARENESS_VIEW: SelfAwarenessView = {
     lastProactiveAtIso: null,
   },
   profileHistory: [],
+  proactiveApprovals: [],
 };
 
 export function formatSignedResidue(value: number): string {
@@ -202,6 +205,33 @@ export function formatIdeaStatusLabel(status: IdeaStatus): string {
 
 export function formatIdeaOriginLabel(origin: IdeaOrigin): string {
   return origin === 'curiosity' ? '好奇' : '反思';
+}
+
+export function formatApprovalStatusLabel(status: SelfApprovalStatus): string {
+  switch (status) {
+    case 'pending':
+      return '待审批';
+    case 'executing':
+      return '审批执行中';
+    case 'executed':
+      return '已按审批发送';
+    case 'rejected':
+      return '已驳回';
+    case 'expired':
+      return '已过期';
+    case 'failed':
+      return '执行失败';
+  }
+}
+
+export function approvalStatusTone(status: SelfApprovalStatus): string {
+  if (status === 'executed') {
+    return 'bg-[var(--neeko-live-soft)] text-[var(--neeko-live)]';
+  }
+  if (status === 'pending' || status === 'executing') {
+    return 'bg-[var(--neeko-accent-soft)] text-[var(--neeko-accent)]';
+  }
+  return 'bg-[var(--neeko-surface-subtle)] text-[var(--neeko-ink-muted)]';
 }
 
 export function formatHistorySourceLabel(source: ProfileHistorySource): string {
@@ -325,6 +355,7 @@ export function SelfAwarenessDrawer({
   const ideas = activeView?.ideas ?? [];
   const gateStatus = activeView?.gateStatus ?? null;
   const profileHistory = activeView?.profileHistory ?? [];
+  const proactiveApprovals = activeView?.proactiveApprovals ?? [];
 
   return (
     <section
@@ -637,6 +668,54 @@ export function SelfAwarenessDrawer({
                         <p className="text-xs leading-relaxed text-[var(--neeko-ink-secondary)]">
                           {idea.text}
                         </p>
+                      </article>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="neeko-divider-h" />
+
+              {/* Section 3.5: Proactive candidates held behind DeferredApproval (read-only) */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold tracking-wider text-[var(--neeko-ink-muted)] uppercase">
+                    主动开口 · 待审批
+                  </span>
+                  <span className="font-mono text-[10px] tabular-nums text-[var(--neeko-ink-faint)]">
+                    {proactiveApprovals.length} 条
+                  </span>
+                </div>
+
+                {proactiveApprovals.length === 0 ? (
+                  <p className="text-xs text-[var(--neeko-ink-muted)]">
+                    暂无待审批的主动开口候选。
+                  </p>
+                ) : (
+                  <div className="divide-y divide-[var(--neeko-divider)]">
+                    {proactiveApprovals.map((card: SelfProactiveApproval) => (
+                      <article key={card.id} className="space-y-1 py-2.5 first:pt-0">
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${approvalStatusTone(card.status)}`}
+                          >
+                            {formatApprovalStatusLabel(card.status)}
+                          </span>
+                          <span className="font-mono text-[10px] tabular-nums text-[var(--neeko-ink-faint)]">
+                            {formatCompactTimestamp(card.requestedAt)}
+                          </span>
+                        </div>
+                        <p className="text-xs leading-relaxed text-[var(--neeko-ink-secondary)]">
+                          {card.summary}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="rounded-full bg-[var(--neeko-surface-subtle)] px-2 py-0.5 font-mono text-[10px] tabular-nums text-[var(--neeko-ink-muted)]">
+                            出处 {card.provenanceEpisodeIds.length} 条
+                          </span>
+                          <span className="text-[10px] text-[var(--neeko-ink-faint)]">
+                            {card.status === 'pending' ? '审批通过前不会外发' : '仅状态记录'}
+                          </span>
+                        </div>
                       </article>
                     ))}
                   </div>

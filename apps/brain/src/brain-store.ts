@@ -56,6 +56,13 @@ import {
 } from '@neeko/memory';
 import { computeNextCronFireAt, getLocalDateParts } from './cron.js';
 
+/**
+ * DeferredApproval action type for a drafted proactive candidate that may
+ * release a message-class nudge into the outbox only after the owner approves.
+ * Message-class only: performs no external write or destructive action.
+ */
+export const PROACTIVE_MESSAGE_ACTION_NAME = 'neeko.send_proactive_message' as const;
+
 export class LeaseLostError extends Error {
   constructor(message = 'Worker lease lost or superseded') {
     super(message);
@@ -213,6 +220,7 @@ export interface BrainStore {
   getApproval(approvalId: string): StoredApprovalRecord | null;
   listPendingApprovals(): StoredApprovalRecord[];
   listExecutingApprovals(): StoredApprovalRecord[];
+  listProactiveApprovals(): StoredApprovalRecord[];
   claimApprovalForExecution(approvalId: string, nowIso: string): boolean;
   rejectApprovalIfPending(approvalId: string, nowIso: string): boolean;
   finalizeApproval(
@@ -1379,6 +1387,20 @@ export class SqliteBrainStore implements BrainStore {
     const rows = db
       .prepare(`SELECT * FROM deferred_approvals WHERE status = 'executing'`)
       .all() as Array<Parameters<SqliteBrainStore['mapApprovalRow']>[0]>;
+    return rows.map((row) => this.mapApprovalRow(row));
+  }
+
+  public listProactiveApprovals(): StoredApprovalRecord[] {
+    const db = this.getDb();
+    const rows = db
+      .prepare(
+        `SELECT * FROM deferred_approvals
+         WHERE action_type = ?
+         ORDER BY requested_at ASC, rowid ASC`,
+      )
+      .all(PROACTIVE_MESSAGE_ACTION_NAME) as Array<
+      Parameters<SqliteBrainStore['mapApprovalRow']>[0]
+    >;
     return rows.map((row) => this.mapApprovalRow(row));
   }
 

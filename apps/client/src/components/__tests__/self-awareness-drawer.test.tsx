@@ -195,6 +195,24 @@ const LIVE_VIEW: SelfAwarenessView = {
       entryCount: 3,
     },
   ],
+  proactiveApprovals: [
+    {
+      id: 'appr_pending_1',
+      status: 'pending',
+      summary: '想问问主人阁楼新抽屉要不要先截个图看看',
+      target: 'proactive:idea_pending_1',
+      requestedAt: '2026-12-18T11:30:00.000Z',
+      provenanceEpisodeIds: ['ep_real_1'],
+    },
+    {
+      id: 'appr_executed_1',
+      status: 'executed',
+      summary: '提醒主人今天该整理 Charakuru 素材了',
+      target: 'proactive:idea_done_1',
+      requestedAt: '2026-12-18T10:00:00.000Z',
+      provenanceEpisodeIds: [],
+    },
+  ],
 };
 
 describe('SelfAwarenessDrawer (Porcelain Cream Atelier)', () => {

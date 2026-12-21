@@ -68,6 +68,22 @@ export const ProactiveGateStatusSchema = ProactiveGateResultSchema.extend({
   lastProactiveAtIso: z.string().nullable(),
 });
 
+export const SelfProactiveApprovalSchema = z.object({
+  id: z.string().min(1),
+  status: z.enum([
+    'pending',
+    'executing',
+    'executed',
+    'rejected',
+    'expired',
+    'failed',
+  ]),
+  summary: z.string(),
+  target: z.string(),
+  requestedAt: z.string(),
+  provenanceEpisodeIds: z.array(z.string()),
+});
+
 export const IdeaNoteSchema = z.object({
   id: z.string().min(1),
   origin: z.enum(['curiosity', 'reflection']),
@@ -138,6 +154,7 @@ export const SelfAwarenessViewResponseSchema = z.object({
   gate: ProactiveGateResultSchema,
   gateStatus: ProactiveGateStatusSchema.optional(),
   profileHistory: z.array(ProfileHistoryEntrySchema).optional(),
+  proactiveApprovals: z.array(SelfProactiveApprovalSchema).optional(),
 });
 
 export type SelfAwarenessViewResponse = z.infer<typeof SelfAwarenessViewResponseSchema>;

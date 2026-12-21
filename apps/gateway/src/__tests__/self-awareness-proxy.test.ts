@@ -124,6 +124,16 @@ const SAMPLE_BRAIN_VIEW: SelfAwarenessViewResponse = {
       entryCount: 1,
     },
   ],
+  proactiveApprovals: [
+    {
+      id: 'appr_gw_1',
+      status: 'pending',
+      summary: '想问问主人要不要先看看新抽屉截图',
+      target: 'proactive:idea_gw_1',
+      requestedAt: '2026-12-18T12:10:00.000Z',
+      provenanceEpisodeIds: ['ep_gw_1'],
+    },
+  ],
 };
 
 describe('Gateway self-awareness read-only proxy (/api/room/self-awareness)', () => {
@@ -252,6 +262,9 @@ describe('Gateway self-awareness read-only proxy (/api/room/self-awareness)', ()
     expect(body.gateStatus?.dailyCap).toBe(2);
     expect(body.profileHistory).toHaveLength(1);
     expect(body.ideas).toHaveLength(1);
+    expect(body.proactiveApprovals).toHaveLength(1);
+    expect(body.proactiveApprovals?.[0]?.status).toBe('pending');
+    expect(body.proactiveApprovals?.[0]?.provenanceEpisodeIds).toEqual(['ep_gw_1']);
   });
 
   it('returns 501 when transport does not implement getSelfAwareness', async () => {
