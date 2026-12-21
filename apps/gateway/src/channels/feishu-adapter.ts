@@ -15,6 +15,7 @@ import {
   type InboxEvent,
   type OutboxChannel,
   type OutboxMessage,
+  type SessionSnapshot,
 } from '@neeko/protocol';
 import type { BrainTransport } from '../brain-transport.js';
 import { asRecord } from '../http-utils.js';
@@ -59,7 +60,8 @@ export type FeishuReportCardTemplate =
   | 'purple'
   | 'orange'
   | 'indigo'
-  | 'red';
+  | 'red'
+  | 'grey';
 
 export interface FeishuReportCardInput {
   readonly title: string;
@@ -543,6 +545,10 @@ export interface FeishuChannelAdapterOptions {
   readonly brainTransport: BrainTransport;
   readonly wakeController?: BrainWakeController;
   readonly publicOrigin?: string;
+  /** Optional allowlisted Simular Live View fallback URL for the pinned status board card. */
+  readonly defaultLiveViewUrl?: string;
+  /** Optional JSON file path persisting the pinned status board message_id across restarts. */
+  readonly statusBoardStatePath?: string;
   /** Optional voice synthesis hook converting text into Ogg/Opus for Feishu audio messages. */
   readonly synthesizeVoiceOpus?: (
     text: string,
@@ -559,6 +565,126 @@ export interface FeishuChannelAdapterOptions {
   readonly onLog?: (line: string) => void;
 }
 
+export interface FeishuStatusBoardBuildOptions {
+  readonly snapshot: SessionSnapshot;
+  readonly wakeState?: string;
+  readonly publicOrigin?: string;
+  readonly liveViewUrl?: string;
+  readonly updatedAtIso?: string;
+}
+
+function formatShanghaiTime(iso?: string): string {
+  const date = iso ? new Date(iso) : new Date();
+  if (Number.isNaN(date.getTime())) return '刚刚';
+  try {
+    return new Intl.DateTimeFormat('zh-CN', {
+      timeZone: 'Asia/Shanghai',
+      hour12: false,
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    }).format(date);
+  } catch {
+    return date.toISOString().slice(11, 19);
+  }
+}
+
+export function buildStatusBoardCard(
+  options: FeishuStatusBoardBuildOptions,
+): Record<string, unknown> {
+  const { snapshot, wakeState, publicOrigin, liveViewUrl, updatedAtIso } = options;
+  const pending = snapshot.pendingApprovals ?? [];
+  const activeTool = snapshot.ambientState?.activeTool;
+  const monitorMode = snapshot.ambientState?.monitorMode ?? 'idle';
+
+  let template: FeishuReportCardTemplate = 'grey';
+  let statusTitle = '⚪ 空闲待命 · Neeko 实时状态栏';
+  let currentAction = snapshot.ambientState?.label || '等待主人下一步指令';
+
+  if (pending.length > 0) {
+    template = 'purple';
+    statusTitle = `🟣 等你审批 (${pending.length}) · Neeko 实时状态栏`;
+    const top = pending[0]!;
+    currentAction = `等待批准 \`${top.actionType}\`（ID: \`${top.id.slice(0, 18)}\`）`;
+  } else if (activeTool?.status === 'running') {
+    template = 'blue';
+    statusTitle = '🟢 干活中 · Neeko 实时状态栏';
+    currentAction = activeTool.label || `正在执行 \`${activeTool.toolName}\``;
+  } else if (activeTool?.status === 'failed') {
+    template = 'red';
+    statusTitle = '🔴 上一步异常 · Neeko 实时状态栏';
+    currentAction = activeTool.label || `异常 \`${activeTool.toolName}\``;
+  } else if (monitorMode === 'dreaming') {
+    template = 'indigo';
+    statusTitle = '🌙 记忆整理中 · Neeko 实时状态栏';
+    currentAction = snapshot.ambientState?.label || '正在整理 Dreaming 记忆';
+  } else if (activeTool?.status === 'completed') {
+    template = 'green';
+    statusTitle = '✅ 刚完成一步 · Neeko 实时状态栏';
+    currentAction = activeTool.label || `已完成 \`${activeTool.toolName}\``;
+  }
+
+  const latestMsg = [...(snapshot.recentOutbox ?? [])]
+    .reverse()
+    .find((m) => m.channel !== 'silent_log');
+  const latestPreview = latestMsg
+    ? latestMsg.content.replace(/\s+/g, ' ').trim().slice(0, 90) +
+      (latestMsg.content.trim().length > 90 ? '…' : '')
+    : '暂无最近消息';
+
+  const lines = [
+    `**当前动作**：${currentAction}`,
+    `**运行状态**：${wakeState ?? 'awake'} · 待审批 **${pending.length}** 项 · 笔记 **${snapshot.memorySummary.noteCount}** 份 · 日记 **${snapshot.memorySummary.diaryCount}** 篇`,
+    `**最近汇报**：${latestPreview}`,
+    `**刷新时间**：${formatShanghaiTime(updatedAtIso ?? snapshot.ambientState?.updatedAt)}（发 \`/status\` 可重发置顶）`,
+  ];
+
+  const actions: Array<Record<string, unknown>> = [];
+  if (liveViewUrl && isAllowedTakeoverUrl(liveViewUrl)) {
+    actions.push({
+      tag: 'button',
+      type: pending.length > 0 ? 'primary' : 'default',
+      text: { tag: 'plain_text', content: '🖥️ 打开 Live View 云电脑' },
+      url: liveViewUrl,
+    });
+  }
+  if (publicOrigin && isSafeHttpsUrl(publicOrigin)) {
+    actions.push({
+      tag: 'button',
+      type: 'default',
+      text: { tag: 'plain_text', content: '✨ 打开 3D 房间' },
+      url: publicOrigin,
+    });
+  }
+
+  const elements: Array<Record<string, unknown>> = [
+    {
+      tag: 'div',
+      text: {
+        tag: 'lark_md',
+        content: lines.join('\n'),
+      },
+    },
+  ];
+  if (actions.length > 0) {
+    elements.push({ tag: 'action', actions });
+  }
+
+  return {
+    config: { wide_screen_mode: true },
+    header: {
+      template,
+      title: {
+        tag: 'plain_text',
+        content: statusTitle,
+      },
+    },
+    elements,
+  };
+}
+
 export class FeishuChannelAdapter implements ChannelAdapter {
   public readonly channelId = 'feishu' as const;
   public readonly supportedChannels: readonly OutboxChannel[] = ['im', 'call_invite'];
@@ -570,6 +696,8 @@ export class FeishuChannelAdapter implements ChannelAdapter {
   private readonly brainTransport: BrainTransport;
   private readonly wakeController?: BrainWakeController;
   private readonly publicOrigin?: string;
+  private readonly defaultLiveViewUrl?: string;
+  private readonly statusBoardStatePath?: string;
   private readonly synthesizeVoiceOpus?: FeishuChannelAdapterOptions['synthesizeVoiceOpus'];
   private readonly connectionMode: 'ws' | 'webhook';
   private readonly onAuditIgnore?: FeishuChannelAdapterOptions['onAuditIgnore'];
@@ -578,6 +706,11 @@ export class FeishuChannelAdapter implements ChannelAdapter {
   private readonly inboundHandlers = new Set<(event: InboxEvent) => Promise<void> | void>();
   private readonly approvalMessageIds = new Map<string, string>();
   private readonly seenMessageIds = new Set<string>();
+  private statusBoardMessageId: string | null = null;
+  private statusBoardLoaded = false;
+  private statusBoardTimer: ReturnType<typeof setTimeout> | null = null;
+  private statusBoardInFlight = false;
+  private statusBoardDirty = false;
 
   constructor(options: FeishuChannelAdapterOptions) {
     this.allowedOpenId = options.allowedOpenId.trim();
@@ -585,6 +718,11 @@ export class FeishuChannelAdapter implements ChannelAdapter {
     this.brainTransport = options.brainTransport;
     this.wakeController = options.wakeController;
     this.publicOrigin = options.publicOrigin;
+    this.defaultLiveViewUrl =
+      options.defaultLiveViewUrl && isAllowedTakeoverUrl(options.defaultLiveViewUrl)
+        ? options.defaultLiveViewUrl
+        : undefined;
+    this.statusBoardStatePath = options.statusBoardStatePath;
     this.synthesizeVoiceOpus = options.synthesizeVoiceOpus;
     this.connectionMode = options.connectionMode ?? 'ws';
     this.onAuditIgnore = options.onAuditIgnore;
@@ -615,7 +753,125 @@ export class FeishuChannelAdapter implements ChannelAdapter {
   }
 
   public async stop(): Promise<void> {
+    if (this.statusBoardTimer !== null) {
+      clearTimeout(this.statusBoardTimer);
+      this.statusBoardTimer = null;
+    }
     await this.transport.stop();
+  }
+
+  private loadStatusBoardId(): string | null {
+    if (this.statusBoardLoaded) return this.statusBoardMessageId;
+    this.statusBoardLoaded = true;
+    if (!this.statusBoardStatePath) return null;
+    try {
+      const raw = fs.readFileSync(this.statusBoardStatePath, 'utf8');
+      const parsed = asRecord(JSON.parse(raw) as unknown);
+      const id = extractString(parsed?.messageId);
+      if (id) this.statusBoardMessageId = id;
+    } catch {
+      // Missing or unreadable file starts fresh without failing startup.
+    }
+    return this.statusBoardMessageId;
+  }
+
+  private persistStatusBoardId(messageId: string): void {
+    this.statusBoardMessageId = messageId;
+    this.statusBoardLoaded = true;
+    if (!this.statusBoardStatePath) return;
+    try {
+      fs.mkdirSync(path.dirname(this.statusBoardStatePath), { recursive: true });
+      fs.writeFileSync(
+        this.statusBoardStatePath,
+        JSON.stringify({ messageId, updatedAt: new Date().toISOString() }),
+        { mode: 0o600 },
+      );
+    } catch (err) {
+      this.log(
+        `status board persist FAILED: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
+  /**
+   * Sends a new pinnable status board card (when `forceNew` or none exists) or
+   * patches the existing card in place so mobile Feishu stays clutter-free.
+   */
+  public async refreshStatusBoard(
+    options: { readonly forceNew?: boolean } = {},
+  ): Promise<{ readonly messageId?: string; readonly mode: 'sent' | 'patched' | 'skipped' }> {
+    const existingId = this.loadStatusBoardId();
+    if (!options.forceNew && !existingId) {
+      return { mode: 'skipped' };
+    }
+
+    const snap = await this.brainTransport.getSnapshot();
+    const wakeStatus = await this.wakeController?.getStatus?.().catch(() => undefined);
+    const liveViewUrl =
+      snap.pendingApprovals.find((a) => a.takeoverUrl && isAllowedTakeoverUrl(a.takeoverUrl))
+        ?.takeoverUrl ?? this.defaultLiveViewUrl;
+
+    const card = buildStatusBoardCard({
+      snapshot: snap,
+      wakeState: wakeStatus?.state,
+      publicOrigin: this.publicOrigin,
+      liveViewUrl,
+      updatedAtIso: new Date().toISOString(),
+    });
+
+    if (!options.forceNew && existingId) {
+      try {
+        await this.transport.patchInteractiveCard(existingId, card);
+        this.log(`status board patched (messageId=${existingId})`);
+        return { messageId: existingId, mode: 'patched' };
+      } catch (err) {
+        this.log(
+          `status board patch FAILED: ${err instanceof Error ? err.message : String(err)}`,
+        );
+        return { mode: 'skipped' };
+      }
+    }
+
+    const res = await this.transport.sendInteractiveCard(this.allowedOpenId, card);
+    this.persistStatusBoardId(res.messageId);
+    this.log(`status board sent (messageId=${res.messageId})`);
+    return { messageId: res.messageId, mode: 'sent' };
+  }
+
+  /** Throttled delta hook: only patches an already-sent status board card. */
+  public onLiveStateChanged(): void {
+    if (!this.loadStatusBoardId()) return;
+    if (this.statusBoardInFlight) {
+      this.statusBoardDirty = true;
+      return;
+    }
+    if (this.statusBoardTimer !== null) return;
+    this.statusBoardTimer = setTimeout(() => {
+      this.statusBoardTimer = null;
+      void this.flushStatusBoardPatch();
+    }, 1_500);
+    this.statusBoardTimer.unref?.();
+  }
+
+  private async flushStatusBoardPatch(): Promise<void> {
+    if (this.statusBoardInFlight) {
+      this.statusBoardDirty = true;
+      return;
+    }
+    this.statusBoardInFlight = true;
+    try {
+      await this.refreshStatusBoard({ forceNew: false });
+    } catch (err) {
+      this.log(
+        `status board refresh FAILED: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    } finally {
+      this.statusBoardInFlight = false;
+      if (this.statusBoardDirty) {
+        this.statusBoardDirty = false;
+        this.onLiveStateChanged();
+      }
+    }
   }
 
   public onInbound(handler: (event: InboxEvent) => Promise<void> | void): () => void {
@@ -948,6 +1204,18 @@ export class FeishuChannelAdapter implements ChannelAdapter {
 
     const slashCmd = parseSlashCommand(msg.text);
     if (slashCmd) {
+      if (slashCmd === '/status') {
+        try {
+          const res = await this.refreshStatusBoard({ forceNew: true });
+          this.log(`slash command /status card sent (messageId=${res.messageId ?? '?'})`);
+        } catch (err) {
+          this.log(
+            `slash command /status card FAILED: ${err instanceof Error ? err.message : String(err)}`,
+          );
+          throw err;
+        }
+        return;
+      }
       const reply = await handleSlashCommand(slashCmd, {
         brainTransport: this.brainTransport,
         wakeController: this.wakeController,

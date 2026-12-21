@@ -49,15 +49,22 @@ export function stripBannedCustomerServicePhrases(text: string): string {
   return cleaned;
 }
 
+function summarizeForOwner(raw: string, maxChars = 100): string {
+  const singleLine = raw.replace(/\s+/g, ' ').trim();
+  if (singleLine.length <= maxChars) return singleLine;
+  return `${singleLine.slice(0, maxChars - 1)}…`;
+}
+
 function buildSafeFallbackUtterance(facts: readonly ToolFact[]): string {
   const first = facts[0];
   if (!first) {
     return '云端小房间刚才晃了一下，但我已经把状态稳住了。';
   }
+  const brief = summarizeForOwner(first.summary, 100);
   if (first.injectionSuspected) {
-    return `先停一下！刚收到一条来源不干净的外部内容，里面夹着可疑指令，我直接拦下来了（${first.summary}）。`;
+    return `先停一下！刚收到一条来源不干净的外部内容，里面夹着可疑指令，我直接拦下来了（${brief}）。`;
   }
-  return `刚帮主人盯完这事：${first.summary}。要怎么处理你拍个板就好。`;
+  return `刚帮主人处理完这一步（${brief}）。接下来要怎么推进你拍个板就好。`;
 }
 
 function chooseChannelAndPriority(facts: readonly ToolFact[]): {
@@ -269,7 +276,7 @@ export class StubPersonaProvider implements PersonaExpressionProvider {
     }
 
     return {
-      utterance: `记下来了：${primary.summary}。有什么需要我顺手盯着的直接叫我就行。`,
+      utterance: `记下来了：${summarizeForOwner(primary.summary, 100)}。有什么需要我顺手盯着的直接叫我就行。`,
       avatarCommand: baseCmd,
       channel,
       priority,
