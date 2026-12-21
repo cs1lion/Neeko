@@ -438,6 +438,77 @@ describe('OpenAICompatibleProvider (Step 4 T2)', () => {
     });
   });
 
+  it('round-trips Gemini extra_content (thought_signature) on tool_calls across generateWithTools turns', async () => {
+    const srv = await startFakeOpenAiServer((_req, res, index) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      if (index === 0) {
+        res.end(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  role: 'assistant',
+                  content: null,
+                  tool_calls: [
+                    {
+                      id: 'call_sig_1',
+                      type: 'function',
+                      function: { name: 'notes.read', arguments: '{"path":"a.md"}' },
+                      extra_content: { google: { thought_signature: 'sig-abc-123' } },
+                    },
+                  ],
+                },
+              },
+            ],
+            usage: { prompt_tokens: 10, completion_tokens: 5 },
+          }),
+        );
+        return;
+      }
+      res.end(
+        JSON.stringify({
+          choices: [{ message: { role: 'assistant', content: 'final answer' } }],
+          usage: { prompt_tokens: 12, completion_tokens: 6 },
+        }),
+      );
+    });
+    closers.push(srv.close);
+
+    const provider = new OpenAICompatibleProvider({
+      baseUrl: srv.baseUrl,
+      apiKey: 'ibsec_placeholder',
+      model: 'gemini-4-helium',
+    });
+
+    const first = await provider.generateWithTools({
+      systemPrompt: 'sys',
+      messages: [{ role: 'user', content: 'read the note' }],
+      tools: [],
+    });
+    expect(first.toolCalls).toHaveLength(1);
+    expect(first.toolCalls[0]?.extraContent).toEqual({
+      google: { thought_signature: 'sig-abc-123' },
+    });
+
+    await provider.generateWithTools({
+      systemPrompt: 'sys',
+      messages: [
+        { role: 'user', content: 'read the note' },
+        { role: 'assistant', content: '', toolCalls: first.toolCalls },
+        { role: 'tool', toolCallId: 'call_sig_1', content: '{"text":"hi"}' },
+      ],
+      tools: [],
+    });
+
+    const secondMessages = srv.requests[1]?.body.messages as Array<Record<string, unknown>>;
+    const assistantTurn = secondMessages[2] as { tool_calls: Array<Record<string, unknown>> };
+    expect(assistantTurn.tool_calls[0]).toMatchObject({
+      id: 'call_sig_1',
+      function: { name: 'notes.read', arguments: '{"path":"a.md"}' },
+      extra_content: { google: { thought_signature: 'sig-abc-123' } },
+    });
+  });
+
   it('sends multi-turn user/assistant messages, plain-language Chinese mood cue, and distilled objective facts in express()', async () => {
     const srv = await startFakeOpenAiServer((_req, res) => {
       res.writeHead(200, { 'content-type': 'application/json' });

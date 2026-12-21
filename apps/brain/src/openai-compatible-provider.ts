@@ -95,6 +95,8 @@ interface ChatCompletionApiResponse {
           readonly name?: string;
           readonly arguments?: string;
         };
+        /** Gemini OpenAI-compat puts the thought_signature here; must be echoed on the next turn. */
+        readonly extra_content?: unknown;
       }>;
     };
   }>;
@@ -203,6 +205,7 @@ function toOpenAiMessages(
             name: tc.name,
             arguments: JSON.stringify(tc.arguments),
           },
+          ...(tc.extraContent ? { extra_content: tc.extraContent } : {}),
         })),
       });
     } else {
@@ -770,10 +773,17 @@ export class OpenAICompatibleProvider
           args = {};
         }
       }
+      const extraContent =
+        tc.extra_content &&
+        typeof tc.extra_content === 'object' &&
+        !Array.isArray(tc.extra_content)
+          ? (tc.extra_content as Record<string, unknown>)
+          : undefined;
       toolCalls.push({
         id: tc.id ?? `tc_${toolCalls.length + 1}`,
         name,
         arguments: args,
+        ...(extraContent ? { extraContent } : {}),
       });
     }
 
