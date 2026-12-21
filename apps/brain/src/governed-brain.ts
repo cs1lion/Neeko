@@ -123,6 +123,8 @@ export interface GovernedBrainOptions extends AlwaysOnBrainOptions {
   readonly sessionMonitor?: SessionMonitor;
   /** Optional hook resolving an allowlisted Live View takeover URL for proposed MCP approvals. */
   readonly resolveApprovalTakeoverUrl?: (actionName: string) => Promise<string | undefined>;
+  /** Opt-in: enqueue a follow-up turn after a local approval executes so multi-step tasks resume automatically. */
+  readonly autoResumeAfterApproval?: boolean;
 }
 
 const DEFAULT_APPROVAL_TTL_MS = 24 * 60 * 60_000;
@@ -260,6 +262,7 @@ export class GovernedBrain extends AlwaysOnBrain {
   private readonly approvalTtlMs: number;
   private readonly maxToolTurns: number;
   private readonly resolveApprovalTakeoverUrl?: GovernedBrainOptions['resolveApprovalTakeoverUrl'];
+  private readonly autoResumeAfterApproval: boolean;
   private readonly mindStrategy: MindReasonerStrategy;
   protected readonly dailyUsdBudgetMicros: number | null;
   protected readonly projectionBus: UnifiedProjectionBusPort | null;
@@ -318,6 +321,7 @@ export class GovernedBrain extends AlwaysOnBrain {
     this.approvalTtlMs = options.approvalTtlMs ?? DEFAULT_APPROVAL_TTL_MS;
     this.maxToolTurns = Math.max(1, options.maxToolTurns ?? DEFAULT_MAX_TOOL_TURNS);
     this.resolveApprovalTakeoverUrl = options.resolveApprovalTakeoverUrl;
+    this.autoResumeAfterApproval = options.autoResumeAfterApproval === true;
     const parsedEnvStrategy = MindReasonerStrategySchema.safeParse(process.env.NEEKO_MIND_STRATEGY);
     this.mindStrategy =
       options.mindStrategy ?? (parsedEnvStrategy.success ? parsedEnvStrategy.data : 'fast_first');
@@ -2144,6 +2148,33 @@ export class GovernedBrain extends AlwaysOnBrain {
             personaOut.avatarCommand ?? emotionToAvatarHint(moodState, this.clock.nowMs()),
           timestamp: finishedIso,
         });
+
+        if (
+          this.autoResumeAfterApproval &&
+          !remoteApprovalTask &&
+          existing.actionType !== 'owner.send_report'
+        ) {
+          const resumeText = [
+            `【系统自动续跑】主人已批准并成功执行 \`${existing.actionType}\`（审批ID: ${approvalId}）。`,
+            `执行结果：${execSummary.slice(0, 600)}`,
+            '请基于上述最新结果自主推进你当前未完成的下一步；如仍涉及点击生成/消耗点数/外部写入，请继续发起审批卡；如任务已全部完成，正常汇报即可，不要重复已完成步骤。',
+          ].join('\n');
+          await this.enqueueEvent(
+            {
+              id: `evt_resume_${approvalId}`,
+              source: 'user_im',
+              idempotencyKey: `approval_resume:${approvalId}`,
+              timestamp: finishedIso,
+              trustLevel: 'trusted',
+              payload: {
+                channel: 'feishu',
+                text: resumeText,
+                resumedFromApprovalId: approvalId,
+              },
+            },
+            { scheduleFlush: true },
+          );
+        }
       } else {
         if (existing.taskProgressId) {
           const task = await this.memoryStore.getTaskProgress(existing.taskProgressId);
@@ -3486,7 +3517,7 @@ export class GovernedBrain extends AlwaysOnBrain {
       });
     } else {
       const outMsg = await this.outboxDispatcher.dispatch({
-        channel: personaOut.channel === 'silent_log' ? 'im' : personaOut.channel,
+        channel: 'im',
         priority: personaOut.priority,
         content: personaOut.utterance,
         topicKey: `user_im:${event.id}`,
