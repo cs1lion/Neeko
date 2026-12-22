@@ -54,11 +54,13 @@ export interface BrainHttpServerOptions {
   /** Owner-operated self-evolution control plane; null when live ports are not wired. */
   readonly selfEvo?: SelfEvoOrchestrator | null;
   /** Optional secret-free quota-pool snapshot callback for `/internal/quota`. */
-  readonly getQuotaSnapshot?: () => ModelPoolSnapshot | null;
+  readonly getQuotaSnapshot?: () => ModelPoolSnapshot | null | Promise<ModelPoolSnapshot | null>;
   /** Optional secret-free AI model selection view for `GET /internal/models`. */
-  readonly getModelSelection?: () => LlmModelSelectionState;
+  readonly getModelSelection?: () => LlmModelSelectionState | Promise<LlmModelSelectionState>;
   /** Optional owner setter for preferred AI model (`POST /internal/models`). */
-  readonly setPreferredModel?: (model: string | null) => LlmModelSelectionState;
+  readonly setPreferredModel?: (
+    model: string | null,
+  ) => LlmModelSelectionState | Promise<LlmModelSelectionState>;
   /** Reconnect offline MCP hosts; `force: true` bypasses the retry throttle. */
   readonly onReconnectHosts?: (force: boolean) => Promise<readonly HostInitSummary[]>;
 }
@@ -135,9 +137,11 @@ export class BrainHttpServer {
   private readonly port: number;
   private readonly onShutdown?: () => Promise<void> | void;
   private readonly selfEvo: SelfEvoOrchestrator | null;
-  private readonly getQuotaSnapshot?: () => ModelPoolSnapshot | null;
-  private readonly getModelSelection?: () => LlmModelSelectionState;
-  private readonly setPreferredModel?: (model: string | null) => LlmModelSelectionState;
+  private readonly getQuotaSnapshot?: () => ModelPoolSnapshot | null | Promise<ModelPoolSnapshot | null>;
+  private readonly getModelSelection?: () => LlmModelSelectionState | Promise<LlmModelSelectionState>;
+  private readonly setPreferredModel?: (
+    model: string | null,
+  ) => LlmModelSelectionState | Promise<LlmModelSelectionState>;
   private readonly onReconnectHosts?: (force: boolean) => Promise<readonly HostInitSummary[]>;
   private server: http.Server | null = null;
 
@@ -213,7 +217,7 @@ export class BrainHttpServer {
       }
 
       if (method === 'GET' && url.pathname === '/internal/quota') {
-        const snapshot = this.getQuotaSnapshot?.() ?? null;
+        const snapshot = (await this.getQuotaSnapshot?.()) ?? null;
         sendJson(res, 200, {
           enabled: snapshot !== null,
           snapshot,
@@ -222,7 +226,7 @@ export class BrainHttpServer {
       }
 
       if (method === 'GET' && url.pathname === '/internal/models') {
-        const state: LlmModelSelectionState = this.getModelSelection?.() ?? {
+        const state: LlmModelSelectionState = (await this.getModelSelection?.()) ?? {
           poolEnabled: false,
           selectedModel: null,
           activeModel: null,
@@ -240,7 +244,7 @@ export class BrainHttpServer {
         }
         const parsed = SetLlmModelRequestSchema.parse(await readJsonBody(req));
         try {
-          const state = this.setPreferredModel(parsed.model);
+          const state = await this.setPreferredModel(parsed.model);
           sendJson(res, 200, state);
         } catch (err) {
           sendJson(res, 400, {

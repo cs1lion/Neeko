@@ -627,10 +627,18 @@ async function main(): Promise<void> {
     selfEvo: selfEvoOrchestrator,
     downloadArtifact,
     mediaArtifactsRoot: path.join(dataRoot, 'artifacts', 'media'),
-    getQuotaSnapshot: () => providers.modelPool?.getSnapshot() ?? null,
+    getQuotaSnapshot: () => {
+      if (providers.modelPool) {
+        return providers.modelPool.getSnapshot();
+      }
+      return providers.modelGatewayControl?.getQuotaSnapshot() ?? null;
+    },
     getModelSelection: () => {
       if (providers.pooledProvider) {
         return providers.pooledProvider.getModelSelectionState();
+      }
+      if (providers.modelGatewayControl) {
+        return providers.modelGatewayControl.getModelSelection();
       }
       const staticModel = process.env.NEEKO_LLM_MODEL?.trim() || null;
       return {
@@ -651,10 +659,12 @@ async function main(): Promise<void> {
           : [],
       };
     },
-    ...(providers.pooledProvider
+    ...(providers.pooledProvider || providers.modelGatewayControl
       ? {
           setPreferredModel: (model: string | null) =>
-            providers.pooledProvider!.setPreferredModel(model),
+            providers.pooledProvider
+              ? providers.pooledProvider.setPreferredModel(model)
+              : providers.modelGatewayControl!.setPreferredModel(model),
         }
       : {}),
     onReconnectHosts: (force) => maybeReconnectHosts(force),
