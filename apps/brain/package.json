@@ -8,12 +8,12 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@neeko/memory": "workspace:*",
     "@neeko/model-pool": "workspace:*",
     "@neeko/protocol": "workspace:*",
     "@neeko/telemetry": "workspace:*",
-    "@opentelemetry/api": "1.9.0",
+    "@opentelemetry/api": "1.10.0",
     "zod": "^3.24.2"
   }
 }
