@@ -56,6 +56,91 @@ async function startFakeOpenAiServer(
   };
 }
 
+interface GatewayModelSeed {
+  readonly model: string;
+  readonly provider?: string;
+  readonly state?: string;
+}
+
+function buildQuotaSnapshot(models: readonly GatewayModelSeed[]): Record<string, unknown> {
+  return {
+    ok: true,
+    updatedAt: '2026-12-22T00:00:00.000Z',
+    dateKey: '2026-12-22',
+    activeLaneByProfile: {},
+    credentials: [
+      {
+        id: 'google_a',
+        provider: 'google',
+        apiKeyEnv: 'SECRET_KEY_A',
+        disabled: false,
+        laneCount: models.length,
+      },
+    ],
+    profiles: {
+      'text.reason': models.map((seed, index) => ({
+        laneId: `lane-${index}`,
+        profile: 'text.reason',
+        priority: index,
+        model: seed.model,
+        transport: 'google-openai-compat',
+        credentialId: 'google_a',
+        provider: seed.provider ?? 'google',
+        apiKeyEnv: 'SECRET_KEY_A',
+        baseUrl: 'https://example.invalid/v1',
+        supportsTools: true,
+        supportsJson: true,
+        supportsVision: false,
+        crossModelCompatible: true,
+        state: seed.state ?? 'ready',
+      })),
+    },
+  };
+}
+
+function createGatewayMock(options: {
+  readonly quotaStatus?: number;
+  readonly models: readonly GatewayModelSeed[];
+}): { fetch: typeof fetch; chatModels: string[]; quotaAuth: string[] } {
+  const chatModels: string[] = [];
+  const quotaAuth: string[] = [];
+  const mockFetch: typeof fetch = async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    const headers = new Headers(init?.headers);
+    if (url.endsWith('/health/quota')) {
+      quotaAuth.push(headers.get('authorization') ?? '');
+      if (options.quotaStatus !== undefined && options.quotaStatus !== 200) {
+        return new Response(JSON.stringify({ error: 'quota unavailable' }), {
+          status: options.quotaStatus,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify(buildQuotaSnapshot(options.models)), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    const body = JSON.parse(String(init?.body ?? '{}')) as { model?: string };
+    chatModels.push(body.model ?? '');
+    return new Response(
+      JSON.stringify({
+        choices: [{ message: { role: 'assistant', content: 'gateway-ok' } }],
+        usage: { prompt_tokens: 10, completion_tokens: 2 },
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    );
+  };
+  return { fetch: mockFetch, chatModels, quotaAuth };
+}
+
+function gatewayEnv(): Record<string, string | undefined> {
+  return {
+    NEEKO_MODEL_GATEWAY_URL: 'http://127.0.0.1:4102',
+    NEEKO_INTERNAL_TOKEN: 'gw-internal-tok',
+    NEEKO_MODEL_GATEWAY_PROFILE: 'text.reason',
+  };
+}
+
 describe('OpenAICompatibleProvider (Step 4 T2)', () => {
   const closers: Array<() => Promise<void>> = [];
 
@@ -732,5 +817,97 @@ describe('OpenAICompatibleProvider (Step 4 T2)', () => {
       { profile: 'text.reason', model: 'text.reason' },
       { profile: 'text.reason', model: 'gemini-4-helium' },
     ]);
+  });
+
+  it('uses the persisted initialPreferredModel as the first gateway request model', async () => {
+    const mock = createGatewayMock({
+      models: [{ model: 'gemini-4-helium' }, { model: 'agnes-3.0-flash' }],
+    });
+    const configured = createConfiguredProvidersFromEnv(gatewayEnv(), {
+      fetchFn: mock.fetch,
+      initialPreferredModel: 'agnes-3.0-flash',
+    });
+
+    expect(configured.modelGatewayControl).toBeDefined();
+    await configured.reasoningProvider.generateWithTools({
+      systemPrompt: 'sys',
+      messages: [{ role: 'user', content: 'hi' }],
+      tools: [],
+    });
+
+    expect(mock.chatModels).toEqual(['agnes-3.0-flash']);
+  });
+
+  it('switches the active model via setPreferredModel, sends internal Bearer auth, and persists the choice', async () => {
+    const persisted: Array<string | null> = [];
+    const mock = createGatewayMock({
+      models: [{ model: 'gemini-4-helium' }, { model: 'agnes-3.0-flash' }],
+    });
+    const configured = createConfiguredProvidersFromEnv(gatewayEnv(), {
+      fetchFn: mock.fetch,
+      onPreferredModelChange: (next) => persisted.push(next),
+    });
+    const control = configured.modelGatewayControl!;
+
+    await control.setPreferredModel('agnes-3.0-flash');
+    expect(mock.quotaAuth[0]).toBe('Bearer gw-internal-tok');
+    expect(persisted).toEqual(['agnes-3.0-flash']);
+
+    await configured.reasoningProvider.generateWithTools({
+      systemPrompt: 'sys',
+      messages: [{ role: 'user', content: 'hi' }],
+      tools: [],
+    });
+    expect(mock.chatModels.at(-1)).toBe('agnes-3.0-flash');
+    expect(configured.reasoningProvider.modelId).toBe('agnes-3.0-flash');
+  });
+
+  it('restores the default gateway alias after setPreferredModel(null)', async () => {
+    const mock = createGatewayMock({
+      models: [{ model: 'gemini-4-helium' }, { model: 'agnes-3.0-flash' }],
+    });
+    const configured = createConfiguredProvidersFromEnv(gatewayEnv(), {
+      fetchFn: mock.fetch,
+      initialPreferredModel: 'agnes-3.0-flash',
+    });
+    const control = configured.modelGatewayControl!;
+
+    await control.setPreferredModel(null);
+    expect(configured.reasoningProvider.modelId).toBe('text.reason');
+
+    await configured.reasoningProvider.generateWithTools({
+      systemPrompt: 'sys',
+      messages: [{ role: 'user', content: 'hi' }],
+      tools: [],
+    });
+    expect(mock.chatModels.at(-1)).toBe('text.reason');
+  });
+
+  it('rejects unknown model ids against the healthy gateway quota', async () => {
+    const mock = createGatewayMock({
+      models: [{ model: 'gemini-4-helium' }, { model: 'agnes-3.0-flash' }],
+    });
+    const configured = createConfiguredProvidersFromEnv(gatewayEnv(), {
+      fetchFn: mock.fetch,
+    });
+    const control = configured.modelGatewayControl!;
+
+    await expect(control.setPreferredModel('unknown-x')).rejects.toThrow(/Unknown model id/);
+  });
+
+  it('reports poolEnabled:false and rejects setter when the quota endpoint is unavailable', async () => {
+    const mock = createGatewayMock({ quotaStatus: 500, models: [] });
+    const configured = createConfiguredProvidersFromEnv(gatewayEnv(), {
+      fetchFn: mock.fetch,
+    });
+    const control = configured.modelGatewayControl!;
+
+    const selection = await control.getModelSelection();
+    expect(selection.poolEnabled).toBe(false);
+    expect(selection.models).toEqual([]);
+
+    await expect(control.setPreferredModel('agnes-3.0-flash')).rejects.toThrow(
+      'Model gateway quota unavailable',
+    );
   });
 });

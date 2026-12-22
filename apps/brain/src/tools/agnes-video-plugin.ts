@@ -33,6 +33,7 @@ export const DEFAULT_VIDEO_MAX_BYTES = 100 * 1024 * 1024; // 100 MiB
 export const DEFAULT_VIDEO_TTL_MS = 15 * 60_000;
 const REQUEST_TIMEOUT_MS = 12_000;
 const DOWNLOAD_TIMEOUT_MS = 60_000;
+const MAX_VIDEO_DOWNLOAD_REDIRECTS = 3;
 const POLL_INTERVAL_MS = 10_000;
 const TRANSIENT_POLL_BACKOFF_MS = 15_000;
 const SAFE_JOB_ID_RE = /^job_\d+_[a-f0-9]{8}$/;
@@ -96,6 +97,8 @@ export function resolveAgnesVideoRegionsFromEnv(
     env.NEEKO_AGNES_BASE_URL_INTL ?? env.NEEKO_AGNES_BASE_URL ?? AGNES_VIDEO_DEFAULT_INTL_ORIGIN,
   );
   const cnKey = (env.NEEKO_AGNES_API_KEY_CN ?? env.NEEKO_AGNES_API_KEY ?? '').trim();
+  const cnKeyExplicit = (env.NEEKO_AGNES_API_KEY_CN ?? '').trim().length > 0;
+  const cnBaseExplicit = (env.NEEKO_AGNES_BASE_URL_CN ?? '').trim().length > 0;
   const cnBase = normalizeAgnesOrigin(
     env.NEEKO_AGNES_BASE_URL_CN ?? AGNES_VIDEO_DEFAULT_CN_ORIGIN,
   );
@@ -105,6 +108,7 @@ export function resolveAgnesVideoRegionsFromEnv(
     candidates.push({ name: 'intl', baseUrl: intlBase, apiKey: intlKey });
   }
   if (
+    (cnKeyExplicit || cnBaseExplicit) &&
     cnKey.length > 0 &&
     cnBase.length > 0 &&
     !candidates.some((item) => item.baseUrl === cnBase)
@@ -322,6 +326,16 @@ export class AgnesVideo25FlashDriver implements ExternalAsyncJobDriver {
         }
 
         const safeSnippet = this.redact(bodyText.replace(/\s+/g, ' ').slice(0, 160));
+        if (res.status === 400 || res.status === 422) {
+          return {
+            kind: 'fatal',
+            message: `${region.name} HTTP ${res.status}: ${safeSnippet}`,
+          };
+        }
+        if (res.status === 401 || res.status === 403) {
+          errors.push(`${region.name} HTTP ${res.status}: ${safeSnippet}`);
+          continue;
+        }
         if (res.status === 503 || res.status === 429 || res.status === 408 || res.status >= 500) {
           retryableCount += 1;
           const ra = parseRetryAfterMs(res.headers.get('retry-after'));
@@ -438,13 +452,37 @@ export class AgnesVideo25FlashDriver implements ExternalAsyncJobDriver {
     if (!SAFE_JOB_ID_RE.test(jobId)) {
       throw new Error('Invalid jobId format for media artifact path');
     }
-    await this.validateDownloadUrl(rawUrl);
 
-    const res = await this.fetchFn(rawUrl, {
-      method: 'GET',
-      redirect: 'error',
-      signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
-    });
+    let currentUrl = rawUrl;
+    let res: Response | null = null;
+    for (let hop = 0; hop <= MAX_VIDEO_DOWNLOAD_REDIRECTS; hop += 1) {
+      await this.validateDownloadUrl(currentUrl);
+      const hopRes = await this.fetchFn(currentUrl, {
+        method: 'GET',
+        redirect: 'manual',
+        signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
+      });
+      if (![301, 302, 303, 307, 308].includes(hopRes.status)) {
+        res = hopRes;
+        break;
+      }
+      const location = hopRes.headers.get('location');
+      if (!location) {
+        await hopRes.body?.cancel().catch(() => {});
+        throw new Error('Video download redirect missing location header');
+      }
+      if (hop >= MAX_VIDEO_DOWNLOAD_REDIRECTS) {
+        await hopRes.body?.cancel().catch(() => {});
+        throw new Error('Video download exceeded max redirects (3)');
+      }
+      const nextUrl = new URL(location, currentUrl).toString();
+      await hopRes.body?.cancel().catch(() => {});
+      currentUrl = nextUrl;
+    }
+    if (!res) {
+      throw new Error('Video download failed to initialize');
+    }
+
     if (!res.ok) {
       throw new Error(`Video download failed with HTTP ${res.status}`);
     }

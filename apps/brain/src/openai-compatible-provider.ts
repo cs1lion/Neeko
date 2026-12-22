@@ -16,6 +16,7 @@ import {
   type ReasoningToolRequest,
   type ReasoningToolResponse,
   type ReasoningUsage,
+  type LlmModelSelectionState,
   type ToolFact,
 } from '@neeko/protocol';
 import { stripBannedCustomerServicePhrases, StubPersonaProvider } from './persona.js';
@@ -25,6 +26,8 @@ import {
   hasOptionalPoolKeysInEnv,
   ModelPool,
   SqliteModelPoolStore,
+  type ModelCapability,
+  type ModelPoolSnapshot,
 } from '@neeko/model-pool';
 import {
   MEMORY_MODEL_ROLES,
@@ -34,7 +37,10 @@ import {
   type MemoryModelRouteInfo,
   type MemoryProviderFactory,
 } from './memory-model-routing.js';
-import { PooledReasoningModelProvider } from './pooled-provider.js';
+import {
+  aggregateLlmModelSelection,
+  PooledReasoningModelProvider,
+} from './pooled-provider.js';
 
 export type LlmJsonMode = 'auto' | 'json_object' | 'prompt_only';
 export type ThinkingDisableStyle = 'none' | 'thinking_object' | 'enable_thinking_false';
@@ -486,6 +492,27 @@ export function buildPersonaPromptMessages(input: PersonaExpressionInput): {
 }
 
 /**
+ * Logical gateway profile -> ModelCapability mapping, aligned with
+ * `apps/model-gateway/src/config.ts` (`LOGICAL_PROFILE_TO_CAPABILITY`).
+ * Unknown profiles fall back to `text.reason`.
+ */
+const GATEWAY_PROFILE_CAPABILITY: Readonly<Record<string, ModelCapability>> = {
+  coding: 'text.reason',
+  mind: 'text.reason',
+  dreaming: 'text.reason',
+  'text.reason': 'text.reason',
+  vision: 'vision',
+  decision: 'decision',
+  'audio.transcribe': 'audio.transcribe',
+  robotics: 'robotics',
+};
+
+function resolveGatewayCapability(profile: string): ModelCapability {
+  const normalized = profile.trim().toLowerCase();
+  return GATEWAY_PROFILE_CAPABILITY[normalized] ?? 'text.reason';
+}
+
+/**
  * Provider-agnostic OpenAI-compatible adapter built purely on Node 22 native fetch
  * (zero AI vendor SDK dependencies). Implements both ReasoningModelProvider and
  * PersonaExpressionProvider with optional dual-model split and JSON fallback resilience.
@@ -494,15 +521,15 @@ export class OpenAICompatibleProvider
   implements ReasoningModelProvider, PersonaExpressionProvider
 {
   public readonly providerId: string;
-  public readonly modelId: string;
 
   private readonly baseUrl: string;
   private readonly apiKey: string;
-  private readonly model: string;
+  private model: string;
   private readonly extraHeaders: Readonly<Record<string, string>>;
   private readonly personaBaseUrl: string;
   private readonly personaApiKey: string;
-  private readonly personaModel: string;
+  private personaModel: string;
+  private readonly hasSeparatePersonaModel: boolean;
   private readonly jsonMode: LlmJsonMode;
   private readonly disableThinking?: boolean | 'auto';
   private readonly timeoutMs: number;
@@ -516,16 +543,32 @@ export class OpenAICompatibleProvider
 
   private supportsJsonObject = true;
 
+  /** Current active model ID (updates after `setModel`). */
+  public get modelId(): string {
+    return this.model;
+  }
+
+  /**
+   * Switches the active model at runtime. When no separate persona model was
+   * configured, the persona endpoint follows the same active model.
+   */
+  public setModel(nextModel: string): void {
+    this.model = nextModel;
+    if (!this.hasSeparatePersonaModel) {
+      this.personaModel = nextModel;
+    }
+  }
+
   constructor(options: OpenAICompatibleProviderOptions) {
     this.providerId = options.providerId ?? 'openai-compatible';
     this.baseUrl = normalizeBaseUrl(options.baseUrl);
     this.apiKey = options.apiKey;
     this.model = options.model;
-    this.modelId = options.model;
     this.extraHeaders = options.extraHeaders ?? {};
     this.personaBaseUrl = normalizeBaseUrl(options.personaBaseUrl ?? options.baseUrl);
     this.personaApiKey = options.personaApiKey ?? options.apiKey;
     this.personaModel = options.personaModel ?? options.model;
+    this.hasSeparatePersonaModel = Boolean(options.personaModel);
     this.jsonMode = options.jsonMode ?? 'auto';
     this.disableThinking = options.disableThinking;
     this.timeoutMs = options.timeoutMs ?? 30_000;
@@ -870,6 +913,15 @@ export interface ConfiguredProviders {
   readonly modelPool?: ModelPool;
   /** Active PooledReasoningModelProvider when multi-key / Google pool secrets are configured. */
   readonly pooledProvider?: PooledReasoningModelProvider;
+  /**
+   * Quota/model-selection control plane wired to the central model gateway
+   * (`:4102`). Present only in the model-gateway provider mode.
+   */
+  readonly modelGatewayControl?: {
+    getQuotaSnapshot: () => Promise<ModelPoolSnapshot | null>;
+    getModelSelection: () => Promise<LlmModelSelectionState>;
+    setPreferredModel: (model: string | null) => Promise<LlmModelSelectionState>;
+  };
 }
 
 export function createConfiguredProvidersFromEnv(
@@ -925,6 +977,7 @@ export function createConfiguredProvidersFromEnv(
   let personaProvider: PersonaExpressionProvider;
   let modelPool: ModelPool | undefined;
   let pooledProvider: PooledReasoningModelProvider | undefined;
+  let modelGatewayControl: ConfiguredProviders['modelGatewayControl'];
   let effectiveBaseUrl = baseUrl;
   let effectiveBaseApiKey = apiKey;
   let effectiveBaseModel = model;
@@ -943,12 +996,41 @@ export function createConfiguredProvidersFromEnv(
     // the profile alias (or an explicit NEEKO_MODEL_GATEWAY_MODEL pin). Never fall back to
     // NEEKO_LLM_MODEL here: it is usually a concrete lane model (e.g. spark-x2.6-4b) and
     // the gateway would treat it as an explicit pin that filters out every other lane.
-    const gatewayModel = env.NEEKO_MODEL_GATEWAY_MODEL?.trim() || gatewayProfile;
+    const defaultGatewayModel = env.NEEKO_MODEL_GATEWAY_MODEL?.trim() || gatewayProfile;
+    const poolCapability = resolveGatewayCapability(gatewayProfile);
+    let preferredModel = options.initialPreferredModel?.trim() || null;
+
+    const fetchQuotaSnapshot = async (): Promise<ModelPoolSnapshot | null> => {
+      try {
+        const fetchImpl = options.fetchFn ?? fetch;
+        const res = await fetchImpl(`${modelGatewayUrl}/health/quota`, {
+          method: 'GET',
+          headers: { authorization: `Bearer ${gatewayToken}` },
+          signal: AbortSignal.timeout(2_500),
+        });
+        if (!res.ok) return null;
+        const raw = (await res.json()) as unknown;
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+        const obj = raw as Record<string, unknown>;
+        if (
+          typeof obj.updatedAt !== 'string' ||
+          typeof obj.dateKey !== 'string' ||
+          !obj.credentials ||
+          !obj.profiles
+        ) {
+          return null;
+        }
+        return obj as unknown as ModelPoolSnapshot;
+      } catch {
+        return null;
+      }
+    };
+
     const gatewayProvider = new OpenAICompatibleProvider({
       providerId: 'model-gateway',
       baseUrl: gatewayBaseUrl,
       apiKey: gatewayToken,
-      model: gatewayModel,
+      model: preferredModel ?? defaultGatewayModel,
       extraHeaders: { 'x-neeko-profile': gatewayProfile },
       jsonMode,
       timeoutMs,
@@ -957,11 +1039,45 @@ export function createConfiguredProvidersFromEnv(
       onStructuredUsage: options.onStructuredUsage,
       tracer: options.tracer,
     });
+
+    const getModelSelection = async (): Promise<LlmModelSelectionState> => {
+      const snapshot = await fetchQuotaSnapshot();
+      return aggregateLlmModelSelection(snapshot, poolCapability, preferredModel);
+    };
+
+    const setPreferredModel = async (
+      model: string | null,
+    ): Promise<LlmModelSelectionState> => {
+      const snapshot = await fetchQuotaSnapshot();
+      if (!snapshot) {
+        throw new Error('Model gateway quota unavailable');
+      }
+      if (model === null) {
+        preferredModel = null;
+      } else {
+        const trimmed = model.trim();
+        const lanes = snapshot.profiles[poolCapability] ?? [];
+        const exists = lanes.some((lane) => lane.model === trimmed);
+        if (!trimmed || !exists) {
+          throw new Error(`Unknown model id "${trimmed}" for profile "${poolCapability}"`);
+        }
+        preferredModel = trimmed;
+      }
+      gatewayProvider.setModel(preferredModel ?? defaultGatewayModel);
+      options.onPreferredModelChange?.(preferredModel);
+      return aggregateLlmModelSelection(snapshot, poolCapability, preferredModel);
+    };
+
+    modelGatewayControl = {
+      getQuotaSnapshot: fetchQuotaSnapshot,
+      getModelSelection,
+      setPreferredModel,
+    };
     reasoningProvider = gatewayProvider;
     personaProvider = gatewayProvider;
     effectiveBaseUrl = gatewayBaseUrl;
     effectiveBaseApiKey = gatewayToken;
-    effectiveBaseModel = gatewayModel;
+    effectiveBaseModel = preferredModel ?? defaultGatewayModel;
     effectiveBaseLive = true;
   } else if (hasPoolKeys) {
     const poolConfig = buildModelPoolConfigFromEnv(env);
@@ -1126,5 +1242,6 @@ export function createConfiguredProvidersFromEnv(
     memoryModelRoutes,
     ...(modelPool ? { modelPool } : {}),
     ...(pooledProvider ? { pooledProvider } : {}),
+    ...(modelGatewayControl ? { modelGatewayControl } : {}),
   };
 }
