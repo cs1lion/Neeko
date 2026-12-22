@@ -20,6 +20,21 @@ const execFileAsync = promisify(execFile);
 const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REAL_REPO_ROOT = path.resolve(THIS_DIR, '../..');
 
+/** Parse a positive integer env override; illegal/<=0 values fall back to the platform default. */
+function parsePositiveEnv(value: string | undefined): number | undefined {
+  if (value === undefined || value.trim().length === 0) return undefined;
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed <= 0) return undefined;
+  return Math.floor(parsed);
+}
+
+const L2_TEST_TIMEOUT_MS =
+  parsePositiveEnv(process.env.NEEKO_L2_TEST_TIMEOUT_MS) ??
+  (process.platform === 'win32' ? 900_000 : 300_000);
+const L2_HOOK_TIMEOUT_MS =
+  parsePositiveEnv(process.env.NEEKO_L2_HOOK_TIMEOUT_MS) ??
+  (process.platform === 'win32' ? 180_000 : 30_000);
+
 describe('P0-B4b real monorepo L2 worktree verification', () => {
   let tmpDir: string;
 
@@ -29,7 +44,7 @@ describe('P0-B4b real monorepo L2 worktree verification', () => {
 
   afterEach(async () => {
     await fsp.rm(tmpDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-  }, 30_000);
+  }, L2_HOOK_TIMEOUT_MS);
 
   it('runs real non-mocked L2 verification on a clean git worktree of the monorepo and catches a deliberate cross-package type error', async () => {
     const branchName = `neeko-evo/b4b-real-l2-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
@@ -169,5 +184,5 @@ describe('P0-B4b real monorepo L2 worktree verification', () => {
         () => undefined,
       );
     }
-  }, 300_000);
+  }, L2_TEST_TIMEOUT_MS);
 });

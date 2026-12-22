@@ -35,10 +35,13 @@ export interface RemoteTaskActionPluginOptions {
   readonly brainStore: RemoteTaskActionStore;
 }
 
-const DEFAULT_TOOL_BY_DOMAIN: Record<'coding' | 'browser' | 'general', string> = {
+type RemoteTaskFaçadeDomain = 'coding' | 'browser' | 'general' | 'media';
+
+const DEFAULT_TOOL_BY_DOMAIN: Record<RemoteTaskFaçadeDomain, string> = {
   coding: 'coding.run_task',
   browser: 'browser.run_task',
   general: 'general.run_task',
+  media: 'media.run_task',
 };
 
 const browserActionJsonSchema = BrowserStepSchema.shape.action;
@@ -48,19 +51,19 @@ const submitInputSchema = {
     prompt: {
       type: 'string',
       description:
-        'Required non-empty brief for coding/general. Must be omitted for browser; browser never converts prompt text into steps.',
+        'Required non-empty brief for coding/general/media. Must be omitted for browser; browser never converts prompt text into steps.',
     },
     domain: {
       type: 'string',
-      enum: ['coding', 'browser', 'general'],
-      description: 'browser requires structured steps; coding/general require prompt.',
+      enum: ['coding', 'browser', 'general', 'media'],
+      description: 'browser requires structured steps; coding/general/media require prompt.',
     },
     steps: {
       type: 'array',
       minItems: 1,
       maxItems: 40,
       description:
-        'Required for browser, ignored for coding/general. Execute verbatim in order; no natural-language planning is performed. The protocol-owned action enum defines every supported operation. Mutating actions still require owner approval; blocked actions never reach the browser.',
+        'Required for browser, ignored for coding/general/media. Execute verbatim in order; no natural-language planning is performed. The protocol-owned action enum defines every supported operation. Mutating actions still require owner approval; blocked actions never reach the browser.',
       items: {
         type: 'object',
         properties: {
@@ -109,10 +112,12 @@ function optionalString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
 }
 
-function parseDomain(value: unknown): 'coding' | 'browser' | 'general' {
+function parseDomain(value: unknown): RemoteTaskFaçadeDomain {
   if (value === undefined || value === null || value === '') return 'coding';
-  if (value === 'coding' || value === 'browser' || value === 'general') return value;
-  throw new Error(`domain must be one of coding|browser|general (got ${String(value)})`);
+  if (value === 'coding' || value === 'browser' || value === 'general' || value === 'media') {
+    return value;
+  }
+  throw new Error(`domain must be one of coding|browser|general|media (got ${String(value)})`);
 }
 
 function taskView(task: RemoteTask): Record<string, unknown> {
@@ -135,7 +140,7 @@ export class RemoteTaskActionPlugin implements ActionPlugin {
   public readonly pluginId = 'neeko-remote-task';
   public readonly name = 'Neeko Remote Task';
   public readonly description =
-    'Dispatches and supervises long-running work on the remote MCP host (coding agent / browser domain).';
+    'Dispatches and supervises long-running work on the remote MCP host (coding agent / browser / media domain).';
 
   private readonly coordinator: RemoteTaskCoordinator;
   private readonly brainStore: RemoteTaskActionStore;
@@ -150,7 +155,7 @@ export class RemoteTaskActionPlugin implements ActionPlugin {
       name: 'remote_task.submit',
       description:
         'Dispatch a long-horizon task to the remote execution host and return immediately with a jobId. ' +
-        'Progress/completion/approval arrive asynchronously as callbacks. Use for coding work or social-browser steps, never for quick chat answers.',
+        'Progress/completion/approval arrive asynchronously as callbacks. Use for coding work, social-browser steps, or media production, never for quick chat answers.',
       inputSchema: submitInputSchema,
       requiresApproval: true,
     },

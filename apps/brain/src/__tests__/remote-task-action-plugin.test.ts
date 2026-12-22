@@ -141,7 +141,7 @@ describe('RemoteTaskActionPlugin remote_task.submit', () => {
     expect(submitTask).not.toHaveBeenCalled();
   });
 
-  it.each(['coding', 'general'] as const)(
+  it.each(['coding', 'general', 'media'] as const)(
     'keeps %s prompt-only submission compatible',
     async (domain) => {
       const result = await submit({
@@ -161,7 +161,7 @@ describe('RemoteTaskActionPlugin remote_task.submit', () => {
     },
   );
 
-  it.each(['coding', 'general'] as const)(
+  it.each(['coding', 'general', 'media'] as const)(
     'rejects missing or blank %s prompt without dispatching',
     async (domain) => {
       const missing = await submit({ domain });
@@ -172,6 +172,45 @@ describe('RemoteTaskActionPlugin remote_task.submit', () => {
       expect(submitTask).not.toHaveBeenCalled();
     },
   );
+
+  it('accepts media domain and defaults to the media.run_task tool with a prompt', async () => {
+    const result = await submit({
+      domain: 'media',
+      prompt: '  Render a short looping idle animation for the avatar.  ',
+    });
+
+    expect(result).toMatchObject({ success: true });
+    expect(submitTask).toHaveBeenCalledTimes(1);
+    expect(firstSubmitParams()).toMatchObject({
+      domain: 'media',
+      toolName: 'media.run_task',
+      arguments: { prompt: 'Render a short looping idle animation for the avatar.' },
+    });
+    expect(Object.keys(firstSubmitParams().arguments ?? {})).toEqual(['prompt']);
+  });
+
+  it('honours an explicit tool_name override for the media domain', async () => {
+    const result = await submit({
+      domain: 'media',
+      prompt: 'Produce a b-roll clip for the loft scene.',
+      tool_name: 'media.video_produce',
+    });
+
+    expect(result).toMatchObject({ success: true });
+    expect(submitTask).toHaveBeenCalledTimes(1);
+    expect(firstSubmitParams()).toMatchObject({
+      domain: 'media',
+      toolName: 'media.video_produce',
+    });
+  });
+
+  it('rejects an unknown domain and lists media in the accepted list', async () => {
+    const result = await submit({ domain: 'workflow', prompt: 'unused' });
+
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/coding\|browser\|general\|media/);
+    expect(submitTask).not.toHaveBeenCalled();
+  });
 
   it('derives the model-facing browser action enum from the shared step schema', () => {
     const submitAction = plugin.actions.find((action) => action.name === 'remote_task.submit');

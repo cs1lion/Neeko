@@ -759,6 +759,41 @@ describe('T6 — createFastVoiceLlmClientFromEnv gateway/direct governance', () 
     expect(req.body.model).toBe('deepseek-chat');
   });
 
+  it('b2) auto routes text through gateway but vision directly to the dedicated vision baseUrl/key', async () => {
+    const captured: CapturedRequest[] = [];
+    const env = {
+      NODE_ENV: 'test',
+      NEEKO_MODEL_GATEWAY_URL: 'http://127.0.0.1:4102',
+      NEEKO_INTERNAL_TOKEN: 'dummy-internal-token',
+      // Dedicated vision lane wins over the gateway for vision turns.
+      NEEKO_VOICE_VISION_BASE_URL: 'https://vision-direct.example.com/v1',
+      NEEKO_VOICE_VISION_API_KEY: 'dummy-vision-key',
+      // No dedicated voice text lane; NEEKO_LLM_API_KEY must not divert text off the gateway.
+      NEEKO_LLM_API_KEY: 'dummy-llm-key',
+    };
+    const result = createFastVoiceLlmClientFromEnv(env, { fetchFn: makeCaptureFetch(captured) });
+    expect(result).not.toBeNull();
+    expect(result!.textRoute).toBe('model-gateway');
+    expect(result!.visionRoute).toBe('direct');
+
+    await callTextTurn(result!.client);
+    await callTextTurn(result!.client, 'AQID');
+
+    expect(captured).toHaveLength(2);
+
+    const textReq = captured[0]!;
+    expect(textReq.url).toBe('http://127.0.0.1:4102/v1/chat/completions');
+    const textH = lowerHeaders(textReq.headers);
+    expect(textH['x-neeko-profile']).toBe('text.reason');
+    expect(textH['authorization']).toBe('Bearer dummy-internal-token');
+
+    const visionReq = captured[1]!;
+    expect(visionReq.url).toBe('https://vision-direct.example.com/v1/chat/completions');
+    const visionH = lowerHeaders(visionReq.headers);
+    expect(visionH['x-neeko-profile']).toBeUndefined();
+    expect(visionH['authorization']).toBe('Bearer dummy-vision-key');
+  });
+
   it('c) route=gateway forces the gateway even when a dedicated voice key exists', async () => {
     const captured: CapturedRequest[] = [];
     const env = {
