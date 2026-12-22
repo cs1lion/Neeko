@@ -13,6 +13,7 @@ import { AliyunParaformerAsrAdapter } from '../voice/asr-paraformer.js';
 import { VoiceBudgetTracker } from '../voice/budget-tracker.js';
 import {
   OpenAiFastVoiceLlmClient,
+  createFastVoiceLlmClientFromEnv,
   resolveThinkingDisableStyle,
   type FastVoiceLlmClient,
 } from '../voice/fast-voice-llm.js';
@@ -632,5 +633,208 @@ describe('Voice Latency Instrumentation, ASR Reuse, Parallel TTS & Qwen enable_t
 
     await handle.onClose?.('client_close');
     expect(closeIdleCalls).toBe(1);
+  });
+});
+
+describe('T6 — createFastVoiceLlmClientFromEnv gateway/direct governance', () => {
+  interface CapturedRequest {
+    url: string;
+    headers: Record<string, string>;
+    body: Record<string, unknown>;
+  }
+
+  function makeCaptureFetch(captured: CapturedRequest[]) {
+    return (async (url: string | URL | Request, init?: RequestInit) => {
+      const rawHeaders = init?.headers as Record<string, string> | Headers | undefined;
+      const headers =
+        rawHeaders instanceof Headers ? Object.fromEntries(rawHeaders) : { ...(rawHeaders ?? {}) };
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      captured.push({ url: String(url), headers, body });
+      if (body.stream === false) {
+        return new Response(
+          JSON.stringify({
+            choices: [{ message: { content: '{"summaryText":"备忘","todos":[]}' } }],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        'data: {"choices":[{"delta":{"content":"好的。"}}]}\n\ndata: [DONE]\n\n',
+        { status: 200 },
+      );
+    }) as typeof fetch;
+  }
+
+  function lowerHeaders(headers: Record<string, string>): Record<string, string> {
+    return Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));
+  }
+
+  function callTextTurn(client: FastVoiceLlmClient, visionJpegBase64?: string) {
+    return client.streamTurn({
+      systemPrompt: 'sys',
+      history: [],
+      userText: visionJpegBase64 ? 'look' : 'hi',
+      ...(visionJpegBase64 ? { visionJpegBase64 } : {}),
+      signal: new AbortController().signal,
+      onTextDelta: () => {},
+    });
+  }
+
+  it('a) auto + model gateway + internal token routes text/vision/summary through :4102 with profile headers', async () => {
+    const captured: CapturedRequest[] = [];
+    const env = {
+      NODE_ENV: 'test',
+      NEEKO_MODEL_GATEWAY_URL: 'http://127.0.0.1:4102',
+      NEEKO_INTERNAL_TOKEN: 'dummy-internal-token',
+    };
+    const result = createFastVoiceLlmClientFromEnv(env, { fetchFn: makeCaptureFetch(captured) });
+    expect(result).not.toBeNull();
+    expect(result!.textRoute).toBe('model-gateway');
+    expect(result!.visionRoute).toBe('model-gateway');
+
+    await callTextTurn(result!.client);
+    await callTextTurn(result!.client, 'AQID');
+    await result!.client.summarizeCall({
+      transcriptHighlights: ['你好'],
+      validTurnCount: 1,
+      endReason: 'user_close',
+      durationSec: 12,
+    });
+
+    expect(captured).toHaveLength(3);
+
+    const textReq = captured[0]!;
+    expect(textReq.url).toBe('http://127.0.0.1:4102/v1/chat/completions');
+    const textH = lowerHeaders(textReq.headers);
+    expect(textH['x-neeko-profile']).toBe('text.reason');
+    expect(textH['authorization']).toBe('Bearer dummy-internal-token');
+    expect(textReq.body.model).toBe('text.reason');
+
+    const visionReq = captured[1]!;
+    expect(visionReq.url).toBe('http://127.0.0.1:4102/v1/chat/completions');
+    const visionH = lowerHeaders(visionReq.headers);
+    expect(visionH['x-neeko-profile']).toBe('vision');
+    expect(visionH['authorization']).toBe('Bearer dummy-internal-token');
+    expect(visionReq.body.model).toBe('vision');
+
+    const summaryReq = captured[2]!;
+    const summaryH = lowerHeaders(summaryReq.headers);
+    expect(summaryH['x-neeko-profile']).toBe('text.reason');
+    expect(summaryH['authorization']).toBe('Bearer dummy-internal-token');
+    expect(summaryReq.body.model).toBe('text.reason');
+  });
+
+  it('a2) gateway URL already ending /v1 is not doubled', async () => {
+    const captured: CapturedRequest[] = [];
+    const env = {
+      NODE_ENV: 'test',
+      NEEKO_MODEL_GATEWAY_URL: 'http://127.0.0.1:4102/v1',
+      NEEKO_INTERNAL_TOKEN: 'dummy-internal-token',
+    };
+    const result = createFastVoiceLlmClientFromEnv(env, { fetchFn: makeCaptureFetch(captured) });
+    expect(result).not.toBeNull();
+    await callTextTurn(result!.client);
+    expect(captured[0]!.url).toBe('http://127.0.0.1:4102/v1/chat/completions');
+  });
+
+  it('b) auto with dedicated voice LLM key routes text direct without a profile header', async () => {
+    const captured: CapturedRequest[] = [];
+    const env = {
+      NODE_ENV: 'test',
+      NEEKO_MODEL_GATEWAY_URL: 'http://127.0.0.1:4102',
+      NEEKO_INTERNAL_TOKEN: 'dummy-internal-token',
+      NEEKO_VOICE_LLM_BASE_URL: 'https://voice-direct.example.com/v1',
+      NEEKO_VOICE_LLM_API_KEY: 'dummy-voice-key',
+    };
+    const result = createFastVoiceLlmClientFromEnv(env, { fetchFn: makeCaptureFetch(captured) });
+    expect(result!.textRoute).toBe('direct');
+    expect(result!.visionRoute).toBe('direct');
+    await callTextTurn(result!.client);
+
+    const req = captured[0]!;
+    expect(req.url).toBe('https://voice-direct.example.com/v1/chat/completions');
+    const h = lowerHeaders(req.headers);
+    expect(h['x-neeko-profile']).toBeUndefined();
+    expect(h['authorization']).toBe('Bearer dummy-voice-key');
+    expect(req.body.model).toBe('deepseek-chat');
+  });
+
+  it('c) route=gateway forces the gateway even when a dedicated voice key exists', async () => {
+    const captured: CapturedRequest[] = [];
+    const env = {
+      NODE_ENV: 'test',
+      NEEKO_MODEL_GATEWAY_URL: 'http://127.0.0.1:4102',
+      NEEKO_INTERNAL_TOKEN: 'dummy-internal-token',
+      NEEKO_VOICE_LLM_BASE_URL: 'https://voice-direct.example.com/v1',
+      NEEKO_VOICE_LLM_API_KEY: 'dummy-voice-key',
+      NEEKO_VOICE_LLM_ROUTE: 'gateway',
+    };
+    const result = createFastVoiceLlmClientFromEnv(env, { fetchFn: makeCaptureFetch(captured) });
+    expect(result!.textRoute).toBe('model-gateway');
+    expect(result!.visionRoute).toBe('model-gateway');
+    await callTextTurn(result!.client);
+
+    const req = captured[0]!;
+    expect(req.url).toBe('http://127.0.0.1:4102/v1/chat/completions');
+    const h = lowerHeaders(req.headers);
+    expect(h['x-neeko-profile']).toBe('text.reason');
+    expect(h['authorization']).toBe('Bearer dummy-internal-token');
+    expect(req.body.model).toBe('text.reason');
+  });
+
+  it('d) route=direct bypasses the gateway even when gateway URL/token are present', async () => {
+    const captured: CapturedRequest[] = [];
+    const env = {
+      NODE_ENV: 'test',
+      NEEKO_MODEL_GATEWAY_URL: 'http://127.0.0.1:4102',
+      NEEKO_INTERNAL_TOKEN: 'dummy-internal-token',
+      NEEKO_LLM_BASE_URL: 'https://llm-direct.example.com/v1',
+      NEEKO_LLM_API_KEY: 'dummy-llm-key',
+      NEEKO_VOICE_LLM_ROUTE: 'direct',
+    };
+    const result = createFastVoiceLlmClientFromEnv(env, { fetchFn: makeCaptureFetch(captured) });
+    expect(result!.textRoute).toBe('direct');
+    expect(result!.visionRoute).toBe('direct');
+    await callTextTurn(result!.client);
+
+    const req = captured[0]!;
+    expect(req.url).toBe('https://llm-direct.example.com/v1/chat/completions');
+    const h = lowerHeaders(req.headers);
+    expect(h['x-neeko-profile']).toBeUndefined();
+    expect(h['authorization']).toBe('Bearer dummy-llm-key');
+    expect(req.body.model).toBe('deepseek-chat');
+  });
+
+  it('e) production gateway route without internal token fails closed; non-production falls back to local dev token', () => {
+    const prodEnv = {
+      NODE_ENV: 'production',
+      NEEKO_MODEL_GATEWAY_URL: 'http://127.0.0.1:4102',
+    };
+    expect(createFastVoiceLlmClientFromEnv(prodEnv, {})).toBeNull();
+
+    const devCaptured: CapturedRequest[] = [];
+    const devEnv = {
+      NODE_ENV: 'test',
+      NEEKO_MODEL_GATEWAY_URL: 'http://127.0.0.1:4102',
+    };
+    const dev = createFastVoiceLlmClientFromEnv(devEnv, {
+      fetchFn: makeCaptureFetch(devCaptured),
+    });
+    expect(dev).not.toBeNull();
+    expect(dev!.textRoute).toBe('model-gateway');
+    expect(dev!.visionRoute).toBe('model-gateway');
+  });
+
+  it('f) invalid NEEKO_VOICE_LLM_ROUTE falls back to auto', async () => {
+    const captured: CapturedRequest[] = [];
+    const env = {
+      NODE_ENV: 'test',
+      NEEKO_MODEL_GATEWAY_URL: 'http://127.0.0.1:4102',
+      NEEKO_INTERNAL_TOKEN: 'dummy-internal-token',
+      NEEKO_VOICE_LLM_ROUTE: 'bogus',
+    };
+    const result = createFastVoiceLlmClientFromEnv(env, { fetchFn: makeCaptureFetch(captured) });
+    expect(result!.textRoute).toBe('model-gateway');
+    expect(result!.visionRoute).toBe('model-gateway');
   });
 });

@@ -85,6 +85,30 @@ export interface OpenAiFastVoiceLlmOptions {
   readonly onLog?: (line: string) => void;
   /** Optional OTel tracer for the `gen_ai.chat` dark-zone spans (#77). */
   readonly tracer?: Tracer;
+  /** Extra headers for the text LLM (e.g. model-gateway `x-neeko-profile`). */
+  readonly textExtraHeaders?: Readonly<Record<string, string>>;
+  /** Extra headers for the vision LLM (e.g. model-gateway `x-neeko-profile`). */
+  readonly visionExtraHeaders?: Readonly<Record<string, string>>;
+}
+
+/** Where a voice LLM lane's request is sent. */
+export type VoiceLlmRouteKind = 'model-gateway' | 'direct';
+
+/** Resolved voice LLM client plus the gateway/direct decision per lane. */
+export interface FastVoiceLlmFactoryResult {
+  readonly client: FastVoiceLlmClient;
+  readonly textRoute: VoiceLlmRouteKind;
+  readonly visionRoute: VoiceLlmRouteKind;
+}
+
+/** Optional runtime dependencies injected into the voice LLM env factory. */
+export interface FastVoiceLlmEnvDeps {
+  /** Already-resolved internal token (takes precedence over env). */
+  readonly internalToken?: string;
+  readonly maxReplyChars?: number;
+  readonly fetchFn?: typeof fetch;
+  readonly tracer?: Tracer;
+  readonly onLog?: (line: string) => void;
 }
 
 /** OpenAI-compatible `usage` block (streaming tail chunk or non-stream body). */
@@ -313,6 +337,8 @@ export class OpenAiFastVoiceLlmClient implements FastVoiceLlmClient {
   private readonly fetchFn: typeof fetch;
   private readonly onLog?: (line: string) => void;
   private readonly tracer: Tracer;
+  private readonly textExtraHeaders: Readonly<Record<string, string>>;
+  private readonly visionExtraHeaders: Readonly<Record<string, string>>;
 
   private visionInFlight = false;
   private visionCooldownUntilMs = 0;
@@ -339,6 +365,8 @@ export class OpenAiFastVoiceLlmClient implements FastVoiceLlmClient {
     this.fetchFn = options.fetchFn ?? fetch;
     this.onLog = options.onLog;
     this.tracer = options.tracer ?? trace.getTracer('@neeko/gateway');
+    this.textExtraHeaders = options.textExtraHeaders ?? {};
+    this.visionExtraHeaders = options.visionExtraHeaders ?? {};
   }
 
   /**
@@ -459,10 +487,12 @@ export class OpenAiFastVoiceLlmClient implements FastVoiceLlmClient {
           ? { enable_thinking: false }
           : {};
 
+    const laneExtraHeaders = useVision ? this.visionExtraHeaders : this.textExtraHeaders;
     const res = await this.fetchFn(`${baseUrl}/chat/completions`, {
       method: 'POST',
       signal: input.signal,
       headers: {
+        ...laneExtraHeaders,
         'content-type': 'application/json',
         Authorization: `Bearer ${apiKey}`,
       },
@@ -654,6 +684,7 @@ export class OpenAiFastVoiceLlmClient implements FastVoiceLlmClient {
     const res = await this.fetchFn(`${this.textBaseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
+        ...this.textExtraHeaders,
         'content-type': 'application/json',
         Authorization: `Bearer ${this.textApiKey}`,
       },
@@ -722,4 +753,130 @@ export class OpenAiFastVoiceLlmClient implements FastVoiceLlmClient {
       ...(affectDelta ? { affectDelta } : {}),
     };
   }
+}
+
+function normalizeRoute(raw: string | undefined): 'auto' | 'gateway' | 'direct' {
+  const routeRaw = (raw?.trim().toLowerCase() || 'auto');
+  return routeRaw === 'gateway' || routeRaw === 'direct' ? routeRaw : 'auto';
+}
+
+function resolveGatewayBaseUrl(modelGatewayUrl: string): string {
+  if (modelGatewayUrl.length === 0) return '';
+  return modelGatewayUrl.endsWith('/v1') ? modelGatewayUrl : `${modelGatewayUrl}/v1`;
+}
+
+/**
+ * Resolves the voice LLM (text + vision) lane from env, mirroring the Brain
+ * model-gateway convention:
+ * - `route=auto` (default): dedicated voice BASE_URL+KEY wins; otherwise the
+ *   request goes through the local model gateway (`:4102`) with an internal
+ *   token and an `x-neeko-profile` header.
+ * - `route=gateway`: force the gateway even when dedicated keys exist.
+ * - `route=direct`: always connect to the dedicated/base-URL model directly
+ *   (intentional TTFT exemption; no gateway header).
+ *
+ * Returns `null` on fail-closed production gateway routes without a token, or
+ * when the direct text lane has no API key.
+ */
+export function createFastVoiceLlmClientFromEnv(
+  env: Record<string, string | undefined> | NodeJS.ProcessEnv,
+  deps: FastVoiceLlmEnvDeps = {},
+): FastVoiceLlmFactoryResult | null {
+  const route = normalizeRoute(env.NEEKO_VOICE_LLM_ROUTE);
+
+  const modelGatewayUrl = env.NEEKO_MODEL_GATEWAY_URL?.trim().replace(/\/+$/, '') || '';
+  const gatewayBaseUrl = resolveGatewayBaseUrl(modelGatewayUrl);
+
+  const nodeEnv = (env.NODE_ENV ?? process.env.NODE_ENV ?? '').trim().toLowerCase();
+  const resolvedInternalToken =
+    deps.internalToken?.trim() ||
+    env.NEEKO_INTERNAL_TOKEN?.trim() ||
+    (nodeEnv === 'production' ? '' : 'neeko-local-dev-internal-token');
+
+  const hasDedicatedVoiceLlm = Boolean(
+    env.NEEKO_VOICE_LLM_BASE_URL?.trim() && env.NEEKO_VOICE_LLM_API_KEY?.trim(),
+  );
+  const useGatewayForText =
+    modelGatewayUrl.length > 0 &&
+    (route === 'gateway' || (route === 'auto' && !hasDedicatedVoiceLlm));
+
+  let textBaseUrl: string;
+  let textApiKey: string;
+  let textModel: string;
+  let textExtraHeaders: Readonly<Record<string, string>> = {};
+  let textRoute: VoiceLlmRouteKind;
+
+  if (useGatewayForText) {
+    if (!resolvedInternalToken) return null;
+    textBaseUrl = gatewayBaseUrl;
+    textApiKey = resolvedInternalToken;
+    textModel = env.NEEKO_VOICE_LLM_MODEL?.trim() || 'text.reason';
+    textExtraHeaders = { 'x-neeko-profile': 'text.reason' };
+    textRoute = 'model-gateway';
+  } else {
+    textBaseUrl =
+      env.NEEKO_VOICE_LLM_BASE_URL?.trim() ||
+      env.NEEKO_LLM_BASE_URL?.trim() ||
+      'https://api.deepseek.com/v1';
+    textApiKey = env.NEEKO_VOICE_LLM_API_KEY?.trim() || env.NEEKO_LLM_API_KEY?.trim() || '';
+    if (!textApiKey) return null;
+    textModel =
+      env.NEEKO_VOICE_LLM_MODEL?.trim() || env.NEEKO_LLM_MODEL?.trim() || 'deepseek-chat';
+    textRoute = 'direct';
+  }
+
+  const hasDedicatedVision = Boolean(
+    env.NEEKO_VOICE_VISION_BASE_URL?.trim() && env.NEEKO_VOICE_VISION_API_KEY?.trim(),
+  );
+  const useGatewayForVision =
+    modelGatewayUrl.length > 0 &&
+    (route === 'gateway' || (route === 'auto' && !hasDedicatedVision && useGatewayForText));
+
+  let visionBaseUrl: string | undefined;
+  let visionApiKey: string | undefined;
+  let visionModel: string | undefined;
+  let visionExtraHeaders: Readonly<Record<string, string>> = {};
+  let visionRoute: VoiceLlmRouteKind;
+
+  if (useGatewayForVision) {
+    if (!resolvedInternalToken) return null;
+    visionBaseUrl = gatewayBaseUrl;
+    visionApiKey = resolvedInternalToken;
+    visionModel = env.NEEKO_VOICE_VISION_MODEL?.trim() || 'vision';
+    visionExtraHeaders = { 'x-neeko-profile': 'vision' };
+    visionRoute = 'model-gateway';
+  } else {
+    visionBaseUrl = env.NEEKO_VOICE_VISION_BASE_URL?.trim() || undefined;
+    visionApiKey = env.NEEKO_VOICE_VISION_API_KEY?.trim() || undefined;
+    visionModel = env.NEEKO_VOICE_VISION_MODEL?.trim() || undefined;
+    visionRoute = 'direct';
+  }
+
+  const textDisableThinking =
+    env.NEEKO_VOICE_LLM_DISABLE_THINKING !== undefined
+      ? env.NEEKO_VOICE_LLM_DISABLE_THINKING === 'true'
+      : undefined;
+  const visionDisableThinking =
+    env.NEEKO_VOICE_VISION_DISABLE_THINKING !== undefined
+      ? env.NEEKO_VOICE_VISION_DISABLE_THINKING === 'true'
+      : undefined;
+
+  const client = new OpenAiFastVoiceLlmClient({
+    textBaseUrl,
+    textApiKey,
+    textModel,
+    textDisableThinking,
+    visionBaseUrl,
+    visionApiKey,
+    visionModel,
+    visionDisableThinking,
+    textExtraHeaders,
+    visionExtraHeaders,
+    maxReplyChars: deps.maxReplyChars,
+    fetchFn: deps.fetchFn,
+    tracer: deps.tracer,
+    onLog: deps.onLog,
+  });
+
+  return { client, textRoute, visionRoute };
 }

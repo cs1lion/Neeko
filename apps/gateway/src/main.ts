@@ -30,7 +30,7 @@ import { createProxyAwareFetch } from './proxy-fetch.js';
 import { AliyunParaformerAsrAdapter } from './voice/asr-paraformer.js';
 import { VoiceBudgetTracker } from './voice/budget-tracker.js';
 import { createFastDecisionProviderFromEnv } from './voice/fast-decision-provider.js';
-import { OpenAiFastVoiceLlmClient } from './voice/fast-voice-llm.js';
+import { createFastVoiceLlmClientFromEnv } from './voice/fast-voice-llm.js';
 import { FishAudioTtsStreamProvider, DEFAULT_FISH_SPEED } from './voice/tts-fish.js';
 import { MiniMaxTtsStreamProvider } from './voice/tts-minimax.js';
 import { synthesizeTextToOpus } from './voice/opus-transcoder.js';
@@ -329,12 +329,16 @@ async function main(): Promise<void> {
   let voiceCoordinator: VoiceSessionCoordinator | null = null;
   const voiceEnabled = process.env.NEEKO_VOICE_ENABLED === 'true';
   const asrApiKey = process.env.NEEKO_ASR_API_KEY?.trim() || '';
-  const voiceLlmApiKey =
-    process.env.NEEKO_VOICE_LLM_API_KEY?.trim() ||
-    process.env.NEEKO_LLM_API_KEY?.trim() ||
-    '';
+  const maxReplyChars = parsePositiveNumberEnv(process.env.NEEKO_VOICE_MAX_REPLY_CHARS, 120, 1);
+  const voiceLlm = createFastVoiceLlmClientFromEnv(process.env, {
+    internalToken,
+    maxReplyChars,
+    fetchFn: proxyFetch,
+    tracer: telemetry.tracer,
+    onLog: (line) => console.log(`[gateway][voice][llm] ${line}`),
+  });
 
-  if (voiceEnabled && asrApiKey && sharedTtsProvider && voiceLlmApiKey) {
+  if (voiceEnabled && asrApiKey && sharedTtsProvider && voiceLlm) {
     const dataDir = resolveRepoDataDir(
       process.env.NEEKO_DATA_DIR,
       repoRootFromModule(import.meta.url),
@@ -357,33 +361,10 @@ async function main(): Promise<void> {
         model: process.env.NEEKO_ASR_MODEL?.trim() || 'paraformer-realtime-v2',
       });
 
-    const maxReplyChars = parsePositiveNumberEnv(process.env.NEEKO_VOICE_MAX_REPLY_CHARS, 120, 1);
-    const llmClient = new OpenAiFastVoiceLlmClient({
-      textBaseUrl:
-        process.env.NEEKO_VOICE_LLM_BASE_URL?.trim() ||
-        process.env.NEEKO_LLM_BASE_URL?.trim() ||
-        'https://api.deepseek.com/v1',
-      textApiKey: voiceLlmApiKey,
-      textModel:
-        process.env.NEEKO_VOICE_LLM_MODEL?.trim() ||
-        process.env.NEEKO_LLM_MODEL?.trim() ||
-        'deepseek-chat',
-      textDisableThinking:
-        process.env.NEEKO_VOICE_LLM_DISABLE_THINKING !== undefined
-          ? process.env.NEEKO_VOICE_LLM_DISABLE_THINKING === 'true'
-          : undefined,
-      visionBaseUrl: process.env.NEEKO_VOICE_VISION_BASE_URL?.trim() || undefined,
-      visionApiKey: process.env.NEEKO_VOICE_VISION_API_KEY?.trim() || undefined,
-      visionModel: process.env.NEEKO_VOICE_VISION_MODEL?.trim() || undefined,
-      visionDisableThinking:
-        process.env.NEEKO_VOICE_VISION_DISABLE_THINKING !== undefined
-          ? process.env.NEEKO_VOICE_VISION_DISABLE_THINKING === 'true'
-          : undefined,
-      maxReplyChars,
-      fetchFn: proxyFetch,
-      tracer: telemetry.tracer,
-      onLog: (line) => console.log(`[gateway][voice][llm] ${line}`),
-    });
+    const llmClient = voiceLlm.client;
+    console.log(
+      `[gateway][voice] LLM route resolved (text=${voiceLlm.textRoute}, vision=${voiceLlm.visionRoute})`,
+    );
 
     const fastDecisionProvider = createFastDecisionProviderFromEnv(process.env, {
       fetchFn: proxyFetch,
@@ -416,7 +397,7 @@ async function main(): Promise<void> {
     });
   } else if (voiceEnabled) {
     console.warn(
-      '[gateway] NEEKO_VOICE_ENABLED=true but NEEKO_ASR_API_KEY / NEEKO_TTS_API_KEY / NEEKO_LLM_API_KEY is missing; /ws/voice pipeline disabled.',
+      '[gateway] NEEKO_VOICE_ENABLED=true but the voice pipeline is incomplete: check NEEKO_ASR_API_KEY / TTS credentials, and either NEEKO_MODEL_GATEWAY_URL (+ NEEKO_INTERNAL_TOKEN) or a dedicated NEEKO_VOICE_LLM_API_KEY / NEEKO_LLM_API_KEY; /ws/voice pipeline disabled.',
     );
   }
 
