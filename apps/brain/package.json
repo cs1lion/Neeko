@@ -14,6 +14,6 @@
     "@neeko/protocol": "workspace:*",
     "@neeko/telemetry": "workspace:*",
     "@opentelemetry/api": "1.9.0",
-    "zod": "^3.24.2"
+    "zod": "^4.6.7"
   }
 }
