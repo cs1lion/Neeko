@@ -54,7 +54,7 @@
   },
   "devDependencies": {
     "@notionhq/client": "^5.31.1",
-    "@types/node": "^22.10.0",
+    "@types/node": "^26.6.12",
     "tsx": "^4.19.3",
     "typescript": "^5.7.3",
     "vitest": "^3.0.5"
