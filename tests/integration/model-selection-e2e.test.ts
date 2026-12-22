@@ -394,6 +394,28 @@ describe('LLM model selection end-to-end (Gateway -> Brain)', () => {
     expect(loadPreferredModel(prefPath)).toBeNull();
     expect(brainProviders.reasoningProvider.modelId).toBe('text.reason');
 
+    // 4. Unknown preferred model is surfaced as a Brain 400 through the real
+    //    Gateway hop (not collapsed to a 502 Bad Gateway), with the Brain's
+    //    clean validation message preserved.
+    const unknownRes = await fetch(`${gwAddr.url}/api/models`, {
+      method: 'POST',
+      headers: { cookie, 'content-type': 'application/json', 'x-neeko-client': '1' },
+      body: JSON.stringify({ model: 'definitely-unknown-model' }),
+    });
+    expect(unknownRes.status).toBe(400);
+    expect(unknownRes.status).not.toBe(502);
+    const unknownBody = (await unknownRes.json()) as { error?: unknown };
+    expect(typeof unknownBody.error).toBe('string');
+    expect(String(unknownBody.error)).toContain('Unknown model id');
+
+    // 5. Malformed JSON body still maps to the existing gateway 400 path.
+    const badJsonRes = await fetch(`${gwAddr.url}/api/models`, {
+      method: 'POST',
+      headers: { cookie, 'content-type': 'application/json', 'x-neeko-client': '1' },
+      body: '{not-valid-json',
+    });
+    expect(badJsonRes.status).toBe(400);
+
     await brainProviders.reasoningProvider.generateWithTools({
       systemPrompt: 'sys',
       messages: [{ role: 'user', content: 'auto again' }],

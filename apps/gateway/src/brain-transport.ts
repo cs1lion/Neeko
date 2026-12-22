@@ -40,6 +40,67 @@ export interface MediaArtifactStreamResult {
   readonly contentLength?: number;
 }
 
+/** Default hard ceiling for streamed media artifacts (100 MiB), enforced on actual bytes read. */
+export const MEDIA_ARTIFACT_MAX_BYTES = 100 * 1024 * 1024;
+
+/**
+ * Typed Brain-side HTTP failure. Carries the real upstream status code and a
+ * sanitized message parsed from the Brain's `{ error }` body (no internal
+ * paths, URLs, or tokens are forwarded).
+ */
+export class BrainHttpError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = 'BrainHttpError';
+    this.status = status;
+  }
+}
+
+/**
+ * Wrap an upstream media body with a byte-counting enforcing stream. The
+ * declared `content-length` header is only an upfront hint: the actual
+ * accumulated bytes are counted per chunk, and once they exceed the limit the
+ * underlying reader is cancelled and the stream errors out — covering both
+ * missing and lying `content-length` headers.
+ */
+export function enforceMediaArtifactByteLimit(
+  body: ReadableStream<Uint8Array>,
+  maxBytes: number,
+): ReadableStream<Uint8Array> {
+  const reader = body.getReader();
+  let totalBytes = 0;
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      let next: Awaited<ReturnType<typeof reader.read>>;
+      try {
+        next = await reader.read();
+      } catch (readErr) {
+        await reader.cancel().catch(() => undefined);
+        controller.error(readErr instanceof Error ? readErr : new Error(String(readErr)));
+        return;
+      }
+      if (next.done) {
+        controller.close();
+        return;
+      }
+      totalBytes += next.value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        controller.error(
+          new Error(`Media artifact exceeds maxBytes (${maxBytes} bytes)`),
+        );
+        return;
+      }
+      controller.enqueue(next.value);
+    },
+    async cancel(reason) {
+      await reader.cancel(reason).catch(() => undefined);
+    },
+  });
+}
+
 export interface BrainTransport {
   healthCheck(): Promise<boolean>;
   getSnapshot(): Promise<SessionSnapshot>;
@@ -66,6 +127,11 @@ export interface HttpBrainTransportOptions {
   readonly internalToken: string;
   readonly wakeController?: BrainWakeController;
   readonly tracer?: Tracer;
+  /**
+   * Override the streamed media artifact byte ceiling (unit tests only).
+   * Must be a positive safe integer; otherwise the default is used.
+   */
+  readonly mediaMaxBytes?: number;
 }
 
 export class HttpBrainTransport implements BrainTransport {
@@ -73,12 +139,19 @@ export class HttpBrainTransport implements BrainTransport {
   private readonly internalToken: string;
   private readonly wakeController: BrainWakeController;
   private readonly tracer?: Tracer;
+  private readonly mediaMaxBytes: number;
 
   constructor(options: HttpBrainTransportOptions) {
     this.brainBaseUrl = options.brainBaseUrl;
     this.internalToken = options.internalToken;
     this.wakeController = options.wakeController ?? new LocalWakeController();
     this.tracer = options.tracer;
+    this.mediaMaxBytes =
+      options.mediaMaxBytes !== undefined &&
+      Number.isSafeInteger(options.mediaMaxBytes) &&
+      options.mediaMaxBytes > 0
+        ? options.mediaMaxBytes
+        : MEDIA_ARTIFACT_MAX_BYTES;
   }
 
   private getBaseUrl(): string {
@@ -132,7 +205,22 @@ export class HttpBrainTransport implements BrainTransport {
     });
     if (!res.ok) {
       const text = await res.text().catch(() => '');
-      throw new Error(`Brain internal HTTP ${res.status} on ${path}: ${text}`);
+      let safeMessage = '';
+      try {
+        const parsed: unknown = text.trim().length > 0 ? JSON.parse(text) : null;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          const candidate = (parsed as Record<string, unknown>).error;
+          if (typeof candidate === 'string') {
+            safeMessage = candidate.trim();
+          }
+        }
+      } catch {
+        // Non-JSON Brain body: fall back to a generic sanitized message.
+      }
+      if (safeMessage.length === 0) {
+        safeMessage = `Brain request failed (HTTP ${res.status})`;
+      }
+      throw new BrainHttpError(res.status, safeMessage);
     }
     return res.json() as Promise<unknown>;
   }
@@ -210,7 +298,7 @@ export class HttpBrainTransport implements BrainTransport {
     ) {
       return null;
     }
-    const maxBytes = 100 * 1024 * 1024;
+    const maxBytes = this.mediaMaxBytes;
     await this.ensureAwakeWithSignal(AbortSignal.timeout(30_000));
     const response = await fetch(
       `${this.getBaseUrl()}/internal/artifacts/media/${encodeURIComponent(jobId)}/${encodeURIComponent(file)}`,
@@ -235,10 +323,17 @@ export class HttpBrainTransport implements BrainTransport {
       return null;
     }
     return {
-      stream: response.body,
+      stream: this.wrapMediaArtifactStream(response.body, maxBytes),
       contentType: response.headers.get('content-type') || 'application/octet-stream',
       ...(declaredSize !== null ? { contentLength: declaredSize } : {}),
     };
+  }
+
+  private wrapMediaArtifactStream(
+    body: ReadableStream<Uint8Array>,
+    maxBytes: number,
+  ): ReadableStream<Uint8Array> {
+    return enforceMediaArtifactByteLimit(body, maxBytes);
   }
 
   public async getSnapshot(): Promise<SessionSnapshot> {

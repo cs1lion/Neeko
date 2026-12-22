@@ -23,7 +23,7 @@ import {
 } from '@neeko/protocol';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { z } from 'zod';
-import type { BrainTransport } from './brain-transport.js';
+import { BrainHttpError, type BrainTransport } from './brain-transport.js';
 import { mapBrainDeltaToServerMessage } from './brain-event-mapping.js';
 import { EmailProxyService, EmailRateLimitError } from './email-proxy.js';
 import {
@@ -1132,6 +1132,11 @@ export class GatewayServer {
       }
       if (err instanceof InvalidJsonBodyError || err instanceof z.ZodError) {
         sendJson(res, 400, { error: err.message });
+        return;
+      }
+      if (err instanceof BrainHttpError && err.status >= 400 && err.status < 500) {
+        const safeMessage = err.message.trim().length > 0 ? err.message : 'Brain request failed';
+        sendJson(res, err.status, { error: safeMessage });
         return;
       }
       sendJson(res, 502, {

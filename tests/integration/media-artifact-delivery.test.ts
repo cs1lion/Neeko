@@ -1,11 +1,17 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { GovernedBrain, SqliteBrainStore } from '../../apps/brain/src/index.js';
 import { BrainHttpServer } from '../../apps/brain/src/http-server.js';
-import { HttpBrainTransport } from '../../apps/gateway/src/brain-transport.js';
+import {
+  enforceMediaArtifactByteLimit,
+  HttpBrainTransport,
+  type MediaArtifactStreamResult,
+} from '../../apps/gateway/src/brain-transport.js';
 import {
   FeishuChannelAdapter,
   type FeishuTransport,
@@ -237,5 +243,144 @@ describe('media artifact streaming delivery & Feishu sendVideo end-to-end', () =
       await brainServer.stop();
       await brain.stop();
     }
+  });
+});
+
+describe('media artifact stream actual-byte enforcement (transport-level)', () => {
+  const JOB_ID = 'job_1700000000000_deadbeef';
+  const INTERNAL_TOKEN = 'test-internal-enforce-token';
+  const LIMIT_BYTES = 40;
+  const CHUNK_SIZE = 16;
+  const closers: Array<() => Promise<void>> = [];
+
+  afterEach(async () => {
+    for (const close of closers.splice(0).reverse()) {
+      await close().catch(() => undefined);
+    }
+  });
+
+  function makeChunks(count: number): Uint8Array[] {
+    return Array.from({ length: count }, (_, i) => {
+      const chunk = new Uint8Array(CHUNK_SIZE);
+      chunk.fill(0x61 + (i % 26));
+      return chunk;
+    });
+  }
+
+  function streamHandler(chunks: Uint8Array[]) {
+    return (_req: http.IncomingMessage, res: http.ServerResponse) => {
+      res.on('error', () => undefined);
+      res.writeHead(200, { 'content-type': 'video/mp4' });
+      let i = 0;
+      const writeNext = () => {
+        if (res.writableEnded || res.destroyed) return;
+        if (i >= chunks.length) {
+          res.end();
+          return;
+        }
+        res.write(chunks[i]!);
+        i += 1;
+        setTimeout(writeNext, 10);
+      };
+      writeNext();
+    };
+  }
+
+  async function startEnforceServer(
+    handler: (req: http.IncomingMessage, res: http.ServerResponse) => void,
+  ): Promise<{ baseUrl: string }> {
+    const server = http.createServer(handler);
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const port = (server.address() as AddressInfo).port;
+    closers.push(async () => {
+      server.closeIdleConnections?.();
+      server.closeAllConnections?.();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    });
+    return { baseUrl: `http://127.0.0.1:${port}` };
+  }
+
+  async function drainStream(media: MediaArtifactStreamResult): Promise<{
+    readBytes: number;
+    error: unknown;
+  }> {
+    const reader = media.stream.getReader();
+    let readBytes = 0;
+    let error: unknown;
+    try {
+      for (;;) {
+        const next = await reader.read();
+        if (next.done) break;
+        readBytes += next.value.byteLength;
+      }
+    } catch (err) {
+      error = err;
+    }
+    return { readBytes, error };
+  }
+
+  it('interrupts a chunked stream without content-length once actual bytes exceed the limit', async () => {
+    const chunks = makeChunks(4); // 64 actual bytes > 40 limit
+    const { baseUrl } = await startEnforceServer(streamHandler(chunks));
+    const transport = new HttpBrainTransport({
+      brainBaseUrl: baseUrl,
+      internalToken: INTERNAL_TOKEN,
+      mediaMaxBytes: LIMIT_BYTES,
+    });
+    const media = await transport.openMediaArtifactStream(JOB_ID, 'video.mp4');
+    expect(media).not.toBeNull();
+    const { readBytes, error } = await drainStream(media!);
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toContain('exceeds maxBytes');
+    expect(readBytes).toBeLessThanOrEqual(LIMIT_BYTES);
+  });
+
+  it('intercepts a small-declared / large-actual body by counting real bytes, cancelling the source reader', async () => {
+    // The upstream declared a small length but the actual streamed body is
+    // larger; enforcement counts delivered bytes (not the header) and aborts.
+    const chunks = makeChunks(4); // 64 actual bytes > 40 limit
+    const sourceCancelled: Array<boolean> = [false];
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const chunk of chunks) controller.enqueue(chunk);
+        controller.close();
+      },
+      cancel() {
+        sourceCancelled[0] = true;
+      },
+    });
+    const limited = enforceMediaArtifactByteLimit(body, LIMIT_BYTES);
+    const { readBytes, error } = await drainStream({
+      stream: limited,
+      contentType: 'video/mp4',
+    });
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toContain('exceeds maxBytes');
+    expect(readBytes).toBeLessThanOrEqual(LIMIT_BYTES);
+    expect(sourceCancelled[0]).toBe(true);
+  });
+
+  it('passes a compliant in-limit stream through unchanged', async () => {
+    const chunks = makeChunks(2); // 32 bytes <= 40
+    const expected = Buffer.concat(chunks);
+    const { baseUrl } = await startEnforceServer(streamHandler(chunks));
+    const transport = new HttpBrainTransport({
+      brainBaseUrl: baseUrl,
+      internalToken: INTERNAL_TOKEN,
+      mediaMaxBytes: LIMIT_BYTES,
+    });
+    const media = await transport.openMediaArtifactStream(JOB_ID, 'video.mp4');
+    expect(media).not.toBeNull();
+    const reader = media!.stream.getReader();
+    const parts: Buffer[] = [];
+    for (;;) {
+      const next = await reader.read();
+      if (next.done) break;
+      parts.push(Buffer.from(next.value));
+    }
+    expect(Buffer.concat(parts)).toEqual(expected);
   });
 });
