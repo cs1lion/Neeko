@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  BACKUP_PYTHON_SCRIPT,
   collectVoiceRuntimeEnv,
   listRuntimeEnvKeys,
   loadDeployEnvFile,
@@ -13,6 +14,7 @@ import {
   renderRuntimeEnvFile,
   renderVoiceEnvInstallCommand,
   renderVoiceRuntimeEnvFile,
+  resolveDeployExecTimeoutMs,
   runDeployCli,
   shouldIncludeInAllInOneBundle,
   shouldIncludeInBrainBundle,
@@ -789,5 +791,426 @@ describe('Step 4 T6 — InstaBox deploy bundle, systemd Org Secrets wrapper & en
       }
       fs.rmSync(repoRoot, { recursive: true, force: true });
     }
+  });
+
+  const REQUIRED_KEYS = [
+    'NEEKO_INTERNAL_TOKEN',
+    'NEEKO_OWNER_TOKEN',
+    'NEEKO_PUBLIC_ORIGIN',
+    'FEISHU_APP_ID',
+    'FEISHU_APP_SECRET',
+    'FEISHU_ALLOWED_OPEN_ID',
+    'FEISHU_VERIFICATION_TOKEN',
+  ] as const;
+  const REQUIRED_VALUES: Record<string, string> = {
+    NEEKO_INTERNAL_TOKEN: 'internal-dummy-token',
+    NEEKO_OWNER_TOKEN: 'owner-token-at-least-24-characters',
+    NEEKO_PUBLIC_ORIGIN: 'https://neeko.example.com',
+    FEISHU_APP_ID: 'cli_xxx',
+    FEISHU_APP_SECRET: 'feishu-secret',
+    FEISHU_ALLOWED_OPEN_ID: 'ou_owner',
+    FEISHU_VERIFICATION_TOKEN: 'verify-token',
+  };
+
+  function makeFakeRepo(): string {
+    const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'neeko-p2-deploy-'));
+    fs.mkdirSync(path.join(repoRoot, 'apps', 'client', 'dist'), { recursive: true });
+    fs.writeFileSync(path.join(repoRoot, 'apps', 'client', 'dist', 'index.html'), '<html></html>');
+    fs.writeFileSync(path.join(repoRoot, 'package.json'), '{}');
+    return repoRoot;
+  }
+
+  interface RecordedCall {
+    file: string;
+    args: readonly string[];
+  }
+
+  function makeRecordingHealthMock(opts: {
+    oldTreeExists?: boolean;
+    mgOk?: boolean;
+    voicePresent?: boolean;
+  } = {}) {
+    const calls: RecordedCall[] = [];
+    const execCmd = (file: string, args: readonly string[]): string => {
+      calls.push({ file, args });
+      const joined = args.join(' ');
+      // Rollback state probes: after a completed swap the staged .new is gone
+      // and the live appDir holds the new tree; the previous tree sits in .old.
+      if (joined.includes('/opt/neeko.new') && joined.includes('echo yes')) return 'no';
+      if (joined.includes('/opt/neeko.old') && joined.includes('echo yes')) {
+        return opts.oldTreeExists === false ? 'no' : 'yes';
+      }
+      if (joined.includes('/opt/neeko') && joined.includes('echo yes')) return 'yes';
+      if (joined.includes('cat /data/neeko/runtime.env')) return '';
+      if (joined.includes(':4102/health')) {
+        return JSON.stringify({ ok: opts.mgOk ?? true, service: 'neeko-model-gateway' });
+      }
+      if (joined.includes('4101')) {
+        return JSON.stringify({
+          ok: true,
+          service: 'neeko-brain',
+          dataDirWritable: true,
+          envReady: { llmKeyPresent: true, githubTokenPresent: true, soulLoaded: true },
+        });
+      }
+      if (joined.includes('4100')) return JSON.stringify({ ok: true, voiceEnabled: true });
+      if (joined.includes('runtime.voice.env')) return opts.voicePresent ? 'present' : 'absent';
+      return 'sqlite=5 env=2 units=3';
+    };
+    return { execCmd, calls };
+  }
+
+  function restoreRequiredEnv(saved: Record<string, string | undefined>): void {
+    for (const key of REQUIRED_KEYS) {
+      if (saved[key] === undefined) delete process.env[key];
+      else process.env[key] = saved[key];
+    }
+  }
+
+  it('runs pre-deploy backup before any remote write and aborts the deploy when backup fails', async () => {
+    const repoRoot = makeFakeRepo();
+    const saved: Record<string, string | undefined> = {};
+    const logs: string[] = [];
+    try {
+      for (const key of REQUIRED_KEYS) saved[key] = process.env[key];
+      Object.assign(process.env, REQUIRED_VALUES);
+
+      const healthy = makeRecordingHealthMock();
+      const healthyExit = await runDeployCli(
+        ['--mode', 'allinone', '--skip-client-build', '--box', 'neeko-cloud'],
+        { repoRoot, log: (line) => logs.push(line), execCmd: healthy.execCmd },
+      );
+      expect(healthyExit).toBe(0);
+
+      const healthyJoined = healthy.calls.map((call) => call.args.join(' ')).join('\n');
+      const backupIdx = healthy.calls.findIndex((call) => call.args.includes('python3'));
+      const bundleCpIdx = healthy.calls.findIndex(
+        (call) =>
+          call.args[0] === 'cp' &&
+          call.args.some((arg) => String(arg).endsWith(':/tmp/neeko-bundle')),
+      );
+      expect(backupIdx).toBeGreaterThan(-1);
+      expect(bundleCpIdx).toBeGreaterThan(backupIdx);
+      expect(healthyJoined).toContain('backups/pre-deploy-');
+      // Backup runs under sudo so root-owned 600 env/unit files are readable.
+      expect(healthyJoined).toContain('sudo mkdir -p /data/neeko/backups/pre-deploy-');
+      expect(healthyJoined).toContain('sudo chmod 700 /data/neeko/backups/pre-deploy-');
+      const pyCall = healthy.calls[backupIdx]!;
+      expect(pyCall.args).toContain('sudo');
+      expect(pyCall.args).toContain('python3');
+      expect(BACKUP_PYTHON_SCRIPT).not.toContain('mode=ro');
+      expect(BACKUP_PYTHON_SCRIPT).toContain('os.umask(0o077)');
+      // Backup script carries sqlite + runtime.env + runtime.voice.env + neeko-*.service;
+      // the log reports only category counts, never file contents or secret values.
+      const healthyLog = logs.join('\n');
+      expect(healthyLog).toContain('sqlite=5');
+      expect(healthyLog).toContain('env=2');
+      expect(healthyLog).toContain('units=3');
+
+      const failCalls: RecordedCall[] = [];
+      const failExit = await runDeployCli(
+        ['--mode', 'allinone', '--skip-client-build', '--box', 'neeko-cloud'],
+        {
+          repoRoot,
+          log: (line) => logs.push(line),
+          execCmd: (file, args) => {
+            failCalls.push({ file, args });
+            if (args.includes('python3')) throw new Error('backup exploded');
+            return '';
+          },
+        },
+      );
+      expect(failExit).toBe(1);
+      const failJoined = failCalls.map((call) => call.args.join(' ')).join('\n');
+      expect(failJoined).not.toContain('/opt/neeko.new');
+      expect(failJoined).not.toContain('neeko-gateway.service');
+      expect(failJoined).not.toContain('neeko-brain.service');
+      expect(logs.join('\n')).toContain('Pre-deploy backup failed');
+    } finally {
+      restoreRequiredEnv(saved);
+      fs.rmSync(repoRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('pre-deploy snapshot is best-effort and skipped via --no-pre-snapshot; post-deploy --snapshot is retained', async () => {
+    const repoRoot = makeFakeRepo();
+    const saved: Record<string, string | undefined> = {};
+    const logs: string[] = [];
+    try {
+      for (const key of REQUIRED_KEYS) saved[key] = process.env[key];
+      Object.assign(process.env, REQUIRED_VALUES);
+
+      const snapCalls: string[][] = [];
+      const warnExit = await runDeployCli(
+        ['--mode', 'allinone', '--skip-client-build', '--box', 'neeko-cloud'],
+        {
+          repoRoot,
+          log: (line) => logs.push(line),
+          execCmd: (file, args) => {
+            if (args[0] === 'snapshot') {
+              snapCalls.push([...args]);
+              throw new Error('snapshot boom');
+            }
+            return makeRecordingHealthMock().execCmd(file, args);
+          },
+        },
+      );
+      expect(warnExit).toBe(0);
+      expect(logs.join('\n')).toContain('WARNING: pre-deploy snapshot failed');
+      expect(snapCalls.some((args) => args.some((arg) => arg.includes('pre-deploy-')))).toBe(true);
+
+      const skipRecorder = makeRecordingHealthMock();
+      const skipExit = await runDeployCli(
+        ['--mode', 'allinone', '--skip-client-build', '--no-pre-snapshot', '--snapshot', '--box', 'neeko-cloud'],
+        { repoRoot, log: (line) => logs.push(line), execCmd: skipRecorder.execCmd },
+      );
+      expect(skipExit).toBe(0);
+      const snapshots = skipRecorder.calls.filter((call) => call.args[0] === 'snapshot');
+      expect(snapshots.length).toBe(1);
+      expect(snapshots[0]!.args).not.toContain('pre-deploy-');
+    } finally {
+      restoreRequiredEnv(saved);
+      fs.rmSync(repoRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('dry-run prints backup, pre-snapshot and units without leaking secret values', async () => {
+    const saved: Record<string, string | undefined> = {};
+    const logs: string[] = [];
+    const calls: RecordedCall[] = [];
+    try {
+      for (const key of REQUIRED_KEYS) saved[key] = process.env[key];
+      Object.assign(process.env, REQUIRED_VALUES);
+      const exitCode = await runDeployCli(['--mode', 'allinone', '--dry-run', '--box', 'neeko-cloud'], {
+        log: (line) => logs.push(line),
+        execCmd: (file, args) => {
+          calls.push({ file, args });
+          return '';
+        },
+      });
+      expect(exitCode).toBe(0);
+      const joined = logs.join('\n');
+      expect(joined).toContain('Pre-deploy backup would be created');
+      expect(joined).toContain('Pre-deploy snapshot would run');
+      expect(joined).toContain('neeko-gateway.service');
+      expect(joined).toContain('neeko-brain.service');
+      expect(joined).toContain('neeko-model-gateway.service');
+      expect(joined).not.toContain('internal-dummy-token');
+      expect(joined).not.toContain('feishu-secret');
+      expect(calls).toHaveLength(0);
+    } finally {
+      restoreRequiredEnv(saved);
+    }
+  });
+
+  it('installs deps in the staged .new tree, verifies key files before swap, and ships .deploy-meta.json', async () => {
+    const repoRoot = makeFakeRepo();
+    const saved: Record<string, string | undefined> = {};
+    const logs: string[] = [];
+    let deployMeta: { commit: string; deployedAt: string; mode: string } | null = null;
+    try {
+      for (const key of REQUIRED_KEYS) saved[key] = process.env[key];
+      Object.assign(process.env, REQUIRED_VALUES);
+      const recorder = makeRecordingHealthMock();
+      const exitCode = await runDeployCli(
+        ['--mode', 'allinone', '--skip-client-build', '--box', 'neeko-cloud'],
+        {
+          repoRoot,
+          log: (line) => logs.push(line),
+          execCmd: (file, args) => {
+            if (
+              file === 'instabox' &&
+              args[0] === 'cp' &&
+              args.some((arg) => String(arg).endsWith(':/tmp/neeko-bundle'))
+            ) {
+              // `instabox cp -r <stagingDir> <box>:/tmp/neeko-bundle`; local path is args[2].
+              const staging = args[2] ?? '';
+              deployMeta = JSON.parse(fs.readFileSync(path.join(staging, '.deploy-meta.json'), 'utf8'));
+            }
+            return recorder.execCmd(file, args);
+          },
+        },
+      );
+      expect(exitCode).toBe(0);
+      const joined = recorder.calls.map((call) => call.args.join(' ')).join('\n');
+      expect(joined).toContain('cd /opt/neeko.new && pnpm install --frozen-lockfile');
+      expect(joined).not.toMatch(/cd \/opt\/neeko && pnpm install/);
+      expect(joined).toContain('apps/brain/src/main.ts');
+      expect(joined).toContain('apps/gateway/src/main.ts');
+      expect(joined).toContain('apps/model-gateway/src/main.ts');
+      expect(joined).toContain('apps/client/dist/index.html');
+      expect(joined).toContain('node_modules/tsx/dist/cli.mjs');
+      expect(joined).toContain('sudo mv /opt/neeko /opt/neeko.old');
+      expect(joined).toContain('sudo mv /opt/neeko.new /opt/neeko');
+      expect(deployMeta).not.toBeNull();
+      expect(deployMeta!.mode).toBe('allinone');
+      expect(typeof deployMeta!.commit).toBe('string');
+      expect(typeof deployMeta!.deployedAt).toBe('string');
+      expect(() => new Date(deployMeta!.deployedAt).toISOString()).not.toThrow();
+    } finally {
+      restoreRequiredEnv(saved);
+      fs.rmSync(repoRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('rolls back to the previous tree, env and units after a health-check failure and reports the scene', async () => {
+    const repoRoot = makeFakeRepo();
+    const saved: Record<string, string | undefined> = {};
+    const logs: string[] = [];
+    try {
+      for (const key of REQUIRED_KEYS) saved[key] = process.env[key];
+      Object.assign(process.env, REQUIRED_VALUES);
+      const recorder = makeRecordingHealthMock({ mgOk: false });
+      const exitCode = await runDeployCli(
+        ['--mode', 'allinone', '--skip-client-build', '--box', 'neeko-cloud'],
+        { repoRoot, log: (line) => logs.push(line), execCmd: recorder.execCmd },
+      );
+      expect(exitCode).toBe(1);
+      const joined = recorder.calls.map((call) => call.args.join(' ')).join('\n');
+      expect(joined).toContain('sudo mv /opt/neeko /opt/neeko.failed');
+      expect(joined).toContain('sudo mv /opt/neeko.old /opt/neeko');
+      expect(joined).toContain('/data/neeko/backups/pre-deploy-');
+      expect(joined).toContain('neeko-gateway.service');
+      expect(joined).toContain('neeko-brain.service');
+      expect(joined).toContain('neeko-model-gateway.service');
+      expect(joined).toMatch(
+        /daemon-reload && sudo systemctl restart neeko-model-gateway.service neeko-brain.service neeko-gateway.service/,
+      );
+      const logJoined = logs.join('\n');
+      expect(logJoined).toContain('ROLLBACK');
+      expect(logJoined).toContain('/opt/neeko.failed');
+      expect(logJoined).toContain('backups/pre-deploy-');
+    } finally {
+      restoreRequiredEnv(saved);
+      fs.rmSync(repoRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('retains the failed scene and reports unrecoverable rollback when no previous tree exists', async () => {
+    const repoRoot = makeFakeRepo();
+    const saved: Record<string, string | undefined> = {};
+    const logs: string[] = [];
+    try {
+      for (const key of REQUIRED_KEYS) saved[key] = process.env[key];
+      Object.assign(process.env, REQUIRED_VALUES);
+      const recorder = makeRecordingHealthMock({ mgOk: false, oldTreeExists: false });
+      const exitCode = await runDeployCli(
+        ['--mode', 'allinone', '--skip-client-build', '--box', 'neeko-cloud'],
+        { repoRoot, log: (line) => logs.push(line), execCmd: recorder.execCmd },
+      );
+      expect(exitCode).toBe(1);
+      const joined = recorder.calls.map((call) => call.args.join(' ')).join('\n');
+      // No previous tree: the live path must NOT be moved to .failed; scene retained.
+      expect(joined).not.toContain('sudo mv /opt/neeko /opt/neeko.failed');
+      expect(joined).not.toContain('sudo mv /opt/neeko.old /opt/neeko');
+      const logJoined = logs.join('\n');
+      expect(logJoined).toContain('previous tree missing');
+      expect(logJoined).toContain('retained for manual recovery');
+    } finally {
+      restoreRequiredEnv(saved);
+      fs.rmSync(repoRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('does not roll back a healthy deploy when the post-deploy snapshot fails; the new tree stays live', async () => {
+    const repoRoot = makeFakeRepo();
+    const saved: Record<string, string | undefined> = {};
+    const logs: string[] = [];
+    try {
+      for (const key of REQUIRED_KEYS) saved[key] = process.env[key];
+      Object.assign(process.env, REQUIRED_VALUES);
+
+      const recorder = makeRecordingHealthMock();
+      const snapCalls: RecordedCall[] = [];
+      const exitCode = await runDeployCli(
+        ['--mode', 'allinone', '--skip-client-build', '--snapshot', '--box', 'neeko-cloud'],
+        {
+          repoRoot,
+          log: (line) => logs.push(line),
+          execCmd: (file, args) => {
+            if (args[0] === 'snapshot') {
+              snapCalls.push({ file, args });
+              // Pre-deploy snapshot succeeds; the post-deploy snapshot fails.
+              if (args.some((arg) => String(arg).includes('pre-deploy-'))) return '';
+              throw new Error('post snapshot boom');
+            }
+            return recorder.execCmd(file, args);
+          },
+        },
+      );
+      expect(exitCode).toBe(0);
+      const joined = recorder.calls.map((call) => call.args.join(' ')).join('\n');
+      expect(joined).toContain('sudo mv /opt/neeko.new /opt/neeko');
+      expect(joined).not.toContain('sudo mv /opt/neeko /opt/neeko.failed');
+      const logJoined = logs.join('\n');
+      expect(logJoined).toContain('WARNING: post-deploy snapshot failed');
+      expect(logJoined).not.toContain('ROLLBACK');
+      expect(snapCalls.length).toBe(2);
+    } finally {
+      restoreRequiredEnv(saved);
+      fs.rmSync(repoRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('restores the previous tree when swap phase B fails to promote the staged tree', async () => {
+    const repoRoot = makeFakeRepo();
+    const saved: Record<string, string | undefined> = {};
+    const logs: string[] = [];
+    try {
+      for (const key of REQUIRED_KEYS) saved[key] = process.env[key];
+      Object.assign(process.env, REQUIRED_VALUES);
+
+      const calls: RecordedCall[] = [];
+      // Simulated remote state after phase A: old tree at .old, appDir empty, staged still at .new.
+      const execCmd = (file: string, args: readonly string[]): string => {
+        calls.push({ file, args });
+        const joined = args.join(' ');
+        if (joined.includes('cat /data/neeko/runtime.env')) return '';
+        if (joined.includes(':4102/health')) {
+          return JSON.stringify({ ok: true, service: 'neeko-model-gateway' });
+        }
+        if (joined.includes('4101')) {
+          return JSON.stringify({
+            ok: true,
+            service: 'neeko-brain',
+            dataDirWritable: true,
+            envReady: { llmKeyPresent: true, githubTokenPresent: true, soulLoaded: true },
+          });
+        }
+        if (joined.includes('4100')) return JSON.stringify({ ok: true });
+        if (joined.includes('runtime.voice.env')) return 'absent';
+        if (joined.includes('/opt/neeko.new') && joined.includes('echo yes')) return 'yes';
+        if (joined.includes('/opt/neeko.old') && joined.includes('echo yes')) return 'yes';
+        if (joined.includes('/opt/neeko') && joined.includes('echo yes')) return 'no';
+        if (joined.includes('sudo mv /opt/neeko.new /opt/neeko')) {
+          throw new Error('swap phase B boom');
+        }
+        return 'sqlite=5 env=2 units=3';
+      };
+
+      const exitCode = await runDeployCli(
+        ['--mode', 'allinone', '--skip-client-build', '--box', 'neeko-cloud'],
+        { repoRoot, log: (line) => logs.push(line), execCmd },
+      );
+      expect(exitCode).toBe(1);
+      const joined = calls.map((call) => call.args.join(' ')).join('\n');
+      // Staged tree isolated to .failed, previous tree restored into appDir.
+      expect(joined).toContain('sudo mv /opt/neeko.new /opt/neeko.failed');
+      expect(joined).toContain('sudo mv /opt/neeko.old /opt/neeko');
+      expect(joined).not.toContain('sudo mv /opt/neeko /opt/neeko.failed');
+      expect(logs.join('\n')).toContain('ROLLBACK');
+    } finally {
+      restoreRequiredEnv(saved);
+      fs.rmSync(repoRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('resolves the deploy exec timeout from env with default and invalid fallback', () => {
+    expect(resolveDeployExecTimeoutMs({})).toBe(600_000);
+    expect(resolveDeployExecTimeoutMs({ NEEKO_DEPLOY_EXEC_TIMEOUT_MS: '30000' })).toBe(30_000);
+    expect(resolveDeployExecTimeoutMs({ NEEKO_DEPLOY_EXEC_TIMEOUT_MS: '0' })).toBe(600_000);
+    expect(resolveDeployExecTimeoutMs({ NEEKO_DEPLOY_EXEC_TIMEOUT_MS: '-5' })).toBe(600_000);
+    expect(resolveDeployExecTimeoutMs({ NEEKO_DEPLOY_EXEC_TIMEOUT_MS: 'abc' })).toBe(600_000);
+    expect(resolveDeployExecTimeoutMs({ NEEKO_DEPLOY_EXEC_TIMEOUT_MS: '12.5' })).toBe(600_000);
   });
 });
