@@ -2,9 +2,9 @@
 
 > **Rule**: Strictly ≤80 lines. Update at the end of every session/PR so any new session recovers exact progress in <2 minutes.
 
-- **Last Updated**: 2026-12-21 (`main` @ `6fa5339` + `chore/post-156-closure`; multi-box `#139/#141/#142/#143` + `#144/#152/#154/#155/#156/#157` all MERGED; obsolete Draft PRs `#119/#122/#127/#131/#132/#133` closed).
-- **Active Plan**: Multi-box deployment readiness — align the 5-item operator checklist, provision 3 InstaBoxes + Tailscale mesh + Simular Box, run full-feature QA, and produce debut intro video (`《Neeko 自我介绍视频》`).
-- **Current Slice**: Post-`#156`/`#157` closure & safe worktree/branch cleanup (ready for multi-box deployment).
+- **Last Updated**: 2026-12-22 (`feat/resilience-media-closure` from `main` @ `ac3737b`; Slices 1–3 commits `36e9f73`, `e9f2e97`, `bb83860` + Slice 3 closure).
+- **Active Plan**: Multi-box deployment readiness & resilience/media closure — inbound HoL fix, async Agnes Video 2.5 Flash driver, streaming media artifacts + Feishu `sendVideo`, host health/reconnect.
+- **Current Slice**: Slice 3 closure (`feat/resilience-media-closure`) — ready to redeploy live InstaBox and verify `worker-a`/`worker-b`.
 - **Project Board (SSOT)**: [Neeko Evolution Board #1](https://github.com/users/cs1lion/projects/1) (sync at M-stage milestones per D-07)
 - **Green Gate Baseline**: measured on PR `#157` (`6fa5339`) remote CI: `Repository hygiene` PASS (7s); `Typecheck, test, eval & client build` PASS (5m5s). Local (base `342a9f1`): `typecheck` 16/16 PASS (33.4s, concurrency=8), `lint:arch` 14/14 PASS (6.85s), `ci:hygiene` PASS (1,231 files; 14/14 tests), `@neeko/client build` PASS (1.33s; `SelfAwarenessDrawer` 17.41 kB / 5.12 kB gzip), `eval:unit` 4/4 (24/24 PASS, 4.25s), `test:unit` 238/239 (1,531/1,532; `session-projection-wiring.test.ts` 3.57ms vs `<2ms` under parallel Windows forks, rerun isolated `--maxWorkers=1` 3/3 PASS in 133ms), `test:integration:l2` 1/1 PASS (107.6s), `test:latency` 2/2 (4/4) PASS (4.98s), `test:platform` 1/1 (5/5) PASS (12.38s).
 - **Workspace Snapshot**:
@@ -40,6 +40,7 @@
   - #142 (`ef6b53b`) **M-2** `@neeko/model-gateway` (`:4102`, dual-token `timingSafeEqual`, proxy blocked on `/internal/*`/`/health/quota`/`decision`, 400/safety no-failover, SSE no-retry post-first-chunk), Brain/Gateway `NEEKO_MODEL_GATEWAY_URL` hooks, `/neeko` + `/github` + `/daytona` `agentgateway.yaml` (validated v1.8.1).
   - #143 (`f90f0e7`) **M-4** Porcelain Cream read-only `SelfAwarenessDrawer` (`lazy()`, `--neeko-*` tokens, MindMem+ 21 slots + provenance + residue + history) & native `GET /api/room/self-awareness` mount in `GatewayServer` (zero PNGs, zero `governed-brain.ts` hijack).
   - #144 (`dfd8daf`) state/env template refresh post M-1..M-4; #152 (`f0f8131`) Feishu report cards, Opus voice delivery, `owner.send_report`, and `takeoverUrl` approval buttons; #154 (`a38b090`) `user_im` IM lock + opt-in `NEEKO_AUTO_RESUME_AFTER_APPROVAL` & `NEEKO_WORKSPACE_AUTO_APPROVE_WRITE`; #155 (`dca036b`) Feishu live status board card + exact approval ID prompt; #156 (`342a9f1`) model-gateway profile alias routing + Gemini `extra_content` echo + persona fallback clarification; #157 (`6fa5339`) Cloudflare Worker & Aliyun FC 3.0 Feishu edge gatekeepers (`deploy/feishu-worker/` + 19 integration tests).
+  - **Resilience & Media Closure (`feat/resilience-media-closure`, local)**: `36e9f73` Slice 1 (`user_im` 45s deadline, anti-HoL retry priority, `cloudSleepMode` retry wakeup, Stage A fallback, pool/gateway total deadline, 2-strike transient cooldown); `e9f2e97` Slice 2a (`media` domain/mode, SQLite v12 `external_async_jobs` + `daily_media_usage`, `AgnesVideo25FlashDriver` dual-region fallback & quota, terminal IM outbox cards); `bb83860` Slice 2b (Brain/Gateway streaming media artifact routes, path-bound HMAC signed URLs, Feishu `sendVideo`); Slice 3 (offline host health exclusion + throttled reconnect + `runtime.env` non-secret alignment).
 - **Closed / Parked PRs**:
   - **Closed (lab-archived)**: `#115` DirectorNet-V1 (0 callers, lost to rules), `#116` Viseme TCN V2 (347 KiB static bundle, >1M MACs/frame, `#104` 1.7 KB MFCC stronger).
   - **Closed (superseded by `#143`)**: `#119/#122/#127/#131/#132/#133` old self-awareness Draft stack.
@@ -52,9 +53,9 @@
 - **Round-37 offline audition (`v3-loft`)**: `thumb40b` fixed `takeId===3` (thumb-to-finger gap 5.75 mm → 2.14 mm, `cuts=0`); runtime overlay shipped via #125.
 
 ## 3. Next 30-Min Entry
-1. Align the 5-item operator launch checklist (3 unique InstaBox emails + API keys + Tailscale auth key, Google Key A 53 B check / separate GCP projects, Feishu webhook creds, Fish TTS/ASR env values, Simular Box key / OAuth token file).
-2. Provision & deploy 3 InstaBoxes (`neeko` control box w/ `:4102`, `worker-a`, `worker-b` zero vendor keys) over Tailscale + attach Simular Box (`native_mcp_computer`).
-3. Run live full-feature QA (3D room, voice, model pool, MindMem+ 21 slots, M-4 drawer, Feishu webhook, multi-host dispatch) and shoot debut `《Neeko 自我介绍视频》`.
+1. Merge/deploy `feat/resilience-media-closure` to live `neeko` box, verify `NEEKO_AGNES_API_KEY` stays in Org Secrets (or add per-region INTL/CN secrets), and confirm `NEEKO_VIDEO_DAILY_SECONDS` / `NEEKO_USER_IM_DEADLINE_MS` in `runtime.env`.
+2. Diagnose why live `worker-a` / `worker-b` reported `fetch failed` at startup (tailscale mesh / port / service health) while `simular-main` connected 41 tools.
+3. Run live QA (IM fallback under 429/503, Agnes Video end-to-end → Feishu video + signed preview button), then update untracked local `docs/NEEKO_INTRO_VIDEO_PRODUCTION_BIBLE_20261220.md` (Kling → Agnes 720P).
 
 ## 4. Reserved Span Inventory
 - Emitted now: `neeko.client.turn`, `neeko.im.turn`, `neeko.system.turn`, `neeko.voice.turn`, `gen_ai.chat`, `gen_ai.tool.call`, `neeko.mcp.execute`, `neeko.mcp.callback`, `neeko.memory.retrieve`, `neeko.memory.consolidate`, `neeko.jev.route`, `neeko.embodiment.act`.

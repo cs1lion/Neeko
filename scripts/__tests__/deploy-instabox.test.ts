@@ -486,4 +486,36 @@ describe('Step 4 T6 — InstaBox deploy bundle, systemd Org Secrets wrapper & en
     expect(exitCode).toBe(0);
     expect(logs.join('\n')).toMatch(/neeko(?:_v3|_g4_v[12])?\.vrm|fallback|placeholder/i);
   });
+
+  it('emits non-secret Agnes dual-region URLs, video quota, USD budget, and user_im deadline without leaking API keys', () => {
+    const brainEnv = renderRuntimeEnvFile({
+      dailyUsdBudgetMicros: 5_000_000,
+      agnesBaseUrlIntl: 'https://apihub.agnes-ai.com',
+      agnesBaseUrlCn: 'https://api.agnes-ai.cn',
+      videoDailySeconds: 60,
+      videoRequireApproval: true,
+      userImDeadlineMs: 45_000,
+    });
+    expect(brainEnv).toContain('NEEKO_DAILY_USD_BUDGET_MICROS=5000000');
+    expect(brainEnv).toContain('NEEKO_AGNES_BASE_URL_INTL=https://apihub.agnes-ai.com');
+    expect(brainEnv).toContain('NEEKO_AGNES_BASE_URL_CN=https://api.agnes-ai.cn');
+    expect(brainEnv).toContain('NEEKO_VIDEO_DAILY_SECONDS=60');
+    expect(brainEnv).toContain('NEEKO_VIDEO_REQUIRE_APPROVAL=true');
+    expect(brainEnv).toContain('NEEKO_USER_IM_DEADLINE_MS=45000');
+    expect(brainEnv).not.toContain('NEEKO_AGNES_API_KEY');
+
+    const allInOneEnv = renderAllInOneRuntimeEnvFile({
+      dailyUsdBudgetMicros: 5_000_000,
+      agnesBaseUrlIntl: 'https://apihub.agnes-ai.com',
+      agnesBaseUrlCn: 'https://api.agnes-ai.cn',
+      videoDailySeconds: 30,
+      videoRequireApproval: false,
+      userImDeadlineMs: 30_000,
+    });
+    expect(allInOneEnv).toContain('NEEKO_DAILY_USD_BUDGET_MICROS=5000000');
+    expect(allInOneEnv).toContain('NEEKO_VIDEO_DAILY_SECONDS=30');
+    expect(allInOneEnv).toContain('NEEKO_VIDEO_REQUIRE_APPROVAL=false');
+    expect(allInOneEnv).toContain('NEEKO_USER_IM_DEADLINE_MS=30000');
+    expect(allInOneEnv).not.toContain('NEEKO_AGNES_API_KEY');
+  });
 });

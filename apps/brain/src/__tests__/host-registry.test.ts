@@ -862,4 +862,100 @@ describe('Slice M-3: Simular Box dynamic getHeaders, 0600 token provider & nativ
     expect(bytes.toString('utf8')).toBe(content.toString('utf8'));
     expect(seenHeader).toBe('Bearer art-token-42');
   });
+
+  it('excludes startup-failed hosts from selectTaskHosts and restores eligibility after throttled reconnect', async () => {
+    const clock = createFixedClock('2026-12-22T03:00:00.000Z');
+    let failConnect = true;
+    let initCalls = 0;
+
+    const plugin = {
+      pluginId: 'mcp-worker-flaky',
+      name: 'worker-flaky',
+      description: 'flaky worker',
+      get actions() {
+        return failConnect
+          ? []
+          : [
+              {
+                name: 'mcp.worker-flaky.ping',
+                description: 'ping',
+                inputSchema: { type: 'object', properties: {} },
+                requiresApproval: false,
+              },
+            ];
+      },
+      get isInitialized() {
+        return !failConnect;
+      },
+      hasTool: (name: string) => !failConnect && name === 'tasks.submit',
+      initialize: async () => {
+        initCalls += 1;
+        if (failConnect) {
+          throw new Error('fetch failed');
+        }
+        return [
+          {
+            name: 'mcp.worker-flaky.ping',
+            description: 'ping',
+            inputSchema: { type: 'object', properties: {} },
+            requiresApproval: false,
+          },
+        ];
+      },
+      execute: async () => ({ success: true }),
+      invokeControlTool: async () => ({ isError: false, text: '{}' }),
+    };
+
+    const config = RemoteHostConfigSchema.parse({
+      hostId: 'worker-flaky',
+      endpointUrl: 'http://127.0.0.1:4199/mcp',
+      driver: 'mcp_task_host',
+      capabilities: ['coding'],
+      priority: 10,
+    });
+    const registry = new HostRegistry({
+      clock,
+      hosts: [
+        {
+          hostId: 'worker-flaky',
+          config,
+          driver: 'mcp_task_host',
+          boxType: 'instabox',
+          capabilities: new Set(config.capabilities),
+          plugin,
+        },
+      ],
+    });
+
+    const initial = await registry.initializeAll();
+    expect(initial).toEqual([
+      { hostId: 'worker-flaky', connected: false, toolCount: 0, error: 'fetch failed' },
+    ]);
+    expect(registry.hasAnyTaskHost()).toBe(false);
+    expect(registry.selectTaskHosts({ domain: 'coding' })).toEqual([]);
+    expect(registry.getHealthSnapshot()[0]?.connected).toBe(false);
+
+    // Before minRetryIntervalMs elapses, reconnect probe is skipped.
+    failConnect = false;
+    const skipped = await registry.reconnectDisconnectedHosts({ minRetryIntervalMs: 60_000 });
+    expect(skipped).toEqual([]);
+    expect(initCalls).toBe(1);
+
+    // After interval elapses, reconnect succeeds, clears cooldown, and restores eligibility.
+    registry.markCooldown('worker-flaky', 120_000, 'startup_offline');
+    clock.advanceMs(60_000);
+    const reconnected = await registry.reconnectDisconnectedHosts({ minRetryIntervalMs: 60_000 });
+    expect(reconnected).toEqual([{ hostId: 'worker-flaky', connected: true, toolCount: 1 }]);
+    expect(initCalls).toBe(2);
+    expect(registry.hasAnyTaskHost()).toBe(true);
+    expect(registry.selectTaskHosts({ domain: 'coding' }).map((h) => h.hostId)).toEqual([
+      'worker-flaky',
+    ]);
+    expect(registry.getHealthSnapshot()[0]?.connected).toBe(true);
+
+    // CompositeActionRegistry.refresh() exposes newly discovered tools.
+    const actions = new CompositeActionRegistry([plugin]);
+    actions.refresh();
+    expect(actions.getDescriptor('mcp.worker-flaky.ping')).toBeDefined();
+  });
 });

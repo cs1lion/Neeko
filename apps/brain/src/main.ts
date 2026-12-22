@@ -514,12 +514,32 @@ async function main(): Promise<void> {
     });
   }
 
+  let hostReconnectInFlight = false;
+  const maybeReconnectHosts = async (): Promise<void> => {
+    if (hostReconnectInFlight || hostRegistry.size === 0) return;
+    hostReconnectInFlight = true;
+    try {
+      const summaries = await hostRegistry.reconnectDisconnectedHosts({
+        minRetryIntervalMs: 60_000,
+        onLog: (line) => console.log(`[brain] ${line}`),
+      });
+      if (summaries.some((item) => item.connected)) {
+        actionRegistry.refresh();
+      }
+    } catch {
+      // Non-fatal; individual host errors are logged inside reconnectDisconnectedHosts.
+    } finally {
+      hostReconnectInFlight = false;
+    }
+  };
+
   const tickInterval = cloudSleepMode
     ? null
     : setInterval(() => {
         void brain
           .tick()
           .then(() => brain.flush())
+          .then(() => maybeReconnectHosts())
           .catch((err: unknown) => {
             console.warn(
               `[brain] tick/flush failed: ${err instanceof Error ? err.message : String(err)}`,
@@ -537,7 +557,10 @@ async function main(): Promise<void> {
   const remoteReconciler = remoteTaskCoordinator
     ? new RemoteTaskReconcileScheduler({
         hasActiveTasks: () => brainStore.listActiveRemoteTasks().length > 0,
-        reconcile: () => brain.reconcileRemoteTasks(),
+        reconcile: async () => {
+          await maybeReconnectHosts();
+          await brain.reconcileRemoteTasks();
+        },
         intervalMs: reconcileIntervalMs,
         getIntervalMs: () =>
           remoteTaskCoordinator?.hasActiveExternalTasks()

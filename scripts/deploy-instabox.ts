@@ -162,6 +162,12 @@ export interface BrainRuntimeEnvConfig {
   readonly mcpCallbackSecret?: string;
   readonly mcpTimeoutMs?: number;
   readonly mcpMaxOutputChars?: number;
+  readonly dailyUsdBudgetMicros?: number;
+  readonly agnesBaseUrlIntl?: string;
+  readonly agnesBaseUrlCn?: string;
+  readonly videoDailySeconds?: number;
+  readonly videoRequireApproval?: boolean;
+  readonly userImDeadlineMs?: number;
   readonly memoryEnv?: Record<string, string>;
 }
 
@@ -229,6 +235,26 @@ export function renderRuntimeEnvFile(config: BrainRuntimeEnvConfig): string {
       'NEEKO_MCP_MAX_OUTPUT_CHARS',
       config.mcpMaxOutputChars !== undefined ? String(config.mcpMaxOutputChars) : undefined,
     ],
+    [
+      'NEEKO_DAILY_USD_BUDGET_MICROS',
+      config.dailyUsdBudgetMicros !== undefined
+        ? String(config.dailyUsdBudgetMicros)
+        : undefined,
+    ],
+    ['NEEKO_AGNES_BASE_URL_INTL', config.agnesBaseUrlIntl],
+    ['NEEKO_AGNES_BASE_URL_CN', config.agnesBaseUrlCn],
+    [
+      'NEEKO_VIDEO_DAILY_SECONDS',
+      config.videoDailySeconds !== undefined ? String(config.videoDailySeconds) : undefined,
+    ],
+    [
+      'NEEKO_VIDEO_REQUIRE_APPROVAL',
+      config.videoRequireApproval !== undefined ? String(config.videoRequireApproval) : undefined,
+    ],
+    [
+      'NEEKO_USER_IM_DEADLINE_MS',
+      config.userImDeadlineMs !== undefined ? String(config.userImDeadlineMs) : undefined,
+    ],
     ...Object.entries(config.memoryEnv ?? {}).sort(([a], [b]) => a.localeCompare(b)),
   ];
 
@@ -288,6 +314,12 @@ export interface AllInOneRuntimeEnvConfig {
   readonly mcpCallbackSecret?: string;
   readonly mcpTimeoutMs?: number;
   readonly mcpMaxOutputChars?: number;
+  readonly dailyUsdBudgetMicros?: number;
+  readonly agnesBaseUrlIntl?: string;
+  readonly agnesBaseUrlCn?: string;
+  readonly videoDailySeconds?: number;
+  readonly videoRequireApproval?: boolean;
+  readonly userImDeadlineMs?: number;
   readonly memoryEnv?: Record<string, string>;
 }
 
@@ -425,6 +457,26 @@ export function renderAllInOneRuntimeEnvFile(config: AllInOneRuntimeEnvConfig): 
     [
       'NEEKO_MCP_MAX_OUTPUT_CHARS',
       config.mcpMaxOutputChars !== undefined ? String(config.mcpMaxOutputChars) : undefined,
+    ],
+    [
+      'NEEKO_DAILY_USD_BUDGET_MICROS',
+      config.dailyUsdBudgetMicros !== undefined
+        ? String(config.dailyUsdBudgetMicros)
+        : undefined,
+    ],
+    ['NEEKO_AGNES_BASE_URL_INTL', config.agnesBaseUrlIntl],
+    ['NEEKO_AGNES_BASE_URL_CN', config.agnesBaseUrlCn],
+    [
+      'NEEKO_VIDEO_DAILY_SECONDS',
+      config.videoDailySeconds !== undefined ? String(config.videoDailySeconds) : undefined,
+    ],
+    [
+      'NEEKO_VIDEO_REQUIRE_APPROVAL',
+      config.videoRequireApproval !== undefined ? String(config.videoRequireApproval) : undefined,
+    ],
+    [
+      'NEEKO_USER_IM_DEADLINE_MS',
+      config.userImDeadlineMs !== undefined ? String(config.userImDeadlineMs) : undefined,
     ],
     ...Object.entries(config.memoryEnv ?? {}).sort(([a], [b]) => a.localeCompare(b)),
   ];
