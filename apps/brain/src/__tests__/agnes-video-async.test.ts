@@ -655,6 +655,210 @@ describe('AgnesVideo25FlashDriver & external async job coordinator', () => {
     }
   });
 
+  it('returns fatal immediately on 422 without probing the cn region', async () => {
+    const clock = createClock();
+    const intlSecret = 'sk-intl-leaked-422';
+    const calls: string[] = [];
+
+    const fetchFn = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      calls.push(`${init?.method ?? 'GET'} ${url}`);
+      if (url === 'https://apihub.agnes-ai.com/v1/videos') {
+        return new Response(`unprocessable entity Bearer ${intlSecret}`, { status: 422 });
+      }
+      throw new Error(`Unexpected fetch URL: ${url}`);
+    }) as typeof fetch;
+
+    const brainStore = new SqliteBrainStore({ dbPath: path.join(tmpDir, 'unprocessable.sqlite'), clock });
+    brainStore.init();
+    const driver = new AgnesVideo25FlashDriver({
+      brainStore,
+      regions: [
+        { name: 'intl', baseUrl: 'https://apihub.agnes-ai.com', apiKey: intlSecret },
+        { name: 'cn', baseUrl: 'https://api.agnes-ai.cn', apiKey: 'sk-cn-unused-422' },
+      ],
+      artifactsRoot: path.join(tmpDir, 'artifacts-422'),
+      clock,
+      fetchFn,
+      validateDownloadUrl: async () => {},
+    });
+
+    try {
+    const res = await driver.initiateSubmission({
+      jobId: TEST_JOB_ID,
+      prompt: 'clip',
+      seconds: 5,
+      aspectRatio: '16:9',
+      dateStr: clock.nowIso().slice(0, 10),
+    });
+    expect(res.ok).toBe(false);
+    expect(res.error).toContain('422');
+    expect(calls.some((c) => c.includes('api.agnes-ai.cn'))).toBe(false);
+    const row = brainStore.getExternalAsyncJob(TEST_JOB_ID)!;
+    expect(row.phase).toBe('failed');
+    } finally {
+      brainStore.close();
+    }
+  });
+
+  it('redacts signed query params, Bearer tokens, and region keys from create-failure errors and stored resultJson', async () => {
+    const clock = createClock();
+    const intlSecret = 'sk-intl-redact-secret';
+    const cnSecret = 'sk-cn-redact-secret';
+
+    const signedUrl =
+      'https://cdn.example.test/clip.mp4?sig=secret-sig-123&Expires=12345&X-Amz-Signature=amz-secret&token=tok-secret-999';
+    const leakyBody = `Bad request: ${signedUrl} Bearer ${intlSecret}`;
+
+    const fetchFn = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (url === 'https://apihub.agnes-ai.com/v1/videos') {
+        return new Response(leakyBody, { status: 400 });
+      }
+      throw new Error(`Unexpected fetch URL: ${url}`);
+    }) as typeof fetch;
+
+    const brainStore = new SqliteBrainStore({ dbPath: path.join(tmpDir, 'redact-create.sqlite'), clock });
+    brainStore.init();
+    const driver = new AgnesVideo25FlashDriver({
+      brainStore,
+      regions: [
+        { name: 'intl', baseUrl: 'https://apihub.agnes-ai.com', apiKey: intlSecret },
+        { name: 'cn', baseUrl: 'https://api.agnes-ai.cn', apiKey: cnSecret },
+      ],
+      artifactsRoot: path.join(tmpDir, 'artifacts-redact-create'),
+      clock,
+      fetchFn,
+      validateDownloadUrl: async () => {},
+    });
+
+    try {
+    const res = await driver.initiateSubmission({
+      jobId: TEST_JOB_ID,
+      prompt: 'clip',
+      seconds: 5,
+      aspectRatio: '16:9',
+      dateStr: clock.nowIso().slice(0, 10),
+    });
+    expect(res.ok).toBe(false);
+
+    const leaked = ['secret-sig-123', 'amz-secret', 'tok-secret-999', intlSecret, cnSecret];
+    for (const secret of leaked) {
+      expect(res.error ?? '').not.toContain(secret);
+    }
+    expect(res.error ?? '').toContain('[REDACTED]');
+    expect(res.error ?? '').toContain('sig=');
+    expect(res.error ?? '').not.toContain('Expires=12345');
+
+    const row = brainStore.getExternalAsyncJob(TEST_JOB_ID)!;
+    expect(row.phase).toBe('failed');
+    const stored = row.resultJson ?? '';
+    for (const secret of leaked) {
+      expect(stored).not.toContain(secret);
+    }
+    expect(stored).toContain('[REDACTED]');
+    } finally {
+      brainStore.close();
+    }
+  });
+
+  it('redacts signed URLs from poll-failure resultJson', async () => {
+    const clock = createClock();
+    const intlSecret = 'sk-intl-redact-poll';
+    const signedUrl =
+      'https://cdn.example.test/clip.mp4?sig=secret-sig-123&Expires=12345&X-Amz-Signature=amz-secret';
+
+    const fetchFn = (async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.includes('/agnesapi?')) {
+        return new Response(`poll rejected: ${signedUrl} Bearer ${intlSecret}`, { status: 400 });
+      }
+      throw new Error(`Unexpected URL ${url}`);
+    }) as typeof fetch;
+
+    const brainStore = new SqliteBrainStore({ dbPath: path.join(tmpDir, 'redact-poll.sqlite'), clock });
+    brainStore.init();
+    const driver = new AgnesVideo25FlashDriver({
+      brainStore,
+      regions: [{ name: 'intl', baseUrl: 'https://apihub.agnes-ai.com', apiKey: intlSecret }],
+      artifactsRoot: path.join(tmpDir, 'artifacts-redact-poll'),
+      clock,
+      fetchFn,
+      validateDownloadUrl: async () => {},
+    });
+
+    try {
+    seedPollingJob(brainStore, clock, TEST_JOB_ID, 'task_redact_poll', 'intl');
+    const result = await driver.pollJob({ jobId: TEST_JOB_ID, status: 'queued', summary: '' } as unknown as RemoteTask);
+    expect(result.status).toBe('failed');
+    expect(result.errorMessage ?? '').not.toContain('secret-sig-123');
+    expect(result.errorMessage ?? '').not.toContain('amz-secret');
+    expect(result.errorMessage ?? '').not.toContain(intlSecret);
+    expect(result.errorMessage ?? '').toContain('[REDACTED]');
+
+    const row = brainStore.getExternalAsyncJob(TEST_JOB_ID)!;
+    expect(row.phase).toBe('failed');
+    const stored = row.resultJson ?? '';
+    expect(stored).not.toContain('secret-sig-123');
+    expect(stored).not.toContain('amz-secret');
+    expect(stored).not.toContain(intlSecret);
+    expect(stored).toContain('[REDACTED]');
+    } finally {
+      brainStore.close();
+    }
+  });
+
+  it('redacts secrets from transient download failure warnings', async () => {
+    const clock = createClock();
+    const intlSecret = 'sk-intl-redact-dl';
+    const warnings: string[] = [];
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => {
+      warnings.push(args.map((a) => String(a)).join(' '));
+    });
+    let brainStore: SqliteBrainStore | undefined;
+    try {
+      const fetchFn = (async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url.includes('/agnesapi?')) {
+          return new Response(
+            JSON.stringify({ id: 'task_dl_redact', status: 'completed', url: 'https://cdn.example.test/v.mp4' }),
+            { status: 200 },
+          );
+        }
+        if (url === 'https://cdn.example.test/v.mp4') {
+          throw new Error(
+            `download aborted: https://cdn.example.test/v.mp4?sig=secret-sig-123&X-Amz-Signature=amz-secret`,
+          );
+        }
+        throw new Error(`Unexpected URL ${url}`);
+      }) as typeof fetch;
+
+      brainStore = new SqliteBrainStore({ dbPath: path.join(tmpDir, 'redact-warn.sqlite'), clock });
+      brainStore.init();
+      const driver = new AgnesVideo25FlashDriver({
+        brainStore,
+        regions: [{ name: 'intl', baseUrl: 'https://apihub.agnes-ai.com', apiKey: intlSecret }],
+        artifactsRoot: path.join(tmpDir, 'artifacts-redact-warn'),
+        clock,
+        fetchFn,
+        validateDownloadUrl: async () => {},
+      });
+
+      seedPollingJob(brainStore, clock, TEST_JOB_ID, 'task_dl_redact', 'intl');
+      const result = await driver.pollJob({ jobId: TEST_JOB_ID, status: 'queued', summary: '' } as unknown as RemoteTask);
+      expect(result.status).toBe('queued');
+      expect(warnings.length).toBeGreaterThanOrEqual(1);
+      const joined = warnings.join('\n');
+      expect(joined).not.toContain('secret-sig-123');
+      expect(joined).not.toContain('amz-secret');
+      expect(joined).not.toContain(intlSecret);
+      expect(joined).toContain('[REDACTED]');
+    } finally {
+      warnSpy.mockRestore();
+      brainStore?.close();
+    }
+  });
+
   it('follows two valid https 302 redirects, verifies SHA-256/byte length, and sends no Authorization header', async () => {
     const clock = createClock();
     const mp4Bytes = makeFakeMp4Bytes();
