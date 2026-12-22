@@ -29,6 +29,7 @@ import {
   emotionToAvatarHint,
   evaluateEmotionMoment,
   FastRecallRequestSchema,
+  formatMoodCue,
   guardPerformanceCue,
   isAllowedTakeoverUrl,
   isTerminalRemoteTaskStatus,
@@ -68,6 +69,13 @@ import { AlwaysOnBrain, type AlwaysOnBrainOptions } from './brain-core.js';
 import { createBrainMemoryAdapter } from './memory-adapter.js';
 import { LeaseLostError, type ConversationTurn, type StoredApprovalRecord, type StoredInboxEvent } from './brain-store.js';
 import { OutboxDispatcher } from './outbox.js';
+import {
+  recordTurnMemoryUsage,
+  recordTurnToolUsage,
+  runWithTurnStats,
+  snapshotTurnStats,
+  type TurnReplyStats,
+} from './turn-stats.js';
 import { expressWithGuardrails, StubPersonaProvider } from './persona.js';
 import { projectSessionUpdate } from './projection-bus.js';
 import {
@@ -1350,6 +1358,49 @@ export class GovernedBrain extends AlwaysOnBrain {
     return metadata ? { metadata } : {};
   }
 
+  private withImReplyMetadata(
+    personaOut: { readonly performanceCue?: unknown },
+    extra: Record<string, unknown> | undefined,
+    replyStats: TurnReplyStats | null,
+  ): { readonly metadata?: Record<string, unknown> } {
+    const merged: Record<string, unknown> = { ...(extra ?? {}) };
+    if (replyStats) {
+      merged.replyStats = replyStats;
+    }
+    const metadata = this.withPerformanceCueMetadata(
+      personaOut,
+      Object.keys(merged).length > 0 ? merged : undefined,
+    );
+    return metadata ? { metadata } : {};
+  }
+
+  private buildImReplyStats(input: {
+    readonly event: StoredInboxEvent;
+    readonly nowMs: number;
+    readonly moodState: EmotionState;
+    readonly recentTurns: number;
+    readonly approvalsProposed: number;
+  }): TurnReplyStats | null {
+    const usage = this.brainStore.getDailyTokenUsage(this.getLocalDateStr());
+    return snapshotTurnStats({
+      nowMs: input.nowMs,
+      eventTimestamp: input.event.timestamp,
+      turnId: input.event.id,
+      state: {
+        moodCue: formatMoodCue(input.moodState),
+        valence: input.moodState.current.valence,
+        arousal: input.moodState.current.arousal,
+        affection: input.moodState.current.affection,
+        recentTurns: Math.max(0, input.recentTurns),
+        pendingApprovals: Math.max(0, input.approvalsProposed),
+      },
+      today: {
+        usedTokens: usage.totalTokens,
+        budgetTokens: this.dailyTokenBudget,
+      },
+    });
+  }
+
   protected override async dispatchPersonaOutbox(
     event: InboxEvent,
     personaOut: Awaited<ReturnType<typeof expressWithGuardrails>>,
@@ -2604,6 +2655,17 @@ export class GovernedBrain extends AlwaysOnBrain {
     if (signal?.aborted) {
       return [];
     }
+    const startedAtMs = this.clock.nowMs();
+    return runWithTurnStats(startedAtMs, () => this.handleUserImEventInner(event, signal));
+  }
+
+  private async handleUserImEventInner(
+    event: StoredInboxEvent,
+    signal?: AbortSignal,
+  ): Promise<BrainDeltaEvent[]> {
+    if (signal?.aborted) {
+      return [];
+    }
     const nowIso = this.clock.nowIso();
 
     if (
@@ -2684,6 +2746,7 @@ export class GovernedBrain extends AlwaysOnBrain {
     const facts: ToolFact[] = [];
     let latestPendingApproval: DeferredApproval | null = null;
     let ambientUpdated: RoomAmbientState | null = null;
+    let approvalsProposedThisTurn = 0;
 
     // M3.3 white-day micro consolidation: instant commitments / W02 reversal
     // supersede / W05 open-loop resolution + immediate working-self recompile.
@@ -2698,6 +2761,7 @@ export class GovernedBrain extends AlwaysOnBrain {
     if (liveDeltaResult && liveDeltaResult.addedOpenLoopCount > 0) {
       this.scheduleAutoOpenLoopFollowUpFromSlot(nowIso);
     }
+    const rawRecentTurns = this.brainStore.listRecentConversationTurns(12);
 
     if (this.isDailyBudgetExhausted()) {
       facts.push({
@@ -2728,6 +2792,16 @@ export class GovernedBrain extends AlwaysOnBrain {
         createdAt: nowIso,
       });
 
+      const budgetDispatchNowMs = this.clock.nowMs();
+      const budgetReplyStats = roomOnly
+        ? null
+        : this.buildImReplyStats({
+            event,
+            nowMs: budgetDispatchNowMs,
+            moodState,
+            recentTurns: rawRecentTurns.length,
+            approvalsProposed: 0,
+          });
       const outMsg = await this.outboxDispatcher.dispatch({
         channel: 'im',
         priority: personaOut.priority,
@@ -2735,7 +2809,7 @@ export class GovernedBrain extends AlwaysOnBrain {
         topicKey: `user_im:${event.id}`,
         dedupKey: `user_im:${event.idempotencyKey}`,
         allowQuietHoursBypass: true,
-        ...this.performanceCueMetadataField(personaOut, roomChatMeta),
+        ...this.withImReplyMetadata(personaOut, roomChatMeta, budgetReplyStats),
       });
       if (outMsg) {
         deltas.push({ kind: 'outbox.message', message: outMsg, timestamp: nowIso });
@@ -2751,7 +2825,6 @@ export class GovernedBrain extends AlwaysOnBrain {
 
     // Stage A-0: Conway / MindMem Think-Before-Search Mind Reasoner (#68)
     let toolObservation = '';
-    const rawRecentTurns = this.brainStore.listRecentConversationTurns(12);
     const recencyCorrection = detectRecencyCorrection(rawRecentTurns);
     const mindGuidance = await runImMindReasoner({
       brainStore: this.brainStore,
@@ -2776,12 +2849,16 @@ export class GovernedBrain extends AlwaysOnBrain {
       event.payload.voiceSessionId.trim().length > 0;
     const skipStageAToolBrain =
       !isCallScopedVoiceTask && isPureGreetingWithoutToolIntent(userText);
+    let matchedNotes: ReadonlyArray<{
+      readonly title: string;
+      readonly summary: string;
+    }> = [];
 
     if (!skipStageAToolBrain && this.reasoningProvider.providerId !== 'stub-deterministic-reasoning') {
       const userRules = await this.memoryStore.readUserRules();
       await syncChangedUserNotesFts(this.brainStore, this.memoryStore);
       const ftsHits = this.brainStore.searchUserNotesFts(userText, 3);
-      const matchedNotes =
+      matchedNotes =
         ftsHits.length > 0 ? ftsHits : await this.memoryStore.searchUserNotes(userText, 3);
       const historyTurns = rawRecentTurns;
 
@@ -3015,6 +3092,7 @@ export class GovernedBrain extends AlwaysOnBrain {
                 injectionSuspected: false,
                 timestamp: nowIso,
               });
+              recordTurnToolUsage({ name: tc.name, status: 'error' });
               break;
             }
             messages.push({
@@ -3022,6 +3100,7 @@ export class GovernedBrain extends AlwaysOnBrain {
               toolCallId: tc.id,
               content: JSON.stringify({ error: `Unknown tool: ${tc.name}` }),
             });
+            recordTurnToolUsage({ name: tc.name, status: 'error' });
             continue;
           }
 
@@ -3054,6 +3133,7 @@ export class GovernedBrain extends AlwaysOnBrain {
                 injectionSuspected: false,
                 timestamp: nowIso,
               });
+              recordTurnToolUsage({ name: tc.name, status: 'error' });
               break;
             }
           }
@@ -3092,6 +3172,7 @@ export class GovernedBrain extends AlwaysOnBrain {
                   reason: 'Prompt injection suspected in external data',
                 }),
               });
+              recordTurnToolUsage({ name: tc.name, status: 'error' });
               continue;
             }
 
@@ -3108,6 +3189,7 @@ export class GovernedBrain extends AlwaysOnBrain {
                   status: 'pending',
                 }),
               });
+              recordTurnToolUsage({ name: tc.name, status: 'pending_approval' });
               continue;
             }
 
@@ -3171,6 +3253,8 @@ export class GovernedBrain extends AlwaysOnBrain {
               'neeko.approval.risk_level': approvalRecord.riskLevel,
             });
             this.brainStore.createApproval(approvalRecord);
+            approvalsProposedThisTurn += 1;
+            recordTurnToolUsage({ name: tc.name, status: 'pending_approval' });
             const pubApproval = toPublicApproval(approvalRecord);
             latestPendingApproval = pubApproval;
             console.log(
@@ -3232,9 +3316,15 @@ export class GovernedBrain extends AlwaysOnBrain {
             { kind: 'ambient.updated', ambientState: runningAmbient, timestamp: toolNowIso },
           ]);
 
+          const toolStartedAtMs = this.clock.nowMs();
           const execRes = await this.actionRegistry.execute({
             actionName: tc.name,
             arguments: tc.arguments,
+          });
+          recordTurnToolUsage({
+            name: tc.name,
+            status: execRes.success ? 'ok' : 'error',
+            durationMs: Math.max(0, this.clock.nowMs() - toolStartedAtMs),
           });
 
           const doneAmbient: RoomAmbientState = {
@@ -3369,6 +3459,30 @@ export class GovernedBrain extends AlwaysOnBrain {
     }
     if (signal?.aborted) {
       return [];
+    }
+
+    const memoryHits = mindGuidance?.explicitMemories.length ?? 0;
+    const memoryEvidence =
+      (mindGuidance?.explicitMemories.reduce(
+        (sum, memory) => sum + memory.linkedExcerpts.length,
+        0,
+      ) ?? 0) + (mindGuidance?.dqaExcerpts?.length ?? 0);
+    if (memoryHits > 0 || memoryEvidence > 0 || matchedNotes.length > 0) {
+      const interactionMode =
+        mindGuidance?.interactionMode ?? detectInteractionMode(userText, rawRecentTurns);
+      recordTurnMemoryUsage({
+        ...(mindGuidance?.engine ? { engine: mindGuidance.engine } : {}),
+        ...(typeof mindGuidance?.latencyMs === 'number'
+          ? { latencyMs: mindGuidance.latencyMs }
+          : {}),
+        ...(typeof mindGuidance?.confidence === 'number'
+          ? { confidence: mindGuidance.confidence }
+          : {}),
+        hits: memoryHits,
+        evidence: memoryEvidence,
+        matchedNotes: matchedNotes.length,
+        interactionMode,
+      });
     }
 
     if (facts.length === 0) {
@@ -3516,6 +3630,16 @@ export class GovernedBrain extends AlwaysOnBrain {
         ...(event.traceparent ? { traceparent: event.traceparent } : {}),
       });
     } else {
+      const dispatchNowMs = this.clock.nowMs();
+      const replyStats = roomOnly
+        ? null
+        : this.buildImReplyStats({
+            event,
+            nowMs: dispatchNowMs,
+            moodState,
+            recentTurns: rawRecentTurns.length,
+            approvalsProposed: approvalsProposedThisTurn,
+          });
       const outMsg = await this.outboxDispatcher.dispatch({
         channel: 'im',
         priority: personaOut.priority,
@@ -3524,7 +3648,7 @@ export class GovernedBrain extends AlwaysOnBrain {
         dedupKey: `user_im:${event.idempotencyKey}`,
         suggestedMoment: personaOut.suggestedMoment ?? null,
         allowQuietHoursBypass: true,
-        ...this.performanceCueMetadataField(personaOut, roomChatMeta),
+        ...this.withImReplyMetadata(personaOut, roomChatMeta, replyStats),
       });
       if (outMsg) {
         console.log(

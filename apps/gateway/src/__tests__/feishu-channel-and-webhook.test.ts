@@ -477,12 +477,24 @@ describe('Feishu IM full round trip: inbound -> Brain -> ReversePusher -> Channe
       await brain.flush();
       await pusher.drain();
 
-      expect(feishuTransport.sentTexts).toHaveLength(1);
-      expect(feishuTransport.sentTexts[0]?.openId).toBe(ownerOpenId);
-      expect(feishuTransport.sentTexts[0]?.text).toContain('审批卡');
+      expect(feishuTransport.sentTexts).toHaveLength(0);
+      expect(feishuTransport.sentCards).toHaveLength(2);
+      const replyCard = feishuTransport.sentCards.find((item) =>
+        JSON.stringify(item.card).includes('输出信息'),
+      );
+      expect(replyCard).toBeDefined();
+      const replyCardJson = JSON.stringify(replyCard?.card);
+      expect(replyCardJson).toContain('"schema":"2.0"');
+      expect(replyCardJson).toContain('"tag":"markdown"');
+      expect(replyCardJson).toContain('⏱ 处理耗时');
+      expect(replyCardJson).toContain('审批卡');
+      expect(replyCardJson).toContain('Tokens：—');
 
-      expect(feishuTransport.sentCards).toHaveLength(1);
-      const cardJson = JSON.stringify(feishuTransport.sentCards[0]?.card);
+      const approvalCard = feishuTransport.sentCards.find((item) =>
+        JSON.stringify(item.card).includes('github.merge_pr'),
+      );
+      expect(approvalCard).toBeDefined();
+      const cardJson = JSON.stringify(approvalCard?.card);
       expect(cardJson).toContain('cs1lion/Neeko');
       expect(cardJson).toContain('github.merge_pr');
 
