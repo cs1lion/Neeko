@@ -1,5 +1,8 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import fsPromises from 'node:fs/promises';
+import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import {
   EmotionMomentTypeSchema,
@@ -41,6 +44,8 @@ import {
 export interface BrainHttpServerOptions {
   readonly brain: GovernedBrain;
   readonly downloadArtifact?: (jobId: string, file: string) => Promise<Buffer | null>;
+  /** Root dir holding generated media artifacts (`<mediaArtifactsRoot>/<jobId>/<file>`). */
+  readonly mediaArtifactsRoot?: string;
   readonly internalToken: string;
   readonly host?: string;
   readonly port?: number;
@@ -121,6 +126,7 @@ export interface SelfAwarenessHttpResponse extends SelfAwarenessView {
 export class BrainHttpServer {
   private readonly brain: GovernedBrain;
   private readonly downloadArtifact: BrainHttpServerOptions['downloadArtifact'];
+  private readonly mediaArtifactsRoot: string | null;
   private readonly internalToken: string;
   private readonly host: string;
   private readonly port: number;
@@ -134,6 +140,9 @@ export class BrainHttpServer {
   constructor(options: BrainHttpServerOptions) {
     this.brain = options.brain;
     this.downloadArtifact = options.downloadArtifact;
+    this.mediaArtifactsRoot = options.mediaArtifactsRoot
+      ? path.resolve(options.mediaArtifactsRoot)
+      : null;
     this.internalToken = options.internalToken;
     this.host = options.host ?? '127.0.0.1';
     this.port = options.port ?? 4101;
@@ -248,6 +257,66 @@ export class BrainHttpServer {
           'cache-control': 'no-store',
           'content-length': bytes.length,
         }).end(bytes);
+        return;
+      }
+
+      const mediaArtifact =
+        /^\/internal\/artifacts\/media\/(job_\d+_[a-f0-9]{8})\/([a-zA-Z0-9._-]+\.(?:mp4|webm|png|jpg|jpeg|webp))$/.exec(
+          url.pathname,
+        );
+      if (method === 'GET' && mediaArtifact) {
+        const jobId = mediaArtifact[1]!;
+        const fileName = mediaArtifact[2]!;
+        if (!this.mediaArtifactsRoot || fileName.includes('..') || fileName.includes('/') || fileName.includes('\\')) {
+          res.writeHead(404).end();
+          return;
+        }
+        try {
+          const rootReal = await fsPromises.realpath(this.mediaArtifactsRoot);
+          const candidate = path.join(rootReal, jobId, fileName);
+          const stat = await fsPromises.lstat(candidate);
+          const maxBytes = 100 * 1024 * 1024;
+          if (!stat.isFile() || stat.isSymbolicLink() || stat.size < 1 || stat.size > maxBytes) {
+            res.writeHead(404).end();
+            return;
+          }
+          const fileReal = await fsPromises.realpath(candidate);
+          if (!fileReal.startsWith(`${rootReal}${path.sep}`)) {
+            res.writeHead(404).end();
+            return;
+          }
+          const ext = path.extname(fileName).toLowerCase();
+          const contentType =
+            ext === '.mp4'
+              ? 'video/mp4'
+              : ext === '.webm'
+                ? 'video/webm'
+                : ext === '.png'
+                  ? 'image/png'
+                  : ext === '.webp'
+                    ? 'image/webp'
+                    : 'image/jpeg';
+          res.writeHead(200, {
+            'content-type': contentType,
+            'content-length': String(stat.size),
+            'x-content-type-options': 'nosniff',
+            'cache-control': 'private, no-store',
+          });
+          const stream = fs.createReadStream(fileReal);
+          stream.on('error', () => {
+            if (!res.headersSent) {
+              res.writeHead(500).end();
+            } else if (!res.writableEnded) {
+              res.end();
+            }
+          });
+          res.once('close', () => {
+            stream.destroy();
+          });
+          stream.pipe(res);
+        } catch {
+          res.writeHead(404).end();
+        }
         return;
       }
 

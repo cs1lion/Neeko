@@ -597,6 +597,7 @@ async function main(): Promise<void> {
     port,
     selfEvo: selfEvoOrchestrator,
     downloadArtifact,
+    mediaArtifactsRoot: path.join(dataRoot, 'artifacts', 'media'),
     getQuotaSnapshot: () => providers.modelPool?.getSnapshot() ?? null,
     getModelSelection: () => {
       if (providers.pooledProvider) {

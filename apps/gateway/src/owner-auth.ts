@@ -257,4 +257,53 @@ export class OwnerAuthManager {
       debugRoutesEnabled: this.debugRoutesEnabled,
     };
   }
+
+  /**
+   * Mints a short-lived, strictly path-bound HMAC token so mobile IM cards
+   * (e.g. Feishu "open video" button) can access a single media artifact
+   * without requiring a browser session cookie.
+   */
+  public createSignedArtifactToken(pathname: string, ttlMs = 30 * 60_000): string {
+    const exp = this.clock.nowMs() + Math.max(1_000, Math.floor(ttlMs));
+    const encoded = Buffer.from(JSON.stringify({ p: pathname, exp }), 'utf8').toString('base64url');
+    const sig = crypto
+      .createHmac('sha256', this.signingKey)
+      .update(`artifact:${encoded}`)
+      .digest('base64url');
+    return `${encoded}.${sig}`;
+  }
+
+  public verifySignedArtifactToken(
+    pathname: string,
+    token: string | null | undefined,
+  ): boolean {
+    if (!this.authRequired) return true;
+    if (!token) return false;
+    const dot = token.indexOf('.');
+    if (dot === -1) return false;
+    const encoded = token.slice(0, dot);
+    const sig = token.slice(dot + 1);
+    if (!encoded || !sig) return false;
+
+    const expectedSig = crypto
+      .createHmac('sha256', this.signingKey)
+      .update(`artifact:${encoded}`)
+      .digest('base64url');
+    if (!crypto.timingSafeEqual(sha256(sig), sha256(expectedSig))) {
+      return false;
+    }
+
+    try {
+      const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as {
+        p?: unknown;
+        exp?: unknown;
+      };
+      if (parsed.p !== pathname || typeof parsed.exp !== 'number') {
+        return false;
+      }
+      return this.clock.nowMs() < parsed.exp;
+    } catch {
+      return false;
+    }
+  }
 }

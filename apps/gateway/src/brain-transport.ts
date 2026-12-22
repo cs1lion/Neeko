@@ -34,10 +34,17 @@ import {
   type SelfAwarenessViewResponse,
 } from './self-awareness-proxy.js';
 
+export interface MediaArtifactStreamResult {
+  readonly stream: ReadableStream<Uint8Array>;
+  readonly contentType: string;
+  readonly contentLength?: number;
+}
+
 export interface BrainTransport {
   healthCheck(): Promise<boolean>;
   getSnapshot(): Promise<SessionSnapshot>;
   downloadArtifact?(jobId: string, file: string): Promise<Buffer | null>;
+  openMediaArtifactStream?(jobId: string, file: string): Promise<MediaArtifactStreamResult | null>;
   getDeskBrief?(): Promise<DeskBriefResponse>;
   getSelfAwareness?(): Promise<SelfAwarenessViewResponse>;
   getModels?(): Promise<LlmModelSelectionState>;
@@ -190,6 +197,48 @@ export class HttpBrainTransport implements BrainTransport {
       return null;
     }
     return Buffer.concat(chunks, total);
+  }
+
+  public async openMediaArtifactStream(
+    jobId: string,
+    file: string,
+  ): Promise<MediaArtifactStreamResult | null> {
+    if (
+      !/^job_\d+_[a-f0-9]{8}$/.test(jobId) ||
+      !/^[a-zA-Z0-9._-]+\.(?:mp4|webm|png|jpg|jpeg|webp)$/.test(file) ||
+      file.includes('..')
+    ) {
+      return null;
+    }
+    const maxBytes = 100 * 1024 * 1024;
+    await this.ensureAwakeWithSignal(AbortSignal.timeout(30_000));
+    const response = await fetch(
+      `${this.getBaseUrl()}/internal/artifacts/media/${encodeURIComponent(jobId)}/${encodeURIComponent(file)}`,
+      {
+        signal: AbortSignal.timeout(60_000),
+        redirect: 'error',
+        headers: { 'x-neeko-internal-token': this.internalToken },
+      },
+    );
+    if (!response.ok || !response.body) {
+      await response.body?.cancel();
+      return null;
+    }
+    const headerLength = response.headers.get('content-length');
+    const declaredSize =
+      headerLength !== null && headerLength.trim() !== '' ? Number(headerLength) : null;
+    if (
+      declaredSize !== null &&
+      (!Number.isSafeInteger(declaredSize) || declaredSize < 1 || declaredSize > maxBytes)
+    ) {
+      await response.body.cancel();
+      return null;
+    }
+    return {
+      stream: response.body,
+      contentType: response.headers.get('content-type') || 'application/octet-stream',
+      ...(declaredSize !== null ? { contentLength: declaredSize } : {}),
+    };
   }
 
   public async getSnapshot(): Promise<SessionSnapshot> {
