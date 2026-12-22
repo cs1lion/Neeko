@@ -141,4 +141,25 @@ describe('pi-durable non-streaming completions over loopback HTTP', () => {
     expect(requests).toHaveLength(1);
     expect(executions).toBe(0);
   });
+
+  it('echoes Gemini extra_content on tool calls in the next request', async () => {
+    const extra = { google: { thought_signature: 'sig-abc123' } };
+    const signedTool = { ...tool, extra_content: extra };
+    const signedChoice = {
+      ...toolChoice,
+      message: { content: null, tool_calls: [signedTool] },
+    };
+    const { snapshot, requests, executions } = await run([
+      { choices: [signedChoice], usage },
+      { choices: [answer], usage },
+    ]);
+    expect(snapshot).toMatchObject({ status: 'exited', exitCode: 0, summary: 'done' });
+    expect(executions).toBe(1);
+    expect(requests).toHaveLength(2);
+    const second = requests[1] as {
+      messages: Array<{ role: string; tool_calls?: Array<Record<string, unknown>> }>;
+    };
+    const assistant = second.messages.find((m) => m.role === 'assistant');
+    expect(assistant?.tool_calls?.[0]?.extra_content).toEqual(extra);
+  });
 });
