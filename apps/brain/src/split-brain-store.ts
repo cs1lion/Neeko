@@ -31,8 +31,10 @@ import {
   type AppendEpisodeInput,
   type BrainStore,
   type ConversationTurn,
+  type DailyMediaUsage,
   type DailyTokenUsage,
   type DailyUsdUsage,
+  type StoredExternalAsyncJob,
   type EpisodeQueryOptions,
   type FiredTimerResult,
   type SqlitePragmaInfo,
@@ -511,6 +513,30 @@ export class SplitBrainStore implements BrainStore {
 
   public expireStaleRemoteTasks(reason?: string): RemoteTask[] {
     return this.core.expireStaleRemoteTasks(reason);
+  }
+
+  public upsertExternalAsyncJob(record: StoredExternalAsyncJob): void {
+    this.core.upsertExternalAsyncJob(record);
+  }
+
+  public getExternalAsyncJob(jobId: string): StoredExternalAsyncJob | null {
+    return this.core.getExternalAsyncJob(jobId);
+  }
+
+  public listActiveExternalAsyncJobs(driverId: string): StoredExternalAsyncJob[] {
+    return this.core.listActiveExternalAsyncJobs(driverId);
+  }
+
+  public getDailyMediaUsage(dateStr: string, mediaKind: string): DailyMediaUsage {
+    return this.core.getDailyMediaUsage(dateStr, mediaKind);
+  }
+
+  public addDailyMediaUsage(
+    dateStr: string,
+    mediaKind: string,
+    delta: { readonly seconds: number; readonly count: number; readonly costUsdMicros?: number },
+  ): DailyMediaUsage {
+    return this.core.addDailyMediaUsage(dateStr, mediaKind, delta);
   }
 
   // ---------------------------------------------------------------------------

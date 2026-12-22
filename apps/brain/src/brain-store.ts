@@ -176,6 +176,35 @@ export interface DailyUsdUsage {
   readonly requests: number;
 }
 
+export type ExternalAsyncJobPhase =
+  | 'creating'
+  | 'polling'
+  | 'completed'
+  | 'failed'
+  | 'cancelled';
+
+export interface StoredExternalAsyncJob {
+  readonly jobId: string;
+  readonly driverId: string;
+  readonly phase: ExternalAsyncJobPhase;
+  readonly providerTaskId: string | null;
+  readonly region: string | null;
+  readonly payloadJson: string;
+  readonly resultJson: string | null;
+  readonly attempts: number;
+  readonly nextPollAtMs: number;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export interface DailyMediaUsage {
+  readonly dateStr: string;
+  readonly mediaKind: string;
+  readonly seconds: number;
+  readonly count: number;
+  readonly costUsdMicros: number;
+}
+
 export interface DailyTokenUsage {
   readonly dateStr: string;
   readonly inputTokens: number;
@@ -684,6 +713,42 @@ export class SqliteBrainStore implements BrainStore {
         ALTER TABLE deferred_approvals ADD COLUMN takeover_url TEXT;
 
         PRAGMA user_version = 11;
+        COMMIT;
+      `);
+    }
+
+    if (currentVersion < 12) {
+      db.exec(`
+        BEGIN;
+
+        CREATE TABLE IF NOT EXISTS external_async_jobs (
+          job_id TEXT PRIMARY KEY,
+          driver_id TEXT NOT NULL,
+          phase TEXT NOT NULL,
+          provider_task_id TEXT,
+          region TEXT,
+          payload_json TEXT NOT NULL,
+          result_json TEXT,
+          attempts INTEGER NOT NULL DEFAULT 0,
+          next_poll_at_ms INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_external_async_jobs_driver_phase
+          ON external_async_jobs(driver_id, phase);
+
+        CREATE TABLE IF NOT EXISTS daily_media_usage (
+          date_str TEXT NOT NULL,
+          media_kind TEXT NOT NULL,
+          seconds INTEGER NOT NULL DEFAULT 0,
+          count INTEGER NOT NULL DEFAULT 0,
+          cost_usd_micros INTEGER NOT NULL DEFAULT 0,
+          updated_at TEXT NOT NULL,
+          PRIMARY KEY (date_str, media_kind)
+        );
+
+        PRAGMA user_version = 12;
         COMMIT;
       `);
     }
@@ -3054,6 +3119,177 @@ export class SqliteBrainStore implements BrainStore {
         costUsdMicros: row.cost_usd_micros,
         requests: row.requests,
       };
+    });
+  }
+
+  public upsertExternalAsyncJob(record: StoredExternalAsyncJob): void {
+    this.prepareCached(
+      `INSERT INTO external_async_jobs (
+         job_id, driver_id, phase, provider_task_id, region,
+         payload_json, result_json, attempts, next_poll_at_ms,
+         created_at, updated_at
+       )
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(job_id) DO UPDATE SET
+         driver_id = excluded.driver_id,
+         phase = excluded.phase,
+         provider_task_id = excluded.provider_task_id,
+         region = excluded.region,
+         payload_json = excluded.payload_json,
+         result_json = excluded.result_json,
+         attempts = excluded.attempts,
+         next_poll_at_ms = excluded.next_poll_at_ms,
+         updated_at = excluded.updated_at`,
+    ).run(
+      record.jobId,
+      record.driverId,
+      record.phase,
+      record.providerTaskId,
+      record.region,
+      record.payloadJson,
+      record.resultJson,
+      record.attempts,
+      record.nextPollAtMs,
+      record.createdAt,
+      record.updatedAt,
+    );
+  }
+
+  public getExternalAsyncJob(jobId: string): StoredExternalAsyncJob | null {
+    const row = this.prepareCached(
+      `SELECT job_id, driver_id, phase, provider_task_id, region,
+              payload_json, result_json, attempts, next_poll_at_ms,
+              created_at, updated_at
+       FROM external_async_jobs
+       WHERE job_id = ?`,
+    ).get(jobId) as
+      | {
+          job_id: string;
+          driver_id: string;
+          phase: ExternalAsyncJobPhase;
+          provider_task_id: string | null;
+          region: string | null;
+          payload_json: string;
+          result_json: string | null;
+          attempts: number;
+          next_poll_at_ms: number;
+          created_at: string;
+          updated_at: string;
+        }
+      | undefined;
+    if (!row) return null;
+    return {
+      jobId: row.job_id,
+      driverId: row.driver_id,
+      phase: row.phase,
+      providerTaskId: row.provider_task_id,
+      region: row.region,
+      payloadJson: row.payload_json,
+      resultJson: row.result_json,
+      attempts: row.attempts,
+      nextPollAtMs: row.next_poll_at_ms,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  public listActiveExternalAsyncJobs(driverId: string): StoredExternalAsyncJob[] {
+    const rows = this.prepareCached(
+      `SELECT job_id, driver_id, phase, provider_task_id, region,
+              payload_json, result_json, attempts, next_poll_at_ms,
+              created_at, updated_at
+       FROM external_async_jobs
+       WHERE driver_id = ? AND phase IN ('creating', 'polling')
+       ORDER BY created_at ASC, rowid ASC`,
+    ).all(driverId) as Array<{
+      job_id: string;
+      driver_id: string;
+      phase: ExternalAsyncJobPhase;
+      provider_task_id: string | null;
+      region: string | null;
+      payload_json: string;
+      result_json: string | null;
+      attempts: number;
+      next_poll_at_ms: number;
+      created_at: string;
+      updated_at: string;
+    }>;
+    return rows.map((row) => ({
+      jobId: row.job_id,
+      driverId: row.driver_id,
+      phase: row.phase,
+      providerTaskId: row.provider_task_id,
+      region: row.region,
+      payloadJson: row.payload_json,
+      resultJson: row.result_json,
+      attempts: row.attempts,
+      nextPollAtMs: row.next_poll_at_ms,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    }));
+  }
+
+  public getDailyMediaUsage(dateStr: string, mediaKind: string): DailyMediaUsage {
+    const row = this.prepareCached(
+      `SELECT date_str, media_kind, seconds, count, cost_usd_micros
+       FROM daily_media_usage
+       WHERE date_str = ? AND media_kind = ?`,
+    ).get(dateStr, mediaKind) as
+      | {
+          date_str: string;
+          media_kind: string;
+          seconds: number;
+          count: number;
+          cost_usd_micros: number;
+        }
+      | undefined;
+    if (!row) {
+      return {
+        dateStr,
+        mediaKind,
+        seconds: 0,
+        count: 0,
+        costUsdMicros: 0,
+      };
+    }
+    return {
+      dateStr: row.date_str,
+      mediaKind: row.media_kind,
+      seconds: row.seconds,
+      count: row.count,
+      costUsdMicros: row.cost_usd_micros,
+    };
+  }
+
+  public addDailyMediaUsage(
+    dateStr: string,
+    mediaKind: string,
+    delta: { readonly seconds: number; readonly count: number; readonly costUsdMicros?: number },
+  ): DailyMediaUsage {
+    const addSeconds = Number.isFinite(delta.seconds) ? Math.max(0, Math.floor(delta.seconds)) : 0;
+    const addCount = Number.isFinite(delta.count) ? Math.max(0, Math.floor(delta.count)) : 0;
+    const addCost =
+      delta.costUsdMicros !== undefined && Number.isFinite(delta.costUsdMicros)
+        ? Math.max(0, Math.floor(delta.costUsdMicros))
+        : 0;
+    const nowIso = this.clock.nowIso();
+
+    return this.runInTransaction(() => {
+      this.prepareCached(
+        `INSERT INTO daily_media_usage (
+           date_str, media_kind, seconds, count, cost_usd_micros, updated_at
+         )
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(date_str, media_kind) DO UPDATE SET
+           seconds = daily_media_usage.seconds + excluded.seconds,
+           count = daily_media_usage.count + excluded.count,
+           cost_usd_micros = daily_media_usage.cost_usd_micros + excluded.cost_usd_micros,
+           updated_at = excluded.updated_at`,
+      ).run(dateStr, mediaKind, addSeconds, addCount, addCost, nowIso);
+      if (addCost > 0) {
+        this.incrementDailyUsd(dateStr, addCost);
+      }
+      return this.getDailyMediaUsage(dateStr, mediaKind);
     });
   }
 }

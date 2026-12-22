@@ -684,7 +684,9 @@ export class GovernedBrain extends AlwaysOnBrain {
         ? 'coding'
         : input.task.domain === 'browser'
           ? 'browser'
-          : 'research');
+          : input.task.domain === 'media'
+            ? 'media'
+            : 'research');
     return {
       kind: input.kind,
       sessionId: linked?.sessionId ?? `sess_${input.task.jobId}`,
@@ -1181,7 +1183,9 @@ export class GovernedBrain extends AlwaysOnBrain {
                 ? 'coding'
                 : task.domain === 'browser'
                   ? 'browser'
-                  : 'research'),
+                  : task.domain === 'media'
+                    ? 'media'
+                    : 'research'),
             status: terminalStatus,
             summary: note.summary || task.summary,
             artifactRefs: note.artifactRefs ?? task.artifactRefs,
@@ -1208,6 +1212,54 @@ export class GovernedBrain extends AlwaysOnBrain {
             timestamp: nowIso,
           }),
         );
+        // Dispatch terminal outcome directly to IM outbox so Feishu receives
+        // a card (and optional media attachment metadata) — ChannelHub ignores
+        // `session.milestone` events.
+        if (note.kind === 'completed' || note.kind === 'failed' || note.kind === 'cancelled') {
+          const isCompleted = note.kind === 'completed';
+          const isFailed = note.kind === 'failed';
+          const titlePrefix =
+            task.domain === 'media'
+              ? isCompleted
+                ? '视频生成完成'
+                : isFailed
+                  ? '视频生成失败'
+                  : '视频任务已取消'
+              : isCompleted
+                ? '异步任务完成'
+                : isFailed
+                  ? '异步任务失败'
+                  : '异步任务已取消';
+          const cardLines = [
+            `**任务**：\`${task.toolName}\`（\`${task.jobId}\`）`,
+            `**状态**：${note.kind}`,
+            `**说明**：${note.summary || task.summary}`,
+          ];
+          if (isFailed && (note.errorMessage ?? task.errorMessage)) {
+            cardLines.push(`**错误**：${String(note.errorMessage ?? task.errorMessage).slice(0, 300)}`);
+          }
+          await this.runSerialized(async () => {
+            const outMsg = await this.outboxDispatcher.dispatch({
+              channel: 'im',
+              priority: isFailed ? 'high' : 'normal',
+              content: `${titlePrefix}：${note.summary || task.summary}`,
+              topicKey: `remote_task_terminal:${note.jobId}`,
+              dedupKey: `remote_task_terminal:${note.jobId}:${note.kind}`,
+              allowQuietHoursBypass: isCompleted || isFailed,
+              metadata: {
+                feishuCard: {
+                  title: titlePrefix,
+                  markdown: cardLines.join('\n'),
+                  template: isCompleted ? 'green' : isFailed ? 'red' : 'orange',
+                },
+                ...(note.outboxMedia ? { feishuMedia: note.outboxMedia } : {}),
+              },
+            });
+            if (outMsg) {
+              await this.emitDeltas([{ kind: 'outbox.message', message: outMsg, timestamp: nowIso }]);
+            }
+          });
+        }
       } else {
         this.scheduleMilestoneRequest({
           kind: note.kind,
@@ -1884,7 +1936,9 @@ export class GovernedBrain extends AlwaysOnBrain {
               ? 'coding'
               : result.task.domain === 'browser'
                 ? 'browser'
-                : 'research'),
+                : result.task.domain === 'media'
+                  ? 'media'
+                  : 'research'),
           status: result.task.status,
           summary: result.task.summary,
           artifactRefs: result.task.artifactRefs,

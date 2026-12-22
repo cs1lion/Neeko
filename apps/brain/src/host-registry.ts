@@ -287,6 +287,8 @@ function hostSupportsDomain(
       return host.capabilities.has('browser') || host.capabilities.has('browser_social');
     case 'general':
       return host.capabilities.has('research');
+    case 'media':
+      return host.capabilities.has('media');
   }
 }
 

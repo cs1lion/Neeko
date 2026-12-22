@@ -10,7 +10,7 @@ import { TraceparentSchema } from './traceparent.js';
  * zero network I/O and zero AI vendor SDK imports.
  */
 
-export const RemoteTaskDomainSchema = z.enum(['coding', 'browser', 'general']);
+export const RemoteTaskDomainSchema = z.enum(['coding', 'browser', 'general', 'media']);
 export type RemoteTaskDomain = z.infer<typeof RemoteTaskDomainSchema>;
 
 /**
