@@ -261,4 +261,63 @@ describe('ModelPool & Error Classifier', () => {
     e2.release({ ok: false, error: { errorClass: 'daily_exhausted', reason: 'rpd' } });
     expect(() => pool.acquire({ profile: 'embedding', sameModelOnly: true })).toThrow(QuotaExhaustedError);
   });
+
+  it('unwraps Google OpenAI-compat top-level JSON array 429 bodies and marks daily quota exhausted', () => {
+    const clock = createClock(Date.parse('2026-12-22T00:45:00Z'));
+    const bodyText = JSON.stringify([
+      {
+        error: {
+          code: 429,
+          message:
+            'You exceeded your current quota, please check your plan and billing details. ' +
+            'For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. ' +
+            'To monitor your current usage, head to: https://aistudio.google.com/rate-limit. \n' +
+            '* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, ' +
+            'limit: 20, model: gemini-helium, description: Generate content requests per day limit exceeded on Free Tier.\n' +
+            'Please retry in 7h14m59.523962473s.',
+          status: 'RESOURCE_EXHAUSTED',
+          details: [
+            {
+              '@type': 'type.googleapis.com/google.rpc.QuotaFailure',
+              violations: [
+                {
+                  description: 'Generate content requests per day limit exceeded on Free Tier.',
+                  quotaMetric: 'generativelanguage.googleapis.com/generate_content_free_tier_requests',
+                  quotaId: 'GenerateRequestsPerDayPerProjectPerModel-FreeTier',
+                  quotaValue: '20',
+                },
+              ],
+            },
+            {
+              '@type': 'type.googleapis.com/google.rpc.RetryInfo',
+              retryDelay: '26099s',
+            },
+          ],
+        },
+      },
+    ]);
+
+    const classified = classifyProviderError({ httpStatus: 429, bodyText }, clock.nowMs());
+    expect(classified.errorClass).toBe('daily_exhausted');
+    expect(classified.retryAfterMs).toBe(26_099_000);
+    expect(classified.reason).toBe('GenerateRequestsPerDayPerProjectPerModel-FreeTier');
+
+    const pool = new ModelPool({ config: BASE_CONFIG, clock });
+    const l1 = pool.acquire({ profile: 'text.reason' });
+    expect(l1.lane.model).toBe('gemini-4-hydrogen');
+    expect(l1.lane.credentialId).toBe('google-a');
+    l1.release({ ok: false, error: classified });
+
+    const snap = pool.getSnapshot();
+    const exhaustedLane = snap.profiles['text.reason']!.find(
+      (l) => l.model === 'gemini-4-hydrogen' && l.credentialId === 'google-a',
+    );
+    expect(exhaustedLane?.state).toBe('exhausted');
+
+    // Even after 5 minutes, the daily-exhausted lane must remain skipped (not half-open probed).
+    clock.advance(5 * 60_000);
+    const l2 = pool.acquire({ profile: 'text.reason' });
+    expect(l2.lane.laneId).not.toBe(l1.lane.laneId);
+    l2.release({ ok: true });
+  });
 });

@@ -91,7 +91,14 @@ function parseErrorBody(bodyText: string): ParsedGoogleErrorBody {
   };
   if (!bodyText.trim()) return fallback;
   try {
-    const json = JSON.parse(bodyText) as Record<string, unknown>;
+    const rawJson: unknown = JSON.parse(bodyText);
+    const json = (
+      Array.isArray(rawJson)
+        ? (rawJson.find((item) => item && typeof item === 'object') ?? {})
+        : rawJson && typeof rawJson === 'object'
+          ? rawJson
+          : {}
+    ) as Record<string, unknown>;
     const errObj =
       (json.error && typeof json.error === 'object' ? (json.error as Record<string, unknown>) : null) ??
       json;
@@ -108,6 +115,7 @@ function parseErrorBody(bodyText: string): ParsedGoogleErrorBody {
         if (!detail || typeof detail !== 'object') continue;
         const d = detail as Record<string, unknown>;
         if (typeof d.reason === 'string') reasons.push(d.reason);
+        if (typeof d.quotaId === 'string') quotaIds.push(d.quotaId);
         if (typeof d.retryDelay === 'string') retryDelayRaw = d.retryDelay;
         if (Array.isArray(d.violations)) {
           for (const v of d.violations) {
@@ -167,7 +175,7 @@ export function classifyProviderError(
 
   if (status === 429 || parsed.status === 'RESOURCE_EXHAUSTED') {
     const isPerDay =
-      /perday|per_day|daily|free_allowance_exhausted|requestsperday/i.test(combined) ||
+      /per[\s_-]*day|daily|free_allowance_exhausted|requestsperday/i.test(combined) ||
       (retryAfterMs !== undefined && retryAfterMs >= LONG_RETRY_DAILY_THRESHOLD_MS);
     if (isPerDay) {
       return {
