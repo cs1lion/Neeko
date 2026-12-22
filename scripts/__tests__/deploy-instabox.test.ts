@@ -518,4 +518,229 @@ describe('Step 4 T6 — InstaBox deploy bundle, systemd Org Secrets wrapper & en
     expect(allInOneEnv).toContain('NEEKO_USER_IM_DEADLINE_MS=30000');
     expect(allInOneEnv).not.toContain('NEEKO_AGNES_API_KEY');
   });
+
+  it('includes the model-gateway app source in the all-in-one bundle but never its tests', () => {
+    expect(shouldIncludeInAllInOneBundle('apps/model-gateway/src/main.ts')).toBe(true);
+    expect(
+      shouldIncludeInAllInOneBundle('apps/model-gateway/src/__tests__/model-gateway.test.ts'),
+    ).toBe(false);
+    expect(shouldIncludeInBrainBundle('apps/model-gateway/src/main.ts')).toBe(false);
+  });
+
+  it('renders a dedicated model-gateway systemd unit and wires brain ordering in all-in-one', () => {
+    const units = renderAllInOneSystemdUnits();
+    expect(units.modelGateway).toContain('Description=Neeko Central Model Quota Gateway Service');
+    expect(units.modelGateway).toContain('apps/model-gateway/src/main.ts');
+    expect(units.modelGateway).toContain('After=network-online.target tailscaled.service');
+    expect(units.modelGateway).toContain('Restart=always');
+    expect(units.brain).toContain('After=network-online.target neeko-model-gateway.service');
+    expect(units.brain).toContain('Wants=network-online.target neeko-model-gateway.service');
+    // Brain-only mode must not depend on the model-gateway unit.
+    const brainOnly = renderBrainSystemdUnit({ appDir: '/opt/neeko-brain' });
+    expect(brainOnly).not.toContain('neeko-model-gateway.service');
+  });
+
+  it('emits model-gateway runtime keys and drops any 443 vendor key smuggled via memoryEnv', () => {
+    const envFile = renderAllInOneRuntimeEnvFile({
+      modelGatewayHost: '127.0.0.1',
+      modelGatewayPort: 4102,
+      modelGatewayExtraHosts: 'mg.internal,localhost',
+      modelProxyToken: 'proxy-token-value',
+      memoryEnv: {
+        NEEKO_MEMORY_MODEL: 'memory-model',
+        NEEKO_LLM_API_KEY: 'sk-leak-llm',
+        NEEKO_GOOGLE_KEY_PRIMARY: 'leak-google',
+        NEEKO_AGNES_API_KEY: 'leak-agnes',
+        NEEKO_OPENROUTER_API_KEY: 'leak-openrouter',
+        NEEKO_GITHUB_TOKEN: 'ghp-leak',
+        TINYFISH_API_KEY: 'leak-tinyfish',
+      },
+    });
+    expect(envFile).toContain('NEEKO_MODEL_GATEWAY_HOST=127.0.0.1');
+    expect(envFile).toContain('NEEKO_MODEL_GATEWAY_PORT=4102');
+    expect(envFile).toContain('NEEKO_MODEL_GATEWAY_URL=http://127.0.0.1:4102');
+    expect(envFile).toContain('NEEKO_MODEL_GATEWAY_EXTRA_HOSTS=mg.internal,localhost');
+    expect(envFile).toContain('NEEKO_MODEL_PROXY_TOKEN=proxy-token-value');
+    expect(envFile).toContain('NEEKO_MEMORY_MODEL=memory-model');
+    for (const leaked of [
+      'sk-leak-llm',
+      'leak-google',
+      'leak-agnes',
+      'leak-openrouter',
+      'ghp-leak',
+      'leak-tinyfish',
+    ]) {
+      expect(envFile).not.toContain(leaked);
+    }
+
+    const minimal = renderAllInOneRuntimeEnvFile({});
+    expect(minimal).toContain('NEEKO_MODEL_GATEWAY_HOST=127.0.0.1');
+    expect(minimal).toContain('NEEKO_MODEL_GATEWAY_PORT=4102');
+    expect(minimal).toContain('NEEKO_MODEL_GATEWAY_URL=http://127.0.0.1:4102');
+    expect(minimal).not.toContain('NEEKO_MODEL_GATEWAY_EXTRA_HOSTS');
+    expect(minimal).not.toContain('NEEKO_MODEL_PROXY_TOKEN');
+  });
+
+  it('defaults the brain host to 127.0.0.1 in the brain-only runtime env render', () => {
+    const envFile = renderRuntimeEnvFile({});
+    expect(envFile).toContain('NEEKO_BRAIN_HOST=127.0.0.1');
+  });
+
+  it('wires the six previously unwired env vars through a brain-only dry run', async () => {
+    const saved: Record<string, string | undefined> = {};
+    const keys = [
+      'NEEKO_DAILY_USD_BUDGET_MICROS',
+      'NEEKO_AGNES_BASE_URL_INTL',
+      'NEEKO_AGNES_BASE_URL_CN',
+      'NEEKO_VIDEO_DAILY_SECONDS',
+      'NEEKO_VIDEO_REQUIRE_APPROVAL',
+      'NEEKO_USER_IM_DEADLINE_MS',
+    ];
+    const logs: string[] = [];
+    try {
+      for (const key of keys) {
+        saved[key] = process.env[key];
+      }
+      process.env.NEEKO_DAILY_USD_BUDGET_MICROS = '5000000';
+      process.env.NEEKO_AGNES_BASE_URL_INTL = 'https://apihub.agnes-ai.com';
+      process.env.NEEKO_AGNES_BASE_URL_CN = 'https://api.agnes-ai.cn';
+      process.env.NEEKO_VIDEO_DAILY_SECONDS = '30';
+      process.env.NEEKO_VIDEO_REQUIRE_APPROVAL = 'false';
+      process.env.NEEKO_USER_IM_DEADLINE_MS = '30000';
+
+      const exitCode = await runDeployCli(['--mode', 'brain', '--dry-run', '--box', 'neeko-brain'], {
+        log: (line) => logs.push(line),
+      });
+      expect(exitCode).toBe(0);
+      const joined = logs.join('\n');
+      expect(joined).toContain('NEEKO_DAILY_USD_BUDGET_MICROS');
+      expect(joined).toContain('NEEKO_AGNES_BASE_URL_INTL');
+      expect(joined).toContain('NEEKO_AGNES_BASE_URL_CN');
+      expect(joined).toContain('NEEKO_VIDEO_DAILY_SECONDS');
+      expect(joined).toContain('NEEKO_VIDEO_REQUIRE_APPROVAL');
+      expect(joined).toContain('NEEKO_USER_IM_DEADLINE_MS');
+
+      const allInOneLogs: string[] = [];
+      const allInOneExit = await runDeployCli(
+        ['--mode', 'allinone', '--dry-run', '--box', 'neeko-cloud'],
+        { log: (line) => allInOneLogs.push(line) },
+      );
+      expect(allInOneExit).toBe(0);
+      const allInOneJoined = allInOneLogs.join('\n');
+      expect(allInOneJoined).toContain('neeko-gateway.service');
+      expect(allInOneJoined).toContain('neeko-brain.service');
+      expect(allInOneJoined).toContain('neeko-model-gateway.service');
+      expect(allInOneJoined).toContain('NEEKO_DAILY_USD_BUDGET_MICROS');
+      expect(allInOneJoined).toContain('NEEKO_AGNES_BASE_URL_INTL');
+      expect(allInOneJoined).toContain('NEEKO_AGNES_BASE_URL_CN');
+      expect(allInOneJoined).toContain('NEEKO_VIDEO_DAILY_SECONDS');
+      expect(allInOneJoined).toContain('NEEKO_VIDEO_REQUIRE_APPROVAL');
+      expect(allInOneJoined).toContain('NEEKO_USER_IM_DEADLINE_MS');
+    } finally {
+      for (const key of keys) {
+        if (saved[key] === undefined) delete process.env[key];
+        else process.env[key] = saved[key];
+      }
+    }
+  });
+
+  it('deploys the model-gateway unit, preserves manual runtime.env keys, and checks :4102 before :4101', {
+    timeout: 90_000,
+  }, async () => {
+    const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'neeko-mg-deploy-'));
+    fs.mkdirSync(path.join(repoRoot, 'apps', 'client', 'dist'), { recursive: true });
+    fs.writeFileSync(path.join(repoRoot, 'apps', 'client', 'dist', 'index.html'), '<html></html>');
+    fs.writeFileSync(path.join(repoRoot, 'package.json'), '{}');
+
+    const requiredKeys = [
+      'NEEKO_INTERNAL_TOKEN',
+      'NEEKO_OWNER_TOKEN',
+      'NEEKO_PUBLIC_ORIGIN',
+      'FEISHU_APP_ID',
+      'FEISHU_APP_SECRET',
+      'FEISHU_ALLOWED_OPEN_ID',
+      'FEISHU_VERIFICATION_TOKEN',
+    ];
+    const saved: Record<string, string | undefined> = {};
+    const logs: string[] = [];
+    const calls: Array<{ file: string; args: readonly string[] }> = [];
+    const existingRuntimeEnv = [
+      'NEEKO_MCP_HOSTS_JSON={"hosts":["mcp.internal"]}',
+      'NEEKO_MCP_CALLBACK_SECRETS_JSON={"secrets":["cb_secret_value"]}',
+      'NEEKO_AUTO_RESUME_AFTER_APPROVAL=true',
+    ].join('\n');
+
+    try {
+      for (const key of requiredKeys) {
+        saved[key] = process.env[key];
+      }
+      process.env.NEEKO_INTERNAL_TOKEN = 'internal-token';
+      process.env.NEEKO_OWNER_TOKEN = 'owner-token-at-least-24-characters';
+      process.env.NEEKO_PUBLIC_ORIGIN = 'https://neeko.example.com';
+      process.env.FEISHU_APP_ID = 'cli_xxx';
+      process.env.FEISHU_APP_SECRET = 'feishu-secret';
+      process.env.FEISHU_ALLOWED_OPEN_ID = 'ou_owner';
+      process.env.FEISHU_VERIFICATION_TOKEN = 'verify-token';
+
+      const exitCode = await runDeployCli(
+        ['--mode', 'allinone', '--skip-client-build', '--box', 'neeko-cloud'],
+        {
+          repoRoot,
+          log: (line) => logs.push(line),
+          execCmd: (file, args) => {
+            calls.push({ file, args });
+            const joined = args.join(' ');
+            if (joined.includes('cat /data/neeko/runtime.env')) return existingRuntimeEnv;
+            if (joined.includes(':4102/health')) {
+              return JSON.stringify({ ok: true, service: 'neeko-model-gateway' });
+            }
+            if (joined.includes('4101')) {
+              return JSON.stringify({
+                ok: true,
+                service: 'neeko-brain',
+                dataDirWritable: true,
+                envReady: { llmKeyPresent: true, githubTokenPresent: true, soulLoaded: true },
+              });
+            }
+            if (joined.includes('4100')) return JSON.stringify({ ok: true });
+            if (joined.includes('runtime.voice.env')) return 'absent';
+            return '';
+          },
+        },
+      );
+      expect(exitCode).toBe(0);
+
+      const joined = calls.map((call) => call.args.join(' ')).join('\n');
+      expect(joined).toContain(
+        '/tmp/neeko-model-gateway.service /etc/systemd/system/neeko-model-gateway.service',
+      );
+      expect(joined).toContain(
+        'enable --now neeko-model-gateway.service neeko-brain.service neeko-gateway.service',
+      );
+      expect(joined).toContain(
+        'restart neeko-model-gateway.service neeko-brain.service neeko-gateway.service',
+      );
+      expect(joined).toContain('--filter @neeko/model-gateway...');
+
+      const mgIdx = joined.indexOf(':4102/health');
+      const brainIdx = joined.indexOf('127.0.0.1:4101');
+      expect(mgIdx).toBeGreaterThan(-1);
+      expect(brainIdx).toBeGreaterThan(-1);
+      expect(mgIdx).toBeLessThan(brainIdx);
+
+      const logJoined = logs.join('\n');
+      expect(logJoined).toContain('NEEKO_MCP_HOSTS_JSON');
+      expect(logJoined).toContain('NEEKO_MCP_CALLBACK_SECRETS_JSON');
+      // Values must never be logged; only preserved key names.
+      expect(logJoined).not.toContain('{"hosts":["mcp.internal"]}');
+      expect(logJoined).not.toContain('cb_secret_value');
+      expect(logJoined).toContain('model-gateway /health check ok=true');
+    } finally {
+      for (const key of requiredKeys) {
+        if (saved[key] === undefined) delete process.env[key];
+        else process.env[key] = saved[key];
+      }
+      fs.rmSync(repoRoot, { recursive: true, force: true });
+    }
+  });
 });
