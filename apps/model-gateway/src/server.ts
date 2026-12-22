@@ -35,6 +35,7 @@ export interface ModelGatewayServerHandle {
   readonly host: string;
   readonly port: number;
   readonly baseUrl: string;
+  readonly extraBaseUrls: readonly string[];
   readonly close: () => Promise<void>;
 }
 
@@ -44,6 +45,32 @@ const systemClock: PoolClock = {
 
 function createStoreForConfig(config: ModelGatewayConfig): ModelPoolStore {
   return new SqliteModelPoolStore(config.dbPath);
+}
+
+function listenOne(server: http.Server, port: number, host: string): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const onError = (err: Error) => {
+      server.removeListener('error', onError);
+      reject(err);
+    };
+    server.once('error', onError);
+    server.listen(port, host, () => {
+      server.removeListener('error', onError);
+      resolve();
+    });
+  });
+}
+
+function closeServer(server: http.Server): Promise<void> {
+  server.closeIdleConnections?.();
+  server.closeAllConnections?.();
+  return new Promise<void>((resolve) => {
+    try {
+      server.close(() => resolve());
+    } catch {
+      resolve();
+    }
+  });
 }
 
 /**
@@ -86,7 +113,10 @@ export async function startModelGatewayServer(
     onLog: options.onLog,
   });
 
-  const server = http.createServer((req, res) => {
+  const requestListener: http.RequestListener<
+    typeof http.IncomingMessage,
+    typeof http.ServerResponse
+  > = (req, res) => {
     const method = (req.method ?? 'GET').toUpperCase();
     let pathname = '/';
     try {
@@ -153,16 +183,42 @@ export async function startModelGatewayServer(
         res.end();
       }
     });
-  });
+  };
 
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(config.port, config.host, () => resolve());
-  });
+  const server = http.createServer(requestListener);
+  const boundServers: http.Server[] = [server];
 
-  const addr = server.address() as AddressInfo;
-  const boundPort = addr.port;
-  const baseUrlHost = config.host.includes(':') ? `[${config.host}]` : config.host;
+  try {
+    await listenOne(server, config.port, config.host);
+  } catch (err) {
+    for (const s of boundServers) await closeServer(s);
+    if (ownsPool) pool.close();
+    throw err;
+  }
+
+  const boundPort = (server.address() as AddressInfo).port;
+
+  try {
+    for (const extraHost of config.extraHosts) {
+      const extraServer = http.createServer(requestListener);
+      boundServers.push(extraServer);
+      await listenOne(extraServer, boundPort, extraHost);
+    }
+  } catch (err) {
+    for (const s of boundServers) {
+      s.removeAllListeners('error');
+      await closeServer(s);
+    }
+    if (ownsPool) pool.close();
+    throw err;
+  }
+
+  const formatUrl = (host: string, port: number): string => {
+    const hostPart = host.includes(':') ? `[${host}]` : host;
+    return `http://${hostPart}:${port}`;
+  };
+  const baseUrl = formatUrl(config.host, boundPort);
+  const extraBaseUrls = config.extraHosts.map((extraHost) => formatUrl(extraHost, boundPort));
 
   let closed = false;
   return {
@@ -170,15 +226,12 @@ export async function startModelGatewayServer(
     pool,
     host: config.host,
     port: boundPort,
-    baseUrl: `http://${baseUrlHost}:${boundPort}`,
+    baseUrl,
+    extraBaseUrls,
     close: async () => {
       if (closed) return;
       closed = true;
-      server.closeIdleConnections?.();
-      server.closeAllConnections?.();
-      await new Promise<void>((resolve) => {
-        server.close(() => resolve());
-      });
+      for (const s of boundServers) await closeServer(s);
       if (ownsPool) {
         pool.close();
       }

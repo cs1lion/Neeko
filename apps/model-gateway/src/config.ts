@@ -25,6 +25,7 @@ export const DEV_DEFAULT_INTERNAL_TOKEN = 'neeko-local-dev-internal-token';
 
 export interface ModelGatewayConfig {
   readonly host: string;
+  readonly extraHosts: readonly string[];
   readonly port: number;
   readonly internalToken: string;
   readonly proxyToken: string;
@@ -136,6 +137,23 @@ function parseNonNegativeInt(
     return fallback;
   }
   return parsed;
+}
+
+/**
+ * Splits a comma-separated host list, trims entries, drops empties, and
+ * de-duplicates while preserving first-seen order.
+ */
+export function parseHostList(raw: string | undefined): readonly string[] {
+  if (!raw || !raw.trim()) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const token of raw.split(',')) {
+    const trimmed = token.trim();
+    if (trimmed.length === 0 || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+  }
+  return out;
 }
 
 export function parseProxyAllowedProfiles(raw: string | undefined): ReadonlySet<string> {
@@ -292,10 +310,19 @@ export function loadModelGatewayConfig(
   env: Readonly<Record<string, string | undefined>>,
   options: LoadModelGatewayConfigOptions = {},
 ): ModelGatewayConfig {
-  const host =
-    env.NEEKO_MODEL_GATEWAY_HOST?.trim() ||
-    env.NEEKO_MODEL_PROXY_BIND?.trim() ||
-    DEFAULT_MODEL_GATEWAY_HOST;
+  const hostTokens = parseHostList(
+    env.NEEKO_MODEL_GATEWAY_HOST?.trim() || env.NEEKO_MODEL_PROXY_BIND?.trim(),
+  );
+  const host = hostTokens[0] ?? DEFAULT_MODEL_GATEWAY_HOST;
+  const sourceExtras = hostTokens.slice(1);
+  const extraEnvTokens = parseHostList(env.NEEKO_MODEL_GATEWAY_EXTRA_HOSTS);
+  const extraSeen = new Set<string>([host]);
+  const extraHosts: string[] = [];
+  for (const candidate of [...sourceExtras, ...extraEnvTokens]) {
+    if (extraSeen.has(candidate)) continue;
+    extraSeen.add(candidate);
+    extraHosts.push(candidate);
+  }
   const port = parseNonNegativeInt(
     env.NEEKO_MODEL_GATEWAY_PORT ?? env.NEEKO_MODEL_PROXY_PORT,
     DEFAULT_MODEL_GATEWAY_PORT,
@@ -332,6 +359,7 @@ export function loadModelGatewayConfig(
 
   return {
     host,
+    extraHosts,
     port,
     internalToken,
     proxyToken,
