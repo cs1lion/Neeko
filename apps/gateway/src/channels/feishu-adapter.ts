@@ -156,6 +156,97 @@ function extractString(value: unknown): string | undefined {
   return typeof value === 'string' && value.length > 0 ? value : undefined;
 }
 
+/** Default per-request Feishu HTTP timeout when the env var is unset/invalid. */
+const DEFAULT_FEISHU_HTTP_TIMEOUT_MS = 20_000;
+
+/**
+ * Parses `NEEKO_FEISHU_HTTP_TIMEOUT_MS` as a positive integer; any invalid,
+ * non-integer, or non-positive value falls back to 20_000ms.
+ */
+function readFeishuHttpTimeoutMs(): number {
+  const raw = process.env.NEEKO_FEISHU_HTTP_TIMEOUT_MS;
+  if (raw === undefined || raw.trim() === '') return DEFAULT_FEISHU_HTTP_TIMEOUT_MS;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || !Number.isInteger(parsed) || parsed <= 0) {
+    return DEFAULT_FEISHU_HTTP_TIMEOUT_MS;
+  }
+  return parsed;
+}
+
+/** Structural subset of the SDK's axios instance (no direct axios import). */
+interface FeishuHttpRequestConfig {
+  url?: string;
+  method?: string;
+  headers?: Record<string, unknown>;
+  params?: unknown;
+  data?: unknown;
+  signal?: AbortSignal;
+  timeout?: number;
+}
+
+interface FeishuHttpInterceptors {
+  request: {
+    use: (
+      onFulfilled: (config: FeishuHttpRequestConfig) => FeishuHttpRequestConfig,
+    ) => void;
+  };
+  response: {
+    use: (
+      onFulfilled: (response: unknown) => unknown,
+      onRejected: (error: unknown) => unknown,
+    ) => void;
+  };
+}
+
+interface FeishuHttpInstance {
+  interceptors: FeishuHttpInterceptors;
+}
+
+const attachedFeishuHttpInstances = new WeakSet<FeishuHttpInstance>();
+
+/**
+ * Injects an `AbortSignal.timeout(ms)` (merged with any existing signal via
+ * `AbortSignal.any`) and a matching axios `timeout` into every SDK HTTP call.
+ * The SDK forwards a plain axios config without `signal`/`timeout`, so the
+ * injection happens through request interceptors on the shared SDK HTTP
+ * instance. Abort/timeout rejections are re-labelled with a clearly diagnostic
+ * message while the original axios error fields stay intact for downstream
+ * classification; non-timeout errors are rethrown untouched.
+ */
+function attachFeishuHttpTimeout(
+  httpInstance: lark.HttpInstance,
+  timeoutMs: number,
+): void {
+  const http = httpInstance as unknown as FeishuHttpInstance;
+  if (attachedFeishuHttpInstances.has(http)) return;
+  attachedFeishuHttpInstances.add(http);
+
+  http.interceptors.request.use((config) => {
+    const timeoutSignal = AbortSignal.timeout(timeoutMs);
+    config.signal = config.signal ? AbortSignal.any([config.signal, timeoutSignal]) : timeoutSignal;
+    config.timeout = timeoutMs;
+    return config;
+  });
+
+  http.interceptors.response.use(
+    (response) => response,
+    (error: unknown) => {
+      const err = error as {
+        code?: string;
+        config?: { signal?: AbortSignal };
+      };
+      const aborted = err.config?.signal?.aborted === true;
+      const timedOut =
+        aborted || err.code === 'ECONNABORTED' || err.code === 'ERR_CANCELED';
+      if (timedOut && error instanceof Error) {
+        error.name = 'FeishuRequestTimeoutError';
+        error.message = `Feishu HTTP request timed out after ${timeoutMs}ms`;
+      }
+      throw error;
+    },
+  );
+}
+
 /**
  * Normalizes both Feishu event v2 (`header` + `event`) and the older flat
  * webhook shape into the same transport-neutral text message.
@@ -245,17 +336,21 @@ export class LarkSdkFeishuTransport implements FeishuTransport {
   private readonly appId: string;
   private readonly appSecret: string;
   private readonly domain: lark.Domain;
+  private readonly httpInstance: lark.HttpInstance;
   private wsClient: lark.WSClient | null = null;
 
   constructor(options: LarkSdkFeishuTransportOptions) {
     this.appId = options.appId;
     this.appSecret = options.appSecret;
     this.domain = options.domain === 'lark' ? lark.Domain.Lark : lark.Domain.Feishu;
+    this.httpInstance = lark.defaultHttpInstance as unknown as lark.HttpInstance;
+    attachFeishuHttpTimeout(this.httpInstance, readFeishuHttpTimeoutMs());
     this.client = new lark.Client({
       appId: this.appId,
       appSecret: this.appSecret,
       domain: this.domain,
       loggerLevel: lark.LoggerLevel.warn,
+      httpInstance: this.httpInstance,
     });
   }
 
@@ -501,6 +596,7 @@ export class LarkSdkFeishuTransport implements FeishuTransport {
       appSecret: this.appSecret,
       domain: this.domain,
       loggerLevel: lark.LoggerLevel.warn,
+      httpInstance: this.httpInstance,
     });
     this.wsClient = wsClient;
     await wsClient.start({ eventDispatcher: dispatcher });

@@ -34,6 +34,7 @@ import type { BrainTransport } from '../brain-transport.js';
 import { ChannelHub } from '../channels/channel-hub.js';
 import {
   FeishuChannelAdapter,
+  LarkSdkFeishuTransport,
   type FeishuCardActionTrigger,
   type FeishuInboundTextMessage,
   type FeishuTransport,
@@ -1458,6 +1459,98 @@ describe('Single-box Feishu HTTP webhook receiver', () => {
       expect(transport.patchedCards[0]?.messageId).toBe(sentMsgId);
     } finally {
       await removeTreeRobust(tmpDir);
+    }
+  });
+});
+
+describe('LarkSdkFeishuTransport Feishu HTTP timeout hardening', () => {
+  const TEST_TIMEOUT_MS = 30;
+
+  interface TestableFeishuHttpInstance {
+    request: (config: {
+      url?: string;
+      method?: string;
+      responseType?: string;
+      signal?: AbortSignal;
+      timeout?: number;
+    }) => Promise<unknown>;
+    interceptors: {
+      request: {
+        use: (
+          onFulfilled: (config: { signal?: AbortSignal; timeout?: number }) => {
+            signal?: AbortSignal;
+            timeout?: number;
+          },
+        ) => void;
+      };
+    };
+  }
+
+  function getHttpInstance(transport: LarkSdkFeishuTransport): TestableFeishuHttpInstance {
+    return (transport as unknown as { client: { httpInstance: TestableFeishuHttpInstance } })
+      .client.httpInstance;
+  }
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('injects an AbortSignal and the configured timeout into every SDK HTTP request', async () => {
+    vi.stubEnv('NEEKO_FEISHU_HTTP_TIMEOUT_MS', String(TEST_TIMEOUT_MS));
+    const transport = new LarkSdkFeishuTransport({
+      appId: 'cli_test_app_id',
+      appSecret: 'cli_test_app_secret',
+      domain: 'feishu',
+    });
+    const sdkHttp = getHttpInstance(transport);
+
+    let captured: { signal?: AbortSignal; timeout?: number } | undefined;
+    sdkHttp.interceptors.request.use((config) => {
+      captured = config;
+      return config;
+    });
+
+    await sdkHttp
+      .request({ url: 'http://127.0.0.1:1/', method: 'GET', responseType: 'stream' })
+      .catch(() => undefined);
+
+    expect(captured?.signal).toBeInstanceOf(AbortSignal);
+    expect(captured?.timeout).toBe(TEST_TIMEOUT_MS);
+  });
+
+  it('aborts a hung HTTP request and reports a clear, diagnostic timeout error', async () => {
+    vi.stubEnv('NEEKO_FEISHU_HTTP_TIMEOUT_MS', String(TEST_TIMEOUT_MS));
+    const transport = new LarkSdkFeishuTransport({
+      appId: 'cli_test_app_id',
+      appSecret: 'cli_test_app_secret',
+      domain: 'feishu',
+    });
+    const sdkHttp = getHttpInstance(transport);
+
+    const server = http.createServer((_req, res) => {
+      // Hold the response open; the injected timeout signal must abort it.
+      res.writeHead(200, { 'content-type': 'text/plain' });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as AddressInfo).port;
+
+    const startedAt = Date.now();
+    const outcome = await sdkHttp
+      .request({ url: `http://127.0.0.1:${port}/hang`, method: 'GET', responseType: 'stream' })
+      .then(
+        () => ({ error: null as unknown }),
+        (error: unknown) => ({ error }),
+      );
+    const elapsed = Date.now() - startedAt;
+
+    try {
+      expect(outcome.error).toBeInstanceOf(Error);
+      const err = outcome.error as Error;
+      expect(err.name).toBe('FeishuRequestTimeoutError');
+      expect(err.message).toContain(`timed out after ${TEST_TIMEOUT_MS}ms`);
+      expect(elapsed).toBeLessThan(2_000);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
 });
