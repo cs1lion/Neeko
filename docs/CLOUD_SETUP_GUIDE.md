@@ -14,11 +14,11 @@
 
 | 位置 | 允许存放的环境变量 | 禁止存放 |
 | --- | --- | --- |
-| **InstaBox Org Secrets** | `NEEKO_LLM_API_KEY`、`NEEKO_PERSONA_API_KEY`（可选双模型）、`NEEKO_GITHUB_TOKEN`（细粒度 PAT，仅授权 `api.github.com` 与白名单仓库）、`TINYFISH_API_KEY`（可选 `NEEKO_SEARCH_API_KEY`，**仅授权 `api.search.tinyfish.ai`**） | 邮箱密码、飞书/Telegram 密钥、Owner Token |
+| **InstaBox Org Secrets** | `NEEKO_LLM_API_KEY`、`NEEKO_PERSONA_API_KEY`（可选双模型）、`NEEKO_GITHUB_TOKEN`（细粒度 PAT，仅授权 `api.github.com` 与白名单仓库）、`TINYFISH_API_KEY`（可选 `NEEKO_SEARCH_API_KEY`，**仅授权 `api.search.tinyfish.ai`**）、`NEEKO_AGNES_API_KEY`（国际站）、`NEEKO_AGNES_API_KEY_CN`（中国区，独立绑定，见 §3.5） | 邮箱密码、飞书/Telegram 密钥、Owner Token |
 | **Gateway 外部托管环境变量** | `NEEKO_OWNER_TOKEN`（canonical，≥24 位；兼容旧名 `NEEKO_OWNER_ACCESS_TOKEN`）、`NEEKO_INTERNAL_TOKEN`（外置 Gateway 与 Brain 互信）、`INSTABOX_API_KEY`、`INSTABOX_MACHINE_ID`、`FEISHU_*`、`TELEGRAM_*`、`BARK_PUSH_URL`、`NEEKO_IMAP_*`、`NEEKO_SMTP_*`、`NEEKO_*_WEBHOOK_SECRET` | — |
 | **单机 `/data/neeko/runtime.env` (`chmod 600`)** | 非密钥配置（URL/端口/时区/模型名），以及**仅限单机合体**的非 443 代理凭证：`NEEKO_INTERNAL_TOKEN`、`NEEKO_OWNER_TOKEN`、`FEISHU_APP_ID/SECRET`、`FEISHU_VERIFICATION_TOKEN`、`FEISHU_ENCRYPT_KEY` | `NEEKO_LLM_API_KEY`、`NEEKO_GITHUB_TOKEN` 等 443 代理密钥 |
 
-单机合体的 `runtime.env` 由 `deploy-instabox --mode allinone` 写入，严格位于工作区沙盒目录之外（`/data/neeko/runtime.env`），文件权限 `600`。`NEEKO_LLM_API_KEY` / `NEEKO_GITHUB_TOKEN` 仍只放在 InstaBox Org Secrets，由两个 systemd 单元的 `/bin/bash -lc 'set -a && source ...'` 继承，不落盘。
+单机合体的 `runtime.env` 由 `deploy-instabox --mode allinone` 写入，严格位于工作区沙盒目录之外（`/data/neeko/runtime.env`），文件权限 `600`。`NEEKO_LLM_API_KEY` / `NEEKO_GITHUB_TOKEN` 仍只放在 InstaBox Org Secrets，由三个 systemd 单元的 `/bin/bash -lc 'set -a && source ...'` 继承，不落盘。
 
 变量命名以 canonical 为准：`NEEKO_PROVIDER_MODE`、`NEEKO_DAILY_TOKEN_BUDGET`、`NEEKO_PERSONA_BASE_URL` / `NEEKO_PERSONA_MODEL` / `NEEKO_PERSONA_API_KEY`。旧部署仍可用 `NEEKO_LLM_PROVIDER`、`NEEKO_LLM_DAILY_TOKEN_BUDGET`、`NEEKO_LLM_PERSONA_*` 作为兼容别名，但新配置不要再写旧名。
 
@@ -131,41 +131,52 @@ pnpm deploy:cloud -- --dry-run --box neeko-brain
 
 预演会打印：
 
-- 合体 bundle 文件数量（brain + gateway + `apps/client/dist`，排除 `.env`、sqlite、测试、`node_modules`）
+- 合体 bundle 文件数量（brain + gateway + model-gateway + `apps/client/dist`，排除 `.env`、sqlite、测试、`node_modules`）
 - `runtime.env` 的**键名列表**（值全部脱敏，不打印 secret）
-- `neeko-gateway.service` / `neeko-brain.service` 两个 systemd 单元
+- `neeko-gateway.service` / `neeko-brain.service` / `neeko-model-gateway.service` 三个 systemd 单元
 
 ### 3.3 正式部署
 
 ```bash
-# 先在本地构建 @neeko/client，再打包上传、安装两个 systemd 服务并做健康检查
+# 先在本地构建 @neeko/client，再打包上传、安装三个 systemd 服务并做健康检查
 pnpm deploy:cloud -- --box neeko-brain --snapshot
 ```
 
-脚本会：
+脚本会按 **备份 → staged 安装 → 原子切换 → 健康检查 → 清理** 的顺序执行，而不是直接清空 `/opt/neeko`：
 
-1. 本地执行 `pnpm --filter @neeko/client build`，把生产包 `apps/client/dist` 一并同步。
-2. 同步 `packages/protocol`、`packages/memory`、`apps/brain`、`apps/gateway`、`apps/client/dist`、`soul/` 到 `/opt/neeko`。
-3. 写入 `/data/neeko/runtime.env`（`chmod 600`，位于工作区沙盒目录之外），包含：
-   - `NEEKO_SINGLE_BOX_MODE=true`
-   - `NEEKO_BRAIN_HOST=127.0.0.1` / `NEEKO_BRAIN_PORT=4101`
-   - `NEEKO_GATEWAY_HOST=0.0.0.0` / `NEEKO_GATEWAY_PORT=4100`
-   - `NEEKO_BRAIN_URL=http://127.0.0.1:4101` / `NEEKO_GATEWAY_URL=http://127.0.0.1:4100`
-   - `NEEKO_CLIENT_DIST_DIR=/opt/neeko/apps/client/dist`
-   - `FEISHU_CONNECTION_MODE=webhook`
-   - `NEEKO_INTERNAL_TOKEN` / `NEEKO_OWNER_TOKEN` / `FEISHU_*`
-   - LLM：`NEEKO_LLM_BASE_URL` / `NEEKO_LLM_MODEL`、`NEEKO_PROVIDER_MODE`、`NEEKO_LLM_JSON_MODE`、`NEEKO_LLM_TIMEOUT_MS`、`NEEKO_DAILY_TOKEN_BUDGET`、`NEEKO_MAX_TOOL_TURNS`、`NEEKO_DREAMING_TIMEOUT_MS`、可选 `NEEKO_PERSONA_BASE_URL` / `NEEKO_PERSONA_MODEL`
-   - 工具：`NEEKO_GITHUB_ALLOWED_REPOS`、`NEEKO_WATCH_URLS`、`NEEKO_CITY_NAME` / `NEEKO_LAT` / `NEEKO_LON`、`NEEKO_SOUL_PATH`、`NEEKO_ENABLE_DEBUG_ROUTES`
-4. 安装并启动：
-   - `neeko-brain.service`：`127.0.0.1:4101`，先起 Gateway 依赖
-   - `neeko-gateway.service`：`0.0.0.0:4100`，托管 `apps/client/dist`
-5. 自动校验 `127.0.0.1:4101/internal/health` 的 `envReady` 与 `127.0.0.1:4100/api/health` 的 `{ ok: true }`。
+1. 本地执行 `pnpm --filter @neeko/client build`，把生产包 `apps/client/dist` 一并打包。
+2. **部署前备份**：备份目录 `/data/neeko/backups/pre-deploy-<ts>/` 只收纳 `/data/neeko` 下 SQLite 在线备份、`runtime.env` / `runtime.voice.env` 与 `/etc/systemd/system/neeko-*.service`；旧 `/opt/neeko` 代码树不在此归档（swap 时保留为 `/opt/neeko.old`）。随后做一次 best-effort `instabox snapshot save`（`--no-pre-snapshot` 可跳过快照步骤，备份目录仍会生成）。
+3. **staged 安装**：bundle 先解到 `/opt/neeko.new` 并在其中 `pnpm install --frozen-lockfile`，不触碰正在运行的 `/opt/neeko`。
+4. **原子切换**：健康检查通过前，旧树保留为 `/opt/neeko.old`；新树就绪后 swap 为 `/opt/neeko`，写入 `/data/neeko/runtime.env`（`chmod 600`，位于工作区沙盒目录之外）并安装三个 unit。
+5. **健康检查**：校验 `127.0.0.1:4101/internal/health` 的 `envReady`、`127.0.0.1:4102/health` 的 `{ ok: true }` 与 `127.0.0.1:4100/api/health` 的 `{ ok: true }`；全绿后清理 `/opt/neeko.old`（staged 已切为 `/opt/neeko`）。
+6. **失败回滚**：回滚针对 swap 之后的步骤——swap 前失败不会触碰线上树；swap 后若健康检查不通过，由 `/opt/neeko.old` 恢复旧树、从备份目录恢复 `runtime.env` / `runtime.voice.env` / unit 并重启对应服务，现场保留供排查。
+7. **部署台账**：`/opt/neeko/.deploy-meta.json` 记录 `commit`、`deployedAt`、`mode`（allinone / 其他），便于核对现网版本与回滚定位。
+
+`runtime.env` 包含：
+
+- `NEEKO_SINGLE_BOX_MODE=true`
+- `NEEKO_BRAIN_HOST=127.0.0.1` / `NEEKO_BRAIN_PORT=4101`
+- `NEEKO_GATEWAY_HOST=0.0.0.0` / `NEEKO_GATEWAY_PORT=4100`
+- `NEEKO_BRAIN_URL=http://127.0.0.1:4101` / `NEEKO_GATEWAY_URL=http://127.0.0.1:4100`
+- `NEEKO_MODEL_GATEWAY_HOST=127.0.0.1` / `NEEKO_MODEL_GATEWAY_PORT=4102` / `NEEKO_MODEL_GATEWAY_URL=http://127.0.0.1:4102` / `NEEKO_MODEL_GATEWAY_EXTRA_HOSTS=<Tailscale IP>`
+- `NEEKO_CLIENT_DIST_DIR=/opt/neeko/apps/client/dist`
+- `FEISHU_CONNECTION_MODE=webhook`
+- `NEEKO_INTERNAL_TOKEN` / `NEEKO_OWNER_TOKEN` / `FEISHU_*`
+- LLM：`NEEKO_LLM_BASE_URL` / `NEEKO_LLM_MODEL`、`NEEKO_PROVIDER_MODE`、`NEEKO_LLM_JSON_MODE`、`NEEKO_LLM_TIMEOUT_MS`、`NEEKO_DAILY_TOKEN_BUDGET`、`NEEKO_MAX_TOOL_TURNS`、`NEEKO_DREAMING_TIMEOUT_MS`、可选 `NEEKO_PERSONA_BASE_URL` / `NEEKO_PERSONA_MODEL`
+- 工具：`NEEKO_GITHUB_ALLOWED_REPOS`、`NEEKO_WATCH_URLS`、`NEEKO_CITY_NAME` / `NEEKO_LAT` / `NEEKO_LON`、`NEEKO_SOUL_PATH`、`NEEKO_ENABLE_DEBUG_ROUTES`
+
+三个 unit 与监听：
+
+- `neeko-model-gateway.service`：`127.0.0.1:4102`（+ `EXTRA_HOSTS` 白名单），`After=network-online.target tailscaled.service`。
+- `neeko-brain.service`：`127.0.0.1:4101`，依赖 model-gateway / gateway 就绪后启动。
+- `neeko-gateway.service`：`0.0.0.0:4100`，托管 `apps/client/dist`。
 
 可选参数：
 
 ```bash
 pnpm deploy:cloud -- --box neeko-brain --dry-run
 pnpm deploy:cloud -- --box neeko-brain --snapshot
+pnpm deploy:cloud -- --box neeko-brain --no-pre-snapshot
 pnpm deploy:cloud -- --box neeko-brain --skip-client-build
 ```
 
@@ -206,6 +217,21 @@ NEEKO_DREAMING_TIMEOUT_MS=25000
 NEEKO_PERSONA_BASE_URL=
 NEEKO_PERSONA_MODEL=
 
+# Central model gateway (:4102, loopback; EXTRA_HOSTS is Tailscale/intranet only)
+NEEKO_MODEL_GATEWAY_HOST=127.0.0.1
+NEEKO_MODEL_GATEWAY_PORT=4102
+NEEKO_MODEL_GATEWAY_URL=http://127.0.0.1:4102
+# NEEKO_MODEL_GATEWAY_EXTRA_HOSTS=100.104.222.121
+
+# Agnes dual-region (keys stay in Org Secrets; values are placeholders here)
+NEEKO_AGNES_BASE_URL_INTL=https://apihub.agnes-ai.com
+NEEKO_AGNES_BASE_URL_CN=https://api.agnes-ai.cn
+# NEEKO_AGNES_API_KEY=            # INTL key (default apihub.agnes-ai.com)
+# NEEKO_AGNES_API_KEY_CN=         # CN key, independently bound to api.agnes-ai.cn
+
+# Voice LLM route: auto | gateway | direct (see §3.5)
+NEEKO_VOICE_LLM_ROUTE=auto
+
 # Optional non-secret tools / debug
 NEEKO_GITHUB_ALLOWED_REPOS=cs1lion/Neeko
 NEEKO_WATCH_URLS=
@@ -227,6 +253,26 @@ FEISHU_VERIFICATION_TOKEN=<token>
 `NEEKO_LLM_API_KEY`、`NEEKO_PERSONA_API_KEY`、`NEEKO_GITHUB_TOKEN` 只放 InstaBox Org Secrets，不写进 `runtime.env`。
 
 > 单机合体的 `runtime.env` 不写入 IMAP/SMTP App Password，也不自动开启 `NEEKO_ENABLE_EMAIL_TOOL`；邮箱工具继续走「Gateway 外置 + InstaBox Brain」形态（见第 5 节）。
+
+### 3.5 模型网关、Agnes 双区与语音路由治理
+
+**监听与暴露**：
+
+- `neeko-model-gateway` 默认只绑 `127.0.0.1:4102`；`NEEKO_MODEL_GATEWAY_EXTRA_HOSTS` 逗号分隔追加 Tailscale / 私网 IP 白名单（如 `100.104.222.121`）。Cloudflare Worker / 阿里云 FC 门房经 Tailscale 回源到盒子；**不要把 4102、4101 暴露到公网**。
+- `NEEKO_MODEL_PROXY_TOKEN` 与 `NEEKO_INTERNAL_TOKEN` 不同：仅放行 `/v1/*` 白名单 profile，访问 `/internal/*`、`/health/quota`、decision profile 返回 403。
+
+**Agnes 双区 Secret**：
+
+- `NEEKO_AGNES_API_KEY` 绑国际站 `apihub.agnes-ai.com`（旧别名 `NEEKO_AGNES_API_KEY_INTL` 仍读）；`NEEKO_AGNES_API_KEY_CN` 独立绑 `api.agnes-ai.cn`。
+- 未绑 CN key 时，CN 通道回退复用共享 key；单区 401/403 按区域退避重试，不再整轮误杀。显式 `NEEKO_AGNES_BASE_URL_CN` 兼容复用共享 key。
+- 400 / 422 等请求体错误不重试；错误日志里的签名 / Key 一律脱敏。
+
+**语音 LLM 路由（`NEEKO_VOICE_LLM_ROUTE=auto|gateway|direct`）**：
+
+- `auto`（缺省）：配了专用语音 `NEEKO_VOICE_LLM_BASE_URL` + `NEEKO_VOICE_LLM_API_KEY` 时直连豁免、保 TTFT；未配专用语音 key 时，文本 / 视觉经 `:4102`，带 `x-neeko-profile: text.reason | vision`。
+- `gateway`：即使有专用 key 也强制走 `:4102`。
+- `direct`：强制直连专用 / 基础模型（TTFT 豁免，不带网关头）。
+- ASR、TTS、Agnes Video **不经** `:4102`；Fast Decision 走 `/internal/decision`。
 
 ---
 

@@ -12,12 +12,15 @@ Neeko is an always-on 3D digital lifeform (`instabox.sh` or local) across a mobi
 - **Green Gate**: `pnpm typecheck && pnpm test` (cross-app chains tested against real servers in `tests/integration/`, never mocked contracts).
 1. `packages/protocol` — Zod schemas, mood/moment engines & provider interfaces. **Zero** network I/O or AI vendor SDKs.
 2. `packages/memory` — Markdown/YAML durable memory & `Dreaming`. 100% offline unit-testable without LLMs.
-3. `apps/client` — Mobile/iOS 3D VRM app (R3F + `@pixiv/three-vrm`). **Never** import AI vendor SDKs, OTel SDKs (use local `createW3CTraceparent()`), or secrets. Read [apps/client/AGENTS.md](apps/client/AGENTS.md).
-4. `apps/gateway` — Public edge server (auth/CSRF, `ChannelHub`, `/ws`, `/ws/voice`, wake/cron). Read [apps/gateway/AGENTS.md](apps/gateway/AGENTS.md).
-5. `apps/brain` — Cognitive core (`node:sqlite`, dual brain, SSRF-pinned tools, Dreaming). **Never** persist raw third-party keys. Read [apps/brain/AGENTS.md](apps/brain/AGENTS.md).
-6. `apps/mcp-host` — Physically isolated MCP remote-task host (`deploy/mcp-host/docker-compose.yml`): `tasks.*` control-plane only (model uses `remote_task.*`); `coding-sandbox` vs `browser-runtime` strictly segregated (3-tier `BrowserActionPolicy`, denylist-backed `sanitizeChildEnv`). Details in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-7. `packages/telemetry` — OTel Node tracer + per-service JSONL + optional OTLP + redaction (Gateway/Brain/MCP Host only; zero AI vendor SDKs).
-8. `soul/` & `devlog/` — Persona files & optional Notion-synced notes (`pnpm devlog:sync`).
+3. `packages/model-pool` — Multi-key quota pool: model/key rotation, PerDay vs PerMinute failover, primary `NEEKO_LLM_*` fallback. Depends on `protocol`; zero app/network coupling.
+4. `apps/client` — Mobile/iOS 3D VRM app (R3F + `@pixiv/three-vrm`). **Never** import AI vendor SDKs, OTel SDKs (use local `createW3CTraceparent()`), or secrets. Read [apps/client/AGENTS.md](apps/client/AGENTS.md).
+5. `apps/gateway` — Public edge server (auth/CSRF, `ChannelHub`, `/ws`, `/ws/voice`, wake/cron). Read [apps/gateway/AGENTS.md](apps/gateway/AGENTS.md).
+6. `apps/brain` — Cognitive core (`node:sqlite`, dual brain, SSRF-pinned tools, Dreaming). **Never** persist raw third-party keys. Read [apps/brain/AGENTS.md](apps/brain/AGENTS.md).
+7. `apps/mcp-host` — Physically isolated MCP remote-task host (`deploy/mcp-host/docker-compose.yml`): `tasks.*` control-plane only (model uses `remote_task.*`); `coding-sandbox` vs `browser-runtime` strictly segregated (3-tier `BrowserActionPolicy`, denylist-backed `sanitizeChildEnv`). Details in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+8. `apps/model-gateway` — Central model quota gateway (`:4102`): single `model-pool.sqlite`, profile routing, dual-token `timingSafeEqual`; loopback default, `EXTRA_HOSTS` Tailscale/intranet whitelist only, never public.
+9. `packages/telemetry` — OTel Node tracer + per-service JSONL + optional OTLP + redaction (Gateway/Brain/MCP Host only; zero AI vendor SDKs).
+10. `packages/live2d` · `packages/rendering-core` · `packages/vrm-adapter` · `apps/rendering-lab` · `apps/showcase` — 2D/3D presentation adapters, LookDev bench & zero-key showcase shell; isolated from three/React/VRM, zero backend secrets.
+11. `soul/` & `devlog/` — Persona files & optional Notion-synced notes (`pnpm devlog:sync`).
 
 ## Non-Negotiable Engineering Rules
 1. **表现力优先 (Expressiveness First)**: `dt <= 50ms`, zero-alloc `useFrame`, and `DC`/`TRI`/`fps` exist as observation guardrails for mobile smoothness — **never** use them to strip aliveness or micro-expressions.
