@@ -67,6 +67,9 @@ function buildSafeFallbackUtterance(facts: readonly ToolFact[]): string {
   if (first.category === 'user_chat') {
     return `刚才脑子卡了一下，话没组织好（「${brief}」）——主人再发我一遍，我马上接上。`;
   }
+  if (first.category === 'llm_unavailable') {
+    return `现在模型通道有点挤或暂时连不上（${brief}），我先把你这条消息记下了，稍等一下再找我我就接上～`;
+  }
   return `刚帮主人处理完这一步（${brief}）。接下来要怎么推进你拍个板就好。`;
 }
 
@@ -125,6 +128,21 @@ export class StubPersonaProvider implements PersonaExpressionProvider {
         avatarCommand: {
           ...baseCmd,
           expressions: { ...baseCmd.expressions, pout: 0.55, neutral: 0.3, happy: 0 },
+          gesture: 'shrug',
+        },
+        channel: 'im',
+        priority: 'normal',
+        suggestedMoment: activeMoment,
+      };
+    }
+
+    const llmUnavailableFact = input.facts.find((f) => f.category === 'llm_unavailable');
+    if (llmUnavailableFact) {
+      return {
+        utterance: `现在模型通道有点挤或暂时连不上（${summarizeForOwner(llmUnavailableFact.summary, 80)}），我先把你这条消息记下了，稍等一下再找我我就接上～`,
+        avatarCommand: {
+          ...baseCmd,
+          expressions: { ...baseCmd.expressions, pout: 0.4, neutral: 0.4, happy: 0 },
           gesture: 'shrug',
         },
         channel: 'im',

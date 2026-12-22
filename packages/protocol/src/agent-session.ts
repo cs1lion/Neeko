@@ -7,7 +7,7 @@ import { RemoteTaskArtifactRefSchema } from './remote-task.js';
  * Pure schema + port definitions only: zero network I/O and zero AI vendor SDK imports.
  */
 
-export const AgentSessionModeSchema = z.enum(['coding', 'research', 'browser', 'self_dev']);
+export const AgentSessionModeSchema = z.enum(['coding', 'research', 'browser', 'self_dev', 'media']);
 export type AgentSessionMode = z.infer<typeof AgentSessionModeSchema>;
 
 export const AgentSessionStatusSchema = z.enum([

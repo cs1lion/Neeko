@@ -62,14 +62,52 @@ export type RemoteTaskStore = Pick<
   | 'transitionRemoteTaskStatus'
   | 'transitionRemoteTaskToWaitingApproval'
   | 'getRemoteTask'
+  | 'getRemoteTaskByRequestId'
   | 'expireStaleRemoteTasks'
   | 'listActiveRemoteTasks'
 >;
+
+export interface ExternalAsyncOutboxMedia {
+  readonly kind: 'video';
+  readonly jobId: string;
+  readonly fileName: string;
+  readonly sha256: string;
+  readonly byteLength: number;
+  readonly durationSec?: number;
+}
+
+export interface ExternalAsyncJobPollResult {
+  readonly status: RemoteTask['status'];
+  readonly summary: string;
+  readonly artifactRefs?: readonly RemoteTaskArtifactRef[];
+  readonly errorMessage?: string;
+  readonly costUsdMicros?: number;
+  readonly outboxMedia?: ExternalAsyncOutboxMedia;
+}
+
+export interface ExternalAsyncJobDriver {
+  readonly hostId: string;
+  readonly domain: RemoteTask['domain'];
+  pollJob(task: RemoteTask): Promise<ExternalAsyncJobPollResult>;
+  cancelJob?(task: RemoteTask, reason?: string): Promise<void>;
+}
+
+export interface RegisterExternalTaskParams {
+  readonly requestId?: string;
+  readonly hostId: string;
+  readonly toolName: string;
+  readonly domain: RemoteTask['domain'];
+  readonly summary: string;
+  readonly ttlMs?: number;
+  readonly traceparent?: string;
+}
 
 export interface RemoteTaskCoordinatorOptions {
   readonly brainStore: RemoteTaskStore;
   /** Multi-host registry (Slice M-1). Takes precedence over legacy `mcpPlugin`/`hostId`. */
   readonly hostRegistry?: HostRegistry;
+  /** External async HTTP API job drivers (e.g. Agnes Video) sharing the SQLite ledger. */
+  readonly externalDrivers?: readonly ExternalAsyncJobDriver[];
   /** Legacy single-host control caller (kept for backward compatibility & unit tests). */
   readonly mcpPlugin?: McpActionCaller | null;
   readonly clock?: Clock;
@@ -126,11 +164,13 @@ export type RemoteTaskNotifyKind =
 export interface RemoteTaskNotifyMessage {
   readonly kind: RemoteTaskNotifyKind;
   readonly jobId: string;
+  readonly domain?: RemoteTask['domain'];
   readonly summary: string;
   readonly priority: 'low' | 'normal' | 'high';
   readonly approvalId?: string | null;
   readonly artifactRefs?: readonly RemoteTaskArtifactRef[];
   readonly errorMessage?: string | null;
+  readonly outboxMedia?: ExternalAsyncOutboxMedia;
 }
 
 export type RemoteTaskNotify = (message: RemoteTaskNotifyMessage) => void;
@@ -256,11 +296,15 @@ export class RemoteTaskCoordinator {
   private readonly progressNotifyIntervalMs: number;
   private readonly projectionBus: UnifiedProjectionBusPort | null;
   private readonly tracer?: Tracer;
+  private readonly externalDrivers = new Map<string, ExternalAsyncJobDriver>();
   private lastProgressNotifyAtMs = new Map<string, number>();
 
   constructor(options: RemoteTaskCoordinatorOptions) {
     this.brainStore = options.brainStore;
     this.clock = options.clock ?? systemClock;
+    for (const driver of options.externalDrivers ?? []) {
+      this.externalDrivers.set(driver.hostId, driver);
+    }
     this.failoverCooldownMs = Math.max(1_000, Math.floor(options.failoverCooldownMs ?? 60_000));
     if (options.hostRegistry) {
       this.hostRegistry = options.hostRegistry;
@@ -845,7 +889,111 @@ export class RemoteTaskCoordinator {
   // Sticky existing-job control (INV-01: strictly routes to task.hostId)
   // ---------------------------------------------------------------------------
 
+  public hasActiveExternalTasks(): boolean {
+    if (this.externalDrivers.size === 0) return false;
+    return this.brainStore
+      .listActiveRemoteTasks()
+      .some((task) => this.externalDrivers.has(task.hostId));
+  }
+
+  /**
+   * Registers an external async HTTP API job (e.g. video generation) on the
+   * same durable `remote_tasks` + `agent_sessions` ledger as MCP tasks.
+   * Deduplicates strictly by `requestId`.
+   */
+  public registerExternalTask(params: RegisterExternalTaskParams): SubmitRemoteTaskResult {
+    if (!this.externalDrivers.has(params.hostId)) {
+      throw new Error(`Unknown external async job driver "${params.hostId}"`);
+    }
+    const requestId = params.requestId?.trim() || crypto.randomUUID();
+    const existing = this.brainStore.getRemoteTaskByRequestId(requestId);
+    if (existing) {
+      return {
+        jobId: existing.jobId,
+        requestId: existing.requestId,
+        hostId: existing.hostId,
+        status: existing.status,
+        summary: existing.summary,
+        created: false,
+      };
+    }
+
+    const nowMs = this.clock.nowMs();
+    const nowIso = new Date(nowMs).toISOString();
+    const ttlMs = params.ttlMs ?? this.defaultTtlMs;
+    const task: RemoteTask = RemoteTaskSchema.parse({
+      jobId: `job_${nowMs}_${crypto.randomBytes(4).toString('hex')}`,
+      requestId,
+      hostId: params.hostId,
+      toolName: params.toolName,
+      domain: params.domain,
+      status: 'queued',
+      summary: params.summary,
+      artifactRefs: [],
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      expiresAt: new Date(nowMs + ttlMs).toISOString(),
+      ...(params.traceparent ? { traceparent: params.traceparent } : {}),
+    });
+
+    const { task: persisted, session, created } = this.brainStore.createRemoteTaskWithSession(
+      task,
+      (committed) => this.buildAgentSessionRecord(committed, {}, null),
+    );
+    if (created) {
+      this.emitSessionStarted(session);
+    }
+    return {
+      jobId: persisted.jobId,
+      requestId: persisted.requestId,
+      hostId: persisted.hostId,
+      status: persisted.status,
+      summary: persisted.summary,
+      created,
+    };
+  }
+
+  public failExternalTask(
+    jobId: string,
+    summary: string,
+    errorMessage: string,
+  ): RemoteTask | null {
+    const localTask = this.brainStore.getRemoteTask(jobId);
+    if (!localTask || !this.externalDrivers.has(localTask.hostId)) {
+      return localTask;
+    }
+    const { applied, task } = this.brainStore.transitionRemoteTaskStatus(jobId, 'failed', {
+      summary,
+      errorMessage,
+    });
+    if (applied && task) {
+      const linked = this.brainStore.getAgentSessionByJobId(task.jobId);
+      if (linked) {
+        this.brainStore.upsertAgentSession({
+          ...linked,
+          status: 'failed',
+          summary: task.summary,
+          errorMessage: task.errorMessage ?? errorMessage,
+          updatedAt: task.updatedAt,
+          endedAt: linked.endedAt ?? task.updatedAt,
+        });
+      }
+    }
+    return task;
+  }
+
   public async getStatus(jobId: string): Promise<RemoteTaskStatusOutput> {
+    const localTask = this.brainStore.getRemoteTask(jobId);
+    if (localTask && this.externalDrivers.has(localTask.hostId)) {
+      return RemoteTaskStatusOutputSchema.parse({
+        jobId: localTask.jobId,
+        status: localTask.status,
+        summary: localTask.summary,
+        artifactRefs: localTask.artifactRefs,
+        ...(localTask.errorMessage ? { errorMessage: localTask.errorMessage } : {}),
+        updatedAt: localTask.updatedAt,
+      });
+    }
     const { host } = this.resolveStickyHostForJob(jobId, 'tasks.status');
     const { raw } = await this.callControlActionRawOnHost(host, 'tasks.status', { jobId });
     return RemoteTaskStatusOutputSchema.parse(raw);
@@ -872,6 +1020,30 @@ export class RemoteTaskCoordinator {
 
   public async cancelTask(jobId: string, reason?: string): Promise<{ cancelled: boolean; task: RemoteTask | null }> {
     const input = RemoteTaskCancelInputSchema.parse({ jobId, reason });
+    const localTask = this.brainStore.getRemoteTask(input.jobId);
+    if (localTask && this.externalDrivers.has(localTask.hostId)) {
+      if (localTask.status === 'completed' || localTask.status === 'failed' || localTask.status === 'cancelled') {
+        return { cancelled: false, task: localTask };
+      }
+      const driver = this.externalDrivers.get(localTask.hostId)!;
+      await driver.cancelJob?.(localTask, reason);
+      const { applied, task } = this.brainStore.transitionRemoteTaskStatus(input.jobId, 'cancelled', {
+        summary: reason ? `主人取消了任务：${reason}` : '主人取消了任务',
+      });
+      if (applied && task) {
+        const linked = this.brainStore.getAgentSessionByJobId(task.jobId);
+        if (linked) {
+          this.brainStore.upsertAgentSession({
+            ...linked,
+            status: 'cancelled',
+            summary: task.summary,
+            updatedAt: task.updatedAt,
+            endedAt: linked.endedAt ?? task.updatedAt,
+          });
+        }
+      }
+      return { cancelled: applied, task };
+    }
     const { host } = this.resolveStickyHostForJob(input.jobId, 'tasks.cancel');
     const ack = await this.callControlActionOnHost(host, 'tasks.cancel', input);
     if (!ack.accepted || (ack.status !== 'cancelled' && ack.status !== 'failed')) {
@@ -924,7 +1096,8 @@ export class RemoteTaskCoordinator {
   public async reconcileActiveTasks(
     notify?: RemoteTaskNotify,
   ): Promise<{ expired: RemoteTask[]; reconciled: number }> {
-    if (!this.hostRegistry || this.hostRegistry.size === 0) {
+    const hasMcpHosts = this.hostRegistry !== null && this.hostRegistry.size > 0;
+    if (!hasMcpHosts && this.externalDrivers.size === 0) {
       return { expired: [], reconciled: 0 };
     }
 
@@ -936,16 +1109,68 @@ export class RemoteTaskCoordinator {
     }
 
     const nowMs = this.clock.nowMs();
-    const stale = activeTasks.filter(
-      (task) =>
-        (task.expiresAt && Date.parse(task.expiresAt) <= nowMs) ||
-        nowMs - Date.parse(task.updatedAt) >= this.stalePollAfterMs,
-    );
+    const externalActive = activeTasks.filter((task) => this.externalDrivers.has(task.hostId));
+    const mcpStale = hasMcpHosts
+      ? activeTasks.filter(
+          (task) =>
+            !this.externalDrivers.has(task.hostId) &&
+            ((task.expiresAt && Date.parse(task.expiresAt) <= nowMs) ||
+              nowMs - Date.parse(task.updatedAt) >= this.stalePollAfterMs),
+        )
+      : [];
 
     let reconciled = 0;
-    for (const task of stale) {
+
+    // 1. External async HTTP API drivers (e.g. Agnes Video): driver gates backoff via nextPollAtMs.
+    for (const task of externalActive) {
+      const driver = this.externalDrivers.get(task.hostId)!;
       try {
-        const host = this.hostRegistry.getHost(task.hostId);
+        const result = await driver.pollJob(task);
+        if (result.status === task.status) {
+          if (result.summary !== task.summary) {
+            this.brainStore.transitionRemoteTaskStatus(task.jobId, task.status, {
+              summary: result.summary,
+              ...(result.costUsdMicros !== undefined ? { costUsdMicros: result.costUsdMicros } : {}),
+            });
+          }
+          continue;
+        }
+        const { applied, task: updated } = this.brainStore.transitionRemoteTaskStatus(
+          task.jobId,
+          result.status,
+          {
+            summary: result.summary,
+            ...(result.artifactRefs ? { artifactRefs: [...result.artifactRefs] } : {}),
+            errorMessage: result.status === 'completed' ? null : (result.errorMessage ?? task.errorMessage ?? null),
+            ...(result.costUsdMicros !== undefined ? { costUsdMicros: result.costUsdMicros } : {}),
+          },
+        );
+        if (!applied || !updated) continue;
+        const rawKind = statusToEventKind(updated.status);
+        const notifyKind: RemoteTaskNotifyKind =
+          rawKind === 'need_approval' ? 'waiting_approval' : rawKind;
+        notify?.({
+          kind: notifyKind,
+          jobId: updated.jobId,
+          domain: updated.domain,
+          summary: updated.summary,
+          priority: updated.status === 'failed' ? 'high' : 'normal',
+          artifactRefs: updated.artifactRefs,
+          errorMessage: updated.errorMessage ?? null,
+          ...(result.outboxMedia ? { outboxMedia: result.outboxMedia } : {}),
+        });
+        reconciled += 1;
+      } catch (err) {
+        console.warn(
+          `[brain] external async job reconcile failed for ${task.jobId}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+
+    // 2. MCP remote task hosts (existing sticky tasks.status catch-up).
+    for (const task of mcpStale) {
+      try {
+        const host = this.hostRegistry!.getHost(task.hostId);
         if (!host || host.driver !== 'mcp_task_host') {
           console.warn(
             `[brain] remote task ${task.jobId} targets unknown/non-task host ${task.hostId}; skipping reconcile (fail-closed)`,
@@ -1127,6 +1352,8 @@ function mapRemoteTaskToSessionMode(
       return 'browser';
     case 'general':
       return 'research';
+    case 'media':
+      return 'media';
   }
 }
 
@@ -1152,6 +1379,8 @@ export interface RemoteTaskReconcileSchedulerOptions {
   readonly hasActiveTasks: () => boolean;
   readonly reconcile: () => Promise<unknown>;
   readonly intervalMs: number;
+  /** Optional dynamic interval hook (e.g. faster polling when external video jobs are active). */
+  readonly getIntervalMs?: () => number;
   readonly projectionBus?: UnifiedProjectionBusPort;
   readonly onError?: (err: unknown) => void;
 }
@@ -1166,9 +1395,11 @@ export class RemoteTaskReconcileScheduler {
   private readonly hasActiveTasks: () => boolean;
   private readonly reconcile: () => Promise<unknown>;
   private readonly intervalMs: number;
+  private readonly getIntervalMs?: () => number;
   private readonly onError?: (err: unknown) => void;
 
   private timer: ReturnType<typeof setInterval> | null = null;
+  private activeIntervalMs: number | null = null;
   private runningTick = false;
   private disposed = false;
   private unsubscribeBus: (() => void) | null = null;
@@ -1177,6 +1408,7 @@ export class RemoteTaskReconcileScheduler {
     this.hasActiveTasks = options.hasActiveTasks;
     this.reconcile = options.reconcile;
     this.intervalMs = Math.max(50, Math.floor(options.intervalMs));
+    this.getIntervalMs = options.getIntervalMs;
     this.onError = options.onError;
     if (options.projectionBus) {
       this.unsubscribeBus = options.projectionBus.subscribe(() => {
@@ -1189,24 +1421,34 @@ export class RemoteTaskReconcileScheduler {
     return this.timer !== null;
   }
 
+  private resolveTargetIntervalMs(): number {
+    const raw = this.getIntervalMs ? this.getIntervalMs() : this.intervalMs;
+    return Math.max(50, Math.floor(raw));
+  }
+
   public syncRunningState(): boolean {
     if (this.disposed) {
       this.stop();
       return false;
     }
     if (this.hasActiveTasks()) {
-      this.start();
+      const targetMs = this.resolveTargetIntervalMs();
+      if (this.timer !== null && this.activeIntervalMs !== targetMs) {
+        this.stop();
+      }
+      this.start(targetMs);
     } else {
       this.stop();
     }
     return this.timer !== null;
   }
 
-  private start(): void {
+  private start(intervalMs: number): void {
     if (this.timer !== null || this.disposed) return;
+    this.activeIntervalMs = intervalMs;
     this.timer = setInterval(() => {
       void this.tickOnce();
-    }, this.intervalMs);
+    }, intervalMs);
     this.timer.unref?.();
   }
 
@@ -1214,6 +1456,7 @@ export class RemoteTaskReconcileScheduler {
     if (this.timer === null) return;
     clearInterval(this.timer);
     this.timer = null;
+    this.activeIntervalMs = null;
   }
 
   public async tickOnce(): Promise<void> {

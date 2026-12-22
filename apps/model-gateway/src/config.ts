@@ -14,6 +14,7 @@ export const DEFAULT_MODEL_GATEWAY_HOST = '127.0.0.1';
 export const DEFAULT_MODEL_GATEWAY_PORT = 4102;
 export const DEFAULT_MAX_BODY_BYTES = 4 * 1024 * 1024; // 4 MiB
 export const DEFAULT_CHAT_TIMEOUT_MS = 60_000;
+export const DEFAULT_CHAT_TOTAL_DEADLINE_MS = 45_000;
 export const DEFAULT_CHAT_MAX_ATTEMPTS = 6;
 export const DEFAULT_RPM_WAIT_BUDGET_MS = 1_500;
 export const DEFAULT_DECISION_DEADLINE_MS = 220;
@@ -31,6 +32,7 @@ export interface ModelGatewayConfig {
   readonly dbPath: string;
   readonly maxBodyBytes: number;
   readonly chatTimeoutMs: number;
+  readonly chatTotalDeadlineMs: number;
   readonly chatMaxAttempts: number;
   readonly rpmWaitBudgetMs: number;
   readonly decisionDeadlineMs: number;
@@ -345,6 +347,12 @@ export function loadModelGatewayConfig(
       env.NEEKO_MODEL_GATEWAY_CHAT_TIMEOUT_MS,
       DEFAULT_CHAT_TIMEOUT_MS,
       100,
+      300_000,
+    ),
+    chatTotalDeadlineMs: parsePositiveInt(
+      env.NEEKO_MODEL_GATEWAY_CHAT_TOTAL_DEADLINE_MS,
+      DEFAULT_CHAT_TOTAL_DEADLINE_MS,
+      1_000,
       300_000,
     ),
     chatMaxAttempts: parsePositiveInt(

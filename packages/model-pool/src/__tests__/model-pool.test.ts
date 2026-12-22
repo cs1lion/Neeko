@@ -320,4 +320,32 @@ describe('ModelPool & Error Classifier', () => {
     expect(l2.lane.laneId).not.toBe(l1.lane.laneId);
     l2.release({ ok: true });
   });
+
+  it('enters cooldown after 2 consecutive transient failures', () => {
+    const clock = createClock(Date.parse('2026-12-20T18:00:00Z'));
+    const pool = new ModelPool({ config: BASE_CONFIG, clock });
+
+    const first = pool.acquire({ profile: 'text.reason' });
+    first.release({
+      ok: false,
+      error: { errorClass: 'transient', httpStatus: 503, reason: 'upstream_503' },
+    });
+    const afterFirst = pool
+      .getSnapshot()
+      .profiles['text.reason']!.find((l) => l.laneId === first.lane.laneId)!;
+    expect(afterFirst.state).toBe('ready');
+    expect(afterFirst.consecutiveFailures).toBe(1);
+
+    const second = pool.acquire({ profile: 'text.reason' });
+    expect(second.lane.laneId).toBe(first.lane.laneId);
+    second.release({
+      ok: false,
+      error: { errorClass: 'transient', httpStatus: 503, reason: 'upstream_503' },
+    });
+    const afterSecond = pool
+      .getSnapshot()
+      .profiles['text.reason']!.find((l) => l.laneId === first.lane.laneId)!;
+    expect(afterSecond.state).toBe('cooldown');
+    expect(afterSecond.consecutiveFailures).toBe(2);
+  });
 });

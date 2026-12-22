@@ -112,6 +112,7 @@ function createTestConfig(overrides: Partial<ModelGatewayConfig> = {}): ModelGat
     dbPath: ':memory:',
     maxBodyBytes: 256 * 1024,
     chatTimeoutMs: 5_000,
+    chatTotalDeadlineMs: 45_000,
     chatMaxAttempts: 6,
     rpmWaitBudgetMs: 250,
     decisionDeadlineMs: 220,
@@ -798,5 +799,41 @@ describe('@neeko/model-gateway central quota proxy (:4102)', () => {
     });
     expect(capRes.status).toBe(503);
     expect(errAttempts).toBe(2);
+  });
+
+  it('caps chat failover attempts within chatTotalDeadlineMs when upstreams stall', async () => {
+    let hungAttempts = 0;
+    const gw = await startModelGatewayServer({
+      config: createTestConfig({
+        chatTimeoutMs: 5_000,
+        chatTotalDeadlineMs: 1_000,
+        chatMaxAttempts: 6,
+      }),
+      fetchFn: (async (_input: string | URL | Request, init?: RequestInit) => {
+        hungAttempts += 1;
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener(
+            'abort',
+            () => reject(new DOMException('TimeoutError', 'TimeoutError')),
+            { once: true },
+          );
+        });
+      }) as typeof fetch,
+    });
+    handles.push(gw);
+
+    const t0 = Date.now();
+    const res = await fetch(`${gw.baseUrl}/v1/chat/completions`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${INTERNAL_TOKEN}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ model: 'text.reason', messages: [{ role: 'user', content: 'hi' }] }),
+    });
+    const elapsedMs = Date.now() - t0;
+    expect(res.status).toBe(503);
+    expect(hungAttempts).toBe(1);
+    expect(elapsedMs).toBeLessThan(3_000);
   });
 });

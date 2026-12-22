@@ -1,5 +1,7 @@
 import crypto from 'node:crypto';
 import http from 'node:http';
+import { Readable } from 'node:stream';
+import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 import type { AddressInfo } from 'node:net';
 import { trace } from '@opentelemetry/api';
 import {
@@ -941,6 +943,49 @@ export class GatewayServer {
       }
 
       if (this.onExtraRoute && (await this.onExtraRoute(req, res, url))) {
+        return;
+      }
+
+      const mediaArtifact =
+        /^\/api\/artifacts\/media\/(job_\d+_[a-f0-9]{8})\/([a-zA-Z0-9._-]+\.(?:mp4|webm|png|jpg|jpeg|webp))$/.exec(
+          url.pathname,
+        );
+      if (method === 'GET' && mediaArtifact) {
+        const sig = url.searchParams.get('sig');
+        const authorized =
+          this.ownerAuth.isRequestAuthenticated(req) ||
+          this.ownerAuth.verifySignedArtifactToken(url.pathname, sig);
+        if (!authorized) {
+          sendJson(res, 401, { error: 'Authentication required' });
+          return;
+        }
+        const jobId = mediaArtifact[1]!;
+        const fileName = mediaArtifact[2]!;
+        const media = await this.brainTransport.openMediaArtifactStream?.(jobId, fileName);
+        if (!media) {
+          res.writeHead(404).end();
+          return;
+        }
+        const headers: Record<string, string> = {
+          'content-type': media.contentType,
+          'content-disposition': `inline; filename="${fileName}"`,
+          'x-content-type-options': 'nosniff',
+          'cache-control': 'private, no-store',
+        };
+        if (media.contentLength !== undefined) {
+          headers['content-length'] = String(media.contentLength);
+        }
+        res.writeHead(200, headers);
+        const nodeStream = Readable.fromWeb(media.stream as unknown as NodeReadableStream);
+        nodeStream.on('error', () => {
+          if (!res.writableEnded) {
+            res.end();
+          }
+        });
+        res.once('close', () => {
+          nodeStream.destroy();
+        });
+        nodeStream.pipe(res);
         return;
       }
 

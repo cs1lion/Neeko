@@ -35,7 +35,7 @@ export interface RemoteTaskActionPluginOptions {
   readonly brainStore: RemoteTaskActionStore;
 }
 
-const DEFAULT_TOOL_BY_DOMAIN: Record<RemoteTask['domain'], string> = {
+const DEFAULT_TOOL_BY_DOMAIN: Record<'coding' | 'browser' | 'general', string> = {
   coding: 'coding.run_task',
   browser: 'browser.run_task',
   general: 'general.run_task',
@@ -109,7 +109,7 @@ function optionalString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
 }
 
-function parseDomain(value: unknown): RemoteTask['domain'] {
+function parseDomain(value: unknown): 'coding' | 'browser' | 'general' {
   if (value === undefined || value === null || value === '') return 'coding';
   if (value === 'coding' || value === 'browser' || value === 'general') return value;
   throw new Error(`domain must be one of coding|browser|general (got ${String(value)})`);

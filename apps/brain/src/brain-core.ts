@@ -165,6 +165,8 @@ export class AlwaysOnBrain {
   protected weatherFetchedAtMs: number | null = null;
   private started = false;
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
+  private retryFlushTimer: ReturnType<typeof setTimeout> | null = null;
+  private retryFlushDueAtMs: number | null = null;
   private leaseGuardTimer: ReturnType<typeof setInterval> | null = null;
   private timersFiredDuringFlush = false;
   private operationChain: Promise<void> = Promise.resolve();
@@ -381,6 +383,11 @@ export class AlwaysOnBrain {
       clearTimeout(this.flushTimer);
       this.flushTimer = null;
     }
+    if (this.retryFlushTimer !== null) {
+      clearTimeout(this.retryFlushTimer);
+      this.retryFlushTimer = null;
+    }
+    this.retryFlushDueAtMs = null;
 
     for (const { signal, handler } of this.signalHandlers) {
       process.removeListener(signal, handler);
@@ -425,6 +432,28 @@ export class AlwaysOnBrain {
     } finally {
       if (timer !== null) clearTimeout(timer);
     }
+  }
+
+  private scheduleRetryFlush(delayMs: number): void {
+    const clampedDelay = Math.max(10, Math.floor(delayMs));
+    const dueAt = this.clock.nowMs() + clampedDelay;
+    if (
+      this.retryFlushTimer !== null &&
+      this.retryFlushDueAtMs !== null &&
+      this.retryFlushDueAtMs <= dueAt
+    ) {
+      return;
+    }
+    if (this.retryFlushTimer !== null) {
+      clearTimeout(this.retryFlushTimer);
+    }
+    this.retryFlushDueAtMs = dueAt;
+    this.retryFlushTimer = setTimeout(() => {
+      this.retryFlushTimer = null;
+      this.retryFlushDueAtMs = null;
+      void this.flush().catch(() => {});
+    }, clampedDelay);
+    this.retryFlushTimer.unref?.();
   }
 
   public async enqueueEvent(
@@ -665,13 +694,14 @@ export class AlwaysOnBrain {
         return;
       }
       const message = err instanceof Error ? err.message : String(err);
+      const retryBackoffMs = 1_000;
       try {
         const result = this.brainStore.retryOrDeadLetterEvent(
           event.id,
           leaseId,
           message,
           this.maxAttempts,
-          1_000,
+          retryBackoffMs,
         );
         console.warn(
           `[brain] event ${event.id} (${event.source}) failed: ${message} ` +
@@ -686,6 +716,8 @@ export class AlwaysOnBrain {
             createdAt: this.clock.nowIso(),
           };
           this.brainStore.enqueueOutbox(alert, `dlq:${event.id}`, 'dispatched');
+        } else {
+          this.scheduleRetryFlush(retryBackoffMs);
         }
         return;
       } catch (retryErr) {

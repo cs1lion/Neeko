@@ -186,6 +186,15 @@ export interface HostInitSummary {
   readonly error?: string;
 }
 
+export interface HostHealthState {
+  readonly hostId: string;
+  readonly connected: boolean;
+  readonly toolCount: number;
+  readonly lastAttemptAtMs: number;
+  readonly lastConnectedAtMs?: number;
+  readonly lastError?: string;
+}
+
 export interface CreateHostRegistryFromEnvOptions {
   readonly tracer?: Tracer;
   readonly clock?: Clock;
@@ -287,11 +296,21 @@ function hostSupportsDomain(
       return host.capabilities.has('browser') || host.capabilities.has('browser_social');
     case 'general':
       return host.capabilities.has('research');
+    case 'media':
+      return host.capabilities.has('media');
   }
 }
 
-function isEligibleTaskHost(host: RegisteredRemoteHost): boolean {
+function isEligibleTaskHost(
+  host: RegisteredRemoteHost,
+  health?: HostHealthState,
+): boolean {
   if (host.driver !== 'mcp_task_host') {
+    return false;
+  }
+  // If startup or reconnect explicitly recorded this host as offline, do not
+  // keep routing tasks to it (fixes the `isInitialized === false` blind spot).
+  if (health?.connected === false) {
     return false;
   }
   // If the host connected and returned its live tool table WITHOUT `tasks.submit`
@@ -306,6 +325,7 @@ function isEligibleTaskHost(host: RegisteredRemoteHost): boolean {
 export class HostRegistry {
   private readonly hosts = new Map<string, RegisteredRemoteHost>();
   private readonly cooldowns = new Map<string, { readonly untilMs: number; readonly reason?: string }>();
+  private readonly health = new Map<string, HostHealthState>();
   private readonly clock: Clock;
   private readonly defaultCooldownMs: number;
 
@@ -365,7 +385,13 @@ export class HostRegistry {
   }
 
   public listTaskHosts(): readonly RegisteredRemoteHost[] {
-    return this.listHosts().filter(isEligibleTaskHost);
+    return this.listHosts().filter((host) =>
+      isEligibleTaskHost(host, this.health.get(host.hostId)),
+    );
+  }
+
+  public getHealthSnapshot(): readonly HostHealthState[] {
+    return [...this.health.values()].sort((a, b) => a.hostId.localeCompare(b.hostId));
   }
 
   public hasAnyTaskHost(): boolean {
@@ -389,7 +415,7 @@ export class HostRegistry {
       );
     }
     const chosen = matches[0] ?? null;
-    if (chosen && !isEligibleTaskHost(chosen)) {
+    if (chosen && !isEligibleTaskHost(chosen, this.health.get(chosen.hostId))) {
       return null;
     }
     return chosen;
@@ -446,7 +472,7 @@ export class HostRegistry {
     if (params.preferredHostId !== undefined) {
       const pinned = this.hosts.get(params.preferredHostId);
       if (!pinned) return [];
-      if (!isEligibleTaskHost(pinned)) return [];
+      if (!isEligibleTaskHost(pinned, this.health.get(pinned.hostId))) return [];
       if (!hostSupportsDomain(pinned, params.domain, requireSelfDev)) return [];
       if (this.isInCooldown(pinned.hostId, now)) return [];
       return [pinned];
@@ -503,16 +529,103 @@ export class HostRegistry {
     );
 
     const summaries: HostInitSummary[] = [];
+    const nowMs = this.clock.nowMs();
     for (let i = 0; i < settled.length; i += 1) {
       const result = settled[i]!;
       const host = hosts[i]!;
       if (result.status === 'fulfilled') {
+        this.health.set(host.hostId, {
+          hostId: host.hostId,
+          connected: true,
+          toolCount: result.value.toolCount,
+          lastAttemptAtMs: nowMs,
+          lastConnectedAtMs: nowMs,
+        });
         summaries.push(result.value);
       } else {
         const message =
           result.reason instanceof Error ? result.reason.message : String(result.reason);
+        this.health.set(host.hostId, {
+          hostId: host.hostId,
+          connected: false,
+          toolCount: 0,
+          lastAttemptAtMs: nowMs,
+          lastError: message,
+        });
         onLog?.(
           `MCP host "${host.hostId}" (${host.driver}/${host.boxType}) unavailable at startup (continuing): ${message}`,
+        );
+        summaries.push({
+          hostId: host.hostId,
+          connected: false,
+          toolCount: 0,
+          error: message,
+        });
+      }
+    }
+    return summaries;
+  }
+
+  /**
+   * Throttled reconnect probe for hosts that failed startup initialization.
+   * Performs zero network calls when all hosts are connected or within `minRetryIntervalMs`.
+   */
+  public async reconnectDisconnectedHosts(options: {
+    readonly minRetryIntervalMs?: number;
+    readonly onLog?: (line: string) => void;
+  } = {}): Promise<readonly HostInitSummary[]> {
+    const minRetryIntervalMs = Math.max(0, Math.floor(options.minRetryIntervalMs ?? 60_000));
+    const nowMs = this.clock.nowMs();
+    const candidates = this.listHosts().filter((host) => {
+      if (!host.plugin.initialize) return false;
+      const state = this.health.get(host.hostId);
+      if (!state || state.connected) return false;
+      return nowMs - state.lastAttemptAtMs >= minRetryIntervalMs;
+    });
+    if (candidates.length === 0) {
+      return [];
+    }
+
+    const settled = await Promise.allSettled(
+      candidates.map(async (host) => {
+        const discovered = await host.plugin.initialize!();
+        return { hostId: host.hostId, connected: true, toolCount: discovered.length };
+      }),
+    );
+
+    const summaries: HostInitSummary[] = [];
+    for (let i = 0; i < settled.length; i += 1) {
+      const result = settled[i]!;
+      const host = candidates[i]!;
+      const prev = this.health.get(host.hostId);
+      if (result.status === 'fulfilled') {
+        this.health.set(host.hostId, {
+          hostId: host.hostId,
+          connected: true,
+          toolCount: result.value.toolCount,
+          lastAttemptAtMs: nowMs,
+          lastConnectedAtMs: nowMs,
+        });
+        this.clearCooldown(host.hostId);
+        options.onLog?.(
+          `MCP host "${host.hostId}" (${host.driver}/${host.boxType}) reconnected (${result.value.toolCount} tools)`,
+        );
+        summaries.push(result.value);
+      } else {
+        const message =
+          result.reason instanceof Error ? result.reason.message : String(result.reason);
+        this.health.set(host.hostId, {
+          hostId: host.hostId,
+          connected: false,
+          toolCount: 0,
+          lastAttemptAtMs: nowMs,
+          ...(prev?.lastConnectedAtMs !== undefined
+            ? { lastConnectedAtMs: prev.lastConnectedAtMs }
+            : {}),
+          lastError: message,
+        });
+        options.onLog?.(
+          `MCP host "${host.hostId}" reconnect attempt failed: ${message}`,
         );
         summaries.push({
           hostId: host.hostId,

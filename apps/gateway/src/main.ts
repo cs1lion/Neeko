@@ -221,6 +221,13 @@ async function main(): Promise<void> {
       brainTransport: transport as BrainTransport,
       wakeController: wakeController as BrainWakeController,
       publicOrigin,
+      signMediaArtifactUrl: publicOrigin?.startsWith('https://')
+        ? (jobId, fileName) => {
+            const pathname = `/api/artifacts/media/${encodeURIComponent(jobId)}/${encodeURIComponent(fileName)}`;
+            const sig = ownerAuth.createSignedArtifactToken(pathname);
+            return `${publicOrigin.replace(/\/$/, '')}${pathname}?sig=${encodeURIComponent(sig)}`;
+          }
+        : undefined,
       defaultLiveViewUrl: process.env.NEEKO_SIMULAR_LIVE_VIEW_URL?.trim() || undefined,
       statusBoardStatePath: path.join(
         resolveRepoDataDir(process.env.NEEKO_DATA_DIR, repoRootFromModule(import.meta.url)),

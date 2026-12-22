@@ -2,6 +2,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { Readable } from 'node:stream';
+import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 import * as lark from '@larksuiteoapi/node-sdk';
 import {
   ApprovalDecisionSchema,
@@ -76,6 +78,9 @@ export interface FeishuRichDeliveryResult {
   readonly audioFileKey?: string;
   readonly voiceDurationMs?: number;
   readonly voiceError?: string;
+  readonly videoMessageId?: string;
+  readonly videoFileKey?: string;
+  readonly videoError?: string;
   readonly fallbackCardMessageId?: string;
 }
 
@@ -83,6 +88,21 @@ export interface FeishuAudioPayload {
   readonly opus: Buffer;
   readonly durationMs: number;
   readonly fileName?: string;
+}
+
+export interface FeishuVideoPayload {
+  readonly filePath: string;
+  readonly fileName?: string;
+  readonly durationMs?: number;
+}
+
+export interface FeishuMediaMetadata {
+  readonly kind: 'video';
+  readonly jobId: string;
+  readonly fileName: string;
+  readonly sha256?: string;
+  readonly byteLength?: number;
+  readonly durationSec?: number;
 }
 
 export interface FeishuTransport {
@@ -98,6 +118,10 @@ export interface FeishuTransport {
   sendAudio?(
     openId: string,
     audio: FeishuAudioPayload,
+  ): Promise<{ readonly messageId: string; readonly fileKey: string }>;
+  sendVideo?(
+    openId: string,
+    video: FeishuVideoPayload,
   ): Promise<{ readonly messageId: string; readonly fileKey: string }>;
   start(handlers: {
     onTextMessage: (msg: FeishuInboundTextMessage) => Promise<void>;
@@ -334,6 +358,78 @@ export class LarkSdkFeishuTransport implements FeishuTransport {
       messageId: msgRes.data?.message_id ?? `om_${crypto.randomUUID()}`,
       fileKey,
     };
+  }
+
+  public async sendVideo(
+    openId: string,
+    video: FeishuVideoPayload,
+  ): Promise<{ readonly messageId: string; readonly fileKey: string }> {
+    let fileKey: string | undefined;
+    try {
+      const uploadRes = await this.client.im.v1.file.create({
+        data: {
+          file_type: 'mp4',
+          file_name: video.fileName ?? 'neeko-video.mp4',
+          ...(video.durationMs !== undefined && Number.isFinite(video.durationMs)
+            ? { duration: Math.max(1_000, Math.round(video.durationMs)) }
+            : {}),
+          file: fs.createReadStream(video.filePath),
+        },
+      });
+      const rec = uploadRes as {
+        code?: unknown;
+        msg?: unknown;
+        file_key?: unknown;
+        data?: { file_key?: unknown };
+      } | null;
+      if (typeof rec?.code === 'number' && rec.code !== 0) {
+        const msg = typeof rec.msg === 'string' ? rec.msg : 'unknown error';
+        throw new Error(`feishu file.create(mp4) failed code=${rec.code} msg=${msg}`);
+      }
+      fileKey = extractString(rec?.file_key) ?? extractString(rec?.data?.file_key);
+      if (!fileKey) {
+        throw new Error('feishu file.create(mp4) returned no file_key');
+      }
+    } catch (err) {
+      const maybeResp = (err as { response?: { data?: { code?: unknown; msg?: unknown } } })?.response?.data;
+      if (maybeResp && typeof maybeResp.code === 'number') {
+        const msg = typeof maybeResp.msg === 'string' ? maybeResp.msg : 'unknown error';
+        throw new Error(`feishu file.create(mp4) failed code=${maybeResp.code} msg=${msg}`);
+      }
+      throw err;
+    }
+
+    const content = JSON.stringify({ file_key: fileKey });
+    try {
+      const mediaRes = await this.client.im.v1.message.create({
+        params: { receive_id_type: 'open_id' },
+        data: {
+          receive_id: openId,
+          msg_type: 'media',
+          content,
+        },
+      });
+      assertFeishuResponse('sendVideo(media)', mediaRes);
+      return {
+        messageId: mediaRes.data?.message_id ?? `om_${crypto.randomUUID()}`,
+        fileKey,
+      };
+    } catch {
+      // Feishu `media` may reject MP4 without cover image_key; fall back to `file`.
+      const fileRes = await this.client.im.v1.message.create({
+        params: { receive_id_type: 'open_id' },
+        data: {
+          receive_id: openId,
+          msg_type: 'file',
+          content,
+        },
+      });
+      assertFeishuResponse('sendVideo(file)', fileRes);
+      return {
+        messageId: fileRes.data?.message_id ?? `om_${crypto.randomUUID()}`,
+        fileKey,
+      };
+    }
   }
 
   public async start(handlers: {
@@ -891,12 +987,48 @@ function parseCardInputFromMetadata(raw: unknown): FeishuReportCardInput | undef
   };
 }
 
+function parseMediaFromMetadata(raw: unknown): FeishuMediaMetadata | undefined {
+  const rec = asRecord(raw);
+  if (!rec || rec.kind !== 'video') return undefined;
+  const jobId = extractString(rec.jobId);
+  const fileName = extractString(rec.fileName);
+  if (
+    !jobId ||
+    !fileName ||
+    !/^job_\d+_[a-f0-9]{8}$/.test(jobId) ||
+    !/^[a-zA-Z0-9._-]+\.(?:mp4|webm|png|jpg|jpeg|webp)$/.test(fileName) ||
+    fileName.includes('..')
+  ) {
+    return undefined;
+  }
+  const sha256Raw = extractString(rec.sha256);
+  const sha256 = sha256Raw && /^[a-f0-9]{64}$/i.test(sha256Raw) ? sha256Raw.toLowerCase() : undefined;
+  const byteLength =
+    typeof rec.byteLength === 'number' && Number.isFinite(rec.byteLength) && rec.byteLength > 0
+      ? Math.floor(rec.byteLength)
+      : undefined;
+  const durationSec =
+    typeof rec.durationSec === 'number' && Number.isFinite(rec.durationSec) && rec.durationSec > 0
+      ? rec.durationSec
+      : undefined;
+  return {
+    kind: 'video',
+    jobId,
+    fileName,
+    ...(sha256 ? { sha256 } : {}),
+    ...(byteLength !== undefined ? { byteLength } : {}),
+    ...(durationSec !== undefined ? { durationSec } : {}),
+  };
+}
+
 export interface FeishuChannelAdapterOptions {
   readonly allowedOpenId: string;
   readonly transport: FeishuTransport;
   readonly brainTransport: BrainTransport;
   readonly wakeController?: BrainWakeController;
   readonly publicOrigin?: string;
+  /** Optional signer minting short-lived HTTPS URLs for media artifacts delivered to Feishu. */
+  readonly signMediaArtifactUrl?: (jobId: string, fileName: string) => string | null;
   /** Optional allowlisted Simular Live View fallback URL for the pinned status board card. */
   readonly defaultLiveViewUrl?: string;
   /** Optional JSON file path persisting the pinned status board message_id across restarts. */
@@ -1048,6 +1180,7 @@ export class FeishuChannelAdapter implements ChannelAdapter {
   private readonly brainTransport: BrainTransport;
   private readonly wakeController?: BrainWakeController;
   private readonly publicOrigin?: string;
+  private readonly signMediaArtifactUrl?: FeishuChannelAdapterOptions['signMediaArtifactUrl'];
   private readonly defaultLiveViewUrl?: string;
   private readonly statusBoardStatePath?: string;
   private readonly synthesizeVoiceOpus?: FeishuChannelAdapterOptions['synthesizeVoiceOpus'];
@@ -1070,6 +1203,7 @@ export class FeishuChannelAdapter implements ChannelAdapter {
     this.brainTransport = options.brainTransport;
     this.wakeController = options.wakeController;
     this.publicOrigin = options.publicOrigin;
+    this.signMediaArtifactUrl = options.signMediaArtifactUrl;
     this.defaultLiveViewUrl =
       options.defaultLiveViewUrl && isAllowedTakeoverUrl(options.defaultLiveViewUrl)
         ? options.defaultLiveViewUrl
@@ -1278,20 +1412,25 @@ export class FeishuChannelAdapter implements ChannelAdapter {
     const feishuCard = parseCardInputFromMetadata(message.metadata?.feishuCard);
     const feishuVoiceText = extractString(message.metadata?.feishuVoiceText);
     const feishuVoiceEmotion = extractString(message.metadata?.feishuVoiceEmotion);
-    if (feishuCard || feishuVoiceText) {
+    const feishuMedia = parseMediaFromMetadata(message.metadata?.feishuMedia);
+    if (feishuCard || feishuVoiceText || feishuMedia) {
       const rich = await this.sendRichDelivery({
         ...(feishuCard ? { card: feishuCard } : {}),
         ...(feishuVoiceText ? { voiceText: feishuVoiceText } : {}),
         ...(feishuVoiceEmotion ? { voiceEmotion: feishuVoiceEmotion } : {}),
+        ...(feishuMedia ? { media: feishuMedia } : {}),
       });
       const primaryMessageId =
-        rich.audioMessageId ?? rich.cardMessageId ?? rich.fallbackCardMessageId;
+        rich.videoMessageId ??
+        rich.audioMessageId ??
+        rich.cardMessageId ??
+        rich.fallbackCardMessageId;
       if (primaryMessageId) {
         return { delivered: true, externalMessageId: primaryMessageId };
       }
       return {
         delivered: false,
-        error: rich.voiceError ?? 'Feishu rich delivery failed',
+        error: rich.videoError ?? rich.voiceError ?? 'Feishu rich delivery failed',
       };
     }
 
@@ -1330,21 +1469,118 @@ export class FeishuChannelAdapter implements ChannelAdapter {
     readonly card?: FeishuReportCardInput;
     readonly voiceText?: string;
     readonly voiceEmotion?: string;
+    readonly media?: FeishuMediaMetadata;
   }): Promise<FeishuRichDeliveryResult> {
     let cardMessageId: string | undefined;
     let audioMessageId: string | undefined;
     let audioFileKey: string | undefined;
     let voiceDurationMs: number | undefined;
     let voiceError: string | undefined;
+    let videoMessageId: string | undefined;
+    let videoFileKey: string | undefined;
+    let videoError: string | undefined;
     let fallbackCardMessageId: string | undefined;
 
-    if (input.card) {
+    let effectiveCard = input.card;
+    if (input.media) {
+      const signedUrl = this.signMediaArtifactUrl?.(input.media.jobId, input.media.fileName);
+      if (signedUrl && isSafeHttpsUrl(signedUrl)) {
+        const baseLinks = effectiveCard?.links ? [...effectiveCard.links] : [];
+        if (baseLinks.length < 3) {
+          baseLinks.push({ label: '打开 / 下载视频', url: signedUrl });
+        }
+        effectiveCard = effectiveCard
+          ? { ...effectiveCard, links: baseLinks }
+          : {
+              title: '🎬 视频生成完成',
+              template: 'green',
+              markdown: `任务 \`${input.media.jobId}\` 的视频已生成，可点击下方按钮打开或下载。`,
+              links: baseLinks,
+            };
+      }
+    }
+
+    if (effectiveCard) {
       const res = await this.transport.sendInteractiveCard(
         this.allowedOpenId,
-        buildReportCard(input.card),
+        buildReportCard(effectiveCard),
       );
       cardMessageId = res.messageId;
       this.log(`report card sent (messageId=${cardMessageId})`);
+    }
+
+    if (input.media) {
+      const maxFeishuVideoBytes = 30 * 1024 * 1024;
+      if (!this.transport.sendVideo) {
+        videoError = 'Feishu transport does not support video upload';
+      } else if (!this.brainTransport.openMediaArtifactStream) {
+        videoError = 'Brain transport does not support streaming media artifacts';
+      } else if ((input.media.byteLength ?? 0) > maxFeishuVideoBytes) {
+        videoError = `Video exceeds Feishu 30MB upload cap (${input.media.byteLength} bytes)`;
+      } else {
+        const tmpPath = path.join(os.tmpdir(), `neeko-feishu-vid-${crypto.randomUUID()}.mp4`);
+        try {
+          const mediaStream = await this.brainTransport.openMediaArtifactStream(
+            input.media.jobId,
+            input.media.fileName,
+          );
+          if (!mediaStream) {
+            throw new Error('Media artifact not found on Brain');
+          }
+          const hasher = crypto.createHash('sha256');
+          let written = 0;
+          const ws = fs.createWriteStream(tmpPath, { mode: 0o600 });
+          try {
+            const readable = Readable.fromWeb(mediaStream.stream as unknown as NodeReadableStream);
+            for await (const chunk of readable) {
+              const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
+              written += buf.byteLength;
+              if (written > maxFeishuVideoBytes) {
+                throw new Error('Media stream exceeded Feishu 30MB upload cap');
+              }
+              hasher.update(buf);
+              const ok = ws.write(buf);
+              if (!ok) {
+                await new Promise<void>((resolve, reject) => {
+                  ws.once('drain', resolve);
+                  ws.once('error', reject);
+                });
+              }
+            }
+            await new Promise<void>((resolve, reject) => {
+              ws.end((err?: Error | null) => {
+                if (err) reject(err);
+                else resolve();
+              });
+            });
+          } catch (streamErr) {
+            ws.destroy();
+            throw streamErr;
+          }
+          if (written < 1) {
+            throw new Error('Downloaded media artifact is empty');
+          }
+          const actualSha = hasher.digest('hex');
+          if (input.media.sha256 && actualSha !== input.media.sha256) {
+            throw new Error('Media artifact SHA-256 verification failed');
+          }
+          const sent = await this.transport.sendVideo(this.allowedOpenId, {
+            filePath: tmpPath,
+            fileName: input.media.fileName,
+            ...(input.media.durationSec !== undefined
+              ? { durationMs: input.media.durationSec * 1_000 }
+              : {}),
+          });
+          videoMessageId = sent.messageId;
+          videoFileKey = sent.fileKey;
+          this.log(`video sent (messageId=${videoMessageId}, bytes=${written})`);
+        } catch (err) {
+          videoError = (err instanceof Error ? err.message : String(err)).slice(0, 300);
+          this.log(`video send FAILED: ${videoError}`);
+        } finally {
+          await fs.promises.unlink(tmpPath).catch(() => undefined);
+        }
+      }
     }
 
     const trimmedVoice = input.voiceText?.trim() ?? '';
@@ -1393,6 +1629,9 @@ export class FeishuChannelAdapter implements ChannelAdapter {
       ...(audioFileKey ? { audioFileKey } : {}),
       ...(voiceDurationMs !== undefined ? { voiceDurationMs } : {}),
       ...(voiceError ? { voiceError } : {}),
+      ...(videoMessageId ? { videoMessageId } : {}),
+      ...(videoFileKey ? { videoFileKey } : {}),
+      ...(videoError ? { videoError } : {}),
       ...(fallbackCardMessageId ? { fallbackCardMessageId } : {}),
     };
   }

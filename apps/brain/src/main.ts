@@ -34,6 +34,12 @@ import { TinyFishSearchProvider, WebSearchActionPlugin } from './tools/web-searc
 import { WorkspaceNotesActionPlugin } from './tools/workspace-plugin.js';
 import { OwnerReportActionPlugin } from './tools/owner-report-plugin.js';
 import {
+  AgnesVideo25FlashDriver,
+  DEFAULT_VIDEO_DAILY_SECONDS_LIMIT,
+  MediaVideoActionPlugin,
+  resolveAgnesVideoRegionsFromEnv,
+} from './tools/agnes-video-plugin.js';
+import {
   loadRepoEnvFileForLocalRun,
   repoRootFromModule,
   resolveRepoDataDir,
@@ -203,29 +209,66 @@ async function main(): Promise<void> {
   // submitTask() can auto-create agent_sessions and emit `session.started`.
   const projectionBus = new UnifiedProjectionBus({ maxHistory: 500 });
 
-  // Phase 3 (#37) / Slice M-1: remote task coordinator is built only when at
-  // least one eligible `mcp_task_host` exists. Pure `native_mcp_computer` hosts
-  // (e.g. Simular Box) expose native tools only and never get `remote_task.*`.
+  // Phase 3 (#37) / Slice M-1 + Slice 2a: remote task coordinator runs when
+  // either an eligible `mcp_task_host` OR an external async HTTP API driver
+  // (e.g. Agnes Video 2.5 Flash) is configured. Pure `native_mcp_computer`
+  // hosts (e.g. Simular Box) still never get `remote_task.*`.
+  const agnesRegions = resolveAgnesVideoRegionsFromEnv(process.env);
+  const agnesVideoDriver =
+    agnesRegions.length > 0
+      ? new AgnesVideo25FlashDriver({
+          brainStore: splitBrainStore,
+          regions: agnesRegions,
+          artifactsRoot: path.join(dataRoot, 'artifacts'),
+          timezone,
+          dailySecondsLimit: parseNonNegativeInt(
+            process.env.NEEKO_VIDEO_DAILY_SECONDS,
+            DEFAULT_VIDEO_DAILY_SECONDS_LIMIT,
+          ),
+          usdMicrosPerSecond: parseNonNegativeInt(
+            process.env.NEEKO_VIDEO_USD_MICROS_PER_SEC,
+            0,
+          ),
+        })
+      : null;
+  const externalDrivers = agnesVideoDriver ? [agnesVideoDriver] : [];
+
   let remoteTaskCoordinator: RemoteTaskCoordinator | null = null;
-  if (hostRegistry.hasAnyTaskHost()) {
+  if (hostRegistry.hasAnyTaskHost() || externalDrivers.length > 0) {
     const callbackUrl = process.env.NEEKO_MCP_CALLBACK_URL?.trim() || undefined;
     remoteTaskCoordinator = new RemoteTaskCoordinator({
       brainStore: splitBrainStore,
-      hostRegistry,
+      ...(hostRegistry.hasAnyTaskHost() ? { hostRegistry } : {}),
+      externalDrivers,
       callbackUrl,
       defaultTtlMs: Number(process.env.NEEKO_MCP_TASK_TTL_MS ?? 30 * 60_000),
       stalePollAfterMs: Number(process.env.NEEKO_MCP_STALE_POLL_MS ?? 60_000),
       projectionBus,
       tracer: telemetry.tracer,
     });
-    // Single thin model-facing façade — the ONLY model-reachable path into the
-    // coordinator (accepts optional `hostId` to pin execution).
-    plugins.push(
-      new RemoteTaskActionPlugin({
-        coordinator: remoteTaskCoordinator,
-        brainStore: splitBrainStore,
-      }),
-    );
+    if (hostRegistry.hasAnyTaskHost()) {
+      // Single thin model-facing façade — the ONLY model-reachable path into the
+      // coordinator (accepts optional `hostId` to pin execution).
+      plugins.push(
+        new RemoteTaskActionPlugin({
+          coordinator: remoteTaskCoordinator,
+          brainStore: splitBrainStore,
+        }),
+      );
+    }
+    if (agnesVideoDriver) {
+      plugins.push(
+        new MediaVideoActionPlugin({
+          driver: agnesVideoDriver,
+          coordinator: remoteTaskCoordinator,
+          brainStore: splitBrainStore,
+          requireApproval: process.env.NEEKO_VIDEO_REQUIRE_APPROVAL !== 'false',
+        }),
+      );
+      console.log(
+        `[brain] media.generate_video enabled (model=agnes-video-2.5-flash, regions=${agnesRegions.map((r) => r.name).join(',')})`,
+      );
+    }
   } else if (hostRegistry.size > 0) {
     console.log(
       '[brain] remote hosts expose no tasks.submit control plane; remote_task.* façade disabled (native tools only)',
@@ -368,6 +411,11 @@ async function main(): Promise<void> {
   const dreamingTimeoutMs =
     resolveExplicitMemoryTimeoutMs('dreaming', process.env) ??
     Number(process.env.NEEKO_DREAMING_TIMEOUT_MS ?? 25_000);
+  const rawUserImDeadline = Number(process.env.NEEKO_USER_IM_DEADLINE_MS ?? '');
+  const userImTurnDeadlineMs =
+    Number.isFinite(rawUserImDeadline) && rawUserImDeadline > 0
+      ? Math.floor(rawUserImDeadline)
+      : undefined;
 
   const brain = new GovernedBrain({
     brainStore,
@@ -380,6 +428,7 @@ async function main(): Promise<void> {
     memoryDreamingProvider: providers.memoryProviders.dreaming,
     memoryModelRoutes: providers.memoryModelRoutes,
     ...(mindTimeoutMs !== undefined ? { mindTimeoutMs } : {}),
+    ...(userImTurnDeadlineMs !== undefined ? { userImTurnDeadlineMs } : {}),
     modelId: process.env.NEEKO_LLM_MODEL?.trim() || undefined,
     personaProvider: providers.personaProvider,
     timezone,
@@ -465,12 +514,32 @@ async function main(): Promise<void> {
     });
   }
 
+  let hostReconnectInFlight = false;
+  const maybeReconnectHosts = async (): Promise<void> => {
+    if (hostReconnectInFlight || hostRegistry.size === 0) return;
+    hostReconnectInFlight = true;
+    try {
+      const summaries = await hostRegistry.reconnectDisconnectedHosts({
+        minRetryIntervalMs: 60_000,
+        onLog: (line) => console.log(`[brain] ${line}`),
+      });
+      if (summaries.some((item) => item.connected)) {
+        actionRegistry.refresh();
+      }
+    } catch {
+      // Non-fatal; individual host errors are logged inside reconnectDisconnectedHosts.
+    } finally {
+      hostReconnectInFlight = false;
+    }
+  };
+
   const tickInterval = cloudSleepMode
     ? null
     : setInterval(() => {
         void brain
           .tick()
           .then(() => brain.flush())
+          .then(() => maybeReconnectHosts())
           .catch((err: unknown) => {
             console.warn(
               `[brain] tick/flush failed: ${err instanceof Error ? err.message : String(err)}`,
@@ -484,11 +553,19 @@ async function main(): Promise<void> {
   // wakeups and zero idle SQLite queries (InstaBox 30-min sleep safe).
   const reconcileBaseMs = Number(process.env.NEEKO_MCP_RECONCILE_INTERVAL_MS ?? '') || 60_000;
   const reconcileIntervalMs = cloudSleepMode ? Math.max(reconcileBaseMs, 300_000) : reconcileBaseMs;
+  const asyncJobPollMs = Number(process.env.NEEKO_ASYNC_JOB_POLL_MS ?? '') || 10_000;
   const remoteReconciler = remoteTaskCoordinator
     ? new RemoteTaskReconcileScheduler({
         hasActiveTasks: () => brainStore.listActiveRemoteTasks().length > 0,
-        reconcile: () => brain.reconcileRemoteTasks(),
+        reconcile: async () => {
+          await maybeReconnectHosts();
+          await brain.reconcileRemoteTasks();
+        },
         intervalMs: reconcileIntervalMs,
+        getIntervalMs: () =>
+          remoteTaskCoordinator?.hasActiveExternalTasks()
+            ? Math.min(asyncJobPollMs, reconcileIntervalMs)
+            : reconcileIntervalMs,
         projectionBus,
         onError: (err: unknown) => {
           console.warn(
@@ -543,6 +620,7 @@ async function main(): Promise<void> {
     port,
     selfEvo: selfEvoOrchestrator,
     downloadArtifact,
+    mediaArtifactsRoot: path.join(dataRoot, 'artifacts', 'media'),
     getQuotaSnapshot: () => providers.modelPool?.getSnapshot() ?? null,
     getModelSelection: () => {
       if (providers.pooledProvider) {
