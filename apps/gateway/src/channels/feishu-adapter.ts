@@ -500,6 +500,358 @@ export function buildReportCard(input: FeishuReportCardInput): Record<string, un
   };
 }
 
+export interface FeishuReplyStatsModel {
+  readonly model: string;
+  readonly calls: number;
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly cachedInputTokens: number;
+}
+
+export interface FeishuReplyStatsTool {
+  readonly name: string;
+  readonly status: 'ok' | 'error' | 'pending_approval';
+  readonly durationMs?: number;
+}
+
+export interface FeishuReplyStatsMemory {
+  readonly engine?: string;
+  readonly latencyMs?: number;
+  readonly confidence?: number;
+  readonly hits: number;
+  readonly evidence: number;
+  readonly matchedNotes: number;
+  readonly interactionMode?: string;
+}
+
+export interface FeishuReplyStats {
+  readonly processingMs: number;
+  readonly endToEndMs?: number;
+  readonly queueMs?: number;
+  readonly turnId: string;
+  readonly models: readonly FeishuReplyStatsModel[];
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly cachedInputTokens?: number;
+  readonly tools: readonly FeishuReplyStatsTool[];
+  readonly memory?: FeishuReplyStatsMemory;
+  readonly state: {
+    readonly moodCue: string;
+    readonly valence: number;
+    readonly arousal: number;
+    readonly affection: number;
+    readonly recentTurns: number;
+    readonly pendingApprovals: number;
+  };
+  readonly today: {
+    readonly usedTokens: number;
+    readonly budgetTokens: number;
+  };
+}
+
+function readFiniteNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+function readNonNegativeNumber(value: unknown): number | undefined {
+  const num = readFiniteNumber(value);
+  return num !== undefined && num >= 0 ? num : undefined;
+}
+
+function readNonNegativeInt(value: unknown): number | undefined {
+  const num = readNonNegativeNumber(value);
+  return num === undefined ? undefined : Math.round(num);
+}
+
+function parseReplyStatsFromMetadata(raw: unknown): FeishuReplyStats | undefined {
+  const rec = asRecord(raw);
+  if (!rec) return undefined;
+  const processingMs = readNonNegativeNumber(rec.processingMs);
+  const turnId = extractString(rec.turnId);
+  const stateRec = asRecord(rec.state);
+  const todayRec = asRecord(rec.today);
+  if (processingMs === undefined || !turnId || !stateRec || !todayRec) return undefined;
+
+  const moodCue = extractString(stateRec.moodCue);
+  const valence = readFiniteNumber(stateRec.valence);
+  const arousal = readFiniteNumber(stateRec.arousal);
+  const affection = readFiniteNumber(stateRec.affection);
+  const recentTurns = readNonNegativeInt(stateRec.recentTurns);
+  const pendingApprovals = readNonNegativeInt(stateRec.pendingApprovals);
+  if (
+    !moodCue ||
+    valence === undefined ||
+    arousal === undefined ||
+    affection === undefined ||
+    recentTurns === undefined ||
+    pendingApprovals === undefined
+  ) {
+    return undefined;
+  }
+
+  const usedTokens = readNonNegativeInt(todayRec.usedTokens);
+  const budgetTokens = readNonNegativeInt(todayRec.budgetTokens);
+  if (usedTokens === undefined || budgetTokens === undefined) return undefined;
+
+  const models: FeishuReplyStatsModel[] = [];
+  if (Array.isArray(rec.models)) {
+    for (const item of rec.models) {
+      const modelRec = asRecord(item);
+      if (!modelRec) continue;
+      const model = extractString(modelRec.model);
+      const calls = readNonNegativeInt(modelRec.calls);
+      if (!model || calls === undefined || calls <= 0) continue;
+      models.push({
+        model,
+        calls,
+        inputTokens: readNonNegativeInt(modelRec.inputTokens) ?? 0,
+        outputTokens: readNonNegativeInt(modelRec.outputTokens) ?? 0,
+        cachedInputTokens: readNonNegativeInt(modelRec.cachedInputTokens) ?? 0,
+      });
+    }
+  }
+
+  const tools: FeishuReplyStatsTool[] = [];
+  if (Array.isArray(rec.tools)) {
+    for (const item of rec.tools) {
+      const toolRec = asRecord(item);
+      if (!toolRec) continue;
+      const name = extractString(toolRec.name);
+      const statusRaw = extractString(toolRec.status);
+      if (
+        !name ||
+        (statusRaw !== 'ok' && statusRaw !== 'error' && statusRaw !== 'pending_approval')
+      ) {
+        continue;
+      }
+      const durationMs = readNonNegativeNumber(toolRec.durationMs);
+      tools.push({
+        name,
+        status: statusRaw,
+        ...(durationMs !== undefined ? { durationMs } : {}),
+      });
+    }
+  }
+
+  let memory: FeishuReplyStatsMemory | undefined;
+  const memoryRec = asRecord(rec.memory);
+  if (memoryRec) {
+    const hits = readNonNegativeInt(memoryRec.hits) ?? 0;
+    const evidence = readNonNegativeInt(memoryRec.evidence) ?? 0;
+    const matchedNotes = readNonNegativeInt(memoryRec.matchedNotes) ?? 0;
+    const confidence = readFiniteNumber(memoryRec.confidence);
+    const latencyMs = readNonNegativeNumber(memoryRec.latencyMs);
+    const interactionMode = extractString(memoryRec.interactionMode);
+    const engine = extractString(memoryRec.engine);
+    if (hits > 0 || evidence > 0 || matchedNotes > 0) {
+      memory = {
+        hits,
+        evidence,
+        matchedNotes,
+        ...(confidence !== undefined ? { confidence } : {}),
+        ...(latencyMs !== undefined ? { latencyMs } : {}),
+        ...(interactionMode ? { interactionMode } : {}),
+        ...(engine ? { engine } : {}),
+      };
+    }
+  }
+
+  const modelInputTotal = models.reduce((sum, item) => sum + item.inputTokens, 0);
+  const modelOutputTotal = models.reduce((sum, item) => sum + item.outputTokens, 0);
+  const modelCachedTotal = models.reduce((sum, item) => sum + item.cachedInputTokens, 0);
+  const inputTokens = readNonNegativeInt(rec.inputTokens) ?? modelInputTotal;
+  const outputTokens = readNonNegativeInt(rec.outputTokens) ?? modelOutputTotal;
+  const cachedInputTokens = readNonNegativeInt(rec.cachedInputTokens) ?? modelCachedTotal;
+  const endToEndMs = readNonNegativeNumber(rec.endToEndMs);
+  const queueMs = readNonNegativeNumber(rec.queueMs);
+
+  return {
+    processingMs,
+    ...(endToEndMs !== undefined ? { endToEndMs } : {}),
+    ...(queueMs !== undefined ? { queueMs } : {}),
+    turnId,
+    models,
+    inputTokens,
+    outputTokens,
+    cachedInputTokens,
+    tools,
+    ...(memory ? { memory } : {}),
+    state: {
+      moodCue,
+      valence,
+      arousal,
+      affection,
+      recentTurns,
+      pendingApprovals,
+    },
+    today: { usedTokens, budgetTokens },
+  };
+}
+
+function sanitizeInlineText(value: string): string {
+  return value.replace(/[\r\n]+/g, ' ').replace(/`/g, "'").trim();
+}
+
+function formatIntegerWithCommas(value: number): string {
+  return Math.max(0, Math.round(value)).toLocaleString('en-US');
+}
+
+function joinReplySegments(parts: readonly string[]): string {
+  return parts.reduce((acc, part, index) => {
+    if (index === 0) return part;
+    // Feishu sample style: no gap before `·` after a full-width closing paren.
+    return `${acc}${acc.endsWith('）') ? '· ' : ' · '}${part}`;
+  }, '');
+}
+
+function formatSummaryDuration(ms: number): string {
+  const safe = Number.isFinite(ms) && ms > 0 ? ms : 0;
+  if (safe >= 60_000) {
+    const totalSeconds = Math.round(safe / 1000);
+    const minutes = Math.floor(totalSeconds / 60);
+    const seconds = totalSeconds % 60;
+    return `${minutes} 分 ${String(seconds).padStart(2, '0')} 秒`;
+  }
+  const roundedTenths = Math.round(safe / 100);
+  if (roundedTenths >= 600) {
+    return '1 分 00 秒';
+  }
+  return `${(roundedTenths / 10).toFixed(1)} 秒`;
+}
+
+/** Reply-duration rule: <1s two decimals, >=60s `X 分 XX 秒`. */
+export function formatReplyDuration(ms: number): string {
+  const safe = Number.isFinite(ms) && ms > 0 ? ms : 0;
+  if (safe < 1000) {
+    return `${(safe / 1000).toFixed(2)} 秒`;
+  }
+  return formatSummaryDuration(safe);
+}
+
+/**
+ * Renders one Feishu interactive-card markdown element: elapsed header, the
+ * original reply body, then a compact quoted output-info footer.
+ */
+export function formatReplyMarkdown(content: string, stats: FeishuReplyStats): string {
+  const body = content.trim();
+  const lines: string[] = [
+    `⏱ 处理耗时 **${formatReplyDuration(stats.processingMs)}**`,
+    '',
+    body,
+    '',
+    '---',
+    '> 🧾 **输出信息**',
+  ];
+
+  if (stats.models.length > 0) {
+    const modelLabels = stats.models.map(
+      (item) => `\`${sanitizeInlineText(item.model)}\` ×${item.calls}`,
+    );
+    const tokenParts = [
+      `输入 ${formatIntegerWithCommas(stats.inputTokens)}`,
+      `输出 ${formatIntegerWithCommas(stats.outputTokens)}`,
+    ];
+    const cachedTotal =
+      stats.cachedInputTokens ??
+      stats.models.reduce((sum, item) => sum + item.cachedInputTokens, 0);
+    if (cachedTotal > 0) {
+      tokenParts.push(`缓存 ${formatIntegerWithCommas(cachedTotal)}`);
+    }
+    tokenParts.push(
+      `合计 ${formatIntegerWithCommas(stats.inputTokens + stats.outputTokens)} tokens`,
+    );
+    lines.push(`> 🧠 模型：${modelLabels.join(' / ')} · ${tokenParts.join(' / ')}`);
+  } else {
+    lines.push('> 🧠 Tokens：—');
+  }
+
+  if (stats.tools.length > 0) {
+    const toolLabels = stats.tools.slice(0, 3).map((tool) => {
+      const status =
+        tool.status === 'ok' ? '✓' : tool.status === 'error' ? '✗' : '⏳待审批';
+      const duration =
+        tool.durationMs !== undefined
+          ? ` ${Math.max(0, Math.round(tool.durationMs))}ms`
+          : '';
+      return `\`${sanitizeInlineText(tool.name)}\` ${status}${duration}`;
+    });
+    lines.push(`> 🛠️ 工具：${toolLabels.join(' · ')}`);
+  }
+
+  if (stats.memory) {
+    const memoryParts: string[] = [];
+    if (stats.memory.hits > 0) {
+      memoryParts.push(`MindMem 命中 ${stats.memory.hits} 条`);
+    }
+    if (stats.memory.matchedNotes > 0) {
+      memoryParts.push(`笔记 ${stats.memory.matchedNotes} 条`);
+    }
+    if (stats.memory.evidence > 0) {
+      memoryParts.push(`证据 ${stats.memory.evidence} 条`);
+    }
+    if (stats.memory.confidence !== undefined) {
+      memoryParts.push(`置信度 ${stats.memory.confidence.toFixed(2)}`);
+    }
+    if (stats.memory.latencyMs !== undefined) {
+      memoryParts.push(`${Math.max(0, Math.round(stats.memory.latencyMs))}ms`);
+    }
+    if (stats.memory.interactionMode) {
+      memoryParts.push(sanitizeInlineText(stats.memory.interactionMode));
+    }
+    if (memoryParts.length > 0) {
+      lines.push(`> 🧩 记忆：${memoryParts.join(' · ')}`);
+    }
+  }
+
+  const moodCue = sanitizeInlineText(stats.state.moodCue).replace(/^心情\s*/, '');
+  const valence =
+    stats.state.valence > 0
+      ? `+${stats.state.valence.toFixed(2)}`
+      : stats.state.valence.toFixed(2);
+  lines.push(
+    `> 🫧 状态：${joinReplySegments([
+      `心情 ${moodCue}（${valence} / ${stats.state.arousal.toFixed(2)} / ${stats.state.affection.toFixed(2)}）`,
+      `上下文 ${stats.state.recentTurns} 条`,
+      `审批 ${stats.state.pendingApprovals} 项`,
+    ])}`,
+  );
+
+  const todayParts: string[] = [];
+  const used = Math.max(0, Math.round(stats.today.usedTokens));
+  const budget = Math.max(0, Math.round(stats.today.budgetTokens));
+  const usageText =
+    budget > 0
+      ? `${formatIntegerWithCommas(used)} / ${formatIntegerWithCommas(budget)} tokens（${Math.round((used / budget) * 100)}%）`
+      : `${formatIntegerWithCommas(used)} tokens`;
+  todayParts.push(`今日：${usageText}`);
+  if (stats.endToEndMs !== undefined) {
+    const queueText =
+      stats.queueMs !== undefined
+        ? `（排队/唤醒 ${formatSummaryDuration(stats.queueMs)}）`
+        : '';
+    todayParts.push(`端到端 ${formatSummaryDuration(stats.endToEndMs)}${queueText}`);
+  }
+  todayParts.push(`回合 \`${sanitizeInlineText(stats.turnId)}\``);
+  lines.push(`> 📊 ${joinReplySegments(todayParts)}`);
+
+  return lines.join('\n');
+}
+
+export function buildReplyCard(markdown: string): Record<string, unknown> {
+  return {
+    schema: '2.0',
+    config: { wide_screen_mode: true },
+    body: {
+      elements: [
+        {
+          tag: 'markdown',
+          content: markdown,
+        },
+      ],
+    },
+  };
+}
+
 function parseCardInputFromMetadata(raw: unknown): FeishuReportCardInput | undefined {
   const rec = asRecord(raw);
   if (!rec) return undefined;
@@ -941,6 +1293,26 @@ export class FeishuChannelAdapter implements ChannelAdapter {
         delivered: false,
         error: rich.voiceError ?? 'Feishu rich delivery failed',
       };
+    }
+
+    const replyStats = parseReplyStatsFromMetadata(message.metadata?.replyStats);
+    if (replyStats) {
+      try {
+        const markdown = formatReplyMarkdown(message.content, replyStats);
+        const res = await this.transport.sendInteractiveCard(
+          this.allowedOpenId,
+          buildReplyCard(markdown),
+        );
+        this.log(
+          `outbox ${message.id} reply card sent (messageId=${res.messageId}, schema=2.0)`,
+        );
+        return { delivered: true, externalMessageId: res.messageId };
+      } catch (err) {
+        const error = err instanceof Error ? err.message : String(err);
+        this.log(
+          `outbox ${message.id} reply card send FAILED: ${error}; falling back to text`,
+        );
+      }
     }
 
     try {

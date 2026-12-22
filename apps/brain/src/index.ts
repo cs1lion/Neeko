@@ -13,6 +13,7 @@ export * from './brain-core.js';
 export * from './security.js';
 export * from './actions.js';
 export * from './outbox.js';
+export * from './turn-stats.js';
 export * from './host-registry.js';
 export * from './remote-task-coordinator.js';
 export * from './projection-bus.js';

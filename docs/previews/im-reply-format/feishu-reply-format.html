@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>飞书私聊回复新格式 · 效果预览</title>
+<style>
+  :root {
+    --bg: #f3f4f6;
+    --panel: #ffffff;
+    --border: #e7e9ee;
+    --text: #1f2329;
+    --text-2: #646a73;
+    --text-3: #8f959e;
+    --code-bg: #f2f3f5;
+    --code-text: #cf3a3f;
+    --meta-bg: #f7f8fa;
+    --meta-border: #d9dce2;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: var(--bg); }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
+    color: var(--text);
+    padding: 32px 24px 48px;
+  }
+  .page-title {
+    max-width: 760px; margin: 0 auto 18px;
+    font-size: 15px; font-weight: 600; color: var(--text-2);
+  }
+  .chat-window {
+    max-width: 760px; margin: 0 auto;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 16px; overflow: hidden;
+    box-shadow: 0 2px 12px rgba(31, 35, 41, .08);
+  }
+  .chat-header {
+    display: flex; align-items: center; gap: 12px;
+    padding: 16px 20px; border-bottom: 1px solid var(--border);
+  }
+  .avatar {
+    width: 42px; height: 42px; border-radius: 12px; flex: none;
+    background: linear-gradient(135deg, #7c6cf0, #a88bff);
+    color: #fff; font-weight: 700; font-size: 18px;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .header-meta .name { font-size: 15px; font-weight: 600; }
+  .header-meta .sub { font-size: 12px; color: var(--text-3); margin-top: 2px; }
+  .header-right { margin-left: auto; font-size: 12px; color: var(--text-3); }
+
+  .chat-body { padding: 24px 20px; display: flex; flex-direction: column; gap: 26px; }
+  .annot {
+    display: flex; align-items: center; gap: 8px;
+    font-size: 12px; color: var(--text-3); letter-spacing: .02em;
+  }
+  .annot::before { content: ""; width: 14px; height: 1px; background: var(--text-3); }
+
+  .msg { display: flex; gap: 12px; }
+  .bubble {
+    flex: 1; min-width: 0;
+    background: #fff; border: 1px solid var(--border);
+    border-radius: 12px; padding: 14px 16px;
+    box-shadow: 0 1px 3px rgba(31, 35, 41, .06);
+  }
+  .msg-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; }
+  .msg-head .sender { font-size: 12px; color: var(--text-2); font-weight: 600; }
+  .msg-head .time { font-size: 11px; color: var(--text-3); }
+
+  .timing { font-size: 13px; color: var(--text-2); margin-bottom: 10px; }
+  .timing strong { color: var(--text); }
+
+  .body { font-size: 14px; line-height: 1.75; }
+  .body p { margin: 8px 0; }
+  .body ul { margin: 8px 0; padding-left: 20px; }
+  .body li { margin: 6px 0; }
+  .body code {
+    font-family: "SF Mono", Consolas, "JetBrains Mono", Menlo, monospace;
+    font-size: 12.5px; background: var(--code-bg); color: var(--code-text);
+    padding: 1px 5px; border-radius: 4px;
+  }
+  .body pre {
+    background: var(--code-bg); border: 1px solid var(--border);
+    border-radius: 8px; padding: 10px 12px; margin: 10px 0; overflow-x: auto;
+  }
+  .body pre code { background: none; color: #2b2f36; padding: 0; font-size: 12.5px; }
+  .inline-quote {
+    margin: 10px 0; padding: 8px 12px;
+    border-left: 3px solid var(--meta-border); background: var(--meta-bg);
+    border-radius: 0 8px 8px 0; color: var(--text-2); font-size: 13px;
+  }
+
+  .bubble hr { border: none; border-top: 1px solid var(--border); margin: 14px 0; }
+
+  .meta {
+    background: var(--meta-bg); border-left: 3px solid var(--meta-border);
+    border-radius: 8px; padding: 10px 12px;
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  .meta-line { font-size: 12.5px; line-height: 1.7; color: var(--text-2); }
+  .meta-line strong { color: var(--text); }
+  .meta-line code {
+    font-family: "SF Mono", Consolas, "JetBrains Mono", Menlo, monospace;
+    font-size: 12px; background: #fff; border: 1px solid var(--border);
+    color: var(--code-text); padding: 0 4px; border-radius: 4px;
+  }
+  .footnote {
+    max-width: 760px; margin: 16px auto 0;
+    font-size: 12px; color: var(--text-3);
+  }
+</style>
+</head>
+<body>
+  <div class="page-title">飞书私聊回复新格式 · 效果预览（浅色主题）</div>
+
+  <div class="chat-window">
+    <header class="chat-header">
+      <div class="avatar">N</div>
+      <div class="header-meta">
+        <div class="name">Neeko</div>
+        <div class="sub">数字生命 · 私聊</div>
+      </div>
+      <div class="header-right">今天 14:26</div>
+    </header>
+
+    <main class="chat-body">
+
+      <!-- 完整版 -->
+      <div class="annot">完整版（有 LLM 数据）</div>
+      <article class="msg">
+        <div class="avatar">N</div>
+        <div class="bubble">
+          <div class="msg-head">
+            <span class="sender">Neeko</span>
+            <span class="time">14:26</span>
+          </div>
+
+          <div class="timing">⏱ 处理耗时 <strong>3.4 秒</strong></div>
+
+          <div class="body">
+            <p>今天的小进展我整理好了，重点看这几项：</p>
+            <ul>
+              <li><strong>记忆索引</strong>：FTS5 全文索引已完成基线，查询走 <code>EXPLAIN QUERY PLAN</code> 复核</li>
+              <li><strong>读路径提速</strong>：OPT-1/2 落地后，尾延迟已降到基线的 1/7 左右</li>
+              <li><strong>下一步</strong>：继续推进 OPT-3 的查询优化，先跑真实压测再决定是否抽象</li>
+            </ul>
+            <p>示例命令：</p>
+            <pre><code>pnpm typecheck &amp;&amp; pnpm test</code></pre>
+            <blockquote class="inline-quote">小提醒：压测时记得保持 <code>--maxWorkers=2</code>，避免既有超时用例互相干扰。</blockquote>
+            <p>具体细节我已经写进对应的手记里了，主人随时可以翻看。</p>
+          </div>
+
+          <hr>
+
+          <div class="meta">
+            <div class="meta-line">🧾 <strong>输出信息</strong></div>
+            <div class="meta-line">🧠 模型：<code>gemini-3.8-flash</code> ×2 · 输入 12,345 / 输出 678 / 缓存 9,000 / 合计 13,023 tokens</div>
+            <div class="meta-line">🛠️ 工具：<code>web.search</code> ✓ 412ms</div>
+            <div class="meta-line">🧩 记忆：MindMem 命中 2 条 · 证据 3 条 · 置信度 0.78 · 2ms · companion</div>
+            <div class="meta-line">🫧 状态：心情 平稳偏暖、挺放松；对主人很亲近依恋（+0.32 / 0.45 / 0.78）· 上下文 8 条 · 审批 0 项</div>
+            <div class="meta-line">📊 今日：238,450 / 2,000,000 tokens（12%）· 端到端 4.2 秒（排队/唤醒 0.8 秒）· 回合 <code>f3a9c2d1</code></div>
+          </div>
+        </div>
+      </article>
+
+      <!-- 简化版 -->
+      <div class="annot">简化版（无 LLM 数据）</div>
+      <article class="msg">
+        <div class="avatar">N</div>
+        <div class="bubble">
+          <div class="msg-head">
+            <span class="sender">Neeko</span>
+            <span class="time">14:27</span>
+          </div>
+
+          <div class="timing">⏱ 处理耗时 <strong>0.42 秒</strong></div>
+
+          <div class="body">
+            <p>收到，已经帮你记下来啦。今晚先休息，明天再继续推进 OPT-3 的压测。</p>
+          </div>
+
+          <hr>
+
+          <div class="meta">
+            <div class="meta-line">🧾 <strong>输出信息</strong></div>
+            <div class="meta-line">🧠 Tokens：—</div>
+            <div class="meta-line">🫧 状态：心情 平静；对主人熟悉（+0.10 / 0.20 / 0.35）· 上下文 3 条 · 审批 1 项</div>
+            <div class="meta-line">📊 今日：12 / 2,000,000 tokens（0%）· 端到端 0.6 秒（排队/唤醒 0.2 秒）· 回合 <code>b71d9e4a</code></div>
+          </div>
+        </div>
+      </article>
+
+    </main>
+  </div>
+
+  <div class="footnote">预览稿 · 仅用于格式展示，数字均为占位样例。</div>
+</body>
+</html>

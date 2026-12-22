@@ -10,6 +10,7 @@ import { BrainHttpServer } from './http-server.js';
 import { resolveInternalToken } from './http-utils.js';
 import { createConfiguredProvidersFromEnv } from './openai-compatible-provider.js';
 import { loadPreferredModel, savePreferredModel } from './model-preference-store.js';
+import { recordTurnLlmUsage } from './turn-stats.js';
 import { resolveExplicitMemoryTimeoutMs } from './memory-model-routing.js';
 import { SerialReversePusher } from './reverse-pusher.js';
 import { createHostRegistryFromEnv } from './host-registry.js';
@@ -348,6 +349,9 @@ async function main(): Promise<void> {
           `[brain] Failed to persist preferred model: ${err instanceof Error ? err.message : String(err)}`,
         );
       }
+    },
+    onUsage: (usage, meta) => {
+      recordTurnLlmUsage(usage, meta);
     },
     onStructuredUsage: (usage, meta) => {
       brainRef?.recordTokenUsage(usage.inputTokens, usage.outputTokens);
