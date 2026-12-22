@@ -166,4 +166,101 @@ describe('PooledReasoningModelProvider & createConfiguredProvidersFromEnv', () =
     expect(snap.profiles['text.reason']!.at(-1)!.model).toBe('spark-x2.6-4b');
     configured.modelPool!.close();
   });
+
+  it('respects totalDeadlineMs and aborts immediately without retrying other lanes when signal aborts', async () => {
+    let calls = 0;
+    const mockFetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+      calls += 1;
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener(
+          'abort',
+          () => reject(init.signal?.reason ?? new DOMException('Aborted', 'AbortError')),
+          { once: true },
+        );
+      });
+    }) as typeof fetch;
+
+    const pool = new ModelPool({
+      config: {
+        credentials: {
+          'google-a': { id: 'google-a', provider: 'google', apiKeyEnv: 'NEEKO_GOOGLE_KEY_A' },
+          'google-b': { id: 'google-b', provider: 'google', apiKeyEnv: 'NEEKO_GOOGLE_KEY_B' },
+        },
+        profiles: {
+          'text.reason': [
+            { model: 'gemini-4-hydrogen', transport: 'google-openai-compat', credentials: ['google-a', 'google-b'] },
+          ],
+        },
+      },
+      store: new InMemoryModelPoolStore(),
+    });
+
+    const provider = new PooledReasoningModelProvider({
+      pool,
+      env: {
+        NEEKO_GOOGLE_KEY_A: 'ibsec_a',
+        NEEKO_GOOGLE_KEY_B: 'ibsec_b',
+      },
+      timeoutMs: 5_000,
+      totalDeadlineMs: 120,
+      fetchFn: mockFetch,
+    });
+
+    const t0 = Date.now();
+    await expect(
+      provider.generateWithTools({
+        systemPrompt: 'sys',
+        messages: [{ role: 'user', content: 'hi' }],
+        tools: [],
+      }),
+    ).rejects.toThrow();
+    expect(Date.now() - t0).toBeLessThan(2_000);
+    expect(calls).toBe(1);
+
+    // Caller abort must not penalize the healthy lane or fail over to google-b.
+    const pool2 = new ModelPool({
+      config: {
+        credentials: {
+          'google-a': { id: 'google-a', provider: 'google', apiKeyEnv: 'NEEKO_GOOGLE_KEY_A' },
+          'google-b': { id: 'google-b', provider: 'google', apiKeyEnv: 'NEEKO_GOOGLE_KEY_B' },
+        },
+        profiles: {
+          'text.reason': [
+            { model: 'gemini-4-hydrogen', transport: 'google-openai-compat', credentials: ['google-a', 'google-b'] },
+          ],
+        },
+      },
+      store: new InMemoryModelPoolStore(),
+    });
+    let calls2 = 0;
+    const provider2 = new PooledReasoningModelProvider({
+      pool: pool2,
+      env: { NEEKO_GOOGLE_KEY_A: 'ibsec_a', NEEKO_GOOGLE_KEY_B: 'ibsec_b' },
+      timeoutMs: 5_000,
+      totalDeadlineMs: 5_000,
+      fetchFn: (async (_input: string | URL | Request, init?: RequestInit) => {
+        calls2 += 1;
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener(
+            'abort',
+            () => reject(init.signal?.reason ?? new DOMException('Aborted', 'AbortError')),
+            { once: true },
+          );
+        });
+      }) as typeof fetch,
+    });
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(new DOMException('Caller cancel', 'AbortError')), 20);
+    await expect(
+      provider2.generateWithTools({
+        systemPrompt: 'sys',
+        messages: [{ role: 'user', content: 'hi' }],
+        tools: [],
+        signal: controller.signal,
+      }),
+    ).rejects.toThrow();
+    expect(calls2).toBe(1);
+    expect(pool2.getSnapshot().profiles['text.reason']![0]!.state).toBe('ready');
+    expect(pool2.getSnapshot().profiles['text.reason']![0]!.consecutiveFailures).toBe(0);
+  });
 });

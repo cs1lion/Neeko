@@ -24,7 +24,7 @@ import {
 
 const DEFAULT_TRANSIENT_COOLDOWN_MS = 30_000;
 const DEFAULT_RATE_LIMIT_COOLDOWN_MS = 60_000;
-const TRANSIENT_COOLDOWN_THRESHOLD = 3;
+const TRANSIENT_COOLDOWN_THRESHOLD = 2;
 
 const defaultClock: PoolClock = {
   nowMs: () => Date.now(),

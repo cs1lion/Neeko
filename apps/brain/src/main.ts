@@ -368,6 +368,11 @@ async function main(): Promise<void> {
   const dreamingTimeoutMs =
     resolveExplicitMemoryTimeoutMs('dreaming', process.env) ??
     Number(process.env.NEEKO_DREAMING_TIMEOUT_MS ?? 25_000);
+  const rawUserImDeadline = Number(process.env.NEEKO_USER_IM_DEADLINE_MS ?? '');
+  const userImTurnDeadlineMs =
+    Number.isFinite(rawUserImDeadline) && rawUserImDeadline > 0
+      ? Math.floor(rawUserImDeadline)
+      : undefined;
 
   const brain = new GovernedBrain({
     brainStore,
@@ -380,6 +385,7 @@ async function main(): Promise<void> {
     memoryDreamingProvider: providers.memoryProviders.dreaming,
     memoryModelRoutes: providers.memoryModelRoutes,
     ...(mindTimeoutMs !== undefined ? { mindTimeoutMs } : {}),
+    ...(userImTurnDeadlineMs !== undefined ? { userImTurnDeadlineMs } : {}),
     modelId: process.env.NEEKO_LLM_MODEL?.trim() || undefined,
     personaProvider: providers.personaProvider,
     timezone,

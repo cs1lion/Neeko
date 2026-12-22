@@ -867,11 +867,13 @@ export class SqliteBrainStore implements BrainStore {
            WHERE status = 'pending' AND available_at <= ?
            ORDER BY
              CASE
-               WHEN source IN ('user_im', 'approval_decision', 'call_response') THEN 0
-               WHEN payload_json LIKE '%"kind":"nightly_dreaming"%' THEN 3
-               WHEN source = 'timer' THEN 2
-               ELSE 1
+               WHEN source IN ('user_im', 'approval_decision', 'call_response') AND attempts = 0 THEN 0
+               WHEN source IN ('user_im', 'approval_decision', 'call_response') THEN 1
+               WHEN payload_json LIKE '%"kind":"nightly_dreaming"%' THEN 4
+               WHEN source = 'timer' THEN 3
+               ELSE 2
              END ASC,
+             attempts ASC,
              created_at ASC,
              rowid ASC
            LIMIT ?`,

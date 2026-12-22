@@ -51,6 +51,7 @@ import {
   type OutboxMessage,
   type PerformanceCue,
   type ReasoningMessage,
+  type ReasoningToolResponse,
   type RemoteTask,
   type RemoteTaskArtifactRef,
   type RoomAmbientState,
@@ -133,10 +134,13 @@ export interface GovernedBrainOptions extends AlwaysOnBrainOptions {
   readonly resolveApprovalTakeoverUrl?: (actionName: string) => Promise<string | undefined>;
   /** Opt-in: enqueue a follow-up turn after a local approval executes so multi-step tasks resume automatically. */
   readonly autoResumeAfterApproval?: boolean;
+  /** Hard wall-clock deadline for Stage A of a `user_im` turn (default 45_000ms; 0 disables). */
+  readonly userImTurnDeadlineMs?: number;
 }
 
 const DEFAULT_APPROVAL_TTL_MS = 24 * 60 * 60_000;
 const DEFAULT_MAX_TOOL_TURNS = 4;
+const DEFAULT_USER_IM_TURN_DEADLINE_MS = 45_000;
 const LOOP_BREAKER_STRIKE_LIMIT = 3;
 const WEATHER_CACHE_TTL_MS = 45 * 60_000;
 const OWNER_LAST_INTERACTION_STATE_KEY = 'last_owner_interaction_at' as const;
@@ -269,6 +273,7 @@ export class GovernedBrain extends AlwaysOnBrain {
   };
   private readonly approvalTtlMs: number;
   private readonly maxToolTurns: number;
+  private readonly userImTurnDeadlineMs: number;
   private readonly resolveApprovalTakeoverUrl?: GovernedBrainOptions['resolveApprovalTakeoverUrl'];
   private readonly autoResumeAfterApproval: boolean;
   private readonly mindStrategy: MindReasonerStrategy;
@@ -328,6 +333,12 @@ export class GovernedBrain extends AlwaysOnBrain {
     }).engine;
     this.approvalTtlMs = options.approvalTtlMs ?? DEFAULT_APPROVAL_TTL_MS;
     this.maxToolTurns = Math.max(1, options.maxToolTurns ?? DEFAULT_MAX_TOOL_TURNS);
+    this.userImTurnDeadlineMs =
+      options.userImTurnDeadlineMs !== undefined && Number.isFinite(options.userImTurnDeadlineMs)
+        ? options.userImTurnDeadlineMs <= 0
+          ? 0
+          : Math.max(100, Math.floor(options.userImTurnDeadlineMs))
+        : DEFAULT_USER_IM_TURN_DEADLINE_MS;
     this.resolveApprovalTakeoverUrl = options.resolveApprovalTakeoverUrl;
     this.autoResumeAfterApproval = options.autoResumeAfterApproval === true;
     const parsedEnvStrategy = MindReasonerStrategySchema.safeParse(process.env.NEEKO_MIND_STRATEGY);
@@ -2854,6 +2865,7 @@ export class GovernedBrain extends AlwaysOnBrain {
       readonly summary: string;
     }> = [];
 
+    let stageADegraded = false;
     if (!skipStageAToolBrain && this.reasoningProvider.providerId !== 'stub-deterministic-reasoning') {
       const userRules = await this.memoryStore.readUserRules();
       await syncChangedUserNotesFts(this.brainStore, this.memoryStore);
@@ -2957,94 +2969,160 @@ export class GovernedBrain extends AlwaysOnBrain {
       const sameCallCounts = new Map<string, number>();
       const consecutiveToolErrors = new Map<string, number>();
       let loopBreakerReason: string | null = null;
-
-      for (let turn = 0; turn < this.maxToolTurns; turn += 1) {
-        if (signal?.aborted) {
-          return [];
+      let stageATimedOut = false;
+      const stageAAbort = new AbortController();
+      const onCallerAbort = (): void => {
+        stageAAbort.abort(signal?.reason ?? new DOMException('Aborted', 'AbortError'));
+      };
+      if (signal) {
+        if (signal.aborted) {
+          onCallerAbort();
+        } else {
+          signal.addEventListener('abort', onCallerAbort, { once: true });
         }
-        if (this.isDailyBudgetExhausted()) {
-          facts.push({
-            factId: `fact_budget_mid_${event.id}_${turn}`,
-            source: 'user_im',
-            category: 'budget_exhausted',
-            summary: '处理过程中达到今日 Token 预算上限，已截断后续推理。',
-            severity: 'warning',
-            details: {},
-            untrusted: false,
-            injectionSuspected: false,
-            timestamp: nowIso,
-          });
-          break;
-        }
+      }
+      const stageADeadlineTimer =
+        this.userImTurnDeadlineMs > 0
+          ? setTimeout(() => {
+              stageATimedOut = true;
+              stageAAbort.abort(new DOMException('user_im turn deadline exceeded', 'TimeoutError'));
+            }, this.userImTurnDeadlineMs)
+          : null;
+      stageADeadlineTimer?.unref?.();
 
-        const systemPrompt = toolSystemParts.join('\n\n');
-        const promptText = `${systemPrompt}\n\n${messages
-          .map((message) => `${message.role}: ${message.content}`)
-          .join('\n')}`;
-        const captureContent = shouldCaptureContent(process.env);
-        const generateRequest = {
-          systemPrompt,
-          messages,
-          tools: toolDefs,
-          temperature: 0.2,
-          ...(signal ? { signal } : {}),
-        };
-        const res = this.tracer
-          ? await this.tracer.startActiveSpan(
-              SPAN_NAMES.GEN_AI_CHAT,
-              {
-                kind: SpanKind.CLIENT,
-                attributes: {
-                  [ATTR.GEN_AI_SYSTEM]: this.reasoningProvider.providerId,
-                  ...(this.modelId ? { [ATTR.GEN_AI_REQUEST_MODEL]: this.modelId } : {}),
-                  [ATTR.NEEKO_TURN_ID]: event.id,
-                  [ATTR.NEEKO_PROMPT_HASH]: hashContent(promptSignature),
-                  [ATTR.NEEKO_SOUL_HASH]: hashContent(this.soulState.content),
-                  ...(captureContent
-                    ? {
-                        [ATTR.NEEKO_PROMPT_CONTENT]:
-                          serializeAndTruncate(promptText).serialized,
+      const pushStageADegradedFact = (turn: number): void => {
+        stageADegraded = true;
+        facts.push({
+          factId: `fact_llm_degraded_${event.id}_${turn}`,
+          source: 'user_im',
+          category: 'llm_unavailable',
+          summary: stageATimedOut
+            ? '本次思考等待超时（模型通道响应过慢），已快速降级回应。'
+            : '当前模型通道繁忙或暂时不可用，已快速降级回应。',
+          severity: 'warning',
+          details: { timedOut: stageATimedOut },
+          untrusted: false,
+          injectionSuspected: false,
+          timestamp: nowIso,
+        });
+      };
+
+      try {
+        for (let turn = 0; turn < this.maxToolTurns; turn += 1) {
+          if (signal?.aborted) {
+            return [];
+          }
+          if (stageATimedOut || stageAAbort.signal.aborted) {
+            if (!stageADegraded) {
+              console.warn(
+                `[brain] user_im Stage A degraded (event=${event.id}, turn=${turn}, timedOut=${stageATimedOut}): deadline exceeded before model call`,
+              );
+              pushStageADegradedFact(turn);
+            }
+            break;
+          }
+          if (this.isDailyBudgetExhausted()) {
+            facts.push({
+              factId: `fact_budget_mid_${event.id}_${turn}`,
+              source: 'user_im',
+              category: 'budget_exhausted',
+              summary: '处理过程中达到今日 Token 预算上限，已截断后续推理。',
+              severity: 'warning',
+              details: {},
+              untrusted: false,
+              injectionSuspected: false,
+              timestamp: nowIso,
+            });
+            break;
+          }
+
+          const systemPrompt = toolSystemParts.join('\n\n');
+          const promptText = `${systemPrompt}\n\n${messages
+            .map((message) => `${message.role}: ${message.content}`)
+            .join('\n')}`;
+          const captureContent = shouldCaptureContent(process.env);
+          const generateRequest = {
+            systemPrompt,
+            messages,
+            tools: toolDefs,
+            temperature: 0.2,
+            signal: stageAAbort.signal,
+          };
+          let res: ReasoningToolResponse;
+          try {
+            res = this.tracer
+              ? await this.tracer.startActiveSpan(
+                  SPAN_NAMES.GEN_AI_CHAT,
+                  {
+                    kind: SpanKind.CLIENT,
+                    attributes: {
+                      [ATTR.GEN_AI_SYSTEM]: this.reasoningProvider.providerId,
+                      ...(this.modelId ? { [ATTR.GEN_AI_REQUEST_MODEL]: this.modelId } : {}),
+                      [ATTR.NEEKO_TURN_ID]: event.id,
+                      [ATTR.NEEKO_PROMPT_HASH]: hashContent(promptSignature),
+                      [ATTR.NEEKO_SOUL_HASH]: hashContent(this.soulState.content),
+                      ...(captureContent
+                        ? {
+                            [ATTR.NEEKO_PROMPT_CONTENT]:
+                              serializeAndTruncate(promptText).serialized,
+                          }
+                        : {}),
+                    },
+                  },
+                  async (span) => {
+                    try {
+                      const response =
+                        await this.reasoningProvider.generateWithTools(generateRequest);
+                      if (response.usage) {
+                        span.setAttribute(
+                          ATTR.GEN_AI_USAGE_INPUT_TOKENS,
+                          response.usage.inputTokens,
+                        );
+                        span.setAttribute(
+                          ATTR.GEN_AI_USAGE_OUTPUT_TOKENS,
+                          response.usage.outputTokens,
+                        );
+                        if (typeof response.usage.cachedInputTokens === 'number') {
+                          span.setAttribute(
+                            ATTR.GEN_AI_USAGE_CACHE_READ_INPUT_TOKENS,
+                            response.usage.cachedInputTokens,
+                          );
+                        }
                       }
-                    : {}),
-                },
-              },
-              async (span) => {
-                try {
-                  const response = await this.reasoningProvider.generateWithTools(generateRequest);
-                  if (response.usage) {
-                    span.setAttribute(ATTR.GEN_AI_USAGE_INPUT_TOKENS, response.usage.inputTokens);
-                    span.setAttribute(
-                      ATTR.GEN_AI_USAGE_OUTPUT_TOKENS,
-                      response.usage.outputTokens,
-                    );
-                    if (typeof response.usage.cachedInputTokens === 'number') {
-                      span.setAttribute(
-                        ATTR.GEN_AI_USAGE_CACHE_READ_INPUT_TOKENS,
-                        response.usage.cachedInputTokens,
-                      );
+                      if (
+                        captureContent &&
+                        typeof response.text === 'string' &&
+                        response.text.length > 0
+                      ) {
+                        span.setAttribute(
+                          ATTR.NEEKO_COMPLETION_CONTENT,
+                          serializeAndTruncate(response.text).serialized,
+                        );
+                      }
+                      return response;
+                    } catch (err) {
+                      span.recordException(err instanceof Error ? err : new Error(String(err)));
+                      span.setStatus({ code: SpanStatusCode.ERROR });
+                      throw err;
+                    } finally {
+                      span.end();
                     }
-                  }
-                  if (
-                    captureContent &&
-                    typeof response.text === 'string' &&
-                    response.text.length > 0
-                  ) {
-                    span.setAttribute(
-                      ATTR.NEEKO_COMPLETION_CONTENT,
-                      serializeAndTruncate(response.text).serialized,
-                    );
-                  }
-                  return response;
-                } catch (err) {
-                  span.recordException(err instanceof Error ? err : new Error(String(err)));
-                  span.setStatus({ code: SpanStatusCode.ERROR });
-                  throw err;
-                } finally {
-                  span.end();
-                }
-              },
-            )
-          : await this.reasoningProvider.generateWithTools(generateRequest);
+                  },
+                )
+              : await this.reasoningProvider.generateWithTools(generateRequest);
+          } catch (err) {
+            if (signal?.aborted) {
+              return [];
+            }
+            const errMsg = (err instanceof Error ? err.message : String(err))
+              .replace(/\s+/g, ' ')
+              .slice(0, 200);
+            console.warn(
+              `[brain] user_im Stage A degraded (event=${event.id}, turn=${turn}, timedOut=${stageATimedOut}): ${errMsg}`,
+            );
+            pushStageADegradedFact(turn);
+            break;
+          }
         if (res.usage) {
           this.recordTokenUsage(res.usage.inputTokens, res.usage.outputTokens);
           const estimatedUsdMicros = GovernedBrain.estimateReasoningUsdMicros(
@@ -3455,6 +3533,10 @@ export class GovernedBrain extends AlwaysOnBrain {
         if (loopBreakerReason !== null || signal?.aborted) {
           break;
         }
+        }
+      } finally {
+        if (stageADeadlineTimer !== null) clearTimeout(stageADeadlineTimer);
+        signal?.removeEventListener('abort', onCallerAbort);
       }
     }
     if (signal?.aborted) {
@@ -3536,9 +3618,10 @@ export class GovernedBrain extends AlwaysOnBrain {
     }
 
     // Stage B: Persona Brain (expresses calm facts via SOUL.md + EmotionState)
-    const personaProviderToUse = this.isDailyBudgetExhausted()
-      ? new StubPersonaProvider()
-      : this.personaProvider;
+    const personaProviderToUse =
+      this.isDailyBudgetExhausted() || stageADegraded
+        ? new StubPersonaProvider()
+        : this.personaProvider;
 
     const cleanRecentMessages = formatCleanRecentTurns(
       this.brainStore.listRecentConversationTurns(10),

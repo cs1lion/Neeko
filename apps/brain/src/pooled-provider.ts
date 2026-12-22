@@ -30,6 +30,8 @@ export interface PooledReasoningModelProviderOptions {
   readonly env: Record<string, string | undefined>;
   readonly profile?: ModelCapability;
   readonly timeoutMs?: number;
+  /** Overall wall-clock deadline across retries/failovers (default 45_000ms; 0 disables). */
+  readonly totalDeadlineMs?: number;
   readonly maxAttempts?: number;
   readonly fetchFn?: typeof fetch;
   readonly onUsage?: (usage: ReasoningUsage, meta?: { readonly model?: string }) => void;
@@ -165,6 +167,7 @@ export class PooledReasoningModelProvider
   private readonly env: Record<string, string | undefined>;
   private readonly profile: ModelCapability;
   private readonly timeoutMs: number;
+  private readonly totalDeadlineMs: number;
   private readonly maxAttempts: number;
   private readonly fetchFn?: typeof fetch;
   private readonly onUsage?: (usage: ReasoningUsage, meta?: { readonly model?: string }) => void;
@@ -183,6 +186,12 @@ export class PooledReasoningModelProvider
     this.env = options.env;
     this.profile = options.profile ?? 'text.reason';
     this.timeoutMs = options.timeoutMs ?? 30_000;
+    this.totalDeadlineMs =
+      options.totalDeadlineMs !== undefined && Number.isFinite(options.totalDeadlineMs)
+        ? options.totalDeadlineMs <= 0
+          ? 0
+          : Math.max(100, Math.floor(options.totalDeadlineMs))
+        : 45_000;
     this.maxAttempts = options.maxAttempts ?? 6;
     this.fetchFn = options.fetchFn;
     this.onUsage = options.onUsage;
@@ -253,18 +262,40 @@ export class PooledReasoningModelProvider
       readonly requireTools?: boolean;
       readonly requireJson?: boolean;
       readonly requireVision?: boolean;
+      readonly signal?: AbortSignal;
     },
-    invoke: (client: OpenAICompatibleProvider, lane: ModelLane) => Promise<{
+    invoke: (
+      client: OpenAICompatibleProvider,
+      lane: ModelLane,
+      attemptSignal?: AbortSignal,
+    ) => Promise<{
       readonly result: T;
       readonly usage?: ReasoningUsage;
     }>,
   ): Promise<T> {
     const excludeLaneIds = new Set<string>();
     const retriedTransient = new Set<string>();
+    const callerSignal = requirements.signal;
+    const deadlineAtMs =
+      this.totalDeadlineMs > 0 ? this.clock.nowMs() + this.totalDeadlineMs : null;
     let lastError: Error | null = null;
     let useFallbackPool = this.preferredModel === null;
 
     for (let attempt = 0; attempt < this.maxAttempts; attempt += 1) {
+      if (callerSignal?.aborted) {
+        throw callerSignal.reason instanceof Error
+          ? callerSignal.reason
+          : new DOMException('Aborted', 'AbortError');
+      }
+      let remainingMs: number | null = null;
+      if (deadlineAtMs !== null) {
+        remainingMs = deadlineAtMs - this.clock.nowMs();
+        if (remainingMs <= 0) {
+          lastError = lastError ?? new Error('Model pool request deadline exceeded');
+          break;
+        }
+      }
+
       let lease;
       try {
         lease = this.pool.acquire({
@@ -305,8 +336,27 @@ export class PooledReasoningModelProvider
       }
 
       const client = this.getOrCreateClient(lease.lane, apiKey);
+      const attemptTimeoutMs =
+        remainingMs !== null ? Math.max(1, Math.min(this.timeoutMs, remainingMs)) : this.timeoutMs;
+      const attemptController = new AbortController();
+      const attemptTimer = setTimeout(() => {
+        attemptController.abort(new DOMException('Model attempt timed out', 'TimeoutError'));
+      }, attemptTimeoutMs);
+      attemptTimer.unref?.();
+      const onCallerAbort = (): void => {
+        attemptController.abort(
+          callerSignal?.reason ?? new DOMException('Aborted', 'AbortError'),
+        );
+      };
+      if (callerSignal) {
+        if (callerSignal.aborted) {
+          onCallerAbort();
+        } else {
+          callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+        }
+      }
       try {
-        const { result, usage } = await invoke(client, lease.lane);
+        const { result, usage } = await invoke(client, lease.lane, attemptController.signal);
         lease.release({
           ok: true,
           usage: {
@@ -317,6 +367,16 @@ export class PooledReasoningModelProvider
         });
         return result;
       } catch (rawErr) {
+        if (callerSignal?.aborted) {
+          // Caller cancelled — do not penalize a healthy lane or retry another one.
+          lease.release({
+            ok: false,
+            error: { errorClass: 'bad_request', reason: 'caller_aborted' },
+          });
+          throw callerSignal.reason instanceof Error
+            ? callerSignal.reason
+            : new DOMException('Aborted', 'AbortError');
+        }
         const classified = classifyProviderError(rawErr, this.clock.nowMs());
         const rawMsg = rawErr instanceof Error ? rawErr.message : String(rawErr);
         const safeErr = new Error(
@@ -329,11 +389,17 @@ export class PooledReasoningModelProvider
         }
 
         lastError = safeErr;
+        if (deadlineAtMs !== null && this.clock.nowMs() >= deadlineAtMs) {
+          break;
+        }
         if (classified.errorClass === 'transient' && !retriedTransient.has(lease.lane.laneId)) {
           retriedTransient.add(lease.lane.laneId);
           continue;
         }
         excludeLaneIds.add(lease.lane.laneId);
+      } finally {
+        clearTimeout(attemptTimer);
+        callerSignal?.removeEventListener('abort', onCallerAbort);
       }
     }
 
@@ -343,20 +409,32 @@ export class PooledReasoningModelProvider
   public async generateStructured<TOutput>(
     request: ReasoningStructuredRequest<TOutput>,
   ): Promise<ReasoningStructuredResponse<TOutput>> {
-    return this.runWithPool({ requireJson: true }, async (client) => {
-      const res = await client.generateStructured(request);
-      return { result: res, usage: res.usage };
-    });
+    return this.runWithPool(
+      { requireJson: true, ...(request.signal ? { signal: request.signal } : {}) },
+      async (client, _lane, attemptSignal) => {
+        const res = await client.generateStructured({
+          ...request,
+          ...(attemptSignal ? { signal: attemptSignal } : {}),
+        });
+        return { result: res, usage: res.usage };
+      },
+    );
   }
 
   public async generateWithTools(
     request: ReasoningToolRequest,
   ): Promise<ReasoningToolResponse> {
     const requireTools = request.tools.length > 0;
-    return this.runWithPool({ requireTools }, async (client) => {
-      const res = await client.generateWithTools(request);
-      return { result: res, usage: res.usage };
-    });
+    return this.runWithPool(
+      { requireTools, ...(request.signal ? { signal: request.signal } : {}) },
+      async (client, _lane, attemptSignal) => {
+        const res = await client.generateWithTools({
+          ...request,
+          ...(attemptSignal ? { signal: attemptSignal } : {}),
+        });
+        return { result: res, usage: res.usage };
+      },
+    );
   }
 
   public async express(

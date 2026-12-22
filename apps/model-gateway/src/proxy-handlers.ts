@@ -567,10 +567,16 @@ export class ModelGatewayProxyHandlers {
           let preAcquiredLease: ModelPoolLease | null = null;
           let lastErrorMessage = 'No healthy model lane available';
           let lastNextRecoveryMs: number | null = null;
+          const deadlineAtMs = this.clock.nowMs() + this.config.chatTotalDeadlineMs;
 
           for (let attempt = 1; attempt <= this.config.chatMaxAttempts; attempt += 1) {
             if (requestAbort.signal.aborted) {
               return;
+            }
+            const remainingMs = deadlineAtMs - this.clock.nowMs();
+            if (remainingMs <= 0) {
+              lastErrorMessage = 'Model gateway request deadline exceeded';
+              break;
             }
 
             let lease: ModelPoolLease;
@@ -604,7 +610,10 @@ export class ModelGatewayProxyHandlers {
                     err.nextRecoveryAtMs !== null
                       ? Math.max(0, err.nextRecoveryAtMs - this.clock.nowMs())
                       : null;
-                  const remainingWaitBudget = this.config.rpmWaitBudgetMs - rpmWaitedMs;
+                  const remainingWaitBudget = Math.min(
+                    this.config.rpmWaitBudgetMs - rpmWaitedMs,
+                    remainingMs,
+                  );
                   if (
                     waitNeeded !== null &&
                     waitNeeded > 0 &&
@@ -649,10 +658,11 @@ export class ModelGatewayProxyHandlers {
             const upstreamHeaders = buildUpstreamHeaders(lane, apiKey, {
               acceptStream: isStream,
             });
-            const timed = createTimedAbortSignal(
-              this.config.chatTimeoutMs,
-              requestAbort.signal,
+            const attemptTimeoutMs = Math.max(
+              1,
+              Math.min(this.config.chatTimeoutMs, deadlineAtMs - this.clock.nowMs()),
             );
+            const timed = createTimedAbortSignal(attemptTimeoutMs, requestAbort.signal);
 
             let leaseReleased = false;
             const releaseOnce: ModelPoolLease['release'] = (outcome) => {
@@ -725,7 +735,10 @@ export class ModelGatewayProxyHandlers {
                   }
 
                   const retryMs = classified.retryAfterMs;
-                  const remainingWaitBudget = this.config.rpmWaitBudgetMs - rpmWaitedMs;
+                  const remainingWaitBudget = Math.min(
+                    this.config.rpmWaitBudgetMs - rpmWaitedMs,
+                    remainingMs,
+                  );
                   if (
                     retryMs !== undefined &&
                     retryMs > 0 &&
@@ -945,7 +958,11 @@ export class ModelGatewayProxyHandlers {
             });
           }
 
+          span.setAttribute('neeko.model_gateway.all_lanes_unavailable', true);
           span.setStatus({ code: SpanStatusCode.ERROR });
+          console.warn(
+            `[model-gateway] all lanes unavailable (profile=${resolved.logicalProfile}, excluded=${excludeLaneIds.size}): ${this.redact(lastErrorMessage).slice(0, 200)}`,
+          );
           const retryAfterHeaders: Record<string, string> = {};
           if (lastNextRecoveryMs !== null) {
             const deltaSec = Math.max(
