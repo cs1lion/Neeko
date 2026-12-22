@@ -957,7 +957,6 @@ export class MilestoneNarrationQueue {
       return Promise.resolve(false);
     }
     this.inFlight.add(key);
-    this.rememberKey(key);
 
     let result = false;
     const task: Promise<boolean> = this.chain.then(async (): Promise<boolean> => {
@@ -996,6 +995,10 @@ export class MilestoneNarrationQueue {
           timestamp: request.timestamp,
         };
         await this.publishDeltas([delta]);
+        // Record the idempotency key only after the narration delta has been
+        // published successfully; a failed publish must not suppress retries of
+        // the same milestone.
+        this.rememberKey(key);
         result = true;
       } catch (err: unknown) {
         this.forgetKey(key);

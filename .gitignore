@@ -67,3 +67,7 @@ deepresearch/
 /deploy/mcp-host/research-docs/
 /deploy/mcp-host/research-secrets/
 deploy/feishu-worker/wrangler.toml
+
+# Local tool artifacts & IDE state (untracked; kept out of Git)
+/artifacts/
+/.trae/

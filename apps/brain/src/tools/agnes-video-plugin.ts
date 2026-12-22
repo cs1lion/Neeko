@@ -118,6 +118,14 @@ export function resolveAgnesVideoRegionsFromEnv(
   return candidates;
 }
 
+const BEARER_TOKEN_RE = /Bearer\s+[A-Za-z0-9._-]+/gi;
+// Critical signed query parameters that may appear in provider error/log text.
+// The parameter name is preserved for diagnostics; only the value is redacted.
+// A parameter must follow a `?` or `&`, so plain prose like "token=abc" without
+// a query-string context is left untouched.
+const SECRET_QUERY_PARAM_RE =
+  /([?&])(sig|signature|token|key|api_key|apikey|access_key|secret_key|secret|x-amz-signature|x-amz-credential|x-amz-security-token|expires)=([^&\s"'<>}\])]*)/gi;
+
 function redactSecrets(text: string, regions: readonly AgnesVideoRegionConfig[]): string {
   let out = text;
   for (const region of regions) {
@@ -125,7 +133,11 @@ function redactSecrets(text: string, regions: readonly AgnesVideoRegionConfig[])
       out = out.split(region.apiKey).join('[REDACTED]');
     }
   }
-  return out.replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer [REDACTED]').slice(0, 300);
+  out = out.replace(BEARER_TOKEN_RE, 'Bearer [REDACTED]');
+  out = out.replace(SECRET_QUERY_PARAM_RE, (_match, prefix: string, name: string) => {
+    return `${prefix}${name}=[REDACTED]`;
+  });
+  return out.slice(0, 300);
 }
 
 function getLocalDateStr(clock: Clock, timezone: string): string {
@@ -483,13 +495,24 @@ export class AgnesVideo25FlashDriver implements ExternalAsyncJobDriver {
       throw new Error('Video download failed to initialize');
     }
 
+    // Release the underlying connection on every failure path so an aborted
+    // download cannot pin the socket/stream. The body may already be locked by
+    // the web-stream reader created below; cancel() then rejects and that
+    // rejection is swallowed.
+    const resBody = res.body;
+    const releaseBody = async (): Promise<void> => {
+      await resBody?.cancel().catch(() => {});
+    };
+
     if (!res.ok) {
+      await releaseBody();
       throw new Error(`Video download failed with HTTP ${res.status}`);
     }
     const contentLengthHeader = res.headers.get('content-length');
     if (contentLengthHeader) {
       const parsedLen = Number(contentLengthHeader);
       if (Number.isFinite(parsedLen) && parsedLen > this.maxVideoBytes) {
+        await releaseBody();
         throw new Error(`Video exceeds maxBytes (${this.maxVideoBytes})`);
       }
     }
@@ -505,8 +528,8 @@ export class AgnesVideo25FlashDriver implements ExternalAsyncJobDriver {
     let byteLength = 0;
 
     const writeStream = fs.createWriteStream(tmpPath);
+    const readable = Readable.fromWeb(res.body as unknown as NodeReadableStream);
     try {
-      const readable = Readable.fromWeb(res.body as unknown as NodeReadableStream);
       for await (const chunk of readable) {
         const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
         byteLength += buf.byteLength;
@@ -533,7 +556,9 @@ export class AgnesVideo25FlashDriver implements ExternalAsyncJobDriver {
       }
       await fsPromises.rename(tmpPath, finalPath);
     } catch (err) {
+      readable.destroy();
       writeStream.destroy();
+      await releaseBody();
       await fsPromises.rm(tmpPath, { force: true }).catch(() => {});
       throw err;
     }

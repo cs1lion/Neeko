@@ -53,9 +53,11 @@ pnpm dev:live       # 单终端一键启动 Brain + Gateway + Web 客户端（ht
 | `apps/gateway` | 公网边缘：鉴权 / CSRF、IM 通道（`ChannelHub`）、`/ws` 与 `/ws/voice`、语音快环 |
 | `apps/client` | 移动优先 3D VRM / Live2D 客户端（R3F + `@pixiv/three-vrm`） |
 | `apps/mcp-host` | 物理隔离的远程任务 MCP Host（`coding-sandbox` / `browser-runtime` 双域） |
+| `apps/model-gateway` | 中央模型额度网关（`:4102`，单库配额 / profile 路由 / 双 token 鉴权） |
 | `apps/rendering-lab` · `apps/showcase` | LookDev 实验台与零 Key 2D/3D 展示页 |
 | `packages/protocol` | Zod 契约、情绪 / Moment 引擎与 Provider 接口（零网络 I/O、零 AI SDK） |
 | `packages/memory` | Markdown/YAML 持久记忆与 Dreaming（离线可测） |
+| `packages/model-pool` | 多 Key 额度池：模型 / Key 轮转、按日 / 按分回退、主模型兜底 |
 | `packages/live2d` · `packages/rendering-core` · `packages/vrm-adapter` | 2D/3D 表现层适配 |
 | `packages/telemetry` | OTel 追踪、JSONL 导出与脱敏（仅服务端） |
 | `soul/` · `devlog/` | 人格文件与编号开发日记 |

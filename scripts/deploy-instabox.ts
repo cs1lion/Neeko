@@ -911,10 +911,368 @@ async function collectBundleFiles(
   return files;
 }
 
+export type ExecCmd = (file: string, args: readonly string[]) => string;
+
 export interface DeployCliDeps {
   readonly repoRoot?: string;
   readonly log?: (line: string) => void;
-  readonly execCmd?: (file: string, args: readonly string[]) => string;
+  readonly execCmd?: ExecCmd;
+}
+
+const DEFAULT_DEPLOY_EXEC_TIMEOUT_MS = 600_000;
+const REMOTE_DATA_DIR = '/data/neeko';
+
+/**
+ * Local execFileSync timeout. Overridable via NEEKO_DEPLOY_EXEC_TIMEOUT_MS;
+ * non-positive / non-integer values fall back to the 10-minute default so a
+ * hung remote command cannot stall the deploy indefinitely.
+ */
+export function resolveDeployExecTimeoutMs(
+  env: Record<string, string | undefined> = process.env,
+): number {
+  const raw = env.NEEKO_DEPLOY_EXEC_TIMEOUT_MS?.trim();
+  if (!raw) return DEFAULT_DEPLOY_EXEC_TIMEOUT_MS;
+  const value = Number(raw);
+  return Number.isInteger(value) && value > 0 ? value : DEFAULT_DEPLOY_EXEC_TIMEOUT_MS;
+}
+
+function formatUtcTimestamp(date: Date = new Date()): string {
+  const pad = (n: number): string => String(n).padStart(2, '0');
+  return (
+    `${date.getUTCFullYear()}${pad(date.getUTCMonth() + 1)}${pad(date.getUTCDate())}` +
+    `T${pad(date.getUTCHours())}${pad(date.getUTCMinutes())}${pad(date.getUTCSeconds())}Z`
+  );
+}
+
+interface DeployLayout {
+  readonly appDir: string;
+  readonly stagedDir: string;
+  readonly oldDir: string;
+  readonly failedDir: string;
+  readonly unitNames: readonly string[];
+  readonly stagedChecks: readonly string[];
+  readonly installFilters: readonly string[];
+}
+
+function allInOneLayout(): DeployLayout {
+  return {
+    appDir: '/opt/neeko',
+    stagedDir: '/opt/neeko.new',
+    oldDir: '/opt/neeko.old',
+    failedDir: '/opt/neeko.failed',
+    unitNames: ['neeko-model-gateway', 'neeko-brain', 'neeko-gateway'],
+    stagedChecks: [
+      'apps/brain/src/main.ts',
+      'apps/gateway/src/main.ts',
+      'apps/model-gateway/src/main.ts',
+      'apps/client/dist/index.html',
+      'node_modules/tsx/dist/cli.mjs',
+    ],
+    installFilters: [
+      '@neeko/brain...',
+      '@neeko/gateway...',
+      '@neeko/model-gateway...',
+      'neeko-monorepo',
+    ],
+  };
+}
+
+function brainLayout(): DeployLayout {
+  return {
+    appDir: '/opt/neeko-brain',
+    stagedDir: '/opt/neeko-brain.new',
+    oldDir: '/opt/neeko-brain.old',
+    failedDir: '/opt/neeko-brain.failed',
+    unitNames: ['neeko-brain'],
+    stagedChecks: ['apps/brain/src/main.ts', 'node_modules/tsx/dist/cli.mjs'],
+    installFilters: ['@neeko/brain...', 'neeko-monorepo'],
+  };
+}
+
+/**
+ * Python stdlib backup script (written to a remote temp file, then executed) so
+ * shell quoting cannot corrupt paths. It uses the sqlite3 online backup API
+ * (safe against WAL), preserves relative paths, and chmods copies to 0600.
+ * Any sqlite failure exits non-zero; zero sqlite files is non-fatal.
+ */
+export const BACKUP_PYTHON_SCRIPT = [
+  'import glob',
+  'import os',
+  'import shutil',
+  'import sqlite3',
+  'import sys',
+  '',
+  'data_dir = sys.argv[1]',
+  'backup_dir = sys.argv[2]',
+  '',
+  'os.umask(0o077)',
+  '',
+  'os.makedirs(backup_dir, exist_ok=True, mode=0o700)',
+  '',
+  'sqlite_count = 0',
+  'env_count = 0',
+  'unit_count = 0',
+  'errors = []',
+  '',
+  'for root, dirs, files in os.walk(data_dir):',
+  "    rel_root = os.path.relpath(root, data_dir)",
+  "    if rel_root == 'backups' or rel_root.startswith('backups' + os.sep):",
+  '        dirs[:] = []',
+  '        continue',
+  '    for name in files:',
+  "        if not name.endswith('.sqlite'):",
+  '            continue',
+  '        src = os.path.join(root, name)',
+  '        rel = os.path.relpath(src, data_dir)',
+  '        dst = os.path.join(backup_dir, rel)',
+  '        os.makedirs(os.path.dirname(dst), exist_ok=True, mode=0o700)',
+  '        try:',
+  '            src_conn = sqlite3.connect(src)',
+  '            dst_conn = sqlite3.connect(dst)',
+  '            src_conn.backup(dst_conn)',
+  '            dst_conn.close()',
+  '            src_conn.close()',
+  '            os.chmod(dst, 0o600)',
+  '            sqlite_count += 1',
+  '        except Exception as exc:',
+  "            errors.append(src + ': ' + str(exc))",
+  '',
+  "for rel in ('runtime.env', 'runtime.voice.env'):",
+  '    src = os.path.join(data_dir, rel)',
+  '    if os.path.isfile(src):',
+  '        dst = os.path.join(backup_dir, rel)',
+  '        shutil.copy2(src, dst)',
+  '        os.chmod(dst, 0o600)',
+  '        env_count += 1',
+  '',
+  "for unit in glob.glob('/etc/systemd/system/neeko-*.service'):",
+  '    dst = os.path.join(backup_dir, os.path.basename(unit))',
+  '    shutil.copy2(unit, dst)',
+  '    os.chmod(dst, 0o600)',
+  '    unit_count += 1',
+  '',
+  'if errors:',
+  "    sys.stderr.write('\\n'.join(errors) + '\\n')",
+  '    sys.exit(1)',
+  '',
+  "print('sqlite=%d env=%d units=%d' % (sqlite_count, env_count, unit_count))",
+  '',
+].join('\n');
+
+interface BackupSummary {
+  readonly sqliteCount: number;
+  readonly envCount: number;
+  readonly unitCount: number;
+}
+
+function parseBackupSummary(output: string): BackupSummary {
+  const match = /sqlite=(\d+)\s+env=(\d+)\s+units=(\d+)/.exec(output.trim());
+  if (!match) return { sqliteCount: 0, envCount: 0, unitCount: 0 };
+  return {
+    sqliteCount: Number(match[1]),
+    envCount: Number(match[2]),
+    unitCount: Number(match[3]),
+  };
+}
+
+interface BackupResult extends BackupSummary {
+  readonly backupDir: string;
+}
+
+async function runPreDeployBackup(
+  boxName: string,
+  deployTs: string,
+  execCmd: ExecCmd,
+): Promise<BackupResult> {
+  const backupDir = `${REMOTE_DATA_DIR}/backups/pre-deploy-${deployTs}`;
+  execCmd('instabox', [
+    'exec',
+    boxName,
+    '--',
+    'sh',
+    '-c',
+    `sudo mkdir -p ${backupDir} && sudo chmod 700 ${backupDir}`,
+  ]);
+
+  const localScript = path.join(os.tmpdir(), `neeko-backup-${deployTs}.py`);
+  const remoteScript = `/tmp/neeko-backup-${deployTs}.py`;
+  try {
+    await fs.writeFile(localScript, BACKUP_PYTHON_SCRIPT, 'utf8');
+    execCmd('instabox', ['cp', localScript, `${boxName}:${remoteScript}`]);
+    const output = execCmd('instabox', [
+      'exec',
+      boxName,
+      '--',
+      'sudo',
+      'python3',
+      remoteScript,
+      REMOTE_DATA_DIR,
+      backupDir,
+    ]);
+    execCmd('instabox', ['exec', boxName, '--', 'sudo', 'rm', '-f', remoteScript]);
+    return { backupDir, ...parseBackupSummary(output) };
+  } finally {
+    await fs.rm(localScript, { force: true }).catch(() => {});
+  }
+}
+
+function resolveCommitSha(repoRoot: string, execCmd: ExecCmd, allowShell: boolean): string {
+  if (allowShell) {
+    try {
+      const sha = execCmd('git', ['-C', repoRoot, 'rev-parse', 'HEAD']).trim();
+      if (sha) return sha;
+    } catch {
+      // fall back to CI env or unknown
+    }
+  }
+  return process.env.GITHUB_SHA?.trim() || 'unknown';
+}
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+function execCommandSync(timeoutMs: number): ExecCmd {
+  return (file, args) => {
+    const run = (
+      target: string,
+      spawnArgs: readonly string[],
+      opts: { shell?: boolean } = {},
+    ): string => {
+      try {
+        return execFileSync(target, [...spawnArgs], {
+          encoding: 'utf8',
+          stdio: 'pipe',
+          timeout: timeoutMs,
+          ...(opts.shell ? { shell: true } : {}),
+        });
+      } catch (err) {
+        throw new Error(`exec "${target} ${spawnArgs.join(' ')}" failed: ${errorMessage(err)}`);
+      }
+    };
+
+    if (
+      process.platform !== 'win32' ||
+      path.isAbsolute(file) ||
+      file.includes('/') ||
+      file.includes('\\')
+    ) {
+      return run(file, args);
+    }
+
+    const pathDirs = (process.env.PATH ?? '')
+      .split(';')
+      .map((d) => d.trim().replace(/^"|"$/g, ''))
+      .filter(Boolean);
+
+    for (const dir of pathDirs) {
+      const exeCandidate = path.join(dir, `${file}.exe`);
+      if (existsSync(exeCandidate)) {
+        return run(exeCandidate, args);
+      }
+      const cmdCandidate = path.join(dir, `${file}.cmd`);
+      if (existsSync(cmdCandidate)) {
+        // Unwrap npm-generated .cmd shims to invoke node directly without cmd.exe
+        // so shell metacharacters (&&, $, quotes) in remote args are never mangled.
+        const cmdContent = readFileSync(cmdCandidate, 'utf8');
+        const jsMatch = cmdContent.match(/%dp0%\\+([^\s"]+\.(?:c|m)?js)/i);
+        if (jsMatch?.[1]) {
+          const scriptPath = path.join(dir, jsMatch[1]);
+          if (existsSync(scriptPath)) {
+            try {
+              return execFileSync(process.execPath, [scriptPath, ...args], {
+                encoding: 'utf8',
+                stdio: 'pipe',
+                timeout: timeoutMs,
+              });
+            } catch (err) {
+              throw new Error(`exec node ${scriptPath} failed: ${errorMessage(err)}`);
+            }
+          }
+        }
+        return run(cmdCandidate, args, { shell: true });
+      }
+    }
+
+    return run(file, args);
+  };
+}
+
+async function rollbackDeploy(opts: {
+  boxName: string;
+  layout: DeployLayout;
+  backupDir: string;
+  execCmd: ExecCmd;
+  log: (line: string) => void;
+  prefix: string;
+}): Promise<void> {
+  const { boxName, layout, backupDir, execCmd, log, prefix } = opts;
+  const notes: string[] = [];
+  const run = (shell: string): string => {
+    try {
+      return execCmd('instabox', ['exec', boxName, '--', 'sh', '-c', shell]);
+    } catch (err) {
+      notes.push(errorMessage(err));
+      return '';
+    }
+  };
+
+  const probe = (dir: string): boolean =>
+    run(`test -d ${dir} && echo yes || echo no`).trim() === 'yes';
+
+  const oldExists = probe(layout.oldDir);
+  const appExists = probe(layout.appDir);
+  const stagedExists = probe(layout.stagedDir);
+
+  if (!oldExists) {
+    // No previous tree to restore to: do NOT move whatever currently occupies
+    // the live path (it may be the untouched live tree or the newly installed
+    // one); retain the scene for manual recovery.
+    log(
+      `${prefix} ROLLBACK: previous tree missing at ${layout.oldDir}; current/staged scene ` +
+        `retained for manual recovery. Backup: ${backupDir}`,
+    );
+    return;
+  }
+
+  // A previous tree is available. Isolate whatever currently occupies the live
+  // path before restoring it. If the staged tree survived a half-finished swap,
+  // keep it as the failed scene instead of touching an untouched healthy tree.
+  if (appExists) {
+    run(`sudo rm -rf ${layout.failedDir}; sudo mv ${layout.appDir} ${layout.failedDir}`);
+  } else if (stagedExists) {
+    run(`sudo rm -rf ${layout.failedDir}; sudo mv ${layout.stagedDir} ${layout.failedDir}`);
+  }
+
+  run(`sudo mv ${layout.oldDir} ${layout.appDir}`);
+
+  const unitRestore = layout.unitNames
+    .map(
+      (unit) =>
+        `if [ -f ${backupDir}/${unit}.service ]; then sudo install -m 644 -o root -g root ` +
+        `${backupDir}/${unit}.service /etc/systemd/system/${unit}.service; fi`,
+    )
+    .join(' && ');
+
+  run(
+    `if [ -f ${backupDir}/runtime.env ]; then sudo install -m 600 -o root -g root ` +
+      `${backupDir}/runtime.env ${REMOTE_DATA_DIR}/runtime.env; fi; ` +
+      `if [ -f ${backupDir}/runtime.voice.env ]; then sudo install -m 600 -o root -g root ` +
+      `${backupDir}/runtime.voice.env ${REMOTE_DATA_DIR}/runtime.voice.env; else sudo rm -f ` +
+      `${REMOTE_DATA_DIR}/runtime.voice.env; fi; ` +
+      unitRestore +
+      `; sudo systemctl daemon-reload && sudo systemctl restart ` +
+      `${layout.unitNames.map((u) => `${u}.service`).join(' ')}`,
+  );
+
+  if (notes.length > 0) {
+    log(`${prefix} ROLLBACK completed with warnings: ${notes.join(' | ')}`);
+    log(`${prefix} ROLLBACK scene: failed tree at ${layout.failedDir}; backup at ${backupDir}`);
+  } else {
+    log(
+      `${prefix} ROLLBACK restored previous tree from ${backupDir}; failed tree retained at ${layout.failedDir}`,
+    );
+  }
 }
 
 export async function runDeployCli(
@@ -925,6 +1283,7 @@ export async function runDeployCli(
   const repoRoot = deps.repoRoot ?? process.cwd();
   const dryRun = argv.includes('--dry-run');
   const withSnapshot = argv.includes('--snapshot');
+  const skipPreSnapshot = argv.includes('--no-pre-snapshot');
   const skipClientBuild = argv.includes('--skip-client-build');
   const modeIdx = argv.indexOf('--mode');
   const mode = modeIdx >= 0 ? argv[modeIdx + 1] : 'brain';
@@ -934,6 +1293,7 @@ export async function runDeployCli(
   }
   const allInOne = mode === 'allinone';
   const prefix = allInOne ? '[deploy:cloud]' : '[deploy:brain]';
+  const layout = allInOne ? allInOneLayout() : brainLayout();
 
   const boxIdx = argv.indexOf('--box');
   const boxName =
@@ -1027,53 +1387,7 @@ export async function runDeployCli(
     return 1;
   }
 
-function execCommandSync(file: string, args: readonly string[]): string {
-  if (
-    process.platform !== 'win32' ||
-    path.isAbsolute(file) ||
-    file.includes('/') ||
-    file.includes('\\')
-  ) {
-    return execFileSync(file, [...args], { encoding: 'utf8', stdio: 'pipe' });
-  }
-
-  const pathDirs = (process.env.PATH ?? '')
-    .split(';')
-    .map((d) => d.trim().replace(/^"|"$/g, ''))
-    .filter(Boolean);
-
-  for (const dir of pathDirs) {
-    const exeCandidate = path.join(dir, `${file}.exe`);
-    if (existsSync(exeCandidate)) {
-      return execFileSync(exeCandidate, [...args], { encoding: 'utf8', stdio: 'pipe' });
-    }
-    const cmdCandidate = path.join(dir, `${file}.cmd`);
-    if (existsSync(cmdCandidate)) {
-      // Unwrap npm-generated .cmd shims to invoke node directly without cmd.exe
-      // so shell metacharacters (&&, $, quotes) in remote args are never mangled.
-      const cmdContent = readFileSync(cmdCandidate, 'utf8');
-      const jsMatch = cmdContent.match(/%dp0%\\+([^\s"]+\.(?:c|m)?js)/i);
-      if (jsMatch?.[1]) {
-        const scriptPath = path.join(dir, jsMatch[1]);
-        if (existsSync(scriptPath)) {
-          return execFileSync(process.execPath, [scriptPath, ...args], {
-            encoding: 'utf8',
-            stdio: 'pipe',
-          });
-        }
-      }
-      return execFileSync(cmdCandidate, [...args], {
-        encoding: 'utf8',
-        stdio: 'pipe',
-        shell: true,
-      });
-    }
-  }
-
-  return execFileSync(file, [...args], { encoding: 'utf8', stdio: 'pipe' });
-}
-
-  const execCmd = deps.execCmd ?? execCommandSync;
+  const execCmd = deps.execCmd ?? execCommandSync(resolveDeployExecTimeoutMs());
 
   const seedVoiceEnv =
     argv.includes('--seed-voice-env') || process.env.NEEKO_VOICE_ENV_SEED === 'true';
@@ -1205,8 +1519,23 @@ function execCommandSync(file: string, args: readonly string[]): string {
         modelGateway: null,
       };
 
+  const deployTs = formatUtcTimestamp();
+  const commit = resolveCommitSha(repoRoot, execCmd, !dryRun);
+
   if (dryRun) {
     log(`${prefix} DRY RUN target box: ${boxName} (mode=${mode})`);
+    log(
+      `${prefix} Pre-deploy backup would be created at ${REMOTE_DATA_DIR}/backups/pre-deploy-${deployTs} ` +
+        `(sqlite databases, runtime.env, runtime.voice.env, neeko-*.service; copies 0600)`,
+    );
+    if (skipPreSnapshot) {
+      log(`${prefix} Pre-deploy snapshot skipped (--no-pre-snapshot)`);
+    } else {
+      log(
+        `${prefix} Pre-deploy snapshot would run: instabox snapshot save ${boxName} --name pre-deploy-${deployTs}`,
+      );
+    }
+    log(`${prefix} Deploy commit: ${commit} (mode=${mode})`);
     if (allInOne) {
       log(
         `${prefix} Bundle includes ${bundleFiles.length} files (brain + gateway + model-gateway + client/dist; excludes .env/sqlite/tests/node_modules).`,
@@ -1243,27 +1572,51 @@ function execCommandSync(file: string, args: readonly string[]): string {
     return 0;
   }
 
-  const stagingDir = path.join(
-    os.tmpdir(),
-    `${allInOne ? 'neeko-cloud-bundle' : 'neeko-brain-bundle'}-${crypto.randomUUID()}`,
-  );
-  let runtimeEnvContent = runtimeEnv;
-  if (!dryRun) {
-    const existingRuntimeEnv = execCmd('instabox', [
-      'exec',
-      boxName,
-      '--',
-      'sh',
-      '-c',
-      `sudo cat /data/neeko/runtime.env 2>/dev/null || true`,
-    ]);
-    const merged = mergePreservedRuntimeEnv(runtimeEnv, existingRuntimeEnv);
-    runtimeEnvContent = merged.content;
+  // 1) Pre-deploy backup BEFORE any remote write. A backup failure aborts the
+  //    deploy and leaves the live box untouched.
+  let backup: BackupResult;
+  try {
+    backup = await runPreDeployBackup(boxName, deployTs, execCmd);
+  } catch (err) {
     log(
-      `${prefix} Preserved ${merged.preservedKeys.length} key(s) owned by other services: ` +
-        `${merged.preservedKeys.join(', ') || '(none)'}`,
+      `${prefix} Pre-deploy backup failed; deployment aborted without touching the live box: ` +
+        errorMessage(err),
     );
+    return 1;
   }
+  log(
+    `${prefix} Pre-deploy backup: ${backup.backupDir} (sqlite=${backup.sqliteCount}, ` +
+      `env=${backup.envCount}, units=${backup.unitCount})`,
+  );
+
+  // 2) Best-effort pre-deploy snapshot; the file-level backup is the safety net.
+  if (!skipPreSnapshot) {
+    try {
+      execCmd('instabox', ['snapshot', 'save', boxName, '--name', `pre-deploy-${deployTs}`]);
+      log(`${prefix} Pre-deploy snapshot saved: pre-deploy-${deployTs}`);
+    } catch (err) {
+      log(
+        `${prefix} WARNING: pre-deploy snapshot failed; file-level backup retained: ${errorMessage(err)}`,
+      );
+    }
+  }
+
+  // Read the current runtime.env (read-only probe) so keys owned by other services survive.
+  const existingRuntimeEnv = execCmd('instabox', [
+    'exec',
+    boxName,
+    '--',
+    'sh',
+    '-c',
+    `sudo cat ${REMOTE_DATA_DIR}/runtime.env 2>/dev/null || true`,
+  ]);
+  const merged = mergePreservedRuntimeEnv(runtimeEnv, existingRuntimeEnv);
+  const runtimeEnvContent = merged.content;
+  log(
+    `${prefix} Preserved ${merged.preservedKeys.length} key(s) owned by other services: ` +
+      `${merged.preservedKeys.join(', ') || '(none)'}`,
+  );
+
   const tempRuntimeEnvPath = allInOne
     ? path.join(os.tmpdir(), `neeko-runtime-${crypto.randomUUID()}.env`)
     : null;
@@ -1271,8 +1624,17 @@ function execCommandSync(file: string, args: readonly string[]): string {
     allInOne && voiceEnvContent
       ? path.join(os.tmpdir(), `neeko-runtime-voice-${crypto.randomUUID()}.env`)
       : null;
+
+  const stagingDir = path.join(
+    os.tmpdir(),
+    `${allInOne ? 'neeko-cloud-bundle' : 'neeko-brain-bundle'}-${crypto.randomUUID()}`,
+  );
   await fs.rm(stagingDir, { recursive: true, force: true });
   await fs.mkdir(stagingDir, { recursive: true });
+
+  let swapped = false;
+  let swapPhaseA = false;
+  let deployedHealthy = false;
   try {
     for (const rel of bundleFiles) {
       const src = path.join(repoRoot, rel);
@@ -1281,91 +1643,145 @@ function execCommandSync(file: string, args: readonly string[]): string {
       await fs.copyFile(src, dst);
     }
 
+    // Version fingerprint (no secrets) shipped inside the bundle root.
+    const deployMeta: { commit: string; deployedAt: string; mode: 'allinone' | 'brain' } = {
+      commit,
+      deployedAt: new Date().toISOString(),
+      mode,
+    };
+    await fs.writeFile(
+      path.join(stagingDir, '.deploy-meta.json'),
+      JSON.stringify(deployMeta, null, 2) + '\n',
+      'utf8',
+    );
+    log(`${prefix} Deploy commit: ${commit} (mode=${mode}, deployedAt=${deployMeta.deployedAt})`);
+
     log(`${prefix} Uploading runtime bundle (${bundleFiles.length} files) to box "${boxName}"...`);
-    const remoteAppDir = allInOne ? '/opt/neeko' : '/opt/neeko-brain';
     execCmd('instabox', [
       'exec',
       boxName,
       '--',
       'sh',
       '-c',
-      'rm -rf /tmp/neeko-bundle && mkdir -p /data/neeko/memory /data/neeko/workspace /data/neeko/brain',
+      `rm -rf /tmp/neeko-bundle && mkdir -p ${REMOTE_DATA_DIR}/memory ${REMOTE_DATA_DIR}/workspace ${REMOTE_DATA_DIR}/brain`,
     ]);
     execCmd('instabox', ['cp', '-r', stagingDir, `${boxName}:/tmp/neeko-bundle`]);
+
+    // Stage into .new without touching the live tree yet.
     execCmd('instabox', [
       'exec',
       boxName,
       '--',
       'sh',
       '-c',
-      `sudo rm -rf ${remoteAppDir} && sudo mv /tmp/neeko-bundle ${remoteAppDir} && sudo chown -R "$(id -un):$(id -gn)" ${remoteAppDir}`,
+      `sudo rm -rf ${layout.stagedDir} && sudo mv /tmp/neeko-bundle ${layout.stagedDir} && sudo chown -R "$(id -un):$(id -gn)" ${layout.stagedDir}`,
     ]);
 
+    const filterArgs = layout.installFilters.flatMap((f) => ['--filter', f]);
+    execCmd('instabox', [
+      'exec',
+      boxName,
+      '--',
+      'sh',
+      '-c',
+      `cd ${layout.stagedDir} && pnpm install --frozen-lockfile ${filterArgs.join(' ')}`,
+    ]);
+
+    // Verify staged critical files before the atomic swap; the live tree stays intact.
+    const stagedCheckList = layout.stagedChecks.join(' ');
+    execCmd('instabox', [
+      'exec',
+      boxName,
+      '--',
+      'sh',
+      '-c',
+      `for f in ${stagedCheckList}; do test -f ${layout.stagedDir}/"$f" || { echo "missing staged file: $f"; exit 1; }; done`,
+    ]);
+
+    // Render units + env into local staging, then upload to remote tmp.
     const unitLocal = path.join(stagingDir, 'neeko-brain.service');
     await fs.writeFile(unitLocal, systemdUnits.brain, 'utf8');
     if (systemdUnits.gateway) {
       const gatewayUnitLocal = path.join(stagingDir, 'neeko-gateway.service');
       await fs.writeFile(gatewayUnitLocal, systemdUnits.gateway, 'utf8');
-      execCmd('instabox', [
-        'cp',
-        gatewayUnitLocal,
-        `${boxName}:/tmp/neeko-gateway.service`,
-      ]);
+      execCmd('instabox', ['cp', gatewayUnitLocal, `${boxName}:/tmp/neeko-gateway.service`]);
     }
     if (systemdUnits.modelGateway) {
       const modelGatewayUnitLocal = path.join(stagingDir, 'neeko-model-gateway.service');
       await fs.writeFile(modelGatewayUnitLocal, systemdUnits.modelGateway, 'utf8');
-      execCmd('instabox', [
-        'cp',
-        modelGatewayUnitLocal,
-        `${boxName}:/tmp/neeko-model-gateway.service`,
-      ]);
+      execCmd(
+        'instabox',
+        ['cp', modelGatewayUnitLocal, `${boxName}:/tmp/neeko-model-gateway.service`],
+      );
     }
-    execCmd('instabox', [
-      'cp',
-      unitLocal,
-      `${boxName}:/tmp/neeko-brain.service`,
-    ]);
+    execCmd('instabox', ['cp', unitLocal, `${boxName}:/tmp/neeko-brain.service`]);
 
     if (tempRuntimeEnvPath) {
-      await fs.writeFile(tempRuntimeEnvPath, runtimeEnvContent, { encoding: 'utf8', mode: 0o600 });
-      execCmd('instabox', [
-        'cp',
-        tempRuntimeEnvPath,
-        `${boxName}:/tmp/neeko-runtime.env`,
-      ]);
+      await fs.writeFile(tempRuntimeEnvPath, runtimeEnvContent, {
+        encoding: 'utf8',
+        mode: 0o600,
+      });
+      execCmd('instabox', ['cp', tempRuntimeEnvPath, `${boxName}:/tmp/neeko-runtime.env`]);
     } else {
       const runtimeEnvLocal = path.join(stagingDir, 'runtime.env');
       await fs.writeFile(runtimeEnvLocal, runtimeEnvContent, 'utf8');
       execCmd('instabox', ['cp', runtimeEnvLocal, `${boxName}:/tmp/neeko-runtime.env`]);
     }
 
-    if (allInOne) {
-      if (tempVoiceEnvPath && voiceEnvContent) {
-        await fs.writeFile(tempVoiceEnvPath, voiceEnvContent, { encoding: 'utf8', mode: 0o600 });
-        execCmd('instabox', [
-          'cp',
-          tempVoiceEnvPath,
-          `${boxName}:/tmp/neeko-runtime.voice.env`,
-        ]);
-        const voiceInstallOutput = execCmd('instabox', [
-          'exec',
-          boxName,
-          '--',
-          'sh',
-          '-c',
-          renderVoiceEnvInstallCommand(voiceEnvPath),
-        ]).trim();
-        log(`${prefix} ${voiceInstallOutput || 'runtime.voice.env preserved'}`);
-      }
+    if (allInOne && tempVoiceEnvPath && voiceEnvContent) {
+      await fs.writeFile(tempVoiceEnvPath, voiceEnvContent, {
+        encoding: 'utf8',
+        mode: 0o600,
+      });
+      execCmd('instabox', ['cp', tempVoiceEnvPath, `${boxName}:/tmp/neeko-runtime.voice.env`]);
+      const voiceInstallOutput = execCmd('instabox', [
+        'exec',
+        boxName,
+        '--',
+        'sh',
+        '-c',
+        renderVoiceEnvInstallCommand(voiceEnvPath),
+      ]).trim();
+      log(`${prefix} ${voiceInstallOutput || 'runtime.voice.env preserved'}`);
+    }
 
+    // Swap phase A: move the current live tree aside to .old (still fully
+    // recoverable at this point).
+    execCmd('instabox', [
+      'exec',
+      boxName,
+      '--',
+      'sh',
+      '-c',
+      `sudo rm -rf ${layout.oldDir}; if [ -d ${layout.appDir} ]; then sudo mv ${layout.appDir} ${layout.oldDir}; fi`,
+    ]);
+    swapPhaseA = true;
+    // Swap phase B: promote the staged tree into the live path. If this fails,
+    // the previous tree sits in .old and rollback restores it.
+    execCmd('instabox', [
+      'exec',
+      boxName,
+      '--',
+      'sh',
+      '-c',
+      `if [ -d ${layout.stagedDir} ]; then sudo mv ${layout.stagedDir} ${layout.appDir}; ` +
+        `else echo "staged tree missing after swap phase A"; exit 1; fi`,
+    ]);
+    swapped = true;
+
+    // Install env + units onto the live tree.
+    if (allInOne) {
       execCmd('instabox', [
         'exec',
         boxName,
         '--',
         'sh',
         '-c',
-        'sudo install -m 600 -o root -g root /tmp/neeko-runtime.env /data/neeko/runtime.env && rm -f /tmp/neeko-runtime.env && sudo install -m 644 -o root -g root /tmp/neeko-gateway.service /etc/systemd/system/neeko-gateway.service && sudo install -m 644 -o root -g root /tmp/neeko-brain.service /etc/systemd/system/neeko-brain.service && sudo install -m 644 -o root -g root /tmp/neeko-model-gateway.service /etc/systemd/system/neeko-model-gateway.service && rm -f /tmp/neeko-gateway.service /tmp/neeko-brain.service /tmp/neeko-model-gateway.service && cd /opt/neeko && pnpm install --frozen-lockfile --filter @neeko/brain... --filter @neeko/gateway... --filter @neeko/model-gateway... --filter neeko-monorepo && sudo systemctl daemon-reload && sudo systemctl enable --now neeko-model-gateway.service neeko-brain.service neeko-gateway.service && sudo systemctl restart neeko-model-gateway.service neeko-brain.service neeko-gateway.service',
+        `sudo install -m 600 -o root -g root /tmp/neeko-runtime.env ${REMOTE_DATA_DIR}/runtime.env && rm -f /tmp/neeko-runtime.env && ` +
+          `sudo install -m 644 -o root -g root /tmp/neeko-gateway.service /etc/systemd/system/neeko-gateway.service && ` +
+          `sudo install -m 644 -o root -g root /tmp/neeko-brain.service /etc/systemd/system/neeko-brain.service && ` +
+          `sudo install -m 644 -o root -g root /tmp/neeko-model-gateway.service /etc/systemd/system/neeko-model-gateway.service && ` +
+          `rm -f /tmp/neeko-gateway.service /tmp/neeko-brain.service /tmp/neeko-model-gateway.service`,
       ]);
     } else {
       execCmd('instabox', [
@@ -1374,10 +1790,23 @@ function execCommandSync(file: string, args: readonly string[]): string {
         '--',
         'sh',
         '-c',
-        'sudo install -m 600 -o root -g root /tmp/neeko-runtime.env /data/neeko/runtime.env && rm -f /tmp/neeko-runtime.env && sudo install -m 644 -o root -g root /tmp/neeko-brain.service /etc/systemd/system/neeko-brain.service && rm -f /tmp/neeko-brain.service && cd /opt/neeko-brain && pnpm install --frozen-lockfile --filter @neeko/brain... --filter neeko-monorepo && sudo systemctl daemon-reload && sudo systemctl enable --now neeko-brain.service && sudo systemctl restart neeko-brain.service',
+        `sudo install -m 600 -o root -g root /tmp/neeko-runtime.env ${REMOTE_DATA_DIR}/runtime.env && rm -f /tmp/neeko-runtime.env && ` +
+          `sudo install -m 644 -o root -g root /tmp/neeko-brain.service /etc/systemd/system/neeko-brain.service && ` +
+          `rm -f /tmp/neeko-brain.service`,
       ]);
     }
 
+    const unitUnitNames = layout.unitNames.map((u) => `${u}.service`).join(' ');
+    execCmd('instabox', [
+      'exec',
+      boxName,
+      '--',
+      'sh',
+      '-c',
+      `sudo systemctl daemon-reload && sudo systemctl enable --now ${unitUnitNames} && sudo systemctl restart ${unitUnitNames}`,
+    ]);
+
+    // Health checks (throwing on failure so the catch block rolls back).
     if (allInOne) {
       const modelGatewayPort = allInOneConfig.modelGatewayPort ?? 4102;
       const modelGatewayHealthRaw = execCmd('instabox', [
@@ -1400,8 +1829,7 @@ function execCommandSync(file: string, args: readonly string[]): string {
         (modelGatewayHealth as Record<string, unknown>).ok !== true ||
         (modelGatewayHealth as Record<string, unknown>).service !== 'neeko-model-gateway'
       ) {
-        log(`${prefix} model-gateway /health check failed`);
-        return 1;
+        throw new Error('model-gateway /health check failed');
       }
       log(`${prefix} model-gateway /health check ok=true`);
 
@@ -1412,12 +1840,12 @@ function execCommandSync(file: string, args: readonly string[]): string {
         'sudo',
         'sh',
         '-c',
-        '. /data/neeko/runtime.env && curl -fsS --retry 10 --retry-delay 1 --retry-connrefused -H "x-neeko-internal-token: $NEEKO_INTERNAL_TOKEN" http://127.0.0.1:4101/internal/health',
+        `. ${REMOTE_DATA_DIR}/runtime.env && curl -fsS --retry 10 --retry-delay 1 --retry-connrefused -H "x-neeko-internal-token: $NEEKO_INTERNAL_TOKEN" http://127.0.0.1:4101/internal/health`,
       ]);
       const healthJson = JSON.parse(brainHealthRaw) as unknown;
       const check = verifyBrainHealthEnvReady(healthJson);
       log(`${prefix} brain envReady check ok=${check.ok} missing=${JSON.stringify(check.missing)}`);
-      if (!check.ok) return 1;
+      if (!check.ok) throw new Error(`brain envReady check failed: ${check.missing.join(', ')}`);
 
       const gatewayHealthRaw = execCmd('instabox', [
         'exec',
@@ -1438,8 +1866,7 @@ function execCommandSync(file: string, args: readonly string[]): string {
         gatewayHealth === null ||
         (gatewayHealth as Record<string, unknown>).ok !== true
       ) {
-        log(`${prefix} gateway /api/health check failed`);
-        return 1;
+        throw new Error('gateway /api/health check failed');
       }
       log(`${prefix} gateway /api/health check ok=true`);
 
@@ -1472,44 +1899,66 @@ function execCommandSync(file: string, args: readonly string[]): string {
           voiceFlag = null;
         }
         if (voiceFlag !== true) {
-          log(
-            `${prefix} /api/auth/me voiceEnabled=${JSON.stringify(voiceFlag)} after redeploy; ` +
-              `voice config did not survive (check runtime.voice.env permissions/keys)`,
-          );
-          return 1;
+          throw new Error(`/api/auth/me voiceEnabled=${JSON.stringify(voiceFlag)} after redeploy`);
         }
-        log(
-          `${prefix} /api/auth/me voiceEnabled=true (runtime.voice.env preserved across deploy)`,
-        );
+        log(`${prefix} /api/auth/me voiceEnabled=true (runtime.voice.env preserved across deploy)`);
       }
     } else {
-      // Read the token the box actually runs with: a brain-only deploy preserves the
-      // existing runtime.env, so a value from the local shell is not authoritative.
       const healthRaw = execCmd('instabox', [
         'exec',
         boxName,
         '--',
         'sh',
         '-c',
-        `sudo bash -lc '. /data/neeko/runtime.env; curl -fsS --retry 10 --retry-delay 1 --retry-connrefused -H "x-neeko-internal-token: $NEEKO_INTERNAL_TOKEN" http://127.0.0.1:4101/internal/health'`,
+        `sudo bash -lc '. ${REMOTE_DATA_DIR}/runtime.env; curl -fsS --retry 10 --retry-delay 1 --retry-connrefused -H "x-neeko-internal-token: $NEEKO_INTERNAL_TOKEN" http://127.0.0.1:4101/internal/health'`,
       ]);
       const healthJson = JSON.parse(healthRaw) as unknown;
       const check = verifyBrainHealthEnvReady(healthJson);
       log(`${prefix} envReady check ok=${check.ok} missing=${JSON.stringify(check.missing)}`);
-      if (!check.ok) {
-        return 1;
-      }
+      if (!check.ok) throw new Error(`brain envReady check failed: ${check.missing.join(', ')}`);
+    }
+
+    // Health green: the deploy is healthy. Retiring the old tree and the
+    // post-deploy snapshot are best-effort and must never roll back a healthy box.
+    deployedHealthy = true;
+    try {
+      execCmd('instabox', ['exec', boxName, '--', 'sh', '-c', `sudo rm -rf ${layout.oldDir}`]);
+    } catch (err) {
+      log(
+        `${prefix} WARNING: old tree at ${layout.oldDir} could not be retired; healthy deployment ` +
+          `retained: ${errorMessage(err)}`,
+      );
     }
 
     if (withSnapshot) {
-      const snapName = `neeko-${allInOne ? 'cloud' : 'brain'}-${new Date()
-        .toISOString()
-        .replace(/[:.]/g, '-')}`;
-      execCmd('instabox', ['snapshot', 'save', boxName, '--name', snapName]);
-      log(`${prefix} Snapshot saved: ${snapName}`);
+      try {
+        const snapName = `neeko-${allInOne ? 'cloud' : 'brain'}-${new Date()
+          .toISOString()
+          .replace(/[:.]/g, '-')}`;
+        execCmd('instabox', ['snapshot', 'save', boxName, '--name', snapName]);
+        log(`${prefix} Snapshot saved: ${snapName}`);
+      } catch (err) {
+        log(
+          `${prefix} WARNING: post-deploy snapshot failed; healthy deployment retained: ` +
+            `${errorMessage(err)}`,
+        );
+      }
     }
 
     return 0;
+  } catch (err) {
+    if ((swapped || swapPhaseA) && !deployedHealthy) {
+      await rollbackDeploy({
+        boxName,
+        layout,
+        backupDir: backup.backupDir,
+        execCmd,
+        log,
+        prefix,
+      });
+    }
+    log(`${prefix} Deployment failed: ${errorMessage(err)}`);
+    return 1;
   } finally {
     if (tempRuntimeEnvPath) {
       await fs.rm(tempRuntimeEnvPath, { force: true }).catch(() => {});

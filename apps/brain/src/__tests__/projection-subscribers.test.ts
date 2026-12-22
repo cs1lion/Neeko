@@ -7,18 +7,21 @@ import {
   type AgentSessionRecord,
   type BrainDeltaEvent,
   type ProjectionEvent,
+  type ToolFact,
 } from '@neeko/protocol';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SqliteBrainStore } from '../brain-store.js';
 import { GovernedBrain } from '../governed-brain.js';
 import { UnifiedProjectionBus, projectSessionUpdate } from '../projection-bus.js';
 import {
   CollaborativeMemorySubscriber,
   HudBridgeSubscriber,
+  MilestoneNarrationQueue,
   RoomAmbientSubscriber,
   appendExternalPayloadEpisode,
   appendRemoteTaskTerminalEpisode,
   attachProjectionSubscribers,
+  type MilestoneNarrationRequest,
 } from '../projection-subscribers.js';
 
 function makeSession(overrides: Partial<AgentSessionRecord> = {}): AgentSessionRecord {
@@ -364,5 +367,113 @@ describe('M1.2 projection subscribers', () => {
       await brain.stop();
       store.close();
     }
+  });
+});
+
+describe('MilestoneNarrationQueue idempotency ordering', () => {
+  function makeRequest(overrides: Partial<MilestoneNarrationRequest> = {}): MilestoneNarrationRequest {
+    return {
+      kind: 'completed',
+      sessionId: 'sess_milestone_1',
+      jobId: 'job_milestone_1',
+      summary: '远程任务完成',
+      timestamp: '2026-12-14T09:00:00.000Z',
+      ...overrides,
+    };
+  }
+
+  it('does not remember the key after a failed publish, retries on the next delivery, and remembers only after success', async () => {
+    const clock = createFixedClock('2026-12-14T09:00:00.000Z');
+    const store = new SqliteBrainStore({ dbPath: ':memory:', clock });
+    store.init();
+
+    const published: BrainDeltaEvent[] = [];
+    const publishDeltas = vi.fn().mockImplementation(async (events: readonly BrainDeltaEvent[]) => {
+      if (publishDeltas.mock.calls.length === 1) {
+        throw new Error('publish channel unavailable');
+      }
+      published.push(...events);
+    });
+    const narrate = vi.fn(
+      async (_fact: ToolFact, request: MilestoneNarrationRequest) => ({
+        utterance: `任务 ${request.sessionId} 完成啦`,
+        priority: 'normal' as const,
+      }),
+    );
+
+    const queue = new MilestoneNarrationQueue({ brainStore: store, clock, publishDeltas, narrate });
+    try {
+      // First delivery: async publish rejects -> the key must NOT be remembered.
+      const first = await queue.enqueue(makeRequest());
+      expect(first).toBe(false);
+      expect(publishDeltas).toHaveBeenCalledTimes(1);
+      expect(narrate).toHaveBeenCalledTimes(1);
+
+      // Retry: the same milestone is narrated and published again, then remembered.
+      const retry = await queue.enqueue(makeRequest());
+      expect(retry).toBe(true);
+      expect(publishDeltas).toHaveBeenCalledTimes(2);
+      expect(narrate).toHaveBeenCalledTimes(2);
+
+      // Duplicate after success is suppressed and never republished.
+      const duplicate = await queue.enqueue(makeRequest());
+      expect(duplicate).toBe(false);
+      expect(publishDeltas).toHaveBeenCalledTimes(2);
+      expect(narrate).toHaveBeenCalledTimes(2);
+      expect(published).toHaveLength(1);
+
+      // Persisted key survives a fresh queue over the same store.
+      const reopened = new MilestoneNarrationQueue({
+        brainStore: store,
+        clock,
+        publishDeltas,
+        narrate,
+      });
+      const reopenedResult = await reopened.enqueue(makeRequest());
+      expect(reopenedResult).toBe(false);
+      expect(publishDeltas).toHaveBeenCalledTimes(2);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('dedupes in-flight duplicates and lets a failed in-flight delivery retry afterwards', async () => {
+    const clock = createFixedClock('2026-12-14T09:10:00.000Z');
+    const store = new SqliteBrainStore({ dbPath: ':memory:', clock });
+    store.init();
+
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    let publishAttempts = 0;
+    const publishDeltas = vi.fn().mockImplementation(async () => {
+      publishAttempts += 1;
+      if (publishAttempts === 1) {
+        await firstGate;
+        throw new Error('flaky publish');
+      }
+    });
+    const narrate = vi.fn(async () => ({ utterance: '做得很好', priority: 'normal' as const }));
+    const queue = new MilestoneNarrationQueue({ brainStore: store, clock, publishDeltas, narrate });
+
+    const firstP = queue.enqueue(makeRequest());
+    const secondP = queue.enqueue(makeRequest());
+    // Second delivery is suppressed while the first one is still in flight.
+    expect(await secondP).toBe(false);
+    releaseFirst();
+    expect(await firstP).toBe(false);
+    expect(publishAttempts).toBe(1);
+
+    // Retry after the in-flight failure succeeds and the key is then remembered.
+    const retry = await queue.enqueue(makeRequest());
+    expect(retry).toBe(true);
+    expect(publishAttempts).toBe(2);
+    await queue.flush();
+
+    const duplicate = await queue.enqueue(makeRequest());
+    expect(duplicate).toBe(false);
+    expect(publishAttempts).toBe(2);
+    store.close();
   });
 });
