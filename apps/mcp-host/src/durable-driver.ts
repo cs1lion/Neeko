@@ -521,10 +521,14 @@ const completionMessage = z.object({
         id: z.string().trim().min(1),
         type: z.literal('function').optional(),
         function: z.object({ name: z.string().trim().min(1), arguments: z.string() }),
+        /** Gemini OpenAI-compat puts the thought_signature here; must be echoed on the next turn. */
+        extra_content: z.unknown().optional(),
       }),
     )
     .nullish(),
 });
+
+type ToolCallWithExtraContent = ToolCall & { extraContent?: Record<string, unknown> };
 
 function readCompletion(
   choice: unknown,
@@ -554,6 +558,12 @@ function readCompletion(
     if (!args || typeof args !== 'object' || Array.isArray(args)) {
       throw new Error('model_invalid_tool_arguments');
     }
+    const extraContent =
+      call.extra_content &&
+      typeof call.extra_content === 'object' &&
+      !Array.isArray(call.extra_content)
+        ? (call.extra_content as Record<string, unknown>)
+        : undefined;
     const block: ToolCall = {
       type: 'toolCall',
       id: call.id,
@@ -564,6 +574,9 @@ function readCompletion(
       validateToolCall(tools, block);
     } catch {
       throw new Error('model_invalid_tool_arguments');
+    }
+    if (extraContent) {
+      (block as ToolCallWithExtraContent).extraContent = extraContent;
     }
     content.push(block);
   }
@@ -639,14 +652,18 @@ function streamOpenAiCompatible(
           .join('');
         const toolCalls = msg.content
           .filter((b): b is ToolCall => b.type === 'toolCall')
-          .map((tc) => ({
-            id: tc.id,
-            type: 'function',
-            function: {
-              name: tc.name,
-              arguments: JSON.stringify(tc.arguments),
-            },
-          }));
+          .map((tc) => {
+            const extraContent = (tc as ToolCallWithExtraContent).extraContent;
+            return {
+              id: tc.id,
+              type: 'function',
+              function: {
+                name: tc.name,
+                arguments: JSON.stringify(tc.arguments),
+              },
+              ...(extraContent ? { extra_content: extraContent } : {}),
+            };
+          });
         messagesPayload.push({
           role: 'assistant',
           content: text || null,
