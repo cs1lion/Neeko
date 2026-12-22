@@ -381,7 +381,11 @@ export class RemoteTaskCoordinator {
         minRetryIntervalMs: 15_000,
       });
       if (summaries.some((summary) => summary.connected)) {
-        this.onHostsReconnected?.();
+        try {
+          this.onHostsReconnected?.();
+        } catch {
+          // Non-fatal: a refresh hook failure must not block the submit path.
+        }
         nowMs = this.clock.nowMs();
         candidates = this.hostRegistry.selectTaskHosts({
           domain: input.domain,

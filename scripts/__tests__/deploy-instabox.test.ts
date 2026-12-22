@@ -661,9 +661,19 @@ describe('Step 4 T6 — InstaBox deploy bundle, systemd Org Secrets wrapper & en
       'FEISHU_ALLOWED_OPEN_ID',
       'FEISHU_VERIFICATION_TOKEN',
     ];
+    const wiredKeys = [
+      'NEEKO_DAILY_USD_BUDGET_MICROS',
+      'NEEKO_AGNES_BASE_URL_INTL',
+      'NEEKO_AGNES_BASE_URL_CN',
+      'NEEKO_VIDEO_DAILY_SECONDS',
+      'NEEKO_VIDEO_REQUIRE_APPROVAL',
+      'NEEKO_USER_IM_DEADLINE_MS',
+    ];
     const saved: Record<string, string | undefined> = {};
     const logs: string[] = [];
     const calls: Array<{ file: string; args: readonly string[] }> = [];
+    let uploadedRuntimeEnv: string | null = null;
+    let uploadedRuntimeEnvPath: string | null = null;
     const existingRuntimeEnv = [
       'NEEKO_MCP_HOSTS_JSON={"hosts":["mcp.internal"]}',
       'NEEKO_MCP_CALLBACK_SECRETS_JSON={"secrets":["cb_secret_value"]}',
@@ -671,7 +681,7 @@ describe('Step 4 T6 — InstaBox deploy bundle, systemd Org Secrets wrapper & en
     ].join('\n');
 
     try {
-      for (const key of requiredKeys) {
+      for (const key of [...requiredKeys, ...wiredKeys]) {
         saved[key] = process.env[key];
       }
       process.env.NEEKO_INTERNAL_TOKEN = 'internal-token';
@@ -681,6 +691,12 @@ describe('Step 4 T6 — InstaBox deploy bundle, systemd Org Secrets wrapper & en
       process.env.FEISHU_APP_SECRET = 'feishu-secret';
       process.env.FEISHU_ALLOWED_OPEN_ID = 'ou_owner';
       process.env.FEISHU_VERIFICATION_TOKEN = 'verify-token';
+      process.env.NEEKO_DAILY_USD_BUDGET_MICROS = '1234567';
+      process.env.NEEKO_AGNES_BASE_URL_INTL = 'https://apihub.agnes-ai.com';
+      process.env.NEEKO_AGNES_BASE_URL_CN = 'https://api.agnes-ai.cn';
+      process.env.NEEKO_VIDEO_DAILY_SECONDS = '30';
+      process.env.NEEKO_VIDEO_REQUIRE_APPROVAL = 'false';
+      process.env.NEEKO_USER_IM_DEADLINE_MS = '30000';
 
       const exitCode = await runDeployCli(
         ['--mode', 'allinone', '--skip-client-build', '--box', 'neeko-cloud'],
@@ -690,6 +706,13 @@ describe('Step 4 T6 — InstaBox deploy bundle, systemd Org Secrets wrapper & en
           execCmd: (file, args) => {
             calls.push({ file, args });
             const joined = args.join(' ');
+            if (file === 'instabox' && args[0] === 'cp' && args[2]?.endsWith(':/tmp/neeko-runtime.env')) {
+              uploadedRuntimeEnvPath = args[1] ?? null;
+              uploadedRuntimeEnv =
+                uploadedRuntimeEnvPath !== null
+                  ? fs.readFileSync(uploadedRuntimeEnvPath, 'utf8')
+                  : null;
+            }
             if (joined.includes('cat /data/neeko/runtime.env')) return existingRuntimeEnv;
             if (joined.includes(':4102/health')) {
               return JSON.stringify({ ok: true, service: 'neeko-model-gateway' });
@@ -735,8 +758,31 @@ describe('Step 4 T6 — InstaBox deploy bundle, systemd Org Secrets wrapper & en
       expect(logJoined).not.toContain('{"hosts":["mcp.internal"]}');
       expect(logJoined).not.toContain('cb_secret_value');
       expect(logJoined).toContain('model-gateway /health check ok=true');
+
+      // The uploaded runtime.env artifact must carry both preserved manual keys
+      // and the six previously unwired env values.
+      expect(uploadedRuntimeEnv).not.toBeNull();
+      const uploaded = uploadedRuntimeEnv ?? '';
+      expect(uploaded).toContain('NEEKO_MCP_HOSTS_JSON={"hosts":["mcp.internal"]}');
+      expect(uploaded).toContain('NEEKO_MCP_CALLBACK_SECRETS_JSON={"secrets":["cb_secret_value"]}');
+      expect(uploaded).toContain('NEEKO_AUTO_RESUME_AFTER_APPROVAL=true');
+      expect(uploaded).toContain('NEEKO_DAILY_USD_BUDGET_MICROS=1234567');
+      expect(uploaded).toContain('NEEKO_AGNES_BASE_URL_INTL=https://apihub.agnes-ai.com');
+      expect(uploaded).toContain('NEEKO_AGNES_BASE_URL_CN=https://api.agnes-ai.cn');
+      expect(uploaded).toContain('NEEKO_VIDEO_DAILY_SECONDS=30');
+      expect(uploaded).toContain('NEEKO_VIDEO_REQUIRE_APPROVAL=false');
+      expect(uploaded).toContain('NEEKO_USER_IM_DEADLINE_MS=30000');
+      expect(uploaded).not.toContain('NEEKO_LLM_API_KEY');
+      expect(uploaded).not.toContain('NEEKO_GOOGLE_KEY_');
+      expect(uploaded).not.toContain('NEEKO_AGNES_API_KEY');
+      expect(uploaded).not.toContain('NEEKO_OPENROUTER_API_KEY');
+      expect(uploaded).not.toContain('NEEKO_GITHUB_TOKEN');
+      expect(uploaded).not.toContain('TINYFISH_API_KEY');
     } finally {
-      for (const key of requiredKeys) {
+      if (uploadedRuntimeEnvPath) {
+        fs.rmSync(uploadedRuntimeEnvPath, { force: true });
+      }
+      for (const key of [...requiredKeys, ...wiredKeys]) {
         if (saved[key] === undefined) delete process.env[key];
         else process.env[key] = saved[key];
       }

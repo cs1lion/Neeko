@@ -373,6 +373,37 @@ describe('@neeko/model-gateway central quota proxy (:4102)', () => {
     expect(fs.existsSync(dbPath)).toBe(false);
   });
 
+  it('releases the pool/store when the primary address fails to bind', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'neeko-mgw-primary-rollback-'));
+    tmpDirs.push(tmpDir);
+    const dbPath = path.join(tmpDir, 'model-pool.sqlite');
+
+    const realStore = new SqliteModelPoolStore(dbPath);
+    let storeClosed = 0;
+    const spyStore: ModelPoolStore = {
+      loadStates: () => realStore.loadStates(),
+      saveState: (record) => realStore.saveState(record),
+      loadUsage: (dateKey) => realStore.loadUsage(dateKey),
+      saveUsage: (record) => realStore.saveUsage(record),
+      close: () => {
+        storeClosed += 1;
+        realStore.close();
+      },
+    };
+
+    const config = createTestConfig({
+      host: '203.0.113.1',
+      port: 0,
+      dbPath,
+      extraHosts: [],
+    });
+
+    await expect(startModelGatewayServer({ config, store: spyStore })).rejects.toThrow();
+    expect(storeClosed).toBe(1);
+    fs.rmSync(dbPath, { force: true });
+    expect(fs.existsSync(dbPath)).toBe(false);
+  });
+
   it('fails over Key A PerDay 429 -> Key B same model -> older model fallback and persists quota state to SQLite', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'neeko-mgw-sqlite-'));
     tmpDirs.push(tmpDir);

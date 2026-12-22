@@ -306,8 +306,9 @@ async function main(): Promise<void> {
 
   // Self-evolution is opt-in and fail-fast: when explicitly enabled we refuse to
   // degrade into a fake port (missing repo/token is a startup error, not a silent
-  // no-op). The model still cannot call this control plane; only the owner HTTP
-  // endpoints below can start a bounded self_dev run.
+  // no-op). An offline self_dev host is still accepted at startup and reconnects
+  // on demand before the first run. The model still cannot call this control
+  // plane; only the owner HTTP endpoints below can start a bounded self_dev run.
   let selfEvoOrchestrator: SelfEvoOrchestrator | null = null;
   if (process.env.NEEKO_SELF_EVO_ENABLED === 'true') {
     const selfEvoRepo = process.env.NEEKO_SELF_EVO_REPO?.trim() ?? '';
@@ -322,7 +323,7 @@ async function main(): Promise<void> {
         !selfDevHost.plugin.hasTool('tasks.submit'))
     ) {
       throw new Error(
-        'NEEKO_SELF_EVO_ENABLED requires a single reachable self_dev mcp_task_host and remote task coordinator',
+        'NEEKO_SELF_EVO_ENABLED requires a single configured self_dev mcp_task_host and remote task coordinator',
       );
     }
     if (!selfEvoRepo) {

@@ -54,10 +54,15 @@ function listenOne(server: http.Server, port: number, host: string): Promise<voi
       reject(err);
     };
     server.once('error', onError);
-    server.listen(port, host, () => {
+    try {
+      server.listen(port, host, () => {
+        server.removeListener('error', onError);
+        resolve();
+      });
+    } catch (err) {
       server.removeListener('error', onError);
-      resolve();
-    });
+      reject(err instanceof Error ? err : new Error(String(err)));
+    }
   });
 }
 
@@ -206,7 +211,6 @@ export async function startModelGatewayServer(
     }
   } catch (err) {
     for (const s of boundServers) {
-      s.removeAllListeners('error');
       await closeServer(s);
     }
     if (ownsPool) pool.close();
