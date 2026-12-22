@@ -399,10 +399,37 @@ export class HostRegistry {
   }
 
   /**
+   * A configured `mcp_task_host` exists regardless of current online state:
+   * offline / uninitialized hosts still count, so the Brain can wire up the
+   * `remote_task.*` façade and reconnect on demand. Only a host that already
+   * connected and advertised a tool table WITHOUT `tasks.submit` is excluded.
+   */
+  public hasConfiguredTaskHost(): boolean {
+    return this.listHosts().some((host) => {
+      if (host.driver !== 'mcp_task_host') {
+        return false;
+      }
+      if (host.plugin.isInitialized === true && host.plugin.hasTool && !host.plugin.hasTool('tasks.submit')) {
+        return false;
+      }
+      return true;
+    });
+  }
+
+  /** True when at least one registered host has a recorded offline health state. */
+  public hasDisconnectedHosts(): boolean {
+    return this.listHosts().some((host) => this.health.get(host.hostId)?.connected === false);
+  }
+
+  /**
    * Strict single-writer lookup for Self-Dev (`INV-02`).
    * Throws if >1 host ever advertises `self_dev` (defense in depth).
+   *
+   * With `includeDisconnected: true` the startup-assembled offline self_dev
+   * host is still returned (the connected-but-missing-`tasks.submit` case is
+   * still fail-closed); default behavior matches online eligibility exactly.
    */
-  public getSelfDevHost(): RegisteredRemoteHost | null {
+  public getSelfDevHost(options?: { readonly includeDisconnected?: boolean }): RegisteredRemoteHost | null {
     const matches: RegisteredRemoteHost[] = [];
     for (const host of this.hosts.values()) {
       if (host.capabilities.has('self_dev')) {
@@ -415,7 +442,14 @@ export class HostRegistry {
       );
     }
     const chosen = matches[0] ?? null;
-    if (chosen && !isEligibleTaskHost(chosen, this.health.get(chosen.hostId))) {
+    if (!chosen) {
+      return null;
+    }
+    if (chosen.plugin.isInitialized === true && chosen.plugin.hasTool && !chosen.plugin.hasTool('tasks.submit')) {
+      return null;
+    }
+    const state = this.health.get(chosen.hostId);
+    if (state?.connected === false && options?.includeDisconnected !== true) {
       return null;
     }
     return chosen;

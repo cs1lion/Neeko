@@ -1,9 +1,16 @@
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import type { AddressInfo } from 'node:net';
 import type { Span, SpanOptions, Tracer } from '@opentelemetry/api';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { ModelPoolConfig, PoolClock } from '@neeko/model-pool';
+import {
+  SqliteModelPoolStore,
+  type ModelPoolConfig,
+  type ModelPoolStore,
+  type PoolClock,
+} from '@neeko/model-pool';
 import {
   DEFAULT_MODEL_GATEWAY_HOST,
   DEFAULT_MODEL_GATEWAY_PORT,
@@ -105,6 +112,7 @@ function createTestConfig(overrides: Partial<ModelGatewayConfig> = {}): ModelGat
   };
   return {
     host: '127.0.0.1',
+    extraHosts: [],
     port: 0,
     internalToken: INTERNAL_TOKEN,
     proxyToken: PROXY_TOKEN,
@@ -121,6 +129,30 @@ function createTestConfig(overrides: Partial<ModelGatewayConfig> = {}): ModelGat
     env,
     ...overrides,
   };
+}
+
+async function freePort(): Promise<number> {
+  const s = net.createServer();
+  await new Promise<void>((resolve) => s.listen(0, '127.0.0.1', () => resolve()));
+  const port = (s.address() as AddressInfo).port;
+  await new Promise<void>((resolve) => s.close(() => resolve()));
+  return port;
+}
+
+async function assertConnectionRefused(host: string, port: number): Promise<void> {
+  const socket = new net.Socket();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      socket.once('error', reject);
+      socket.connect(port, host, () => resolve());
+    });
+    throw new Error(`expected connection refused on ${host}:${port}`);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    expect(['ECONNREFUSED', 'EADDRNOTAVAIL', 'ENOTFOUND']).toContain(code);
+  } finally {
+    socket.destroy();
+  }
 }
 
 function makePerDay429Response(): Response {
@@ -235,7 +267,141 @@ describe('@neeko/model-gateway central quota proxy (:4102)', () => {
     expect(cfg.host).toBe('127.0.0.1');
     expect(cfg.port).toBe(DEFAULT_MODEL_GATEWAY_PORT);
     expect(cfg.port).toBe(4102);
+    expect(cfg.extraHosts).toEqual([]);
     expect([...cfg.proxyAllowedProfiles]).toEqual(['coding']);
+  });
+
+  it('parses extra hosts from NEEKO_MODEL_GATEWAY_EXTRA_HOSTS, de-duplicating and excluding the main host', () => {
+    const cfg = loadModelGatewayConfig({
+      NEEKO_MODEL_GATEWAY_HOST: '127.0.0.1',
+      NEEKO_MODEL_GATEWAY_EXTRA_HOSTS: '100.64.0.1,127.0.0.1,100.64.0.1',
+    });
+    expect(cfg.host).toBe('127.0.0.1');
+    expect(cfg.extraHosts).toEqual(['100.64.0.1']);
+  });
+
+  it('parses a comma-separated host list: first token is the main host, the rest become extras', () => {
+    const cfg = loadModelGatewayConfig({
+      NEEKO_MODEL_GATEWAY_HOST: '127.0.0.1,100.64.0.1,::1',
+    });
+    expect(cfg.host).toBe('127.0.0.1');
+    expect(cfg.extraHosts).toEqual(['100.64.0.1', '::1']);
+  });
+
+  it('merges extras from the host list and EXTRA_HOSTS, de-duplicating while preserving order', () => {
+    const cfg = loadModelGatewayConfig({
+      NEEKO_MODEL_GATEWAY_HOST: '127.0.0.1,100.64.0.1',
+      NEEKO_MODEL_GATEWAY_EXTRA_HOSTS: '::1,100.64.0.1,127.0.0.1',
+    });
+    expect(cfg.host).toBe('127.0.0.1');
+    expect(cfg.extraHosts).toEqual(['100.64.0.1', '::1']);
+  });
+
+  it('listens on the main address plus an extra address and answers GET /health on both', async () => {
+    const candidates = ['::1', '127.0.0.2'];
+    let handle: ModelGatewayServerHandle | null = null;
+    let chosenExtra: string | null = null;
+    let lastErr: unknown = null;
+    for (const candidate of candidates) {
+      try {
+        handle = await startModelGatewayServer({
+          config: createTestConfig({ host: '127.0.0.1', extraHosts: [candidate] }),
+        });
+        chosenExtra = candidate;
+        break;
+      } catch (err) {
+        lastErr = err;
+        handle = null;
+      }
+    }
+    expect(handle).not.toBeNull();
+    if (!handle) throw lastErr;
+    handles.push(handle);
+
+    expect(handle.extraBaseUrls).toHaveLength(1);
+    expect(handle.extraBaseUrls[0]).toContain(chosenExtra ?? '');
+
+    for (const baseUrl of [handle.baseUrl, handle.extraBaseUrls[0]]) {
+      const res = await fetch(`${baseUrl}/health`);
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as { ok: boolean; service: string };
+      expect(body).toEqual({ ok: true, service: 'neeko-model-gateway' });
+    }
+
+    await handle.close();
+    handles.pop();
+
+    await assertConnectionRefused('127.0.0.1', handle.port);
+    const extraHost = chosenExtra ?? '::1';
+    await assertConnectionRefused(extraHost, handle.port);
+  });
+
+  it('rolls back every listener and releases the pool/store when an extra address fails to bind', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'neeko-mgw-rollback-'));
+    tmpDirs.push(tmpDir);
+    const dbPath = path.join(tmpDir, 'model-pool.sqlite');
+
+    const realStore = new SqliteModelPoolStore(dbPath);
+    let storeClosed = 0;
+    const spyStore: ModelPoolStore = {
+      loadStates: () => realStore.loadStates(),
+      saveState: (record) => realStore.saveState(record),
+      loadUsage: (dateKey) => realStore.loadUsage(dateKey),
+      saveUsage: (record) => realStore.saveUsage(record),
+      close: () => {
+        storeClosed += 1;
+        realStore.close();
+      },
+    };
+
+    const port = await freePort();
+    const config = createTestConfig({
+      host: '127.0.0.1',
+      port,
+      dbPath,
+      extraHosts: ['203.0.113.1'],
+    });
+
+    await expect(startModelGatewayServer({ config, store: spyStore })).rejects.toThrow();
+
+    // Rollback closed the main server: no listener remains on that port.
+    await assertConnectionRefused('127.0.0.1', port);
+    // Pool/store released exactly once.
+    expect(storeClosed).toBe(1);
+    // SQLite file is no longer locked.
+    fs.rmSync(dbPath, { force: true });
+    expect(fs.existsSync(dbPath)).toBe(false);
+  });
+
+  it('releases the pool/store when the primary address fails to bind', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'neeko-mgw-primary-rollback-'));
+    tmpDirs.push(tmpDir);
+    const dbPath = path.join(tmpDir, 'model-pool.sqlite');
+
+    const realStore = new SqliteModelPoolStore(dbPath);
+    let storeClosed = 0;
+    const spyStore: ModelPoolStore = {
+      loadStates: () => realStore.loadStates(),
+      saveState: (record) => realStore.saveState(record),
+      loadUsage: (dateKey) => realStore.loadUsage(dateKey),
+      saveUsage: (record) => realStore.saveUsage(record),
+      close: () => {
+        storeClosed += 1;
+        realStore.close();
+      },
+    };
+
+    const config = createTestConfig({
+      host: '203.0.113.1',
+      port: 0,
+      dbPath,
+      extraHosts: [],
+    });
+
+    await expect(startModelGatewayServer({ config, store: spyStore })).rejects.toThrow();
+    expect(storeClosed).toBe(1);
+    fs.rmSync(dbPath, { force: true });
+    expect(fs.existsSync(dbPath)).toBe(false);
   });
 
   it('fails over Key A PerDay 429 -> Key B same model -> older model fallback and persists quota state to SQLite', async () => {

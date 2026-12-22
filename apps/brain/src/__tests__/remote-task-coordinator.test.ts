@@ -11,6 +11,8 @@ import {
 import { FileMemoryStore, removeTreeRobust } from '@neeko/memory';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { GovernedBrain, SqliteBrainStore } from '../index.js';
+import { HostRegistry, RemoteHostConfigSchema } from '../host-registry.js';
+import { BrainHttpServer } from '../http-server.js';
 import {
   RemoteTaskCoordinator,
   type RemoteTaskNotifyMessage,
@@ -647,5 +649,185 @@ describe('GovernedBrain mcp_host event routing (Phase 3 #37)', () => {
 
     await brain.stop();
     brainStore.close();
+  });
+});
+
+// -----------------------------------------------------------------------------
+// On-demand reconnect: offline startup hosts are retained and probed lazily on
+// the first submit; sleep mode must not add any idle timer.
+// -----------------------------------------------------------------------------
+
+interface OfflineRegistryState {
+  failConnect: boolean;
+  initialized: boolean;
+}
+
+function buildOfflineRegistry(
+  clock: ReturnType<typeof createFixedClock>,
+): { registry: HostRegistry; state: OfflineRegistryState } {
+  const state: OfflineRegistryState = { failConnect: true, initialized: false };
+  const plugin = {
+    isInitialized: false,
+    hasTool: () => state.initialized,
+    initialize: async () => {
+      if (state.failConnect) {
+        throw new Error('fetch failed');
+      }
+      state.initialized = true;
+      plugin.isInitialized = true;
+      return [];
+    },
+    invokeControlTool: async (toolName: string, args: Record<string, unknown>) => {
+      if (toolName === 'tasks.submit') {
+        const requestId = String(args['requestId']);
+        return {
+          isError: false,
+          text: JSON.stringify({
+            jobId: `job_${requestId}`,
+            requestId,
+            status: 'queued',
+            acceptedAt: '2026-12-22T03:00:00.000Z',
+          }),
+          structured: {
+            jobId: `job_${requestId}`,
+            requestId,
+            status: 'queued',
+            acceptedAt: '2026-12-22T03:00:00.000Z',
+          },
+        };
+      }
+      return { isError: true, text: `unknown control ${toolName}` };
+    },
+  };
+  const config = RemoteHostConfigSchema.parse({
+    hostId: 'worker-a',
+    endpointUrl: 'https://worker-a.example.internal/mcp',
+    driver: 'mcp_task_host',
+    capabilities: ['coding', 'self_dev', 'research', 'browser'],
+    priority: 10,
+  });
+  const registry = new HostRegistry({
+    clock,
+    hosts: [
+      {
+        hostId: config.hostId,
+        config,
+        driver: 'mcp_task_host',
+        boxType: 'instabox',
+        capabilities: new Set(config.capabilities),
+        plugin,
+      },
+    ],
+  });
+  return { registry, state };
+}
+
+describe('RemoteTaskCoordinator on-demand reconnect', () => {
+  let tmpDir: string;
+
+  beforeEach(async () => {
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'neeko-rtc-reconnect-'));
+  });
+
+  afterEach(async () => {
+    await removeTreeRobust(tmpDir);
+  });
+
+  it('probes disconnected hosts on submitTask, fires onHostsReconnected, and submits successfully', async () => {
+    const clock = createFixedClock('2026-12-22T03:00:00.000Z');
+    const brainStore = new SqliteBrainStore({
+      dbPath: path.join(tmpDir, 'reconnect.sqlite'),
+      clock,
+    });
+    brainStore.init();
+    const { registry, state } = buildOfflineRegistry(clock);
+    await registry.initializeAll();
+    // Startup failed; the later on-demand reconnect probe brings the worker back.
+    state.failConnect = false;
+
+    let reconnected = false;
+    const coordinator = new RemoteTaskCoordinator({
+      brainStore,
+      hostRegistry: registry,
+      clock,
+      onHostsReconnected: () => {
+        reconnected = true;
+      },
+    });
+
+    clock.advanceMs(15_001);
+    const result = await coordinator.submitTask({
+      toolName: 'coding.run_task',
+      domain: 'coding',
+      arguments: {},
+    });
+
+    expect(reconnected).toBe(true);
+    expect(result.hostId).toBe('worker-a');
+    expect(result.status).toBe('queued');
+    brainStore.close();
+  });
+
+  it('reports a pinned offline host as "is offline" instead of a domain mismatch', async () => {
+    const clock = createFixedClock('2026-12-22T03:10:00.000Z');
+    const brainStore = new SqliteBrainStore({
+      dbPath: path.join(tmpDir, 'offline.sqlite'),
+      clock,
+    });
+    brainStore.init();
+    const { registry } = buildOfflineRegistry(clock);
+    await registry.initializeAll();
+
+    const coordinator = new RemoteTaskCoordinator({
+      brainStore,
+      hostRegistry: registry,
+      clock,
+    });
+
+    clock.advanceMs(15_001);
+    await expect(
+      coordinator.submitTask({
+        toolName: 'coding.run_task',
+        domain: 'coding',
+        preferredHostId: 'worker-a',
+        arguments: {},
+      }),
+    ).rejects.toThrow(/is offline/);
+    brainStore.close();
+  });
+});
+
+describe('BrainHttpServer hosts reconnect endpoint', () => {
+  it('returns 401 without the internal token and exposes host summaries behind a valid token', async () => {
+    const token = 'reconnect-http-test-token-0123456789';
+    let forced: boolean | null = null;
+    const server = new BrainHttpServer({
+      brain: {} as unknown as GovernedBrain,
+      internalToken: token,
+      host: '127.0.0.1',
+      port: 0,
+      onReconnectHosts: async (force) => {
+        forced = force;
+        return [{ hostId: 'worker-a', connected: true, toolCount: 3 }];
+      },
+    });
+    const addr = await server.start();
+    try {
+      const res401 = await fetch(`${addr.url}/internal/hosts/reconnect`, { method: 'POST' });
+      expect(res401.status).toBe(401);
+
+      const res = await fetch(`${addr.url}/internal/hosts/reconnect`, {
+        method: 'POST',
+        headers: { 'x-neeko-internal-token': token },
+      });
+      expect(res.status).toBe(200);
+      await expect(res.json()).resolves.toEqual({
+        ok: true,
+        hosts: [{ hostId: 'worker-a', connected: true, toolCount: 3 }],
+      });
+      expect(forced).toBe(true);
+    } finally {
+      await server.stop();
+    }
   });
 });

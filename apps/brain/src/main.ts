@@ -13,7 +13,7 @@ import { loadPreferredModel, savePreferredModel } from './model-preference-store
 import { recordTurnLlmUsage } from './turn-stats.js';
 import { resolveExplicitMemoryTimeoutMs } from './memory-model-routing.js';
 import { SerialReversePusher } from './reverse-pusher.js';
-import { createHostRegistryFromEnv } from './host-registry.js';
+import { createHostRegistryFromEnv, type HostInitSummary } from './host-registry.js';
 import { RemoteTaskCoordinator, RemoteTaskReconcileScheduler } from './remote-task-coordinator.js';
 import { UnifiedProjectionBus } from './projection-bus.js';
 import { attachProjectionSubscribers } from './projection-subscribers.js';
@@ -234,19 +234,20 @@ async function main(): Promise<void> {
   const externalDrivers = agnesVideoDriver ? [agnesVideoDriver] : [];
 
   let remoteTaskCoordinator: RemoteTaskCoordinator | null = null;
-  if (hostRegistry.hasAnyTaskHost() || externalDrivers.length > 0) {
+  if (hostRegistry.hasConfiguredTaskHost() || externalDrivers.length > 0) {
     const callbackUrl = process.env.NEEKO_MCP_CALLBACK_URL?.trim() || undefined;
     remoteTaskCoordinator = new RemoteTaskCoordinator({
       brainStore: splitBrainStore,
-      ...(hostRegistry.hasAnyTaskHost() ? { hostRegistry } : {}),
+      ...(hostRegistry.hasConfiguredTaskHost() ? { hostRegistry } : {}),
       externalDrivers,
       callbackUrl,
       defaultTtlMs: Number(process.env.NEEKO_MCP_TASK_TTL_MS ?? 30 * 60_000),
       stalePollAfterMs: Number(process.env.NEEKO_MCP_STALE_POLL_MS ?? 60_000),
       projectionBus,
       tracer: telemetry.tracer,
+      onHostsReconnected: () => actionRegistry.refresh(),
     });
-    if (hostRegistry.hasAnyTaskHost()) {
+    if (hostRegistry.hasConfiguredTaskHost()) {
       // Single thin model-facing façade — the ONLY model-reachable path into the
       // coordinator (accepts optional `hostId` to pin execution).
       plugins.push(
@@ -305,14 +306,15 @@ async function main(): Promise<void> {
 
   // Self-evolution is opt-in and fail-fast: when explicitly enabled we refuse to
   // degrade into a fake port (missing repo/token is a startup error, not a silent
-  // no-op). The model still cannot call this control plane; only the owner HTTP
-  // endpoints below can start a bounded self_dev run.
+  // no-op). An offline self_dev host is still accepted at startup and reconnects
+  // on demand before the first run. The model still cannot call this control
+  // plane; only the owner HTTP endpoints below can start a bounded self_dev run.
   let selfEvoOrchestrator: SelfEvoOrchestrator | null = null;
   if (process.env.NEEKO_SELF_EVO_ENABLED === 'true') {
     const selfEvoRepo = process.env.NEEKO_SELF_EVO_REPO?.trim() ?? '';
     const selfEvoToken =
       process.env.NEEKO_SELF_EVO_GITHUB_TOKEN?.trim() || githubToken;
-    const selfDevHost = hostRegistry.getSelfDevHost();
+    const selfDevHost = hostRegistry.getSelfDevHost({ includeDisconnected: true });
     if (
       !selfDevHost ||
       !remoteTaskCoordinator ||
@@ -321,7 +323,7 @@ async function main(): Promise<void> {
         !selfDevHost.plugin.hasTool('tasks.submit'))
     ) {
       throw new Error(
-        'NEEKO_SELF_EVO_ENABLED requires a single reachable self_dev mcp_task_host and remote task coordinator',
+        'NEEKO_SELF_EVO_ENABLED requires a single configured self_dev mcp_task_host and remote task coordinator',
       );
     }
     if (!selfEvoRepo) {
@@ -515,19 +517,23 @@ async function main(): Promise<void> {
   }
 
   let hostReconnectInFlight = false;
-  const maybeReconnectHosts = async (): Promise<void> => {
-    if (hostReconnectInFlight || hostRegistry.size === 0) return;
+  const maybeReconnectHosts = async (
+    force = false,
+  ): Promise<readonly HostInitSummary[]> => {
+    if (hostReconnectInFlight || hostRegistry.size === 0) return [];
     hostReconnectInFlight = true;
     try {
       const summaries = await hostRegistry.reconnectDisconnectedHosts({
-        minRetryIntervalMs: 60_000,
+        minRetryIntervalMs: force ? 0 : 60_000,
         onLog: (line) => console.log(`[brain] ${line}`),
       });
       if (summaries.some((item) => item.connected)) {
         actionRegistry.refresh();
       }
+      return summaries;
     } catch {
       // Non-fatal; individual host errors are logged inside reconnectDisconnectedHosts.
+      return [];
     } finally {
       hostReconnectInFlight = false;
     }
@@ -651,6 +657,7 @@ async function main(): Promise<void> {
             providers.pooledProvider!.setPreferredModel(model),
         }
       : {}),
+    onReconnectHosts: (force) => maybeReconnectHosts(force),
     onShutdown: () => shutdown('HTTP_SHUTDOWN'),
   });
   const addr = await httpServer.start();

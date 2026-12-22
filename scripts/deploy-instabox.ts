@@ -65,6 +65,7 @@ const ALL_IN_ONE_ALLOWED_DIR_PREFIXES = [
   'packages/telemetry/',
   'apps/brain/',
   'apps/gateway/',
+  'apps/model-gateway/',
   'apps/client/dist/',
   'soul/',
 ] as const;
@@ -105,6 +106,19 @@ export function collectMemoryRuntimeEnv(
     }
   }
   return out;
+}
+
+function optionalNumber(raw: string | undefined): number | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed) return undefined;
+  const value = Number(trimmed);
+  return Number.isFinite(value) ? value : undefined;
+}
+
+function optionalBoolean(raw: string | undefined): boolean | undefined {
+  if (raw === 'true') return true;
+  if (raw === 'false') return false;
+  return undefined;
 }
 
 function isForbiddenBundlePath(normalized: string): boolean {
@@ -175,7 +189,7 @@ export function renderRuntimeEnvFile(config: BrainRuntimeEnvConfig): string {
   // Strictly emit non-secret runtime parameters only; secret values live exclusively in InstaBox Org Secrets
   const entries: Array<[string, string | undefined]> = [
     ['NODE_ENV', 'production'],
-    ['NEEKO_BRAIN_HOST', config.brainHost ?? '0.0.0.0'],
+    ['NEEKO_BRAIN_HOST', config.brainHost ?? '127.0.0.1'],
     ['NEEKO_BRAIN_PORT', String(config.brainPort ?? 4101)],
     ['NEEKO_DATA_DIR', config.dataDir ?? '/data/neeko'],
     ['NEEKO_CLOUD_SLEEP_MODE', String(config.cloudSleepMode ?? true)],
@@ -255,7 +269,7 @@ export function renderRuntimeEnvFile(config: BrainRuntimeEnvConfig): string {
       'NEEKO_USER_IM_DEADLINE_MS',
       config.userImDeadlineMs !== undefined ? String(config.userImDeadlineMs) : undefined,
     ],
-    ...Object.entries(config.memoryEnv ?? {}).sort(([a], [b]) => a.localeCompare(b)),
+    ...allowedMemoryEnvEntries(config.memoryEnv),
   ];
 
   const lines = [
@@ -320,6 +334,11 @@ export interface AllInOneRuntimeEnvConfig {
   readonly videoDailySeconds?: number;
   readonly videoRequireApproval?: boolean;
   readonly userImDeadlineMs?: number;
+  readonly modelGatewayUrl?: string;
+  readonly modelGatewayHost?: string;
+  readonly modelGatewayExtraHosts?: string;
+  readonly modelGatewayPort?: number;
+  readonly modelProxyToken?: string;
   readonly memoryEnv?: Record<string, string>;
 }
 
@@ -360,6 +379,14 @@ export function mergePreservedRuntimeEnv(
   return { content: `${rendered.replace(/\n*$/, '\n')}${suffix}`, preservedKeys };
 }
 
+function allowedMemoryEnvEntries(
+  memoryEnv: Record<string, string> | undefined,
+): Array<[string, string]> {
+  return Object.entries(memoryEnv ?? {})
+    .filter(([key, value]) => key.startsWith('NEEKO_MEMORY_') && ENV_KEY_PATTERN.test(key) && value !== '')
+    .sort(([a], [b]) => a.localeCompare(b));
+}
+
 function escapeRuntimeEnvValue(value: string): string {
   const sanitized = value.replace(/[\r\n]/g, ' ');
   if (/^[A-Za-z0-9_./:@%+=,-]*$/.test(sanitized)) return sanitized;
@@ -374,6 +401,8 @@ function escapeRuntimeEnvValue(value: string): string {
  */
 export function renderAllInOneRuntimeEnvFile(config: AllInOneRuntimeEnvConfig): string {
   const appDir = (config.appDir ?? '/opt/neeko').replace(/\/+$/, '');
+  const modelGatewayPort = config.modelGatewayPort ?? 4102;
+  const modelGatewayHost = config.modelGatewayHost ?? '127.0.0.1';
   const entries: Array<[string, string | undefined]> = [
     ['NODE_ENV', 'production'],
     ['NEEKO_SINGLE_BOX_MODE', 'true'],
@@ -383,6 +412,14 @@ export function renderAllInOneRuntimeEnvFile(config: AllInOneRuntimeEnvConfig): 
     ['NEEKO_GATEWAY_PORT', String(config.gatewayPort ?? 4100)],
     ['NEEKO_BRAIN_URL', `http://127.0.0.1:${config.brainPort ?? 4101}`],
     ['NEEKO_GATEWAY_URL', `http://127.0.0.1:${config.gatewayPort ?? 4100}`],
+    ['NEEKO_MODEL_GATEWAY_HOST', modelGatewayHost],
+    ['NEEKO_MODEL_GATEWAY_PORT', String(modelGatewayPort)],
+    [
+      'NEEKO_MODEL_GATEWAY_URL',
+      config.modelGatewayUrl ?? `http://127.0.0.1:${modelGatewayPort}`,
+    ],
+    ['NEEKO_MODEL_GATEWAY_EXTRA_HOSTS', config.modelGatewayExtraHosts],
+    ['NEEKO_MODEL_PROXY_TOKEN', config.modelProxyToken],
     ['NEEKO_CLIENT_DIST_DIR', `${appDir}/apps/client/dist`],
     ['NEEKO_DATA_DIR', config.dataDir ?? '/data/neeko'],
     ['NEEKO_CLOUD_SLEEP_MODE', 'true'],
@@ -478,7 +515,7 @@ export function renderAllInOneRuntimeEnvFile(config: AllInOneRuntimeEnvConfig): 
       'NEEKO_USER_IM_DEADLINE_MS',
       config.userImDeadlineMs !== undefined ? String(config.userImDeadlineMs) : undefined,
     ],
-    ...Object.entries(config.memoryEnv ?? {}).sort(([a], [b]) => a.localeCompare(b)),
+    ...allowedMemoryEnvEntries(config.memoryEnv),
   ];
 
   const lines = [
@@ -619,20 +656,22 @@ export interface BrainSystemdUnitOptions {
   readonly appDir?: string;
   readonly runtimeEnvPath?: string;
   readonly serviceUser?: string;
+  readonly afterServices?: readonly string[];
 }
 
 export function renderBrainSystemdUnit(options: BrainSystemdUnitOptions = {}): string {
   const appDir = (options.appDir ?? '/opt/neeko-brain').replace(/\/+$/, '');
   const runtimeEnvPath = options.runtimeEnvPath ?? '/data/neeko/runtime.env';
   const serviceUser = options.serviceUser ?? 'root';
+  const afterTargets = ['network-online.target', ...(options.afterServices ?? [])];
 
   return [
     `# Setup note: ensure runtime env has strict permissions before starting:`,
     `#   chmod 600 ${runtimeEnvPath}`,
     `[Unit]`,
     `Description=Neeko Always-On Brain Service`,
-    `After=network-online.target`,
-    `Wants=network-online.target`,
+    `After=${afterTargets.join(' ')}`,
+    `Wants=${afterTargets.join(' ')}`,
     `StartLimitIntervalSec=0`,
     ``,
     `[Service]`,
@@ -704,18 +743,65 @@ export function renderGatewaySystemdUnit(
   ].join('\n');
 }
 
+export interface ModelGatewaySystemdUnitOptions {
+  readonly appDir?: string;
+  readonly runtimeEnvPath?: string;
+  readonly serviceUser?: string;
+}
+
+export function renderModelGatewaySystemdUnit(
+  options: ModelGatewaySystemdUnitOptions = {},
+): string {
+  const appDir = (options.appDir ?? '/opt/neeko').replace(/\/+$/, '');
+  const runtimeEnvPath = options.runtimeEnvPath ?? '/data/neeko/runtime.env';
+  const serviceUser = options.serviceUser ?? 'root';
+
+  return [
+    `[Unit]`,
+    `Description=Neeko Central Model Quota Gateway Service`,
+    `After=network-online.target tailscaled.service`,
+    `Wants=network-online.target`,
+    `StartLimitIntervalSec=0`,
+    ``,
+    `[Service]`,
+    `Type=simple`,
+    `User=${serviceUser}`,
+    `WorkingDirectory=${appDir}`,
+    `ExecStart=/bin/bash -lc 'set -a && source ${runtimeEnvPath} && set +a && exec node ${appDir}/node_modules/tsx/dist/cli.mjs ${appDir}/apps/model-gateway/src/main.ts'`,
+    `Restart=always`,
+    `RestartSec=5`,
+    `TimeoutStopSec=30`,
+    `KillSignal=SIGTERM`,
+    `StandardOutput=journal`,
+    `StandardError=journal`,
+    ``,
+    `[Install]`,
+    `WantedBy=multi-user.target`,
+    ``,
+  ].join('\n');
+}
+
 export function renderAllInOneSystemdUnits(options: {
   readonly appDir?: string;
   readonly runtimeEnvPath?: string;
   readonly runtimeVoiceEnvPath?: string;
   readonly serviceUser?: string;
-} = {}): { readonly gateway: string; readonly brain: string } {
+} = {}): {
+  readonly gateway: string;
+  readonly brain: string;
+  readonly modelGateway: string;
+} {
   const appDir = options.appDir ?? '/opt/neeko';
   const runtimeEnvPath = options.runtimeEnvPath ?? '/data/neeko/runtime.env';
   const runtimeVoiceEnvPath =
     options.runtimeVoiceEnvPath ?? '/data/neeko/runtime.voice.env';
   const serviceUser = options.serviceUser ?? 'root';
-  const brain = renderBrainSystemdUnit({ appDir, runtimeEnvPath, serviceUser });
+  const brain = renderBrainSystemdUnit({
+    appDir,
+    runtimeEnvPath,
+    serviceUser,
+    afterServices: ['neeko-model-gateway.service'],
+  });
   const gatewayLines = renderGatewaySystemdUnit({
     appDir,
     runtimeEnvPath,
@@ -731,7 +817,12 @@ export function renderAllInOneSystemdUnits(options: {
           : line,
     )
     .join('\n');
-  return { gateway, brain };
+  const modelGateway = renderModelGatewaySystemdUnit({
+    appDir,
+    runtimeEnvPath,
+    serviceUser,
+  });
+  return { gateway, brain, modelGateway };
 }
 
 export function verifyBrainHealthEnvReady(payload: unknown): {
@@ -912,6 +1003,18 @@ export async function runDeployCli(
     mcpMaxOutputChars: process.env.NEEKO_MCP_MAX_OUTPUT_CHARS
       ? Number(process.env.NEEKO_MCP_MAX_OUTPUT_CHARS)
       : undefined,
+    dailyUsdBudgetMicros: optionalNumber(process.env.NEEKO_DAILY_USD_BUDGET_MICROS),
+    agnesBaseUrlIntl: process.env.NEEKO_AGNES_BASE_URL_INTL?.trim() || undefined,
+    agnesBaseUrlCn: process.env.NEEKO_AGNES_BASE_URL_CN?.trim() || undefined,
+    videoDailySeconds: optionalNumber(process.env.NEEKO_VIDEO_DAILY_SECONDS),
+    videoRequireApproval: optionalBoolean(process.env.NEEKO_VIDEO_REQUIRE_APPROVAL),
+    userImDeadlineMs: optionalNumber(process.env.NEEKO_USER_IM_DEADLINE_MS),
+    modelGatewayUrl: process.env.NEEKO_MODEL_GATEWAY_URL?.trim() || undefined,
+    modelGatewayHost: process.env.NEEKO_MODEL_GATEWAY_HOST?.trim() || undefined,
+    modelGatewayExtraHosts:
+      process.env.NEEKO_MODEL_GATEWAY_EXTRA_HOSTS?.trim() || undefined,
+    modelGatewayPort: optionalNumber(process.env.NEEKO_MODEL_GATEWAY_PORT),
+    modelProxyToken: process.env.NEEKO_MODEL_PROXY_TOKEN?.trim() || undefined,
     memoryEnv: collectMemoryRuntimeEnv(),
   };
   const validation = allInOne
@@ -1029,7 +1132,7 @@ function execCommandSync(file: string, args: readonly string[]): string {
     ? renderAllInOneRuntimeEnvFile(allInOneConfig)
     : renderRuntimeEnvFile({
         brainPort: Number(process.env.NEEKO_BRAIN_PORT ?? 4101),
-        brainHost: '0.0.0.0',
+        brainHost: process.env.NEEKO_BRAIN_HOST?.trim() || '127.0.0.1',
         dataDir: '/data/neeko',
         cloudSleepMode: true,
         llmBaseUrl: process.env.NEEKO_LLM_BASE_URL,
@@ -1078,6 +1181,12 @@ function execCommandSync(file: string, args: readonly string[]): string {
         mcpMaxOutputChars: process.env.NEEKO_MCP_MAX_OUTPUT_CHARS
           ? Number(process.env.NEEKO_MCP_MAX_OUTPUT_CHARS)
           : undefined,
+        dailyUsdBudgetMicros: optionalNumber(process.env.NEEKO_DAILY_USD_BUDGET_MICROS),
+        agnesBaseUrlIntl: process.env.NEEKO_AGNES_BASE_URL_INTL?.trim() || undefined,
+        agnesBaseUrlCn: process.env.NEEKO_AGNES_BASE_URL_CN?.trim() || undefined,
+        videoDailySeconds: optionalNumber(process.env.NEEKO_VIDEO_DAILY_SECONDS),
+        videoRequireApproval: optionalBoolean(process.env.NEEKO_VIDEO_REQUIRE_APPROVAL),
+        userImDeadlineMs: optionalNumber(process.env.NEEKO_USER_IM_DEADLINE_MS),
         memoryEnv: collectMemoryRuntimeEnv(),
       });
   const systemdUnits = allInOne
@@ -1092,13 +1201,14 @@ function execCommandSync(file: string, args: readonly string[]): string {
           appDir: '/opt/neeko-brain',
           runtimeEnvPath: '/data/neeko/runtime.env',
         }),
+        modelGateway: null,
       };
 
   if (dryRun) {
     log(`${prefix} DRY RUN target box: ${boxName} (mode=${mode})`);
     if (allInOne) {
       log(
-        `${prefix} Bundle includes ${bundleFiles.length} files (brain + gateway + client/dist; excludes .env/sqlite/tests/node_modules).`,
+        `${prefix} Bundle includes ${bundleFiles.length} files (brain + gateway + model-gateway + client/dist; excludes .env/sqlite/tests/node_modules).`,
       );
       if (!validation.ok) {
         log(`${prefix} Runtime env missing: ${validation.missing.join(', ')}`);
@@ -1113,6 +1223,9 @@ function execCommandSync(file: string, args: readonly string[]): string {
       );
       log(`${prefix} Target /etc/systemd/system/neeko-gateway.service:\n${systemdUnits.gateway}`);
       log(`${prefix} Target /etc/systemd/system/neeko-brain.service:\n${systemdUnits.brain}`);
+      log(
+        `${prefix} Target /etc/systemd/system/neeko-model-gateway.service:\n${systemdUnits.modelGateway}`,
+      );
     } else {
       log(
         `${prefix} Bundle includes ${bundleFiles.length} runtime files (excludes client/gateway/.env/sqlite).`,
@@ -1134,7 +1247,7 @@ function execCommandSync(file: string, args: readonly string[]): string {
     `${allInOne ? 'neeko-cloud-bundle' : 'neeko-brain-bundle'}-${crypto.randomUUID()}`,
   );
   let runtimeEnvContent = runtimeEnv;
-  if (!allInOne) {
+  if (!dryRun) {
     const existingRuntimeEnv = execCmd('instabox', [
       'exec',
       boxName,
@@ -1198,6 +1311,15 @@ function execCommandSync(file: string, args: readonly string[]): string {
         `${boxName}:/tmp/neeko-gateway.service`,
       ]);
     }
+    if (systemdUnits.modelGateway) {
+      const modelGatewayUnitLocal = path.join(stagingDir, 'neeko-model-gateway.service');
+      await fs.writeFile(modelGatewayUnitLocal, systemdUnits.modelGateway, 'utf8');
+      execCmd('instabox', [
+        'cp',
+        modelGatewayUnitLocal,
+        `${boxName}:/tmp/neeko-model-gateway.service`,
+      ]);
+    }
     execCmd('instabox', [
       'cp',
       unitLocal,
@@ -1242,7 +1364,7 @@ function execCommandSync(file: string, args: readonly string[]): string {
         '--',
         'sh',
         '-c',
-        'sudo install -m 600 -o root -g root /tmp/neeko-runtime.env /data/neeko/runtime.env && rm -f /tmp/neeko-runtime.env && sudo install -m 644 -o root -g root /tmp/neeko-gateway.service /etc/systemd/system/neeko-gateway.service && sudo install -m 644 -o root -g root /tmp/neeko-brain.service /etc/systemd/system/neeko-brain.service && rm -f /tmp/neeko-gateway.service /tmp/neeko-brain.service && cd /opt/neeko && pnpm install --frozen-lockfile --filter @neeko/brain... --filter @neeko/gateway... --filter neeko-monorepo && sudo systemctl daemon-reload && sudo systemctl enable --now neeko-brain.service neeko-gateway.service && sudo systemctl restart neeko-brain.service neeko-gateway.service',
+        'sudo install -m 600 -o root -g root /tmp/neeko-runtime.env /data/neeko/runtime.env && rm -f /tmp/neeko-runtime.env && sudo install -m 644 -o root -g root /tmp/neeko-gateway.service /etc/systemd/system/neeko-gateway.service && sudo install -m 644 -o root -g root /tmp/neeko-brain.service /etc/systemd/system/neeko-brain.service && sudo install -m 644 -o root -g root /tmp/neeko-model-gateway.service /etc/systemd/system/neeko-model-gateway.service && rm -f /tmp/neeko-gateway.service /tmp/neeko-brain.service /tmp/neeko-model-gateway.service && cd /opt/neeko && pnpm install --frozen-lockfile --filter @neeko/brain... --filter @neeko/gateway... --filter @neeko/model-gateway... --filter neeko-monorepo && sudo systemctl daemon-reload && sudo systemctl enable --now neeko-model-gateway.service neeko-brain.service neeko-gateway.service && sudo systemctl restart neeko-model-gateway.service neeko-brain.service neeko-gateway.service',
       ]);
     } else {
       execCmd('instabox', [
@@ -1256,6 +1378,32 @@ function execCommandSync(file: string, args: readonly string[]): string {
     }
 
     if (allInOne) {
+      const modelGatewayPort = allInOneConfig.modelGatewayPort ?? 4102;
+      const modelGatewayHealthRaw = execCmd('instabox', [
+        'exec',
+        boxName,
+        '--',
+        'curl',
+        '-fsS',
+        '--retry',
+        '10',
+        '--retry-delay',
+        '1',
+        '--retry-connrefused',
+        `http://127.0.0.1:${modelGatewayPort}/health`,
+      ]);
+      const modelGatewayHealth = JSON.parse(modelGatewayHealthRaw) as unknown;
+      if (
+        typeof modelGatewayHealth !== 'object' ||
+        modelGatewayHealth === null ||
+        (modelGatewayHealth as Record<string, unknown>).ok !== true ||
+        (modelGatewayHealth as Record<string, unknown>).service !== 'neeko-model-gateway'
+      ) {
+        log(`${prefix} model-gateway /health check failed`);
+        return 1;
+      }
+      log(`${prefix} model-gateway /health check ok=true`);
+
       const brainHealthRaw = execCmd('instabox', [
         'exec',
         boxName,

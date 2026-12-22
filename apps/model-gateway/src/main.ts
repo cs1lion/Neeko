@@ -46,8 +46,10 @@ export async function runModelGatewayFromEnv(
   const profileSummary = Object.entries(snap.profiles)
     .map(([profile, lanes]) => `${profile}=${lanes.length}`)
     .join(', ');
+  const extraSuffix =
+    handle.extraBaseUrls.length > 0 ? ` (+ ${handle.extraBaseUrls.join(', ')})` : '';
   console.log(
-    `[model-gateway] listening on ${handle.baseUrl} (credentials=${snap.credentials.length}, proxyToken=${config.proxyToken ? 'configured' : 'disabled'}, profiles=[${profileSummary}])`,
+    `[model-gateway] listening on ${handle.baseUrl}${extraSuffix} (credentials=${snap.credentials.length}, proxyToken=${config.proxyToken ? 'configured' : 'disabled'}, profiles=[${profileSummary}])`,
   );
 
   let shuttingDown = false;

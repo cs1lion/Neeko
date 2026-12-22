@@ -369,6 +369,89 @@ describe('HostRegistry selection, cooldown, INV-02 and artifact routing', () => 
     expect(() => registry.register(wB.host)).toThrow(/INV-02/i);
   });
 
+  it('keeps offline mcp_task_hosts as configured, exposes disconnected state, and honors includeDisconnected self_dev lookup', async () => {
+    const clock = createFixedClock('2026-12-22T03:00:00.000Z');
+    const offlinePlugin = {
+      isInitialized: false,
+      hasTool: () => false,
+      initialize: async () => {
+        throw new Error('fetch failed');
+      },
+      invokeControlTool: async () => ({ isError: true, text: 'offline' }),
+    };
+
+    const taskConfig = RemoteHostConfigSchema.parse({
+      hostId: 'worker-a',
+      endpointUrl: 'https://worker-a.example.internal/mcp',
+      driver: 'mcp_task_host',
+      capabilities: ['coding', 'self_dev'],
+      priority: 10,
+    });
+    const nativeConfig = RemoteHostConfigSchema.parse({
+      hostId: 'simular-1',
+      endpointUrl: 'https://mcp.box.simular.ai/mcp',
+      driver: 'native_mcp_computer',
+      capabilities: ['coding', 'browser'],
+      priority: 1,
+    });
+
+    const registry = new HostRegistry({
+      clock,
+      hosts: [
+        {
+          hostId: taskConfig.hostId,
+          config: taskConfig,
+          driver: 'mcp_task_host',
+          boxType: 'instabox',
+          capabilities: new Set(taskConfig.capabilities),
+          plugin: offlinePlugin,
+        },
+        {
+          hostId: nativeConfig.hostId,
+          config: nativeConfig,
+          driver: 'native_mcp_computer',
+          boxType: 'simular_box',
+          capabilities: new Set(nativeConfig.capabilities),
+          plugin: offlinePlugin,
+        },
+      ],
+    });
+
+    await registry.initializeAll();
+
+    // Offline task host: not routable yet, but still configured + disconnected.
+    expect(registry.hasAnyTaskHost()).toBe(false);
+    expect(registry.hasConfiguredTaskHost()).toBe(true);
+    expect(registry.hasDisconnectedHosts()).toBe(true);
+    expect(registry.getSelfDevHost()).toBeNull();
+    expect(registry.getSelfDevHost({ includeDisconnected: true })?.hostId).toBe('worker-a');
+
+    // Pure native_mcp_computer hosts never count as configured task hosts.
+    const nativeOnly = new HostRegistry({
+      hosts: [
+        {
+          hostId: nativeConfig.hostId,
+          config: nativeConfig,
+          driver: 'native_mcp_computer',
+          boxType: 'simular_box',
+          capabilities: new Set(nativeConfig.capabilities),
+          plugin: offlinePlugin,
+        },
+      ],
+    });
+    expect(nativeOnly.hasConfiguredTaskHost()).toBe(false);
+    expect(nativeOnly.hasAnyTaskHost()).toBe(false);
+    expect(nativeOnly.hasDisconnectedHosts()).toBe(false);
+
+    // INV-02 single-writer still throws even when looking up the offline self_dev host.
+    const secondSelfDev = makeRegisteredHost({
+      hostId: 'worker-b',
+      capabilities: ['coding', 'self_dev'],
+    });
+    expect(() => registry.register(secondSelfDev.host)).toThrow(/INV-02/i);
+    expect(() => registry.getSelfDevHost({ includeDisconnected: true })).not.toThrow();
+  });
+
   it('routes downloadArtifact strictly by task.hostId and fails closed for unknown hostId', async () => {
     const wA = makeRegisteredHost({
       hostId: 'worker-a',
