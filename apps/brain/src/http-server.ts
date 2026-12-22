@@ -33,6 +33,7 @@ import {
 } from '@neeko/memory';
 import type { GovernedBrain, SelfAwarenessView } from './governed-brain.js';
 import type { SelfEvoOrchestrator } from './self-evo-orchestrator.js';
+import type { HostInitSummary } from './host-registry.js';
 import {
   InvalidJsonBodyError,
   PayloadTooLargeError,
@@ -58,6 +59,8 @@ export interface BrainHttpServerOptions {
   readonly getModelSelection?: () => LlmModelSelectionState;
   /** Optional owner setter for preferred AI model (`POST /internal/models`). */
   readonly setPreferredModel?: (model: string | null) => LlmModelSelectionState;
+  /** Reconnect offline MCP hosts; `force: true` bypasses the retry throttle. */
+  readonly onReconnectHosts?: (force: boolean) => Promise<readonly HostInitSummary[]>;
 }
 
 const DebugEmotionBodySchema = z.object({
@@ -135,6 +138,7 @@ export class BrainHttpServer {
   private readonly getQuotaSnapshot?: () => ModelPoolSnapshot | null;
   private readonly getModelSelection?: () => LlmModelSelectionState;
   private readonly setPreferredModel?: (model: string | null) => LlmModelSelectionState;
+  private readonly onReconnectHosts?: (force: boolean) => Promise<readonly HostInitSummary[]>;
   private server: http.Server | null = null;
 
   constructor(options: BrainHttpServerOptions) {
@@ -151,6 +155,7 @@ export class BrainHttpServer {
     this.getQuotaSnapshot = options.getQuotaSnapshot;
     this.getModelSelection = options.getModelSelection;
     this.setPreferredModel = options.setPreferredModel;
+    this.onReconnectHosts = options.onReconnectHosts;
   }
 
   public async start(): Promise<{ host: string; port: number; url: string }> {
@@ -401,7 +406,14 @@ export class BrainHttpServer {
         return;
       }
 
+      if (method === 'POST' && url.pathname === '/internal/hosts/reconnect') {
+        const hosts = (await this.onReconnectHosts?.(true)) ?? [];
+        sendJson(res, 200, { ok: true, hosts });
+        return;
+      }
+
       if (method === 'POST' && url.pathname === '/internal/tick') {
+        await this.onReconnectHosts?.(false);
         await this.brain.tick();
         await this.brain.flush();
         sendJson(res, 200, { ok: true, id: crypto.randomUUID() });

@@ -122,6 +122,8 @@ export interface RemoteTaskCoordinatorOptions {
   readonly progressNotifyIntervalMs?: number;
   /** Optional unified projection bus; `submitTask()` emits `session.started` into it. */
   readonly projectionBus?: UnifiedProjectionBusPort;
+  /** Fired when an on-demand reconnect brings at least one offline host back online. */
+  readonly onHostsReconnected?: () => void;
   readonly tracer?: Tracer;
 }
 
@@ -295,6 +297,7 @@ export class RemoteTaskCoordinator {
   private readonly failoverCooldownMs: number;
   private readonly progressNotifyIntervalMs: number;
   private readonly projectionBus: UnifiedProjectionBusPort | null;
+  private readonly onHostsReconnected?: () => void;
   private readonly tracer?: Tracer;
   private readonly externalDrivers = new Map<string, ExternalAsyncJobDriver>();
   private lastProgressNotifyAtMs = new Map<string, number>();
@@ -302,6 +305,7 @@ export class RemoteTaskCoordinator {
   constructor(options: RemoteTaskCoordinatorOptions) {
     this.brainStore = options.brainStore;
     this.clock = options.clock ?? systemClock;
+    this.onHostsReconnected = options.onHostsReconnected;
     for (const driver of options.externalDrivers ?? []) {
       this.externalDrivers.set(driver.hostId, driver);
     }
@@ -362,13 +366,31 @@ export class RemoteTaskCoordinator {
     const isSelfDev =
       input.domain === 'coding' &&
       (input.arguments['role'] === 'self_dev' || input.requestId.startsWith('self_dev:'));
-    const nowMs = this.clock.nowMs();
-    const candidates = this.hostRegistry.selectTaskHosts({
+    let nowMs = this.clock.nowMs();
+    let candidates = this.hostRegistry.selectTaskHosts({
       domain: input.domain,
       preferredHostId,
       requireSelfDev: isSelfDev,
       nowMs,
     });
+
+    // Sleep-friendly on-demand reconnect: if every registered task host failed
+    // startup, probe the disconnected hosts once before failing the submit.
+    if (candidates.length === 0 && this.hostRegistry.hasDisconnectedHosts()) {
+      const summaries = await this.hostRegistry.reconnectDisconnectedHosts({
+        minRetryIntervalMs: 15_000,
+      });
+      if (summaries.some((summary) => summary.connected)) {
+        this.onHostsReconnected?.();
+        nowMs = this.clock.nowMs();
+        candidates = this.hostRegistry.selectTaskHosts({
+          domain: input.domain,
+          preferredHostId,
+          requireSelfDev: isSelfDev,
+          nowMs,
+        });
+      }
+    }
 
     if (candidates.length === 0) {
       if (preferredHostId) {
@@ -380,6 +402,13 @@ export class RemoteTaskCoordinator {
           throw new Error(
             `Remote host "${preferredHostId}" uses driver "${pinned.driver}" and does not support tasks.submit`,
           );
+        }
+        const pinnedHealth = this.hostRegistry
+          .getHealthSnapshot()
+          .find((state) => state.hostId === preferredHostId);
+        if (pinnedHealth && pinnedHealth.connected === false) {
+          const detail = pinnedHealth.lastError ? `: ${pinnedHealth.lastError}` : '';
+          throw new Error(`Remote host "${preferredHostId}" is offline${detail}`);
         }
         if (this.hostRegistry.isInCooldown(preferredHostId, nowMs)) {
           throw new Error(`Remote host "${preferredHostId}" is in cooldown`);
