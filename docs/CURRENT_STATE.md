@@ -2,15 +2,23 @@
 
 > **Rule**: Strictly ≤80 lines. Update at the end of every session/PR so any new session recovers exact progress in <2 minutes.
 
-- **Last Updated**: 2026-12-22 (`main @ 3841355`, P2 closure hardening; P0/P1 merged via #163 / #164).
-- **Active Plan**: P2 closure hardening — deploy backup / staged swap / rollback + deploy-meta, Gateway 400 passthrough & media 100MiB byte limits, Agnes signature redaction / 422, Feishu timeout & projection milestone idempotency, media façade, L2 timeout platformization, docs hygiene.
-- **Deploy Status**: live `neeko` box is **still on the old build**; this round's new features are **not deployed**. Deployment is paused pending verification — do not treat the box as redeployed.
+- **Last Updated**: 2026-12-24 (`main @ d46472c` + this docs commit; Stage A T1–T10 locally squash-merged from `a0ae6eeb`, **push pending owner confirmation**).
+- **Stage A Status**: **`STAGE_A_PASS`** (T1–T10 merged; dual-platform 264/264 PASS; independent Final Re-Gate PASS; RR-10 tracked as Issue `#167`; Q12 5 items — identity root, Voice-TTS audit, sub-agent memory scope, 3-space UI, Eval frozen hashes — moved out of Stage A scope).
+- **Stage B Status**: **NOT STARTED** (pending separate D-16 authorization; D-01/04/05/07/08/10/11/12/14/15/ND-04 directions recorded only).
+- **Deploy Status**: live `neeko` box is **still on the old build** (`~4100abc2` / `brain.sqlite v11`); **NOT deployed**. Deployment is **strictly blocked** until all **5 Pre-Deploy Cutover Hard Gates** + `NEW-07` are cleared:
+  1. Lock `:4101` / `:4102` from `0.0.0.0` back to `127.0.0.1` + `NEEKO_MODEL_GATEWAY_EXTRA_HOSTS` allowlist.
+  2. Host firewall (`ufw`/`iptables`) & Tailscale ACL audit/convergence.
+  3. Reconcile/clean `worker-a` / `worker-b` and Simular Box offline/`BLOCKED` topology.
+  4. Verify `49.233.207.18` SSH host key ownership (or remove edge node).
+  5. Pre-upgrade backup & live restore drill for `brain.sqlite v11 → v13`.
+  - Plus **`NEW-07`**: verify full callback secret registration across hosts.
 - **Project Board (SSOT)**: [Neeko Evolution Board #1](https://github.com/users/cs1lion/projects/1) (sync at M-stage milestones per D-07)
-- **Green Gate Baseline**: measured on PR `#157` (`6fa5339`) remote CI: hygiene PASS; typecheck / test / eval / client build PASS. Local: `typecheck` 16/16 PASS, `lint:arch` 14/14 PASS, `ci:hygiene` PASS, `@neeko/client build` PASS, `eval:unit` 4/4, `test:unit` 238/239 (1 flaky `session-projection-wiring.test.ts` passes isolated `--maxWorkers=1`), `test:integration:l2` 1/1, `test:latency` 2/2, `test:platform` 1/1.
+- **Green Gate Baseline**: Final Re-Gate `a0ae6eeb` dual-platform 264/264 PASS; local `main` closeout gate logs written to `D:\Neeko-Audit-Archive\StageA-Closeout-2026-12-24\` (`typecheck`, `lint:arch`, `ci:hygiene`, `verify:closure`, Stage A fused vitest). Prior PR `#157` (`6fa5339`) CI: PASS.
 - **Workspace Snapshot**:
-  - `D:\Neeko-project` on `main` (`3841355`) — main working tree.
-  - Old closure worktree `D:\Neeko-project-closure` (`feat/resilience-media-closure`) pending cleanup; untouched this round.
-  - P2 worktree `D:\Neeko-project-p2-fix` (`fix/p2-closure-hardening`) — isolated verification only; no deploy to the live box.
+  - `D:\Neeko-project` on `main` (local squash `d46472c` + docs commit; no push / no tag).
+  - Offline bundle & evidence archived outside repo in `D:\Neeko-Audit-Archive\StageA-Closeout-2026-12-24\` and `StageA-Evidence-2026-12-24\`.
+  - 5 protected untracked items preserved untouched; Stage A temp worktrees/branches scheduled for cleanup (Temp `neeko-r3-independent-review-win` retained pending owner review).
+  - Unrelated local branch `docs/devlog-012-018-and-sync-hardening` untouched.
 
 ## 1. Completed Flow-Closure Slices
 - **M0** `[x]`: orchestrator checkpoint `d45ec02`, docs `2ee66b8`, agent-base merge `fa17d97`, L4 security paths + Rule 12 `48ba206`, orchestrator rebase `3f575f9`.
@@ -36,7 +44,8 @@
   - #139 (`45e34ff`) **M-1/M-3** multi-host `HostRegistry`/`TaskRouter` (sticky routing, single-writer `self_dev`), per-host HMAC, Simular Box `native_mcp_computer`. #141 (`e368ace`) **M-1.5** 10 multi-box/quota OTel attrs, hardened redaction, offline trajectory eval.
   - #142 (`ef6b53b`) **M-2** `@neeko/model-gateway` (`:4102`, dual-token `timingSafeEqual`, `/internal/*`/`/health/quota`/decision blocked, 400/safety no-failover, SSE no-retry post-first-chunk), Brain/Gateway `NEEKO_MODEL_GATEWAY_URL` hooks.
   - #143 (`f90f0e7`) **M-4** read-only `SelfAwarenessDrawer` + native `GET /api/room/self-awareness` mount. #144 (`dfd8daf`) state/env template refresh; #152 (`f0f8131`) Feishu report cards, Opus voice delivery, `owner.send_report`, takeoverUrl approval buttons; #154 (`a38b090`) `user_im` IM lock + opt-in resume/auto-approve flags; #155 (`dca036b`) Feishu live status board card; #156 (`342a9f1`) model-gateway profile alias routing + Gemini `extra_content` echo; #157 (`6fa5339`) Cloudflare Worker & Aliyun FC 3.0 Feishu edge gatekeepers.
-  - **#163** (`40f1dac`) P0 multi-box deploy/reconnect hardening; **#164** (`3841355`) P1 quota/model selection control + Agnes region fallback/download + voice route governance.
+  - **#163** (`40f1dac`) P0 multi-box deploy/reconnect hardening; **#164** (`3841355`) P1 quota/model selection control + Agnes region fallback/download + voice route governance; **#165** (`32b6ca4`) P2 closure hardening.
+  - **Stage A local squash** (`d46472c`, from `a0ae6eeb`): T1–T10 (`fix/t01`…`fix/t10`) — MCP pinned egress, self-evo owner approval binding, L4 coverage, child env/high-risk gates, browser egress proxy, import approval digest, submit idempotency, lease fencing, verifier auth, steer race.
 - **Closed / Parked PRs**:
   - **Closed (lab-archived)**: `#115` DirectorNet-V1 (0 callers), `#116` Viseme TCN V2 (347 KiB static bundle, >1M MACs/frame).
   - **Closed (superseded by `#143`)**: `#119/#122/#127/#131/#132/#133` old self-awareness Draft stack.
@@ -49,9 +58,9 @@
 - **Round-37 offline audition (`v3-loft`)**: `thumb40b` fixed `takeId===3` (thumb-to-finger gap 5.75 mm → 2.14 mm, `cuts=0`); runtime overlay shipped via #125.
 
 ## 3. Next 30-Min Entry
-1. **Pre-deploy checks (live box still old build)**: on the main box `/data/neeko/runtime.env` set `NEEKO_MODEL_GATEWAY_HOST=127.0.0.1` + `NEEKO_MODEL_GATEWAY_EXTRA_HOSTS=100.104.222.121`; verify `NEEKO_VIDEO_DAILY_SECONDS` / `NEEKO_USER_IM_DEADLINE_MS` / `NEEKO_AGNES_API_KEY_CN` process inheritance. Deploy does an automatic pre-deploy backup + best-effort snapshot (skip with `--no-pre-snapshot`).
-2. **Post-deploy verification**: confirm `neeko-model-gateway` / `neeko-brain` / `neeko-gateway` units are active, `:4102` and `:4101` listen on loopback (EXTRA_HOSTS only Tailscale/intranet), and the CN Agnes key is inherited by the process.
-3. Live QA (IM fallback under 429/503, Agnes Video end-to-end → Feishu video + signed preview button); then update untracked local `docs/NEEKO_INTRO_VIDEO_PRODUCTION_BIBLE_20261220.md` (Kling → Agnes 720P).
+1. **Owner confirmation gate**: review Stage A closeout report; decide `git push origin main` / tag and whether to remove retained Temp `neeko-r3-independent-review-win`.
+2. **Pre-Deploy Cutover Hard Gates (all 5 + `NEW-07` required before ANY live deploy)**: `:4101/:4102` loopback + `EXTRA_HOSTS`, firewall/Tailscale ACL, `worker-a/b` & Simular Box reconciliation, `49.233.207.18` SSH key check, `brain.sqlite v11 → v13` backup + restore drill, and callback secret registration.
+3. **Stage B**: wait for separate D-16 authorization; keep `docs/NEEKO_INTRO_VIDEO_PRODUCTION_BIBLE_20261220.md` untracked update deferred until after live QA.
 
 ## 4. Reserved Span Inventory
 - Emitted now: `neeko.client.turn`, `neeko.im.turn`, `neeko.system.turn`, `neeko.voice.turn`, `gen_ai.chat`, `gen_ai.tool.call`, `neeko.mcp.execute`, `neeko.mcp.callback`, `neeko.memory.retrieve`, `neeko.memory.consolidate`, `neeko.jev.route`, `neeko.embodiment.act`.
