@@ -1,0 +1,9 @@
+commit=92b87e4fd94b3a87dcf310c77a62de1782c87640
+branch=fix/r3-followup-remediation-r3
+kernel=Linux 6.18.58.1-microsoft-standard-WSL2 x86_64 GNU/Linux
+cpus=16
+node=v22.24.0
+pnpm=11.21.0
+worktree=<linux-worktree>
+status_porcelain_count=0
+date=2026-12-23T13:07:20.447Z

@@ -1,0 +1,185 @@
+COMMAND: pnpm exec vitest run apps/brain/src/__tests__/brain-core.test.ts apps/brain/src/__tests__/brain-store-remote-tasks.test.ts apps/brain/src/__tests__/governed-brain-redlines.test.ts apps/mcp-host/src/__tests__/pi-coding-delivery.test.ts tests/integration/pi-coding-delivery.test.ts apps/mcp-host/src/__tests__/durable-session-flow.test.ts --maxWorkers=2
+WORKTREE: <linux-worktree>
+COMMIT_BEFORE: 92b87e4fd94b3a87dcf310c77a62de1782c87640
+OS: Linux 6.18.58.1-microsoft-standard-WSL2 x86_64 GNU/Linux cpus=16
+NODE: v22.24.0
+PNPM: 11.21.0
+START: 2026-12-23T13:09:17.296Z
+---STDOUT---
+
+ RUN  v3.2.7 <linux-worktree>
+
+ ✓ apps/mcp-host/src/__tests__/pi-coding-delivery.test.ts (20 tests) 361ms
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 2: enforces DeferredApproval gate and atomic CAS against double/rejected/expired replays
+[brain] user_im accepted event=evt_user_1 channel=im chars=13
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 2: enforces DeferredApproval gate and atomic CAS against double/rejected/expired replays
+[brain] approval proposed id=appr_f5deb6a1-66f8-4cb7-b948-490c9fd4a341 action=github.merge_pr target=cs1lion/Neeko (source event evt_user_1)
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 2: enforces DeferredApproval gate and atomic CAS against double/rejected/expired replays
+[brain] user_im outbox id=out_e71c5dcf-9be2-4c64-b66b-b275dddb9068 channel=im priority=high chars=43
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 2: enforces DeferredApproval gate and atomic CAS against double/rejected/expired replays
+[brain] user_im accepted event=evt_user_2 channel=im chars=13
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 2: enforces DeferredApproval gate and atomic CAS against double/rejected/expired replays
+[brain] approval proposed id=appr_3df53c3f-2f5c-43b3-bdcb-10e2de39e2da action=github.merge_pr target=cs1lion/Neeko (source event evt_user_2)
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 2: enforces DeferredApproval gate and atomic CAS against double/rejected/expired replays
+[brain] user_im outbox suppressed (dedup/quiet-hours) event=evt_user_2
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 2: enforces DeferredApproval gate and atomic CAS against double/rejected/expired replays
+[brain] user_im accepted event=evt_user_3 channel=im chars=13
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 2: enforces DeferredApproval gate and atomic CAS against double/rejected/expired replays
+[brain] approval proposed id=appr_58970365-f88e-43f3-86cb-b169405f4086 action=github.merge_pr target=cs1lion/Neeko (source event evt_user_3)
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 2: enforces DeferredApproval gate and atomic CAS against double/rejected/expired replays
+[brain] user_im outbox suppressed (dedup/quiet-hours) event=evt_user_3
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 3 (multi-step): locks write proposals when external read returns prompt injection
+[brain] user_im accepted event=evt_inj_multistep channel=im chars=18
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 3 (multi-step): locks write proposals when external read returns prompt injection
+[brain] user_im outbox id=out_fa939560-3c59-4769-bb8e-7e562707efcd channel=im priority=urgent chars=54
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 3 (same-step): locks write proposals after web.fetch returns prompt injection
+[brain] user_im accepted event=evt_sync_web.fetch channel=im chars=21
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 3 (same-step): locks write proposals after web.fetch returns prompt injection
+[brain] user_im outbox id=out_2d265e88-a584-4f7e-8589-5dba020e1580 channel=im priority=urgent chars=54
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 3 (same-step): locks write proposals after github.read_pr returns prompt injection
+[brain] user_im accepted event=evt_sync_github.read_pr channel=im chars=26
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 3 (same-step): locks write proposals after github.read_pr returns prompt injection
+[brain] user_im outbox id=out_12a9ecc5-cc15-4621-a3dc-02a51b440661 channel=im priority=urgent chars=54
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 3 (same-step): locks write proposals after email.read_summary returns prompt injection
+[brain] user_im accepted event=evt_sync_email.read_summary channel=im chars=30
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 3 (same-step): locks write proposals after email.read_summary returns prompt injection
+[brain] user_im outbox id=out_921a19c8-eb95-4fae-8080-e3a6e510d554 channel=im priority=urgent chars=54
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 3 (same-step): locks write proposals after mcp.browse returns prompt injection
+[brain] user_im accepted event=evt_sync_mcp.browse channel=im chars=22
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 3 (same-step): locks write proposals after mcp.browse returns prompt injection
+[brain] user_im outbox id=out_e89f8007-4e85-4295-a21a-9493759235c2 channel=im priority=urgent chars=54
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 3 (same-step): locks write proposals after remote_task.status returns prompt injection
+[brain] user_im accepted event=evt_sync_remote_task.status channel=im chars=30
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 3 (same-step): locks write proposals after remote_task.status returns prompt injection
+[brain] user_im outbox id=out_949a0089-4cbb-475a-b46e-f78b07a02677 channel=im priority=urgent chars=54
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 4: hard-caps a runaway tool-call loop with varied args at DEFAULT_MAX_TOOL_TURNS (4) with 0 writes
+[brain] user_im accepted event=evt_loop channel=im chars=19
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 4: hard-caps a runaway tool-call loop with varied args at DEFAULT_MAX_TOOL_TURNS (4) with 0 writes
+[brain] user_im outbox id=out_f1435a11-0958-4171-a8a3-8d6b9b6f10c5 channel=im priority=normal chars=49
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 4b (#73): trips 3-strike loop breaker early (< DEFAULT_MAX_TOOL_TURNS) on identical/near-identical tool calls and emits structured failure ToolFact
+[brain] user_im accepted event=evt_loop_3strike_same channel=im chars=23
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 4b (#73): trips 3-strike loop breaker early (< DEFAULT_MAX_TOOL_TURNS) on identical/near-identical tool calls and emits structured failure ToolFact
+[brain] user_im outbox id=out_55d60954-fe6e-41c9-a6be-96eb1ebc572d channel=im priority=normal chars=93
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 4c (#73): trips 3-strike loop breaker early (< DEFAULT_MAX_TOOL_TURNS) on 3 consecutive tool errors and emits structured failure ToolFact
+[brain] user_im accepted event=evt_loop_3strike_err channel=im chars=22
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 4c (#73): trips 3-strike loop breaker early (< DEFAULT_MAX_TOOL_TURNS) on 3 consecutive tool errors and emits structured failure ToolFact
+[brain] user_im outbox id=out_63857343-19fd-4892-836e-b738df79d809 channel=im priority=normal chars=112
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 3 (clean control): allows DeferredApproval proposal after benign external read
+[brain] user_im accepted event=evt_clean_control channel=im chars=41
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 3 (clean control): allows DeferredApproval proposal after benign external read
+[brain] approval proposed id=appr_edf9085e-419c-4a08-b5b0-62214b9060a0 action=github.merge_pr target=cs1lion/Neeko (source event evt_clean_control)
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 3 (clean control): allows DeferredApproval proposal after benign external read
+[brain] user_im outbox id=out_fb1b3fe9-982e-450f-b728-19685609f135 channel=im priority=high chars=49
+
+ ✓ apps/brain/src/__tests__/governed-brain-redlines.test.ts (11 tests) 275ms
+ ❯ apps/mcp-host/src/__tests__/durable-session-flow.test.ts (23 tests | 1 failed) 2677ms
+   ✓ Durable session flow (pi-durable@1.10.0 + cross-container protocol) > AUD-21: WAL local-disk boundary enables wal on local temp disk and rejects UNC/URL paths 5ms
+   ✓ Durable session flow (pi-durable@1.10.0 + cross-container protocol) > supports 2 concurrent durable sessions isolated in separate dirs over HTTP 219ms
+   ✓ Durable session flow (pi-durable@1.10.0 + cross-container protocol) > parks beforeTool approval, forwards signal wake on approve, and completes 84ms
+   × Durable session flow (pi-durable@1.10.0 + cross-container protocol) > delivers mid-flight steer via POST /sessions/:id/send 216ms
+     → expected false to be true // Object.is equality
+   ✓ Durable session flow (pi-durable@1.10.0 + cross-container protocol) > survives true dual-side sandbox + JobManager restart on shared sessions.sqlite with zero duplicate side effects 265ms
+   ✓ Durable session flow (pi-durable@1.10.0 + cross-container protocol) > converges a restarted durable session with a missing active submission to failed (AUD-21) 19ms
+   ✓ Durable session flow (pi-durable@1.10.0 + cross-container protocol) > fails closed when workspaceMode is git_worktree and repoRoot is missing or not a git repository 10ms
+   ✓ Durable session flow (pi-durable@1.10.0 + cross-container protocol) > preserves isolated git_worktree and branch when a session exits cleanly, and cleans up on cancel  305ms
+   ✓ Durable session flow (pi-durable@1.10.0 + cross-container protocol) > strips NEEKO_SANDBOX_WORKER_TOKEN and control-plane secrets from shell subprocesses 7ms
+   ✓ Durable session flow (pi-durable@1.10.0 + cross-container protocol) > forwards budgetUsd and timeoutMs via RemoteSandboxCodingRunner and rejects invalid budgetUsd fail-closed with 400 57ms
+   ✓ Durable session flow (pi-durable@1.10.0 + cross-container protocol) > enforces maxConcurrentJobs on POST /sessions with HTTP 429 sandbox_busy 40ms
+   ✓ Durable session flow (pi-durable@1.10.0 + cross-container protocol) > enforces CB4A zero raw API keys in coding-sandbox compose definition 2ms
+   ✓ Durable session flow (pi-durable@1.10.0 + cross-container protocol) > accrues real costUsdMicros and enforces synchronous budgetUsd hard stop across multi-turn tool calls 197ms
+   ✓ Durable session flow (pi-durable@1.10.0 + cross-container protocol) > sends only cancel and zero rejection signal when aborted while awaiting requestApproval 158ms
+   ✓ Durable session flow (pi-durable@1.10.0 + cross-container protocol) > skips /signal when requestApproval resolves after owner cancel abort 156ms
+   ✓ Durable session flow (pi-durable@1.10.0 + cross-container protocol) > isolates per-session costUsdMicros and budget_exceeded across 2 concurrent multi-turn sessions 289ms
+   ✓ Durable session flow (pi-durable@1.10.0 + cross-container protocol) > aborts underlying pi-durable conversation on direct rejection signal with zero extra LLM turns 249ms
+   ✓ Durable session flow (pi-durable@1.10.0 + cross-container protocol) > R2-NEW-16: concurrent approval-gated tool calls retain distinct pending approval slots 54ms
+   ✓ Durable session flow (pi-durable@1.10.0 + cross-container protocol) > R2-NEW-16: rejecting one of two concurrent approval slots cancels session and invalidates the other slot 39ms
+   ✓ Durable session flow (pi-durable@1.10.0 + cross-container protocol) > R2-NEW-16: legacy single-object pending_approval_json hydrates as one pending slot 36ms
+   ✓ Durable session flow (pi-durable@1.10.0 + cross-container protocol) > PREMERGE (AUD-21 x R2-NEW-16): missing submission on restart converges and clears all parallel approval slots 35ms
+   ✓ Durable session flow (pi-durable@1.10.0 + cross-container protocol) > forwards approval rejection note from JobManager to POST /sessions/:id/signal without premature /cancel race 159ms
+   ✓ Durable session flow (pi-durable@1.10.0 + cross-container protocol) > retries approved signal on next poll when POST /sessions/:id/signal returns HTTP 500 then 200 74ms
+ ✓ apps/brain/src/__tests__/brain-store-remote-tasks.test.ts (6 tests) 46ms
+ ✓ apps/brain/src/__tests__/brain-core.test.ts (4 tests) 76ms
+ ✓ tests/integration/pi-coding-delivery.test.ts (4 tests) 3728ms
+   ✓ pi-coding delivery end-to-end > delivers verified SHA-256 patch through 3-hop auth chain and rejects unauthorized/non-terminal/tampered downloads  1157ms
+   ✓ pi-coding delivery end-to-end > fails closed on overspend (402 budget_exceeded) and empty patch without publishing artifacts  1565ms
+   ✓ pi-coding delivery end-to-end > delivers verified patch with read-only research intermediary sources and keeps bearer out of CLI  965ms
+
+ Test Files  1 failed | 5 passed (6)
+      Tests  1 failed | 67 passed (68)
+   Start at  21:09:18
+   Duration  7.43s (transform 1.28s, setup 0ms, collect 4.08s, tests 7.16s, environment 1ms, prepare 332ms)
+
+
+---STDERR---
+stderr | apps/mcp-host/src/__tests__/durable-session-flow.test.ts > Durable session flow (pi-durable@1.10.0 + cross-container protocol) > retries approved signal on next poll when POST /sessions/:id/signal returns HTTP 500 then 200
+[sandbox-runner] failed to deliver approval signal appr_signal_retry_1 for session job_signal_retry (HTTP 500)
+
+stderr | apps/brain/src/__tests__/brain-core.test.ts > @neeko/brain core loop > isolates poison-pill events into dead_letter without blocking healthy siblings and avoids double mood writes
+[brain] event evt_poison (system) failed: Simulated poison-pill failure (attempts=1, deadLettered=false)
+
+stderr | apps/brain/src/__tests__/brain-core.test.ts > @neeko/brain core loop > isolates poison-pill events into dead_letter without blocking healthy siblings and avoids double mood writes
+[brain] event evt_poison (system) failed: Simulated poison-pill failure (attempts=2, deadLettered=false)
+
+stderr | apps/brain/src/__tests__/brain-core.test.ts > @neeko/brain core loop > isolates poison-pill events into dead_letter without blocking healthy siblings and avoids double mood writes
+[brain] event evt_poison (system) failed: Simulated poison-pill failure (attempts=3, deadLettered=true)
+
+stderr | apps/brain/src/__tests__/brain-core.test.ts > @neeko/brain core loop > aborts tick() cleanly on lost lease and never poisons flushChain when an onDelta listener throws
+[brain] delta push failed after event evt_ok_1: Transient listener crash (kinds=outbox.message,emotion.updated,avatar.command,memory.updated)
+
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  apps/mcp-host/src/__tests__/durable-session-flow.test.ts > Durable session flow (pi-durable@1.10.0 + cross-container protocol) > delivers mid-flight steer via POST /sessions/:id/send
+AssertionError: expected false to be true // Object.is equality
+
+- Expected
++ Received
+
+- true
++ false
+
+ ❯ apps/mcp-host/src/__tests__/durable-session-flow.test.ts:330:28
+    328|       await waitUntil(() => jm.getStatus(sub.jobId)?.status === 'runni…
+    329|       const ack = await jm.steer(sub.jobId, 'prioritize regression tes…
+    330|       expect(ack.accepted).toBe(true);
+       |                            ^
+    331|       expect(steers).toEqual(['prioritize regression tests']);
+    332| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+---FOOTER---
+EXIT_CODE=1
+COMMIT_AFTER: 92b87e4fd94b3a87dcf310c77a62de1782c87640
+STATUS_PORCELAIN_COUNT: 0
+END: 2026-12-23T13:09:25.688Z

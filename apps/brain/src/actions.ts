@@ -7,9 +7,12 @@ import type {
 } from '@neeko/protocol';
 import type { BrainStore } from './brain-store.js';
 import {
+  CANDIDATE_FILE_SHA256_FIELD,
   ImportRejectionError,
-  readCandidateJsonlFile,
-  resolveSafeImportPath,
+  importCandidateArgumentsMatch,
+  isValidCandidateFileSha256,
+  readCandidateJsonlFileWithDigest,
+  resolveSafeImportRegularFile,
   type ImportCandidateRecord,
 } from './import-candidates.js';
 import { syncChangedUserNotesFts } from './memory-context.js';
@@ -307,36 +310,61 @@ export class BuiltinActionRegistry implements ActionPlugin {
           return { success: false, error: '缺少必填参数: candidateFile' };
         }
 
-        // 二次审批校验：即便带了 approvalId，pending/rejected/expired/failed
-        // 记录一律不得执行；动作名不一致也拒绝（防冻结调用被挪用）。
+        // 二次审批校验：仅允许正常执行态 executing（由 claimApprovalForExecution
+        // 原子领取）；pending/executed/rejected/expired/failed 一律拒绝，防重放。
+        // 动作名与调用参数必须与审批冻结内容一致，防审批被挪用。
         const approval = invocation.approvalId
           ? this.brainStore.getApproval(invocation.approvalId)
           : null;
         if (!approval) {
           return { success: false, error: `审批记录不存在: ${invocation.approvalId ?? '(空)'}` };
         }
-        if (
-          approval.status === 'pending' ||
-          approval.status === 'rejected' ||
-          approval.status === 'expired' ||
-          approval.status === 'failed'
-        ) {
+        if (approval.status !== 'executing') {
           return { success: false, error: `审批状态为 ${approval.status}，拒绝执行导入` };
         }
         if (approval.actionInvocation.actionName !== invocation.actionName) {
           return { success: false, error: '审批动作与请求动作不一致，拒绝执行' };
         }
+        if (
+          !importCandidateArgumentsMatch(
+            approval.actionInvocation.arguments,
+            invocation.arguments,
+          )
+        ) {
+          return {
+            success: false,
+            error: '调用参数与审批冻结参数不一致，拒绝执行导入',
+          };
+        }
 
         let candidates: ImportCandidateRecord[];
+        let fileSha256: string;
         try {
-          const resolvedPath = resolveSafeImportPath(candidateFile, this.allowedImportRoots);
-          candidates = readCandidateJsonlFile(resolvedPath);
+          const resolvedPath = resolveSafeImportRegularFile(candidateFile, this.allowedImportRoots);
+          const readResult = readCandidateJsonlFileWithDigest(resolvedPath);
+          candidates = readResult.candidates;
+          fileSha256 = readResult.sha256;
         } catch (err) {
           const message =
             err instanceof ImportRejectionError
               ? err.message
               : `候选文件校验失败: ${err instanceof Error ? err.message : String(err)}`;
           return { success: false, error: message };
+        }
+
+        // 审批时记录的候选文件摘要必须存在且与当前文件字节一致（fail-closed）。
+        const recordedDigest = approval.payload?.[CANDIDATE_FILE_SHA256_FIELD];
+        if (!isValidCandidateFileSha256(recordedDigest)) {
+          return {
+            success: false,
+            error: '审批记录缺少候选文件摘要，拒绝执行导入（请重新 stage 生成审批）',
+          };
+        }
+        if (fileSha256 !== recordedDigest) {
+          return {
+            success: false,
+            error: '候选文件内容与审批时不一致（SHA-256 摘要不匹配），拒绝执行导入',
+          };
         }
 
         if (Number.isFinite(declaredCount) && declaredCount !== candidates.length) {

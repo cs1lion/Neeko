@@ -1,8 +1,9 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readDelivery } from '../coding-artifacts.js';
 import {
@@ -26,6 +27,8 @@ import {
 import { withPiCoding } from '../pi-coding-driver.js';
 import { RemoteSandboxCodingRunner } from '../sandbox-runner.js';
 import { buildPiCodingConfigFromEnv, startSandboxWorker } from '../sandbox-worker.js';
+
+const TEST_VERIFIER_TOKEN = 'verifier-test-token-0123456789abcdef';
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync(
@@ -105,6 +108,19 @@ describe('CodingExecutor env parsing and HybridCodingExecutor pre-dispatch routi
     expect(cfgDefault.executorMode).toBe('local');
     expect(cfgDefault.localMaxConcurrent).toBe(2);
     expect(cfgDefault.daytona).toBeUndefined();
+    expect(cfgDefault.verifierToken).toBe('');
+
+    const cfgVerifierToken = buildPiCodingConfigFromEnv(
+      {
+        NEEKO_CODING_BUDGET_USD: '2',
+        NEEKO_CODING_INPUT_PRICE: '1',
+        NEEKO_CODING_OUTPUT_PRICE: '2',
+        NEEKO_CODING_VERIFIER_TOKEN: '  verifier-token-0123456789abcdef  ',
+      },
+      '/data/pi-state',
+      2,
+    );
+    expect(cfgVerifierToken.verifierToken).toBe('verifier-token-0123456789abcdef');
 
     const cfgHybrid = buildPiCodingConfigFromEnv(
       {
@@ -140,6 +156,57 @@ describe('CodingExecutor env parsing and HybridCodingExecutor pre-dispatch routi
     });
     expect(cfgHybrid.daytona?.domainAllowList).toBeUndefined();
   });
+
+  it('sandbox-worker refuses pi_coding startup without NEEKO_CODING_VERIFIER_TOKEN (T9 / D-03)', async () => {
+    const repoRootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
+    const stateDir = await fs.mkdtemp(path.join(os.tmpdir(), 'neeko-worker-token-'));
+    cleanups.push(() => fs.rm(stateDir, { recursive: true, force: true, maxRetries: 5 }));
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      NEEKO_SANDBOX_WORKER_TOKEN: 'sandbox-worker-token-0123456789abcdef',
+      NEEKO_SANDBOX_DRIVER: 'pi_durable',
+      NEEKO_SANDBOX_ENGINE: 'pi_coding',
+      NEEKO_PI_STATE_DIR: stateDir,
+      NEEKO_SANDBOX_WORKSPACE_DIR: stateDir,
+      NEEKO_SANDBOX_WORKER_PORT: '0',
+      NEEKO_CODING_BUDGET_USD: '1',
+      NEEKO_CODING_INPUT_PRICE: '1',
+      NEEKO_CODING_OUTPUT_PRICE: '2',
+      NEEKO_CODING_MODEL_BASE_URL: 'http://127.0.0.1:1/v1',
+      NEEKO_CODING_MODEL_ID: 'fake',
+    };
+    delete env.NEEKO_CODING_VERIFIER_TOKEN;
+    const result = await new Promise<{ code: number | null; stderr: string }>((resolve) => {
+      const child = spawn(
+        process.execPath,
+        ['--import', 'tsx', 'apps/mcp-host/src/sandbox-worker-main.ts'],
+        { cwd: repoRootDir, env, stdio: ['ignore', 'pipe', 'pipe'] },
+      );
+      let stderr = '';
+      let stdout = '';
+      child.stdout.on('data', (chunk) => {
+        stdout += String(chunk);
+        // A worker that got as far as listening failed the fail-closed requirement.
+        // Kill it immediately instead of waiting for the cold-start watchdog.
+        if (stdout.includes('listening')) child.kill('SIGKILL');
+      });
+      child.stderr.on('data', (chunk) => {
+        stderr += String(chunk);
+      });
+      // Cold start of tsx + the durable-driver import chain can take tens of seconds
+      // on a loaded Windows host; this is a hang guard, not a behavioural deadline.
+      const timer = setTimeout(() => {
+        child.kill('SIGKILL');
+      }, 60_000);
+      child.on('exit', (code) => {
+        clearTimeout(timer);
+        resolve({ code, stderr });
+      });
+    });
+    expect(result.stderr).toContain('NEEKO_CODING_VERIFIER_TOKEN');
+    expect(result.code).not.toBe(0);
+    expect(result.code).not.toBeNull();
+  }, 90_000);
 
   it('implements all 4 Hybrid pre-dispatch rules cleanly', () => {
     const repoUrl = 'https://github.com/example-org/neeko.git';
@@ -370,6 +437,7 @@ describe('CodingExecutor env parsing and HybridCodingExecutor pre-dispatch routi
         baseUrl: 'http://127.0.0.1:1/v1',
         modelId: 'm',
         verifierUrl: 'http://127.0.0.1:1/verify',
+        verifierToken: TEST_VERIFIER_TOKEN,
         pricing: { input: 1, output: 2 },
         maxTokens: 512,
         budgetUsd: 1,
@@ -395,6 +463,7 @@ describe('CodingExecutor env parsing and HybridCodingExecutor pre-dispatch routi
       repoRoot,
       workspaceRoot,
       commands: [[process.execPath, '-e', 'process.exit(0)']],
+      token: TEST_VERIFIER_TOKEN,
     });
     verifierServer.listen(0, '127.0.0.1');
     await once(verifierServer, 'listening');
@@ -510,6 +579,7 @@ describe('CodingExecutor env parsing and HybridCodingExecutor pre-dispatch routi
         baseUrl: 'http://127.0.0.1:1/v1',
         modelId: 'fake',
         verifierUrl,
+        verifierToken: TEST_VERIFIER_TOKEN,
         pricing: { input: 1, output: 2 },
         maxTokens: 512,
         budgetUsd: 1,
@@ -756,6 +826,7 @@ describe('CodingExecutor env parsing and HybridCodingExecutor pre-dispatch routi
       repoRoot,
       workspaceRoot,
       commands: [[process.execPath, '-e', 'setTimeout(() => process.exit(0), 250)']],
+      token: TEST_VERIFIER_TOKEN,
     });
     verifierServer.listen(0, '127.0.0.1');
     await once(verifierServer, 'listening');
@@ -826,6 +897,7 @@ describe('CodingExecutor env parsing and HybridCodingExecutor pre-dispatch routi
         baseUrl: 'http://127.0.0.1:1/v1',
         modelId: 'fake',
         verifierUrl,
+        verifierToken: TEST_VERIFIER_TOKEN,
         pricing: { input: 1, output: 2 },
         maxTokens: 512,
         budgetUsd: 1,

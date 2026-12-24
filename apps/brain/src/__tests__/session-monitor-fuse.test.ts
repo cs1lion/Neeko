@@ -1,3 +1,4 @@
+import { acquireTestLease, TEST_LEASE_TTL_MS } from './test-lease.js';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -120,6 +121,7 @@ describe('SessionMonitor, USD Hard Fuse, and Prompt Cache Prefix Stability', () 
   let brainStore: SqliteBrainStore;
   let memoryStore: FileMemoryStore;
   let clock: ReturnType<typeof createFixedClock>;
+  let preStartLease: string;
 
   beforeEach(async () => {
     tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'neeko-session-monitor-'));
@@ -129,6 +131,7 @@ describe('SessionMonitor, USD Hard Fuse, and Prompt Cache Prefix Stability', () 
       clock,
     });
     brainStore.init();
+    preStartLease = acquireTestLease(brainStore);
     memoryStore = new FileMemoryStore({
       rootDir: path.join(tmpDir, 'memory'),
       clock,
@@ -182,6 +185,7 @@ describe('SessionMonitor, USD Hard Fuse, and Prompt Cache Prefix Stability', () 
 
     const reasoningProvider = new CapturingReasoningProvider();
     const brain = new GovernedBrain({
+      leaseTtlMs: TEST_LEASE_TTL_MS,
       brainStore,
       memoryStore,
       clock,
@@ -191,6 +195,7 @@ describe('SessionMonitor, USD Hard Fuse, and Prompt Cache Prefix Stability', () 
       soulLoader: async () => ({ loaded: true, content: 'Neeko core soul', path: 'soul/CORE.md' }),
       toolRoutingLoader: async () => ({ loaded: true, content: '', path: 'soul/ops/tool-routing.md' }),
     });
+    brainStore.releaseLease(preStartLease);
     await brain.start();
 
     try {
@@ -330,6 +335,7 @@ describe('SessionMonitor, USD Hard Fuse, and Prompt Cache Prefix Stability', () 
     }));
 
     const brain = new GovernedBrain({
+      leaseTtlMs: TEST_LEASE_TTL_MS,
       brainStore,
       memoryStore,
       clock,
@@ -338,6 +344,7 @@ describe('SessionMonitor, USD Hard Fuse, and Prompt Cache Prefix Stability', () 
       soulLoader: async () => ({ loaded: true, content: 'Neeko core soul', path: 'soul/CORE.md' }),
       toolRoutingLoader: async () => ({ loaded: true, content: '', path: 'soul/ops/tool-routing.md' }),
     });
+    brainStore.releaseLease(preStartLease);
     await brain.start();
 
     try {
@@ -371,21 +378,40 @@ describe('SessionMonitor, USD Hard Fuse, and Prompt Cache Prefix Stability', () 
 
       expect(reasoningProvider.requests).toHaveLength(1);
 
-      // SessionMonitor per-session USD fuse
-      brainStore.upsertAgentSession(
-        makeSession({
-          sessionId: 'sess_fuse',
+      // SessionMonitor per-session USD fuse — seed both remote_tasks and agent_sessions
+      // atomically so the terminal transition can reconcile them in one transaction.
+      brainStore.createRemoteTaskWithSession(
+        {
           jobId: 'job_fuse',
           requestId: 'req_fuse',
+          hostId: 'simular-box',
+          toolName: 'coding.run_task',
+          domain: 'coding',
           status: 'running',
-          budgetUsdMicros: 1_000,
-          costUsdMicros: 200,
-        }),
+          summary: 'Running expensive step',
+          artifactRefs: [],
+          createdAt: clock.nowIso(),
+          updatedAt: clock.nowIso(),
+          expiresAt: '2026-12-14T04:00:00.000Z',
+        },
+        () =>
+          makeSession({
+            sessionId: 'sess_fuse',
+            jobId: 'job_fuse',
+            requestId: 'req_fuse',
+            status: 'running',
+            budgetUsdMicros: 1_000,
+            costUsdMicros: 200,
+          }),
       );
 
       const cancelCalls: Array<Record<string, unknown>> = [];
       const fuseMilestones: SessionMilestoneEvent[] = [];
       const projectionBus = new UnifiedProjectionBus();
+      const projectionEvents: ProjectionEvent[] = [];
+      projectionBus.subscribe((event) => {
+        projectionEvents.push(event);
+      });
 
       const mcpCaller: McpActionCaller = {
         invokeControlTool: async (toolName, args) => {
@@ -430,18 +456,116 @@ describe('SessionMonitor, USD Hard Fuse, and Prompt Cache Prefix Stability', () 
       expect(result.fuseTripped).toBe(1);
       expect(cancelCalls).toEqual([{ jobId: 'job_fuse', reason: 'budget_exceeded' }]);
 
+      const taskAfterFuse = brainStore.getRemoteTask('job_fuse');
+      expect(taskAfterFuse?.status).toBe('cancelled');
+      expect(taskAfterFuse?.errorMessage).toBe('budget_exceeded');
+
       const updated = brainStore.getAgentSession('sess_fuse');
-      expect(updated?.status).toBe('failed');
+      expect(updated?.status).toBe('cancelled');
       expect(updated?.errorMessage).toBe('budget_exceeded');
       expect(updated?.costUsdMicros).toBe(1_600);
       expect(updated?.endedAt).not.toBeNull();
 
+      expect(projectionEvents.filter((e) => e.kind === 'session.cancelled')).toHaveLength(1);
       expect(fuseMilestones).toHaveLength(1);
       expect(fuseMilestones[0]?.kind).toBe('budget_exceeded');
-      expect(fuseMilestones[0]?.projectionEvent?.kind).toBe('session.failed');
+      expect(fuseMilestones[0]?.projectionEvent?.kind).toBe('session.cancelled');
     } finally {
       await brain.stop();
     }
+  });
+
+  it('Test 3b (R2-NEW-04): cancel throw/isError/non-terminal keeps task+session active for retry; terminal ack converges', async () => {
+    const projectionBus = new UnifiedProjectionBus();
+    const projectionEvents: ProjectionEvent[] = [];
+    projectionBus.subscribe((event) => projectionEvents.push(event));
+    const milestones: SessionMilestoneEvent[] = [];
+    const logLines: string[] = [];
+    let cancelMode: 'throw' | 'isError' | 'running' | 'failed' = 'throw';
+
+    brainStore.createRemoteTaskWithSession(
+      {
+        jobId: 'job_retry',
+        requestId: 'req_retry',
+        hostId: 'simular-box',
+        toolName: 'coding.run_task',
+        domain: 'coding',
+        status: 'running',
+        summary: 'Running expensive step',
+        artifactRefs: [],
+        createdAt: clock.nowIso(),
+        updatedAt: clock.nowIso(),
+        expiresAt: '2026-12-14T04:00:00.000Z',
+      },
+      () =>
+        makeSession({
+          sessionId: 'sess_retry',
+          jobId: 'job_retry',
+          requestId: 'req_retry',
+          status: 'running',
+          budgetUsdMicros: 1_000,
+          costUsdMicros: 200,
+        }),
+    );
+
+    const mcpCaller: McpActionCaller = {
+      invokeControlTool: async (toolName, args) => {
+        if (toolName === 'tasks.status') {
+          const payload = {
+            jobId: String(args['jobId']),
+            status: 'running',
+            summary: 'Running expensive step',
+            costUsdMicros: 1_500,
+            updatedAt: clock.nowIso(),
+          };
+          return { isError: false, structured: payload, text: JSON.stringify(payload) };
+        }
+        if (toolName === 'tasks.cancel') {
+          if (cancelMode === 'throw') throw new Error('control channel unavailable');
+          if (cancelMode === 'isError') return { isError: true, text: 'host busy' };
+          const status = cancelMode === 'running' ? 'running' : 'failed';
+          return {
+            isError: false,
+            text: JSON.stringify({ jobId: String(args['jobId']), accepted: true, status }),
+          };
+        }
+        return { isError: false, text: '{}' };
+      },
+    };
+
+    const monitor = new SessionMonitor({
+      brainStore,
+      mcpCaller,
+      projectionBus,
+      clock,
+      onMilestone: (m) => {
+        milestones.push(m);
+      },
+      onLog: (line) => logLines.push(line),
+    });
+
+    for (const mode of ['throw', 'isError', 'running'] as const) {
+      cancelMode = mode;
+      const result = await monitor.pollOnce();
+      expect(result.fuseTripped).toBe(0);
+      expect(result.updated).toBe(0);
+      expect(brainStore.getAgentSession('sess_retry')?.status).toBe('running');
+      expect(brainStore.getRemoteTask('job_retry')?.status).toBe('running');
+    }
+    expect(logLines.filter((l) => /did not converge/.test(l))).toHaveLength(3);
+    expect(projectionEvents.filter((e) => e.kind === 'session.failed')).toHaveLength(0);
+    expect(milestones).toHaveLength(0);
+
+    // Next poll gets an explicit terminal ack and converges both rows.
+    cancelMode = 'failed';
+    const converged = await monitor.pollOnce();
+    expect(converged.fuseTripped).toBe(1);
+    expect(brainStore.getRemoteTask('job_retry')?.status).toBe('failed');
+    expect(brainStore.getAgentSession('sess_retry')?.status).toBe('failed');
+    expect(brainStore.getAgentSession('sess_retry')?.errorMessage).toBe('budget_exceeded');
+    expect(projectionEvents.filter((e) => e.kind === 'session.failed')).toHaveLength(1);
+    expect(milestones).toHaveLength(1);
+    expect(milestones[0]?.kind).toBe('budget_exceeded');
   });
 
   it('Test 4 (Prompt Cache Prefix Stability): static prefix up to User Rules and sorted toolDefs stay byte-identical across turns while agent_sessions mutate', async () => {
@@ -451,6 +575,7 @@ describe('SessionMonitor, USD Hard Fuse, and Prompt Cache Prefix Stability', () 
     const projectionBus = new UnifiedProjectionBus();
 
     const brain = new GovernedBrain({
+      leaseTtlMs: TEST_LEASE_TTL_MS,
       brainStore,
       memoryStore,
       clock,
@@ -464,6 +589,7 @@ describe('SessionMonitor, USD Hard Fuse, and Prompt Cache Prefix Stability', () 
         path: 'soul/ops/tool-routing.md',
       }),
     });
+    brainStore.releaseLease(preStartLease);
     await brain.start();
 
     try {

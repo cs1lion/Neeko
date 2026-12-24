@@ -1,3 +1,4 @@
+import { acquireTestLease } from './test-lease.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SqliteBrainStore } from '../brain-store.js';
 import { RemoteTaskCoordinator } from '../remote-task-coordinator.js';
@@ -65,6 +66,7 @@ afterEach(() => {
 function makeCoordinator(control: SelfDevControlPlanePort): RemoteTaskCoordinator {
   const store = new SqliteBrainStore({ dbPath: ':memory:' });
   store.init();
+  acquireTestLease(store);
   stores.push(store);
   return new RemoteTaskCoordinator({
     brainStore: store,

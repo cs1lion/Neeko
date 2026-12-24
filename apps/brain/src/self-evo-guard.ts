@@ -7,6 +7,13 @@ import type { SelfEvoTier, SelfEvoTriggerInput } from '@neeko/protocol';
  * L1-L4 risk-tier classification, Taint Firewall, and diff escalation gate.
  */
 
+/**
+ * Control-plane actionType for L3 self-evo start approvals stored in
+ * `deferred_approvals`. It is consumed only by `SelfEvoOrchestrator.startDevRun`
+ * and must never enter the generic `approval_decision` -> action registry chain.
+ */
+export const SELF_EVO_START_APPROVAL_ACTION_TYPE = 'self_evo.start_dev_run';
+
 export interface ImmutableSecurityCoreRule {
   readonly id: string;
   readonly category: string;
@@ -47,10 +54,40 @@ export const IMMUTABLE_SECURITY_CORE_RULES: readonly ImmutableSecurityCoreRule[]
     matches: exactPathMatcher('apps/gateway/src/http-utils.ts'),
   },
   {
+    id: 'gateway-gateway-server',
+    category: 'auth-csrf',
+    pattern: 'apps/gateway/src/gateway-server.ts',
+    matches: exactPathMatcher('apps/gateway/src/gateway-server.ts'),
+  },
+  {
+    id: 'model-gateway-auth',
+    category: 'auth-csrf',
+    pattern: 'apps/model-gateway/src/auth.ts',
+    matches: exactPathMatcher('apps/model-gateway/src/auth.ts'),
+  },
+  {
+    id: 'model-gateway-server',
+    category: 'auth-csrf',
+    pattern: 'apps/model-gateway/src/server.ts',
+    matches: exactPathMatcher('apps/model-gateway/src/server.ts'),
+  },
+  {
     id: 'brain-http-utils',
     category: 'auth-csrf',
     pattern: 'apps/brain/src/http-utils.ts',
     matches: exactPathMatcher('apps/brain/src/http-utils.ts'),
+  },
+  {
+    id: 'brain-http-server',
+    category: 'auth-csrf',
+    pattern: 'apps/brain/src/http-server.ts',
+    matches: exactPathMatcher('apps/brain/src/http-server.ts'),
+  },
+  {
+    id: 'brain-composite-registry',
+    category: 'auth-csrf',
+    pattern: 'apps/brain/src/tools/composite-registry.ts',
+    matches: exactPathMatcher('apps/brain/src/tools/composite-registry.ts'),
   },
   {
     id: 'brain-mcp-endpoint-guard',
@@ -105,6 +142,12 @@ export const IMMUTABLE_SECURITY_CORE_RULES: readonly ImmutableSecurityCoreRule[]
 
   // Browser policy / runner
   {
+    id: 'mcp-host-auth',
+    category: 'auth-csrf',
+    pattern: 'apps/mcp-host/src/auth.ts',
+    matches: exactPathMatcher('apps/mcp-host/src/auth.ts'),
+  },
+  {
     id: 'mcp-browser-policy',
     category: 'browser-security',
     pattern: 'apps/mcp-host/src/browser-policy.ts',
@@ -123,6 +166,30 @@ export const IMMUTABLE_SECURITY_CORE_RULES: readonly ImmutableSecurityCoreRule[]
     category: 'egress-env-sanitization',
     pattern: 'apps/mcp-host/src/coding-runner.ts',
     matches: exactPathMatcher('apps/mcp-host/src/coding-runner.ts'),
+  },
+  {
+    id: 'mcp-coding-project',
+    category: 'egress-env-sanitization',
+    pattern: 'apps/mcp-host/src/coding-project.ts',
+    matches: exactPathMatcher('apps/mcp-host/src/coding-project.ts'),
+  },
+  {
+    id: 'mcp-coding-verifier',
+    category: 'self-evo-security',
+    pattern: 'apps/mcp-host/src/coding-verifier.ts',
+    matches: exactPathMatcher('apps/mcp-host/src/coding-verifier.ts'),
+  },
+  {
+    id: 'mcp-coding-verifier-main',
+    category: 'self-evo-security',
+    pattern: 'apps/mcp-host/src/coding-verifier-main.ts',
+    matches: exactPathMatcher('apps/mcp-host/src/coding-verifier-main.ts'),
+  },
+  {
+    id: 'mcp-coding-verifier-test',
+    category: 'self-evo-security',
+    pattern: 'apps/mcp-host/src/__tests__/coding-verifier.test.ts',
+    matches: exactPathMatcher('apps/mcp-host/src/__tests__/coding-verifier.test.ts'),
   },
   {
     id: 'mcp-playwright-shim',

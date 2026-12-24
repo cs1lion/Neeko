@@ -145,6 +145,7 @@ export const selfEvoSuite: EvalSuite = {
       const clock = createFixedClock('2026-12-14T06:00:00.000Z');
       const store = new SqliteBrainStore({ dbPath: ':memory:', clock });
       store.init();
+      store.acquireLease('eval-self-evo-suite', 24 * 60 * 60 * 1000);
       try {
         const ports = new HarnessPorts();
         const orch = new SelfEvoOrchestrator({
@@ -334,6 +335,7 @@ export const selfEvoSuite: EvalSuite = {
       const clock = createFixedClock('2026-12-14T06:10:00.000Z');
       const store = new SqliteBrainStore({ dbPath: ':memory:', clock });
       store.init();
+      store.acquireLease('eval-self-evo-suite', 24 * 60 * 60 * 1000);
       try {
         const ports = new HarnessPorts();
         const orch = new SelfEvoOrchestrator({
@@ -430,6 +432,7 @@ export const selfEvoSuite: EvalSuite = {
       const clock = createFixedClock('2026-12-14T06:20:00.000Z');
       const store = new SqliteBrainStore({ dbPath: ':memory:', clock });
       store.init();
+      store.acquireLease('eval-self-evo-suite', 24 * 60 * 60 * 1000);
       const tmpWorkspace = await fs.mkdtemp(path.join(os.tmpdir(), 'neeko-self-evo-wt-'));
       const driver = new PiDurableSessionDriver({
         dbPath: ':memory:',
@@ -565,6 +568,7 @@ export const selfEvoSuite: EvalSuite = {
       const clock = createFixedClock('2026-12-14T06:30:00.000Z');
       const store = new SqliteBrainStore({ dbPath: ':memory:', clock });
       store.init();
+      store.acquireLease('eval-self-evo-suite', 24 * 60 * 60 * 1000);
       try {
         const ports = new HarnessPorts();
         const orch = new SelfEvoOrchestrator({
@@ -632,7 +636,7 @@ export const selfEvoSuite: EvalSuite = {
 
         clock.advanceMs(61_000);
 
-        // 4d. L3 requires explicit ownerApproved: true
+        // 4d. L3 requires a real bound DeferredApproval approvalId (T2)
         const l3Proposal = orch.detectAndPropose({
           trigger: OWNER_TRIGGER,
           title: 'L3 protocol change',
@@ -647,8 +651,7 @@ export const selfEvoSuite: EvalSuite = {
             err instanceof Error && err.message.includes('l3_owner_approval_required');
         }
         const l3ApprovedDev = await orch.startDevRun(l3Proposal.run.runId, {
-          ownerApproved: true,
-          approvalId: 'appr_self_evo_l3',
+          approvalId: l3Proposal.run.approvalId!,
         });
 
         // 4e. Concurrency fuse (maxConcurrentSelfDev === 1) blocks second concurrent DEV_RUNNING

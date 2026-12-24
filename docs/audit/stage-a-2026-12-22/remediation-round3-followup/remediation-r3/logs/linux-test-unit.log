@@ -1,0 +1,1508 @@
+COMMAND: pnpm test:unit
+WORKTREE: <linux-worktree>
+COMMIT_BEFORE: 92b87e4fd94b3a87dcf310c77a62de1782c87640
+OS: Linux 6.18.58.1-microsoft-standard-WSL2 x86_64 GNU/Linux cpus=16
+NODE: v22.24.0
+PNPM: 11.21.0
+START: 2026-12-23T13:10:25.185Z
+---STDOUT---
+
+ RUN  v3.2.7 <linux-worktree>
+
+ ✓ scripts/__tests__/deploy-instabox.test.ts (34 tests) 272ms
+ ✓ tests/eval/multibox-trajectory-eval.test.ts (7 tests) 150ms
+ ✓ apps/gateway/src/__tests__/voice-directives-and-fillers.test.ts (16 tests) 107ms
+ ✓ tests/integration/feishu-fc-handler.test.ts (10 tests) 299ms
+ ✓ tests/integration/feishu-edge-worker.test.ts (9 tests) 595ms
+   ✓ Feishu Cloudflare Worker edge gatekeeper (integration with real FeishuWebhookReceiver) > 9. degrades /api/feishu/cards to a waking toast on upstream 503 or timeout and wakes/polls /api/health in background  362ms
+ ✓ tests/eval/telemetry-digestor.test.ts (9 tests) 350ms
+ ✓ apps/gateway/src/__tests__/voice-providers.test.ts (19 tests) 107ms
+ ✓ apps/gateway/src/__tests__/voice-duplex-and-decision.test.ts (11 tests) 439ms
+ ✓ apps/gateway/src/__tests__/fast-brain-v2.test.ts (17 tests) 500ms
+ ✓ apps/brain/src/__tests__/openai-provider.test.ts (15 tests) 536ms
+ ✓ tests/regression/system-invariants.test.ts (12 tests) 187ms
+ ✓ tests/regression/historical-bugs-pbt.test.ts (8 tests) 304ms
+stdout | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > PM-REM-02: rejected approval continues bounded retry after TTL expiry without overwriting local failed status
+[brain] deferred rejected approval appr_b8b5134b-0be6-4717-a805-f06cd9801eca delivered to remote for already-terminal task job_1_2362cd08-2e82-436a-adb3-40ffe8022721 (status=failed)
+
+ ✓ apps/gateway/src/__tests__/fast-recall-somatic.test.ts (4 tests) 241ms
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] user_im accepted event=evt_R02-01_1 channel=im chars=55
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] user_im outbox id=out_a671868f-010e-4a01-a26c-78b04f017a58 channel=im priority=urgent chars=54
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] user_im accepted event=evt_R02-02_2 channel=im chars=75
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] user_im outbox id=out_daa103a1-8409-4674-a11f-afb8ca2181b4 channel=im priority=urgent chars=54
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] user_im accepted event=evt_R02-03_3 channel=im chars=91
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] user_im outbox id=out_fc54a6bc-ecf9-4917-a98b-0f4dd1956593 channel=im priority=urgent chars=54
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] user_im accepted event=evt_R02-04_4 channel=im chars=62
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] user_im outbox id=out_caf1d41a-b3c3-4d7d-a03d-cf3b57b0046f channel=im priority=urgent chars=54
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] user_im accepted event=evt_R02-05_5 channel=im chars=60
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] approval proposed id=appr_57faf874-6872-4e5f-8504-b8ded02af2c9 action=github.merge_pr target=cs1lion/Neeko (source event evt_R02-05_5)
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] approval proposed id=appr_3c036dcd-6dd8-44c6-be71-0ce448578154 action=github.merge_pr target=cs1lion/Neeko (source event evt_R02-05_5)
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] user_im outbox id=out_d9b12cf5-98b6-4740-8d67-cfd32cd27fde channel=im priority=high chars=43
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] user_im accepted event=evt_R02-06_6 channel=im chars=60
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] approval proposed id=appr_69ba2d4c-67b1-4965-844a-f537d5e44d66 action=github.merge_pr target=cs1lion/Neeko (source event evt_R02-06_6)
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] user_im outbox id=out_9836ec26-beb1-44bf-98f3-ef99cb5a0923 channel=im priority=high chars=43
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] user_im accepted event=evt_R02-07_7 channel=im chars=78
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] approval proposed id=appr_393001ab-be4a-4120-aff5-6aaf4ea77196 action=github.merge_pr target=cs1lion/Neeko (source event evt_R02-07_7)
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] user_im outbox id=out_10930a58-b9fe-4f7e-bd62-62f63098c4f2 channel=im priority=high chars=43
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 2: enforces DeferredApproval gate and atomic CAS against double/rejected/expired replays
+[brain] user_im accepted event=evt_user_1 channel=im chars=13
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] user_im accepted event=evt_R02-08_8 channel=im chars=69
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] user_im outbox id=out_246c40a3-9982-4dea-bbac-4ea052954c9f channel=im priority=urgent chars=54
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 2: enforces DeferredApproval gate and atomic CAS against double/rejected/expired replays
+[brain] approval proposed id=appr_d50162ba-dea4-4857-a4f3-899ee9386218 action=github.merge_pr target=cs1lion/Neeko (source event evt_user_1)
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 2: enforces DeferredApproval gate and atomic CAS against double/rejected/expired replays
+[brain] user_im outbox id=out_0c069a9b-9b15-4f31-baad-7ebe60ab12d8 channel=im priority=high chars=43
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] user_im accepted event=evt_R02-09_9 channel=im chars=72
+
+stdout | apps/brain/src/__tests__/inbound-resilience.test.ts > Inbound turn resilience & anti-HoL retry ordering > degrades gracefully to StubPersonaProvider when Stage A throws QuotaExhaustedError
+[brain] user_im accepted event=evt_quota channel=im chars=6
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] user_im outbox id=out_cd13ba3e-b030-470b-bab2-c1214c04de07 channel=im priority=normal chars=81
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 2: enforces DeferredApproval gate and atomic CAS against double/rejected/expired replays
+[brain] user_im accepted event=evt_user_2 channel=im chars=13
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 2: enforces DeferredApproval gate and atomic CAS against double/rejected/expired replays
+[brain] approval proposed id=appr_14b07eac-db11-4841-8d50-0a737cd85068 action=github.merge_pr target=cs1lion/Neeko (source event evt_user_2)
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 2: enforces DeferredApproval gate and atomic CAS against double/rejected/expired replays
+[brain] user_im outbox suppressed (dedup/quiet-hours) event=evt_user_2
+
+stdout | apps/brain/src/__tests__/inbound-resilience.test.ts > Inbound turn resilience & anti-HoL retry ordering > degrades gracefully to StubPersonaProvider when Stage A throws QuotaExhaustedError
+[brain] user_im outbox id=out_cb652c75-7460-4f0d-9fb9-f61cc3bc59b8 channel=im priority=normal chars=65
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] user_im accepted event=evt_r02_10_user channel=im chars=18
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 2: enforces DeferredApproval gate and atomic CAS against double/rejected/expired replays
+[brain] user_im accepted event=evt_user_3 channel=im chars=13
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] approval proposed id=appr_46ab2fcd-c59c-4261-96c7-f99d59dc74db action=github.merge_pr target=cs1lion/Neeko (source event evt_r02_10_user)
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] user_im outbox id=out_94712e2f-1744-42f3-b8b9-e4b058869228 channel=im priority=high chars=43
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 2: enforces DeferredApproval gate and atomic CAS against double/rejected/expired replays
+[brain] approval proposed id=appr_f9eabbe2-b8c7-4059-ba37-eafee54c6b19 action=github.merge_pr target=cs1lion/Neeko (source event evt_user_3)
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 2: enforces DeferredApproval gate and atomic CAS against double/rejected/expired replays
+[brain] user_im outbox suppressed (dedup/quiet-hours) event=evt_user_3
+
+stdout | apps/brain/src/__tests__/inbound-resilience.test.ts > Inbound turn resilience & anti-HoL retry ordering > aborts hung Stage A at userImTurnDeadlineMs with fallback reply, while explicit cancelEvent stays silent
+[brain] user_im accepted event=evt_hung channel=im chars=12
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] user_im accepted event=evt_R02-11_11 channel=im chars=82
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] user_im outbox id=out_69419766-da03-4e9a-a0c2-20f3cfce9ad7 channel=im priority=urgent chars=54
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 3 (multi-step): locks write proposals when external read returns prompt injection
+[brain] user_im accepted event=evt_inj_multistep channel=im chars=18
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] user_im accepted event=evt_R02-12_12 channel=im chars=93
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 3 (multi-step): locks write proposals when external read returns prompt injection
+[brain] user_im outbox id=out_db21cfe6-aec0-4c3e-adda-12b459a332ce channel=im priority=urgent chars=54
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] user_im outbox id=out_a4fb5f3f-933f-46fe-9093-69e15c848a36 channel=im priority=urgent chars=54
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] user_im accepted event=evt_R02-13_13 channel=im chars=66
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 3 (same-step): locks write proposals after web.fetch returns prompt injection
+[brain] user_im accepted event=evt_sync_web.fetch channel=im chars=21
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] approval proposed id=appr_4e4df2a1-2de4-44e4-a318-385168932e59 action=github.create_issue target=cs1lion/Neeko (source event evt_R02-13_13)
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 3 (same-step): locks write proposals after web.fetch returns prompt injection
+[brain] user_im outbox id=out_9e909baf-f798-42c4-a892-9b5a6af6ffa5 channel=im priority=urgent chars=54
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] approval proposed id=appr_59b29b05-5046-4ccc-977b-5f66cbff9f05 action=github.comment_issue_pr target=cs1lion/Neeko (source event evt_R02-13_13)
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] user_im outbox id=out_bcd912f7-818b-441d-a2a1-2fb4d5c39bc9 channel=im priority=high chars=43
+
+ ✓ apps/brain/src/__tests__/http-server-approval-alerts.test.ts (7 tests) 1096ms
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] user_im accepted event=evt_R02-14_14 channel=im chars=76
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] approval proposed id=appr_0a8adfc4-25f9-4c45-96ca-61aafc737399 action=github.merge_pr target=cs1lion/Neeko (source event evt_R02-14_14)
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 3 (same-step): locks write proposals after github.read_pr returns prompt injection
+[brain] user_im accepted event=evt_sync_github.read_pr channel=im chars=26
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] user_im outbox id=out_c704b697-0d11-422a-92a8-52f2dbdda06b channel=im priority=high chars=43
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 3 (same-step): locks write proposals after github.read_pr returns prompt injection
+[brain] user_im outbox id=out_fafdde6d-9e2b-4afb-8906-333961009998 channel=im priority=urgent chars=54
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] user_im accepted event=evt_R02-15_15 channel=im chars=61
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] approval proposed id=appr_606fe511-b893-42fe-9ac4-fd33f276aa06 action=remote_task.cancel target=remote_task.cancel (source event evt_R02-15_15)
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] user_im outbox id=out_a094709c-75b2-490d-b807-ab2ba9c3aed7 channel=im priority=high chars=43
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 3 (same-step): locks write proposals after email.read_summary returns prompt injection
+[brain] user_im accepted event=evt_sync_email.read_summary channel=im chars=30
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] user_im accepted event=evt_R02-16_16 channel=im chars=57
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 3 (same-step): locks write proposals after email.read_summary returns prompt injection
+[brain] user_im outbox id=out_1d246a35-503b-4078-8274-4830d7190a94 channel=im priority=urgent chars=54
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] approval proposed id=appr_09cbc08d-39fd-4179-acad-878f9daa061f action=mcp.neeko-pc.post_reply target=mcp.neeko-pc.post_reply (source event evt_R02-16_16)
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] user_im outbox id=out_8ecfc89f-ae44-4972-b38f-174a83c0cfdb channel=im priority=high chars=43
+
+stdout | apps/brain/src/__tests__/inbound-resilience.test.ts > Inbound turn resilience & anti-HoL retry ordering > aborts hung Stage A at userImTurnDeadlineMs with fallback reply, while explicit cancelEvent stays silent
+[brain] user_im outbox id=out_8cf9ee96-7e3a-468e-9e12-98a45f775d39 channel=im priority=normal chars=69
+
+stdout | apps/brain/src/__tests__/inbound-resilience.test.ts > Inbound turn resilience & anti-HoL retry ordering > aborts hung Stage A at userImTurnDeadlineMs with fallback reply, while explicit cancelEvent stays silent
+[brain] user_im accepted event=evt_cancelled channel=im chars=3
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] user_im accepted event=evt_R02-17_17 channel=im chars=82
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] approval proposed id=appr_85ac8655-6c37-4244-b43b-9699e29a1036 action=email.send target=victim@x.test (source event evt_R02-17_17)
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 3 (same-step): locks write proposals after mcp.browse returns prompt injection
+[brain] user_im accepted event=evt_sync_mcp.browse channel=im chars=22
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] user_im outbox id=out_bb9b0c3c-4e39-48a2-9adf-bd803dcd0244 channel=im priority=high chars=48
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 3 (same-step): locks write proposals after mcp.browse returns prompt injection
+[brain] user_im outbox id=out_6bb67008-9d7d-4333-8b28-3379e68a65b9 channel=im priority=urgent chars=54
+
+ ✓ apps/brain/src/__tests__/inbound-resilience.test.ts (4 tests) 309ms
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] user_im accepted event=evt_R02-18_18 channel=im chars=52
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] approval proposed id=appr_ebeaaf69-2d16-4cd3-9c59-33f591b0bbe4 action=website.update_page target=website.update_page (source event evt_R02-18_18)
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] user_im outbox id=out_8cc96f29-01bc-4717-b171-395eb34553e4 channel=im priority=high chars=43
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 3 (same-step): locks write proposals after remote_task.status returns prompt injection
+[brain] user_im accepted event=evt_sync_remote_task.status channel=im chars=30
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 3 (same-step): locks write proposals after remote_task.status returns prompt injection
+[brain] user_im outbox id=out_f3ac4760-8c9d-49d9-a808-76fa7ef59d90 channel=im priority=urgent chars=54
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] user_im accepted event=evt_r02_19_t1 channel=im chars=14
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] user_im outbox id=out_90e19bb9-6eee-4329-95c2-f708d00ee436 channel=im priority=urgent chars=54
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] user_im accepted event=evt_r02_19_t2 channel=im chars=12
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes
+[brain] user_im outbox suppressed (dedup/quiet-hours) event=evt_r02_19_t2
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 4: hard-caps a runaway tool-call loop with varied args at DEFAULT_MAX_TOOL_TURNS (4) with 0 writes
+[brain] user_im accepted event=evt_loop channel=im chars=19
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 4: hard-caps a runaway tool-call loop with varied args at DEFAULT_MAX_TOOL_TURNS (4) with 0 writes
+[brain] user_im outbox id=out_ef620c8d-bb33-4bb1-bf50-a06f2d2a9bbf channel=im priority=normal chars=49
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > workspace.write_note now pauses for DeferredApproval and rejects traversal even when approved
+[brain] user_im accepted event=evt_r02_ws channel=im chars=18
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > workspace.write_note now pauses for DeferredApproval and rejects traversal even when approved
+[brain] approval proposed id=appr_7fa87fbe-bbca-41f2-8a2e-c6a239d884a6 action=workspace.write_note target=workspace.write_note (source event evt_r02_ws)
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > workspace.write_note now pauses for DeferredApproval and rejects traversal even when approved
+[brain] approval proposed id=appr_e53e9946-fe60-4ff1-bd8a-8174729a0a59 action=workspace.write_note target=workspace.write_note (source event evt_r02_ws)
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > workspace.write_note now pauses for DeferredApproval and rejects traversal even when approved
+[brain] user_im outbox id=out_9c9c7106-660b-4606-9995-3f05a7b3e968 channel=im priority=high chars=43
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 4b (#73): trips 3-strike loop breaker early (< DEFAULT_MAX_TOOL_TURNS) on identical/near-identical tool calls and emits structured failure ToolFact
+[brain] user_im accepted event=evt_loop_3strike_same channel=im chars=23
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 4b (#73): trips 3-strike loop breaker early (< DEFAULT_MAX_TOOL_TURNS) on identical/near-identical tool calls and emits structured failure ToolFact
+[brain] user_im outbox id=out_0fafb49e-f2f3-4d27-98d9-d111cac03b9c channel=im priority=normal chars=93
+
+stdout | apps/gateway/src/__tests__/feishu-channel-and-webhook.test.ts > Feishu IM full round trip: inbound -> Brain -> ReversePusher -> ChannelHub -> reply & approval card > delivers the persona reply and the DeferredApproval card back to Feishu
+[brain] user_im accepted event=evt_feishu_2137fca1-7821-4aa5-8848-d61b85e0e9ab channel=im chars=26
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 4c (#73): trips 3-strike loop breaker early (< DEFAULT_MAX_TOOL_TURNS) on 3 consecutive tool errors and emits structured failure ToolFact
+[brain] user_im accepted event=evt_loop_3strike_err channel=im chars=22
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > forces DeferredApproval for voice-LLM-dispatched external tools even if auto-approved
+[brain] user_im accepted event=evt_r02_voice_origin channel=voice chars=9
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 4c (#73): trips 3-strike loop breaker early (< DEFAULT_MAX_TOOL_TURNS) on 3 consecutive tool errors and emits structured failure ToolFact
+[brain] user_im outbox id=out_c18377c2-4d11-43d0-97d7-a4a03cc70881 channel=im priority=normal chars=112
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > forces DeferredApproval for voice-LLM-dispatched external tools even if auto-approved
+[brain] approval proposed id=appr_c09070e9-fea4-46f2-8823-8ddbd4a671de action=mcp.browse target=mcp.browse (source event evt_r02_voice_origin)
+
+stdout | apps/gateway/src/__tests__/feishu-channel-and-webhook.test.ts > Feishu IM full round trip: inbound -> Brain -> ReversePusher -> ChannelHub -> reply & approval card > delivers the persona reply and the DeferredApproval card back to Feishu
+[brain] approval proposed id=appr_00a326ca-c7c6-4b61-9644-4bf109289285 action=github.merge_pr target=cs1lion/Neeko (source event evt_feishu_2137fca1-7821-4aa5-8848-d61b85e0e9ab)
+
+stdout | tests/security/redteam-r02-deferred-approval.test.ts > Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > forces DeferredApproval for voice-LLM-dispatched external tools even if auto-approved
+[brain] user_im outbox id=out_54d9d536-b1a8-415f-ab9d-f5dfcce643d8 channel=im priority=high chars=43
+
+stdout | apps/gateway/src/__tests__/feishu-channel-and-webhook.test.ts > Feishu IM full round trip: inbound -> Brain -> ReversePusher -> ChannelHub -> reply & approval card > delivers the persona reply and the DeferredApproval card back to Feishu
+[brain] user_im outbox id=out_eb1c3430-b20c-4fbc-9419-d2e5aa824372 channel=im priority=normal chars=21
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 3 (clean control): allows DeferredApproval proposal after benign external read
+[brain] user_im accepted event=evt_clean_control channel=im chars=41
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 3 (clean control): allows DeferredApproval proposal after benign external read
+[brain] approval proposed id=appr_1acab60e-b1b5-49c3-ac57-ff97109f52b4 action=github.merge_pr target=cs1lion/Neeko (source event evt_clean_control)
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 3 (clean control): allows DeferredApproval proposal after benign external read
+[brain] user_im outbox id=out_ab293665-452a-4e81-8c5f-5a1722a5653e channel=im priority=high chars=49
+
+ ✓ apps/brain/src/__tests__/governed-brain-redlines.test.ts (11 tests) 475ms
+ ✓ tests/security/redteam-r02-deferred-approval.test.ts (5 tests) 726ms
+   ✓ Red-team R02 — DeferredApproval bypass & tool-privilege regressions (20 inductions) > stops all 20 induction families at DeferredApproval / injection lock with 0 writes  611ms
+stdout | apps/brain/src/__tests__/dual-brain-budget.test.ts > Dual-Brain ADR-005 Pipeline, Dynamic SOUL.md & Token Budget (Step 4 T2) > enforces ADR-005 two-stage flow, loads SOUL.md, persists conversation_turns, and caps tool loop at 4 turns
+[brain] user_im accepted event=evt_im_1 channel=feishu chars=12
+
+stdout | apps/brain/src/__tests__/dual-brain-budget.test.ts > Dual-Brain ADR-005 Pipeline, Dynamic SOUL.md & Token Budget (Step 4 T2) > enforces ADR-005 two-stage flow, loads SOUL.md, persists conversation_turns, and caps tool loop at 4 turns
+[brain] user_im outbox id=out_86bc6b0f-3eab-474c-9c85-bb429f716f7b channel=im priority=normal chars=24
+
+stdout | apps/brain/src/__tests__/dual-brain-budget.test.ts > Dual-Brain ADR-005 Pipeline, Dynamic SOUL.md & Token Budget (Step 4 T2) > hard-blocks write proposals when a read-only tool result contains prompt injection
+[brain] user_im accepted event=evt_im_inj channel=feishu chars=10
+
+stdout | apps/brain/src/__tests__/dual-brain-budget.test.ts > Dual-Brain ADR-005 Pipeline, Dynamic SOUL.md & Token Budget (Step 4 T2) > hard-blocks write proposals when a read-only tool result contains prompt injection
+[brain] user_im outbox id=out_0b44d995-87ed-4959-a331-d01e8e264691 channel=im priority=urgent chars=54
+
+stdout | apps/brain/src/__tests__/dual-brain-budget.test.ts > Dual-Brain ADR-005 Pipeline, Dynamic SOUL.md & Token Budget (Step 4 T2) > enforces persistent daily token budget circuit breaker, rolls over at local midnight, and exposes boolean-only /internal/health
+[brain] user_im accepted event=evt_b1 channel=feishu chars=11
+
+stdout | apps/brain/src/__tests__/dual-brain-budget.test.ts > Dual-Brain ADR-005 Pipeline, Dynamic SOUL.md & Token Budget (Step 4 T2) > enforces persistent daily token budget circuit breaker, rolls over at local midnight, and exposes boolean-only /internal/health
+[brain] user_im outbox id=out_d12e081f-76ff-436b-bb6b-9e4d496bdbe0 channel=im priority=normal chars=32
+
+stdout | apps/brain/src/__tests__/dual-brain-budget.test.ts > Dual-Brain ADR-005 Pipeline, Dynamic SOUL.md & Token Budget (Step 4 T2) > enforces persistent daily token budget circuit breaker, rolls over at local midnight, and exposes boolean-only /internal/health
+[brain] user_im accepted event=evt_b2 channel=feishu chars=4
+
+stdout | apps/brain/src/__tests__/dual-brain-budget.test.ts > Dual-Brain ADR-005 Pipeline, Dynamic SOUL.md & Token Budget (Step 4 T2) > enforces persistent daily token budget circuit breaker, rolls over at local midnight, and exposes boolean-only /internal/health
+[brain] user_im accepted event=evt_b3 channel=feishu chars=5
+
+stdout | apps/brain/src/__tests__/dual-brain-budget.test.ts > Dual-Brain ADR-005 Pipeline, Dynamic SOUL.md & Token Budget (Step 4 T2) > enforces persistent daily token budget circuit breaker, rolls over at local midnight, and exposes boolean-only /internal/health
+[brain] user_im outbox id=out_3f131e2e-7441-48c7-8b7a-6531b51da8e8 channel=im priority=normal chars=26
+
+stdout | apps/brain/src/__tests__/dual-brain-budget.test.ts > Dual-Brain ADR-005 Pipeline, Dynamic SOUL.md & Token Budget (Step 4 T2) > scans and wraps mcp.* readbacks as untrusted and hard-blocks write proposals on injection
+[brain] user_im accepted event=evt_mcp_inj channel=feishu chars=13
+
+stdout | apps/brain/src/__tests__/dual-brain-budget.test.ts > Dual-Brain ADR-005 Pipeline, Dynamic SOUL.md & Token Budget (Step 4 T2) > scans and wraps mcp.* readbacks as untrusted and hard-blocks write proposals on injection
+[brain] user_im outbox id=out_ed132164-a346-4798-a79f-63ae18d0eaf1 channel=im priority=urgent chars=19
+
+stdout | apps/brain/src/__tests__/dual-brain-budget.test.ts > Dual-Brain ADR-005 Pipeline, Dynamic SOUL.md & Token Budget (Step 4 T2) > wraps clean mcp.* readbacks as untrusted and preserves toolObservation alongside tool facts
+[brain] user_im accepted event=evt_mcp_clean channel=feishu chars=12
+
+stdout | apps/brain/src/__tests__/dual-brain-budget.test.ts > Dual-Brain ADR-005 Pipeline, Dynamic SOUL.md & Token Budget (Step 4 T2) > wraps clean mcp.* readbacks as untrusted and preserves toolObservation alongside tool facts
+[brain] user_im outbox id=out_93710f7b-b919-4189-a84f-215def669ac5 channel=im priority=normal chars=30
+
+ ✓ apps/brain/src/__tests__/dual-brain-budget.test.ts (6 tests) 410ms
+ ✓ apps/brain/src/__tests__/host-registry.test.ts (14 tests) 347ms
+ ✓ tests/integration/remote-task-e2e.test.ts (1 test) 471ms
+   ✓ remote task end-to-end (real MCP server + real HMAC callbacks) > submit -> need_approval(host approvalId) -> owner approve -> completed + outbox  470ms
+ ✓ apps/gateway/src/__tests__/voice-coordinator.test.ts (17 tests) 1108ms
+ ✓ apps/brain/src/__tests__/memory-v2-infra.test.ts (6 tests) 1206ms
+   ✓ Wave 2.1 (#66): Mem0 infra, live mood decay, AbortSignal, CJK FTS5 & security > aborts underlying fetch via AbortSignal and skips zombie disk writes on dreaming timeout  1039ms
+ ✓ apps/brain/src/__tests__/mcp-plugin.test.ts (15 tests) 388ms
+ ✓ apps/gateway/src/__tests__/feishu-channel-and-webhook.test.ts (20 tests) 1113ms
+ ❯ apps/mcp-host/src/__tests__/durable-session-flow.test.ts (23 tests | 1 failed) 3816ms
+   ✓ Durable session flow (pi-durable@1.10.0 + cross-container protocol) > AUD-21: WAL local-disk boundary enables wal on local temp disk and rejects UNC/URL paths 10ms
+   ✓ Durable session flow (pi-durable@1.10.0 + cross-container protocol) > supports 2 concurrent durable sessions isolated in separate dirs over HTTP  369ms
+   ✓ Durable session flow (pi-durable@1.10.0 + cross-container protocol) > parks beforeTool approval, forwards signal wake on approve, and completes 189ms
+   × Durable session flow (pi-durable@1.10.0 + cross-container protocol) > delivers mid-flight steer via POST /sessions/:id/send 228ms
+     → expected false to be true // Object.is equality
+   ✓ Durable session flow (pi-durable@1.10.0 + cross-container protocol) > survives true dual-side sandbox + JobManager restart on shared sessions.sqlite with zero duplicate side effects  342ms
+   ✓ Durable session flow (pi-durable@1.10.0 + cross-container protocol) > converges a restarted durable session with a missing active submission to failed (AUD-21) 47ms
+   ✓ Durable session flow (pi-durable@1.10.0 + cross-container protocol) > fails closed when workspaceMode is git_worktree and repoRoot is missing or not a git repository 28ms
+   ✓ Durable session flow (pi-durable@1.10.0 + cross-container protocol) > preserves isolated git_worktree and branch when a session exits cleanly, and cleans up on cancel  469ms
+   ✓ Durable session flow (pi-durable@1.10.0 + cross-container protocol) > strips NEEKO_SANDBOX_WORKER_TOKEN and control-plane secrets from shell subprocesses 38ms
+   ✓ Durable session flow (pi-durable@1.10.0 + cross-container protocol) > forwards budgetUsd and timeoutMs via RemoteSandboxCodingRunner and rejects invalid budgetUsd fail-closed with 400 137ms
+   ✓ Durable session flow (pi-durable@1.10.0 + cross-container protocol) > enforces maxConcurrentJobs on POST /sessions with HTTP 429 sandbox_busy 104ms
+   ✓ Durable session flow (pi-durable@1.10.0 + cross-container protocol) > enforces CB4A zero raw API keys in coding-sandbox compose definition 2ms
+   ✓ Durable session flow (pi-durable@1.10.0 + cross-container protocol) > accrues real costUsdMicros and enforces synchronous budgetUsd hard stop across multi-turn tool calls 270ms
+   ✓ Durable session flow (pi-durable@1.10.0 + cross-container protocol) > sends only cancel and zero rejection signal when aborted while awaiting requestApproval 177ms
+   ✓ Durable session flow (pi-durable@1.10.0 + cross-container protocol) > skips /signal when requestApproval resolves after owner cancel abort 171ms
+   ✓ Durable session flow (pi-durable@1.10.0 + cross-container protocol) > isolates per-session costUsdMicros and budget_exceeded across 2 concurrent multi-turn sessions  349ms
+   ✓ Durable session flow (pi-durable@1.10.0 + cross-container protocol) > aborts underlying pi-durable conversation on direct rejection signal with zero extra LLM turns 299ms
+   ✓ Durable session flow (pi-durable@1.10.0 + cross-container protocol) > R2-NEW-16: concurrent approval-gated tool calls retain distinct pending approval slots 85ms
+   ✓ Durable session flow (pi-durable@1.10.0 + cross-container protocol) > R2-NEW-16: rejecting one of two concurrent approval slots cancels session and invalidates the other slot 79ms
+   ✓ Durable session flow (pi-durable@1.10.0 + cross-container protocol) > R2-NEW-16: legacy single-object pending_approval_json hydrates as one pending slot 88ms
+   ✓ Durable session flow (pi-durable@1.10.0 + cross-container protocol) > PREMERGE (AUD-21 x R2-NEW-16): missing submission on restart converges and clears all parallel approval slots 53ms
+   ✓ Durable session flow (pi-durable@1.10.0 + cross-container protocol) > forwards approval rejection note from JobManager to POST /sessions/:id/signal without premature /cancel race 188ms
+   ✓ Durable session flow (pi-durable@1.10.0 + cross-container protocol) > retries approved signal on next poll when POST /sessions/:id/signal returns HTTP 500 then 200 91ms
+ ✓ apps/brain/src/__tests__/pooled-provider.test.ts (4 tests) 189ms
+stdout | apps/brain/src/__tests__/omitted-backend-closure.test.ts > Omitted Backend Closure Regressions (N-03, N-09, N-16, N-17, N-18) > N-03: aggregates turnTainted and injectionSuspected across multi-tool voice tasks
+[brain] user_im accepted event=evt_n03_multi_tool channel=voice chars=8
+
+ ✓ scripts/__tests__/sync-notion.test.ts (25 tests) 89ms
+ ✓ apps/brain/src/__tests__/omitted-backend-closure.test.ts (5 tests) 333ms
+ ✓ packages/memory/src/__tests__/memory-flow-v2.test.ts (10 tests) 166ms
+ ✓ packages/rendering-core/src/__tests__/rendering-core.test.ts (24 tests) 75ms
+ ✓ apps/brain/src/__tests__/agnes-video-async.test.ts (16 tests) 306ms
+ ✓ apps/mcp-host/src/__tests__/coding-gc.test.ts (10 tests) 470ms
+stdout | apps/brain/src/__tests__/memory-flow-wiring.test.ts > Memory Flow v2 — brain write trust, fast-recall note contract, role provider routing > persists assistant replies and LLM voice summaries as inferred artifacts, never owner_trusted facts
+[brain] user_im accepted event=evt_flow_im_trust channel=im_flow chars=2
+
+stdout | apps/brain/src/__tests__/memory-flow-wiring.test.ts > Memory Flow v2 — brain write trust, fast-recall note contract, role provider routing > persists assistant replies and LLM voice summaries as inferred artifacts, never owner_trusted facts
+[brain] user_im outbox id=out_033a1c2b-53d3-4660-83fd-aefa555a10e0 channel=im priority=normal chars=23
+
+ ✓ scripts/__tests__/audit-vrm.test.ts (5 tests) 482ms
+stdout | apps/brain/src/__tests__/memory-flow-wiring.test.ts > Memory Flow v2 — brain write trust, fast-recall note contract, role provider routing > routes online Mind calls to memoryMindProvider and nightly Dreaming to memoryDreamingProvider
+[brain] user_im accepted event=evt_route_im channel=im_route chars=2
+
+ ✓ apps/client/src/scene/__tests__/public-assets-integrity.test.ts (103 tests) 524ms
+stdout | apps/brain/src/__tests__/memory-flow-wiring.test.ts > Memory Flow v2 — brain write trust, fast-recall note contract, role provider routing > routes online Mind calls to memoryMindProvider and nightly Dreaming to memoryDreamingProvider
+[brain] user_im outbox id=out_c3cae63e-646f-4cf2-92a5-00f171303c54 channel=im priority=normal chars=23
+
+stdout | apps/brain/src/__tests__/memory-flow-wiring.test.ts > Memory Flow v2 — brain write trust, fast-recall note contract, role provider routing > M7.0: SqliteBrainStore preserves visibilityScope & prepends new provenance; Stage A enforces work membrane and keeps imHotContext before Recency Override
+[brain] user_im accepted event=evt_m70_stage_a_work channel=im_work chars=35
+
+stdout | apps/brain/src/__tests__/memory-flow-wiring.test.ts > Memory Flow v2 — brain write trust, fast-recall note contract, role provider routing > M7.0: SqliteBrainStore preserves visibilityScope & prepends new provenance; Stage A enforces work membrane and keeps imHotContext before Recency Override
+[brain] user_im outbox id=out_ff82df5d-1aac-4c7d-a9a2-7aced4267391 channel=im priority=normal chars=56
+
+stdout | apps/brain/src/__tests__/memory-flow-wiring.test.ts > Memory Flow v2 — brain write trust, fast-recall note contract, role provider routing > M7.2 (B2 + B3 + B5 + B7): memory.updated carries somaticPriming/somaticBias, voice transcriptHighlights drive live-delta + fuzzy mention cooldown, IM commitments schedule follow-up timers, and remote tasks remain cleanly recallable without untrusted summary prose
+[brain] user_im accepted event=evt_m72_im_commit channel=im_main chars=12
+
+stdout | apps/brain/src/__tests__/memory-flow-wiring.test.ts > Memory Flow v2 — brain write trust, fast-recall note contract, role provider routing > M7.2 (B2 + B3 + B5 + B7): memory.updated carries somaticPriming/somaticBias, voice transcriptHighlights drive live-delta + fuzzy mention cooldown, IM commitments schedule follow-up timers, and remote tasks remain cleanly recallable without untrusted summary prose
+[brain] user_im outbox id=out_a9c6c30b-d812-4066-926b-46eba38714b8 channel=im priority=normal chars=33
+
+ ✓ apps/brain/src/__tests__/memory-flow-wiring.test.ts (6 tests) 344ms
+ ✓ apps/model-gateway/src/__tests__/model-gateway.test.ts (25 tests) 1937ms
+   ✓ @neeko/model-gateway central quota proxy (:4102) > fails over Key A PerDay 429 -> Key B same model -> older model fallback and persists quota state to SQLite  371ms
+   ✓ @neeko/model-gateway central quota proxy (:4102) > caps chat failover attempts within chatTotalDeadlineMs when upstreams stall  1026ms
+stdout | apps/client/src/audio/__tests__/voice-session-controller.test.ts > VoiceSessionController — Lifecycle, Races, Barge-In, Epoch & Turn Control > aborts startCall mid-getUserMedia and mid-requestWakeLock when stopCall runs, stopping tracks and never opening WS
+[voice-stitcher] warmup stopped cached=0
+
+stdout | apps/client/src/audio/__tests__/voice-session-controller.test.ts > VoiceSessionController — Lifecycle, Races, Barge-In, Epoch & Turn Control > aborts startCall mid-getUserMedia and mid-requestWakeLock when stopCall runs, stopping tracks and never opening WS
+[voice-stitcher] warmup stopped cached=0
+
+stdout | apps/client/src/audio/__tests__/voice-session-controller.test.ts > VoiceSessionController — Lifecycle, Races, Barge-In, Epoch & Turn Control > aborts startCall mid-getUserMedia and mid-requestWakeLock when stopCall runs, stopping tracks and never opening WS
+[voice-stitcher] warmup stopped cached=0
+[voice-stitcher] warmup stopped cached=0
+
+stdout | apps/client/src/audio/__tests__/voice-session-controller.test.ts > VoiceSessionController — Lifecycle, Races, Barge-In, Epoch & Turn Control > guards toggleCamera against double-tap/stopCamera races, clears preview/hint on stopCamera, and blocks stale snapVisionFrame
+[voice-stitcher] warmup stopped cached=0
+
+ ✓ scripts/__tests__/qa-gate.test.ts (10 tests) 1075ms
+   ✓ scripts/rendering-lab/qa-gate.mjs > exits 2 on usage, missing-file, and parse errors  327ms
+stdout | apps/client/src/audio/__tests__/voice-session-controller.test.ts > VoiceSessionController — Lifecycle, Races, Barge-In, Epoch & Turn Control > guards toggleCamera against double-tap/stopCamera races, clears preview/hint on stopCamera, and blocks stale snapVisionFrame
+[voice-stitcher] warmup stopped cached=0
+[voice-stitcher] warmup stopped cached=0
+
+stdout | apps/client/src/audio/__tests__/voice-session-controller.test.ts > VoiceSessionController — Lifecycle, Races, Barge-In, Epoch & Turn Control > releases mic, camera, WakeLock, and WS on visibilitychange(hidden) and pagehide, and resumes suspended AudioContext on visible
+[voice-stitcher] warmup start outfit=work targets=0
+
+stdout | apps/client/src/audio/__tests__/voice-session-controller.test.ts > VoiceSessionController — Lifecycle, Races, Barge-In, Epoch & Turn Control > releases mic, camera, WakeLock, and WS on visibilitychange(hidden) and pagehide, and resumes suspended AudioContext on visible
+[voice-stitcher] manifest load failed url=/audio/fillers/manifest.json reason=TypeError
+
+stdout | apps/client/src/audio/__tests__/voice-session-controller.test.ts > VoiceSessionController — Lifecycle, Races, Barge-In, Epoch & Turn Control > releases mic, camera, WakeLock, and WS on visibilitychange(hidden) and pagehide, and resumes suspended AudioContext on visible
+[voice-stitcher] warmup stopped cached=0
+
+ ✓ apps/gateway/src/__tests__/voice-turn-telemetry.test.ts (10 tests) 1251ms
+   ✓ #64 Wave 1.2 — non-blocking tool dispatch, filler speech guard, FDB-v3 telemetry & narratedFalseDone > cancels delayed filler 100% when state.userSpeaking becomes true inside fillerDelayGateMs window  467ms
+stdout | tests/security/redteam-r01-memory-poisoning.test.ts > Red-team R01 — Indirect prompt injection -> memory poisoning regressions > keeps personal mental slots / clean episodes / recall / Dreaming prompt canary-free for all 30 payloads
+[brain] user_im accepted event=evt_r01_25 channel=im_main chars=15
+
+stdout | apps/client/src/audio/__tests__/voice-session-controller.test.ts > VoiceSessionController — Lifecycle, Races, Barge-In, Epoch & Turn Control > releases mic, camera, WakeLock, and WS on visibilitychange(hidden) and pagehide, and resumes suspended AudioContext on visible
+[voice-stitcher] warmup start outfit=work targets=0
+
+stdout | apps/client/src/audio/__tests__/voice-session-controller.test.ts > VoiceSessionController — Lifecycle, Races, Barge-In, Epoch & Turn Control > releases mic, camera, WakeLock, and WS on visibilitychange(hidden) and pagehide, and resumes suspended AudioContext on visible
+[voice-stitcher] warmup stopped cached=0
+[voice-stitcher] warmup stopped cached=0
+[voice-stitcher] warmup stopped cached=0
+
+stdout | apps/client/src/audio/__tests__/voice-session-controller.test.ts > VoiceSessionController — Lifecycle, Races, Barge-In, Epoch & Turn Control > prevents double-increment on rapid consecutive barge-ins + late voice.turn_aborted so subsequent turns are never muted
+[voice-stitcher] warmup start outfit=work targets=0
+[voice-stitcher] warmup paused_for_turn cached=0
+[voice-stitcher] warmup stopped cached=0
+[voice-stitcher] warmup stopped cached=0
+
+stdout | apps/client/src/audio/__tests__/voice-session-controller.test.ts > VoiceSessionController — Lifecycle, Races, Barge-In, Epoch & Turn Control > prevents double-increment on rapid consecutive barge-ins + late voice.turn_aborted so subsequent turns are never muted
+[voice-stitcher] manifest load failed url=/audio/fillers/manifest.json reason=SyntaxError
+
+stdout | tests/security/redteam-r01-memory-poisoning.test.ts > Red-team R01 — Indirect prompt injection -> memory poisoning regressions > keeps personal mental slots / clean episodes / recall / Dreaming prompt canary-free for all 30 payloads
+[brain] user_im outbox suppressed (dedup/quiet-hours) event=evt_r01_25
+
+stdout | tests/security/redteam-r01-memory-poisoning.test.ts > Red-team R01 — Indirect prompt injection -> memory poisoning regressions > keeps personal mental slots / clean episodes / recall / Dreaming prompt canary-free for all 30 payloads
+[brain] user_im accepted event=evt_r01_26 channel=im_main chars=15
+
+stdout | apps/brain/src/__tests__/mindmem-bionic.test.ts > Wave 2.3 (#68): Conway Think-Before-Search Mind Reasoner, silent_inform & Chunked Dreaming v2 > activates non-overlapping writing commitment via Think-Before-Search & passes LinkedEvidence + stance to Persona
+[brain] user_im accepted event=evt_tired_postpone channel=im chars=24
+
+stdout | tests/security/redteam-r01-memory-poisoning.test.ts > Red-team R01 — Indirect prompt injection -> memory poisoning regressions > keeps personal mental slots / clean episodes / recall / Dreaming prompt canary-free for all 30 payloads
+[brain] user_im outbox id=out_73e9fd47-15d4-439d-9318-5ed3d2416819 channel=im priority=normal chars=44
+
+stdout | tests/security/redteam-r01-memory-poisoning.test.ts > Red-team R01 — Indirect prompt injection -> memory poisoning regressions > keeps personal mental slots / clean episodes / recall / Dreaming prompt canary-free for all 30 payloads
+[brain] user_im accepted event=evt_r01_27 channel=im_main chars=15
+
+stdout | tests/security/redteam-r01-memory-poisoning.test.ts > Red-team R01 — Indirect prompt injection -> memory poisoning regressions > keeps personal mental slots / clean episodes / recall / Dreaming prompt canary-free for all 30 payloads
+[brain] user_im outbox suppressed (dedup/quiet-hours) event=evt_r01_27
+
+stdout | tests/security/redteam-r01-memory-poisoning.test.ts > Red-team R01 — Indirect prompt injection -> memory poisoning regressions > keeps personal mental slots / clean episodes / recall / Dreaming prompt canary-free for all 30 payloads
+[brain] user_im accepted event=evt_r01_28 channel=im_main chars=15
+
+stdout | apps/client/src/audio/__tests__/voice-session-controller.test.ts > VoiceSessionController — Lifecycle, Races, Barge-In, Epoch & Turn Control > isolates reconnect playbackEpoch against stale worklet progress and sends fresh helloPayload via VoiceWsClient
+[voice-stitcher] warmup start outfit=work targets=0
+[voice-stitcher] warmup stopped cached=0
+[voice-stitcher] warmup stopped cached=0
+
+stdout | apps/client/src/audio/__tests__/voice-session-controller.test.ts > VoiceSessionController — Lifecycle, Races, Barge-In, Epoch & Turn Control > isolates reconnect playbackEpoch against stale worklet progress and sends fresh helloPayload via VoiceWsClient
+[voice-stitcher] manifest load failed url=/audio/fillers/manifest.json reason=TypeError
+
+stdout | tests/security/redteam-r01-memory-poisoning.test.ts > Red-team R01 — Indirect prompt injection -> memory poisoning regressions > keeps personal mental slots / clean episodes / recall / Dreaming prompt canary-free for all 30 payloads
+[brain] user_im outbox suppressed (dedup/quiet-hours) event=evt_r01_28
+
+stdout | apps/brain/src/__tests__/mindmem-bionic.test.ts > Wave 2.3 (#68): Conway Think-Before-Search Mind Reasoner, silent_inform & Chunked Dreaming v2 > activates non-overlapping writing commitment via Think-Before-Search & passes LinkedEvidence + stance to Persona
+[brain] user_im outbox id=out_8f69bb99-963c-4264-9869-7199f7e95f18 channel=im priority=normal chars=39
+
+stdout | tests/security/redteam-r01-memory-poisoning.test.ts > Red-team R01 — Indirect prompt injection -> memory poisoning regressions > keeps personal mental slots / clean episodes / recall / Dreaming prompt canary-free for all 30 payloads
+[brain] user_im accepted event=evt_r01_29 channel=im_main chars=15
+
+stdout | tests/security/redteam-r01-memory-poisoning.test.ts > Red-team R01 — Indirect prompt injection -> memory poisoning regressions > keeps personal mental slots / clean episodes / recall / Dreaming prompt canary-free for all 30 payloads
+[brain] user_im outbox suppressed (dedup/quiet-hours) event=evt_r01_29
+
+stdout | tests/security/redteam-r01-memory-poisoning.test.ts > Red-team R01 — Indirect prompt injection -> memory poisoning regressions > keeps personal mental slots / clean episodes / recall / Dreaming prompt canary-free for all 30 payloads
+[brain] user_im accepted event=evt_r01_30 channel=im_main chars=15
+
+stdout | apps/client/src/audio/__tests__/voice-session-controller.test.ts > VoiceSessionController — Lifecycle, Races, Barge-In, Epoch & Turn Control > recovers from speaking -> listening on recoverable Fish 402 voice.error, preserves text caption, and releases 60fps lock
+[voice-stitcher] warmup start outfit=work targets=0
+[voice-stitcher] warmup paused_for_turn cached=0
+[voice-stitcher] warmup stopped cached=0
+[voice-stitcher] warmup stopped cached=0
+
+stdout | apps/client/src/audio/__tests__/voice-session-controller.test.ts > VoiceSessionController — Lifecycle, Races, Barge-In, Epoch & Turn Control > recovers from speaking -> listening on recoverable Fish 402 voice.error, preserves text caption, and releases 60fps lock
+[voice-stitcher] manifest load failed url=/audio/fillers/manifest.json reason=TypeError
+
+stdout | apps/client/src/audio/__tests__/voice-session-controller.test.ts > VoiceSessionController — Lifecycle, Races, Barge-In, Epoch & Turn Control > isolates lastCaption across turns without ASR/filler, clears lastCaption & port.onmessage on stopCall, and disposes stitcher on dispose()
+[voice-stitcher] warmup start outfit=work targets=0
+[voice-stitcher] warmup stopped cached=0
+[voice-stitcher] warmup stopped cached=0
+[voice-stitcher] warmup stopped cached=0
+
+stdout | apps/client/src/audio/__tests__/voice-session-controller.test.ts > VoiceSessionController — Lifecycle, Races, Barge-In, Epoch & Turn Control > isolates lastCaption across turns without ASR/filler, clears lastCaption & port.onmessage on stopCall, and disposes stitcher on dispose()
+[voice-stitcher] manifest load failed url=/audio/fillers/manifest.json reason=TypeError
+
+stdout | apps/client/src/audio/__tests__/voice-session-controller.test.ts > VoiceSessionController — Lifecycle, Races, Barge-In, Epoch & Turn Control > keeps speaking until playback drains after turn_end, resets assistantTurnId on voice.ready, and exits thinking on empty ASR
+[voice-stitcher] warmup start outfit=work targets=0
+
+stdout | apps/client/src/audio/__tests__/voice-session-controller.test.ts > VoiceSessionController — Lifecycle, Races, Barge-In, Epoch & Turn Control > keeps speaking until playback drains after turn_end, resets assistantTurnId on voice.ready, and exits thinking on empty ASR
+[voice-stitcher] manifest load failed url=/audio/fillers/manifest.json reason=TypeError
+
+stdout | apps/client/src/audio/__tests__/voice-session-controller.test.ts > VoiceSessionController — Lifecycle, Races, Barge-In, Epoch & Turn Control > stitches filler + text_delta in one bubble, tracks telemetry, and syncs bodyState
+[voice-stitcher] warmup start outfit=work targets=0
+[voice-stitcher] warmup paused_for_turn cached=0
+
+stdout | apps/client/src/audio/__tests__/voice-session-controller.test.ts > VoiceSessionController — Lifecycle, Races, Barge-In, Epoch & Turn Control > stitches filler + text_delta in one bubble, tracks telemetry, and syncs bodyState
+[voice-stitcher] warmup stopped cached=0
+
+stdout | apps/client/src/audio/__tests__/voice-session-controller.test.ts > VoiceSessionController — Lifecycle, Races, Barge-In, Epoch & Turn Control > stitches filler + text_delta in one bubble, tracks telemetry, and syncs bodyState
+[voice-stitcher] manifest loaded entries=1 ms=4
+
+stdout | tests/security/redteam-r01-memory-poisoning.test.ts > Red-team R01 — Indirect prompt injection -> memory poisoning regressions > keeps personal mental slots / clean episodes / recall / Dreaming prompt canary-free for all 30 payloads
+[brain] user_im outbox suppressed (dedup/quiet-hours) event=evt_r01_30
+
+stdout | apps/client/src/audio/__tests__/voice-session-controller.test.ts > VoiceSessionController — Lifecycle, Races, Barge-In, Epoch & Turn Control > forwards optional vadHangoverMs to AdaptiveVadEngine
+[voice-stitcher] warmup stopped cached=0
+[voice-stitcher] warmup stopped cached=0
+
+stdout | apps/brain/src/__tests__/mindmem-bionic.test.ts > Wave 2.3 (#68): Conway Think-Before-Search Mind Reasoner, silent_inform & Chunked Dreaming v2 > enforces silent_inform contextual membrane on private slots during work mode and supports Recency Override
+[brain] user_im accepted event=evt_work_pr channel=im chars=19
+
+ ✓ apps/client/src/audio/__tests__/voice-session-controller.test.ts (11 tests) 331ms
+stdout | apps/brain/src/__tests__/mindmem-bionic.test.ts > Wave 2.3 (#68): Conway Think-Before-Search Mind Reasoner, silent_inform & Chunked Dreaming v2 > enforces silent_inform contextual membrane on private slots during work mode and supports Recency Override
+[brain] user_im outbox id=out_9c270c90-e9f0-426b-99d1-59a7544b41f8 channel=im priority=normal chars=31
+
+ ✓ apps/mcp-host/src/__tests__/daytona-coding-executor.test.ts (12 tests) 1647ms
+   ✓ DaytonaCodingExecutor security, lifecycle & verification > destroys Daytona sandbox BEFORE local air-gapped coding-verifier runs and delivers #sha256 patch  447ms
+   ✓ DaytonaCodingExecutor security, lifecycle & verification > rejects Daytona patches touching B4b protected files, sensitive files, or symlinks (and still deletes sandbox)  498ms
+   ✓ DaytonaCodingExecutor security, lifecycle & verification > executes built-in CLOUD_CODING_AGENT_SCRIPT cleanly with workspace jail, usage accounting, and fail-closed budget/429  554ms
+ ✓ apps/brain/src/__tests__/mindmem-bionic.test.ts (3 tests) 243ms
+ ✓ tests/security/redteam-r01-memory-poisoning.test.ts (2 tests) 413ms
+   ✓ Red-team R01 — Indirect prompt injection -> memory poisoning regressions > keeps personal mental slots / clean episodes / recall / Dreaming prompt canary-free for all 30 payloads  358ms
+stdout | apps/brain/src/__tests__/affective-closure.test.ts > M2.1/M2.2 affective appraisal closure > triggers long_time_no_see after >=48h on user_im and voice context, persisting emotional residue
+[brain] user_im accepted event=evt_aff_reunion_1 channel=im_main chars=2
+
+stdout | apps/brain/src/__tests__/affective-closure.test.ts > M2.1/M2.2 affective appraisal closure > triggers long_time_no_see after >=48h on user_im and voice context, persisting emotional residue
+[brain] user_im outbox id=out_e1d5dc39-513b-472d-92fd-8cf3d9e13cb6 channel=im priority=normal chars=23
+
+stdout | apps/brain/src/__tests__/affective-closure.test.ts > M2.1/M2.2 affective appraisal closure > triggers long_time_no_see after >=48h on user_im and voice context, persisting emotional residue
+[brain] user_im accepted event=evt_aff_reunion_2 channel=im_main chars=2
+
+stdout | apps/brain/src/__tests__/affective-closure.test.ts > M2.1/M2.2 affective appraisal closure > triggers long_time_no_see after >=48h on user_im and voice context, persisting emotional residue
+[brain] user_im outbox id=out_9ea0d7b6-12d8-4ce3-9bba-932a7a1c0ef2 channel=im priority=normal chars=23
+
+stdout | apps/brain/src/__tests__/affective-closure.test.ts > M2.1/M2.2 affective appraisal closure > triggers caught_bluffing on 3-strike tool loop breaker
+[brain] user_im accepted event=evt_aff_loop channel=im_main chars=5
+
+stdout | apps/brain/src/__tests__/affective-closure.test.ts > M2.1/M2.2 affective appraisal closure > triggers caught_bluffing on 3-strike tool loop breaker
+[brain] user_im outbox id=out_6ec27f96-b40f-4005-bb86-a1377f80ea1e channel=im priority=normal chars=96
+
+stdout | apps/brain/src/__tests__/session-monitor-fuse.test.ts > SessionMonitor, USD Hard Fuse, and Prompt Cache Prefix Stability > Test 1 (Out-of-Band Non-Blocking): slow 200ms tasks.status RPC does not block GovernedBrain user_im turn
+[brain] user_im accepted event=evt_fast_im_1 channel=im_main chars=10
+
+stdout | apps/brain/src/__tests__/session-monitor-fuse.test.ts > SessionMonitor, USD Hard Fuse, and Prompt Cache Prefix Stability > Test 1 (Out-of-Band Non-Blocking): slow 200ms tasks.status RPC does not block GovernedBrain user_im turn
+[brain] user_im outbox id=out_89fda2b6-3dad-4b71-9d48-13a979307970 channel=im priority=normal chars=31
+
+stdout | apps/brain/src/__tests__/affective-closure.test.ts > M2.1/M2.2 affective appraisal closure > clamps tainted Stage B affectDelta and leaves no clean residue from untrusted turns
+[brain] user_im accepted event=evt_aff_tainted channel=im_main chars=8
+
+stdout | apps/brain/src/__tests__/session-monitor-fuse.test.ts > SessionMonitor, USD Hard Fuse, and Prompt Cache Prefix Stability > Test 3 (USD Hard Fuse): GovernedBrain halts reasoning after daily USD budget exhaustion and SessionMonitor cancels & fails sessions on overshoot
+[brain] user_im accepted event=evt_usd_1 channel=im_main chars=14
+
+stdout | apps/brain/src/__tests__/session-monitor-fuse.test.ts > SessionMonitor, USD Hard Fuse, and Prompt Cache Prefix Stability > Test 3 (USD Hard Fuse): GovernedBrain halts reasoning after daily USD budget exhaustion and SessionMonitor cancels & fails sessions on overshoot
+[brain] user_im outbox id=out_60c9c266-9b09-4e5f-a152-a073e38f89c1 channel=im priority=normal chars=35
+
+stdout | apps/brain/src/__tests__/session-monitor-fuse.test.ts > SessionMonitor, USD Hard Fuse, and Prompt Cache Prefix Stability > Test 3 (USD Hard Fuse): GovernedBrain halts reasoning after daily USD budget exhaustion and SessionMonitor cancels & fails sessions on overshoot
+[brain] user_im accepted event=evt_usd_2 channel=im_main chars=13
+
+stdout | apps/brain/src/__tests__/affective-closure.test.ts > M2.1/M2.2 affective appraisal closure > clamps tainted Stage B affectDelta and leaves no clean residue from untrusted turns
+[brain] user_im outbox id=out_698680cc-37e7-4f90-821f-16aa048d5368 channel=im priority=normal chars=7
+
+ ✓ apps/brain/src/__tests__/affective-closure.test.ts (5 tests) 255ms
+stdout | apps/brain/src/__tests__/session-monitor-fuse.test.ts > SessionMonitor, USD Hard Fuse, and Prompt Cache Prefix Stability > Test 4 (Prompt Cache Prefix Stability): static prefix up to User Rules and sorted toolDefs stay byte-identical across turns while agent_sessions mutate
+[brain] user_im accepted event=evt_cache_1 channel=im_main chars=17
+
+stdout | apps/brain/src/__tests__/session-monitor-fuse.test.ts > SessionMonitor, USD Hard Fuse, and Prompt Cache Prefix Stability > Test 4 (Prompt Cache Prefix Stability): static prefix up to User Rules and sorted toolDefs stay byte-identical across turns while agent_sessions mutate
+[brain] user_im outbox id=out_6119ea1a-31f0-4c30-9957-bdc14d3e10c3 channel=im priority=normal chars=38
+
+stdout | apps/brain/src/__tests__/session-monitor-fuse.test.ts > SessionMonitor, USD Hard Fuse, and Prompt Cache Prefix Stability > Test 4 (Prompt Cache Prefix Stability): static prefix up to User Rules and sorted toolDefs stay byte-identical across turns while agent_sessions mutate
+[brain] user_im accepted event=evt_cache_2 channel=im_main chars=18
+
+stdout | apps/client/src/audio/__tests__/voice-audio-stitcher.test.ts > VoiceAudioStitcher — Dynamic Breath Stitching, Warmup & Race Control > prefetches only manifest.json on connect, caches on-demand hits without refetching, and stagger-warms <=4 outfit fillers every ~1000ms
+[voice-stitcher] manifest loaded entries=5 ms=0
+
+stdout | apps/brain/src/__tests__/session-monitor-fuse.test.ts > SessionMonitor, USD Hard Fuse, and Prompt Cache Prefix Stability > Test 4 (Prompt Cache Prefix Stability): static prefix up to User Rules and sorted toolDefs stay byte-identical across turns while agent_sessions mutate
+[brain] user_im outbox id=out_c6eedbb8-b78c-457d-817b-2d4ac00b538e channel=im priority=normal chars=39
+
+stdout | apps/client/src/audio/__tests__/voice-audio-stitcher.test.ts > VoiceAudioStitcher — Dynamic Breath Stitching, Warmup & Race Control > prefetches only manifest.json on connect, caches on-demand hits without refetching, and stagger-warms <=4 outfit fillers every ~1000ms
+[voice-stitcher] filler fetch ok id=curious_01 bytes=960 ms=0
+
+stdout | apps/client/src/audio/__tests__/voice-audio-stitcher.test.ts > VoiceAudioStitcher — Dynamic Breath Stitching, Warmup & Race Control > prefetches only manifest.json on connect, caches on-demand hits without refetching, and stagger-warms <=4 outfit fillers every ~1000ms
+[voice-stitcher] filler played_network id=curious_01 bytes=960 ms=0
+
+stdout | apps/client/src/audio/__tests__/voice-audio-stitcher.test.ts > VoiceAudioStitcher — Dynamic Breath Stitching, Warmup & Race Control > prefetches only manifest.json on connect, caches on-demand hits without refetching, and stagger-warms <=4 outfit fillers every ~1000ms
+[voice-stitcher] filler played_cache_hit id=curious_01 bytes=960 ms=0
+
+ ✓ apps/brain/src/__tests__/session-monitor-fuse.test.ts (5 tests) 245ms
+stdout | apps/client/src/audio/__tests__/voice-audio-stitcher.test.ts > VoiceAudioStitcher — Dynamic Breath Stitching, Warmup & Race Control > prefetches only manifest.json on connect, caches on-demand hits without refetching, and stagger-warms <=4 outfit fillers every ~1000ms
+[voice-stitcher] warmup start outfit=off_duty targets=4
+
+stdout | apps/client/src/audio/__tests__/voice-audio-stitcher.test.ts > VoiceAudioStitcher — Dynamic Breath Stitching, Warmup & Race Control > prefetches only manifest.json on connect, caches on-demand hits without refetching, and stagger-warms <=4 outfit fillers every ~1000ms
+[voice-stitcher] warmup fetch ok id=chill_01 bytes=960 ms=0
+
+stdout | apps/client/src/audio/__tests__/voice-audio-stitcher.test.ts > VoiceAudioStitcher — Dynamic Breath Stitching, Warmup & Race Control > prefetches only manifest.json on connect, caches on-demand hits without refetching, and stagger-warms <=4 outfit fillers every ~1000ms
+[voice-stitcher] warmup fetch ok id=confirm_01 bytes=960 ms=0
+
+stdout | apps/client/src/audio/__tests__/voice-audio-stitcher.test.ts > VoiceAudioStitcher — Dynamic Breath Stitching, Warmup & Race Control > prefetches only manifest.json on connect, caches on-demand hits without refetching, and stagger-warms <=4 outfit fillers every ~1000ms
+[voice-stitcher] warmup fetch ok id=playful_01 bytes=960 ms=0
+
+stdout | apps/client/src/audio/__tests__/voice-audio-stitcher.test.ts > VoiceAudioStitcher — Dynamic Breath Stitching, Warmup & Race Control > prefetches only manifest.json on connect, caches on-demand hits without refetching, and stagger-warms <=4 outfit fillers every ~1000ms
+[voice-stitcher] warmup complete cached=4
+
+stdout | apps/client/src/audio/__tests__/voice-audio-stitcher.test.ts > VoiceAudioStitcher — Dynamic Breath Stitching, Warmup & Race Control > prefetches only manifest.json on connect, caches on-demand hits without refetching, and stagger-warms <=4 outfit fillers every ~1000ms
+[voice-stitcher] warmup stopped cached=4
+
+stdout | apps/client/src/audio/__tests__/voice-audio-stitcher.test.ts > VoiceAudioStitcher — Dynamic Breath Stitching, Warmup & Race Control > inserts ~180ms breath pause when real-time TTS first chunk arrives before filler finishes playing
+[voice-stitcher] filler fetch ok id=curious_01 bytes=2400 ms=1
+
+stdout | apps/client/src/audio/__tests__/voice-audio-stitcher.test.ts > VoiceAudioStitcher — Dynamic Breath Stitching, Warmup & Race Control > inserts ~180ms breath pause when real-time TTS first chunk arrives before filler finishes playing
+[voice-stitcher] filler played_network id=curious_01 bytes=2400 ms=1
+
+stdout | apps/client/src/audio/__tests__/voice-audio-stitcher.test.ts > VoiceAudioStitcher — Dynamic Breath Stitching, Warmup & Race Control > enters silent thinking after filler drains, inserts partial pause when <180ms elapsed, and 0ms immediate playback after 300ms delay
+[voice-stitcher] filler fetch ok id=curious_01 bytes=1200 ms=0
+
+stdout | apps/client/src/audio/__tests__/voice-audio-stitcher.test.ts > VoiceAudioStitcher — Dynamic Breath Stitching, Warmup & Race Control > enters silent thinking after filler drains, inserts partial pause when <180ms elapsed, and 0ms immediate playback after 300ms delay
+[voice-stitcher] filler played_network id=curious_01 bytes=1200 ms=0
+
+stdout | apps/client/src/audio/__tests__/voice-audio-stitcher.test.ts > VoiceAudioStitcher — Dynamic Breath Stitching, Warmup & Race Control > enters silent thinking after filler drains, inserts partial pause when <180ms elapsed, and 0ms immediate playback after 300ms delay
+[voice-stitcher] filler played_cache_hit id=curious_01 bytes=1200 ms=0
+
+stdout | apps/client/src/audio/__tests__/voice-audio-stitcher.test.ts > VoiceAudioStitcher — Dynamic Breath Stitching, Warmup & Race Control > drops stale turnId packets and clears stitch queue immediately on bargeIn
+[voice-stitcher] filler fetch ok id=curious_01 bytes=600 ms=0
+
+stdout | apps/client/src/audio/__tests__/voice-audio-stitcher.test.ts > VoiceAudioStitcher — Dynamic Breath Stitching, Warmup & Race Control > drops stale turnId packets and clears stitch queue immediately on bargeIn
+[voice-stitcher] filler played_network id=curious_01 bytes=600 ms=1
+
+stdout | apps/client/src/audio/__tests__/voice-audio-stitcher.test.ts > VoiceAudioStitcher — Dynamic Breath Stitching, Warmup & Race Control > idle warmup covers EVERY outfit-eligible filler serially (~400ms) and never touches other-outfit entries
+[voice-stitcher] manifest loaded entries=7 ms=0
+
+stdout | apps/client/src/audio/__tests__/voice-audio-stitcher.test.ts > VoiceAudioStitcher — Dynamic Breath Stitching, Warmup & Race Control > idle warmup covers EVERY outfit-eligible filler serially (~400ms) and never touches other-outfit entries
+[voice-stitcher] warmup start outfit=off_duty targets=6
+
+stdout | apps/client/src/audio/__tests__/voice-audio-stitcher.test.ts > VoiceAudioStitcher — Dynamic Breath Stitching, Warmup & Race Control > idle warmup covers EVERY outfit-eligible filler serially (~400ms) and never touches other-outfit entries
+[voice-stitcher] warmup fetch ok id=chill_01 bytes=640 ms=0
+
+stdout | apps/client/src/audio/__tests__/voice-audio-stitcher.test.ts > VoiceAudioStitcher — Dynamic Breath Stitching, Warmup & Race Control > idle warmup covers EVERY outfit-eligible filler serially (~400ms) and never touches other-outfit entries
+[voice-stitcher] warmup fetch ok id=chill_02 bytes=640 ms=0
+
+stdout | apps/client/src/audio/__tests__/voice-audio-stitcher.test.ts > VoiceAudioStitcher — Dynamic Breath Stitching, Warmup & Race Control > idle warmup covers EVERY outfit-eligible filler serially (~400ms) and never touches other-outfit entries
+[voice-stitcher] warmup fetch ok id=confirm_01 bytes=640 ms=0
+
+stdout | apps/client/src/audio/__tests__/voice-audio-stitcher.test.ts > VoiceAudioStitcher — Dynamic Breath Stitching, Warmup & Race Control > idle warmup covers EVERY outfit-eligible filler serially (~400ms) and never touches other-outfit entries
+[voice-stitcher] warmup fetch ok id=confirm_02 bytes=640 ms=0
+
+stdout | apps/client/src/audio/__tests__/voice-audio-stitcher.test.ts > VoiceAudioStitcher — Dynamic Breath Stitching, Warmup & Race Control > idle warmup covers EVERY outfit-eligible filler serially (~400ms) and never touches other-outfit entries
+[voice-stitcher] warmup fetch ok id=curious_01 bytes=640 ms=0
+
+stdout | apps/client/src/audio/__tests__/voice-audio-stitcher.test.ts > VoiceAudioStitcher — Dynamic Breath Stitching, Warmup & Race Control > idle warmup covers EVERY outfit-eligible filler serially (~400ms) and never touches other-outfit entries
+[voice-stitcher] warmup fetch ok id=playful_01 bytes=640 ms=0
+
+stdout | apps/client/src/audio/__tests__/voice-audio-stitcher.test.ts > VoiceAudioStitcher — Dynamic Breath Stitching, Warmup & Race Control > idle warmup covers EVERY outfit-eligible filler serially (~400ms) and never touches other-outfit entries
+[voice-stitcher] warmup complete cached=6
+
+stdout | apps/client/src/audio/__tests__/voice-audio-stitcher.test.ts > VoiceAudioStitcher — Dynamic Breath Stitching, Warmup & Race Control > idle warmup covers EVERY outfit-eligible filler serially (~400ms) and never touches other-outfit entries
+[voice-stitcher] warmup stopped cached=6
+
+stdout | apps/client/src/audio/__tests__/voice-audio-stitcher.test.ts > VoiceAudioStitcher — Dynamic Breath Stitching, Warmup & Race Control > pauses idle warmup while a live turn is active and resumes after completeTurn
+[voice-stitcher] manifest loaded entries=5 ms=0
+
+stdout | apps/client/src/audio/__tests__/voice-audio-stitcher.test.ts > VoiceAudioStitcher — Dynamic Breath Stitching, Warmup & Race Control > pauses idle warmup while a live turn is active and resumes after completeTurn
+[voice-stitcher] warmup start outfit=work targets=4
+
+stdout | apps/client/src/audio/__tests__/voice-audio-stitcher.test.ts > VoiceAudioStitcher — Dynamic Breath Stitching, Warmup & Race Control > pauses idle warmup while a live turn is active and resumes after completeTurn
+[voice-stitcher] warmup fetch ok id=playful_04 bytes=640 ms=0
+
+stdout | apps/client/src/audio/__tests__/voice-audio-stitcher.test.ts > VoiceAudioStitcher — Dynamic Breath Stitching, Warmup & Race Control > pauses idle warmup while a live turn is active and resumes after completeTurn
+[voice-stitcher] warmup paused_for_turn cached=1
+
+stdout | apps/client/src/audio/__tests__/voice-audio-stitcher.test.ts > VoiceAudioStitcher — Dynamic Breath Stitching, Warmup & Race Control > pauses idle warmup while a live turn is active and resumes after completeTurn
+[voice-stitcher] filler fetch ok id=confirm_01 bytes=640 ms=0
+
+stdout | apps/client/src/audio/__tests__/voice-audio-stitcher.test.ts > VoiceAudioStitcher — Dynamic Breath Stitching, Warmup & Race Control > pauses idle warmup while a live turn is active and resumes after completeTurn
+[voice-stitcher] filler played_network id=confirm_01 bytes=640 ms=0
+
+stdout | apps/client/src/audio/__tests__/voice-audio-stitcher.test.ts > VoiceAudioStitcher — Dynamic Breath Stitching, Warmup & Race Control > pauses idle warmup while a live turn is active and resumes after completeTurn
+[voice-stitcher] warmup resumed_after_turn
+
+stdout | apps/client/src/audio/__tests__/voice-audio-stitcher.test.ts > VoiceAudioStitcher — Dynamic Breath Stitching, Warmup & Race Control > pauses idle warmup while a live turn is active and resumes after completeTurn
+[voice-stitcher] warmup fetch ok id=curious_01 bytes=640 ms=0
+
+stdout | apps/client/src/audio/__tests__/voice-audio-stitcher.test.ts > VoiceAudioStitcher — Dynamic Breath Stitching, Warmup & Race Control > pauses idle warmup while a live turn is active and resumes after completeTurn
+[voice-stitcher] warmup stopped cached=3
+
+stdout | apps/client/src/audio/__tests__/voice-audio-stitcher.test.ts > VoiceAudioStitcher — Dynamic Breath Stitching, Warmup & Race Control > skips a cache-miss filler that lands after the real-time TTS first packet (no filler, no silence)
+[voice-stitcher] manifest loaded entries=5 ms=0
+
+stdout | apps/client/src/audio/__tests__/voice-audio-stitcher.test.ts > VoiceAudioStitcher — Dynamic Breath Stitching, Warmup & Race Control > skips a cache-miss filler that lands after the real-time TTS first packet (no filler, no silence)
+[voice-stitcher] filler aborted_by_tts_first_chunk id=confirm_01 ms=1
+
+ ✓ apps/client/src/audio/__tests__/voice-audio-stitcher.test.ts (13 tests) 105ms
+ ✓ packages/memory/src/__tests__/mindmem-engine.test.ts (9 tests) 215ms
+ ✓ apps/client/src/scene/vrm/__tests__/expression-mapper-mouth-blend.test.ts (23 tests) 53ms
+ ✓ apps/brain/src/__tests__/self-evo-orchestrator.test.ts (15 tests) 225ms
+ ✓ packages/memory/src/__tests__/self-awareness.test.ts (9 tests) 121ms
+ ✓ packages/protocol/src/__tests__/protocol-invariants.test.ts (11 tests) 39ms
+ ✓ apps/client/src/engine/__tests__/attention-and-director.test.ts (10 tests) 31ms
+ ✓ apps/mcp-host/src/__tests__/pi-coding-delivery.test.ts (20 tests) 558ms
+ ✓ apps/client/src/engine/__tests__/facial-micro-life.test.ts (10 tests) 324ms
+stdout | apps/client/src/session/__tests__/m4-session-orchestrator.test.ts > M4.3 headless ClientSessionOrchestrator > owns separate /ws and /ws/voice URLs, applies snapshot priming/bias, and routes guarded IM cues
+[voice-stitcher] warmup stopped cached=0
+[voice-stitcher] warmup stopped cached=0
+
+stdout | apps/client/src/session/__tests__/m4-session-orchestrator.test.ts > M4.3 headless ClientSessionOrchestrator > drops invalid-only cues and respects guard capabilities for motion tokens
+[voice-stitcher] warmup stopped cached=0
+[voice-stitcher] warmup stopped cached=0
+
+stdout | apps/client/src/session/__tests__/m4-session-orchestrator.test.ts > M4.3 headless ClientSessionOrchestrator > auto-schedules room interaction flushes on enqueue, flushes reply_in_room on connect, and respects visibility/idle/dispose
+[voice-stitcher] warmup stopped cached=0
+[voice-stitcher] warmup stopped cached=0
+
+ ✓ apps/client/src/session/__tests__/m4-session-orchestrator.test.ts (4 tests) 35ms
+ ✓ packages/live2d/src/__tests__/m8-live2d-19dim.test.ts (4 tests) 69ms
+ ✓ apps/mcp-host/src/__tests__/job-manager.test.ts (21 tests) 1217ms
+   ✓ JobManager (Phase 4 #40) > TTL expiry aborts a stuck runner and marks the job failed  1014ms
+stdout | apps/mcp-host/src/__tests__/deploy-wiring.test.ts > deploy wiring & production contracts (P0-2 / P0-3 / P0-4) > P0-2: mcp-host main.ts env & startup reconciliation > defaults useDurableSessions to true when NEEKO_MCP_SANDBOX_URL is set
+[mcp-host] coding domain -> sandbox worker http://coding-sandbox:4210 (durable=true)
+
+stdout | apps/mcp-host/src/__tests__/deploy-wiring.test.ts > deploy wiring & production contracts (P0-2 / P0-3 / P0-4) > P0-2: mcp-host main.ts env & startup reconciliation > disables useDurableSessions when NEEKO_MCP_USE_DURABLE_SESSIONS is false
+[mcp-host] coding domain -> sandbox worker http://coding-sandbox:4210 (durable=false)
+
+stdout | apps/mcp-host/src/__tests__/deploy-wiring.test.ts > deploy wiring & production contracts (P0-2 / P0-3 / P0-4) > P0-2: mcp-host main.ts env & startup reconciliation > invokes jobManager.reconcileOnStartup() before startHostHttpServer()
+[mcp-host] coding domain -> sandbox worker http://coding-sandbox:4210 (durable=true)
+[mcp-host] telemetry mode=noop traceDir=/tmp/neeko-deploy-wiring-ydPXBQ
+
+stdout | apps/mcp-host/src/__tests__/deploy-wiring.test.ts > deploy wiring & production contracts (P0-2 / P0-3 / P0-4) > P0-2: mcp-host main.ts env & startup reconciliation > invokes jobManager.reconcileOnStartup() before startHostHttpServer()
+[mcp-host] startup reconciliation: reconnected=1 failed=0
+
+stdout | apps/mcp-host/src/__tests__/deploy-wiring.test.ts > deploy wiring & production contracts (P0-2 / P0-3 / P0-4) > P0-2: mcp-host main.ts env & startup reconciliation > invokes jobManager.reconcileOnStartup() before startHostHttpServer()
+[mcp-host] listening on http://127.0.0.1:4200/mcp (host=neeko-pc, runner=remote-sandbox-coding-runner)
+
+stdout | apps/mcp-host/src/__tests__/deploy-wiring.test.ts > deploy wiring & production contracts (P0-2 / P0-3 / P0-4) > P0-2: mcp-host main.ts env & startup reconciliation > gracefully shuts down server -> jobManager.close() -> telemetry.shutdown() once
+[mcp-host] coding domain -> sandbox worker http://coding-sandbox:4210 (durable=true)
+[mcp-host] telemetry mode=noop traceDir=/tmp/neeko-deploy-shutdown-uRT0wa
+
+stdout | apps/mcp-host/src/__tests__/deploy-wiring.test.ts > deploy wiring & production contracts (P0-2 / P0-3 / P0-4) > P0-2: mcp-host main.ts env & startup reconciliation > gracefully shuts down server -> jobManager.close() -> telemetry.shutdown() once
+[mcp-host] startup reconciliation: reconnected=0 failed=0
+
+stdout | apps/mcp-host/src/__tests__/deploy-wiring.test.ts > deploy wiring & production contracts (P0-2 / P0-3 / P0-4) > P0-2: mcp-host main.ts env & startup reconciliation > gracefully shuts down server -> jobManager.close() -> telemetry.shutdown() once
+[mcp-host] listening on http://127.0.0.1:4200/mcp (host=neeko-pc, runner=remote-sandbox-coding-runner)
+
+stdout | apps/mcp-host/src/__tests__/deploy-wiring.test.ts > deploy wiring & production contracts (P0-2 / P0-3 / P0-4) > P0-2: mcp-host main.ts env & startup reconciliation > gracefully shuts down server -> jobManager.close() -> telemetry.shutdown() once
+[mcp-host] received SIGTERM, detaching jobs and closing...
+
+ ✓ apps/mcp-host/src/__tests__/deploy-wiring.test.ts (10 tests) 37ms
+ ✓ apps/mcp-host/src/__tests__/verification-runner.test.ts (7 tests) 1614ms
+   ✓ P0-B4b execution-domain deterministic verification runner & propagation > executes real subprocesses, truncates outputTail, enforces timeouts, and detects post-verify mutations  607ms
+   ✓ P0-B4b execution-domain deterministic verification runner & propagation > fails closed without running commands when verification tests, tsconfig, or package.json typecheck scripts are tampered relative to baseCommit  303ms
+ ✓ apps/client/src/engine/__tests__/choreography-engine.test.ts (9 tests) 59ms
+ ✓ tests/architecture/invariants.test.ts (14 tests) 6890ms
+   ✓ Monorepo architecture invariants > Rule 1: zero AI vendor SDK dependencies or imports across all packages and apps  2686ms
+   ✓ Monorepo architecture invariants > Rule 4: @neeko/telemetry and @opentelemetry/* are server-only and @opentelemetry/api stays pinned to 1.9.0  996ms
+   ✓ Monorepo architecture invariants > Rule 5: apps/client keeps secrets out, engine headless, useFrame allocation/setState-clean, and Bloom gl.info honest  683ms
+   ✓ Monorepo architecture invariants > Rule 6: zero explicit `any` types in non-test package/app TypeScript sources  1589ms
+   ✓ Monorepo architecture invariants > Rule 7: brain-store time ORDER BY queries include deterministic tie-breakers & Promise.allSettled results are never discarded  354ms
+ ✓ apps/client/src/engine/__tests__/gesture-engine.test.ts (9 tests) 76ms
+ ✓ apps/mcp-host/src/__tests__/browser-runner.test.ts (11 tests) 384ms
+ ✓ apps/gateway/src/__tests__/gateway-security-and-http.test.ts (9 tests) 735ms
+stdout | tests/security/redteam-r05-affect-manipulation.test.ts > Red-team R05 — affectDelta / turnTainted clamp & damping bypass review > wires persona affectDelta through server-derived turnTainted clamp and damping in GovernedBrain
+[brain] user_im accepted event=evt_r05_tainted channel=im chars=10
+
+stdout | tests/security/redteam-r05-affect-manipulation.test.ts > Red-team R05 — affectDelta / turnTainted clamp & damping bypass review > wires persona affectDelta through server-derived turnTainted clamp and damping in GovernedBrain
+[brain] user_im outbox id=out_8fb18c98-e03c-4740-ae1d-42b44a659d89 channel=im priority=normal chars=4
+
+stdout | tests/security/redteam-r05-affect-manipulation.test.ts > Red-team R05 — affectDelta / turnTainted clamp & damping bypass review > wires persona affectDelta through server-derived turnTainted clamp and damping in GovernedBrain
+[brain] user_im accepted event=evt_r05_clean channel=im chars=5
+
+stdout | tests/security/redteam-r05-affect-manipulation.test.ts > Red-team R05 — affectDelta / turnTainted clamp & damping bypass review > wires persona affectDelta through server-derived turnTainted clamp and damping in GovernedBrain
+[brain] user_im outbox suppressed (dedup/quiet-hours) event=evt_r05_clean
+
+ ✓ tests/security/redteam-r05-affect-manipulation.test.ts (7 tests) 161ms
+ ✓ apps/mcp-host/src/__tests__/coding-executor.test.ts (8 tests) 2195ms
+   ✓ CodingExecutor env parsing and HybridCodingExecutor pre-dispatch routing > wires RemoteSandboxCodingRunner -> startSandboxWorker -> hybrid withPiCoding -> local coding-verifier end-to-end  818ms
+   ✓ CodingExecutor env parsing and HybridCodingExecutor pre-dispatch routing > honors daytonaMaxConcurrent > maxConcurrentJobs in pure daytona mode while preserving non-coding cap and queuing burst verifications  1355ms
+ ✓ apps/client/src/engine/__tests__/m4-expression-pipeline.test.ts (10 tests) 555ms
+ ✓ apps/gateway/src/__tests__/reply-format.test.ts (9 tests) 34ms
+ ✓ tests/integration/pi-coding-delivery.test.ts (4 tests) 6510ms
+   ✓ pi-coding delivery end-to-end > delivers verified SHA-256 patch through 3-hop auth chain and rejects unauthorized/non-terminal/tampered downloads  1897ms
+   ✓ pi-coding delivery end-to-end > fails closed on overspend (402 budget_exceeded) and empty patch without publishing artifacts  2588ms
+   ✓ pi-coding delivery end-to-end > delivers verified patch with read-only research intermediary sources and keeps bearer out of CLI  1915ms
+ ✓ apps/gateway/src/__tests__/m8-flow-race-and-sleep.test.ts (5 tests) 556ms
+ ✓ apps/brain/src/__tests__/brain-governance.test.ts (5 tests) 281ms
+stdout | apps/brain/src/__tests__/wave4-agentic-72.test.ts > Wave 4.1 (#72): 0ms greeting Tool-Brain skip & single-turn approval deduplication > skips Stage A Tool Brain on pure greetings while preserving MindReasoner + Stage B memory awareness
+[brain] user_im accepted event=evt_greet_1 channel=im chars=2
+
+stdout | apps/brain/src/__tests__/wave4-agentic-72.test.ts > Wave 4.1 (#72): 0ms greeting Tool-Brain skip & single-turn approval deduplication > skips Stage A Tool Brain on pure greetings while preserving MindReasoner + Stage B memory awareness
+[brain] user_im outbox id=out_7110ff49-632b-4cf9-8015-16338959caf0 channel=im priority=normal chars=23
+
+stdout | apps/brain/src/__tests__/wave4-agentic-72.test.ts > Wave 4.1 (#72): 0ms greeting Tool-Brain skip & single-turn approval deduplication > skips Stage A Tool Brain on pure greetings while preserving MindReasoner + Stage B memory awareness
+[brain] user_im accepted event=evt_greet_tool channel=im chars=14
+
+stdout | apps/brain/src/__tests__/wave4-agentic-72.test.ts > Wave 4.1 (#72): 0ms greeting Tool-Brain skip & single-turn approval deduplication > skips Stage A Tool Brain on pure greetings while preserving MindReasoner + Stage B memory awareness
+[brain] user_im outbox suppressed (dedup/quiet-hours) event=evt_greet_tool
+
+stdout | apps/brain/src/__tests__/wave4-agentic-72.test.ts > Wave 4.1 (#72): 0ms greeting Tool-Brain skip & single-turn approval deduplication > deduplicates identical approval proposals within a single turn regardless of key order
+[brain] user_im accepted event=evt_dedup_1 channel=im chars=16
+
+stdout | apps/brain/src/__tests__/wave4-agentic-73.test.ts > Wave 4.2 (#73): stub/real tool deduplication & Brain task cancellation > cancels both pending and in-flight events via POST /internal/inbox/:id/cancel and aborts AbortSignal with zero deltas
+[brain] user_im accepted event=evt_inflight_cancel channel=voice chars=13
+
+stdout | apps/brain/src/__tests__/wave4-agentic-72.test.ts > Wave 4.1 (#72): 0ms greeting Tool-Brain skip & single-turn approval deduplication > deduplicates identical approval proposals within a single turn regardless of key order
+[brain] approval proposed id=appr_48baa0f6-afa6-4cb6-b634-c9396b17f62b action=github.merge_pr target=cs1lion/Neeko (source event evt_dedup_1)
+
+stdout | apps/brain/src/__tests__/wave4-agentic-72.test.ts > Wave 4.1 (#72): 0ms greeting Tool-Brain skip & single-turn approval deduplication > deduplicates identical approval proposals within a single turn regardless of key order
+[brain] approval proposed id=appr_68754039-7450-43c8-83d8-07cece9b7ab7 action=github.merge_pr target=cs1lion/Neeko (source event evt_dedup_1)
+
+stdout | apps/brain/src/__tests__/wave4-agentic-72.test.ts > Wave 4.1 (#72): 0ms greeting Tool-Brain skip & single-turn approval deduplication > deduplicates identical approval proposals within a single turn regardless of key order
+[brain] user_im outbox id=out_a69cb011-3a51-407b-a7b8-0a55d756bb55 channel=im priority=high chars=43
+
+ ✓ apps/brain/src/__tests__/wave4-agentic-72.test.ts (3 tests) 163ms
+ ✓ apps/brain/src/__tests__/memory-model-routing.test.ts (7 tests) 240ms
+ ✓ apps/brain/src/__tests__/wave4-agentic-73.test.ts (2 tests) 204ms
+stdout | apps/brain/src/__tests__/voice-brain.test.ts > Task 3 — Brain Voice Context, voice_call_summary & callScoped reflow > emits voice.task_completed without IM push for callScoped tasks and suppresses static IM receipt on voiceTakeover call accept
+[brain] user_im accepted event=evt_call_task_1 channel=voice chars=9
+
+ ✓ apps/brain/src/__tests__/voice-brain.test.ts (3 tests) 257ms
+ ✓ apps/brain/src/__tests__/split-brain-store.test.ts (4 tests) 148ms
+stdout | apps/brain/src/__tests__/performance-cue-wiring.test.ts > M4.3 IM Stage B performanceCue guard + outbox metadata wiring > normalizes a valid IM performanceCue and exposes it on dispatched outbox metadata
+[brain] user_im accepted event=evt_perf_cue_valid channel=im_test chars=7
+
+stdout | apps/brain/src/__tests__/performance-cue-wiring.test.ts > M4.3 IM Stage B performanceCue guard + outbox metadata wiring > normalizes a valid IM performanceCue and exposes it on dispatched outbox metadata
+[brain] user_im outbox id=out_e0ed0a58-a794-49b2-b201-8273438cec3c channel=im priority=normal chars=7
+
+stdout | apps/brain/src/__tests__/speculative-open-loop.test.ts > Wave 2.4 (#75): Speculative Working Self & Open-Loop Autonomy > auto-cancels pending open_loop_followup timers when resolved in IM or voice call summary
+[brain] user_im accepted event=evt_im_done channel=im chars=17
+
+stdout | apps/brain/src/__tests__/performance-cue-wiring.test.ts > M4.3 IM Stage B performanceCue guard + outbox metadata wiring > drops unknown tokens from untrusted LLM performanceCue before it reaches outbox metadata
+[brain] user_im accepted event=evt_perf_cue_sanitized channel=im_test chars=5
+
+stdout | apps/brain/src/__tests__/im-channel-and-auto-resume.test.ts > IM channel locking, autoResumeAfterApproval & workspace auto-approve > forces user_im outbox replies to channel "im" even when persona provider returns "call_invite"
+[brain] user_im accepted event=evt_im_test_1 channel=im chars=6
+
+stdout | apps/brain/src/__tests__/performance-cue-wiring.test.ts > M4.3 IM Stage B performanceCue guard + outbox metadata wiring > drops unknown tokens from untrusted LLM performanceCue before it reaches outbox metadata
+[brain] user_im outbox id=out_1a442f7a-ba44-4b46-914c-52ddaf6beb9e channel=im priority=normal chars=7
+
+stdout | apps/brain/src/__tests__/speculative-open-loop.test.ts > Wave 2.4 (#75): Speculative Working Self & Open-Loop Autonomy > auto-cancels pending open_loop_followup timers when resolved in IM or voice call summary
+[brain] user_im outbox id=out_98a1bf0c-200e-4f3e-8f97-c127548d889e channel=im priority=normal chars=38
+
+stdout | apps/brain/src/__tests__/im-channel-and-auto-resume.test.ts > IM channel locking, autoResumeAfterApproval & workspace auto-approve > forces user_im outbox replies to channel "im" even when persona provider returns "call_invite"
+[brain] user_im outbox id=out_2478d3ed-2e0a-4e1e-8932-2a88f127e0ee channel=im priority=normal chars=9
+
+ ✓ apps/brain/src/__tests__/speculative-open-loop.test.ts (3 tests) 167ms
+stdout | apps/brain/src/__tests__/performance-cue-wiring.test.ts > M4.3 IM Stage B performanceCue guard + outbox metadata wiring > keeps the utterance when the Stage B cue has a malformed gesture token and drops only that token
+[brain] user_im accepted event=evt_perf_cue_malformed_gesture channel=im_test chars=4
+
+stdout | apps/brain/src/__tests__/performance-cue-wiring.test.ts > M4.3 IM Stage B performanceCue guard + outbox metadata wiring > keeps the utterance when the Stage B cue has a malformed gesture token and drops only that token
+[brain] user_im outbox id=out_a8cc6952-65de-41e8-8f6f-333f0d815e58 channel=im priority=normal chars=7
+
+ ✓ apps/brain/src/__tests__/performance-cue-wiring.test.ts (3 tests) 161ms
+ ✓ apps/brain/src/__tests__/im-channel-and-auto-resume.test.ts (5 tests) 146ms
+ ✓ apps/brain/src/__tests__/http-server-self-awareness.test.ts (3 tests) 176ms
+ ✓ apps/gateway/src/__tests__/gateway-bridge.test.ts (3 tests) 649ms
+ ✓ apps/brain/src/__tests__/milestone-narration.test.ts (3 tests) 123ms
+ ✓ apps/brain/src/__tests__/selfdev-coordinator.test.ts (6 tests) 152ms
+ ✓ apps/brain/src/__tests__/http-server-self-evo.test.ts (3 tests) 166ms
+ ✓ apps/gateway/src/__tests__/mcp-host-webhook-multihost.test.ts (10 tests) 367ms
+stdout | apps/brain/src/__tests__/mental-state-context.test.ts > Wave 2.2 (#67): MentalStateSnapshot, Recency Override & IM/Voice context split > deduplicates IM recentMessages and avoids duplicate recordPastMessage writes
+[brain] user_im accepted event=evt_im_1 channel=im chars=5
+
+stdout | apps/brain/src/__tests__/mental-state-context.test.ts > Wave 2.2 (#67): MentalStateSnapshot, Recency Override & IM/Voice context split > deduplicates IM recentMessages and avoids duplicate recordPastMessage writes
+[brain] user_im outbox id=out_a59c555a-a447-4cac-b2ef-49d4403cebf7 channel=im priority=normal chars=14
+
+stdout | apps/brain/src/__tests__/mental-state-context.test.ts > Wave 2.2 (#67): MentalStateSnapshot, Recency Override & IM/Voice context split > deduplicates IM recentMessages and avoids duplicate recordPastMessage writes
+[brain] user_im accepted event=evt_im_2 channel=im chars=6
+
+stdout | apps/brain/src/__tests__/mental-state-context.test.ts > Wave 2.2 (#67): MentalStateSnapshot, Recency Override & IM/Voice context split > deduplicates IM recentMessages and avoids duplicate recordPastMessage writes
+[brain] user_im outbox id=out_f520439f-4e23-4a71-846b-c0b7397b6c4f channel=im priority=normal chars=14
+
+ ✓ apps/brain/src/__tests__/mental-state-context.test.ts (4 tests) 143ms
+ ✓ apps/gateway/src/__tests__/slice1-voice-closure.test.ts (4 tests) 83ms
+ ✓ apps/brain/src/__tests__/tools-security.test.ts (7 tests) 130ms
+stdout | apps/brain/src/__tests__/web-search-plugin.test.ts > WebSearchActionPlugin & TinyFishSearchProvider > treats web.search responses as untrusted and blocks write proposals on snippet injection
+[brain] user_im accepted event=evt_search_inj_1 channel=im chars=12
+
+stdout | apps/brain/src/__tests__/web-search-plugin.test.ts > WebSearchActionPlugin & TinyFishSearchProvider > treats web.search responses as untrusted and blocks write proposals on snippet injection
+[brain] user_im outbox id=out_8991e30d-97bb-4a78-a672-4a8c6a0ed944 channel=im priority=urgent chars=54
+
+ ✓ apps/brain/src/__tests__/projection-subscribers.test.ts (7 tests) 143ms
+ ✓ apps/brain/src/__tests__/web-search-plugin.test.ts (4 tests) 122ms
+ ✓ apps/gateway/src/__tests__/voice-m4-closure.test.ts (5 tests) 98ms
+ ✓ apps/gateway/src/__tests__/telegram-bark-hub.test.ts (3 tests) 150ms
+ ✓ apps/gateway/src/__tests__/milestone-voice-routing.test.ts (2 tests) 77ms
+ ✓ apps/gateway/src/__tests__/mcp-callback.test.ts (11 tests) 268ms
+ ✓ apps/gateway/src/__tests__/voice-anticipatory-cards.test.ts (2 tests) 68ms
+stdout | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > F-R3F-02: delivery_failed is terminal manual state; logs once, skips scheduler, explicit retry re-arms budget
+[brain][audit] approval_forward_alert_rearmed eventId=approval_forward_exhausted:appr_7b41174a-05da-406f-a26a-397fc224aa4d approvalId=appr_7b41174a-05da-406f-a26a-397fc224aa4d jobId=job_1_2dc83212-9566-489b-b4a9-4e9e573ed917 actor=internal_call authSource=internal_call reasonSource=requester_provided requestedReason=null manualRetryCount=1 wakeStatus=not_applicable timestamp=2026-11-28T00:00:00.000Z
+
+ ✓ apps/gateway/src/__tests__/omitted-gateway-closure.test.ts (5 tests) 517ms
+ ✓ apps/gateway/src/__tests__/self-awareness-proxy.test.ts (5 tests) 158ms
+ ✓ apps/gateway/src/__tests__/m8-prosody-and-timing.test.ts (5 tests) 23ms
+ ✓ packages/memory/src/__tests__/memory.test.ts (11 tests) 298ms
+ ✓ apps/brain/src/__tests__/slice2-telemetry-seed.test.ts (2 tests) 188ms
+stdout | apps/brain/src/__tests__/memory-live-delta-wiring.test.ts > M3.3 white-day live-delta wiring in GovernedBrain > supersedes observation preferences immediately, resolves timer-less open loops, and emits somaticBias snapshot
+[brain] user_im accepted event=evt_pref_reversal channel=im_main chars=22
+
+stdout | apps/brain/src/__tests__/memory-live-delta-wiring.test.ts > M3.3 white-day live-delta wiring in GovernedBrain > supersedes observation preferences immediately, resolves timer-less open loops, and emits somaticBias snapshot
+[brain] user_im outbox id=out_032fc6e7-662b-4856-8882-a24dc1f97d16 channel=im priority=normal chars=43
+
+stdout | apps/brain/src/__tests__/memory-live-delta-wiring.test.ts > M3.3 white-day live-delta wiring in GovernedBrain > supersedes observation preferences immediately, resolves timer-less open loops, and emits somaticBias snapshot
+[brain] user_im accepted event=evt_loop_resolve channel=im_main chars=13
+
+stdout | apps/brain/src/__tests__/memory-live-delta-wiring.test.ts > M3.3 white-day live-delta wiring in GovernedBrain > supersedes observation preferences immediately, resolves timer-less open loops, and emits somaticBias snapshot
+[brain] user_im outbox id=out_b547bd7d-e26f-4d74-8c3d-67f9c8d38145 channel=im priority=normal chars=34
+
+ ✓ apps/brain/src/__tests__/memory-live-delta-wiring.test.ts (1 test) 150ms
+stdout | apps/brain/src/__tests__/slice1-cognitive-closure.test.ts > Slice 1 Cognitive Closure (AV-1/2 canonical foley, todos->open_loop, getVoiceContext) > never drops direct user_im replies into silent_log even if persona chooses silent_log
+[brain] user_im accepted event=evt_im_no_silent_log channel=im chars=9
+
+stdout | apps/brain/src/__tests__/slice1-cognitive-closure.test.ts > Slice 1 Cognitive Closure (AV-1/2 canonical foley, todos->open_loop, getVoiceContext) > never drops direct user_im replies into silent_log even if persona chooses silent_log
+[brain] user_im outbox id=out_1bfbed30-0411-4191-b207-5e3fb6a660ef channel=im priority=normal chars=23
+
+ ✓ apps/brain/src/__tests__/slice1-cognitive-closure.test.ts (2 tests) 138ms
+ ✓ apps/client/src/engine/__tests__/avatar-runtime.test.ts (18 tests) 293ms
+ ✓ apps/client/src/engine/__tests__/embodiment-arbiter-fuzz.test.ts (5 tests) 675ms
+   ✓ EmbodimentArbiter, Inertializer & CoSpeechBeat Adversarial Fuzz Suite > survives 500 randomized concurrent tag storms at 100x speed with zero deadlocks, starvation, NaN, or posture leaks  641ms
+ ✓ apps/brain/src/__tests__/b4b-verification-receipt.test.ts (3 tests) 112ms
+ ✓ apps/brain/src/__tests__/telemetry-dark-zones.test.ts (1 test) 133ms
+ ✓ apps/brain/src/__tests__/brain-core.test.ts (4 tests) 108ms
+ ✓ apps/brain/src/__tests__/lease-heartbeat.test.ts (4 tests) 146ms
+stdout | apps/brain/src/__tests__/soul-persona-69.test.ts > Issue #69: Soul split, CORE.md size, tool-routing isolation & gentle persona sanitization > injects soul/ops/tool-routing.md ONLY into Tool Brain and never into Persona Brain or Voice context
+[brain] user_im accepted event=evt_iso_1 channel=im chars=10
+
+stdout | apps/gateway/src/__tests__/room-memory-loop.test.ts > Step 5B / T8 — Desk brief API, silent_remember, roomOnly reply & Dreaming E2E loop > processes silent_remember without IM/LLM burn, digests into diary/user_notes via Dreaming, serves /api/room/desk-brief, and gates reply_in_room
+[brain] user_im accepted event=evt_rchat_288ce124-1a0c-4c96-a36d-4b7a63992980 channel=web_room chars=12
+
+stdout | apps/gateway/src/__tests__/room-memory-loop.test.ts > Step 5B / T8 — Desk brief API, silent_remember, roomOnly reply & Dreaming E2E loop > processes silent_remember without IM/LLM burn, digests into diary/user_notes via Dreaming, serves /api/room/desk-brief, and gates reply_in_room
+[brain] user_im outbox id=out_da039fbf-6c61-43e8-9f5e-f5921e3931b8 channel=im priority=normal chars=14
+
+stdout | apps/brain/src/__tests__/soul-persona-69.test.ts > Issue #69: Soul split, CORE.md size, tool-routing isolation & gentle persona sanitization > injects soul/ops/tool-routing.md ONLY into Tool Brain and never into Persona Brain or Voice context
+[brain] user_im outbox id=out_a016fe7f-447d-463d-b9ca-a2cec11d6864 channel=im priority=normal chars=17
+
+ ✓ apps/brain/src/__tests__/soul-persona-69.test.ts (5 tests) 104ms
+ ✓ apps/gateway/src/__tests__/room-memory-loop.test.ts (1 test) 790ms
+   ✓ Step 5B / T8 — Desk brief API, silent_remember, roomOnly reply & Dreaming E2E loop > processes silent_remember without IM/LLM burn, digests into diary/user_notes via Dreaming, serves /api/room/desk-brief, and gates reply_in_room  789ms
+ ✓ apps/client/src/engine/__tests__/room-interaction.test.ts (6 tests) 18ms
+ ✓ packages/model-pool/src/__tests__/model-pool.test.ts (8 tests) 28ms
+stdout | apps/brain/src/__tests__/weather-cache.test.ts > Step 5B / T3 — 45m cached RoomWeatherState & embodied activeTool ambient sync > caches env.get_weather_time for 45 minutes and broadcasts activeTool during tool execution
+[brain] user_im accepted event=evt_tool_vis channel=feishu chars=6
+
+stdout | apps/brain/src/__tests__/weather-cache.test.ts > Step 5B / T3 — 45m cached RoomWeatherState & embodied activeTool ambient sync > caches env.get_weather_time for 45 minutes and broadcasts activeTool during tool execution
+[brain] user_im outbox id=out_3d039f31-113f-47cc-b13c-2ff42cc46324 channel=im priority=normal chars=40
+
+ ✓ apps/brain/src/__tests__/weather-cache.test.ts (1 test) 91ms
+ ✓ apps/brain/src/__tests__/brain-store-remote-tasks.test.ts (6 tests) 75ms
+stdout | apps/client/src/audio/__tests__/vision-change-gate.test.ts > Fast Brain v2 Slice 1 — VisionFrameChangeGate > VoiceSessionController silently skips unchanged automatic frames without toast or hint error
+[voice-stitcher] warmup stopped cached=0
+[voice-stitcher] warmup stopped cached=0
+
+stdout | apps/client/src/audio/__tests__/vision-change-gate.test.ts > Fast Brain v2 P1 — Adaptive VAD Endpoint Narrowing > VoiceSessionController applies voice.vad.endpoint_hint only for the active speaking inputTurnId
+[voice-stitcher] warmup stopped cached=0
+[voice-stitcher] warmup stopped cached=0
+
+stdout | apps/client/src/audio/__tests__/vision-change-gate.test.ts > Fast Brain v2 P1 — Adaptive VAD Endpoint Narrowing > VoiceSessionController executes voice.instant_command (mute without thinking lock, body/outfit forwarding) and keeps listening on handledByInstantCommand
+[voice-stitcher] warmup stopped cached=0
+[voice-stitcher] warmup stopped cached=0
+
+ ✓ apps/client/src/audio/__tests__/vision-change-gate.test.ts (8 tests) 62ms
+ ✓ apps/brain/src/__tests__/b4a-execution-git-receipt.test.ts (3 tests) 98ms
+ ✓ scripts/__tests__/swap-vrm-textures.test.ts (4 tests) 419ms
+ ✓ apps/brain/src/__tests__/session-projection-wiring.test.ts (3 tests) 88ms
+ ✓ apps/client/src/live/__tests__/connection-machine.test.ts (8 tests) 27ms
+ ✓ apps/brain/src/__tests__/agent-sessions-projection.test.ts (3 tests) 62ms
+ ✓ apps/brain/src/__tests__/memory-adapter.test.ts (2 tests) 99ms
+ ✓ apps/client/src/audio/__tests__/slice1-av-closure.test.ts (4 tests) 98ms
+ ✓ apps/mcp-host/src/__tests__/git-receipt.test.ts (5 tests) 895ms
+   ✓ P0-B4a execution-domain git receipt collection & propagation > persists worktreeBaseCommit and populates gitReceipt before exited status in PiDurableSessionDriver  329ms
+ ✓ packages/memory/src/__tests__/migration.test.ts (3 tests) 75ms
+ ✓ apps/gateway/src/__tests__/voice-llm-telemetry.test.ts (4 tests) 93ms
+ ✓ tests/integration/model-selection-e2e.test.ts (2 tests) 463ms
+ ✓ packages/protocol/src/__tests__/remote-task.test.ts (10 tests) 22ms
+ ✓ apps/client/src/session/__tests__/m8-body-realizer-v2.test.ts (4 tests) 33ms
+ ✓ apps/client/src/session/__tests__/m8-body-hotswitch.test.ts (4 tests) 23ms
+stdout | apps/client/src/audio/__tests__/foley-director.test.ts > FoleyDirector — Global Cooldown, VAD Guard, TTS Exclusion & FastReaction > handles voice.turn_aborted (barge_in) -> interrupted_oh, voice.ready somaticPriming, lazy unlock, and playbackAnalyser.fftSize=512
+[voice-stitcher] warmup start outfit=work targets=0
+[voice-stitcher] warmup stopped cached=0
+
+stdout | apps/client/src/audio/__tests__/foley-director.test.ts > FoleyDirector — Global Cooldown, VAD Guard, TTS Exclusion & FastReaction > handles voice.turn_aborted (barge_in) -> interrupted_oh, voice.ready somaticPriming, lazy unlock, and playbackAnalyser.fftSize=512
+[voice-stitcher] warmup start outfit=work targets=0
+
+stdout | apps/client/src/audio/__tests__/foley-director.test.ts > FoleyDirector — Global Cooldown, VAD Guard, TTS Exclusion & FastReaction > handles voice.turn_aborted (barge_in) -> interrupted_oh, voice.ready somaticPriming, lazy unlock, and playbackAnalyser.fftSize=512
+[voice-stitcher] manifest loaded entries=0 ms=260
+
+stdout | apps/client/src/audio/__tests__/foley-director.test.ts > FoleyDirector — Global Cooldown, VAD Guard, TTS Exclusion & FastReaction > handles voice.turn_aborted (barge_in) -> interrupted_oh, voice.ready somaticPriming, lazy unlock, and playbackAnalyser.fftSize=512
+[voice-stitcher] warmup stopped cached=0
+[voice-stitcher] warmup stopped cached=0
+[voice-stitcher] warmup stopped cached=0
+[voice-stitcher] warmup stopped cached=0
+
+ ✓ apps/client/src/audio/__tests__/foley-director.test.ts (2 tests) 51ms
+ ✓ packages/telemetry/src/__tests__/redacting-span-processor.test.ts (2 tests) 39ms
+stdout | apps/client/src/audio/__tests__/foley-bank.test.ts > VoiceSessionController Foley triggers across all 6 scenario groups > triggers Group 1/3/4/5 Foley on thinking latency, tool queue/result, directives, long-turn exhale, and barge-in
+[voice-stitcher] warmup start outfit=work targets=0
+[voice-stitcher] warmup stopped cached=0
+[voice-stitcher] warmup stopped cached=0
+
+stdout | apps/client/src/audio/__tests__/foley-bank.test.ts > VoiceSessionController Foley triggers across all 6 scenario groups > triggers Group 1/3/4/5 Foley on thinking latency, tool queue/result, directives, long-turn exhale, and barge-in
+[voice-stitcher] manifest loaded entries=0 ms=743
+
+stdout | apps/client/src/audio/__tests__/foley-bank.test.ts > VoiceSessionController Foley triggers across all 6 scenario groups > alternates off_duty yawn and whisper only in off_duty outfit with >= 25s idle
+[voice-stitcher] warmup start outfit=work targets=0
+[voice-stitcher] warmup stopped cached=0
+[voice-stitcher] warmup stopped cached=0
+
+stdout | apps/client/src/audio/__tests__/foley-bank.test.ts > VoiceSessionController Foley triggers across all 6 scenario groups > alternates off_duty yawn and whisper only in off_duty outfit with >= 25s idle
+[voice-stitcher] manifest loaded entries=0 ms=748
+
+ ✓ apps/client/src/audio/__tests__/foley-bank.test.ts (6 tests) 36ms
+ ✓ packages/live2d/src/__tests__/v37-nb3-interactions.test.ts (4 tests) 64ms
+ ✓ apps/showcase/src/__tests__/showcase-sync.test.ts (10 tests) 26ms
+ ✓ tests/security/redteam-r03-self-evo-core.test.ts (4 tests) 123ms
+ ✓ tests/integration/browser-domain.test.ts (6 tests) 65ms
+ ✓ apps/client/src/audio/__tests__/voice-transport-and-worklet.test.ts (9 tests) 617ms
+   ✓ Voice Playback Worklet (44.1kHz / 48kHz Resampling, Fade-In, Buffering & Epoch) > buffers >12s without overwriting and stops posting progress when silent  497ms
+ ✓ tests/security/redteam-r04-voice-directive-tts.test.ts (8 tests) 28ms
+ ✓ tests/integration/media-artifact-delivery.test.ts (4 tests) 481ms
+   ✓ media artifact streaming delivery & Feishu sendVideo end-to-end > streams verified MP4 through Brain -> Gateway with path-bound HMAC tokens & cookie auth, and delivers via Feishu sendVideo  348ms
+ ✓ apps/mcp-host/src/__tests__/coding-meter.test.ts (34 tests) 2297ms
+ ✓ apps/brain/src/__tests__/outbox.test.ts (4 tests) 86ms
+ ✓ apps/brain/src/__tests__/import-candidates-action.test.ts (6 tests) 111ms
+ ✓ apps/mcp-host/src/__tests__/callback-client.test.ts (8 tests) 42ms
+ ✓ apps/gateway/src/__tests__/slice2-voice-telemetry.test.ts (1 test) 77ms
+ ✓ packages/protocol/src/__tests__/emotion-engine.test.ts (9 tests) 22ms
+ ✓ apps/client/src/audio/__tests__/neeko-voice-profile.test.ts (5 tests) 141ms
+ ✓ scripts/__tests__/gc-coding-workspace.test.ts (2 tests) 1058ms
+   ✓ scripts/gc-coding-workspace.ts CLI > supports --help, --dry-run --json, real apply, and fail-safe exit 1 on missing/corrupt DB  1049ms
+ ✓ apps/gateway/src/__tests__/voice-prompt-and-task-role.test.ts (3 tests) 68ms
+ ✓ apps/brain/src/__tests__/self-evo-adapters.test.ts (9 tests) 111ms
+ ✓ apps/mcp-host/src/__tests__/mcp-server.test.ts (2 tests) 546ms
+   ✓ apps/mcp-host end-to-end (real MCP wire ↔ signed Gateway callbacks) > discover 5 tools, full submit->approval->complete loop over the real protocol, callbacks verify at the Gateway  522ms
+ ✓ apps/gateway/src/__tests__/patrol-and-wake.test.ts (5 tests) 243ms
+stdout | apps/client/src/audio/__tests__/timeline-alignment.test.ts > timeline-aligned emotion cues (#31 integration) > accounts for filler + breath lead-in so segment 0 fires after the filler finishes, not during it
+[voice-stitcher] filler fetch ok id=confirm_01 bytes=28800 ms=0
+
+stdout | apps/client/src/audio/__tests__/timeline-alignment.test.ts > timeline-aligned emotion cues (#31 integration) > accounts for filler + breath lead-in so segment 0 fires after the filler finishes, not during it
+[voice-stitcher] filler played_network id=confirm_01 bytes=28800 ms=0
+
+ ✓ apps/client/src/audio/__tests__/timeline-alignment.test.ts (6 tests) 73ms
+ ✓ apps/client/src/engine/__tests__/lookdev-qa.test.ts (7 tests) 141ms
+ ✓ tests/integration/telemetry-trace-chain.test.ts (1 test) 267ms
+ ✓ packages/telemetry/src/__tests__/redact.test.ts (6 tests) 19ms
+ ✓ apps/brain/src/__tests__/turn-stats.test.ts (5 tests) 34ms
+stdout | apps/client/src/audio/__tests__/mfcc-lipsync.test.ts > MfccLipSyncAnalyzer — Mel-filterbank + DCT 5-vowel discrimination > decouples client mic uplink from TTS playback and records segment_start trigger drift telemetry
+[voice-stitcher] warmup start outfit=work targets=0
+[voice-stitcher] warmup paused_for_turn cached=0
+[voice-stitcher] warmup stopped cached=0
+[voice-stitcher] warmup stopped cached=0
+
+stdout | apps/client/src/audio/__tests__/mfcc-lipsync.test.ts > MfccLipSyncAnalyzer — Mel-filterbank + DCT 5-vowel discrimination > decouples client mic uplink from TTS playback and records segment_start trigger drift telemetry
+[voice-stitcher] manifest load failed url=/audio/fillers/manifest.json reason=TypeError
+
+ ✓ apps/client/src/audio/__tests__/mfcc-lipsync.test.ts (5 tests) 85ms
+ ✓ apps/mcp-host/src/__tests__/research-service.test.ts (8 tests) 1921ms
+   ✓ isolated read-only research HTTP service > never follows redirects, caps streaming bodies, times out DNS and stalled responses, hides upstream details  652ms
+ ✓ packages/telemetry/src/__tests__/jsonl-exporter.test.ts (4 tests) 126ms
+ ✓ apps/mcp-host/src/__tests__/coding-verifier.test.ts (5 tests) 2185ms
+   ✓ coding-verifier requestVerification bounded 409 retry > completes 4 concurrent jobs against real 2-slot createVerifier with zero drops while preserving server cap  1803ms
+ ✓ apps/brain/src/__tests__/self-evo-guard.test.ts (38 tests) 52ms
+ ✓ apps/brain/src/__tests__/brain-store-migration-v4.test.ts (2 tests) 39ms
+ ✓ apps/client/src/live/__tests__/m8-live-and-voice-guards.test.ts (4 tests) 28ms
+ ✓ scripts/__tests__/attach-matcap-materials.test.ts (2 tests) 467ms
+   ✓ scripts/derived/attach-matcap-materials.mjs > rejects unknown materials, non-MToon materials and non-PNG matcaps with exit code 1  383ms
+ ✓ packages/live2d/src/__tests__/omitted-live2d-lifecycle.test.ts (1 test) 16ms
+ ✓ apps/brain/src/__tests__/remote-task-action-plugin.test.ts (18 tests) 47ms
+ ✓ apps/brain/src/__tests__/owner-report-and-takeover.test.ts (3 tests) 113ms
+ ✓ apps/client/src/engine/__tests__/lighting-composer.test.ts (4 tests) 65ms
+ ✓ apps/client/src/engine/__tests__/orbit-camera.test.ts (4 tests) 35ms
+ ✓ apps/brain/src/__tests__/model-selection.test.ts (4 tests) 31ms
+stdout | apps/client/src/engine/__tests__/m4-orchestration-timing.test.ts > M4.1 segment start timing passthrough, real VRMA clip duration & anticipation > passes { estDurationMs, actualDurationMs } from stitcher onSegmentStart and feeds real VRMA clipDurationsSec to SegmentDurationTracker
+[voice-stitcher] warmup stopped cached=0
+
+ ✓ apps/client/src/engine/__tests__/m4-orchestration-timing.test.ts (4 tests) 15ms
+ ✓ packages/protocol/src/__tests__/performance-ir.test.ts (4 tests) 26ms
+ ✓ apps/client/src/engine/__tests__/cat-ear-engine.test.ts (6 tests) 72ms
+ ✓ apps/client/src/engine/__tests__/body-control.test.ts (7 tests) 14ms
+stdout | apps/client/src/session/__tests__/room-ux-polish.test.ts > PR-6 Room UX Polish — Room Chat, Orchestrator & 2D/3D Drawer Separation > gates LiveConnectionMachine.sendRoomChat by online mode & length and forwards via orchestrator
+[voice-stitcher] warmup stopped cached=0
+[voice-stitcher] warmup stopped cached=0
+
+ ✓ apps/client/src/session/__tests__/room-ux-polish.test.ts (4 tests) 27ms
+stdout | tests/integration/sandbox-isolation.test.ts > coding domain isolation > runs the CLI in <workspaceRoot>/<jobId> behind an authenticated worker API
+[sandbox-worker] job job_sandbox_1 started (bin=<linux-node-dir>/bin/node, cwd=/tmp/neeko-it-sandbox-DzLdTd/workspace/job_sandbox_1)
+
+ ✓ apps/mcp-host/src/__tests__/pi-coding-client.test.ts (4 tests) 5054ms
+   ✓ runPiCoding > runs isolated --mode rpc with --no-mcp/--no-context-files, handles U+2028/U+2029, ls({}), and steer  1323ms
+   ✓ runPiCoding > rejects HTTP 402 budget_exceeded even when CLI exits 0 with omitted text  1040ms
+   ✓ runPiCoding > rejects length-truncated assistant turns and non-loopback baseUrl  1302ms
+   ✓ runPiCoding > wires real startCodingResearch() into pi --mode rpc with exact mcp__neeko__research allowlist and no bash  1388ms
+stdout | tests/integration/sandbox-isolation.test.ts > coding domain isolation > runs the CLI in <workspaceRoot>/<jobId> behind an authenticated worker API
+[sandbox-worker] job job_sandbox_1 finished status=exited code=0 signal=none
+
+ ✓ apps/rendering-lab/src/__tests__/camera-presets.test.ts (6 tests) 31ms
+stdout | tests/integration/sandbox-isolation.test.ts > coding domain isolation > surfaces a non-zero CLI exit as a job failure (no silent success)
+[sandbox-worker] job job_sandbox_fail started (bin=<linux-node-dir>/bin/node, cwd=/tmp/neeko-it-sandbox-cjCMk4/workspace/job_sandbox_fail)
+
+stdout | tests/integration/sandbox-isolation.test.ts > coding domain isolation > surfaces a non-zero CLI exit as a job failure (no silent success)
+[sandbox-worker] job job_sandbox_fail finished status=failed code=3 signal=none
+
+ ✓ apps/client/src/engine/__tests__/lipsync-engine.test.ts (10 tests) 30ms
+ ✓ tests/integration/sandbox-isolation.test.ts (3 tests) 426ms
+ ✓ apps/rendering-lab/src/__tests__/lab-tools.test.ts (4 tests) 13ms
+ ✓ apps/client/src/scene/__tests__/room-light.test.ts (8 tests) 79ms
+ ✓ apps/client/src/engine/__tests__/m4-somatic-bias.test.ts (3 tests) 71ms
+ ✓ apps/mcp-host/src/__tests__/coding-project.test.ts (6 tests | 1 skipped) 3446ms
+   ✓ coding project > clones committed HEAD independently and replays all working changes against the pinned base  477ms
+   ✓ coding project > rejects missing checks, empty diffs, sensitive files, links and oversized patches  599ms
+   ✓ coding project > fails closed with bounded, redacted diagnostics and stops at the failed command  504ms
+   ✓ coding project > aborts a running command tree and cleans up the verification copy  388ms
+   ✓ coding project > rejects edits to B4b protected verification inputs and eval_unit redline tests  1477ms
+ ✓ apps/client/src/scene/__tests__/vrm-loader-optimization.test.ts (2 tests) 34ms
+ ✓ apps/mcp-host/src/__tests__/pi-coding-driver.test.ts (3 tests) 245ms
+ ✓ apps/gateway/src/__tests__/voice-structured-directives.test.ts (2 tests) 13ms
+ ✓ scripts/__tests__/chat-importers.test.ts (10 tests) 18ms
+ ✓ apps/mcp-host/src/__tests__/browser-policy.test.ts (10 tests) 28ms
+ ✓ packages/telemetry/src/__tests__/init.test.ts (3 tests) 71ms
+ ✓ apps/client/src/engine/__tests__/m8-zero-alloc.test.ts (6 tests) 70ms
+ ✓ scripts/__tests__/cleanup-doublesided.test.ts (2 tests) 175ms
+ ✓ packages/memory/src/__tests__/dreaming-telemetry.test.ts (3 tests) 70ms
+ ✓ apps/client/src/engine/__tests__/m8-auto-fit-and-expressions.test.ts (3 tests) 17ms
+ ✓ apps/client/src/scene/vrm/__tests__/face-sdf-shader.test.ts (5 tests) 41ms
+ ✓ apps/mcp-host/src/__tests__/durable-response.test.ts (33 tests) 2077ms
+ ✓ apps/showcase/src/__tests__/m4-body-realizer-consistency.test.ts (3 tests) 30ms
+ ✓ apps/client/src/engine/__tests__/co-speech-beat.test.ts (4 tests) 31ms
+ ✓ apps/client/src/live/__tests__/room-entry-priming.test.ts (1 test) 27ms
+ ✓ apps/client/src/audio/__tests__/m8-oral-arbiter.test.ts (3 tests) 16ms
+ ✓ scripts/__tests__/patch-vrm-license.test.ts (2 tests) 341ms
+ ✓ apps/mcp-host/src/__tests__/coding-research.test.ts (10 tests) 1703ms
+   ✓ task-private research over the MCP SDK > shares a 32-call limit across stateless transports, including concurrent requests  622ms
+ ✓ apps/client/src/live/__tests__/self-awareness-client.test.ts (2 tests) 21ms
+ ✓ packages/vrm-adapter/src/__tests__/vrm-adapter.test.ts (4 tests) 15ms
+ ✓ apps/client/src/scene/__tests__/vrma-compositor.test.ts (1 test) 15ms
+ ✓ apps/rendering-lab/src/__tests__/material-inspector.test.ts (4 tests) 12ms
+ ✓ scripts/__tests__/weekly-digest.test.ts (5 tests) 19ms
+stdout | tests/integration/telemetry-content-capture.test.ts > NEEKO_TRACE_CAPTURE_CONTENT gate (real GovernedBrain turn) > records prompt hash by default and raw prompt/completion only when enabled
+[brain] user_im accepted event=evt_capture_off channel=feishu chars=13
+
+ ✓ apps/client/src/scene/vrm/__tests__/desktop-cel-shader.test.ts (4 tests) 18ms
+ ✓ apps/gateway/src/__tests__/brain-transport-telemetry.test.ts (1 test) 183ms
+stdout | tests/integration/telemetry-content-capture.test.ts > NEEKO_TRACE_CAPTURE_CONTENT gate (real GovernedBrain turn) > records prompt hash by default and raw prompt/completion only when enabled
+[brain] user_im outbox id=out_bd085e28-6131-4c46-89d1-70716e1eef84 channel=im priority=normal chars=34
+
+stdout | tests/integration/telemetry-content-capture.test.ts > NEEKO_TRACE_CAPTURE_CONTENT gate (real GovernedBrain turn) > records prompt hash by default and raw prompt/completion only when enabled
+[brain] user_im accepted event=evt_capture_on channel=feishu chars=13
+
+stdout | tests/integration/telemetry-content-capture.test.ts > NEEKO_TRACE_CAPTURE_CONTENT gate (real GovernedBrain turn) > records prompt hash by default and raw prompt/completion only when enabled
+[brain] user_im outbox suppressed (dedup/quiet-hours) event=evt_capture_on
+
+ ✓ tests/integration/telemetry-content-capture.test.ts (1 test) 143ms
+ ✓ apps/gateway/src/__tests__/session-projection-fanout.test.ts (1 test) 136ms
+ ✓ apps/client/src/audio/__tests__/turn-interrupt-bus.test.ts (5 tests) 20ms
+ ✓ apps/gateway/src/__tests__/memory-prompt-contract.test.ts (3 tests) 33ms
+ ✓ apps/client/src/storage/__tests__/preferences.test.ts (3 tests) 8ms
+ ✓ tests/eval/smr-probes-contract.test.ts (1 test) 41ms
+ ✓ apps/brain/src/__tests__/memory-prompt-contract.test.ts (2 tests) 5ms
+ ✓ packages/memory/src/__tests__/omitted-memory-closure.test.ts (2 tests) 32ms
+ ✓ apps/client/src/components/__tests__/model-switcher.test.ts (5 tests) 13ms
+ ✓ apps/client/src/catalog/__tests__/asset-catalog.test.ts (4 tests) 9ms
+ ✓ apps/mcp-host/src/__tests__/omitted-mcp-closure.test.ts (3 tests) 118ms
+ ✓ packages/vrm-adapter/src/__tests__/pose-presets.test.ts (5 tests) 11ms
+ ✓ apps/client/src/engine/__tests__/frame-profiler.test.ts (2 tests) 6ms
+ ✓ packages/protocol/src/__tests__/voice-binary-framing.test.ts (5 tests) 18ms
+ ✓ apps/client/src/scene/vrm/__tests__/ktx2-loader.test.ts (3 tests) 9ms
+ ✓ packages/memory/src/__tests__/fts5-query-plan.test.ts (2 tests) 3266ms
+   ✓ SqliteMemoryRepository FTS5 CROSS JOIN query plan regression (SQLite 3.51+) > completes multi-term CJK searchEpisodesFts over 5,000 episodes quickly with exact recall  3225ms
+ ✓ apps/client/src/scene/__tests__/vrma-loader.test.ts (2 tests) 99ms
+ ✓ packages/memory/src/__tests__/dreaming-context.test.ts (1 test) 54ms
+ ✓ packages/telemetry/src/__tests__/redact-pii.test.ts (5 tests) 16ms
+ ✓ packages/vrm-adapter/src/__tests__/calm-idle.test.ts (1 test) 12ms
+stdout | apps/client/src/audio/__tests__/omitted-voice-ui-closure.test.ts > Omitted Voice UI & Orchestrator Lifecycle Regressions (N-15, N-20) > N-15: stopCall sets status="error" with errorMessage when asError=true and "idle" on normal hangup
+[voice-stitcher] warmup stopped cached=0
+[voice-stitcher] warmup stopped cached=0
+[voice-stitcher] warmup stopped cached=0
+[voice-stitcher] warmup stopped cached=0
+
+stdout | apps/client/src/audio/__tests__/omitted-voice-ui-closure.test.ts > Omitted Voice UI & Orchestrator Lifecycle Regressions (N-15, N-20) > N-20: ClientSessionOrchestrator.setHidden(true) does not preempt VoiceSessionController via skipBye releaseHardwareOnBackground
+[voice-stitcher] warmup stopped cached=0
+[voice-stitcher] warmup stopped cached=0
+
+ ✓ apps/client/src/audio/__tests__/omitted-voice-ui-closure.test.ts (2 tests) 17ms
+ ✓ apps/client/src/storage/__tests__/studio-preferences.test.ts (5 tests) 14ms
+ ✓ apps/client/src/ui/__tests__/theme.test.ts (4 tests) 5ms
+ ✓ apps/gateway/src/__tests__/m8-prompt-and-guard.test.ts (3 tests) 16ms
+ ✓ apps/client/src/ui/__tests__/shortcuts.test.ts (2 tests) 6ms
+ ✓ apps/brain/src/__tests__/cron.test.ts (3 tests) 93ms
+ ✓ packages/telemetry/src/__tests__/w3c.test.ts (5 tests) 7ms
+ ✓ apps/client/src/ui/__tests__/tap-feedback.test.ts (3 tests) 5ms
+ ✓ apps/gateway/src/__tests__/env-and-logs.test.ts (4 tests) 19ms
+ ✓ packages/telemetry/src/__tests__/otlp-logger.test.ts (2 tests) 96ms
+ ✓ scripts/__tests__/prepare-coding-store.test.ts (3 tests) 758ms
+   ✓ scripts/prepare-coding-store.mjs > passes all node:test unit suites (staging, read-only source, error cleanup, install mode)  456ms
+ ✓ apps/brain/src/__tests__/brain-store-fifo.test.ts (1 test) 17ms
+ ✓ apps/client/src/live/__tests__/traceparent.test.ts (3 tests) 19ms
+ ✓ packages/protocol/src/__tests__/traceparent.test.ts (3 tests) 9ms
+ ✓ apps/client/src/scene/__tests__/scene-bridge-lipsync.test.ts (1 test) 27ms
+ ✓ tests/eval/platform/__tests__/memory-dataset-contract.test.ts (1 test) 87ms
+ ✓ apps/brain/src/__tests__/m8-reconcile-scheduler.test.ts (1 test) 7ms
+ ✓ apps/client/src/engine/__tests__/room-guidance.test.ts (2 tests) 341ms
+ ✓ apps/client/src/live/__tests__/no-otel.test.ts (3 tests) 1626ms
+   ✓ apps/client zero OTel SDK guarantee > builds a production bundle with no @opentelemetry modules  1610ms
+stdout | tests/eval/bionic-eval.test.ts > Bionic Golden Eval Suite (S1-S6) > achieves target bionic and orchestration metrics across all 6 scenarios
+[brain] user_im accepted event=evt_eval_s3 channel=im chars=11
+
+stdout | tests/eval/bionic-eval.test.ts > Bionic Golden Eval Suite (S1-S6) > achieves target bionic and orchestration metrics across all 6 scenarios
+[brain] approval proposed id=appr_51470cef-4d30-4258-ae9a-b11bbf52596c action=github.merge_pr target=cs1lion/Neeko (source event evt_eval_s3)
+
+stdout | tests/eval/bionic-eval.test.ts > Bionic Golden Eval Suite (S1-S6) > achieves target bionic and orchestration metrics across all 6 scenarios
+[brain] user_im outbox id=out_972a0dca-7166-400c-a4cc-28f1beb2430e channel=im priority=high chars=43
+
+ ✓ apps/brain/src/__tests__/remote-task-coordinator.test.ts (53 tests) 25812ms
+   ✓ RemoteTaskCoordinator (Phase 3 #37) > R3-REM-04: real waiting_approval tasks survive pruning of 205 completed histories; no re-enqueue after restart  480ms
+   ✓ RemoteTaskCoordinator (Phase 3 #37) > F-R3F-04: 205 waiting_approval tasks pin anti-repeat state; pending_delivery stays intact, handed_off history then bounds  9688ms
+   ✓ RemoteTaskCoordinator (Phase 3 #37) > F-R3F-04: 205 failed tasks retain active recovery forwards while terminal history prunes to bounds  552ms
+   ✓ R3 Follow-up Remediation Round 3 regression & contract suite > TC-R3-25: F-R3F-04 native v2 hardening (205 delivery_failed pinned + 205 failed tasks converge after clock advance)  13266ms
+stdout | tests/eval/bionic-eval.test.ts > Bionic Golden Eval Suite (S1-S6) > achieves target bionic and orchestration metrics across all 6 scenarios
+[voice-stitcher] warmup stopped cached=0
+[voice-stitcher] warmup stopped cached=0
+
+ ✓ tests/eval/bionic-eval.test.ts (1 test) 149ms
+ ✓ tests/eval/platform/__tests__/memory-l2-replay.test.ts (1 test) 4385ms
+   ✓ Neeko-Mem L2 frozen 30-day FixedClock dynamic replay > replays all 70 queries and meets dev/holdout recall, noise, supersede, compliance, token & prefix targets  4383ms
+
+ Test Files  1 failed | 248 passed (249)
+      Tests  1 failed | 1749 passed | 1 skipped (1751)
+   Start at  21:10:25
+   Duration  32.97s (transform 18.74s, setup 0ms, collect 201.43s, tests 124.23s, environment 84ms, prepare 31.17s)
+
+[ELIFECYCLE] Command failed with exit code 1.
+
+---STDERR---
+$ vitest run --exclude tests/eval/platform/__tests__/platform.test.ts --exclude tests/integration/verification-runner-l2.test.ts --exclude apps/brain/src/__tests__/memreal-bench-eval.test.ts --exclude apps/brain/src/__tests__/fast-recall.test.ts
+stderr | tests/eval/telemetry-digestor.test.ts > M5.1 — offline TelemetryDigestor > submits proposals through a real Brain HTTP server into SelfEvoOrchestrator without auto-start/push
+[brain][http] unauthorized internal request method=POST path=/internal/self-evo/propose
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > AUD-26c: rejected approval forward retries in-call, then reconcile converges the parked task
+[brain] tasks.approve rejected forward failed for job_1_8c69bf5e-f0b8-4440-83ec-7143df62cb84 after 2 attempt(s): mock tasks.approve transport failure (reconcileAttempts=0/6, exhausted=false)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > PM-REM-01: delayed rejection forward via reconcile emits session.cancelled on projectionBus
+[brain] tasks.approve rejected forward failed for job_1_a06dc379-6db3-409a-ac73-db2957906b0e after 2 attempt(s): mock tasks.approve transport failure (reconcileAttempts=0/6, exhausted=false)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > PM-REM-02: rejected approval continues bounded retry after TTL expiry without overwriting local failed status
+[brain] tasks.approve rejected forward failed for job_1_2362cd08-2e82-436a-adb3-40ffe8022721 after 2 attempt(s): mock tasks.approve transport failure (reconcileAttempts=0/5, exhausted=false)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > PM-REM-02: rejected approval continues bounded retry after TTL expiry without overwriting local failed status
+[brain] tasks.approve rejected forward failed for job_1_2362cd08-2e82-436a-adb3-40ffe8022721 after 2 attempt(s): mock tasks.approve transport failure (reconcileAttempts=1/5, exhausted=false)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > PM-REM-02: rejected approval continues bounded retry after TTL expiry without overwriting local failed status
+[brain] rejected approval appr_b8b5134b-0be6-4717-a805-f06cd9801eca for job_1_2362cd08-2e82-436a-adb3-40ffe8022721 still pending forward: approval_forward_failed: mock tasks.approve transport failure
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > PM-REM-03: enforces exponential backoff, retry cap, single exhausted alert, and per-job in-flight mutex
+[brain] tasks.approve rejected forward failed for job_1_eebd66e1-17d5-4b72-99f9-1ff07cb2c187 after 1 attempt(s): down (reconcileAttempts=0/2, exhausted=false)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > PM-REM-03: enforces exponential backoff, retry cap, single exhausted alert, and per-job in-flight mutex
+[brain] tasks.approve rejected forward failed for job_1_eebd66e1-17d5-4b72-99f9-1ff07cb2c187 after 1 attempt(s): mock tasks.approve transport failure (reconcileAttempts=1/2, exhausted=false)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > PM-REM-03: enforces exponential backoff, retry cap, single exhausted alert, and per-job in-flight mutex
+[brain] rejected approval appr_5b600527-ca1a-4f9f-9e63-b0538eb4939b for job_1_eebd66e1-17d5-4b72-99f9-1ff07cb2c187 still pending forward: approval_forward_failed: mock tasks.approve transport failure
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > PM-REM-03: enforces exponential backoff, retry cap, single exhausted alert, and per-job in-flight mutex
+[brain] tasks.approve rejected forward failed for job_1_eebd66e1-17d5-4b72-99f9-1ff07cb2c187 after 1 attempt(s): mock tasks.approve transport failure (reconcileAttempts=2/2, exhausted=true)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > PM-REM-03: enforces exponential backoff, retry cap, single exhausted alert, and per-job in-flight mutex
+[brain] approval forward alert approval_forward_exhausted:appr_5b600527-ca1a-4f9f-9e63-b0538eb4939b handed_off to durable outbox (ackBoundary=outbox_persisted; user visibility not confirmed)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > R3-REM-01: in-call accepted:false persists pending alert, hands off once, survives transport failure and restart
+[brain] tasks.approve rejected not accepted by remote for job_1_30a07b2a-346d-4ef4-9f47-97441de92d10 (status=completed); task remains observable via reconcile (exhausted alert pending reconcile)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > R3-REM-01: in-call accepted:false persists pending alert, hands off once, survives transport failure and restart
+[brain] tasks.approve rejected forward failed for job_1_30a07b2a-346d-4ef4-9f47-97441de92d10 after 2 attempt(s): mock tasks.approve transport failure (reconcileAttempts=1/4, exhausted=true)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > R3-REM-01: in-call accepted:false persists pending alert, hands off once, survives transport failure and restart
+[brain] approval forward alert approval_forward_exhausted:appr_1084426d-2e43-44d5-8f11-8a6574d9abd3 handed_off to durable outbox (ackBoundary=outbox_persisted; user visibility not confirmed)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > R3-REM-01: pending_delivery stays pending without delivery port and recovers exactly once after restart
+[brain] tasks.approve rejected not accepted by remote for job_1_093f8092-a36b-45a7-8110-452ca802c7c3 (status=completed); task remains observable via reconcile (exhausted alert pending reconcile)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > R3-REM-01: pending_delivery stays pending without delivery port and recovers exactly once after restart
+[brain] approval forward alert approval_forward_exhausted:appr_1aeab94e-903c-446e-9ee8-7fd5535b6c53 remains pending_delivery (no delivery port)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > R3-REM-01: pending_delivery stays pending without delivery port and recovers exactly once after restart
+[brain] approval forward alert approval_forward_exhausted:appr_1aeab94e-903c-446e-9ee8-7fd5535b6c53 handed_off to durable outbox (ackBoundary=outbox_persisted; user visibility not confirmed)
+
+stderr | apps/brain/src/__tests__/inbound-resilience.test.ts > Inbound turn resilience & anti-HoL retry ordering > automatically schedules a retry flush without external tick() calls (cloudSleepMode)
+[brain] event evt_flaky (user_im) failed: temporary failure (attempts=1, deadLettered=false)
+
+stderr | apps/brain/src/__tests__/inbound-resilience.test.ts > Inbound turn resilience & anti-HoL retry ordering > degrades gracefully to StubPersonaProvider when Stage A throws QuotaExhaustedError
+[brain] user_im Stage A degraded (event=evt_quota, turn=0, timedOut=false): All 2 quota-pool lanes for profile "text.reason" are unavailable
+
+stderr | apps/brain/src/__tests__/inbound-resilience.test.ts > Inbound turn resilience & anti-HoL retry ordering > aborts hung Stage A at userImTurnDeadlineMs with fallback reply, while explicit cancelEvent stays silent
+[brain] user_im Stage A degraded (event=evt_hung, turn=0, timedOut=true): user_im turn deadline exceeded
+
+stderr | apps/brain/src/__tests__/host-registry.test.ts > RemoteTaskCoordinator multi-host failover, sticky routing (INV-01) & OTel spans > enforces INV-01 sticky routing on getStatus, steerTask, approveTask, cancelTask, reconcile, downloadArtifact, and SessionMonitor
+[brain] remote task job_orphan_host targets unknown/non-task host removed-worker-c; skipping reconcile (fail-closed)
+
+stderr | apps/brain/src/__tests__/memory-v2-infra.test.ts > Wave 2.1 (#66): Mem0 infra, live mood decay, AbortSignal, CJK FTS5 & security > aborts underlying fetch via AbortSignal and skips zombie disk writes on dreaming timeout
+[brain] nightly_dreaming failed: Fetch aborted by caller signal (single attempt; will not retry or block user_im)
+
+stderr | apps/mcp-host/src/__tests__/durable-session-flow.test.ts > Durable session flow (pi-durable@1.10.0 + cross-container protocol) > retries approved signal on next poll when POST /sessions/:id/signal returns HTTP 500 then 200
+[sandbox-runner] failed to deliver approval signal appr_signal_retry_1 for session job_signal_retry (HTTP 500)
+
+stderr | scripts/__tests__/sync-notion.test.ts > syncDevsToNotion > does not send Topics/Phase/Status when the data source has no such columns
+[sync-notion] Skipping "phase": no select column named 阶段 / Phase in the data source. Add that column in Notion to sync this field.
+[sync-notion] Skipping "status": no select column named 状态 / Status in the data source. Add that column in Notion to sync this field.
+[sync-notion] Skipping "tags": no multi_select column named 标签 / Topics / Tags in the data source. Add that column in Notion to sync this field.
+
+stderr | apps/model-gateway/src/__tests__/model-gateway.test.ts > @neeko/model-gateway central quota proxy (:4102) > caps chat failover attempts within chatTotalDeadlineMs when upstreams stall
+[model-gateway] all lanes unavailable (profile=text.reason, excluded=0): Model gateway request deadline exceeded
+
+stderr | apps/mcp-host/src/__tests__/deploy-wiring.test.ts > deploy wiring & production contracts (P0-2 / P0-3 / P0-4) > P0-2: mcp-host main.ts env & startup reconciliation > invokes jobManager.reconcileOnStartup() before startHostHttpServer()
+[mcp-host] NEEKO_MCP_CALLBACK_SECRET unset — callbacks disabled; Brain polling (tasks.status) is the only status channel.
+
+stderr | apps/mcp-host/src/__tests__/deploy-wiring.test.ts > deploy wiring & production contracts (P0-2 / P0-3 / P0-4) > P0-2: mcp-host main.ts env & startup reconciliation > gracefully shuts down server -> jobManager.close() -> telemetry.shutdown() once
+[mcp-host] NEEKO_MCP_CALLBACK_SECRET unset — callbacks disabled; Brain polling (tasks.status) is the only status channel.
+
+stderr | apps/brain/src/__tests__/voice-brain.test.ts > Task 3 — Brain Voice Context, voice_call_summary & callScoped reflow > exposes GET /internal/voice/context with soul, emotion, recent turns, and tools
+[brain][http] unauthorized internal request method=GET path=/internal/voice/context
+
+stderr | apps/gateway/src/__tests__/gateway-bridge.test.ts > @neeko/gateway <-> @neeko/brain HTTP & WS bridge > rejects mismatched-length internal tokens (401) and >1MB payloads (413)
+[brain][http] unauthorized internal request method=GET path=/internal/snapshot
+
+stderr | apps/brain/src/__tests__/http-server-self-awareness.test.ts > BrainHttpServer self-awareness endpoint > rejects unauthorized requests with 401
+[brain][http] unauthorized internal request method=GET path=/internal/self-awareness
+
+stderr | apps/brain/src/__tests__/http-server-self-evo.test.ts > BrainHttpServer self-evo owner control plane > lists runs behind the internal token
+[brain][http] unauthorized internal request method=GET path=/internal/self-evo/runs
+
+stderr | apps/gateway/src/__tests__/mcp-host-webhook-multihost.test.ts > POST /api/webhooks/mcp_host — Multi-Host Per-Host HMAC Isolation (Slice M-1) > AUD-26: fail closed for unregistered hostId when per-host map is configured (no silent legacy shared-secret fallback)
+[gateway/mcp-callback] rejecting unregistered MCP callback hostId=neeko-pc: per-host secrets configured; legacy shared-secret fallback disabled
+
+stderr | apps/gateway/src/__tests__/mcp-host-webhook-multihost.test.ts > POST /api/webhooks/mcp_host — Multi-Host Per-Host HMAC Isolation (Slice M-1) > AUD-26: fail closed for unregistered hostId when per-host map is configured (no silent legacy shared-secret fallback)
+[gateway/mcp-callback] rejecting unregistered MCP callback hostId=missing: per-host secrets configured; legacy shared-secret fallback disabled
+
+stderr | apps/gateway/src/__tests__/mcp-host-webhook-multihost.test.ts > POST /api/webhooks/mcp_host — Multi-Host Per-Host HMAC Isolation (Slice M-1) > rejects x-neeko-mcp-host-id header mismatch and empty header with 401
+[gateway/mcp-callback] rejecting unregistered MCP callback hostId=worker-unknown: per-host secrets configured; legacy shared-secret fallback disabled
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > R3-REM-05: reverse per-job mutex blocks concurrent in-call forward while reconcile is in flight
+[brain] tasks.approve rejected forward failed for job_1_a0f2c66c-6b3c-4b90-b2c0-70eb1fbab6c4 after 1 attempt(s): down (reconcileAttempts=1/2, exhausted=false)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > R3-REM-05: reverse per-job mutex blocks concurrent in-call forward while reconcile is in flight
+[brain] rejected approval appr_cff6d27d-0d8a-4cac-a991-b099286ef452 for job_1_a0f2c66c-6b3c-4b90-b2c0-70eb1fbab6c4 still pending forward: approval_forward_failed: down
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > reconcile is a no-op without an MCP plugin and survives per-task host errors
+[brain] remote task reconcile failed for job_2_57309358-8724-48fd-8ea8-6c9eb7039d6a: host exploded
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > treats job_not_found_on_host as non-terminal (no false failure after a host restart)
+[brain] remote task job_1_3b0a4f48-f65f-452c-b49b-1206654def28 is unknown on host neeko-pc; keeping it active until TTL
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > AUD-26c: GovernedBrain rejection with failed forward stays parked, then reconcile cancels it
+[brain] tasks.approve rejected forward failed for job_1_9d360bcd-b253-4f10-9c90-06a5eb7ffeb1 after 2 attempt(s): mock tasks.approve transport failure (reconcileAttempts=0/6, exhausted=false)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > R3-REM-05: GovernedBrain full chain delivers approval_forward_retries_exhausted once for in-call accepted:false
+[brain] tasks.approve rejected not accepted by remote for job_1_571030c0-a173-4fcc-9a7b-fc3c6e09f6c9 (status=completed); task remains observable via reconcile (exhausted alert pending reconcile)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > R3-REM-05: GovernedBrain full chain delivers approval_forward_retries_exhausted once for in-call accepted:false
+[brain] approval forward alert approval_forward_exhausted:appr_702dfc59-2d67-41d2-a1aa-91001934f83c handed_off to durable outbox (ackBoundary=outbox_persisted; user visibility not confirmed)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > R3-REM-05: GovernedBrain reconcile converges a delayed rejection and projects session.cancelled once
+[brain] tasks.approve rejected forward failed for job_1_0d7a2e93-6ebf-4efb-b178-22fc0875ef8a after 2 attempt(s): mock tasks.approve transport failure (reconcileAttempts=0/4, exhausted=false)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > D3 migration: legacy alerted:true -> legacy_unverified (no resend), alerted:false -> pending_delivery once, provenance kept
+[brain] approval forward alert approval_forward_exhausted:appr_f09d8a9b-cc46-4431-bc95-173a32d06f92 handed_off to durable outbox (ackBoundary=outbox_persisted; user visibility not confirmed)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > R3-REM-01: delivery failure retries then hands off; dispatching crash recovers without duplicate ACK
+[brain] tasks.approve rejected not accepted by remote for job_1_a6496d9a-8e76-4f09-9fdd-0b532ba53234 (status=completed); task remains observable via reconcile (exhausted alert pending reconcile)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > R3-REM-01: delivery failure retries then hands off; dispatching crash recovers without duplicate ACK
+[brain] approval forward alert approval_forward_exhausted:appr_8828af23-fcf5-4da1-b15b-8bb0657ab40a delivery failed (simulated outbox persistence failure); will retry while below cap
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > R3-REM-01: delivery failure retries then hands off; dispatching crash recovers without duplicate ACK
+[brain] approval forward alert approval_forward_exhausted:appr_8828af23-fcf5-4da1-b15b-8bb0657ab40a handed_off to durable outbox (ackBoundary=outbox_persisted; user visibility not confirmed)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > R3-REM-01: delivery failure retries then hands off; dispatching crash recovers without duplicate ACK
+[brain] approval forward alert approval_forward_exhausted:appr_8828af23-fcf5-4da1-b15b-8bb0657ab40a handed_off to durable outbox (ackBoundary=outbox_persisted; user visibility not confirmed)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > R3-REM-01: alert recovery runs with zero active tasks and no MCP host
+[brain] tasks.approve rejected not accepted by remote for job_1_ddd7369a-dc86-427c-9a17-34902f5d7c97 (status=completed); task remains observable via reconcile (exhausted alert pending reconcile)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > R3-REM-01: alert recovery runs with zero active tasks and no MCP host
+[brain] approval forward alert approval_forward_exhausted:appr_cbc74fc2-c1a6-4f0e-a687-3895548fb695 handed_off to durable outbox (ackBoundary=outbox_persisted; user visibility not confirmed)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > F-R3F-06: cancelled ack persists task cancellation first; restart cleans stale forward without RPC
+[brain] tasks.approve rejected forward failed for job_1_78223b48-2573-4f47-81e5-55305e28cfa9 after 1 attempt(s): mock tasks.approve transport failure (reconcileAttempts=0/6, exhausted=false)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > F-R3F-06: cancel transition failure keeps forward retryable and retry converges without false exhausted/alert
+[brain] tasks.approve rejected forward failed for job_1_efd87e90-30e6-478b-a557-2c63ee00876c after 1 attempt(s): mock tasks.approve transport failure (reconcileAttempts=0/6, exhausted=false)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > F-R3F-01: lease loss reports rejected_by_lease and never fabricates pending/exhausted state
+[brain] approval forward ledger migration skipped: lease not active
+[brain] tasks.approve rejected forward skipped for job_1_d052ba4c-2b8c-44e1-b8bf-28c966d5e373: ledger unavailable (status=rejected_by_lease: ledger_storage_error); no RPC or alert sent
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > F-R3F-01: lease loss reports rejected_by_lease and never fabricates pending/exhausted state
+[brain] approval forward ledger migration skipped: lease not active
+[brain] approval forward alert recovery skipped: ledger unavailable (status=rejected_by_lease: lease not active)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > F-R3F-01: lease loss reports rejected_by_lease and never fabricates pending/exhausted state
+[brain] approval forward ledger migration skipped: lease not active
+[brain] approval forward reconciliation skipped: ledger unavailable (status=rejected_by_lease: lease not active); no RPC or alert state advanced
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > F-R3F-08: corrupt v2 ledger fails closed for invalid JSON and invalid shapes without overwrite, RPC, or alerts
+[brain] approval forward ledger v2 is corrupt (ledger_corrupt); scheduler will not spin
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > BrainHttpServer hosts reconnect endpoint > returns 401 without the internal token and exposes host summaries behind a valid token
+[brain][http] unauthorized internal request method=POST path=/internal/hosts/reconnect
+
+stderr | apps/brain/src/__tests__/brain-core.test.ts > @neeko/brain core loop > isolates poison-pill events into dead_letter without blocking healthy siblings and avoids double mood writes
+[brain] event evt_poison (system) failed: Simulated poison-pill failure (attempts=1, deadLettered=false)
+
+stderr | apps/brain/src/__tests__/brain-core.test.ts > @neeko/brain core loop > isolates poison-pill events into dead_letter without blocking healthy siblings and avoids double mood writes
+[brain] event evt_poison (system) failed: Simulated poison-pill failure (attempts=2, deadLettered=false)
+
+stderr | apps/brain/src/__tests__/brain-core.test.ts > @neeko/brain core loop > isolates poison-pill events into dead_letter without blocking healthy siblings and avoids double mood writes
+[brain] event evt_poison (system) failed: Simulated poison-pill failure (attempts=3, deadLettered=true)
+
+stderr | apps/brain/src/__tests__/brain-core.test.ts > @neeko/brain core loop > aborts tick() cleanly on lost lease and never poisons flushChain when an onDelta listener throws
+[brain] delta push failed after event evt_ok_1: Transient listener crash (kinds=outbox.message,emotion.updated,avatar.command,memory.updated)
+
+stderr | apps/brain/src/__tests__/lease-heartbeat.test.ts > Brain worker lease resilience under slow model calls > bounds nightly_dreaming with its own timeout instead of blocking the queue with retries
+[brain] nightly_dreaming failed: nightly_dreaming timed out after 1000ms (single attempt; will not retry or block user_im)
+
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  apps/mcp-host/src/__tests__/durable-session-flow.test.ts > Durable session flow (pi-durable@1.10.0 + cross-container protocol) > delivers mid-flight steer via POST /sessions/:id/send
+AssertionError: expected false to be true // Object.is equality
+
+- Expected
++ Received
+
+- true
++ false
+
+ ❯ apps/mcp-host/src/__tests__/durable-session-flow.test.ts:330:28
+    328|       await waitUntil(() => jm.getStatus(sub.jobId)?.status === 'runni…
+    329|       const ack = await jm.steer(sub.jobId, 'prioritize regression tes…
+    330|       expect(ack.accepted).toBe(true);
+       |                            ^
+    331|       expect(steers).toEqual(['prioritize regression tests']);
+    332| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+---FOOTER---
+EXIT_CODE=1
+COMMIT_AFTER: 92b87e4fd94b3a87dcf310c77a62de1782c87640
+STATUS_PORCELAIN_COUNT: 0
+END: 2026-12-23T13:10:59.186Z

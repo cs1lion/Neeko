@@ -1,3 +1,4 @@
+import { acquireTestLease } from './test-lease.js';
 import crypto from 'node:crypto';
 import fsPromises from 'node:fs/promises';
 import os from 'node:os';
@@ -381,6 +382,7 @@ describe('AgnesVideo25FlashDriver & external async job coordinator', () => {
     let jobId1 = '';
     try {
       store1.init();
+      acquireTestLease(store1);
       expect(store1.inspectPragmas().userVersion).toBeGreaterThanOrEqual(12);
       const driver1 = createDriver(store1);
       const coord1 = new RemoteTaskCoordinator({ brainStore: store1, externalDrivers: [driver1], clock });
@@ -416,6 +418,7 @@ describe('AgnesVideo25FlashDriver & external async job coordinator', () => {
     const store2 = new SqliteBrainStore({ dbPath, clock });
     try {
       store2.init();
+      acquireTestLease(store2);
       const driver2 = createDriver(store2);
       const coord2 = new RemoteTaskCoordinator({ brainStore: store2, externalDrivers: [driver2], clock });
 
@@ -499,6 +502,7 @@ describe('AgnesVideo25FlashDriver & external async job coordinator', () => {
 
     const brainStore = new SqliteBrainStore({ dbPath: path.join(tmpDir, 'retry.sqlite'), clock });
     brainStore.init();
+    acquireTestLease(brainStore);
     const artifactsRoot = path.join(tmpDir, 'artifacts-retry');
     const driver = new AgnesVideo25FlashDriver({
       brainStore,
@@ -574,6 +578,7 @@ describe('AgnesVideo25FlashDriver & external async job coordinator', () => {
 
     const brainStore = new SqliteBrainStore({ dbPath: path.join(tmpDir, 'fail.sqlite'), clock });
     brainStore.init();
+    acquireTestLease(brainStore);
     const driver = new AgnesVideo25FlashDriver({
       brainStore,
       regions: [
@@ -625,6 +630,7 @@ describe('AgnesVideo25FlashDriver & external async job coordinator', () => {
 
     const brainStore = new SqliteBrainStore({ dbPath: path.join(tmpDir, 'bad.sqlite'), clock });
     brainStore.init();
+    acquireTestLease(brainStore);
     const driver = new AgnesVideo25FlashDriver({
       brainStore,
       regions: [
@@ -671,6 +677,7 @@ describe('AgnesVideo25FlashDriver & external async job coordinator', () => {
 
     const brainStore = new SqliteBrainStore({ dbPath: path.join(tmpDir, 'unprocessable.sqlite'), clock });
     brainStore.init();
+    acquireTestLease(brainStore);
     const driver = new AgnesVideo25FlashDriver({
       brainStore,
       regions: [
@@ -720,6 +727,7 @@ describe('AgnesVideo25FlashDriver & external async job coordinator', () => {
 
     const brainStore = new SqliteBrainStore({ dbPath: path.join(tmpDir, 'redact-create.sqlite'), clock });
     brainStore.init();
+    acquireTestLease(brainStore);
     const driver = new AgnesVideo25FlashDriver({
       brainStore,
       regions: [
@@ -778,6 +786,7 @@ describe('AgnesVideo25FlashDriver & external async job coordinator', () => {
 
     const brainStore = new SqliteBrainStore({ dbPath: path.join(tmpDir, 'redact-poll.sqlite'), clock });
     brainStore.init();
+    acquireTestLease(brainStore);
     const driver = new AgnesVideo25FlashDriver({
       brainStore,
       regions: [{ name: 'intl', baseUrl: 'https://apihub.agnes-ai.com', apiKey: intlSecret }],
@@ -835,6 +844,7 @@ describe('AgnesVideo25FlashDriver & external async job coordinator', () => {
 
       brainStore = new SqliteBrainStore({ dbPath: path.join(tmpDir, 'redact-warn.sqlite'), clock });
       brainStore.init();
+      acquireTestLease(brainStore);
       const driver = new AgnesVideo25FlashDriver({
         brainStore,
         regions: [{ name: 'intl', baseUrl: 'https://apihub.agnes-ai.com', apiKey: intlSecret }],
@@ -897,6 +907,7 @@ describe('AgnesVideo25FlashDriver & external async job coordinator', () => {
 
     const brainStore = new SqliteBrainStore({ dbPath: path.join(tmpDir, 'dl.sqlite'), clock });
     brainStore.init();
+    acquireTestLease(brainStore);
     const artifactsRoot = path.join(tmpDir, 'artifacts-dl');
     const driver = new AgnesVideo25FlashDriver({
       brainStore,
@@ -956,6 +967,7 @@ describe('AgnesVideo25FlashDriver & external async job coordinator', () => {
 
       brainStore = new SqliteBrainStore({ dbPath: path.join(tmpDir, 'http.sqlite'), clock });
       brainStore.init();
+      acquireTestLease(brainStore);
       const driver = new AgnesVideo25FlashDriver({
         brainStore,
         regions: [{ name: 'intl', baseUrl: 'https://apihub.agnes-ai.com', apiKey: 'sk-http-test' }],
@@ -1004,6 +1016,7 @@ describe('AgnesVideo25FlashDriver & external async job coordinator', () => {
 
       brainStore = new SqliteBrainStore({ dbPath: path.join(tmpDir, 'ip.sqlite'), clock });
       brainStore.init();
+      acquireTestLease(brainStore);
       const driver = new AgnesVideo25FlashDriver({
         brainStore,
         regions: [{ name: 'intl', baseUrl: 'https://apihub.agnes-ai.com', apiKey: 'sk-ip-test' }],
@@ -1060,6 +1073,7 @@ describe('AgnesVideo25FlashDriver & external async job coordinator', () => {
 
       brainStore = new SqliteBrainStore({ dbPath: path.join(tmpDir, 'loop.sqlite'), clock });
       brainStore.init();
+      acquireTestLease(brainStore);
       const driver = new AgnesVideo25FlashDriver({
         brainStore,
         regions: [{ name: 'intl', baseUrl: 'https://apihub.agnes-ai.com', apiKey: 'sk-loop-test' }],

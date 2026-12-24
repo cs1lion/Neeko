@@ -1,3 +1,4 @@
+import { acquireTestLease, TEST_LEASE_TTL_MS } from './test-lease.js';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -113,6 +114,7 @@ describe('M2.1/M2.2 affective appraisal closure', () => {
     const brainStore = new SqliteBrainStore({ dbPath: ':memory:', clock: options.clock });
     brainStore.init();
     const brain = new GovernedBrain({
+      leaseTtlMs: TEST_LEASE_TTL_MS,
       brainStore,
       memoryStore,
       clock: options.clock,
@@ -322,6 +324,7 @@ describe('M2.1/M2.2 affective appraisal closure', () => {
     await memoryStore.init();
     const brainStore = new SqliteBrainStore({ dbPath: ':memory:', clock });
     brainStore.init();
+    acquireTestLease(brainStore);
     const bus = new UnifiedProjectionBus();
     const published: BrainDeltaEvent[] = [];
     const subscriber = new AffectiveProjectionSubscriber({

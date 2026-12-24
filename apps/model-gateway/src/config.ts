@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import {
   buildModelPoolConfigFromEnv,
@@ -154,6 +155,216 @@ export function parseHostList(raw: string | undefined): readonly string[] {
     out.push(trimmed);
   }
   return out;
+}
+
+/**
+ * Fail-closed bind-address policy for the gateway (:4102).
+ *
+ * Allowed IP literals:
+ * - IPv4 loopback 127.0.0.0/8, RFC1918 (10/8, 172.16/12, 192.168/16),
+ *   Tailscale CGNAT 100.64.0.0/10, link-local 169.254.0.0/16.
+ * - IPv6 loopback ::1/128, ULA fc00::/7, link-local fe80::/10, and
+ *   IPv4-mapped addresses embedded in the ranges above.
+ *
+ * Rejected: wildcard 0.0.0.0/8 and ::/128, public/global unicast, multicast,
+ * reserved/test-net ranges, non-canonical IPv4 spellings (integer, octal,
+ * hexadecimal, abbreviated forms), hostnames/domains, and IPv6 zone IDs.
+ * Only canonical IP literals are accepted; the actual bound address is
+ * verified again after listen() in server.ts.
+ */
+function isAllowedBindIpv4(raw: string): boolean {
+  const parts = raw.split('.').map((p) => Number(p));
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+    return false;
+  }
+  const [a, b] = parts as [number, number, number, number];
+  if (a === 0) return false; // 0.0.0.0/8 wildcard
+  if (a === 127) return true; // loopback
+  if (a === 10) return true; // RFC1918
+  if (a === 172 && b >= 16 && b <= 31) return true; // RFC1918
+  if (a === 192 && b === 168) return true; // RFC1918
+  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT / Tailscale
+  if (a === 169 && b === 254) return true; // link-local
+  // 192.0.0.0/24, 198.18.0.0/15, 224.0.0.0/4 multicast/reserved and all
+  // public/global unicast addresses are rejected.
+  return false;
+}
+
+function expandIpv6Groups(raw: string): number[] | null {
+  const lower = raw.toLowerCase().split('%')[0] ?? '';
+  const doubleColonParts = lower.split('::');
+  if (doubleColonParts.length > 2) return null;
+
+  const parseSide = (side: string): number[] | null => {
+    if (!side) return [];
+    const tokens = side.split(':');
+    const out: number[] = [];
+    for (const tok of tokens) {
+      if (tok.includes('.')) {
+        if (out.length !== 6) return null;
+        const v4 = tok.split('.').map((p) => Number(p));
+        if (v4.length !== 4 || v4.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+          return null;
+        }
+        out.push(((v4[0]! << 8) | v4[1]!) >>> 0, ((v4[2]! << 8) | v4[3]!) >>> 0);
+      } else {
+        if (!/^[0-9a-f]{1,4}$/.test(tok)) return null;
+        out.push(parseInt(tok, 16));
+      }
+    }
+    return out;
+  };
+
+  if (doubleColonParts.length === 1) {
+    const groups = parseSide(doubleColonParts[0]!);
+    return groups && groups.length === 8 ? groups : null;
+  }
+
+  const left = parseSide(doubleColonParts[0]!);
+  const right = parseSide(doubleColonParts[1]!);
+  if (!left || !right) return null;
+  const missing = 8 - (left.length + right.length);
+  if (missing < 1) return null;
+  return [...left, ...Array<number>(missing).fill(0), ...right];
+}
+
+function isAllowedBindIpv6(raw: string): boolean {
+  const groups = expandIpv6Groups(raw);
+  if (!groups) return false;
+  const [g0, g1, g2, g3, g4, g5, g6, g7] = groups as [
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+  ];
+  // ::ffff:a.b.c.d (IPv4-mapped): classify the embedded v4 address.
+  if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0xffff) {
+    return isAllowedBindIpv4(`${(g6 >> 8) & 0xff}.${g6 & 0xff}.${(g7 >> 8) & 0xff}.${g7 & 0xff}`);
+  }
+  // ::/128 unspecified rejected; ::1/128 loopback allowed.
+  if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0 && g6 === 0) {
+    return g7 === 1;
+  }
+  if ((g0 & 0xfe00) === 0xfc00) return true; // ULA fc00::/7
+  if ((g0 & 0xffc0) === 0xfe80) return true; // link-local fe80::/10
+  // Global unicast, multicast ff00::/8, deprecated site-local fec0::/10,
+  // Teredo, 6to4, NAT64, etc. rejected.
+  return false;
+}
+
+/**
+ * Strictly parse a canonical IP literal (no hostnames, no zone IDs).
+ *
+ * IPv4 must be four decimal octets with no leading zeros (except "0").
+ * IPv6 must already be in the lowercase compressed form produced by the WHATWG
+ * URL parser (e.g. `::1`, `fd00::1`, `::ffff:7f00:1`). Anything the OS resolver
+ * might reinterpret (e.g. `0`, `0x0`, `127.1`, `2130706433`, `0177.0.0.1`) is
+ * rejected before listen().
+ */
+export function canonicalizeBindIpLiteral(host: string): string | null {
+  if (host.length === 0 || host !== host.trim() || host.includes('%')) return null;
+
+  const family = net.isIP(host);
+  if (family === 4) {
+    const parts = host.split('.');
+    if (parts.length !== 4) return null;
+    if (parts.some((p) => !/^(?:0|[1-9]\d{0,2})$/.test(p))) return null;
+    if (parts.some((p) => Number(p) > 255)) return null;
+    return host;
+  }
+  if (family === 6) {
+    try {
+      const canonical = new URL(`http://[${host}]`).hostname;
+      return canonical === `[${host}]` ? host : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+/**
+ * Validates a gateway bind address (primary host or `EXTRA_HOSTS` entry).
+ * Throws a descriptive `Error` for wildcard, public/global unicast, malformed
+ * IP literals, or any hostname/domain input.
+ */
+export function assertAllowedBindHost(host: string, source: string): void {
+  const canonical = canonicalizeBindIpLiteral(host);
+  if (canonical === null) {
+    throw new Error(
+      `Invalid bind host "${host}" in ${source}: only canonical IP literals are allowed ` +
+        '(IPv4 dotted-quad without leading zeros, or canonical IPv6); hostnames/domains are not allowed',
+    );
+  }
+  const family = net.isIP(canonical);
+  if (family === 4) {
+    if (!isAllowedBindIpv4(canonical)) {
+      throw new Error(
+        `Invalid bind host "${host}" in ${source}: public/global or wildcard IPv4 is not allowed; ` +
+          'loopback, RFC1918, Tailscale CGNAT (100.64.0.0/10) and link-local only',
+      );
+    }
+    return;
+  }
+  if (family === 6) {
+    if (!isAllowedBindIpv6(canonical)) {
+      throw new Error(
+        `Invalid bind host "${host}" in ${source}: global/public IPv6 or wildcard :: is not allowed; ` +
+          'loopback, ULA (fc00::/7) and link-local (fe80::/10) only',
+      );
+    }
+    return;
+  }
+  throw new Error(`Invalid bind host "${host}" in ${source}: unsupported IP literal`);
+}
+
+/**
+ * Defense in depth: after the OS accepts listen(), confirm the socket actually
+ * bound the canonical address requested (not 0.0.0.0/::, a different family,
+ * or an unexpected address).
+ */
+/**
+ * Normalize the address reported by `server.address()` for comparison.
+ * Some Node/libuv combinations report IPv4-mapped addresses in dotted form
+ * (`::ffff:127.0.0.1`) even when the requested bind literal was the canonical
+ * WHATWG form (`::ffff:7f00:1`); compare them semantically via the URL parser.
+ */
+function normalizeActualBoundAddress(address: string): string | null {
+  const direct = canonicalizeBindIpLiteral(address);
+  if (direct !== null) return direct;
+  const mapped = /^::ffff:(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/i.exec(address);
+  if (!mapped) return null;
+  if (mapped.slice(1).some((octet) => !/^(?:0|[1-9]\d{0,2})$/.test(octet) || Number(octet) > 255)) {
+    return null;
+  }
+  try {
+    return new URL(`http://[${address}]`).hostname.slice(1, -1);
+  } catch {
+    return null;
+  }
+}
+
+export function assertBoundAddressMatches(
+  actual: { readonly address: string; readonly family: string } | string | null | undefined,
+  expectedHost: string,
+  source: string,
+): void {
+  if (!actual || typeof actual === 'string') {
+    throw new Error(`Invalid bind result for "${expectedHost}" in ${source}: socket has no address`);
+  }
+  const expected = canonicalizeBindIpLiteral(expectedHost);
+  const actualCanonical = normalizeActualBoundAddress(actual.address);
+  const expectedFamily = expected ? `IPv${net.isIP(expected)}` : '';
+  if (!expected || !actualCanonical || actualCanonical !== expected || actual.family !== expectedFamily) {
+    throw new Error(
+      `Invalid bind result for "${expectedHost}" in ${source}: socket bound ` +
+        `${actual.address} (${actual.family})`,
+    );
+  }
 }
 
 export function parseProxyAllowedProfiles(raw: string | undefined): ReadonlySet<string> {
@@ -314,8 +525,12 @@ export function loadModelGatewayConfig(
     env.NEEKO_MODEL_GATEWAY_HOST?.trim() || env.NEEKO_MODEL_PROXY_BIND?.trim(),
   );
   const host = hostTokens[0] ?? DEFAULT_MODEL_GATEWAY_HOST;
+  assertAllowedBindHost(host, 'NEEKO_MODEL_GATEWAY_HOST');
   const sourceExtras = hostTokens.slice(1);
   const extraEnvTokens = parseHostList(env.NEEKO_MODEL_GATEWAY_EXTRA_HOSTS);
+  for (const candidate of [...sourceExtras, ...extraEnvTokens]) {
+    assertAllowedBindHost(candidate, 'NEEKO_MODEL_GATEWAY_EXTRA_HOSTS');
+  }
   const extraSeen = new Set<string>([host]);
   const extraHosts: string[] = [];
   for (const candidate of [...sourceExtras, ...extraEnvTokens]) {

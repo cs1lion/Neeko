@@ -99,6 +99,7 @@ services:
       NEEKO_CODING_INPUT_PRICE: ${NEEKO_CODING_INPUT_PRICE:-}
       NEEKO_CODING_OUTPUT_PRICE: ${NEEKO_CODING_OUTPUT_PRICE:-}
       NEEKO_CODING_VERIFIER_URL: ${NEEKO_CODING_VERIFIER_URL:-http://coding-verifier:8790/verify}
+      NEEKO_CODING_VERIFIER_TOKEN: ${NEEKO_CODING_VERIFIER_TOKEN:-}
       NEEKO_CODING_REPO_ROOT: /repo
       NEEKO_CODING_EXECUTOR: ${NEEKO_CODING_EXECUTOR:-local}
       NEEKO_CODING_REPO_URL: ${NEEKO_CODING_REPO_URL:-}
@@ -163,6 +164,9 @@ services:
       target: verifier
     restart: unless-stopped
     read_only: true
+    environment:
+      # Shared Bearer secret with coding-sandbox; missing/short fails closed at startup.
+      NEEKO_CODING_VERIFIER_TOKEN: ${NEEKO_CODING_VERIFIER_TOKEN:-}
     tmpfs:
       - /tmp:exec,nosuid,nodev,size=4g
     volumes:
@@ -253,6 +257,7 @@ services:
     restart: unless-stopped
     environment:
       NEEKO_BROWSER_NO_WEBMCP: "true"
+      NEEKO_BROWSER_EGRESS_PROXY_URL: ${NEEKO_BROWSER_EGRESS_PROXY_URL:-http://browser-egress-proxy:4199}
     volumes:
       - browser_profile:/data/browser-profile
     networks:
@@ -260,6 +265,9 @@ services:
     shm_size: "2gb"
     security_opt:
       - no-new-privileges:true
+    depends_on:
+      browser-egress-proxy:
+        condition: service_healthy
 
   # First-time MANUAL social login bootstrap (scan QR / enter password). Run it
   # ONLY while browser-runtime is stopped (one Chromium per profile volume),
@@ -276,6 +284,7 @@ services:
     restart: "no"
     environment:
       X11VNC_PASSWORD: ${NEEKO_BROWSER_VNC_PASSWORD:-}
+      NEEKO_BROWSER_EGRESS_PROXY_URL: ${NEEKO_BROWSER_EGRESS_PROXY_URL:-http://browser-egress-proxy:4199}
     ports:
       - "127.0.0.1:6080:6080" # noVNC — open http://127.0.0.1:6080/vnc.html locally, then stop this profile
     volumes:
@@ -285,6 +294,43 @@ services:
     shm_size: "2gb"
     security_opt:
       - no-new-privileges:true
+    depends_on:
+      browser-egress-proxy:
+        condition: service_healthy
+
+  # T5 browser egress sidecar (owner-approved Plan A): the ONLY egress path from
+  # browser_net to public HTTP(S). Resolves each hostname once, validates with
+  # browser-policy.ts, pins the validated IP for dialing, and allows only 80/443.
+  # Internal-only: NO host port publication and NO control-plane secrets.
+  browser-egress-proxy:
+    profiles: ["browser", "browser-login"]
+    build:
+      context: ../..
+      dockerfile: apps/mcp-host/Dockerfile
+    restart: unless-stopped
+    command:
+      - node
+      - node_modules/tsx/dist/cli.mjs
+      - apps/mcp-host/src/main.ts
+      - --browser-egress-proxy
+    environment:
+      NEEKO_BROWSER_EGRESS_PROXY_HOST: 0.0.0.0
+      NEEKO_BROWSER_EGRESS_PROXY_PORT: "4199"
+      NEEKO_BROWSER_ALLOWED_DOMAINS: ${NEEKO_BROWSER_ALLOWED_DOMAINS:-}
+    networks:
+      - browser_net
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:4199/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
 
 networks:
   # Three disjoint segments with strict red lines:
@@ -302,6 +348,10 @@ networks:
     internal: true
   egress_net:
   browser_net:
+    # T5 known boundary: not `internal: true` because browser-runtime needs
+    # public egress. Chromium is launched with --proxy-server (browser-egress-proxy)
+    # and --proxy-bypass-list=<-loopback>; non-proxy traffic (e.g. WebRTC/UDP) is
+    # not kernel-blocked at this stage (no iptables changes in T5).
 
 volumes:
   mcp_host_state:

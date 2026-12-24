@@ -1,3 +1,4 @@
+import { acquireTestLease } from './test-lease.js';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -55,6 +56,7 @@ describe('P0-B4a Brain execution git receipt persistence & fail-closed PR gate',
     clock = createFixedClock('2026-12-18T16:00:00.000Z');
     store = new SqliteBrainStore({ dbPath, clock });
     store.init();
+    acquireTestLease(store);
   });
 
   afterEach(async () => {
@@ -257,6 +259,7 @@ describe('P0-B4a Brain execution git receipt persistence & fail-closed PR gate',
     store.close();
     const reopened = new SqliteBrainStore({ dbPath, clock });
     reopened.init();
+    acquireTestLease(reopened);
     store = reopened;
     expect(store.getRemoteTask('job_cb')?.gitReceipt).toEqual(cbReceipt);
     expect(store.getRemoteTask('job_poll')?.gitReceipt).toEqual(pollReceipt);

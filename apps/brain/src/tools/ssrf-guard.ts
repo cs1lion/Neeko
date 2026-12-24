@@ -2,6 +2,7 @@ import dns from 'node:dns/promises';
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
+import type { LookupFunction } from 'node:net';
 
 export interface LookupRecord {
   readonly address: string;
@@ -9,6 +10,22 @@ export interface LookupRecord {
 }
 
 export type LookupAllFn = (hostname: string) => Promise<readonly LookupRecord[]>;
+
+/**
+ * Build a Node socket `lookup` callback pinned to one already-validated DNS
+ * record. The socket connects to `record.address`, while the request hostname
+ * (and HTTPS SNI / certificate hostname verification) stays the original name,
+ * so a second DNS lookup cannot rebind to a private/loopback address.
+ */
+export function createPinnedLookup(record: LookupRecord): LookupFunction {
+  return (_hostname, options, callback) => {
+    if (options.all) {
+      callback(null, [{ address: record.address, family: record.family }]);
+    } else {
+      callback(null, record.address, record.family);
+    }
+  };
+}
 
 export interface SsrfSafeFetchOptions {
   readonly lookupAll?: LookupAllFn;
@@ -271,9 +288,7 @@ async function pinnedDirectRequest(
           host: hostHeader,
           ...options.headers,
         },
-        lookup: (_hostname, _opts, cb) => {
-          cb(null, pinned.address, pinned.family);
-        },
+        lookup: createPinnedLookup(pinned),
         ...(isHttps && net.isIP(servername) === 0 ? { servername } : {}),
       },
       (res) => {

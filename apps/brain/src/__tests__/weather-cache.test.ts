@@ -1,3 +1,4 @@
+import { TEST_LEASE_TTL_MS } from './test-lease.js';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -92,6 +93,7 @@ describe('Step 5B / T3 — 45m cached RoomWeatherState & embodied activeTool amb
     };
 
     const brain = new GovernedBrain({
+      leaseTtlMs: TEST_LEASE_TTL_MS,
       brainStore,
       memoryStore,
       clock,

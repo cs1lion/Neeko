@@ -15,6 +15,7 @@ import { GovernedBrain } from '../governed-brain.js';
 import type { BrainStore } from '../brain-store.js';
 import { BrainHttpServer, type SelfAwarenessHttpResponse } from '../http-server.js';
 import { SplitBrainStore } from '../split-brain-store.js';
+import { acquireTestLease } from './test-lease.js';
 
 const TOKEN = 'self-awareness-http-test-token-0123456789';
 
@@ -111,6 +112,7 @@ describe('BrainHttpServer self-awareness endpoint', () => {
       timezone: 'Asia/Shanghai',
     });
     splitStore.init();
+    acquireTestLease(splitStore);
     const memoryStore = new FileMemoryStore({ rootDir: path.join(tmpDir, 'memory') });
     await memoryStore.saveMoodState(
       {

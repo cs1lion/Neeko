@@ -1,0 +1,45 @@
+COMMAND: pnpm exec vitest run apps/mcp-host/src/__tests__/pi-coding-delivery.test.ts --reporter=verbose --maxWorkers=1
+WORKTREE: <linux-worktree>
+COMMIT_BEFORE: 92b87e4fd94b3a87dcf310c77a62de1782c87640
+OS: Linux 6.18.58.1-microsoft-standard-WSL2 x86_64 GNU/Linux cpus=16
+NODE: v22.24.0
+PNPM: 11.21.0
+START: 2026-12-23T13:09:25.701Z
+---STDOUT---
+
+ RUN  v3.2.7 <linux-worktree>
+
+ ✓ apps/mcp-host/src/__tests__/pi-coding-delivery.test.ts > coding-artifacts atomic writeDelivery > writes both artifacts atomically and leaves no .tmp residue 17ms
+ ✓ apps/mcp-host/src/__tests__/pi-coding-delivery.test.ts > coding-artifacts atomic writeDelivery > keeps an existing identical artifact on retry (idempotent, no overwrite) 9ms
+ ✓ apps/mcp-host/src/__tests__/pi-coding-delivery.test.ts > coding-artifacts atomic writeDelivery > rejects an existing artifact with different content and preserves the original 7ms
+ ✓ apps/mcp-host/src/__tests__/pi-coding-delivery.test.ts > coding-artifacts atomic writeDelivery > does not leave a partial final file when the atomic link fails 4ms
+ ✓ apps/mcp-host/src/__tests__/pi-coding-delivery.test.ts > coding-artifacts atomic writeDelivery > handles concurrent identical writers without overwriting or temp residue 7ms
+ ✓ apps/mcp-host/src/__tests__/pi-coding-delivery.test.ts > coding-artifacts atomic writeDelivery > lets exactly one concurrent writer win when contents differ, preserving the winner 16ms
+ ✓ apps/mcp-host/src/__tests__/pi-coding-delivery.test.ts > coding-artifacts atomic writeDelivery > rejects an existing multi-link artifact without touching it or leaving temp residue 220ms
+ ✓ apps/mcp-host/src/__tests__/pi-coding-delivery.test.ts > coding-artifacts atomic writeDelivery > rejects an existing oversized artifact without reading or replacing it 8ms
+ ✓ apps/mcp-host/src/__tests__/pi-coding-delivery.test.ts > coding-artifacts atomic writeDelivery > rejects a symlink planted at the artifact path without following it 5ms
+ ✓ apps/mcp-host/src/__tests__/pi-coding-delivery.test.ts > coding-artifacts atomic writeDelivery > rejects a POSIX FIFO planted at the artifact path without blocking 8ms
+ ✓ apps/mcp-host/src/__tests__/pi-coding-delivery.test.ts > coding-artifacts atomic writeDelivery > rejects a directory or Windows junction collision without writing into it 4ms
+ ✓ apps/mcp-host/src/__tests__/pi-coding-delivery.test.ts > coding-artifacts atomic writeDelivery > preserves underlying non-ENOENT error codes from lstat/open/realpath/link and keeps ELOOP/EISDIR causes 12ms
+ ✓ apps/mcp-host/src/__tests__/pi-coding-delivery.test.ts > coding-artifacts atomic writeDelivery > fails closed when inode identity is not verifiable (ino === 0n) 5ms
+ ✓ apps/mcp-host/src/__tests__/pi-coding-delivery.test.ts > coding-artifacts atomic writeDelivery > reports POSIX open-guard availability truthfully for the platform boundary 0ms
+ ✓ apps/mcp-host/src/__tests__/pi-coding-delivery.test.ts > coding-artifacts atomic writeDelivery > readDelivery returns null instead of throwing on raced unsafe filesystem errors 8ms
+ ✓ apps/mcp-host/src/__tests__/pi-coding-delivery.test.ts > coding-artifacts atomic writeDelivery > readDelivery rejects malformed artifact coordinates without touching the filesystem 1ms
+ ✓ apps/mcp-host/src/__tests__/pi-coding-delivery.test.ts > coding-artifacts atomic writeDelivery > accepts an artifact exactly at MAX_ARTIFACT_BYTES and rejects one byte over 18ms
+ ✓ apps/mcp-host/src/__tests__/pi-coding-delivery.test.ts > coding-artifacts atomic writeDelivery > rejects an existing artifact when dev/ino changes between lstat and open 4ms
+ ✓ apps/mcp-host/src/__tests__/pi-coding-delivery.test.ts > coding-artifacts atomic writeDelivery > stops reading at MAX_ARTIFACT_BYTES + 1 and never reads unboundedly if an artifact grows after stat 12ms
+ ✓ apps/mcp-host/src/__tests__/pi-coding-delivery.test.ts > coding-artifacts atomic writeDelivery > rejects a job id that escapes the artifact namespace 1ms
+
+ Test Files  1 passed (1)
+      Tests  20 passed (20)
+   Start at  21:09:26
+   Duration  616ms (transform 59ms, setup 0ms, collect 68ms, tests 366ms, environment 0ms, prepare 51ms)
+
+
+---STDERR---
+
+---FOOTER---
+EXIT_CODE=0
+COMMIT_AFTER: 92b87e4fd94b3a87dcf310c77a62de1782c87640
+STATUS_PORCELAIN_COUNT: 0
+END: 2026-12-23T13:09:27.194Z

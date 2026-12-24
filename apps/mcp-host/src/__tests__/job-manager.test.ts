@@ -1,10 +1,11 @@
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createFixedClock, type Clock } from '@neeko/protocol';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createFixedClock, isTerminalRemoteTaskStatus, type Clock } from '@neeko/protocol';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MockCodingRunner, sanitizeChildEnv, type CodingRunnerAdapter, type CodingRunnerContext, type CodingRunnerResult, type DurableSessionInspection } from '../coding-runner.js';
-import { JobManager } from '../job-manager.js';
+import { JobManager, type HostJob } from '../job-manager.js';
 
 interface Recorder {
   readonly events: Array<Record<string, unknown>>;
@@ -402,6 +403,327 @@ describe('JobManager (Phase 4 #40)', () => {
     expect(resubmit.jobId).toBe(jobId);
     manager.abortAll();
   });
+
+  it('AUD-05: >500 terminal jobs never evict running/waiting_approval jobs or their requestIds', async () => {
+    const clock = createFixedClock('2026-11-28T00:00:00.000Z');
+    const runner = new DurableResultRunner();
+    const { manager } = makeManager(runner, clock);
+
+    // Seed a snapshot: 501 completed jobs + 1 running + 1 waiting_approval.
+    const seeded: HostJob[] = [];
+    for (let i = 0; i < 501; i += 1) {
+      seeded.push({
+        jobId: `seed_c_${i}`,
+        requestId: `req_seed_c_${i}`,
+        hostId: 'neeko-pc',
+        toolName: 'coding.run_task',
+        domain: 'coding',
+        arguments: {},
+        createdAt: '2026-11-28T00:00:00.000Z',
+        status: 'completed',
+        summary: 'done',
+        artifactRefs: [],
+        costUsdMicros: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        errorMessage: null,
+        updatedAt: '2026-11-28T00:00:00.000Z',
+        expiresAt: '2026-11-28T01:00:00.000Z',
+        approvalId: null,
+      });
+    }
+    seeded.push({
+      jobId: 'seed_run',
+      requestId: 'req_seed_run',
+      hostId: 'neeko-pc',
+      toolName: 'coding.run_task',
+      domain: 'coding',
+      arguments: {},
+      createdAt: '2026-11-28T00:00:00.000Z',
+      status: 'running',
+      summary: 'working',
+      artifactRefs: [],
+      costUsdMicros: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      errorMessage: null,
+      updatedAt: '2026-11-28T00:00:00.000Z',
+      expiresAt: '2026-11-28T01:00:00.000Z',
+      approvalId: null,
+    });
+    seeded.push({
+      jobId: 'seed_wait',
+      requestId: 'req_seed_wait',
+      hostId: 'neeko-pc',
+      toolName: 'coding.run_task',
+      domain: 'coding',
+      arguments: {},
+      createdAt: '2026-11-28T00:00:00.000Z',
+      status: 'waiting_approval',
+      summary: 'awaiting approval',
+      artifactRefs: [],
+      costUsdMicros: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      errorMessage: null,
+      updatedAt: '2026-11-28T00:00:00.000Z',
+      expiresAt: '2026-11-28T01:00:00.000Z',
+      approvalId: 'appr_seed',
+    });
+    await fs.writeFile(path.join(tmpDir, 'jobs.json'), JSON.stringify(seeded), 'utf8');
+
+    // A second manager loads and rewrites the snapshot through the truncation logic.
+    const runner2 = new DurableResultRunner();
+    const { manager: manager2 } = makeManager(runner2, clock);
+
+    const running = manager2.getStatus('seed_run');
+    const waiting = manager2.getStatus('seed_wait');
+    expect(running?.status).toBe('running');
+    expect(waiting?.status).toBe('waiting_approval');
+
+    // Idempotency keys for both non-terminal jobs survived the reload.
+    expect(
+      manager2.submit({
+        requestId: 'req_seed_run',
+        toolName: 'coding.run_task',
+        domain: 'coding',
+        arguments: {},
+      }).created,
+    ).toBe(false);
+    expect(
+      manager2.submit({
+        requestId: 'req_seed_wait',
+        toolName: 'coding.run_task',
+        domain: 'coding',
+        arguments: {},
+      }).created,
+    ).toBe(false);
+
+    const onDisk = JSON.parse(
+      await fs.readFile(path.join(tmpDir, 'jobs.json'), 'utf8'),
+    ) as HostJob[];
+    const onDiskIds = onDisk.map((j) => j.jobId);
+    expect(onDiskIds).toContain('seed_run');
+    expect(onDiskIds).toContain('seed_wait');
+    // Only terminal jobs were truncated: oldest completed evicted, newest retained.
+    expect(onDiskIds).not.toContain('seed_c_0');
+    expect(onDiskIds).toContain('seed_c_500');
+    expect(onDisk.filter((j) => isTerminalRemoteTaskStatus(j.status)).length).toBe(500);
+    manager.abortAll();
+  });
+
+  it('AUD-05: corrupt jobs.json is quarantined to a backup and fails closed instead of silently clearing', async () => {
+    const clock = createFixedClock('2026-11-28T00:00:00.000Z');
+    const runner = new DurableResultRunner();
+    const logLines: string[] = [];
+    await fs.writeFile(path.join(tmpDir, 'jobs.json'), '{not valid json', 'utf8');
+
+    // Fail closed: the constructor propagates instead of booting with an empty
+    // idempotency map; the corrupt original is preserved in a .corrupt backup.
+    expect(() =>
+      new JobManager({
+        hostId: 'neeko-pc',
+        runner,
+        clock,
+        stateDir: tmpDir,
+        maxConcurrentJobs: 2,
+        onLog: (line) => logLines.push(line),
+      }),
+    ).toThrow(/corrupt/);
+
+    const jobsJsonExists = await fs
+      .stat(path.join(tmpDir, 'jobs.json'))
+      .then(() => true)
+      .catch(() => false);
+    expect(jobsJsonExists).toBe(false);
+    const backup = path.join(tmpDir, 'jobs.json.corrupt');
+    const backupExists = await fs
+      .stat(backup)
+      .then(() => true)
+      .catch(() => false);
+    expect(backupExists).toBe(true);
+    expect(await fs.readFile(backup, 'utf8')).toBe('{not valid json');
+    expect(logLines.some((l) => /corrupt|quarantin/i.test(l))).toBe(true);
+  });
+
+  it('AUD-05: persistence writes atomically and leaves no leftover temp file', async () => {
+    const clock = createFixedClock('2026-11-28T00:00:00.000Z');
+    const runner = new ControllableRunner();
+    const { manager } = makeManager(runner, clock);
+    const { jobId } = manager.submit({
+      requestId: 'req_atomic',
+      toolName: 'coding.run_task',
+      domain: 'coding',
+      arguments: {},
+    });
+    await waitUntil(() => manager.getStatus(jobId)?.status === 'running');
+    await runner.finish('done');
+    await waitUntil(() => manager.getStatus(jobId)?.status === 'completed');
+
+    const entries = await fs.readdir(tmpDir);
+    expect(entries.some((e) => e.endsWith('.tmp'))).toBe(false);
+    expect(entries).toContain('jobs.json');
+    manager.abortAll();
+  });
+
+  it('AUD-05/R2-NEW-03: read I/O failure fails closed without quarantining or moving jobs.json', async () => {
+    // A directory at jobs.json reproduces a non-corruption read failure (EISDIR/EACCES).
+    const jobsPath = path.join(tmpDir, 'jobs.json');
+    await fs.mkdir(jobsPath);
+    const logLines: string[] = [];
+    const clock = createFixedClock('2026-11-28T00:00:00.000Z');
+    const runner = new DurableResultRunner();
+
+    expect(() =>
+      new JobManager({
+        hostId: 'neeko-pc',
+        runner,
+        clock,
+        stateDir: tmpDir,
+        maxConcurrentJobs: 2,
+        onLog: (line) => logLines.push(line),
+      }),
+    ).toThrow(/failed to read jobs\.json/i);
+
+    expect((await fs.stat(jobsPath)).isDirectory()).toBe(true);
+    await expect(fs.access(path.join(tmpDir, 'jobs.json.corrupt'))).rejects.toThrow();
+    expect(logLines.some((l) => /failed to read jobs\.json/i.test(l))).toBe(true);
+    expect(logLines.some((l) => /quarantin/i.test(l))).toBe(false);
+  });
+
+  it('AUD-05/R2-NEW-03: reports quarantine failure truthfully and keeps the corrupt original', async () => {
+    const jobsPath = path.join(tmpDir, 'jobs.json');
+    await fs.writeFile(jobsPath, '{not valid json', 'utf8');
+    const renameSpy = vi.spyOn(fsSync, 'renameSync').mockImplementation(() => {
+      throw Object.assign(new Error('simulated rename failure'), { code: 'EIO' });
+    });
+    const copySpy = vi.spyOn(fsSync, 'copyFileSync').mockImplementation(() => {
+      throw Object.assign(new Error('simulated copy failure'), { code: 'EIO' });
+    });
+
+    try {
+      const clock = createFixedClock('2026-11-28T00:00:00.000Z');
+      const runner = new DurableResultRunner();
+      let thrown: Error | null = null;
+      try {
+        new JobManager({ hostId: 'neeko-pc', runner, clock, stateDir: tmpDir, maxConcurrentJobs: 2 });
+      } catch (err) {
+        thrown = err as Error;
+      }
+      expect(thrown?.message).toMatch(/corrupt and quarantine failed/i);
+      expect(thrown?.message).toMatch(/original left in place/i);
+      expect(thrown?.message).not.toMatch(/was quarantined/i);
+      expect(await fs.readFile(jobsPath, 'utf8')).toBe('{not valid json');
+    } finally {
+      renameSpy.mockRestore();
+      copySpy.mockRestore();
+    }
+  });
+
+  it('AUD-05/R2-NEW-03: copy fallback is reported truthfully (original left in place)', async () => {
+    const jobsPath = path.join(tmpDir, 'jobs.json');
+    await fs.writeFile(jobsPath, '{not valid json', 'utf8');
+    const renameSpy = vi.spyOn(fsSync, 'renameSync').mockImplementation(() => {
+      throw Object.assign(new Error('simulated rename failure'), { code: 'EIO' });
+    });
+    try {
+      const clock = createFixedClock('2026-11-28T00:00:00.000Z');
+      const runner = new DurableResultRunner();
+      expect(() =>
+        new JobManager({ hostId: 'neeko-pc', runner, clock, stateDir: tmpDir, maxConcurrentJobs: 2 }),
+      ).toThrow(/quarantined by copy at .*original left in place/i);
+      expect(await fs.readFile(jobsPath, 'utf8')).toBe('{not valid json');
+      expect(await fs.readFile(path.join(tmpDir, 'jobs.json.corrupt'), 'utf8')).toBe(
+        '{not valid json',
+      );
+    } finally {
+      renameSpy.mockRestore();
+    }
+  });
+
+  it('AUD-05/R2-NEW-03: retries transient Windows rename locks before persisting', async () => {
+    const clock = createFixedClock('2026-11-28T00:00:00.000Z');
+    const runner = new ControllableRunner();
+    const logLines: string[] = [];
+    const renameSpy = vi.spyOn(fsSync, 'renameSync').mockImplementationOnce(() => {
+      throw Object.assign(new Error('simulated sharing violation'), { code: 'EBUSY' });
+    });
+    try {
+      const manager = new JobManager({
+        hostId: 'neeko-pc',
+        runner,
+        clock,
+        callbackClient: makeRecorder().client as never,
+        defaultCallbackUrl: 'https://gateway.test/api/webhooks/mcp_host',
+        stateDir: tmpDir,
+        maxConcurrentJobs: 2,
+        onLog: (line) => logLines.push(line),
+      });
+      manager.submit({
+        requestId: 'req_retry_rename',
+        toolName: 'coding.run_task',
+        domain: 'coding',
+        arguments: {},
+      });
+      await waitUntil(() => manager.getStatus(
+        JSON.parse(fsSync.readFileSync(path.join(tmpDir, 'jobs.json'), 'utf8'))[0].jobId,
+      )?.status === 'running');
+      expect(renameSpy.mock.calls.length).toBeGreaterThanOrEqual(2);
+      expect(logLines.some((l) => /persist failed/i.test(l))).toBe(false);
+      manager.abortAll();
+    } finally {
+      renameSpy.mockRestore();
+    }
+  });
+
+  it('AUD-05/R2-NEW-03: ignores persisted jobs with missing/empty requestId', async () => {
+    const clock = createFixedClock('2026-11-28T00:00:00.000Z');
+    const runner = new DurableResultRunner();
+    const base = {
+      hostId: 'neeko-pc',
+      toolName: 'coding.run_task',
+      domain: 'coding',
+      arguments: {},
+      createdAt: clock.nowIso(),
+      status: 'completed',
+      summary: '',
+      artifactRefs: [],
+      costUsdMicros: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      errorMessage: null,
+      updatedAt: clock.nowIso(),
+      expiresAt: clock.nowIso(),
+      approvalId: null,
+    };
+    await fs.writeFile(
+      path.join(tmpDir, 'jobs.json'),
+      JSON.stringify([
+        { ...base, jobId: 'seed_bad_empty', requestId: '' },
+        { ...base, jobId: 'seed_bad_missing' },
+        { ...base, jobId: 'seed_good', requestId: 'req_good' },
+      ]),
+      'utf8',
+    );
+    const manager = new JobManager({
+      hostId: 'neeko-pc',
+      runner,
+      clock,
+      stateDir: tmpDir,
+      maxConcurrentJobs: 2,
+    });
+    expect(manager.getStatus('seed_bad_empty')).toBeNull();
+    expect(manager.getStatus('seed_bad_missing')).toBeNull();
+    expect(manager.getStatus('seed_good')?.status).toBe('completed');
+    const resubmitted = manager.submit({
+      requestId: 'req_good',
+      toolName: 'coding.run_task',
+      domain: 'coding',
+      arguments: {},
+    });
+    expect(resubmitted.created).toBe(false);
+    expect(resubmitted.jobId).toBe('seed_good');
+  });
 });
 
 describe('sanitizeChildEnv (no host secrets leak to coding subprocesses)', () => {
@@ -459,4 +781,82 @@ describe('sanitizeChildEnv (no host secrets leak to coding subprocesses)', () =>
     expect(out.NEEKO_SANDBOX_WORKER_TOKEN).toBeUndefined();
     expect(out.X11VNC_PASSWORD).toBeUndefined();
   });
+});
+
+it('echoes monotonic checkpointSeq and attempt, and normalizes legacy snapshots', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'neeko-host-checkpoint-'));
+  try {
+    const clock = createFixedClock('2026-11-28T00:00:00.000Z');
+    const runner = new ControllableRunner();
+    const rec = makeRecorder();
+    const manager = new JobManager({
+      hostId: 'neeko-pc',
+      runner,
+      clock,
+      callbackClient: rec.client as never,
+      defaultCallbackUrl: 'https://gateway.test/api/webhooks/mcp_host',
+      stateDir: dir,
+      maxConcurrentJobs: 2,
+    });
+    const submitted = manager.submit({
+      requestId: 'req_checkpoint_seq',
+      toolName: 'coding.run_task',
+      domain: 'coding',
+      arguments: {},
+      attempt: 3,
+    });
+    expect(submitted).toMatchObject({ attempt: 3, checkpointSeq: 0 });
+
+    await waitUntil(() => manager.getStatus(submitted.jobId)?.status === 'running');
+    const running = manager.getStatus(submitted.jobId)!;
+    expect(running.attempt).toBe(3);
+    expect(running.checkpointSeq ?? 0).toBeGreaterThan(0);
+
+    await runner.finish('done');
+    await waitUntil(() => manager.getStatus(submitted.jobId)?.status === 'completed');
+    const completed = manager.getStatus(submitted.jobId)!;
+    expect(completed.attempt).toBe(3);
+    expect(completed.checkpointSeq ?? 0).toBeGreaterThan(running.checkpointSeq ?? 0);
+    const seqs = rec.events
+      .map((event) => event.checkpointSeq)
+      .filter((seq): seq is number => typeof seq === 'number');
+    expect(seqs.length).toBeGreaterThan(0);
+    expect(seqs.every((seq, idx) => idx === 0 || seq > seqs[idx - 1]!)).toBe(true);
+    expect(rec.events.every((event) => event.attempt === 3)).toBe(true);
+    manager.abortAll();
+
+    const legacyJob = {
+      jobId: 'legacy_job',
+      requestId: 'legacy_req',
+      hostId: 'neeko-pc',
+      toolName: 'coding.run_task',
+      domain: 'coding',
+      arguments: {},
+      createdAt: '2026-11-28T00:00:00.000Z',
+      status: 'completed',
+      summary: 'legacy',
+      artifactRefs: [],
+      costUsdMicros: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      errorMessage: null,
+      updatedAt: '2026-11-28T00:00:00.000Z',
+      expiresAt: '2026-11-28T01:00:00.000Z',
+      approvalId: null,
+    };
+    await fs.writeFile(path.join(dir, 'jobs.json'), JSON.stringify([legacyJob]), 'utf8');
+    const manager2 = new JobManager({
+      hostId: 'neeko-pc',
+      runner: new ControllableRunner(),
+      clock,
+      callbackClient: makeRecorder().client as never,
+      defaultCallbackUrl: 'https://gateway.test/api/webhooks/mcp_host',
+      stateDir: dir,
+      maxConcurrentJobs: 2,
+    });
+    expect(manager2.getStatus('legacy_job')).toMatchObject({ attempt: 1, checkpointSeq: 0 });
+    manager2.abortAll();
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
 });

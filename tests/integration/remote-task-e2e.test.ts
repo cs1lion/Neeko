@@ -219,6 +219,8 @@ describe('remote task end-to-end (real MCP server + real HMAC callbacks)', () =>
       const memoryStore = new FileMemoryStore({ rootDir: path.join(tmpDir, 'memory'), clock });
       const brainStore = new SqliteBrainStore({ dbPath: path.join(tmpDir, 'brain.sqlite'), clock });
       brainStore.init();
+      const warmupLeaseId = brainStore.acquireLease('test-it-remote-task-warmup', 24 * 60 * 60 * 1000);
+      if (!warmupLeaseId) throw new Error('Failed to acquire test warmup lease');
       cleanups.push(async () => brainStore.close());
 
       // Warm SQLite statement / page caches so the <2ms emit gate below
@@ -392,6 +394,7 @@ describe('remote task end-to-end (real MCP server + real HMAC callbacks)', () =>
         projectionBus,
         tracer: brainTelemetry.tracer,
       });
+      brainStore.releaseLease(warmupLeaseId);
       await brain.start();
       cleanups.push(async () => brain?.stop());
       sessionMonitor.syncRunningState();

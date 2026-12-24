@@ -31,6 +31,41 @@ export function resolveInternalToken(envValue: string | undefined): string {
   return 'neeko-local-dev-internal-token';
 }
 
+/**
+ * T2 owner control-plane credential verification. Uses the same SHA-256 +
+ * timingSafeEqual primitive as verifyInternalToken so mismatched lengths never
+ * throw and token material is never logged.
+ */
+export function verifyOwnerToken(
+  received: string | string[] | undefined,
+  expected: string,
+): boolean {
+  return verifyInternalToken(received, expected);
+}
+
+/**
+ * Resolves the owner control-plane token from `NEEKO_OWNER_TOKEN` with legacy
+ * fallback to `NEEKO_OWNER_ACCESS_TOKEN`. Production fails fast when missing or
+ * shorter than 24 characters; non-production returns undefined when unset
+ * (existing development behavior), and returns the configured token otherwise.
+ */
+export function resolveOwnerToken(
+  primaryEnvValue: string | undefined,
+  legacyEnvValue: string | undefined,
+  nodeEnv: string | undefined = process.env.NODE_ENV,
+): string | undefined {
+  const raw = (primaryEnvValue?.trim() || legacyEnvValue?.trim() || '').trim();
+  if (nodeEnv === 'production') {
+    if (raw.length < 24) {
+      throw new Error(
+        'NEEKO_OWNER_TOKEN (or legacy NEEKO_OWNER_ACCESS_TOKEN) must be set with at least 24 characters in production',
+      );
+    }
+    return raw;
+  }
+  return raw.length > 0 ? raw : undefined;
+}
+
 export class PayloadTooLargeError extends Error {
   constructor() {
     super('Payload exceeds 1MB limit');

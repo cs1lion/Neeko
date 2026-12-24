@@ -87,6 +87,89 @@ describe('Omitted MCP-Host Closure Regressions (N-10, N-21)', () => {
     }
   });
 
+  it('T4: control-plane secret names are denied case-insensitively', () => {
+    const variants = [
+      'neeko_owner_token',
+      'Neeko_Owner_Token',
+      'NEEKO_owner_TOKEN',
+      'neeko_internal_token',
+      'Neeko_Mcp_Host_Token',
+      'neeko_llm_api_key',
+      'neeko_sandbox_worker_token',
+      'Feishu_App_Secret',
+      'neeko_github_token',
+      'Daytona_Api_Key',
+    ];
+    for (const name of variants) {
+      expect(isDeniedChildEnvName(name), name).toBe(true);
+    }
+    expect(isDeniedChildEnvName('OPENAI_API_KEY')).toBe(false);
+    expect(isDeniedChildEnvName('neeko_coding_model_api_key')).toBe(false);
+
+    const source: NodeJS.ProcessEnv = {
+      PATH: '/usr/bin',
+      neeko_owner_token: 'leaked-owner-token',
+      Neeko_Mcp_Auth_Token: 'leaked-internal-token',
+    };
+    const sanitized = sanitizeChildEnv(source, [
+      'PATH',
+      'neeko_owner_token',
+      'Neeko_Mcp_Auth_Token',
+      'neeko_coding_model_api_key',
+    ]);
+    expect(sanitized.neeko_owner_token).toBeUndefined();
+    expect(sanitized.Neeko_Mcp_Auth_Token).toBeUndefined();
+    expect(sanitized.PATH).toBe('/usr/bin');
+  });
+
+  it('T9 F-T9-01: NEEKO_CODING_VERIFIER_TOKEN is denied and stripped from child env', () => {
+    expect(isDeniedChildEnvName('NEEKO_CODING_VERIFIER_TOKEN')).toBe(true);
+    expect(isDeniedChildEnvName('NEEKO_CODING_VERIFIER_EXTRA')).toBe(true);
+
+    const sanitized = sanitizeChildEnv(
+      {
+        PATH: '/usr/bin',
+        NEEKO_CODING_VERIFIER_TOKEN: 'secret-1234567890',
+        NEEKO_CODING_MODEL_API_KEY: 'k',
+        OPENAI_API_KEY: 'o',
+      },
+      ['NEEKO_CODING_VERIFIER_TOKEN', 'NEEKO_CODING_MODEL_API_KEY', 'OPENAI_API_KEY'],
+    );
+    expect(sanitized.PATH).toBe('/usr/bin');
+    expect(sanitized.NEEKO_CODING_VERIFIER_TOKEN).toBeUndefined();
+    expect(sanitized.NEEKO_CODING_MODEL_API_KEY).toBe('k');
+    expect(sanitized.OPENAI_API_KEY).toBe('o');
+  });
+
+  it('T4 × T9: verifier token case variants are denied and stripped while coding model keys pass', () => {
+    expect(isDeniedChildEnvName('neeko_coding_verifier_token')).toBe(true);
+    expect(isDeniedChildEnvName('Neeko_Coding_Verifier_Extra')).toBe(true);
+    expect(isDeniedChildEnvName('NEEKO_CODING_MODEL_API_KEY')).toBe(false);
+    expect(isDeniedChildEnvName('OPENAI_API_KEY')).toBe(false);
+
+    const sanitized = sanitizeChildEnv(
+      {
+        PATH: '/usr/bin',
+        neeko_coding_verifier_token: 'lower-secret',
+        Neeko_Coding_Verifier_Extra: 'mixed-secret',
+        NEEKO_CODING_MODEL_API_KEY: 'model-key',
+        OPENAI_API_KEY: 'openai-key',
+      },
+      [
+        'PATH',
+        'neeko_coding_verifier_token',
+        'Neeko_Coding_Verifier_Extra',
+        'NEEKO_CODING_MODEL_API_KEY',
+        'OPENAI_API_KEY',
+      ],
+    );
+    expect(sanitized.PATH).toBe('/usr/bin');
+    expect(sanitized.neeko_coding_verifier_token).toBeUndefined();
+    expect(sanitized.Neeko_Coding_Verifier_Extra).toBeUndefined();
+    expect(sanitized.NEEKO_CODING_MODEL_API_KEY).toBe('model-key');
+    expect(sanitized.OPENAI_API_KEY).toBe('openai-key');
+  });
+
   it('N-21: sandbox-worker returns 400 (not 500) on malformed percent-encoding in /jobs/:id', async () => {
     const worker = await startSandboxWorker({
       port: 0,

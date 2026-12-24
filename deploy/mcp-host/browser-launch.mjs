@@ -54,6 +54,38 @@ if (!hasProfileArg && process.env.PROFILE_DIR) {
 }
 
 const executable = resolveChromium();
+
+// T5: every container Chromium must egress through the browser-egress-proxy.
+const proxyServer =
+  process.env.NEEKO_BROWSER_EGRESS_PROXY_URL?.trim() || 'http://browser-egress-proxy:4199';
+let parsedProxy;
+try {
+  parsedProxy = new URL(proxyServer);
+} catch {
+  throw new Error(`invalid NEEKO_BROWSER_EGRESS_PROXY_URL: ${proxyServer}`);
+}
+if (parsedProxy.protocol !== 'http:') {
+  throw new Error(`NEEKO_BROWSER_EGRESS_PROXY_URL must use http://: ${proxyServer}`);
+}
+for (let i = args.length - 1; i >= 0; i -= 1) {
+  const arg = args[i];
+  if (arg === '--proxy-server' || arg === '--proxy-bypass-list') {
+    args.splice(i, 2);
+  } else if (
+    arg.startsWith('--proxy-server=') ||
+    arg.startsWith('--proxy-bypass-list=') ||
+    arg === '--no-proxy-server'
+  ) {
+    args.splice(i, 1);
+  }
+}
+const firstPositional = args.findIndex((arg) => !arg.startsWith('-'));
+const proxyServerArg = `--proxy-server=${proxyServer}`;
+if (firstPositional === -1) {
+  args.push(proxyServerArg, '--proxy-bypass-list=<-loopback>');
+} else {
+  args.splice(firstPositional, 0, proxyServerArg, '--proxy-bypass-list=<-loopback>');
+}
 console.log(`[browser-launch] chromium=${executable}`);
 const child = spawn(executable, args, { stdio: 'inherit' });
 

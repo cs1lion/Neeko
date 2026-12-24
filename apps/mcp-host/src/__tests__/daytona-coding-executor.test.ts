@@ -25,6 +25,8 @@ import {
 import type { DurableSessionDriver } from '../durable-driver.js';
 import { withPiCoding } from '../pi-coding-driver.js';
 
+const TEST_VERIFIER_TOKEN = 'verifier-test-token-0123456789abcdef';
+
 function git(cwd: string, ...args: string[]): string {
   return execFileSync(
     'git',
@@ -230,6 +232,7 @@ describe('DaytonaCodingExecutor security, lifecycle & verification', () => {
           "const fs=require('node:fs'); if(fs.readFileSync('proof.txt','utf8').trim()!=='daytona-verified') process.exit(1);",
         ],
       ],
+      token: TEST_VERIFIER_TOKEN,
     });
     verifierServer.on('request', (req) => {
       if (req.url === '/verify') timeline.push('verifier.verify');
@@ -310,6 +313,7 @@ describe('DaytonaCodingExecutor security, lifecycle & verification', () => {
       baseUrl: 'http://127.0.0.1:9999/v1',
       modelId: 'neeko-coder',
       verifierUrl,
+      verifierToken: TEST_VERIFIER_TOKEN,
       pricing: { input: 1, output: 2 },
       maxTokens: 1024,
       budgetUsd: 1,
@@ -409,6 +413,7 @@ describe('DaytonaCodingExecutor security, lifecycle & verification', () => {
       repoRoot,
       workspaceRoot,
       commands: [[process.execPath, '-e', 'process.exit(0)']],
+      token: TEST_VERIFIER_TOKEN,
     });
     verifierServer.listen(0, '127.0.0.1');
     await once(verifierServer, 'listening');
@@ -492,6 +497,7 @@ describe('DaytonaCodingExecutor security, lifecycle & verification', () => {
         baseUrl: 'http://127.0.0.1:9999/v1',
         modelId: 'neeko-coder',
         verifierUrl,
+      verifierToken: TEST_VERIFIER_TOKEN,
         pricing: { input: 1, output: 2 },
         maxTokens: 1024,
         budgetUsd: 1,

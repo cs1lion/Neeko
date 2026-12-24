@@ -1,3 +1,4 @@
+import { acquireTestLease, TEST_LEASE_TTL_MS } from './test-lease.js';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -169,6 +170,7 @@ describe('@neeko/brain governance, approvals, and clocked outbox', () => {
     // First run seeds a simulated mid-execution crash
     const store1 = new SqliteBrainStore({ dbPath, clock });
     store1.init();
+    acquireTestLease(store1);
     store1.createApproval({
       id: 'appr_stuck',
       actionType: 'email.send',
@@ -192,6 +194,7 @@ describe('@neeko/brain governance, approvals, and clocked outbox', () => {
     });
 
     const brain2 = new GovernedBrain({
+      leaseTtlMs: TEST_LEASE_TTL_MS,
       brainStore: new SqliteBrainStore({ dbPath, clock }),
       memoryStore: new FileMemoryStore({ rootDir: memoryDir, clock }),
       clock,
@@ -229,6 +232,7 @@ describe('@neeko/brain governance, approvals, and clocked outbox', () => {
     const memoryDir = path.join(tmpDir, 'memory');
 
     const brain1 = new GovernedBrain({
+      leaseTtlMs: TEST_LEASE_TTL_MS,
       brainStore: new SqliteBrainStore({ dbPath, clock }),
       memoryStore: new FileMemoryStore({ rootDir: memoryDir, clock }),
       clock,
@@ -261,6 +265,7 @@ describe('@neeko/brain governance, approvals, and clocked outbox', () => {
     clock.advanceMs(31_000);
 
     const brain2 = new GovernedBrain({
+      leaseTtlMs: TEST_LEASE_TTL_MS,
       brainStore: new SqliteBrainStore({ dbPath, clock }),
       memoryStore: new FileMemoryStore({ rootDir: memoryDir, clock }),
       clock,
@@ -306,6 +311,7 @@ describe('@neeko/brain governance, approvals, and clocked outbox', () => {
     }
 
     const brain = new GovernedBrain({
+      leaseTtlMs: TEST_LEASE_TTL_MS,
       brainStore,
       memoryStore,
       clock,

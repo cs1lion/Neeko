@@ -333,6 +333,7 @@ export class AlwaysOnBrain {
     }
     this.leaseId = leaseId;
     this.brainStore.reclaimExpiredProcessingEvents();
+    this.brainStore.claimActiveRemoteTaskLeases?.(this.leaseTtlMs);
 
     // Seed default nightly Dreaming schedule if missing
     if (!this.brainStore.getTimer(DEFAULT_NIGHTLY_DREAMING_TIMER_ID)) {
@@ -504,8 +505,7 @@ export class AlwaysOnBrain {
   public async tick(): Promise<void> {
     await this.runSerialized(async () => {
       if (!this.leaseId) return;
-      if (!this.brainStore.renewLease(this.leaseId, this.leaseTtlMs)) {
-        this.leaseId = null;
+      if (!this.renewLeaseAndRemoteTasks(this.leaseId)) {
         return;
       }
       this.brainStore.fireDueTimers();
@@ -531,8 +531,7 @@ export class AlwaysOnBrain {
   public async flush(): Promise<number> {
     return this.runSerialized(async () => {
       if (!this.leaseId) return 0;
-      if (!this.brainStore.renewLease(this.leaseId, this.leaseTtlMs)) {
-        this.leaseId = null;
+      if (!this.renewLeaseAndRemoteTasks(this.leaseId)) {
         return 0;
       }
       // A slow LLM/tool call can easily outlive the lease TTL. The tick interval is
@@ -561,16 +560,39 @@ export class AlwaysOnBrain {
     });
   }
 
+  protected invalidateLease(expectedLeaseId?: string): void {
+    if (expectedLeaseId !== undefined && this.leaseId !== expectedLeaseId) return;
+    this.leaseId = null;
+    this.stopLeaseGuard();
+  }
+
+  protected renewLeaseAndRemoteTasks(leaseId: string): boolean {
+    try {
+      if (!this.brainStore.renewLease(leaseId, this.leaseTtlMs)) {
+        this.invalidateLease(leaseId);
+        return false;
+      }
+      // F3: periodically recover active remote tasks whose task lease was
+      // orphaned (releaseLease/crash window) or expired, then renew ours.
+      this.brainStore.claimActiveRemoteTaskLeases?.(this.leaseTtlMs);
+      this.brainStore.renewRemoteTaskLeases?.(this.leaseTtlMs);
+      return true;
+    } catch {
+      this.invalidateLease(leaseId);
+      return false;
+    }
+  }
+
   private startLeaseGuard(): void {
     if (this.leaseGuardTimer !== null) return;
-    const intervalMs = Math.max(250, Math.floor(this.leaseTtlMs / 3));
+    const intervalMs = Math.min(
+      Math.max(250, Math.floor(this.leaseTtlMs / 3)),
+      2_147_483_647,
+    );
     this.leaseGuardTimer = setInterval(() => {
-      if (!this.leaseId) return;
-      try {
-        this.brainStore.renewLease(this.leaseId, this.leaseTtlMs);
-      } catch {
-        // Renewal failure is surfaced by the fenced commit; keep the timer quiet.
-      }
+      const leaseId = this.leaseId;
+      if (!leaseId) return;
+      this.renewLeaseAndRemoteTasks(leaseId);
     }, intervalMs);
     this.leaseGuardTimer.unref?.();
   }
@@ -673,7 +695,7 @@ export class AlwaysOnBrain {
       deltas = await this.withEventSpan(event, () =>
         this.handleEvent(event, abortController.signal),
       );
-      if (!this.brainStore.renewLease(leaseId, this.leaseTtlMs)) {
+      if (!this.renewLeaseAndRemoteTasks(leaseId)) {
         throw new LeaseLostError(`Lease expired before committing event ${event.id}`);
       }
       if (abortController.signal.aborted || this.cancelledEventIds.has(event.id)) {

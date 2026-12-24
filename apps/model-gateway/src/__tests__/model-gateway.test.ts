@@ -12,6 +12,7 @@ import {
   type PoolClock,
 } from '@neeko/model-pool';
 import {
+  assertBoundAddressMatches,
   DEFAULT_MODEL_GATEWAY_HOST,
   DEFAULT_MODEL_GATEWAY_PORT,
   loadModelGatewayConfig,
@@ -297,7 +298,180 @@ describe('@neeko/model-gateway central quota proxy (:4102)', () => {
     expect(cfg.extraHosts).toEqual(['100.64.0.1', '::1']);
   });
 
-  it('listens on the main address plus an extra address and answers GET /health on both', async () => {
+  describe('EXTRA_HOSTS bind-address validation (AUD-27)', () => {
+    it('defaults extra hosts to an empty list when the env is unset', () => {
+      const cfg = loadModelGatewayConfig({});
+      expect(cfg.extraHosts).toEqual([]);
+    });
+
+    it('rejects wildcard IPv4 0.0.0.0 in EXTRA_HOSTS', () => {
+      expect(() =>
+        loadModelGatewayConfig({
+          NEEKO_MODEL_GATEWAY_EXTRA_HOSTS: '0.0.0.0',
+        }),
+      ).toThrow(/wildcard IPv4/i);
+    });
+
+    it('rejects wildcard IPv6 :: in EXTRA_HOSTS', () => {
+      expect(() =>
+        loadModelGatewayConfig({
+          NEEKO_MODEL_GATEWAY_EXTRA_HOSTS: '::',
+        }),
+      ).toThrow(/wildcard ::/i);
+    });
+
+    it('rejects public/global unicast IPs (8.8.8.8, 203.0.113.1)', () => {
+      expect(() =>
+        loadModelGatewayConfig({
+          NEEKO_MODEL_GATEWAY_EXTRA_HOSTS: '8.8.8.8',
+        }),
+      ).toThrow(/public\/global/i);
+      expect(() =>
+        loadModelGatewayConfig({
+          NEEKO_MODEL_GATEWAY_EXTRA_HOSTS: '203.0.113.1',
+        }),
+      ).toThrow(/public\/global/i);
+    });
+
+    it('accepts loopback, Tailscale CGNAT, RFC1918 LAN, IPv6 loopback/ULA/link-local', () => {
+      const cfg = loadModelGatewayConfig({
+        NEEKO_MODEL_GATEWAY_HOST: '127.0.0.1',
+        NEEKO_MODEL_GATEWAY_EXTRA_HOSTS: [
+          '127.0.0.2',
+          '100.64.0.1',
+          '100.104.222.121',
+          '10.0.0.5',
+          '172.16.0.2',
+          '192.168.1.1',
+          '::1',
+          'fd00::1',
+          'fe80::1',
+        ].join(','),
+      });
+      expect(cfg.extraHosts).toEqual([
+        '127.0.0.2',
+        '100.64.0.1',
+        '100.104.222.121',
+        '10.0.0.5',
+        '172.16.0.2',
+        '192.168.1.1',
+        '::1',
+        'fd00::1',
+        'fe80::1',
+      ]);
+    });
+
+    it('rejects the primary host when it is a wildcard or public IP', () => {
+      expect(() =>
+        loadModelGatewayConfig({ NEEKO_MODEL_GATEWAY_HOST: '0.0.0.0' }),
+      ).toThrow(/wildcard IPv4/i);
+      expect(() =>
+        loadModelGatewayConfig({ NEEKO_MODEL_GATEWAY_HOST: '203.0.113.1' }),
+      ).toThrow(/public\/global/i);
+    });
+
+    it('rejects non-canonical IPv4 spellings, hostnames/domains, and IPv6 zone IDs', () => {
+      const bypasses = [
+        '0',
+        '0x0',
+        '0.0',
+        '127.1',
+        '2130706433',
+        '0177.0.0.1',
+        '134744072',
+        'evil.com',
+        'localhost',
+        'box.local',
+        '127.0.0.1.',
+        '127.0.0.01',
+        '::1%eth0',
+      ];
+      for (const host of bypasses) {
+        expect(() =>
+          loadModelGatewayConfig({
+            NEEKO_MODEL_GATEWAY_EXTRA_HOSTS: host,
+          }),
+        ).toThrow(/only canonical IP literals/i);
+      }
+    });
+
+    it('accepts canonical IPv6 only, rejecting expanded/uppercase/non-canonical forms and deprecated site-local', () => {
+      expect(() =>
+        loadModelGatewayConfig({
+          NEEKO_MODEL_GATEWAY_EXTRA_HOSTS: '0:0:0:0:0:0:0:1',
+        }),
+      ).toThrow(/only canonical IP literals/i);
+      expect(() =>
+        loadModelGatewayConfig({
+          NEEKO_MODEL_GATEWAY_EXTRA_HOSTS: 'FD00::1',
+        }),
+      ).toThrow(/only canonical IP literals/i);
+      expect(() =>
+        loadModelGatewayConfig({
+          NEEKO_MODEL_GATEWAY_EXTRA_HOSTS: 'fec0::1',
+        }),
+      ).toThrow(/global\/public IPv6/i);
+      const cfg = loadModelGatewayConfig({
+        NEEKO_MODEL_GATEWAY_HOST: '127.0.0.1',
+        NEEKO_MODEL_GATEWAY_EXTRA_HOSTS: '::1,fd00::1,fe80::1,::ffff:7f00:1',
+      });
+      expect(cfg.extraHosts).toEqual(['::1', 'fd00::1', 'fe80::1', '::ffff:7f00:1']);
+    });
+
+    it('rejects a socket whose actual bound address differs from the requested literal', () => {
+      expect(() =>
+        assertBoundAddressMatches(
+          { address: '0.0.0.0', family: 'IPv4' },
+          '127.0.0.1',
+          'test',
+        ),
+      ).toThrow(/socket bound 0\.0\.0\.0/);
+      expect(() =>
+        assertBoundAddressMatches(undefined, '127.0.0.1', 'test'),
+      ).toThrow(/no address/);
+      expect(() =>
+        assertBoundAddressMatches(
+          { address: '127.0.0.1', family: 'IPv4' },
+          '127.0.0.1',
+          'test',
+        ),
+      ).not.toThrow();
+      // Windows/Node reports IPv4-mapped bind addresses in dotted form; this is
+      // semantically identical to the canonical WHATWG literal accepted above.
+      expect(() =>
+        assertBoundAddressMatches(
+          { address: '::ffff:127.0.0.1', family: 'IPv6' },
+          '::ffff:7f00:1',
+          'test',
+        ),
+      ).not.toThrow();
+      expect(() =>
+        assertBoundAddressMatches(
+          { address: '::ffff:127.0.0.2', family: 'IPv6' },
+          '::ffff:7f00:1',
+          'test',
+        ),
+      ).toThrow(/socket bound ::ffff:127\.0\.0\.2/);
+    });
+  });
+
+  it('accepts a real IPv4-mapped bind whose server.address() is reported in dotted form', async () => {
+      let handle: ModelGatewayServerHandle | null = null;
+      try {
+        handle = await startModelGatewayServer({
+          config: createTestConfig({ host: '::ffff:7f00:1', extraHosts: [] }),
+        });
+        expect(handle).not.toBeNull();
+      } catch (err) {
+        const code = (err as { code?: string } | null)?.code;
+        if (code === 'EADDRNOTAVAIL' || code === 'EINVAL' || code === 'EPROTONOSUPPORT') return;
+        throw err;
+      } finally {
+        if (handle) await handle.close();
+      }
+    });
+
+    it('listens on the main address plus an extra address and answers GET /health on both', async () => {
     const candidates = ['::1', '127.0.0.2'];
     let handle: ModelGatewayServerHandle | null = null;
     let chosenExtra: string | null = null;

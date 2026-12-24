@@ -16,6 +16,7 @@ import {
   SqliteBrainStore,
   StubPersonaProvider,
 } from '../index.js';
+import { TEST_LEASE_TTL_MS } from './test-lease.js';
 
 describe('@neeko/brain core loop', () => {
   let tmpDir: string;
@@ -153,6 +154,7 @@ describe('@neeko/brain core loop', () => {
       memoryStore,
       clock,
       workerId: 'worker-timers',
+      leaseTtlMs: TEST_LEASE_TTL_MS,
     });
     await brain.start();
 

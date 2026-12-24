@@ -78,7 +78,7 @@ import {
   type TurnReplyStats,
 } from './turn-stats.js';
 import { expressWithGuardrails, StubPersonaProvider } from './persona.js';
-import { projectSessionUpdate } from './projection-bus.js';
+import { emitSessionProjection, projectSessionUpdate } from './projection-bus.js';
 import {
   MilestoneNarrationQueue,
   appendAffectiveResidueEpisode,
@@ -88,6 +88,7 @@ import {
   type MilestoneNarrationRequest,
 } from './projection-subscribers.js';
 import { RemoteTaskCoordinator, type RemoteTaskNotifyMessage } from './remote-task-coordinator.js';
+import { SELF_EVO_START_APPROVAL_ACTION_TYPE } from './self-evo-guard.js';
 import type { SessionMilestoneEvent, SessionMonitor } from './session-monitor.js';
 import { loadToolRoutingDocument, type SoulLoadResult } from './soul-loader.js';
 import {
@@ -100,6 +101,11 @@ import {
   syncChangedUserNotesFts,
 } from './memory-context.js';
 import { runImMindReasoner } from './mind-reasoner.js';
+import {
+  CANDIDATE_FILE_SHA256_FIELD,
+  computeCandidateFileSha256,
+  resolveSafeImportRegularFile,
+} from './import-candidates.js';
 import {
   buildIntrospectionContext,
   cancelResolvedOpenLoopsFromText,
@@ -136,6 +142,11 @@ export interface GovernedBrainOptions extends AlwaysOnBrainOptions {
   readonly autoResumeAfterApproval?: boolean;
   /** Hard wall-clock deadline for Stage A of a `user_im` turn (default 45_000ms; 0 disables). */
   readonly userImTurnDeadlineMs?: number;
+  /**
+   * Allowed import roots for `memory.import_candidates` approval creation.
+   * Empty/absent => no disk read during approval creation (execution fails closed).
+   */
+  readonly allowedImportRoots?: readonly string[];
 }
 
 const DEFAULT_APPROVAL_TTL_MS = 24 * 60 * 60_000;
@@ -276,6 +287,7 @@ export class GovernedBrain extends AlwaysOnBrain {
   private readonly userImTurnDeadlineMs: number;
   private readonly resolveApprovalTakeoverUrl?: GovernedBrainOptions['resolveApprovalTakeoverUrl'];
   private readonly autoResumeAfterApproval: boolean;
+  private readonly allowedImportRoots: readonly string[];
   private readonly mindStrategy: MindReasonerStrategy;
   protected readonly dailyUsdBudgetMicros: number | null;
   protected readonly projectionBus: UnifiedProjectionBusPort | null;
@@ -293,6 +305,7 @@ export class GovernedBrain extends AlwaysOnBrain {
       options.actionRegistry ??
       new BuiltinActionRegistry({ memoryStore: this.memoryStore, brainStore: this.brainStore });
     this.remoteTasks = options.remoteTaskCoordinator ?? null;
+    this.allowedImportRoots = options.allowedImportRoots ?? [];
     this.toolRoutingLoaderFn =
       options.toolRoutingLoader ?? (() => loadToolRoutingDocument(options.toolRoutingPath));
     this.outboxDispatcher = new OutboxDispatcher({
@@ -301,6 +314,47 @@ export class GovernedBrain extends AlwaysOnBrain {
       clock: this.clock,
       timezone: this.timezone,
     });
+    if (this.remoteTasks) {
+      // D1 ACK boundary: coordinator considers the alert handed_off only after
+      // this durable outbox row exists. emitDeltas is best-effort delivery to
+      // the reverse pusher and never upgrades the ACK to user-visible.
+      this.remoteTasks.setApprovalForwardAlertDelivery(async (alert) => {
+        const result = await this.outboxDispatcher.dispatchOnceByEventId({
+          eventId: alert.eventId,
+          content: alert.summary,
+          topicKey: `approval_forward_alert:${alert.jobId}`,
+          priority: 'high',
+          metadata: {
+            approvalForwardAlert: true,
+            jobId: alert.jobId,
+            domain: alert.domain,
+            artifactRefs: alert.artifactRefs,
+            errorMessage: alert.errorMessage,
+            feishuCard: {
+              title: '远程审批拒绝转发告警',
+              markdown: `**任务**：\`${alert.jobId}\`\n**说明**：${alert.summary}`,
+              template: 'red',
+            },
+          },
+        });
+        if (!result.duplicate) {
+          try {
+            await this.emitDeltas([
+              {
+                kind: 'outbox.message',
+                message: result.message,
+                timestamp: this.clock.nowIso(),
+              },
+            ]);
+          } catch (err) {
+            console.warn(
+              `[brain] approval forward alert delta emit failed after outbox persistence: ${err instanceof Error ? err.message : String(err)}`,
+            );
+          }
+        }
+        return { ack: 'outbox_persisted' as const };
+      });
+    }
     this.milestoneQueue = new MilestoneNarrationQueue({
       brainStore: this.brainStore,
       clock: this.clock,
@@ -778,8 +832,18 @@ export class GovernedBrain extends AlwaysOnBrain {
     this.brainStore.setSystemState(INJECTION_LOCK_STATE_KEY, nextUntil);
   }
 
+  /** D2: coordinator ledger mutations must stop if this worker no longer owns
+   * the single Brain lease. Uses the existing renewLease fencing path. */
+  public hasActiveLease(): boolean {
+    if (!this.leaseId) return false;
+    return this.renewLeaseAndRemoteTasks(this.leaseId);
+  }
+
   private assertActiveLeaseForOutbox(): void {
-    if (this.leaseId && !this.brainStore.renewLease(this.leaseId, this.leaseTtlMs)) {
+    if (!this.leaseId) {
+      throw new LeaseLostError('Worker lease is not held before dispatching outbox');
+    }
+    if (!this.renewLeaseAndRemoteTasks(this.leaseId)) {
       throw new LeaseLostError('Lease expired before dispatching outbox');
     }
   }
@@ -1908,22 +1972,30 @@ export class GovernedBrain extends AlwaysOnBrain {
 
     const result = await this.remoteTasks.handleTaskEvent(event.payload, notify);
 
-    const jobId =
-      result.task?.jobId ??
-      (typeof event.payload.jobId === 'string' && event.payload.jobId.length > 0
-        ? event.payload.jobId
-        : null);
-    if (jobId && result.task) {
-      const linkedSession = this.brainStore.getAgentSessionByJobId(jobId);
+    // AUD-18: only project the session when the callback was actually applied
+    // by the state machine. A hostId conflict returns the pre-existing task
+    // with `applied: false`; re-projecting it would still be harmless, but
+    // gating on `applied` keeps non-applied callbacks out of session side
+    // effects. The raw provenance episode above is intentionally preserved.
+    if (result.applied && result.task) {
+      const linkedSession =
+        result.session ?? this.brainStore.getAgentSessionByJobId(result.task.jobId);
       if (linkedSession) {
-        projectSessionUpdate(this.brainStore, this.projectionBus, linkedSession.sessionId, {
-          status: result.task.status,
-          summary: result.task.summary,
-          approvalId: result.task.approvalId ?? null,
-          artifactRefs: result.task.artifactRefs,
-          errorMessage: result.task.errorMessage ?? null,
-          updatedAt: nowIso,
-        });
+        if (result.sessionReconciled && result.session) {
+          // The store reconciled failed/cancelled atomically inside the same
+          // transaction; emit the projection event instead of trying to
+          // re-update an already-terminal session.
+          emitSessionProjection(this.projectionBus, result.session, { timestamp: nowIso });
+        } else {
+          projectSessionUpdate(this.brainStore, this.projectionBus, linkedSession.sessionId, {
+            status: result.task.status,
+            summary: result.task.summary,
+            approvalId: result.task.approvalId ?? null,
+            artifactRefs: result.task.artifactRefs,
+            errorMessage: result.task.errorMessage ?? null,
+            updatedAt: nowIso,
+          });
+        }
       }
       if (result.applied && isTerminalRemoteTaskStatus(result.task.status)) {
         appendRemoteTaskTerminalEpisode(this.brainStore, {
@@ -2036,6 +2108,13 @@ export class GovernedBrain extends AlwaysOnBrain {
       return [];
     }
 
+    // T2 fail-closed isolation: L3 self-evo control-plane approvals are consumed
+    // exclusively by SelfEvoOrchestrator.startDevRun (argsSha256 + CAS). The
+    // generic approval_decision chain must not claim CAS, reject, or mutate them.
+    if (existing.actionType === SELF_EVO_START_APPROVAL_ACTION_TYPE) {
+      return [];
+    }
+
     const deltas: BrainDeltaEvent[] = [];
     let moodState = (await this.memoryStore.loadLiveMoodState(this.clock)).state;
     let decisionRecord: {
@@ -2044,6 +2123,7 @@ export class GovernedBrain extends AlwaysOnBrain {
       executionError?: string;
     } | null = null;
     let remoteApprovalTask: RemoteTask | null = null;
+    let remoteApprovalSessionReconciled = false;
 
     if (decision === 'rejected') {
       const rejectedOk = this.brainStore.rejectApprovalIfPending(approvalId, nowIso);
@@ -2084,10 +2164,19 @@ export class GovernedBrain extends AlwaysOnBrain {
       }
 
       // Phase 3 (#37): tell the remote host the owner rejected, so the parked
-      // task can settle there too (failures are logged inside the coordinator).
+      // task can settle there too. AUD-26c: a failed forward is retried in-call
+      // and durably by reconcileActiveTasks(); persist the failure in the
+      // decision episode instead of silently leaving the task parked to TTL.
       if (rejected && this.remoteTasks && RemoteTaskCoordinator.isMcpHostApproval(rejected)) {
         const forwarded = await this.remoteTasks.forwardApprovalDecision(rejected, 'rejected');
         remoteApprovalTask = forwarded.task;
+        remoteApprovalSessionReconciled = forwarded.sessionReconciled ?? false;
+        if (!forwarded.forwarded) {
+          decisionRecord = {
+            decision: 'rejected',
+            executionError: forwarded.error ?? 'remote_approval_forward_failed',
+          };
+        }
       }
 
       const beforeRejectedMood = moodState;
@@ -2180,6 +2269,7 @@ export class GovernedBrain extends AlwaysOnBrain {
       if (this.remoteTasks && RemoteTaskCoordinator.isMcpHostApproval(existing)) {
         const forwarded = await this.remoteTasks.forwardApprovalDecision(existing, 'approved');
         remoteApprovalTask = forwarded.task;
+        remoteApprovalSessionReconciled = forwarded.sessionReconciled ?? false;
         execResult = forwarded.forwarded
           ? { success: true, data: { summary: '审批已回传远程主机，任务继续执行' } }
           : { success: false, error: 'tasks.approve_forward_failed' };
@@ -2369,14 +2459,20 @@ export class GovernedBrain extends AlwaysOnBrain {
     if (remoteApprovalTask) {
       const linkedSession = this.brainStore.getAgentSessionByJobId(remoteApprovalTask.jobId);
       if (linkedSession) {
-        projectSessionUpdate(this.brainStore, this.projectionBus, linkedSession.sessionId, {
-          status: remoteApprovalTask.status,
-          summary: remoteApprovalTask.summary,
-          approvalId: remoteApprovalTask.approvalId ?? null,
-          artifactRefs: remoteApprovalTask.artifactRefs,
-          errorMessage: remoteApprovalTask.errorMessage ?? null,
-          updatedAt: this.clock.nowIso(),
-        });
+        if (remoteApprovalSessionReconciled) {
+          emitSessionProjection(this.projectionBus, linkedSession, {
+            timestamp: this.clock.nowIso(),
+          });
+        } else {
+          projectSessionUpdate(this.brainStore, this.projectionBus, linkedSession.sessionId, {
+            status: remoteApprovalTask.status,
+            summary: remoteApprovalTask.summary,
+            approvalId: remoteApprovalTask.approvalId ?? null,
+            artifactRefs: remoteApprovalTask.artifactRefs,
+            errorMessage: remoteApprovalTask.errorMessage ?? null,
+            updatedAt: this.clock.nowIso(),
+          });
+        }
       }
     }
 
@@ -3360,6 +3456,32 @@ export class GovernedBrain extends AlwaysOnBrain {
               }
             }
 
+            // 导入类审批在建单时记录候选文件字节摘要，供执行侧比对审批后文件是否被改。
+            // 无论摘要是否可得，必须先剔除调用方自报的 candidateFileSha256，绝不信任来自
+            // tc.arguments 的摘要；且仅在白名单非空、路径安全、目标是真实普通文件时才读盘。
+            let approvalPayload: Record<string, unknown> = tc.arguments;
+            if (tc.name === 'memory.import_candidates') {
+              const sanitizedArguments: Record<string, unknown> = { ...tc.arguments };
+              delete sanitizedArguments[CANDIDATE_FILE_SHA256_FIELD];
+              approvalPayload = sanitizedArguments;
+              if (
+                typeof tc.arguments.candidateFile === 'string' &&
+                this.allowedImportRoots.length > 0
+              ) {
+                try {
+                  const safeImportFile = resolveSafeImportRegularFile(
+                    tc.arguments.candidateFile,
+                    this.allowedImportRoots,
+                  );
+                  approvalPayload = {
+                    ...sanitizedArguments,
+                    [CANDIDATE_FILE_SHA256_FIELD]: computeCandidateFileSha256(safeImportFile),
+                  };
+                } catch {
+                  // 摘要不可得时保留已剔除调用方摘要的 payload；执行侧会因缺少摘要 fail-closed 拒绝。
+                }
+              }
+            }
             const approvalRecord: StoredApprovalRecord = {
               id: approvalId,
               actionType: tc.name,
@@ -3376,7 +3498,7 @@ export class GovernedBrain extends AlwaysOnBrain {
               taskProgressId: taskId,
               sourceEventId: event.id,
               ...(takeoverUrl ? { takeoverUrl } : {}),
-              payload: tc.arguments,
+              payload: approvalPayload,
             };
             this.addSpanEvent('neeko.approval.proposed', {
               [ATTR.GEN_AI_TOOL_NAME]: tc.name,

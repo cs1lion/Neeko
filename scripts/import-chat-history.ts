@@ -11,10 +11,11 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { FileMemoryStore } from '../packages/memory/src/memory-store.js';
 import { SqliteBrainStore } from '../apps/brain/src/brain-store.js';
+import { CANDIDATE_FILE_SHA256_FIELD } from '../apps/brain/src/import-candidates.js';
 import {
   ChatImportError,
   IMPORT_LIMITS,
@@ -118,8 +119,11 @@ async function runStage(options: Record<string, string>): Promise<void> {
   if (!inputFile) fail('缺少 --in <候选 JSONL 文件路径>');
 
   let candidates: ImportCandidate[];
+  let candidateFileSha256: string;
   try {
-    const raw = fs.readFileSync(inputFile, 'utf8');
+    const rawBuffer = fs.readFileSync(inputFile);
+    candidateFileSha256 = createHash('sha256').update(rawBuffer).digest('hex');
+    const raw = rawBuffer.toString('utf8');
     candidates = parseCandidateJsonl(raw);
   } catch (err) {
     if (err instanceof ChatImportError) fail(err.message, err.cause);
@@ -127,14 +131,18 @@ async function runStage(options: Record<string, string>): Promise<void> {
   }
 
   const dataRoot = resolveRepoDataDir(options['data-dir']?.trim() || process.env.NEEKO_DATA_DIR, repoRoot);
-  const memoryStore = new FileMemoryStore({ rootDir: path.join(dataRoot, 'memory') });
-  await memoryStore.init();
-
   const brainDbPath = path.join(dataRoot, 'brain', 'brain.sqlite');
   const brainStore = new SqliteBrainStore({ dbPath: brainDbPath });
   brainStore.init();
+  const leaseId = brainStore.acquireLease('import-chat-history-stage', 60_000);
+  if (!leaseId) {
+    brainStore.close();
+    fail('在线 Brain 正在运行，请停机后重试');
+  }
 
   try {
+    const memoryStore = new FileMemoryStore({ rootDir: path.join(dataRoot, 'memory') });
+    await memoryStore.init();
     const nowIso = new Date().toISOString();
     const approvalId = `appr_import_${randomUUID()}`;
     const taskId = `task_import_${approvalId.slice(-8)}`;
@@ -166,7 +174,11 @@ async function runStage(options: Record<string, string>): Promise<void> {
       },
       taskProgressId: taskId,
       sourceEventId: null,
-      payload: { source: 'import_stage', candidateCount: candidates.length },
+      payload: {
+        source: 'import_stage',
+        candidateCount: candidates.length,
+        [CANDIDATE_FILE_SHA256_FIELD]: candidateFileSha256,
+      },
     });
 
     console.log(
@@ -174,6 +186,7 @@ async function runStage(options: Record<string, string>): Promise<void> {
     );
     console.log(`[import-chat-history] 未审批前不会写入任何记忆；审批通过后由 brain 动作执行落地。`);
   } finally {
+    brainStore.releaseLease(leaseId);
     brainStore.close();
   }
 }

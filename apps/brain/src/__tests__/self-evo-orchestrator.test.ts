@@ -1,3 +1,4 @@
+import { acquireTestLease } from './test-lease.js';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -81,6 +82,7 @@ describe('Wave 3 · Slice 3B — SelfEvoOrchestrator', () => {
     clock = createFixedClock('2026-12-14T10:00:00.000Z');
     store = new SqliteBrainStore({ dbPath, clock });
     store.init();
+    acquireTestLease(store);
     execPort = new MockExecutionPort();
     prPort = new MockPrPort();
     bus = new UnifiedProjectionBus();
@@ -249,6 +251,7 @@ describe('Wave 3 · Slice 3B — SelfEvoOrchestrator', () => {
     store.close();
     const reopened = new SqliteBrainStore({ dbPath, clock });
     reopened.init();
+    acquireTestLease(reopened);
     store = reopened;
 
     const orchAfterReopen = makeOrchestrator({ brainStore: reopened });
@@ -270,7 +273,7 @@ describe('Wave 3 · Slice 3B — SelfEvoOrchestrator', () => {
       summary: 'Adapter returns the real sandbox branch',
       targetPaths: ['docs/CURRENT_STATE.md'],
     });
-    const running = await orch.startDevRun(proposed.run.runId, { ownerApproved: true });
+    const running = await orch.startDevRun(proposed.run.runId);
 
     expect(running.branchName).toBe('neeko-evo/job_evo_1');
     expect(execPort.calls[0]?.branchName).toBe(`neeko-evo/${proposed.run.runId}`);
@@ -287,7 +290,7 @@ describe('Wave 3 · Slice 3B — SelfEvoOrchestrator', () => {
       targetPaths: ['docs/CURRENT_STATE.md'],
     });
 
-    await expect(orch.startDevRun(proposed.run.runId, { ownerApproved: true })).rejects.toThrow(
+    await expect(orch.startDevRun(proposed.run.runId)).rejects.toThrow(
       /pr_branch_not_self_evo/,
     );
     expect(orch.getRun(proposed.run.runId)?.state).toBe('ABORTED');
@@ -304,7 +307,7 @@ describe('Wave 3 · Slice 3B — SelfEvoOrchestrator', () => {
       summary: 'Caller must confirm the branch created for this run',
       targetPaths: ['docs/CURRENT_STATE.md'],
     });
-    const running = await orch.startDevRun(proposed.run.runId, { ownerApproved: true });
+    const running = await orch.startDevRun(proposed.run.runId);
 
     await expect(
       orch.openPullRequest(running.runId, {
@@ -594,7 +597,7 @@ describe('Wave 3 · Slice 3B — SelfEvoOrchestrator', () => {
     expect(prPort.calls).toHaveLength(0);
   });
 
-  it('requires ownerApproved=true for L3 runs (DeferredApproval gate)', async () => {
+  it('requires a bound DeferredApproval approvalId for L3 runs (T2)', async () => {
     const orch = makeOrchestrator();
 
     const proposed = orch.detectAndPropose({
@@ -605,6 +608,7 @@ describe('Wave 3 · Slice 3B — SelfEvoOrchestrator', () => {
     });
     expect(proposed.accepted).toBe(true);
     expect(proposed.run.tier).toBe('L3');
+    expect(proposed.run.approvalId).toMatch(/^appr_self_evo_/);
 
     await expect(orch.startDevRun(proposed.run.runId)).rejects.toThrow(
       /l3_owner_approval_required/,
@@ -613,12 +617,11 @@ describe('Wave 3 · Slice 3B — SelfEvoOrchestrator', () => {
     expect(orch.getRun(proposed.run.runId)?.state).toBe('PROPOSED');
 
     const started = await orch.startDevRun(proposed.run.runId, {
-      ownerApproved: true,
-      approvalId: 'appr_l3_001',
+      approvalId: proposed.run.approvalId!,
     });
     expect(started.state).toBe('DEV_RUNNING');
     expect(started.ownerApproved).toBe(true);
-    expect(started.approvalId).toBe('appr_l3_001');
+    expect(started.approvalId).toBe(proposed.run.approvalId);
     expect(execPort.calls).toHaveLength(1);
   });
 

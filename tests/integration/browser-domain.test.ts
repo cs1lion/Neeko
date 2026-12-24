@@ -68,8 +68,38 @@ interface RegisteredRoute {
   readonly handler: (route: RouteLike) => void;
 }
 
+interface FakeWebSocketRouteHandle {
+  readonly urlValue: string;
+  connected: boolean;
+  closed: boolean;
+  url(): string;
+  connectToServer(): void;
+  close(options?: { code?: number; reason?: string }): Promise<void>;
+}
+
+function fakeWebSocket(url: string): FakeWebSocketRouteHandle {
+  return {
+    urlValue: url,
+    connected: false,
+    closed: false,
+    url: () => url,
+    connectToServer() {
+      this.connected = true;
+    },
+    async close() {
+      this.closed = true;
+    },
+  };
+}
+
+interface RegisteredWebSocketRoute {
+  readonly pattern: string | RegExp | ((url: URL) => boolean);
+  readonly handler: (ws: FakeWebSocketRouteHandle) => Promise<void> | void;
+}
+
 class FakeContext implements BrowserContextLike {
   public readonly routes: RegisteredRoute[] = [];
+  public readonly wsRoutes: RegisteredWebSocketRoute[] = [];
   public readonly page = new FakePage();
   public closeCalls = 0;
 
@@ -79,6 +109,13 @@ class FakeContext implements BrowserContextLike {
 
   public async route(pattern: string, handler: (route: RouteLike) => void): Promise<void> {
     this.routes.push({ pattern, handler });
+  }
+
+  public async routeWebSocket(
+    pattern: string | RegExp | ((url: URL) => boolean),
+    handler: (ws: FakeWebSocketRouteHandle) => Promise<void> | void,
+  ): Promise<void> {
+    this.wsRoutes.push({ pattern, handler });
   }
 
   public async close(): Promise<void> {
@@ -217,6 +254,20 @@ describe('browser domain hardening', () => {
     guard(blank.route);
     await flushMicrotasks();
     expect(blank.continueCalls()).toBe(1);
+
+    // Page-internal WebSockets get the same policy: intranet/loopback blocked,
+    // public wss allowed through to the real server connection.
+    expect(context.wsRoutes).toHaveLength(1);
+    const wsGuard = context.wsRoutes[0]!.handler;
+    const internalWs = fakeWebSocket('ws://127.0.0.1:4200/mcp');
+    await wsGuard(internalWs);
+    expect(internalWs.connected).toBe(false);
+    expect(internalWs.closed).toBe(true);
+
+    const publicWs = fakeWebSocket('wss://example.com/socket');
+    await wsGuard(publicWs);
+    expect(publicWs.connected).toBe(true);
+    expect(publicWs.closed).toBe(false);
   });
 
   it('rejects a public URL that redirects into a link-local/metadata address', async () => {
@@ -276,6 +327,7 @@ describe('browser domain hardening', () => {
     expect(context.closeCalls).toBe(1);
     expect(context.page.closed).toBe(true);
     expect(context.routes).toHaveLength(1);
+    expect(context.wsRoutes).toHaveLength(1);
   });
 });
 

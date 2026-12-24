@@ -15,7 +15,9 @@ import { obj, str } from '@earendil-works/pi-schema';
 import { createFixedClock } from '@neeko/protocol';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
+  assertLocalDiskWalPath,
   createTestDurableDriver,
+  openLocalWalIndexDb,
   PiDurableSessionDriver,
   resolveDriverIndexDbPath,
   resolveModelPricing,
@@ -122,6 +124,28 @@ describe('Durable session flow (pi-durable@1.10.0 + cross-container protocol)', 
   afterEach(async () => {
     await fsp.rm(tmpDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }, 30_000);
+
+  it('AUD-21: WAL local-disk boundary enables wal on local temp disk and rejects UNC/URL paths', () => {
+    const indexDbPath = resolveDriverIndexDbPath(path.join(tmpDir, 'pi-state', 'sessions.sqlite'));
+    const db = openLocalWalIndexDb(indexDbPath);
+    try {
+      const row = db.prepare('PRAGMA journal_mode').get() as { readonly journal_mode?: string };
+      expect(row.journal_mode?.toLowerCase()).toBe('wal');
+      // WAL sidecar files stay next to the local index DB.
+      expect(fs.existsSync(indexDbPath)).toBe(true);
+    } finally {
+      db.close();
+    }
+
+    for (const networkPath of [
+      '\\\\fileserver\\share\\neeko\\sessions.sqlite',
+      '//fileserver/share/neeko/sessions.sqlite',
+      'file:///tmp/neeko/sessions.sqlite',
+    ]) {
+      expect(() => assertLocalDiskWalPath(networkPath)).toThrow(/wal_requires_local_disk/);
+    }
+    expect(assertLocalDiskWalPath(indexDbPath)).toBe(path.resolve(indexDbPath));
+  });
 
   it('supports 2 concurrent durable sessions isolated in separate dirs over HTTP', async () => {
     const clock = createFixedClock('2026-12-13T10:00:00.000Z');
@@ -313,6 +337,113 @@ describe('Durable session flow (pi-durable@1.10.0 + cross-container protocol)', 
     }
   });
 
+  it('T10: steer issued right after running waits for the in-flight /sessions start before POST /send', async () => {
+    const clock = createFixedClock('2026-12-13T10:11:00.000Z');
+    const wsRoot = path.join(tmpDir, 'ws-steer-gate');
+    const stateDir = path.join(tmpDir, 'state-steer-gate');
+    const token = 'durable-flow-token-123456';
+
+    let releaseStart!: () => void;
+    const startGate = new Promise<void>((resolve) => {
+      releaseStart = resolve;
+    });
+    let sessionId = '';
+    let startCompleted = false;
+    let sessionExited = false;
+    const order: string[] = [];
+
+    const jsonResponse = (status: number, body: unknown): Response =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { 'content-type': 'application/json' },
+      });
+    const snapshot = (status: 'running' | 'exited') => ({
+      sessionId,
+      status,
+      tail: '',
+      summary: status === 'exited' ? 'steered session finished' : '会话已启动',
+      artifactRefs: [],
+      pendingApproval: null,
+      exitCode: status === 'exited' ? 0 : null,
+      startedAt: '2026-12-13T10:11:00.000Z',
+      updatedAt: '2026-12-13T10:11:00.000Z',
+      endedAt: status === 'exited' ? '2026-12-13T10:11:00.000Z' : null,
+    });
+
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = init?.method ?? 'GET';
+      const pathname = new URL(url).pathname;
+      if (method === 'POST' && pathname === '/sessions') {
+        sessionId = (JSON.parse(String(init?.body ?? '{}')) as { sessionId: string }).sessionId;
+        order.push('POST /sessions begin');
+        await startGate;
+        startCompleted = true;
+        order.push('POST /sessions respond');
+        return jsonResponse(200, { accepted: true, ...snapshot('running') });
+      }
+      if (method === 'POST' && pathname === `/sessions/${sessionId}/send`) {
+        order.push(`POST /send startCompleted=${startCompleted}`);
+        if (!startCompleted) {
+          return jsonResponse(404, { accepted: false, error: 'session_not_found' });
+        }
+        sessionExited = true;
+        return jsonResponse(200, { accepted: true, sessionId, mode: 'steer' });
+      }
+      if (method === 'GET' && pathname === `/sessions/${sessionId}`) {
+        return jsonResponse(200, snapshot(sessionExited ? 'exited' : 'running'));
+      }
+      return jsonResponse(404, { error: 'not_found' });
+    };
+
+    const runner = new RemoteSandboxCodingRunner({
+      baseUrl: 'http://127.0.0.1:4210',
+      token,
+      pollIntervalMs: 10,
+      useDurableSessions: true,
+      fetchImpl,
+    });
+    const jm = new JobManager({
+      hostId: 'sim-box-steer-gate',
+      runner,
+      clock,
+      stateDir,
+      workspaceDir: wsRoot,
+    });
+
+    try {
+      const sub = jm.submit({
+        requestId: 'req_steer_gate_1',
+        toolName: 'coding.run_task',
+        domain: 'coding',
+        arguments: { prompt: 'run initial analysis' },
+      });
+      expect(jm.getStatus(sub.jobId)?.status).toBe('running');
+      await waitUntil(() => order.includes('POST /sessions begin'));
+
+      // The job is observable as `running` while POST /sessions is still pending in the sandbox.
+      const steerPromise = jm.steer(sub.jobId, 'prioritize regression tests');
+      // Old code dispatches POST /send synchronously here against an uncreated session
+      // (startCompleted=false -> HTTP 404 -> accepted:false).
+      const sendDispatchedBeforeStart = order.some((entry) => entry.startsWith('POST /send'));
+      releaseStart();
+      const ack = await steerPromise;
+
+      expect(sendDispatchedBeforeStart).toBe(false);
+      expect(ack.accepted).toBe(true);
+      expect(order).toEqual([
+        'POST /sessions begin',
+        'POST /sessions respond',
+        'POST /send startCompleted=true',
+      ]);
+
+      await waitUntil(() => jm.getStatus(sub.jobId)?.status === 'completed');
+      await jm.close();
+    } finally {
+      releaseStart();
+    }
+  });
+
   it('survives true dual-side sandbox + JobManager restart on shared sessions.sqlite with zero duplicate side effects', async () => {
     const clock = createFixedClock('2026-12-13T10:15:00.000Z');
     const wsRoot = path.join(tmpDir, 'ws-rec');
@@ -451,6 +582,68 @@ describe('Durable session flow (pi-durable@1.10.0 + cross-container protocol)', 
       if (worker2) {
         await worker2.close();
       }
+    }
+  });
+
+  it('converges a restarted durable session with a missing active submission to failed (AUD-21)', async () => {
+    const wsRoot = path.join(tmpDir, 'ws-aud21');
+    const dbPath = path.join(tmpDir, 'pi-state-aud21', 'sessions.sqlite');
+    const sessionId = 'aud21-missing-submission';
+
+    // Seed a real conversation + submission + persisted index record, then
+    // simulate vendor-side cleanup: keep the conversation, drop the active
+    // submission so both restart lookups miss, and force the index record back
+    // to an active running state.
+    const driver1 = createTestDurableDriver({ dbPath, workspaceRoot: wsRoot });
+    try {
+      await driver1.startSession({ sessionId, prompt: 'restart convergence audit' });
+    } finally {
+      await driver1.close();
+    }
+
+    const vendorDb = new DatabaseSync(dbPath);
+    try {
+      const convRow = vendorDb
+        .prepare('SELECT id FROM neeko_conversations ORDER BY id DESC LIMIT 1')
+        .get() as { id: number } | undefined;
+      if (convRow) {
+        vendorDb.prepare('DELETE FROM neeko_submissions WHERE conversation_id = ?').run(convRow.id);
+      }
+    } finally {
+      vendorDb.close();
+    }
+
+    const indexDb = new DatabaseSync(resolveDriverIndexDbPath(dbPath));
+    try {
+      indexDb
+        .prepare(
+          'UPDATE neeko_driver_sessions SET status = ?, ended_at = NULL, error = NULL, exit_code = NULL, pending_approval_json = NULL WHERE session_id = ?',
+        )
+        .run('running', sessionId);
+    } finally {
+      indexDb.close();
+    }
+
+    const driver2 = createTestDurableDriver({ dbPath, workspaceRoot: wsRoot });
+    try {
+      const snap2 = await driver2.getSession(sessionId);
+      expect(snap2).not.toBeNull();
+      expect(snap2!.status).toBe('failed');
+      expect(snap2!.error).toBe('submission_not_found_after_restart');
+      expect(snap2!.endedAt).toBeTruthy();
+    } finally {
+      await driver2.close();
+    }
+
+    // The terminal state must be persisted, not revived on a second restart.
+    const driver3 = createTestDurableDriver({ dbPath, workspaceRoot: wsRoot });
+    try {
+      const snap3 = await driver3.getSession(sessionId);
+      expect(snap3).not.toBeNull();
+      expect(snap3!.status).toBe('failed');
+      expect(snap3!.error).toBe('submission_not_found_after_restart');
+    } finally {
+      await driver3.close();
     }
   });
 
@@ -1415,6 +1608,396 @@ describe('Durable session flow (pi-durable@1.10.0 + cross-container protocol)', 
     }
   });
 
+  it('T4: write/edit touching existing high-risk file patterns require approval while normal edits proceed', async () => {
+    const wsRoot = path.join(tmpDir, 'ws-highrisk-write');
+    await fsp.mkdir(path.join(wsRoot, 'nested'), { recursive: true });
+    const securityFile = path.join(wsRoot, 'nested', 'security.ts');
+    await fsp.writeFile(securityFile, 'export const guard = true;\n', 'utf8');
+    const normalFile = path.join(wsRoot, 'notes.txt');
+
+    const prevBaseUrl = process.env.NEEKO_CODING_MODEL_BASE_URL;
+    const prevModelId = process.env.NEEKO_CODING_MODEL_ID;
+
+    const withScenarioDriver = async <T,>(
+      sessionId: string,
+      toolName: 'write' | 'edit',
+      toolArgs: Record<string, unknown>,
+      run: (driver: PiDurableSessionDriver) => Promise<T>,
+    ): Promise<T> => {
+      let completionCalls = 0;
+      const mockOpenAiServer = http.createServer((req, res) => {
+        if (req.method === 'POST' && req.url === '/v1/chat/completions') {
+          completionCalls += 1;
+          req.resume();
+          req.on('end', () => {
+            res.writeHead(200, { 'content-type': 'application/json' });
+            if (completionCalls === 1) {
+              res.end(
+                JSON.stringify({
+                  choices: [
+                    {
+                      finish_reason: 'tool_calls',
+                      message: {
+                        content: null,
+                        tool_calls: [
+                          {
+                            id: `call_t4_${sessionId}`,
+                            type: 'function',
+                            function: { name: toolName, arguments: JSON.stringify(toolArgs) },
+                          },
+                        ],
+                      },
+                    },
+                  ],
+                  usage: { prompt_tokens: 20, completion_tokens: 10, total_tokens: 30 },
+                }),
+              );
+              return;
+            }
+            res.end(
+              JSON.stringify({
+                choices: [{ finish_reason: 'stop', message: { content: 'completed' } }],
+                usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+              }),
+            );
+          });
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+
+      await new Promise<void>((resolve) => {
+        mockOpenAiServer.listen(0, '127.0.0.1', () => resolve());
+      });
+      const addr = mockOpenAiServer.address();
+      if (!addr || typeof addr === 'string') {
+        throw new Error('mockOpenAiServer failed to bind');
+      }
+      process.env.NEEKO_CODING_MODEL_BASE_URL = `http://127.0.0.1:${addr.port}/v1`;
+      process.env.NEEKO_CODING_MODEL_ID = 'gpt-4o-mini';
+
+      const driver = new PiDurableSessionDriver({
+        dbPath: path.join(tmpDir, 't4-highrisk-write', `${sessionId}.sqlite`),
+        workspaceRoot: wsRoot,
+        enableCodingTools: true,
+      });
+      try {
+        await driver.startSession({ sessionId, prompt: `T4 ${toolName}` });
+        return await run(driver);
+      } finally {
+        await driver.close();
+        await new Promise<void>((resolve) => mockOpenAiServer.close(() => resolve()));
+        if (prevBaseUrl === undefined) delete process.env.NEEKO_CODING_MODEL_BASE_URL;
+        else process.env.NEEKO_CODING_MODEL_BASE_URL = prevBaseUrl;
+        if (prevModelId === undefined) delete process.env.NEEKO_CODING_MODEL_ID;
+        else process.env.NEEKO_CODING_MODEL_ID = prevModelId;
+      }
+    };
+
+    // 1) `write` to a high-risk file pattern must park for approval, then apply after approval.
+    await withScenarioDriver(
+      'sess_t4_write_security',
+      'write',
+      { path: path.join(wsRoot, 'nested', 'security.ts'), content: 'export const guard = false;\n' },
+      async (driver) => {
+        await waitUntilAsync(async () => {
+          const snap = await driver.getSession('sess_t4_write_security');
+          return snap?.status === 'waiting_approval' || snap?.status === 'exited';
+        }, 8_000);
+        const parked = await driver.getSession('sess_t4_write_security');
+        expect(parked?.status).toBe('waiting_approval');
+        expect(parked?.pendingApproval?.actionType).toBe('security.core_touch');
+        expect(parked?.pendingApproval?.riskLevel).toBe('high');
+        expect(parked?.pendingApproval?.target).toContain('security.ts');
+
+        const approved = await driver.deliverApprovalSignal(
+          'sess_t4_write_security',
+          parked!.pendingApproval!.approvalId,
+          'approved',
+        );
+        expect(approved).toBe(true);
+        await waitUntilAsync(async () => {
+          const snap = await driver.getSession('sess_t4_write_security');
+          return snap?.status === 'exited';
+        }, 8_000);
+        expect(await fsp.readFile(securityFile, 'utf8')).toBe('export const guard = false;\n');
+      },
+    );
+
+    // 2) `edit` to a high-risk file pattern (relative path) must also require approval.
+    await withScenarioDriver(
+      'sess_t4_edit_security',
+      'edit',
+      {
+        path: 'nested/security.ts',
+        edits: [{ oldText: 'guard = true', newText: 'guard = true' }],
+      },
+      async (driver) => {
+        await waitUntilAsync(async () => {
+          const snap = await driver.getSession('sess_t4_edit_security');
+          return snap?.status === 'waiting_approval' || snap?.status === 'exited';
+        }, 8_000);
+        const parked = await driver.getSession('sess_t4_edit_security');
+        expect(parked?.status).toBe('waiting_approval');
+        expect(parked?.pendingApproval?.actionType).toBe('security.core_touch');
+        expect(parked?.pendingApproval?.target).toContain('security.ts');
+      },
+    );
+
+    // 3) Ordinary `write` and `edit` must NOT require approval.
+    await withScenarioDriver(
+      'sess_t4_write_normal',
+      'write',
+      { path: path.join(wsRoot, 'notes.txt'), content: 'ordinary note\n' },
+      async (driver) => {
+        await waitUntilAsync(async () => {
+          const snap = await driver.getSession('sess_t4_write_normal');
+          return snap?.status === 'exited' || snap?.status === 'waiting_approval';
+        }, 8_000);
+        const snap = await driver.getSession('sess_t4_write_normal');
+        expect(snap?.status).toBe('exited');
+        expect(snap?.pendingApproval).toBeNull();
+        expect(await fsp.readFile(normalFile, 'utf8')).toBe('ordinary note\n');
+      },
+    );
+
+    await withScenarioDriver(
+      'sess_t4_edit_normal',
+      'edit',
+      { path: normalFile, edits: [{ oldText: 'ordinary note', newText: 'ordinary edit' }] },
+      async (driver) => {
+        await waitUntilAsync(async () => {
+          const snap = await driver.getSession('sess_t4_edit_normal');
+          return snap?.status === 'exited' || snap?.status === 'waiting_approval';
+        }, 8_000);
+        const snap = await driver.getSession('sess_t4_edit_normal');
+        expect(snap?.status).toBe('exited');
+        expect(snap?.pendingApproval).toBeNull();
+        expect(await fsp.readFile(normalFile, 'utf8')).toBe('ordinary edit\n');
+      },
+    );
+  });
+
+  it('R2-NEW-16: concurrent approval-gated tool calls retain distinct pending approval slots', async () => {
+    const clock = createFixedClock('2026-12-13T11:00:00.000Z');
+    const wsRoot = path.join(tmpDir, 'ws-parallel-approvals');
+    let sideEffects = 0;
+    const driver = createTestDurableDriver({
+      dbPath: path.join(tmpDir, 'pi-state-parallel', 'sessions.sqlite'),
+      workspaceRoot: wsRoot,
+      requireApproval: true,
+      parallelApprovalCalls: 2,
+      stepDelayMs: 10,
+      onSideEffect: () => {
+        sideEffects += 1;
+      },
+    });
+    try {
+      await driver.startSession({
+        sessionId: 'sess_parallel_approvals',
+        prompt: 'run two approval-gated calls in parallel',
+      });
+
+      await waitUntilAsync(async () => {
+        const snap = await driver.getSession('sess_parallel_approvals');
+        return (snap?.pendingApprovals?.length ?? 0) === 2;
+      }, 8_000);
+
+      const parked = await driver.getSession('sess_parallel_approvals');
+      expect(parked?.status).toBe('waiting_approval');
+      const approvals = parked?.pendingApprovals ?? [];
+      expect(approvals).toHaveLength(2);
+      expect(new Set(approvals.map((a) => a.approvalId)).size).toBe(2);
+      expect(new Set(approvals.map((a) => a.signalKey)).size).toBe(2);
+      expect(parked?.pendingApproval?.approvalId).toBe(approvals[0]?.approvalId);
+
+      // Persisted as a multi-slot JSON array (reloadable on restart).
+      const rawDb = new DatabaseSync(resolveDriverIndexDbPath(path.join(tmpDir, 'pi-state-parallel', 'sessions.sqlite')));
+      try {
+        const row = rawDb
+          .prepare('SELECT pending_approval_json FROM neeko_driver_sessions WHERE session_id = ?')
+          .get('sess_parallel_approvals') as { pending_approval_json: string | null } | undefined;
+        const persisted = JSON.parse(row?.pending_approval_json ?? '[]') as Array<{ approvalId: string }>;
+        expect(Array.isArray(persisted)).toBe(true);
+        expect(persisted.map((p) => p.approvalId)).toEqual(approvals.map((a) => a.approvalId));
+      } finally {
+        rawDb.close();
+      }
+
+      // Approve the first call: the second slot must remain parked, not be lost.
+      const firstDelivered = await driver.deliverApprovalSignal(
+        'sess_parallel_approvals',
+        approvals[0]!.approvalId,
+        'approved',
+      );
+      expect(firstDelivered).toBe(true);
+      const afterFirst = await driver.getSession('sess_parallel_approvals');
+      expect(afterFirst?.pendingApprovals?.map((a) => a.approvalId)).toEqual([approvals[1]!.approvalId]);
+      expect(afterFirst?.pendingApproval?.approvalId).toBe(approvals[1]!.approvalId);
+
+      const secondDelivered = await driver.deliverApprovalSignal(
+        'sess_parallel_approvals',
+        approvals[1]!.approvalId,
+        'approved',
+      );
+      expect(secondDelivered).toBe(true);
+      await waitUntilAsync(async () => {
+        const snap = await driver.getSession('sess_parallel_approvals');
+        return snap?.status === 'exited';
+      }, 8_000);
+
+      const finalSnap = await driver.getSession('sess_parallel_approvals');
+      expect(finalSnap?.pendingApproval).toBeNull();
+      expect(finalSnap?.pendingApprovals ?? []).toHaveLength(0);
+      expect(sideEffects).toBe(2);
+
+      // Unknown/stale approval id is rejected without touching the queue.
+      expect(
+        await driver.deliverApprovalSignal('sess_parallel_approvals', 'appr_stale', 'approved'),
+      ).toBe(false);
+    } finally {
+      await driver.close();
+    }
+  });
+
+  it('R2-NEW-16: rejecting one of two concurrent approval slots cancels session and invalidates the other slot', async () => {
+    const clock = createFixedClock('2026-12-13T11:05:00.000Z');
+    let sideEffects = 0;
+    const driver = createTestDurableDriver({
+      dbPath: path.join(tmpDir, 'pi-state-parallel-reject', 'sessions.sqlite'),
+      workspaceRoot: path.join(tmpDir, 'ws-parallel-reject'),
+      requireApproval: true,
+      parallelApprovalCalls: 2,
+      stepDelayMs: 10,
+      onSideEffect: () => {
+        sideEffects += 1;
+      },
+    });
+    try {
+      await driver.startSession({
+        sessionId: 'sess_parallel_reject',
+        prompt: 'run two approval-gated calls, reject first',
+      });
+      await waitUntilAsync(async () => {
+        const snap = await driver.getSession('sess_parallel_reject');
+        return (snap?.pendingApprovals?.length ?? 0) === 2;
+      }, 8_000);
+      const parked = await driver.getSession('sess_parallel_reject');
+      const [first, second] = parked!.pendingApprovals!;
+
+      expect(
+        await driver.deliverApprovalSignal(
+          'sess_parallel_reject',
+          first!.approvalId,
+          'rejected',
+          'owner rejected one parallel call',
+        ),
+      ).toBe(true);
+      const cancelled = await driver.getSession('sess_parallel_reject');
+      expect(cancelled?.status).toBe('cancelled');
+      expect(cancelled?.pendingApproval).toBeNull();
+      expect(cancelled?.pendingApprovals ?? []).toHaveLength(0);
+      // The second slot is no longer deliverable after cancellation.
+      expect(
+        await driver.deliverApprovalSignal('sess_parallel_reject', second!.approvalId, 'approved'),
+      ).toBe(false);
+      expect(sideEffects).toBe(0);
+    } finally {
+      await driver.close();
+    }
+  });
+
+  it('R2-NEW-16: legacy single-object pending_approval_json hydrates as one pending slot', async () => {
+    const dbPath = path.join(tmpDir, 'pi-state-legacy-approval', 'sessions.sqlite');
+    const driver = createTestDurableDriver({
+      dbPath,
+      workspaceRoot: path.join(tmpDir, 'ws-legacy-approval'),
+      requireApproval: true,
+      stepDelayMs: 10,
+    });
+    let approvalId = '';
+    try {
+      await driver.startSession({
+        sessionId: 'sess_legacy_approval',
+        prompt: 'single legacy approval',
+      });
+      await waitUntilAsync(async () => {
+        const snap = await driver.getSession('sess_legacy_approval');
+        return Boolean(snap?.pendingApproval?.approvalId);
+      }, 8_000);
+      const snap = await driver.getSession('sess_legacy_approval');
+      approvalId = snap!.pendingApproval!.approvalId;
+      expect(snap?.pendingApprovals).toHaveLength(1);
+    } finally {
+      await driver.close();
+    }
+
+    const rawDb = new DatabaseSync(resolveDriverIndexDbPath(dbPath));
+    try {
+      const row = rawDb
+        .prepare('SELECT pending_approval_json FROM neeko_driver_sessions WHERE session_id = ?')
+        .get('sess_legacy_approval') as { pending_approval_json: string | null } | undefined;
+      const current = JSON.parse(row?.pending_approval_json ?? '[]') as Array<Record<string, unknown>>;
+      expect(current).toHaveLength(1);
+      // Rewrite as the legacy single-object shape written by pre-fix versions.
+      rawDb
+        .prepare('UPDATE neeko_driver_sessions SET pending_approval_json = ? WHERE session_id = ?')
+        .run(JSON.stringify(current[0]), 'sess_legacy_approval');
+    } finally {
+      rawDb.close();
+    }
+
+    const reopened = createTestDurableDriver({
+      dbPath,
+      workspaceRoot: path.join(tmpDir, 'ws-legacy-approval'),
+      requireApproval: true,
+      stepDelayMs: 10,
+    });
+    try {
+      const hydrated = await reopened.getSession('sess_legacy_approval');
+      expect(hydrated?.status).toBe('waiting_approval');
+      expect(hydrated?.pendingApproval?.approvalId).toBe(approvalId);
+      expect(hydrated?.pendingApprovals?.map((a) => a.approvalId)).toEqual([approvalId]);
+    } finally {
+      await reopened.close();
+    }
+  });
+
+  it('PREMERGE (AUD-21 x R2-NEW-16): missing submission on restart converges and clears all parallel approval slots', async () => {
+    const dbPath = path.join(tmpDir, 'pi-state-aud21-r2new16', 'sessions.sqlite');
+    const wsRoot = path.join(tmpDir, 'ws-aud21-r2new16');
+    const sessionId = 'sess_aud21_r2new16';
+    const d1 = createTestDurableDriver({ dbPath, workspaceRoot: wsRoot, requireApproval: true, parallelApprovalCalls: 2, stepDelayMs: 10 });
+    let slotIds: string[] = [];
+    try {
+      await d1.startSession({ sessionId, prompt: 'two parallel approvals before restart' });
+      await waitUntilAsync(async () => ((await d1.getSession(sessionId))?.pendingApprovals?.length ?? 0) === 2, 8_000);
+      slotIds = ((await d1.getSession(sessionId))?.pendingApprovals ?? []).map((a) => a.approvalId);
+      expect(slotIds).toHaveLength(2);
+    } finally { await d1.close(); }
+    const vdb = new DatabaseSync(dbPath);
+    try {
+      const c = vdb.prepare('SELECT id FROM neeko_conversations ORDER BY id DESC LIMIT 1').get() as { id: number } | undefined;
+      if (c) vdb.prepare('DELETE FROM neeko_submissions WHERE conversation_id = ?').run(c.id);
+    } finally { vdb.close(); }
+    const d2 = createTestDurableDriver({ dbPath, workspaceRoot: wsRoot, requireApproval: true, parallelApprovalCalls: 2, stepDelayMs: 10 });
+    try {
+      const s2 = await d2.getSession(sessionId);
+      expect(s2?.status).toBe('failed');
+      expect(s2?.error).toBe('submission_not_found_after_restart');
+      expect(s2?.pendingApproval).toBeNull();
+      expect(s2?.pendingApprovals ?? []).toHaveLength(0);
+      expect(await d2.deliverApprovalSignal(sessionId, slotIds[0]!, 'approved')).toBe(false);
+      expect(await d2.deliverApprovalSignal(sessionId, slotIds[1]!, 'approved')).toBe(false);
+    } finally { await d2.close(); }
+    const rdb = new DatabaseSync(resolveDriverIndexDbPath(dbPath));
+    try {
+      const row = rdb.prepare('SELECT status, pending_approval_json FROM neeko_driver_sessions WHERE session_id = ?').get(sessionId) as { status: string; pending_approval_json: string | null } | undefined;
+      expect(row?.status).toBe('failed');
+      expect(row?.pending_approval_json).toBeNull();
+    } finally { rdb.close(); }
+  });
   it('forwards approval rejection note from JobManager to POST /sessions/:id/signal without premature /cancel race', async () => {
     const clock = createFixedClock('2026-12-14T08:00:00.000Z');
     const wsRoot = path.join(tmpDir, 'ws-reject-note');

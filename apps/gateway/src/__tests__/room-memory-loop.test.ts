@@ -160,6 +160,7 @@ describe('Step 5B / T8 — Desk brief API, silent_remember, roomOnly reply & Dre
       personaProvider: spyPersonaProvider,
       clock,
       workerId: 'room-loop-brain',
+      leaseTtlMs: 24 * 60 * 60 * 1000,
     });
     brain.onDelta((events) => pusher.push(events));
     await brain.start();

@@ -6,6 +6,7 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { ExecutionVerificationProfileSchema } from '@neeko/protocol';
 import { parseCodingExecutorMode } from './coding-executor.js';
+import { MIN_VERIFIER_TOKEN_LENGTH } from './coding-verifier.js';
 import { isDeniedChildEnvName, sanitizeChildEnv } from './coding-runner.js';
 import {
   clampDaytonaTtlMinutes,
@@ -725,6 +726,7 @@ export function buildPiCodingConfigFromEnv(
       output: Number(env.NEEKO_CODING_OUTPUT_PRICE),
     },
     verifierUrl: env.NEEKO_CODING_VERIFIER_URL?.trim() || 'http://coding-verifier:8790/verify',
+    verifierToken: env.NEEKO_CODING_VERIFIER_TOKEN?.trim() || '',
     executorMode,
     localMaxConcurrent,
     ...(repoUrl ? { repoUrl } : {}),
@@ -794,6 +796,12 @@ export async function runSandboxWorkerFromEnv(): Promise<void> {
     engine === 'pi_coding'
       ? buildPiCodingConfigFromEnv(env, piStateDir, maxConcurrentJobs)
       : undefined;
+  if (piCoding && piCoding.verifierToken.length < MIN_VERIFIER_TOKEN_LENGTH) {
+    console.error(
+      `[sandbox-worker] refusing to start: NEEKO_CODING_VERIFIER_TOKEN missing/short (min ${MIN_VERIFIER_TOKEN_LENGTH} chars)`,
+    );
+    process.exit(1);
+  }
 
   const worker = await startSandboxWorker({
     port: Number(process.env.NEEKO_SANDBOX_WORKER_PORT ?? 4210),

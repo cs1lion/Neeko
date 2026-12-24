@@ -64,7 +64,12 @@ function resamplePcm24kTo16k(pcm24k: Buffer): Buffer {
 
 const repoRoot = process.cwd();
 const envVars = readEnvVars(path.join(repoRoot, '.env'));
-const ownerToken = process.env.NEEKO_OWNER_TOKEN ?? envVars.NEEKO_OWNER_TOKEN ?? '';
+const ownerToken =
+  process.env.NEEKO_OWNER_TOKEN ??
+  process.env.NEEKO_OWNER_ACCESS_TOKEN ??
+  envVars.NEEKO_OWNER_TOKEN ??
+  envVars.NEEKO_OWNER_ACCESS_TOKEN ??
+  '';
 const internalToken =
   process.env.NEEKO_INTERNAL_TOKEN ?? envVars.NEEKO_INTERNAL_TOKEN ?? 'neeko-local-dev-internal-token';
 const gwHttp = 'http://127.0.0.1:4100';
@@ -106,11 +111,19 @@ async function loginGateway(): Promise<string> {
   return sessionCookie;
 }
 
-async function brainReq(p: string, method = 'GET', body?: unknown) {
+async function brainReq(
+  p: string,
+  method = 'GET',
+  body?: unknown,
+  opts?: { readonly ownerControlPlane?: boolean },
+) {
   const res = await fetch(`${brainHttp}${p}`, {
     method,
     headers: {
       'x-neeko-internal-token': internalToken,
+      ...(opts?.ownerControlPlane === true && ownerToken.length > 0
+        ? { 'x-neeko-owner-token': ownerToken }
+        : {}),
       ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
     },
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
@@ -642,7 +655,7 @@ async function main() {
   const preDreamConsolidate = preDreamCounts['neeko.memory.consolidate'] ?? 0;
 
   console.error('[e2e] 7. Triggering dreaming v2');
-  await brainReq('/internal/debug/dreaming', 'POST', {});
+  await brainReq('/internal/debug/dreaming', 'POST', {}, { ownerControlPlane: true });
   let dreamingSpanObserved = false;
   const dreamStart = Date.now();
   while (Date.now() - dreamStart < 75_000) {

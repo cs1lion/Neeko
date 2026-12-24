@@ -1,3 +1,4 @@
+import { acquireTestLease } from './test-lease.js';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -36,6 +37,7 @@ describe('M3 brain thin memory-adapter bridge', () => {
     const clock = createFixedClock('2026-12-18T20:00:00.000Z');
     const brainStore = new SqliteBrainStore({ dbPath: ':memory:', clock });
     brainStore.init();
+    acquireTestLease(brainStore);
     stores.push(brainStore);
     const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'neeko-adapter-'));
     tmpDirs.push(tmpDir);
@@ -112,6 +114,7 @@ describe('M3 brain thin memory-adapter bridge', () => {
     const clock = createFixedClock('2026-12-06T04:00:00.000Z');
     const brainStore = new SqliteBrainStore({ dbPath: ':memory:', clock });
     brainStore.init();
+    acquireTestLease(brainStore);
     stores.push(brainStore);
     const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'neeko-adapter-dream-'));
     tmpDirs.push(tmpDir);

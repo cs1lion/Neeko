@@ -1,0 +1,31 @@
+COMMAND: pnpm test:latency
+WORKTREE: <linux-worktree>
+COMMIT_BEFORE: 92b87e4fd94b3a87dcf310c77a62de1782c87640
+OS: Linux 6.18.58.1-microsoft-standard-WSL2 x86_64 GNU/Linux cpus=16
+NODE: v22.24.0
+PNPM: 11.21.0
+START: 2026-12-23T13:10:12.651Z
+---STDOUT---
+
+ RUN  v3.2.7 <linux-worktree>
+
+ ✓ apps/brain/src/__tests__/memreal-bench-eval.test.ts (3 tests) 369ms
+ ✓ apps/brain/src/__tests__/fast-recall.test.ts (1 test) 83ms
+
+ Test Files  2 passed (2)
+      Tests  4 passed (4)
+   Start at  21:10:13
+   Duration  2.27s (transform 712ms, setup 0ms, collect 1.46s, tests 452ms, environment 0ms, prepare 100ms)
+
+
+---STDERR---
+$ vitest run apps/brain/src/__tests__/memreal-bench-eval.test.ts apps/brain/src/__tests__/fast-recall.test.ts --maxWorkers=1
+stderr | apps/brain/src/__tests__/fast-recall.test.ts > M3.4 POST /internal/mind/fast-recall > requires internal token, forces fast_only with zero LLM calls, and returns a <=180-token note in <5ms
+[brain][http] unauthorized internal request method=POST path=/internal/mind/fast-recall
+
+
+---FOOTER---
+EXIT_CODE=0
+COMMIT_AFTER: 92b87e4fd94b3a87dcf310c77a62de1782c87640
+STATUS_PORCELAIN_COUNT: 0
+END: 2026-12-23T13:10:15.830Z

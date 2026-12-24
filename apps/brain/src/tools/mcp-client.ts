@@ -5,6 +5,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import {
   assertMcpEndpointSafe,
+  createPinnedMcpFetch,
   type McpEndpointGuardOptions,
 } from './mcp-endpoint-guard.js';
 
@@ -254,10 +255,26 @@ export class StreamableHttpMcpClient implements McpRpcClient {
   private transport: StreamableHTTPClientTransport | null = null;
   private readonly requestTimeoutMs: number;
   private readonly maxRetries: number;
+  private pinnedFetch: typeof fetch | null = null;
 
   constructor(private readonly options: StreamableHttpMcpClientOptions) {
     this.requestTimeoutMs = options.requestTimeoutMs ?? 15_000;
     this.maxRetries = options.maxRetries ?? 1;
+  }
+
+  /**
+   * Default transport fetch: validates each request/redirect hop and pins the
+   * connection to that validated DNS record (no second lookup between
+   * validation and connect). An injected `fetchFn` remains a test seam.
+   */
+  private getDefaultFetch(): typeof fetch {
+    if (!this.pinnedFetch) {
+      this.pinnedFetch = createPinnedMcpFetch({
+        ...(this.options.guardOptions ?? {}),
+        responseHeaderTimeoutMs: this.requestTimeoutMs,
+      });
+    }
+    return this.pinnedFetch;
   }
 
   public async downloadCompletedArtifact(
@@ -298,7 +315,7 @@ export class StreamableHttpMcpClient implements McpRpcClient {
     }
     const endpoint = await assertMcpEndpointSafe(this.options.endpointUrl, this.options.guardOptions);
     const resolvedHeaders = await this.resolveHeaders();
-    const fetchImpl = this.options.fetchFn ?? fetch;
+    const fetchImpl = this.options.fetchFn ?? this.getDefaultFetch();
     const response = await fetchImpl(new URL(ref.uri, endpoint), {
       headers: resolvedHeaders,
       redirect: 'error',
@@ -361,7 +378,7 @@ export class StreamableHttpMcpClient implements McpRpcClient {
       this.options.endpointUrl,
       this.options.guardOptions,
     );
-    const baseFetch = this.options.fetchFn ?? fetch;
+    const baseFetch = this.options.fetchFn ?? this.getDefaultFetch();
     const transportFetch = this.options.getHeaders
       ? async (url: string | URL, init?: RequestInit): Promise<Response> => {
           const mergedHeaders = new Headers(init?.headers);
@@ -373,7 +390,7 @@ export class StreamableHttpMcpClient implements McpRpcClient {
           }
           return baseFetch(url, { ...init, headers: mergedHeaders });
         }
-      : this.options.fetchFn;
+      : baseFetch;
     const transport = new StreamableHTTPClientTransport(safeUrl, {
       ...(!this.options.getHeaders && this.options.headers
         ? { requestInit: { headers: this.options.headers } }

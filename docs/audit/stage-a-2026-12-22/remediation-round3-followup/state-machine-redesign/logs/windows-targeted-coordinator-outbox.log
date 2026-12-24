@@ -1,0 +1,129 @@
+
+[1m[46m RUN [49m[22m [36mv3.2.7 [39m[90m<windows-worktree>[39m
+
+ [32m✓[39m apps/brain/src/__tests__/outbox.test.ts [2m([22m[2m4 tests[22m[2m)[22m[33m 305[2mms[22m[39m
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > AUD-26c: rejected approval forward retries in-call, then reconcile converges the parked task
+[brain] tasks.approve rejected forward failed for job_1_d18e5ecb-d64f-4c97-97b6-ba219bec25e1 after 2 attempt(s): mock tasks.approve transport failure (reconcileAttempts=0/6, exhausted=false)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > PM-REM-01: delayed rejection forward via reconcile emits session.cancelled on projectionBus
+[brain] tasks.approve rejected forward failed for job_1_e11fc5d2-72bd-4cfd-9c39-90e3030886f5 after 2 attempt(s): mock tasks.approve transport failure (reconcileAttempts=0/6, exhausted=false)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > PM-REM-02: rejected approval continues bounded retry after TTL expiry without overwriting local failed status
+[brain] tasks.approve rejected forward failed for job_1_3f42c003-39b1-4ad6-8eb4-32330dbc8769 after 2 attempt(s): mock tasks.approve transport failure (reconcileAttempts=0/5, exhausted=false)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > PM-REM-02: rejected approval continues bounded retry after TTL expiry without overwriting local failed status
+[brain] tasks.approve rejected forward failed for job_1_3f42c003-39b1-4ad6-8eb4-32330dbc8769 after 2 attempt(s): mock tasks.approve transport failure (reconcileAttempts=1/5, exhausted=false)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > PM-REM-02: rejected approval continues bounded retry after TTL expiry without overwriting local failed status
+[brain] rejected approval appr_4c8b4b32-d56d-435c-ba6f-7daa47967820 for job_1_3f42c003-39b1-4ad6-8eb4-32330dbc8769 still pending forward: approval_forward_failed: mock tasks.approve transport failure
+
+[90mstdout[2m | apps/brain/src/__tests__/remote-task-coordinator.test.ts[2m > [22m[2mRemoteTaskCoordinator (Phase 3 #37)[2m > [22m[2mPM-REM-02: rejected approval continues bounded retry after TTL expiry without overwriting local failed status
+[22m[39m[brain] deferred rejected approval appr_4c8b4b32-d56d-435c-ba6f-7daa47967820 delivered to remote for already-terminal task job_1_3f42c003-39b1-4ad6-8eb4-32330dbc8769 (status=failed)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > PM-REM-03: enforces exponential backoff, retry cap, single exhausted alert, and per-job in-flight mutex
+[brain] tasks.approve rejected forward failed for job_1_b60cb906-8c8e-46e9-91a8-1e4deb4ae89d after 1 attempt(s): down (reconcileAttempts=0/2, exhausted=false)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > PM-REM-03: enforces exponential backoff, retry cap, single exhausted alert, and per-job in-flight mutex
+[brain] tasks.approve rejected forward failed for job_1_b60cb906-8c8e-46e9-91a8-1e4deb4ae89d after 1 attempt(s): mock tasks.approve transport failure (reconcileAttempts=1/2, exhausted=false)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > PM-REM-03: enforces exponential backoff, retry cap, single exhausted alert, and per-job in-flight mutex
+[brain] rejected approval appr_a36ed96c-6a60-47fc-9a6b-c8480af74f84 for job_1_b60cb906-8c8e-46e9-91a8-1e4deb4ae89d still pending forward: approval_forward_failed: mock tasks.approve transport failure
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > PM-REM-03: enforces exponential backoff, retry cap, single exhausted alert, and per-job in-flight mutex
+[brain] tasks.approve rejected forward failed for job_1_b60cb906-8c8e-46e9-91a8-1e4deb4ae89d after 1 attempt(s): mock tasks.approve transport failure (reconcileAttempts=2/2, exhausted=true)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > PM-REM-03: enforces exponential backoff, retry cap, single exhausted alert, and per-job in-flight mutex
+[brain] approval forward alert approval_forward_exhausted:appr_a36ed96c-6a60-47fc-9a6b-c8480af74f84 handed_off to durable outbox (ackBoundary=outbox_persisted; user visibility not confirmed)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > R3-REM-01: in-call accepted:false persists pending alert, hands off once, survives transport failure and restart
+[brain] tasks.approve rejected not accepted by remote for job_1_eb8ea098-fc71-4f31-93a8-1c70ba36ace9 (status=completed); task remains observable via reconcile (exhausted alert pending reconcile)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > R3-REM-01: in-call accepted:false persists pending alert, hands off once, survives transport failure and restart
+[brain] tasks.approve rejected forward failed for job_1_eb8ea098-fc71-4f31-93a8-1c70ba36ace9 after 2 attempt(s): mock tasks.approve transport failure (reconcileAttempts=1/4, exhausted=true)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > R3-REM-01: in-call accepted:false persists pending alert, hands off once, survives transport failure and restart
+[brain] approval forward alert approval_forward_exhausted:appr_38280a1b-0c74-4452-9627-24c0251feb88 handed_off to durable outbox (ackBoundary=outbox_persisted; user visibility not confirmed)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > R3-REM-01: pending_delivery stays pending without delivery port and recovers exactly once after restart
+[brain] tasks.approve rejected not accepted by remote for job_1_7c0cd33f-585d-4822-a87e-c8ceb4f58380 (status=completed); task remains observable via reconcile (exhausted alert pending reconcile)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > R3-REM-01: pending_delivery stays pending without delivery port and recovers exactly once after restart
+[brain] approval forward alert approval_forward_exhausted:appr_de561889-df66-4bac-a44c-8e1c1866b4f9 remains pending_delivery (no delivery port)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > R3-REM-01: pending_delivery stays pending without delivery port and recovers exactly once after restart
+[brain] approval forward alert approval_forward_exhausted:appr_de561889-df66-4bac-a44c-8e1c1866b4f9 handed_off to durable outbox (ackBoundary=outbox_persisted; user visibility not confirmed)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > R3-REM-05: reverse per-job mutex blocks concurrent in-call forward while reconcile is in flight
+[brain] tasks.approve rejected forward failed for job_1_b03562c1-ea60-4e5e-97df-9c182b9e44d7 after 1 attempt(s): down (reconcileAttempts=1/2, exhausted=false)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > R3-REM-05: reverse per-job mutex blocks concurrent in-call forward while reconcile is in flight
+[brain] rejected approval appr_75ea18db-1062-4726-8b5b-ee5e2fdff429 for job_1_b03562c1-ea60-4e5e-97df-9c182b9e44d7 still pending forward: approval_forward_failed: down
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > reconcile is a no-op without an MCP plugin and survives per-task host errors
+[brain] remote task reconcile failed for job_2_9aa0f20a-83a3-450c-be85-bf7fec1767ef: host exploded
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > treats job_not_found_on_host as non-terminal (no false failure after a host restart)
+[brain] remote task job_1_08848929-f801-4e99-8ae4-b8944b8d13bb is unknown on host neeko-pc; keeping it active until TTL
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > AUD-26c: GovernedBrain rejection with failed forward stays parked, then reconcile cancels it
+[brain] tasks.approve rejected forward failed for job_1_7925cdfe-5f51-4e60-bf29-2c83213cbb7f after 2 attempt(s): mock tasks.approve transport failure (reconcileAttempts=0/6, exhausted=false)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > R3-REM-05: GovernedBrain full chain delivers approval_forward_retries_exhausted once for in-call accepted:false
+[brain] tasks.approve rejected not accepted by remote for job_1_17e5cca9-023c-490b-b2a2-93be290bbfde (status=completed); task remains observable via reconcile (exhausted alert pending reconcile)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > R3-REM-05: GovernedBrain full chain delivers approval_forward_retries_exhausted once for in-call accepted:false
+[brain] approval forward alert approval_forward_exhausted:appr_852b00e5-b61d-4c34-bde2-037e756869a2 handed_off to durable outbox (ackBoundary=outbox_persisted; user visibility not confirmed)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > R3-REM-05: GovernedBrain reconcile converges a delayed rejection and projects session.cancelled once
+[brain] tasks.approve rejected forward failed for job_1_2fa6f4d6-7525-41bb-b5a1-00c27fc0c5d2 after 2 attempt(s): mock tasks.approve transport failure (reconcileAttempts=0/4, exhausted=false)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > D3 migration: legacy alerted:true -> legacy_unverified (no resend), alerted:false -> pending_delivery once, provenance kept
+[brain] approval forward alert approval_forward_exhausted:appr_04baedb2-4840-4f50-8c5b-50a8471494ee handed_off to durable outbox (ackBoundary=outbox_persisted; user visibility not confirmed)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > R3-REM-01: delivery failure retries then hands off; dispatching crash recovers without duplicate ACK
+[brain] tasks.approve rejected not accepted by remote for job_1_a84027f6-a608-448c-82ea-abb9735a6cf7 (status=completed); task remains observable via reconcile (exhausted alert pending reconcile)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > R3-REM-01: delivery failure retries then hands off; dispatching crash recovers without duplicate ACK
+[brain] approval forward alert approval_forward_exhausted:appr_465692ba-015f-4981-a379-0749867deb69 delivery failed (simulated outbox persistence failure); will retry while below cap
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > R3-REM-01: delivery failure retries then hands off; dispatching crash recovers without duplicate ACK
+[brain] approval forward alert approval_forward_exhausted:appr_465692ba-015f-4981-a379-0749867deb69 handed_off to durable outbox (ackBoundary=outbox_persisted; user visibility not confirmed)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > R3-REM-01: delivery failure retries then hands off; dispatching crash recovers without duplicate ACK
+[brain] approval forward alert approval_forward_exhausted:appr_465692ba-015f-4981-a379-0749867deb69 handed_off to durable outbox (ackBoundary=outbox_persisted; user visibility not confirmed)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > R3-REM-01: alert recovery runs with zero active tasks and no MCP host
+[brain] tasks.approve rejected not accepted by remote for job_1_994fa2af-7afb-468e-b9ee-8e35acbecfba (status=completed); task remains observable via reconcile (exhausted alert pending reconcile)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > R3-REM-01: alert recovery runs with zero active tasks and no MCP host
+[brain] approval forward alert approval_forward_exhausted:appr_f8b64c7e-6cfe-4ade-8179-2ce7e958f2b8 handed_off to durable outbox (ackBoundary=outbox_persisted; user visibility not confirmed)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > F-R3F-06: cancelled ack persists task cancellation first; restart cleans stale forward without RPC
+[brain] tasks.approve rejected forward failed for job_1_9ac12d66-1b93-498f-a170-9c1d3906e5b1 after 1 attempt(s): mock tasks.approve transport failure (reconcileAttempts=0/6, exhausted=false)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > F-R3F-06: cancel transition failure keeps forward retryable and retry converges without false exhausted/alert
+[brain] tasks.approve rejected forward failed for job_1_ab630a73-dea2-4cc5-8f37-ebcbffa8d703 after 1 attempt(s): mock tasks.approve transport failure (reconcileAttempts=0/6, exhausted=false)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > F-R3F-01: lease loss reports rejected_by_lease and never fabricates pending/exhausted state
+[brain] approval forward ledger mutation refused: lease not active
+[brain] approval forward failure mutation failed for approval=appr_4997e605-378d-43fb-a3fb-88540fe2348a job=job_1_5d179de6-d4e3-4678-ae19-23ebd644aa2b: status=rejected_by_lease error=lease not active; retry/alert state was not advanced
+[brain] tasks.approve rejected forward failed for job_1_5d179de6-d4e3-4678-ae19-23ebd644aa2b after 1 attempt(s): mock tasks.approve transport failure; persistent retry state was NOT advanced (ledgerMutation=rejected_by_lease: lease not active)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > F-R3F-01: lease loss reports rejected_by_lease and never fabricates pending/exhausted state
+[brain] approval forward ledger migration skipped: lease not active
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > F-R3F-01: lease loss reports rejected_by_lease and never fabricates pending/exhausted state
+[brain] approval forward ledger migration skipped: lease not active
+[brain] approval forward reconciliation skipped: ledger unavailable (status=rejected_by_lease: lease not active); no RPC or alert state advanced
+
+ [32m✓[39m apps/brain/src/__tests__/remote-task-coordinator.test.ts [2m([22m[2m43 tests[22m[2m)[22m[33m 11887[2mms[22m[39m
+   [33m[2m✓[22m[39m RemoteTaskCoordinator (Phase 3 #37)[2m > [22mR3-REM-04: real waiting_approval tasks survive pruning of 205 completed histories; no re-enqueue after restart [33m 381[2mms[22m[39m
+   [33m[2m✓[22m[39m RemoteTaskCoordinator (Phase 3 #37)[2m > [22mF-R3F-04: 205 waiting_approval tasks pin anti-repeat state; pending_delivery stays intact, handed_off history then bounds [33m 8770[2mms[22m[39m
+   [33m[2m✓[22m[39m RemoteTaskCoordinator (Phase 3 #37)[2m > [22mF-R3F-04: 205 failed tasks retain active recovery forwards while terminal history prunes to bounds [33m 445[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m2 passed[39m[22m[90m (2)[39m
+[2m      Tests [22m [1m[32m47 passed[39m[22m[90m (47)[39m
+[2m   Start at [22m 18:01:15
+[2m   Duration [22m 15.79s[2m (transform 1.27s, setup 0ms, collect 4.23s, tests 12.19s, environment 0ms, prepare 516ms)[22m
+
+EXIT_CODE=0

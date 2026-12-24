@@ -1,3 +1,4 @@
+import { acquireTestLease } from './test-lease.js';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -93,6 +94,7 @@ describe('P0-B4b Brain execution verification receipt persistence & fail-closed 
     clock = createFixedClock('2026-12-19T00:00:00.000Z');
     store = new SqliteBrainStore({ dbPath, clock });
     store.init();
+    acquireTestLease(store);
   });
 
   afterEach(async () => {
@@ -285,6 +287,7 @@ describe('P0-B4b Brain execution verification receipt persistence & fail-closed 
     store.close();
     const reopened = new SqliteBrainStore({ dbPath, clock });
     reopened.init();
+    acquireTestLease(reopened);
     store = reopened;
     expect(store.getRemoteTask('job_cb')?.verificationReceipt).toEqual(cbVerify);
     expect(store.getRemoteTask('job_poll')?.verificationReceipt).toEqual(pollVerify);
@@ -296,14 +299,12 @@ describe('P0-B4b Brain execution verification receipt persistence & fail-closed 
     const cases: Array<{
       readonly targetPath: string;
       readonly expectedProfile: ExecutionVerificationProfile;
-      readonly ownerApproved?: boolean;
     }> = [
       { targetPath: 'docs/README.md', expectedProfile: 'L1' },
       { targetPath: 'apps/brain/src/fts-tokenizer.ts', expectedProfile: 'L2' },
       {
         targetPath: 'packages/protocol/src/agent-session.ts',
         expectedProfile: 'L3',
-        ownerApproved: true,
       },
     ];
 
@@ -317,7 +318,9 @@ describe('P0-B4b Brain execution verification receipt persistence & fail-closed 
       expect(prop.accepted).toBe(true);
       const dev = await orch.startDevRun(
         prop.run.runId,
-        tc.ownerApproved ? { ownerApproved: true, approvalId: 'appr_l3' } : undefined,
+        tc.expectedProfile === 'L3' && prop.run.approvalId
+          ? { approvalId: prop.run.approvalId }
+          : undefined,
       );
       expect(startRequests[startRequests.length - 1]?.verificationProfile).toBe(tc.expectedProfile);
 

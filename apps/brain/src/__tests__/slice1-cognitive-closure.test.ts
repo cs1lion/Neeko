@@ -1,3 +1,4 @@
+import { acquireTestLease, TEST_LEASE_TTL_MS } from './test-lease.js';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -33,6 +34,7 @@ describe('Slice 1 Cognitive Closure (AV-1/2 canonical foley, todos->open_loop, g
     await memoryStore.init();
     const brainStore = new SqliteBrainStore({ dbPath: ':memory:', clock });
     brainStore.init();
+    const preStartLease = acquireTestLease(brainStore);
     brainStore.setAmbientState({
       ...createIdleAmbientState(clock.nowIso()),
       monitorMode: 'approval_pending',
@@ -66,11 +68,13 @@ describe('Slice 1 Cognitive Closure (AV-1/2 canonical foley, todos->open_loop, g
     };
 
     const brain = new GovernedBrain({
+      leaseTtlMs: TEST_LEASE_TTL_MS,
       brainStore,
       memoryStore,
       actionRegistry: registry,
       clock,
     });
+    brainStore.releaseLease(preStartLease);
     await brain.start();
     brainsToStop.push(brain);
 
@@ -127,6 +131,7 @@ describe('Slice 1 Cognitive Closure (AV-1/2 canonical foley, todos->open_loop, g
     };
 
     const brain = new GovernedBrain({
+      leaseTtlMs: TEST_LEASE_TTL_MS,
       brainStore,
       memoryStore,
       personaProvider: silentPersona,

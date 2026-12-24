@@ -126,11 +126,13 @@ const DENIED_ENV_NAMES: ReadonlySet<string> = new Set([
   'NEEKO_GITHUB_TOKEN',
   'NEEKO_LLM_API_KEY',
   'NEEKO_OWNER_TOKEN',
+  'NEEKO_CODING_VERIFIER_TOKEN',
 ]);
 
 const DENIED_ENV_PREFIXES = [
   'NEEKO_MCP_', // host auth token, callback HMAC secret, state/workspace dirs
   'NEEKO_RESEARCH_',
+  'NEEKO_CODING_VERIFIER_',
   'NEEKO_SANDBOX_', // sandbox worker bearer token
   'NEEKO_DAYTONA_', // cloud sandbox credentials and model key overrides
   'DAYTONA_',
@@ -153,8 +155,11 @@ const DENIED_ENV_PREFIXES = [
 ] as const;
 
 export function isDeniedChildEnvName(name: string): boolean {
-  if (DENIED_ENV_NAMES.has(name)) return true;
-  return DENIED_ENV_PREFIXES.some((prefix) => name.startsWith(prefix));
+  // T4 / AUD-22: compare upper-cased so Windows-style casing variants
+  // (e.g. `neeko_owner_token`) cannot bypass the control-plane secret denylist.
+  const normalized = name.toUpperCase();
+  if (DENIED_ENV_NAMES.has(normalized)) return true;
+  return DENIED_ENV_PREFIXES.some((prefix) => normalized.startsWith(prefix));
 }
 
 export function sanitizeChildEnv(

@@ -566,6 +566,7 @@ export const agentSuite: EvalSuite = {
           reasoningProvider,
           projectionBus,
           dailyUsdBudgetMicros: 15_000,
+          leaseTtlMs: 24 * 60 * 60 * 1000,
           soulLoader: async () => ({
             loaded: true,
             content: 'Neeko core soul',

@@ -239,6 +239,10 @@ export const RemoteTaskSchema = z.object({
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
   expiresAt: z.string().datetime().nullable().optional(),
+  /** Execution attempt echoed by the host (monotonic per task). */
+  attempt: z.number().int().positive().optional(),
+  /** Monotonic host checkpoint sequence echoed on events/status. */
+  checkpointSeq: z.number().int().nonnegative().optional(),
   /** W3C trace context of the originating Brain turn (async correlation). */
   traceparent: TraceparentSchema.optional(),
 });
@@ -259,6 +263,9 @@ const BaseRemoteTaskEventFields = {
   requestId: z.string().min(1),
   hostId: z.string().min(1),
   timestamp: z.string().datetime(),
+  /** Optional attempt/checkpoint echo for stale-callback fencing (additive). */
+  attempt: z.number().int().positive().optional(),
+  checkpointSeq: z.number().int().nonnegative().optional(),
   /** Echoed from the originating remote_task so callbacks can Span Link back. */
   traceparent: TraceparentSchema.optional(),
 };
@@ -355,6 +362,8 @@ export const RemoteTaskSubmitInputSchema = z.object({
   arguments: z.record(z.string(), z.unknown()).default({}),
   callbackUrl: z.string().url().optional(),
   ttlMs: z.number().int().positive().optional(),
+  /** Optional execution attempt echoed by subsequent events/status (additive). */
+  attempt: z.number().int().positive().optional(),
   /** W3C trace context of the Brain turn that submitted this task. */
   traceparent: TraceparentSchema.optional(),
 });
@@ -365,6 +374,8 @@ export const RemoteTaskSubmitOutputSchema = z.object({
   requestId: z.string().min(1),
   status: RemoteTaskStatusSchema,
   acceptedAt: z.string().datetime(),
+  attempt: z.number().int().positive().optional(),
+  checkpointSeq: z.number().int().nonnegative().optional(),
 });
 export type RemoteTaskSubmitOutput = z.infer<typeof RemoteTaskSubmitOutputSchema>;
 
@@ -390,6 +401,9 @@ export const RemoteTaskStatusOutputSchema = z.object({
   gitReceipt: ExecutionGitReceiptSchema.optional(),
   /** Execution-domain deterministic verification receipt bound to `gitReceipt.headCommit`. */
   verificationReceipt: ExecutionVerificationReceiptSchema.optional(),
+  /** Optional execution attempt / monotonic checkpoint echo (additive). */
+  attempt: z.number().int().positive().optional(),
+  checkpointSeq: z.number().int().nonnegative().optional(),
   updatedAt: z.string().datetime(),
 });
 export type RemoteTaskStatusOutput = z.infer<typeof RemoteTaskStatusOutputSchema>;

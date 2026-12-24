@@ -105,6 +105,29 @@ export function statusToProjectionKind(
   }
 }
 
+export function emitSessionProjection(
+  bus: UnifiedProjectionBusPort | null | undefined,
+  session: AgentSessionRecord,
+  options?: {
+    readonly kind?: ProjectionEventKind;
+    readonly timestamp?: string;
+    readonly payload?: Record<string, unknown>;
+  },
+): ProjectionEvent | null {
+  if (!bus) return null;
+  return bus.emit({
+    kind: options?.kind ?? statusToProjectionKind(session.status),
+    sessionId: session.sessionId,
+    mode: session.mode,
+    status: session.status,
+    summary: session.summary,
+    costUsdMicros: session.costUsdMicros,
+    approvalId: session.approvalId,
+    timestamp: options?.timestamp ?? session.updatedAt,
+    ...(options?.payload !== undefined ? { payload: options.payload } : {}),
+  });
+}
+
 export function projectSessionUpdate(
   store: Pick<SqliteBrainStore, 'getAgentSession' | 'updateAgentSessionFastPath'>,
   bus: UnifiedProjectionBusPort | null | undefined,
@@ -129,27 +152,16 @@ export function projectSessionUpdate(
     return { session: null, event: null };
   }
 
-  if (!bus) {
-    return { session: updated, event: null };
-  }
-
   const resolvedKind =
     kind ??
     statusToProjectionKind(
       updated.status,
       before.status === 'queued' && updated.status === 'running',
     );
-
-  const event = bus.emit({
+  const event = emitSessionProjection(bus, updated, {
     kind: resolvedKind,
-    sessionId: updated.sessionId,
-    mode: updated.mode,
-    status: updated.status,
-    summary: updated.summary,
-    costUsdMicros: updated.costUsdMicros,
-    approvalId: updated.approvalId,
-    timestamp: timestamp ?? updated.updatedAt,
-    ...(payload !== undefined ? { payload } : {}),
+    timestamp,
+    payload,
   });
 
   return { session: updated, event };

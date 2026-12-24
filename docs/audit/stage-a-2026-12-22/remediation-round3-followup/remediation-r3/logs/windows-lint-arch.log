@@ -1,0 +1,32 @@
+COMMAND: pnpm lint:arch
+WORKTREE: <windows-worktree>
+COMMIT_BEFORE: 92b87e4fd94b3a87dcf310c77a62de1782c87640
+OS: Windows_NT 10.0.26300 x64 cpus=16
+NODE: v22.24.0
+PNPM: 11.21.0
+START: 2026-12-23T12:55:47.551Z
+---STDOUT---
+
+ RUN  v3.2.7 <windows-worktree>
+
+ ✓ tests/architecture/invariants.test.ts (14 tests) 5280ms
+   ✓ Monorepo architecture invariants > Rule 1: zero AI vendor SDK dependencies or imports across all packages and apps  1731ms
+   ✓ Monorepo architecture invariants > Rule 4: @neeko/telemetry and @opentelemetry/* are server-only and @opentelemetry/api stays pinned to 1.9.0  858ms
+   ✓ Monorepo architecture invariants > Rule 5: apps/client keeps secrets out, engine headless, useFrame allocation/setState-clean, and Bloom gl.info honest  567ms
+   ✓ Monorepo architecture invariants > Rule 6: zero explicit `any` types in non-test package/app TypeScript sources  1270ms
+   ✓ Monorepo architecture invariants > Rule 7: brain-store time ORDER BY queries include deterministic tie-breakers & Promise.allSettled results are never discarded  306ms
+
+ Test Files  1 passed (1)
+      Tests  14 passed (14)
+   Start at  20:55:49
+   Duration  6.87s (transform 138ms, setup 0ms, collect 709ms, tests 5.28s, environment 0ms, prepare 171ms)
+
+
+---STDERR---
+$ vitest run tests/architecture/invariants.test.ts
+
+---FOOTER---
+EXIT_CODE=0
+COMMIT_AFTER: 92b87e4fd94b3a87dcf310c77a62de1782c87640
+STATUS_PORCELAIN_COUNT: 0
+END: 2026-12-23T12:55:56.516Z

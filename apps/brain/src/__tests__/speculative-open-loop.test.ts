@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import { acquireTestLease, TEST_LEASE_TTL_MS } from './test-lease.js';
 import os from 'node:os';
 import path from 'node:path';
 import { FileMemoryStore, removeTreeRobust, scheduleOpenLoopFollowUp } from '@neeko/memory';
@@ -28,6 +29,7 @@ describe('Wave 2.4 (#75): Speculative Working Self & Open-Loop Autonomy', () => 
     await memoryStore.init();
     const brainStore = new SqliteBrainStore({ dbPath: ':memory:', clock });
     brainStore.init();
+    const preStartLease = acquireTestLease(brainStore);
 
     const epWrite = brainStore.appendEpisode({
       id: 'ep_spec_write',
@@ -73,7 +75,8 @@ describe('Wave 2.4 (#75): Speculative Working Self & Open-Loop Autonomy', () => 
       provenanceEpisodeIds: [epWrite.id],
     });
 
-    const brain = new GovernedBrain({ brainStore, memoryStore, clock });
+    const brain = new GovernedBrain({ brainStore, memoryStore, clock, leaseTtlMs: TEST_LEASE_TTL_MS });
+    brainStore.releaseLease(preStartLease);
     await brain.start();
     brainsToStop.push(brain);
 
@@ -96,6 +99,7 @@ describe('Wave 2.4 (#75): Speculative Working Self & Open-Loop Autonomy', () => 
     const memoryStore = new FileMemoryStore({ rootDir: path.join(tmpDir, 'mem-quiet'), clock });
     const brainStore = new SqliteBrainStore({ dbPath: ':memory:', clock });
     const brain = new GovernedBrain({
+      leaseTtlMs: TEST_LEASE_TTL_MS,
       brainStore,
       memoryStore,
       clock,
@@ -155,7 +159,7 @@ describe('Wave 2.4 (#75): Speculative Working Self & Open-Loop Autonomy', () => 
     const clock = createFixedClock('2026-12-06T06:00:00.000Z'); // 14:00 CST
     const memoryStore = new FileMemoryStore({ rootDir: path.join(tmpDir, 'mem-cancel'), clock });
     const brainStore = new SqliteBrainStore({ dbPath: ':memory:', clock });
-    const brain = new GovernedBrain({ brainStore, memoryStore, clock });
+    const brain = new GovernedBrain({ brainStore, memoryStore, clock, leaseTtlMs: TEST_LEASE_TTL_MS });
     await brain.start();
     brainsToStop.push(brain);
 

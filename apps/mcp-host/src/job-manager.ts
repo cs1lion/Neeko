@@ -31,6 +31,12 @@ import type {
   CodingRunnerUsage,
 } from './coding-runner.js';
 
+/** Synchronous bounded backoff for Windows transient rename locks. */
+function sleepSync(ms: number): void {
+  const waitArray = new Int32Array(new SharedArrayBuffer(4));
+  Atomics.wait(waitArray, 0, 0, ms);
+}
+
 /**
  * Job lifecycle owner for the mcp-host control plane (Phase 4, issue #40).
  *
@@ -66,6 +72,9 @@ export interface HostJob {
   pendingSandboxApprovalId?: string | null;
   gitReceipt?: ExecutionGitReceipt | null;
   verificationReceipt?: ExecutionVerificationReceipt | null;
+  /** Monotonic execution attempt / checkpoint sequence echoed to Brain (additive). */
+  attempt?: number;
+  checkpointSeq?: number;
   /** W3C trace context of the originating Brain turn. */
   readonly traceparent?: string;
 }
@@ -124,6 +133,14 @@ interface ReattachApprovalState {
 }
 
 const SUMMARY_MAX_CHARS = 500;
+
+/**
+ * AUD-05: terminal jobs retained in the on-disk snapshot. Non-terminal jobs
+ * (queued / running / waiting_approval) are always retained regardless of this
+ * cap; only the oldest terminal jobs are evicted once the terminal count grows
+ * past the limit.
+ */
+const SNAPSHOT_MAX_TERMINAL_JOBS = 500;
 
 function truncate(text: string, maxChars: number): string {
   return text.length <= maxChars ? text : `${text.slice(0, maxChars)}…`;
@@ -199,7 +216,8 @@ export class JobManager {
     callbackUrl?: string;
     ttlMs?: number;
     traceparent?: string;
-  }): { jobId: string; requestId: string; status: RemoteTaskStatus; acceptedAt: string; created: boolean } {
+    attempt?: number;
+  }): { jobId: string; requestId: string; status: RemoteTaskStatus; acceptedAt: string; created: boolean; attempt: number; checkpointSeq: number } {
     // Phase 5 (#43) fail-closed domain routing: a `browser` job must never
     // silently fall back to the coding runner (wrong creds/tooling/egress
     // domain), so refuse the submit outright when no browser runner exists.
@@ -218,6 +236,8 @@ export class JobManager {
           status: existing.status,
           acceptedAt: existing.createdAt,
           created: false,
+          attempt: existing.attempt ?? 1,
+          checkpointSeq: existing.checkpointSeq ?? 0,
         };
       }
     }
@@ -244,13 +264,28 @@ export class JobManager {
       updatedAt: nowIsoFrom(this.clock, nowMs),
       expiresAt: nowIsoFrom(this.clock, nowMs + ttlMs),
       approvalId: null,
+      attempt:
+        Number.isInteger(params.attempt) && (params.attempt ?? 0) > 0
+          ? Math.floor(params.attempt!)
+          : 1,
+      checkpointSeq: 0,
       traceparent: params.traceparent,
     };
 
     this.jobs.set(jobId, job);
     this.jobsByRequestId.set(params.requestId, jobId);
     this.queue.push(jobId);
-    this.persistSnapshot();
+    try {
+      // T7 fail-closed submit: reject and roll back every in-memory index/queue
+      // entry if jobs.json cannot be durably written; never pump the runner.
+      this.persistSnapshotOrThrow();
+    } catch (err) {
+      const queueIndex = this.queue.indexOf(jobId);
+      if (queueIndex >= 0) this.queue.splice(queueIndex, 1);
+      this.jobsByRequestId.delete(params.requestId);
+      this.jobs.delete(jobId);
+      throw err;
+    }
 
     // Snapshot the accept payload BEFORE pumping: runJob() transitions to
     // 'running' synchronously up to its first await, and the Brain expects the
@@ -261,6 +296,8 @@ export class JobManager {
       status: job.status,
       acceptedAt: job.createdAt,
       created: true,
+      attempt: job.attempt ?? 1,
+      checkpointSeq: job.checkpointSeq ?? 0,
     };
     this.pumpQueue();
     return accept;
@@ -290,6 +327,8 @@ export class JobManager {
       updatedAt: job.updatedAt,
       expiresAt: job.expiresAt,
       approvalId: job.approvalId,
+      attempt: job.attempt ?? 1,
+      checkpointSeq: job.checkpointSeq ?? 0,
       ...(job.gitReceipt ? { gitReceipt: job.gitReceipt } : {}),
       ...(job.verificationReceipt ? { verificationReceipt: job.verificationReceipt } : {}),
       traceparent: job.traceparent,
@@ -1040,6 +1079,7 @@ export class JobManager {
 
   private touch(job: HostJob): void {
     job.updatedAt = this.clock.nowIso();
+    job.checkpointSeq = Math.max(job.checkpointSeq ?? 0, 0) + 1;
   }
 
   private usagePatch(
@@ -1074,6 +1114,8 @@ export class JobManager {
       requestId: job.requestId,
       hostId: this.hostId,
       timestamp: this.clock.nowIso(),
+      attempt: job.attempt ?? 1,
+      checkpointSeq: job.checkpointSeq ?? 0,
       traceparent: job.traceparent,
       ...this.currentUsage(job),
       ...fields,
@@ -1097,57 +1139,253 @@ export class JobManager {
   // Optional JSON persistence (survives host restarts without a database)
   // ---------------------------------------------------------------------------
 
-  private persistSnapshot(): void {
-    if (!this.stateDir) return;
-    try {
-      const file = path.join(this.stateDir, 'jobs.json');
-      const tmp = `${file}.tmp`;
-      const snapshot = [...this.jobs.values()].slice(-500);
-      fs.writeFileSync(tmp, JSON.stringify(snapshot, null, 2), 'utf8');
-      fs.renameSync(tmp, file);
-    } catch (err) {
-      this.onLog(`[jobs] persist failed: ${err instanceof Error ? err.message : String(err)}`);
+  /**
+   * AUD-05: select jobs for the on-disk snapshot. Every non-terminal job
+   * survives the cap; only terminal jobs are evicted, oldest first, once their
+   * count exceeds {@link SNAPSHOT_MAX_TERMINAL_JOBS}. The requestId index is
+   * rebuilt on load from exactly this retained snapshot, so evicted terminal
+   * jobs never leak back into `jobsByRequestId`.
+   */
+  private selectSnapshotJobs(): HostJob[] {
+    const all = [...this.jobs.values()];
+    const nonTerminal: HostJob[] = [];
+    const terminal: HostJob[] = [];
+    for (const job of all) {
+      if (isTerminalRemoteTaskStatus(job.status)) terminal.push(job);
+      else nonTerminal.push(job);
     }
+    const retainedTerminal = terminal.slice(-SNAPSHOT_MAX_TERMINAL_JOBS);
+    return [...nonTerminal, ...retainedTerminal];
+  }
+
+  private persistSnapshot(): void {
+    try {
+      this.persistSnapshotOrThrow();
+    } catch {
+      // persistSnapshotOrThrow already logged the failure; non-submit callers
+      // keep their pre-existing best-effort persistence behavior.
+    }
+  }
+
+  private persistSnapshotOrThrow(): void {
+    if (!this.stateDir) return;
+    const file = path.join(this.stateDir, 'jobs.json');
+    // Unique per-write temp name: no stale fixed `.tmp` to collide with or
+    // leave behind after a crash mid-write.
+    const tmp = path.join(
+      this.stateDir,
+      `jobs.json.${process.pid}.${crypto.randomUUID()}.tmp`,
+    );
+    const snapshot = this.selectSnapshotJobs();
+    let fd: number | null = null;
+    try {
+      fd = fs.openSync(tmp, 'w');
+      fs.writeFileSync(fd, JSON.stringify(snapshot, null, 2), 'utf8');
+      // fsync the file before the atomic rename so a crash cannot leave a
+      // zero-length or half-written snapshot behind.
+      fs.fsyncSync(fd);
+      fs.closeSync(fd);
+      fd = null;
+      this.renameSyncWithRetry(tmp, file);
+      // Best-effort directory fsync: persists the rename on platforms/filesystems
+      // that support it; ignored where unsupported (the rename itself is atomic).
+      const dirFd = fs.openSync(this.stateDir, 'r');
+      try {
+        fs.fsyncSync(dirFd);
+      } catch {
+        // Directory fsync unsupported on some platforms/filesystems.
+      } finally {
+        fs.closeSync(dirFd);
+      }
+    } catch (err) {
+      if (fd !== null) {
+        try {
+          fs.closeSync(fd);
+        } catch {
+          // Already closed.
+        }
+      }
+      // Clean up the temp file on failure so no partial write lingers.
+      try {
+        fs.rmSync(tmp, { force: true });
+      } catch {
+        // Cleanup best-effort.
+      }
+      this.onLog(`[jobs] persist failed: ${err instanceof Error ? err.message : String(err)}`);
+      throw err;
+    }
+  }
+
+  /**
+   * Windows AV/indexer/backup scans can transiently hold `jobs.json` during
+   * rename (EPERM/EBUSY/EACCES). Retry those codes briefly before failing.
+   */
+  private renameSyncWithRetry(from: string, to: string): void {
+    const retryCodes = new Set(['EPERM', 'EBUSY', 'EACCES']);
+    const delaysMs = [10, 25, 50, 100, 200];
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        fs.renameSync(from, to);
+        return;
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code;
+        if (!code || !retryCodes.has(code) || attempt >= delaysMs.length) throw err;
+        sleepSync(delaysMs[attempt]!);
+      }
+    }
+  }
+
+  /**
+   * Quarantine a corrupt snapshot: rename `jobs.json` to a unique
+   * `jobs.json.corrupt[.N]` backup so the operator can inspect it. Falls back
+   * to a copy if the rename cannot be performed. Returns the truthful outcome
+   * so callers never claim "quarantined" when preservation failed.
+   */
+  private quarantineCorruptSnapshot(file: string): {
+    readonly ok: boolean;
+    readonly method: 'rename' | 'copy' | 'none';
+    readonly backup?: string;
+    readonly error?: string;
+  } {
+    const stateDir = this.stateDir!;
+    let backup = path.join(stateDir, 'jobs.json.corrupt');
+    let n = 1;
+    while (fs.existsSync(backup)) {
+      backup = path.join(stateDir, `jobs.json.corrupt.${n}`);
+      n += 1;
+    }
+    try {
+      this.renameSyncWithRetry(file, backup);
+      return { ok: true, method: 'rename', backup };
+    } catch (renameErr) {
+      try {
+        fs.copyFileSync(file, backup);
+        return {
+          ok: true,
+          method: 'copy',
+          backup,
+          error: renameErr instanceof Error ? renameErr.message : String(renameErr),
+        };
+      } catch (copyErr) {
+        return {
+          ok: false,
+          method: 'none',
+          error:
+            `rename: ${renameErr instanceof Error ? renameErr.message : String(renameErr)}; ` +
+            `copy: ${copyErr instanceof Error ? copyErr.message : String(copyErr)}`,
+        };
+      }
+    }
+  }
+
+  private describeQuarantine(
+    result: ReturnType<JobManager['quarantineCorruptSnapshot']>,
+  ): string {
+    if (result.ok && result.method === 'rename') {
+      return `quarantined to ${result.backup}`;
+    }
+    if (result.ok && result.method === 'copy') {
+      return `quarantined by copy at ${result.backup}; original left in place`;
+    }
+    return `quarantine failed (${result.error ?? 'unknown error'}); original left in place`;
   }
 
   private loadPersistedJobs(): void {
     const file = path.join(this.stateDir!, 'jobs.json');
     if (!fs.existsSync(file)) return;
+
+    let text: string;
     try {
-      const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as HostJob[];
-      for (const job of raw) {
-        if (!job || typeof job.jobId !== 'string') continue;
-        job.costUsdMicros = Number.isFinite(job.costUsdMicros)
-          ? Math.max(0, Math.floor(job.costUsdMicros))
-          : 0;
-        job.inputTokens = Number.isFinite(job.inputTokens)
-          ? Math.max(0, Math.floor(job.inputTokens))
-          : 0;
-        job.outputTokens = Number.isFinite(job.outputTokens)
-          ? Math.max(0, Math.floor(job.outputTokens))
-          : 0;
-        job.artifactRefs = Array.isArray(job.artifactRefs) ? job.artifactRefs : [];
-        if (!isTerminalRemoteTaskStatus(job.status)) {
-          if (this.durableReconnectEnabled && job.domain !== 'browser') {
-            this.deferredReconnectJobIds.push(job.jobId);
-          } else {
-            // Never auto-replay a legacy coding CLI after restart; settle it as failed
-            // so the Brain reports it and the owner can resubmit deliberately.
-            job.status = 'failed';
-            job.errorMessage = 'interrupted_during_host_restart';
-            job.updatedAt = this.clock.nowIso();
-          }
-        }
-        this.jobs.set(job.jobId, job);
-        this.jobsByRequestId.set(job.requestId, job.jobId);
-        const seq = Number(/^job_(\d+)_/.exec(job.jobId)?.[1]);
-        if (Number.isFinite(seq) && seq > this.jobSeq) this.jobSeq = seq;
-      }
-      this.persistSnapshot();
+      text = fs.readFileSync(file, 'utf8');
     } catch (err) {
-      this.onLog(`[jobs] load failed (starting fresh): ${err instanceof Error ? err.message : String(err)}`);
-      this.jobs.clear();
-      this.jobsByRequestId.clear();
+      // AUD-05 / R2-NEW-03: an I/O error (EACCES/EBUSY/EIO) is NOT corruption.
+      // Fail closed without quarantining or moving the original snapshot.
+      const message =
+        `[jobs] failed to read jobs.json; refusing to start without modifying it ` +
+        `(${err instanceof Error ? err.message : String(err)})`;
+      this.onLog(message);
+      throw new Error(message);
     }
+
+    let raw: unknown;
+    try {
+      raw = JSON.parse(text);
+    } catch (err) {
+      if (!(err instanceof SyntaxError)) {
+        const message =
+          `[jobs] failed to parse jobs.json; refusing to start without modifying it ` +
+          `(${err instanceof Error ? err.message : String(err)})`;
+        this.onLog(message);
+        throw new Error(message);
+      }
+      // AUD-05: do NOT silently clear both Maps and start fresh — that drops
+      // every idempotency key without an operator-visible signal. Quarantine the
+      // corrupt file and fail closed: the constructor propagates this error so
+      // the host refuses to boot instead of running with an empty idempotency map.
+      const quarantine = this.quarantineCorruptSnapshot(file);
+      const message =
+        `[jobs] jobs.json is corrupt and ${this.describeQuarantine(quarantine)}; ` +
+        `refusing to start with an empty idempotency map (${err.message})`;
+      this.onLog(message);
+      throw new Error(message);
+    }
+
+    if (!Array.isArray(raw)) {
+      const quarantine = this.quarantineCorruptSnapshot(file);
+      const message =
+        `[jobs] jobs.json is not a job array; ${this.describeQuarantine(quarantine)}; ` +
+        'refusing to start with an empty idempotency map';
+      this.onLog(message);
+      throw new Error(message);
+    }
+
+    for (const job of raw as HostJob[]) {
+      if (
+        !job ||
+        typeof job.jobId !== 'string' ||
+        typeof job.requestId !== 'string' ||
+        job.requestId.trim().length === 0
+      ) {
+        continue;
+      }
+      job.costUsdMicros = Number.isFinite(job.costUsdMicros)
+        ? Math.max(0, Math.floor(job.costUsdMicros))
+        : 0;
+      job.inputTokens = Number.isFinite(job.inputTokens)
+        ? Math.max(0, Math.floor(job.inputTokens))
+        : 0;
+      job.outputTokens = Number.isFinite(job.outputTokens)
+        ? Math.max(0, Math.floor(job.outputTokens))
+        : 0;
+      job.artifactRefs = Array.isArray(job.artifactRefs) ? job.artifactRefs : [];
+      const rawAttempt: unknown = job.attempt;
+      job.attempt =
+        typeof rawAttempt === 'number' && Number.isInteger(rawAttempt) && rawAttempt > 0
+          ? Math.floor(rawAttempt)
+          : 1;
+      const rawCheckpointSeq: unknown = job.checkpointSeq;
+      job.checkpointSeq =
+        typeof rawCheckpointSeq === 'number' &&
+        Number.isInteger(rawCheckpointSeq) &&
+        rawCheckpointSeq >= 0
+          ? Math.floor(rawCheckpointSeq)
+          : 0;
+      if (!isTerminalRemoteTaskStatus(job.status)) {
+        if (this.durableReconnectEnabled && job.domain !== 'browser') {
+          this.deferredReconnectJobIds.push(job.jobId);
+        } else {
+          // Never auto-replay a legacy coding CLI after restart; settle it as failed
+          // so the Brain reports it and the owner can resubmit deliberately.
+          job.status = 'failed';
+          job.errorMessage = 'interrupted_during_host_restart';
+          job.updatedAt = this.clock.nowIso();
+        }
+      }
+      this.jobs.set(job.jobId, job);
+      this.jobsByRequestId.set(job.requestId, job.jobId);
+      const seq = Number(/^job_(\d+)_/.exec(job.jobId)?.[1]);
+      if (Number.isFinite(seq) && seq > this.jobSeq) this.jobSeq = seq;
+    }
+    this.persistSnapshot();
   }
 }

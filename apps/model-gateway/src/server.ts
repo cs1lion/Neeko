@@ -8,7 +8,10 @@ import {
   type PoolClock,
 } from '@neeko/model-pool';
 import { createSecretRedactor, ModelGatewayAuth } from './auth.js';
-import type { ModelGatewayConfig } from './config.js';
+import {
+  assertBoundAddressMatches,
+  type ModelGatewayConfig,
+} from './config.js';
 import {
   defaultSleep,
   ModelGatewayProxyHandlers,
@@ -195,6 +198,7 @@ export async function startModelGatewayServer(
 
   try {
     await listenOne(server, config.port, config.host);
+    assertBoundAddressMatches(server.address(), config.host, 'NEEKO_MODEL_GATEWAY_HOST');
   } catch (err) {
     for (const s of boundServers) await closeServer(s);
     if (ownsPool) pool.close();
@@ -208,6 +212,11 @@ export async function startModelGatewayServer(
       const extraServer = http.createServer(requestListener);
       boundServers.push(extraServer);
       await listenOne(extraServer, boundPort, extraHost);
+      assertBoundAddressMatches(
+        extraServer.address(),
+        extraHost,
+        'NEEKO_MODEL_GATEWAY_EXTRA_HOSTS',
+      );
     }
   } catch (err) {
     for (const s of boundServers) {

@@ -1,0 +1,599 @@
+COMMAND: pnpm exec vitest run apps/brain --maxWorkers=2
+WORKTREE: <linux-worktree>
+COMMIT_BEFORE: 92b87e4fd94b3a87dcf310c77a62de1782c87640
+OS: Linux 6.18.58.1-microsoft-standard-WSL2 x86_64 GNU/Linux cpus=16
+NODE: v22.24.0
+PNPM: 11.21.0
+START: 2026-12-23T13:09:45.286Z
+---STDOUT---
+
+ RUN  v3.2.7 <linux-worktree>
+
+ ✓ apps/brain/src/__tests__/memreal-bench-eval.test.ts (3 tests) 429ms
+   ✓ MemReal-Bench-Aligned Eval Suite & 1000x Fast-Clock Benchmark > achieves >= 1000x fast-clock speedup over MindMem 1700ms baseline on 1000 episodes x 21 slots  353ms
+stdout | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > PM-REM-02: rejected approval continues bounded retry after TTL expiry without overwriting local failed status
+[brain] deferred rejected approval appr_88323fd0-eaf6-4df8-9385-ac65e07134f1 delivered to remote for already-terminal task job_1_4db84d21-ac66-462e-b5c1-dc2e761f0075 (status=failed)
+
+ ✓ apps/brain/src/__tests__/memory-v2-infra.test.ts (6 tests) 1112ms
+   ✓ Wave 2.1 (#66): Mem0 infra, live mood decay, AbortSignal, CJK FTS5 & security > aborts underlying fetch via AbortSignal and skips zombie disk writes on dreaming timeout  1018ms
+ ✓ apps/brain/src/__tests__/http-server-approval-alerts.test.ts (7 tests) 597ms
+ ✓ apps/brain/src/__tests__/openai-provider.test.ts (15 tests) 261ms
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 2: enforces DeferredApproval gate and atomic CAS against double/rejected/expired replays
+[brain] user_im accepted event=evt_user_1 channel=im chars=13
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 2: enforces DeferredApproval gate and atomic CAS against double/rejected/expired replays
+[brain] approval proposed id=appr_bbb600ac-30c0-4d87-98ad-d5b642b998f3 action=github.merge_pr target=cs1lion/Neeko (source event evt_user_1)
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 2: enforces DeferredApproval gate and atomic CAS against double/rejected/expired replays
+[brain] user_im outbox id=out_29a2ac2d-1d7c-481a-95e8-de4b4ba368f4 channel=im priority=high chars=43
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 2: enforces DeferredApproval gate and atomic CAS against double/rejected/expired replays
+[brain] user_im accepted event=evt_user_2 channel=im chars=13
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 2: enforces DeferredApproval gate and atomic CAS against double/rejected/expired replays
+[brain] approval proposed id=appr_9a6fc9e9-8765-4a8c-87ce-ffb6813fe4e1 action=github.merge_pr target=cs1lion/Neeko (source event evt_user_2)
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 2: enforces DeferredApproval gate and atomic CAS against double/rejected/expired replays
+[brain] user_im outbox suppressed (dedup/quiet-hours) event=evt_user_2
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 2: enforces DeferredApproval gate and atomic CAS against double/rejected/expired replays
+[brain] user_im accepted event=evt_user_3 channel=im chars=13
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 2: enforces DeferredApproval gate and atomic CAS against double/rejected/expired replays
+[brain] approval proposed id=appr_ba0afe50-0dfb-47fc-a48a-754996a7ea91 action=github.merge_pr target=cs1lion/Neeko (source event evt_user_3)
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 2: enforces DeferredApproval gate and atomic CAS against double/rejected/expired replays
+[brain] user_im outbox suppressed (dedup/quiet-hours) event=evt_user_3
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 3 (multi-step): locks write proposals when external read returns prompt injection
+[brain] user_im accepted event=evt_inj_multistep channel=im chars=18
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 3 (multi-step): locks write proposals when external read returns prompt injection
+[brain] user_im outbox id=out_f6616e19-64b0-4b69-ae8b-8985563617be channel=im priority=urgent chars=54
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 3 (same-step): locks write proposals after web.fetch returns prompt injection
+[brain] user_im accepted event=evt_sync_web.fetch channel=im chars=21
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 3 (same-step): locks write proposals after web.fetch returns prompt injection
+[brain] user_im outbox id=out_77112f8c-2d12-49e3-87ff-d579bb7c13b7 channel=im priority=urgent chars=54
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 3 (same-step): locks write proposals after github.read_pr returns prompt injection
+[brain] user_im accepted event=evt_sync_github.read_pr channel=im chars=26
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 3 (same-step): locks write proposals after github.read_pr returns prompt injection
+[brain] user_im outbox id=out_a32dc3fd-4f5e-4c9a-82f3-cf2944dfadcf channel=im priority=urgent chars=54
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 3 (same-step): locks write proposals after email.read_summary returns prompt injection
+[brain] user_im accepted event=evt_sync_email.read_summary channel=im chars=30
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 3 (same-step): locks write proposals after email.read_summary returns prompt injection
+[brain] user_im outbox id=out_0da3e442-5162-4ddb-b1e3-bfebca92d2a8 channel=im priority=urgent chars=54
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 3 (same-step): locks write proposals after mcp.browse returns prompt injection
+[brain] user_im accepted event=evt_sync_mcp.browse channel=im chars=22
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 3 (same-step): locks write proposals after mcp.browse returns prompt injection
+[brain] user_im outbox id=out_bc3023d1-b099-4c34-8e0a-4ca16d8a47bb channel=im priority=urgent chars=54
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 3 (same-step): locks write proposals after remote_task.status returns prompt injection
+[brain] user_im accepted event=evt_sync_remote_task.status channel=im chars=30
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 3 (same-step): locks write proposals after remote_task.status returns prompt injection
+[brain] user_im outbox id=out_87306b14-8f26-48b3-b499-aa6885abde5d channel=im priority=urgent chars=54
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 4: hard-caps a runaway tool-call loop with varied args at DEFAULT_MAX_TOOL_TURNS (4) with 0 writes
+[brain] user_im accepted event=evt_loop channel=im chars=19
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 4: hard-caps a runaway tool-call loop with varied args at DEFAULT_MAX_TOOL_TURNS (4) with 0 writes
+[brain] user_im outbox id=out_81fdc292-9e0e-4991-b78f-8873546211fa channel=im priority=normal chars=49
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 4b (#73): trips 3-strike loop breaker early (< DEFAULT_MAX_TOOL_TURNS) on identical/near-identical tool calls and emits structured failure ToolFact
+[brain] user_im accepted event=evt_loop_3strike_same channel=im chars=23
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 4b (#73): trips 3-strike loop breaker early (< DEFAULT_MAX_TOOL_TURNS) on identical/near-identical tool calls and emits structured failure ToolFact
+[brain] user_im outbox id=out_6a1fe5c8-5c47-44c6-9501-434250369920 channel=im priority=normal chars=93
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 4c (#73): trips 3-strike loop breaker early (< DEFAULT_MAX_TOOL_TURNS) on 3 consecutive tool errors and emits structured failure ToolFact
+[brain] user_im accepted event=evt_loop_3strike_err channel=im chars=22
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 4c (#73): trips 3-strike loop breaker early (< DEFAULT_MAX_TOOL_TURNS) on 3 consecutive tool errors and emits structured failure ToolFact
+[brain] user_im outbox id=out_e3e21bba-36eb-4537-8451-a0804137c198 channel=im priority=normal chars=112
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 3 (clean control): allows DeferredApproval proposal after benign external read
+[brain] user_im accepted event=evt_clean_control channel=im chars=41
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 3 (clean control): allows DeferredApproval proposal after benign external read
+[brain] approval proposed id=appr_616ba351-26fc-4b71-8b13-70c00aa1bd3c action=github.merge_pr target=cs1lion/Neeko (source event evt_clean_control)
+
+stdout | apps/brain/src/__tests__/governed-brain-redlines.test.ts > GovernedBrain security redlines (#65) > Redline 3 (clean control): allows DeferredApproval proposal after benign external read
+[brain] user_im outbox id=out_6b2d4651-083a-4537-b5f4-21a7c5f903d9 channel=im priority=high chars=49
+
+ ✓ apps/brain/src/__tests__/governed-brain-redlines.test.ts (11 tests) 242ms
+ ✓ apps/brain/src/__tests__/host-registry.test.ts (14 tests) 162ms
+stdout | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > F-R3F-02: delivery_failed is terminal manual state; logs once, skips scheduler, explicit retry re-arms budget
+[brain][audit] approval_forward_alert_rearmed eventId=approval_forward_exhausted:appr_dbbef6cc-3c6f-461c-bbb0-fe951f040843 approvalId=appr_dbbef6cc-3c6f-461c-bbb0-fe951f040843 jobId=job_1_227750e1-80cf-49b0-81e4-ee0303c217f1 actor=internal_call authSource=internal_call reasonSource=requester_provided requestedReason=null manualRetryCount=1 wakeStatus=not_applicable timestamp=2026-11-28T00:00:00.000Z
+
+stdout | apps/brain/src/__tests__/dual-brain-budget.test.ts > Dual-Brain ADR-005 Pipeline, Dynamic SOUL.md & Token Budget (Step 4 T2) > enforces ADR-005 two-stage flow, loads SOUL.md, persists conversation_turns, and caps tool loop at 4 turns
+[brain] user_im accepted event=evt_im_1 channel=feishu chars=12
+
+stdout | apps/brain/src/__tests__/dual-brain-budget.test.ts > Dual-Brain ADR-005 Pipeline, Dynamic SOUL.md & Token Budget (Step 4 T2) > enforces ADR-005 two-stage flow, loads SOUL.md, persists conversation_turns, and caps tool loop at 4 turns
+[brain] user_im outbox id=out_580c0db2-12bc-4295-b6ec-ed4b946ac2cf channel=im priority=normal chars=24
+
+stdout | apps/brain/src/__tests__/dual-brain-budget.test.ts > Dual-Brain ADR-005 Pipeline, Dynamic SOUL.md & Token Budget (Step 4 T2) > hard-blocks write proposals when a read-only tool result contains prompt injection
+[brain] user_im accepted event=evt_im_inj channel=feishu chars=10
+
+stdout | apps/brain/src/__tests__/dual-brain-budget.test.ts > Dual-Brain ADR-005 Pipeline, Dynamic SOUL.md & Token Budget (Step 4 T2) > hard-blocks write proposals when a read-only tool result contains prompt injection
+[brain] user_im outbox id=out_b2e51480-7e0a-4e46-bdba-0b19d85b69e3 channel=im priority=urgent chars=54
+
+stdout | apps/brain/src/__tests__/dual-brain-budget.test.ts > Dual-Brain ADR-005 Pipeline, Dynamic SOUL.md & Token Budget (Step 4 T2) > enforces persistent daily token budget circuit breaker, rolls over at local midnight, and exposes boolean-only /internal/health
+[brain] user_im accepted event=evt_b1 channel=feishu chars=11
+
+stdout | apps/brain/src/__tests__/dual-brain-budget.test.ts > Dual-Brain ADR-005 Pipeline, Dynamic SOUL.md & Token Budget (Step 4 T2) > enforces persistent daily token budget circuit breaker, rolls over at local midnight, and exposes boolean-only /internal/health
+[brain] user_im outbox id=out_238eff66-b654-4cfc-b4c5-a047797af8f6 channel=im priority=normal chars=32
+
+stdout | apps/brain/src/__tests__/dual-brain-budget.test.ts > Dual-Brain ADR-005 Pipeline, Dynamic SOUL.md & Token Budget (Step 4 T2) > enforces persistent daily token budget circuit breaker, rolls over at local midnight, and exposes boolean-only /internal/health
+[brain] user_im accepted event=evt_b2 channel=feishu chars=4
+
+stdout | apps/brain/src/__tests__/dual-brain-budget.test.ts > Dual-Brain ADR-005 Pipeline, Dynamic SOUL.md & Token Budget (Step 4 T2) > enforces persistent daily token budget circuit breaker, rolls over at local midnight, and exposes boolean-only /internal/health
+[brain] user_im accepted event=evt_b3 channel=feishu chars=5
+
+stdout | apps/brain/src/__tests__/dual-brain-budget.test.ts > Dual-Brain ADR-005 Pipeline, Dynamic SOUL.md & Token Budget (Step 4 T2) > enforces persistent daily token budget circuit breaker, rolls over at local midnight, and exposes boolean-only /internal/health
+[brain] user_im outbox id=out_d2537161-7a78-42cb-8945-11acbd8f193c channel=im priority=normal chars=26
+
+stdout | apps/brain/src/__tests__/dual-brain-budget.test.ts > Dual-Brain ADR-005 Pipeline, Dynamic SOUL.md & Token Budget (Step 4 T2) > scans and wraps mcp.* readbacks as untrusted and hard-blocks write proposals on injection
+[brain] user_im accepted event=evt_mcp_inj channel=feishu chars=13
+
+stdout | apps/brain/src/__tests__/dual-brain-budget.test.ts > Dual-Brain ADR-005 Pipeline, Dynamic SOUL.md & Token Budget (Step 4 T2) > scans and wraps mcp.* readbacks as untrusted and hard-blocks write proposals on injection
+[brain] user_im outbox id=out_6147f497-42fe-49df-b3d9-4ae34dcfa3f9 channel=im priority=urgent chars=19
+
+stdout | apps/brain/src/__tests__/dual-brain-budget.test.ts > Dual-Brain ADR-005 Pipeline, Dynamic SOUL.md & Token Budget (Step 4 T2) > wraps clean mcp.* readbacks as untrusted and preserves toolObservation alongside tool facts
+[brain] user_im accepted event=evt_mcp_clean channel=feishu chars=12
+
+stdout | apps/brain/src/__tests__/dual-brain-budget.test.ts > Dual-Brain ADR-005 Pipeline, Dynamic SOUL.md & Token Budget (Step 4 T2) > wraps clean mcp.* readbacks as untrusted and preserves toolObservation alongside tool facts
+[brain] user_im outbox id=out_7685fcf2-0499-4ffc-a441-8f895a3c1046 channel=im priority=normal chars=30
+
+ ✓ apps/brain/src/__tests__/dual-brain-budget.test.ts (6 tests) 195ms
+stdout | apps/brain/src/__tests__/inbound-resilience.test.ts > Inbound turn resilience & anti-HoL retry ordering > degrades gracefully to StubPersonaProvider when Stage A throws QuotaExhaustedError
+[brain] user_im accepted event=evt_quota channel=im chars=6
+
+stdout | apps/brain/src/__tests__/inbound-resilience.test.ts > Inbound turn resilience & anti-HoL retry ordering > degrades gracefully to StubPersonaProvider when Stage A throws QuotaExhaustedError
+[brain] user_im outbox id=out_06558330-99ac-4a58-95b3-3480a5a219d7 channel=im priority=normal chars=65
+
+stdout | apps/brain/src/__tests__/inbound-resilience.test.ts > Inbound turn resilience & anti-HoL retry ordering > aborts hung Stage A at userImTurnDeadlineMs with fallback reply, while explicit cancelEvent stays silent
+[brain] user_im accepted event=evt_hung channel=im chars=12
+
+stdout | apps/brain/src/__tests__/inbound-resilience.test.ts > Inbound turn resilience & anti-HoL retry ordering > aborts hung Stage A at userImTurnDeadlineMs with fallback reply, while explicit cancelEvent stays silent
+[brain] user_im outbox id=out_8f18740b-ddf1-404e-ae5d-710ba9474565 channel=im priority=normal chars=69
+
+stdout | apps/brain/src/__tests__/inbound-resilience.test.ts > Inbound turn resilience & anti-HoL retry ordering > aborts hung Stage A at userImTurnDeadlineMs with fallback reply, while explicit cancelEvent stays silent
+[brain] user_im accepted event=evt_cancelled channel=im chars=3
+
+ ✓ apps/brain/src/__tests__/inbound-resilience.test.ts (4 tests) 229ms
+stdout | apps/brain/src/__tests__/omitted-backend-closure.test.ts > Omitted Backend Closure Regressions (N-03, N-09, N-16, N-17, N-18) > N-03: aggregates turnTainted and injectionSuspected across multi-tool voice tasks
+[brain] user_im accepted event=evt_n03_multi_tool channel=voice chars=8
+
+ ✓ apps/brain/src/__tests__/omitted-backend-closure.test.ts (5 tests) 156ms
+stdout | apps/brain/src/__tests__/memory-flow-wiring.test.ts > Memory Flow v2 — brain write trust, fast-recall note contract, role provider routing > persists assistant replies and LLM voice summaries as inferred artifacts, never owner_trusted facts
+[brain] user_im accepted event=evt_flow_im_trust channel=im_flow chars=2
+
+stdout | apps/brain/src/__tests__/memory-flow-wiring.test.ts > Memory Flow v2 — brain write trust, fast-recall note contract, role provider routing > persists assistant replies and LLM voice summaries as inferred artifacts, never owner_trusted facts
+[brain] user_im outbox id=out_14d1fa58-2ed8-498f-af28-404ba3722e56 channel=im priority=normal chars=23
+
+stdout | apps/brain/src/__tests__/memory-flow-wiring.test.ts > Memory Flow v2 — brain write trust, fast-recall note contract, role provider routing > routes online Mind calls to memoryMindProvider and nightly Dreaming to memoryDreamingProvider
+[brain] user_im accepted event=evt_route_im channel=im_route chars=2
+
+stdout | apps/brain/src/__tests__/memory-flow-wiring.test.ts > Memory Flow v2 — brain write trust, fast-recall note contract, role provider routing > routes online Mind calls to memoryMindProvider and nightly Dreaming to memoryDreamingProvider
+[brain] user_im outbox id=out_cc0d6ed0-aed6-48bc-bf07-f1fe6b13fc17 channel=im priority=normal chars=23
+
+stdout | apps/brain/src/__tests__/memory-flow-wiring.test.ts > Memory Flow v2 — brain write trust, fast-recall note contract, role provider routing > M7.0: SqliteBrainStore preserves visibilityScope & prepends new provenance; Stage A enforces work membrane and keeps imHotContext before Recency Override
+[brain] user_im accepted event=evt_m70_stage_a_work channel=im_work chars=35
+
+stdout | apps/brain/src/__tests__/memory-flow-wiring.test.ts > Memory Flow v2 — brain write trust, fast-recall note contract, role provider routing > M7.0: SqliteBrainStore preserves visibilityScope & prepends new provenance; Stage A enforces work membrane and keeps imHotContext before Recency Override
+[brain] user_im outbox id=out_c962f373-3d2e-4ded-89bb-835c6d84310b channel=im priority=normal chars=56
+
+stdout | apps/brain/src/__tests__/memory-flow-wiring.test.ts > Memory Flow v2 — brain write trust, fast-recall note contract, role provider routing > M7.2 (B2 + B3 + B5 + B7): memory.updated carries somaticPriming/somaticBias, voice transcriptHighlights drive live-delta + fuzzy mention cooldown, IM commitments schedule follow-up timers, and remote tasks remain cleanly recallable without untrusted summary prose
+[brain] user_im accepted event=evt_m72_im_commit channel=im_main chars=12
+
+stdout | apps/brain/src/__tests__/memory-flow-wiring.test.ts > Memory Flow v2 — brain write trust, fast-recall note contract, role provider routing > M7.2 (B2 + B3 + B5 + B7): memory.updated carries somaticPriming/somaticBias, voice transcriptHighlights drive live-delta + fuzzy mention cooldown, IM commitments schedule follow-up timers, and remote tasks remain cleanly recallable without untrusted summary prose
+[brain] user_im outbox id=out_40e41608-5b68-44f6-ac10-f7f5a7ba4de8 channel=im priority=normal chars=33
+
+ ✓ apps/brain/src/__tests__/memory-flow-wiring.test.ts (6 tests) 168ms
+ ✓ apps/brain/src/__tests__/mcp-plugin.test.ts (15 tests) 156ms
+ ✓ apps/brain/src/__tests__/agnes-video-async.test.ts (16 tests) 153ms
+ ✓ apps/brain/src/__tests__/self-evo-orchestrator.test.ts (15 tests) 127ms
+stdout | apps/brain/src/__tests__/affective-closure.test.ts > M2.1/M2.2 affective appraisal closure > triggers long_time_no_see after >=48h on user_im and voice context, persisting emotional residue
+[brain] user_im accepted event=evt_aff_reunion_1 channel=im_main chars=2
+
+stdout | apps/brain/src/__tests__/affective-closure.test.ts > M2.1/M2.2 affective appraisal closure > triggers long_time_no_see after >=48h on user_im and voice context, persisting emotional residue
+[brain] user_im outbox id=out_0b6d1610-e9dd-49d9-a14b-834eca3599f3 channel=im priority=normal chars=23
+
+stdout | apps/brain/src/__tests__/affective-closure.test.ts > M2.1/M2.2 affective appraisal closure > triggers long_time_no_see after >=48h on user_im and voice context, persisting emotional residue
+[brain] user_im accepted event=evt_aff_reunion_2 channel=im_main chars=2
+
+stdout | apps/brain/src/__tests__/affective-closure.test.ts > M2.1/M2.2 affective appraisal closure > triggers long_time_no_see after >=48h on user_im and voice context, persisting emotional residue
+[brain] user_im outbox id=out_cb84271b-c8c9-47b6-94b3-4fb6d4b4ef77 channel=im priority=normal chars=23
+
+stdout | apps/brain/src/__tests__/affective-closure.test.ts > M2.1/M2.2 affective appraisal closure > triggers caught_bluffing on 3-strike tool loop breaker
+[brain] user_im accepted event=evt_aff_loop channel=im_main chars=5
+
+stdout | apps/brain/src/__tests__/affective-closure.test.ts > M2.1/M2.2 affective appraisal closure > triggers caught_bluffing on 3-strike tool loop breaker
+[brain] user_im outbox id=out_2619e097-6dd2-4b1c-981d-44ec196560de channel=im priority=normal chars=96
+
+stdout | apps/brain/src/__tests__/affective-closure.test.ts > M2.1/M2.2 affective appraisal closure > clamps tainted Stage B affectDelta and leaves no clean residue from untrusted turns
+[brain] user_im accepted event=evt_aff_tainted channel=im_main chars=8
+
+stdout | apps/brain/src/__tests__/affective-closure.test.ts > M2.1/M2.2 affective appraisal closure > clamps tainted Stage B affectDelta and leaves no clean residue from untrusted turns
+[brain] user_im outbox id=out_801ef2aa-75da-482f-82f2-957c3d2fc533 channel=im priority=normal chars=7
+
+ ✓ apps/brain/src/__tests__/affective-closure.test.ts (5 tests) 137ms
+ ✓ apps/brain/src/__tests__/selfdev-coordinator.test.ts (6 tests) 81ms
+ ✓ apps/brain/src/__tests__/remote-task-coordinator.test.ts (53 tests) 11984ms
+   ✓ RemoteTaskCoordinator (Phase 3 #37) > F-R3F-04: 205 waiting_approval tasks pin anti-repeat state; pending_delivery stays intact, handed_off history then bounds  4523ms
+   ✓ R3 Follow-up Remediation Round 3 regression & contract suite > TC-R3-25: F-R3F-04 native v2 hardening (205 delivery_failed pinned + 205 failed tasks converge after clock advance)  6155ms
+stdout | apps/brain/src/__tests__/mindmem-bionic.test.ts > Wave 2.3 (#68): Conway Think-Before-Search Mind Reasoner, silent_inform & Chunked Dreaming v2 > activates non-overlapping writing commitment via Think-Before-Search & passes LinkedEvidence + stance to Persona
+[brain] user_im accepted event=evt_tired_postpone channel=im chars=24
+
+stdout | apps/brain/src/__tests__/mindmem-bionic.test.ts > Wave 2.3 (#68): Conway Think-Before-Search Mind Reasoner, silent_inform & Chunked Dreaming v2 > activates non-overlapping writing commitment via Think-Before-Search & passes LinkedEvidence + stance to Persona
+[brain] user_im outbox id=out_a8f534e7-ea37-460d-bac4-61371c0fa245 channel=im priority=normal chars=39
+
+stdout | apps/brain/src/__tests__/mindmem-bionic.test.ts > Wave 2.3 (#68): Conway Think-Before-Search Mind Reasoner, silent_inform & Chunked Dreaming v2 > enforces silent_inform contextual membrane on private slots during work mode and supports Recency Override
+[brain] user_im accepted event=evt_work_pr channel=im chars=19
+
+stdout | apps/brain/src/__tests__/mindmem-bionic.test.ts > Wave 2.3 (#68): Conway Think-Before-Search Mind Reasoner, silent_inform & Chunked Dreaming v2 > enforces silent_inform contextual membrane on private slots during work mode and supports Recency Override
+[brain] user_im outbox id=out_7d3d5d78-0c24-4258-9165-b7ea1c51f6a3 channel=im priority=normal chars=31
+
+ ✓ apps/brain/src/__tests__/mindmem-bionic.test.ts (3 tests) 139ms
+stdout | apps/brain/src/__tests__/voice-brain.test.ts > Task 3 — Brain Voice Context, voice_call_summary & callScoped reflow > emits voice.task_completed without IM push for callScoped tasks and suppresses static IM receipt on voiceTakeover call accept
+[brain] user_im accepted event=evt_call_task_1 channel=voice chars=9
+
+ ✓ apps/brain/src/__tests__/voice-brain.test.ts (3 tests) 125ms
+ ✓ apps/brain/src/__tests__/brain-governance.test.ts (5 tests) 124ms
+stdout | apps/brain/src/__tests__/session-monitor-fuse.test.ts > SessionMonitor, USD Hard Fuse, and Prompt Cache Prefix Stability > Test 1 (Out-of-Band Non-Blocking): slow 200ms tasks.status RPC does not block GovernedBrain user_im turn
+[brain] user_im accepted event=evt_fast_im_1 channel=im_main chars=10
+
+stdout | apps/brain/src/__tests__/session-monitor-fuse.test.ts > SessionMonitor, USD Hard Fuse, and Prompt Cache Prefix Stability > Test 1 (Out-of-Band Non-Blocking): slow 200ms tasks.status RPC does not block GovernedBrain user_im turn
+[brain] user_im outbox id=out_ebd4a10a-ff02-46c7-ba59-f79035e2ce85 channel=im priority=normal chars=31
+
+stdout | apps/brain/src/__tests__/session-monitor-fuse.test.ts > SessionMonitor, USD Hard Fuse, and Prompt Cache Prefix Stability > Test 3 (USD Hard Fuse): GovernedBrain halts reasoning after daily USD budget exhaustion and SessionMonitor cancels & fails sessions on overshoot
+[brain] user_im accepted event=evt_usd_1 channel=im_main chars=14
+
+stdout | apps/brain/src/__tests__/session-monitor-fuse.test.ts > SessionMonitor, USD Hard Fuse, and Prompt Cache Prefix Stability > Test 3 (USD Hard Fuse): GovernedBrain halts reasoning after daily USD budget exhaustion and SessionMonitor cancels & fails sessions on overshoot
+[brain] user_im outbox id=out_eafe21e9-dad6-4359-9303-e9276fdc3be5 channel=im priority=normal chars=35
+
+stdout | apps/brain/src/__tests__/session-monitor-fuse.test.ts > SessionMonitor, USD Hard Fuse, and Prompt Cache Prefix Stability > Test 3 (USD Hard Fuse): GovernedBrain halts reasoning after daily USD budget exhaustion and SessionMonitor cancels & fails sessions on overshoot
+[brain] user_im accepted event=evt_usd_2 channel=im_main chars=13
+
+stdout | apps/brain/src/__tests__/session-monitor-fuse.test.ts > SessionMonitor, USD Hard Fuse, and Prompt Cache Prefix Stability > Test 4 (Prompt Cache Prefix Stability): static prefix up to User Rules and sorted toolDefs stay byte-identical across turns while agent_sessions mutate
+[brain] user_im accepted event=evt_cache_1 channel=im_main chars=17
+
+stdout | apps/brain/src/__tests__/session-monitor-fuse.test.ts > SessionMonitor, USD Hard Fuse, and Prompt Cache Prefix Stability > Test 4 (Prompt Cache Prefix Stability): static prefix up to User Rules and sorted toolDefs stay byte-identical across turns while agent_sessions mutate
+[brain] user_im outbox id=out_16d6dbb9-67f6-480b-a57d-9df680650c4e channel=im priority=normal chars=38
+
+stdout | apps/brain/src/__tests__/session-monitor-fuse.test.ts > SessionMonitor, USD Hard Fuse, and Prompt Cache Prefix Stability > Test 4 (Prompt Cache Prefix Stability): static prefix up to User Rules and sorted toolDefs stay byte-identical across turns while agent_sessions mutate
+[brain] user_im accepted event=evt_cache_2 channel=im_main chars=18
+
+stdout | apps/brain/src/__tests__/session-monitor-fuse.test.ts > SessionMonitor, USD Hard Fuse, and Prompt Cache Prefix Stability > Test 4 (Prompt Cache Prefix Stability): static prefix up to User Rules and sorted toolDefs stay byte-identical across turns while agent_sessions mutate
+[brain] user_im outbox id=out_f0a2524c-212c-4e8f-b5e2-4801864fd446 channel=im priority=normal chars=39
+
+ ✓ apps/brain/src/__tests__/session-monitor-fuse.test.ts (5 tests) 138ms
+ ✓ apps/brain/src/__tests__/fast-recall.test.ts (1 test) 87ms
+stdout | apps/brain/src/__tests__/performance-cue-wiring.test.ts > M4.3 IM Stage B performanceCue guard + outbox metadata wiring > normalizes a valid IM performanceCue and exposes it on dispatched outbox metadata
+[brain] user_im accepted event=evt_perf_cue_valid channel=im_test chars=7
+
+stdout | apps/brain/src/__tests__/performance-cue-wiring.test.ts > M4.3 IM Stage B performanceCue guard + outbox metadata wiring > normalizes a valid IM performanceCue and exposes it on dispatched outbox metadata
+[brain] user_im outbox id=out_3048533b-72c6-4c4f-87a5-f048cba3db31 channel=im priority=normal chars=7
+
+stdout | apps/brain/src/__tests__/performance-cue-wiring.test.ts > M4.3 IM Stage B performanceCue guard + outbox metadata wiring > drops unknown tokens from untrusted LLM performanceCue before it reaches outbox metadata
+[brain] user_im accepted event=evt_perf_cue_sanitized channel=im_test chars=5
+
+stdout | apps/brain/src/__tests__/performance-cue-wiring.test.ts > M4.3 IM Stage B performanceCue guard + outbox metadata wiring > drops unknown tokens from untrusted LLM performanceCue before it reaches outbox metadata
+[brain] user_im outbox id=out_536a780f-ec14-43be-819a-5e7c8214b48b channel=im priority=normal chars=7
+
+stdout | apps/brain/src/__tests__/performance-cue-wiring.test.ts > M4.3 IM Stage B performanceCue guard + outbox metadata wiring > keeps the utterance when the Stage B cue has a malformed gesture token and drops only that token
+[brain] user_im accepted event=evt_perf_cue_malformed_gesture channel=im_test chars=4
+
+stdout | apps/brain/src/__tests__/performance-cue-wiring.test.ts > M4.3 IM Stage B performanceCue guard + outbox metadata wiring > keeps the utterance when the Stage B cue has a malformed gesture token and drops only that token
+[brain] user_im outbox id=out_78754df1-dfcf-4e8b-9293-3e897dbcd9ae channel=im priority=normal chars=7
+
+ ✓ apps/brain/src/__tests__/performance-cue-wiring.test.ts (3 tests) 82ms
+stdout | apps/brain/src/__tests__/wave4-agentic-72.test.ts > Wave 4.1 (#72): 0ms greeting Tool-Brain skip & single-turn approval deduplication > skips Stage A Tool Brain on pure greetings while preserving MindReasoner + Stage B memory awareness
+[brain] user_im accepted event=evt_greet_1 channel=im chars=2
+
+stdout | apps/brain/src/__tests__/wave4-agentic-72.test.ts > Wave 4.1 (#72): 0ms greeting Tool-Brain skip & single-turn approval deduplication > skips Stage A Tool Brain on pure greetings while preserving MindReasoner + Stage B memory awareness
+[brain] user_im outbox id=out_d9b215cc-2e57-463d-a3ba-f0d171878639 channel=im priority=normal chars=23
+
+stdout | apps/brain/src/__tests__/wave4-agentic-72.test.ts > Wave 4.1 (#72): 0ms greeting Tool-Brain skip & single-turn approval deduplication > skips Stage A Tool Brain on pure greetings while preserving MindReasoner + Stage B memory awareness
+[brain] user_im accepted event=evt_greet_tool channel=im chars=14
+
+stdout | apps/brain/src/__tests__/wave4-agentic-72.test.ts > Wave 4.1 (#72): 0ms greeting Tool-Brain skip & single-turn approval deduplication > skips Stage A Tool Brain on pure greetings while preserving MindReasoner + Stage B memory awareness
+[brain] user_im outbox suppressed (dedup/quiet-hours) event=evt_greet_tool
+
+stdout | apps/brain/src/__tests__/wave4-agentic-72.test.ts > Wave 4.1 (#72): 0ms greeting Tool-Brain skip & single-turn approval deduplication > deduplicates identical approval proposals within a single turn regardless of key order
+[brain] user_im accepted event=evt_dedup_1 channel=im chars=16
+
+stdout | apps/brain/src/__tests__/wave4-agentic-72.test.ts > Wave 4.1 (#72): 0ms greeting Tool-Brain skip & single-turn approval deduplication > deduplicates identical approval proposals within a single turn regardless of key order
+[brain] approval proposed id=appr_9a9aa8c8-324d-4bf8-af1b-80c323f9b0dd action=github.merge_pr target=cs1lion/Neeko (source event evt_dedup_1)
+
+stdout | apps/brain/src/__tests__/wave4-agentic-72.test.ts > Wave 4.1 (#72): 0ms greeting Tool-Brain skip & single-turn approval deduplication > deduplicates identical approval proposals within a single turn regardless of key order
+[brain] approval proposed id=appr_f6ab1b61-f469-41f8-bc62-681b2d94a5cd action=github.merge_pr target=cs1lion/Neeko (source event evt_dedup_1)
+
+stdout | apps/brain/src/__tests__/wave4-agentic-72.test.ts > Wave 4.1 (#72): 0ms greeting Tool-Brain skip & single-turn approval deduplication > deduplicates identical approval proposals within a single turn regardless of key order
+[brain] user_im outbox id=out_306a9eb9-3cd4-4472-b3c7-abce487f8047 channel=im priority=high chars=43
+
+ ✓ apps/brain/src/__tests__/wave4-agentic-72.test.ts (3 tests) 97ms
+stdout | apps/brain/src/__tests__/wave4-agentic-73.test.ts > Wave 4.2 (#73): stub/real tool deduplication & Brain task cancellation > cancels both pending and in-flight events via POST /internal/inbox/:id/cancel and aborts AbortSignal with zero deltas
+[brain] user_im accepted event=evt_inflight_cancel channel=voice chars=13
+
+ ✓ apps/brain/src/__tests__/wave4-agentic-73.test.ts (2 tests) 99ms
+stdout | apps/brain/src/__tests__/speculative-open-loop.test.ts > Wave 2.4 (#75): Speculative Working Self & Open-Loop Autonomy > auto-cancels pending open_loop_followup timers when resolved in IM or voice call summary
+[brain] user_im accepted event=evt_im_done channel=im chars=17
+
+stdout | apps/brain/src/__tests__/speculative-open-loop.test.ts > Wave 2.4 (#75): Speculative Working Self & Open-Loop Autonomy > auto-cancels pending open_loop_followup timers when resolved in IM or voice call summary
+[brain] user_im outbox id=out_e4c7d35b-f5f3-413c-9765-e06a7449c42d channel=im priority=normal chars=38
+
+ ✓ apps/brain/src/__tests__/speculative-open-loop.test.ts (3 tests) 92ms
+ ✓ apps/brain/src/__tests__/memory-model-routing.test.ts (7 tests) 113ms
+ ✓ apps/brain/src/__tests__/pooled-provider.test.ts (4 tests) 155ms
+ ✓ apps/brain/src/__tests__/http-server-self-awareness.test.ts (3 tests) 89ms
+stdout | apps/brain/src/__tests__/im-channel-and-auto-resume.test.ts > IM channel locking, autoResumeAfterApproval & workspace auto-approve > forces user_im outbox replies to channel "im" even when persona provider returns "call_invite"
+[brain] user_im accepted event=evt_im_test_1 channel=im chars=6
+
+stdout | apps/brain/src/__tests__/im-channel-and-auto-resume.test.ts > IM channel locking, autoResumeAfterApproval & workspace auto-approve > forces user_im outbox replies to channel "im" even when persona provider returns "call_invite"
+[brain] user_im outbox id=out_da13f408-234f-4cb7-a0df-8eccc058bffb channel=im priority=normal chars=9
+
+ ✓ apps/brain/src/__tests__/im-channel-and-auto-resume.test.ts (5 tests) 92ms
+ ✓ apps/brain/src/__tests__/split-brain-store.test.ts (4 tests) 93ms
+stdout | apps/brain/src/__tests__/soul-persona-69.test.ts > Issue #69: Soul split, CORE.md size, tool-routing isolation & gentle persona sanitization > injects soul/ops/tool-routing.md ONLY into Tool Brain and never into Persona Brain or Voice context
+[brain] user_im accepted event=evt_iso_1 channel=im chars=10
+
+stdout | apps/brain/src/__tests__/soul-persona-69.test.ts > Issue #69: Soul split, CORE.md size, tool-routing isolation & gentle persona sanitization > injects soul/ops/tool-routing.md ONLY into Tool Brain and never into Persona Brain or Voice context
+[brain] user_im outbox id=out_959729c3-1201-4cfe-926a-4cadb5c37bd7 channel=im priority=normal chars=17
+
+ ✓ apps/brain/src/__tests__/soul-persona-69.test.ts (5 tests) 57ms
+stdout | apps/brain/src/__tests__/mental-state-context.test.ts > Wave 2.2 (#67): MentalStateSnapshot, Recency Override & IM/Voice context split > deduplicates IM recentMessages and avoids duplicate recordPastMessage writes
+[brain] user_im accepted event=evt_im_1 channel=im chars=5
+
+stdout | apps/brain/src/__tests__/mental-state-context.test.ts > Wave 2.2 (#67): MentalStateSnapshot, Recency Override & IM/Voice context split > deduplicates IM recentMessages and avoids duplicate recordPastMessage writes
+[brain] user_im outbox id=out_92216845-13d7-4d5d-a2f3-57b4439d79ac channel=im priority=normal chars=14
+
+stdout | apps/brain/src/__tests__/mental-state-context.test.ts > Wave 2.2 (#67): MentalStateSnapshot, Recency Override & IM/Voice context split > deduplicates IM recentMessages and avoids duplicate recordPastMessage writes
+[brain] user_im accepted event=evt_im_2 channel=im chars=6
+
+stdout | apps/brain/src/__tests__/mental-state-context.test.ts > Wave 2.2 (#67): MentalStateSnapshot, Recency Override & IM/Voice context split > deduplicates IM recentMessages and avoids duplicate recordPastMessage writes
+[brain] user_im outbox id=out_5afef480-d2f6-47b1-90a4-966261a52e16 channel=im priority=normal chars=14
+
+ ✓ apps/brain/src/__tests__/mental-state-context.test.ts (4 tests) 76ms
+stdout | apps/brain/src/__tests__/slice1-cognitive-closure.test.ts > Slice 1 Cognitive Closure (AV-1/2 canonical foley, todos->open_loop, getVoiceContext) > never drops direct user_im replies into silent_log even if persona chooses silent_log
+[brain] user_im accepted event=evt_im_no_silent_log channel=im chars=9
+
+stdout | apps/brain/src/__tests__/slice1-cognitive-closure.test.ts > Slice 1 Cognitive Closure (AV-1/2 canonical foley, todos->open_loop, getVoiceContext) > never drops direct user_im replies into silent_log even if persona chooses silent_log
+[brain] user_im outbox id=out_b68657f9-e352-40bc-a3f0-8a0f71acb2b9 channel=im priority=normal chars=23
+
+ ✓ apps/brain/src/__tests__/slice1-cognitive-closure.test.ts (2 tests) 62ms
+ ✓ apps/brain/src/__tests__/http-server-self-evo.test.ts (3 tests) 76ms
+ ✓ apps/brain/src/__tests__/memory-adapter.test.ts (2 tests) 50ms
+stdout | apps/brain/src/__tests__/memory-live-delta-wiring.test.ts > M3.3 white-day live-delta wiring in GovernedBrain > supersedes observation preferences immediately, resolves timer-less open loops, and emits somaticBias snapshot
+[brain] user_im accepted event=evt_pref_reversal channel=im_main chars=22
+
+stdout | apps/brain/src/__tests__/memory-live-delta-wiring.test.ts > M3.3 white-day live-delta wiring in GovernedBrain > supersedes observation preferences immediately, resolves timer-less open loops, and emits somaticBias snapshot
+[brain] user_im outbox id=out_801ae43f-59aa-4503-a87f-7e2755abeb8b channel=im priority=normal chars=43
+
+stdout | apps/brain/src/__tests__/memory-live-delta-wiring.test.ts > M3.3 white-day live-delta wiring in GovernedBrain > supersedes observation preferences immediately, resolves timer-less open loops, and emits somaticBias snapshot
+[brain] user_im accepted event=evt_loop_resolve channel=im_main chars=13
+
+stdout | apps/brain/src/__tests__/memory-live-delta-wiring.test.ts > M3.3 white-day live-delta wiring in GovernedBrain > supersedes observation preferences immediately, resolves timer-less open loops, and emits somaticBias snapshot
+[brain] user_im outbox id=out_a12269a4-228a-45ab-b95d-82156e1e1eb3 channel=im priority=normal chars=34
+
+ ✓ apps/brain/src/__tests__/memory-live-delta-wiring.test.ts (1 test) 64ms
+ ✓ apps/brain/src/__tests__/slice2-telemetry-seed.test.ts (2 tests) 63ms
+ ✓ apps/brain/src/__tests__/milestone-narration.test.ts (3 tests) 78ms
+ ✓ apps/brain/src/__tests__/tools-security.test.ts (7 tests) 76ms
+ ✓ apps/brain/src/__tests__/brain-core.test.ts (4 tests) 61ms
+ ✓ apps/brain/src/__tests__/telemetry-dark-zones.test.ts (1 test) 61ms
+ ✓ apps/brain/src/__tests__/lease-heartbeat.test.ts (4 tests) 54ms
+stdout | apps/brain/src/__tests__/web-search-plugin.test.ts > WebSearchActionPlugin & TinyFishSearchProvider > treats web.search responses as untrusted and blocks write proposals on snippet injection
+[brain] user_im accepted event=evt_search_inj_1 channel=im chars=12
+
+stdout | apps/brain/src/__tests__/web-search-plugin.test.ts > WebSearchActionPlugin & TinyFishSearchProvider > treats web.search responses as untrusted and blocks write proposals on snippet injection
+[brain] user_im outbox id=out_0e94b0e7-07a3-4c70-9902-14c5381940fc channel=im priority=urgent chars=54
+
+ ✓ apps/brain/src/__tests__/web-search-plugin.test.ts (4 tests) 64ms
+ ✓ apps/brain/src/__tests__/import-candidates-action.test.ts (6 tests) 35ms
+ ✓ apps/brain/src/__tests__/b4a-execution-git-receipt.test.ts (3 tests) 50ms
+ ✓ apps/brain/src/__tests__/projection-subscribers.test.ts (7 tests) 64ms
+ ✓ apps/brain/src/__tests__/b4b-verification-receipt.test.ts (3 tests) 61ms
+stdout | apps/brain/src/__tests__/weather-cache.test.ts > Step 5B / T3 — 45m cached RoomWeatherState & embodied activeTool ambient sync > caches env.get_weather_time for 45 minutes and broadcasts activeTool during tool execution
+[brain] user_im accepted event=evt_tool_vis channel=feishu chars=6
+
+stdout | apps/brain/src/__tests__/weather-cache.test.ts > Step 5B / T3 — 45m cached RoomWeatherState & embodied activeTool ambient sync > caches env.get_weather_time for 45 minutes and broadcasts activeTool during tool execution
+[brain] user_im outbox id=out_b550c767-b3ea-48ff-a0dc-51c876521110 channel=im priority=normal chars=40
+
+ ✓ apps/brain/src/__tests__/weather-cache.test.ts (1 test) 52ms
+ ✓ apps/brain/src/__tests__/agent-sessions-projection.test.ts (3 tests) 36ms
+ ✓ apps/brain/src/__tests__/session-projection-wiring.test.ts (3 tests) 41ms
+ ✓ apps/brain/src/__tests__/self-evo-adapters.test.ts (9 tests) 33ms
+ ✓ apps/brain/src/__tests__/outbox.test.ts (4 tests) 36ms
+ ✓ apps/brain/src/__tests__/owner-report-and-takeover.test.ts (3 tests) 33ms
+ ✓ apps/brain/src/__tests__/cron.test.ts (3 tests) 34ms
+ ✓ apps/brain/src/__tests__/brain-store-remote-tasks.test.ts (6 tests) 39ms
+ ✓ apps/brain/src/__tests__/turn-stats.test.ts (5 tests) 22ms
+ ✓ apps/brain/src/__tests__/remote-task-action-plugin.test.ts (18 tests) 11ms
+ ✓ apps/brain/src/__tests__/model-selection.test.ts (4 tests) 12ms
+ ✓ apps/brain/src/__tests__/brain-store-migration-v4.test.ts (2 tests) 19ms
+ ✓ apps/brain/src/__tests__/self-evo-guard.test.ts (38 tests) 20ms
+ ✓ apps/brain/src/__tests__/brain-store-fifo.test.ts (1 test) 9ms
+ ✓ apps/brain/src/__tests__/memory-prompt-contract.test.ts (2 tests) 4ms
+ ✓ apps/brain/src/__tests__/m8-reconcile-scheduler.test.ts (1 test) 6ms
+
+ Test Files  63 passed (63)
+      Tests  402 passed (402)
+   Start at  21:09:46
+   Duration  26.43s (transform 1.64s, setup 0ms, collect 22.64s, tests 19.17s, environment 10ms, prepare 3.34s)
+
+
+---STDERR---
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > AUD-26c: rejected approval forward retries in-call, then reconcile converges the parked task
+[brain] tasks.approve rejected forward failed for job_1_833b857b-325c-48f4-8a46-9782728ad6ca after 2 attempt(s): mock tasks.approve transport failure (reconcileAttempts=0/6, exhausted=false)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > PM-REM-01: delayed rejection forward via reconcile emits session.cancelled on projectionBus
+[brain] tasks.approve rejected forward failed for job_1_18e0ea5a-3c65-432d-a3c2-74f2413812a5 after 2 attempt(s): mock tasks.approve transport failure (reconcileAttempts=0/6, exhausted=false)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > PM-REM-02: rejected approval continues bounded retry after TTL expiry without overwriting local failed status
+[brain] tasks.approve rejected forward failed for job_1_4db84d21-ac66-462e-b5c1-dc2e761f0075 after 2 attempt(s): mock tasks.approve transport failure (reconcileAttempts=0/5, exhausted=false)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > PM-REM-02: rejected approval continues bounded retry after TTL expiry without overwriting local failed status
+[brain] tasks.approve rejected forward failed for job_1_4db84d21-ac66-462e-b5c1-dc2e761f0075 after 2 attempt(s): mock tasks.approve transport failure (reconcileAttempts=1/5, exhausted=false)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > PM-REM-02: rejected approval continues bounded retry after TTL expiry without overwriting local failed status
+[brain] rejected approval appr_88323fd0-eaf6-4df8-9385-ac65e07134f1 for job_1_4db84d21-ac66-462e-b5c1-dc2e761f0075 still pending forward: approval_forward_failed: mock tasks.approve transport failure
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > PM-REM-03: enforces exponential backoff, retry cap, single exhausted alert, and per-job in-flight mutex
+[brain] tasks.approve rejected forward failed for job_1_f6bbc66a-4bf7-4fdd-a899-e025da52d27f after 1 attempt(s): down (reconcileAttempts=0/2, exhausted=false)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > PM-REM-03: enforces exponential backoff, retry cap, single exhausted alert, and per-job in-flight mutex
+[brain] tasks.approve rejected forward failed for job_1_f6bbc66a-4bf7-4fdd-a899-e025da52d27f after 1 attempt(s): mock tasks.approve transport failure (reconcileAttempts=1/2, exhausted=false)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > PM-REM-03: enforces exponential backoff, retry cap, single exhausted alert, and per-job in-flight mutex
+[brain] rejected approval appr_3594c69d-312c-4e7d-b838-bb7e289b63d1 for job_1_f6bbc66a-4bf7-4fdd-a899-e025da52d27f still pending forward: approval_forward_failed: mock tasks.approve transport failure
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > PM-REM-03: enforces exponential backoff, retry cap, single exhausted alert, and per-job in-flight mutex
+[brain] tasks.approve rejected forward failed for job_1_f6bbc66a-4bf7-4fdd-a899-e025da52d27f after 1 attempt(s): mock tasks.approve transport failure (reconcileAttempts=2/2, exhausted=true)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > PM-REM-03: enforces exponential backoff, retry cap, single exhausted alert, and per-job in-flight mutex
+[brain] approval forward alert approval_forward_exhausted:appr_3594c69d-312c-4e7d-b838-bb7e289b63d1 handed_off to durable outbox (ackBoundary=outbox_persisted; user visibility not confirmed)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > R3-REM-01: in-call accepted:false persists pending alert, hands off once, survives transport failure and restart
+[brain] tasks.approve rejected not accepted by remote for job_1_d7727390-57ef-4187-a9de-8efdf2d164fd (status=completed); task remains observable via reconcile (exhausted alert pending reconcile)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > R3-REM-01: in-call accepted:false persists pending alert, hands off once, survives transport failure and restart
+[brain] tasks.approve rejected forward failed for job_1_d7727390-57ef-4187-a9de-8efdf2d164fd after 2 attempt(s): mock tasks.approve transport failure (reconcileAttempts=1/4, exhausted=true)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > R3-REM-01: in-call accepted:false persists pending alert, hands off once, survives transport failure and restart
+[brain] approval forward alert approval_forward_exhausted:appr_296b15ed-5d85-4bb0-9745-306d04f9801a handed_off to durable outbox (ackBoundary=outbox_persisted; user visibility not confirmed)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > R3-REM-01: pending_delivery stays pending without delivery port and recovers exactly once after restart
+[brain] tasks.approve rejected not accepted by remote for job_1_271850f2-ccc8-4d93-aa2a-b182569d53cd (status=completed); task remains observable via reconcile (exhausted alert pending reconcile)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > R3-REM-01: pending_delivery stays pending without delivery port and recovers exactly once after restart
+[brain] approval forward alert approval_forward_exhausted:appr_15dc9a38-e64c-41a0-a1e8-818c2cea9c91 remains pending_delivery (no delivery port)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > R3-REM-01: pending_delivery stays pending without delivery port and recovers exactly once after restart
+[brain] approval forward alert approval_forward_exhausted:appr_15dc9a38-e64c-41a0-a1e8-818c2cea9c91 handed_off to durable outbox (ackBoundary=outbox_persisted; user visibility not confirmed)
+
+stderr | apps/brain/src/__tests__/memory-v2-infra.test.ts > Wave 2.1 (#66): Mem0 infra, live mood decay, AbortSignal, CJK FTS5 & security > aborts underlying fetch via AbortSignal and skips zombie disk writes on dreaming timeout
+[brain] nightly_dreaming failed: Fetch aborted by caller signal (single attempt; will not retry or block user_im)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > R3-REM-05: reverse per-job mutex blocks concurrent in-call forward while reconcile is in flight
+[brain] tasks.approve rejected forward failed for job_1_b885f141-691d-464f-865d-fd50079ff887 after 1 attempt(s): down (reconcileAttempts=1/2, exhausted=false)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > R3-REM-05: reverse per-job mutex blocks concurrent in-call forward while reconcile is in flight
+[brain] rejected approval appr_30ab754c-d58c-48e7-91b4-7d85c8c15dc5 for job_1_b885f141-691d-464f-865d-fd50079ff887 still pending forward: approval_forward_failed: down
+
+stderr | apps/brain/src/__tests__/host-registry.test.ts > RemoteTaskCoordinator multi-host failover, sticky routing (INV-01) & OTel spans > enforces INV-01 sticky routing on getStatus, steerTask, approveTask, cancelTask, reconcile, downloadArtifact, and SessionMonitor
+[brain] remote task job_orphan_host targets unknown/non-task host removed-worker-c; skipping reconcile (fail-closed)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > reconcile is a no-op without an MCP plugin and survives per-task host errors
+[brain] remote task reconcile failed for job_2_508fa95a-153e-453d-b043-d7408c177e3b: host exploded
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > RemoteTaskCoordinator (Phase 3 #37) > treats job_not_found_on_host as non-terminal (no false failure after a host restart)
+[brain] remote task job_1_c9271325-eb10-49d0-91cd-1fb2f83c3ca0 is unknown on host neeko-pc; keeping it active until TTL
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > AUD-26c: GovernedBrain rejection with failed forward stays parked, then reconcile cancels it
+[brain] tasks.approve rejected forward failed for job_1_86aa0166-2428-4d07-8f0d-ce5d01986f15 after 2 attempt(s): mock tasks.approve transport failure (reconcileAttempts=0/6, exhausted=false)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > R3-REM-05: GovernedBrain full chain delivers approval_forward_retries_exhausted once for in-call accepted:false
+[brain] tasks.approve rejected not accepted by remote for job_1_e7cdea0d-f73f-4887-88b9-d47b20e0c02b (status=completed); task remains observable via reconcile (exhausted alert pending reconcile)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > R3-REM-05: GovernedBrain full chain delivers approval_forward_retries_exhausted once for in-call accepted:false
+[brain] approval forward alert approval_forward_exhausted:appr_09f550c7-a7a2-488f-be13-497077bd3f55 handed_off to durable outbox (ackBoundary=outbox_persisted; user visibility not confirmed)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > R3-REM-05: GovernedBrain reconcile converges a delayed rejection and projects session.cancelled once
+[brain] tasks.approve rejected forward failed for job_1_08af39df-5cb4-41dd-a06a-9fa73c426d74 after 2 attempt(s): mock tasks.approve transport failure (reconcileAttempts=0/4, exhausted=false)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > D3 migration: legacy alerted:true -> legacy_unverified (no resend), alerted:false -> pending_delivery once, provenance kept
+[brain] approval forward alert approval_forward_exhausted:appr_b78b0aa3-fcbd-4eb8-90bf-58a418bf5a2e handed_off to durable outbox (ackBoundary=outbox_persisted; user visibility not confirmed)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > R3-REM-01: delivery failure retries then hands off; dispatching crash recovers without duplicate ACK
+[brain] tasks.approve rejected not accepted by remote for job_1_1782636d-e5bd-4291-8ca0-e539f8a12b3a (status=completed); task remains observable via reconcile (exhausted alert pending reconcile)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > R3-REM-01: delivery failure retries then hands off; dispatching crash recovers without duplicate ACK
+[brain] approval forward alert approval_forward_exhausted:appr_c2ddb2ce-b0dc-4e94-b8ac-bb5804da5aa5 delivery failed (simulated outbox persistence failure); will retry while below cap
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > R3-REM-01: delivery failure retries then hands off; dispatching crash recovers without duplicate ACK
+[brain] approval forward alert approval_forward_exhausted:appr_c2ddb2ce-b0dc-4e94-b8ac-bb5804da5aa5 handed_off to durable outbox (ackBoundary=outbox_persisted; user visibility not confirmed)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > R3-REM-01: delivery failure retries then hands off; dispatching crash recovers without duplicate ACK
+[brain] approval forward alert approval_forward_exhausted:appr_c2ddb2ce-b0dc-4e94-b8ac-bb5804da5aa5 handed_off to durable outbox (ackBoundary=outbox_persisted; user visibility not confirmed)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > R3-REM-01: alert recovery runs with zero active tasks and no MCP host
+[brain] tasks.approve rejected not accepted by remote for job_1_e5451f00-54ba-402c-b96f-a5daafbd48c2 (status=completed); task remains observable via reconcile (exhausted alert pending reconcile)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > R3-REM-01: alert recovery runs with zero active tasks and no MCP host
+[brain] approval forward alert approval_forward_exhausted:appr_0384898c-b9e2-4243-898c-21be64a7b192 handed_off to durable outbox (ackBoundary=outbox_persisted; user visibility not confirmed)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > F-R3F-06: cancelled ack persists task cancellation first; restart cleans stale forward without RPC
+[brain] tasks.approve rejected forward failed for job_1_6d7f38cd-9daa-46ab-84f4-685835870c9e after 1 attempt(s): mock tasks.approve transport failure (reconcileAttempts=0/6, exhausted=false)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > F-R3F-06: cancel transition failure keeps forward retryable and retry converges without false exhausted/alert
+[brain] tasks.approve rejected forward failed for job_1_c1f3d77f-9d0b-4f2f-a056-8f4b21f5b87e after 1 attempt(s): mock tasks.approve transport failure (reconcileAttempts=0/6, exhausted=false)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > F-R3F-01: lease loss reports rejected_by_lease and never fabricates pending/exhausted state
+[brain] approval forward ledger migration skipped: lease not active
+[brain] tasks.approve rejected forward skipped for job_1_527ef9b2-340b-44e4-a9a5-720beee0c883: ledger unavailable (status=rejected_by_lease: ledger_storage_error); no RPC or alert sent
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > F-R3F-01: lease loss reports rejected_by_lease and never fabricates pending/exhausted state
+[brain] approval forward ledger migration skipped: lease not active
+[brain] approval forward alert recovery skipped: ledger unavailable (status=rejected_by_lease: lease not active)
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > F-R3F-01: lease loss reports rejected_by_lease and never fabricates pending/exhausted state
+[brain] approval forward ledger migration skipped: lease not active
+[brain] approval forward reconciliation skipped: ledger unavailable (status=rejected_by_lease: lease not active); no RPC or alert state advanced
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > GovernedBrain mcp_host event routing (Phase 3 #37) > F-R3F-08: corrupt v2 ledger fails closed for invalid JSON and invalid shapes without overwrite, RPC, or alerts
+[brain] approval forward ledger v2 is corrupt (ledger_corrupt); scheduler will not spin
+
+stderr | apps/brain/src/__tests__/remote-task-coordinator.test.ts > BrainHttpServer hosts reconnect endpoint > returns 401 without the internal token and exposes host summaries behind a valid token
+[brain][http] unauthorized internal request method=POST path=/internal/hosts/reconnect
+
+stderr | apps/brain/src/__tests__/inbound-resilience.test.ts > Inbound turn resilience & anti-HoL retry ordering > automatically schedules a retry flush without external tick() calls (cloudSleepMode)
+[brain] event evt_flaky (user_im) failed: temporary failure (attempts=1, deadLettered=false)
+
+stderr | apps/brain/src/__tests__/inbound-resilience.test.ts > Inbound turn resilience & anti-HoL retry ordering > degrades gracefully to StubPersonaProvider when Stage A throws QuotaExhaustedError
+[brain] user_im Stage A degraded (event=evt_quota, turn=0, timedOut=false): All 2 quota-pool lanes for profile "text.reason" are unavailable
+
+stderr | apps/brain/src/__tests__/inbound-resilience.test.ts > Inbound turn resilience & anti-HoL retry ordering > aborts hung Stage A at userImTurnDeadlineMs with fallback reply, while explicit cancelEvent stays silent
+[brain] user_im Stage A degraded (event=evt_hung, turn=0, timedOut=true): user_im turn deadline exceeded
+
+stderr | apps/brain/src/__tests__/voice-brain.test.ts > Task 3 — Brain Voice Context, voice_call_summary & callScoped reflow > exposes GET /internal/voice/context with soul, emotion, recent turns, and tools
+[brain][http] unauthorized internal request method=GET path=/internal/voice/context
+
+stderr | apps/brain/src/__tests__/fast-recall.test.ts > M3.4 POST /internal/mind/fast-recall > requires internal token, forces fast_only with zero LLM calls, and returns a <=180-token note in <5ms
+[brain][http] unauthorized internal request method=POST path=/internal/mind/fast-recall
+
+stderr | apps/brain/src/__tests__/http-server-self-awareness.test.ts > BrainHttpServer self-awareness endpoint > rejects unauthorized requests with 401
+[brain][http] unauthorized internal request method=GET path=/internal/self-awareness
+
+stderr | apps/brain/src/__tests__/http-server-self-evo.test.ts > BrainHttpServer self-evo owner control plane > lists runs behind the internal token
+[brain][http] unauthorized internal request method=GET path=/internal/self-evo/runs
+
+stderr | apps/brain/src/__tests__/brain-core.test.ts > @neeko/brain core loop > isolates poison-pill events into dead_letter without blocking healthy siblings and avoids double mood writes
+[brain] event evt_poison (system) failed: Simulated poison-pill failure (attempts=1, deadLettered=false)
+
+stderr | apps/brain/src/__tests__/brain-core.test.ts > @neeko/brain core loop > isolates poison-pill events into dead_letter without blocking healthy siblings and avoids double mood writes
+[brain] event evt_poison (system) failed: Simulated poison-pill failure (attempts=2, deadLettered=false)
+
+stderr | apps/brain/src/__tests__/brain-core.test.ts > @neeko/brain core loop > isolates poison-pill events into dead_letter without blocking healthy siblings and avoids double mood writes
+[brain] event evt_poison (system) failed: Simulated poison-pill failure (attempts=3, deadLettered=true)
+
+stderr | apps/brain/src/__tests__/brain-core.test.ts > @neeko/brain core loop > aborts tick() cleanly on lost lease and never poisons flushChain when an onDelta listener throws
+[brain] delta push failed after event evt_ok_1: Transient listener crash (kinds=outbox.message,emotion.updated,avatar.command,memory.updated)
+
+stderr | apps/brain/src/__tests__/lease-heartbeat.test.ts > Brain worker lease resilience under slow model calls > bounds nightly_dreaming with its own timeout instead of blocking the queue with retries
+[brain] nightly_dreaming failed: nightly_dreaming timed out after 1000ms (single attempt; will not retry or block user_im)
+
+
+---FOOTER---
+EXIT_CODE=0
+COMMIT_AFTER: 92b87e4fd94b3a87dcf310c77a62de1782c87640
+STATUS_PORCELAIN_COUNT: 0
+END: 2026-12-23T13:10:12.638Z

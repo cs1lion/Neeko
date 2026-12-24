@@ -87,7 +87,7 @@ export class RemoteSandboxCodingRunner implements CodingRunnerAdapter {
   private readonly pollIntervalMs: number;
   private readonly progressIntervalMs: number;
   private readonly useDurableSessions: boolean;
-  private readonly pendingStarts = new Set<Promise<unknown>>();
+  private readonly pendingStarts = new Map<string, Promise<unknown>>();
 
   constructor(options: RemoteSandboxCodingRunnerOptions) {
     this.baseUrl = options.baseUrl.replace(/\/$/, '');
@@ -193,12 +193,14 @@ export class RemoteSandboxCodingRunner implements CodingRunnerAdapter {
           ...(requiresResearch !== undefined ? { requiresResearch } : {}),
         }),
       });
-      this.pendingStarts.add(startPromise);
+      this.pendingStarts.set(ctx.jobId, startPromise);
       let created: Response;
       try {
         created = await startPromise;
       } finally {
-        this.pendingStarts.delete(startPromise);
+        if (this.pendingStarts.get(ctx.jobId) === startPromise) {
+          this.pendingStarts.delete(ctx.jobId);
+        }
       }
       if (!created.ok) {
         const detail = await created.text().catch(() => '');
@@ -303,7 +305,7 @@ export class RemoteSandboxCodingRunner implements CodingRunnerAdapter {
 
   async waitForPendingStarts(): Promise<void> {
     if (this.pendingStarts.size === 0) return;
-    await Promise.allSettled([...this.pendingStarts]);
+    await Promise.allSettled([...this.pendingStarts.values()]);
   }
 
   async attachToDurableSession(ctx: CodingRunnerContext): Promise<CodingRunnerResult> {
@@ -580,6 +582,15 @@ export class RemoteSandboxCodingRunner implements CodingRunnerAdapter {
       return false;
     }
     try {
+      // T10 / RR-17: JobManager reports `running` before POST /sessions has created the
+      // durable session in the sandbox worker. A steer issued in that window used to hit
+      // POST /send first and fail with `session_not_found`, which JobManager surfaced as
+      // `runner does not accept steering`. Wait for the in-flight start so the steer lands
+      // on the created session instead of being dropped.
+      const pendingStart = this.pendingStarts.get(jobId);
+      if (pendingStart) {
+        await pendingStart.catch(() => undefined);
+      }
       const response = await this.request(`/sessions/${encodeURIComponent(jobId)}/send`, {
         method: 'POST',
         body: JSON.stringify({ instruction, mode: 'steer' }),

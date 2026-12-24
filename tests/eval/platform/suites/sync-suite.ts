@@ -115,6 +115,7 @@ export const syncSuite: EvalSuite = {
       const clock = createFixedClock('2026-12-14T04:00:00.000Z');
       const store = new SqliteBrainStore({ dbPath: ':memory:', clock });
       store.init();
+      store.acquireLease('eval-sync-suite', 24 * 60 * 60 * 1000);
       try {
         const nowIso = clock.nowIso();
         store.upsertAgentSession({
@@ -189,6 +190,7 @@ export const syncSuite: EvalSuite = {
       const clock = createFixedClock('2026-12-14T07:00:00.000Z');
       const store = new SqliteBrainStore({ dbPath: ':memory:', clock });
       store.init();
+      store.acquireLease('eval-sync-suite', 24 * 60 * 60 * 1000);
       let socket: FakeHudSocket | null = null;
       const machine = new LiveConnectionMachine({
         wsUrl: 'ws://sync-hud-eval.local/ws',

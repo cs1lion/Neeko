@@ -110,6 +110,7 @@ export async function runBionicGoldenEval(): Promise<BionicEvalReport> {
       const clock = createFixedClock('2026-12-06T22:00:00.000Z');
       const brainStore = new SqliteBrainStore({ dbPath: ':memory:', clock });
       brainStore.init();
+      brainStore.acquireLease('eval-bionic-s1', 24 * 60 * 60 * 1000);
       seedDefaultMindMemSlotsIfEmpty(brainStore, clock);
       brainStore.appendEpisode({
         id: 'ep_eval_writing',

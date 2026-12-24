@@ -1,3 +1,4 @@
+import { acquireTestLease } from './test-lease.js';
 import { createFixedClock } from '@neeko/protocol';
 import { describe, expect, it } from 'vitest';
 import { SqliteBrainStore } from '../brain-store.js';
@@ -7,6 +8,7 @@ describe('SqliteBrainStore timer deterministic FIFO ordering', () => {
     const clock = createFixedClock('2026-12-06T00:00:00.000Z');
     const store = new SqliteBrainStore({ dbPath: ':memory:', clock });
     store.init();
+    acquireTestLease(store);
 
     // Insert non-lexicographical IDs at identical timestamp to ensure rowid tie-breaking is active.
     const ids = ['tmr_z', 'tmr_a', 'tmr_m'];

@@ -1,3 +1,4 @@
+import { TEST_LEASE_TTL_MS } from './test-lease.js';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -92,6 +93,7 @@ describe('Dual-Brain ADR-005 Pipeline, Dynamic SOUL.md & Token Budget (Step 4 T2
     };
 
     const brain = new GovernedBrain({
+      leaseTtlMs: TEST_LEASE_TTL_MS,
       brainStore,
       memoryStore,
       clock,
@@ -194,6 +196,7 @@ describe('Dual-Brain ADR-005 Pipeline, Dynamic SOUL.md & Token Budget (Step 4 T2
     };
 
     const brain = new GovernedBrain({
+      leaseTtlMs: TEST_LEASE_TTL_MS,
       brainStore,
       memoryStore,
       clock,
@@ -252,6 +255,7 @@ describe('Dual-Brain ADR-005 Pipeline, Dynamic SOUL.md & Token Budget (Step 4 T2
     };
 
     const brain = new GovernedBrain({
+      leaseTtlMs: TEST_LEASE_TTL_MS,
       brainStore,
       memoryStore,
       clock,
@@ -427,6 +431,7 @@ describe('Dual-Brain ADR-005 Pipeline, Dynamic SOUL.md & Token Budget (Step 4 T2
     };
 
     const brain = new GovernedBrain({
+      leaseTtlMs: TEST_LEASE_TTL_MS,
       brainStore,
       memoryStore,
       clock,
@@ -543,6 +548,7 @@ describe('Dual-Brain ADR-005 Pipeline, Dynamic SOUL.md & Token Budget (Step 4 T2
     };
 
     const brain = new GovernedBrain({
+      leaseTtlMs: TEST_LEASE_TTL_MS,
       brainStore,
       memoryStore,
       clock,

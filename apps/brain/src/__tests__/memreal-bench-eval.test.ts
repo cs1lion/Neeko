@@ -1,3 +1,4 @@
+import { acquireTestLease } from './test-lease.js';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -62,6 +63,7 @@ describe('MemReal-Bench-Aligned Eval Suite & 1000x Fast-Clock Benchmark', () => 
       clock: createFixedClock('2026-12-06T20:00:00.000Z'),
     });
     store.init();
+    acquireTestLease(store);
 
     expect(store.inspectPragmas().userVersion).toBeGreaterThanOrEqual(7);
     const existing = store.listMentalStateSlots('neeko');

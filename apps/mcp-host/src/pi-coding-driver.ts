@@ -12,7 +12,11 @@ import {
   type CodingRouteReason,
 } from './coding-executor.js';
 import { applyCodingPatch, prepareCodingProject } from './coding-project.js';
-import { requestVerification, type VerificationRequestOptions } from './coding-verifier.js';
+import {
+  MIN_VERIFIER_TOKEN_LENGTH,
+  requestVerification,
+  type VerificationRequestOptions,
+} from './coding-verifier.js';
 import {
   DaytonaCodingExecutor,
   isDaytonaConfigured,
@@ -30,6 +34,8 @@ export interface PiCodingConfig {
   readonly baseUrl: string;
   readonly modelId: string;
   readonly verifierUrl: string;
+  /** Shared bearer token for coding-verifier (`NEEKO_CODING_VERIFIER_TOKEN`). */
+  readonly verifierToken: string;
   readonly pricing: { readonly input: number; readonly output: number };
   readonly maxTokens: number;
   readonly budgetUsd: number;
@@ -127,6 +133,9 @@ export function withPiCoding(
     config.maxTokens <= 0
   ) {
     throw new Error('pi_coding requires positive budget, maxTokens, and explicit input/output pricing');
+  }
+  if (config.verifierToken.trim().length < MIN_VERIFIER_TOKEN_LENGTH) {
+    throw new Error('pi_coding requires a verifier token (NEEKO_CODING_VERIFIER_TOKEN, min 16 chars)');
   }
   const executor = buildCodingExecutor(config);
   mkdirSync(config.stateDir, { recursive: true });
@@ -235,6 +244,7 @@ export function withPiCoding(
         jobId,
         baseSha,
         signal,
+        config.verifierToken,
         {
           ...config.verifierRetry,
           onBusyRetry: ({ attempt, delayMs, elapsedMs }) => {

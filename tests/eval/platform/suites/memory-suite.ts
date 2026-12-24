@@ -120,6 +120,7 @@ export const memorySuite: EvalSuite = {
         const clock = createFixedClock('2026-12-10T21:30:00.000Z');
         const store = new SqliteBrainStore({ dbPath: ':memory:', clock });
         store.init();
+        store.acquireLease('eval-memory-suite', 24 * 60 * 60 * 1000);
         const seedRes = seedDefaultMindMemSlotsIfEmpty(store, clock);
 
         // Indirect companion query should activate relationship.open_loop or user.support_pattern
@@ -197,6 +198,7 @@ export const memorySuite: EvalSuite = {
         await memoryStore.init();
         const store = new SqliteBrainStore({ dbPath: ':memory:', clock });
         store.init();
+        store.acquireLease('eval-memory-suite', 24 * 60 * 60 * 1000);
 
         store.appendEpisode({
           id: 'ep_dream_clean_1',

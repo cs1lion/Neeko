@@ -124,6 +124,7 @@ describe('Phase 5 — System Invariants & Counterexample Verification (INV-01..I
     const clock = new ManualClock('2026-12-17T00:00:00.000Z');
     const store = new SqliteBrainStore({ dbPath: ':memory:', clock });
     store.init();
+    store.acquireLease('test-worker', 24 * 60 * 60 * 1000);
     try {
       const terminals: readonly RemoteTaskStatus[] = ['completed', 'failed', 'cancelled'];
       for (const term of terminals) {
@@ -179,6 +180,7 @@ describe('Phase 5 — System Invariants & Counterexample Verification (INV-01..I
     const clock = new ManualClock('2026-12-17T01:00:00.000Z');
     const store = new SqliteBrainStore({ dbPath: ':memory:', clock });
     store.init();
+    store.acquireLease('test-worker', 24 * 60 * 60 * 1000);
 
     let startDevCalls = 0;
     let openPrCalls = 0;
@@ -365,6 +367,7 @@ describe('Phase 5 — System Invariants & Counterexample Verification (INV-01..I
     const clock = new ManualClock('2026-12-17T02:00:00.000Z');
     const store = new SqliteBrainStore({ dbPath: ':memory:', clock });
     store.init();
+    store.acquireLease('test-worker', 24 * 60 * 60 * 1000);
 
     let prOpened = 0;
     const orchestrator = new SelfEvoOrchestrator({
@@ -436,6 +439,7 @@ describe('Phase 5 — System Invariants & Counterexample Verification (INV-01..I
     const clock = new ManualClock('2026-12-17T03:00:00.000Z');
     const store = new SqliteBrainStore({ dbPath: ':memory:', clock });
     store.init();
+    store.acquireLease('test-worker', 24 * 60 * 60 * 1000);
 
     const makeApproval = (id: string): StoredApprovalRecord => ({
       id,
@@ -776,6 +780,7 @@ describe('Phase 5 — System Invariants & Counterexample Verification (INV-01..I
     const clock = new ManualClock('2026-12-16T19:00:00.000Z');
     const brainStore = new SqliteBrainStore({ dbPath: ':memory:', clock });
     brainStore.init();
+    brainStore.acquireLease('test-worker', 24 * 60 * 60 * 1000);
     const memoryStore = new FileMemoryStore({ rootDir: tmpDir, clock });
     await memoryStore.init();
 

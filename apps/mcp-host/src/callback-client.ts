@@ -79,17 +79,20 @@ export class CallbackClient {
     }
 
     const rawBody = JSON.stringify(parsed);
-    const timestamp = String(this.clock.nowMs());
-    const signature = `sha256=${crypto
-      .createHmac('sha256', this.options.secret)
-      .update(`${timestamp}.${rawBody}`, 'utf8')
-      .digest('hex')}`;
 
     let lastStatus: number | null = null;
     let lastError: string | undefined;
 
     for (let attempt = 1; attempt <= this.maxAttempts; attempt += 1) {
       try {
+        // Re-sign with a fresh timestamp on every attempt: a retry arriving
+        // after the clock-skew window must not resend a stale timestamp
+        // (AUD-27). The rawBody is unchanged between attempts.
+        const timestamp = String(this.clock.nowMs());
+        const signature = `sha256=${crypto
+          .createHmac('sha256', this.options.secret)
+          .update(`${timestamp}.${rawBody}`, 'utf8')
+          .digest('hex')}`;
         const res = await this.fetchFn(callbackUrl, {
           method: 'POST',
           headers: {

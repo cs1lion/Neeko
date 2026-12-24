@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { InboxEvent } from '@neeko/protocol';
 import {
   GatewayServer,
@@ -88,6 +88,7 @@ describe('POST /api/webhooks/mcp_host — Multi-Host Per-Host HMAC Isolation (Sl
   async function startGateway(options: {
     mcpCallbackSecret?: string;
     mcpCallbackSecretsByHost?: ReadonlyMap<string, string>;
+    mcpCallbackLegacyFallback?: boolean;
   }): Promise<string> {
     const ownerAuth = new OwnerAuthManager({
       nodeEnv: 'development',
@@ -100,6 +101,7 @@ describe('POST /api/webhooks/mcp_host — Multi-Host Per-Host HMAC Isolation (Sl
       ownerAuth,
       mcpCallbackSecret: options.mcpCallbackSecret,
       mcpCallbackSecretsByHost: options.mcpCallbackSecretsByHost,
+      mcpCallbackLegacyFallback: options.mcpCallbackLegacyFallback,
     });
     const addr = await gateway.start();
     cleanups.push(() => gateway.stop());
@@ -164,7 +166,7 @@ describe('POST /api/webhooks/mcp_host — Multi-Host Per-Host HMAC Isolation (Sl
     expect(enqueued).toHaveLength(0);
   });
 
-  it('NEVER falls back to shared secret when hostId has a per-host secret, while unmapped legacy hosts still use shared secret', async () => {
+  it('AUD-26: fail closed for unregistered hostId when per-host map is configured (no silent legacy shared-secret fallback)', async () => {
     const baseUrl = await startGateway({
       mcpCallbackSecret: SHARED_SECRET,
       mcpCallbackSecretsByHost: new Map([
@@ -174,13 +176,35 @@ describe('POST /api/webhooks/mcp_host — Multi-Host Per-Host HMAC Isolation (Sl
     });
     const ts = String(Date.now());
 
-    // Attempting to sign worker-b with the legacy shared secret MUST fail 401
-    const bodyB = JSON.stringify(makeEvent('worker-b', 'evt_shared_forged'));
+    // Registered hosts still pass with their own per-host secret
+    const bodyA = JSON.stringify(makeEvent('worker-a', 'evt_reg_a'));
+    const okA = await postWebhook(baseUrl, bodyA, {
+      'x-neeko-mcp-timestamp': ts,
+      'x-neeko-mcp-signature': sign(ts, bodyA, SECRET_A),
+    });
+    expect(okA.status).toBe(202);
+
+    const bodyB = JSON.stringify(makeEvent('worker-b', 'evt_reg_b'));
+    const okB = await postWebhook(baseUrl, bodyB, {
+      'x-neeko-mcp-timestamp': ts,
+      'x-neeko-mcp-signature': sign(ts, bodyB, SECRET_B),
+    });
+    expect(okB.status).toBe(202);
+
+    // Signing a registered host with the shared legacy secret MUST fail 401
     const forgedShared = await postWebhook(baseUrl, bodyB, {
       'x-neeko-mcp-timestamp': ts,
       'x-neeko-mcp-signature': sign(ts, bodyB, SHARED_SECRET),
     });
     expect(forgedShared.status).toBe(401);
+
+    // Unregistered hostId signed with the valid legacy shared secret MUST fail 401
+    const unknownBody = JSON.stringify(makeEvent('neeko-pc', 'evt_unknown_legacy'));
+    const unknownLegacy = await postWebhook(baseUrl, unknownBody, {
+      'x-neeko-mcp-timestamp': ts,
+      'x-neeko-mcp-signature': sign(ts, unknownBody, SHARED_SECRET),
+    });
+    expect(unknownLegacy.status).toBe(401);
 
     // Whitespace-smuggled hostId claiming worker-b with shared secret MUST fail 401
     const smuggledBody = JSON.stringify(makeEvent(' worker-b ', 'evt_smuggle'));
@@ -190,15 +214,112 @@ describe('POST /api/webhooks/mcp_host — Multi-Host Per-Host HMAC Isolation (Sl
     });
     expect(smuggled.status).toBe(401);
 
-    // Unmapped legacy host (neeko-pc) still succeeds with legacy shared secret
-    const legacyBody = JSON.stringify(makeEvent('neeko-pc', 'evt_legacy_1'));
+    // Payload without a hostId, signed with the shared legacy secret, MUST fail 401
+    const noHostEvent = { ...makeEvent('worker-a', 'evt_no_host') };
+    delete noHostEvent.hostId;
+    const noHostBody = JSON.stringify(noHostEvent);
+    const noHost = await postWebhook(baseUrl, noHostBody, {
+      'x-neeko-mcp-timestamp': ts,
+      'x-neeko-mcp-signature': sign(ts, noHostBody, SHARED_SECRET),
+    });
+    expect(noHost.status).toBe(401);
+
+    expect(enqueued).toHaveLength(2);
+  });
+
+  it('explicit legacy fallback opt-in restores shared-secret verification for unregistered hosts in per-host mode', async () => {
+    const baseUrl = await startGateway({
+      mcpCallbackSecret: SHARED_SECRET,
+      mcpCallbackSecretsByHost: new Map([
+        ['worker-a', SECRET_A],
+        ['worker-b', SECRET_B],
+      ]),
+      mcpCallbackLegacyFallback: true,
+    });
+    const ts = String(Date.now());
+
+    // Registered hosts stay isolated: worker-b cannot be signed with the shared secret
+    const bodyB = JSON.stringify(makeEvent('worker-b', 'evt_fallback_b'));
+    const forgedShared = await postWebhook(baseUrl, bodyB, {
+      'x-neeko-mcp-timestamp': ts,
+      'x-neeko-mcp-signature': sign(ts, bodyB, SHARED_SECRET),
+    });
+    expect(forgedShared.status).toBe(401);
+
+    // Unregistered legacy host succeeds with the shared secret when fallback is opted in
+    const legacyBody = JSON.stringify(makeEvent('neeko-pc', 'evt_legacy_fallback'));
     const legacyOk = await postWebhook(baseUrl, legacyBody, {
       'x-neeko-mcp-timestamp': ts,
       'x-neeko-mcp-signature': sign(ts, legacyBody, SHARED_SECRET),
     });
     expect(legacyOk.status).toBe(202);
     expect(enqueued).toHaveLength(1);
-    expect(enqueued[0]?.idempotencyKey).toBe('mcp_event:neeko-pc:evt_legacy_1');
+    expect(enqueued[0]?.idempotencyKey).toBe('mcp_event:neeko-pc:evt_legacy_fallback');
+  });
+
+  it('legacy-only mode (no per-host map) keeps shared-secret verification for any hostId', async () => {
+    const baseUrl = await startGateway({
+      mcpCallbackSecret: SHARED_SECRET,
+      mcpCallbackSecretsByHost: new Map(),
+    });
+    const ts = String(Date.now());
+
+    const legacyBody = JSON.stringify(makeEvent('neeko-pc', 'evt_legacy_only'));
+    const legacyOk = await postWebhook(baseUrl, legacyBody, {
+      'x-neeko-mcp-timestamp': ts,
+      'x-neeko-mcp-signature': sign(ts, legacyBody, SHARED_SECRET),
+    });
+    expect(legacyOk.status).toBe(202);
+    expect(enqueued).toHaveLength(1);
+    expect(enqueued[0]?.idempotencyKey).toBe('mcp_event:neeko-pc:evt_legacy_only');
+  });
+
+  it('AUD-26b: truncates and sanitizes untrusted hostId in rejection logs', async () => {
+    const baseUrl = await startGateway({
+      mcpCallbackSecretsByHost: new Map([['worker-a', SECRET_A]]),
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const ts = String(Date.now());
+      const longHostId = `attacker-${'A'.repeat(300)}\nforged=1`;
+      const body = JSON.stringify(makeEvent(longHostId, 'evt_long_hostid'));
+      const res = await postWebhook(baseUrl, body, {
+        'x-neeko-mcp-timestamp': ts,
+        'x-neeko-mcp-signature': sign(ts, body, SECRET_A),
+      });
+      expect(res.status).toBe(401);
+      expect(warn).toHaveBeenCalledTimes(1);
+      const logged = String(warn.mock.calls[0]?.[0] ?? '');
+      expect(logged).toContain('hostId=attacker-');
+      expect(logged).not.toContain('A'.repeat(100));
+      expect(logged).toContain('…(len=');
+      expect(logged).not.toContain('\nforged=1');
+
+      warn.mockClear();
+      const controlBody = JSON.stringify(makeEvent('bad\nhost\tname', 'evt_ctrl_hostid'));
+      const controlRes = await postWebhook(baseUrl, controlBody, {
+        'x-neeko-mcp-timestamp': ts,
+        'x-neeko-mcp-signature': sign(ts, controlBody, SECRET_A),
+      });
+      expect(controlRes.status).toBe(401);
+      const controlLogged = String(warn.mock.calls[0]?.[0] ?? '');
+      expect(controlLogged).toContain('hostId=bad\\x0ahost\\x09name');
+      expect(controlLogged).not.toContain('\n');
+
+      warn.mockClear();
+      const noHostEvent = { ...makeEvent('worker-a', 'evt_missing_hostid') };
+      delete noHostEvent.hostId;
+      const noHostBody = JSON.stringify(noHostEvent);
+      const noHostRes = await postWebhook(baseUrl, noHostBody, {
+        'x-neeko-mcp-timestamp': ts,
+        'x-neeko-mcp-signature': sign(ts, noHostBody, SECRET_A),
+      });
+      expect(noHostRes.status).toBe(401);
+      const missingLogged = String(warn.mock.calls[0]?.[0] ?? '');
+      expect(missingLogged).toContain('hostId=missing');
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('rejects x-neeko-mcp-host-id header mismatch and empty header with 401', async () => {

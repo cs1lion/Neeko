@@ -1,0 +1,34 @@
+COMMAND: pnpm typecheck
+WORKTREE: <windows-worktree>
+COMMIT_BEFORE: 92b87e4fd94b3a87dcf310c77a62de1782c87640
+OS: Windows_NT 10.0.26300 x64 cpus=16
+NODE: v22.24.0
+PNPM: 11.21.0
+START: 2026-12-23T12:55:18.002Z
+---STDOUT---
+[typecheck] PASS apps/rendering-lab (8613ms)
+[typecheck] PASS apps/mcp-host (17370ms)
+[typecheck] PASS apps/showcase (18483ms)
+[typecheck] PASS packages/memory (10073ms)
+[typecheck] PASS apps/brain (19515ms)
+[typecheck] PASS apps/gateway (21466ms)
+[typecheck] PASS packages/model-pool (2725ms)
+[typecheck] PASS apps/model-gateway (4154ms)
+[typecheck] PASS packages/protocol (7100ms)
+[typecheck] PASS apps/client (25766ms)
+[typecheck] PASS packages/telemetry (3280ms)
+[typecheck] PASS packages/rendering-core (5000ms)
+[typecheck] PASS packages/live2d (7647ms)
+[typecheck] PASS packages/vrm-adapter (4648ms)
+[typecheck] PASS tsconfig.scripts.json (28074ms)
+[typecheck] PASS tsconfig.tests.json (28198ms)
+[typecheck] 16/16 targets passed in 28237ms (concurrency=8)
+
+---STDERR---
+$ node scripts/ci/run-typecheck.mjs
+
+---FOOTER---
+EXIT_CODE=0
+COMMIT_AFTER: 92b87e4fd94b3a87dcf310c77a62de1782c87640
+STATUS_PORCELAIN_COUNT: 0
+END: 2026-12-23T12:55:47.216Z

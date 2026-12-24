@@ -17,7 +17,8 @@
   - 任务级回环桥 `coding-research.ts` 限制单任务总调用 32 次、仅接受 `POST` 且拒绝带 `Origin` 的请求，将返回结果包裹在 `<untrusted_sources>` 边界内，并把收集到的引用写入 `verification.json` 的 `sources`。
   - **已知安全边界**：关键词过滤无法绝对保证私有摘录内容绝不外发给所选模型；仅登记允许发往该模型的资料别名与 `NEEKO_RESEARCH_DOC_HOSTS`。真实登录态外部站点尚未验证。
 - **计量与终止语义**：所有模型请求经本任务回环代理 `coding-meter.ts` 转发并按实测用量记账；触发 `402 budget_exceeded`、长度截断（`length`）、助手错误（`error`）、中止（`aborted`）、未完成工具调用或缺少最终摘要均判失败（不依赖 CLI 退出码），且严格使用 LF-only JSONL 切分，不采用 `node:readline`。
-- **独立复验（`coding-verifier`）**：仅接入内部 `verifier_net`（无 `coding_net` 或公网出口），只读挂载 `/repo:ro`、`/workspace:ro` 与预热后的离线 pnpm store 卷 `/pnpm/store:ro`。对干净基线克隆应用补丁并执行固定三步检查，拦截越界路径、软链/junction、敏感文件、B4b 受保护验证文件/红线测试与空补丁。
+- **独立复验（`coding-verifier`）**：仅接入内部 `verifier_net`（无 `coding_net` 或公网出口），只读挂载 `/repo:ro`、`/workspace:ro` 与预热后的离线 pnpm store 卷 `/pnpm/store:ro`。对干净基线克隆应用补丁并执行固定三步检查，拦截越界路径、软链/junction、敏感文件、B4b 受保护验证文件/红线测试与空补丁。所有 HTTP 请求（含 `/health` 与 `/verify`）必须携带共享 Bearer 密钥 `NEEKO_CODING_VERIFIER_TOKEN`（缺失或短于 16 字符时拒绝启动/拒绝请求）；`coding-sandbox` 与 `coding-verifier` 共用同一密钥。
+  - **验证独立性：PARTIAL（D-03）**：`coding-verifier` 目前在网络与只读挂载上隔离，但与 `coding-sandbox` 共享同一 `NEEKO_CODING_VERIFIER_TOKEN`，尚无独立认证域；独立认证域/身份留待 Stage B。
 - **三段式鉴权下载链**：
   1. Gateway `GET /api/artifacts/:jobId/:file`（`ownerAuth` 校验，返回 `attachment` + `nosniff` + `private, no-store`，`HttpBrainTransport.downloadArtifact()` 使用 ≤ 2 MiB 有界流式读取）。
   2. Brain `GET /internal/artifacts/:jobId/:file`（`verifyInternalToken` 校验，仅在配置 `NEEKO_MCP_HOST_URL` 时接线）。
@@ -28,6 +29,6 @@
 
 1. 将 `NEEKO_CODING_REPO_PATH` 指向独立干净 Git 克隆（与 `self_dev` 可写的 `NEEKO_SANDBOX_REPO_PATH` 分离）。
 2. 在受信机器通过 `deploy/mcp-host/prepare-store.Dockerfile` 与 `scripts/prepare-coding-store.mjs` 预热离线 Linux pnpm 卷（`NEEKO_CODING_STORE_VOLUME`）。
-3. 配置 `deploy/mcp-host/.env` 中的 `NEEKO_SANDBOX_ENGINE=pi_coding`、正数 `NEEKO_CODING_INPUT_PRICE` / `NEEKO_CODING_OUTPUT_PRICE` / `NEEKO_CODING_BUDGET_USD`（保留 `NEEKO_SANDBOX_DRIVER=pi_durable`），以 `--profile verifier` 启动 `coding-verifier`、`coding-sandbox` 和 `mcp-host`。
+3. 配置 `deploy/mcp-host/.env` 中的 `NEEKO_SANDBOX_ENGINE=pi_coding`、`NEEKO_CODING_VERIFIER_TOKEN`（≥16 字符的独立随机密钥，`coding-sandbox` 与 `coding-verifier` 共用）、正数 `NEEKO_CODING_INPUT_PRICE` / `NEEKO_CODING_OUTPUT_PRICE` / `NEEKO_CODING_BUDGET_USD`（保留 `NEEKO_SANDBOX_DRIVER=pi_durable`），以 `--profile verifier` 启动 `coding-verifier`、`coding-sandbox` 和 `mcp-host`。
 4. 如需启用只读资料检索：额外生成独立的 `NEEKO_RESEARCH_TOKEN`，按需配置 `NEEKO_RESEARCH_SEARXNG_URL`（HTTPS）、`NEEKO_RESEARCH_DOC_HOSTS`、`NEEKO_RESEARCH_PRIVATE_DOCS` 以及仓外目录 `NEEKO_RESEARCH_DOCS_PATH` / `NEEKO_RESEARCH_SECRETS_PATH`，启动时追加 `--profile research` 与服务 `coding-research`。
 5. 主人登录 Gateway 后下载补丁和证据，核对 `baseSha`（及开启检索时的 `sources`）后在干净副本手工执行 `git apply --check changes.patch`。

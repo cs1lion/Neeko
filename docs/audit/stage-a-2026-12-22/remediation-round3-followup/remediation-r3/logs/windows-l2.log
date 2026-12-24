@@ -1,0 +1,28 @@
+COMMAND: pnpm test:integration:l2
+WORKTREE: <windows-worktree>
+COMMIT_BEFORE: 92b87e4fd94b3a87dcf310c77a62de1782c87640
+OS: Windows_NT 10.0.26300 x64 cpus=16
+NODE: v22.24.0
+PNPM: 11.21.0
+START: 2026-12-23T12:56:02.687Z
+---STDOUT---
+
+ RUN  v3.2.7 <windows-worktree>
+
+ ✓ tests/integration/verification-runner-l2.test.ts (1 test) 101822ms
+   ✓ P0-B4b real monorepo L2 worktree verification > runs real non-mocked L2 verification on a clean git worktree of the monorepo and catches a deliberate cross-package type error  101821ms
+
+ Test Files  1 passed (1)
+      Tests  1 passed (1)
+   Start at  20:56:04
+   Duration  104.46s (transform 591ms, setup 0ms, collect 2.16s, tests 101.82s, environment 0ms, prepare 135ms)
+
+
+---STDERR---
+$ vitest run tests/integration/verification-runner-l2.test.ts --maxWorkers=1
+
+---FOOTER---
+EXIT_CODE=0
+COMMIT_AFTER: 92b87e4fd94b3a87dcf310c77a62de1782c87640
+STATUS_PORCELAIN_COUNT: 0
+END: 2026-12-23T12:57:49.278Z

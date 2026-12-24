@@ -94,6 +94,7 @@ function makeBroker(worktreePath: string) {
   const clock = createFixedClock('2026-12-14T09:00:00.000Z');
   const store = new SqliteBrainStore({ dbPath: ':memory:', clock });
   store.init();
+  store.acquireLease('test-worker', 24 * 60 * 60 * 1000);
   const ports = new RecordingPorts(worktreePath);
   const orchestrator = new SelfEvoOrchestrator({
     brainStore: store,

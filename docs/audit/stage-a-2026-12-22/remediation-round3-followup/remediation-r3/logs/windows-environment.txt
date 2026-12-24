@@ -1,0 +1,8 @@
+commit=92b87e4fd94b3a87dcf310c77a62de1782c87640
+branch=fix/r3-followup-remediation-r3
+os=Windows_NT 10.0.26300 x64 cpus=16
+node=v22.24.0
+pnpm=11.21.0
+worktree=<windows-worktree>
+status_porcelain_count=0
+date=2026-12-23T12:55:17.905Z

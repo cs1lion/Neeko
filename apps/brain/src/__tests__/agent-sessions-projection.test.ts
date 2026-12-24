@@ -1,3 +1,4 @@
+import { acquireTestLease } from './test-lease.js';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -86,6 +87,7 @@ describe('Agent Sessions v8 Migration & <2ms UnifiedProjectionBus', () => {
       clock: createFixedClock('2026-12-14T01:00:00.000Z'),
     });
     store.init();
+    acquireTestLease(store);
     try {
       expect(store.inspectPragmas().userVersion).toBeGreaterThanOrEqual(8);
 
@@ -115,6 +117,7 @@ describe('Agent Sessions v8 Migration & <2ms UnifiedProjectionBus', () => {
       clock: createFixedClock('2026-12-14T02:00:00.000Z'),
     });
     store.init();
+    acquireTestLease(store);
 
     const bus = new UnifiedProjectionBus({ maxHistory: 50 });
     const received: ProjectionEvent[] = [];
@@ -242,6 +245,7 @@ describe('Agent Sessions v8 Migration & <2ms UnifiedProjectionBus', () => {
       clock: createFixedClock('2026-12-14T03:00:00.000Z'),
     });
     store1.init();
+    acquireTestLease(store1);
 
     expect(store1.getDailyUsdUsage('2026-12-14')).toEqual({
       dateStr: '2026-12-14',
@@ -270,6 +274,7 @@ describe('Agent Sessions v8 Migration & <2ms UnifiedProjectionBus', () => {
       clock: createFixedClock('2026-12-14T04:00:00.000Z'),
     });
     store2.init();
+    acquireTestLease(store2);
 
     expect(store2.getDailyUsdUsage('2026-12-14')).toEqual({
       dateStr: '2026-12-14',

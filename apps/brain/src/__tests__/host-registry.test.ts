@@ -1,3 +1,4 @@
+import { acquireTestLease } from './test-lease.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import http from 'node:http';
@@ -512,6 +513,7 @@ describe('RemoteTaskCoordinator multi-host failover, sticky routing (INV-01) & O
     const clock = createFixedClock('2026-12-20T00:00:00.000Z');
     const brainStore = new SqliteBrainStore({ dbPath: path.join(tmpDir, 'brain.sqlite'), clock });
     brainStore.init();
+    acquireTestLease(brainStore);
 
     const traceDir = path.join(tmpDir, 'traces');
     const telemetry = initTelemetry({
@@ -597,6 +599,7 @@ describe('RemoteTaskCoordinator multi-host failover, sticky routing (INV-01) & O
     const clock = createFixedClock('2026-12-20T00:00:00.000Z');
     const brainStore = new SqliteBrainStore({ dbPath: path.join(tmpDir, 'sticky.sqlite'), clock });
     brainStore.init();
+    acquireTestLease(brainStore);
 
     const wA = makeRegisteredHost({ hostId: 'worker-a', capabilities: ['coding'], priority: 10 });
     const wB = makeRegisteredHost({ hostId: 'worker-b', capabilities: ['coding'], priority: 20 });
@@ -682,6 +685,8 @@ describe('RemoteTaskCoordinator multi-host failover, sticky routing (INV-01) & O
 
       // worker-a must NEVER have been touched for any operation on worker-b's job!
       expect(wA.handle.calls).toHaveLength(0);
+      // AUD-18: cancel settles the linked session in the same store transaction,
+      // so the final monitor poll skips the already-terminal session.
       expect(wB.handle.calls.map((c) => c.tool)).toEqual([
         'tasks.submit',
         'tasks.status',
@@ -690,7 +695,6 @@ describe('RemoteTaskCoordinator multi-host failover, sticky routing (INV-01) & O
         'tasks.status',
         'tasks.status',
         'tasks.cancel',
-        'tasks.status',
       ]);
 
       // Orphan task targeting unknown hostId fails closed on all operations

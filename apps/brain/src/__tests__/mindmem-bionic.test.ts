@@ -1,3 +1,4 @@
+import { acquireTestLease, TEST_LEASE_TTL_MS } from './test-lease.js';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -39,6 +40,7 @@ describe('Wave 2.3 (#68): Conway Think-Before-Search Mind Reasoner, silent_infor
     await memoryStore.init();
     const brainStore = new SqliteBrainStore({ dbPath: ':memory:', clock });
     brainStore.init();
+    const preStartLease = acquireTestLease(brainStore);
 
     const commitmentEp = brainStore.appendEpisode({
       id: 'ep_writing_promise',
@@ -106,12 +108,14 @@ describe('Wave 2.3 (#68): Conway Think-Before-Search Mind Reasoner, silent_infor
     };
 
     const brain = new GovernedBrain({
+      leaseTtlMs: TEST_LEASE_TTL_MS,
       brainStore,
       memoryStore,
       clock,
       reasoningProvider: llmReasoning,
       personaProvider: spyPersona,
     });
+    brainStore.releaseLease(preStartLease);
     await brain.start();
     brainsToStop.push(brain);
 
@@ -143,6 +147,7 @@ describe('Wave 2.3 (#68): Conway Think-Before-Search Mind Reasoner, silent_infor
     await memoryStore.init();
     const brainStore = new SqliteBrainStore({ dbPath: ':memory:', clock });
     brainStore.init();
+    const preStartLease = acquireTestLease(brainStore);
 
     const privateSlot = brainStore.upsertMentalStateSlot({
       slotKey: 'user.psychology_pattern',
@@ -199,12 +204,14 @@ describe('Wave 2.3 (#68): Conway Think-Before-Search Mind Reasoner, silent_infor
     };
 
     const brain = new GovernedBrain({
+      leaseTtlMs: TEST_LEASE_TTL_MS,
       brainStore,
       memoryStore,
       clock,
       reasoningProvider: pushyLlm,
       personaProvider: spyPersona,
     });
+    brainStore.releaseLease(preStartLease);
     await brain.start();
     brainsToStop.push(brain);
 
@@ -247,6 +254,7 @@ describe('Wave 2.3 (#68): Conway Think-Before-Search Mind Reasoner, silent_infor
     await memoryStore.init();
     const brainStore = new SqliteBrainStore({ dbPath: ':memory:', clock });
     brainStore.init();
+    acquireTestLease(brainStore);
 
     // Seed 45 clean episodes + 2 tainted episodes
     for (let i = 1; i <= 45; i += 1) {

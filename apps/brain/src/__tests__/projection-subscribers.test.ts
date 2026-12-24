@@ -11,6 +11,7 @@ import {
 } from '@neeko/protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SqliteBrainStore } from '../brain-store.js';
+import { acquireTestLease } from './test-lease.js';
 import { GovernedBrain } from '../governed-brain.js';
 import { UnifiedProjectionBus, projectSessionUpdate } from '../projection-bus.js';
 import {
@@ -63,6 +64,7 @@ describe('M1.2 projection subscribers', () => {
     const clock = createFixedClock('2026-12-14T08:00:00.000Z');
     const store = new SqliteBrainStore({ dbPath: ':memory:', clock });
     store.init();
+    acquireTestLease(store);
     const bus = new UnifiedProjectionBus();
     const published: BrainDeltaEvent[] = [];
     const subscriber = new RoomAmbientSubscriber({
@@ -128,6 +130,7 @@ describe('M1.2 projection subscribers', () => {
     const clock = createFixedClock('2026-12-14T08:10:00.000Z');
     const store = new SqliteBrainStore({ dbPath: ':memory:', clock });
     store.init();
+    acquireTestLease(store);
     const bus = new UnifiedProjectionBus();
     const published: BrainDeltaEvent[] = [];
     const hud = new HudBridgeSubscriber({
@@ -165,6 +168,7 @@ describe('M1.2 projection subscribers', () => {
     const clock = createFixedClock('2026-12-14T08:20:00.000Z');
     const store = new SqliteBrainStore({ dbPath: ':memory:', clock });
     store.init();
+    acquireTestLease(store);
     const bus = new UnifiedProjectionBus();
     const collab = new CollaborativeMemorySubscriber({
       brainStore: store,
@@ -289,6 +293,7 @@ describe('M1.2 projection subscribers', () => {
     const clock = createFixedClock('2026-12-14T08:30:00.000Z');
     const store = new SqliteBrainStore({ dbPath: ':memory:', clock });
     store.init();
+    acquireTestLease(store);
     const bus = new UnifiedProjectionBus();
     const published: BrainDeltaEvent[] = [];
     const bundle = attachProjectionSubscribers({
@@ -386,6 +391,7 @@ describe('MilestoneNarrationQueue idempotency ordering', () => {
     const clock = createFixedClock('2026-12-14T09:00:00.000Z');
     const store = new SqliteBrainStore({ dbPath: ':memory:', clock });
     store.init();
+    acquireTestLease(store);
 
     const published: BrainDeltaEvent[] = [];
     const publishDeltas = vi.fn().mockImplementation(async (events: readonly BrainDeltaEvent[]) => {
@@ -441,6 +447,7 @@ describe('MilestoneNarrationQueue idempotency ordering', () => {
     const clock = createFixedClock('2026-12-14T09:10:00.000Z');
     const store = new SqliteBrainStore({ dbPath: ':memory:', clock });
     store.init();
+    acquireTestLease(store);
 
     let releaseFirst!: () => void;
     const firstGate = new Promise<void>((resolve) => {

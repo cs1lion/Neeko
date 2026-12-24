@@ -1,3 +1,4 @@
+import { acquireTestLease, TEST_LEASE_TTL_MS } from './test-lease.js';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -58,12 +59,14 @@ describe('IM channel locking, autoResumeAfterApproval & workspace auto-approve',
     const clock = createFixedClock('2026-12-21T03:00:00.000Z');
     const brainStore = new SqliteBrainStore({ dbPath: path.join(dir, 'brain.sqlite'), clock });
     brainStore.init();
+    const preStartLease = acquireTestLease(brainStore);
     const memoryStore = new FileMemoryStore({ rootDir: path.join(dir, 'memory'), clock });
     await memoryStore.init();
     brainStore.setAmbientState(createIdleAmbientState(clock.nowIso()));
     await memoryStore.saveMoodState(createInitialEmotionState(clock.nowIso()));
 
     const brain = new GovernedBrain({
+      leaseTtlMs: TEST_LEASE_TTL_MS,
       brainStore,
       memoryStore,
       clock,
@@ -84,6 +87,7 @@ describe('IM channel locking, autoResumeAfterApproval & workspace auto-approve',
     brain.onDelta((evs) => {
       deltas.push(...evs);
     });
+    brainStore.releaseLease(preStartLease);
     await brain.start();
     try {
       await brain.enqueueEvent({
@@ -116,6 +120,7 @@ describe('IM channel locking, autoResumeAfterApproval & workspace auto-approve',
       await fs.mkdir(subDir, { recursive: true });
       const brainStore = new SqliteBrainStore({ dbPath: path.join(subDir, 'brain.sqlite'), clock });
       brainStore.init();
+      const preStartLease = acquireTestLease(brainStore);
       const memoryStore = new FileMemoryStore({ rootDir: path.join(subDir, 'memory'), clock });
       await memoryStore.init();
       brainStore.setAmbientState(createIdleAmbientState(clock.nowIso()));
@@ -153,6 +158,7 @@ describe('IM channel locking, autoResumeAfterApproval & workspace auto-approve',
       };
 
       const brain = new GovernedBrain({
+        leaseTtlMs: TEST_LEASE_TTL_MS,
         brainStore,
         memoryStore,
         clock,
@@ -169,6 +175,7 @@ describe('IM channel locking, autoResumeAfterApproval & workspace auto-approve',
         enqueuedIds.push(ev.id);
         return origEnqueue(ev, opts);
       });
+      brainStore.releaseLease(preStartLease);
       await brain.start();
       try {
         brainStore.createApproval({

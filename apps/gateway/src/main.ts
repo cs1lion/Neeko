@@ -106,12 +106,14 @@ async function main(): Promise<void> {
 
   const proxyFetch = createProxyAwareFetch(process.env);
 
+  const ownerToken =
+    process.env.NEEKO_OWNER_TOKEN?.trim() ||
+    process.env.NEEKO_OWNER_ACCESS_TOKEN?.trim() ||
+    undefined;
+
   const ownerAuth = new OwnerAuthManager({
     nodeEnv: process.env.NODE_ENV,
-    ownerAccessToken:
-      process.env.NEEKO_OWNER_TOKEN?.trim() ||
-      process.env.NEEKO_OWNER_ACCESS_TOKEN?.trim() ||
-      undefined,
+    ownerAccessToken: ownerToken,
     publicOrigin: process.env.NEEKO_PUBLIC_ORIGIN,
     trustProxy:
       process.env.NEEKO_TRUST_PROXY === 'true' || process.env.NEEKO_TRUST_PROXY === '1',
@@ -146,6 +148,7 @@ async function main(): Promise<void> {
   const transport = new HttpBrainTransport({
     brainBaseUrl: brainUrl,
     internalToken,
+    ...(ownerToken !== undefined ? { ownerToken } : {}),
     wakeController,
     tracer: telemetry.tracer,
   });
@@ -412,6 +415,8 @@ async function main(): Promise<void> {
   const mcpCallbackSecretsByHost = parseMcpCallbackSecretsByHost(
     process.env.NEEKO_MCP_CALLBACK_SECRETS_JSON,
   );
+  const mcpCallbackLegacyFallback =
+    process.env.NEEKO_MCP_CALLBACK_LEGACY_FALLBACK === 'true';
 
   const server = new GatewayServer({
     brainTransport: transport,
@@ -426,6 +431,7 @@ async function main(): Promise<void> {
     emailWebhookSecret: process.env.NEEKO_EMAIL_WEBHOOK_SECRET?.trim() || undefined,
     mcpCallbackSecret: process.env.NEEKO_MCP_CALLBACK_SECRET?.trim() || undefined,
     mcpCallbackSecretsByHost,
+    mcpCallbackLegacyFallback,
     mcpCallbackMaxSkewMs: parsePositiveNumberEnv(process.env.NEEKO_MCP_CALLBACK_MAX_SKEW_MS, 300_000, 1_000),
     voiceHandler: voiceCoordinator ?? undefined,
     onCronPatrol: (request) => cronPatrol.handle(request),

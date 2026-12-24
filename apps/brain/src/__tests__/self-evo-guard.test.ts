@@ -366,6 +366,30 @@ describe('Wave 3 · Slice 3A — Immutable Security Core & L1-L4 Classification'
     expect(findProtectedSecurityCoreHits(['docs/a.md\0'])).toEqual(['docs/a.md\0']);
   });
 
+  it('AUD-03: every previously missing security-critical file is protected as L4 and blocks proposals', () => {
+    const aud03ProtectedFiles = [
+      'apps/brain/src/http-server.ts',
+      'apps/brain/src/tools/composite-registry.ts',
+      'apps/mcp-host/src/auth.ts',
+      'apps/mcp-host/src/coding-verifier.ts',
+      'apps/mcp-host/src/coding-verifier-main.ts',
+      'apps/mcp-host/src/__tests__/coding-verifier.test.ts',
+      'apps/mcp-host/src/coding-project.ts',
+      'apps/model-gateway/src/auth.ts',
+      'apps/model-gateway/src/server.ts',
+      'apps/gateway/src/gateway-server.ts',
+    ];
+
+    for (const p of aud03ProtectedFiles) {
+      expect(findProtectedSecurityCoreHits([p]), p).toEqual([p]);
+      expect(classifySelfEvoTier([p]), p).toBe('L4');
+      const gate = assertSelfEvoDiffAllowed([p], 'L4', [p]);
+      expect(gate.allowed, p).toBe(false);
+      expect(gate.actualTier, p).toBe('L4');
+      expect(gate.blockedPaths, p).toEqual([p]);
+    }
+  });
+
   it('classifies L1, L2, L3, and L4 paths accurately', () => {
     // L1
     expect(classifySelfEvoTier(['docs/CURRENT_STATE.md'])).toBe('L1');

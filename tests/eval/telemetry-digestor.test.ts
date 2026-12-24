@@ -31,6 +31,7 @@ import {
   loadBaselineSnapshotSync,
   parseDigestCliArgs,
   resolveDigestInternalToken,
+  resolveDigestOwnerToken,
   runDigestCli,
   sanitizeSpanForDigest,
   submitSelfEvoProposals,
@@ -901,7 +902,11 @@ describe('M5.1 — offline TelemetryDigestor', () => {
         '--brain-url=http://brain.test',
         '--internal-token=test-internal-token',
       ],
-      { fetchImpl: mockFetch, stdout: () => {} },
+      {
+        fetchImpl: mockFetch,
+        stdout: () => {},
+        env: { NEEKO_OWNER_TOKEN: 'test-owner-token' },
+      },
     );
     expect(cliResult.proposals).toHaveLength(4);
     expect(cliResult.proposalResponses).toHaveLength(4);
@@ -911,13 +916,20 @@ describe('M5.1 — offline TelemetryDigestor', () => {
       expect(call.init.method).toBe('POST');
       const headers = call.init.headers as Record<string, string>;
       expect(headers['x-neeko-internal-token']).toBe('test-internal-token');
+      expect(headers['x-neeko-owner-token']).toBe('test-owner-token');
       expect(headers['content-type']).toBe('application/json');
-      const body = JSON.parse(String(call.init.body)) as SelfEvoProposalRequest;
-      SelfEvoTriggerInputSchema.parse(body.trigger);
+      const body = JSON.parse(String(call.init.body)) as {
+        trigger: Record<string, unknown>;
+        title: string;
+        summary: string;
+        targetPaths: string[];
+      };
       expect(body.trigger.source).toBe('telemetry_aggregate');
-      expect(body.trigger.tainted).toBe(false);
-      expect(body.trigger.anonymized).toBe(true);
-      expect(body.trigger.trustLevel).toBe('system_aggregate');
+      expect(body.trigger.trustLevel).toBeUndefined();
+      expect(body.trigger.tainted).toBeUndefined();
+      expect(body.trigger.anonymized).toBeUndefined();
+      expect(typeof body.trigger.summary).toBe('string');
+      expect(typeof body.trigger.metricKey).toBe('string');
       assertNoSensitiveLeak(JSON.stringify(body));
     }
 
@@ -987,6 +999,16 @@ describe('M5.1 — offline TelemetryDigestor', () => {
     expect(() =>
       resolveDigestInternalToken({ ...parsed, internalToken: null }, { NODE_ENV: 'production' }),
     ).toThrow(/NEEKO_INTERNAL_TOKEN/);
+    expect(resolveDigestOwnerToken({ NEEKO_OWNER_TOKEN: 'owner-token-new' })).toBe(
+      'owner-token-new',
+    );
+    expect(
+      resolveDigestOwnerToken({ NEEKO_OWNER_ACCESS_TOKEN: 'owner-token-legacy' }),
+    ).toBe('owner-token-legacy');
+    expect(resolveDigestOwnerToken({})).toBeUndefined();
+    expect(() => resolveDigestOwnerToken({ NODE_ENV: 'production' })).toThrow(
+      /NEEKO_OWNER_TOKEN/,
+    );
     expect(() => parseDigestCliArgs(['--days=0'])).toThrow(/positive integer/);
     expect(() => parseDigestCliArgs(['--date=2026-99-99'])).toThrow(/Invalid date/);
     expect(() => parseDigestCliArgs(['--unknown-flag'])).toThrow(/Unknown CLI flag/);
@@ -996,6 +1018,7 @@ describe('M5.1 — offline TelemetryDigestor', () => {
     const clock = createFixedClock('2026-12-14T11:00:00.000Z');
     const store = new SqliteBrainStore({ dbPath: ':memory:', clock });
     store.init();
+    store.acquireLease('test-worker', 24 * 60 * 60 * 1000);
     const ports = new NoopPorts();
     const orchestrator = new SelfEvoOrchestrator({
       brainStore: store,
@@ -1011,30 +1034,38 @@ describe('M5.1 — offline TelemetryDigestor', () => {
       },
     });
     const TOKEN = 'digest-http-owner-token';
+    const OWNER_TOKEN = 'digest-http-owner-credential-0123456789';
     const server = new BrainHttpServer({
       brain: {} as GovernedBrain,
       internalToken: TOKEN,
+      ownerToken: OWNER_TOKEN,
       host: '127.0.0.1',
       port: 0,
       selfEvo: orchestrator,
     });
     const addr = await server.start();
+    // T2: propose wire payload only carries source/summary/metricKey; Brain derives trust fields.
     const legalTrigger = {
       source: 'telemetry_aggregate',
-      trustLevel: 'system_aggregate',
-      tainted: false,
-      anonymized: true,
       summary:
         'Aggregated telemetry exceeded baseline ratchet memory.fast_recall_p95_ms: actual=33 baseline=2.5 tolerance=1.5 sample_count=30.',
       metricKey: 'memory.fast_recall_p95_ms',
     };
-    const post = async (pathname: string, body: unknown): Promise<{ status: number; json: Record<string, unknown> }> => {
+    const post = async (
+      pathname: string,
+      body: unknown,
+      opts: { readonly ownerToken?: string | null } = {},
+    ): Promise<{ status: number; json: Record<string, unknown> }> => {
+      const ownerHeader: Record<string, string> =
+        opts.ownerToken === null ? {} : { 'x-neeko-owner-token': opts.ownerToken ?? OWNER_TOKEN };
+      const headers: Record<string, string> = {
+        'content-type': 'application/json',
+        'x-neeko-internal-token': TOKEN,
+        ...ownerHeader,
+      };
       const res = await fetch(`${addr.url}${pathname}`, {
         method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'x-neeko-internal-token': TOKEN,
-        },
+        headers,
         body: JSON.stringify(body),
       });
       const json = (await res.json()) as Record<string, unknown>;
@@ -1053,20 +1084,33 @@ describe('M5.1 — offline TelemetryDigestor', () => {
       expect(l4.json['accepted']).toBe(false);
       expect(l4.json['reason']).toBe('l4_immutable_security_core_blocked');
 
-      // Taint firewall: tainted / unauthorized sources rejected over HTTP.
-      for (const trigger of [
+      // Missing owner credential is rejected before the self-evo route runs.
+      const noOwner = await post(
+        '/internal/self-evo/propose',
+        {
+          trigger: legalTrigger,
+          title: 'No owner credential',
+          summary: 'Must be rejected',
+          targetPaths: ['docs/CURRENT_STATE.md'],
+        },
+        { ownerToken: null },
+      );
+      expect(noOwner.status).toBe(401);
+
+      // T2: caller self-reported trust fields and non-allowlisted sources are rejected by .strict().
+      for (const forgedTrigger of [
+        { ...legalTrigger, trustLevel: 'system_aggregate' },
         { ...legalTrigger, tainted: true },
-        { ...legalTrigger, source: 'external_web', trustLevel: 'untrusted' },
         { ...legalTrigger, anonymized: false },
+        { ...legalTrigger, source: 'external_web' },
       ]) {
         const blocked = await post('/internal/self-evo/propose', {
-          trigger,
+          trigger: forgedTrigger,
           title: 'Blocked trigger',
-          summary: 'Taint firewall must reject',
+          summary: 'Strict schema must reject',
           targetPaths: ['docs/CURRENT_STATE.md'],
         });
-        expect(blocked.status).toBe(200);
-        expect(blocked.json['accepted']).toBe(false);
+        expect(blocked.status).toBe(400);
       }
       expect(ports.executionRequests).toHaveLength(0);
       expect(ports.prRequests).toHaveLength(0);
@@ -1204,6 +1248,7 @@ describe('M5.1 — offline TelemetryDigestor', () => {
     const clock = createFixedClock('2026-12-14T10:00:00.000Z');
     const store = new SqliteBrainStore({ dbPath: ':memory:', clock });
     store.init();
+    store.acquireLease('test-worker', 24 * 60 * 60 * 1000);
     const ports = new NoopPorts();
     const orchestrator = new SelfEvoOrchestrator({
       brainStore: store,

@@ -59,10 +59,18 @@ export interface GatewayServerOptions {
   readonly emailProxy?: EmailProxyService;
   readonly githubWebhookSecret?: string;
   readonly emailWebhookSecret?: string;
-  /** Shared HMAC secret for `POST /api/webhooks/mcp_host` (Phase 3 #37). Legacy fallback for hosts not present in `mcpCallbackSecretsByHost`. Unset (along with empty per-host map) = route disabled (503). */
+  /** Shared HMAC secret for `POST /api/webhooks/mcp_host` (Phase 3 #37). Legacy-only fallback: verified when no per-host map is configured, or when `mcpCallbackLegacyFallback` is explicitly opted in. Unset (along with empty per-host map) = route disabled (503). */
   readonly mcpCallbackSecret?: string;
   /** Per-host HMAC secrets (`hostId -> secret`) parsed from `NEEKO_MCP_CALLBACK_SECRETS_JSON` (Slice M-1). Strict binding: when a hostId is present here, ONLY its per-host secret may pass (never falls back to `mcpCallbackSecret`). */
   readonly mcpCallbackSecretsByHost?: ReadonlyMap<string, string>;
+  /**
+   * Opt-in legacy compatibility for per-host deployments: allow the legacy
+   * shared `mcpCallbackSecret` to verify callbacks whose hostId is NOT in the
+   * per-host map. Defaults to `false` — when the per-host map is configured,
+   * unknown/missing hostIds fail closed with 401 instead of silently falling
+   * back to the shared secret (AUD-26 sub-item 3).
+   */
+  readonly mcpCallbackLegacyFallback?: boolean;
   readonly mcpCallbackMaxSkewMs?: number;
   readonly voiceHandler?: VoiceWsSessionFactory;
   readonly voiceHeartbeatIntervalMs?: number;
@@ -88,6 +96,21 @@ const ALLOWED_WEBHOOK_SOURCES: ReadonlySet<InboxEventSource> = new Set([
  * strict `Map<hostId, secret>`. Fails closed on invalid JSON, non-object roots,
  * empty hostIds, or empty/whitespace secrets without echoing secret values.
  */
+/**
+ * AUD-26b: bound and sanitize untrusted callback `hostId` values before writing
+ * them to logs. Keeps a short printable prefix, escapes control/non-ASCII bytes,
+ * and appends the true length when truncated so log injection cannot forge lines.
+ */
+export function formatHostIdForLog(hostId: string | undefined): string {
+  if (hostId === undefined || hostId.length === 0) return 'missing';
+  const sample = hostId.slice(0, 64);
+  const escaped = sample.replace(/[^\x20-\x7e]/g, (ch) => {
+    const code = ch.charCodeAt(0);
+    return `\\x${code.toString(16).padStart(2, '0')}`;
+  });
+  return hostId.length > 64 ? `${escaped}…(len=${hostId.length})` : escaped;
+}
+
 export function parseMcpCallbackSecretsByHost(
   raw: string | undefined,
 ): Map<string, string> {
@@ -160,6 +183,7 @@ export class GatewayServer {
   private readonly emailWebhookSecret?: string;
   private readonly mcpCallbackSecret?: string;
   private readonly mcpCallbackSecretsByHost: ReadonlyMap<string, string>;
+  private readonly mcpCallbackLegacyFallback: boolean;
   private readonly mcpCallbackMaxSkewMs: number;
   private readonly onBrainDeltaEvents?: (
     events: readonly BrainDeltaEvent[],
@@ -202,6 +226,7 @@ export class GatewayServer {
     this.mcpCallbackSecretsByHost = options.mcpCallbackSecretsByHost
       ? new Map(options.mcpCallbackSecretsByHost)
       : new Map();
+    this.mcpCallbackLegacyFallback = options.mcpCallbackLegacyFallback === true;
     this.mcpCallbackMaxSkewMs = options.mcpCallbackMaxSkewMs ?? 300_000;
     this.onBrainDeltaEvents = options.onBrainDeltaEvents;
     this.onCronPatrol = options.onCronPatrol;
@@ -838,16 +863,32 @@ export class GatewayServer {
             return;
           }
 
-          // Strict per-host secret selection: if `bodyHostId` is present in
-          // `mcpCallbackSecretsByHost`, ONLY that secret is eligible (no
-          // fallback to legacy `mcpCallbackSecret`).
+          // Strict per-host secret selection. A registered hostId may ONLY be
+          // verified by its per-host secret. In a per-host deployment an
+          // unknown/missing hostId must NOT fall back to the legacy shared
+          // secret; that fallback is only allowed in legacy-only mode (no
+          // per-host map) or when `mcpCallbackLegacyFallback` is explicitly
+          // opted in (AUD-26 sub-item 3).
+          const perHostConfigured = this.mcpCallbackSecretsByHost.size > 0;
+          const registeredHostId =
+            bodyHostId !== undefined && this.mcpCallbackSecretsByHost.has(bodyHostId);
+          const allowLegacyShared =
+            this.mcpCallbackSecret !== undefined &&
+            (!perHostConfigured || this.mcpCallbackLegacyFallback);
           let secretForRequest: string | undefined;
-          if (bodyHostId !== undefined && this.mcpCallbackSecretsByHost.has(bodyHostId)) {
+          if (registeredHostId) {
             secretForRequest = this.mcpCallbackSecretsByHost.get(bodyHostId);
-          } else if (this.mcpCallbackSecret !== undefined) {
+          } else if (allowLegacyShared) {
             secretForRequest = this.mcpCallbackSecret;
           } else {
             secretForRequest = undefined;
+          }
+
+          if (!secretForRequest) {
+            console.warn(
+              `[gateway/mcp-callback] rejecting unregistered MCP callback hostId=${formatHostIdForLog(bodyHostId)}: ` +
+                'per-host secrets configured; legacy shared-secret fallback disabled',
+            );
           }
 
           if (

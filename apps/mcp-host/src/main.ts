@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { initTelemetry } from '@neeko/telemetry';
+import { startBrowserEgressProxyCli } from './browser-egress-proxy.js';
 import { PlaywrightBrowserRunner } from './browser-runner.js';
 import { CallbackClient } from './callback-client.js';
 import { MockCodingRunner, SubprocessCliCodingRunner, type CodingRunnerAdapter } from './coding-runner.js';
@@ -256,8 +257,19 @@ export function isDirectExecution(argv1: string | undefined, moduleUrl: string):
   }
 }
 
+export async function runCli(
+  argv: readonly string[] = process.argv.slice(2),
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<void> {
+  if (argv.includes('--browser-egress-proxy')) {
+    await startBrowserEgressProxyCli(env);
+    return;
+  }
+  await startMcpHost({ env });
+}
+
 async function main(): Promise<void> {
-  await startMcpHost();
+  await runCli();
 }
 
 if (isDirectExecution(process.argv[1], import.meta.url))

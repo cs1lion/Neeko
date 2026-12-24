@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { FileMemoryStore, removeTreeRobust, runNightlyDreaming } from '@neeko/memory';
+import { acquireTestLease } from './test-lease.js';
 import {
   createFixedClock,
   createInitialEmotionState,
@@ -309,6 +310,7 @@ describe('Wave 2.1 (#66): Mem0 infra, live mood decay, AbortSignal, CJK FTS5 & s
     await memoryStore.init();
     const brainStore = new SqliteBrainStore({ dbPath: ':memory:', clock });
     brainStore.init();
+    acquireTestLease(brainStore);
 
     await memoryStore.upsertUserNote({
       slug: 'cat-ears-cpp',

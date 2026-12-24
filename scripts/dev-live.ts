@@ -122,9 +122,16 @@ async function waitForExit(proc: ChildProcess, timeoutMs: number): Promise<void>
 
 async function requestGracefulBrainShutdown(): Promise<void> {
   try {
+    const ownerToken =
+      process.env.NEEKO_OWNER_TOKEN?.trim() ||
+      process.env.NEEKO_OWNER_ACCESS_TOKEN?.trim() ||
+      '';
     await fetch(`http://127.0.0.1:${brainPort}/internal/shutdown`, {
       method: 'POST',
-      headers: { 'x-neeko-internal-token': internalToken },
+      headers: {
+        'x-neeko-internal-token': internalToken,
+        ...(ownerToken.length > 0 ? { 'x-neeko-owner-token': ownerToken } : {}),
+      },
       signal: AbortSignal.timeout(1_500),
     });
   } catch {

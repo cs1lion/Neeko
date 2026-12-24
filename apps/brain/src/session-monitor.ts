@@ -1,5 +1,6 @@
 import {
   REMOTE_TASK_JOB_NOT_FOUND,
+  RemoteTaskControlAckSchema,
   RemoteTaskStatusOutputSchema,
   isTerminalAgentSessionStatus,
   systemClock,
@@ -7,12 +8,17 @@ import {
   type AgentSessionStatus,
   type Clock,
   type ProjectionEvent,
+  type RemoteTaskStatus,
   type UnifiedProjectionBusPort,
 } from '@neeko/protocol';
+
+function isTerminalRemoteTaskStatus(status: RemoteTaskStatus): boolean {
+  return status === 'completed' || status === 'failed' || status === 'cancelled';
+}
 import type { SqliteBrainStore } from './brain-store.js';
 import type { HostRegistry } from './host-registry.js';
 import { parseControlPayload } from './http-utils.js';
-import { projectSessionUpdate } from './projection-bus.js';
+import { emitSessionProjection, projectSessionUpdate } from './projection-bus.js';
 import type { McpActionCaller } from './remote-task-coordinator.js';
 
 export type SessionMilestoneKind =
@@ -36,6 +42,7 @@ export type SessionMonitorStore = Pick<
   | 'usageDate'
   | 'recordSessionUsage'
   | 'getDailyUsdUsage'
+  | 'transitionRemoteTaskStatus'
 >;
 
 export interface SessionMonitorOptions {
@@ -294,30 +301,94 @@ export class SessionMonitor {
             this.brainStore.getDailyUsdUsage(dateStr).costUsdMicros >= this.dailyUsdBudgetMicros;
 
           if (sessionBudgetExceeded || dailyBudgetExceeded) {
-            await caller
-              .invokeControlTool('tasks.cancel', {
+            let cancelError: string | null = null;
+            let cancelStatus: RemoteTaskStatus | null = null;
+            try {
+              const ack = await caller.invokeControlTool('tasks.cancel', {
                 jobId: session.jobId,
                 reason: 'budget_exceeded',
-              })
-              .catch((err: unknown) => {
-                this.onLog?.(
-                  `[session-monitor] tasks.cancel failed for ${session.jobId}: ${err instanceof Error ? err.message : String(err)}`,
-                );
               });
+              if (ack.isError) {
+                cancelError = ack.text.trim().length > 0 ? ack.text : 'tasks.cancel rejected';
+              } else {
+                const rawAck = parseControlPayload(
+                  ack as {
+                    readonly structured?: Record<string, unknown>;
+                    readonly structuredContent?: Record<string, unknown>;
+                    readonly text: string;
+                  },
+                );
+                const parsedAck = RemoteTaskControlAckSchema.safeParse(rawAck);
+                if (!parsedAck.success) {
+                  cancelError = `tasks.cancel ack invalid: ${parsedAck.error.message}`;
+                } else if (parsedAck.data.jobId !== session.jobId) {
+                  cancelError = `tasks.cancel ack jobId mismatch (${parsedAck.data.jobId})`;
+                } else if (!parsedAck.data.accepted) {
+                  cancelError = `tasks.cancel not accepted (status=${parsedAck.data.status})`;
+                } else if (!isTerminalRemoteTaskStatus(parsedAck.data.status)) {
+                  cancelError = `tasks.cancel not settled (status=${parsedAck.data.status})`;
+                } else {
+                  cancelStatus = parsedAck.data.status;
+                }
+              }
+            } catch (err) {
+              cancelError = err instanceof Error ? err.message : String(err);
+            }
 
-            const nowIso = this.clock.nowIso();
-            const { session: failedSession, event: projectionEvent } = projectSessionUpdate(
-              this.brainStore,
-              this.projectionBus,
-              session.sessionId,
+            if (cancelStatus === null) {
+              // R2-NEW-04: a thrown/isError/non-terminal cancel is NOT proof the
+              // remote task stopped. Keep both rows active so the next poll
+              // retries and the alert path remains visible.
+              this.onLog?.(
+                `[session-monitor] tasks.cancel did not converge for ${session.jobId}: ` +
+                  `${cancelError ?? 'unknown'}; keeping remote task active for retry`,
+              );
+              continue;
+            }
+
+            const terminalSummary =
+              cancelStatus === 'completed' ? '预算熔断前任务已完成' : '预算熔断：超出 USD 上限';
+            const terminalError =
+              cancelStatus === 'failed' || cancelStatus === 'cancelled'
+                ? 'budget_exceeded'
+                : undefined;
+            const transition = this.brainStore.transitionRemoteTaskStatus(
+              session.jobId,
+              cancelStatus,
               {
-                status: 'failed',
-                errorMessage: 'budget_exceeded',
-                summary: '预算熔断：超出 USD 上限',
-                endedAt: nowIso,
-                updatedAt: nowIso,
+                summary: terminalSummary,
+                errorMessage: terminalError,
               },
             );
+
+            const nowIso = this.clock.nowIso();
+            let failedSession: AgentSessionRecord | null = null;
+            let projectionEvent: ProjectionEvent | null = null;
+            if (transition.sessionReconciled && transition.session) {
+              failedSession = transition.session;
+              projectionEvent = emitSessionProjection(this.projectionBus, transition.session, {
+                timestamp: nowIso,
+              });
+            } else if (transition.task === null) {
+              // No local remote_tasks row (legacy/partial state): still settle
+              // the session through the projector so polling cannot loop.
+              const projected = projectSessionUpdate(
+                this.brainStore,
+                this.projectionBus,
+                session.sessionId,
+                {
+                  status: cancelStatus,
+                  errorMessage: terminalError,
+                  summary: terminalSummary,
+                  endedAt: nowIso,
+                  updatedAt: nowIso,
+                },
+              );
+              failedSession = projected.session;
+              projectionEvent = projected.event;
+            } else {
+              failedSession = this.brainStore.getAgentSession(session.sessionId);
+            }
 
             fuseTripped += 1;
             if (failedSession) {

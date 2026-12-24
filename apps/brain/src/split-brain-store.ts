@@ -263,6 +263,30 @@ export class SplitBrainStore implements BrainStore {
     this.core.releaseLease(leaseId);
   }
 
+  public getRemoteTaskLease(
+    ...args: Parameters<SqliteBrainStore['getRemoteTaskLease']>
+  ): ReturnType<SqliteBrainStore['getRemoteTaskLease']> {
+    return this.core.getRemoteTaskLease(...args);
+  }
+
+  public claimRemoteTaskLease(
+    ...args: Parameters<SqliteBrainStore['claimRemoteTaskLease']>
+  ): ReturnType<SqliteBrainStore['claimRemoteTaskLease']> {
+    return this.core.claimRemoteTaskLease(...args);
+  }
+
+  public claimActiveRemoteTaskLeases(
+    ...args: Parameters<SqliteBrainStore['claimActiveRemoteTaskLeases']>
+  ): ReturnType<SqliteBrainStore['claimActiveRemoteTaskLeases']> {
+    return this.core.claimActiveRemoteTaskLeases(...args);
+  }
+
+  public renewRemoteTaskLeases(
+    ...args: Parameters<SqliteBrainStore['renewRemoteTaskLeases']>
+  ): ReturnType<SqliteBrainStore['renewRemoteTaskLeases']> {
+    return this.core.renewRemoteTaskLeases(...args);
+  }
+
   public enqueueEvent(event: InboxEvent, availableAtIso?: string): { inserted: boolean } {
     return this.core.enqueueEvent(event, availableAtIso);
   }
@@ -345,6 +369,10 @@ export class SplitBrainStore implements BrainStore {
 
   public listPendingApprovals(): StoredApprovalRecord[] {
     return this.core.listPendingApprovals();
+  }
+
+  public listApprovalsByTaskProgressId(taskProgressId: string): StoredApprovalRecord[] {
+    return this.core.listApprovalsByTaskProgressId(taskProgressId);
   }
 
   public listExecutingApprovals(): StoredApprovalRecord[] {
@@ -495,6 +523,48 @@ export class SplitBrainStore implements BrainStore {
     return this.core.createRemoteTaskWithSession(...args);
   }
 
+  public getSubmitIntent(
+    ...args: Parameters<SqliteBrainStore['getSubmitIntent']>
+  ): ReturnType<SqliteBrainStore['getSubmitIntent']> {
+    return this.core.getSubmitIntent(...args);
+  }
+
+  public createSubmitIntent(
+    ...args: Parameters<SqliteBrainStore['createSubmitIntent']>
+  ): ReturnType<SqliteBrainStore['createSubmitIntent']> {
+    return this.core.createSubmitIntent(...args);
+  }
+
+  public markSubmitIntentAmbiguous(
+    ...args: Parameters<SqliteBrainStore['markSubmitIntentAmbiguous']>
+  ): ReturnType<SqliteBrainStore['markSubmitIntentAmbiguous']> {
+    return this.core.markSubmitIntentAmbiguous(...args);
+  }
+
+  public markSubmitIntentDefinitelyNotAccepted(
+    ...args: Parameters<SqliteBrainStore['markSubmitIntentDefinitelyNotAccepted']>
+  ): ReturnType<SqliteBrainStore['markSubmitIntentDefinitelyNotAccepted']> {
+    return this.core.markSubmitIntentDefinitelyNotAccepted(...args);
+  }
+
+  public prepareSubmitIntentNextAttempt(
+    ...args: Parameters<SqliteBrainStore['prepareSubmitIntentNextAttempt']>
+  ): ReturnType<SqliteBrainStore['prepareSubmitIntentNextAttempt']> {
+    return this.core.prepareSubmitIntentNextAttempt(...args);
+  }
+
+  public listPendingSubmitIntents(
+    ...args: Parameters<SqliteBrainStore['listPendingSubmitIntents']>
+  ): ReturnType<SqliteBrainStore['listPendingSubmitIntents']> {
+    return this.core.listPendingSubmitIntents(...args);
+  }
+
+  public acceptRemoteTaskSubmitIntent(
+    ...args: Parameters<SqliteBrainStore['acceptRemoteTaskSubmitIntent']>
+  ): ReturnType<SqliteBrainStore['acceptRemoteTaskSubmitIntent']> {
+    return this.core.acceptRemoteTaskSubmitIntent(...args);
+  }
+
   public transitionRemoteTaskStatus(
     ...args: Parameters<SqliteBrainStore['transitionRemoteTaskStatus']>
   ): ReturnType<SqliteBrainStore['transitionRemoteTaskStatus']> {
@@ -549,7 +619,15 @@ export class SplitBrainStore implements BrainStore {
       : this.core.getSystemState<T>(key);
   }
 
+  public hasSystemState(key: string): boolean {
+    if (resolveSystemStateTarget(key) === 'memory') {
+      throw new Error(`hasSystemState is not supported for memory system_state key: ${key}`);
+    }
+    return this.core.hasSystemState(key);
+  }
+
   public setSystemState(key: string, value: unknown): void {
+    this.core.assertWritableLease();
     if (resolveSystemStateTarget(key) === 'memory') {
       this.memory.setSystemState(key, value);
       return;
@@ -558,6 +636,7 @@ export class SplitBrainStore implements BrainStore {
   }
 
   public deleteSystemState(key: string): void {
+    this.core.assertWritableLease();
     if (resolveSystemStateTarget(key) === 'memory') {
       this.memory.deleteSystemState(key);
       return;
@@ -570,6 +649,7 @@ export class SplitBrainStore implements BrainStore {
   // ---------------------------------------------------------------------------
 
   public appendEpisode(input: AppendEpisodeInput): EpisodeRecord {
+    this.core.assertWritableLease();
     return this.memory.appendEpisode(input);
   }
 
@@ -610,10 +690,12 @@ export class SplitBrainStore implements BrainStore {
     readonly content: string;
     readonly updatedAt?: string;
   }): void {
+    this.core.assertWritableLease();
     this.memory.syncUserNoteFts(note);
   }
 
   public deleteUserNoteFts(slug: string): void {
+    this.core.assertWritableLease();
     this.memory.deleteUserNoteFts(slug);
   }
 
@@ -622,6 +704,7 @@ export class SplitBrainStore implements BrainStore {
   }
 
   public upsertMentalStateSlot(input: UpsertMentalStateSlotInput): MentalStateSlotRecord {
+    this.core.assertWritableLease();
     return this.memory.upsertMentalStateSlot(input);
   }
 
@@ -647,6 +730,7 @@ export class SplitBrainStore implements BrainStore {
     slotId: number,
     nextConfidence?: number,
   ): MentalStateSlotRecord | null {
+    this.core.assertWritableLease();
     return this.memory.decayHypothesisConfidenceBySlot(slotId, nextConfidence);
   }
 

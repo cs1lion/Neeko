@@ -19,6 +19,7 @@ import {
   type McpActionCaller,
 } from '../remote-task-coordinator.js';
 import { SessionMonitor } from '../session-monitor.js';
+import { acquireTestLease } from './test-lease.js';
 
 function makeSession(overrides: Partial<AgentSessionRecord> = {}): AgentSessionRecord {
   return {
@@ -58,6 +59,7 @@ describe('M1.1 session projection wiring', () => {
     const clock = createFixedClock('2026-12-14T04:00:00.000Z');
     const store = new SqliteBrainStore({ dbPath: ':memory:', clock });
     store.init();
+    acquireTestLease(store);
     const bus = new UnifiedProjectionBus();
 
     let anchorMs = 0;
@@ -152,6 +154,7 @@ describe('M1.1 session projection wiring', () => {
     const clock = createFixedClock('2026-12-14T05:00:00.000Z');
     const store = new SqliteBrainStore({ dbPath: ':memory:', clock });
     store.init();
+    acquireTestLease(store);
     const bus = new UnifiedProjectionBus();
 
     let pollCount = 0;
@@ -240,6 +243,7 @@ describe('M1.1 session projection wiring', () => {
     const clock = createFixedClock('2026-12-14T06:00:00.000Z');
     const brainStore = new SqliteBrainStore({ dbPath: ':memory:', clock });
     brainStore.init();
+    const preStartLease = acquireTestLease(brainStore);
     const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'neeko-m11-snapshot-'));
     tmpDirs.push(tmpDir);
     const memoryStore = new FileMemoryStore({
@@ -285,6 +289,7 @@ describe('M1.1 session projection wiring', () => {
     );
 
     const brain = new GovernedBrain({ brainStore, memoryStore, clock });
+    brainStore.releaseLease(preStartLease);
     await brain.start();
     try {
       const snapshot = await brain.getSnapshot();

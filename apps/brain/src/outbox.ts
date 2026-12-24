@@ -126,6 +126,62 @@ export class OutboxDispatcher {
     return message;
   }
 
+  public static eventMessageId(eventId: string): string {
+    const digest = crypto.createHash('sha256').update(eventId).digest('hex');
+    return `out_evt_${digest.slice(0, 32)}`;
+  }
+
+  /**
+   * Persist an event-keyed outbox message exactly once. Unlike `dispatch`, the
+   * dedup boundary is the persistent outbox primary key derived from `eventId`
+   * — no time window and no memory-store duplicate check — so crash recovery
+   * and repeated emits map to a single row. `dispatched` only means the row was
+   * persisted in the local outbox (NOT Gateway receipt or user visibility).
+   */
+  public async dispatchOnceByEventId(input: {
+    readonly eventId: string;
+    readonly content: string;
+    readonly topicKey: string;
+    readonly priority?: OutboxPriority;
+    readonly metadata?: Record<string, unknown>;
+  }): Promise<{ readonly message: OutboxMessage; readonly duplicate: boolean }> {
+    const nowIso = this.clock.nowIso();
+    const message: OutboxMessage = {
+      id: OutboxDispatcher.eventMessageId(input.eventId),
+      channel: 'im',
+      priority: input.priority ?? 'high',
+      content: input.content,
+      suggestedMoment: null,
+      createdAt: nowIso,
+      metadata: { ...(input.metadata ?? {}), eventId: input.eventId },
+    };
+    const dedupKey = `event:${input.eventId}`;
+    try {
+      this.brainStore.enqueueOutbox(message, dedupKey, 'dispatched');
+    } catch (err) {
+      const text = err instanceof Error ? err.message : String(err);
+      if (/UNIQUE constraint failed: outbox_messages\.id/i.test(text)) {
+        return { message, duplicate: true };
+      }
+      throw err;
+    }
+    try {
+      await this.memoryStore.recordPastMessage({
+        id: message.id,
+        channel: message.channel,
+        topicKey: input.topicKey,
+        content: input.content,
+      });
+    } catch (err) {
+      // Outbox row is already durably persisted; memory-store bookkeeping is
+      // best-effort and must not turn a persisted event into a failure.
+      console.warn(
+        `[brain] outbox event ${input.eventId} memory record failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    return { message, duplicate: false };
+  }
+
   public async issueCallInvite(input: IssueCallInviteInput): Promise<{
     readonly invite: ActiveCallInvite | null;
     readonly outboxMessage: OutboxMessage | null;

@@ -9,12 +9,19 @@ import {
   type RemoteTaskArtifactRef,
 } from '@neeko/protocol';
 import {
+  assertBrowserSelectorSafe,
   assertBrowserUrlSafe,
   assertBrowserUrlSafeWithDns,
+  assertBrowserWebSocketUrlSafeWithDns,
   buildBrowserApprovalPreview,
   classifyBrowserAction,
   type BrowserDnsLookupAllFn,
 } from './browser-policy.js';
+import {
+  startBrowserEgressProxy,
+  type BrowserEgressDialTarget,
+  type BrowserEgressProxyServer,
+} from './browser-egress-proxy.js';
 import type { CodingRunnerAdapter, CodingRunnerContext, CodingRunnerResult } from './coding-runner.js';
 import {
   loadChromium,
@@ -98,6 +105,21 @@ export async function runBrowserSteps(
       // approval (asking would legitimize a forbidden capability).
       if (tier === 'blocked') {
         throw new Error(`browser action blocked by policy: ${step.action}`);
+      }
+
+      // AUD-23: reject high-risk credential-reading / account-security selectors
+      // before the page is opened or approval is requested.
+      if (step.selector !== undefined) {
+        if (
+          tier === 'read_only' &&
+          (step.action === 'extract_text' ||
+            step.action === 'read_feed' ||
+            step.action === 'snapshot')
+        ) {
+          assertBrowserSelectorSafe(step.selector, 'extract');
+        } else if (tier === 'requires_approval') {
+          assertBrowserSelectorSafe(step.selector, 'mutate');
+        }
       }
 
       // The URL guard applies to every step carrying a URL, read or write.
@@ -340,6 +362,11 @@ export interface PlaywrightBrowserRunnerOptions {
   readonly loadChromium?: () => Promise<ChromiumLike>;
   /** Test seam: defaults to `dns.lookup(host, { all: true })` for browser DNS SSRF checks. */
   readonly lookupAll?: BrowserDnsLookupAllFn;
+  /** Test seam for the local-topology egress proxy (container topology uses browser-runtime flags). */
+  readonly egressProxy?: {
+    readonly allowedPorts?: ReadonlySet<number>;
+    readonly dial?: (target: BrowserEgressDialTarget) => net.Socket;
+  };
 }
 
 export class PlaywrightBrowserRunner implements CodingRunnerAdapter {
@@ -370,6 +397,13 @@ export class PlaywrightBrowserRunner implements CodingRunnerAdapter {
       ownsBrowser: boolean;
     } = { browser: null, context: null, ownsBrowser: false };
     let activePage: PageLike | null = null;
+    const localProxyRef: { current: BrowserEgressProxyServer | null } = { current: null };
+    const closeLocalProxy = async (): Promise<void> => {
+      const proxy = localProxyRef.current;
+      if (!proxy) return;
+      localProxyRef.current = null;
+      await proxy.close().catch(() => undefined);
+    };
 
     const hooks: BrowserRunnerHooks = {
       openPage: async () => {
@@ -384,10 +418,24 @@ export class PlaywrightBrowserRunner implements CodingRunnerAdapter {
             session.ownsBrowser = false;
           } else {
             fs.mkdirSync(this.options.profileDir, { recursive: true });
+            const localProxy = await startBrowserEgressProxy({
+              ...(this.options.allowedDomains
+                ? { allowedDomains: this.options.allowedDomains }
+                : {}),
+              ...(this.options.lookupAll ? { lookupAll: this.options.lookupAll } : {}),
+              ...(this.options.egressProxy?.allowedPorts
+                ? { allowedPorts: this.options.egressProxy.allowedPorts }
+                : {}),
+              ...(this.options.egressProxy?.dial
+                ? { dial: this.options.egressProxy.dial }
+                : {}),
+            });
+            localProxyRef.current = localProxy;
             // NOTE: launchPersistentContext resolves to a BrowserContext — it has
             // no `contexts()`; the old code threw "contexts is not a function".
             session.context = await chromium.launchPersistentContext(this.options.profileDir, {
               headless: this.options.headless ?? true,
+              proxy: { server: localProxy.url, bypass: '<-loopback>' },
             });
             session.ownsBrowser = true;
           }
@@ -417,6 +465,7 @@ export class PlaywrightBrowserRunner implements CodingRunnerAdapter {
           currentUrl: () => page.url(),
           // String-expression evaluate keeps this file free of DOM lib types.
           extractText: async (selector) => {
+            if (selector !== undefined) assertBrowserSelectorSafe(selector, 'extract');
             const expr = selector
               ? `document.querySelector(${JSON.stringify(selector)})?.textContent ?? ''`
               : 'document.body.innerText';
@@ -439,6 +488,7 @@ export class PlaywrightBrowserRunner implements CodingRunnerAdapter {
               await page.fill('[data-neeko-composer]', step.text);
             }
             const submitSelector = step.selector ?? '[data-neeko-submit]';
+            assertBrowserSelectorSafe(submitSelector, 'mutate');
             await page.click(submitSelector, { timeout: 15_000 });
             return `${step.action} submitted via ${submitSelector}`;
           },
@@ -462,6 +512,7 @@ export class PlaywrightBrowserRunner implements CodingRunnerAdapter {
       if (session.ownsBrowser) {
         await session.context?.close().catch(() => undefined);
       }
+      await closeLocalProxy();
     }
   }
 
@@ -473,7 +524,9 @@ export class PlaywrightBrowserRunner implements CodingRunnerAdapter {
    */
   private async ensureRequestGuard(context: BrowserContextLike): Promise<void> {
     if (this.guardedContexts.has(context)) return;
-    this.guardedContexts.add(context);
+    if (typeof context.routeWebSocket !== 'function') {
+      throw new Error('browser_websocket_guard_unavailable');
+    }
 
     const allowedDomains = this.options.allowedDomains;
     const lookupAll = this.options.lookupAll;
@@ -498,6 +551,20 @@ export class PlaywrightBrowserRunner implements CodingRunnerAdapter {
         }
       })();
     });
+
+    // Page-internal WebSockets bypass `route('**/*')`; apply the exact same
+    // address rules here. Playwright only connects to the server when the
+    // handler calls `connectToServer()`, so a rejected socket is closed instead.
+    await context.routeWebSocket(/.*/, async (ws) => {
+      try {
+        await assertBrowserWebSocketUrlSafeWithDns(ws.url(), { allowedDomains, lookupAll });
+        ws.connectToServer();
+      } catch {
+        await ws.close({ code: 1008, reason: 'blocked_by_policy' }).catch(() => undefined);
+      }
+    });
+
+    this.guardedContexts.add(context);
   }
 }
 

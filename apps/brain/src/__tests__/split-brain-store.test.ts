@@ -17,6 +17,7 @@ import {
   type McpActionCaller,
 } from '../remote-task-coordinator.js';
 import { SplitBrainStore, resolveSystemStateTarget } from '../split-brain-store.js';
+import { acquireTestLease } from './test-lease.js';
 
 describe('M3.1 SplitBrainStore production routing', () => {
   const dirs: string[] = [];
@@ -36,6 +37,7 @@ describe('M3.1 SplitBrainStore production routing', () => {
     // Legacy single-DB layout: episodes/slots live inside brain.sqlite.
     const legacy = new SqliteBrainStore({ dbPath: brainDbPath, clock });
     legacy.init();
+    acquireTestLease(legacy);
     legacy.appendEpisode({
       id: 'ep_legacy_split',
       modality: 'dialogue',
@@ -67,6 +69,7 @@ describe('M3.1 SplitBrainStore production routing', () => {
 
     const split = new SplitBrainStore({ dataRoot, clock });
     split.init();
+    acquireTestLease(split);
     try {
       expect(split.getPaths()).toEqual({ brainDbPath, memoryDbPath });
       expect(split.getMigrationResult()?.migrated).toBe(true);
@@ -101,9 +104,6 @@ describe('M3.1 SplitBrainStore production routing', () => {
       expect(split.getCoreStore().getEpisodesByIds(['ep_legacy_split'])).toHaveLength(1);
 
       // Core control-plane + system_state stays in brain.sqlite.
-      const lease = split.acquireLease('split-worker', 30_000);
-      expect(lease).toBeTruthy();
-      split.releaseLease(lease!);
       split.setSystemState('ambient_state_test', { ok: true });
       expect(split.getCoreStore().getSystemState('ambient_state_test')).toEqual({ ok: true });
       expect(split.getMemoryRepository().getSystemState('ambient_state_test')).toBeNull();
@@ -227,6 +227,7 @@ describe('B1 SplitBrainStore remote task production contract', () => {
     const clock = createFixedClock('2026-12-18T00:00:00.000Z');
     const store = new SplitBrainStore({ dataRoot, clock, autoMigrateFromBrain: false });
     store.init();
+    const leaseId = acquireTestLease(store);
     const host = new RemoteHostControlPlaneDouble();
     const coordinator = new RemoteTaskCoordinator({
       brainStore: store,
@@ -234,11 +235,11 @@ describe('B1 SplitBrainStore remote task production contract', () => {
       clock,
       hostId: 'neeko-pc',
     });
-    return { dataRoot, brainDbPath, memoryDbPath, clock, store, host, coordinator };
+    return { dataRoot, brainDbPath, memoryDbPath, clock, store, host, coordinator, leaseId };
   }
 
   it('runs submit -> session -> need_approval -> owner approve -> completed against both real SQLite DBs', async () => {
-    const { dataRoot, brainDbPath, clock, store, host, coordinator } = await setup();
+    const { dataRoot, brainDbPath, clock, store, host, coordinator, leaseId } = await setup();
     let brain: GovernedBrain | null = null;
     try {
       const submitted = await coordinator.submitTask({
@@ -335,6 +336,7 @@ describe('B1 SplitBrainStore remote task production contract', () => {
         workerId: 'split-b1-owner-approval',
         remoteTaskCoordinator: coordinator,
       });
+      store.releaseLease(leaseId);
       await brain.start();
       await brain.enqueueEvent({
         id: 'evt_split_owner_decision',
@@ -432,6 +434,29 @@ describe('B1 SplitBrainStore remote task production contract', () => {
         'SELECT status, approval_id FROM remote_tasks WHERE job_id = ?',
         'job_split_probe',
       )).toMatchObject({ status: 'waiting_approval', approval_id: approval.id });
+    } finally {
+      store.close();
+    }
+  });
+
+  it('REV-R2-03: hasSystemState distinguishes missing, present, and JSON null on brain route and throws on memory route', async () => {
+    const { store } = await setup();
+    try {
+      const missingKey = 'remote_approval_forward_state_v2';
+      expect(store.hasSystemState(missingKey)).toBe(false);
+      expect(store.getSystemState(missingKey)).toBeNull();
+
+      store.setSystemState(missingKey, null);
+      expect(store.hasSystemState(missingKey)).toBe(true);
+      expect(store.getSystemState(missingKey)).toBeNull();
+
+      store.setSystemState(missingKey, { version: 2, forwards: {}, alerts: {}, terminals: {} });
+      expect(store.hasSystemState(missingKey)).toBe(true);
+
+      expect(resolveSystemStateTarget(MIGRATED_FROM_BRAIN_V7_KEY)).toBe('memory');
+      expect(() => store.hasSystemState(MIGRATED_FROM_BRAIN_V7_KEY)).toThrow(
+        /not supported for memory system_state key/,
+      );
     } finally {
       store.close();
     }

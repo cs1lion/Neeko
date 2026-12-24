@@ -1984,9 +1984,37 @@ export interface SelfEvoProposalSubmitResult {
 export interface SubmitSelfEvoProposalsOptions {
   readonly brainUrl: string;
   readonly internalToken: string;
+  /** T2 owner control-plane credential required by POST /internal/self-evo/propose. */
+  readonly ownerToken?: string;
   readonly proposals: readonly SelfEvoProposalRequest[];
   readonly fetchImpl?: typeof fetch;
   readonly timeoutMs?: number;
+}
+
+/**
+ * T2: propose requests no longer self-report derived trust fields. Brain
+ * derives trustLevel/tainted/anonymized from the trusted source label.
+ */
+function toSelfEvoProposeWireBody(proposal: SelfEvoProposalRequest): {
+  readonly trigger: {
+    readonly source: 'telemetry_aggregate';
+    readonly summary: string;
+    readonly metricKey?: string;
+  };
+  readonly title: string;
+  readonly summary: string;
+  readonly targetPaths: readonly string[];
+} {
+  return {
+    trigger: {
+      source: 'telemetry_aggregate',
+      summary: proposal.trigger.summary,
+      ...(proposal.trigger.metricKey !== undefined ? { metricKey: proposal.trigger.metricKey } : {}),
+    },
+    title: proposal.title,
+    summary: proposal.summary,
+    targetPaths: [...proposal.targetPaths],
+  };
 }
 
 export async function submitSelfEvoProposals(
@@ -2023,8 +2051,11 @@ export async function submitSelfEvoProposals(
             accept: 'application/json',
             'content-type': 'application/json',
             'x-neeko-internal-token': options.internalToken,
+            ...(options.ownerToken && options.ownerToken.length > 0
+              ? { 'x-neeko-owner-token': options.ownerToken }
+              : {}),
           },
-          body: JSON.stringify(proposal),
+          body: JSON.stringify(toSelfEvoProposeWireBody(proposal)),
           signal: controller.signal,
         });
       } catch (err) {
@@ -2234,6 +2265,18 @@ export function parseDigestCliArgs(
   };
 }
 
+export function resolveDigestOwnerToken(
+  env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+  const resolved =
+    env.NEEKO_OWNER_TOKEN?.trim() || env.NEEKO_OWNER_ACCESS_TOKEN?.trim() || '';
+  if (resolved.length > 0) return resolved;
+  if ((env.NODE_ENV ?? '').trim() === 'production') {
+    throw new Error('NEEKO_OWNER_TOKEN is required for --propose in production');
+  }
+  return undefined;
+}
+
 export function resolveDigestInternalToken(
   args: DigestCliArgs,
   env: NodeJS.ProcessEnv = process.env,
@@ -2325,9 +2368,11 @@ export async function runDigestCli(
       stdout('[telemetry-digest] propose: no eligible proposals');
     } else {
       const internalToken = resolveDigestInternalToken(args, env);
+      const ownerToken = resolveDigestOwnerToken(env);
       proposalResponses = await submitSelfEvoProposals({
         brainUrl: args.brainUrl,
         internalToken,
+        ...(ownerToken !== undefined ? { ownerToken } : {}),
         proposals,
         ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
         timeoutMs: args.timeoutMs,

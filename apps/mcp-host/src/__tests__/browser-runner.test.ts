@@ -14,6 +14,13 @@ import {
   runBrowserSteps,
   type BrowserStep,
 } from '../browser-runner.js';
+import type { BrowserDnsLookupAllFn } from '../browser-policy.js';
+import type {
+  BrowserContextLike,
+  ChromiumLike,
+  PageLike,
+  RouteLike,
+} from '../playwright-shim.js';
 import type { CodingRunnerContext } from '../coding-runner.js';
 import { connectHostMcpClient, startHostHttpServer } from '../mcp-server.js';
 
@@ -455,7 +462,355 @@ describe('Playwright MCP --no-webmcp fail-closed enforcement', () => {
   });
 });
 
+describe('PlaywrightBrowserRunner WebSocket egress guard (AUD-23)', () => {
+  const PUBLIC_LOOKUP: BrowserDnsLookupAllFn = async () => [
+    { address: '93.184.216.34', family: 4 },
+  ];
+
+  async function runNavigate(
+    fake: ReturnType<typeof createFakeBrowser>,
+    options: {
+      allowedDomains?: ReadonlySet<string>;
+      lookupAll?: BrowserDnsLookupAllFn;
+      navigateUrl?: string;
+    } = {},
+  ): Promise<void> {
+    const runner = new PlaywrightBrowserRunner({
+      profileDir: path.join(os.tmpdir(), 'neeko-pw-ws-guard-profile'),
+      loadChromium: async () => fake.chromium,
+      lookupAll: options.lookupAll ?? PUBLIC_LOOKUP,
+      ...(options.allowedDomains ? { allowedDomains: options.allowedDomains } : {}),
+    });
+    await runner.run(
+      makeCtx({
+        arguments: {
+          steps: [{ action: 'navigate', url: options.navigateUrl ?? 'https://public.example/' }],
+        },
+      }),
+    );
+  }
+
+  it('registers a context-wide WebSocket route before creating any page', async () => {
+    const fake = createFakeBrowser();
+    await runNavigate(fake);
+
+    expect(fake.wsRoutes).toHaveLength(1);
+    const registration = fake.wsRoutes[0]!;
+    expect(wsPatternMatches(registration.pattern, 'wss://x.com/stream')).toBe(true);
+    expect(wsPatternMatches(registration.pattern, 'ws://127.0.0.1:4200/mcp')).toBe(true);
+    const wsIndex = fake.events.indexOf('routeWebSocket');
+    const pageIndex = fake.events.indexOf('newPage');
+    expect(wsIndex).toBeGreaterThanOrEqual(0);
+    expect(pageIndex).toBeGreaterThanOrEqual(0);
+    expect(wsIndex).toBeLessThan(pageIndex);
+  });
+
+  it('closes a page WebSocket that targets loopback/intranet and never connects it', async () => {
+    const fake = createFakeBrowser();
+    await runNavigate(fake);
+    const handler = fake.wsRoutes[0]!.handler;
+
+    for (const blockedUrl of [
+      'ws://127.0.0.1:4200/mcp',
+      'ws://10.0.0.8/ws',
+      'wss://169.254.169.254/latest/meta-data',
+      'ws://localhost:4200/ws',
+      'wss://user:pass@x.com/ws',
+    ]) {
+      const ws = createFakeWebSocketRoute(blockedUrl);
+      await handler(ws);
+      expect(ws.events.some((e) => e.startsWith('close')), blockedUrl).toBe(true);
+      expect(ws.events, blockedUrl).not.toContain('connect');
+    }
+  });
+
+  it('rejects a WebSocket whose DNS resolution contains a private address', async () => {
+    const fake = createFakeBrowser();
+    await runNavigate(fake, {
+      lookupAll: async (hostname) =>
+        hostname === 'rebind.example'
+          ? [
+              { address: '93.184.216.34', family: 4 },
+              { address: '10.0.0.7', family: 4 },
+            ]
+          : [{ address: '93.184.216.34', family: 4 }],
+    });
+    const handler = fake.wsRoutes[0]!.handler;
+
+    const ws = createFakeWebSocketRoute('wss://rebind.example/ws');
+    await handler(ws);
+    expect(ws.events).toContain('close:1008');
+    expect(ws.events).not.toContain('connect');
+  });
+
+  it('allows a public wss WebSocket through and enforces allowedDomains/sensitive-path rules', async () => {
+    const fake = createFakeBrowser();
+    await runNavigate(fake, { allowedDomains: new Set(['x.com']), navigateUrl: 'https://x.com/home' });
+    const handler = fake.wsRoutes[0]!.handler;
+
+    const allowed = createFakeWebSocketRoute('wss://api.x.com/stream');
+    await handler(allowed);
+    expect(allowed.events).toContain('connect');
+    expect(allowed.events.some((e) => e.startsWith('close'))).toBe(false);
+
+    for (const blockedUrl of [
+      'wss://evil-x.com/ws',
+      'wss://x.com/settings/password',
+    ]) {
+      const ws = createFakeWebSocketRoute(blockedUrl);
+      await handler(ws);
+      expect(ws.events.some((e) => e.startsWith('close')), blockedUrl).toBe(true);
+      expect(ws.events, blockedUrl).not.toContain('connect');
+    }
+  });
+
+  it('fails closed when the browser context cannot intercept WebSockets', async () => {
+    const fake = createFakeBrowser({ withWebSocketRoute: false });
+    await expect(runNavigate(fake)).rejects.toThrow(/websocket.*route|routeWebSocket|websocket_guard_unavailable/i);
+  });
+});
+
+describe('AUD-23 path and selector guards (negative + normal pass)', () => {
+  const PUBLIC_LOOKUP: BrowserDnsLookupAllFn = async () => [
+    { address: '93.184.216.34', family: 4 },
+  ];
+
+  function makeRunner(fake: ReturnType<typeof createFakeBrowser>): PlaywrightBrowserRunner {
+    return new PlaywrightBrowserRunner({
+      profileDir: path.join(os.tmpdir(), 'neeko-pw-aud23-profile'),
+      loadChromium: async () => fake.chromium,
+      lookupAll: PUBLIC_LOOKUP,
+    });
+  }
+
+  it('rejects hash-embedded and percentile-encoded account-security URLs before launching a page', async () => {
+    for (const url of [
+      'https://x.com/home#/settings/password',
+      'https://x.com/%73ettings/password',
+      'https://x.com/%2573ettings/password',
+      'https://x.com/%252573ettings/password',
+    ]) {
+      const fake = createFakeBrowser();
+      await expect(
+        makeRunner(fake).run(
+          makeCtx({ arguments: { steps: [{ action: 'navigate', url }] } }),
+        ),
+        url,
+      ).rejects.toThrow(/account-security path|invalid percent-encoding/i);
+      expect(fake.events, url).not.toContain('newPage');
+    }
+  });
+
+  it('fails closed on malformed percent sequences and still allows normal URLs', async () => {
+    const fake = createFakeBrowser();
+    await expect(
+      makeRunner(fake).run(
+        makeCtx({ arguments: { steps: [{ action: 'navigate', url: 'https://x.com/%zz' }] } }),
+      ),
+    ).rejects.toThrow(/invalid percent-encoding/i);
+    expect(fake.events).not.toContain('newPage');
+
+    await makeRunner(fake).run(
+      makeCtx({
+        arguments: {
+          steps: [{ action: 'navigate', url: 'https://x.com/search?q=%E4%BD%A0%E5%A5%BD#top' }],
+        },
+      }),
+    );
+    expect(fake.events).toContain('newPage');
+  });
+
+  it('rejects password/credential-reading extract_text selectors before opening the page', async () => {
+    for (const selector of ['input[type="password"]', 'type=password', '[name="password"]']) {
+      const fake = createFakeBrowser();
+      await expect(
+        makeRunner(fake).run(
+          makeCtx({ arguments: { steps: [{ action: 'extract_text', selector }] } }),
+        ),
+        selector,
+      ).rejects.toThrow(/selector blocked by policy/i);
+      expect(fake.state.evaluateExpressions, selector).toEqual([]);
+      expect(fake.events, selector).not.toContain('newPage');
+    }
+  });
+
+  it('rejects high-risk account-security click selectors before asking for approval', async () => {
+    for (const selector of ['#account-delete', 'button.delete-account', '#deactivate', '#change-password', '#disable-2fa']) {
+      const fake = createFakeBrowser();
+      let approvalCalls = 0;
+      await expect(
+        makeRunner(fake).run(
+          makeCtx({
+            arguments: {
+              steps: [{ action: 'post', selector, text: 'bye', targetLabel: 'x.com' }],
+            },
+            requestApproval: async () => {
+              approvalCalls += 1;
+              return { decision: 'approved' };
+            },
+          }),
+        ),
+        selector,
+      ).rejects.toThrow(/selector blocked by policy/i);
+      expect(approvalCalls, selector).toBe(0);
+      expect(fake.state.clickSelectors, selector).toEqual([]);
+    }
+  });
+
+  it('keeps ordinary extract_text selectors and submit buttons working', async () => {
+    const fake = createFakeBrowser();
+    const result = await makeRunner(fake).run(
+      makeCtx({
+        arguments: {
+          steps: [
+            { action: 'extract_text', selector: '.tweet-text' },
+            { action: 'post', selector: '#reply-submit', text: 'hello', targetLabel: 'x.com' },
+          ],
+        },
+      }),
+    );
+    expect(result.summary).toContain('extract_text');
+    expect(fake.state.evaluateExpressions.some((e) => e.includes('.tweet-text'))).toBe(true);
+    expect(fake.state.clickSelectors).toContain('#reply-submit');
+  });
+
+  it('allows the default [data-neeko-submit] selector when post omits selector', async () => {
+    const fake = createFakeBrowser();
+    await makeRunner(fake).run(
+      makeCtx({
+        arguments: { steps: [{ action: 'post', text: 'hello', targetLabel: 'x.com' }] },
+      }),
+    );
+    expect(fake.state.clickSelectors).toContain('[data-neeko-submit]');
+  });
+});
+
+describe('PlaywrightBrowserRunner local egress proxy wiring (T5 step 2)', () => {
+  it('launches local Chromium through a loopback proxy with Chromium loopback bypass disabled', async () => {
+    const fake = createFakeBrowser();
+    const runner = new PlaywrightBrowserRunner({
+      profileDir: path.join(os.tmpdir(), 'neeko-pw-local-proxy-profile'),
+      loadChromium: async () => fake.chromium,
+      lookupAll: async () => [{ address: '93.184.216.34', family: 4 }],
+    });
+    await runner.run(
+      makeCtx({ arguments: { steps: [{ action: 'navigate', url: 'https://public.example/' }] } }),
+    );
+
+    expect(fake.launchCalls).toHaveLength(1);
+    const options = fake.launchCalls[0]!.options ?? {};
+    const proxy = options.proxy as { server?: string; bypass?: string } | undefined;
+    expect(proxy?.server).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+    expect(proxy?.bypass).toBe('<-loopback>');
+  });
+});
+
 // -- helpers -----------------------------------------------------------------
+
+interface FakeWebSocketRouteHandle {
+  readonly events: string[];
+  url(): string;
+  connectToServer(): void;
+  close(options?: { code?: number; reason?: string }): Promise<void>;
+}
+
+function createFakeWebSocketRoute(url: string): FakeWebSocketRouteHandle {
+  const events: string[] = [];
+  return {
+    events,
+    url: () => url,
+    connectToServer: () => {
+      events.push('connect');
+    },
+    close: async (options) => {
+      events.push(`close:${options?.code ?? ''}`);
+    },
+  };
+}
+
+function wsPatternMatches(
+  pattern: string | RegExp | ((url: URL) => boolean),
+  rawUrl: string,
+): boolean {
+  if (typeof pattern === 'string') return pattern === rawUrl || pattern === '**/*';
+  if (pattern instanceof RegExp) return pattern.test(rawUrl);
+  return pattern(new URL(rawUrl));
+}
+
+function createFakeBrowser(options: { withWebSocketRoute?: boolean } = {}): {
+  chromium: ChromiumLike;
+  events: string[];
+  wsRoutes: Array<{
+    pattern: string | RegExp | ((url: URL) => boolean);
+    handler: (ws: FakeWebSocketRouteHandle) => Promise<unknown> | unknown;
+  }>;
+  state: { clickSelectors: string[]; evaluateExpressions: string[] };
+  launchCalls: Array<{ profileDir: string; options: Record<string, unknown> | undefined }>;
+} {
+  const events: string[] = [];
+  const state = { clickSelectors: [] as string[], evaluateExpressions: [] as string[] };
+  const launchCalls: Array<{
+    profileDir: string;
+    options: Record<string, unknown> | undefined;
+  }> = [];
+  let currentUrl = 'about:blank';
+  const page: PageLike = {
+    setDefaultTimeout: () => undefined,
+    goto: async (url) => {
+      currentUrl = url;
+      events.push(`goto:${url}`);
+    },
+    url: () => currentUrl,
+    evaluate: async (expression) => {
+      state.evaluateExpressions.push(expression);
+      return '';
+    },
+    screenshot: async () => undefined,
+    $: async () => null,
+    fill: async () => undefined,
+    click: async (selector) => {
+      state.clickSelectors.push(selector);
+    },
+    close: async () => undefined,
+  };
+  const wsRoutes: Array<{
+    pattern: string | RegExp | ((url: URL) => boolean);
+    handler: (ws: FakeWebSocketRouteHandle) => Promise<unknown> | unknown;
+  }> = [];
+  const baseContext = {
+    newPage: async () => {
+      events.push('newPage');
+      return page;
+    },
+    route: async (_pattern: string, _handler: (route: RouteLike) => void) => {
+      events.push('route');
+    },
+    close: async () => undefined,
+  };
+  const context =
+    options.withWebSocketRoute === false
+      ? baseContext
+      : {
+          ...baseContext,
+          routeWebSocket: async (
+            pattern: string | RegExp | ((url: URL) => boolean),
+            handler: (ws: FakeWebSocketRouteHandle) => Promise<unknown> | unknown,
+          ) => {
+            events.push('routeWebSocket');
+            wsRoutes.push({ pattern, handler });
+          },
+        };
+  const chromium: ChromiumLike = {
+    launchPersistentContext: async (profileDir, options) => {
+      launchCalls.push({ profileDir, options });
+      return context as unknown as BrowserContextLike;
+    },
+    connectOverCDP: async () => {
+      throw new Error('connectOverCDP not used in this test');
+    },
+  };
+  return { chromium, events, wsRoutes, state, launchCalls };
+}
 
 interface PortCallRecorder {
   push(s: string): void;

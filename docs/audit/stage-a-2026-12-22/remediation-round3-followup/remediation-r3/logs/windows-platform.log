@@ -1,0 +1,44 @@
+COMMAND: pnpm test:platform
+WORKTREE: <windows-worktree>
+COMMIT_BEFORE: 92b87e4fd94b3a87dcf310c77a62de1782c87640
+OS: Windows_NT 10.0.26300 x64 cpus=16
+NODE: v22.24.0
+PNPM: 11.21.0
+START: 2026-12-23T13:00:05.541Z
+---STDOUT---
+
+ RUN  v3.2.7 <windows-worktree>
+
+stdout | tests/eval/platform/__tests__/platform.test.ts > Externalized Quantitative Verification Platform > runs real memory and sync suites to PASS in deterministic_ci mode
+[brain] user_im accepted event=evt_eval_s3 channel=im chars=11
+
+stdout | tests/eval/platform/__tests__/platform.test.ts > Externalized Quantitative Verification Platform > runs real memory and sync suites to PASS in deterministic_ci mode
+[brain] approval proposed id=appr_3eea2694-13b8-4931-9a4b-a1688537ca3d action=github.merge_pr target=cs1lion/Neeko (source event evt_eval_s3)
+
+stdout | tests/eval/platform/__tests__/platform.test.ts > Externalized Quantitative Verification Platform > runs real memory and sync suites to PASS in deterministic_ci mode
+[brain] user_im outbox id=out_4f29afc7-9cb7-42f5-877c-67bceeff599a channel=im priority=high chars=43
+
+stdout | tests/eval/platform/__tests__/platform.test.ts > Externalized Quantitative Verification Platform > runs real memory and sync suites to PASS in deterministic_ci mode
+[voice-stitcher] warmup stopped cached=0
+[voice-stitcher] warmup stopped cached=0
+
+stdout | tests/eval/platform/__tests__/platform.test.ts > Externalized Quantitative Verification Platform > runs real memory and sync suites to PASS in deterministic_ci mode
+[voice-stitcher] warmup stopped cached=0
+
+ ✓ tests/eval/platform/__tests__/platform.test.ts (5 tests) 7741ms
+   ✓ Externalized Quantitative Verification Platform > runs real memory and sync suites to PASS in deterministic_ci mode  7600ms
+
+ Test Files  1 passed (1)
+      Tests  5 passed (5)
+   Start at  21:00:07
+   Duration  12.15s (transform 1.84s, setup 0ms, collect 3.94s, tests 7.74s, environment 0ms, prepare 132ms)
+
+
+---STDERR---
+$ vitest run tests/eval/platform/__tests__/platform.test.ts --maxWorkers=1
+
+---FOOTER---
+EXIT_CODE=0
+COMMIT_AFTER: 92b87e4fd94b3a87dcf310c77a62de1782c87640
+STATUS_PORCELAIN_COUNT: 0
+END: 2026-12-23T13:00:19.485Z

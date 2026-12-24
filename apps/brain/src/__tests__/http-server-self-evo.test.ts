@@ -65,8 +65,6 @@ describe('BrainHttpServer self-evo owner control plane', () => {
     const propose = await post('/internal/self-evo/propose', {
       trigger: {
         source: 'owner_instruction',
-        trustLevel: 'owner_trusted',
-        tainted: false,
         summary: 'owner asks for bounded improvement',
       },
       title: 'Tighten gate',

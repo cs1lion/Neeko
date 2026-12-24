@@ -1,3 +1,4 @@
+import { acquireTestLease } from './test-lease.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -20,6 +21,7 @@ describe('SqliteBrainStore remote_tasks (Migration v3)', () => {
     const clock: FixedClock = createFixedClock(startIso);
     const store = new SqliteBrainStore({ dbPath: path.join(dir, 'brain.sqlite'), clock });
     store.init();
+    acquireTestLease(store);
     return { store, clock };
   }
 
@@ -205,6 +207,211 @@ describe('SqliteBrainStore remote_tasks (Migration v3)', () => {
     });
     expect(dupApproval.applied).toBe(false);
     expect(store.getApproval('appr_atomic_2')).toBeNull();
+
+    store.close();
+  });
+
+  it('persists takeoverUrl when transitioning a remote task to waiting_approval (AUD-08)', () => {
+    const { store } = setupStore('2026-11-28T00:00:00.000Z');
+
+    const baseTask: RemoteTask = {
+      jobId: 'job_takeover',
+      requestId: 'req_takeover',
+      hostId: 'mcp-host-1',
+      toolName: 'browser.run_task',
+      domain: 'browser',
+      status: 'queued',
+      summary: '',
+      artifactRefs: [],
+      createdAt: '2026-11-28T00:00:00.000Z',
+      updatedAt: '2026-11-28T00:00:00.000Z',
+      expiresAt: '2026-11-28T01:00:00.000Z',
+    };
+    store.createRemoteTaskIdempotent(baseTask);
+
+    const takeoverUrl = 'https://box.simular.ai/live/session-abc?view=qr';
+    const approvalResult = store.transitionRemoteTaskToWaitingApproval(
+      'job_takeover',
+      '需要主人审批',
+      {
+        id: 'appr_takeover_1',
+        actionType: 'mcp_host.approve',
+        target: 'browser.run_task',
+        summary: '需要主人审批',
+        riskLevel: 'high',
+        status: 'pending',
+        requestedAt: '2026-11-28T00:01:00.000Z',
+        expiresAt: '2026-11-29T00:01:00.000Z',
+        takeoverUrl,
+        actionInvocation: { actionName: 'mcp_host.approve', arguments: { jobId: 'job_takeover' } },
+        taskProgressId: 'job_takeover',
+        sourceEventId: 'evt_t1',
+      },
+    );
+    expect(approvalResult.applied).toBe(true);
+    expect(approvalResult.task?.status).toBe('waiting_approval');
+
+    const loaded = store.getApproval('appr_takeover_1');
+    expect(loaded?.takeoverUrl).toBe(takeoverUrl);
+    const pending = store.listPendingApprovals();
+    expect(pending.find((a) => a.id === 'appr_takeover_1')?.takeoverUrl).toBe(takeoverUrl);
+
+    // Absent takeoverUrl persists as NULL and reads back as undefined.
+    const noUrlTask: RemoteTask = { ...baseTask, jobId: 'job_no_url', requestId: 'req_no_url' };
+    store.createRemoteTaskIdempotent(noUrlTask);
+    const noUrlResult = store.transitionRemoteTaskToWaitingApproval(
+      'job_no_url',
+      '需要主人审批',
+      {
+        id: 'appr_no_url_1',
+        actionType: 'mcp_host.approve',
+        target: 'browser.run_task',
+        summary: '需要主人审批',
+        riskLevel: 'high',
+        status: 'pending',
+        requestedAt: '2026-11-28T00:02:00.000Z',
+        expiresAt: '2026-11-29T00:02:00.000Z',
+        actionInvocation: { actionName: 'mcp_host.approve', arguments: { jobId: 'job_no_url' } },
+        taskProgressId: 'job_no_url',
+        sourceEventId: 'evt_t2',
+      },
+    );
+    expect(noUrlResult.applied).toBe(true);
+    expect(store.getApproval('appr_no_url_1')?.takeoverUrl).toBeUndefined();
+
+    store.close();
+  });
+
+  it('AUD-18: expire reconciles the linked session to failed and closes the pending approval in one transaction', () => {
+    const { store, clock } = setupStore('2026-11-28T00:00:00.000Z');
+
+    const task: RemoteTask = {
+      jobId: 'job_expire_sync',
+      requestId: 'req_expire_sync',
+      hostId: 'mcp-host-1',
+      toolName: 'browser.run_task',
+      domain: 'browser',
+      status: 'queued',
+      summary: '等待审批',
+      artifactRefs: [],
+      createdAt: '2026-11-28T00:00:00.000Z',
+      updatedAt: '2026-11-28T00:00:00.000Z',
+      expiresAt: '2026-11-28T00:05:00.000Z',
+    };
+    const created = store.createRemoteTaskWithSession(task, (persisted) => ({
+      sessionId: `sess_${persisted.jobId}`,
+      jobId: persisted.jobId,
+      requestId: persisted.requestId,
+      hostId: persisted.hostId,
+      mode: 'browser',
+      status: persisted.status,
+      title: persisted.toolName,
+      summary: persisted.summary,
+      worktreePath: null,
+      approvalId: null,
+      costUsdMicros: 0,
+      budgetUsdMicros: null,
+      inputTokens: 0,
+      outputTokens: 0,
+      artifactRefs: [],
+      errorMessage: null,
+      createdAt: persisted.createdAt,
+      updatedAt: persisted.updatedAt,
+      endedAt: null,
+    }));
+    expect(created.sessionCreated).toBe(true);
+
+    const approval = store.transitionRemoteTaskToWaitingApproval(
+      'job_expire_sync',
+      '等待主人审批',
+      {
+        id: 'appr_expire_1',
+        actionType: 'mcp_host.approve',
+        target: 'browser.run_task',
+        summary: '等待主人审批',
+        riskLevel: 'medium',
+        status: 'pending',
+        requestedAt: '2026-11-28T00:01:00.000Z',
+        expiresAt: '2026-11-29T00:01:00.000Z',
+        actionInvocation: { actionName: 'mcp_host.approve', arguments: { jobId: 'job_expire_sync' } },
+        taskProgressId: 'job_expire_sync',
+        sourceEventId: 'evt_expire_1',
+      },
+    );
+    expect(approval.applied).toBe(true);
+
+    clock.advanceMs(6 * 60 * 1000);
+    const expired = store.expireStaleRemoteTasks('Remote task expired without completion');
+    expect(expired).toHaveLength(1);
+
+    const expiredTask = store.getRemoteTask('job_expire_sync');
+    expect(expiredTask?.status).toBe('failed');
+    const session = store.getAgentSessionByJobId('job_expire_sync');
+    expect(session?.status).toBe('failed');
+    expect(session?.errorMessage).toBe('Remote task expired without completion');
+    expect(session?.endedAt).not.toBeNull();
+    const closedApproval = store.getApproval('appr_expire_1');
+    expect(closedApproval?.status).toBe('expired');
+
+    store.close();
+  });
+
+  it('AUD-18: a terminal transition mirrors the linked session in the same transaction; a non-terminal transition leaves the session alone', () => {
+    const { store, clock } = setupStore('2026-11-28T00:00:00.000Z');
+
+    const task: RemoteTask = {
+      jobId: 'job_term_sync',
+      requestId: 'req_term_sync',
+      hostId: 'mcp-host-1',
+      toolName: 'coding.run_task',
+      domain: 'coding',
+      status: 'queued',
+      summary: '排队中',
+      artifactRefs: [],
+      createdAt: '2026-11-28T00:00:00.000Z',
+      updatedAt: '2026-11-28T00:00:00.000Z',
+      expiresAt: '2026-11-28T01:00:00.000Z',
+    };
+    store.createRemoteTaskWithSession(task, (persisted) => ({
+      sessionId: `sess_${persisted.jobId}`,
+      jobId: persisted.jobId,
+      requestId: persisted.requestId,
+      hostId: persisted.hostId,
+      mode: 'coding',
+      status: persisted.status,
+      title: persisted.toolName,
+      summary: persisted.summary,
+      worktreePath: null,
+      approvalId: null,
+      costUsdMicros: 0,
+      budgetUsdMicros: null,
+      inputTokens: 0,
+      outputTokens: 0,
+      artifactRefs: [],
+      errorMessage: null,
+      createdAt: persisted.createdAt,
+      updatedAt: persisted.updatedAt,
+      endedAt: null,
+    }));
+
+    // Non-terminal transition must not touch the session projection.
+    clock.advanceMs(10_000);
+    const toRunning = store.transitionRemoteTaskStatus('job_term_sync', 'running', {
+      summary: '运行中',
+    });
+    expect(toRunning.applied).toBe(true);
+    expect(store.getAgentSessionByJobId('job_term_sync')?.status).toBe('queued');
+
+    // Terminal cancelled transition reconciles the session inside the same txn.
+    clock.advanceMs(20_000);
+    const toCancelled = store.transitionRemoteTaskStatus('job_term_sync', 'cancelled', {
+      summary: '主人取消了任务',
+    });
+    expect(toCancelled.applied).toBe(true);
+    const session = store.getAgentSessionByJobId('job_term_sync');
+    expect(session?.status).toBe('cancelled');
+    expect(session?.summary).toBe('主人取消了任务');
+    expect(session?.endedAt).not.toBeNull();
 
     store.close();
   });

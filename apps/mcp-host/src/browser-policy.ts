@@ -150,6 +150,107 @@ const SENSITIVE_PATH_PATTERNS: ReadonlyArray<RegExp> = [
   /\/sign_?out/i,
 ];
 
+export type BrowserSelectorPurpose = 'extract' | 'mutate';
+
+/** Password/credential field selectors that must never be read for extract_text. */
+const CREDENTIAL_SELECTOR_PATTERNS: ReadonlyArray<RegExp> = [
+  /type\s*=\s*["']?password\b/i,
+  /autocomplete\s*=\s*["']?(?:current-password|new-password)\b/i,
+  /\[[^\]]*\b(?:type|name|id|autocomplete)\b[^\]]*password/i,
+];
+
+/** High-risk account-security controls that must never be clicked through mutate. */
+const ACCOUNT_SECURITY_SELECTOR_PATTERNS: ReadonlyArray<RegExp> = [
+  /(?:delete|close|remove|terminate)[-_\s]?account/i,
+  /account[-_\s]?(?:delete|deletion|close|removal|terminate)/i,
+  /deactivate/i,
+  /(?:change|reset|update|set|modify)[-_\s]?password/i,
+  /(?:^|[^a-z0-9])password(?:$|[^a-z0-9])/i,
+  /(?:^|[^a-z0-9])(?:2fa|mfa|two[-_\s]?factor|twofactor)(?:$|[^a-z0-9])/i,
+  /log[-_\s]?out|sign[-_\s]?out/i,
+  /account[-_\s]?security|security[-_\s]?(?:settings|center)|passkeys?|change[-_\s]?email|login[-_\s]?email/i,
+];
+
+/**
+ * High-risk selector guard (AUD-23). This is a minimal, lexical block for
+ * obviously credential-reading or account-security-mutating selectors; normal
+ * page selectors and submit buttons (e.g. `[data-neeko-submit]`) stay allowed.
+ */
+export function assertBrowserSelectorSafe(
+  selector: string,
+  purpose: BrowserSelectorPurpose,
+): void {
+  const patterns =
+    purpose === 'extract' ? CREDENTIAL_SELECTOR_PATTERNS : ACCOUNT_SECURITY_SELECTOR_PATTERNS;
+  for (const pattern of patterns) {
+    if (pattern.test(selector)) {
+      throw new Error(
+        `Browser selector blocked by policy (${purpose}): ${selector.slice(0, 120)}`,
+      );
+    }
+  }
+}
+
+const MAX_PERCENT_DECODE_PASSES = 8;
+const DISALLOWED_BROWSER_PATH_CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+
+function assertNoBrowserPathControlChars(decoded: string, rawPath: string): string {
+  if (DISALLOWED_BROWSER_PATH_CONTROL_CHARS.test(decoded)) {
+    throw new Error(`Browser URL contains disallowed ASCII control characters: ${rawPath}`);
+  }
+  return decoded;
+}
+
+/**
+ * Decode percent-encoding for path/account-security checks (AUD-23). Compatible
+ * with repeated encoding (`%2573` -> `%73` -> `s`), and fail-closed on invalid
+ * percent sequences, excessive nesting, or decoded ASCII control characters.
+ */
+function decodeBrowserPathForPolicy(rawPath: string): string {
+  let decoded = rawPath;
+  for (let pass = 0; pass < MAX_PERCENT_DECODE_PASSES; pass += 1) {
+    let next: string;
+    try {
+      next = decodeURIComponent(decoded);
+    } catch {
+      throw new Error(`Browser URL contains an invalid percent-encoding: ${rawPath}`);
+    }
+    if (next === decoded) {
+      return assertNoBrowserPathControlChars(next, rawPath);
+    }
+    decoded = next;
+  }
+  let extra: string;
+  try {
+    extra = decodeURIComponent(decoded);
+  } catch {
+    throw new Error(`Browser URL contains an invalid percent-encoding: ${rawPath}`);
+  }
+  if (extra !== decoded) {
+    throw new Error(`Browser URL contains excessively nested percent-encoding: ${rawPath}`);
+  }
+  return assertNoBrowserPathControlChars(decoded, rawPath);
+}
+
+export type BrowserPinnedTarget = {
+  readonly url: URL;
+  readonly host: string;
+  readonly port: number;
+  readonly address: string;
+  readonly family: 4 | 6;
+};
+
+export function effectiveBrowserUrlPort(url: URL): number {
+  if (url.port) {
+    const port = Number(url.port);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      throw new Error(`Browser URL has an invalid port: ${url.port}`);
+    }
+    return port;
+  }
+  return url.protocol === 'https:' || url.protocol === 'wss:' ? 443 : 80;
+}
+
 export interface BrowserDnsLookupRecord {
   readonly address: string;
   readonly family: number;
@@ -235,9 +336,14 @@ export function assertBrowserUrlSafe(
     throw new Error(`Browser URL targets a private/non-public IPv6 address: ${host}`);
   }
 
+  const decodedPathname = decodeBrowserPathForPolicy(url.pathname);
+  const decodedHash = url.hash.length > 0 ? decodeBrowserPathForPolicy(url.hash) : '';
   for (const pattern of SENSITIVE_PATH_PATTERNS) {
-    if (pattern.test(url.pathname)) {
-      throw new Error(`Browser URL targets an account-security path: ${url.pathname}`);
+    if (pattern.test(decodedPathname)) {
+      throw new Error(`Browser URL targets an account-security path: ${decodedPathname}`);
+    }
+    if (decodedHash.length > 0 && pattern.test(decodedHash)) {
+      throw new Error(`Browser URL targets an account-security path: ${decodedHash}`);
     }
   }
 
@@ -250,20 +356,12 @@ export function assertBrowserUrlSafe(
   return url;
 }
 
-/**
- * Async browser URL guard that enforces all lexical rules from
- * `assertBrowserUrlSafe()` and additionally resolves DNS records to reject
- * public-looking domains (e.g. `127.0.0.1.nip.io` or internal aliases) that
- * point to loopback, RFC1918, CGNAT, link-local, or cloud metadata IPs.
- */
-export async function assertBrowserUrlSafeWithDns(
-  rawUrl: string,
-  options: BrowserUrlGuardOptions = {},
-): Promise<URL> {
-  const url = assertBrowserUrlSafe(rawUrl, options);
-  const host = normalizeHost(url.hostname);
+async function assertBrowserHostDnsSafe(
+  host: string,
+  options: BrowserUrlGuardOptions,
+): Promise<void> {
   if (net.isIP(host) !== 0) {
-    return url;
+    return;
   }
   const lookupAll: BrowserDnsLookupAllFn =
     options.lookupAll ?? ((hostname) => dns.lookup(hostname, { all: true }));
@@ -278,6 +376,98 @@ export async function assertBrowserUrlSafeWithDns(
       );
     }
   }
+}
+
+/**
+ * Resolve a validated browser URL to ONE pinned IP address (T5 step 2).
+ *
+ * The URL guard runs first (including account-security path/hash and domain
+ * allowlist checks), then DNS is resolved exactly once and every answer must be
+ * public. Callers must dial the returned `address` literal instead of the
+ * hostname so a DNS rebinding between validation and connect cannot redirect
+ * the connection to an internal address.
+ */
+export async function resolveBrowserUrlPinned(
+  rawUrl: string,
+  options: BrowserUrlGuardOptions = {},
+): Promise<BrowserPinnedTarget> {
+  const url = assertBrowserUrlSafe(rawUrl, options);
+  const host = normalizeHost(url.hostname);
+  const port = effectiveBrowserUrlPort(url);
+  const literalFamily = net.isIP(host);
+  if (literalFamily === 4 || literalFamily === 6) {
+    return { url, host, port, address: host, family: literalFamily };
+  }
+
+  const lookupAll: BrowserDnsLookupAllFn =
+    options.lookupAll ?? ((hostname) => dns.lookup(hostname, { all: true }));
+  const records = await lookupAll(host);
+  if (records.length === 0) {
+    throw new Error(`Browser URL DNS lookup returned no addresses for ${host}`);
+  }
+  let first: { address: string; family: 4 | 6 } | undefined;
+  for (const rec of records) {
+    const address = rec.address.trim().replace(/^\[|\]$/g, '').split('%')[0] ?? '';
+    const family = net.isIP(address);
+    if (isDisallowedBrowserIp(address) || (family !== 4 && family !== 6)) {
+      throw new Error(
+        `Browser URL resolved to private/non-public IP ${rec.address} for ${host}`,
+      );
+    }
+    if (!first) first = { address, family };
+  }
+  if (!first) {
+    throw new Error(`Browser URL DNS lookup returned no usable addresses for ${host}`);
+  }
+  return { url, host, port, address: first.address, family: first.family };
+}
+
+/**
+ * Async browser URL guard that enforces all lexical rules from
+ * `assertBrowserUrlSafe()` and additionally resolves DNS records to reject
+ * public-looking domains (e.g. `127.0.0.1.nip.io` or internal aliases) that
+ * point to loopback, RFC1918, CGNAT, link-local, or cloud metadata IPs.
+ */
+export async function assertBrowserUrlSafeWithDns(
+  rawUrl: string,
+  options: BrowserUrlGuardOptions = {},
+): Promise<URL> {
+  const url = assertBrowserUrlSafe(rawUrl, options);
+  await assertBrowserHostDnsSafe(normalizeHost(url.hostname), options);
+  return url;
+}
+
+/**
+ * WebSocket variant of `assertBrowserUrlSafe()`: accepts only `ws:`/`wss:` and
+ * maps them to `http:`/`https:` before delegating, so credentials, local hosts,
+ * private IPs, account-security paths, domain allowlist and DNS rules are
+ * byte-for-byte the same rules used for page navigation and HTTP requests.
+ */
+export function assertBrowserWebSocketUrlSafe(
+  rawUrl: string,
+  options: BrowserUrlGuardOptions = {},
+): URL {
+  let url: URL;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    throw new Error(`Browser URL is not parseable: ${rawUrl}`);
+  }
+  if (url.protocol !== 'ws:' && url.protocol !== 'wss:') {
+    throw new Error(`Browser WebSocket URL scheme is not allowed: ${url.protocol}`);
+  }
+  const httpEquivalent = new URL(url.toString());
+  httpEquivalent.protocol = url.protocol === 'wss:' ? 'https:' : 'http:';
+  assertBrowserUrlSafe(httpEquivalent.toString(), options);
+  return url;
+}
+
+export async function assertBrowserWebSocketUrlSafeWithDns(
+  rawUrl: string,
+  options: BrowserUrlGuardOptions = {},
+): Promise<URL> {
+  const url = assertBrowserWebSocketUrlSafe(rawUrl, options);
+  await assertBrowserHostDnsSafe(normalizeHost(url.hostname), options);
   return url;
 }
 

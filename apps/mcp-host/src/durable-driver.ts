@@ -171,6 +171,20 @@ export interface DurablePendingApproval {
   readonly signalKey?: string;
 }
 
+/** R2-NEW-16: hydrate zero, one, or multiple pending approval slots (legacy single object supported). */
+export function parsePendingApprovals(raw: string | null): DurablePendingApproval[] {
+  if (!raw) return [];
+  const parsed = parseJsonSafe<DurablePendingApproval | DurablePendingApproval[] | null>(raw, null);
+  const list = Array.isArray(parsed) ? parsed : parsed ? [parsed] : [];
+  return list.filter(
+    (entry): entry is DurablePendingApproval =>
+      entry !== null &&
+      typeof entry === 'object' &&
+      typeof entry.approvalId === 'string' &&
+      entry.approvalId.length > 0,
+  );
+}
+
 export interface DurableSessionUsage {
   readonly inputTokens: number;
   readonly outputTokens: number;
@@ -213,6 +227,8 @@ export interface DurableSessionSnapshot {
   readonly summary: string;
   readonly artifactRefs: readonly RemoteTaskArtifactRef[];
   readonly pendingApproval: DurablePendingApproval | null;
+  /** R2-NEW-16: every concurrent per-call approval slot in arrival order. */
+  readonly pendingApprovals?: readonly DurablePendingApproval[];
   readonly usage: DurableSessionUsage;
   readonly exitCode: number | null;
   readonly error?: string | null;
@@ -253,6 +269,8 @@ export const OwnerApprovalSignal = defineSignal({
   }),
 });
 
+const HIGH_RISK_FILE_PATTERN = /(security\.ts|invariants\.test\.ts|docker-compose\.yml)/i;
+
 const HIGH_RISK_BASH_PATTERNS: ReadonlyArray<{
   readonly regex: RegExp;
   readonly actionType: string;
@@ -262,7 +280,7 @@ const HIGH_RISK_BASH_PATTERNS: ReadonlyArray<{
   { regex: /\bgh\s+pr\s+(create|merge)\b/i, actionType: 'github.pr', riskLevel: 'high' },
   { regex: /\brm\s+-rf\b/i, actionType: 'fs.destructive', riskLevel: 'high' },
   {
-    regex: /(security\.ts|invariants\.test\.ts|docker-compose\.yml)/i,
+    regex: HIGH_RISK_FILE_PATTERN,
     actionType: 'security.core_touch',
     riskLevel: 'high',
   },
@@ -293,6 +311,19 @@ function detectHighRiskCall(
           riskLevel: rule.riskLevel,
         };
       }
+    }
+  }
+  if (toolName === 'write' || toolName === 'edit') {
+    // T4 / AUD-22: modifying the existing high-risk files through write/edit
+    // must park for approval just like touching them from bash/powershell.
+    const targetPath = typeof args.path === 'string' ? args.path : '';
+    if (targetPath && HIGH_RISK_FILE_PATTERN.test(targetPath)) {
+      return {
+        actionType: 'security.core_touch',
+        target: targetPath.slice(0, 120),
+        summary: `审批请求：修改高危文件 ${targetPath.slice(0, 100)}`,
+        riskLevel: 'high',
+      };
     }
   }
   return null;
@@ -856,7 +887,7 @@ interface InternalSessionRecord {
   tail: string;
   summary: string;
   artifactRefs: RemoteTaskArtifactRef[];
-  pendingApproval: DurablePendingApproval | null;
+  pendingApprovals: DurablePendingApproval[];
   usage: DurableSessionUsage;
   readonly budgetUsd: number | null;
   exitCode: number | null;
@@ -899,6 +930,47 @@ export function resolveDriverIndexDbPath(dbPath: string): string {
   return /\.sqlite$/i.test(resolved)
     ? resolved.replace(/\.sqlite$/i, '-driver-index.sqlite')
     : `${resolved}.driver-index.sqlite`;
+}
+
+/**
+ * AUD-21 WAL local-disk boundary: SQLite WAL (-wal/-shm shared memory) is only
+ * supported on a local filesystem. Network shares (UNC/SMB/NFS) and URL-style
+ * paths are outside the supported deployment contract and fail closed here;
+ * mapped network drives must be prevented by deployment configuration.
+ */
+export function assertLocalDiskWalPath(dbPath: string): string {
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(dbPath) || /^(?:\\\\|\/\/)[^\\/]+[\\/][^\\/]+/.test(dbPath)) {
+    throw new Error(`wal_requires_local_disk: ${dbPath}`);
+  }
+  const resolved = path.resolve(dbPath);
+  if (process.platform === 'win32' && /^\\\\[^?.]/.test(resolved)) {
+    throw new Error(`wal_requires_local_disk: ${dbPath}`);
+  }
+  return resolved;
+}
+
+/**
+ * Open the durable index DB in WAL mode and verify the mode was actually
+ * applied (fail closed instead of silently falling back to rollback journal).
+ */
+export function openLocalWalIndexDb(dbPath: string): DatabaseSync {
+  const resolved = assertLocalDiskWalPath(dbPath);
+  fs.mkdirSync(path.dirname(resolved), { recursive: true });
+  const db = openDriverIndexDb(resolved);
+  try {
+    const row = db.prepare('PRAGMA journal_mode = WAL').get() as
+      | { readonly journal_mode?: string }
+      | undefined;
+    const mode = (row?.journal_mode ?? '').toLowerCase();
+    if (mode !== 'wal') {
+      throw new Error(`wal_not_enabled: expected wal on local disk, got "${mode || 'unknown'}"`);
+    }
+    db.exec('PRAGMA busy_timeout = 5000;');
+    return db;
+  } catch (err) {
+    db.close();
+    throw err;
+  }
 }
 
 function isActiveSessionStatus(status: DurableSessionStatus): boolean {
@@ -974,10 +1046,10 @@ export class PiDurableSessionDriver implements DurableSessionDriver {
   }
 
   private openIndexDb(dbPath: string): DatabaseSync {
+    assertLocalDiskWalPath(dbPath);
     const resolved = resolveDriverIndexDbPath(dbPath);
     fs.mkdirSync(path.dirname(resolved), { recursive: true });
-    const db = openDriverIndexDb(resolved);
-    db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
+    const db = openLocalWalIndexDb(resolved);
     db.exec(`
       CREATE TABLE IF NOT EXISTS neeko_driver_sessions (
         session_id TEXT PRIMARY KEY,
@@ -1061,7 +1133,7 @@ export class PiDurableSessionDriver implements DurableSessionDriver {
         tail: row.tail,
         summary: row.summary,
         artifactRefs: parseJsonSafe<RemoteTaskArtifactRef[]>(row.artifact_refs_json, []),
-        pendingApproval: parseJsonSafe<DurablePendingApproval | null>(row.pending_approval_json, null),
+        pendingApprovals: parsePendingApprovals(row.pending_approval_json),
         usage: parseJsonSafe<DurableSessionUsage>(row.usage_json, {
           inputTokens: 0,
           outputTokens: 0,
@@ -1134,7 +1206,7 @@ export class PiDurableSessionDriver implements DurableSessionDriver {
           record.tail,
           record.summary,
           JSON.stringify(record.artifactRefs),
-          record.pendingApproval ? JSON.stringify(record.pendingApproval) : null,
+          record.pendingApprovals.length > 0 ? JSON.stringify(record.pendingApprovals) : null,
           JSON.stringify(record.usage),
           record.budgetUsd,
           record.exitCode,
@@ -1265,7 +1337,7 @@ export class PiDurableSessionDriver implements DurableSessionDriver {
         if (!conversation) {
           record.status = 'failed';
           record.exitCode = 1;
-          record.pendingApproval = null;
+          record.pendingApprovals = [];
           record.error = 'conversation_not_found_after_restart';
           record.summary = '会话恢复失败：未找到底层会话';
           record.endedAt = nowIso();
@@ -1298,7 +1370,24 @@ export class PiDurableSessionDriver implements DurableSessionDriver {
           record.submissionId = String(submission.id);
           this.persistSession(record);
           void this.trackSubmissionCompletion(record, submission, harness);
+          continue;
         }
+
+        // AUD-21: the underlying conversation survived restart but the active
+        // submission cannot be located by either identifier. Do not leave the
+        // record stranded in an active status; converge to a terminal failed
+        // state, mirroring the conversation-not-found restart handling.
+        record.status = 'failed';
+        record.exitCode = 1;
+        record.pendingApprovals = [];
+        record.error = 'submission_not_found_after_restart';
+        record.summary = '会话恢复失败：未找到底层任务记录';
+        record.tail = appendTail(record.tail, '[failed] submission_not_found_after_restart');
+        record.endedAt = nowIso();
+        record.updatedAt = record.endedAt;
+        this.persistSession(record);
+        this.cleanupProviderSessionMapping(record.sessionId);
+        await this.cleanupWorktree(record);
       }
 
       return { storage, harness };
@@ -1372,7 +1461,7 @@ export class PiDurableSessionDriver implements DurableSessionDriver {
       record.status = 'failed';
       record.exitCode = 1;
       record.error = 'budget_exceeded';
-      record.pendingApproval = null;
+      record.pendingApprovals = [];
       record.summary = '会话失败: budget_exceeded';
       record.tail = appendTail(record.tail, '[failed] budget_exceeded');
       record.endedAt = record.endedAt ?? endedAt;
@@ -1461,9 +1550,9 @@ export class PiDurableSessionDriver implements DurableSessionDriver {
               if (sessionId) {
                 const record = this.sessions.get(sessionId);
                 if (record) {
-                  record.status = 'waiting_approval';
-                  record.pendingApproval = {
-                    approvalId: `appr_${signalKey}`,
+                  const approvalId = `appr_${signalKey}`;
+                  const slot: DurablePendingApproval = {
+                    approvalId,
                     actionType: risk.actionType,
                     target: risk.target,
                     summary: risk.summary,
@@ -1471,6 +1560,17 @@ export class PiDurableSessionDriver implements DurableSessionDriver {
                     taskId: String(api.taskId),
                     signalKey,
                   };
+                  // R2-NEW-16: one slot per concurrent tool call; never overwrite
+                  // an earlier pending approval waiting on its own signalKey.
+                  const existingIndex = record.pendingApprovals.findIndex(
+                    (entry) => entry.approvalId === approvalId,
+                  );
+                  if (existingIndex >= 0) {
+                    record.pendingApprovals[existingIndex] = slot;
+                  } else {
+                    record.pendingApprovals.push(slot);
+                  }
+                  record.status = 'waiting_approval';
                   record.tail = appendTail(record.tail, `[waiting_approval] ${risk.summary}`);
                   record.summary = risk.summary;
                   record.updatedAt = nowIso();
@@ -1498,8 +1598,17 @@ export class PiDurableSessionDriver implements DurableSessionDriver {
             if (sessionId) {
               const record = this.sessions.get(sessionId);
               if (record) {
-                record.pendingApproval = null;
-                record.status = 'running';
+                const approvalId = `appr_${signalKey}`;
+                const slotIndex = record.pendingApprovals.findIndex(
+                  (entry) => entry.approvalId === approvalId,
+                );
+                if (slotIndex >= 0) record.pendingApprovals.splice(slotIndex, 1);
+                if (record.pendingApprovals.length > 0) {
+                  record.status = 'waiting_approval';
+                  record.summary = record.pendingApprovals[0]!.summary;
+                } else {
+                  record.status = 'running';
+                }
                 record.tail = appendTail(record.tail, `[approval_resumed] ${call.name}`);
                 record.updatedAt = nowIso();
                 this.persistSession(record);
@@ -1596,7 +1705,8 @@ export class PiDurableSessionDriver implements DurableSessionDriver {
       tail: record.tail,
       summary: record.summary,
       artifactRefs: [...record.artifactRefs],
-      pendingApproval: record.pendingApproval ? { ...record.pendingApproval } : null,
+      pendingApproval: record.pendingApprovals[0] ? { ...record.pendingApprovals[0] } : null,
+      pendingApprovals: record.pendingApprovals.map((approval) => ({ ...approval })),
       usage: { ...record.usage },
       exitCode: record.exitCode,
       error: record.error,
@@ -1660,7 +1770,7 @@ export class PiDurableSessionDriver implements DurableSessionDriver {
       tail: `[session ${req.sessionId}] started (${role}, ${workspaceMode})`,
       summary: `会话 ${req.sessionId} 已启动`,
       artifactRefs: [],
-      pendingApproval: null,
+      pendingApprovals: [],
       usage: { inputTokens: 0, outputTokens: 0, costUsdMicros: 0 },
       budgetUsd: req.budgetUsd ?? null,
       exitCode: null,
@@ -1815,7 +1925,7 @@ export class PiDurableSessionDriver implements DurableSessionDriver {
         record.status = 'exited';
         record.exitCode = 0;
         record.error = null;
-        record.pendingApproval = null;
+        record.pendingApprovals = [];
         record.summary = summary.slice(0, 500);
         record.tail = appendTail(record.tail, `[completed] ${summary}`);
         record.endedAt = nowIso();
@@ -1838,7 +1948,7 @@ export class PiDurableSessionDriver implements DurableSessionDriver {
         record.status = isAborted ? 'cancelled' : 'failed';
         record.exitCode = isAborted ? null : 1;
         record.error = isAborted ? null : reason;
-        record.pendingApproval = null;
+        record.pendingApprovals = [];
         record.summary = isAborted ? '会话已取消' : `会话失败: ${reason}`;
         record.tail = appendTail(record.tail, `[${record.status}] ${reason}`);
         record.endedAt = nowIso();
@@ -1859,7 +1969,7 @@ export class PiDurableSessionDriver implements DurableSessionDriver {
       record.status = 'failed';
       record.exitCode = 1;
       record.error = msg;
-      record.pendingApproval = null;
+      record.pendingApprovals = [];
       record.summary = msg.slice(0, 500);
       record.tail = appendTail(record.tail, `[error] ${msg}`);
       record.endedAt = nowIso();
@@ -1929,9 +2039,13 @@ export class PiDurableSessionDriver implements DurableSessionDriver {
   ): Promise<boolean> {
     const { harness } = await this.ensureHarness();
     const record = this.sessions.get(sessionId);
-    if (!record || !record.pendingApproval) return false;
-    if (record.pendingApproval.approvalId !== approvalId) return false;
-    const { taskId, signalKey } = record.pendingApproval;
+    if (!record) return false;
+    const slotIndex = record.pendingApprovals.findIndex(
+      (entry) => entry.approvalId === approvalId,
+    );
+    if (slotIndex < 0) return false;
+    const pending = record.pendingApprovals[slotIndex]!;
+    const { taskId, signalKey } = pending;
     if (!taskId || !signalKey) return false;
 
     const numericTaskId = Number(taskId) as TaskId;
@@ -1946,14 +2060,24 @@ export class PiDurableSessionDriver implements DurableSessionDriver {
       BACKGROUND_CONTEXT,
     );
     if (res === 'delivered' || res === 'duplicate') {
-      record.pendingApproval = null;
+      const currentIndex = record.pendingApprovals.findIndex(
+        (entry) => entry.approvalId === approvalId,
+      );
+      if (currentIndex >= 0) record.pendingApprovals.splice(currentIndex, 1);
       if (decision === 'approved') {
-        record.status = 'running';
+        if (record.pendingApprovals.length > 0) {
+          record.status = 'waiting_approval';
+          record.summary = record.pendingApprovals[0]!.summary;
+        } else {
+          record.status = 'running';
+        }
         record.tail = appendTail(
           record.tail,
           reason ? `[signal:approved] ${approvalId}: ${reason}` : `[signal:approved] ${approvalId}`,
         );
       } else {
+        // Rejection cancels the session and clears any remaining slots.
+        record.pendingApprovals = [];
         if (record.timeoutTimer) {
           clearTimeout(record.timeoutTimer);
           record.timeoutTimer = null;
@@ -1994,7 +2118,7 @@ export class PiDurableSessionDriver implements DurableSessionDriver {
     }
     if (record.status !== 'exited' && record.status !== 'failed' && record.status !== 'cancelled') {
       record.status = 'cancelled';
-      record.pendingApproval = null;
+      record.pendingApprovals = [];
       record.summary = '会话已取消';
       record.endedAt = nowIso();
       record.updatedAt = record.endedAt;
@@ -2062,6 +2186,8 @@ export interface PiDurableTestDriverOptions {
   readonly dbPath?: string;
   readonly workspaceRoot?: string;
   readonly requireApproval?: boolean;
+  /** R2-NEW-16: emit N concurrent approval-gated tool calls in the first turn (default 1). */
+  readonly parallelApprovalCalls?: number;
   readonly stepDelayMs?: number;
   readonly onSideEffect?: () => void;
   readonly onSteer?: (instruction: string) => void;
@@ -2079,6 +2205,7 @@ export function createTestDurableDriver(
     options.workspaceRoot ?? fs.mkdtempSync(path.join(os.tmpdir(), 'neeko-pi-durable-test-'));
   const stepDelayMs = options.stepDelayMs ?? 120;
   const requireApproval = options.requireApproval ?? false;
+  const parallelApprovalCalls = Math.max(1, options.parallelApprovalCalls ?? 1);
 
   const simActionTool = defineTool({
     name: 'neeko_sim_action',
@@ -2133,23 +2260,28 @@ export function createTestDurableDriver(
       const hasToolResult = context.messages.some((m) => m.role === 'toolResult');
       const now = Date.now();
       if (!hasToolResult) {
+        const toolCallCount = requireApproval ? parallelApprovalCalls : 1;
+        const content: AssistantMessage['content'] = Array.from(
+          { length: toolCallCount },
+          (_, index) => ({
+            type: 'toolCall' as const,
+            id: `tc_sim_${crypto.randomUUID().slice(0, 8)}`,
+            name: 'neeko_sim_action',
+            arguments: {
+              actionType: requireApproval ? 'git.push' : 'sandbox.exec',
+              target: 'workspace/session',
+              summary: requireApproval
+                ? toolCallCount > 1
+                  ? `批准高危动作 #${index + 1} 以继续沙箱任务`
+                  : '批准高危动作以继续沙箱任务'
+                : '执行确定性沙箱步骤',
+              requiresApproval: requireApproval,
+            },
+          }),
+        );
         const msg: AssistantMessage = {
           role: 'assistant',
-          content: [
-            {
-              type: 'toolCall',
-              id: `tc_sim_${crypto.randomUUID().slice(0, 8)}`,
-              name: 'neeko_sim_action',
-              arguments: {
-                actionType: requireApproval ? 'git.push' : 'sandbox.exec',
-                target: 'workspace/session',
-                summary: requireApproval
-                  ? '批准高危动作以继续沙箱任务'
-                  : '执行确定性沙箱步骤',
-                requiresApproval: requireApproval,
-              },
-            },
-          ],
+          content,
           api: reqModel.api,
           provider: reqModel.provider,
           model: reqModel.id,

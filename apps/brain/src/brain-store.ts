@@ -16,6 +16,7 @@ import {
   TimerSchema,
   canTransitionRemoteTaskStatus,
   isTerminalAgentSessionStatus,
+  isTerminalRemoteTaskStatus,
   systemClock,
   type ActiveCallInvite,
   type AgentSessionMode,
@@ -55,6 +56,7 @@ import {
   type NodeSqlite,
 } from '@neeko/memory';
 import { computeNextCronFireAt, getLocalDateParts } from './cron.js';
+import { SELF_EVO_START_APPROVAL_ACTION_TYPE } from './self-evo-guard.js';
 
 export class LeaseLostError extends Error {
   constructor(message = 'Worker lease lost or superseded') {
@@ -72,6 +74,41 @@ export interface StoredInboxEvent extends InboxEvent {
   readonly lastError: string | null;
   readonly availableAt: string;
   readonly tainted?: boolean;
+}
+
+export type RemoteTaskSubmitIntentStatus =
+  | 'prepared'
+  | 'ambiguous'
+  | 'accepted'
+  | 'definitely_not_accepted';
+
+export interface RemoteTaskSubmitIntentRecord {
+  readonly requestId: string;
+  readonly hostId: string;
+  readonly attempt: number;
+  readonly status: RemoteTaskSubmitIntentStatus;
+  readonly toolName: string;
+  readonly domain: RemoteTask['domain'];
+  readonly arguments: Record<string, unknown>;
+  readonly ttlMs: number | null;
+  readonly callbackUrl: string | null;
+  readonly traceparent: string | null;
+  readonly jobId: string | null;
+  readonly lastError: string | null;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export interface CreateRemoteTaskSubmitIntentInput {
+  readonly requestId: string;
+  readonly hostId: string;
+  readonly attempt: number;
+  readonly toolName: string;
+  readonly domain: RemoteTask['domain'];
+  readonly arguments: Record<string, unknown>;
+  readonly ttlMs?: number | null;
+  readonly callbackUrl?: string | null;
+  readonly traceparent?: string | null;
 }
 
 export interface AppendEpisodeInput {
@@ -213,12 +250,36 @@ export interface DailyTokenUsage {
   readonly requests: number;
 }
 
+export interface RemoteTaskLeaseRecord {
+  readonly jobId: string;
+  readonly leaseOwner: string | null;
+  readonly leaseExpiresAt: string | null;
+  readonly heartbeatAt: string | null;
+  readonly attempt: number;
+  readonly fencingEpoch: number;
+  readonly checkpointSeq: number;
+  readonly checkpointJson: string | null;
+}
+
+export interface RemoteTaskWriteFence {
+  /** Callback execution attempt; mismatches are rejected before any mutation. */
+  readonly expectedAttempt?: number;
+  /** Monotonic checkpoint sequence from host callbacks; older values are rejected. */
+  readonly checkpointSeq?: number;
+  /** Optional checkpoint payload persisted atomically with the transition. */
+  readonly checkpoint?: unknown;
+  readonly expectedFencingEpoch?: number;
+  readonly expectedLeaseOwner?: string;
+}
+
 export interface BrainStore {
   init(): void;
   close(): void;
   acquireLease(ownerPid: string, ttlMs: number): string | null;
   renewLease(leaseId: string, ttlMs: number): boolean;
   releaseLease(leaseId: string): void;
+  claimActiveRemoteTaskLeases?(ttlMs?: number): number;
+  renewRemoteTaskLeases?(ttlMs?: number): number;
   enqueueEvent(event: InboxEvent, availableAtIso?: string): { inserted: boolean };
   claimPendingEvents(leaseId: string, limit: number): StoredInboxEvent[];
   completeEvent(eventId: string, leaseId: string): void;
@@ -241,6 +302,7 @@ export interface BrainStore {
   createApproval(record: StoredApprovalRecord): void;
   getApproval(approvalId: string): StoredApprovalRecord | null;
   listPendingApprovals(): StoredApprovalRecord[];
+  listApprovalsByTaskProgressId(taskProgressId: string): StoredApprovalRecord[];
   listExecutingApprovals(): StoredApprovalRecord[];
   claimApprovalForExecution(approvalId: string, nowIso: string): boolean;
   rejectApprovalIfPending(approvalId: string, nowIso: string): boolean;
@@ -327,6 +389,8 @@ export interface SqliteBrainStoreOptions {
   readonly timezone?: string;
   readonly dbPath: string;
   readonly clock?: Clock;
+  /** Remote-task lease TTL; defaults to the TTL passed to acquireLease(). */
+  readonly remoteTaskLeaseTtlMs?: number;
 }
 
 export class SqliteBrainStore implements BrainStore {
@@ -334,13 +398,18 @@ export class SqliteBrainStore implements BrainStore {
   private readonly clock: Clock;
   private db: NodeSqlite.DatabaseSync | null = null;
   private readonly stmtCache = new Map<string, NodeSqlite.StatementSync>();
+  private transactionDepth = 0;
   private mentalSlotsRevision = 0;
   private readonly timezone: string;
+  private activeLeaseId: string | null = null;
+  private lastLeaseTtlMs = 30_000;
+  private readonly remoteTaskLeaseTtlMs: number | null;
 
   constructor(options: SqliteBrainStoreOptions) {
     this.timezone = options.timezone ?? 'UTC';
     this.dbPath = options.dbPath;
     this.clock = options.clock ?? systemClock;
+    this.remoteTaskLeaseTtlMs = options.remoteTaskLeaseTtlMs ?? null;
   }
 
   private getDb(): NodeSqlite.DatabaseSync {
@@ -752,6 +821,51 @@ export class SqliteBrainStore implements BrainStore {
         COMMIT;
       `);
     }
+
+    if (currentVersion < 13) {
+      db.exec(`
+        BEGIN;
+
+        ALTER TABLE remote_tasks ADD COLUMN lease_owner TEXT;
+        ALTER TABLE remote_tasks ADD COLUMN lease_expires_at TEXT;
+        ALTER TABLE remote_tasks ADD COLUMN heartbeat_at TEXT;
+        ALTER TABLE remote_tasks ADD COLUMN attempt INTEGER NOT NULL DEFAULT 1;
+        ALTER TABLE remote_tasks ADD COLUMN fencing_epoch INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE remote_tasks ADD COLUMN checkpoint_seq INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE remote_tasks ADD COLUMN checkpoint_json TEXT;
+
+        CREATE INDEX IF NOT EXISTS idx_remote_tasks_lease_expires
+          ON remote_tasks(lease_owner, lease_expires_at);
+
+        PRAGMA user_version = 13;
+        COMMIT;
+      `);
+    }
+
+    // T7 independent additive table: intentionally does NOT touch PRAGMA
+    // user_version (T8 owns user_version = 13). CREATE TABLE IF NOT EXISTS keeps
+    // v12 standalone DBs and T8-integrated v13 DBs safe in either merge order.
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS remote_task_submit_intents (
+        request_id TEXT PRIMARY KEY,
+        host_id TEXT NOT NULL,
+        attempt INTEGER NOT NULL DEFAULT 1,
+        status TEXT NOT NULL,
+        tool_name TEXT NOT NULL,
+        domain TEXT NOT NULL,
+        arguments_json TEXT NOT NULL,
+        ttl_ms INTEGER,
+        callback_url TEXT,
+        traceparent TEXT,
+        job_id TEXT,
+        last_error TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_remote_task_submit_intents_status
+        ON remote_task_submit_intents(status, updated_at);
+    `);
   }
 
   public inspectPragmas(): SqlitePragmaInfo {
@@ -772,7 +886,16 @@ export class SqliteBrainStore implements BrainStore {
   }
 
   public close(): void {
+    const leaseId = this.activeLeaseId;
+    if (this.db && leaseId) {
+      try {
+        this.releaseLease(leaseId);
+      } catch {
+        // Best-effort release on close; crash paths rely on lease expiry.
+      }
+    }
     this.stmtCache.clear();
+    this.activeLeaseId = null;
     if (this.db) {
       this.db.close();
       this.db = null;
@@ -781,7 +904,27 @@ export class SqliteBrainStore implements BrainStore {
 
   private runInTransaction<T>(fn: (db: NodeSqlite.DatabaseSync) => T): T {
     const db = this.getDb();
+    if (this.transactionDepth > 0) {
+      const savepoint = `t07_sp_${this.transactionDepth}`;
+      db.exec(`SAVEPOINT ${savepoint};`);
+      this.transactionDepth += 1;
+      try {
+        const result = fn(db);
+        db.exec(`RELEASE ${savepoint};`);
+        return result;
+      } catch (err) {
+        try {
+          db.exec(`ROLLBACK TO ${savepoint}; RELEASE ${savepoint};`);
+        } catch {
+          // Ignore savepoint rollback failure if already rolled back
+        }
+        throw err;
+      } finally {
+        this.transactionDepth -= 1;
+      }
+    }
     db.exec('BEGIN IMMEDIATE;');
+    this.transactionDepth = 1;
     try {
       const result = fn(db);
       db.exec('COMMIT;');
@@ -793,6 +936,8 @@ export class SqliteBrainStore implements BrainStore {
         // Ignore rollback failure if already rolled back
       }
       throw err;
+    } finally {
+      this.transactionDepth = 0;
     }
   }
 
@@ -802,7 +947,8 @@ export class SqliteBrainStore implements BrainStore {
 
   public acquireLease(ownerPid: string, ttlMs: number): string | null {
     const nowIso = this.clock.nowIso();
-    const expiresAt = new Date(this.clock.nowMs() + ttlMs).toISOString();
+    const nowMs = this.clock.nowMs();
+    const expiresAt = new Date(nowMs + ttlMs).toISOString();
     const leaseId = `lease_${crypto.randomUUID()}`;
 
     return this.runInTransaction((db) => {
@@ -815,10 +961,15 @@ export class SqliteBrainStore implements BrainStore {
           `INSERT INTO worker_lease (id, lease_id, owner_pid, acquired_at, heartbeat_at, expires_at)
            VALUES (1, ?, ?, ?, ?, ?)`,
         ).run(leaseId, ownerPid, nowIso, nowIso, expiresAt);
+        this.activeLeaseId = leaseId;
+        this.lastLeaseTtlMs = ttlMs;
         return leaseId;
       }
 
-      if (Date.parse(existing.expires_at) > this.clock.nowMs()) {
+      if (Date.parse(existing.expires_at) > nowMs) {
+        if (existing.lease_id !== this.activeLeaseId) {
+          this.activeLeaseId = null;
+        }
         return null;
       }
 
@@ -827,6 +978,8 @@ export class SqliteBrainStore implements BrainStore {
          SET lease_id = ?, owner_pid = ?, acquired_at = ?, heartbeat_at = ?, expires_at = ?
          WHERE id = 1`,
       ).run(leaseId, ownerPid, nowIso, nowIso, expiresAt);
+      this.activeLeaseId = leaseId;
+      this.lastLeaseTtlMs = ttlMs;
       return leaseId;
     });
   }
@@ -836,23 +989,77 @@ export class SqliteBrainStore implements BrainStore {
     const nowIso = this.clock.nowIso();
     const expiresAt = new Date(this.clock.nowMs() + ttlMs).toISOString();
     const res = db
-      .prepare('UPDATE worker_lease SET heartbeat_at = ?, expires_at = ? WHERE id = 1 AND lease_id = ?')
-      .run(nowIso, expiresAt, leaseId);
-    return Number(res.changes) === 1;
+      .prepare(
+        `UPDATE worker_lease
+         SET heartbeat_at = ?, expires_at = ?
+         WHERE id = 1 AND lease_id = ? AND expires_at > ?`,
+      )
+      .run(nowIso, expiresAt, leaseId, nowIso);
+    if (Number(res.changes) !== 1) {
+      if (this.activeLeaseId === leaseId) this.activeLeaseId = null;
+      return false;
+    }
+    this.activeLeaseId = leaseId;
+    this.lastLeaseTtlMs = ttlMs;
+    return true;
   }
 
   public releaseLease(leaseId: string): void {
-    const db = this.getDb();
-    db.prepare('DELETE FROM worker_lease WHERE id = 1 AND lease_id = ?').run(leaseId);
+    // F3: global lease release and remote-task lease detach must be atomic.
+    // If detach fails, roll back so the worker lease is not half-released.
+    this.runInTransaction((db) => {
+      db.prepare('DELETE FROM worker_lease WHERE id = 1 AND lease_id = ?').run(leaseId);
+      // A released Brain lease can no longer own remote-task leases. Detach them
+      // so the next leaseholder can claim them via the normal CAS path.
+      db.prepare(
+        `UPDATE remote_tasks
+         SET lease_owner = NULL, lease_expires_at = NULL
+         WHERE lease_owner = ?
+           AND status IN ('queued', 'running', 'waiting_approval')`,
+      ).run(leaseId);
+    });
+    if (this.activeLeaseId === leaseId) this.activeLeaseId = null;
   }
 
   private assertLeaseActive(db: NodeSqlite.DatabaseSync, leaseId: string): void {
     const row = db
       .prepare('SELECT lease_id, expires_at FROM worker_lease WHERE id = 1')
       .get() as { lease_id: string; expires_at: string } | undefined;
-    if (!row || row.lease_id !== leaseId || Date.parse(row.expires_at) <= this.clock.nowMs()) {
+    if (!row || row.lease_id !== leaseId || !(Date.parse(row.expires_at) > this.clock.nowMs())) {
       throw new LeaseLostError();
     }
+  }
+
+  /**
+   * Runtime business-write fence: requires this store instance to hold the
+   * current unexpired global worker lease. Any read of another owner/expired
+   * row fails closed and clears local ownership.
+   */
+  private assertActiveLease(db: NodeSqlite.DatabaseSync): string {
+    const leaseId = this.activeLeaseId;
+    if (!leaseId) {
+      throw new LeaseLostError();
+    }
+    const row = db
+      .prepare('SELECT lease_id, expires_at FROM worker_lease WHERE id = 1')
+      .get() as { lease_id: string; expires_at: string } | undefined;
+    if (
+      !row ||
+      row.lease_id !== leaseId ||
+      !(Date.parse(row.expires_at) > this.clock.nowMs())
+    ) {
+      this.activeLeaseId = null;
+      throw new LeaseLostError();
+    }
+    return leaseId;
+  }
+
+  public assertWritableLease(): void {
+    this.assertActiveLease(this.getDb());
+  }
+
+  public getHeldLeaseId(): string | null {
+    return this.activeLeaseId;
   }
 
   // ---------------------------------------------------------------------------
@@ -1162,6 +1369,7 @@ export class SqliteBrainStore implements BrainStore {
   public upsertTimer(timer: Timer): void {
     const validated = TimerSchema.parse(timer);
     const db = this.getDb();
+    this.assertActiveLease(db);
     const nowIso = this.clock.nowIso();
 
     const nextFireAt =
@@ -1264,6 +1472,7 @@ export class SqliteBrainStore implements BrainStore {
     const nowIso = nowDate.toISOString();
 
     return this.runInTransaction((db) => {
+      this.assertActiveLease(db);
       const dueRows = db
         .prepare(
           `SELECT id, kind, label, status, fire_at, cron, timezone, next_fire_at, payload_json, created_at
@@ -1353,6 +1562,7 @@ export class SqliteBrainStore implements BrainStore {
   public createApproval(record: StoredApprovalRecord): void {
     DeferredApprovalSchema.parse(record);
     const db = this.getDb();
+    this.assertActiveLease(db);
     db.prepare(
       `INSERT INTO deferred_approvals (
         id, action_type, target, summary, risk_level, status,
@@ -1435,9 +1645,28 @@ export class SqliteBrainStore implements BrainStore {
       .prepare(
         `SELECT * FROM deferred_approvals
          WHERE status IN ('pending', 'executing')
+           AND action_type <> ?
          ORDER BY requested_at ASC, rowid ASC`,
       )
-      .all() as Array<Parameters<SqliteBrainStore['mapApprovalRow']>[0]>;
+      .all(SELF_EVO_START_APPROVAL_ACTION_TYPE) as Array<
+      Parameters<SqliteBrainStore['mapApprovalRow']>[0]
+    >;
+    return rows.map((row) => this.mapApprovalRow(row));
+  }
+
+  /**
+   * AUD-26c: durable lookup used by reconcileActiveTasks() to retry owner
+   * rejection forwarding for remote tasks still parked in waiting_approval.
+   */
+  public listApprovalsByTaskProgressId(taskProgressId: string): StoredApprovalRecord[] {
+    const db = this.getDb();
+    const rows = db
+      .prepare(
+        `SELECT * FROM deferred_approvals
+         WHERE task_progress_id = ?
+         ORDER BY requested_at DESC, rowid DESC`,
+      )
+      .all(taskProgressId) as Array<Parameters<SqliteBrainStore['mapApprovalRow']>[0]>;
     return rows.map((row) => this.mapApprovalRow(row));
   }
 
@@ -1451,6 +1680,7 @@ export class SqliteBrainStore implements BrainStore {
 
   public claimApprovalForExecution(approvalId: string, nowIso: string): boolean {
     const db = this.getDb();
+    this.assertActiveLease(db);
     const res = db
       .prepare(
         `UPDATE deferred_approvals
@@ -1463,6 +1693,7 @@ export class SqliteBrainStore implements BrainStore {
 
   public rejectApprovalIfPending(approvalId: string, nowIso: string): boolean {
     const db = this.getDb();
+    this.assertActiveLease(db);
     const res = db
       .prepare(
         `UPDATE deferred_approvals
@@ -1481,6 +1712,7 @@ export class SqliteBrainStore implements BrainStore {
     executionError?: string,
   ): StoredApprovalRecord | null {
     const db = this.getDb();
+    this.assertActiveLease(db);
     const res = db
       .prepare(
         `UPDATE deferred_approvals
@@ -1496,6 +1728,7 @@ export class SqliteBrainStore implements BrainStore {
 
   public expireOverdueApprovals(nowIso: string): StoredApprovalRecord[] {
     return this.runInTransaction((db) => {
+      this.assertActiveLease(db);
       const overdue = db
         .prepare(
           `SELECT * FROM deferred_approvals
@@ -1529,6 +1762,205 @@ export class SqliteBrainStore implements BrainStore {
   // Remote Tasks (Phase 1 #26 — mcp-host async execution state model)
   // ---------------------------------------------------------------------------
 
+  private defaultRemoteTaskLeaseTtlMs(): number {
+    return this.remoteTaskLeaseTtlMs ?? this.lastLeaseTtlMs;
+  }
+
+  private mapRemoteTaskLeaseRow(row: {
+    job_id: string;
+    lease_owner: string | null;
+    lease_expires_at: string | null;
+    heartbeat_at: string | null;
+    attempt: number;
+    fencing_epoch: number;
+    checkpoint_seq: number;
+    checkpoint_json: string | null;
+  }): RemoteTaskLeaseRecord {
+    return {
+      jobId: row.job_id,
+      leaseOwner: row.lease_owner,
+      leaseExpiresAt: row.lease_expires_at,
+      heartbeatAt: row.heartbeat_at,
+      attempt: row.attempt,
+      fencingEpoch: row.fencing_epoch,
+      checkpointSeq: row.checkpoint_seq,
+      checkpointJson: row.checkpoint_json,
+    };
+  }
+
+  private getRemoteTaskLeaseWithDb(
+    db: NodeSqlite.DatabaseSync,
+    jobId: string,
+  ): RemoteTaskLeaseRecord | null {
+    const row = db
+      .prepare(
+        `SELECT job_id, lease_owner, lease_expires_at, heartbeat_at, attempt,
+                fencing_epoch, checkpoint_seq, checkpoint_json
+         FROM remote_tasks WHERE job_id = ?`,
+      )
+      .get(jobId) as
+      | {
+          job_id: string;
+          lease_owner: string | null;
+          lease_expires_at: string | null;
+          heartbeat_at: string | null;
+          attempt: number;
+          fencing_epoch: number;
+          checkpoint_seq: number;
+          checkpoint_json: string | null;
+        }
+      | undefined;
+    return row ? this.mapRemoteTaskLeaseRow(row) : null;
+  }
+
+  public getRemoteTaskLease(jobId: string): RemoteTaskLeaseRecord | null {
+    return this.getRemoteTaskLeaseWithDb(this.getDb(), jobId);
+  }
+
+  private assertRemoteTaskLeaseRowOwned(
+    row: {
+      job_id: string;
+      lease_owner: string | null;
+      lease_expires_at: string | null;
+    },
+    activeLeaseId: string,
+  ): void {
+    if (
+      row.lease_owner !== activeLeaseId ||
+      !row.lease_expires_at ||
+      !(Date.parse(row.lease_expires_at) > this.clock.nowMs())
+    ) {
+      throw new LeaseLostError(
+        `Remote task ${row.job_id} lease is not owned by the active Brain worker`,
+      );
+    }
+  }
+
+  private assertRemoteTaskLeaseIfExists(
+    db: NodeSqlite.DatabaseSync,
+    jobId: string,
+    activeLeaseId: string,
+  ): void {
+    const row = db
+      .prepare('SELECT job_id, status, lease_owner, lease_expires_at FROM remote_tasks WHERE job_id = ?')
+      .get(jobId) as
+      | {
+          job_id: string;
+          status: string;
+          lease_owner: string | null;
+          lease_expires_at: string | null;
+        }
+      | undefined;
+    if (row && !isTerminalRemoteTaskStatus(row.status as RemoteTask['status'])) {
+      this.assertRemoteTaskLeaseRowOwned(row, activeLeaseId);
+    }
+  }
+
+  public claimRemoteTaskLease(
+    jobId: string,
+    ttlMs = this.defaultRemoteTaskLeaseTtlMs(),
+  ): RemoteTaskLeaseRecord | null {
+    return this.runInTransaction((db) => {
+      const activeLeaseId = this.assertActiveLease(db);
+      const row = db
+        .prepare(
+          `SELECT job_id, status, lease_owner, lease_expires_at
+           FROM remote_tasks WHERE job_id = ?`,
+        )
+        .get(jobId) as
+        | {
+            job_id: string;
+            status: string;
+            lease_owner: string | null;
+            lease_expires_at: string | null;
+          }
+        | undefined;
+      if (!row || isTerminalRemoteTaskStatus(row.status as RemoteTask['status'])) {
+        return null;
+      }
+      const nowMs = this.clock.nowMs();
+      const nowIso = this.clock.nowIso();
+      const currentExpiresMs = row.lease_expires_at ? Date.parse(row.lease_expires_at) : NaN;
+      if (
+        row.lease_owner === activeLeaseId &&
+        Number.isFinite(currentExpiresMs) &&
+        currentExpiresMs > nowMs
+      ) {
+        return this.getRemoteTaskLeaseWithDb(db, jobId);
+      }
+      if (
+        row.lease_owner !== null &&
+        Number.isFinite(currentExpiresMs) &&
+        currentExpiresMs > nowMs
+      ) {
+        return null;
+      }
+      const expiresAt = new Date(nowMs + ttlMs).toISOString();
+      const res = db
+        .prepare(
+          `UPDATE remote_tasks
+           SET lease_owner = ?, lease_expires_at = ?, heartbeat_at = ?,
+               fencing_epoch = fencing_epoch + 1
+           WHERE job_id = ?
+             AND (lease_owner IS NULL OR lease_expires_at IS NULL OR lease_expires_at <= ?)`,
+        )
+        .run(activeLeaseId, expiresAt, nowIso, jobId, nowIso);
+      if (Number(res.changes) !== 1) return null;
+      return this.getRemoteTaskLeaseWithDb(db, jobId);
+    });
+  }
+
+  public claimActiveRemoteTaskLeases(ttlMs = this.defaultRemoteTaskLeaseTtlMs()): number {
+    return this.runInTransaction((db) => {
+      const activeLeaseId = this.assertActiveLease(db);
+      const nowMs = this.clock.nowMs();
+      const nowIso = this.clock.nowIso();
+      const expiresAt = new Date(nowMs + ttlMs).toISOString();
+      const candidates = db
+        .prepare(
+          `SELECT job_id FROM remote_tasks
+           WHERE status IN ('queued', 'running', 'waiting_approval')
+             AND (lease_owner IS NULL OR lease_expires_at IS NULL OR lease_expires_at <= ?)
+           ORDER BY updated_at ASC, rowid ASC`,
+        )
+        .all(nowIso) as Array<{ job_id: string }>;
+      const claim = db.prepare(
+        `UPDATE remote_tasks
+         SET lease_owner = ?, lease_expires_at = ?, heartbeat_at = ?,
+             fencing_epoch = fencing_epoch + 1
+         WHERE job_id = ?
+           AND status IN ('queued', 'running', 'waiting_approval')
+           AND (lease_owner IS NULL OR lease_expires_at IS NULL OR lease_expires_at <= ?)`,
+      );
+      let claimed = 0;
+      for (const candidate of candidates) {
+        const res = claim.run(activeLeaseId, expiresAt, nowIso, candidate.job_id, nowIso);
+        claimed += Number(res.changes);
+      }
+      return claimed;
+    });
+  }
+
+  public renewRemoteTaskLeases(ttlMs = this.defaultRemoteTaskLeaseTtlMs()): number {
+    return this.runInTransaction((db) => {
+      const activeLeaseId = this.assertActiveLease(db);
+      const nowMs = this.clock.nowMs();
+      const nowIso = this.clock.nowIso();
+      const expiresAt = new Date(nowMs + ttlMs).toISOString();
+      const res = db
+        .prepare(
+          `UPDATE remote_tasks
+           SET lease_expires_at = ?, heartbeat_at = ?
+           WHERE lease_owner = ?
+             AND lease_expires_at IS NOT NULL
+             AND lease_expires_at > ?
+             AND status IN ('queued', 'running', 'waiting_approval')`,
+        )
+        .run(expiresAt, nowIso, activeLeaseId, nowIso);
+      return Number(res.changes);
+    });
+  }
+
   /**
    * 按 requestId 幂等创建远程任务；若相同 requestId 已存在，直接返回既有记录。
    */
@@ -1537,17 +1969,25 @@ export class SqliteBrainStore implements BrainStore {
   ): { task: RemoteTask; created: boolean } {
     const validated = RemoteTaskSchema.parse(task);
     return this.runInTransaction((db) => {
+      const activeLeaseId = this.assertActiveLease(db);
       const existing = this.getRemoteTaskByRequestIdWithDb(db, validated.requestId);
       if (existing) {
         return { task: existing, created: false };
       }
 
+      const nowMs = this.clock.nowMs();
+      const nowIso = this.clock.nowIso();
+      const leaseExpiresAt = new Date(
+        nowMs + this.defaultRemoteTaskLeaseTtlMs(),
+      ).toISOString();
       db.prepare(
         `INSERT INTO remote_tasks (
           job_id, request_id, host_id, tool_name, domain, status, summary,
           artifact_refs_json, approval_id, error_message, created_at, updated_at, expires_at,
-          traceparent, git_receipt_json, verification_receipt_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          traceparent, git_receipt_json, verification_receipt_json,
+          lease_owner, lease_expires_at, heartbeat_at, attempt, fencing_epoch,
+          checkpoint_seq, checkpoint_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
         validated.jobId,
         validated.requestId,
@@ -1565,22 +2005,39 @@ export class SqliteBrainStore implements BrainStore {
         validated.traceparent ?? null,
         validated.gitReceipt ? JSON.stringify(validated.gitReceipt) : null,
         validated.verificationReceipt ? JSON.stringify(validated.verificationReceipt) : null,
+        activeLeaseId,
+        leaseExpiresAt,
+        nowIso,
+        validated.attempt ?? 1,
+        1,
+        validated.checkpointSeq ?? 0,
+        null,
       );
 
-      return { task: validated, created: true };
+      const persisted = this.getRemoteTaskWithDb(db, validated.jobId);
+      return { task: persisted ?? validated, created: true };
     });
   }
 
-  public getRemoteTask(jobId: string): RemoteTask | null {
-    const db = this.getDb();
+  private getRemoteTaskWithDb(
+    db: NodeSqlite.DatabaseSync,
+    jobId: string,
+  ): RemoteTask | null {
     const row = db
       .prepare(
         `SELECT job_id, request_id, host_id, tool_name, domain, status, summary,
-                artifact_refs_json, approval_id, error_message, created_at, updated_at, expires_at, traceparent, git_receipt_json, verification_receipt_json
+                artifact_refs_json, approval_id, error_message, created_at, updated_at, expires_at,
+                traceparent, git_receipt_json, verification_receipt_json,
+                lease_owner, lease_expires_at, heartbeat_at, attempt, fencing_epoch,
+                checkpoint_seq, checkpoint_json
          FROM remote_tasks WHERE job_id = ?`,
       )
       .get(jobId) as Parameters<SqliteBrainStore['mapRemoteTaskRow']>[0] | undefined;
     return row ? this.mapRemoteTaskRow(row) : null;
+  }
+
+  public getRemoteTask(jobId: string): RemoteTask | null {
+    return this.getRemoteTaskWithDb(this.getDb(), jobId);
   }
 
   public usageDate(): string {
@@ -1593,7 +2050,11 @@ export class SqliteBrainStore implements BrainStore {
     usage: Partial<RemoteTaskUsage>,
     dateStr = this.usageDate(),
   ): void {
-    this.runInTransaction((db) => this.applySessionUsage(db, jobId, usage, dateStr));
+    this.runInTransaction((db) => {
+      const activeLeaseId = this.assertActiveLease(db);
+      this.assertRemoteTaskLeaseIfExists(db, jobId, activeLeaseId);
+      this.applySessionUsage(db, jobId, usage, dateStr);
+    });
   }
 
   // Both callbacks and polling report cumulative counters. Charge only the
@@ -1653,12 +2114,22 @@ export class SqliteBrainStore implements BrainStore {
       gitReceipt?: ExecutionGitReceipt | null;
       verificationReceipt?: ExecutionVerificationReceipt | null;
     } = {},
-  ): { applied: boolean; task: RemoteTask | null } {
+    fence: RemoteTaskWriteFence = {},
+  ): {
+    applied: boolean;
+    task: RemoteTask | null;
+    session?: AgentSessionRecord | null;
+    sessionReconciled?: boolean;
+  } {
     return this.runInTransaction((db) => {
+      const activeLeaseId = this.assertActiveLease(db);
       const row = db
         .prepare(
           `SELECT job_id, request_id, host_id, tool_name, domain, status, summary,
-                  artifact_refs_json, approval_id, error_message, created_at, updated_at, expires_at, traceparent, git_receipt_json, verification_receipt_json
+                  artifact_refs_json, approval_id, error_message, created_at, updated_at, expires_at,
+                  traceparent, git_receipt_json, verification_receipt_json,
+                  lease_owner, lease_expires_at, heartbeat_at, attempt, fencing_epoch,
+                  checkpoint_seq, checkpoint_json
            FROM remote_tasks WHERE job_id = ?`,
         )
         .get(jobId) as Parameters<SqliteBrainStore['mapRemoteTaskRow']>[0] | undefined;
@@ -1668,11 +2139,35 @@ export class SqliteBrainStore implements BrainStore {
       }
 
       const current = this.mapRemoteTaskRow(row);
+      if (isTerminalRemoteTaskStatus(current.status)) {
+        return { applied: false, task: current };
+      }
+      this.assertRemoteTaskLeaseRowOwned(row, activeLeaseId);
+      if (
+        fence.expectedLeaseOwner !== undefined &&
+        row.lease_owner !== fence.expectedLeaseOwner
+      ) {
+        throw new LeaseLostError('Remote task lease owner mismatch');
+      }
+      if (
+        fence.expectedFencingEpoch !== undefined &&
+        row.fencing_epoch !== fence.expectedFencingEpoch
+      ) {
+        throw new LeaseLostError('Remote task fencing epoch mismatch');
+      }
+      if (fence.expectedAttempt !== undefined && row.attempt !== fence.expectedAttempt) {
+        return { applied: false, task: current };
+      }
+      if (fence.checkpointSeq !== undefined && fence.checkpointSeq < row.checkpoint_seq) {
+        return { applied: false, task: current };
+      }
       if (!canTransitionRemoteTaskStatus(current.status, nextStatus)) {
         return { applied: false, task: current };
       }
 
       const nowIso = this.clock.nowIso();
+      const nextCheckpointSeq =
+        fence.checkpointSeq !== undefined ? fence.checkpointSeq : row.checkpoint_seq;
       const nextGitReceipt =
         patch.gitReceipt !== undefined ? patch.gitReceipt : current.gitReceipt;
       const nextVerificationReceipt =
@@ -1691,29 +2186,81 @@ export class SqliteBrainStore implements BrainStore {
         ...(nextVerificationReceipt !== undefined
           ? { verificationReceipt: nextVerificationReceipt }
           : {}),
+        checkpointSeq: nextCheckpointSeq,
         updatedAt: nowIso,
       });
+      const nextCheckpointJson =
+        fence.checkpointSeq !== undefined
+          ? JSON.stringify(
+              fence.checkpoint !== undefined
+                ? fence.checkpoint
+                : {
+                    seq: nextCheckpointSeq,
+                    status: updated.status,
+                    summary: updated.summary,
+                    artifactRefs: updated.artifactRefs,
+                    updatedAt: updated.updatedAt,
+                  },
+            )
+          : row.checkpoint_json;
 
       this.applySessionUsage(db, jobId, patch);
-      db.prepare(
-        `UPDATE remote_tasks
-         SET status = ?, summary = ?, artifact_refs_json = ?, approval_id = ?,
-             error_message = ?, updated_at = ?, expires_at = ?, git_receipt_json = ?, verification_receipt_json = ?
-         WHERE job_id = ?`,
-      ).run(
-        updated.status,
-        updated.summary,
-        JSON.stringify(updated.artifactRefs),
-        updated.approvalId ?? null,
-        updated.errorMessage ?? null,
-        updated.updatedAt,
-        updated.expiresAt ?? null,
-        updated.gitReceipt ? JSON.stringify(updated.gitReceipt) : null,
-        updated.verificationReceipt ? JSON.stringify(updated.verificationReceipt) : null,
-        updated.jobId,
-      );
+      const res = db
+        .prepare(
+          `UPDATE remote_tasks
+           SET status = ?, summary = ?, artifact_refs_json = ?, approval_id = ?,
+               error_message = ?, updated_at = ?, expires_at = ?, git_receipt_json = ?,
+               verification_receipt_json = ?, checkpoint_seq = ?, checkpoint_json = ?
+           WHERE job_id = ? AND lease_owner = ? AND fencing_epoch = ? AND status = ?`,
+        )
+        .run(
+          updated.status,
+          updated.summary,
+          JSON.stringify(updated.artifactRefs),
+          updated.approvalId ?? null,
+          updated.errorMessage ?? null,
+          updated.updatedAt,
+          updated.expiresAt ?? null,
+          updated.gitReceipt ? JSON.stringify(updated.gitReceipt) : null,
+          updated.verificationReceipt ? JSON.stringify(updated.verificationReceipt) : null,
+          nextCheckpointSeq,
+          nextCheckpointJson,
+          updated.jobId,
+          activeLeaseId,
+          row.fencing_epoch,
+          row.status,
+        );
+      if (Number(res.changes) !== 1) {
+        throw new LeaseLostError('Remote task fencing CAS failed');
+      }
 
-      return { applied: true, task: updated };
+      // AUD-18 / R2-NEW-04: any terminal transition closes a still-pending
+      // approval in the same transaction so no open approval outlives the task.
+      if (
+        (nextStatus === 'completed' || nextStatus === 'failed' || nextStatus === 'cancelled') &&
+        updated.approvalId
+      ) {
+        db.prepare(
+          `UPDATE deferred_approvals
+           SET status = 'expired', resolved_at = ?
+           WHERE id = ? AND status = 'pending'`,
+        ).run(nowIso, updated.approvalId);
+      }
+
+      // AUD-18: mirror failed/cancelled transitions onto the linked session
+      // inside the same transaction; a crash between the two writes must not
+      // leave a session running while the task is terminal. The `completed`
+      // lifecycle projection stays with GovernedBrain/monitor by design.
+      let session: AgentSessionRecord | null | undefined;
+      let sessionReconciled = false;
+      if (nextStatus === 'failed' || nextStatus === 'cancelled') {
+        const linked = this.reconcileLinkedSessionToTerminal(db, updated, nowIso);
+        session = linked.session;
+        sessionReconciled = linked.reconciled;
+      }
+
+      const persisted = this.getRemoteTaskWithDb(db, updated.jobId) ?? updated;
+      return { applied: true, task: persisted, session, sessionReconciled };
     });
   }
 
@@ -1726,106 +2273,391 @@ export class SqliteBrainStore implements BrainStore {
     buildSession: (persisted: RemoteTask, existingSession: AgentSessionRecord | null) => AgentSessionRecord,
   ): { task: RemoteTask; session: AgentSessionRecord; created: boolean; sessionCreated: boolean } {
     const validated = RemoteTaskSchema.parse(task);
-    return this.runInTransaction((db) => {
-      const existingTask = this.getRemoteTaskByRequestIdWithDb(db, validated.requestId);
-      let persisted: RemoteTask;
-      let created: boolean;
+    return this.runInTransaction((db) =>
+      this.createRemoteTaskWithSessionWithDb(db, validated, buildSession),
+    );
+  }
 
-      if (existingTask) {
-        persisted = existingTask;
-        created = false;
-      } else {
-        db.prepare(
-          `INSERT INTO remote_tasks (
-            job_id, request_id, host_id, tool_name, domain, status, summary,
-            artifact_refs_json, approval_id, error_message, created_at, updated_at, expires_at,
-            traceparent, git_receipt_json, verification_receipt_json
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        ).run(
-          validated.jobId,
-          validated.requestId,
-          validated.hostId,
-          validated.toolName,
-          validated.domain,
-          validated.status,
-          validated.summary,
-          JSON.stringify(validated.artifactRefs),
-          validated.approvalId ?? null,
-          validated.errorMessage ?? null,
-          validated.createdAt,
-          validated.updatedAt,
-          validated.expiresAt ?? null,
-          validated.traceparent ?? null,
-          validated.gitReceipt ? JSON.stringify(validated.gitReceipt) : null,
-          validated.verificationReceipt ? JSON.stringify(validated.verificationReceipt) : null,
-        );
-        persisted = validated;
-        created = true;
-      }
+  private createRemoteTaskWithSessionWithDb(
+    db: NodeSqlite.DatabaseSync,
+    validated: RemoteTask,
+    buildSession: (persisted: RemoteTask, existingSession: AgentSessionRecord | null) => AgentSessionRecord,
+  ): { task: RemoteTask; session: AgentSessionRecord; created: boolean; sessionCreated: boolean } {
+    const activeLeaseId = this.assertActiveLease(db);
+    const existingTask = this.getRemoteTaskByRequestIdWithDb(db, validated.requestId);
+    let persisted: RemoteTask;
+    let created: boolean;
 
-      let existingSession: AgentSessionRecord | null = null;
-      if (!created) {
-        const sessionRow = db
-          .prepare(
-            'SELECT * FROM agent_sessions WHERE job_id = ? ORDER BY updated_at DESC, rowid DESC LIMIT 1',
-          )
-          .get(persisted.jobId) as Parameters<SqliteBrainStore['mapAgentSessionRow']>[0] | undefined;
-        existingSession = sessionRow ? this.mapAgentSessionRow(sessionRow) : null;
-      }
-
-      if (existingSession && !created) {
-        return { task: persisted, session: existingSession, created: false, sessionCreated: false };
-      }
-
-      const session = AgentSessionRecordSchema.parse(buildSession(persisted, existingSession));
+    if (existingTask) {
+      this.assertRemoteTaskLeaseIfExists(db, existingTask.jobId, activeLeaseId);
+      persisted = existingTask;
+      created = false;
+    } else {
+      const nowMs = this.clock.nowMs();
+      const nowIso = this.clock.nowIso();
+      const leaseExpiresAt = new Date(
+        nowMs + this.defaultRemoteTaskLeaseTtlMs(),
+      ).toISOString();
       db.prepare(
-        `INSERT INTO agent_sessions (
-          session_id, job_id, request_id, host_id, mode, status,
-          title, summary, worktree_path, approval_id,
-          cost_usd_micros, budget_usd_micros, input_tokens, output_tokens,
-          artifact_refs_json, error_message, created_at, updated_at, ended_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(session_id) DO UPDATE SET
-          job_id = excluded.job_id,
-          request_id = excluded.request_id,
-          host_id = excluded.host_id,
-          mode = excluded.mode,
-          status = excluded.status,
-          title = excluded.title,
-          summary = excluded.summary,
-          worktree_path = excluded.worktree_path,
-          approval_id = excluded.approval_id,
-          cost_usd_micros = excluded.cost_usd_micros,
-          budget_usd_micros = excluded.budget_usd_micros,
-          input_tokens = excluded.input_tokens,
-          output_tokens = excluded.output_tokens,
-          artifact_refs_json = excluded.artifact_refs_json,
-          error_message = excluded.error_message,
-          updated_at = excluded.updated_at,
-          ended_at = excluded.ended_at`,
+        `INSERT INTO remote_tasks (
+          job_id, request_id, host_id, tool_name, domain, status, summary,
+          artifact_refs_json, approval_id, error_message, created_at, updated_at, expires_at,
+          traceparent, git_receipt_json, verification_receipt_json,
+          lease_owner, lease_expires_at, heartbeat_at, attempt, fencing_epoch,
+          checkpoint_seq, checkpoint_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
-        session.sessionId,
-        session.jobId,
-        session.requestId,
-        session.hostId,
-        session.mode,
-        session.status,
-        session.title,
-        session.summary,
-        session.worktreePath,
-        session.approvalId,
-        session.costUsdMicros,
-        session.budgetUsdMicros,
-        session.inputTokens,
-        session.outputTokens,
-        JSON.stringify(session.artifactRefs),
-        session.errorMessage,
-        session.createdAt,
-        session.updatedAt,
-        session.endedAt,
+        validated.jobId,
+        validated.requestId,
+        validated.hostId,
+        validated.toolName,
+        validated.domain,
+        validated.status,
+        validated.summary,
+        JSON.stringify(validated.artifactRefs),
+        validated.approvalId ?? null,
+        validated.errorMessage ?? null,
+        validated.createdAt,
+        validated.updatedAt,
+        validated.expiresAt ?? null,
+        validated.traceparent ?? null,
+        validated.gitReceipt ? JSON.stringify(validated.gitReceipt) : null,
+        validated.verificationReceipt ? JSON.stringify(validated.verificationReceipt) : null,
+        activeLeaseId,
+        leaseExpiresAt,
+        nowIso,
+        validated.attempt ?? 1,
+        1,
+        validated.checkpointSeq ?? 0,
+        null,
       );
+      persisted = this.getRemoteTaskWithDb(db, validated.jobId) ?? validated;
+      created = true;
+    }
 
-      return { task: persisted, session, created, sessionCreated: true };
+    let existingSession: AgentSessionRecord | null = null;
+    if (!created) {
+      const sessionRow = db
+        .prepare(
+          'SELECT * FROM agent_sessions WHERE job_id = ? ORDER BY updated_at DESC, rowid DESC LIMIT 1',
+        )
+        .get(persisted.jobId) as Parameters<SqliteBrainStore['mapAgentSessionRow']>[0] | undefined;
+      existingSession = sessionRow ? this.mapAgentSessionRow(sessionRow) : null;
+    }
+
+    if (existingSession && !created) {
+      return { task: persisted, session: existingSession, created: false, sessionCreated: false };
+    }
+
+    const session = AgentSessionRecordSchema.parse(buildSession(persisted, existingSession));
+    db.prepare(
+      `INSERT INTO agent_sessions (
+        session_id, job_id, request_id, host_id, mode, status,
+        title, summary, worktree_path, approval_id,
+        cost_usd_micros, budget_usd_micros, input_tokens, output_tokens,
+        artifact_refs_json, error_message, created_at, updated_at, ended_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(session_id) DO UPDATE SET
+        job_id = excluded.job_id,
+        request_id = excluded.request_id,
+        host_id = excluded.host_id,
+        mode = excluded.mode,
+        status = excluded.status,
+        title = excluded.title,
+        summary = excluded.summary,
+        worktree_path = excluded.worktree_path,
+        approval_id = excluded.approval_id,
+        cost_usd_micros = excluded.cost_usd_micros,
+        budget_usd_micros = excluded.budget_usd_micros,
+        input_tokens = excluded.input_tokens,
+        output_tokens = excluded.output_tokens,
+        artifact_refs_json = excluded.artifact_refs_json,
+        error_message = excluded.error_message,
+        updated_at = excluded.updated_at,
+        ended_at = excluded.ended_at`,
+    ).run(
+      session.sessionId,
+      session.jobId,
+      session.requestId,
+      session.hostId,
+      session.mode,
+      session.status,
+      session.title,
+      session.summary,
+      session.worktreePath,
+      session.approvalId,
+      session.costUsdMicros,
+      session.budgetUsdMicros,
+      session.inputTokens,
+      session.outputTokens,
+      JSON.stringify(session.artifactRefs),
+      session.errorMessage,
+      session.createdAt,
+      session.updatedAt,
+      session.endedAt,
+    );
+
+    return { task: persisted, session, created, sessionCreated: true };
+  }
+
+  private mapSubmitIntentRow(row: {
+    request_id: string;
+    host_id: string;
+    attempt: number;
+    status: string;
+    tool_name: string;
+    domain: string;
+    arguments_json: string;
+    ttl_ms: number | null;
+    callback_url: string | null;
+    traceparent: string | null;
+    job_id: string | null;
+    last_error: string | null;
+    created_at: string;
+    updated_at: string;
+  }): RemoteTaskSubmitIntentRecord {
+    return {
+      requestId: row.request_id,
+      hostId: row.host_id,
+      attempt: row.attempt,
+      status: row.status as RemoteTaskSubmitIntentStatus,
+      toolName: row.tool_name,
+      domain: row.domain as RemoteTask['domain'],
+      arguments: JSON.parse(row.arguments_json) as Record<string, unknown>,
+      ttlMs: row.ttl_ms,
+      callbackUrl: row.callback_url,
+      traceparent: row.traceparent,
+      jobId: row.job_id,
+      lastError: row.last_error,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  private getSubmitIntentWithDb(
+    db: NodeSqlite.DatabaseSync,
+    requestId: string,
+  ): RemoteTaskSubmitIntentRecord | null {
+    const row = db
+      .prepare(
+        `SELECT request_id, host_id, attempt, status, tool_name, domain, arguments_json,
+                ttl_ms, callback_url, traceparent, job_id, last_error, created_at, updated_at
+         FROM remote_task_submit_intents WHERE request_id = ?`,
+      )
+      .get(requestId) as Parameters<SqliteBrainStore['mapSubmitIntentRow']>[0] | undefined;
+    return row ? this.mapSubmitIntentRow(row) : null;
+  }
+
+  public getSubmitIntent(requestId: string): RemoteTaskSubmitIntentRecord | null {
+    return this.getSubmitIntentWithDb(this.getDb(), requestId);
+  }
+
+  public createSubmitIntent(input: CreateRemoteTaskSubmitIntentInput): {
+    intent: RemoteTaskSubmitIntentRecord;
+    created: boolean;
+  } {
+    return this.runInTransaction((db) => {
+      this.assertActiveLease(db);
+      const existing = this.getSubmitIntentWithDb(db, input.requestId);
+      if (existing) {
+        return { intent: existing, created: false };
+      }
+      const nowIso = this.clock.nowIso();
+      db.prepare(
+        `INSERT INTO remote_task_submit_intents (
+          request_id, host_id, attempt, status, tool_name, domain, arguments_json,
+          ttl_ms, callback_url, traceparent, job_id, last_error, created_at, updated_at
+        ) VALUES (?, ?, ?, 'prepared', ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)`,
+      ).run(
+        input.requestId,
+        input.hostId,
+        input.attempt,
+        input.toolName,
+        input.domain,
+        JSON.stringify(input.arguments ?? {}),
+        input.ttlMs ?? null,
+        input.callbackUrl ?? null,
+        input.traceparent ?? null,
+        nowIso,
+        nowIso,
+      );
+      const inserted = this.getSubmitIntentWithDb(db, input.requestId);
+      if (!inserted) {
+        throw new Error(`Failed to persist submit intent for requestId ${input.requestId}`);
+      }
+      return { intent: inserted, created: true };
+    });
+  }
+
+  public markSubmitIntentAmbiguous(
+    requestId: string,
+    hostId: string,
+    attempt: number,
+    errorMessage: string,
+  ): boolean {
+    const db = this.getDb();
+    this.assertActiveLease(db);
+    const res = db
+      .prepare(
+        `UPDATE remote_task_submit_intents
+         SET status = 'ambiguous', last_error = ?, updated_at = ?
+         WHERE request_id = ? AND host_id = ? AND attempt = ?
+           AND status IN ('prepared', 'ambiguous')`,
+      )
+      .run(errorMessage.slice(0, 500), this.clock.nowIso(), requestId, hostId, attempt);
+    return Number(res.changes) === 1;
+  }
+
+  public markSubmitIntentDefinitelyNotAccepted(
+    requestId: string,
+    hostId: string,
+    attempt: number,
+    errorMessage: string,
+  ): boolean {
+    const db = this.getDb();
+    this.assertActiveLease(db);
+    const res = db
+      .prepare(
+        `UPDATE remote_task_submit_intents
+         SET status = 'definitely_not_accepted', last_error = ?, updated_at = ?
+         WHERE request_id = ? AND host_id = ? AND attempt = ?
+           AND status IN ('prepared', 'ambiguous')`,
+      )
+      .run(errorMessage.slice(0, 500), this.clock.nowIso(), requestId, hostId, attempt);
+    return Number(res.changes) === 1;
+  }
+
+  public prepareSubmitIntentNextAttempt(
+    requestId: string,
+    nextHostId: string,
+    nextAttempt: number,
+    expectedAttempt: number,
+    errorMessage: string,
+  ): boolean {
+    const db = this.getDb();
+    this.assertActiveLease(db);
+    const res = db
+      .prepare(
+        `UPDATE remote_task_submit_intents
+         SET host_id = ?, attempt = ?, status = 'prepared', job_id = NULL,
+             last_error = ?, updated_at = ?
+         WHERE request_id = ? AND attempt = ? AND status = 'definitely_not_accepted'`,
+      )
+      .run(
+        nextHostId,
+        nextAttempt,
+        errorMessage.slice(0, 500),
+        this.clock.nowIso(),
+        requestId,
+        expectedAttempt,
+      );
+    return Number(res.changes) === 1;
+  }
+
+  public listPendingSubmitIntents(): RemoteTaskSubmitIntentRecord[] {
+    const db = this.getDb();
+    const rows = db
+      .prepare(
+        `SELECT request_id, host_id, attempt, status, tool_name, domain, arguments_json,
+                ttl_ms, callback_url, traceparent, job_id, last_error, created_at, updated_at
+         FROM remote_task_submit_intents
+         WHERE status IN ('prepared', 'ambiguous')
+         ORDER BY updated_at ASC, rowid ASC`,
+      )
+      .all() as Array<Parameters<SqliteBrainStore['mapSubmitIntentRow']>[0]>;
+    return rows.map((row) => this.mapSubmitIntentRow(row));
+  }
+
+  /**
+   * Atomically accept a submit intent and materialize its 1:1 remote task/session
+   * using the same idempotent-by-requestId path as createRemoteTaskWithSession().
+   */
+  public acceptRemoteTaskSubmitIntent(params: {
+    requestId: string;
+    hostId: string;
+    attempt: number;
+    task: RemoteTask;
+    buildSession: (
+      persisted: RemoteTask,
+      existingSession: AgentSessionRecord | null,
+    ) => AgentSessionRecord;
+  }): {
+    task: RemoteTask;
+    session: AgentSessionRecord;
+    created: boolean;
+    sessionCreated: boolean;
+    intent: RemoteTaskSubmitIntentRecord;
+  } {
+    const validated = RemoteTaskSchema.parse(params.task);
+    if (validated.requestId !== params.requestId) {
+      throw new Error(
+        `Submitting task requestId ${validated.requestId} does not match intent ${params.requestId}`,
+      );
+    }
+    return this.runInTransaction((db) => {
+      this.assertActiveLease(db);
+      const existingIntent = this.getSubmitIntentWithDb(db, params.requestId);
+      if (!existingIntent) {
+        throw new Error(`Submit intent not found for requestId ${params.requestId}`);
+      }
+      if (existingIntent.status === 'accepted') {
+        const sameJob = existingIntent.jobId === validated.jobId;
+        const sameRouting =
+          existingIntent.hostId === params.hostId &&
+          existingIntent.attempt === params.attempt;
+        if (sameJob && sameRouting) {
+          const task = this.getRemoteTaskByRequestIdWithDb(db, params.requestId);
+          const session = task ? this.getAgentSessionByJobIdWithDb(db, task.jobId) : null;
+          if (!task || !session) {
+            throw new Error(
+              `Accepted submit intent ${params.requestId} is missing its persisted task/session`,
+            );
+          }
+          return { task, session, created: false, sessionCreated: false, intent: existingIntent };
+        }
+        throw new Error(
+          `Submit intent ${params.requestId} was already accepted with jobId=${existingIntent.jobId ?? 'none'} hostId=${existingIntent.hostId} attempt=${existingIntent.attempt}; conflicting acceptance for jobId=${validated.jobId} hostId=${params.hostId} attempt=${params.attempt}`,
+        );
+      }
+      if (existingIntent.status !== 'prepared' && existingIntent.status !== 'ambiguous') {
+        throw new Error(
+          `Submit intent ${params.requestId} is in non-acceptable state "${existingIntent.status}"`,
+        );
+      }
+      if (
+        existingIntent.hostId !== params.hostId ||
+        existingIntent.attempt !== params.attempt
+      ) {
+        throw new Error(
+          `Submit intent ${params.requestId} host/attempt mismatch: expected hostId=${existingIntent.hostId} attempt=${existingIntent.attempt}, got hostId=${params.hostId} attempt=${params.attempt}`,
+        );
+      }
+
+      const persisted = this.createRemoteTaskWithSession(validated, params.buildSession);
+      const res = db.prepare(
+        `UPDATE remote_task_submit_intents
+         SET status = 'accepted', host_id = ?, attempt = ?, job_id = ?, updated_at = ?
+         WHERE request_id = ? AND host_id = ? AND attempt = ?
+           AND status IN ('prepared', 'ambiguous')`,
+      ).run(
+        params.hostId,
+        params.attempt,
+        persisted.task.jobId,
+        this.clock.nowIso(),
+        params.requestId,
+        params.hostId,
+        params.attempt,
+      );
+      if (Number(res.changes) !== 1) {
+        throw new Error(
+          `Failed to accept submit intent ${params.requestId}: guarded UPDATE changed ${Number(res.changes)} row(s)`,
+        );
+      }
+      const intent = this.getSubmitIntentWithDb(db, params.requestId);
+      if (!intent) {
+        throw new Error(`Submit intent not found for requestId ${params.requestId}`);
+      }
+      return { ...persisted, intent };
     });
   }
 
@@ -1837,13 +2669,18 @@ export class SqliteBrainStore implements BrainStore {
     jobId: string,
     summary: string,
     approval: StoredApprovalRecord,
+    fence: RemoteTaskWriteFence = {},
   ): { applied: boolean; task: RemoteTask | null } {
     DeferredApprovalSchema.parse(approval);
     return this.runInTransaction((db) => {
+      const activeLeaseId = this.assertActiveLease(db);
       const row = db
         .prepare(
           `SELECT job_id, request_id, host_id, tool_name, domain, status, summary,
-                  artifact_refs_json, approval_id, error_message, created_at, updated_at, expires_at, traceparent, git_receipt_json, verification_receipt_json
+                  artifact_refs_json, approval_id, error_message, created_at, updated_at, expires_at,
+                  traceparent, git_receipt_json, verification_receipt_json,
+                  lease_owner, lease_expires_at, heartbeat_at, attempt, fencing_epoch,
+                  checkpoint_seq, checkpoint_json
            FROM remote_tasks WHERE job_id = ?`,
         )
         .get(jobId) as Parameters<SqliteBrainStore['mapRemoteTaskRow']>[0] | undefined;
@@ -1853,6 +2690,28 @@ export class SqliteBrainStore implements BrainStore {
       }
 
       const current = this.mapRemoteTaskRow(row);
+      if (isTerminalRemoteTaskStatus(current.status)) {
+        return { applied: false, task: current };
+      }
+      this.assertRemoteTaskLeaseRowOwned(row, activeLeaseId);
+      if (
+        fence.expectedLeaseOwner !== undefined &&
+        row.lease_owner !== fence.expectedLeaseOwner
+      ) {
+        throw new LeaseLostError('Remote task lease owner mismatch');
+      }
+      if (
+        fence.expectedFencingEpoch !== undefined &&
+        row.fencing_epoch !== fence.expectedFencingEpoch
+      ) {
+        throw new LeaseLostError('Remote task fencing epoch mismatch');
+      }
+      if (fence.expectedAttempt !== undefined && row.attempt !== fence.expectedAttempt) {
+        return { applied: false, task: current };
+      }
+      if (fence.checkpointSeq !== undefined && fence.checkpointSeq < row.checkpoint_seq) {
+        return { applied: false, task: current };
+      }
       if (current.status === 'waiting_approval' || !canTransitionRemoteTaskStatus(current.status, 'waiting_approval')) {
         return { applied: false, task: current };
       }
@@ -1861,8 +2720,9 @@ export class SqliteBrainStore implements BrainStore {
         `INSERT INTO deferred_approvals (
           id, action_type, target, summary, risk_level, status,
           action_invocation_json, task_progress_id, source_event_id,
-          requested_at, expires_at, resolved_at, execution_summary, execution_error, payload_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          requested_at, expires_at, resolved_at, execution_summary, execution_error, payload_json,
+          takeover_url
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
         approval.id,
         approval.actionType,
@@ -1879,22 +2739,41 @@ export class SqliteBrainStore implements BrainStore {
         approval.executionSummary ?? null,
         approval.executionError ?? null,
         approval.payload ? JSON.stringify(approval.payload) : null,
+        approval.takeoverUrl ?? null,
       );
 
       const nowIso = this.clock.nowIso();
+      const nextCheckpointSeq =
+        fence.checkpointSeq !== undefined ? fence.checkpointSeq : row.checkpoint_seq;
       const updated = RemoteTaskSchema.parse({
         ...current,
         status: 'waiting_approval',
         summary,
         approvalId: approval.id,
+        checkpointSeq: nextCheckpointSeq,
         updatedAt: nowIso,
       });
+      const nextCheckpointJson =
+        fence.checkpointSeq !== undefined
+          ? JSON.stringify(
+              fence.checkpoint !== undefined
+                ? fence.checkpoint
+                : {
+                    seq: nextCheckpointSeq,
+                    status: updated.status,
+                    summary: updated.summary,
+                    artifactRefs: updated.artifactRefs,
+                    approvalId: approval.id,
+                    updatedAt: updated.updatedAt,
+                  },
+            )
+          : row.checkpoint_json;
 
-      db.prepare(
+      const res = db.prepare(
         `UPDATE remote_tasks
          SET status = ?, summary = ?, artifact_refs_json = ?, approval_id = ?,
-             error_message = ?, updated_at = ?, expires_at = ?
-         WHERE job_id = ?`,
+             error_message = ?, updated_at = ?, expires_at = ?, checkpoint_seq = ?, checkpoint_json = ?
+         WHERE job_id = ? AND lease_owner = ? AND fencing_epoch = ? AND status = ?`,
       ).run(
         updated.status,
         updated.summary,
@@ -1903,10 +2782,19 @@ export class SqliteBrainStore implements BrainStore {
         updated.errorMessage ?? null,
         updated.updatedAt,
         updated.expiresAt ?? null,
+        nextCheckpointSeq,
+        nextCheckpointJson,
         updated.jobId,
+        activeLeaseId,
+        row.fencing_epoch,
+        row.status,
       );
+      if (Number(res.changes) !== 1) {
+        throw new LeaseLostError('Remote task fencing CAS failed');
+      }
 
-      return { applied: true, task: updated };
+      const persisted = this.getRemoteTaskWithDb(db, updated.jobId) ?? updated;
+      return { applied: true, task: persisted };
     });
   }
 
@@ -1918,7 +2806,10 @@ export class SqliteBrainStore implements BrainStore {
     const rows = db
       .prepare(
         `SELECT job_id, request_id, host_id, tool_name, domain, status, summary,
-                artifact_refs_json, approval_id, error_message, created_at, updated_at, expires_at, traceparent, git_receipt_json, verification_receipt_json
+                artifact_refs_json, approval_id, error_message, created_at, updated_at, expires_at,
+                traceparent, git_receipt_json, verification_receipt_json,
+                lease_owner, lease_expires_at, heartbeat_at, attempt, fencing_epoch,
+                checkpoint_seq, checkpoint_json
          FROM remote_tasks
          WHERE status IN ('queued', 'running', 'waiting_approval')
          ORDER BY updated_at ASC, rowid ASC`,
@@ -1934,11 +2825,16 @@ export class SqliteBrainStore implements BrainStore {
     reason = 'Remote task expired without completion',
   ): RemoteTask[] {
     const nowIso = this.clock.nowIso();
+    const nowMs = this.clock.nowMs();
     return this.runInTransaction((db) => {
+      const activeLeaseId = this.assertActiveLease(db);
       const rows = db
         .prepare(
           `SELECT job_id, request_id, host_id, tool_name, domain, status, summary,
-                  artifact_refs_json, approval_id, error_message, created_at, updated_at, expires_at, traceparent, git_receipt_json, verification_receipt_json
+                  artifact_refs_json, approval_id, error_message, created_at, updated_at, expires_at,
+                  traceparent, git_receipt_json, verification_receipt_json,
+                  lease_owner, lease_expires_at, heartbeat_at, attempt, fencing_epoch,
+                  checkpoint_seq, checkpoint_json
            FROM remote_tasks
            WHERE status IN ('queued', 'running', 'waiting_approval')
              AND expires_at IS NOT NULL
@@ -1948,6 +2844,20 @@ export class SqliteBrainStore implements BrainStore {
 
       const expired: RemoteTask[] = [];
       for (const row of rows) {
+        // F4: an expired task row whose lease is orphaned/expired/owned by
+        // another worker must not roll back the whole sweep. Skip it with a
+        // warning; only rows currently fenced to this active lease are mutated.
+        const leaseExpiresAtMs = row.lease_expires_at ? Date.parse(row.lease_expires_at) : NaN;
+        if (
+          row.lease_owner !== activeLeaseId ||
+          !Number.isFinite(leaseExpiresAtMs) ||
+          leaseExpiresAtMs <= nowMs
+        ) {
+          console.warn(
+            `[brain-store] expireStaleRemoteTasks skipped ${row.job_id}: remote task lease is not owned by the active worker or is expired`,
+          );
+          continue;
+        }
         const current = this.mapRemoteTaskRow(row);
         const updated = RemoteTaskSchema.parse({
           ...current,
@@ -1955,11 +2865,37 @@ export class SqliteBrainStore implements BrainStore {
           errorMessage: reason,
           updatedAt: nowIso,
         });
-        db.prepare(
+        const res = db.prepare(
           `UPDATE remote_tasks
            SET status = ?, error_message = ?, updated_at = ?
-           WHERE job_id = ?`,
-        ).run(updated.status, updated.errorMessage ?? null, updated.updatedAt, updated.jobId);
+           WHERE job_id = ? AND lease_owner = ? AND fencing_epoch = ? AND status = ?`,
+        ).run(
+          updated.status,
+          updated.errorMessage ?? null,
+          updated.updatedAt,
+          updated.jobId,
+          activeLeaseId,
+          row.fencing_epoch,
+          row.status,
+        );
+        if (Number(res.changes) !== 1) {
+          console.warn(
+            `[brain-store] expireStaleRemoteTasks skipped ${row.job_id}: fencing CAS changed concurrently`,
+          );
+          continue;
+        }
+
+        // AUD-18: converge the linked session and any still-pending approval in
+        // the same transaction so an expired task cannot leave a running
+        // session / open approval behind.
+        if (current.approvalId) {
+          db.prepare(
+            `UPDATE deferred_approvals
+             SET status = 'expired', resolved_at = ?
+             WHERE id = ? AND status = 'pending'`,
+          ).run(nowIso, current.approvalId);
+        }
+        this.reconcileLinkedSessionToTerminal(db, updated, nowIso);
         expired.push(updated);
       }
       return expired;
@@ -1973,7 +2909,10 @@ export class SqliteBrainStore implements BrainStore {
     const row = db
       .prepare(
         `SELECT job_id, request_id, host_id, tool_name, domain, status, summary,
-                artifact_refs_json, approval_id, error_message, created_at, updated_at, expires_at, traceparent, git_receipt_json, verification_receipt_json
+                artifact_refs_json, approval_id, error_message, created_at, updated_at, expires_at,
+                traceparent, git_receipt_json, verification_receipt_json,
+                lease_owner, lease_expires_at, heartbeat_at, attempt, fencing_epoch,
+                checkpoint_seq, checkpoint_json
          FROM remote_tasks WHERE request_id = ?`,
       )
       .get(requestId) as Parameters<SqliteBrainStore['mapRemoteTaskRow']>[0] | undefined;
@@ -1990,6 +2929,44 @@ export class SqliteBrainStore implements BrainStore {
       )
       .get(jobId) as Parameters<SqliteBrainStore['mapAgentSessionRow']>[0] | undefined;
     return row ? this.mapAgentSessionRow(row) : null;
+  }
+
+  /**
+   * AUD-18: mirror a terminal remote-task status onto the linked session inside
+   * the caller's transaction. No-op when the session is missing or already
+   * terminal; the guarded WHERE clause keeps a racing terminal write intact.
+   */
+  private reconcileLinkedSessionToTerminal(
+    db: NodeSqlite.DatabaseSync,
+    task: RemoteTask,
+    nowIso: string,
+  ): { session: AgentSessionRecord | null; reconciled: boolean } {
+    const session = this.getAgentSessionByJobIdWithDb(db, task.jobId);
+    if (!session) return { session: null, reconciled: false };
+    if (isTerminalAgentSessionStatus(session.status)) {
+      return { session, reconciled: false };
+    }
+    const sessionStatus: AgentSessionStatus =
+      task.status === 'completed' || task.status === 'failed' || task.status === 'cancelled'
+        ? task.status
+        : 'failed';
+    db.prepare(
+      `UPDATE agent_sessions
+       SET status = ?, summary = ?, artifact_refs_json = ?, approval_id = ?,
+           error_message = ?, updated_at = ?, ended_at = ?
+       WHERE session_id = ? AND status NOT IN ('completed', 'failed', 'cancelled')`,
+    ).run(
+      sessionStatus,
+      task.summary,
+      JSON.stringify(task.artifactRefs),
+      task.approvalId ?? null,
+      task.errorMessage ?? null,
+      nowIso,
+      session.endedAt ?? nowIso,
+      session.sessionId,
+    );
+    const updated = this.getAgentSessionByJobIdWithDb(db, task.jobId);
+    return { session: updated ?? session, reconciled: true };
   }
 
   private mapRemoteTaskRow(row: {
@@ -2009,6 +2986,13 @@ export class SqliteBrainStore implements BrainStore {
     traceparent: string | null;
     git_receipt_json: string | null;
     verification_receipt_json: string | null;
+    lease_owner: string | null;
+    lease_expires_at: string | null;
+    heartbeat_at: string | null;
+    attempt: number;
+    fencing_epoch: number;
+    checkpoint_seq: number;
+    checkpoint_json: string | null;
   }): RemoteTask {
     return RemoteTaskSchema.parse({
       jobId: row.job_id,
@@ -2030,6 +3014,8 @@ export class SqliteBrainStore implements BrainStore {
       createdAt: row.created_at,
       updatedAt: row.updated_at,
       expiresAt: row.expires_at,
+      attempt: row.attempt,
+      checkpointSeq: row.checkpoint_seq,
       traceparent: row.traceparent ?? undefined,
     });
   }
@@ -2045,6 +3031,7 @@ export class SqliteBrainStore implements BrainStore {
   ): void {
     const validated = OutboxMessageSchema.parse(message);
     const db = this.getDb();
+    this.assertActiveLease(db);
     db.prepare(
       `INSERT INTO outbox_messages (
         id, channel, priority, content, suggested_moment, metadata_json, status, dedup_key, created_at, dispatched_at
@@ -2118,8 +3105,15 @@ export class SqliteBrainStore implements BrainStore {
     return row ? (JSON.parse(row.value_json) as T) : null;
   }
 
+  public hasSystemState(key: string): boolean {
+    const db = this.getDb();
+    const row = db.prepare('SELECT 1 AS ok FROM system_state WHERE key = ?').get(key);
+    return Boolean(row);
+  }
+
   public setSystemState(key: string, value: unknown): void {
     const db = this.getDb();
+    this.assertActiveLease(db);
     const nowIso = this.clock.nowIso();
     db.prepare(
       `INSERT INTO system_state (key, value_json, updated_at)
@@ -2130,6 +3124,7 @@ export class SqliteBrainStore implements BrainStore {
 
   public deleteSystemState(key: string): void {
     const db = this.getDb();
+    this.assertActiveLease(db);
     db.prepare('DELETE FROM system_state WHERE key = ?').run(key);
   }
 
@@ -2165,6 +3160,7 @@ export class SqliteBrainStore implements BrainStore {
 
   public appendConversationTurn(turn: ConversationTurn, maxRows = 100): void {
     this.runInTransaction((db) => {
+      this.assertActiveLease(db);
       db.prepare(
         `INSERT OR REPLACE INTO conversation_turns (id, role, channel, content, created_at)
          VALUES (?, ?, ?, ?, ?)`,
@@ -2232,6 +3228,7 @@ export class SqliteBrainStore implements BrainStore {
     outputTokens: number,
   ): DailyTokenUsage {
     return this.runInTransaction((db) => {
+      this.assertActiveLease(db);
       const row = db
         .prepare('SELECT value_json FROM system_state WHERE key = ?')
         .get('daily_token_budget') as { value_json: string } | undefined;
@@ -2269,6 +3266,7 @@ export class SqliteBrainStore implements BrainStore {
 
   public markInboxEventTainted(eventId: string): void {
     const db = this.getDb();
+    this.assertActiveLease(db);
     db.prepare('UPDATE inbox_events SET tainted = 1 WHERE id = ?').run(eventId);
   }
 
@@ -2321,6 +3319,7 @@ export class SqliteBrainStore implements BrainStore {
     const searchTokens = tokenizeForFtsIndex(`${input.summary}\n${input.content}\n${createdAt}`);
 
     return this.runInTransaction((db) => {
+      this.assertActiveLease(db);
       const existing = db
         .prepare('SELECT * FROM episodes WHERE id = ?')
         .get(id) as Parameters<SqliteBrainStore['mapEpisodeRow']>[0] | undefined;
@@ -2503,6 +3502,7 @@ export class SqliteBrainStore implements BrainStore {
       `${note.title}\n${note.summary}\n${note.tags.join(' ')}\n${note.content}`,
     );
     this.runInTransaction((db) => {
+      this.assertActiveLease(db);
       db.prepare('DELETE FROM user_notes_fts WHERE slug = ?').run(note.slug);
       db.prepare(
         `INSERT INTO user_notes_fts (slug, title, summary, tags_json, search_tokens)
@@ -2526,6 +3526,7 @@ export class SqliteBrainStore implements BrainStore {
 
   public deleteUserNoteFts(slug: string): void {
     this.runInTransaction((db) => {
+      this.assertActiveLease(db);
       db.prepare('DELETE FROM user_notes_fts WHERE slug = ?').run(slug);
       const row = db
         .prepare('SELECT value_json FROM system_state WHERE key = ?')
@@ -2650,7 +3651,8 @@ export class SqliteBrainStore implements BrainStore {
     const confidence = Math.max(0, Math.min(1, input.confidence ?? 0.85));
     const updatedAt = input.updatedAt ?? this.clock.nowIso();
 
-    return this.runInTransaction(() => {
+    return this.runInTransaction((db) => {
+      this.assertActiveLease(db);
       const existingRow = this.prepareCached(
         'SELECT * FROM mental_state_slots WHERE character_id = ? AND slot_key = ?',
       ).get(characterId, input.slotKey) as
@@ -2795,6 +3797,7 @@ export class SqliteBrainStore implements BrainStore {
   ): MentalStateSlotRecord | null {
     const nowIso = this.clock.nowIso();
     return this.runInTransaction((db) => {
+      this.assertActiveLease(db);
       const row = this.prepareCached('SELECT * FROM mental_state_slots WHERE id = ?').get(
         slotId,
       ) as Parameters<SqliteBrainStore['mapMentalSlotRow']>[0] | undefined;
@@ -2881,6 +3884,11 @@ export class SqliteBrainStore implements BrainStore {
 
   public upsertAgentSession(record: AgentSessionRecord): AgentSessionRecord {
     const validated = AgentSessionRecordSchema.parse(record);
+    const db = this.getDb();
+    const activeLeaseId = this.assertActiveLease(db);
+    if (validated.jobId) {
+      this.assertRemoteTaskLeaseIfExists(db, validated.jobId, activeLeaseId);
+    }
     this.prepareCached(
       `INSERT INTO agent_sessions (
         session_id, job_id, request_id, host_id, mode, status,
@@ -2977,12 +3985,17 @@ export class SqliteBrainStore implements BrainStore {
     sessionId: string,
     patch: AgentSessionFastPathPatch,
   ): AgentSessionRecord | null {
+    const db = this.getDb();
+    const activeLeaseId = this.assertActiveLease(db);
     const row = this.prepareCached('SELECT * FROM agent_sessions WHERE session_id = ?').get(
       sessionId,
     ) as Parameters<SqliteBrainStore['mapAgentSessionRow']>[0] | undefined;
     if (!row) return null;
 
     const existing = this.mapAgentSessionRow(row);
+    if (existing.jobId) {
+      this.assertRemoteTaskLeaseIfExists(db, existing.jobId, activeLeaseId);
+    }
     if (isTerminalAgentSessionStatus(existing.status)) {
       return existing;
     }
@@ -3107,7 +4120,8 @@ export class SqliteBrainStore implements BrainStore {
       ? Math.max(0, Math.floor(deltaCostUsdMicros))
       : 0;
 
-    return this.runInTransaction(() => {
+    return this.runInTransaction((db) => {
+      this.assertActiveLease(db);
       this.incrementDailyUsd(dateStr, delta);
 
       const row = this.prepareCached(
@@ -3123,6 +4137,7 @@ export class SqliteBrainStore implements BrainStore {
   }
 
   public upsertExternalAsyncJob(record: StoredExternalAsyncJob): void {
+    this.assertActiveLease(this.getDb());
     this.prepareCached(
       `INSERT INTO external_async_jobs (
          job_id, driver_id, phase, provider_task_id, region,
@@ -3274,7 +4289,8 @@ export class SqliteBrainStore implements BrainStore {
         : 0;
     const nowIso = this.clock.nowIso();
 
-    return this.runInTransaction(() => {
+    return this.runInTransaction((db) => {
+      this.assertActiveLease(db);
       this.prepareCached(
         `INSERT INTO daily_media_usage (
            date_str, media_kind, seconds, count, cost_usd_micros, updated_at

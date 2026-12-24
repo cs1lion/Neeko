@@ -13,6 +13,7 @@ it('keeps cancellation terminal, marks lost coding sessions interrupted idempote
     modelId: 'fake',
     baseUrl: 'http://127.0.0.1',
     verifierUrl: 'http://127.0.0.1/verify',
+    verifierToken: 'verifier-test-token-0123456789abcdef',
     pricing: { input: 1, output: 2 },
     maxTokens: 512,
     budgetUsd: 1,
@@ -86,21 +87,36 @@ it('rejects non-positive budget, pricing, or maxTokens', () => {
   try {
     expect(() => withPiCoding(inner, root, {
       stateDir: root, repoRoot: root, modelId: 'fake', baseUrl: 'http://127.0.0.1',
-      verifierUrl: 'http://127.0.0.1/verify', pricing: { input: 0, output: 2 }, maxTokens: 512, budgetUsd: 1,
+      verifierUrl: 'http://127.0.0.1/verify', verifierToken: 'verifier-test-token-0123456789abcdef', pricing: { input: 0, output: 2 }, maxTokens: 512, budgetUsd: 1,
     })).toThrow(/positive/i);
     expect(() => withPiCoding(inner, root, {
       stateDir: root, repoRoot: root, modelId: 'fake', baseUrl: 'http://127.0.0.1',
-      verifierUrl: 'http://127.0.0.1/verify', pricing: { input: 1, output: 2 }, maxTokens: 0, budgetUsd: 1,
+      verifierUrl: 'http://127.0.0.1/verify', verifierToken: 'verifier-test-token-0123456789abcdef', pricing: { input: 1, output: 2 }, maxTokens: 0, budgetUsd: 1,
     })).toThrow(/positive/i);
     expect(() => withPiCoding(inner, root, {
       stateDir: root, repoRoot: root, modelId: 'fake', baseUrl: 'http://127.0.0.1',
-      verifierUrl: 'http://127.0.0.1/verify', pricing: { input: 1, output: 2 }, maxTokens: 512, budgetUsd: -1,
+      verifierUrl: 'http://127.0.0.1/verify', verifierToken: 'verifier-test-token-0123456789abcdef', pricing: { input: 1, output: 2 }, maxTokens: 512, budgetUsd: -1,
     })).toThrow(/positive/i);
   } finally {
     void inner.close();
     rmSync(root, { recursive: true, force: true, maxRetries: 3 });
   }
 });
+it('rejects a PiCoding config without a verifier token (T9 / D-03)', () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'pi-coding-token-'));
+  const inner = new PiDurableSessionDriver({ workspaceRoot: root, dbPath: path.join(root, 'pi.sqlite') });
+  try {
+    expect(() => withPiCoding(inner, root, {
+      stateDir: root, repoRoot: root, modelId: 'fake', baseUrl: 'http://127.0.0.1',
+      verifierUrl: 'http://127.0.0.1/verify', verifierToken: '',
+      pricing: { input: 1, output: 2 }, maxTokens: 512, budgetUsd: 1,
+    })).toThrow(/verifier token/i);
+  } finally {
+    void inner.close();
+    rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
 it('fails closed when research config is invalid while passing role=research through to pi-durable', async () => {
   const { execFileSync } = await import('node:child_process');
   const { mkdirSync, writeFileSync } = await import('node:fs');
@@ -148,6 +164,7 @@ it('fails closed when research config is invalid while passing role=research thr
     modelId: 'fake',
     baseUrl: `${loopbackBase}/v1`,
     verifierUrl: `${loopbackBase}/verify`,
+    verifierToken: 'verifier-test-token-0123456789abcdef',
     pricing: { input: 1, output: 2 },
     maxTokens: 512,
     budgetUsd: 1,

@@ -1,7 +1,22 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
 import http from 'node:http';
 import path from 'node:path';
 import { z } from 'zod';
 import { verifyCodingProject } from './coding-project.js';
+
+export const MIN_VERIFIER_TOKEN_LENGTH = 16;
+
+function verifierTokenDigest(token: string): Buffer {
+  return createHash('sha256').update(token).digest();
+}
+
+function isAuthorizedRequest(req: http.IncomingMessage, expectedDigest: Buffer): boolean {
+  const header = req.headers.authorization;
+  if (typeof header !== 'string' || !header.startsWith('Bearer ')) return false;
+  const provided = header.slice('Bearer '.length).trim();
+  if (provided.length === 0) return false;
+  return timingSafeEqual(verifierTokenDigest(provided), expectedDigest);
+}
 
 const request = z.object({
   jobId: z.string().regex(/^job_\d+_[a-f0-9]{8}$/),
@@ -68,8 +83,13 @@ export async function requestVerification(
   jobId: string,
   baseSha: string,
   signal: AbortSignal,
+  token: string,
   options: VerificationRequestOptions = {},
 ) {
+  const trimmedToken = typeof token === 'string' ? token.trim() : '';
+  if (trimmedToken.length < MIN_VERIFIER_TOKEN_LENGTH) {
+    throw new Error('verifier_token_required');
+  }
   const busyRetryTimeoutMs = nonNegativeFinite(
     options.busyRetryTimeoutMs,
     DEFAULT_BUSY_RETRY_TIMEOUT_MS,
@@ -89,7 +109,8 @@ export async function requestVerification(
   for (let attempt = 0; ; attempt += 1) {
     signal.throwIfAborted();
     const response = await fetch(url, {
-      method: 'POST', redirect: 'error', signal, headers: {'content-type': 'application/json'},
+      method: 'POST', redirect: 'error', signal,
+      headers: {'content-type': 'application/json', authorization: `Bearer ${trimmedToken}`},
       body: payload,
     });
     if (response.ok) {
@@ -128,10 +149,27 @@ export async function requestVerification(
 }
 
 // Dedicated internal network. The agent cannot supply a command, repository or destination.
-export function createVerifier(options: {repoRoot: string; workspaceRoot: string; commands: string[][]}) {
+// Callers must authenticate with the shared `NEEKO_CODING_VERIFIER_TOKEN` bearer secret (D-03).
+export function createVerifier(options: {
+  repoRoot: string;
+  workspaceRoot: string;
+  commands: string[][];
+  token: string;
+}) {
   const commands = commandsSchema.parse(options.commands);
+  const token = typeof options.token === 'string' ? options.token.trim() : '';
+  if (token.length < MIN_VERIFIER_TOKEN_LENGTH) {
+    throw new Error(
+      `coding-verifier requires a token of at least ${MIN_VERIFIER_TOKEN_LENGTH} characters (NEEKO_CODING_VERIFIER_TOKEN)`,
+    );
+  }
+  const expectedDigest = verifierTokenDigest(token);
   const active = new Set<string>();
   return http.createServer(async (req, res) => {
+    if (!isAuthorizedRequest(req, expectedDigest)) {
+      res.writeHead(401, {'content-type': 'text/plain'}).end('unauthorized');
+      return;
+    }
     if (req.url === '/health' && req.method === 'GET') { res.end('ok'); return; }
     if (req.url !== '/verify' || req.method !== 'POST') { res.writeHead(404).end(); return; }
     const controller = new AbortController();

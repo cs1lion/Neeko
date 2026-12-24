@@ -9,6 +9,7 @@ import { GovernedBrain } from '../governed-brain.js';
 import type { McpRpcClient } from '../tools/mcp-client.js';
 import { McpActionPlugin } from '../tools/mcp-plugin.js';
 import { OwnerReportActionPlugin } from '../tools/owner-report-plugin.js';
+import { acquireTestLease } from './test-lease.js';
 
 describe('owner.send_report & takeoverUrl support', () => {
   const tempDirs: string[] = [];
@@ -24,6 +25,7 @@ describe('owner.send_report & takeoverUrl support', () => {
     tempDirs.push(dir);
     const store = new SqliteBrainStore({ dbPath: path.join(dir, 'brain.sqlite') });
     store.init();
+    acquireTestLease(store);
     try {
       expect(store.inspectPragmas().userVersion).toBeGreaterThanOrEqual(11);
       const url = 'https://box.simular.ai/live/session-abc?view=qr';
@@ -108,6 +110,7 @@ describe('owner.send_report & takeoverUrl support', () => {
       soulLoader: async () => ({ loaded: true, content: 'Neeko soul', path: 'soul/CORE.md' }),
       toolRoutingLoader: async () => ({ loaded: true, content: '', path: 'soul/ops/tool-routing.md' }),
     });
+    await brain.start();
     const emitted: Array<{ kind: string; message?: { metadata?: Record<string, unknown> } }> = [];
     brain.onDelta((events) => {
       for (const ev of events) {
@@ -157,6 +160,7 @@ describe('owner.send_report & takeoverUrl support', () => {
         feishuVoiceEmotion: 'happy',
       });
     } finally {
+      await brain.stop();
       brainStore.close();
     }
   });

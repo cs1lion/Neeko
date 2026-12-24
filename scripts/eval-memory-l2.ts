@@ -333,6 +333,8 @@ function createSnapshotStore(
   const clock = createFixedClock(atIso);
   const store = new SqliteBrainStore({ dbPath: ':memory:', clock });
   store.init();
+  const leaseId = store.acquireLease('eval-memory-l2', 24 * 60 * 60 * 1000);
+  if (!leaseId) throw new Error('Failed to acquire offline eval lease');
   const episodesBefore: TimelineRow[] = [];
   for (const ep of timeline) {
     if (Date.parse(ep.createdAt) >= atMs) break;

@@ -1,0 +1,30 @@
+COMMAND: pnpm lint:arch
+WORKTREE: <linux-worktree>
+COMMIT_BEFORE: 92b87e4fd94b3a87dcf310c77a62de1782c87640
+OS: Linux 6.18.58.1-microsoft-standard-WSL2 x86_64 GNU/Linux cpus=16
+NODE: v22.24.0
+PNPM: 11.21.0
+START: 2026-12-23T13:07:47.777Z
+---STDOUT---
+
+ RUN  v3.2.7 <linux-worktree>
+
+ ✓ tests/architecture/invariants.test.ts (14 tests) 3002ms
+   ✓ Monorepo architecture invariants > Rule 1: zero AI vendor SDK dependencies or imports across all packages and apps  1146ms
+   ✓ Monorepo architecture invariants > Rule 4: @neeko/telemetry and @opentelemetry/* are server-only and @opentelemetry/api stays pinned to 1.9.0  490ms
+   ✓ Monorepo architecture invariants > Rule 6: zero explicit `any` types in non-test package/app TypeScript sources  642ms
+
+ Test Files  1 passed (1)
+      Tests  14 passed (14)
+   Start at  21:07:48
+   Duration  4.05s (transform 124ms, setup 0ms, collect 547ms, tests 3.00s, environment 0ms, prepare 96ms)
+
+
+---STDERR---
+$ vitest run tests/architecture/invariants.test.ts
+
+---FOOTER---
+EXIT_CODE=0
+COMMIT_AFTER: 92b87e4fd94b3a87dcf310c77a62de1782c87640
+STATUS_PORCELAIN_COUNT: 0
+END: 2026-12-23T13:07:53.156Z

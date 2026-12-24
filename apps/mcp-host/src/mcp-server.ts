@@ -61,6 +61,7 @@ export function buildHostMcpServer(jobManager: JobManager): McpServer {
         arguments: z.record(z.string(), z.unknown()).optional(),
         callbackUrl: z.string().url().optional(),
         ttlMs: z.number().int().positive().optional(),
+        attempt: z.number().int().positive().optional(),
         traceparent: TraceparentSchema.optional(),
       },
       annotations: { readOnlyHint: false, destructiveHint: false },
@@ -82,6 +83,7 @@ export function buildHostMcpServer(jobManager: JobManager): McpServer {
         arguments: raw.arguments ?? {},
         ...(typeof raw.callbackUrl === 'string' ? { callbackUrl: raw.callbackUrl } : {}),
         ...(typeof raw.ttlMs === 'number' ? { ttlMs: raw.ttlMs } : {}),
+        ...(typeof raw.attempt === 'number' ? { attempt: raw.attempt } : {}),
         ...(traceparent ? { traceparent } : {}),
       });
       const accepted = jobManager.submit({
@@ -92,12 +94,15 @@ export function buildHostMcpServer(jobManager: JobManager): McpServer {
         callbackUrl: input.callbackUrl,
         ttlMs: input.ttlMs,
         traceparent: input.traceparent,
+        attempt: input.attempt,
       });
       return jsonResult({
         jobId: accepted.jobId,
         requestId: accepted.requestId,
         status: accepted.status,
         acceptedAt: accepted.acceptedAt,
+        attempt: accepted.attempt,
+        checkpointSeq: accepted.checkpointSeq,
       });
     },
   );
@@ -144,6 +149,8 @@ export function buildHostMcpServer(jobManager: JobManager): McpServer {
           : {}),
         ...(job.gitReceipt ? { gitReceipt: job.gitReceipt } : {}),
         ...(job.verificationReceipt ? { verificationReceipt: job.verificationReceipt } : {}),
+        ...(job.attempt !== undefined ? { attempt: job.attempt } : {}),
+        ...(job.checkpointSeq !== undefined ? { checkpointSeq: job.checkpointSeq } : {}),
         updatedAt: job.updatedAt,
       });
     },

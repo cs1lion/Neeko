@@ -22,8 +22,9 @@ import {
   type SelfEvoTriggerInput,
   type UnifiedProjectionBusPort,
 } from '@neeko/protocol';
-import type { SqliteBrainStore } from './brain-store.js';
+import type { SqliteBrainStore, StoredApprovalRecord } from './brain-store.js';
 import {
+  SELF_EVO_START_APPROVAL_ACTION_TYPE,
   assertSelfEvoDiffAllowed,
   classifySelfEvoTier,
   evaluateTaintFirewall,
@@ -42,6 +43,51 @@ const RUNS_STATE_KEY = 'self_evo:runs';
 const DAILY_USD_KEY_PREFIX = 'self_evo:daily_usd:';
 const LAST_FAILURE_AT_KEY = 'self_evo:last_failure_at';
 const SELF_EVO_BRANCH_PREFIX = 'neeko-evo/';
+const SELF_EVO_L3_APPROVAL_KIND = 'self_evo_l3';
+
+export interface SelfEvoStartApprovalArgs {
+  readonly runId: string;
+  readonly tier: SelfEvoTier;
+  readonly targetPaths: readonly string[];
+  readonly summary: string;
+}
+
+/** Canonical SHA-256 digest frozen into L3 DeferredApproval payload_json. */
+export function computeSelfEvoStartArgsSha256(args: SelfEvoStartApprovalArgs): string {
+  const canonical = JSON.stringify({
+    runId: args.runId,
+    tier: args.tier,
+    targetPaths: [...args.targetPaths],
+    summary: args.summary,
+  });
+  return crypto.createHash('sha256').update(canonical, 'utf8').digest('hex');
+}
+
+function isSha256Hex(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+}
+
+function parseFrozenSelfEvoStartArgs(raw: unknown): SelfEvoStartApprovalArgs | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return null;
+  }
+  const obj = raw as Record<string, unknown>;
+  if (
+    typeof obj.runId !== 'string' ||
+    (obj.tier !== 'L1' && obj.tier !== 'L2' && obj.tier !== 'L3' && obj.tier !== 'L4') ||
+    !Array.isArray(obj.targetPaths) ||
+    !obj.targetPaths.every((item) => typeof item === 'string') ||
+    typeof obj.summary !== 'string'
+  ) {
+    return null;
+  }
+  return {
+    runId: obj.runId,
+    tier: obj.tier,
+    targetPaths: obj.targetPaths as string[],
+    summary: obj.summary,
+  };
+}
 
 export interface SelfEvoStartDevRequest {
   readonly runId: string;
@@ -116,7 +162,6 @@ export interface DetectAndProposeResult {
 }
 
 export interface StartDevRunOptions {
-  readonly ownerApproved?: boolean;
   readonly approvalId?: string;
 }
 
@@ -264,7 +309,50 @@ export class SelfEvoOrchestrator {
     if (!canTransitionSelfEvoState('DETECTED', 'PROPOSED')) {
       throw new Error('Invalid state transition: DETECTED -> PROPOSED');
     }
-    const proposed = makeBaseRun('PROPOSED', null);
+
+    // L3 proposals freeze their start arguments into a control-plane DeferredApproval.
+    // The approval is consumed only by startDevRun (never by generic approval_decision).
+    let approvalId: string | null = null;
+    if (tier === 'L3') {
+      approvalId = `appr_self_evo_${crypto.randomUUID()}`;
+      const frozenArgs: SelfEvoStartApprovalArgs = {
+        runId,
+        tier,
+        targetPaths,
+        summary: input.summary,
+      };
+      const argsSha256 = computeSelfEvoStartArgsSha256(frozenArgs);
+      this.brainStore.createApproval({
+        id: approvalId,
+        actionType: SELF_EVO_START_APPROVAL_ACTION_TYPE,
+        target: runId,
+        summary: `Approve L3 self-evo run: ${input.title}`.slice(0, 500),
+        riskLevel: 'high',
+        status: 'pending',
+        actionInvocation: {
+          actionName: SELF_EVO_START_APPROVAL_ACTION_TYPE,
+          arguments: {
+            runId,
+            tier,
+            targetPaths: [...targetPaths],
+            summary: input.summary,
+          },
+        },
+        taskProgressId: null,
+        sourceEventId: null,
+        requestedAt: nowIso,
+        payload: {
+          kind: SELF_EVO_L3_APPROVAL_KIND,
+          runId,
+          tier,
+          argsSha256,
+        },
+      });
+    }
+    const proposed = SelfEvoRunRecordSchema.parse({
+      ...makeBaseRun('PROPOSED', null),
+      approvalId,
+    });
     this.upsertRun(proposed);
     this.emitProjection(proposed);
     return { accepted: true, run: proposed };
@@ -296,13 +384,40 @@ export class SelfEvoOrchestrator {
       throw new Error(startFuseFailure);
     }
 
-    // L3 requires explicit owner approval (DeferredApproval gate)
-    if (run.tier === 'L3' && opts?.ownerApproved !== true) {
-      throw new Error('l3_owner_approval_required');
+    // L3 requires a real pending DeferredApproval bound to frozen argsSha256.
+    let claimedApprovalId: string | null = null;
+    if (run.tier === 'L3') {
+      const approvalId = opts?.approvalId?.trim() ?? '';
+      if (approvalId.length === 0) {
+        throw new Error('l3_owner_approval_required');
+      }
+      const approval = this.brainStore.getApproval(approvalId);
+      if (!approval) {
+        throw new Error('l3_approval_not_found');
+      }
+      this.assertL3ApprovalBinding(run, approvalId, approval);
+      if (approval.status !== 'pending') {
+        throw new Error(`l3_approval_not_usable:${approval.status}`);
+      }
+      if (!this.brainStore.claimApprovalForExecution(approvalId, this.clock.nowIso())) {
+        throw new Error('l3_approval_not_usable:claim_failed');
+      }
+      claimedApprovalId = approvalId;
+    } else if ((opts?.approvalId?.trim() ?? '').length > 0) {
+      throw new Error('approval_not_applicable_for_non_l3');
     }
 
     const branchName = `${SELF_EVO_BRANCH_PREFIX}${runId}`;
     if (branchName === 'main') {
+      if (claimedApprovalId) {
+        this.brainStore.finalizeApproval(
+          claimedApprovalId,
+          'failed',
+          this.clock.nowIso(),
+          undefined,
+          'pr_only_target_branch_required',
+        );
+      }
       this.abortRun(runId, 'pr_only_target_branch_required', { recordCooldown: true });
       throw new Error('pr_only_target_branch_required');
     }
@@ -352,16 +467,83 @@ export class SelfEvoOrchestrator {
         branchName: actualBranchName,
         worktreePath,
         jobId: execResult.jobId,
-        ownerApproved: opts?.ownerApproved === true ? true : run.ownerApproved,
-        approvalId: opts?.approvalId ?? run.approvalId,
+        // Server-derived audit marker: L3 only becomes ownerApproved by consuming
+        // a verified approval; L1/L2 preserve the pre-existing value (false).
+        ownerApproved: run.tier === 'L3' ? true : run.ownerApproved,
+        approvalId: run.approvalId,
         updatedAt: nowIso,
       });
       this.upsertRun(updated);
       this.emitProjection(updated);
+      if (claimedApprovalId) {
+        this.brainStore.finalizeApproval(
+          claimedApprovalId,
+          'executed',
+          nowIso,
+          `self_evo_run_started:${runId}`,
+        );
+      }
       return updated;
+    } catch (err) {
+      if (claimedApprovalId) {
+        this.brainStore.finalizeApproval(
+          claimedApprovalId,
+          'failed',
+          this.clock.nowIso(),
+          undefined,
+          err instanceof Error ? err.message : String(err),
+        );
+      }
+      throw err;
     } finally {
       this.inFlightStartDevCount -= 1;
       this.inFlightRunIds.delete(runId);
+    }
+  }
+
+  private assertL3ApprovalBinding(
+    run: SelfEvoRunRecord,
+    approvalId: string,
+    approval: StoredApprovalRecord,
+  ): void {
+    if (run.approvalId !== approvalId) {
+      throw new Error('l3_approval_binding_mismatch');
+    }
+    if (approval.actionType !== SELF_EVO_START_APPROVAL_ACTION_TYPE) {
+      throw new Error('l3_approval_action_type_mismatch');
+    }
+    if (approval.target !== run.runId) {
+      throw new Error('l3_approval_target_mismatch');
+    }
+    const payload = approval.payload;
+    if (
+      !payload ||
+      payload.kind !== SELF_EVO_L3_APPROVAL_KIND ||
+      payload.runId !== run.runId ||
+      payload.tier !== run.tier ||
+      !isSha256Hex(payload.argsSha256)
+    ) {
+      throw new Error('l3_approval_payload_invalid');
+    }
+    if (approval.actionInvocation.actionName !== SELF_EVO_START_APPROVAL_ACTION_TYPE) {
+      throw new Error('l3_approval_action_type_mismatch');
+    }
+    const frozenArgs = parseFrozenSelfEvoStartArgs(approval.actionInvocation.arguments);
+    if (!frozenArgs) {
+      throw new Error('l3_approval_args_invalid');
+    }
+    const frozenDigest = computeSelfEvoStartArgsSha256(frozenArgs);
+    if (frozenDigest !== payload.argsSha256) {
+      throw new Error('l3_approval_args_digest_mismatch');
+    }
+    const currentDigest = computeSelfEvoStartArgsSha256({
+      runId: run.runId,
+      tier: run.tier,
+      targetPaths: run.targetPaths,
+      summary: run.summary,
+    });
+    if (currentDigest !== payload.argsSha256) {
+      throw new Error('l3_approval_args_digest_mismatch');
     }
   }
 

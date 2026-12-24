@@ -1,3 +1,4 @@
+import { acquireTestLease } from './test-lease.js';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -184,6 +185,7 @@ async function setupHarness(): Promise<Harness> {
     autoMigrateFromBrain: false,
   });
   store.init();
+  acquireTestLease(store);
   const host = new SelfDevControlPlaneDouble();
   const projectionBus = new UnifiedProjectionBus();
   const milestones: SessionMilestoneEvent[] = [];

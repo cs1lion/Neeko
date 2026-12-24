@@ -1,3 +1,4 @@
+import { acquireTestLease, TEST_LEASE_TTL_MS } from './test-lease.js';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -54,6 +55,7 @@ describe('Wave 4.1 (#72): 0ms greeting Tool-Brain skip & single-turn approval de
     await memoryStore.init();
     const brainStore = new SqliteBrainStore({ dbPath: ':memory:', clock });
     brainStore.init();
+    const preStartLease = acquireTestLease(brainStore);
 
     const slot = brainStore.upsertMentalStateSlot({
       characterId: 'neeko',
@@ -112,12 +114,14 @@ describe('Wave 4.1 (#72): 0ms greeting Tool-Brain skip & single-turn approval de
     };
 
     const brain = new GovernedBrain({
+      leaseTtlMs: TEST_LEASE_TTL_MS,
       brainStore,
       memoryStore,
       clock,
       reasoningProvider: spyReasoning,
       personaProvider: spyPersona,
     });
+    brainStore.releaseLease(preStartLease);
     await brain.start();
     brainsToStop.push(brain);
 
@@ -227,6 +231,7 @@ describe('Wave 4.1 (#72): 0ms greeting Tool-Brain skip & single-turn approval de
     };
 
     const brain = new GovernedBrain({
+      leaseTtlMs: TEST_LEASE_TTL_MS,
       brainStore,
       memoryStore,
       clock,

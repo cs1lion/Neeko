@@ -1008,6 +1008,8 @@ function buildSnapshot(options: {
   const clock: Clock = createFixedClock(options.nowIso);
   const store = new SqliteBrainStore({ dbPath: ':memory:', clock });
   store.init();
+  const leaseId = store.acquireLease('eval-memory-l3', 24 * 60 * 60 * 1000);
+  if (!leaseId) throw new Error('Failed to acquire offline eval lease');
 
   for (const ep of episodes) {
     store.appendEpisode({

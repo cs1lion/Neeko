@@ -55,10 +55,12 @@ async function createStack(mode: FixtureMode, opts: { allowUnauthenticated?: boo
   const baseSha = git('rev-parse', 'HEAD');
 
   const baseUrl = `${await listen(fixtureModel(mode), cleanup)}/v1`;
+  const verifierToken = 'verifier-test-token-0123456789abcdef';
   const verifierUrl = `${await listen(createVerifier({
     repoRoot,
     workspaceRoot,
     commands: [['node', '-e', "require('assert').equal(require('fs').readFileSync('proof.txt','utf8').trim(),'zero-cost')"]],
+    token: verifierToken,
   }), cleanup)}/verify`;
 
   const hostId = 'neeko-pc';
@@ -94,6 +96,7 @@ async function createStack(mode: FixtureMode, opts: { allowUnauthenticated?: boo
       baseUrl,
       modelId: 'fake',
       verifierUrl,
+      verifierToken,
       pricing: { input: 1, output: 2 },
       maxTokens: 512,
       budgetUsd: opts.budgetUsd ?? 1,
@@ -137,6 +140,7 @@ async function createStack(mode: FixtureMode, opts: { allowUnauthenticated?: boo
 
   const brainStore = new SqliteBrainStore({ dbPath: path.join(root, 'brain.sqlite'), clock: systemClock });
   brainStore.init();
+  brainStore.acquireLease('test-pi-coding-delivery', 24 * 60 * 60 * 1000);
   cleanup.push(async () => brainStore.close());
   const coordinator = new RemoteTaskCoordinator({ brainStore, mcpPlugin, hostId, stalePollAfterMs: 0 });
   const internalToken = randomUUID();

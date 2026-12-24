@@ -1,3 +1,4 @@
+import { acquireTestLease } from './test-lease.js';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -38,6 +39,7 @@ describe('Slice 2 Telemetry Spans & MindMem Seed / DB Unification', () => {
     const clock = createFixedClock('2026-12-06T12:00:00.000Z');
     const brainStore = new SqliteBrainStore({ dbPath: ':memory:', clock });
     brainStore.init();
+    acquireTestLease(brainStore);
 
     const first = seedDefaultMindMemSlotsIfEmpty(brainStore, clock);
     expect(first.seeded).toBe(true);
@@ -61,6 +63,7 @@ describe('Slice 2 Telemetry Spans & MindMem Seed / DB Unification', () => {
     await memoryStore.init();
     const brainStore = new SqliteBrainStore({ dbPath: ':memory:', clock });
     brainStore.init();
+    acquireTestLease(brainStore);
     seedDefaultMindMemSlotsIfEmpty(brainStore, clock);
 
     brainStore.appendEpisode({

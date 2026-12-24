@@ -9,10 +9,10 @@ import {
   FastRecallRequestSchema,
   FastRecallResponseSchema,
   InboxEventSchema,
-  SelfEvoTriggerInputSchema,
   SetLlmModelRequestSchema,
   SimulateEventRequestSchema,
   type LlmModelSelectionState,
+  type SelfEvoTriggerInput,
 } from '@neeko/protocol';
 import { z } from 'zod';
 import type { ModelPoolSnapshot } from '@neeko/model-pool';
@@ -34,12 +34,19 @@ import {
 import type { GovernedBrain, SelfAwarenessView } from './governed-brain.js';
 import type { SelfEvoOrchestrator } from './self-evo-orchestrator.js';
 import type { HostInitSummary } from './host-registry.js';
+import type {
+  AlertRecordState,
+  ApprovalForwardAlertsListResult,
+  RetryApprovalForwardAlertResult,
+  TrustedManualRetryAuthContext,
+} from './remote-task-coordinator.js';
 import {
   InvalidJsonBodyError,
   PayloadTooLargeError,
   readJsonBody,
   sendJson,
   verifyInternalToken,
+  verifyOwnerToken,
 } from './http-utils.js';
 
 export interface BrainHttpServerOptions {
@@ -48,6 +55,8 @@ export interface BrainHttpServerOptions {
   /** Root dir holding generated media artifacts (`<mediaArtifactsRoot>/<jobId>/<file>`). */
   readonly mediaArtifactsRoot?: string;
   readonly internalToken: string;
+  /** T2 owner control-plane credential; when set, A+B mutation routes require it. */
+  readonly ownerToken?: string;
   readonly host?: string;
   readonly port?: number;
   readonly onShutdown?: () => Promise<void> | void;
@@ -63,25 +72,86 @@ export interface BrainHttpServerOptions {
   ) => LlmModelSelectionState | Promise<LlmModelSelectionState>;
   /** Reconnect offline MCP hosts; `force: true` bypasses the retry throttle. */
   readonly onReconnectHosts?: (force: boolean) => Promise<readonly HostInitSummary[]>;
+  /** REV-R2-02: read-only approval-forward alert inspection callback. */
+  readonly listApprovalForwardAlerts?: (filter?: {
+    readonly state?: AlertRecordState;
+  }) => ApprovalForwardAlertsListResult | Promise<ApprovalForwardAlertsListResult>;
+  /** REV-R2-02: authorized manual retry callback (caller receives fixed service identity). */
+  readonly retryApprovalForwardAlert?: (
+    approvalId: string,
+    options: {
+      readonly auth: TrustedManualRetryAuthContext;
+      readonly reason?: string;
+    },
+  ) => RetryApprovalForwardAlertResult | Promise<RetryApprovalForwardAlertResult>;
 }
+
+const VALID_APPROVAL_ALERT_STATES = new Set<string>([
+  'pending_delivery',
+  'dispatching',
+  'handed_off',
+  'delivery_failed',
+  'superseded',
+  'legacy_unverified',
+]);
+
+const ApprovalAlertRetryBodySchema = z
+  .object({
+    reason: z.string().max(300).optional(),
+  })
+  .default({});
 
 const DebugEmotionBodySchema = z.object({
   action: z.enum(['trigger_moment', 'fast_forward_decay', 'reset']),
   momentType: EmotionMomentTypeSchema.optional(),
 });
 
-const SelfEvoProposeBodySchema = z.object({
-  trigger: SelfEvoTriggerInputSchema,
-  title: z.string().min(1).max(256),
-  summary: z.string().min(1).max(4_000),
-  targetPaths: z.array(z.string().min(1)).min(1).max(20),
-});
+const SelfEvoProposeTriggerSchema = z
+  .object({
+    source: z.enum(['owner_instruction', 'telemetry_aggregate']).optional(),
+    summary: z.string().min(1).max(4_000),
+    metricKey: z.string().min(1).max(200).optional(),
+  })
+  .strict();
+
+const SelfEvoProposeBodySchema = z
+  .object({
+    trigger: SelfEvoProposeTriggerSchema,
+    title: z.string().min(1).max(256),
+    summary: z.string().min(1).max(4_000),
+    targetPaths: z.array(z.string().min(1)).min(1).max(20),
+  })
+  .strict();
+
+function deriveSelfEvoTrigger(
+  trigger: z.infer<typeof SelfEvoProposeTriggerSchema>,
+): SelfEvoTriggerInput {
+  const source = trigger.source ?? 'owner_instruction';
+  const metricKeyField = trigger.metricKey !== undefined ? { metricKey: trigger.metricKey } : {};
+  if (source === 'owner_instruction') {
+    return {
+      source,
+      trustLevel: 'owner_trusted',
+      tainted: false,
+      summary: trigger.summary,
+      ...metricKeyField,
+    };
+  }
+  return {
+    source: 'telemetry_aggregate',
+    trustLevel: 'system_aggregate',
+    tainted: false,
+    anonymized: true,
+    summary: trigger.summary,
+    ...metricKeyField,
+  };
+}
 
 const SelfEvoStartBodySchema = z
   .object({
-    ownerApproved: z.boolean().optional(),
     approvalId: z.string().min(1).optional(),
   })
+  .strict()
   .default({});
 
 const SelfEvoOpenPrBodySchema = z.object({
@@ -121,6 +191,38 @@ function safeDecodePathParam(raw: string): string | null {
   }
 }
 
+/**
+ * T2 owner-credential gate: exactly the approved A-class self-evo writes and
+ * B-class Brain control-plane writes. Data-plane POSTs (fast-recall, tick,
+ * inbox, inbox cancel) and all GET routes are intentionally absent.
+ */
+function isOwnerProtectedMutationRoute(method: string, pathname: string): boolean {
+  if (method !== 'POST') {
+    return false;
+  }
+  if (pathname === '/internal/self-evo/propose') {
+    return true;
+  }
+  if (
+    /^\/internal\/self-evo\/runs\/[^/]+\/(?:start|open-pr|mark-merged|mark-deployed-verified|abort)$/.test(
+      pathname,
+    )
+  ) {
+    return true;
+  }
+  if (
+    pathname === '/internal/models' ||
+    pathname === '/internal/simulate' ||
+    pathname === '/internal/debug/emotion' ||
+    pathname === '/internal/debug/dreaming' ||
+    pathname === '/internal/hosts/reconnect' ||
+    pathname === '/internal/shutdown'
+  ) {
+    return true;
+  }
+  return /^\/internal\/approval-forward-alerts\/[^/]+\/retry$/.test(pathname);
+}
+
 export interface SelfAwarenessHttpResponse extends SelfAwarenessView {
   readonly entriesByAxis: Readonly<Record<SelfProfileAxis, readonly SelfProfileEntry[]>>;
   readonly residue: MoodResidue | null;
@@ -133,6 +235,7 @@ export class BrainHttpServer {
   private readonly downloadArtifact: BrainHttpServerOptions['downloadArtifact'];
   private readonly mediaArtifactsRoot: string | null;
   private readonly internalToken: string;
+  private readonly ownerToken: string | null;
   private readonly host: string;
   private readonly port: number;
   private readonly onShutdown?: () => Promise<void> | void;
@@ -143,6 +246,8 @@ export class BrainHttpServer {
     model: string | null,
   ) => LlmModelSelectionState | Promise<LlmModelSelectionState>;
   private readonly onReconnectHosts?: (force: boolean) => Promise<readonly HostInitSummary[]>;
+  private readonly listApprovalForwardAlerts?: BrainHttpServerOptions['listApprovalForwardAlerts'];
+  private readonly retryApprovalForwardAlert?: BrainHttpServerOptions['retryApprovalForwardAlert'];
   private server: http.Server | null = null;
 
   constructor(options: BrainHttpServerOptions) {
@@ -152,6 +257,10 @@ export class BrainHttpServer {
       ? path.resolve(options.mediaArtifactsRoot)
       : null;
     this.internalToken = options.internalToken;
+    this.ownerToken =
+      typeof options.ownerToken === 'string' && options.ownerToken.length > 0
+        ? options.ownerToken
+        : null;
     this.host = options.host ?? '127.0.0.1';
     this.port = options.port ?? 4101;
     this.onShutdown = options.onShutdown;
@@ -160,6 +269,8 @@ export class BrainHttpServer {
     this.getModelSelection = options.getModelSelection;
     this.setPreferredModel = options.setPreferredModel;
     this.onReconnectHosts = options.onReconnectHosts;
+    this.listApprovalForwardAlerts = options.listApprovalForwardAlerts;
+    this.retryApprovalForwardAlert = options.retryApprovalForwardAlert;
   }
 
   public async start(): Promise<{ host: string; port: number; url: string }> {
@@ -206,7 +317,23 @@ export class BrainHttpServer {
       const method = req.method ?? 'GET';
 
       if (!verifyInternalToken(req.headers['x-neeko-internal-token'], this.internalToken)) {
+        console.warn(
+          `[brain][http] unauthorized internal request method=${method} path=${url.pathname}`,
+        );
         sendJson(res, 401, { error: 'Unauthorized internal request' });
+        return;
+      }
+
+      if (
+        this.ownerToken &&
+        isOwnerProtectedMutationRoute(method, url.pathname) &&
+        !verifyOwnerToken(req.headers['x-neeko-owner-token'], this.ownerToken)
+      ) {
+        // Never log the received or expected owner token value.
+        console.warn(
+          `[brain][http] unauthorized owner control-plane request method=${method} path=${url.pathname}`,
+        );
+        sendJson(res, 401, { error: 'Unauthorized owner credential' });
         return;
       }
 
@@ -416,6 +543,116 @@ export class BrainHttpServer {
         return;
       }
 
+      if (method === 'GET' && url.pathname === '/internal/approval-forward-alerts') {
+        const stateParam = url.searchParams.get('state');
+        if (stateParam !== null && !VALID_APPROVAL_ALERT_STATES.has(stateParam)) {
+          sendJson(res, 400, { error: 'Invalid alert state filter' });
+          return;
+        }
+        if (!this.listApprovalForwardAlerts) {
+          sendJson(res, 503, {
+            ledgerStatus: 'storage_error',
+            errorCategory: 'existence_check_unavailable',
+          });
+          return;
+        }
+        try {
+          const result = await this.listApprovalForwardAlerts(
+            stateParam ? { state: stateParam as AlertRecordState } : undefined,
+          );
+          switch (result.ledgerStatus) {
+            case 'ok':
+            case 'missing':
+              sendJson(res, 200, {
+                ledgerStatus: result.ledgerStatus,
+                alerts: result.alerts,
+              });
+              return;
+            case 'corrupt_ledger':
+            case 'storage_error':
+              sendJson(res, 503, {
+                ledgerStatus: result.ledgerStatus,
+                errorCategory: result.errorCategory,
+              });
+              return;
+          }
+        } catch {
+          sendJson(res, 503, {
+            ledgerStatus: 'storage_error',
+            errorCategory: 'ledger_storage_error',
+          });
+        }
+        return;
+      }
+
+      if (
+        method === 'POST' &&
+        url.pathname.startsWith('/internal/approval-forward-alerts/') &&
+        url.pathname.endsWith('/retry')
+      ) {
+        const rawId = url.pathname.slice(
+          '/internal/approval-forward-alerts/'.length,
+          -'/retry'.length,
+        );
+        const approvalId = safeDecodePathParam(rawId);
+        if (!approvalId || approvalId.includes('/') || /[\x00-\x1f\x7f]/.test(approvalId)) {
+          sendJson(res, 400, { error: 'Invalid approval id' });
+          return;
+        }
+        const body = ApprovalAlertRetryBodySchema.parse(await readJsonBody(req));
+        if (!this.retryApprovalForwardAlert) {
+          sendJson(res, 503, {
+            ok: false,
+            status: 'storage_error',
+            approvalId,
+            errorCategory: 'existence_check_unavailable',
+          });
+          return;
+        }
+        // RR-R3-02: shared internal token cannot identify individual human operators.
+        // Never trust `operator` from request body; always bind fixed service identity.
+        const auth: TrustedManualRetryAuthContext = {
+          actorId: 'internal_service_token',
+          authSource: 'x-neeko-internal-token',
+        };
+        try {
+          const result = await this.retryApprovalForwardAlert(approvalId, {
+            auth,
+            ...(body.reason !== undefined ? { reason: body.reason } : {}),
+          });
+          if (result.status === 'rearmed') {
+            sendJson(res, 200, {
+              ok: true,
+              ...result,
+              deliveryBoundary: 'pending_delivery_only_not_user_visible',
+            });
+            return;
+          }
+          if (result.status === 'not_found') {
+            sendJson(res, 404, { ok: false, ...result });
+            return;
+          }
+          if (result.status === 'not_retryable' || result.status === 'conflict') {
+            sendJson(res, 409, { ok: false, ...result });
+            return;
+          }
+          sendJson(res, 503, {
+            ok: false,
+            status: result.status,
+            approvalId: result.approvalId,
+            errorCategory: result.errorCategory,
+          });
+        } catch {
+          sendJson(res, 503, {
+            ok: false,
+            status: 'storage_error',
+            approvalId,
+            errorCategory: 'ledger_storage_error',
+          });
+        }
+        return;
+      }
+
       if (method === 'POST' && url.pathname === '/internal/tick') {
         await this.onReconnectHosts?.(false);
         await this.brain.tick();
@@ -450,7 +687,7 @@ export class BrainHttpServer {
           const body = SelfEvoProposeBodySchema.parse(await readJsonBody(req));
           try {
             const result = selfEvo.detectAndPropose({
-              trigger: body.trigger,
+              trigger: deriveSelfEvoTrigger(body.trigger),
               title: body.title,
               summary: body.summary,
               targetPaths: body.targetPaths,
@@ -486,7 +723,10 @@ export class BrainHttpServer {
 
             if (method === 'POST' && action === 'start') {
               const body = SelfEvoStartBodySchema.parse(await readJsonBody(req));
-              const run = await selfEvo.startDevRun(runId, body);
+              const run = await selfEvo.startDevRun(
+                runId,
+                body.approvalId !== undefined ? { approvalId: body.approvalId } : undefined,
+              );
               sendJson(res, 202, run);
               return;
             }

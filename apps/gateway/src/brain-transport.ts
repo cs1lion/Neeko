@@ -125,6 +125,12 @@ export interface BrainTransport {
 export interface HttpBrainTransportOptions {
   readonly brainBaseUrl: string | (() => string);
   readonly internalToken: string;
+  /**
+   * T2 owner control-plane credential. Sent ONLY by explicit control-plane
+   * mutation methods (setPreferredModel/simulate/debugEmotion/debugDreaming);
+   * never attached by requestJson globally, never on inbox/cancel/fastRecall/GET.
+   */
+  readonly ownerToken?: string;
   readonly wakeController?: BrainWakeController;
   readonly tracer?: Tracer;
   /**
@@ -137,6 +143,7 @@ export interface HttpBrainTransportOptions {
 export class HttpBrainTransport implements BrainTransport {
   private readonly brainBaseUrl: string | (() => string);
   private readonly internalToken: string;
+  private readonly ownerToken: string | null;
   private readonly wakeController: BrainWakeController;
   private readonly tracer?: Tracer;
   private readonly mediaMaxBytes: number;
@@ -144,6 +151,10 @@ export class HttpBrainTransport implements BrainTransport {
   constructor(options: HttpBrainTransportOptions) {
     this.brainBaseUrl = options.brainBaseUrl;
     this.internalToken = options.internalToken;
+    this.ownerToken =
+      typeof options.ownerToken === 'string' && options.ownerToken.length > 0
+        ? options.ownerToken
+        : null;
     this.wakeController = options.wakeController ?? new LocalWakeController();
     this.tracer = options.tracer;
     this.mediaMaxBytes =
@@ -193,13 +204,20 @@ export class HttpBrainTransport implements BrainTransport {
     }
   }
 
-  private async requestJson(path: string, init: RequestInit = {}): Promise<unknown> {
+  private async requestJson(
+    path: string,
+    init: RequestInit = {},
+    options: { readonly ownerCredential?: boolean } = {},
+  ): Promise<unknown> {
     await this.ensureAwakeWithSignal(init.signal);
     const res = await fetch(`${this.getBaseUrl()}${path}`, {
       ...init,
       headers: {
         'content-type': 'application/json',
         'x-neeko-internal-token': this.internalToken,
+        ...(options.ownerCredential === true && this.ownerToken !== null
+          ? { 'x-neeko-owner-token': this.ownerToken }
+          : {}),
         ...(init.headers ?? {}),
       },
     });
@@ -357,10 +375,14 @@ export class HttpBrainTransport implements BrainTransport {
   }
 
   public async setPreferredModel(model: string | null): Promise<LlmModelSelectionState> {
-    const data = await this.requestJson('/internal/models', {
-      method: 'POST',
-      body: JSON.stringify({ model }),
-    });
+    const data = await this.requestJson(
+      '/internal/models',
+      {
+        method: 'POST',
+        body: JSON.stringify({ model }),
+      },
+      { ownerCredential: true },
+    );
     return LlmModelSelectionStateSchema.parse(data);
   }
 
@@ -486,10 +508,14 @@ export class HttpBrainTransport implements BrainTransport {
   }
 
   public async simulate(req: SimulateEventRequest): Promise<{ eventId: string; inserted: boolean }> {
-    const data = (await this.requestJson('/internal/simulate', {
-      method: 'POST',
-      body: JSON.stringify(req),
-    })) as { eventId: string; inserted: boolean };
+    const data = (await this.requestJson(
+      '/internal/simulate',
+      {
+        method: 'POST',
+        body: JSON.stringify(req),
+      },
+      { ownerCredential: true },
+    )) as { eventId: string; inserted: boolean };
     return data;
   }
 
@@ -497,16 +523,24 @@ export class HttpBrainTransport implements BrainTransport {
     action: 'trigger_moment' | 'fast_forward_decay' | 'reset';
     momentType?: EmotionMomentType;
   }): Promise<unknown> {
-    return this.requestJson('/internal/debug/emotion', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
+    return this.requestJson(
+      '/internal/debug/emotion',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+      { ownerCredential: true },
+    );
   }
 
   public async debugDreaming(): Promise<unknown> {
-    return this.requestJson('/internal/debug/dreaming', {
-      method: 'POST',
-      body: JSON.stringify({}),
-    });
+    return this.requestJson(
+      '/internal/debug/dreaming',
+      {
+        method: 'POST',
+        body: JSON.stringify({}),
+      },
+      { ownerCredential: true },
+    );
   }
 }

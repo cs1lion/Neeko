@@ -27,10 +27,21 @@ export interface PageLike {
   close(): Promise<void>;
 }
 
+export interface WebSocketRouteLike {
+  url(): string;
+  connectToServer(): unknown;
+  close(options?: { code?: number; reason?: string }): Promise<void>;
+}
+
 export interface BrowserContextLike {
   newPage(): Promise<PageLike>;
   /** Registers an interception handler; used for per-request SSRF enforcement. */
   route(url: string, handler: (route: RouteLike) => void): Promise<void>;
+  /** Registers a WebSocket interception handler (Playwright >= 1.48). */
+  routeWebSocket(
+    url: string | RegExp | ((url: URL) => boolean),
+    handler: (ws: WebSocketRouteLike) => Promise<void> | void,
+  ): Promise<void>;
   close(): Promise<void>;
 }
 

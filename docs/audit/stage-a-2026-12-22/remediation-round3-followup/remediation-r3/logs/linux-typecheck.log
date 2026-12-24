@@ -1,0 +1,34 @@
+COMMAND: pnpm typecheck
+WORKTREE: <linux-worktree>
+COMMIT_BEFORE: 92b87e4fd94b3a87dcf310c77a62de1782c87640
+OS: Linux 6.18.58.1-microsoft-standard-WSL2 x86_64 GNU/Linux cpus=16
+NODE: v22.24.0
+PNPM: 11.21.0
+START: 2026-12-23T13:07:20.451Z
+---STDOUT---
+[typecheck] PASS apps/rendering-lab (8335ms)
+[typecheck] PASS apps/mcp-host (17685ms)
+[typecheck] PASS packages/memory (9466ms)
+[typecheck] PASS apps/showcase (18186ms)
+[typecheck] PASS apps/brain (18814ms)
+[typecheck] PASS packages/model-pool (2126ms)
+[typecheck] PASS apps/model-gateway (3263ms)
+[typecheck] PASS apps/gateway (22374ms)
+[typecheck] PASS packages/protocol (6344ms)
+[typecheck] PASS packages/rendering-core (3501ms)
+[typecheck] PASS packages/telemetry (2281ms)
+[typecheck] PASS packages/vrm-adapter (3644ms)
+[typecheck] PASS packages/live2d (6901ms)
+[typecheck] PASS apps/client (25178ms)
+[typecheck] PASS tsconfig.scripts.json (26418ms)
+[typecheck] PASS tsconfig.tests.json (26512ms)
+[typecheck] 16/16 targets passed in 26516ms (concurrency=8)
+
+---STDERR---
+$ node scripts/ci/run-typecheck.mjs
+
+---FOOTER---
+EXIT_CODE=0
+COMMIT_AFTER: 92b87e4fd94b3a87dcf310c77a62de1782c87640
+STATUS_PORCELAIN_COUNT: 0
+END: 2026-12-23T13:07:47.753Z

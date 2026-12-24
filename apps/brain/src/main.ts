@@ -7,7 +7,7 @@ import type { SqliteBrainStore } from './brain-store.js';
 import { SplitBrainStore } from './split-brain-store.js';
 import { GovernedBrain } from './governed-brain.js';
 import { BrainHttpServer } from './http-server.js';
-import { resolveInternalToken } from './http-utils.js';
+import { resolveInternalToken, resolveOwnerToken } from './http-utils.js';
 import { createConfiguredProvidersFromEnv } from './openai-compatible-provider.js';
 import { loadPreferredModel, savePreferredModel } from './model-preference-store.js';
 import { recordTurnLlmUsage } from './turn-stats.js';
@@ -71,10 +71,16 @@ async function main(): Promise<void> {
     process.env.NEEKO_DATA_DIR,
     repoRootFromModule(import.meta.url),
   );
+  const importRoots = [path.join(dataRoot, 'imports')];
   const port = Number(process.env.NEEKO_BRAIN_PORT ?? 4101);
   const host = process.env.NEEKO_BRAIN_HOST ?? '127.0.0.1';
   const gatewayUrl = (process.env.NEEKO_GATEWAY_URL ?? 'http://127.0.0.1:4100').replace(/\/$/, '');
   const internalToken = resolveInternalToken(process.env.NEEKO_INTERNAL_TOKEN);
+  const ownerToken = resolveOwnerToken(
+    process.env.NEEKO_OWNER_TOKEN,
+    process.env.NEEKO_OWNER_ACCESS_TOKEN,
+    process.env.NODE_ENV,
+  );
   const timezone = process.env.NEEKO_TIMEZONE ?? 'Asia/Shanghai';
   const dailyTokenBudget = Number(
     process.env.NEEKO_DAILY_TOKEN_BUDGET?.trim() ||
@@ -176,7 +182,7 @@ async function main(): Promise<void> {
     new BuiltinActionRegistry({
       memoryStore,
       brainStore,
-      allowedImportRoots: [path.join(dataRoot, 'imports')],
+      allowedImportRoots: importRoots,
       excludeActionNames: resolveExcludedBuiltinStubNames({
         githubEnabled,
         emailEnabled,
@@ -234,6 +240,7 @@ async function main(): Promise<void> {
   const externalDrivers = agnesVideoDriver ? [agnesVideoDriver] : [];
 
   let remoteTaskCoordinator: RemoteTaskCoordinator | null = null;
+  let remoteReconciler: RemoteTaskReconcileScheduler | null = null;
   if (hostRegistry.hasConfiguredTaskHost() || externalDrivers.length > 0) {
     const callbackUrl = process.env.NEEKO_MCP_CALLBACK_URL?.trim() || undefined;
     remoteTaskCoordinator = new RemoteTaskCoordinator({
@@ -246,6 +253,12 @@ async function main(): Promise<void> {
       projectionBus,
       tracer: telemetry.tracer,
       onHostsReconnected: () => actionRegistry.refresh(),
+      onApprovalForwardAlertRearmed: () => {
+        remoteReconciler?.syncRunningState();
+      },
+      onPendingSubmitIntent: () => {
+        remoteReconciler?.syncRunningState();
+      },
     });
     if (hostRegistry.hasConfiguredTaskHost()) {
       // Single thin model-facing façade — the ONLY model-reachable path into the
@@ -442,6 +455,7 @@ async function main(): Promise<void> {
     maxToolTurns,
     autoResumeAfterApproval: process.env.NEEKO_AUTO_RESUME_AFTER_APPROVAL === 'true',
     dataDir: dataRoot,
+    allowedImportRoots: importRoots,
     tracer: telemetry.tracer,
     resolveApprovalTakeoverUrl: async (actionName) => {
       if (!actionName.startsWith('mcp.')) return undefined;
@@ -460,6 +474,7 @@ async function main(): Promise<void> {
     },
   });
   brainRef = brain;
+  remoteTaskCoordinator?.setLeaseCheck(() => brain.hasActiveLease());
   brain.onDelta((events) => pusher.push(events));
 
   // M1.2 production read-side subscribers: workstation ambient focus, HUD
@@ -560,9 +575,33 @@ async function main(): Promise<void> {
   const reconcileBaseMs = Number(process.env.NEEKO_MCP_RECONCILE_INTERVAL_MS ?? '') || 60_000;
   const reconcileIntervalMs = cloudSleepMode ? Math.max(reconcileBaseMs, 300_000) : reconcileBaseMs;
   const asyncJobPollMs = Number(process.env.NEEKO_ASYNC_JOB_POLL_MS ?? '') || 10_000;
-  const remoteReconciler = remoteTaskCoordinator
+  let lastPendingLogAtMs = -Infinity;
+  const logPendingInspectionThrottled = (message: string): void => {
+    const nowMs = Date.now();
+    if (nowMs - lastPendingLogAtMs < 30_000) return;
+    lastPendingLogAtMs = nowMs;
+    console.error(message);
+  };
+  remoteReconciler = remoteTaskCoordinator
     ? new RemoteTaskReconcileScheduler({
-        hasActiveTasks: () => brainStore.listActiveRemoteTasks().length > 0,
+        hasActiveTasks: () => {
+          if (brainStore.listActiveRemoteTasks().length > 0) return true;
+          if (brainStore.listPendingSubmitIntents().length > 0) return true;
+          if (!remoteTaskCoordinator) return false;
+          const inspection = remoteTaskCoordinator.inspectPendingApprovalForwardWork();
+          if (inspection.status === 'pending') return true;
+          if (inspection.status === 'none') return false;
+          if (inspection.status === 'corrupt') {
+            logPendingInspectionThrottled(
+              `[brain] approval forward ledger ${inspection.key} is corrupt (${inspection.errorCategory}); scheduler will not spin`,
+            );
+            return false;
+          }
+          logPendingInspectionThrottled(
+            `[brain] approval forward ledger ${inspection.key} state is unknown (${inspection.errorCategory}); keeping reconciler active for reprobing`,
+          );
+          return true;
+        },
         reconcile: async () => {
           await maybeReconnectHosts();
           await brain.reconcileRemoteTasks();
@@ -582,6 +621,9 @@ async function main(): Promise<void> {
     : null;
   if (remoteReconciler) {
     remoteReconciler.syncRunningState();
+    if (brainStore.listPendingSubmitIntents().length > 0) {
+      void remoteReconciler.tickOnce();
+    }
     brain.onDelta((events) => {
       if (
         events.some(
@@ -619,9 +661,24 @@ async function main(): Promise<void> {
     process.exit(0);
   };
 
+  const approvalAlertCoordinator = remoteTaskCoordinator;
+  const approvalAlertHttpHandlers = approvalAlertCoordinator
+    ? {
+        listApprovalForwardAlerts: (filter?: { readonly state?: import('./remote-task-coordinator.js').AlertRecordState }) =>
+          approvalAlertCoordinator.listApprovalForwardAlerts(filter),
+        retryApprovalForwardAlert: (
+          approvalId: string,
+          options: {
+            readonly auth: import('./remote-task-coordinator.js').TrustedManualRetryAuthContext;
+            readonly reason?: string;
+          },
+        ) => approvalAlertCoordinator.retryApprovalForwardAlertAsync(approvalId, options),
+      }
+    : {};
   httpServer = new BrainHttpServer({
     brain,
     internalToken,
+    ...(ownerToken !== undefined ? { ownerToken } : {}),
     host,
     port,
     selfEvo: selfEvoOrchestrator,
@@ -668,6 +725,7 @@ async function main(): Promise<void> {
         }
       : {}),
     onReconnectHosts: (force) => maybeReconnectHosts(force),
+    ...approvalAlertHttpHandlers,
     onShutdown: () => shutdown('HTTP_SHUTDOWN'),
   });
   const addr = await httpServer.start();

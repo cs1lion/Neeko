@@ -22,6 +22,7 @@ import {
   detectRecencyCorrection,
   estimateTokens,
 } from '../memory-context.js';
+import { acquireTestLease } from './test-lease.js';
 
 describe('Wave 2.2 (#67): MentalStateSnapshot, Recency Override & IM/Voice context split', () => {
   let tmpDir: string;
@@ -61,6 +62,7 @@ describe('Wave 2.2 (#67): MentalStateSnapshot, Recency Override & IM/Voice conte
 
     const brainStore = new SqliteBrainStore({ dbPath: ':memory:', clock });
     brainStore.init();
+    const preStartLease = acquireTestLease(brainStore);
     for (const entry of MENTAL_SLOT_CATALOG.slice(0, 12)) {
       brainStore.upsertMentalStateSlot({
         slotKey: entry.slotKey,
@@ -75,6 +77,7 @@ describe('Wave 2.2 (#67): MentalStateSnapshot, Recency Override & IM/Voice conte
       clock,
       soulPath: longSoulPath,
     });
+    brainStore.releaseLease(preStartLease);
     await brain.start();
     brainsToStop.push(brain);
 
@@ -156,6 +159,7 @@ describe('Wave 2.2 (#67): MentalStateSnapshot, Recency Override & IM/Voice conte
     const clock = createFixedClock('2026-12-06T16:00:00.000Z');
     const brainStore = new SqliteBrainStore({ dbPath: ':memory:', clock });
     brainStore.init();
+    acquireTestLease(brainStore);
 
     const slot = brainStore.upsertMentalStateSlot({
       slotKey: 'user.preference_life',
@@ -230,6 +234,7 @@ describe('Wave 2.2 (#67): MentalStateSnapshot, Recency Override & IM/Voice conte
       clock: createFixedClock('2026-12-06T00:00:00.000Z'),
     });
     store.init();
+    acquireTestLease(store);
     expect(store.inspectPragmas().userVersion).toBeGreaterThanOrEqual(6);
     expect(store.getEventStatus('evt_v4_keep')).toBe('completed');
 

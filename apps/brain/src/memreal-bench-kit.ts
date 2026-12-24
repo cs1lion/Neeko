@@ -82,6 +82,8 @@ function createTestBrainStore(nowIso = '2026-12-06T20:00:00.000Z'): SqliteBrainS
   const clock = createFixedClock(nowIso);
   const store = new SqliteBrainStore({ dbPath: ':memory:', clock });
   store.init();
+  const leaseId = store.acquireLease('memreal-bench', 10 * 365 * 24 * 60 * 60 * 1000);
+  if (!leaseId) throw new Error('Failed to acquire offline benchmark lease');
   return store;
 }
 
@@ -749,6 +751,8 @@ export async function runMemRealScorecard(): Promise<MemRealScorecardSummary> {
     const clock = createFixedClock('2026-12-06T23:00:00.000Z');
     const store = new SqliteBrainStore({ dbPath: ':memory:', clock });
     store.init();
+    const benchLease = store.acquireLease('memreal-bench', 10 * 365 * 24 * 60 * 60 * 1000);
+    if (!benchLease) throw new Error('Failed to acquire offline benchmark lease');
     const ep = store.appendEpisode({
       id: 'ep_em_somatic',
       modality: 'room_somatic',

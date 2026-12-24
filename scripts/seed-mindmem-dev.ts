@@ -22,8 +22,19 @@ const dbPath = path.join(dataRoot, 'brain', 'brain.sqlite');
 
 const store = new SqliteBrainStore({ dbPath });
 store.init();
-const result = seedDefaultMindMemSlotsIfEmpty(store);
-store.close();
+const leaseId = store.acquireLease('seed-mindmem-dev', 60_000);
+if (!leaseId) {
+  store.close();
+  console.error('[seed-mindmem] 在线 Brain 正在运行，请停机后重试');
+  process.exit(1);
+}
+let result: ReturnType<typeof seedDefaultMindMemSlotsIfEmpty>;
+try {
+  result = seedDefaultMindMemSlotsIfEmpty(store);
+} finally {
+  store.releaseLease(leaseId);
+  store.close();
+}
 
 console.log(
   `[seed-mindmem] db=${dbPath} seeded=${result.seeded} slots=${result.slotCount}`,

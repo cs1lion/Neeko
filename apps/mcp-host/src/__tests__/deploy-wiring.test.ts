@@ -321,6 +321,8 @@ describe('deploy wiring & production contracts (P0-2 / P0-3 / P0-4)', () => {
       );
       expect(compose).toContain('verifier_net:');
       expect(compose).toContain('coding_store:');
+      // T9 / D-03: coding-verifier HTTP server requires a shared bearer token.
+      expect(verifierService).toContain('NEEKO_CODING_VERIFIER_TOKEN: ${NEEKO_CODING_VERIFIER_TOKEN:-}');
       expect(compose).toContain('coding-research:');
       expect(compose).toContain('profiles: ["research"]');
       const researchServiceMatch = compose.match(
@@ -347,6 +349,7 @@ describe('deploy wiring & production contracts (P0-2 / P0-3 / P0-4)', () => {
       const sandboxService = sandboxServiceMatch?.[0] ?? '';
       expect(sandboxService).not.toContain('/run/neeko-research');
       expect(sandboxService).not.toContain('/run/secrets');
+      expect(sandboxService).toContain('NEEKO_CODING_VERIFIER_TOKEN: ${NEEKO_CODING_VERIFIER_TOKEN:-}');
       expect(compose).not.toContain('@opencode/cli');
 
       const envExample = fs.readFileSync(path.join(DEPLOY_DIR, '.env.example'), 'utf8');
@@ -358,6 +361,7 @@ describe('deploy wiring & production contracts (P0-2 / P0-3 / P0-4)', () => {
       expect(envExample).toContain('NEEKO_CODING_INPUT_PRICE=');
       expect(envExample).toContain('NEEKO_CODING_OUTPUT_PRICE=');
       expect(envExample).toContain('NEEKO_RESEARCH_TOKEN=');
+      expect(envExample).toContain('NEEKO_CODING_VERIFIER_TOKEN=');
       expect(envExample).toContain('NEEKO_RESEARCH_URL=http://coding-research:8787/research');
       expect(envExample).toContain('NEEKO_RESEARCH_DOCS_PATH=./research-docs');
       expect(envExample).toContain('NEEKO_RESEARCH_SECRETS_PATH=./research-secrets');

@@ -1,12 +1,15 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { prepareCodingProject } from '../coding-project.js';
 import { createVerifier, requestVerification } from '../coding-verifier.js';
+
+const TEST_VERIFIER_TOKEN = 'verifier-test-token-0123456789abcdef';
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync(
@@ -74,7 +77,7 @@ describe('coding-verifier requestVerification bounded 409 retry', () => {
     const url = await listenServer(server, cleanups);
 
     const retries: Array<{ attempt: number; delayMs: number; elapsedMs: number }> = [];
-    const verified = await requestVerification(url, jobId, baseSha, new AbortController().signal, {
+    const verified = await requestVerification(url, jobId, baseSha, new AbortController().signal, TEST_VERIFIER_TOKEN, {
       busyRetryTimeoutMs: 2_000,
       busyRetryInitialDelayMs: 10,
       busyRetryMaxDelayMs: 40,
@@ -107,7 +110,7 @@ describe('coding-verifier requestVerification bounded 409 retry', () => {
 
     const startedAt = Date.now();
     await expect(
-      requestVerification(url, jobId, baseSha, new AbortController().signal, {
+      requestVerification(url, jobId, baseSha, new AbortController().signal, TEST_VERIFIER_TOKEN, {
         busyRetryTimeoutMs: 50,
         busyRetryInitialDelayMs: 10,
         busyRetryMaxDelayMs: 20,
@@ -121,7 +124,7 @@ describe('coding-verifier requestVerification bounded 409 retry', () => {
     // Zero budget fails immediately on first 409 without retrying
     const callsBeforeZero = calls;
     await expect(
-      requestVerification(url, jobId, baseSha, new AbortController().signal, {
+      requestVerification(url, jobId, baseSha, new AbortController().signal, TEST_VERIFIER_TOKEN, {
         busyRetryTimeoutMs: 0,
         busyRetryInitialDelayMs: 10,
         busyRetryMaxDelayMs: 20,
@@ -153,7 +156,7 @@ describe('coding-verifier requestVerification bounded 409 retry', () => {
       body = tc.body;
       const before = calls;
       await expect(
-        requestVerification(url, jobId, baseSha, new AbortController().signal, {
+        requestVerification(url, jobId, baseSha, new AbortController().signal, TEST_VERIFIER_TOKEN, {
           busyRetryTimeoutMs: 2_000,
           busyRetryInitialDelayMs: 10,
           busyRetryMaxDelayMs: 40,
@@ -177,7 +180,7 @@ describe('coding-verifier requestVerification bounded 409 retry', () => {
     const controller = new AbortController();
     const startedAt = Date.now();
     await expect(
-      requestVerification(url, jobId, baseSha, controller.signal, {
+      requestVerification(url, jobId, baseSha, controller.signal, TEST_VERIFIER_TOKEN, {
         busyRetryTimeoutMs: 30_000,
         busyRetryInitialDelayMs: 10_000,
         busyRetryMaxDelayMs: 10_000,
@@ -195,7 +198,7 @@ describe('coding-verifier requestVerification bounded 409 retry', () => {
     const defaultController = new AbortController();
     const callsBeforeDefault = calls;
     await expect(
-      requestVerification(url, jobId, baseSha, defaultController.signal, {
+      requestVerification(url, jobId, baseSha, defaultController.signal, TEST_VERIFIER_TOKEN, {
         busyRetryTimeoutMs: 30_000,
         busyRetryInitialDelayMs: 10_000,
         busyRetryMaxDelayMs: 10_000,
@@ -255,13 +258,14 @@ describe('coding-verifier requestVerification bounded 409 retry', () => {
       repoRoot,
       workspaceRoot,
       commands: [[process.execPath, '-e', checkScript, activeDir, peaksFile]],
+      token: TEST_VERIFIER_TOKEN,
     });
     const verifierUrl = await listenServer(verifierServer, cleanups);
 
     let totalBusyRetries = 0;
     const results = await Promise.all(
       jobIds.map((jobId) =>
-        requestVerification(verifierUrl, jobId, baseSha, new AbortController().signal, {
+        requestVerification(verifierUrl, jobId, baseSha, new AbortController().signal, TEST_VERIFIER_TOKEN, {
           busyRetryTimeoutMs: 25_000,
           busyRetryInitialDelayMs: 40,
           busyRetryMaxDelayMs: 120,
@@ -289,5 +293,127 @@ describe('coding-verifier requestVerification bounded 409 retry', () => {
       .map((line) => Number(line));
     expect(observedCounts).toHaveLength(4);
     expect(Math.max(...observedCounts)).toBeLessThanOrEqual(2);
+  }, 30_000);
+});
+
+describe('coding-verifier token auth (T9 / D-03)', () => {
+  const cleanups: Array<() => Promise<void>> = [];
+  const token = 'verifier-token-0123456789abcdef';
+
+  afterEach(async () => {
+    for (const fn of cleanups.splice(0).reverse()) {
+      await fn();
+    }
+  });
+
+  it('rejects /verify and /health without a token or with a wrong token', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'neeko-verifier-auth-'));
+    cleanups.push(() => fs.rm(root, { recursive: true, force: true, maxRetries: 5 }));
+    const server = createVerifier({
+      repoRoot: path.join(root, 'repo'),
+      workspaceRoot: path.join(root, 'workspace'),
+      commands: [[process.execPath, '-e', 'process.exit(0)']],
+      token,
+    });
+    const verifyUrl = await listenServer(server, cleanups);
+    const baseUrl = verifyUrl.replace(/\/verify$/, '');
+    const payload = JSON.stringify({ jobId: 'job_1_aaaabbbb', baseSha: 'a'.repeat(40) });
+
+    const noToken = await fetch(verifyUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: payload,
+    });
+    expect(noToken.status).toBe(401);
+    expect(await noToken.text()).toContain('unauthorized');
+
+    const wrongToken = await fetch(verifyUrl, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: 'Bearer wrong-token-0123456789abcdef',
+      },
+      body: payload,
+    });
+    expect(wrongToken.status).toBe(401);
+
+    const healthNoToken = await fetch(`${baseUrl}/health`);
+    expect(healthNoToken.status).toBe(401);
+
+    const withToken = await fetch(verifyUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: payload,
+    });
+    // Auth passes; verification itself fails with 422 because repoRoot does not exist.
+    expect(withToken.status).toBe(422);
+  });
+
+  it('refuses to construct a verifier when the token is missing, blank, or short', () => {
+    const options = { repoRoot: '/repo', workspaceRoot: '/workspace', commands: [['node', '-v']] };
+    expect(() => createVerifier({ ...options, token: '' })).toThrow(/token/i);
+    expect(() => createVerifier({ ...options, token: '   ' })).toThrow(/token/i);
+    expect(() => createVerifier({ ...options, token: 'short' })).toThrow(/token/i);
+  });
+
+  it('sends the bearer token from requestVerification and refuses an empty token', async () => {
+    const jobId = 'job_5_eeeeffff';
+    const baseSha = 'e'.repeat(40);
+    const patchBytes = Buffer.from('diff --git a/a.txt b/a.txt\n', 'utf8');
+    const seenAuth: Array<string | undefined> = [];
+    const server = http.createServer((req, res) => {
+      seenAuth.push(req.headers.authorization);
+      if (req.headers.authorization !== `Bearer ${token}`) {
+        res.writeHead(401).end('unauthorized');
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json' }).end(
+        JSON.stringify({
+          jobId,
+          baseSha,
+          patch: patchBytes.toString('base64'),
+          changedFiles: ['a.txt'],
+          checks: [{ command: ['node', '-v'], exitCode: 0, output: 'v22\n' }],
+        }),
+      );
+    });
+    const url = await listenServer(server, cleanups);
+    const verified = await requestVerification(url, jobId, baseSha, new AbortController().signal, token);
+    expect(verified.jobId).toBe(jobId);
+    expect(seenAuth).toEqual([`Bearer ${token}`]);
+
+    const callsBefore = seenAuth.length;
+    await expect(
+      requestVerification(url, jobId, baseSha, new AbortController().signal, '   '),
+    ).rejects.toThrow(/token/i);
+    expect(seenAuth.length).toBe(callsBefore);
+  });
+
+  it('coding-verifier-main refuses to start when NEEKO_CODING_VERIFIER_TOKEN is unset', async () => {
+    const repoRootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
+    const env = { ...process.env };
+    delete env.NEEKO_CODING_VERIFIER_TOKEN;
+    const result = await new Promise<{ code: number | null; stderr: string }>((resolve) => {
+      const child = spawn(
+        process.execPath,
+        ['--import', 'tsx', 'apps/mcp-host/src/coding-verifier-main.ts'],
+        { cwd: repoRootDir, env, stdio: ['ignore', 'ignore', 'pipe'] },
+      );
+      let stderr = '';
+      child.stderr.on('data', (chunk) => {
+        stderr += String(chunk);
+      });
+      // Hang guard; normal rejection exits in a couple of seconds.
+      const timer = setTimeout(() => {
+        child.kill('SIGKILL');
+      }, 15_000);
+      child.on('exit', (code) => {
+        clearTimeout(timer);
+        resolve({ code, stderr });
+      });
+    });
+    expect(result.stderr).toContain('NEEKO_CODING_VERIFIER_TOKEN');
+    expect(result.code).not.toBe(0);
+    expect(result.code).not.toBeNull();
   }, 30_000);
 });
