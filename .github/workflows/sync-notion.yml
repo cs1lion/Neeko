@@ -7,22 +7,28 @@ on:
     paths:
       - "devlog/**"
   workflow_dispatch:
+    inputs:
+      only:
+        description: "Comma-separated devlog IDs to sync (e.g. 012,013). Leave empty to sync all."
+        required: false
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
   group: sync-notion-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   sync-notion:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Setup pnpm
@@ -41,4 +47,16 @@ jobs:
         env:
           NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
           NOTION_DATABASE_ID: ${{ secrets.NOTION_DATABASE_ID }}
-        run: pnpm devlog:sync
+          SYNC_EVENT: ${{ github.event_name }}
+          SYNC_BEFORE: ${{ github.event.before }}
+          SYNC_ONLY: ${{ inputs.only }}
+        run: |
+          SYNC_ONLY_TRIMMED="${SYNC_ONLY#"${SYNC_ONLY%%[![:space:]]*}"}"
+          SYNC_ONLY_TRIMMED="${SYNC_ONLY_TRIMMED%"${SYNC_ONLY_TRIMMED##*[![:space:]]}"}"
+          if [ -n "$SYNC_ONLY_TRIMMED" ]; then
+            pnpm devlog:sync --only "$SYNC_ONLY_TRIMMED"
+          elif [ "$SYNC_EVENT" = "push" ] && [ -n "$SYNC_BEFORE" ] && [ "$SYNC_BEFORE" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${SYNC_BEFORE}^{commit}" 2>/dev/null; then
+            pnpm devlog:sync --changed-since "$SYNC_BEFORE"
+          else
+            pnpm devlog:sync
+          fi

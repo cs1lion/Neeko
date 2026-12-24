@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -119,6 +120,7 @@ export interface SyncItemResult {
 export interface NotionSyncSummary {
   readonly dryRun: boolean;
   readonly scanned: number;
+  readonly skipped?: number;
   readonly results: readonly SyncItemResult[];
 }
 
@@ -204,7 +206,7 @@ const SECRET_PATTERNS: ReadonlyArray<{ re: RegExp; replacement: string }> = [
 
 /** Personal home prefixes; the username is removed together with the prefix. */
 const HOME_PATH_RE =
-  /(?:[A-Za-z]:\\Users\\[A-Za-z0-9._-]+|\/(?:Users|home)\/[A-Za-z0-9._-]+)/g;
+  /(?:[A-Za-z]:(?:\\[Uu]sers\\|\/[Uu]sers\/)[A-Za-z0-9._-]+|\/(?:Users|home)\/[A-Za-z0-9._-]+)/g;
 const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 /** Phone / QQ / long numeric id: 11+ consecutive digits. */
 const LONG_ID_RE = /\d{11,}/g;
@@ -236,9 +238,9 @@ function sanitizeMarkdownToken(token: string): string {
  * Rules, applied in this order (the second pass is a no-op, i.e. idempotent):
  * 1. Secret material — `github_pat_...`, `ghp_/gho_/ghu_/ghs_/ghr_...`,
  *    `sk-...`, `Bearer <token>` → `<redacted-secret>`.
- * 2. Personal home prefixes — `C:\Users\<name>\...`, `D:\Users\<name>\...`,
- *    `/Users/<name>/...`, `/home/<name>/...` → `<home>` (the username and
- *    the prefix are removed; the remainder of the path is kept).
+ * 2. Personal home prefixes — `C:\Users\<name>\...`, `C:/Users/<name>/...`,
+ *    `D:\Users\<name>\...`, `/Users/<name>/...`, `/home/<name>/...` → `<home>`
+ *    (the username and the prefix are removed; the remainder of the path is kept).
  * 3. Email addresses → `<email>`.
  * 4. Runs of 11+ consecutive digits (phone / QQ / long numeric id) →
  *    `<redacted-id>`. Years, version numbers and short ids are untouched.
@@ -301,12 +303,12 @@ export function scanDevlogFiles(rootDir: string): DevlogDocument[] {
     .map((entry) => entry.name)
     .sort((a, b) => a.localeCompare(b));
 
-  return files.map((fileName) => {
+  const docs = files.map((fileName) => {
     const fullPath = path.join(devlogDir, fileName);
     const raw = fs.readFileSync(fullPath, 'utf8');
     const { frontmatter, body } = parseFrontmatter(raw);
     const numMatch = fileName.match(DEVLOG_FILENAME_REGEX);
-    const id = asString(frontmatter.id, numMatch?.[1] ?? '000');
+    const id = asString(frontmatter.id, '').trim() || (numMatch?.[1] ?? '000');
 
     return {
       id,
@@ -320,6 +322,111 @@ export function scanDevlogFiles(rootDir: string): DevlogDocument[] {
       body,
     };
   });
+
+  const seenIds = new Map<string, string>();
+  for (const doc of docs) {
+    const prev = seenIds.get(doc.id);
+    if (prev) {
+      throw new Error(
+        `Duplicate devlog id "${doc.id}" found in ${prev} and ${doc.relativePath}. ` +
+          'Each numbered devlog file must have a unique id because Notion sync uses it as the idempotency key.',
+      );
+    }
+    seenIds.set(doc.id, doc.relativePath);
+  }
+
+  return docs;
+}
+
+const SAFE_GIT_REF_RE = /^[A-Za-z0-9._/^~@{}:-]+$/;
+
+export function parseOnlyIds(raw: string): string[] {
+  const seen = new Set<string>();
+  const ids: string[] = [];
+  for (const part of raw.split(',')) {
+    const id = part.trim();
+    if (!id) continue;
+    if (!seen.has(id)) {
+      seen.add(id);
+      ids.push(id);
+    }
+  }
+  if (ids.length === 0) {
+    throw new Error('--only requires at least one devlog id (e.g. --only 012,013).');
+  }
+  return ids;
+}
+
+export function listChangedDevlogPaths(rootDir: string, sinceRef: string): string[] {
+  const ref = sinceRef.trim();
+  if (!ref || ref.startsWith('-') || !SAFE_GIT_REF_RE.test(ref)) {
+    throw new Error(`Invalid git ref for --changed-since: "${sinceRef}".`);
+  }
+
+  let output: string;
+  try {
+    output = execFileSync(
+      'git',
+      ['diff', '--name-only', '--diff-filter=AMR', '--no-ext-diff', ref, 'HEAD', '--', 'devlog'],
+      { cwd: rootDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new Error(`Failed to compute changed devlog files since "${ref}": ${detail}`);
+  }
+
+  return output
+    .split(/\r?\n/)
+    .map((line) => line.trim().replace(/\\/g, '/'))
+    .filter((line) => line.length > 0);
+}
+
+export function parseSyncCliArgs(argv: readonly string[]): {
+  dryRun: boolean;
+  onlyIds?: string[];
+  changedSince?: string;
+} {
+  let dryRun = false;
+  const collectedOnly: string[] = [];
+  let changedSince: string | undefined;
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!;
+    // pnpm v11 forwards a literal "--" separator to script binaries.
+    if (arg === '--') {
+      continue;
+    } else if (arg === '--dry-run') {
+      dryRun = true;
+    } else if (arg === '--only') {
+      const next = argv[++i];
+      if (!next) {
+        throw new Error('Missing value for --only (expected comma-separated devlog ids).');
+      }
+      for (const id of parseOnlyIds(next)) {
+        if (!collectedOnly.includes(id)) collectedOnly.push(id);
+      }
+    } else if (arg.startsWith('--only=')) {
+      for (const id of parseOnlyIds(arg.slice('--only='.length))) {
+        if (!collectedOnly.includes(id)) collectedOnly.push(id);
+      }
+    } else if (arg === '--changed-since') {
+      const next = argv[++i];
+      if (!next) {
+        throw new Error('Missing value for --changed-since (expected a git ref or SHA).');
+      }
+      changedSince = next.trim();
+    } else if (arg.startsWith('--changed-since=')) {
+      changedSince = arg.slice('--changed-since='.length).trim();
+    } else {
+      throw new Error(`Unknown CLI argument: "${arg}".`);
+    }
+  }
+
+  return {
+    dryRun,
+    ...(collectedOnly.length > 0 ? { onlyIds: collectedOnly } : {}),
+    ...(changedSince !== undefined ? { changedSince } : {}),
+  };
 }
 
 function chunkString(text: string, maxLen = MAX_RICH_TEXT_LENGTH): string[] {
@@ -373,7 +480,20 @@ export function parseInlineRichText(text: string): RichTextItemRequest[] {
 
     const token = match[0];
     if (token.startsWith('**') && token.endsWith('**')) {
-      pushTextSegments(result, token.slice(2, -2), { bold: true });
+      const inner = token.slice(2, -2);
+      const codeRegex = /`[^`]+`/g;
+      let innerLast = 0;
+      for (const codeMatch of inner.matchAll(codeRegex)) {
+        const codeIdx = codeMatch.index ?? 0;
+        if (codeIdx > innerLast) {
+          pushTextSegments(result, inner.slice(innerLast, codeIdx), { bold: true });
+        }
+        pushTextSegments(result, codeMatch[0].slice(1, -1), { bold: true, code: true });
+        innerLast = codeIdx + codeMatch[0].length;
+      }
+      if (innerLast < inner.length) {
+        pushTextSegments(result, inner.slice(innerLast), { bold: true });
+      }
     } else if (token.startsWith('`') && token.endsWith('`')) {
       pushTextSegments(result, token.slice(1, -1), { code: true });
     } else {
@@ -701,6 +821,23 @@ export function resolvePropertyMapping(
   return { ...resolved, title: resolved.title ?? NOTION_PROPERTY_NAMES.title };
 }
 
+const MAX_SELECT_OPTION_LENGTH = 100;
+
+function validateSelectOptionName(fieldName: string, rawName: string): string {
+  const sanitized = sanitizeNotionText(rawName);
+  if (sanitized.includes(',')) {
+    throw new Error(
+      `Invalid Notion ${fieldName} option "${sanitized}": Notion select/multi_select option names cannot contain commas.`,
+    );
+  }
+  if (sanitized.length > MAX_SELECT_OPTION_LENGTH) {
+    throw new Error(
+      `Invalid Notion ${fieldName} option "${sanitized}": length ${sanitized.length} exceeds Notion's ${MAX_SELECT_OPTION_LENGTH}-character limit.`,
+    );
+  }
+  return sanitized;
+}
+
 /**
  * Builds Notion database page properties from a parsed DevlogDocument,
  * writing only the columns resolved by `resolvePropertyMapping`.
@@ -722,17 +859,23 @@ export function buildNotionProperties(
   }
   if (mapping.tags) {
     properties[mapping.tags] = {
-      multi_select: doc.topics.map((name) => ({ name: sanitizeNotionText(name) })),
+      multi_select: doc.topics.map((name) => ({
+        name: validateSelectOptionName('topics', name),
+      })),
     };
   }
   if (doc.date && mapping.date) {
     properties[mapping.date] = { date: { start: doc.date } };
   }
   if (doc.phase && mapping.phase) {
-    properties[mapping.phase] = { select: { name: sanitizeNotionText(doc.phase) } };
+    properties[mapping.phase] = {
+      select: { name: validateSelectOptionName('phase', doc.phase) },
+    };
   }
   if (doc.status && mapping.status) {
-    properties[mapping.status] = { select: { name: sanitizeNotionText(doc.status) } };
+    properties[mapping.status] = {
+      select: { name: validateSelectOptionName('status', doc.status) },
+    };
   }
 
   return properties;
@@ -832,17 +975,48 @@ export interface SyncOptions {
   readonly dryRun?: boolean;
   readonly env?: NodeJS.ProcessEnv;
   readonly notionClient?: NotionSyncClient;
+  readonly onlyIds?: readonly string[];
+  readonly changedSince?: string;
 }
 
 /**
- * Synchronizes all numbered `devlog/00N-*.md` entries into the configured Notion Database.
+ * Synchronizes numbered `devlog/00N-*.md` entries into the configured Notion Database.
+ * Optionally restricts the run to `--only` IDs and/or files changed since a git ref.
  */
 export async function syncDevsToNotion(options: SyncOptions = {}): Promise<NotionSyncSummary> {
   const rootDir = options.rootDir ?? process.cwd();
   const dryRun = options.dryRun ?? false;
   const env = options.env ?? process.env;
 
-  const docs = scanDevlogFiles(rootDir);
+  const allDocs = scanDevlogFiles(rootDir);
+  let docs = allDocs;
+  const hasFilter = options.onlyIds !== undefined || options.changedSince !== undefined;
+
+  if (options.onlyIds !== undefined) {
+    const requested = new Set(
+      options.onlyIds.map((id) => id.trim()).filter((id) => id.length > 0),
+    );
+    if (requested.size === 0) {
+      throw new Error('--only requires at least one devlog id (e.g. --only 012,013).');
+    }
+    const available = new Set(allDocs.map((doc) => doc.id));
+    const missingIds = [...requested].filter((id) => !available.has(id));
+    if (missingIds.length > 0) {
+      throw new Error(`Unknown devlog id(s) requested via --only: ${missingIds.join(', ')}.`);
+    }
+    docs = docs.filter((doc) => requested.has(doc.id));
+  }
+
+  if (options.changedSince !== undefined) {
+    const changedSet = new Set(listChangedDevlogPaths(rootDir, options.changedSince));
+    docs = docs.filter((doc) => changedSet.has(doc.relativePath));
+  }
+
+  const skipped = allDocs.length - docs.length;
+
+  if (docs.length === 0 && hasFilter) {
+    return { dryRun, scanned: 0, skipped, results: [] };
+  }
 
   if (dryRun) {
     const results: SyncItemResult[] = docs.map((doc) => {
@@ -855,7 +1029,12 @@ export async function syncDevsToNotion(options: SyncOptions = {}): Promise<Notio
         blockCount: blocks.length,
       };
     });
-    return { dryRun: true, scanned: docs.length, results };
+    return {
+      dryRun: true,
+      scanned: docs.length,
+      ...(hasFilter ? { skipped } : {}),
+      results,
+    };
   }
 
   const token = env.NOTION_TOKEN?.trim();
@@ -947,7 +1126,12 @@ export async function syncDevsToNotion(options: SyncOptions = {}): Promise<Notio
     }
   }
 
-  return { dryRun: false, scanned: docs.length, results };
+  return {
+    dryRun: false,
+    scanned: docs.length,
+    ...(hasFilter ? { skipped } : {}),
+    results,
+  };
 }
 
 const isMainModule =
@@ -955,11 +1139,19 @@ const isMainModule =
   path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
 
 if (isMainModule) {
-  const dryRun = process.argv.slice(2).includes('--dry-run');
   try {
-    const summary = await syncDevsToNotion({ dryRun });
+    const cli = parseSyncCliArgs(process.argv.slice(2));
+    const summary = await syncDevsToNotion({
+      dryRun: cli.dryRun,
+      ...(cli.onlyIds ? { onlyIds: cli.onlyIds } : {}),
+      ...(cli.changedSince !== undefined ? { changedSince: cli.changedSince } : {}),
+    });
     const modeLabel = summary.dryRun ? '[DRY-RUN]' : '[LIVE]';
-    console.log(`${modeLabel} Scanned ${summary.scanned} devlog file(s):`);
+    const skipNote =
+      summary.skipped !== undefined && summary.skipped > 0
+        ? ` (skipped ${summary.skipped})`
+        : '';
+    console.log(`${modeLabel} Scanned ${summary.scanned} devlog file(s)${skipNote}:`);
     for (const item of summary.results) {
       console.log(
         `  - #${item.id} (${item.action}, ${item.blockCount} blocks): ${item.title}` +
