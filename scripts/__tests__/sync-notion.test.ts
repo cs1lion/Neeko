@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,6 +8,8 @@ import {
   markdownToNotionBlocks,
   normalizeNotionDatabaseId,
   parseInlineRichText,
+  parseOnlyIds,
+  parseSyncCliArgs,
   resolvePropertyMapping,
   sanitizeDevlogDocument,
   sanitizeNotionText,
@@ -96,6 +99,45 @@ describe('scanDevlogFiles', () => {
     expect(docs[0]?.id).toBe('001');
     expect(docs[0]?.topics).toEqual(['protocol', 'adr']);
   });
+
+  it('rejects duplicate devlog ids across numbered files', () => {
+    const repo = createTempRepo();
+    fs.mkdirSync(path.join(repo, 'devlog'), { recursive: true });
+    fs.writeFileSync(
+      path.join(repo, 'devlog', '001-first.md'),
+      '---\nid: "001"\ntitle: "First"\n---\nOne',
+    );
+    fs.writeFileSync(
+      path.join(repo, 'devlog', '002-duplicate.md'),
+      '---\nid: "001"\ntitle: "Dup"\n---\nTwo',
+    );
+
+    expect(() => scanDevlogFiles(repo)).toThrow(
+      /Duplicate devlog id "001".*001-first\.md.*002-duplicate\.md/,
+    );
+  });
+
+  it('trims frontmatter id and falls back to filename number when id is blank', () => {
+    const repo = createTempRepo();
+    fs.mkdirSync(path.join(repo, 'devlog'), { recursive: true });
+    fs.writeFileSync(
+      path.join(repo, 'devlog', '001-blank.md'),
+      '---\nid: "   "\ntitle: "Blank"\n---\nOne',
+    );
+    fs.writeFileSync(
+      path.join(repo, 'devlog', '002-padded.md'),
+      '---\nid: " 002 "\ntitle: "Padded"\n---\nTwo',
+    );
+
+    const docs = scanDevlogFiles(repo);
+    expect(docs.map((d) => d.id)).toEqual(['001', '002']);
+
+    fs.writeFileSync(
+      path.join(repo, 'devlog', '003-collides-trimmed.md'),
+      '---\nid: "002"\ntitle: "Dup"\n---\nThree',
+    );
+    expect(() => scanDevlogFiles(repo)).toThrow(/Duplicate devlog id "002"/);
+  });
 });
 
 describe('markdownToNotionBlocks', () => {
@@ -155,6 +197,16 @@ describe('markdownToNotionBlocks', () => {
     expect((segments[0] as { text: { content: string } }).text.content).toHaveLength(2000);
     expect((segments[2] as { text: { content: string } }).text.content).toHaveLength(500);
   });
+
+  it('renders inline code inside bold spans without leaking literal backticks', () => {
+    const segments = parseInlineRichText('**记忆库分拆（`SplitBrainStore`）与 `main`**');
+    expect(segments).toEqual([
+      { type: 'text', text: { content: '记忆库分拆（' }, annotations: { bold: true } },
+      { type: 'text', text: { content: 'SplitBrainStore' }, annotations: { bold: true, code: true } },
+      { type: 'text', text: { content: '）与 ' }, annotations: { bold: true } },
+      { type: 'text', text: { content: 'main' }, annotations: { bold: true, code: true } },
+    ]);
+  });
 });
 
 describe('resolvePropertyMapping', () => {
@@ -213,6 +265,31 @@ describe('syncDevsToNotion', () => {
       action: 'dry-run',
       blockCount: 1,
     });
+  });
+
+  it('rejects commas and >100-character names in select/multi_select properties', () => {
+    const baseDoc = {
+      id: '014',
+      title: 'Test',
+      date: '2026-12-16',
+      phase: 'A, B',
+      status: 'Done',
+      topics: ['ok'],
+      fileName: '014-test.md',
+      relativePath: 'devlog/014-test.md',
+      body: 'Body',
+    };
+
+    expect(() => buildNotionProperties(baseDoc)).toThrow(/phase.*cannot contain commas/);
+    expect(() => buildNotionProperties({ ...baseDoc, phase: 'A / B', status: 'Done, Shipped' })).toThrow(
+      /status.*cannot contain commas/,
+    );
+    expect(() => buildNotionProperties({ ...baseDoc, phase: 'A / B', topics: ['bad,tag'] })).toThrow(
+      /topics.*cannot contain commas/,
+    );
+    expect(() =>
+      buildNotionProperties({ ...baseDoc, phase: 'x'.repeat(101) }),
+    ).toThrow(/phase.*100-character limit/);
   });
 
   it('throws a clear error when NOTION_TOKEN or NOTION_DATABASE_ID is missing in live mode', async () => {
@@ -527,16 +604,25 @@ function flattenStrings(value: unknown, acc: string[]): void {
 }
 
 describe('sanitizeNotionText', () => {
-  it('redacts personal home prefixes on Windows and Unix paths', () => {
+  it('redacts personal home prefixes on Windows (back and forward slashes) and Unix paths', () => {
     const win = `C:\\Users\\${HOME_USER}\\work\\app\\config.json`;
+    const winSlash = `C:/Users/${HOME_USER}/work/app/config.json`;
     const winOther = `D:\\Users\\${HOME_USER}\\backup`;
+    const winOtherSlash = `D:/Users/${HOME_USER}/backup`;
+    const winLower = `c:/users/${HOME_USER}/work/app/config.json`;
+    const winLowerBack = `C:\\users\\${HOME_USER}\\work`;
     const unix = `/home/${HOME_USER}/backup`;
     const mac = `/Users/${HOME_USER}/Library/Application Support`;
 
     expect(sanitizeNotionText(win)).toBe('<home>\\work\\app\\config.json');
+    expect(sanitizeNotionText(winSlash)).toBe('<home>/work/app/config.json');
     expect(sanitizeNotionText(winOther)).toBe('<home>\\backup');
+    expect(sanitizeNotionText(winOtherSlash)).toBe('<home>/backup');
+    expect(sanitizeNotionText(winLower)).toBe('<home>/work/app/config.json');
+    expect(sanitizeNotionText(winLowerBack)).toBe('<home>\\work');
     expect(sanitizeNotionText(unix)).toBe('<home>/backup');
     expect(sanitizeNotionText(mac)).toBe('<home>/Library/Application Support');
+    expect(sanitizeNotionText(sanitizeNotionText(winSlash))).toBe('<home>/work/app/config.json');
   });
 
   it('redacts email addresses', () => {
@@ -714,5 +800,165 @@ describe('Notion outbound sanitization', () => {
     expect(safe.title).not.toContain(HOME_USER);
     expect(safe.body).not.toContain(HOME_USER);
     expect(raw.title).toContain(HOME_USER);
+  });
+});
+
+function createMinimalMockClient(): NotionSyncClient {
+  return {
+    databases: {
+      retrieve: vi.fn(async () => ({
+        data_sources: [{ id: 'ds_filter' }],
+        properties: FULL_SCHEMA,
+      })),
+    },
+    dataSources: {
+      retrieve: vi.fn(async () => ({ properties: FULL_SCHEMA })),
+      query: vi.fn(async () => ({ results: [] })),
+    },
+    pages: {
+      create: vi.fn(async () => ({ id: 'page_created' })),
+      update: vi.fn(async () => ({ id: 'page_updated' })),
+    },
+    blocks: {
+      delete: vi.fn(async () => ({})),
+      children: {
+        list: vi.fn(async () => ({ results: [], has_more: false, next_cursor: null })),
+        append: vi.fn(async () => ({})),
+      },
+    },
+  };
+}
+
+describe('sync filtering (--only and --changed-since)', () => {
+  it('parses CLI arguments and deduplicates --only ids', () => {
+    expect(parseOnlyIds('012, 013,012')).toEqual(['012', '013']);
+    expect(() => parseOnlyIds(' , ')).toThrow(/at least one devlog id/);
+
+    expect(
+      parseSyncCliArgs(['--', '--dry-run', '--only', '012,013', '--only=013,014', '--changed-since=HEAD~1']),
+    ).toEqual({
+      dryRun: true,
+      onlyIds: ['012', '013', '014'],
+      changedSince: 'HEAD~1',
+    });
+
+    expect(() => parseSyncCliArgs(['--only'])).toThrow(/Missing value for --only/);
+    expect(() => parseSyncCliArgs(['--changed-since'])).toThrow(/Missing value for --changed-since/);
+    expect(() => parseSyncCliArgs(['--bogus'])).toThrow(/Unknown CLI argument/);
+  });
+
+  it('syncs only requested ids when onlyIds is set and fails on unknown ids', async () => {
+    const repo = createTempRepo();
+    fs.mkdirSync(path.join(repo, 'devlog'), { recursive: true });
+    for (const id of ['001', '002', '003']) {
+      fs.writeFileSync(
+        path.join(repo, 'devlog', `${id}-entry.md`),
+        `---\nid: "${id}"\ntitle: "Entry ${id}"\n---\nBody ${id}`,
+      );
+    }
+
+    const mockClient = createMinimalMockClient();
+    const summary = await syncDevsToNotion({
+      rootDir: repo,
+      dryRun: false,
+      onlyIds: ['002'],
+      env: { NOTION_TOKEN: 'secret_test', NOTION_DATABASE_ID: '1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d' },
+      notionClient: mockClient,
+    });
+
+    expect(summary.scanned).toBe(1);
+    expect(summary.skipped).toBe(2);
+    expect(summary.results.map((r) => r.id)).toEqual(['002']);
+    expect(mockClient.dataSources.query).toHaveBeenCalledTimes(1);
+    expect(mockClient.pages.create).toHaveBeenCalledTimes(1);
+
+    await expect(
+      syncDevsToNotion({ rootDir: repo, dryRun: true, onlyIds: ['999'], env: {} }),
+    ).rejects.toThrow(/Unknown devlog id\(s\).*999/);
+
+    await expect(
+      syncDevsToNotion({ rootDir: repo, dryRun: true, onlyIds: [], env: {} }),
+    ).rejects.toThrow(/at least one devlog id/);
+
+    await expect(
+      syncDevsToNotion({ rootDir: repo, dryRun: true, onlyIds: ['  ', ''], env: {} }),
+    ).rejects.toThrow(/at least one devlog id/);
+  });
+
+  it('syncs only devlog files changed since a git ref and skips untouched entries', async () => {
+    const repo = createTempRepo();
+    const git = (...args: string[]) =>
+      execFileSync('git', args, {
+        cwd: repo,
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          GIT_AUTHOR_NAME: 'Test',
+          GIT_AUTHOR_EMAIL: 'test@example.com',
+          GIT_COMMITTER_NAME: 'Test',
+          GIT_COMMITTER_EMAIL: 'test@example.com',
+        },
+      }).trim();
+
+    git('init');
+    fs.mkdirSync(path.join(repo, 'devlog'), { recursive: true });
+    fs.writeFileSync(
+      path.join(repo, 'devlog', '001-one.md'),
+      '---\nid: "001"\ntitle: "One"\n---\nOne v1',
+    );
+    fs.writeFileSync(
+      path.join(repo, 'devlog', '002-two.md'),
+      '---\nid: "002"\ntitle: "Two"\n---\nTwo v1',
+    );
+    git('add', '.');
+    git('commit', '-m', 'initial');
+    const baseSha = git('rev-parse', 'HEAD');
+
+    fs.writeFileSync(
+      path.join(repo, 'devlog', '002-two.md'),
+      '---\nid: "002"\ntitle: "Two"\n---\nTwo v2',
+    );
+    fs.writeFileSync(
+      path.join(repo, 'devlog', '003-three.md'),
+      '---\nid: "003"\ntitle: "Three"\n---\nThree v1',
+    );
+    git('add', '.');
+    git('commit', '-m', 'update 002 and add 003');
+
+    const mockClient = createMinimalMockClient();
+    const summary = await syncDevsToNotion({
+      rootDir: repo,
+      dryRun: false,
+      changedSince: baseSha,
+      env: { NOTION_TOKEN: 'secret_test', NOTION_DATABASE_ID: '1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d' },
+      notionClient: mockClient,
+    });
+
+    expect(summary.scanned).toBe(2);
+    expect(summary.skipped).toBe(1);
+    expect(summary.results.map((r) => r.id)).toEqual(['002', '003']);
+    expect(mockClient.dataSources.query).toHaveBeenCalledTimes(2);
+
+    // No-op when only a non-numbered file changes: Notion client is never called.
+    const beforeTemplateSha = git('rev-parse', 'HEAD');
+    fs.writeFileSync(path.join(repo, 'devlog', 'TEMPLATE.md'), '# Updated template');
+    git('add', '.');
+    git('commit', '-m', 'touch template only');
+
+    const unusedClient = createMinimalMockClient();
+    const noop = await syncDevsToNotion({
+      rootDir: repo,
+      dryRun: false,
+      changedSince: beforeTemplateSha,
+      env: { NOTION_TOKEN: 'secret_test', NOTION_DATABASE_ID: '1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d' },
+      notionClient: unusedClient,
+    });
+    expect(noop).toEqual({ dryRun: false, scanned: 0, skipped: 3, results: [] });
+    expect(unusedClient.databases.retrieve).not.toHaveBeenCalled();
+
+    // Reject option-like git refs.
+    await expect(
+      syncDevsToNotion({ rootDir: repo, dryRun: true, changedSince: '--stat', env: {} }),
+    ).rejects.toThrow(/Invalid git ref/);
   });
 });
