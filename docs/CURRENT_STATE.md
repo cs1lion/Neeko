@@ -2,23 +2,20 @@
 
 > **Rule**: Strictly ≤80 lines. Update at the end of every session/PR so any new session recovers exact progress in <2 minutes.
 
-- **Last Updated**: 2026-12-24 (`main @ d46472c` + this docs commit; Stage A T1–T10 locally squash-merged from `a0ae6eeb`, **push pending owner confirmation**).
-- **Stage A Status**: **`STAGE_A_PASS`** (T1–T10 merged; dual-platform 264/264 PASS; independent Final Re-Gate PASS; RR-10 tracked as Issue `#167`; Q12 5 items — identity root, Voice-TTS audit, sub-agent memory scope, 3-space UI, Eval frozen hashes — moved out of Stage A scope).
-- **Stage B Status**: **NOT STARTED** (pending separate D-16 authorization; D-01/04/05/07/08/10/11/12/14/15/ND-04 directions recorded only).
-- **Deploy Status**: live `neeko` box is **still on the old build** (`~4100abc2` / `brain.sqlite v11`); **NOT deployed**. Deployment is **strictly blocked** until all **5 Pre-Deploy Cutover Hard Gates** + `NEW-07` are cleared:
-  1. Lock `:4101` / `:4102` from `0.0.0.0` back to `127.0.0.1` + `NEEKO_MODEL_GATEWAY_EXTRA_HOSTS` allowlist.
-  2. Host firewall (`ufw`/`iptables`) & Tailscale ACL audit/convergence.
-  3. Reconcile/clean `worker-a` / `worker-b` and Simular Box offline/`BLOCKED` topology.
-  4. Verify `49.233.207.18` SSH host key ownership (or remove edge node).
-  5. Pre-upgrade backup & live restore drill for `brain.sqlite v11 → v13`.
-  - Plus **`NEW-07`**: verify full callback secret registration across hosts.
+- **Last Updated**: 2026-12-25 (Final Freeze + CI N-18 merged via PR `#168`; `main @ ad716face235d1b4e99c29e10baec2a3f9ec8fd0` = `origin/main` before this local state commit; `main` CI run `51711562267` PASS; tag `stage-a-pass-2026-12-24` → `32d90aa`; freeze `STAGE_A_AND_PRE_DEPLOY_CUTOVER_FROZEN`; `DEPLOYMENT_NOT_AUTHORIZED`).
+- **Stage A Status**: **`STAGE_A_PASS`** (T1–T10 merged; dual-platform 264/264 PASS; independent Final Re-Gate PASS; RR-10 tracked as Issue `#167`; Q12 5 items — identity root, Voice-TTS audit, sub-agent memory scope, 3-space UI, Eval frozen hashes — moved out of Stage A scope; frozen, do not reopen T1–T10).
+- **Stage B Status**: **NOT STARTED** — D-16 Option A approved for research/design only; `main` CI N-18 prerequisite gate is now **UNLOCKED** (PR `#168` merged & CI green), waiting for separate Owner instruction to start B-1 `MVP-01..10`; B-2+ not authorized; Pi/Chord fusion not automatically in B-1.
+- **Deploy Status**: **`DEPLOYMENT_NOT_AUTHORIZED`** — live `neeko` box is **still on the old build** (`~4100abc2` / `brain.sqlite v11`); **NOT deployed**. Stage A PASS and Cutover 6/6 CLEARED are pre-deploy gates only, not Owner deployment authorization.
+- **Pre-Deploy Cutover Status**: **`CUTOVER_6_OF_6_CLEARED`** — Gate-2 `CLEARED` (Tailscale ACL APPLIED & VERIFIED + Firewall 3B COMPLETE & VERIFIED); `CUTOVER_GATE_SIGNOFF.md` generated 2026-12-25; evidence sealed; no redo required. Gates cleared: 1. `:4101/:4102` loopback + `EXTRA_HOSTS` allowlist; 2. host firewall + Tailscale ACL; 3. `worker-a/b` & Simular Box reconciliation; 4. `49.233.207.18` SSH trust retired (not remote identity verification); 5. `brain.sqlite v11 → v13` backup & restore drill; + `NEW-07` callback secrets.
+- **Production Runtime**: `neeko` InstaBox instance is **`Running`** (resumed from suspended for ACL verification on 2026-12-25 08:47 CST; not re-suspended). Read-only `instabox ls` at 2026-12-25 09:01 CST: `state=running`, `desiredState=running`, `runStartedAt=2026-12-25T00:47:08Z`. Status record only — not authorization to change runtime; this freeze task changed no instance state.
+- **N-18 Status**: **`PASS & MERGED via PR #168`** (squash merge `ad716fa` from `09acc8c`; PR CI run `51706699184` PASS; `main` CI run `51711562267` PASS; independent review `N18_FOLLOWUP_REVIEW_PASS_WITH_NON_BLOCKING_FINDINGS`; Owner-accepted non-blocking observations `FU-F1`/`FU-F2` Low & `FU-F3` Info; `F3` & out-of-repo `F5` `verify.sh` tracked separately; temp N-18 worktrees/branches cleaned).
 - **Project Board (SSOT)**: [Neeko Evolution Board #1](https://github.com/users/cs1lion/projects/1) (sync at M-stage milestones per D-07)
-- **Green Gate Baseline**: Final Re-Gate `a0ae6eeb` dual-platform 264/264 PASS; local `main` closeout gate logs written to `D:\Neeko-Audit-Archive\StageA-Closeout-2026-12-24\` (`typecheck`, `lint:arch`, `ci:hygiene`, `verify:closure`, Stage A fused vitest). Prior PR `#157` (`6fa5339`) CI: PASS.
+- **Green Gate Baseline**: Final Re-Gate `a0ae6eeb` dual-platform 264/264 PASS; PR `#168` (`ad716fa`) remote GitHub Actions CI (`51711562267`) PASS (hygiene 10s + full typecheck/test/eval/client build 5m18s); prior Stage A closeout logs in `D:\Neeko-Audit-Archive\StageA-Closeout-2026-12-24\`.
 - **Workspace Snapshot**:
-  - `D:\Neeko-project` on `main` (local squash `d46472c` + docs commit; no push / no tag).
-  - Offline bundle & evidence archived outside repo in `D:\Neeko-Audit-Archive\StageA-Closeout-2026-12-24\` and `StageA-Evidence-2026-12-24\`.
-  - 5 protected untracked items preserved untouched; Stage A temp worktrees/branches scheduled for cleanup (Temp `neeko-r3-independent-review-win` retained pending owner review).
-  - Unrelated local branch `docs/devlog-012-018-and-sync-hardening` untouched.
+  - `D:\Neeko-project` on `main @ ad716face235d1b4e99c29e10baec2a3f9ec8fd0` (this local `docs/CURRENT_STATE.md` commit pending Owner push approval); tag `stage-a-pass-2026-12-24` → `32d90aa`; `d46472c` (Stage A squash) is parent of `32d90aa`.
+  - Offline bundle & evidence archived outside repo in `D:\Neeko-Audit-Archive\StageA-Closeout-2026-12-24\`, `StageA-Evidence-2026-12-24\`, `N18-Followup-2026-12-25\`, and `N18-Followup-Review-2026-12-25\`.
+  - 5 protected untracked items preserved untouched: `R3-Followup-R4-WSL2-Verification/`, `R3_REM_01_04_REMEDIATION_R2_INDEPENDENT_FINAL_REVIEW.md`, `docs/HANDOFF_FEISHU_EDGE_WORKER_20261221.md`, `docs/NEEKO_INTRO_VIDEO_PRODUCTION_BIBLE_20261220.md`, `docs/audit/stage-a-2026-12-22/`.
+  - Remaining worktree/branch untouched: `.worktrees/stage-b-b1` (`stage-b/b1-orchestrator-mvp @ 32d90aa`, stale `M docs/CURRENT_STATE.md`, pending Owner align decision); unrelated branch `docs/devlog-012-018-and-sync-hardening` untouched. Cleaned: `.worktrees/ci-n18`, `.worktrees/ci-n18-followup`, `fix/ci-n18-pinned-lookup`, `fix/ci-n18-followup-f1f2f4`.
 
 ## 1. Completed Flow-Closure Slices
 - **M0** `[x]`: orchestrator checkpoint `d45ec02`, docs `2ee66b8`, agent-base merge `fa17d97`, L4 security paths + Rule 12 `48ba206`, orchestrator rebase `3f575f9`.
@@ -58,10 +55,19 @@
 - **Round-37 offline audition (`v3-loft`)**: `thumb40b` fixed `takeId===3` (thumb-to-finger gap 5.75 mm → 2.14 mm, `cuts=0`); runtime overlay shipped via #125.
 
 ## 3. Next 30-Min Entry
-1. **Owner confirmation gate**: review Stage A closeout report; decide `git push origin main` / tag and whether to remove retained Temp `neeko-r3-independent-review-win`.
-2. **Pre-Deploy Cutover Hard Gates (all 5 + `NEW-07` required before ANY live deploy)**: `:4101/:4102` loopback + `EXTRA_HOSTS`, firewall/Tailscale ACL, `worker-a/b` & Simular Box reconciliation, `49.233.207.18` SSH key check, `brain.sqlite v11 → v13` backup + restore drill, and callback secret registration.
-3. **Stage B**: wait for separate D-16 authorization; keep `docs/NEEKO_INTRO_VIDEO_PRODUCTION_BIBLE_20261220.md` untracked update deferred until after live QA.
+1. **Owner review gate**: approve pushing this local `docs/CURRENT_STATE.md` commit and decide whether to align/reset `.worktrees/stage-b-b1` (`32d90aa` + stale `M docs/CURRENT_STATE.md`) to `main` and authorize starting Stage B B-1 `MVP-01..10`.
+2. **Deferred / not authorized**: do not deploy (`DEPLOYMENT_NOT_AUTHORIZED`); do not reopen Stage A T1–T10 or redo Cutover 3A/3B/ACL; F3 & out-of-repo F5 (`verify.sh`) remain separate follow-ups; B-1 implementation still waits for explicit Owner start command.
+3. **Open owner decisions**: D4 (root), D5 (Funnel), D6 (Simular Box external credential), deployment decision, and whether to re-suspend the Running `neeko` instance; keep `docs/NEEKO_INTRO_VIDEO_PRODUCTION_BIBLE_20261220.md` untracked update deferred until after live QA.
 
 ## 4. Reserved Span Inventory
 - Emitted now: `neeko.client.turn`, `neeko.im.turn`, `neeko.system.turn`, `neeko.voice.turn`, `gen_ai.chat`, `gen_ai.tool.call`, `neeko.mcp.execute`, `neeko.mcp.callback`, `neeko.memory.retrieve`, `neeko.memory.consolidate`, `neeko.jev.route`, `neeko.embodiment.act`.
 - Reserved: `(none)`.
+
+## 5. Final Freeze Record — 2026-12-25 (`FINAL_FREEZE_COMPLETE`)
+- **A. Stage A Final Status**: `STAGE_A_PASS`; tag `stage-a-pass-2026-12-24`; final main baseline `32d90aa16d1807266a8c2100e0d475608a344817`; Stage A completed and frozen; T1–T10 not reopened.
+- **B. Pre-Deploy Cutover Final Status**: `CUTOVER_6_OF_6_CLEARED`; Gate-2 `CLEARED`; `CUTOVER_GATE_SIGNOFF.md` generated; ACL and Firewall 3B final verification complete; Cutover evidence sealed; no redo.
+- **C. Production Runtime Status**: `neeko` instance is `Running` after verification; not re-suspended; status record only, not authorization to change runtime; this freeze task changed no production instance state.
+- **D. N-18 Status**: **`PASS & MERGED via PR #168`** (`ad716fa`); PR CI `51706699184` & `main` CI `51711562267` both PASS; independent review `N18_FOLLOWUP_REVIEW_PASS_WITH_NON_BLOCKING_FINDINGS` (`FU-F1`/`FU-F2` Low, `FU-F3` Info accepted); `F3`/`F5` tracked separately; temp worktrees/branches cleaned.
+- **E. Stage B Authorization**: D-16 Option A approved; B-1 scope is `MVP-01..10`; `main` CI N-18 prerequisite gate is now unlocked, awaiting separate Owner start command (do not start automatically); B-2+ not authorized; Pi/Chord fusion not automatically included in B-1.
+- **F. Deployment Authorization**: **`DEPLOYMENT_NOT_AUTHORIZED`** — Stage A PASS and Cutover 6/6 CLEARED only mean the phases/pre-deploy gates are complete, not that the Owner has authorized deployment.
+- **G. Freeze Boundary**: **`STAGE_A_AND_PRE_DEPLOY_CUTOVER_FROZEN`** — frozen: Stage A T1–T10; Stage A historical audit and final sign-off evidence; Pre-Deploy Cutover 6/6; Firewall 3B and ACL final evidence. Future work requires a new explicitly authorized task; no automatic extension from this freeze.
