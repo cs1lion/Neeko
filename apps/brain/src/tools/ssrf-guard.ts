@@ -16,14 +16,20 @@ export type LookupAllFn = (hostname: string) => Promise<readonly LookupRecord[]>
  * record. The socket connects to `record.address`, while the request hostname
  * (and HTTPS SNI / certificate hostname verification) stays the original name,
  * so a second DNS lookup cannot rebind to a private/loopback address.
+ *
+ * The callback must stay asynchronous, like `dns.lookup`: if connect() then fails
+ * immediately (e.g. ENETUNREACH without an IPv6 route), a synchronous callback emits
+ * the socket error before `http` attaches its handler, which crashes the process.
  */
 export function createPinnedLookup(record: LookupRecord): LookupFunction {
   return (_hostname, options, callback) => {
-    if (options.all) {
-      callback(null, [{ address: record.address, family: record.family }]);
-    } else {
-      callback(null, record.address, record.family);
-    }
+    process.nextTick(() => {
+      if (options.all) {
+        callback(null, [{ address: record.address, family: record.family }]);
+      } else {
+        callback(null, record.address, record.family);
+      }
+    });
   };
 }
 
@@ -269,79 +275,107 @@ async function pinnedDirectRequest(
 
   return new Promise((resolve, reject) => {
     let settled = false;
-    const finish = (err: Error | null, value?: Awaited<ReturnType<typeof pinnedDirectRequest>>) => {
+    let req: http.ClientRequest | undefined;
+    let activeRes: http.IncomingMessage | undefined;
+
+    const timer = setTimeout(() => {
+      const err = new Error(`SSRF request timed out after ${options.timeoutMs}ms`);
+      finish(err, undefined, true);
+    }, options.timeoutMs);
+
+    const finish = (
+      err: Error | null,
+      value?: Awaited<ReturnType<typeof pinnedDirectRequest>>,
+      destroyTransport = false,
+    ) => {
       if (settled) return;
       settled = true;
+      clearTimeout(timer);
+      if (destroyTransport) {
+        activeRes?.destroy(err ?? undefined);
+        req?.destroy(err ?? undefined);
+      }
       if (err) reject(err);
       else if (value) resolve(value);
     };
 
-    const req = transport.request(
-      {
-        protocol: url.protocol,
-        hostname: servername,
-        port: url.port ? Number(url.port) : isHttps ? 443 : 80,
-        path: `${url.pathname}${url.search}`,
-        method: 'GET',
-        agent: false,
-        headers: {
-          host: hostHeader,
-          ...options.headers,
+    try {
+      req = transport.request(
+        {
+          protocol: url.protocol,
+          hostname: servername,
+          port: url.port ? Number(url.port) : isHttps ? 443 : 80,
+          path: `${url.pathname}${url.search}`,
+          method: 'GET',
+          agent: false,
+          headers: {
+            host: hostHeader,
+            ...options.headers,
+          },
+          lookup: createPinnedLookup(pinned),
+          ...(isHttps && net.isIP(servername) === 0 ? { servername } : {}),
         },
-        lookup: createPinnedLookup(pinned),
-        ...(isHttps && net.isIP(servername) === 0 ? { servername } : {}),
-      },
-      (res) => {
-        const status = res.statusCode ?? 0;
-        const rawLoc = res.headers.location;
-        const location = typeof rawLoc === 'string' ? rawLoc : Array.isArray(rawLoc) ? (rawLoc[0] ?? null) : null;
-        const contentType =
-          typeof res.headers['content-type'] === 'string'
-            ? res.headers['content-type']
-            : 'text/plain';
+        (res) => {
+          if (settled) {
+            res.on('error', () => {});
+            res.destroy();
+            return;
+          }
+          activeRes = res;
+          res.on('error', (err) => finish(err));
 
-        if (status >= 300 && status < 400) {
-          res.resume();
-          finish(null, { status, location, contentType, bodyText: '' });
-          return;
-        }
+          const status = res.statusCode ?? 0;
+          const rawLoc = res.headers.location;
+          const location =
+            typeof rawLoc === 'string' ? rawLoc : Array.isArray(rawLoc) ? (rawLoc[0] ?? null) : null;
+          const contentType =
+            typeof res.headers['content-type'] === 'string'
+              ? res.headers['content-type']
+              : 'text/plain';
 
-        const contentLength = res.headers['content-length'];
-        if (contentLength && Number(contentLength) > options.maxBodyBytes) {
-          res.destroy();
-          finish(new Error(`Response body exceeds ${options.maxBodyBytes} byte limit`));
-          return;
-        }
+          if (status >= 300 && status < 400) {
+            // Redirects are handled from headers alone. Destroy the transport instead of
+            // draining an untrusted body so a stalled redirect body cannot pin the socket.
+            finish(null, { status, location, contentType, bodyText: '' }, true);
+            return;
+          }
 
-        const chunks: Buffer[] = [];
-        let total = 0;
-        res.on('data', (chunk: Buffer | string) => {
-          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-          total += buf.byteLength;
-          if (total > options.maxBodyBytes) {
+          const contentLength = res.headers['content-length'];
+          if (contentLength && Number(contentLength) > options.maxBodyBytes) {
             res.destroy();
             finish(new Error(`Response body exceeds ${options.maxBodyBytes} byte limit`));
             return;
           }
-          chunks.push(buf);
-        });
-        res.on('end', () => {
-          finish(null, {
-            status,
-            location,
-            contentType,
-            bodyText: Buffer.concat(chunks).toString('utf8'),
-          });
-        });
-        res.on('error', (err) => finish(err));
-      },
-    );
 
-    req.setTimeout(options.timeoutMs, () => {
-      req.destroy(new Error(`SSRF request timed out after ${options.timeoutMs}ms`));
-    });
-    req.on('error', (err) => finish(err));
-    req.end();
+          const chunks: Buffer[] = [];
+          let total = 0;
+          res.on('data', (chunk: Buffer | string) => {
+            if (settled) return;
+            const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+            total += buf.byteLength;
+            if (total > options.maxBodyBytes) {
+              res.destroy();
+              finish(new Error(`Response body exceeds ${options.maxBodyBytes} byte limit`));
+              return;
+            }
+            chunks.push(buf);
+          });
+          res.on('end', () => {
+            finish(null, {
+              status,
+              location,
+              contentType,
+              bodyText: Buffer.concat(chunks).toString('utf8'),
+            });
+          });
+        },
+      );
+      req.on('error', (err) => finish(err));
+      req.end();
+    } catch (err) {
+      finish(err instanceof Error ? err : new Error(String(err)), undefined, true);
+      return;
+    }
   });
 }
 
